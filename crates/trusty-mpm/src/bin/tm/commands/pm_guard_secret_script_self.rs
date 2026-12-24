@@ -145,9 +145,12 @@ pub(crate) fn passes_on_git_changes(text: &str, zsh: bool) -> bool {
 
 /// The nearest ancestor of `dir` that holds a `.git` entry.
 fn toplevel_of(dir: &Path) -> Option<PathBuf> {
-    dir.ancestors()
-        .find(|a| a.join(".git").exists())
-        .map(Path::to_path_buf)
+    // #13887: disk reads, off the text clock.
+    crate::commands::pm_guard_text_clock::outside(|| {
+        dir.ancestors()
+            .find(|a| a.join(".git").exists())
+            .map(Path::to_path_buf)
+    })
 }
 
 /// A whole-line assignment of a literal: `NAME="value"`, `NAME=value`,

@@ -52,6 +52,7 @@ struct TurnStep: Codable {
     var agent: String? = nil
     var text: String? = nil
     var ms: Int? = nil
+    var failed: Bool? = nil
 
     var label: String? {
         switch kind {
@@ -60,6 +61,23 @@ struct TurnStep: Codable {
         case "text": text
         default: nil
         }
+    }
+}
+
+enum ReplyRating: String, Codable, Sendable, CaseIterable {
+    case up, down
+    func toggled(from current: ReplyRating?) -> ReplyRating? { self == current ? nil : self }
+}
+
+struct FeedbackReceipt: Decodable {
+    let assistant: String
+    let thread_id: String
+    let turn_id: String
+    let feedback: String
+
+    func matches(_ key: ThreadKey, turn: String, rating: ReplyRating?) -> Bool {
+        assistant == key.assistant && thread_id == key.thread && turn_id == turn
+            && feedback == (rating?.rawValue ?? "none")
     }
 }
 
@@ -72,6 +90,8 @@ struct Message: Codable, Identifiable {
     var workedMS: Int? = nil
     var steps: [TurnStep] = []
     var submittedAt: Date? = nil
+    var feedback: ReplyRating? = nil
+    var unfinished: Bool? = nil
     var submissionLabel: String? {
         submittedAt.map { "Submitted " + $0.formatted(date: .abbreviated, time: .standard) }
     }
@@ -88,11 +108,13 @@ struct SavedTurn: Decodable {
     var worked_ms: Int? = nil
     var work: [TurnStep]? = nil
     var result: String? = nil
+    var feedback: ReplyRating? = nil
     var messages: [Message] {
         var result = [Message(id: turn_id + ".user", fromUser: true, text: text,
                               attachmentNames: attachments?.map(\.name) ?? [], submittedAt: at.map(Date.init(timeIntervalSince1970:)))]
         if !reply.isEmpty {
-            result.append(Message(id: turn_id, fromUser: false, text: self.result ?? reply, replyTurnID: turn_id, workedMS: worked_ms, steps: work ?? []))
+            result.append(Message(id: turn_id, fromUser: false, text: self.result ?? reply, replyTurnID: turn_id, workedMS: worked_ms, steps: work ?? [],
+                                  feedback: feedback, unfinished: state != nil && state != "done"))
         }
         if state == "failed" || (state == "open" && reply.isEmpty) {
             result.append(Message(id: turn_id + ".status", fromUser: false,
@@ -149,7 +171,9 @@ struct ChatAPI {
         }
         let (data, response) = try await session.transport.data(for: session.signed(request))
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw ChatError((try? JSONDecoder().decode(Event.self, from: data).error) ?? "TA refused the request.")
+            let reason = try? JSONDecoder().decode(Event.self, from: data).error
+            if reason == "owner_required" { throw ChatError("Couldn’t verify this Mac. Lock and unlock Trusty Assistants, then try again.") }
+            throw ChatError(reason ?? "TA refused the request.")
         }
         return try JSONDecoder().decode(T.self, from: data)
     }
@@ -159,6 +183,12 @@ struct ChatAPI {
         let result: Readiness = try await request(["assistants", assistant, "runner", "warm"], data: Data(), type: "application/json")
         guard result.ready else { throw ChatError("Assistant runner unavailable.") }
     }
+
+    #if os(macOS)
+    func usage() async throws -> UsageReport {
+        try await json(["usage"], body: ["zone": TimeZone.current.identifier])
+    }
+    #endif
 
     func agents() async throws -> Agents { try await json(["assistants"]) }
     func directory() async throws -> Directory { try await json(["threads"]) }
@@ -175,9 +205,18 @@ struct ChatAPI {
         return list.projects
     }
 
+    func rate(_ key: ThreadKey, turn: String, rating: ReplyRating?) async throws {
+        let receipt: FeedbackReceipt = try await json(
+            ["assistants", key.assistant, "threads", key.thread, "feedback"],
+            body: ["turn_id": turn, "feedback": rating?.rawValue ?? "none"])
+        guard receipt.matches(key, turn: turn, rating: rating) else {
+            throw ChatError("Couldn’t confirm the feedback.")
+        }
+    }
+
     func move(_ key: ThreadKey, to project: String) async throws -> ThreadItem {
         let item: ThreadItem = try await json(["assistants", key.assistant, "threads", key.thread, "project"], body: ["project": project])
-        guard item.key == key else { throw ChatError("Unexpected thread in project response.") }
+        guard item.key == key, item.project == project else { throw ChatError("Trusty couldn’t confirm the thread move. Refresh to check.") }
         return item
     }
 

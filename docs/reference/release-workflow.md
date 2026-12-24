@@ -30,8 +30,8 @@ Work runs in one of two lanes. The lane decides what counts as evidence.
   path and mtime of whatever they run (#10755). `--allow-stale` overrides.
 - Local gates are set by the change's test ladder rung. Targeted tests are
   enough; there is no local `cargo doc` run.
-- CI's full suite is the backstop on every PR. Nothing in this lane removes a
-  CI check.
+- CI tests the affected crates on every PR and the full workspace nightly
+  (#14170). Nothing in this lane removes a CI check.
 
 **Release lane** (anything that publishes to crates.io or installs a tagged
 build):
@@ -110,6 +110,32 @@ The SMALL/LARGE classification above is the current release gate.
 > it (#12477).
 3. Run `cargo test -p <name>` and `cargo clippy --workspace -- -D warnings`.
 4. Commit the version bump.
+4a. 🔴 **Dispatch the full tests on the exact release commit, and wait for green,
+   before you dispatch `pre-publish.yml` or push the tag** (#14170). A push to
+   `main` skips the workspace shards and doctests, so its green run does not
+   satisfy the pre-publish gate: the job `CI shards already green for this
+   commit` fails with `Rust tests (pre-publish gate)=skipped`. The tag push
+   starts that gate too. Nothing dispatches this run for you. It takes about 40
+   minutes. Skip this step only when the nightly run already went green on this
+   same commit.
+
+   ```bash
+   sha=$(git rev-parse HEAD)
+   # The commit is the tip of a branch on origin (main, or the release branch):
+   gh workflow run ci.yml --ref <branch>
+   # main has moved past it. A dispatch takes a branch or tag, never a SHA:
+   git push origin "$sha:refs/heads/ci-full/<crate>-<version>"
+   gh workflow run ci.yml --ref ci-full/<crate>-<version>
+   # Confirm the run is on that commit, then wait for it:
+   gh run list --workflow ci.yml --commit "$sha" --event workflow_dispatch
+   # Afterwards: git push origin --delete ci-full/<crate>-<version>
+   ```
+
+   A new run can take some seconds to appear, so if none is listed, look again
+   first. Still none means the branch moved before the dispatch; use the second
+   form.
+   A squash merge makes a new commit, so a run on the release branch does not
+   cover the merge commit.
 4b. Run `scripts/preflight-publish.sh --check-only <crate-name>` — MANDATORY,
    must pass BEFORE tagging (issue #6508). This is the gate that decides
    whether tagging is allowed: tags here are immutable (see

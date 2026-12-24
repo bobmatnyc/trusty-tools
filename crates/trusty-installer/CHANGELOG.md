@@ -6,6 +6,42 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.19.0-rc.3] — 2026-12-22
+
+### Fixed
+
+- `tctl install` now exits 3 before placing any binary when trusty-mpm is selected, the service step runs, and git is still missing after the prerequisite phase. It prints one line naming git and how to install it. Before, it placed every binary and then `tm fleet init` failed at `git init` with exit 1 (#14000).
+- `TRUSTY_VERSION=<version> sh install.sh` now passes the pinned version, with any `trusty-installer-v` or `v` prefix stripped, to `trusty-installer install`. The installer then keeps itself at that version instead of resolving trusty-installer to the newest stable release. Before, a prerelease pin such as `0.19.0-rc.2` made the install step target `0.18.0`, refuse the downgrade, and exit 2 (#14016).
+- `tctl install` run by an installer newer than every stable release keeps the running installer when the build at the install destination is that same version, instead of refusing the older release and exiting 2. Every other member, and a newer build at the destination that is not the running installer, is still refused (#14016).
+- On a host without launchd, the verify step shows a daemon that only launchd starts as `skipped (not applicable on Linux: launchd is macOS-only)` instead of `down (...)`. In `--json`, that row's `health` is `"skipped"`, not `"down"` (#14016).
+
+## [0.19.0-rc.2] — 2026-12-21
+
+### Breaking
+
+- The public const `download::glibc::ORT_CRATES` grows from `[&str; 1]` to `[&str; 3]` (adds `trusty-memory` and `trusty-summarizer`). Array length is part of the type, so any downstream binding it as `[&str; 1]` stops compiling (#13712).
+
+### Fixed
+
+- `tctl install` run outside a project folder no longer writes `.mcp.json` into the current folder, and no longer exits 2 when that folder is not writable, such as `/` for a non-root user in a clean container. The `.mcp.json` patch is skipped there like `index-register` and `palace-create`, and prints `mcp-json skipped, no project folder` with the command to run inside a project. Inside a project folder a failed patch still exits 2. `tctl ensure` is unchanged (#13454, #12443, #13349).
+- `tctl install trusty-memory` and `tctl install trusty-summarizer` on a Linux host below glibc 2.39 (Debian 12, Ubuntu 22.04, Amazon Linux 2023) now download the `x86_64-linux-al2023` / `aarch64-linux-al2023` load-dynamic asset and print the `ORT_DYLIB_PATH` setup note, as `trusty-search` already did. Before, they got the native asset, which fails with `GLIBC_2.38 not found` (#13712).
+  - On an arm64 host at glibc 2.39 or above, or with glibc unknown, both crates keep the native `aarch64-unknown-linux-gnu` asset, which bundles ONNX Runtime, and print no `ORT_DYLIB_PATH` note. Only `trusty-search`'s native arm64 asset is load-dynamic.
+
+## [0.19.0-rc.1] — 2026-12-21
+
+### Added
+
+- `tctl uninstall trusty-review [--dry-run] [-y] [--json]` removes trusty-review. It refuses a copy tctl did not install, evicts the retired `com.trusty.review` launchd units, removes the binaries tctl placed (including a legacy `~/.local/bin` copy), runs `cargo uninstall` and `mise reshim` where they apply, drops trusty-review from the install record, this directory's `.mcp.json` and tm's user-wide MCP entries, and then checks nothing named trusty-review is left, so `tctl stack health` stops reporting it and bare `tctl install` and `tctl upgrade` do not reinstall it. Data, logs, credentials, trusty-search and trusty-analyze are kept, and the report lists them with any leftover MCP entries in parent directories. Exit codes: 0 removed or already absent, 2 a step failed, 3 a usage error or no terminal without `-y`. Only trusty-review is accepted (#13842).
+
+### Fixed
+
+- tctl reads a downloaded Linux binary's highest `GLIBC_x.y` need and refuses to install it when the host glibc is older, naming the crate, both versions and `cargo install <crate> --locked` as the source build. trusty-memory and trusty-summarizer previously installed on glibc 2.36 and then failed the health gate (#13712).
+- `tctl install` and `tctl ensure` run outside a project folder no longer exit 2 on `palace-create`. The `index-register` and `palace-create` stages are skipped there, print `skipped, no project folder` with the command to run inside a project, and carry a `skipped` field in `--json`. The last line of `tctl install` names the skipped stages instead of saying `VERIFIED`. Every other ensure or health failure still exits 2, including a project-folder check that cannot be completed (#13727).
+
+### Changed
+
+- `tctl` installs trusty-review only on request. Bare `tctl install`, `tctl install --dry-run`, `tctl install agents` and the picker's `all` no longer select it on a host without it, and bare `tctl upgrade` and `tctl updates` no longer offer it there. `tctl install trusty-review` installs it with trusty-search and trusty-analyze, and a failed review install still exits non-zero. Where its binary is present, including a broken one, bare runs refresh and repair it as before. Without it, `tctl status`, `tctl stack health`, `tctl stack doctor` and bare `tctl config` no longer count it, and `tctl ensure` adds no `trusty-review` entry to `.mcp.json`. The `agents` bundle is now trusty-search, trusty-memory and trusty-mpm, and the picker labels trusty-review "on request" (#13770).
+
 ## [0.18.0] — 2026-12-17
 
 ### Added

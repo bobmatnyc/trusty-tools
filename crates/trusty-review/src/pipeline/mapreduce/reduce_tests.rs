@@ -397,7 +397,9 @@ fn reduce_sums_output_tokens() {
             TokenUsage {
                 input_tokens: 100,
                 output_tokens: 7,
-                cost_usd: 0.001,
+                cache_read_input_tokens: 0,
+                cache_write_input_tokens: 0,
+                cost_usd: Some(0.001),
             },
         ),
         reviewed_with_tokens(
@@ -407,7 +409,9 @@ fn reduce_sums_output_tokens() {
             TokenUsage {
                 input_tokens: 200,
                 output_tokens: 11,
-                cost_usd: 0.002,
+                cache_read_input_tokens: 0,
+                cache_write_input_tokens: 0,
+                cost_usd: Some(0.002),
             },
         ),
         // A failed chunk (no LLM usage recorded) must not perturb the totals.
@@ -421,9 +425,9 @@ fn reduce_sums_output_tokens() {
     assert_eq!(reduced.tokens.input_tokens, 300, "input tokens must sum");
     assert_eq!(reduced.tokens.output_tokens, 18, "output tokens must sum");
     assert!(
-        (reduced.tokens.cost_usd - 0.003).abs() < 1e-9,
+        (reduced.tokens.cost_usd.expect("priced") - 0.003).abs() < 1e-9,
         "cost must sum, got {}",
-        reduced.tokens.cost_usd
+        reduced.tokens.cost_usd.unwrap_or(f64::NAN)
     );
 }
 
@@ -452,4 +456,36 @@ fn jaccard_similarity_similar_descriptions() {
     let b = "missing error propagation async function handler";
     let sim = jaccard_similarity(a, b);
     assert!(sim >= 0.6, "similar descriptions: sim={sim:.3}");
+}
+
+/// #14133: an unread reply's cost and finding are kept and its rejection
+/// counts, while its approval never makes a review of no file approve.
+#[test]
+fn reduce_unread_reply_tightens_and_never_approves() {
+    use crate::pipeline::mapreduce::map::UnreadReply;
+    let failed = || MapOutcome::Failed {
+        file: "src/cut.rs".to_string(),
+        error: "reply cut off".to_string(),
+        hunk_oversized: false,
+    };
+    let unread = |verdict| UnreadReply {
+        verdict,
+        findings: vec![finding("src/cut.rs", "f", "a kept issue", 0.9, Effort::Low)],
+        tokens: TokenUsage {
+            output_tokens: 7,
+            ..TokenUsage::default()
+        },
+    };
+
+    let approving =
+        super::reduce_with_unread(vec![failed()], vec![unread(Verdict::Approve)], &cfg());
+    assert_eq!(approving.verdict, Verdict::Unknown);
+    assert_eq!(approving.findings.len(), 1);
+    assert_eq!(approving.tokens.output_tokens, 7);
+    assert_eq!(approving.stats.files_reviewed, 0);
+    assert!(approving.stats.is_partial());
+
+    let outcomes = vec![reviewed("src/a.rs", Verdict::Approve, vec![]), failed()];
+    let rejecting = super::reduce_with_unread(outcomes, vec![unread(Verdict::Block)], &cfg());
+    assert_eq!(rejecting.verdict, Verdict::Block);
 }

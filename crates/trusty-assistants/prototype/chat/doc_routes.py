@@ -100,7 +100,7 @@ def serve(handler: Any) -> bool:
         root = _one(query, "root")
         rel = _one(query, "path") if "path" in query or url.path == "/api/docs/read" else ""  # list: root folder by default
         if url.path == "/api/docs/list":
-            handler._json(HTTPStatus.OK, {"root": root, "path": rel, "entries": roots.listdir(root, rel)})
+            handler._json(HTTPStatus.OK, {"root": root, "path": rel, "entries": roots.listdir(root, rel, dates=query.get("dates") == ["1"])})
         else:
             _name, data = roots.read(root, rel, MAX_ATTACHMENT_BYTES)
             handler._send_bytes(HTTPStatus.OK, data, "application/octet-stream")

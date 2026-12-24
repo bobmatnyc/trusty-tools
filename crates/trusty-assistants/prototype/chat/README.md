@@ -6,8 +6,7 @@ replies, and (mock mode only) a marker while a tool call runs. The marker
 never shows the tool's name, arguments or result.
 
 The assistant on screen heads the page: the topmost bar, full width, shows
-its icon and name in its colour, and holds one tab per assistant the backend
-serves; a tab switches to that assistant (#12453, MB183c). Each assistant keeps its own instructions label, state, history,
+its icon on a badge in its colour and its name, with a centered dropdown. Open it to choose another assistant or see which ones have new replies (#12453, MB183c). Each assistant keeps its own instructions label, state, history,
 clips, files and briefs: the server keys all of it by assistant id
 (`assistants.py`), and every per-assistant route sits under
 `/api/assistants/<id>/`. A reply that arrives after the owner switched
@@ -174,7 +173,7 @@ of the `trusty-assistants` crate, and `cargo` never builds or packages it
 
 ## Run
 
-Python 3.9 or later, standard library only. No `pip install`.
+Python 3.11 or later (`device_prompt.py` imports `tomllib`; #14121), standard library only. No `pip install`.
 
 ```bash
 python3 crates/trusty-assistants/prototype/chat/server.py --backend console   # live, uat
@@ -210,13 +209,19 @@ scripts/deploy-ta-chat.sh --git-rev <full 40-hex sha>              # copy, write
 scripts/deploy-ta-chat.sh --git-rev <full 40-hex sha> --dry-run    # print the plan only
 ```
 
-It copies that commit's folder (`git archive`, never the working tree) with
-`rsync -a --delete`, leaving out the `test_*.py` files and keeping the
-server's `.run/` state, `__pycache__/` and `*.bak-*` backups in place. Then it
-writes the sha to `SOURCE_SHA` and runs `launchctl kickstart -k` on the agent;
-`--no-restart` skips the restart. The fonts and design-system folders (see
-"Design system") are not copied by it. Self-test:
-`scripts/deploy-ta-chat_selftest.sh`.
+It copies that commit's folder, and each repo tree the page's design assets
+come from (`design_assets.served_trees()`: the design-system and fonts
+folders, see "Design system"; #13227), from the same commit (`git archive`,
+never the working tree) with `rsync -a --delete`, leaving out the `test_*.py`
+files and keeping the server's `.run/` state, `__pycache__/` and `*.bak-*`
+backups in place. Only then does it write the sha to `SOURCE_SHA`, so the sha
+names every tree under `src-root/` that the server reads, and run
+`launchctl kickstart -k` on the agent; `--no-restart` skips the restart.
+A rollback to a commit from before #13227 is refused, because its
+`design_assets.py` names no served trees; to deploy one anyway, run that
+commit's own script, which copies its chat folder only:
+`git show <sha>:scripts/deploy-ta-chat.sh > /tmp/deploy-old.sh && bash /tmp/deploy-old.sh --git-rev <sha> --repo .`.
+Self-test: `scripts/deploy-ta-chat_selftest.sh`.
 
 ### New build bar (#12453)
 
@@ -350,9 +355,11 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   choice replaces it. The thread records how its project was chosen
   (`root`, `assistant-default`, `unsorted`, `manual`).
 - Threads view (#12616): the menu button at the top left covers the whole
-  screen with every assistant's threads (a filter narrows it to one), in two
-  views of one newest-first list: Projects (each project, then its threads)
-  and Threads (each parent, its children nested). Back returns to the open
+  screen with the active assistant's threads (choosing another assistant
+  there switches to it), in two views of one list: Projects (each project,
+  then its threads) and Threads (each parent, its children nested). "Sort by"
+  orders it by Date (newest first, the default), Name or Project; the choice
+  is kept in `sessionStorage` for this tab. Back returns to the open
   thread. Selecting a thread opens its transcript from its file, not from the
   console. "New thread" starts an empty thread with no project question;
   "Branch from here" on any message (the owner's message, or an assistant
@@ -401,30 +408,22 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   right-aligned bubble with thumbnails of its image attachments above it.
   The header shows the thread title and, beneath it, "host • project".
 - Assistant bar (#12453, MB183c): bar 1, about 44 px high and the full
-  window width, is filled with the selected assistant's colour and shows its
-  icon and name at the left and the switch at the right: a tab list
-  (`role="tablist"`, one `role="tab"` button per assistant, each with its
-  icon). A click, or Enter or Space on a focused tab, does what the old
-  dropdown did; arrows, Home and End move focus without switching. A tab
-  marks "answering" and "new reply" with a dot. At 820 px and below a tab
-  shows its icon only; its name stays for assistive tech, and the strip
-  scrolls inside itself when it is too long. A switch recolours bar 1, the
-  thread header's 3 px top line and the selected tab's underline in 200 ms,
-  with no transition under reduced motion. The look of an assistant comes
+  window width, has the page's background and shows the selected assistant's
+  icon on a badge in its colour, its name and a chevron, centered at every
+  width. Open the menu to see
+  all assistants. A checkmark indicates the current assistant. Use Up,
+  Down, Home or End to move focus, Enter or Space to choose, and Escape
+  to cancel. A dot indicates activity. The menu identifies answering
+  assistants and new replies. A switch recolours the badge; the thread
+  header's 1 px top line stays neutral. The look of an assistant comes
   from `"look": {"icon": ..., "color": "#rrggbb"}` on its `/api/assistants`
   entry when present: an icon of 1-2 letters or one emoji, set as text only,
   and a colour matching `^#[0-9a-fA-F]{6}$`. Anything else falls back to the
   default: the first letter of its name, upper case, and one of 8 palette
-  colours picked by a hash of its id. Text and icons on the colour are black
-  or white, whichever has the higher WCAG contrast. Every glyph in bar 1 and
-  in a tab sits on an untinted colour: bar 1's icon has a ring in the ink,
-  a hovered tab a 1 px ring, a selected tab the card colour. The lowest
-  ratio is 4.58:1 (the bound of the black-or-white rule, reached by
-  `#73785f`); over the 8 palette colours it is 5.14:1 (`#1f7a72`). An
-  assistant that a thread names but `/api/assistants` does not list gets a
-  neutral bar 1: the default surface colour, a `?` icon and its id, with no
-  tab selected. Outside bar 1 the colour appears only as the 3 px line and
-  the selected tab's underline; no body text sits on it.
+  colours picked by a hash of its id. The icon on the badge is black
+  or white, whichever has the higher WCAG contrast. An unlisted assistant
+  gets a neutral badge with a question mark, beside its id. The menu
+  remains available without a checkmark.
 - Reading layout (#12453): bar 2 is the thread header, one line (menu, back
   to the threads screen, title, then New chat and More). More
   holds the Artifacts entry (`/docs`), the state, mode, connection, build label,
@@ -821,7 +820,7 @@ Client side, the page keeps one thread element per assistant (hidden when
 not selected) and a `turnOwner` map from turn id to assistant id, set when
 the owner presses send. The stream URL, the reply bubble and every later
 write resolve through `turnOwner`, never through the assistant on screen. A
-reply for a hidden assistant goes into its hidden thread, its tab marks
+reply for a hidden assistant goes into its hidden thread, the menu marks
 that assistant "new reply", and the status line says where it landed.
 
 ## Inline visualization
@@ -889,6 +888,9 @@ waiting badges per thread and per project.
 transcript reopened after a restart of the server and of a fake console,
 and, under Node, the menu, both views, the filter, opening a thread, "New
 thread" and "branch from here".
+`test_thread_list_browser.py` checks, in WebKit through Playwright, the
+project order by shown title and the texts for a list that is loading,
+failed, out of date or empty.
 `test_transcript.py` checks the recorded work steps and result, the produced
 text and image files and their routes (escapes, symlinks and other
 assistants refused), the attachment route after a restart, and, under Node,
@@ -897,7 +899,7 @@ header, and a saved turn's fold.
 `test_header_projects.py` checks project titles and home folders from a
 fixture registry (joined, unjoined, removed, missing, malformed, never
 written) and on `/api/projects` and `/api/threads`, and, under Node, the
-assistant tabs in bar 1, a switch to the last used thread, an
+assistant menu in bar 1, a switch to the last used thread, an
 untitled thread, an assistant with no thread, and the project labels
 (every registry project in the Projects view, threadless ones too, and no
 path line for `Unsorted`).
@@ -961,12 +963,13 @@ preview or `copy_text` holds tool content.
 
 `test_assistant_bar.py` checks, under Node, the default letter icon and
 palette colour per id, the `look` contract with a hostile icon and colour,
-the black-or-white ink rule against 13 colours, the tab semantics and the
-neutral bar 1 for an assistant missing from the list; it composites each
-bar and tab state's background over 12 colours and checks every glyph at
+the black-or-white ink rule against 13 colours, the menu semantics, the
+neutral badge of an assistant missing from the list and that such an
+assistant's threads stay out of the thread list; it composites each
+bar and menu item's background over 12 colours and checks every glyph at
 4.5:1. In headless Chrome at 2560, 1728, 1440, 820, 768, 390 and 320 px, with a
 stand-in `fetch` of five assistants and IBM Plex Sans inlined in the frame,
-it measures bar 1 and bar 2, the tabs, keyboard focus and a switch, the
+it measures bar 1 and bar 2, the menu, keyboard focus and a switch, the
 gutters, characters per line of an answer and a long owner message,
 a turn streamed, failed and closed early through the page's own stream
 path, a code block at full column, and the page width with a long URL,
@@ -1120,5 +1123,40 @@ the files are written only. No route serves it.
 - `test_layout.py`: composer, drawer, document-picker and reading layout in headless Chrome (skipped without Chrome).
 - `test_stop_browser.py`: the Stop control in headless Chrome (live and mock), plus a Stop that reaches a finished turn (Node).
 - `test_turn_recovery_browser.py`: a reload while a live turn runs, and a reload over a turn never streamed, in headless Chrome.
-- `test_assistant_bar.py`: the assistant bar, tab switch, looks and full-width column (Node; Chrome parts skipped without Chrome).
+- `test_assistant_bar.py`: the assistant bar, dropdown, looks and full-width column (Node; Chrome parts skipped without Chrome).
 - `.run/`: with `--run-dir .run`, the pid file, ledger file and attachments at run time; git-ignored.
+
+## Usage costs
+
+The $ link opens /usage. The page groups model calls by day, Monday-based
+week or calendar month in the browser time zone. Select a period or assistant,
+then expand an assistant to see its threads. The report includes the assistants
+available to this chat server. Each assistant's stores/ask-usage.jsonl records
+one event per model response in the ask loop, including calls between tools.
+The optional TA_ASK_USAGE_LOG remains a separate study log.
+
+The shared pricing table estimates USD at request completion from fresh
+input, output, cache reads and five-minute cache writes. It does not include
+contract discounts, regional adjustments or charges outside the ask loop.
+Unknown rates and missing counts are unpriced. A missing ledger does not
+establish zero spend. Thread titles come from the current chat store. Only
+the thread identifier is available for a thread outside that store.
+Run python3 -m unittest test_usage_report for the offline report tests.
+
+### Dedicated Architect chat
+
+Enable only on the local Architect host. Create an isolated TA instance named
+`architect`, include it in the explicit chat assistant list and set
+`TA_ARCHITECT_ROOT` to the absolute Architect checkout in the chat service.
+The local MCP executable lives at `~/.cargo/bin/trusty-architect-mcp`.
+Set `TA_ARCHITECT_TMUX` if tmux is outside /opt/homebrew/bin.
+
+In Architect, a direct text submission goes to the running tm-architect
+session through the advisory MCP inbox. The assistant checks the exact
+session, reads status, sends only the current question with an opaque thread
+reference, then waits for a reply. No pane input, model handoff, digest,
+attachments, delegated approvals or history replay. A pending reply can be
+checked with `/reply` in the original thread. Stopping the wait does not
+withdraw a delivered message. Delivery receipts are saved in that thread.
+Only local same-origin or authenticated owner requests can start a relay.
+The bridge itself does not call a model or bill an additional TA inference.

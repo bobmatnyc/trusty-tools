@@ -33,6 +33,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import json
+import hashlib
 import os
 import re
 import secrets
@@ -106,6 +107,10 @@ def _parse(stem: str, text: str) -> dict[str, Any]:
     return item
 
 
+def reply_key(question: str, answer: str) -> str:
+    return hashlib.sha256((question + "\0" + answer.rstrip()).encode()).hexdigest()
+
+
 def branch_turns(source: dict[str, Any], from_turn: str, part: str) -> list[dict[str, Any]]:
     """Copies of ``source``'s turns up to and including ``from_turn``; 404 when the thread lacks it.
 
@@ -122,6 +127,7 @@ def branch_turns(source: dict[str, Any], from_turn: str, part: str) -> list[dict
     turns = copy.deepcopy(source["turns"][: ids.index(from_turn) + 1])
     for t in turns:  # #12453 Part F: a branch never holds an actionable request; the reply text is kept
         t.pop("request", None)
+        t.pop("feedback", None)
     if part == "message":
         last = turns[-1]
         turns[-1] = {"turn_id": last["turn_id"], "text": last.get("text", ""), "attachments": last.get("attachments", []),
@@ -330,6 +336,41 @@ class ThreadStore:
                                   "reply": "", "viz": None, "state": "open"})
             self._save(item)
             return self._summary(item)
+
+    def rate(self, tid: str, turn_id: str, rating: str) -> dict[str, str]:
+        """Persist a reversible reaction on a finished reply, never as an owner turn."""
+        if rating not in ("up", "down", "none") or not isinstance(turn_id, str):
+            raise ThreadError(400, "Invalid reply feedback")
+        with self._lock:
+            item = self._copy(tid)
+            turn = _turn(item, turn_id)
+            if turn.get("state") != "done" or not turn.get("reply", "").strip():
+                raise ThreadError(409, "Wait for the reply to finish")
+            if rating != turn.get("feedback", "none"):
+                if rating == "none":
+                    turn.pop("feedback", None)
+                else:
+                    turn["feedback"] = rating
+                self._save(item)
+            return dict(assistant=self.assistant, thread_id=tid, turn_id=turn_id, feedback=rating)
+
+    def ratings(self, tid: str) -> list[tuple[str, bool]]:
+        """Only digests of replies in this thread travel with the next model ask."""
+        with self._lock:
+            result = []
+            for t in reversed(self._get(tid)["turns"]):
+                if t.get("feedback") in ("up", "down") and t.get("state") == "done":
+                    result.append((t.get("reply_key") or reply_key(t["text"], t["reply"]), t["feedback"] == "up"))
+                    if len(result) == 8:
+                        break
+            return result
+
+    def record_architect_receipt(self, tid: str, turn_id: str, mid: str) -> None:
+        """Keep the delivery receipt across disconnects and restarts, scoped to its original thread."""
+        with self._lock:
+            item = self._copy(tid)
+            _turn(item, turn_id).update(architect_receipt=mid, architect_thread=tid)
+            self._save(item)
 
     def finish_turn(self, tid: Any, turn_id: str, reply: str, name: Optional[str],
                     state: str = "done", **extra: Any) -> None:

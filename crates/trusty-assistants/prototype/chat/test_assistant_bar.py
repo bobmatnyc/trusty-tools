@@ -1,20 +1,20 @@
-"""Assistant bar, tab switch and full-width chat (#12453, MB183c).
+"""Assistant bar, menu switch and full-width chat (#12453, MB183c).
 
 Why: the owner asked for the selected assistant as the topmost, full-width
-bar in that assistant's colour, a switch with more weight than a dropdown,
+bar in that assistant's colour, a centered dropdown like the iPhone app,
 the thread as the second header, and a chat that spans the window with slight
 gutters.
 What: ``LookTests`` runs the page script under Node (the stand-in DOM of
 ``test_threads_client.py``) and checks the default letter icon and palette
 colour, the ``look`` contract with hostile input, the black-or-white ink rule,
-the tab semantics and the neutral bar 1 of an unlisted assistant.
+the menu semantics and the neutral bar 1 of an unlisted assistant.
 ``RuleTests`` checks the declared transition and its reduced-motion rule.
-``ContrastTests`` composites each bar and tab state's background from the
+``ContrastTests`` composites each bar and menu item state's background from the
 page's CSS and checks every glyph at 4.5:1. ``BarBrowserTests`` loads the
 page into ``srcdoc`` iframes 2560, 1728, 1440, 820, 768, 390 and 320 px wide in
 headless Chrome, with a stand-in ``fetch`` that lists five assistants and
 opens a thread holding a long owner message, a long answer with a code block
-and a table, and measures bar 1, bar 2, the tabs, a switch, the column,
+and a table, and measures bar 1, bar 2, the menu, a switch, the column,
 characters per line (streaming, failed, closed and rendered) and the page
 width.
 Limits: the served fonts do not load in the frame (cross-origin), so IBM
@@ -95,9 +95,9 @@ const all = [];
 const walk = (n) => { all.push(n); (n.children || []).forEach(walk); };
 const snap = () => ({
   chrome: byId.chrome.style.cssText, bar_icon: byId["ab-icon"].textContent, bar_name: byId["ab-name"].textContent,
-  labelled_by: byId.events.attrs["aria-labelledby"],
-  tabs: strip.children.map((t) => ({ aid: t.dataset.aid, tag: t.tagName, id: t.id, role: t.attrs.role, selected: t.attrs["aria-selected"],
-    controls: t.attrs["aria-controls"], tabindex: t.tabIndex, icon: part(t, "ab-icon").textContent,
+  expanded: byId["ab-current"].attrs["aria-expanded"],
+  tabs: strip.children.map((t) => ({ aid: t.dataset.aid, tag: t.tagName, id: t.id, role: t.attrs.role, selected: t.attrs["aria-checked"],
+    tabindex: t.tabIndex, icon: part(t, "ab-icon").textContent,
     icon_hidden: part(t, "ab-icon").attrs["aria-hidden"], label: part(t, "ab-label").textContent, css: t.style.cssText })) });
 (async () => {
   new Function(code)();
@@ -112,16 +112,26 @@ const snap = () => ({
 """
 
 
-# #12453: /api/threads lists a thread of "late", an assistant missing from /api/assistants; the owner opens
-# it from All threads while Mock A is selected.
+# #12453: "late" is an assistant missing from /api/assistants. The server's list may still name one of its
+# threads; the page never shows it. Mode "race": a reload drew late's saved thread, the owner pressed New chat,
+# and the assistant list, now without late, arrives before the answer to that press.
 STALE_NODE = BASE_HARNESS[: BASE_HARNESS.index("const calls = [];")] + r"""
 const ASSISTANTS = JSON.parse(process.argv[3]);
 const LATE = { id: "thr_" + "7".repeat(16), assistant: "late", name: "late plan", name_source: "model", project: "notes",
   project_source: "root", parent: null, created: 1, updated: 2, turn_count: 0 };
-global.fetch = async (url) => {
+const race = process.argv[4] === "race";
+let answerNew = null;
+if (race) global.sessionStorage = { setItem() {}, getItem: (k) => (k !== "trusty.chat.session.v1" ? null : JSON.stringify([
+  ["selected", { aid: "late", tid: LATE.id }], ["assistants", [{ id: "late", name: "Late One" }]],
+  ["/api/assistants/late/threads/" + LATE.id, { ...LATE, turns: [] }]])) };
+global.fetch = async (url, opts) => {
   let body = { roots: [], turns: [] };
+  if (opts && opts.method === "POST" && url === "/api/assistants/late/threads") {
+    await new Promise((r) => { answerNew = r; });
+    return { ok: true, status: 200, json: async () => ({ ...LATE, name: "New thread", name_source: "new" }) };
+  }
   if (url === "/api/assistants") body = { mode: "console", backend: "fixture", default: ASSISTANTS[0].id, assistants: ASSISTANTS };
-  else if (url === "/api/threads") body = { threads: [LATE], assistants: ["late"], projects: [] };
+  else if (url.startsWith("/api/threads?assistant=")) body = { threads: [LATE], assistants: ["late"], projects: [] };
   else if (url.startsWith("/api/threads")) body = { threads: [], assistants: [] };
   else if (url === "/api/assistants/late/threads/" + LATE.id) body = { ...LATE, turns: [] };
   return { ok: true, status: 200, json: async () => body };
@@ -129,10 +139,20 @@ global.fetch = async (url) => {
 const tick = () => new Promise((r) => setTimeout(r, 30));
 const strip = document.getElementById("assistant");
 const snap = () => ({ chrome: byId.chrome.style.cssText, bar_icon: byId["ab-icon"].textContent, bar_name: byId["ab-name"].textContent,
-  labelled_by: byId.events.attrs["aria-labelledby"], selected: strip.children.map((t) => t.attrs["aria-selected"]),
+  expanded: byId["ab-current"].attrs["aria-expanded"], selected: strip.children.map((t) => t.attrs["aria-checked"]),
   tabindex: strip.children.map((t) => t.tabIndex), tab_ids: strip.children.map((t) => t.id) });
+// The stand-in DOM's remove() does nothing; the menu's items need the real one here.
+strip.append = (x) => { strip.children.push(x); x.remove = () => strip.children.splice(strip.children.indexOf(x), 1); };
 (async () => {
   new Function(code)();
+  if (race) {
+    const out = { restored: snap() };
+    byId["new-btn"].onclick(); await tick(); await tick();
+    out.load = snap();
+    answerNew(); await tick();
+    out.opened = snap();
+    console.log(JSON.stringify(out)); return;
+  }
   await tick(); await tick();
   const out = { load: snap() };
   byId["menu-btn"].onclick(); await tick();
@@ -140,19 +160,18 @@ const snap = () => ({ chrome: byId.chrome.style.cssText, bar_icon: byId["ab-icon
   let row = null;
   const find = (n) => { if (n.dataset && n.dataset.threadId === LATE.id) row = n; (n.children || []).forEach(find); };
   find(byId["threads-list"]);
-  if (!row) throw new Error("no row for the late thread");
-  row.onclick(); await tick(); await tick();
+  out.foreignVisible = !!row;
   out.opened = snap();
   console.log(JSON.stringify(out));
 })().catch((e) => { console.error(e); process.exit(1); });
 """
 
 
-def run_node(assistants: list[dict[str, Any]], harness: str = NODE) -> dict[str, Any]:
+def run_node(assistants: list[dict[str, Any]], harness: str = NODE, mode: str = "") -> dict[str, Any]:
     with tempfile.TemporaryDirectory() as d:
         script = Path(d) / "harness.js"
         script.write_text(harness, encoding="utf-8")
-        run = subprocess.run(["node", str(script), str(PAGE), json.dumps(assistants)],
+        run = subprocess.run(["node", str(script), str(PAGE), json.dumps(assistants), mode],
                              capture_output=True, text=True, timeout=60, check=False)
     if run.returncode != 0:
         raise AssertionError(run.stderr)
@@ -205,40 +224,50 @@ class LookTests(unittest.TestCase):
             self.assertGreaterEqual(ratio(color, ink), ratio(color, other), f"{color}: the lower-contrast ink")
             self.assertGreaterEqual(ratio(color, ink), 4.5, f"{color} on {ink}")
 
-    def test_tabs_carry_tab_semantics_and_a_switch_moves_bar_one(self) -> None:
+    def test_choices_carry_menu_semantics_and_a_switch_moves_bar_one(self) -> None:
         got = run_node(self.fixture())
         load, sw = got["load"], got["switched"]
         for t in load["tabs"]:
-            self.assertEqual((t["tag"], t["role"], t["controls"], t["icon_hidden"]), ("button", "tab", "events", "true"))
-        self.assertEqual([(t["selected"], t["tabindex"]) for t in load["tabs"]], [("true", 0)] + [("false", -1)] * 4)
+            self.assertEqual((t["tag"], t["role"], t["icon_hidden"]), ("button", "menuitemradio", "true"))
+        self.assertEqual([(t["selected"], t["tabindex"]) for t in load["tabs"]], [("true", -1)] + [("false", -1)] * 4)
         self.assertEqual([t["label"] for t in load["tabs"]], [n for _, n in FIXTURE])
-        self.assertEqual((load["bar_icon"], load["bar_name"], load["labelled_by"]), ("M", "Mock A", "ab-tab-mock-a"))
+        self.assertEqual((load["bar_icon"], load["bar_name"]), ("M", "Mock A"))
         self.assertEqual([t["selected"] for t in sw["tabs"]], ["false", "true", "false", "false", "false"])
-        self.assertEqual((sw["bar_icon"], sw["bar_name"], sw["labelled_by"]), ("M", "Mock B", "ab-tab-mock-b"))
+        self.assertEqual((sw["bar_icon"], sw["bar_name"]), ("M", "Mock B"))
+        self.assertEqual(sw["expanded"], "false")
         self.assertEqual(css_vars(sw["chrome"])["--ta-color"], palette()[slot("mock-b")])
         self.assertNotEqual(load["chrome"], sw["chrome"], "a switch must recolour bar 1")
 
-    def test_an_assistant_missing_from_the_list_gets_a_neutral_bar_one(self) -> None:
+    def test_an_unlisted_assistant_cannot_replace_the_current_assistant(self) -> None:
         # #12453: bar 1 never shows an assistant other than the current one.
         got = run_node(self.fixture(), STALE_NODE)
         load, opened = got["load"], got["opened"]
         self.assertEqual(load["bar_name"], "Mock A")
+        self.assertFalse(got["foreignVisible"])
+        self.assertEqual(opened, load)
+        self.assertIn('id="events" role="region" aria-labelledby="ab-name"', PAGE.read_text())
+        self.assertIn('aria-controls="assistant" aria-expanded="false"', PAGE.read_text())
+        self.assertEqual(opened["tabindex"], [-1] * len(FIXTURE), "menu items must not be in the tab order")
+
+    def test_an_assistant_missing_from_the_list_gets_a_neutral_bar_one(self) -> None:
+        # #12453: New chat pressed on a restored assistant that the server no longer lists.
+        got = run_node(self.fixture(), STALE_NODE, "race")
+        self.assertEqual((got["restored"]["bar_name"], got["load"]["bar_name"]), ("Late One", "Mock A"))
+        opened = got["opened"]
         self.assertEqual((opened["bar_name"], opened["bar_icon"]), ("late", "?"), "bar 1 kept the previous assistant")
         self.assertNotIn("--ta-color", opened["chrome"], "bar 1 kept an assistant colour")
-        self.assertEqual(opened["selected"], ["false"] * len(FIXTURE), "a tab is marked selected")
-        self.assertEqual(opened["labelled_by"], "ab-name")
-        self.assertNotIn(opened["labelled_by"], opened["tab_ids"])
-        self.assertEqual(opened["tabindex"], [0] + [-1] * (len(FIXTURE) - 1), "the tab list lost its tab stop")
+        self.assertEqual(opened["selected"], ["false"] * len(FIXTURE), "a menu item is marked selected")
+        self.assertEqual(opened["tabindex"], [-1] * len(FIXTURE), "menu items must not be in the tab order")
 
 
 class RuleTests(unittest.TestCase):
     def test_a_switch_recolours_in_about_200ms_and_reduced_motion_stops_it(self) -> None:
         style = PAGE.read_text(encoding="utf-8").split("<style>", 1)[1].split("</style>", 1)[0]
-        for sel in (r"#assistant-bar \{", r"\nheader \{", r"\.ab-tab \{"):
+        for sel in (r"#assistant-bar \{", r"\nheader \{", r"\.ab-item \{"):
             rule = re.search(sel + r"([^}]*)\}", style).group(1)
             self.assertRegex(rule, r"transition:[^;]*\.2s", sel)
         reduced = re.search(r"@media \(prefers-reduced-motion: reduce\) \{([^}]*)\{ transition: none; \}", style).group(1)
-        for sel in ("#assistant-bar", "header", ".ab-tab"):
+        for sel in ("#assistant-bar", "header", ".ab-item"):
             self.assertIn(sel, reduced)
 
 
@@ -288,7 +317,7 @@ class ContrastTests(unittest.TestCase):
     def theme(self, dark: bool) -> dict[str, str]:
         css = TOKENS.read_text(encoding="utf-8")
         block = css.split("[data-theme='dark']", 1)[1] if dark else css.split(":root {", 1)[1]
-        return {k: v.strip() for k, v in css_vars(block.split("}", 1)[0]).items() if k in ("--trusty-card-bg", "--trusty-text-primary")}
+        return {k: v.strip() for k, v in css_vars(block.split("}", 1)[0]).items() if k in ("--trusty-card-bg", "--trusty-text-primary", "--trusty-content-bg")}
 
     def glyphs(self, colour: str, dark: bool) -> dict[str, float]:
         ink = ink_on(colour)
@@ -298,22 +327,22 @@ class ContrastTests(unittest.TestCase):
         out = {"bar name": ratio(bar_ink, bar)}
         icon_ink = self.ink("#ab-current .ab-icon", bar_ink, {**env, "currentColor": bar_ink})
         out["bar icon"] = ratio(icon_ink, self.paint(self.decl("#ab-current .ab-icon", "background"), bar, {**env, "currentColor": bar_ink}))
-        tab_ink = self.ink(".ab-tab", bar_ink, env)
-        rest = self.paint(self.decl(".ab-tab", "background"), bar, {**env, "currentColor": tab_ink})
+        tab_ink = self.ink(".ab-item", self.ink("#assistant", bar_ink, env), env)
+        rest = self.paint(self.decl(".ab-item", "background"), self.paint(self.decl("#assistant", "background"), bar, env), {**env, "currentColor": tab_ink})
         out["tab label, rest"] = ratio(tab_ink, rest)
-        for state, sel in (("hover", ".ab-tab:hover"), ("focus", ".ab-tab:focus-visible")):
+        for state, sel in (("hover", ".ab-item:hover"), ("focus", ".ab-item:focus-visible")):
             ink_s = self.ink(sel, tab_ink, {**env, "currentColor": tab_ink})
             out[f"tab label, {state}"] = ratio(ink_s, self.paint(self.decl(sel, "background"), rest, {**env, "currentColor": ink_s}))
-        sel_rule = '.ab-tab[aria-selected="true"]'
+        sel_rule = '.ab-item[aria-checked="true"]'
         sel_ink = self.ink(sel_rule, tab_ink, env)
         sel_bg = self.paint(self.decl(sel_rule, "background"), rest, env)
         out["tab label, selected"] = ratio(sel_ink, sel_bg)
         # hover on the selected tab: the later of the two rules sets the background (same specificity)
-        hover_later = self.style.index(".ab-tab:hover {") > self.style.index(sel_rule + " {")
-        hover_sel = self.paint(self.decl(".ab-tab:hover", "background"), sel_bg, {**env, "currentColor": sel_ink}) if hover_later else sel_bg
+        hover_later = self.style.index(".ab-item:hover {") > self.style.index(sel_rule + " {")
+        hover_sel = self.paint(self.decl(".ab-item:hover", "background"), sel_bg, {**env, "currentColor": sel_ink}) if hover_later else sel_bg
         out["tab label, selected hover"] = ratio(sel_ink, hover_sel)
-        tab_icon_bg = self.paint(self.decl(".ab-tab .ab-icon", "background"), rest, env)
-        out["tab icon"] = ratio(self.ink(".ab-tab .ab-icon", tab_ink, env), tab_icon_bg)
+        tab_icon_bg = self.paint(self.decl(".ab-item .ab-icon", "background"), rest, env)
+        out["tab icon"] = ratio(self.ink(".ab-item .ab-icon", tab_ink, env), tab_icon_bg)
         return out
 
     def test_every_bar_and_tab_glyph_has_4_5_to_1_on_its_painted_background(self) -> None:
@@ -365,7 +394,7 @@ STUB = r"""
   window.EventSource = function () { this.l = {}; this.addEventListener = (k, f) => { this.l[k] = f; }; this.close = () => {}; window.__streams.push(this); };
   addEventListener("load", () => setTimeout(() => {
     if (THEME) document.documentElement.dataset.theme = THEME;
-    if (PICK) document.querySelector('[role="tab"][data-aid="' + PICK + '"]').click();
+    if (PICK) document.querySelector('[role="menuitemradio"][data-aid="' + PICK + '"]').click();
   }, 400));
 })();
 """
@@ -437,21 +466,21 @@ async function stream(id) {
 function measure(id) {
   const d = document.getElementById(id).contentDocument, w = d.defaultView, cs = (el) => w.getComputedStyle(el), $ = (x) => d.getElementById(x);
   const bar = $("assistant-bar"), hdr = d.querySelector("header"), th = d.querySelector(".thread:not([hidden])");
-  const tabs = [...d.querySelectorAll('#assistant [role="tab"]')];
+  const tabs = [...d.querySelectorAll('#assistant [role="menuitemradio"]')];
   const p = th.querySelector(".ev.assistant .bubble > p"), ob = th.querySelector(".ev.owner .bubble"), viz = th.querySelector(".viz");
   const ps = [...th.querySelectorAll(".ev.assistant .bubble > p")], code = th.querySelector(".ev.assistant .bubble > .rblock");
   return { inner: w.innerWidth, page_scroll_w: d.documentElement.scrollWidth,
     font: { plex: d.fonts.check("17px 'IBM Plex Sans'"), faces: [...d.fonts].filter((f) => f.family.includes("Plex Sans")).map((f) => f.status),
       family: cs(p).fontFamily },
     top_el: (d.elementFromPoint(4, 4) || {}).closest ? !!d.elementFromPoint(4, 4).closest("#assistant-bar") : false,
-    bar: box(bar), bar_bg: cs(bar).backgroundColor, bar_ink: cs($("ab-name")).color, bar_icon: $("ab-icon").textContent,
+    bar: box(bar), badge_bg: cs($("ab-icon")).backgroundColor, bar_bg: cs(bar).backgroundColor, bar_ink: cs($("ab-name")).color, bar_icon: $("ab-icon").textContent,
     bar_name: $("ab-name").textContent, bar_transition: cs(bar).transitionDuration,
     header: box(hdr), header_line: [cs(hdr).borderTopWidth, cs(hdr).borderTopColor], header_has_switch: !!hdr.querySelector("#assistant"),
     title: $("thread-title").textContent, sub: $("thread-sub").textContent, project: box($("hdr-project")), new_btn: box($("new-btn")), more_btn: box($("more-btn")),
-    tabs: tabs.map((t) => ({ aid: t.dataset.aid, selected: t.getAttribute("aria-selected"), icon: t.querySelector(".ab-icon").textContent,
+    tabs: tabs.map((t) => ({ aid: t.dataset.aid, selected: t.getAttribute("aria-checked"), icon: t.querySelector(".ab-icon").textContent,
       label: t.querySelector(".ab-label").textContent, label_w: t.querySelector(".ab-label").getBoundingClientRect().width,
       shadow: cs(t).boxShadow, bg: cs(t).backgroundColor })),
-    strip: box($("assistant")), side: parseFloat(cs($("events")).paddingLeft), thread: box(th),
+    strip: box($("ab-current")), closed: $("assistant").hidden, side: parseFloat(cs($("events")).paddingLeft), thread: box(th),
     events_scroll: { sw: $("events").scrollWidth, cw: $("events").clientWidth },
     para: { box: box(p), max: cs(p).maxWidth, lines: lines(p), all: ps.flatMap(lines), size: cs(p).fontSize, align: cs(p).textAlign },
     owner: { box: box(ob), lines: lines(ob) }, code: code ? box(code) : null, viz: viz ? box(viz) : null, compose: box($("compose-box")),
@@ -460,16 +489,20 @@ function measure(id) {
 }
 async function keyboard(id) {
   const d = document.getElementById(id).contentDocument, w = d.defaultView;
-  const tabs = () => [...d.querySelectorAll('#assistant [role="tab"]')], sel = () => tabs().find((t) => t.getAttribute("aria-selected") === "true");
-  const start = sel(); start.focus();
+  const tabs = () => [...d.querySelectorAll('#assistant [role="menuitemradio"]')], sel = () => tabs().find((t) => t.getAttribute("aria-checked") === "true");
+  const button = d.getElementById("ab-current"), start = sel();
+  button.click();
+  if (d.activeElement !== start) throw Error("Current assistant must receive focus");
   const key = (k) => d.activeElement.dispatchEvent(new w.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
-  key("ArrowRight"); const right = d.activeElement.dataset.aid;
+  key("ArrowDown"); const right = d.activeElement.dataset.aid;
   key("End"); const end = d.activeElement.dataset.aid;
-  key("ArrowRight"); const wrap = d.activeElement.dataset.aid;
+  key("ArrowDown"); const wrap = d.activeElement.dataset.aid;
   const still = sel().dataset.aid;
-  d.activeElement.click(); await sleep(300);
-  return { start: start.dataset.aid, right, end, wrap, still, after: sel().dataset.aid, focus: d.activeElement.dataset.aid,
-    tabindex: tabs().map((t) => t.tabIndex), bar_bg: w.getComputedStyle(d.getElementById("assistant-bar")).backgroundColor,
+  key("Escape");
+  if (!d.getElementById("assistant").hidden || d.activeElement !== button) throw Error("Escape did not dismiss");
+  button.click(); key("Home"); d.activeElement.click(); await sleep(300);
+  return { start: start.dataset.aid, right, end, wrap, still, after: sel().dataset.aid, focus: d.activeElement.id, closed: d.getElementById("assistant").hidden,
+    tabindex: tabs().map((t) => t.tabIndex), badge_bg: w.getComputedStyle(d.getElementById("ab-icon")).backgroundColor, bar_bg: w.getComputedStyle(d.getElementById("assistant-bar")).backgroundColor,
     line: w.getComputedStyle(d.querySelector("header")).borderTopColor };
 }
 addEventListener("load", async () => {
@@ -515,7 +548,7 @@ class BarBrowserTests(MockCase):
                         "pill": max(self.got[k]["owner"]["lines"]), "pill_first": self.got[k]["owner"]["lines"][0]} for k in WIDTHS}
         print("\nchars per line:", json.dumps(per_line), file=sys.stderr)
 
-    def test_bar_one_is_first_full_width_44px_in_the_assistant_colour(self) -> None:
+    def test_bar_one_is_first_full_width_44px_with_coloured_badge(self) -> None:
         uat = palette()[slot("uat")]
         for k, g in self.got.items():
             if k not in WIDTHS:
@@ -523,17 +556,18 @@ class BarBrowserTests(MockCase):
             self.assertTrue(g["top_el"], f"{k}: bar 1 is not the first element")
             self.assertEqual((g["bar"]["top"], g["bar"]["left"], g["bar"]["w"]), (0, 0, g["inner"]), k)
             self.assertTrue(40 <= g["bar"]["h"] <= 48, f"{k}: bar 1 is {g['bar']['h']} px high")
-            self.assertEqual(g["bar_bg"], rgb(uat), k)
-            self.assertEqual(g["bar_ink"], "rgb(255, 255, 255)", k)
+            self.assertEqual(g["badge_bg"], rgb(uat), k)
+            self.assertEqual(g["bar_bg"], rgb("#f5efe7"), k)
+            self.assertEqual(g["bar_ink"], rgb("#2b1c12"), k)
             self.assertEqual((g["bar_icon"], g["bar_name"]), ("U", "uat helper"), k)
             self.assertEqual(g["bar_transition"], "0s", f"{k}: reduced motion keeps a transition")
 
-    def test_bar_two_is_the_thread_header_with_a_3px_line_and_no_switch(self) -> None:
+    def test_bar_two_is_the_thread_header_with_a_neutral_line_and_no_switch(self) -> None:
         uat = palette()[slot("uat")]
         for k in WIDTHS:
             g = self.got[k]
             self.assertLessEqual(abs(g["header"]["top"] - g["bar"]["bottom"]), 0.5, f"{k}: bar 2 is not under bar 1")
-            self.assertEqual(g["header_line"], ["3px", rgb(uat)], k)
+            self.assertEqual(g["header_line"], ["1px", rgb("#d8c9b4")], k)
             self.assertFalse(g["header_has_switch"], k)
             self.assertEqual(g["title"], "Week plan for uat", k)
             self.assertIn("notes", g["sub"], k)
@@ -542,31 +576,33 @@ class BarBrowserTests(MockCase):
             self.assertTrue(g["update_hidden"], k)
             self.assertEqual(g["bubble_bg"], ["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)"], f"{k}: body text on a colour")
 
-    def test_one_tab_per_assistant_icon_only_at_820_and_no_page_scroll_down_to_320(self) -> None:
+    def test_centered_menu_without_page_scroll_down_to_320(self) -> None:
         for k in WIDTHS:
             g = self.got[k]
             self.assertEqual([t["aid"] for t in g["tabs"]], [a for a, _ in FIXTURE], k)
             self.assertEqual([t["selected"] for t in g["tabs"]], ["false", "false", "true", "false", "false"], k)
             self.assertEqual([t["label"] for t in g["tabs"]], [n for _, n in FIXTURE], f"{k}: a tab lost its accessible name")
             self.assertTrue(all(t["icon"] for t in g["tabs"]), k)
-            narrow = g["inner"] <= 820
-            self.assertTrue(all((t["label_w"] <= 1) == narrow for t in g["tabs"]), f"{k}: tab names {'shown' if narrow else 'hidden'}")
+            self.assertTrue(g["closed"])
+            self.assertTrue(all(t["label_w"] == 0 for t in g["tabs"]))
+            self.assertAlmostEqual(g["strip"]["left"] + g["strip"]["w"] / 2, g["inner"] / 2, delta=1)
             self.assertLessEqual(g["page_scroll_w"], g["inner"], f"{k}: the page scrolls sideways")
             # #13125: the transcript pane itself must not scroll sideways (long URL, code line, table).
             es = g["events_scroll"]
             self.assertLessEqual(es["sw"], es["cw"], f"{k}: #events scrolls sideways: {es}")
             self.assertLessEqual(g["strip"]["right"], g["inner"], f"{k}: the strip leaves the window")
-            sel = next(t for t in g["tabs"] if t["selected"] == "true")
-            self.assertIn(rgb(palette()[slot("uat")]), sel["shadow"], f"{k}: no selected-tab mark in the assistant colour")
+            self.assertIn('.ab-item[aria-checked="true"]::after', PAGE.read_text())
 
-    def test_keyboard_moves_focus_along_the_tabs_and_activation_switches(self) -> None:
+    def test_keyboard_moves_focus_along_the_choices_and_activation_switches(self) -> None:
         k = self.got["keys"]
         self.assertNotIn("error", k)
         self.assertEqual((k["start"], k["right"], k["end"], k["wrap"], k["still"]), ("uat", "other", "empty", "mock-a", "uat"))
-        self.assertEqual((k["after"], k["focus"]), ("mock-a", "mock-a"), "activation must switch and keep focus on the tab")
-        self.assertEqual(k["tabindex"], [0, -1, -1, -1, -1])
+        self.assertEqual((k["after"], k["focus"]), ("mock-a", "ab-current"), "activation must return focus to the button")
+        self.assertTrue(k["closed"])
+        self.assertEqual(k["tabindex"], [-1] * 5)
         color = rgb(palette()[slot("mock-a")])
-        self.assertEqual((k["bar_bg"], k["line"]), (color, color), "a switch must recolour bar 1 and the line")
+        self.assertEqual(k["badge_bg"], color)
+        self.assertEqual((k["bar_bg"], k["line"]), (rgb("#f5efe7"), rgb("#d8c9b4")))
 
     def test_the_column_spans_the_window_less_the_gutters_24px_on_phones_to_32px(self) -> None:
         # #13125: --gutter is clamp(24px, 7vw, 32px): 24 px at 320, 27.3 px at 390, 32 px from about 457 px up.

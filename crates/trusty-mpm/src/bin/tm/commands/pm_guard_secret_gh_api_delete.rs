@@ -21,6 +21,7 @@
 use super::is_redirect_shaped;
 use crate::commands::pm_guard_bash::{segment_substitution_spans, split_shell_segments, tokenize};
 use crate::commands::pm_guard_secret_read::command_basename;
+use crate::commands::pm_guard_work_budget::spend;
 use plain::{flags_only, one_plain_command};
 use rebound::{Rebinds, rebound_call_deletes};
 
@@ -224,6 +225,21 @@ fn argv_deletes_a_secret(
             .any(|(at, w)| possibly_named(w, "curl") && curl_deletes_a_secret(&argv[at + 1..]))
 }
 
+/// Whether `gh <rest>`, `gh api <rest>` or `curl <rest>` is a call the guard
+/// must refuse, the calls `rest` itself holds aside.
+fn fronted_call_deletes(rest: &[String], secrets_named: bool, depth: usize) -> bool {
+    let sub_tail = |sub| {
+        let (word, tail) = rest.split_first()?;
+        possibly_sub(word, sub).then_some((word.as_str(), tail))
+    };
+    spend(4 * rest.len());
+    sub_tail("api").is_some_and(|(_, tail)| gh_api_deletes(tail, secrets_named, true))
+        || sub_tail("secret").is_some_and(|(sub, tail)| secret_subcommand_deletes(sub, tail))
+        || sub_tail("alias").is_some_and(|(sub, tail)| alias_defines_a_delete(sub, tail, depth))
+        || gh_api_deletes(rest, secrets_named, true)
+        || curl_deletes_a_secret(rest)
+}
+
 /// Whether an unlexable segment starts a `gh api|secret|alias` or `curl` call,
 /// read with quotes and backslashes both removed and turned into spaces.
 /// #9001: a word the shell rewrites (`$C$R`, `c?rl`) counts as `curl` when
@@ -283,7 +299,11 @@ fn gh_calls<'a>(
         .enumerate()
         .filter(move |(at, _)| !(plain && *at > 0 && flags_only(&argv[at + 2..])))
         .filter(move |(_, w)| possibly_named(&w[0], "gh") && possibly_sub(&w[1], sub))
-        .map(move |(at, w)| (w[1].as_str(), &argv[at + 2..]))
+        .map(move |(at, w)| {
+            // A pair at every word re-reads the rest of the argv.
+            spend(4 * (argv.len() - at));
+            (w[1].as_str(), &argv[at + 2..])
+        })
 }
 
 /// Whether a program word could run `name`: by basename, or a word the shell
@@ -453,16 +473,17 @@ fn expansion_deletes(expansion: &str, shell: bool, depth: usize) -> bool {
 /// rewrites). Another option's value that lands among the URLs is harmless:
 /// it names no `secrets` word.
 fn curl_deletes_a_secret(tail: &[String]) -> bool {
+    spend(4 * tail.len());
     let mut methods = Vec::new();
     let mut urls = Vec::new();
     let mut i = 0;
     while let Some(tok) = tail.get(i) {
         i += 1;
-        let mut take = |joined: Option<&'_ str>| match joined {
-            Some(v) => v.to_string(),
+        let mut take = |joined| match joined {
+            Some(v) => v,
             None => {
                 i += 1;
-                tail.get(i - 1).cloned().unwrap_or_default()
+                tail.get(i - 1).map_or("", String::as_str)
             }
         };
         if let Some(long) = tok.strip_prefix("--") {
@@ -487,10 +508,9 @@ fn curl_deletes_a_secret(tail: &[String]) -> bool {
                 }
             }
         } else {
-            urls.push(tok.clone());
+            urls.push(tok.as_str());
         }
     }
-    let methods: Vec<&str> = methods.iter().map(String::as_str).collect();
     maybe_delete(&methods)
         && (urls.is_empty()
             || urls

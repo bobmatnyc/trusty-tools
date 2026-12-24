@@ -27,6 +27,8 @@
 //!   daemon member is probed over HTTP, launchd-supervised or process-managed;
 //!   only a non-daemon ([`ManageStrategy::None`]) is `Unprobeable`.
 //! - [`spawn_member_json`]: spawn `<binary> <verb> --json` and return parsed JSON.
+//! - [`VerbUnsupported`]: the typed error for a member whose CLI has no
+//!   `<verb> --json` (#13764).
 //! - [`validate_version_envelope`]: the DOC-1 conformance check used by
 //!   `doctor --self-check` (asserts `contract_version` + `verbs[]`).
 //!
@@ -75,8 +77,39 @@ pub(super) fn resolve_binary_path(binary: &str) -> Option<PathBuf> {
     if let Ok(p) = which::which(binary) {
         return Some(p);
     }
-    let candidate = crate::download::default_install_dir()?.join(binary);
+    installed_executable(&crate::download::default_install_dir()?, binary)
+}
+
+/// [`resolve_binary_path`]'s install-directory half: `<dir>/<binary>` when it
+/// is an executable file.
+///
+/// Why (#13842): `tctl uninstall`'s final check reads the same rule over an
+/// injected install directory.
+/// Test: `uninstall_tests::final_check_names_a_dangling_symlink_or_a_directory_13842`.
+pub(crate) fn installed_executable(dir: &Path, binary: &str) -> Option<PathBuf> {
+    let candidate = dir.join(binary);
     is_executable(&candidate).then_some(candidate)
+}
+
+/// Whether `binary` is confirmed to be nowhere on this host.
+///
+/// Why (#13859): `tctl config` ignores an absent internal member. A lookup that
+/// answers "not found" for a broken file or an unreadable directory would hide
+/// a real failure, so only a "no such entry" answer counts.
+/// What: `true` when every `PATH` directory and the default install directory
+/// answer "not found" for `binary`. Any entry, executable or not, and any other
+/// read error give `false`.
+/// Test: `bare_config_ignores_an_absent_internal_member_13859`,
+/// `an_internal_member_not_confirmed_absent_still_fails_13859`.
+pub(super) fn is_confirmed_absent(binary: &str) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .chain(crate::download::default_install_dir())
+        .all(|dir| match std::fs::symlink_metadata(dir.join(binary)) {
+            Ok(_) => false,
+            Err(e) => matches!(e.kind(), NotFound | NotADirectory),
+        })
 }
 
 /// Coarse health verdict string vocabulary used across the rollup commands.
@@ -99,6 +132,8 @@ pub mod health_str {
     pub const NOT_INSTALLED: &str = "not_installed";
     /// Daemon health is not probeable via the standard contract (e.g. mpm).
     pub const UNKNOWN: &str = "unknown";
+    /// #14016: not checked, because the check cannot run on this host.
+    pub const SKIPPED: &str = "skipped";
 }
 
 /// Map a [`MemberHealth`] to the rollup commands' coarse string.
@@ -229,6 +264,58 @@ pub fn probe_member_health(binary: &str, manage: ManageStrategy) -> ProbeOutcome
 // #12484: shared with the `self_check_probe` `--version` probe.
 pub(crate) const VERB_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// The member's argument parser refused `<verb> --json`: it has no such verb.
+///
+/// Why (#13764): `tctl config` skips a member that lacks the verb and fails on
+/// every other error, so the two need different types.
+/// What: the error [`spawn_json_at_path`] returns when `parser_refused_verb`
+/// holds. Its text equals the plain non-zero-exit error.
+/// Test: `tests::only_a_parser_refusal_reads_as_an_unsupported_verb`.
+#[derive(Debug, thiserror::Error)]
+#[error("`{label} {verb} --json` exited with {status}")]
+pub struct VerbUnsupported {
+    label: String,
+    verb: String,
+    status: std::process::ExitStatus,
+}
+
+/// Whether `out` is clap refusing `<label> <verb> --json` before running it.
+///
+/// Why (#13764): exit 2 alone is ambiguous, because a member may use it for a
+/// real failure. Anything this does not recognise stays a failure.
+///
+/// What: true only when all of these hold: exit code 2 (clap's usage code),
+/// empty stdout, the first `error: ` line on stderr is one of the three forms
+/// below, and the `Usage: ` line is for `<label>` itself. The last check stops
+/// a usage error forwarded from some child command reading as the member's own.
+/// - no such verb: `unrecognized subcommand '<verb>'`
+/// - the verb has no `--json`: `unexpected argument '--json' found`
+/// - the verb only groups subcommands: `'<label> <verb>' requires a subcommand
+///   but one was not provided`
+///
+/// Test: `tests::only_a_parser_refusal_reads_as_an_unsupported_verb`.
+fn parser_refused_verb(label: &str, verb: &str, out: &std::process::Output) -> bool {
+    if out.status.code() != Some(2) || !out.stdout.is_empty() {
+        return false;
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let first = |prefix: &str| stderr.lines().find_map(|l| l.strip_prefix(prefix));
+    let (Some(error), Some(usage)) = (first("error: "), first("Usage: ")) else {
+        return false;
+    };
+    let mut usage = usage.split_whitespace();
+    if usage.next() != Some(label) {
+        return false;
+    }
+    if error == format!("unrecognized subcommand '{verb}'") {
+        return true;
+    }
+    // The other two come from inside the verb, so its usage line names it.
+    usage.next() == Some(verb)
+        && (error == "unexpected argument '--json' found"
+            || error == format!("'{label} {verb}' requires a subcommand but one was not provided"))
+}
+
 /// Spawn `<binary> <verb> --json` and return the parsed JSON value.
 ///
 /// Why: `config` and `doctor --self-check` both forward a member's `--json`
@@ -275,6 +362,8 @@ pub fn spawn_member_json(binary: &str, verb: &str) -> anyhow::Result<serde_json:
 /// What: `label` is the name used in error messages (the binary name the caller
 /// asked for, not the resolved path). Returns `Err` when the process fails to
 /// spawn, exceeds [`VERB_TIMEOUT`], exits non-zero, or emits unparseable JSON.
+/// The error downcasts to [`VerbUnsupported`] only when the member's parser
+/// refused the verb.
 ///
 /// Test: `tests::spawn_json_at_path_gives_up_on_a_child_that_never_exits`,
 /// `tests::spawn_json_at_path_parses_a_well_formed_envelope`.
@@ -300,6 +389,15 @@ pub(crate) async fn spawn_json_at_path(
         Ok(Err(e)) => anyhow::bail!("failed to spawn `{label} {verb} --json`: {e}"),
         Ok(Ok(out)) => out,
     };
+    // #13764: a member without the verb is told apart from one that failed.
+    if parser_refused_verb(label, verb, &out) {
+        return Err(VerbUnsupported {
+            label: label.to_owned(),
+            verb: verb.to_owned(),
+            status: out.status,
+        }
+        .into());
+    }
     if !out.status.success() {
         anyhow::bail!("`{label} {verb} --json` exited with {}", out.status);
     }
@@ -612,6 +710,8 @@ mod tests {
             err.to_string().contains("did not answer within"),
             "the error must name the timeout, not a parse failure: {err}"
         );
+        // #13764: a hang is a failure, never a missing verb.
+        assert!(err.downcast_ref::<VerbUnsupported>().is_none());
         assert!(
             elapsed >= VERB_TIMEOUT,
             "the Err must come from the deadline expiring, but it gave up after \
@@ -639,6 +739,51 @@ mod tests {
             .expect("a prompt, well-formed answer must parse");
         assert_eq!(v["contract_version"], 1);
         assert!(validate_version_envelope(&v).conformant);
+    }
+
+    /// Why (#13764): reading a real failure as "no such verb" would hide it.
+    /// What: the three clap refusals match; the same text with another exit
+    /// code, with stdout, or for another command does not, nor does any other
+    /// exit-2 error.
+    /// Test: This is the test.
+    #[cfg(unix)]
+    #[test]
+    fn only_a_parser_refusal_reads_as_an_unsupported_verb() {
+        use std::os::unix::process::ExitStatusExt;
+        let refused = |code: i32, stdout: &str, stderr: &str| {
+            let out = std::process::Output {
+                status: std::process::ExitStatus::from_raw(code << 8),
+                stdout: stdout.as_bytes().to_vec(),
+                stderr: stderr.as_bytes().to_vec(),
+            };
+            parser_refused_verb("m", "config", &out)
+        };
+        let no_json = "error: unexpected argument '--json' found\n\nUsage: m config <COMMAND>\n";
+
+        for stderr in [
+            no_json,
+            "error: unrecognized subcommand 'config'\n\nUsage: m <COMMAND>\n",
+            "error: 'm config' requires a subcommand but one was not provided\n  \
+             [subcommands: get, set]\n\nUsage: m config [OPTIONS] <COMMAND>\n",
+        ] {
+            assert!(refused(2, "", stderr), "{stderr}");
+        }
+
+        assert!(!refused(1, "", no_json), "not clap's usage exit code");
+        assert!(!refused(0, "", no_json), "a success is not a refusal");
+        assert!(!refused(2, "{}", no_json), "the verb produced output");
+        for stderr in [
+            "",
+            "error: cannot read config.toml\n",
+            "error: unexpected argument '--json' found\n",
+            "error: unexpected argument '--json' found\n\nUsage: m status\n",
+            "error: unexpected argument '--json' found\n\nUsage: other config\n",
+            "error: unrecognized subcommand 'load'\n\nUsage: m <COMMAND>\n",
+            "error: cannot read config.toml\nerror: unexpected argument '--json' found\n\n\
+             Usage: m config <COMMAND>\n",
+        ] {
+            assert!(!refused(2, "", stderr), "{stderr}");
+        }
     }
 
     /// Why: A fully-conformant envelope (contract_version + non-empty verbs)

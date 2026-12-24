@@ -200,6 +200,20 @@ class BeginTests(DeviceCase):
         self.assertEqual(msgs[1]["content"][0]["text"], "Two meetings.")
         self.assertNotIn("other", json.dumps(msgs))
 
+    def test_reply_feedback_is_context_only(self):
+        _, first = self.begin()
+        tid = first["thread"]["id"]
+        turn = first["turn_id"]
+        self.assertEqual(self.result(turn, converse("A plan.\nthread-name: Plans"))[0], 200)
+        status, _ = self.call(f"/api/assistants/izzie/threads/{tid}/feedback",
+                              {"turn_id": turn, "feedback": "up"})
+        self.assertEqual(status, 200)
+        _, next_turn = self.begin("Continue.", thread=tid)
+        data = json.loads(base64.b64decode(next_turn["bedrock_request"]["body"]))
+        self.assertIn("oldest first: helpful", data["system"][0]["text"])
+        self.assertEqual([m["role"] for m in data["messages"]], ["user", "assistant", "user"])
+        self.assertNotIn("Feedback on", json.dumps(data["messages"]))
+
     def test_expires_at_is_the_amz_date_plus_300_seconds(self) -> None:
         self.assertEqual(device_turn.expires_at("20261209T235900Z"), "2026-12-10T00:04:00Z")
         self.assertEqual(device_turn.expires_at("20261231T235800Z"), "2027-01-01T00:03:00Z")
@@ -381,6 +395,12 @@ class PartialLineTests(unittest.TestCase):
 
 
 class PromptTests(unittest.TestCase):
+    def test_the_schedule_block_says_an_edit_is_a_new_proposal_and_an_owner_delete(self) -> None:
+        # #13920: the same two sentences as src/ask/prompt.rs `SCHEDULE_BLOCK`.
+        for sentence in ("You cannot change a scheduled task.",
+                         "To edit one, propose a new one and ask the owner to delete the old one."):
+            self.assertIn(sentence, device_prompt.SCHEDULE_BLOCK)
+
     def test_the_time_line_matches_the_rust_format(self) -> None:
         now = dt.datetime(2026, 12, 9, 18, 59, tzinfo=dt.timezone(dt.timedelta(hours=-5)))
         self.assertEqual(device_prompt.time_line(now),

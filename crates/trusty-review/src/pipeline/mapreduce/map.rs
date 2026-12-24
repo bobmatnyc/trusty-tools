@@ -12,7 +12,9 @@
 //! path uses (so `parse_review_response` works unchanged), and collects one
 //! `MapOutcome` per unit.  Failures are fail-OPEN: a failed unit becomes
 //! `MapOutcome::Failed` (its file's review is dropped, recorded in stats) rather
-//! than poisoning the whole review.  A single hunk that alone exceeds the budget
+//! than poisoning the whole review.  A reply that was cut off or did not parse is
+//! `Failed` too (#14133); what it cost and any finding it held travel beside the
+//! outcome in `UnreadReply`.  A single hunk that alone exceeds the budget
 //! (`hunk_oversized`) is the pathological #1639 case — it is failed-closed for
 //! that chunk ONLY.
 //!
@@ -24,14 +26,16 @@ use futures_util::stream::{self, StreamExt};
 use tracing::{debug, warn};
 
 use crate::{
-    llm::{LlmProvider, LlmRequest},
-    models::Verdict,
+    config::ReviewerOutputCaps,
+    llm::{LlmProvider, LlmRequest, LlmResponse, reasoning::ReasoningSetting},
+    models::{Finding, Verdict},
     pipeline::{
-        letter_grade::grade_floor,  // #9310 ruling 50: a chunk's grade floor
-        parser::parse_review_reply, // #9310: tool-call replies parse their input only
+        letter_grade::grade_floor, // #9310 ruling 50: a chunk's grade floor
+        parser::{ParsedReview, parse_review_reply}, // #9310: tool-call replies parse their input only
         prompt::{ReviewContext, ReviewPrMeta, build_review_prompt_with_sections},
         prompt_templates::ReviewerPrompts,
         reply_shape::describe_reply,
+        runner::is_truncated,           // #14133
         verdict_status::judged_verdict, // #9310: a chunk's grade floors its verdict
     },
     voice::VoiceConfig,
@@ -68,8 +72,11 @@ pub struct MapContext<'a> {
     pub voice_config: &'a VoiceConfig,
     /// Whether coverage-gating prompt language is enabled.
     pub coverage_enabled: bool,
-    /// `[models.reviewer].max_tokens` when set (#13226).
-    pub reviewer_max_tokens: Option<u32>,
+    /// Configured reviewer output caps (#13226, #13849).
+    pub reviewer_caps: &'a ReviewerOutputCaps,
+    /// The reviewer's checked reasoning setting (#13849), sent on every
+    /// per-file call and on synthesis; `None` sends none.
+    pub reasoning: Option<ReasoningSetting>,
 }
 
 /// Review every `MapUnit` and return one `MapOutcome` per unit.
@@ -83,7 +90,8 @@ pub struct MapContext<'a> {
 ///     (the #1639 pathological single-hunk-over-cap case; failed-closed for that
 ///     chunk only so it never poisons the rest of the review).
 ///   - other `Review` units → one LLM call; on success `Reviewed`, on transport
-///     error `Failed { hunk_oversized: false }` (fail-open, drop that file).
+///     error `Failed { hunk_oversized: false }` (fail-open, drop that file), and
+///     the same for a reply that was cut off or did not parse (#14133).
 ///
 /// Concurrency is bounded by `concurrency` (mirrors `VERIFY_CONCURRENCY`).
 /// Per-chunk results are returned in COMPLETION order; the reduce stage sorts
@@ -113,6 +121,29 @@ pub(crate) struct GradedChunk {
     pub(crate) floor: Verdict,
     /// #10782: the chunk reply's questions; empty when no reply parsed.
     pub(crate) questions: Vec<String>,
+    /// #14133: set when a reply arrived but does not count as a review of the
+    /// file; `outcome` is then `Failed`.
+    pub(crate) unread: Option<UnreadReply>,
+}
+
+/// What a per-file reply that does not count as a review still carries
+/// (#14133).
+///
+/// Why: the file reads `MapOutcome::Failed`, which holds neither cost nor
+/// findings, yet the call was paid for and a reply that ended at the output
+/// cap can still parse. `MapOutcome` is public, so this travels beside it.
+/// What: the reply's verdict, findings and usage. The verdict may tighten the
+/// review and never approves it (`reduce::reduce_with_unread`).
+/// Test: `mapreduce_unread_replies_still_count_toward_cost`,
+/// `mapreduce_capped_reply_that_parses_keeps_its_finding_and_is_partial`.
+#[derive(Debug, Clone)]
+pub(crate) struct UnreadReply {
+    /// The reply's verdict; `Unknown` when it did not parse.
+    pub(crate) verdict: Verdict,
+    /// Findings read from the reply; empty when it did not parse.
+    pub(crate) findings: Vec<Finding>,
+    /// The call's token and cost usage.
+    pub(crate) tokens: TokenUsage,
 }
 
 /// [`run_map_stage`], pairing each outcome with its chunk's grade floor
@@ -240,7 +271,7 @@ fn plan_unit(unit: &MapUnit, ctx: &MapContext<'_>, extra_sections: &str) -> MapT
                     hunk_oversized: true,
                 });
             }
-            let req = build_review_prompt_with_sections(
+            let mut req = build_review_prompt_with_sections(
                 ctx.prompts,
                 ctx.owner,
                 ctx.repo,
@@ -251,9 +282,10 @@ fn plan_unit(unit: &MapUnit, ctx: &MapContext<'_>, extra_sections: &str) -> MapT
                 ctx.reviewer_model,
                 ctx.voice_config,
                 ctx.coverage_enabled,
-                extra_sections,          // #9197
-                ctx.reviewer_max_tokens, // #13226
+                extra_sections,    // #9197
+                ctx.reviewer_caps, // #13226, #13849
             );
+            req.reasoning = ctx.reasoning; // #13849
             MapTask::Call {
                 file: unit.file.clone(),
                 req: Box::new(req),
@@ -270,7 +302,8 @@ fn plan_unit(unit: &MapUnit, ctx: &MapContext<'_>, extra_sections: &str) -> MapT
 /// What: `Resolved` returns its outcome directly; `Call` issues the LLM request,
 /// parses the response (stamping the unit's file onto file-less findings so
 /// inline anchoring is preserved, and folding the chunk's grade into its
-/// verdict), and fail-OPENs a transport error to `Failed`.
+/// verdict), and fail-OPENs a transport error to `Failed`. #14133: a reply
+/// [`unread_reason`] names is `Failed` too, with its contents in `unread`.
 /// Test: covered by all `map_*` tests; the grade fold by
 /// `map_chunk_approve_graded_f_reads_block`; the floor by
 /// `run_map_stage_graded_reports_each_chunk_floor`.
@@ -279,6 +312,7 @@ async fn run_task(task: MapTask, llm: &Arc<dyn LlmProvider>) -> GradedChunk {
         MapTask::Resolved(outcome) => return GradedChunk::ungraded(outcome),
         MapTask::Call { file, req } => (file, *req),
     };
+    let max_tokens = req.max_tokens; // #14133: read before the request is moved
 
     match llm.complete(req).await {
         Ok(resp) => {
@@ -292,13 +326,15 @@ async fn run_task(task: MapTask, llm: &Arc<dyn LlmProvider>) -> GradedChunk {
                     "map stage: chunk review not parsed — fail-safe UNKNOWN"
                 );
             }
+            let incomplete = unread_reason(&parsed, &resp, max_tokens); // #14133
             debug!(
                 file = %file,
                 verdict = %parsed.verdict,
                 findings = parsed.findings.len(),
-                "map stage: reviewed chunk"
+                unread = ?incomplete,
+                "map stage: chunk reply received"
             );
-            let findings = parsed
+            let findings: Vec<Finding> = parsed
                 .findings
                 .into_iter()
                 .map(|mut f| {
@@ -312,23 +348,39 @@ async fn run_task(task: MapTask, llm: &Arc<dyn LlmProvider>) -> GradedChunk {
             // so a wiped chunk carries the grade-floored verdict.
             let verdict = judged_verdict(parsed.verdict, parsed.grade.as_deref(), None);
             let floor = grade_floor(parsed.grade.as_deref()); // #9310 ruling 50: the raw grade
-            let outcome = MapOutcome::Reviewed {
-                file,
-                verdict,
-                findings,
-                // Capture this chunk's token/cost telemetry so the reduce stage
-                // can sum it into the aggregate the shallow-review heuristic
-                // reads (#1885) — the unified path gets these off its single call.
-                tokens: TokenUsage {
-                    input_tokens: resp.input_tokens,
-                    output_tokens: resp.output_tokens,
-                    cost_usd: resp.cost_usd,
-                },
+            // Capture this chunk's token/cost telemetry so the reduce stage
+            // can sum it into the aggregate the shallow-review heuristic
+            // reads (#1885) — the unified path gets these off its single call.
+            let tokens = TokenUsage::of_response(&resp);
+            // #14133: an incomplete reply leaves its file not reviewed.
+            let (outcome, unread) = match incomplete {
+                Some(error) => (
+                    MapOutcome::Failed {
+                        file,
+                        error,
+                        hunk_oversized: false,
+                    },
+                    Some(UnreadReply {
+                        verdict,
+                        findings,
+                        tokens,
+                    }),
+                ),
+                None => (
+                    MapOutcome::Reviewed {
+                        file,
+                        verdict,
+                        findings,
+                        tokens,
+                    },
+                    None,
+                ),
             };
             GradedChunk {
                 outcome,
                 floor,
                 questions: parsed.questions, // #10782
+                unread,
             }
         }
         Err(e) => {
@@ -350,6 +402,33 @@ async fn run_task(task: MapTask, llm: &Arc<dyn LlmProvider>) -> GradedChunk {
     }
 }
 
+/// Why a per-file reply does not count as a review of its file, or `None` when
+/// it does (#14133).
+///
+/// What: a reply that ended at the output cap (`runner::is_truncated`, the
+/// unified path's #1241 test), even when it still parses, since findings after
+/// the cut are missing; a reply the parser failed closed on; and a reply whose
+/// verdict reads UNKNOWN, which assessed nothing.
+/// Test: `map_unread_reply_is_failed_with_its_usage`,
+/// `mapreduce_one_unread_reply_is_partial_and_never_a_clean_approve`.
+fn unread_reason(parsed: &ParsedReview, resp: &LlmResponse, max_tokens: u32) -> Option<String> {
+    if is_truncated(
+        resp.finish_reason.as_deref(),
+        resp.output_tokens,
+        max_tokens,
+    ) {
+        return Some(format!(
+            "reply cut off at the output cap ({}/{max_tokens} tokens)",
+            resp.output_tokens
+        ));
+    }
+    if parsed.is_fail_safe {
+        let why = parsed.fail_safe_reason.as_deref().unwrap_or("unparseable");
+        return Some(format!("reply not parsed: {why}"));
+    }
+    (parsed.verdict == Verdict::Unknown).then(|| "reply carries no usable verdict".to_string())
+}
+
 impl GradedChunk {
     /// A chunk no reply graded: APPROVE floor, no questions.
     fn ungraded(outcome: MapOutcome) -> Self {
@@ -357,6 +436,7 @@ impl GradedChunk {
             outcome,
             floor: Verdict::Approve,
             questions: Vec::new(),
+            unread: None,
         }
     }
 }

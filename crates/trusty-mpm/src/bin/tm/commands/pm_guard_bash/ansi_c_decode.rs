@@ -130,6 +130,8 @@ fn rewrite(command: &str, lenient: bool) -> Result<Option<String>, String> {
 /// first live `$'…'`/`$"…"` token and the `printf` route for a control byte.
 /// Test: `the_refusal_names_the_token_it_cannot_decode`.
 pub(crate) fn unclassifiable_reason(command: &str) -> Option<String> {
+    // #13887: the rule's text work counts on the deadline's text clock.
+    let _text = crate::commands::pm_guard_text_clock::stretch();
     let reason = unclassifiable_command(command)?;
     if reason != ANSI_C_QUOTING_REASON {
         return Some(reason.to_string());

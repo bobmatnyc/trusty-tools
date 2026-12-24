@@ -11,7 +11,7 @@
 # How it is gated: docs/reference/content-release.md
 
 [bundle]
-version = "2.8.0"
+version = "2.9.0-rc.2"
 schema_major = 1
 
 [[member]]
@@ -624,7 +624,7 @@ version = "1.0.3"
 
 [[member]]
 path = "skills/tm-cli-operations.md"
-version = "1.1.2"
+version = "1.2.0"
 
 [[member]]
 path = "skills/tm-delegation-patterns.md"

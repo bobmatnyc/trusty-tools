@@ -1,0 +1,172 @@
+{
+ "schema": "row-results/0-sample",
+ "note": "Sample of a build-host row file; every number, time and failing name is a dummy. The selftest fills in BASE, HEAD and TREE.",
+ "row": "row-1",
+ "host": "host-1",
+ "lane": "lane-1",
+ "mode": "logged",
+ "replay_of": null,
+ "base": "BASE",
+ "head": "HEAD",
+ "tree": "TREE",
+ "queued": "2026-01-01T00:00:00Z",
+ "start": "2026-01-01T00:00:00Z",
+ "end": "2026-01-01T01:07:00Z",
+ "verdict": "RED",
+ "steps": [
+  {
+   "step": "Fmt",
+   "command": "cargo +1.99.0 fmt --check",
+   "toolchain": "1.99.0",
+   "env": {
+    "SKIP_UI_BUILD": "1"
+   },
+   "kind": "fmt",
+   "commit": "HEAD",
+   "tree": "TREE",
+   "merged_main": null,
+   "tested_commit": "HEAD",
+   "tested_tree": "TREE",
+   "rc": 0,
+   "verdict": "GREEN",
+   "start": "2026-01-01T00:00:00Z",
+   "end": "2026-01-01T00:01:00Z",
+   "build_s": null,
+   "test_run_s": null,
+   "passed": null,
+   "failed": null,
+   "ignored": null,
+   "failing": [],
+   "fresh": true,
+   "reused_from": null,
+   "log_out": "logs/row-1/Fmt.out",
+   "log_err": "logs/row-1/Fmt.err"
+  },
+  {
+   "step": "WsCheck",
+   "command": "cargo +1.94.1 check --workspace",
+   "toolchain": "1.94.1",
+   "env": {
+    "SKIP_UI_BUILD": "1"
+   },
+   "kind": "check",
+   "commit": "HEAD",
+   "tree": "TREE",
+   "merged_main": null,
+   "tested_commit": "HEAD",
+   "tested_tree": "TREE",
+   "rc": 0,
+   "verdict": "GREEN",
+   "start": "2026-01-01T00:01:00Z",
+   "end": "2026-01-01T00:03:00Z",
+   "build_s": 100,
+   "test_run_s": null,
+   "passed": null,
+   "failed": null,
+   "ignored": null,
+   "failing": [],
+   "fresh": true,
+   "reused_from": null,
+   "log_out": "logs/row-1/WsCheck.out",
+   "log_err": "logs/row-1/WsCheck.err"
+  },
+  {
+   "step": "Clippy198",
+   "command": "cargo +1.98.1 clippy --workspace --all-targets -- -D warnings",
+   "toolchain": "1.98.1",
+   "env": {
+    "SKIP_UI_BUILD": "1"
+   },
+   "kind": "clippy",
+   "commit": "HEAD",
+   "tree": "TREE",
+   "merged_main": null,
+   "tested_commit": "HEAD",
+   "tested_tree": "TREE",
+   "rc": 0,
+   "verdict": "GREEN",
+   "start": "2026-01-01T00:03:00Z",
+   "end": "2026-01-01T00:06:00Z",
+   "build_s": 130,
+   "test_run_s": null,
+   "passed": null,
+   "failed": null,
+   "ignored": null,
+   "failing": [],
+   "fresh": true,
+   "reused_from": null,
+   "log_out": "logs/row-1/Clippy198.out",
+   "log_err": "logs/row-1/Clippy198.err"
+  },
+  {
+   "step": "Clippy199",
+   "command": "cargo +1.99.0 clippy --workspace --all-targets -- -D warnings",
+   "toolchain": "1.99.0",
+   "env": {
+    "SKIP_UI_BUILD": "1"
+   },
+   "kind": "clippy",
+   "commit": "HEAD",
+   "tree": "TREE",
+   "merged_main": null,
+   "tested_commit": "HEAD",
+   "tested_tree": "TREE",
+   "rc": 0,
+   "verdict": "GREEN",
+   "start": "2026-01-01T00:06:00Z",
+   "end": "2026-01-01T00:09:00Z",
+   "build_s": 130,
+   "test_run_s": null,
+   "passed": null,
+   "failed": null,
+   "ignored": null,
+   "failing": [],
+   "fresh": true,
+   "reused_from": null,
+   "log_out": "logs/row-1/Clippy199.out",
+   "log_err": "logs/row-1/Clippy199.err"
+  },
+  {
+   "step": "TestC",
+   "command": "cargo +1.99.0 test --locked --workspace --no-fail-fast",
+   "toolchain": "1.99.0",
+   "env": {
+    "SKIP_UI_BUILD": "1"
+   },
+   "kind": "test",
+   "commit": "HEAD",
+   "tree": "TREE",
+   "merged_main": "0000000000000000000000000000000000000000",
+   "tested_commit": "1111111111111111111111111111111111111111",
+   "tested_tree": "2222222222222222222222222222222222222222",
+   "rc": 101,
+   "verdict": "RED",
+   "start": "2026-01-01T00:09:00Z",
+   "end": "2026-01-01T01:07:00Z",
+   "build_s": 300,
+   "test_run_s": 3000,
+   "passed": 111,
+   "failed": 1,
+   "ignored": 11,
+   "failing": [
+    "example_crate::module::tests::dummy_failing_test"
+   ],
+   "fresh": true,
+   "reused_from": null,
+   "log_out": "logs/row-1/TestC.out",
+   "log_err": "logs/row-1/TestC.err",
+   "per_crate": {
+    "trusty-architect": {
+     "passed": 10,
+     "failed": 0,
+     "ignored": 1
+    },
+    "trusty-console": {
+     "passed": 10,
+     "failed": 1,
+     "ignored": 0
+    }
+   }
+  }
+ ]
+}

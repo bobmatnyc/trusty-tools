@@ -2219,7 +2219,9 @@ fn output_styles_name_the_todowrite_fallback() {
 /// The #7723 trim target was ~40,000; 42,000 leaves headroom without licensing
 /// the file to regrow back toward its pre-trim size.
 /// #8021: raised 175 bytes, the measured overage of the guard-refusal rule.
-const RESIDENT_BODY_BUDGET_BYTES: usize = 42_175;
+/// #13599: raised 156 bytes, the BASE-AGENT credential-file rule.
+// #13814: +128 (106 measured, next multiple of 32) for the BASE-AGENT temp-files rule.
+const RESIDENT_BODY_BUDGET_BYTES: usize = 42_459;
 
 /// Bodies already over [`RESIDENT_BODY_BUDGET_BYTES`] when #7825 widened the
 /// gate from rust-engineer alone to every deployed agent, each pinned at a
@@ -2238,13 +2240,16 @@ const RESIDENT_BODY_BUDGET_BYTES: usize = 42_175;
 /// the allowlist empties itself.
 /// Test: `every_deployed_agent_composed_body_stays_within_its_resident_budget`.
 const OVER_BUDGET_BODY_BASELINES: &[(&str, usize, &str)] = &[
-    ("dotnet-engineer", 43_500, "#7825"),
-    ("elixir-engineer", 44_000, "#7825"),
+    // #13599: every entry +156, the BASE-AGENT credential-file rule.
+    ("dotnet-engineer", 43_656, "#7825"),
+    // #13814: elixir +64, ticketing and version-control +128 each (measured 48,
+    // 106, 97; next multiple of 32) for the BASE-AGENT temp-files rule.
+    ("elixir-engineer", 44_220, "#7825"),
     // #8021: ticketing and version-control raised by their measured overage.
     // #11469: +160 for the acceptance-criteria bullet and close-note line, kept
     // resident because the ticketing agent has no `Skill` tool.
-    ("ticketing", 47_389, "#7727"),
-    ("version-control", 47_724, "#7727"),
+    ("ticketing", 47_673, "#7727"),
+    ("version-control", 48_008, "#7727"),
 ];
 
 /// The bundled agent assets directory the composer reads.
@@ -3382,6 +3387,30 @@ fn base_agent_kills_by_recorded_pid_never_by_name_12199() {
     ] {
         assert!(flat.contains(part), "BASE-AGENT.md lacks `{part}`");
     }
+}
+
+/// #13599: an agent grepped `~/.trusty-tools/` and printed a key line from
+/// `credentials.toml`. The base rule forbids reading or searching a credential
+/// file or a tree holding one, and offers no key-name grep of the file: the
+/// guard refuses that read too.
+#[test]
+fn base_agent_forbids_reading_a_credential_file_13599() {
+    let id = "base-agent/no-credential-file-read";
+    let rule = rule_sentence(agent("BASE-AGENT.md"), id)
+        .unwrap_or_else(|| panic!("BASE-AGENT.md is missing the #13599 `{id}` rule"));
+    for part in [
+        "Never read, grep or search a credential file",
+        "`credentials.toml`",
+        "`~/.trusty-tools/`", // path-literal: allow
+        "key names included",
+    ] {
+        assert!(rule.contains(part), "`{id}` lacks `{part}`: {rule}");
+    }
+    let flat = agent("BASE-AGENT.md").replace('\n', " ");
+    assert!(
+        !flat.contains("grep -o '^key_"),
+        "BASE-AGENT.md must not suggest a key-name grep of a credential file (#13599)"
+    );
 }
 
 /// #8566: the rule named a `docs/research/` block that does not exist; the real

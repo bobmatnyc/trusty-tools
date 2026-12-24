@@ -57,18 +57,19 @@ use crate::{
 /// thousands separators, and cost is rounded to 3 decimal places (e.g. `$0.066`).
 /// An empty model string is rendered as `(unknown)` so the line is always well-formed.
 /// A Bedrock ARN model shows with its account id masked, and an
-/// application-inference-profile ARN, which no price table can price, shows
-/// `est. unpriced` in place of a dollar figure (#9200).
+/// application-inference-profile ARN (#9200) or any unpriced cost (`None`,
+/// #13849) shows `est. unpriced` in place of a dollar figure.
 /// Test: `footer_format_known_tuple` (exact-string regression for the sample
 /// tuple from #728), `footer_format_with_grade` (grade-prefixed form from #732),
 /// `footer_thousands_separator` (boundary at 1 000),
-/// `footer_masks_the_account_and_says_unpriced_for_an_application_profile`.
+/// `footer_masks_the_account_and_says_unpriced_for_an_application_profile`,
+/// `footer_says_unpriced_for_an_unpriced_cost`.
 pub fn format_review_footer(
     grade: Option<&str>,
     model: &str,
     input_tokens: u32,
     output_tokens: u32,
-    cost_usd: f64,
+    cost_usd: Option<f64>,
 ) -> String {
     // #9200: the footer is posted publicly; never show an ARN's account id.
     let model_display = if model.is_empty() {
@@ -82,10 +83,12 @@ pub fn format_review_footer(
     // Round cost to 3 decimal places; strip trailing zeros after the 3rd digit.
     // #9200: an application inference profile's $0 is not a measured cost.
     let bare_model = crate::llm::strip_provider_prefix(model);
-    let cost_fmt = if crate::llm::bedrock::arn::is_unpriced(bare_model) {
-        "unpriced".to_string()
-    } else {
-        format!("${}", format_cost(cost_usd))
+    // #13849: an unpriced cost is `None`; never render it as `$0`.
+    let cost_fmt = match cost_usd {
+        Some(cost) if !crate::llm::bedrock::arn::is_unpriced(bare_model) => {
+            format!("${}", format_cost(cost))
+        }
+        _ => "unpriced".to_string(),
     };
     let grade_prefix = match grade {
         Some(g) if !g.is_empty() => format!("Grade: {g} · "),
@@ -409,13 +412,11 @@ pub(crate) async fn finalize_review_at(
             pr = post_ctx.pr,
             "no head SHA to key the dedup claim — logging instead of posting (#6062)"
         );
-        if result.error.is_none() {
-            result.error = Some(
-                "not posted: no head SHA, so the dedup claim cannot be completed and a \
-                 re-run could post a duplicate comment (#6062)"
-                    .to_string(),
-            );
-        }
+        append_error(
+            &mut result,
+            "not posted: no head SHA, so the dedup claim cannot be completed and a \
+             re-run could post a duplicate comment (#6062)",
+        );
         action = FinalizeAction::LogOnly;
     }
 
@@ -457,9 +458,7 @@ pub(crate) async fn finalize_review_at(
                     let e = failure.error();
                     warn!("live post failed (falling back to dry-run log): {e}");
                     result.dry_run = true;
-                    if result.error.is_none() {
-                        result.error = Some(format!("post failed: {e}"));
-                    }
+                    append_error(&mut result, &format!("post failed: {e}"));
                     // #9348: release so a retry can run — but only when no
                     // comment can exist; see `PostFailure::may_have_landed`.
                     release_after_failed_post(&failure, &post_ctx).await;
@@ -480,6 +479,17 @@ pub(crate) async fn finalize_review_at(
     }
 
     result
+}
+
+/// Add `reason` to `result.error`, after any reason already there (#14133).
+///
+/// Why: a coverage error set before the post hid why the review was not posted.
+/// Test: `drain_retries_a_failed_post_behind_an_unread_reply`.
+fn append_error(result: &mut ReviewResult, reason: &str) {
+    result.error = Some(match result.error.take() {
+        Some(earlier) => format!("{earlier}; {reason}"),
+        None => reason.to_string(),
+    });
 }
 
 /// A failed live post, split by whether the review POST was sent (#9348).
@@ -733,7 +743,7 @@ mod tests {
             "us.anthropic.claude-sonnet-4-6",
             13499,
             1718,
-            0.066_267,
+            Some(0.066_267),
         );
         assert_eq!(
             footer,
@@ -757,7 +767,7 @@ mod tests {
             "us.anthropic.claude-sonnet-4-6",
             13499,
             1718,
-            0.066_267,
+            Some(0.066_267),
         );
         assert_eq!(
             footer,
@@ -787,7 +797,7 @@ mod tests {
     /// Test: this test itself.
     #[test]
     fn footer_empty_model_renders_unknown() {
-        let footer = format_review_footer(None, "", 10, 5, 0.001);
+        let footer = format_review_footer(None, "", 10, 5, Some(0.001));
         assert!(
             footer.contains("`(unknown)`"),
             "empty model must render as (unknown): {footer}"
@@ -802,7 +812,7 @@ mod tests {
     /// Test: this test itself.
     #[test]
     fn footer_zero_cost() {
-        let footer = format_review_footer(None, "my-model", 1, 1, 0.0);
+        let footer = format_review_footer(None, "my-model", 1, 1, Some(0.0));
         assert!(
             footer.contains("$0"),
             "zero cost must render as $0: {footer}"
@@ -810,6 +820,21 @@ mod tests {
         assert!(
             !footer.contains("$0."),
             "zero cost must not have decimal: {footer}"
+        );
+    }
+
+    /// #13849: an unpriced cost renders `est. unpriced`, never `$0`.
+    ///
+    /// Why: a `$0` footer on an unknown model reads as a measured, free review.
+    /// What: asserts cost=None on a plain model id → `est. unpriced`, no `$`.
+    /// Test: this test itself.
+    #[test]
+    fn footer_says_unpriced_for_an_unpriced_cost() {
+        let footer = format_review_footer(None, "us.example.unknown-1:0", 10, 5, None);
+        assert!(footer.ends_with("est. unpriced"), "{footer}");
+        assert!(
+            !footer.contains('$'),
+            "unpriced must show no dollar figure: {footer}"
         );
     }
 

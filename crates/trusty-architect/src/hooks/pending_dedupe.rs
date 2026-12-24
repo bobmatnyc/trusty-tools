@@ -28,6 +28,10 @@ pub const MAX_SESSIONS: usize = 20;
 pub const SELF_CLEAR_RESUME: &str = "Resume from the Architect IL:";
 /// `DAILY_RECONCILE`: the cron prompt, kept out of `NON_OWNER`.
 pub const DAILY_RECONCILE: &str = "[daily goal reconcile";
+/// The start of a secondary user's prompt (`secondary::intake::on_prompt`), matched
+/// in this exact case as the bundled `owner_prompt` does. #13871: kept out of
+/// `NON_OWNER`, which also decides what `ilio_stop` rejects.
+pub const SECONDARY_USER: &str = "[SECONDARY USER ";
 
 type Dict = Vec<(String, PyValue)>;
 
@@ -332,9 +336,9 @@ pub(crate) fn decide(
     let mut state = load(state_path);
     let prev = entry(&state, session)?;
     let ifp = fingerprint(&kept)?;
-    let say_items = !ifp.is_empty() && !(same(&prev, "fp", &ifp) && recent(&prev, "last", now)?);
+    let say_items = !ifp.is_empty() && (!same(&prev, "fp", &ifp) || !recent(&prev, "last", now)?);
     let say_state = !user_state.is_empty()
-        && !(same(&prev, "us", user_state) && recent(&prev, "us_last", now)?);
+        && (!same(&prev, "us", user_state) || !recent(&prev, "us_last", now)?);
     let old = prev.clone().unwrap_or_default();
     let mut new = old.clone();
     if ifp.is_empty() {
@@ -452,8 +456,9 @@ pub fn throttle(
 /// reminders, or earns a `NAMES` line.
 /// What: `owner_prompt(d)`: a UserPromptSubmit whose `str(prompt or "")`,
 /// left-stripped, is non-empty, not [`non_owner`], and does not start with
-/// `<`, `/`, [`SELF_CLEAR_RESUME`] or [`DAILY_RECONCILE`].
-/// Test: `owner_prompt_matches_python_goldens`.
+/// `<`, `/`, [`SELF_CLEAR_RESUME`], [`DAILY_RECONCILE`] or [`SECONDARY_USER`].
+/// Test: `owner_prompt_matches_python_goldens`,
+/// `a_secondary_user_prompt_gives_no_owner_signal_or_names`.
 pub(crate) fn owner_prompt(d: &PyValue) -> bool {
     if !is_str(get(d, "hook_event_name"), "UserPromptSubmit") {
         return false;
@@ -465,9 +470,15 @@ pub(crate) fn owner_prompt(d: &PyValue) -> bool {
     let p = lstrip(&p);
     !p.is_empty()
         && !non_owner(p)
-        && !["<", "/", SELF_CLEAR_RESUME, DAILY_RECONCILE]
-            .iter()
-            .any(|s| p.starts_with(s))
+        && ![
+            "<",
+            "/",
+            SELF_CLEAR_RESUME,
+            DAILY_RECONCILE,
+            SECONDARY_USER, // #13871: a secondary user is not the owner.
+        ]
+        .iter()
+        .any(|s| p.starts_with(s))
 }
 
 /// [`decide`] over the items as JSON text (a list), for callers outside the crate;

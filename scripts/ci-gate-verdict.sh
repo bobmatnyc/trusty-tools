@@ -18,10 +18,11 @@
 #     - each context's job must be `success`, or `skipped` when — and only
 #       when — the row names a relevance output and `changes` set it to
 #       `false`. A skip the classifier did not ask for is a failure.
-#     - a row whose relevance is `pr_skip` may be `skipped` only when
-#       $EVENT_NAME is `pull_request` or `merge_group` (the queue commit runs
-#       the PR-time suite); any other value, unset or empty included, fails
-#       the skip (#10631: the pre-publish `test` aggregate runs only off PRs).
+#     - a row whose relevance is `event_skip` may be `skipped` only when
+#       $EVENT_NAME is `pull_request`, `merge_group` (the queue commit runs
+#       the PR-time suite) or `push` (#14170: the full tests run nightly and on
+#       a dispatch); any other value, `schedule`, `workflow_dispatch`, unset
+#       and empty included, fails the skip (#10631).
 #     - a context whose job key is absent from `needs` is a failure: the
 #       workflow and this table have drifted apart.
 #   Prints one table row per context and, when $GITHUB_STEP_SUMMARY is set,
@@ -30,7 +31,7 @@
 # Env:
 #   NEEDS_JSON             required; `${{ toJSON(needs) }}`
 #   EVENT_NAME             optional; `${{ github.event_name }}`, read by
-#                          `pr_skip` rows only
+#                          `event_skip` rows only
 #   GITHUB_STEP_SUMMARY    optional; the Markdown summary file
 #
 # Exit: 0 when every context passes; 1 when any fails; 2 on unusable input.
@@ -40,7 +41,7 @@
 
 set -uo pipefail
 
-# `<job key>|<context name>|<relevance output that may skip it, `pr_skip`, or ->`.
+# `<job key>|<context name>|<relevance output that may skip it, `event_skip`, or ->`.
 # The ONLY list of what `CI gate` covers. ci-gate-selftest.sh asserts it equals
 # the ci-gate job's `needs:` (minus `changes`) and each job's `name:`.
 CONTEXTS="
@@ -55,6 +56,7 @@ rustdoc-links|Rustdoc intra-doc links|-
 teardown-guard|Durable writes hold the teardown guard|teardown_guard_relevant
 tmux-exact-targets|Every tmux -t target is exact|tmux_targets_relevant
 sled-static|Sled tailscaled isolation (static)|sled_static_relevant
+install-sh-tests|install.sh unit tests (bash, dash)|install_sh_relevant
 parity-selftest|Parity gate self-test (must catch a drifted tag)|-
 check5-decision|CHECK 5 decision self-test (0 compared must never print PASS)|-
 check8-decision|CHECK 8 decision self-test (a run's head_sha is not what it gated)|-
@@ -62,7 +64,7 @@ fastembed-cache-selftest|Fastembed cache check self-test|-
 website-corpus|Website content corpus|-
 changelog-fragment|Per-PR changelog fragment|-
 public-leaks|Public-content leak guard|-
-test|Rust tests (pre-publish gate)|pr_skip
+test|Rust tests (pre-publish gate)|event_skip
 "
 
 if [ "${1:-}" = "--list" ]; then
@@ -109,14 +111,14 @@ while IFS='|' read -r key context relevance; do
   case "$result" in
     success) verdict="ok" ;;
     skipped)
-      if [ "$relevance" = "pr_skip" ]; then
+      if [ "$relevance" = "event_skip" ]; then
         case "${EVENT_NAME:-}" in
-          pull_request | merge_group)
+          pull_request | merge_group | push)
             verdict="ok"
-            note="skipped: pre-publish only, event=${EVENT_NAME}"
+            note="skipped: no full tests on ${EVENT_NAME}; they run nightly and on dispatch"
             ;;
           *)
-            note="skipped on event '${EVENT_NAME:-unset}'; runs off pull_request and merge_group"
+            note="skipped on event '${EVENT_NAME:-unset}', which must run it"
             ;;
         esac
       elif [ "$relevance" != "-" ] &&
@@ -144,7 +146,7 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     if [ "$(need '.changes.outputs.docs_only')" = "true" ]; then
       echo "Classifier: **Cargo-inert** — clippy, fmt, MSRV, the Rust tests, the GUI clippies and the daemon smoke test report success without building."
     else
-      echo "Classifier: **code** — every Cargo job runs in full."
+      echo "Classifier: **code** — every Cargo job this event runs is in full."
     fi
     echo
     echo "| Classifier output | Value |"

@@ -118,9 +118,12 @@ the expected pre-tag state, not a failure — `--check-only` reports it as
 same reason `merged-main` fails and `tag-parity` reports `TAG-MISSING`.**
 `.github/workflows/pre-publish.yml` has not run at the branch tip yet, so
 CHECK 8 reports no gating run found. Dispatch it first, before the first
-`--check-only` run of the session:
+`--check-only` run of the session. It needs a green full `ci.yml` run on the
+same commit, and a push to main no longer provides one (#14170): dispatch that
+first and wait for it, per release-workflow.md step 4a.
 
 ```bash
+gh workflow run ci.yml --ref <branch>   # wait for green, then:
 gh workflow run pre-publish.yml --ref <branch> -f sha=$(git rev-parse HEAD)
 ```
 
@@ -655,7 +658,7 @@ cargo search <crate-name> | head -3
 
 ```bash
 # 1. Inside worktree, change to repo root
-cd /Volumes/Kemono/Users/masa/Projects/trusty-tools/.claude/worktrees/publish-<crate>
+cd <repo root>/.claude/worktrees/publish-<crate>
 
 # 2. Verify on origin/main (git status should be clean from worktree creation)
 git status

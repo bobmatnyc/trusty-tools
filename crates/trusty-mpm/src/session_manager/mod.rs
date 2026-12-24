@@ -20,6 +20,8 @@ pub mod decommission_force;
 mod decommission_owned;
 // #8994 S2c: a decommission's worktree removal, recorded in the ledger.
 mod decommission_ledger;
+// #13775: the ephemeral reap's decommission, which skips guards with nothing to protect.
+mod decommission_reap;
 // #9841: answer idempotency — decision ids and the claim.
 pub mod decision;
 pub mod dedup;
@@ -84,6 +86,7 @@ pub mod retention;
 mod runtime_exit_guard;
 /// #8935: whether a live tmux session is a record's own, by its `%N` pane.
 pub mod runtime_identity;
+mod settle_gone; // #13708
 // #10101: route a record's tmux calls to the server it lives on.
 pub mod launch_server;
 pub mod search_gc;
@@ -194,6 +197,10 @@ mod worktree_reclaim_superseded_owner_tests;
 #[cfg(test)]
 #[path = "worktree_reclaim_unrecorded_owner_tests.rs"]
 mod worktree_reclaim_unrecorded_owner_tests;
+// #13959: end-to-end coverage for a fresh detached tree at `origin/main`'s tip.
+#[cfg(test)]
+#[path = "worktree_reclaim_detached_age_sweep_tests.rs"]
+mod worktree_reclaim_detached_age_sweep_tests;
 // #4732: the tri-state "does git still hold state here?" classifier that gates
 // every raw directory removal on the worktree teardown path.
 mod worktree_protection;
@@ -205,6 +212,8 @@ pub(crate) mod worktree_ledger_reclaim;
 pub(crate) mod worktree_reclaim_budget;
 // #7889: gate 5's landed-content admission and its pre-delete re-check.
 pub(crate) mod worktree_reclaim_landed;
+// #13959: gate 5 keeps a detached tree its git dir shows was recently active.
+pub(crate) mod worktree_reclaim_detached_age;
 // #8109: a branch with no pull request of its own needs the landed proof, and a
 // reclaimed tree's branch is deleted on that proof.
 pub(crate) mod worktree_reclaim_branch;
@@ -309,6 +318,10 @@ mod doctor_server_probe_tests;
 
 #[cfg(test)]
 mod liveness_tests;
+
+// #13708: an Active record whose tmux session is gone, settled on demand.
+#[cfg(test)]
+mod tmux_gone_tests;
 
 #[cfg(test)]
 mod reap_orphaned_worktrees_tests;

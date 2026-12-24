@@ -412,7 +412,7 @@ fn curl_targets(args: &[String]) -> Vec<String> {
         let urls = operands_of(&words)
             .into_iter()
             .chain(values_of(&words, &["--url"]));
-        out.extend(urls.filter_map(|url| remote_name(&url).map(&place)));
+        out.extend(urls.filter_map(|url| remote_name(&url).map(place)));
     }
     out
 }

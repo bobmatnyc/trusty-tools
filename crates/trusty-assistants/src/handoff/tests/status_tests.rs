@@ -119,7 +119,7 @@ async fn status_reads_both_ledgers_and_changes_no_byte() {
     let tc = FakeTc::default();
     let handle = dispatch_tc(&home, &tc, "k1").await;
     resolve(&home, "k1", None).await.expect("resolve");
-    propose(&home, Target::Tm, Some("p1"), "plan it")
+    propose(&home, Some(home.path()), Target::Tm, Some("p1"), "plan it")
         .await
         .expect("propose");
     let reader = FakeReader::default();
@@ -247,6 +247,7 @@ fn report(ledger: LedgerState, handle: Option<&str>, live: Option<LiveState>) ->
         state: live.as_ref().map(|l| l.state.clone()),
         finished: live.as_ref().and_then(|l| l.finished),
         state_unavailable: None,
+        note: None,
         output: live.and_then(|l| l.output),
     }
 }
@@ -362,13 +363,14 @@ fn target_answers_decode() {
 }
 
 /// Why: #12797 — a status, result, session or resolve word anywhere after
-/// the instance never starts a task: `ta handoff` refuses it, `task.run` is
-/// never called and no ledger byte changes.
+/// the instance and before `--` never starts a task: `ta handoff` refuses
+/// it, `task.run` is never called and no ledger byte changes. #13604: after
+/// `--` it is task text (`args_tests`).
 /// Test: itself.
 #[tokio::test]
 async fn a_reordered_status_request_dispatches_nothing() {
     let (_root, home) = home();
-    let forms: [(&[&str], &str); 8] = [
+    let forms: [(&[&str], &str); 7] = [
         (&["izzie", "--to", "tc", "--status", "k1"], "--status"),
         (&["izzie", "--to", "tc", "--result", "k1"], "--result"),
         (
@@ -382,7 +384,6 @@ async fn a_reordered_status_request_dispatches_nothing() {
             &["izzie", "--to", "tc", "build", "it", "--status", "k1"],
             "--status",
         ),
-        (&["izzie", "--to", "tm", "--", "--result", "k1"], "--result"),
     ];
     let (tm, tc, architect) = (
         FakeTm::default(),
@@ -483,7 +484,8 @@ fn a_failed_or_unknown_tc_status_carries_no_result() {
 }
 
 /// Why: #12797 — `--result` exits `EXIT_NO_RESULT` for a state that holds
-/// no result, and 0 for a result, pending work, tm or an unreadable target.
+/// no result, and not for a result, pending work, tm or an unreadable target
+/// (which exits `EXIT_STATE_UNAVAILABLE`, #13604).
 /// Test: itself.
 #[test]
 fn only_a_result_or_pending_work_exits_zero() {
@@ -501,6 +503,9 @@ fn only_a_result_or_pending_work_exits_zero() {
     }
     let mut unreadable = report(Dispatched, Some("h"), None);
     unreadable.state_unavailable = Some("tcode is down".into());
+    // #13604: an unknown outcome tcode cannot confirm is unread, not `no result`.
+    let mut unconfirmed = report(OutcomeUnknown, None, None);
+    unconfirmed.state_unavailable = Some("tcode is down".into());
     let mut tm = at(live("active", None, None));
     tm.target = Target::Tm;
     for r in [
@@ -508,6 +513,7 @@ fn only_a_result_or_pending_work_exits_zero() {
         at(live("running", Some(false), None)),
         at(live("finished", Some(true), Some("changed 2 files"))),
         unreadable,
+        unconfirmed,
         tm,
     ] {
         assert!(!has_no_result(&r), "{r:?}");

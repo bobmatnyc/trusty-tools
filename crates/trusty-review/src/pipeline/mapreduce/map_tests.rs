@@ -14,6 +14,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use super::{MapContext, run_map_stage, run_map_stage_graded};
+use crate::config::ReviewerOutputCaps;
 use crate::llm::{LlmError, LlmProvider, LlmRequest, LlmResponse};
 use crate::models::Verdict;
 use crate::pipeline::mapreduce::outcome::MapOutcome;
@@ -89,8 +90,9 @@ impl LlmProvider for PerCallLlm {
             input_tokens: 10,
             output_tokens: 5,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -110,8 +112,9 @@ impl LlmProvider for RecordingLlm {
             input_tokens: 10,
             output_tokens: 5,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -156,6 +159,9 @@ fn pr_meta() -> ReviewPrMeta {
     ReviewPrMeta::default()
 }
 
+/// No configured reviewer caps: today's defaults (#13849).
+static NO_CAPS: ReviewerOutputCaps = ReviewerOutputCaps::new(None);
+
 fn ctx<'a>(
     pr_meta: &'a ReviewPrMeta,
     context: &'a ReviewContext,
@@ -171,7 +177,8 @@ fn ctx<'a>(
         reviewer_model: "openai/gpt-5.4-mini-20260317",
         voice_config: voice,
         coverage_enabled: false,
-        reviewer_max_tokens: None,
+        reviewer_caps: &NO_CAPS,
+        reasoning: None,
     }
 }
 
@@ -465,4 +472,94 @@ async fn sections_ride_the_first_prompting_chunk_only() {
             ("src/b.rs".to_string(), true),
         ]
     );
+}
+
+/// Records the `max_tokens` of every request (#13849).
+struct CeilingLlm {
+    seen: std::sync::Mutex<Vec<u32>>,
+}
+
+#[async_trait]
+impl LlmProvider for CeilingLlm {
+    fn name(&self) -> &str {
+        "ceiling-fake"
+    }
+    async fn complete(&self, req: LlmRequest) -> Result<LlmResponse, LlmError> {
+        if let Ok(mut seen) = self.seen.lock() {
+            seen.push(req.max_tokens);
+        }
+        RecordingLlm::approving().complete(req).await
+    }
+}
+
+/// #13849: each per-file request carries the per-model cap for the reviewer
+/// model; with no entry it keeps the built-in 4096 for this model.
+#[tokio::test]
+async fn map_per_file_request_carries_the_per_model_cap() {
+    let pm = pr_meta();
+    let context = ReviewContext::default();
+    let voice = VoiceConfig::default();
+    let base = ctx(&pm, &context, &voice);
+    let with_entry = ReviewerOutputCaps {
+        configured: None,
+        by_model: [(base.reviewer_model.to_string(), 24_000)]
+            .into_iter()
+            .collect(),
+    };
+    let units = vec![
+        review_unit("src/a.rs", "+fn a() {}"),
+        review_unit("src/b.rs", "+fn b() {}"),
+    ];
+    for (caps, expected) in [(&NO_CAPS, 4096), (&with_entry, 24_000)] {
+        let recorder = Arc::new(CeilingLlm {
+            seen: std::sync::Mutex::new(Vec::new()),
+        });
+        let llm: Arc<dyn LlmProvider> = recorder.clone();
+        let c = MapContext {
+            reviewer_caps: caps,
+            reasoning: None,
+            ..ctx(&pm, &context, &voice)
+        };
+        let _ = run_map_stage(&units, &llm, &c, 2).await;
+        let seen = recorder.seen.lock().map(|s| s.clone()).unwrap_or_default();
+        assert_eq!(seen, vec![expected, expected], "caps {caps:?}");
+    }
+}
+
+/// #14133: a reply that does not parse is `Failed`, with its usage kept beside
+/// the outcome; a reply that parses has nothing unread.
+#[tokio::test]
+async fn map_unread_reply_is_failed_with_its_usage() {
+    let pm = pr_meta();
+    let context = ReviewContext::default();
+    let voice = VoiceConfig::default();
+    let c = ctx(&pm, &context, &voice);
+    let units = vec![review_unit("src/a.rs", "+fn a() {}")];
+
+    let llm: Arc<dyn LlmProvider> = Arc::new(RecordingLlm::with_response(r#"{"verdict":"APP"#));
+    let chunk = run_map_stage_graded(&units, &llm, &c, 1, &super::no_sections)
+        .await
+        .remove(0);
+    assert!(
+        matches!(
+            &chunk.outcome,
+            MapOutcome::Failed { file, error, hunk_oversized: false }
+                if file == "src/a.rs" && error.contains("not parsed")
+        ),
+        "{:?}",
+        chunk.outcome
+    );
+    let unread = chunk.unread.expect("the reply is kept");
+    assert_eq!(
+        (unread.tokens.input_tokens, unread.tokens.output_tokens),
+        (10, 5)
+    );
+    assert!(unread.findings.is_empty());
+
+    let llm: Arc<dyn LlmProvider> = Arc::new(RecordingLlm::approving());
+    let chunk = run_map_stage_graded(&units, &llm, &c, 1, &super::no_sections)
+        .await
+        .remove(0);
+    assert!(matches!(chunk.outcome, MapOutcome::Reviewed { .. }));
+    assert!(chunk.unread.is_none());
 }

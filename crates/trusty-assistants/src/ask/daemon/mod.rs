@@ -14,6 +14,7 @@
 //!   peer check, one ask at a time, cancel on client hang-up, idle exit;
 //! - `client` — [`ask_instance`]: start the daemon on demand, then ask;
 //! - `run` — [`run_daemon`], the `ta ask-daemon` body;
+//! - `status` — [`query_status`]: the build a running daemon reports (#13064);
 //! - `turn_timing` — the one `ask turn timing:` line per ask (#13441).
 //!
 //! Wire protocol: one connection carries one ask. The client writes one
@@ -30,6 +31,7 @@
 mod client;
 mod run;
 mod server;
+mod status;
 mod turn_timing;
 
 #[cfg(test)]
@@ -51,6 +53,7 @@ pub use client::{
 pub(crate) use run::log_filter;
 pub use run::{DaemonExit, DaemonExitCode, EXIT_SIGNALLED, run_daemon};
 pub use server::{Bound, BoundDaemon, EngineFactory, ServeExit, ServeOptions, ServeSummary, bind};
+pub use status::{DaemonStatus, STATUS_OP, STATUS_PROTOCOL_VERSION, StatusReply, query_status};
 
 /// The version a request carrying `kind` is sent at.
 ///
@@ -197,6 +200,9 @@ pub struct AskRequest {
     /// Test: `tests::a_request_without_a_client_surface_parses_and_an_unknown_one_is_unknown`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_surface: Option<ClientSurface>,
+    /// Reply digests and helpfulness only. Never an owner decision.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reply_feedback: Vec<(String, bool)>,
 }
 
 impl AskRequest {

@@ -109,8 +109,9 @@ pub(super) fn taint_verdict(
     anchor.extend(&mut anchors.guarded, &mut anchors.fence, &mut paths);
     anchors.names = component_names(&paths);
     // #12419: a bare variable or glob after `cd` into the taint dir lands in it.
-    anchors.anchored_work_dir = anchors.work_dir_is_anchor(&writes, cwd, home);
-    super::judge_writes(&anchors, &writes, cwd, home).map(|_| taint_reason("this write"))
+    let dirs = super::WorkDirs::of(&writes, cwd, home);
+    anchors.anchored_work_dir = anchors.work_dir_is_anchor(&dirs, home);
+    super::judge_writes(&anchors, &writes, &dirs, home).map(|_| taint_reason("this write"))
 }
 
 /// The deny text for a write that could reach the taint directory.

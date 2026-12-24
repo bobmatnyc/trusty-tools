@@ -7,6 +7,7 @@
 //! Test: `super::m47_tests` and `super::tests`.
 
 use super::operation;
+use crate::ask::own_hits::Held;
 use crate::assistants::memory_policy::MemoryPolicy;
 use serde_json::{Value, json};
 
@@ -141,12 +142,40 @@ pub(super) fn arguments(
         &["palace", "query", "q", "top_k", "room", "wing"]
     };
     map.retain(|key, _| permitted.contains(&key.as_str()));
+    if method == "memory_list" {
+        // #13432: an assistant never lists a retired drawer; the model cannot opt out.
+        map.insert("hide_retired".into(), json!(true));
+    }
     if remember {
         map.remove("allow_secret_like");
         map.insert("force".into(), json!(true));
         fact_slot(map)?;
     }
     Ok((method.into(), args))
+}
+
+/// The first `trusty-memory` release whose `memory_list` honours
+/// `hide_retired` and echoes it (#13432).
+// #13432: the release step must confirm this is the trusty-memory version that ships the argument.
+pub(crate) const HIDE_RETIRED_SINCE: &str = "1.2.0";
+
+/// Whether `reply`, a `memory_list` answer, confirms it hid retired drawers.
+///
+/// Why: #13432 — an older `trusty-memory` ignores `hide_retired` and lists
+/// retired drawers, so a reply without the echo must not reach the assistant.
+/// What: `Ok` only when `reply` carries `"hide_retired": true`; a missing,
+/// false or non-boolean echo is an error naming [`HIDE_RETIRED_SINCE`].
+/// Test: `crate::ask::tests::memory_write_tests::an_owner_list_without_the_daemon_echo_shows_no_memory`,
+/// `crate::ask::tests::memory_forget_tests::forget_labels_without_the_daemon_echo_show_no_memory`,
+/// `crate::ask::tests::memory_read_tests::a_wrapped_list_without_the_daemon_echo_shows_no_memory`.
+pub(crate) fn hid_retired(reply: &Value) -> Result<(), String> {
+    if reply.get("hide_retired") == Some(&Value::Bool(true)) {
+        return Ok(());
+    }
+    Err(format!(
+        "trusty-memory did not confirm hide_retired on memory_list, so retired memories may be \
+         listed; the assistant needs trusty-memory {HIDE_RETIRED_SINCE} or newer"
+    ))
 }
 
 /// How long a corrected fact stays current when the model names no expiry.
@@ -295,3 +324,48 @@ impl WritePlan {
 const PLAIN_REPLY: &str = " Tell the owner in plain words what you saved, once. \
      Do not mention drawers, ids, slots, palaces or tools unless the owner asks for details; the \
      ids are in this result.";
+
+/// The palace whose hits alone a recall by daemon `method` may return.
+///
+/// Why: #13549 — the daemon folds other palaces' rulings into a recall, so a
+/// read that is not an explicit cross-palace one must be held to one palace.
+/// What: `None` (no filter) for a method that is not a recall, and for
+/// `memory_recall_all` with the setting on. A single-palace recall is held to
+/// `requested`, the palace [`arguments`] put on the call: the own one, or with
+/// the setting on the one the caller named. With the setting off it is always
+/// the own one. #13550: the own palace is held to the id the sharing check
+/// approved (`policy.reached`; without one, the namespace itself), a palace the
+/// caller named to whatever the daemon resolves it to.
+/// Test: `cross_palace_tests` — the whole module.
+pub(super) fn held_palace<'a>(
+    policy: &'a MemoryPolicy,
+    method: &str,
+    requested: &'a Value,
+) -> Option<Held<'a>> {
+    let namespace = policy.namespace.as_str();
+    let own = Held {
+        palace: namespace,
+        reaches: Some(policy.reached.as_deref().unwrap_or(namespace)),
+    };
+    // #13549: docs/specs/agent-config-five-sections.md §4.1 — reads stay in the
+    // own palace; the setting permits explicit cross-palace reads only.
+    match (method, policy.cross_palace_query) {
+        ("memory_recall_all", true) => None,
+        ("memory_recall" | "memory_recall_deep", true) => {
+            Some(match requested.as_str().filter(|p| *p != namespace) {
+                Some(named) => Held {
+                    palace: named,
+                    reaches: None,
+                },
+                None => own,
+            })
+        }
+        ("memory_recall" | "memory_recall_deep" | "memory_recall_all", false) => Some(own),
+        _ => None,
+    }
+}
+
+// #13549: declared here, not in `assistant_memory.rs`, for its SLOC cap.
+#[cfg(test)]
+#[path = "assistant_memory_cross_palace_tests.rs"]
+mod cross_palace_tests;

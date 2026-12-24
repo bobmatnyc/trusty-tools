@@ -176,6 +176,9 @@ pub struct FakeTmuxDriver {
     /// #12236: `capture_pane_escaped` answers in order before it falls back
     /// to `escaped_capture_responses`, so the box can change after a clear.
     pub escaped_capture_script: Mutex<std::collections::VecDeque<String>>,
+    /// #13927: session names whose `session_exists_checked` probe errors,
+    /// so a test can fail one record's liveness probe and not the others.
+    pub probe_fails_for: Mutex<Vec<String>>,
 }
 
 impl FakeTmuxDriver {
@@ -212,6 +215,7 @@ impl FakeTmuxDriver {
             probed_under_guard: Mutex::new(false),
             capture_script: Mutex::new(std::collections::VecDeque::new()),
             escaped_capture_script: Mutex::new(std::collections::VecDeque::new()),
+            probe_fails_for: Mutex::new(Vec::new()),
         })
     }
 }
@@ -289,6 +293,23 @@ impl ManagedTmuxDriver for FakeTmuxDriver {
             .get(name)
             .cloned()
             .unwrap_or_default())
+    }
+
+    /// #13927: errors for a name in `probe_fails_for`, else the trait default.
+    fn session_exists_checked(&self, name: &str) -> Result<bool, ManagedError> {
+        if self
+            .probe_fails_for
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|n| n == name)
+        {
+            return Err(ManagedError::TmuxUnavailable(format!(
+                "fake: liveness probe failed for {name}"
+            )));
+        }
+        self.list_sessions()
+            .map(|names| names.iter().any(|n| n == name))
     }
 
     /// Honours the two #3886 failure simulations before answering: an
@@ -2040,6 +2061,34 @@ async fn manager_create_persists_runtime() {
         crate::runtime::RuntimeKind::Tcode,
         "runtime must survive persistence so resume re-spawns the same backend"
     );
+}
+
+/// #13775: a second manager over the same store reads `tcode-micro` back, and
+/// a resume from that record builds the micro adapter.
+#[tokio::test]
+async fn a_micro_session_is_still_micro_after_a_restart() {
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, _fake) = make_manager(&dir).await;
+    let id = ManagedSessionId::new();
+    mgr.create_with_id(
+        id,
+        "task".into(),
+        Some(PathBuf::from("/tmp/wt-micro")),
+        None,
+        None,
+        None,
+        None,
+        crate::runtime::RuntimeKind::TcodeMicro,
+        false,
+        false,
+    )
+    .await
+    .expect("create_with_id");
+    drop(mgr);
+    let (restarted, fake) = make_manager(&dir).await;
+    let record = restarted.get(&id).await.expect("get");
+    let adapter = crate::runtime::build_record_adapter(&record, fake, dir.path());
+    assert_eq!(adapter.identify(), "tcode-micro");
 }
 
 /// Why: #1219 — the daemon and the supervisor each own a `SessionManager` over

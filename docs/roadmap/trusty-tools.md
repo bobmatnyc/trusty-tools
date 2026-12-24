@@ -7,6 +7,26 @@ sets the order of the next releases, which come from trusty-mpm and
 trusty-secrets. "Milestones by crate", further down, lists every open GitHub
 milestone under the crate it belongs to.
 
+## Upcoming features
+
+### Tantivy for file search
+
+trusty-search, the code search service in this repository, plans to move its
+word index for file search from memory to Tantivy. Tantivy is a search library
+written in Rust that keeps its index in files, so the index can be opened after
+a restart instead of rebuilt. The owner has decided on the move; the design is
+under review, and there is no product code yet. Work starts after the next
+release, and the results are tested against today's search before the switch.
+
+### Kani proofs
+
+Kani is a model checker for Rust: it proves a property for every input within
+stated bounds, where a test checks only chosen inputs. A first proof is in
+progress as a pilot; it is not on the main branch, and it runs on demand, not
+in CI. A proof replaces a test only where it shows the same coverage. See
+[the Kani proof layer](#kani-proof-layer-testing-model-release-6-trusty-mpm-220)
+below.
+
 ## Release plan
 
 trusty-mpm runs your coding sessions and keeps them going. Three releases
@@ -372,6 +392,20 @@ and the #9030 backend routes. Those are now merged.
 | S8 | Exec-granted `secrets.resolve` | not started |
 | S9 | Rust client | not started |
 | S10 | `tm secrets resolve <key>` command; no published Python or npm package (#9072) | not started |
+
+### Kani proof layer (testing model) (release 6, trusty-mpm 2.2.0)
+
+Tracked in [#13954](https://github.com/bobmatnyc/trusty-tools/issues/13954),
+milestone trusty-mpm 2.2.0. Kani is a model checker for Rust: it proves a
+property for every input within the harness's stated bounds and assumptions,
+instead of the inputs a test picks. The first target is `DgVerdict::validate`
+in trusty-delegation-guard. A proof replaces a unit test, or narrows
+mutation-testing scope, only when the proof shows the same coverage. Proofs
+run on the Linux build host, on demand, and not in CI.
+
+| Phase | Scope | State |
+|---|---|---|
+| 1 | Proof of `DgVerdict::validate` and the on-demand runner | in progress |
 
 ### Claude Code mods (release 8, trusty-mpm 2.4.0)
 

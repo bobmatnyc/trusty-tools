@@ -75,14 +75,24 @@
 // #12945: the read-only `about_me` tool.
 pub mod about_me;
 pub mod approval;
+// #13772: the shared archive-eligibility rule for archive and label proposals.
+pub mod archive_eligibility;
+// #13783: one agenda over calendar, due tasks and plan runs; reads only.
+pub mod agenda;
+pub mod agenda_tool;
 // #12841: no unbacked "I created" and no link into the OKG's `sources/`.
 pub mod artifact_claims;
 // #12453 M48: timing spans for cold-start measurement.
 pub mod ask_timing;
+// #13773: deterministic free slots with buffers; reads only.
+pub mod availability;
+// #13773: the free-slot read as a tool, registered with no `[grants]` row.
+pub mod availability_tool;
 pub mod bound_account;
 pub mod calendar;
 // #12831: a cited file that does not exist is not presented as a source.
 pub mod cited_sources;
+mod code_command;
 pub mod config;
 pub mod conflicts;
 // #12881: a coverage total ("3 of 3 sources") stands only when a source states it.
@@ -128,7 +138,7 @@ pub mod state_block;
 // #12453 M42: trusty-memory reads held to the own palace.
 pub mod memory_read;
 // #13523: a recall keeps only own-palace hits.
-mod own_hits;
+pub(crate) mod own_hits;
 // #12453 M47: own-palace memory writes on an owner-channel ask.
 pub mod memory_write;
 // #13152: forget queued per turn; several drawers ask first.
@@ -149,6 +159,8 @@ mod save_claims;
 pub mod save_markdown;
 // #13178: no save claim stands without a successful write call.
 mod store_claims;
+// #13309: no match or count claim stands without a successful read.
+mod count_claims;
 // #12453: what a local Trusty service is, its live health, what this assistant may do.
 mod service_directory;
 // #12453: Slack read tools without direct messages.
@@ -210,6 +222,7 @@ pub use error::AskError;
 pub use mail::{SEND_EMAIL_TOOL_NAME, SendEmailTool};
 pub use okg_search::{OKG_SEARCH_TOOL_NAME, OkgSearchTool};
 pub use owner_turns::AskOrigin;
+use owner_turns::check_thread_key; // Moved for the SLOC cap.
 pub use prompt::{
     current_time_line, profile_time_line, prompt_now, system_prompt, turn_prompt, turn_prompt_in,
 }; // #12453 F3: thread-scoped prompt.
@@ -282,6 +295,7 @@ pub struct AskEngine {
     /// #12453: the window-thread key of a plain ask; `None` is the instance
     /// thread.
     thread_key: Option<String>,
+    reply_feedback: Vec<(String, bool)>,
     /// #12453 M23: how `begin` treats an `open` turn; only the daemon,
     /// holding its ask lock, sets [`threads::OpenTurns::RecoverOrphan`].
     open_turns: threads::OpenTurns,
@@ -311,6 +325,7 @@ impl AskEngine {
             mcp_set: SharedMcp::default(),
             thread: None,
             thread_key: None,
+            reply_feedback: Vec::new(),
             open_turns: threads::OpenTurns::Refuse,
             files_session: None,
             origin: None,
@@ -584,9 +599,9 @@ impl AskEngine {
             self.kind,
             &loaded,
         );
-        if let Some(state) = state {
+        if let Some(state) = &state {
             system.push_str("\n---\n");
-            system.push_str(&state);
+            system.push_str(state);
         }
         // #12453: the model gets the date and time every turn, after the state
         // block and before recall. #13138: in the profile zone, else host-local.
@@ -594,6 +609,7 @@ impl AskEngine {
         system.push_str(&profile_time_line());
         // #11650: replay only the newest turns that fit the limits.
         let window = replay_window(&turns, limits.max_replay_turns, limits.max_replay_chars);
+        self.apply_feedback(&mut system, window);
         // #12453: recall matching turns from before the window into the system
         // message, which compaction never shrinks; none match, nothing changes.
         // #12453 M2.1: its header says every replayed turn is newer than every
@@ -632,8 +648,10 @@ impl AskEngine {
         );
         let (answer, turn) = owner_turns::in_turn(ask_turn, run).await?;
         // #13419: the settle chain, moved out for the SLOC cap; each is a step.
+        // #13309: a count the state block states needs no tool call.
+        let state = state.as_deref().unwrap_or_default();
         let (answer, slack) = self
-            .settle_plain(&answer, &turn, question, &instructions, pending_turn)
+            .settle_plain(&answer, &turn, question, state, &instructions, pending_turn)
             .await?;
         // #13309: a turn whose call failed or whose reply was qualified is not logged.
         let logged = self.log_plain_turn(&log, question, &answer, asked_at, &turn, slack);
@@ -684,22 +702,38 @@ impl AskEngine {
         // #12832: `save_markdown` writes into this thread's own file store.
         let tools = self.ask_tools(&mcp, &limits);
         // #11650: a dead or broken MCP server must not be silent.
-        tools.diagnostics.log();
-        if !tools.excluded.is_empty() {
-            tracing::debug!(
-                instance = %self.home.id(),
-                excluded = tools.excluded.len(),
-                "ask: MCP tools off the read-only allowlist were not registered",
-            );
-        }
+        // See #12453: moved into `AskTools::log` for the SLOC cap.
+        tools.log(self.home.id());
         // #13178: the write tools named from the registry the model is given.
         let system = format!(
             "{system}\n{}",
             store_claims::write_tools_line(&tools.registry)
         );
+        // #12832 crit 7: the record `save_markdown` already holds.
+        let calls = tools.calls;
+        // #13526: whether the turn offered a Slack tool, for the no-Slack line.
+        let slack_offered = store_claims::slack_offered(&tools.registry);
+        // #13322: fenced outside the call log, so recorded call text stays raw.
+        let registry = tool_fence::fenced(live_state::logged_into(tools.registry, calls.clone()));
+        // See #12453: `/code` and `/code-status` answer without the model.
+        if let Some(done) =
+            code_command::turn(self, question, &registry, &calls, slack_offered).await
+        {
+            return Ok(done);
+        }
         let mut transcript = turn_log::replay(&system, window, question);
         // #12453 M1.4: a `lemonade/` model answers through its own address.
         let llm = self.llm_for(&limits)?;
+        // One ledger per assistant. A window key is the chat UI's thread ID.
+        let thread = match &self.thread {
+            Some(t) => threads::thread_id(t.origin, &t.key),
+            None => self
+                .thread_key
+                .clone()
+                .unwrap_or_else(|| self.file_session()),
+        };
+        let llm =
+            request_usage::metered(llm, self.home.stores_dir().join("ask-usage.jsonl"), thread);
         // #12453 M48: each model request marks request_sent, first_byte, first_token.
         let llm = ask_timing::wrap(llm, Arc::clone(clock));
         let loop_config = AgentLoopConfig {
@@ -711,12 +745,6 @@ impl AskEngine {
             model: limits.model,
             ..AgentLoopConfig::default()
         };
-        // #12832 crit 7: the record `save_markdown` already holds.
-        let calls = tools.calls;
-        // #13526: whether the turn offered a Slack tool, for the no-Slack line.
-        let slack_offered = store_claims::slack_offered(&tools.registry);
-        // #13322: fenced outside the call log, so recorded call text stays raw.
-        let registry = tool_fence::fenced(live_state::logged_into(tools.registry, calls.clone()));
         // #12830: the engine reads a named connector itself, before the model.
         let bound = std::time::Duration::from_secs(loop_config.timeout_secs);
         let engine_read =
@@ -844,22 +872,6 @@ pub(crate) fn turn_for(
         turn
     } else {
         turn.off_owner_channel()
-    }
-}
-
-/// Refuse a window-thread key that is malformed or sent with a thread.
-/// Test: `approval::tests::a_window_thread_key_is_validated`.
-fn check_thread_key(key: Option<&str>, threaded: bool) -> Result<(), AskError> {
-    match key {
-        None => Ok(()),
-        Some(_) if threaded => Err(AskError::InvalidThreadKey(
-            "a thread ask takes no window-thread key".into(),
-        )),
-        Some(k) if owner_turns::valid_thread_key(k) => Ok(()),
-        Some(_) => Err(AskError::InvalidThreadKey(format!(
-            "it must be 1 to {} ASCII letters, digits, `_` or `-`",
-            owner_turns::MAX_THREAD_KEY_LEN
-        ))),
     }
 }
 

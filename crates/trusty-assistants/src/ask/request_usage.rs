@@ -110,6 +110,7 @@ pub fn wrap(inner: Arc<dyn InferenceAdapter>, path: Option<PathBuf>) -> Arc<dyn 
             inner,
             log: Arc::new(UsageLog {
                 path,
+                thread: None,
                 next_index: AtomicU32::new(0),
             }),
         }),
@@ -117,8 +118,25 @@ pub fn wrap(inner: Arc<dyn InferenceAdapter>, path: Option<PathBuf>) -> Arc<dyn 
     }
 }
 
-/// The log file and the next request index of one ask.
+/// Always meter the model loop, independently of the optional study log.
+/// The enclosing assistant home scopes the file. Only opaque keys are stored.
+pub(super) fn metered(
+    inner: Arc<dyn InferenceAdapter>,
+    path: PathBuf,
+    thread: String,
+) -> Arc<dyn InferenceAdapter> {
+    Arc::new(RequestUsageAdapter {
+        inner,
+        log: Arc::new(UsageLog {
+            path,
+            thread: Some(thread),
+            next_index: AtomicU32::new(0),
+        }),
+    })
+}
+
 struct UsageLog {
+    thread: Option<String>,
     path: PathBuf,
     next_index: AtomicU32,
 }
@@ -129,26 +147,92 @@ impl UsageLog {
     /// What: one `write_all` of the whole line to a file opened in append
     /// mode. A write failure is logged at warn and never fails the ask: the
     /// model call already happened, and an error here could trigger a retry.
-    /// The index is spent either way, so a lost line shows as a gap.
-    /// Test: `tests::request_usage_tests::a_failed_write_answers_and_leaves_an_index_gap`.
+    /// The index is spent either way, so a lost line shows as a gap. A lost
+    /// metered row is also counted in [`LOST_METERED`] and written as a
+    /// `{"lost": n}` row ahead of the next good row to the same ledger.
+    /// Test: `tests::request_usage_tests::a_failed_write_answers_and_leaves_an_index_gap`,
+    /// `tests::request_usage_tests::a_lost_metered_write_is_counted_on_the_next_good_write`,
+    /// `tests::request_usage_tests::a_metered_row_stamps_at_with_six_fraction_digits`.
     fn record(&self, model: &str, usage: &Usage) {
         let index = self.next_index.fetch_add(1, Ordering::SeqCst);
         let line = RequestUsageLine::new(index, model, usage);
-        let written = serde_json::to_string(&line)
-            .map_err(std::io::Error::other)
-            .and_then(|mut text| {
-                text.push('\n');
-                std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&self.path)?
-                    .write_all(text.as_bytes())
-            });
-        if let Err(error) = written {
-            tracing::warn!(path = %self.path.display(), %error, "ask: usage line not written");
+        let Some(thread) = &self.thread else {
+            let written = serde_json::to_string(&line)
+                .map_err(std::io::Error::other)
+                .and_then(|text| self.append(text));
+            if let Err(error) = written {
+                tracing::warn!(path = %self.path.display(), %error, "ask: usage line not written");
+            }
+            return;
+        };
+        let tokens = [
+            line.input_tokens,
+            line.output_tokens,
+            line.cache_read_tokens,
+            line.cache_write_tokens,
+        ];
+        let cost = crate::usage::pricing::metered_cost_usd(model, tokens);
+        // See #12453: microseconds, which Python 3.9 `fromisoformat` reads.
+        let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+        let row = serde_json::json!({
+            "id": uuid::Uuid::new_v4(),
+            "at": at,
+            "thread": thread,
+            "usage": line,
+            "estimated_usd": cost,
+        });
+        // See #12453: a lost metered row is counted, never silent. The lock
+        // also keeps the count and the append of one ledger in step.
+        let mut counts = LOST_METERED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let pending = counts.get(&self.path).copied().unwrap_or(0);
+        let mut text = String::new();
+        if pending > 0 {
+            let marker = serde_json::json!({ "lost": pending, "at": at, "thread": thread });
+            text.push_str(&marker.to_string());
+            text.push('\n');
+        }
+        text.push_str(&row.to_string());
+        match self.append(text) {
+            Ok(()) => {
+                counts.remove(&self.path);
+            }
+            Err(error) => {
+                counts.insert(self.path.clone(), pending.saturating_add(1));
+                tracing::warn!(
+                    path = %self.path.display(),
+                    %error,
+                    lost = pending.saturating_add(1),
+                    "ask: metered usage row not written"
+                );
+            }
         }
     }
+
+    /// Append `text` and a newline to the log in one `write_all`.
+    fn append(&self, mut text: String) -> std::io::Result<()> {
+        text.push('\n');
+        let mut opts = std::fs::OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            opts.mode(0o600);
+        }
+        opts.create(true)
+            .append(true)
+            .open(&self.path)?
+            .write_all(text.as_bytes())
+    }
 }
+
+/// Metered rows lost per ledger path since that ledger's last good write.
+///
+/// Why: each ask builds its own [`UsageLog`], so the count must outlive one
+/// ask to reach the next good write (#12453). A daemon restart drops it; the
+/// warn line stays.
+static LOST_METERED: std::sync::Mutex<std::collections::BTreeMap<PathBuf, u32>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// The model id for a line: what the provider served, else what was asked.
 fn model_of<'a>(response_model: &'a str, request: &'a ChatRequest) -> &'a str {

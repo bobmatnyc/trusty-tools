@@ -178,6 +178,8 @@ struct Shared {
     ask_lock: Mutex<()>,
     stop: watch::Receiver<bool>,
     counts: std::sync::Mutex<ServeSummary>,
+    /// #13064: this daemon's build report, answered to a status request.
+    status: super::status::StatusReply,
 }
 
 impl Shared {
@@ -226,6 +228,7 @@ impl BoundDaemon {
             .map(|path| spawn_health(path, stop_rx.clone()));
         let activity = Arc::new(Activity::default());
         let shared = Arc::new(Shared {
+            status: super::status::StatusReply::for_socket(self.socket()),
             factory,
             mcp: options.mcp.clone(),
             ask_lock: Mutex::new(()),
@@ -410,7 +413,8 @@ fn admit(stream: UnixStream, own_uid: u32, activity: &Arc<Activity>, shared: &Ar
 /// Test: `super::tests::a_hang_up_mid_model_call_drops_the_call_and_logs_nothing`,
 /// `super::tests::turn_timing_tests::one_turn_writes_one_ordered_timing_line_with_no_text`,
 /// `super::tests::a_hang_up_mid_tool_call_replaces_the_shared_mcp_set`,
-/// `super::tests::a_client_disconnect_cancels_its_ask`.
+/// `super::tests::a_client_disconnect_cancels_its_ask`,
+/// `super::tests::status_tests::status_request_answers_version_and_commit`.
 async fn handle(stream: UnixStream, shared: &Shared) {
     let (read, mut write) = stream.into_split();
     let mut read = BufReader::new(read);
@@ -425,6 +429,11 @@ async fn handle(stream: UnixStream, shared: &Shared) {
             },
             () = stopped(&mut stop) => return,
         }
+    }
+    // #13064: a status request answers from build info; no lock, no turn.
+    if super::status::is_status_request(&line) {
+        super::status::write_status(&mut write, &shared.status).await;
+        return;
     }
     let request = match parse_request(&line) {
         Ok(request) => request,
@@ -583,6 +592,7 @@ async fn run_ask(
         // #12832 Dc4: the UI thread's own file store, validated at the parse.
         .with_files_session(request.files_session)
         .with_thread_key(request.thread_key)
+        .with_feedback(request.reply_feedback)
         // #12453: the request's origin decides whether its turn is the owner's.
         .with_origin(origin)
         // #12945: display only; `about_me` prints it, no gate reads it.

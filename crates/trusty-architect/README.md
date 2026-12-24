@@ -469,6 +469,47 @@ Departures from the Python:
     keeps the 8 KB default bar with a per-session `size_bar`; the bundled
     copy prints the session and size against `datg_store`'s bar (32 KB).
 
+## Runtime selftest (`runtime_selftest`, `trusty-architect-il-jobs runtime-selftest`)
+
+The port of `runtime_selftest.py` (#12087): ten checks of the running
+Architect system, one line per failure, exit 1 on any failure, and
+`inbox/selftest-state.json` for the poller.
+
+```sh
+trusty-architect-il-jobs runtime-selftest [--only ONLY] [--no-state] [--canary-root DIR]
+```
+
+- The canary creates and deletes ledger and dashboard records, so it runs
+  only with `--canary-root DIR`, and only on stores under `DIR`, laid out as
+  a checkout's: `DIR/local/il`, `DIR/local/owner-queue`,
+  `DIR/local/owner-queue-archive`, `DIR/local/ilio` and `DIR/local/cache`,
+  whose `tasks.db` is the one its sync reads (#13850). The caller's
+  `DASHBOARD_ROOT`, `DATG_STATE_DIR`, `ILIO_DIR` and `IL_SYNC_LOG` do not
+  move them. Without `DIR`, with a `DIR` that is, holds or lies in a live
+  store (the checkout, the dashboard store, the inbox, or a store those
+  variables name), or with a symlink in `DIR` that leads out of it, the
+  canary is a failure line and nothing is written. Its temporary files go to
+  a directory in `DIR` that it removes at the end.
+- `DIR` needs a ledger with one goal before the first run (`<code>` is the ledger's id prefix, `<goal-id>` the goal's id):
+  `trusty-architect-il datg --project DIR/local/il init --code <code>`, then
+  `trusty-architect-il datg --project DIR/local/il add G --title "selftest canary" --maps <goal-id>`.
+- The canary item is deleted on every path; a failed delete is a failure line.
+- The poller check follows `local/meta/cutover.json`: `fleet-poll.py` while
+  the marker is absent or `shadow`, the `trusty-architect-sched` daemon once
+  it is `live`.
+- `python3` runs two parts that stay Python, both in the Architect's own
+  checkout: `ilio.py` (the il-block apply) and `ledger_spec_check.py`.
+- The poller starts it every 300 s (#13850) as
+  `trusty-architect-il-jobs runtime-selftest --canary-root DIR`, with the
+  Architect root as its working directory, where it finds its checkout. The
+  binary is the one beside the running poller executable, else
+  `trusty-architect-il-jobs` on `PATH`. `DIR` comes from
+  `ARCHITECT_SELFTEST_CANARY_ROOT`, which has no default: unset, relative, or
+  overlapping the Architect root or the inbox, the step does not start, the
+  poller logs `runtime selftest not started: <reason>` once, and the
+  `script_clocks` alert `selftest:not-configured` stays open until a usable
+  `DIR` is set. `RUNTIME_SELFTEST=off` turns the step off and raises no alert.
+
 ## Dashboard sync (`ilsync`, `trusty-architect-il-jobs il-dashboard-sync`)
 
 The port of `il_dashboard_sync.py`: the one-way sync from
@@ -898,15 +939,82 @@ listed rows, still counted (#11826): 4
 ```
 
 The poll cycle ports `pm_intake.py` (`pm_message`) and `alert_triage.py`'s
-rules; `runtime_selftest.py` stays a Python job the poller only reads
-(`selftest_fail`). A shadow reads those queues from the live inbox
+rules. The poller starts the Rust runtime selftest and reads its state file
+(`selftest_fail`; see "Runtime selftest"). A shadow reads those queues from the live inbox
 (`ARCHITECT_READ_INBOX_DIR`) and writes nothing there. Alerts the prototype
 sends to its Haiku gate wake in the port, as they do in a Python dry run, so
 those wakes can differ from live (MB1595).
 
+The five timed scripts (`task_ingest.py`, `task_progress.py`,
+`il_dashboard_sync.py`, `track_gh.py`, and the runtime selftest, whose run
+files keep the name `runtime_selftest`) run detached.
+Each leaves `inbox/script-runs/<script>.status` (`<start> <exit code>`) and
+`<script>.stderr` (the last 64 KiB of the last run that failed or wrote to
+stderr; owner-only, it may hold message text). These alerts of kind
+`script_clocks` name the script and not its output (#13834, #13847):
+
+| Fingerprint | Raised after | Cleared by |
+|---|---|---|
+| `start:<script>` | 3 failed starts in a row | a start |
+| `exit:<script>` | 3 non-zero exits in a row | a run that exits 0 |
+| `silent:<script>` | 10 starts with no exit status | any exit status |
+| `stale:runtime selftest` | 4 selftest starts that left `selftest-state.json` unchanged | a new state |
+
+Exit 1 of the runtime selftest means a check failed, which `selftest_fail`
+reports. `task_ingest.py --sweep` and `task_progress.py` exit 0 on most of
+their own errors: only their stderr file shows those.
+
 Each shadow record in `inbox/shadow-wakes.jsonl` carries `band_load15`
 (`<load15>/<cores>`, one decimal as the band display prints it) when its
 cycle raised a `band` row, so a later window can prove band rows.
+
+## Merge-to-check job (`merge_check`, `trusty-architect-sched merge-check`)
+
+A daily builtin job (#14154). It gives every open `status:merged` issue one
+ledger task, `verify <owner>/<repo>#N`, that stays until the issue's check is
+proven. It reads GitHub and never writes to it.
+
+One key in `local/meta/registry.json` turns it on:
+
+```json
+"merge_check": {"mode": "on"}
+```
+
+| Key | Values |
+|---|---|
+| `mode` | `off` (default), `report` (print what a run would add, close and alert; write nothing), `on` |
+| `repos` | `<owner>/<repo>` slugs; empty means the `repos` of `local/architect.json` |
+
+`trusty-architect-sched merge-check --root <architect>` runs it by hand in the
+configured mode. Run `report` first: the first run lists the whole backlog.
+
+- **Tasks.** The key is the issue reference in the title. The job looks for it
+  in `state.json`, `parked.json` and every archive file before it adds a task.
+  A task goes to the session of the issue's `ws/` label, else the Architect.
+- **Closing.** The job closes a task when the issue is closed as completed and
+  the closing comments prove each acceptance criterion. End the comment with
+  one row per criterion: `- AC<N>: pass, <references>`. The row may also start
+  with the criterion's whole text, or follow a `>` quote of it. After the pass
+  word (`pass`, `passed`, `met` or `verified`) only references may stand:
+  `#12`, `PR 12`, `run 991`, a commit or an `https` link. Put limits and other
+  prose before the rows. Any other text in or after the rows keeps
+  the task, listed as "closed without evidence". A later comment with any other
+  text withdraws the passes of earlier comments, so it must carry every row.
+- **Criteria.** The issue body needs one flat `Acceptance criteria` list of
+  items with four words or more. A list that may go on in another form (a
+  subheading, a table, prose, a nested list) goes to a person.
+- **Reopening.** An issue reopened after its task closed gets a live task
+  again under the same key. Evidence from before the reopening does not count.
+  A task that a person closed under an open issue is named once, not added.
+- **Alert.** At most one list alert a day, kind `meta_miss`, fingerprint
+  `merge-check`. It names new issues, tasks open 7 days (30 with a named
+  blocker) and issues closed without evidence. The whole list is in
+  `local/meta/merge-check-list.md`. A blocker is named in the task field
+  `blocker` or `waiting_on`, or as `blocked by <what>` in its notes.
+- **Failure.** A failed or partial read changes nothing for that repository.
+  Any failure exits 1 and raises one `merge-check-failed` alert a day. The next
+  daily run tries again.
+- **Requests.** At most 165 a run; an unchanged backlog of 180 issues costs 3.
 
 ## License
 
