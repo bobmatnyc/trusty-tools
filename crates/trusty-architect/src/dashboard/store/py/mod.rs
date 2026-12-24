@@ -60,6 +60,13 @@ use crate::dashboard::pyjsonl::{self, JsonlError, join};
 use crate::pyjson_load::{PyInt, PyValue};
 use crate::pystr::py_repr;
 
+/// `v` as the schema validator's JSON, a non-finite float as `null`: for the
+/// readers outside the `dashboard-db` write commands (#14221).
+/// Test: `instructions_steps_match_python_goldens`.
+pub(crate) fn to_json(v: &PyValue) -> serde_json::Value {
+    jsonl::to_json(v, false)
+}
+
 /// An exception the prototype raises, by class.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PyStoreError {
