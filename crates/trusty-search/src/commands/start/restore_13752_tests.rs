@@ -11,8 +11,11 @@
 //! test then reads what the registered index holds. No sleep sets the timing:
 //! the holder decides when the restore can proceed.
 //! Test: `a_restore_parked_at_boot_runs_the_schema_chain_before_it_serves`,
-//! `a_parked_restore_whose_chain_fails_registers_with_migration_error`.
+//! `a_parked_restore_whose_chain_fails_registers_with_migration_error`,
+//! `an_index_deleted_while_its_parked_boot_chain_runs_stays_deleted`,
+//! `an_index_deleted_during_a_timed_out_boot_restore_is_not_parked`.
 
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,7 +23,7 @@ use std::time::Duration;
 use tokio::sync::RwLock;
 
 use super::restore_eager_entry;
-use crate::commands::start_restore::RelocationScan;
+use crate::commands::start_restore::{restore_one_index, RelocationScan};
 use crate::core::chunker::{ChunkType, RawChunk};
 use crate::core::migration::CURRENT_SCHEMA_VERSION;
 use crate::core::registry::{IndexHandle, IndexId, IndexRegistry};
@@ -38,6 +41,73 @@ const BOUND: Duration = Duration::from_secs(60);
 
 /// The file both seeded rows belong to; it is never a readable file on disk.
 const SEEDED_FILE: &str = "src/a.rs";
+
+/// The line M006 logs after its last cancel checkpoint; [`HoldAt`] stops there.
+const PAST_LAST_CHECKPOINT: &str = "M006: no superseded chunk rows to delete";
+
+/// A log writer that blocks its thread on the first line holding `line`.
+///
+/// What: sends on `reached`, then waits for `resume`. Installed on one thread
+/// only, it holds a restore driven on that thread at a known step.
+struct HoldAt {
+    line: &'static str,
+    reached: std::sync::mpsc::Sender<()>,
+    resume: std::sync::mpsc::Receiver<()>,
+    held: bool,
+}
+
+impl std::io::Write for HoldAt {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if !self.held && String::from_utf8_lossy(buf).contains(self.line) {
+            self.held = true;
+            let _ = self.reached.send(());
+            let _ = self.resume.recv_timeout(BOUND);
+        }
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Drive `restore` on its own thread, run `meanwhile` while it is held at
+/// `line`, then let it finish.
+async fn while_held_at<F, Fut>(line: &'static str, restore: F, meanwhile: impl Future<Output = ()>)
+where
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: Future<Output = ()>,
+{
+    let (reached, at_line) = std::sync::mpsc::channel();
+    let (go, resume) = std::sync::mpsc::channel();
+    let writer = std::sync::Mutex::new(HoldAt {
+        line,
+        reached,
+        resume,
+        held: false,
+    });
+    let worker = std::thread::spawn(move || {
+        let log = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(writer)
+            .finish();
+        tracing::subscriber::with_default(log, || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("restore runtime")
+                .block_on(restore());
+        });
+    });
+    let held = tokio::task::spawn_blocking(move || at_line.recv_timeout(BOUND))
+        .await
+        .expect("wait task");
+    assert!(held.is_ok(), "setup: the restore never logged {line:?}");
+    meanwhile.await;
+    go.send(()).expect("resume the restore");
+    tokio::task::spawn_blocking(move || worker.join().expect("the restore thread"))
+        .await
+        .expect("join task");
+}
 
 /// Deterministic in-test embedder — `MockEmbedder` is `cfg(test)`-gated inside
 /// the LIBRARY, so it is not linked into this binary test target.
@@ -276,5 +346,133 @@ async fn a_parked_restore_whose_chain_fails_registers_with_migration_error() {
         handle.read_schema_version().await.expect("schema version"),
         5,
         "a failed chain leaves the index at its stored schema"
+    );
+}
+
+/// Delete `id` over the daemon's own RPC method, keeping its data.
+///
+/// What: runs on a paused-clock runtime, so the delete's 30 s wait for the
+/// chain passes at once when it is the only thing left to wait for.
+async fn delete(state: &SearchAppState, id: &str) {
+    let state = Arc::new(state.clone());
+    let frame = serde_json::to_vec(&serde_json::json!({
+        "jsonrpc": "2.0", "id": 1,
+        "method": crate::service::rpc::writes::METHOD_INDEX_DELETE,
+        "params": { "index_id": id },
+    }))
+    .expect("encode the frame");
+    let response = tokio::task::spawn_blocking(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .start_paused(true)
+            .build()
+            .expect("delete runtime")
+            .block_on(async move {
+                let router = trusty_common::uds::server::RpcRouter::new();
+                crate::service::rpc::writes::register(router, &state)
+                    .dispatch(&frame)
+                    .await
+            })
+    })
+    .await
+    .expect("delete task");
+    assert!(response.error.is_none(), "delete: {:?}", response.error);
+    assert_eq!(response.result.expect("result")["removed"], true);
+}
+
+/// An index deleted while its parked boot restore runs the chain stays deleted.
+///
+/// Why (#13752): the parked boot restore registered its handle after the chain
+/// without asking whether the index still existed.
+/// What: parks a schema-5 entry cold, drives the boot restore, holds its chain
+/// past the last cancel checkpoint, deletes the index, lets the chain finish,
+/// and asserts neither store holds the id.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn an_index_deleted_while_its_parked_boot_chain_runs_stays_deleted() {
+    let (_dir, root) = canonical_root("ts-13752-boot-delete-");
+    let entry = colocated_entry("boot-park-13752-delete", root);
+    let id = IndexId::new(entry.id.clone());
+    let embedder: Arc<dyn Embedder> = Arc::new(TestEmbedder);
+    let holder = hold_corpus(&entry, &embedder, true).await;
+    release(&holder, &entry).await;
+    let state = SearchAppState::new(IndexRegistry::new());
+    state.cold_store.register_cold_entries(vec![entry.clone()]);
+
+    let restoring = state.clone();
+    while_held_at(
+        PAST_LAST_CHECKPOINT,
+        move || async move {
+            restore_one_index(&restoring, &embedder, entry, RelocationScan::Unavailable).await;
+        },
+        delete(&state, &id.0),
+    )
+    .await;
+
+    assert!(
+        state.registry.get(&id).is_none(),
+        "#13752: the index deleted while its boot chain ran was registered again"
+    );
+    assert!(!state.cold_store.contains(&id), "nor is it parked cold");
+}
+
+/// A boot restore that times out after a delete does not park the index.
+///
+/// Why (#13752): the deadline parked the entry it was started with, so a
+/// deleted index came back cold and the next query loaded it.
+/// What: starts the boot restore of a registered entry whose corpus another
+/// state holds open, deletes it before the 1 s deadline, and asserts neither
+/// store holds the id at the deadline or after the detached restore ends.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn an_index_deleted_during_a_timed_out_boot_restore_is_not_parked() {
+    let (_dir, root) = canonical_root("ts-13752-boot-late-");
+    let entry = colocated_entry("boot-park-13752-late", root);
+    let id = IndexId::new(entry.id.clone());
+    crate::service::persistence::upsert_index_registry_entry(entry.clone()).expect("persist");
+    let embedder: Arc<dyn Embedder> = Arc::new(TestEmbedder);
+    let holder = hold_corpus(&entry, &embedder, true).await;
+    let state = SearchAppState::new(IndexRegistry::new());
+
+    let deadline = ShortDeadline::arm();
+    let (outcome, ()) = tokio::join!(
+        restore_eager_entry(
+            &state,
+            &embedder,
+            entry.clone(),
+            RelocationScan::Unavailable
+        ),
+        async {
+            while !state.cold_store.is_restore_in_flight(&id) {
+                tokio::task::yield_now().await;
+            }
+            // Let the restore pass its start before the delete lands.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            delete(&state, &id.0).await;
+        }
+    );
+    drop(deadline);
+    assert!(
+        matches!(outcome, BoundedRestoreOutcome::TimedOut),
+        "setup: the boot restore must outlast its 1 s deadline"
+    );
+    assert!(
+        !state.cold_store.contains(&id),
+        "#13752: the deleted index was parked cold, so the next query loads it"
+    );
+
+    release(&holder, &entry).await;
+    let finished = tokio::time::timeout(BOUND, async {
+        while state.cold_store.is_restore_in_flight(&id) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    assert!(finished.is_ok(), "the detached boot restore never ended");
+    assert!(
+        state.registry.get(&id).is_none(),
+        "#13752: the deleted index was registered by the detached restore"
     );
 }

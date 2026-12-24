@@ -12,10 +12,14 @@
 //! index with `migration_error`, and the next load after a park finishes it.
 //! Test: `a_lazy_load_runs_the_schema_chain_before_the_index_is_served`,
 //! `a_cancelled_chain_registers_nothing_and_the_next_load_finishes_it`,
-//! `a_failed_chain_reports_migration_error_and_the_next_load_finishes_it`.
+//! `a_failed_chain_reports_migration_error_and_the_next_load_finishes_it`,
+//! `an_index_deleted_while_its_lazy_chain_runs_stays_deleted`,
+//! `a_chain_reached_after_a_delete_writes_no_file_back`.
 
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::sync::RwLock;
 
@@ -31,6 +35,76 @@ use crate::service::persistence_loader::build_indexer_from_entry;
 
 /// The file both seeded rows belong to; it is never a readable file on disk.
 const SEEDED_FILE: &str = "src/a.rs";
+
+/// Real-time bound on each wait; it fails only a hung restore.
+const BOUND: Duration = Duration::from_secs(60);
+
+/// The line M006 logs after its last cancel checkpoint; [`HoldAt`] stops there.
+const PAST_LAST_CHECKPOINT: &str = "M006: no superseded chunk rows to delete";
+
+/// A log writer that blocks its thread on the first line holding `line`.
+///
+/// What: sends on `reached`, then waits for `resume`. Installed on one thread
+/// only, it holds a restore driven on that thread at a known step.
+struct HoldAt {
+    line: &'static str,
+    reached: std::sync::mpsc::Sender<()>,
+    resume: std::sync::mpsc::Receiver<()>,
+    held: bool,
+}
+
+impl std::io::Write for HoldAt {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if !self.held && String::from_utf8_lossy(buf).contains(self.line) {
+            self.held = true;
+            let _ = self.reached.send(());
+            let _ = self.resume.recv_timeout(BOUND);
+        }
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Drive `restore` on its own thread, run `meanwhile` while it is held at
+/// `line`, then let it finish.
+async fn while_held_at<F, Fut>(line: &'static str, restore: F, meanwhile: impl Future<Output = ()>)
+where
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: Future<Output = ()>,
+{
+    let (reached, at_line) = std::sync::mpsc::channel();
+    let (go, resume) = std::sync::mpsc::channel();
+    let writer = std::sync::Mutex::new(HoldAt {
+        line,
+        reached,
+        resume,
+        held: false,
+    });
+    let worker = std::thread::spawn(move || {
+        let log = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(writer)
+            .finish();
+        tracing::subscriber::with_default(log, || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("restore runtime")
+                .block_on(restore());
+        });
+    });
+    let held = tokio::task::spawn_blocking(move || at_line.recv_timeout(BOUND))
+        .await
+        .expect("wait task");
+    assert!(held.is_ok(), "setup: the restore never logged {line:?}");
+    meanwhile.await;
+    go.send(()).expect("resume the restore");
+    tokio::task::spawn_blocking(move || worker.join().expect("the restore thread"))
+        .await
+        .expect("join task");
+}
 
 /// A daemon state with a mock embedder installed, as a lazy load needs one.
 async fn mock_state() -> Arc<SearchAppState> {
@@ -269,4 +343,121 @@ async fn a_failed_chain_reports_migration_error_and_the_next_load_finishes_it() 
         "the next load finishes the chain"
     );
     assert!(status(&state, name).await["migration_error"].is_null());
+}
+
+/// Delete `id` through the route's core and assert it was removed.
+async fn delete(state: &Arc<SearchAppState>, id: &str, delete_data: bool) {
+    let params = super::DeleteIndexParams {
+        delete_data,
+        expected_root_path: None,
+    };
+    let body = super::delete_index_report(state, id, params)
+        .await
+        .unwrap_or_else(|(status, body)| panic!("the delete must answer: {status} {body}"));
+    assert_eq!(body["removed"], true, "{body}");
+}
+
+/// An index deleted while a lazy load runs its schema chain stays deleted.
+///
+/// Why (#13752): a `delete_data=false` delete stops waiting for the chain,
+/// deregisters and answers. The restore then registered its handle, so the
+/// deleted index served again until the restart.
+/// What: holds the chain past its last cancel checkpoint, deletes the index,
+/// lets the chain finish, and asserts neither store holds the id.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn an_index_deleted_while_its_lazy_chain_runs_stays_deleted() {
+    let state = mock_state().await;
+    let (_dir, root) = super::test_support::allowlisted_index_root("ts-13752-delete-");
+    let name = "lazy-chain-13752-delete";
+    let id = IndexId::new(name.to_string());
+    let entry = seeded_entry(name, root);
+    park_at_schema_5(&state, &entry).await;
+    let embedder = state.current_embedder().await.expect("mock embedder");
+
+    let loading = Arc::clone(&state);
+    while_held_at(
+        PAST_LAST_CHECKPOINT,
+        move || async move {
+            crate::service::lazy_restore::restore_index_on_demand(&loading, &embedder, entry).await;
+        },
+        delete(&state, name, false),
+    )
+    .await;
+
+    assert!(
+        state.registry.get(&id).is_none(),
+        "#13752: the index deleted while its chain ran was registered again"
+    );
+    assert!(!state.cold_store.contains(&id), "nor is it parked cold");
+}
+
+/// A chain that gets its turn only after the delete finished runs nothing.
+///
+/// Why (#13752): the chain waits for the per-index permit with no teardown
+/// guard, so a `delete_data=true` delete completes in that wait. The chain
+/// then migrated the deleted corpus and saved into its directory.
+/// What: holds the permit, starts the load, deletes the index with its data,
+/// frees the permit, and asserts nothing is registered and the index
+/// directory did not come back.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn a_chain_reached_after_a_delete_writes_no_file_back() {
+    let state = mock_state().await;
+    let (_dir, root) = super::test_support::allowlisted_index_root("ts-13752-late-");
+    let name = "lazy-chain-13752-late";
+    let id = IndexId::new(name.to_string());
+    let mut entry = seeded_entry(name, root.clone());
+    // The vector lane gives M006 a snapshot to save.
+    entry.skip_vector = false;
+    park_at_schema_5(&state, &entry).await;
+    write_proven_source(&state, &entry).await;
+    let storage = root.join(".trusty-search");
+    assert!(storage.exists(), "setup: colocated storage");
+    let embedder = state.current_embedder().await.expect("mock embedder");
+
+    let permit = crate::service::reindex::index_semaphore(&id)
+        .acquire_owned()
+        .await
+        .expect("permit");
+    let loading = Arc::clone(&state);
+    while_held_at(
+        "schema migrations waiting for the index permit",
+        move || async move {
+            crate::service::lazy_restore::restore_index_on_demand(&loading, &embedder, entry).await;
+        },
+        async {
+            delete(&state, name, true).await;
+            assert!(!storage.exists(), "setup: the delete removed the data");
+            drop(permit);
+        },
+    )
+    .await;
+
+    assert!(state.registry.get(&id).is_none(), "nothing is registered");
+    assert!(
+        !storage.exists(),
+        "#13752: the chain wrote the deleted index's files back"
+    );
+}
+
+/// Write [`SEEDED_FILE`] so that row 1..=5 is current and 1..=10 is stale, and
+/// record its hash, which makes M006 delete the stale row and save.
+async fn write_proven_source(state: &Arc<SearchAppState>, entry: &PersistedIndex) {
+    let content = "fn f() {\n    1;\n    2;\n    3\n}\n";
+    let path = entry.root_path.join(SEEDED_FILE);
+    std::fs::create_dir_all(path.parent().expect("parent")).expect("source dir");
+    std::fs::write(&path, content).expect("source file");
+    let embedder = state.current_embedder().await.expect("mock embedder");
+    let indexer = build_indexer_from_entry(entry, &embedder)
+        .await
+        .expect("reopen the parked corpus");
+    let hash = crate::service::reindex::hash::hash_content(content);
+    indexer
+        .corpus_store()
+        .expect("corpus")
+        .upsert_file_hashes(&[(SEEDED_FILE, hash.as_str())])
+        .expect("record the hash");
 }
