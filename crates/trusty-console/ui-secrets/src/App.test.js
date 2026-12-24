@@ -133,6 +133,71 @@ describe('the Secrets page', () => {
     expect(document.body.innerHTML).not.toContain('abcde');
   });
 
+  // #14103: a mirrored set reports each store; only a full confirm is success.
+  test('a partial mirrored set shows each store and a reconciliation state, no mask', async () => {
+    await open({
+      set: () => [200, {
+        outcome: 'updated',
+        masked: 'sk-l…Qx7Lm [40 chars]',
+        backends: [
+          { backend: 'keychain', outcome: 'updated' },
+          { backend: 'onepassword', outcome: 'failed', reason: 'locked' },
+        ],
+        reconciliation_needed: true,
+      }],
+    });
+    type(q('set-key'), 'K');
+    type(q('set-value'), SECRET);
+    await submit(q('set-form'));
+    const stores = [...q('set-stores').querySelectorAll('li')].map((li) => li.textContent.trim());
+    expect(stores).toEqual(['keychain: updated', 'onepassword: failed (locked)']);
+    expect(q('set-state').dataset.state).toBe('reconciliation_needed');
+    expect(q('masked')).toBeNull();
+    expect(document.body.innerHTML).not.toContain('sk-l…Qx7Lm');
+    expect(document.body.innerHTML).not.toContain('K updated:');
+    expect(document.body.innerHTML).not.toContain(SECRET);
+  });
+
+  test('a stopped mirrored set shows a failed state and each store', async () => {
+    await open({
+      set: () => [200, {
+        outcome: 'stopped',
+        masked: '',
+        backends: [
+          { backend: 'keychain', outcome: 'skipped' },
+          { backend: 'onepassword', outcome: 'failed', reason: 'unavailable' },
+        ],
+      }],
+    });
+    type(q('set-key'), 'K');
+    type(q('set-value'), SECRET);
+    await submit(q('set-form'));
+    const stores = [...q('set-stores').querySelectorAll('li')].map((li) => li.textContent.trim());
+    expect(stores).toEqual(['keychain: skipped', 'onepassword: failed (unavailable)']);
+    expect(q('set-state').dataset.state).toBe('failed');
+    expect(q('masked')).toBeNull();
+  });
+
+  test('a mirrored set every store confirms shows success, the mask and each store', async () => {
+    await open({
+      set: () => [200, {
+        outcome: 'updated',
+        masked: 'sk-l…Qx7Lm [40 chars]',
+        backends: [
+          { backend: 'keychain', outcome: 'updated' },
+          { backend: 'onepassword', outcome: 'exists_same' },
+        ],
+      }],
+    });
+    type(q('set-key'), 'K');
+    type(q('set-value'), SECRET);
+    await submit(q('set-form'));
+    const stores = [...q('set-stores').querySelectorAll('li')].map((li) => li.textContent.trim());
+    expect(stores).toEqual(['keychain: updated', 'onepassword: exists_same']);
+    expect(q('set-state')).toBeNull();
+    expect(q('masked').textContent).toContain('sk-l…Qx7Lm [40 chars]');
+  });
+
   test('the deny toggle is OFF for an open key and sends allowed=false', async () => {
     const fake = await open({
       list: () => [200, { vault: 'trusty/acme/web', keys: [{ name: 'API_KEY', length: 32, updated_at: 't', agents_may_use: true }] }],

@@ -124,7 +124,7 @@ pub(crate) use projects::{
 };
 pub(crate) use repair::RepairAction;
 pub(crate) use savings::{SavingsAction, SavingsGroupArg, SavingsRecordKind};
-pub(crate) use secrets::{ArgText, ImportFormat, SecretsAction};
+pub(crate) use secrets::{ArgText, ImportFormat, SecretsAction, VaultScopeArg};
 pub(crate) use services::ServicesAction;
 pub(crate) use sessctl::SessctlAction;
 pub(crate) use session::SessionAction;

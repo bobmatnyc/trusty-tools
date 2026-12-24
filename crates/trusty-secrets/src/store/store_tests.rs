@@ -724,6 +724,34 @@ fn store_set_compensates_a_new_key_when_the_index_publish_fails() {
     assert!(backend.get(&project(), &key("FIRST")).unwrap().is_some());
 }
 
+/// Why: #14103 — an item with no index row (made outside trusty, or left by
+/// a lost index) read as new, so a failed index publish deleted the user's
+/// existing item. It must stay.
+/// Test: itself.
+#[cfg(unix)]
+#[test]
+fn store_set_keeps_an_unindexed_item_when_the_index_publish_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_tmp, backend, store) = fixture();
+    let value = SecretValue::new(FAKE_VALUE);
+    store.set(&project(), &key("FIRST"), &value).unwrap();
+    backend
+        .set(&project(), &key("SECOND"), &SecretValue::new("old"))
+        .unwrap();
+
+    // 0500: the lock sidecar opens, but the scratch file cannot be created.
+    let root = store.index().root().to_path_buf();
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let result = store.set(&project(), &key("SECOND"), &value);
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    assert!(matches!(result, Err(SecretsError::Io { .. })), "{result:?}");
+    assert!(
+        backend.get(&project(), &key("SECOND")).unwrap().is_some(),
+        "an item that predates the set was deleted"
+    );
+}
+
 /// A memory backend whose `delete` always fails, so a compensation fails.
 #[derive(Debug, Default)]
 struct UndeletableBackend(MemoryBackend);

@@ -85,6 +85,15 @@ impl SecretBackend for Counting {
     ) -> Result<(), SecretsError> {
         self.inner.set(vault, key, value)
     }
+    // #14103: `set` through the store reads no value of its own here.
+    fn set_noting_prior(
+        &self,
+        vault: &VaultName,
+        key: &SecretKey,
+        value: &SecretValue,
+    ) -> Result<bool, SecretsError> {
+        self.inner.set_noting_prior(vault, key, value)
+    }
     fn delete(&self, vault: &VaultName, key: &SecretKey) -> Result<bool, SecretsError> {
         self.inner.delete(vault, key)
     }

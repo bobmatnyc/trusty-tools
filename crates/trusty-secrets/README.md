@@ -253,7 +253,8 @@ fail with `cli_not_installed`; install `op` in one of those directories or set
 - Enabling 1Password adds one `op item list` to every `delete`. When `op`
   answers that the vault "isn't a vault", which it also says for a vault the
   current identity cannot see, the `delete` fails with `vault_not_visible`
-  and the key's index row stays; a `get` treats the same answer as a miss.
+  and the key's index row stays; a read of the
+  key fails with `backend_failed`, never as a miss.
   The index does not record which backend holds a key, so this also refuses
   deletes of Keychain or `file` keys while 1Password is enabled and the
   project has no 1Password vault. The error names the two ways out: create

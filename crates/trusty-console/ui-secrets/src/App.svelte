@@ -13,7 +13,9 @@
    * closes; the confirm sits away from the button that opened it and ignores
    * the second click of a double-click. The copy confirm names the project,
    * both backends and the project vault's key count, and sends the project
-   * and backends it named (#9712).
+   * and backends it named (#9712). A mirrored set shows one line per store
+   * and the mask only when every store confirmed; otherwise a
+   * reconciliation-needed or failed state (#14103).
    * Test: `src/App.test.js`.
    */
   import { onMount } from 'svelte';
@@ -44,6 +46,30 @@
   let copyTicket = 0;
 
   const available = $derived(backends.filter((b) => b.available === true));
+
+  // #14103: the store outcomes that confirm a mirrored set.
+  const CONFIRMED = new Set(['saved', 'updated', 'exists_same']);
+
+  /**
+   * #14103: what the page shows for a `set` answer. A single-store answer
+   * (no `backends`) is success, as before. A mirrored answer is success only
+   * when the set was not stopped, no reconciliation is needed and every store
+   * confirmed; else `reconciliation_needed` or `failed`, with no mask.
+   */
+  function setResult(key, answer) {
+    const stores = (Array.isArray(answer.backends) ? answer.backends : []).map((s) => ({
+      backend: String(s?.backend ?? 'unknown'),
+      outcome: String(s?.outcome ?? 'unknown'),
+      reason: s?.reason ? String(s.reason) : null,
+    }));
+    const confirmed =
+      stores.length === 0 ||
+      (answer.outcome !== 'stopped' &&
+        answer.reconciliation_needed !== true &&
+        stores.every((s) => CONFIRMED.has(s.outcome)));
+    const state = confirmed ? 'ok' : answer.reconciliation_needed === true ? 'reconciliation_needed' : 'failed';
+    return { key, state, outcome: answer.outcome, text: confirmed ? answer.masked : null, stores };
+  }
 
   function fail(err) {
     notice = { tone: 'error', lines: errorLines(err) };
@@ -154,7 +180,7 @@
     }
     try {
       const answer = await api.set(project, vault, key, value);
-      masked = { key, outcome: answer.outcome, text: answer.masked };
+      masked = setResult(key, answer); // #14103
       setKey = '';
       await refresh();
     } catch (err) {
@@ -342,7 +368,25 @@
         <button type="submit">Set</button>
       </form>
       {#if masked}
-        <p data-testid="masked">{masked.key} {masked.outcome}: <span class="mono">{masked.text}</span></p>
+        <!-- #14103: success and its mask only when every store confirmed. -->
+        {#if masked.state === 'ok'}
+          <p data-testid="masked">{masked.key} {masked.outcome}: <span class="mono">{masked.text}</span></p>
+        {:else if masked.state === 'reconciliation_needed'}
+          <p class="notice error" data-testid="set-state" data-state="reconciliation_needed">
+            {masked.key}: the stores now disagree. Reconcile them by hand.
+          </p>
+        {:else}
+          <p class="notice error" data-testid="set-state" data-state="failed">
+            {masked.key} was not set in every store.
+          </p>
+        {/if}
+        {#if masked.stores.length > 0}
+          <ul data-testid="set-stores">
+            {#each masked.stores as s}
+              <li data-backend={s.backend}>{s.backend}: {s.outcome}{s.reason ? ` (${s.reason})` : ''}</li>
+            {/each}
+          </ul>
+        {/if}
       {/if}
     </section>
 

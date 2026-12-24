@@ -221,7 +221,11 @@ pub(crate) fn list(state: &State, caller: Caller, params: Value) -> Result<Value
 /// that redeems a main-thread ticket for this call (#10459 PR1,
 /// [`writer_for`]) writes any key through [`SecretStore::set_for_architect`]
 /// (no deny check, length-only confirmation), its record `architect: true`.
+/// #14103: a Keychain project on a machine whose account config sets
+/// `mirror_onepassword` writes both stores through `dual_write`; the
+/// response and the one audit record carry each store's outcome code.
 /// Test: `server_set_list_delete_round_trip_over_a_real_socket`,
+/// `server_mirrored_set_reports_both_stores_and_audits_the_codes`,
 /// `architect_with_a_valid_record_sets_a_denied_key`,
 /// `architect_refusals_each_keep_the_agent_rules`,
 /// `set_by_agent_ancestor_of_an_undenied_key_succeeds`,
@@ -256,21 +260,28 @@ pub(crate) fn set(state: &State, caller: Caller, params: Value) -> Result<Value,
         }
         // #7524: the `file` posture check every value write passes.
         let backend = project.open_for_write(state, &project.resolved_config().backend)?;
+        // #14103: decided before admission; opening runs no `op`. A bad
+        // account config refuses the set here, before any write.
+        let mirror = super::dual_write::mirror_for(state, &project)?;
         // #11429: a late index row that cannot be written gets a record.
         let store = SecretStore::new(backend, state.index.clone())
             .with_deny_audit(gate.deny_audit())
             .with_late_row_audit(gate.late_row_audit());
         gate.admit()?;
-        let response = match writer {
+        let mirrored = super::dual_write::set(&store, mirror, writer, &request);
+        let response = mirrored.unwrap_or_else(|| match writer {
             Writer::Agent => store.set_for_agent(&request.vault, &request.key, &request.value),
             Writer::Architect => {
                 store.set_for_architect(&request.vault, &request.key, &request.value)
             }
             Writer::Person => store.set(&request.vault, &request.key, &request.value),
-        };
+        });
         // #7520: after the write, success or not, so no read that raced it
-        // keeps the old value.
+        // keeps the old value. #14103: one key names both stores' copies.
         state.cache.evict(&request.vault, &request.key);
+        if let Ok(response) = &response {
+            gate.backends(&response.backends);
+        }
         to_json(&response?)
     })
 }

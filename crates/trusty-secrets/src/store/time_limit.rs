@@ -318,6 +318,21 @@ impl SecretBackend for TimeLimited {
         })
     }
 
+    // #14103: read and write are one call, so a write approved after the time
+    // limit still lands with its late hook.
+    fn set_noting_prior(
+        &self,
+        vault: &VaultName,
+        key: &SecretKey,
+        value: &SecretValue,
+    ) -> Result<bool, SecretsError> {
+        let (v, k, value) = (vault.clone(), key.clone(), value.clone());
+        let late = late_write::take();
+        self.run("set", Part::Value, vault, Some(key), late, move |b| {
+            b.set_noting_prior(&v, &k, &value)
+        })
+    }
+
     fn delete(&self, vault: &VaultName, key: &SecretKey) -> Result<bool, SecretsError> {
         let (v, k) = (vault.clone(), key.clone());
         self.run("delete", Part::Value, vault, Some(key), None, move |b| {

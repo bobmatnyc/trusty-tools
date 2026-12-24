@@ -19,7 +19,7 @@ use anyhow::{Context as _, anyhow, bail};
 use serde_json::{Value, json};
 use trusty_secrets::api::methods::{
     CopyResponse, CopySource, DeleteResponse, KeychainLabel, ListResponse, ScopesResponse,
-    SetOutcome, SetResponse, method,
+    SetResponse, method,
 };
 use trusty_secrets::store::parse_dotenv;
 use trusty_secrets::{BackendId, SecretKey, SecretValue, SecretsError, VaultName};
@@ -27,6 +27,7 @@ use trusty_secrets::{BackendId, SecretKey, SecretValue, SecretsError, VaultName}
 use super::Ctx;
 use super::import_json;
 use super::session::{check_group, entry_key};
+use super::set_render;
 use crate::cli::ImportFormat;
 
 /// Refusal for a third positional argument to `set`.
@@ -45,15 +46,8 @@ pub(super) struct SetArgs<'a> {
     pub(super) value: Option<&'a str>,
     /// Whether a third positional argument was given.
     pub(super) extra: bool,
-}
-
-fn outcome_word(outcome: SetOutcome) -> &'static str {
-    match outcome {
-        SetOutcome::New => "new",
-        SetOutcome::Updated => "updated",
-        // #7521: `SetOutcome` is `#[non_exhaustive]`.
-        _ => "stored",
-    }
+    /// #14103: print the `--json` bridge object instead of lines.
+    pub(super) json: bool,
 }
 
 /// `set KEY [group]`: upsert one key of the project scope from the clipboard
@@ -64,7 +58,10 @@ fn outcome_word(outcome: SetOutcome) -> &'static str {
 /// What: refuses argv values before reading anything; reads the source,
 /// trims surrounding whitespace, refuses an empty result before any socket
 /// call, then prints `(new|updated) secret set KEY: <mask_secret>`.
+/// #14103: a mirrored answer prints one line per store first, and is a
+/// success only when both confirm (`set_render`).
 /// Test: `set_reads_the_clipboard_and_confirms_the_ruled_mask_only`,
+/// `set_stopped_prints_stopped_not_stored`,
 /// `set_with_a_short_value_shows_only_its_length`,
 /// `set_with_an_empty_clipboard_is_an_error_and_stores_nothing`,
 /// `set_refuses_a_value_on_the_command_line_without_echoing_it`.
@@ -91,9 +88,8 @@ pub(super) async fn set(
     let vault = ctx.project_vault().await?;
     let params = json!({ "vault": vault, "key": key, "value": value });
     let response: SetResponse = ctx.call(method::SET, params).await?;
-    let word = outcome_word(response.outcome);
-    writeln!(out, "({word}) secret set {key}: {}", response.masked)?;
-    Ok(())
+    // #14103: a stopped or partial mirrored set is never "stored".
+    set_render::report(&key, &response, args.json, out)
 }
 
 /// `list`: the key names of the project scope, then the owner scope.
@@ -172,14 +168,16 @@ pub(super) async fn remove(
 /// `secret://` entry is skipped and named. Each other entry is sent with
 /// `secrets.set`; a key that fails is named with the server's fixed text and
 /// the rest continue. Ends with a count line; any failed key makes the exit
-/// status 1 and the error names it. Prints no value and no mask.
+/// status 1 and the error names it. Prints no value and no mask. #14103: a
+/// mirrored set that did not confirm in both stores is a failed key.
 /// Test: `import_loads_a_dotenv_file_and_prints_names_only`,
 /// `import_fails_by_name_on_a_refused_key_and_imports_the_rest`,
 /// `import_syntax_error_names_the_line_not_its_text`,
 /// `import_with_an_invalid_group_stores_nothing`,
 /// `import_json_nested_file_stores_upper_snake_names`,
 /// `import_google_oauth_stores_one_group_per_project`,
-/// `import_json_never_shows_a_value_in_any_output`.
+/// `import_json_never_shows_a_value_in_any_output`,
+/// `import_counts_a_stopped_mirrored_set_as_failed`.
 pub(super) async fn import(
     ctx: &Ctx<'_>,
     path: &Path,
@@ -224,8 +222,18 @@ pub(super) async fn import(
         let value = SecretValue::new(entry.raw());
         let params = json!({ "vault": vault, "key": key, "value": value });
         match ctx.call::<SetResponse>(method::SET, params).await {
+            // #14103: a mirrored set that did not confirm in both stores failed.
+            Ok(response) if set_render::exit_for(&response) != super::exit::OK => {
+                writeln!(
+                    out,
+                    "failed {key}: {}",
+                    set_render::summary(&key, &response)
+                )?;
+                failed.push(key.to_string());
+            }
             Ok(response) => {
-                writeln!(out, "imported {key} ({})", outcome_word(response.outcome))?;
+                let word = set_render::outcome_word(response.outcome);
+                writeln!(out, "imported {key} ({word})")?;
                 imported += 1;
             }
             Err(e) => {

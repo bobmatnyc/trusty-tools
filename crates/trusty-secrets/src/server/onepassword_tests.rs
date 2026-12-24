@@ -403,10 +403,11 @@ async fn server_onepassword_enablement_ignores_a_spawner_chosen_machine_config()
 
 /// Why: #7519, ruling 74 — an account machine config that cannot be read,
 /// or no account home at all, leaves 1Password off whatever the spawner's
-/// file says, and set and list still serve the other backends. A delete
-/// refuses instead, before any backend is touched: 1Password may still hold
-/// a copy from when the file was readable. Red while delete swept without
-/// 1Password and removed the row.
+/// file says, and list still serves the other backends. A delete refuses
+/// instead, before any backend is touched: 1Password may still hold a copy
+/// from when the file was readable. Red while delete swept without
+/// 1Password and removed the row. #14103: a Keychain set refuses too (its
+/// mirror is unknown), so the key is seeded while the file is absent.
 /// Test: itself.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn server_onepassword_is_off_when_the_account_config_is_unreadable() {
@@ -427,8 +428,14 @@ async fn server_onepassword_is_off_when_the_account_config_is_unreadable() {
         );
     }
 
-    let server = start_with_account(&fx, Some(account)).await;
+    let server = start_with_account(&fx, Some(account.clone())).await;
+    // #14103: a present but unreadable account file refuses the set.
+    let refused = set(&fx, "A").await;
+    assert_eq!(fixed_error(&refused, method::SET), ErrorKind::ConfigInvalid);
+    assert!(fx.keychain.is_empty(), "the refused set wrote the Keychain");
+    std::fs::remove_dir(&account).unwrap();
     ok(set(&fx, "A").await);
+    std::fs::create_dir(&account).unwrap();
     assert_eq!(listed(&fx).await[0]["name"], json!("A"));
     // #7519: an unreadable account file refuses the delete; the row stays.
     let refused = delete(&fx, "A").await;
@@ -459,7 +466,11 @@ async fn server_delete_refuses_when_the_account_config_does_not_parse() {
     assert!(crate::store::config::load_machine_at(&account).is_err());
 
     let server = start_with_account(&fx, Some(account.clone())).await;
+    // #14103: a set under the unparseable file is refused, so seed the key
+    // while it is absent.
+    std::fs::remove_file(&account).unwrap();
     ok(set(&fx, "A").await);
+    std::fs::write(&account, "secrets: [unclosed\n").unwrap();
     let refused = delete(&fx, "A").await;
     assert_eq!(
         fixed_error(&refused, method::DELETE),

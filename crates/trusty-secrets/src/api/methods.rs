@@ -42,6 +42,19 @@ pub use migrate::{MigrateRequest, MigrateResponse, MigrateStep};
 mod copy_source;
 pub use copy_source::{CopySource, KeychainLabel, MAX_KEYCHAIN_LABEL_LEN};
 
+// #14103: the per-store outcome of a mirrored `set`.
+#[path = "dual.rs"]
+mod dual;
+pub use dual::{BackendResult, StoreOutcome, reason};
+
+// #14103: vault organization preview and scoped apply (design §2.9).
+#[path = "vault_org.rs"]
+mod vault_org;
+pub use vault_org::{
+    ApplyResult, VaultApplyRequest, VaultApplyResponse, VaultApplyRow, VaultPreviewRequest,
+    VaultPreviewResponse, VaultRow, VaultScope, VaultStatus, vault_reason,
+};
+
 /// Method names.
 pub mod method {
     /// List the owner and project scopes a caller can pick.
@@ -79,6 +92,10 @@ pub mod method {
     pub const LOCK: &str = "secrets.lock";
     /// Move Keychain items into the vault blob, or back (#10524).
     pub const MIGRATE: &str = "secrets.migrate";
+    /// List, per trusty vault in scope, whether 1Password has it (#14103).
+    pub const VAULT_PREVIEW: &str = "secrets.vault_preview";
+    /// Create the selected missing 1Password vaults of one preview (#14103).
+    pub const VAULT_APPLY: &str = "secrets.vault_apply";
 }
 
 /// Which kind of scope a vault serves (DOC-74 §15.3).
@@ -191,6 +208,9 @@ pub enum SetOutcome {
     New,
     /// The key existed and was replaced.
     Updated,
+    /// Nothing was written: a mirrored set stopped before its first write
+    /// (#14103); `backends` says which store stopped it and why.
+    Stopped,
 }
 
 /// `secrets.set` response.
@@ -201,6 +221,14 @@ pub struct SetResponse {
     pub outcome: SetOutcome,
     /// `mask_secret` output, shown once as the set confirmation.
     pub masked: String,
+    /// #14103: one row per store when the set was mirrored to 1Password;
+    /// empty, and then not written, for a single-store set.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub backends: Vec<BackendResult>,
+    /// #14103: `true` when the two stores now disagree, or a copy was left
+    /// out, and the owner must reconcile them by hand. Not written when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reconciliation_needed: bool,
 }
 
 /// `secrets.delete` request.

@@ -108,7 +108,8 @@ fn onepassword_set_creates_with_the_value_on_stdin_only() {
 
 /// Why: A1 and owner ruling 2026-10-07 — an existing key is `op item edit
 /// <id> --template <file>`: the value is only in the template file, which
-/// is gone afterwards. Never delete-then-create.
+/// is gone afterwards. Never delete-then-create. #14103: the template is
+/// the item `op item get` fetched first (B2).
 /// Test: itself.
 #[test]
 fn onepassword_set_edits_through_a_template_file_that_is_removed() {
@@ -116,12 +117,16 @@ fn onepassword_set_edits_through_a_template_file_that_is_removed() {
     fx.shim.seed("item1", "API_KEY", "old-value", "PASSWORD");
     fx.backend.set(&vault(), &key("API_KEY"), &value()).unwrap();
     let calls = fx.shim.calls();
-    let edit = calls.lines().nth(1).unwrap();
-    assert!(
-        edit.starts_with("item edit item1 --vault trusty/acme/web --template /"),
+    let lines: Vec<&str> = calls.lines().collect();
+    assert_eq!(
+        lines[1], "item get item1 --vault trusty/acme/web --format json",
         "{calls}"
     );
-    assert_eq!(calls.lines().count(), 2, "no create and no delete: {calls}");
+    assert!(
+        lines[2].starts_with("item edit item1 --vault trusty/acme/web --template /"),
+        "{calls}"
+    );
+    assert_eq!(lines.len(), 3, "no create and no delete: {calls}");
     assert!(fx.shim.template_log().contains(VALUE));
     assert!(fx.shim.stdin_log().is_empty());
     assert!(!calls.contains(VALUE) && !fx.shim.env_log().contains(VALUE));
@@ -163,9 +168,42 @@ fn onepassword_errors_never_carry_the_value() {
     assert!(!format!("{:?}", fx.backend).contains(VALUE));
 }
 
-/// Why: A3 — a missing item is a miss, and so is a missing vault for
-/// `get`; a locked, signed-out or unknown failure is an error and never a
-/// miss. #7524 P2-M3: a missing vault on `delete` is an error.
+/// Why: #14103 — `op item list` that exits 0 with blank or malformed output
+/// said nothing about the vault; read as empty, `set` made a duplicate item
+/// that every later read refuses as ambiguous. Only `[]` is an empty vault.
+/// Test: itself.
+#[test]
+fn onepassword_blank_or_malformed_item_list_is_an_error_never_empty() {
+    let (v, k) = (vault(), key("API_KEY"));
+    for output in ["", "  \n", "not json", "{}", "null"] {
+        let fx = new_fx();
+        fx.shim.seed("item1", "API_KEY", "old-14103", "PASSWORD");
+        fx.shim.answer("list", output);
+        let errors = [
+            fx.backend.get(&v, &k).map(drop).unwrap_err(),
+            fx.backend.set(&v, &k, &value()).unwrap_err(),
+            fx.backend.delete(&v, &k).map(drop).unwrap_err(),
+        ];
+        for err in errors {
+            assert!(
+                matches!(err, SecretsError::Backend { .. }),
+                "{output:?}: {err:?}"
+            );
+        }
+        assert_eq!(fx.shim.items().len(), 1, "{output:?}: a duplicate item");
+        assert!(!fx.shim.calls().contains("item create"), "{output:?}");
+    }
+    let fx = new_fx();
+    fx.shim.answer("list", "[]\n");
+    assert!(fx.backend.get(&v, &k).unwrap().is_none());
+    fx.backend.set(&v, &k, &value()).unwrap();
+    assert_eq!(fx.shim.items().len(), 1);
+}
+
+/// Why: A3 — a missing item is a miss; a locked, signed-out or unknown
+/// failure is an error and never a miss. `op` says "isn't a vault" for one
+/// this identity cannot see too, so that is an error on `delete` (#7524
+/// P2-M3) and on `get` (#14103).
 /// Test: itself.
 #[test]
 fn onepassword_missing_is_none_and_failures_are_errors() {
@@ -179,7 +217,11 @@ fn onepassword_missing_is_none_and_failures_are_errors() {
         "list",
         "[ERROR] \"trusty/acme/web\" isn't a vault in this account.",
     );
-    assert!(fx.backend.get(&v, &k).unwrap().is_none(), "no such vault");
+    let read = fx.backend.get(&v, &k);
+    assert!(
+        matches!(read, Err(SecretsError::Backend { .. })),
+        "the vault may only be hidden: {read:?}"
+    );
     // #7524 P2-M3: on delete, "isn't a vault" is an error, never a miss.
     let err = fx.backend.delete(&v, &k).unwrap_err();
     assert!(

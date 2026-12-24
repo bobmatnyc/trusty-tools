@@ -458,7 +458,7 @@ impl fmt::Debug for State {
 pub(crate) const MAX_BLOCKING_CALLS: usize = 64;
 
 /// Every method this socket serves, with its body.
-pub(crate) const METHODS: [(&str, MethodFn); 17] = [
+pub(crate) const METHODS: [(&str, MethodFn); 19] = [
     (method::SCOPES, methods::scopes),
     (method::LIST, methods::list),
     (method::SET, methods::set),
@@ -482,6 +482,9 @@ pub(crate) const METHODS: [(&str, MethodFn); 17] = [
     (method::LOCK, unlock::lock),
     // #10524: the vault blob migration.
     (method::MIGRATE, super::migrate::migrate),
+    // #14103: vault organization (design §2.9).
+    (method::VAULT_PREVIEW, super::vault_org::vault_preview),
+    (method::VAULT_APPLY, super::vault_org::vault_apply),
 ];
 
 /// The `secrets.*` router over `state`.

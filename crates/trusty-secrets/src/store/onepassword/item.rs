@@ -9,9 +9,11 @@
 //! list rows and written inside the stdin or file template.
 //! What: [`Listed`] and [`matching`] (a listing to the rows titled `key`),
 //! [`template`] (the JSON item, value inside, as a [`SecretValue`]),
-//! [`op_reference`] and [`checked_id`].
+//! [`op_reference`] and [`checked_id`]. #14103: [`merged_template`], the
+//! fetched item with only its `password` value replaced.
 //! Test: `onepassword_item_path_builder_refuses_hostile_segments`,
-//! `onepassword_hostile_list_ids_never_reach_argv`.
+//! `onepassword_hostile_list_ids_never_reach_argv`,
+//! `onepassword_update_preserves_every_other_field_byte_for_byte`.
 
 use serde::{Deserialize, Serialize};
 
@@ -47,20 +49,27 @@ pub(super) struct ListedVault {
 
 /// The rows of a listing whose title is exactly `key`.
 ///
-/// What: empty or whitespace output is an empty vault. Output that does not
-/// parse is `Err` with a fixed reason; the parser's message, which could
-/// quote the output, is dropped.
+/// What: as [`listing`], keeping the rows titled `key`.
 /// Test: `onepassword_set_creates_with_the_value_on_stdin_only`.
 pub(super) fn matching(stdout: &str, key: &SecretKey) -> Result<Vec<Listed>, &'static str> {
-    if stdout.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-    let rows: Vec<Listed> =
-        serde_json::from_str(stdout).map_err(|_| "the CLI's item list did not parse")?;
-    Ok(rows
+    Ok(listing(stdout)?
         .into_iter()
         .filter(|row| row.title == key.as_str())
         .collect())
+}
+
+/// Every row of an `op item list --format json` listing (#14103).
+///
+/// Why: blank output with exit 0 says nothing about the vault; read as an
+/// empty one, `set` made a duplicate and the preview hid collisions.
+/// What: only a JSON array is a listing, and `[]` an empty vault. Anything
+/// else, blank output included, is `Err` with a fixed reason; the parser's
+/// message, which could quote the output, is dropped.
+/// Test: `onepassword_blank_or_malformed_item_list_is_an_error_never_empty`,
+/// `vault_preview_of_a_blank_or_malformed_item_list_is_unknown`.
+pub(super) fn listing(stdout: &str) -> Result<Vec<Listed>, &'static str> {
+    // #14103: blank output is not "no items"; it fails the parse.
+    serde_json::from_str(stdout).map_err(|_| "the CLI's item list did not parse")
 }
 
 #[derive(Serialize)]
@@ -100,6 +109,48 @@ pub(super) fn template(key: &SecretKey, value: &SecretValue) -> Result<SecretVal
             value: value.expose(),
         }],
     };
+    serde_json::to_string(&item)
+        .map(SecretValue::new)
+        .map_err(|_| "the item template could not be built")
+}
+
+/// The fetched item `full`, with only its `password` field's value set to
+/// `value` (#14103, design §2.6 "B2").
+///
+/// Why: an edit template of title, category and one field could drop every
+/// other field, section, URL, note and tag of an item the owner keeps in
+/// 1Password; whether `op` merges or replaces is not known, so the update
+/// sends the whole item back.
+/// What: parses `op item get --format json` output; exactly one entry of
+/// `fields` must have `"id": "password"`, and its `value` is replaced.
+/// Every other key is carried as parsed. Output that does not parse, or
+/// that has no single password field, is `Err` with a fixed reason; the
+/// parser's message is dropped. No read-only key is stripped: a fake cannot
+/// show what real `op` accepts (design §2.8 step 4 decides it).
+/// Test: `onepassword_update_preserves_every_other_field_byte_for_byte`,
+/// `onepassword_merged_template_refuses_an_item_without_one_password_field`.
+pub(super) fn merged_template(
+    full: &SecretValue,
+    value: &SecretValue,
+) -> Result<SecretValue, &'static str> {
+    const NO_FIELD: &str = "the 1Password item has no single password field; it was left alone";
+    let mut item: serde_json::Value =
+        serde_json::from_str(full.expose()).map_err(|_| "the CLI's item did not parse")?;
+    let fields = item
+        .get_mut("fields")
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or(NO_FIELD)?;
+    let mut targets = fields
+        .iter_mut()
+        .filter_map(serde_json::Value::as_object_mut)
+        .filter(|field| field.get("id").and_then(serde_json::Value::as_str) == Some(FIELD));
+    let (Some(target), None) = (targets.next(), targets.next()) else {
+        return Err(NO_FIELD);
+    };
+    target.insert(
+        "value".to_string(),
+        serde_json::Value::String(value.expose().to_string()),
+    );
     serde_json::to_string(&item)
         .map(SecretValue::new)
         .map_err(|_| "the item template could not be built")

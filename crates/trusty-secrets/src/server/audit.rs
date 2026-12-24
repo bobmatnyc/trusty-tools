@@ -114,6 +114,12 @@ pub enum AuditMethod {
     /// key names in `migration` (#10524).
     #[serde(rename = "secrets.migrate")]
     Migrate,
+    /// `secrets.vault_preview`: one record per call (#14103).
+    #[serde(rename = "secrets.vault_preview")]
+    VaultPreview,
+    /// `secrets.vault_apply`: one record per call (#14103).
+    #[serde(rename = "secrets.vault_apply")]
+    VaultApply,
     /// A method a newer server audits. Never written by this build.
     #[serde(other)]
     Other,
@@ -327,6 +333,11 @@ pub struct AuditRecord {
     /// never sets it; kept so older logs still decode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blob_fallback: Option<crate::store::BlobFallback>,
+    /// On a mirrored `secrets.set` record: each store's outcome and reason
+    /// code (#14103, design §2.4). Never a value. Empty otherwise, and then
+    /// not written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub backends: Vec<crate::api::methods::BackendResult>,
 }
 
 /// What one `secrets.migrate` call did (#10524).
@@ -439,6 +450,7 @@ impl AuditRecord {
             served_from: None,
             migration: None,
             blob_fallback: None,
+            backends: Vec::new(),
         }
     }
 

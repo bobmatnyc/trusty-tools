@@ -1940,6 +1940,11 @@ mod onepassword_tests;
 #[path = "wire_tests.rs"]
 mod wire_tests;
 
+// #14103: the mirrored set and the vault methods share this module's fixture.
+#[cfg(all(unix, feature = "cli-backends"))]
+#[path = "dual_write_tests.rs"]
+mod dual_write_tests;
+
 // #7519 P3: the Keeper server-path tests share this module's fixture.
 #[cfg(all(unix, feature = "cli-backends"))]
 #[path = "keeper_tests.rs"]

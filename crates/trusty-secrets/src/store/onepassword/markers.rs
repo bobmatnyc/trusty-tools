@@ -23,8 +23,8 @@ pub(super) const MISSING: &[&str] = &[
     // `op read`, `op item edit|delete <id>`: the item is gone.
     "isn't an item",
     // `op item list --vault <v>`: no such vault, or one this identity
-    // cannot see. A miss for `get` only; `delete` makes it an error
-    // (#7524 P2-M3).
+    // cannot see. The backend makes it an error on every operation (#7524
+    // P2-M3, #14103), never a miss.
     "isn't a vault",
 ];
 

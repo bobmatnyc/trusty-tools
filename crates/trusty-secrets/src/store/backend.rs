@@ -107,6 +107,24 @@ pub trait SecretBackend: Send + Sync + fmt::Debug {
         value: &SecretValue,
     ) -> Result<(), SecretsError>;
 
+    /// [`Self::set`], returning whether an entry existed before the write.
+    ///
+    /// Why: #14103 — a failed index write undoes a new entry by deleting it;
+    /// an entry the index has no row for is not new, and must stay.
+    /// What: one call, so a time limit covers the read and the write
+    /// together. The default reads first; a failed read writes nothing.
+    /// Test: `store_set_keeps_an_unindexed_item_when_the_index_publish_fails`.
+    fn set_noting_prior(
+        &self,
+        vault: &VaultName,
+        key: &SecretKey,
+        value: &SecretValue,
+    ) -> Result<bool, SecretsError> {
+        let existed = self.get(vault, key)?.is_some();
+        self.set(vault, key, value)?;
+        Ok(existed)
+    }
+
     /// Remove `key` from `vault`. Returns whether an entry existed.
     fn delete(&self, vault: &VaultName, key: &SecretKey) -> Result<bool, SecretsError>;
 
@@ -182,6 +200,19 @@ pub trait SecretBackend: Send + Sync + fmt::Debug {
     /// Test: `blob_keychain_values_and_controls_share_the_blob`.
     #[doc(hidden)]
     fn blob_store(&self) -> Option<Arc<super::vault_blob::BlobStore>> {
+        None
+    }
+
+    /// This backend as [`std::any::Any`], for a caller that needs its
+    /// concrete type (#14103).
+    ///
+    /// Why: `secrets.vault_preview` and `secrets.vault_apply` are vault-level
+    /// operations of the 1Password backend alone, reached through the same
+    /// factory (and its enablement and sandbox checks) as every value call.
+    /// What: `None` by default; the 1Password backend answers itself.
+    /// Test: `server_vault_preview_and_apply_run_over_the_factory_backend`.
+    #[doc(hidden)]
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
         None
     }
 

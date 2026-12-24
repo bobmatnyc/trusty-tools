@@ -1032,7 +1032,7 @@ pub(crate) enum Command {
         #[command(subcommand)]
         action: EnvAction,
     },
-    /// Store project secrets and list key names: `set`, `list`, `remove`, `import`, `copy`, `assign`, `doctor`.
+    /// Store project secrets and list key names: `set`, `list`, `remove`, `import`, `copy`, `assign`, `vault-preview`, `vault-apply`, `doctor`.
     /// No verb prints a value.
     ///
     /// The scope comes from the checkout's `origin` remote. A checkout with

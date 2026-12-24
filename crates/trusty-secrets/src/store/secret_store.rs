@@ -16,6 +16,7 @@
 //! every gate on the read path has run.
 //! Test: `store_tests.rs` beside this file.
 
+use std::cell::Cell;
 use std::fmt;
 use std::sync::Arc;
 
@@ -23,6 +24,7 @@ use super::agent_deny::{
     self, AgentDenyMigration, ControlItem, DEFAULT_AGENT_DENY_MIGRATION, DenyAudit, change_deny,
 };
 use super::late_write::{self, LateRowAudit, late_row};
+use super::set_undo::undo_new;
 use super::{
     Capabilities, NamesIndex, OpenedUnder, ScopeSet, SecretBackend, SecretCache, mask_length_only,
     mask_secret, platform,
@@ -55,8 +57,9 @@ pub struct SecretStore {
 }
 
 /// Who a value write is judged as (#10459): the deny check and the mask.
+// #14103: crate-visible, so a mirrored set judges its caller the same way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Writer {
+pub(crate) enum Writer {
     Person,
     Agent,
     Architect,
@@ -234,7 +237,8 @@ impl SecretStore {
     /// at the time limit that lands later, which then publishes its row
     /// (`late_row`). If the index publish fails
     /// after a new key reached the backend, the entry is deleted again while
-    /// the lock is held; the caller gets the publish error, or
+    /// the lock is held, unless the backend already held one no index row
+    /// lists (#14103); the caller gets the publish error, or
     /// [`SecretsError::OrphanedBackendEntry`] when that delete fails too.
     /// Returns the outcome and the one-time [`mask_secret`] confirmation.
     /// Test: `store_set_reports_outcome_and_mask_once`,
@@ -242,6 +246,7 @@ impl SecretStore {
     /// `store_set_fails_closed_on_the_index_before_the_backend_write`,
     /// `store_set_compensates_a_new_key_when_the_index_publish_fails`,
     /// `store_set_reports_an_orphan_when_compensation_fails`,
+    /// `store_set_keeps_an_unindexed_item_when_the_index_publish_fails`,
     /// `store_set_keeps_a_stale_deny_on_a_new_key`.
     pub fn set(
         &self,
@@ -249,7 +254,7 @@ impl SecretStore {
         key: &SecretKey,
         value: &SecretValue,
     ) -> Result<SetResponse, SecretsError> {
-        self.set_judged(vault, key, value, Writer::Person)
+        self.set_judged(vault, key, value, Writer::Person, Some(&Cell::new(false)))
     }
 
     /// [`Self::set`] for a caller under Claude Code (#10459).
@@ -269,7 +274,7 @@ impl SecretStore {
         key: &SecretKey,
         value: &SecretValue,
     ) -> Result<SetResponse, SecretsError> {
-        self.set_judged(vault, key, value, Writer::Agent)
+        self.set_judged(vault, key, value, Writer::Agent, Some(&Cell::new(false)))
     }
 
     /// [`Self::set`] for the launched Architect (#10459 P1).
@@ -285,17 +290,48 @@ impl SecretStore {
         key: &SecretKey,
         value: &SecretValue,
     ) -> Result<SetResponse, SecretsError> {
-        self.set_judged(vault, key, value, Writer::Architect)
+        self.set_judged(
+            vault,
+            key,
+            value,
+            Writer::Architect,
+            Some(&Cell::new(false)),
+        )
+    }
+
+    /// [`Self::set`] judged as `writer`, for a mirrored set (#14103).
+    ///
+    /// Why: design §2.3 rows 3 and 4 — the Keychain already holds the value,
+    /// so its write is skipped, but the agent deny and the index lock must
+    /// still refuse the call before 1Password is touched.
+    /// What: `started: None` makes every check and the index row but never
+    /// writes the backend, and a failed index publish deletes nothing (the
+    /// backend value predates this call). `Some` is set just before the
+    /// backend write, so a caller told of an error knows whether the
+    /// backend may have changed.
+    /// Test: `dual_set_denied_or_index_failing_key_writes_nothing_on_rows_3_and_4`,
+    /// `dual_set_index_failure_after_the_keychain_write_reports_both_stores`.
+    #[cfg_attr(not(feature = "server"), allow(dead_code))]
+    pub(crate) fn set_as(
+        &self,
+        vault: &VaultName,
+        key: &SecretKey,
+        value: &SecretValue,
+        writer: Writer,
+        started: Option<&Cell<bool>>,
+    ) -> Result<SetResponse, SecretsError> {
+        self.set_judged(vault, key, value, writer, started)
     }
 
     /// The body of [`Self::set`], [`Self::set_for_agent`] and
-    /// [`Self::set_for_architect`].
+    /// [`Self::set_for_architect`]; see [`Self::set_as`] for `started`.
     fn set_judged(
         &self,
         vault: &VaultName,
         key: &SecretKey,
         value: &SecretValue,
         writer: Writer,
+        started: Option<&Cell<bool>>,
     ) -> Result<SetResponse, SecretsError> {
         if value.is_empty() {
             return Err(SecretsError::InvalidValue { reason: "is empty" });
@@ -303,6 +339,9 @@ impl SecretStore {
         self.require(Capabilities::WRITE, "write")?;
         // #10386: before the index lock, which the migration takes itself.
         self.migrate(vault)?;
+        // #14103: whether this call made the backend entry; only then may a
+        // failed index publish delete it.
+        let created = Cell::new(false);
         // #9064: the backend write and its undo both run inside the index lock.
         let outcome = self.index.upsert_with(
             vault,
@@ -310,7 +349,7 @@ impl SecretStore {
             value.char_len(),
             platform::now_unix(),
             // #10386: no deny is cleared here; a stale one keeps the key shut.
-            |_| {
+            |outcome| {
                 // #10459: under the lock, so a deny added mid-call refuses.
                 if writer == Writer::Agent && !self.may_use_migrated(vault, key)? {
                     return Err(SecretsError::AgentUseRefused {
@@ -318,6 +357,10 @@ impl SecretStore {
                         vault: vault.to_string(),
                     });
                 }
+                // #14103: rows 3 and 4 keep the Keychain copy as it is.
+                let Some(started) = started else {
+                    return Ok(());
+                };
                 // #11429: a write abandoned at the time limit that lands once
                 // its prompt is approved still publishes its index row.
                 let late = late_row(
@@ -327,9 +370,23 @@ impl SecretStore {
                     value.char_len(),
                     self.late_audit.clone(),
                 );
-                late_write::scoped(late, || self.backend.set(vault, key, value))
+                started.set(true);
+                late_write::scoped(late, || {
+                    if outcome != SetOutcome::New {
+                        return self.backend.set(vault, key, value);
+                    }
+                    let existed = self.backend.set_noting_prior(vault, key, value)?;
+                    created.set(!existed);
+                    Ok(())
+                })
             },
-            |outcome, publish| self.compensate(vault, key, outcome, publish),
+            |_, publish| {
+                if created.get() {
+                    undo_new(self.backend.as_ref(), vault, key, publish)
+                } else {
+                    publish
+                }
+            },
         )?;
         // #10459: an agent's (and the Architect's) confirmation shows the
         // length only.
@@ -338,39 +395,12 @@ impl SecretStore {
         } else {
             mask_secret(value.expose())
         };
-        Ok(SetResponse { outcome, masked })
-    }
-
-    /// Undo a new key's backend write after the index publish failed.
-    ///
-    /// Why: #9064 — without the undo, the backend holds an entry no index row
-    /// lists; a failed undo must be reported, not dropped.
-    /// What: an updated key is left as written (the old value was never
-    /// read, so it cannot be restored) and the publish error returned. A new
-    /// key is deleted; on success the publish error is returned, on failure
-    /// [`SecretsError::OrphanedBackendEntry`] carrying both errors.
-    /// Test: `store_set_compensates_a_new_key_when_the_index_publish_fails`,
-    /// `store_set_reports_an_orphan_when_compensation_fails`.
-    fn compensate(
-        &self,
-        vault: &VaultName,
-        key: &SecretKey,
-        outcome: SetOutcome,
-        publish: SecretsError,
-    ) -> SecretsError {
-        if outcome != SetOutcome::New {
-            return publish;
-        }
-        match self.backend.delete(vault, key) {
-            Ok(_) => publish,
-            Err(cleanup) => SecretsError::OrphanedBackendEntry {
-                backend: self.backend.id().to_string(),
-                vault: vault.to_string(),
-                key: key.to_string(),
-                source: Box::new(publish),
-                cleanup: Box::new(cleanup),
-            },
-        }
+        Ok(SetResponse {
+            outcome,
+            masked,
+            backends: Vec::new(),
+            reconciliation_needed: false,
+        })
     }
 
     /// Every key in `vault` with its metadata (`secrets.list`).

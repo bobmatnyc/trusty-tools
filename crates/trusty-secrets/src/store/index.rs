@@ -67,13 +67,17 @@ impl IndexFile {
 /// The names-only index rooted at one directory.
 ///
 /// Why: see the module docs.
-/// What: stateless apart from its root and lock bound; every call reads the
-/// file fresh, so two processes always see each other's published writes.
+/// What: stateless apart from its root, its lock bound and, on a server, the
+/// per-key turns of mirrored sets, which its clones share (#14103); every
+/// call reads the file fresh, so two processes always see each other's
+/// published writes.
 /// Test: `index_tests.rs`.
 #[derive(Debug, Clone)]
 pub struct NamesIndex {
     root: PathBuf,
     lock_timeout: Duration,
+    #[cfg(feature = "server")]
+    key_locks: std::sync::Arc<super::key_locks::KeyLocks>,
 }
 
 impl NamesIndex {
@@ -82,7 +86,17 @@ impl NamesIndex {
         Self {
             root: root.into(),
             lock_timeout: DEFAULT_LOCK_TIMEOUT,
+            #[cfg(feature = "server")]
+            key_locks: std::sync::Arc::default(),
         }
+    }
+
+    /// The per-key turns of mirrored sets, shared by every clone (#14103).
+    ///
+    /// Test: `dual_set_two_sets_of_one_key_never_leave_the_stores_apart`.
+    #[cfg(feature = "server")]
+    pub(crate) fn key_locks(&self) -> &super::key_locks::KeyLocks {
+        &self.key_locks
     }
 
     /// The index at `~/.trusty-tools/trusty-secrets/index/`.

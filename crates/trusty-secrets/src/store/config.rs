@@ -77,6 +77,16 @@ pub struct MachineSecretsConfig {
     // #11464: read only from the account's own file, never a tracked one.
     #[serde(default)]
     pub remote_hosts: BTreeMap<String, RemoteHostConfig>,
+    /// `true` mirrors each Keychain `secrets.set` to 1Password (#14103,
+    /// design §2.1). Effective only when the project backend is `keychain`
+    /// and this file enables `onepassword`.
+    // #14103: only this untracked file may turn it on, as `file` consent is.
+    #[serde(default)]
+    pub mirror_onepassword: Option<bool>,
+    /// `true` lets `secrets.vault_apply` create 1Password vaults (#14103,
+    /// design §2.9.1). Off until the live privacy check passes.
+    #[serde(default)]
+    pub vault_apply: Option<bool>,
 }
 
 /// One `secrets.remote_hosts` entry: whether the host is on, the projects
@@ -131,6 +141,22 @@ impl RemoteHostConfig {
 }
 
 impl MachineSecretsConfig {
+    /// Whether a Keychain `set` is mirrored to 1Password (#14103).
+    ///
+    /// What: `mirror_onepassword: true` and this file enables
+    /// `onepassword`. The project backend is the caller's check.
+    /// Test: `config_mirror_and_vault_apply_need_the_machine_file`.
+    pub fn mirrors_onepassword(&self) -> bool {
+        self.mirror_onepassword == Some(true) && self.enables(&BackendId::onepassword())
+    }
+
+    /// Whether `secrets.vault_apply` may create vaults (#14103).
+    ///
+    /// Test: `config_mirror_and_vault_apply_need_the_machine_file`.
+    pub fn allows_vault_apply(&self) -> bool {
+        self.vault_apply == Some(true) && self.enables(&BackendId::onepassword())
+    }
+
     /// The `remote_hosts` entry for `host`, compared ASCII case-insensitively.
     pub fn remote_host(&self, host: &str) -> Option<&RemoteHostConfig> {
         self.remote_hosts
@@ -214,6 +240,12 @@ pub struct ProjectSecretsConfig {
     /// A push destination section; read only to refuse it (#9069 D6).
     #[serde(default)]
     pub vercel: Option<CliSettings>,
+    /// Read only so [`check_project_backend`] can refuse it here (#14103).
+    #[serde(default)]
+    pub mirror_onepassword: Option<bool>,
+    /// Read only so [`check_project_backend`] can refuse it here (#14103).
+    #[serde(default)]
+    pub vault_apply: Option<bool>,
 }
 
 /// The CLI settings DOC-74 §6.2 nests under a backend's own key.
@@ -342,7 +374,8 @@ pub fn resolve(
 /// Then, on every build, an `account`, `config_path` or `program` at the top
 /// level or under `onepassword`/`keeper` is
 /// [`SecretsError::TrackedCliSettingRefused`]
-/// naming the key, never its value.
+/// naming the key, never its value; #14103: so is `mirror_onepassword` or
+/// `vault_apply`.
 /// Test: `config_tracked_file_backend_is_refused_on_a_keychain_build`,
 /// `server_tracked_file_backend_is_refused_on_a_keychain_build`,
 /// `config_tracked_cli_settings_are_refused_on_every_build`,
@@ -496,6 +529,9 @@ fn tracked_cli_setting(project: &ProjectSecretsConfig) -> Option<&'static str> {
     let destinations = [
         (project.github_actions.is_some(), "github_actions"),
         (project.vercel.is_some(), "vercel"),
+        // #14103: machine-only flags, refused whatever value they hold.
+        (project.mirror_onepassword.is_some(), "mirror_onepassword"),
+        (project.vault_apply.is_some(), "vault_apply"),
     ];
     sections
         .into_iter()
