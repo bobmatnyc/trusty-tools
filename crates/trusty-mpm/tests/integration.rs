@@ -184,6 +184,8 @@ mod tm_hook_pretooluse_rewrite;
 mod tm_savings_breakdown_10973;
 // #11038: the `savings_trend` tool equals `tm savings status`.
 mod tm_savings_trend_11038;
+// #10973: the savings sign of the status line links to the savings view.
+mod tm_statusline_savings_link_10973;
 // #7684: the project-rules carrier under each bypass and with pm-guard off.
 mod tm_hook_rules_carrier_7684;
 // #11536: the divert worker's narrower variable keeps the rules carrier.
