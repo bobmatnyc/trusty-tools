@@ -128,6 +128,9 @@ refuse bar).
 cd python/trusty-architect && python3 -m pytest
 ```
 
+`python3 tests/smoke_live_sessions.py` is a separate check for Linux with tmux (#14005). It runs the real dashboard server over real tmux
+sessions in a temporary folder with its own HOME and its own tmux servers, and ends only what it started.
+
 The tests need pytest and nothing else. CI runs them, plus the drift check's
 selftest, only when this directory or the check changes.
 
