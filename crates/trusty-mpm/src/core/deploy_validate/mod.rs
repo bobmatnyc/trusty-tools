@@ -681,9 +681,11 @@ pub(crate) fn repair_scoped(
 /// claude-config.
 /// What: `Off` → [`FrameworkPaths::for_managed_workspace`], unchanged; `Root` →
 /// the same layout under the config base of `<sandbox>/home`
-/// ([`crate::core::launch_home::SandboxScope::launch_home`]); `Unresolved`, or
+/// ([`crate::core::launch_home::SandboxScope::launch_home`], which checks that
+/// base stays inside the sandbox dir); `Unresolved`, a path that leads out, or
 /// a malformed `install.toml` there, → `Err`.
-/// Test: `a_sandboxed_repair_deploys_nothing_under_the_real_home_13351`.
+/// Test: `a_sandboxed_repair_deploys_nothing_under_the_real_home_13351`,
+/// `a_sandboxed_repair_refuses_a_config_dir_outside_the_sandbox_13351`.
 pub fn workspace_paths_in(
     workspace: &Path,
     scope: &crate::core::launch_home::SandboxScope,

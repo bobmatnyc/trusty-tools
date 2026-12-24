@@ -144,27 +144,104 @@ impl SandboxScope {
     /// process home in a sandbox and deployed into the live claude-config.
     /// What: the mapping [`resolve_launch_home`] (and so
     /// [`sandbox_launch_home`]) applies, for a scope a caller already holds.
-    /// A `<root>/home` that [`Self::admits`] turns down (a link out, a dangling
-    /// link) is an error too: a write through it would leave the sandbox.
+    /// `Root` answers only once every place a launch writes under that home was
+    /// checked ([`Self::check_home_writes`]), so a caller that asks first
+    /// refuses before any write. Each error is complete: an unknown sandbox
+    /// dir, or the path that leads out.
     /// Test: `sandboxed_launch_home_is_the_sandbox_home_not_the_process_home`,
     /// `a_sandbox_home_that_leads_out_is_refused_13351`,
+    /// `a_home_write_that_would_leave_the_sandbox_is_refused_13351`,
     /// `a_sandboxed_launch_deploys_nothing_under_the_real_home_13351`.
     pub fn launch_home(&self, process_home: Option<PathBuf>) -> Result<Option<PathBuf>, String> {
         match self {
             Self::Off => Ok(process_home),
             Self::Root(root) => {
                 let home = root.join("home");
-                if self.admits(&home) {
-                    Ok(Some(home))
-                } else {
-                    Err(format!(
-                        "{} does not resolve inside the sandbox (#13351)",
-                        home.display()
-                    ))
-                }
+                self.check_home_writes(&home)?;
+                Ok(Some(home))
             }
-            Self::Unresolved(why) => Err(why.clone()),
+            Self::Unresolved(why) => Err(format!("the sandbox dir is unknown ({why})")),
         }
+    }
+
+    /// Whether every place a launch writes under `home` stays in the sandbox
+    /// (#13351).
+    ///
+    /// Why: the config base is not `home` itself: `TRUSTY_MPM_CONFIG_DIR` or
+    /// `<home>/.trusty-tools/install.toml` can name a dir outside the sandbox,
+    /// and a link below either can lead out.
+    /// What: resolves the base as the writers do and checks it, the config
+    /// trees and `.claude`, their direct children, and every link in the
+    /// agent, skill and output-style trees prep deploys. A base beside `home`
+    /// but inside the sandbox dir passes. `Err` names the first path that
+    /// leads out; a broken `install.toml` or an unreadable dir is `Err` too.
+    /// Test: `a_home_write_that_would_leave_the_sandbox_is_refused_13351`,
+    /// `a_sandbox_config_dir_beside_home_is_allowed_13351`.
+    fn check_home_writes(&self, home: &Path) -> Result<(), String> {
+        self.check(home)?;
+        let base = crate::core::config_base::try_config_base_under(home)
+            .map_err(|err| format!("the sandbox config dir cannot be resolved: {err}"))?;
+        self.check(&base)?;
+        let fw = crate::core::paths::FrameworkPaths::under_split(&base, home);
+        let claude = home.join(".claude");
+        let config = fw.managed_claude_config_dir();
+        self.check(&home.join(".claude.json"))?;
+        for dir in [
+            &fw.root,
+            &fw.root.join(crate::core::architect_launch::ARCHITECT_DIR),
+            &fw.crate_config_root(),
+            &config,
+            &claude,
+        ] {
+            self.check_tree(dir, false)?;
+        }
+        for dir in [
+            &fw.framework,
+            &fw.user_skills,
+            &fw.agent_deploy,
+            &fw.skill_deploy_dir(),
+            &config.join("output-styles"),
+            &fw.claude_agents,
+            &fw.claude_skills,
+            &claude.join("output-styles"),
+        ] {
+            self.check_tree(dir, true)?;
+        }
+        Ok(())
+    }
+
+    /// `Err` naming `path` when this scope does not admit it (#13351).
+    fn check(&self, path: &Path) -> Result<(), String> {
+        if self.admits(path) {
+            return Ok(());
+        }
+        Err(format!(
+            "{} leads out of the sandbox dir (#13351)",
+            path.display()
+        ))
+    }
+
+    /// [`Self::check`] on `dir` and each link in it, below it too when `deep`.
+    /// A missing `dir` passes; one that cannot be read is an error.
+    fn check_tree(&self, dir: &Path, deep: bool) -> Result<(), String> {
+        self.check(dir)?;
+        let unreadable =
+            |err: std::io::Error| format!("{} cannot be checked: {err}", dir.display());
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(unreadable(err)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(unreadable)?;
+            let kind = entry.file_type().map_err(unreadable)?;
+            if kind.is_symlink() {
+                self.check(&entry.path())?;
+            } else if deep && kind.is_dir() {
+                self.check_tree(&entry.path(), true)?;
+            }
+        }
+        Ok(())
     }
 
     /// The sandbox-owned Claude config dir: `<root>/home/.trusty-tools/trusty-mpm/claude-config`;
