@@ -200,6 +200,36 @@ def case_plan_unclassified_path_widens(env):
     want((plan["impact"]["state"], plan["impact"]["wide_paths"]), ("wide", ["strange/file.xyz"]))
 
 
+def lock_bump(env, name, old="0.0.0", new="0.0.1"):
+    """The two files a version bump of one member changes."""
+    lock = (env.template / "Cargo.lock").read_text(encoding="utf-8")
+    manifest = (env.template / f"crates/{name}/Cargo.toml").read_text(encoding="utf-8")
+    entry = f'name = "{name}"\nversion = "{old}"'
+    want(lock.count(entry), 1, "one lock entry")
+    return {"Cargo.lock": lock.replace(entry, entry.replace(old, new)),
+            f"crates/{name}/Cargo.toml": manifest.replace(f'version = "{old}"', f'version = "{new}"')}
+
+
+def case_plan_member_version_in_the_lock(env):
+    """A member bump narrows, also when the gate asks about Cargo.lock alone (#14170)."""
+    where = env.repo(lock_bump(env, "alpha"))
+    code, plan, text = env.plan(*where)
+    want(code, 0, text)
+    # ci-crate-relevance.sh still names the GUI job for every Cargo.lock change.
+    want((plan["impact"]["state"], tests_of(plan)), ("selected", ["test:alpha", "test:beta", *GUI_CHECKS]))
+    want(plan["selector"]["crates"], ["alpha", "beta"])
+    want(plan["selector"]["warnings"], [])
+    assert any("member versions only: alpha" in n for n in plan["selector"]["notes"]), plan["selector"]
+
+
+def case_plan_wide_is_not_failed_open(env):
+    """The reason a rule prints for a wide path is no detection failure (#14170)."""
+    _, plan, _ = env.plan(*env.repo({"clippy.toml": "# x\n"}))
+    want(plan["impact"]["reason"], "1 changed path(s) select every crate")
+    want(plan["selector"]["warnings"], [])
+    want(len(plan["selector"]["notes"]), 1)
+
+
 def case_plan_docs_only(env):
     """Only a docs-only pull request is exempt, as in ci.yml; the plan still names what it skips."""
     repo, base, head = env.repo({"docs/a.md": "b\n", "crates/alpha/README.md": "r\n"})
@@ -749,6 +779,17 @@ def case_verify_reuse_without_evidence(env):
         want(env.verify(plan, results)[0], 5, str(fields))
 
 
+def case_verify_reuse_with_selector_notes(env):
+    """A note explains a rule; only another line on stderr is doubt (#14170)."""
+    selector = reuse(env.plans["reuse"])["reused_from"]["selector"]
+    note = "select-test-crates: note: x selects no crate\n"
+    changed(env, "test:beta", 0, tier="reuse", **reuse(env.plans["reuse"], selector={**selector, "stderr": note}))
+    _, results = good(env, "reuse")
+    pick(results, "test:beta").update(
+        reuse(env.plans["reuse"], selector={**selector, "stderr": note + "select-test-crates: WARNING: y\n"}))
+    want(env.verify(env.plans["reuse"], results)[0], 5)
+
+
 def case_verify_release_refuses_reuse(env):
     plan = env.plans["full"]
     fields = reuse(env.plans["reuse"], command="cargo test -p trusty-code-gui", toolchain="1.98.1")
@@ -849,6 +890,10 @@ def case_verify_row_sample(env):
 
 # (arm, text in the gate, replacement, case that must then fail)
 MUTANTS = [
+    ("the lock sides of a single path", '"--lock-range", f"{base}..{head}", "--files", "--", p)', '"--files", "--", p)',
+     case_plan_member_version_in_the_lock),
+    ("notes are no warnings", "if line and not line.startswith(NOTE)", "if line", case_plan_wide_is_not_failed_open),
+    ("reuse: selector warnings", 'or warnings_of(asked["stderr"])', "", case_verify_reuse_without_evidence),
     ("failed check", 'return "failed", f"exit', 'return "pass", f"exit', case_verify_failed),
     ("failures at exit 0", 'step["rc"] != 0 or step.get("failed") or step["failing"] or', 'step["rc"] != 0 or',
      case_verify_failed_with_exit_zero),

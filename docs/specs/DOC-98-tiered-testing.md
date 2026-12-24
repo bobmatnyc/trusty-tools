@@ -103,6 +103,13 @@ Five documents are read by crate tests at run time, and a change to one selected
 | `docs/specs/DOC-82-portfolio-intent-ledger-dashboard.md` | `trusty-architect` | `doc82_names_the_dashboard_methods_with_the_mpm_prefix` |
 | `docs/specs/DOC-74-secrets-integration.md` | `trusty-secrets` | `granted_docs_drop_the_pipe_limit` |
 
+Two rules selected every crate without need. Both are narrower now, and the selector prints the reason of each on stderr:
+
+- **Member versions in `Cargo.lock`.** A change selects only the changed members and their dependents when the two sides differ in nothing but the `version` of workspace members, including that version in dependency lists. Any other difference still selects every crate: an external package, a dependency set, the lock format, a member added or removed, or a comment alone. So does a side that is absent or cannot be parsed, and a `python3` older than 3.11.
+- **`assistants-app-native/`.** No crate source, build script or manifest names the Swift app, so its files select no crate. One Python test of `trusty-assistants`, `test_session_parity.py`, imports `assistants-app-native/NativeSession`; a change there selects `trusty-assistants`. A file that names a launchd label still selects `trusty-common`. A path that only looks similar selects every crate.
+
+`scripts/ci-crate-relevance.sh` did not change. It still counts every `Cargo.lock` change as relevant, so the `trusty-code-gui` job runs for one.
+
 ### 4.2 Docs-only PRs
 
 A PR that changes only documents runs no crate tests in GitHub CI. Its `fmt`, `clippy` and MSRV jobs report green without running the check. `ci.yml` classifies it as docs-only before it calls the selector. The nightly covers such a PR. A break found that way goes into the [miss log](#7-miss-log). The second such miss reopens this decision.
@@ -178,7 +185,7 @@ Two options of `plan` can be repeated:
 
 The `env` of a check holds the variables that its `ci.yml` step sets and that change which code is built or which tests run: `SKIP_UI_BUILD`, `TRUSTY_OKF_REQUIRE_SANDBOX` and `CI`. An empty `CI` equals an unset one. Variables that change only output, speed, debug info, credentials or a host path are listed with their reasons in `inputs.env_not_compared`. A result does not owe them and they are not compared, with two exceptions: `RUSTC_WRAPPER` must be `sccache`, and `RUSTUP_TOOLCHAIN` must not contradict the toolchain unless the command has a `+toolchain`. A variable of the step on neither list, or a value the gate cannot read, holds the plan with exit 5. Any other variable in a result makes it stale.
 
-When every crate is selected, `impact.wide_paths` names the paths that cause it.
+When every crate is selected, `impact.wide_paths` names the paths that cause it. `selector.notes` holds the reasons the selector gives for its rules, and `selector.warnings` its detection failures. To ask about `Cargo.lock` alone, the gate passes the two commits with `--lock-range`.
 
 Each entry in `checks` has `id`, `command`, `toolchain`, `env`, `scope`, `reason`, `required` and `accepts`. In every tier the plan requires what `ci.yml` requires of the checks it covers:
 
@@ -203,7 +210,7 @@ One case has checks that are not required: a docs-only change in the `pr` tier. 
 
 A workspace test run does not stand for a per-crate test check, because it unifies features across crates.
 
-**Reuse.** The gate checks the evidence of [section 3](#3-reuse-of-a-passing-result) and does not decide the reuse. For the base and each `--reuse-from` commit, the plan records the tree, the changed paths and the selector's crates up to the head; evidence that differs is refused. `reused_from` holds `row`, `log`, `commit`, `tree`, `merged_main`, `fresh`, `reused_from`, `command`, `toolchain`, `env`, `host`, `rc`, `verdict`, `passed`, `failed`, `failing`, `changed_paths` and `selector` (`range`, `rc`, `crates`, `stderr`). The source must be a fresh green run on its own commit, without a merged `main`. `tested_commit` and `tested_tree` of the step name the source commit and tree; `commit` and `tree` name the planned head. The `full` tier accepts no reused result.
+**Reuse.** The gate checks the evidence of [section 3](#3-reuse-of-a-passing-result) and does not decide the reuse. For the base and each `--reuse-from` commit, the plan records the tree, the changed paths and the selector's crates up to the head; evidence that differs is refused. `reused_from` holds `row`, `log`, `commit`, `tree`, `merged_main`, `fresh`, `reused_from`, `command`, `toolchain`, `env`, `host`, `rc`, `verdict`, `passed`, `failed`, `failing`, `changed_paths` and `selector` (`range`, `rc`, `crates`, `stderr`). A line of that `stderr` that is not a selector note refuses the evidence. The source must be a fresh green run on its own commit, without a merged `main`. `tested_commit` and `tested_tree` of the step name the source commit and tree; `commit` and `tree` name the planned head. The `full` tier accepts no reused result.
 
 **Verdict.** The verdict file has the state, scope, reason, source (fresh or reused), counts, log and times of each check, and lists the steps the plan does not know in `extra_steps`. When several apply, the first of 5, 1, 4, 3 decides.
 
