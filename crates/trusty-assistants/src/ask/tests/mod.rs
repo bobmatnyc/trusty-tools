@@ -65,6 +65,8 @@ mod state_tests;
 mod relayed_status_tests;
 // #14169: the offline replay harness.
 mod replay_tests;
+// #14169: a replay runs only on a model proven local.
+mod replay_local_tests;
 // #12518: the per-request usage log.
 mod request_usage_tests;
 // #13525: the `digest` kind cuts every send, draft-creating and handoff tool.

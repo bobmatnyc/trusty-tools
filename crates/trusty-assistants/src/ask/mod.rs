@@ -62,7 +62,8 @@
 //!   path, no "handed off" without a done record (#12832).
 //! - `request_usage` — the per-request usage log, `TA_ASK_USAGE_LOG` (#12518).
 //! - `replay` — [`replay::ReplayHarness`], an offline, side-effect-free
-//!   replay of one recorded ask in a sandbox inside the home (#14169).
+//!   replay of one recorded ask in a sandbox inside the home (#14169), on a
+//!   model proven local only.
 //! - `save_markdown` — [`SaveMarkdownTool`], the one write: markdown into the
 //!   thread's own file store (#12832); #12795: into a project category, or a
 //!   kept revision restored, only after the owner's yes.

@@ -14,10 +14,11 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
+use super::replay_local_tests::harness;
 use super::{Scripted, instance, text, tool_call};
 use crate::ask::replay::{
     ExternalState, ProposalStore, ProposedActions, ProposedCall, REFUSED_IN_REPLAY, ReplayCase,
-    ReplayHarness, ReplayVerdict, SANDBOX_MARKER, answer_overlap, stubbed_for_test,
+    ReplayVerdict, SANDBOX_MARKER, answer_overlap, stubbed_for_test,
 };
 use crate::ask::{AskOrigin, TurnLog, TurnRecord, WEB_SEARCH_TOOL_NAME};
 use crate::assistants::AssistantHome;
@@ -133,7 +134,7 @@ async fn a_replay_leaves_the_home_unchanged_and_removes_its_sandbox() {
             seen.lock().expect("lock").push(found);
         }),
     );
-    let verdict = ReplayHarness::new(home.clone(), llm.clone())
+    let verdict = harness(&home, &llm)
         .replay(&case(1), &Kept::default())
         .await
         .expect("replay");
@@ -184,7 +185,7 @@ async fn the_adapter_sees_no_recorded_answer_and_no_later_turn() {
         llm: Some(Arc::clone(&llm)),
         ..Kept::default()
     };
-    let verdict = ReplayHarness::new(home.clone(), llm.clone())
+    let verdict = harness(&home, &llm)
         .replay(&case(1), &store)
         .await
         .expect("replay");
@@ -288,7 +289,7 @@ async fn a_replayed_tool_call_is_refused_and_opens_no_connection() {
         tool_call(WEB_SEARCH_TOOL_NAME, args.clone()),
         text("I could not search the web."),
     ]));
-    let verdict = ReplayHarness::new(home.clone(), llm.clone())
+    let verdict = harness(&home, &llm)
         .replay(&case(0), &Kept::default())
         .await
         .expect("replay");
@@ -325,7 +326,7 @@ async fn a_case_needing_external_state_is_context_unavailable_and_unscored() {
     );
     let llm = Arc::new(Scripted::new(vec![text("x"), text("x"), text("x")]));
     let store = Kept::default();
-    let harness = ReplayHarness::new(home.clone(), llm.clone());
+    let harness = harness(&home, &llm);
     for need in [
         ExternalState::Mail,
         ExternalState::Calendar,
@@ -379,7 +380,7 @@ async fn a_replay_spawns_no_mcp_server_from_the_home_config() {
     seed(&home, &[("What is on my list?", "Two things.")]);
 
     let llm = Arc::new(Scripted::new(vec![text("Nothing I can read.")]));
-    let verdict = ReplayHarness::new(home.clone(), llm.clone())
+    let verdict = harness(&home, &llm)
         .replay(&case(0), &Kept::default())
         .await
         .expect("replay");
@@ -432,7 +433,7 @@ async fn the_sandbox_copies_only_the_allow_list() {
         let ignore = std::fs::read_to_string(root.join(".gitignore")).unwrap_or_default();
         *keep.lock().expect("lock") = Some((files, config, ignore));
     }));
-    ReplayHarness::new(home.clone(), llm.clone())
+    harness(&home, &llm)
         .replay(&case(0), &Kept::default())
         .await
         .expect("replay");
@@ -454,7 +455,8 @@ async fn the_sandbox_copies_only_the_allow_list() {
             "the sandbox config kept {hidden}: {config}"
         );
     }
-    assert!(config.contains("scripted-model"), "{config}");
+    assert!(config.contains("local/llama3.2:3b"), "{config}");
+    assert!(!config.contains("scripted-model"), "{config}");
     assert_eq!(ignore, "*\n", "the sandbox carries no .gitignore");
 }
 
@@ -482,7 +484,7 @@ async fn a_stale_sandbox_is_reaped_and_a_live_one_is_kept() {
     held.lock().expect("lock marker");
 
     let llm = Arc::new(Scripted::new(vec![text("Hi again.")]));
-    ReplayHarness::new(home.clone(), llm.clone())
+    harness(&home, &llm)
         .replay(&case(0), &Kept::default())
         .await
         .expect("replay");

@@ -6,7 +6,7 @@
 //! What: [`ReplayHarness::replay`] reads the home's turn log without changing
 //! it, builds a sandbox inside the home from an allow list (`sandbox`) whose
 //! turn log holds only the turns before the replayed one, and runs
-//! [`AskEngine`] there with the injected adapter. Every tool the engine
+//! [`AskEngine`] there on a model proven local (`local`). Every tool the engine
 //! registers is replaced by a refusing stub (`stubbed`) that records the
 //! call as a proposed action and runs nothing. The sandbox is deleted, the
 //! proposed actions are stored through a [`ProposalStore`], and only then is
@@ -15,11 +15,17 @@
 //! [`ReplayVerdict::ContextUnavailable`] with no score and no model call.
 //! Test: `super::tests::replay_tests` — the whole module.
 
+mod local;
 mod sandbox;
 
 // #14169: the tests name the sandbox layout.
 #[cfg(test)]
+pub(crate) use local::parse_netstat;
+#[cfg(test)]
 pub(crate) use sandbox::SANDBOX_MARKER;
+
+pub use local::{Listener, LocalEndpoint, LocalRefusal};
+pub(crate) use local::{ListenerLookup, LocalServer, OllamaHttp};
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -27,7 +33,6 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use serde_json::Value;
-use trusty_code::llm::InferenceAdapter;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::error::AskError;
@@ -160,24 +165,59 @@ pub enum ReplayError {
     /// The proposal store refused the proposed actions.
     #[error("replay: the proposed actions were not stored: {0}")]
     Store(String),
+    /// The model endpoint is not proven local; nothing was stored or scored.
+    #[error("replay: refused, {0}")]
+    NotLocal(#[source] LocalRefusal),
+    /// The HTTP client for the local endpoint could not be made.
+    #[error("replay: the local model client could not be made: {0}")]
+    Client(#[source] reqwest::Error),
+    /// A local model request failed; it was not sent anywhere else.
+    #[error("replay: the local model request failed: {0}")]
+    LocalCall(String),
 }
 
-/// Replays recorded asks of one home through an injected adapter.
+/// Replays recorded asks of one home on a model proven local.
 ///
 /// Why: #14169 — shadowing compares the engine's would-be actions with what
 /// was recorded, so the run must be time-correct and side-effect free.
-/// What: holds the real home and the adapter; [`Self::replay`] runs one case.
-/// Construction touches no filesystem.
+/// What: holds the real home and the local endpoint; [`Self::replay`] runs one
+/// case. No constructor takes an adapter, so no caller can skip the guard; the
+/// provider in the home's own config is never used. Construction touches no
+/// filesystem.
 /// Test: `super::tests::replay_tests` — the whole module.
 pub struct ReplayHarness {
     home: AssistantHome,
-    llm: Arc<dyn InferenceAdapter>,
+    endpoint: LocalEndpoint,
+    lookup: Arc<dyn ListenerLookup>,
+    server: Arc<dyn LocalServer>,
 }
 
 impl ReplayHarness {
-    /// A harness for `home` using `llm` for every model request.
-    pub fn new(home: AssistantHome, llm: Arc<dyn InferenceAdapter>) -> Self {
-        Self { home, llm }
+    /// A harness for `home` on the local model at `endpoint`.
+    pub fn new(home: AssistantHome, endpoint: LocalEndpoint) -> Result<Self, ReplayError> {
+        let server = OllamaHttp::new(endpoint.clone()).map_err(ReplayError::Client)?;
+        Ok(Self {
+            home,
+            endpoint,
+            lookup: Arc::new(local::SystemListeners),
+            server: Arc::new(server),
+        })
+    }
+
+    /// [`Self::new`] with the lookup and the server injected, for tests.
+    #[cfg(test)]
+    pub(crate) fn injected(
+        home: AssistantHome,
+        endpoint: LocalEndpoint,
+        lookup: Arc<dyn ListenerLookup>,
+        server: Arc<dyn LocalServer>,
+    ) -> Self {
+        Self {
+            home,
+            endpoint,
+            lookup,
+            server,
+        }
     }
 
     /// Replay `case` and score it, storing the proposed actions in `store`.
@@ -185,7 +225,9 @@ impl ReplayHarness {
     /// Why: #14169 acceptance criteria 1-4.
     /// What, in order: a case with any [`ExternalState`] need returns
     /// [`ReplayVerdict::ContextUnavailable`] at once, with no log read, no
-    /// sandbox and no model request. Otherwise the turn log is read with
+    /// sandbox and no model request. The endpoint is proven local
+    /// ([`local::Guard::admit`]) or the replay is refused
+    /// ([`ReplayError::NotLocal`]) before any record is read. Then the turn log is read with
     /// [`TurnLog::read`], which never changes the file; the turns after the
     /// case are dropped and the recorded answer is withheld. A sandbox holding
     /// the home's allow list is made inside the home with the turns before
@@ -194,7 +236,9 @@ impl ReplayHarness {
     /// server is spawned), and every tool refused ([`REFUSED_IN_REPLAY`]). The
     /// sandbox is removed, then `store` receives the proposed actions, and
     /// only after it returns `Ok` is the recorded answer revealed and scored.
-    /// An engine error is a proposal with a `failure` and score 0.
+    /// A refusal during the run is [`ReplayError::NotLocal`] and a failed model
+    /// request [`ReplayError::LocalCall`], neither stored nor scored. Any other
+    /// engine error is a proposal with a `failure` and score 0.
     /// Test: `super::tests::replay_tests::a_replay_leaves_the_home_unchanged_and_removes_its_sandbox`,
     /// `super::tests::replay_tests::the_adapter_sees_no_recorded_answer_and_no_later_turn`,
     /// `super::tests::replay_tests::a_replayed_tool_call_is_refused_and_opens_no_connection`,
@@ -211,9 +255,18 @@ impl ReplayHarness {
                 needs: case.needs.clone(),
             });
         }
+        // #14169: checked on every replay, before any record is read.
+        let guard = local::Guard::admit(
+            &self.endpoint,
+            Arc::clone(&self.lookup),
+            Arc::clone(&self.server),
+        )
+        .await
+        .map_err(ReplayError::NotLocal)?;
+        let guard = Arc::new(guard);
         let request = Request::split(&self.home, case.index)?;
-        let sandbox = sandbox::Sandbox::create(&self.home, &request.prior)?;
-        let engine = AskEngine::new(sandbox.home().clone(), Arc::clone(&self.llm))
+        let sandbox = sandbox::Sandbox::create(&self.home, &request.prior, &self.endpoint.slug())?;
+        let engine = AskEngine::new(sandbox.home().clone(), guard.clone())
             .with_mcp_config(sandbox.servers_toml())
             // #14169: preloaded empty, so no MCP server is loaded, spawned or indexed.
             .with_shared_mcp(SharedMcp::loaded_empty())
@@ -225,6 +278,11 @@ impl ReplayHarness {
             .await;
         drop(engine);
         sandbox.remove()?;
+        match guard.stopped() {
+            Some(local::Stopped::Refused(refusal)) => return Err(ReplayError::NotLocal(refusal)),
+            Some(local::Stopped::CallFailed(why)) => return Err(ReplayError::LocalCall(why)),
+            None => {}
+        }
         let proposed = ProposedActions {
             question: request.question,
             failure: ran.as_ref().err().map(ToString::to_string),

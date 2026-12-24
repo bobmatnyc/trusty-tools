@@ -10,6 +10,7 @@
 //! - `instructions.md`, byte for byte with its permissions;
 //! - `config.toml` with only the top-level keys [`CONFIG_KEYS`], and inside
 //!   them no key naming a secret, env value or endpoint ([`SECRET_PARTS`]);
+//!   `[ask]` names the replay's local model in place of the home's own;
 //! - `stores/ask-turns.jsonl`, written fresh with the turns before the
 //!   replayed one (the real `stores/` is never copied).
 //!
@@ -60,8 +61,13 @@ pub(super) struct Sandbox {
 }
 
 impl Sandbox {
-    /// A sandbox copy of `home` whose turn log holds `prior`.
-    pub(super) fn create(home: &AssistantHome, prior: &[TurnRecord]) -> Result<Self, ReplayError> {
+    /// A sandbox copy of `home` whose turn log holds `prior` and whose
+    /// `[ask] model` is `model`.
+    pub(super) fn create(
+        home: &AssistantHome,
+        prior: &[TurnRecord],
+        model: &str,
+    ) -> Result<Self, ReplayError> {
         // #14169: a killed replay skips `Drop`; its copy is reaped here.
         reap_stale(home);
         let perms = fs::metadata(home.path())
@@ -89,7 +95,7 @@ impl Sandbox {
         let to = sandbox.home.path().to_path_buf();
         fs::create_dir(&to).map_err(failed(&to))?;
         fs::set_permissions(&to, perms).map_err(failed(&to))?;
-        copy_allowed(home, &sandbox.home)?;
+        copy_allowed(home, &sandbox.home, model)?;
         let log = TurnLog::for_home(&sandbox.home);
         for turn in prior {
             log.append(turn).map_err(ReplayError::SandboxLog)?;
@@ -158,7 +164,11 @@ fn reap_stale(home: &AssistantHome) {
 }
 
 /// Copy the allow list of `home` into `sandbox` (see the module doc).
-fn copy_allowed(home: &AssistantHome, sandbox: &AssistantHome) -> Result<(), ReplayError> {
+fn copy_allowed(
+    home: &AssistantHome,
+    sandbox: &AssistantHome,
+    model: &str,
+) -> Result<(), ReplayError> {
     let from = home.instructions_path();
     if from.is_file() {
         fs::copy(&from, sandbox.instructions_path()).map_err(failed(&from))?;
@@ -166,7 +176,7 @@ fn copy_allowed(home: &AssistantHome, sandbox: &AssistantHome) -> Result<(), Rep
     let from = home.config_path();
     if let Ok(meta) = fs::metadata(&from) {
         let raw = fs::read_to_string(&from).map_err(failed(&from))?;
-        let kept = kept_config(&raw).ok_or_else(|| ReplayError::Config(from.clone()))?;
+        let kept = kept_config(&raw, model).ok_or_else(|| ReplayError::Config(from.clone()))?;
         let to = sandbox.config_path();
         fs::write(&to, kept).map_err(failed(&to))?;
         fs::set_permissions(&to, meta.permissions()).map_err(failed(&to))?;
@@ -181,14 +191,25 @@ fn copy_allowed(home: &AssistantHome, sandbox: &AssistantHome) -> Result<(), Rep
 }
 
 /// `raw` with only [`CONFIG_KEYS`] at the top and no [`SECRET_PARTS`] key
-/// anywhere below them; `None` when `raw` is not TOML.
-pub(crate) fn kept_config(raw: &str) -> Option<String> {
+/// anywhere below them, and `model` as the only `[ask]` model; `None` when
+/// `raw` is not TOML.
+/// Test: `super::super::tests::replay_local_tests::the_homes_own_provider_is_never_used`.
+pub(crate) fn kept_config(raw: &str, model: &str) -> Option<String> {
     let table: toml::Table = raw.parse().ok()?;
-    let kept: toml::Table = table
+    let mut kept: toml::Table = table
         .into_iter()
         .filter(|(key, _)| CONFIG_KEYS.contains(&key.as_str()))
         .map(|(key, value)| (key, scrubbed(value)))
         .collect();
+    // #14169: a kept `lemonade/` model without its dropped `base_url` would
+    // fail every replay, and a cloud model is never the one that runs.
+    let ask = kept
+        .entry("ask")
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    if let Some(ask) = ask.as_table_mut() {
+        ask.remove("brief_model");
+        ask.insert("model".into(), model.into());
+    }
     toml::to_string(&kept).ok()
 }
 
