@@ -29,8 +29,10 @@ use crate::core::corpus::CorpusStore;
 use crate::core::embed::{Embedder, MockEmbedder};
 use crate::core::indexer::{CodeIndexer, ParsedBatch};
 use crate::core::migration::{run_migrations, MigrationRegistry, CURRENT_SCHEMA_VERSION};
-use crate::core::registry::{IndexHandle, IndexId};
+use crate::core::registry::{IndexHandle, IndexId, IndexRegistry};
 use crate::core::store::{UsearchStore, VectorStore};
+use crate::service::reindex::hash::{hash_content, hashes_for};
+use crate::service::server::{index_status_report, SearchAppState};
 
 const DIM: usize = 64;
 /// The chunking mock's window: a 40-line function of 4-word lines is ~160
@@ -82,25 +84,8 @@ fn fixture(tag: &str, window: Option<usize>, files: &[(&str, &str)]) -> Fx {
         }
         std::fs::write(abs, content).expect("write source");
     }
-    let corpus = Arc::new(
-        CorpusStore::open(&root.join(".trusty-search").join("index.redb")).expect("corpus"),
-    );
+    let (handle, store, corpus) = open_index(&id, &root, window);
     corpus.write_schema_version_sync(5).expect("stamp v5");
-    let mock = match window {
-        Some(w) => MockEmbedder::new(DIM).with_chunking(w),
-        None => MockEmbedder::new(DIM),
-    };
-    let embedder: Arc<dyn Embedder> = Arc::new(mock);
-    let store = Arc::new(UsearchStore::new(DIM).expect("usearch"));
-    let mut indexer = CodeIndexer::new(id.as_str(), root.clone())
-        .with_storage_layout(crate::service::storage_layout::StorageLayout::Colocated)
-        .with_components(embedder, Arc::clone(&store) as Arc<dyn VectorStore>);
-    indexer.set_corpus_store(Arc::clone(&corpus));
-    let handle = IndexHandle::bare(
-        IndexId::new(id.as_str()),
-        Arc::new(RwLock::new(indexer)),
-        root.clone(),
-    );
     Fx {
         _tmp: tmp,
         root,
@@ -108,6 +93,33 @@ fn fixture(tag: &str, window: Option<usize>, files: &[(&str, &str)]) -> Fx {
         store,
         corpus,
     }
+}
+
+/// Open the index at `root` as a daemon start does; the vector store and the
+/// chunk map start empty.
+fn open_index(
+    id: &str,
+    root: &std::path::Path,
+    window: Option<usize>,
+) -> (IndexHandle, Arc<UsearchStore>, Arc<CorpusStore>) {
+    let path = root.join(".trusty-search").join("index.redb");
+    let corpus = Arc::new(CorpusStore::open(&path).expect("corpus"));
+    let mock = match window {
+        Some(w) => MockEmbedder::new(DIM).with_chunking(w),
+        None => MockEmbedder::new(DIM),
+    };
+    let embedder: Arc<dyn Embedder> = Arc::new(mock);
+    let store = Arc::new(UsearchStore::new(DIM).expect("usearch"));
+    let mut indexer = CodeIndexer::new(id, root)
+        .with_storage_layout(crate::service::storage_layout::StorageLayout::Colocated)
+        .with_components(embedder, Arc::clone(&store) as Arc<dyn VectorStore>);
+    indexer.set_corpus_store(Arc::clone(&corpus));
+    let handle = IndexHandle::bare(
+        IndexId::new(id),
+        Arc::new(RwLock::new(indexer)),
+        root.to_path_buf(),
+    );
+    (handle, store, corpus)
 }
 
 /// `path`'s chunks as the plain parse and as the window split make them; the
@@ -827,6 +839,7 @@ async fn m006_plan_roundtrips_through_the_corpus_meta_table() {
             stale: vec!["src/a.rs::Function::a::1::9".into()],
             replaced_by: vec!["src/a.rs::Function::a::1::4".into()],
             recheck: true,
+            rows_digest: Some(hash_content("rows")),
         }],
     };
     plan.store(&fx.corpus).await.expect("store");
@@ -872,9 +885,13 @@ async fn ordinary_reindex(fx: Fx) -> HashSet<String> {
     // The staged swap needs the only corpus reference.
     drop(corpus);
     drop(store);
-    let handle = Arc::new(handle);
+    reindex(&Arc::new(handle)).await
+}
+
+/// The ordinary reindex of [`ordinary_reindex`] on a handle already shared.
+async fn reindex(handle: &Arc<IndexHandle>) -> HashSet<String> {
     let progress = Arc::new(crate::service::reindex::ReindexProgress::new());
-    crate::service::reindex::spawn_reindex_awaitable(Arc::clone(&handle), progress, false)
+    crate::service::reindex::spawn_reindex_awaitable(Arc::clone(handle), progress, false)
         .await
         .expect("reindex");
     let corpus = handle.indexer.read().await.corpus_store().expect("corpus");
@@ -984,20 +1001,6 @@ async fn a_file_absent_during_the_pass_loses_its_duplicate_when_it_returns() {
     assert_eq!(ordinary_reindex(fx).await, windows);
 }
 
-/// With no recorded hash nothing says which revision the rows came from, so
-/// every row is kept.
-#[tokio::test]
-#[serial_test::parallel]
-async fn a_file_with_no_recorded_hash_keeps_every_row() {
-    let (fx, _, _) = parent_beside_windows("no-hash").await;
-    fx.corpus.clear_file_hashes().expect("clear hashes");
-    let before = stored(&fx);
-
-    migrate(&fx).await;
-
-    assert_eq!(stored(&fx), before);
-}
-
 /// A stale parent stays while one of the windows that replace it is not
 /// stored: its lines would have no row. The next reindex settles the file.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1063,35 +1066,6 @@ async fn a_resumed_plan_keeps_a_row_whose_replacement_is_gone() {
     assert!(stored(&fx).contains(&parent), "the only row left");
 }
 
-/// A read error in the delete phase fails the pass: schema 5 and the marker
-/// stay, and the retry removes the duplicate.
-#[tokio::test]
-#[serial_test::parallel]
-async fn a_read_error_in_the_delete_phase_keeps_schema_5_and_the_marker() {
-    let (fx, parent, windows) = parent_beside_windows("read-fail").await;
-    let (plan, _) = build_plan(&fx.handle, &fx.corpus, true)
-        .await
-        .expect("plan");
-    plan.store(&fx.corpus).await.expect("store plan");
-    // A directory in the file's place exists and cannot be read as text.
-    let path = fx.root.join("src/place.rs");
-    let v1 = std::fs::read_to_string(&path).expect("read v1");
-    std::fs::remove_file(&path).expect("remove");
-    std::fs::create_dir(&path).expect("directory");
-
-    let outcome = run_migrations(&fx.handle, &MigrationRegistry::new()).await;
-
-    assert!(outcome.is_err(), "an unreadable file must fail the pass");
-    assert_eq!(fx.handle.read_schema_version().await.expect("version"), 5);
-    assert!(fx.corpus.read_m006_plan_sync().expect("plan").is_some());
-    assert!(stored(&fx).contains(&parent));
-
-    std::fs::remove_dir(&path).expect("remove directory");
-    std::fs::write(&path, &v1).expect("restore");
-    migrate(&fx).await;
-    assert_eq!(stored(&fx), windows, "the retry finishes the pass");
-}
-
 /// A failure to forget a kept file's hash fails the pass: the duplicate would
 /// otherwise survive every later ordinary reindex under schema 6.
 #[tokio::test]
@@ -1131,4 +1105,386 @@ async fn the_vector_sweep_waits_for_a_write_to_a_swept_file() {
     drop(write);
     let dropped = indexer.drop_rows_absent_from_corpus(&sweep).await;
     assert_eq!(dropped.expect("sweep"), 1);
+}
+
+/// An index in a daemon state, as the status route reads it.
+struct Served {
+    _tmp: tempfile::TempDir,
+    root: std::path::PathBuf,
+    state: Arc<SearchAppState>,
+    handle: Arc<IndexHandle>,
+}
+
+/// Register `fx`'s index and drop its other corpus references, which a staged
+/// reindex needs gone.
+fn serve(fx: Fx) -> Served {
+    let Fx {
+        _tmp,
+        root,
+        handle,
+        store,
+        corpus,
+    } = fx;
+    drop(store);
+    drop(corpus);
+    let registry = IndexRegistry::new();
+    let handle = registry.register(handle);
+    Served {
+        _tmp,
+        root,
+        state: Arc::new(SearchAppState::new(registry)),
+        handle,
+    }
+}
+
+/// How many files the index status reports as kept unproven.
+async fn kept_in_status(served: &Served) -> serde_json::Value {
+    let body = index_status_report(&served.state, &served.handle.id.0)
+        .await
+        .expect("status");
+    body["m006_files_unproven"].clone()
+}
+
+/// Leave `path` the way a rescan before 1.2.0 did: its rows are current, its
+/// durable hash names an earlier revision.
+fn record_stale_hash(fx: &Fx, path: &str) {
+    let hash = hash_content("an earlier revision");
+    fx.corpus
+        .upsert_file_hashes(&[(path, &hash)])
+        .expect("record the hash");
+}
+
+/// Proof by content: a changed file that was rescanned under a stale hash
+/// loses its duplicate at upgrade, and its hash goes with it.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_rescanned_file_with_a_stale_hash_loses_its_duplicate() {
+    let (fx, parent, windows) = parent_beside_windows("stale-hash").await;
+    record_stale_hash(&fx, "src/place.rs");
+
+    migrate(&fx).await;
+
+    assert_eq!(stored(&fx), windows, "the duplicate goes at upgrade");
+    assert!(!fx.store.contains(&parent).await, "and so does its vector");
+    let hash = fx.corpus.file_hash("src/place.rs").expect("read the hash");
+    assert_eq!(hash, None, "the stale hash leaves with the row");
+    assert_eq!(kept_in_status(&serve(fx)).await, 0);
+}
+
+/// Proof by content: the same with no recorded hash at all.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_rescanned_file_with_no_hash_loses_its_duplicate() {
+    let (fx, parent, windows) = parent_beside_windows("no-hash").await;
+    fx.corpus.clear_file_hashes().expect("clear hashes");
+
+    migrate(&fx).await;
+
+    assert_eq!(stored(&fx), windows, "the duplicate goes at upgrade");
+    assert!(!fx.store.contains(&parent).await, "and so does its vector");
+    assert_eq!(kept_in_status(&serve(fx)).await, 0);
+}
+
+/// `alpha`'s old span beside its current row, and `beta`'s current row as
+/// `beta` returns it; the file has no recorded hash.
+async fn shifted_beside_beta(tag: &str, beta: impl FnOnce(RawChunk) -> Option<RawChunk>) -> Fx {
+    let content = format!("{}fn beta() {{\n    2\n}}\n", shifted_fn(2));
+    let fx = fixture(tag, Some(WINDOW), &[("src/two.rs", content.as_str())]);
+    let (_, mut current) = outputs(&fx, "src/two.rs").await;
+    assert_eq!(current.len(), 2, "precondition: alpha and beta");
+    let at = current
+        .iter()
+        .position(|c| c.function_name.as_deref() == Some("beta"))
+        .expect("beta chunk");
+    let beta = beta(current.remove(at));
+    let alpha = current.remove(0);
+    let mut rows = vec![at_span(&alpha, 1, 3), alpha];
+    rows.extend(beta);
+    seed(&fx, rows).await;
+    fx.corpus.clear_file_hashes().expect("clear hashes");
+    fx
+}
+
+/// Proof by content needs every chunk of the file: with one not stored, the
+/// file keeps every row and the status counts it.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_file_with_one_chunk_not_stored_is_kept_and_counted() {
+    let fx = shifted_beside_beta("one-missing", |_| None).await;
+    let before = stored(&fx);
+
+    migrate(&fx).await;
+
+    assert_eq!(stored(&fx), before, "an unproven file keeps every row");
+    assert_eq!(kept_in_status(&serve(fx)).await, 1);
+}
+
+/// Proof by content compares text: one row with the current id and other text
+/// keeps the file.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_file_with_one_chunk_of_other_text_is_kept_and_counted() {
+    let fx = shifted_beside_beta("other-text", |mut c| {
+        c.content.push_str(" // another revision");
+        Some(c)
+    })
+    .await;
+    let before = stored(&fx);
+
+    migrate(&fx).await;
+
+    assert_eq!(stored(&fx), before, "an unproven file keeps every row");
+    assert_eq!(kept_in_status(&serve(fx)).await, 1);
+}
+
+/// A revert to the revision the stale hash named, after a delete by content,
+/// is indexed by the next ordinary reindex.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::parallel]
+async fn a_revert_after_a_delete_by_content_is_reindexed() {
+    let (fx, _, windows) = parent_beside_windows("content-revert").await;
+    let old = long_fn_v2("bind_temp_beside");
+    fx.corpus
+        .upsert_file_hashes(&[("src/place.rs", &hash_content(&old))])
+        .expect("record the old revision's hash");
+
+    migrate(&fx).await;
+
+    assert_eq!(stored(&fx), windows, "deleted by content");
+    std::fs::write(fx.root.join("src/place.rs"), &old).expect("revert");
+    let expected = ids(&outputs(&fx, "src/place.rs").await.1);
+    assert_ne!(expected, windows, "precondition: the revisions differ");
+    assert_eq!(ordinary_reindex(fx).await, expected);
+}
+
+/// A file edited between the proof by content and the delete keeps every row,
+/// is counted, and is settled by the next ordinary reindex after a revert.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::parallel]
+async fn a_file_edited_after_the_proof_by_content_is_kept() {
+    let (fx, _, windows) = parent_beside_windows("content-edited").await;
+    fx.corpus.clear_file_hashes().expect("clear hashes");
+    let (plan, _) = build_plan(&fx.handle, &fx.corpus, true)
+        .await
+        .expect("plan");
+    assert_eq!(plan.stale_count(), 1, "proven by content");
+    plan.store(&fx.corpus).await.expect("store plan");
+    let before = stored(&fx);
+    let path = fx.root.join("src/place.rs");
+    let v1 = std::fs::read_to_string(&path).expect("read v1");
+    std::fs::write(&path, long_fn_v2("bind_temp_beside")).expect("edit");
+
+    migrate(&fx).await;
+
+    assert_eq!(stored(&fx), before, "the edit voids the proof");
+    let served = serve(fx);
+    assert_eq!(kept_in_status(&served).await, 1);
+    std::fs::write(&path, &v1).expect("revert");
+    assert_eq!(reindex(&served.handle).await, windows);
+    assert_eq!(kept_in_status(&served).await, 0);
+}
+
+/// A row rewritten between the proof by content and the delete, a current one
+/// or the stale one, keeps every row: the delete re-reads their text.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_row_rewritten_after_the_proof_by_content_keeps_the_file() {
+    for rewrite_parent in [false, true] {
+        let (fx, parent, windows) = parent_beside_windows("content-row").await;
+        fx.corpus.clear_file_hashes().expect("clear hashes");
+        let (plan, _) = build_plan(&fx.handle, &fx.corpus, true)
+            .await
+            .expect("plan");
+        assert_eq!(plan.stale_count(), 1, "proven by content");
+        plan.store(&fx.corpus).await.expect("store plan");
+        let before = stored(&fx);
+        let target = if rewrite_parent {
+            parent.clone()
+        } else {
+            windows.iter().next().expect("a window").clone()
+        };
+        let mut row = fx.corpus.get_chunks(&[target.as_str()]).expect("read row");
+        row[0].content.push_str(" // another revision");
+        fx.corpus.upsert_chunks(&row).expect("rewrite the row");
+
+        migrate(&fx).await;
+
+        assert_eq!(stored(&fx), before, "rewrite_parent={rewrite_parent}");
+        assert_eq!(kept_in_status(&serve(fx)).await, 1);
+    }
+}
+
+/// A delete by content that stopped before its vector drop is finished by the
+/// retry, although the deleted row can no longer be compared.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_delete_by_content_resumes_after_a_failed_vector_drop() {
+    let (fx, parent, windows) = parent_beside_windows("content-resume").await;
+    fx.corpus.clear_file_hashes().expect("clear hashes");
+    let id = fx.handle.id.to_string();
+    let seam = &crate::core::indexer::TEST_FAIL_M006_VECTOR_DROP;
+    seam.lock().expect("seam").push(id.clone());
+    let failed = run_migrations(&fx.handle, &MigrationRegistry::new()).await;
+    seam.lock().expect("seam").retain(|x| *x != id);
+    assert!(failed.is_err(), "the failed vector drop fails the chain");
+    assert_eq!(fx.handle.read_schema_version().await.expect("version"), 5);
+    assert_eq!(stored(&fx), windows, "the rows are gone");
+
+    migrate(&fx).await;
+
+    assert_eq!(stored(&fx), windows);
+    assert!(!fx.store.contains(&parent).await, "the vector is dropped");
+    assert_eq!(kept_in_status(&serve(fx)).await, 0);
+}
+
+/// An unreadable file is no proof, in the plan phase and in the delete phase:
+/// the pass finishes, the file keeps every row and is counted, and the next
+/// reindex that can read it removes the duplicate.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::parallel]
+async fn an_unreadable_file_is_kept_and_counted() {
+    for planned in [false, true] {
+        let (fx, _, windows) = parent_beside_windows("unreadable").await;
+        if planned {
+            let (plan, _) = build_plan(&fx.handle, &fx.corpus, true)
+                .await
+                .expect("plan");
+            assert_eq!(plan.stale_count(), 1);
+            plan.store(&fx.corpus).await.expect("store plan");
+        }
+        let before = stored(&fx);
+        // A directory in the file's place exists and cannot be read as text.
+        let path = fx.root.join("src/place.rs");
+        let v1 = std::fs::read_to_string(&path).expect("read v1");
+        std::fs::remove_file(&path).expect("remove");
+        std::fs::create_dir(&path).expect("directory");
+
+        migrate(&fx).await;
+
+        assert_eq!(stored(&fx), before, "planned={planned}: a row was deleted");
+        let served = serve(fx);
+        assert_eq!(kept_in_status(&served).await, 1, "planned={planned}");
+        std::fs::remove_dir(&path).expect("remove directory");
+        std::fs::write(&path, &v1).expect("restore");
+        assert_eq!(reindex(&served.handle).await, windows);
+        assert_eq!(kept_in_status(&served).await, 0, "planned={planned}");
+    }
+}
+
+/// The kept-file count is durable: a restart reports it again, and the
+/// reindex after it takes it to 0.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::parallel]
+async fn the_kept_file_count_survives_a_restart_and_falls_at_a_reindex() {
+    let (fx, _, _) = parent_beside_windows("count-restart").await;
+    std::fs::write(fx.root.join("src/place.rs"), long_fn_v2("bind_temp_beside")).expect("edit");
+    migrate(&fx).await;
+    let served = serve(fx);
+    assert_eq!(kept_in_status(&served).await, 1);
+
+    // The restart: every handle and the in-process hash cache go.
+    let Served {
+        _tmp,
+        root,
+        state,
+        handle,
+    } = served;
+    let id = handle.id.clone();
+    drop(state);
+    drop(handle);
+    hashes_for(&id).clear();
+    let (handle, store, corpus) = open_index(&id.0, &root, Some(WINDOW));
+    {
+        let indexer = handle.indexer.read().await;
+        let mut map = indexer.chunks.write().await;
+        for chunk in corpus.load_all_chunks().expect("load") {
+            map.insert(chunk.id.clone(), chunk);
+        }
+    }
+    let served = serve(Fx {
+        _tmp,
+        root,
+        handle,
+        store,
+        corpus,
+    });
+    assert_eq!(kept_in_status(&served).await, 1, "after the restart");
+
+    reindex(&served.handle).await;
+    assert_eq!(kept_in_status(&served).await, 0, "after the reindex");
+}
+
+/// A watcher rescan that re-indexes a kept file settles it too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::parallel]
+async fn a_rescan_of_a_kept_file_lowers_the_count() {
+    let (fx, _, _) = parent_beside_windows("count-rescan").await;
+    std::fs::write(fx.root.join("src/place.rs"), long_fn_v2("bind_temp_beside")).expect("edit");
+    let expected = ids(&outputs(&fx, "src/place.rs").await.1);
+    migrate(&fx).await;
+    let served = serve(fx);
+    assert_eq!(kept_in_status(&served).await, 1);
+
+    let root = std::fs::canonicalize(&served.root).expect("canonicalize");
+    let tracker = crate::service::indexed_files::IndexedFiles::new();
+    crate::service::watch_rescan::reconcile_after_rescan(
+        &served.handle.id,
+        &root,
+        &root,
+        &served.handle.indexer,
+        &tracker,
+    )
+    .await
+    .expect("rescan");
+
+    let corpus = served.handle.indexer.read().await.corpus_store();
+    let held = corpus.expect("corpus").list_chunk_ids().expect("ids");
+    assert_eq!(held, expected, "the rescan replaced the file's rows");
+    assert_eq!(kept_in_status(&served).await, 0);
+}
+
+/// A chunker failure on one file is no proof for that file only: it is kept
+/// and counted, and the other file of the same batch is still pruned.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_file_the_chunker_fails_on_is_kept_and_its_batch_is_pruned() {
+    let bad = "src/chunker_fails_12402.rs";
+    let (a, b) = (long_fn("first_long"), long_fn("second_long"));
+    let fx = fixture(
+        "chunker",
+        Some(WINDOW),
+        &[("src/a.rs", a.as_str()), (bad, b.as_str())],
+    );
+    let mut rows = Vec::new();
+    let mut parent = String::new();
+    for path in ["src/a.rs", bad] {
+        let (whole, windows) = outputs(&fx, path).await;
+        if path == "src/a.rs" {
+            parent = whole[0].id.clone();
+        }
+        rows.extend(whole);
+        rows.extend(windows);
+    }
+    seed(&fx, rows).await;
+    let mut expected = stored(&fx);
+    assert!(expected.remove(&parent), "precondition: the parent is held");
+
+    let seam = &super::scan::TEST_FAIL_M006_CHUNK;
+    seam.lock().expect("seam").push(bad.to_string());
+    migrate(&fx).await;
+    seam.lock().expect("seam").retain(|x| x != bad);
+
+    assert_eq!(stored(&fx), expected, "only the other file's parent goes");
+    assert_eq!(kept_in_status(&serve(fx)).await, 1);
+}
+
+/// A plan stored before the proof by content existed still loads, as a proof
+/// by hash.
+#[test]
+#[serial_test::parallel]
+fn a_plan_without_a_rows_digest_still_loads() {
+    let blob = r#"{"files":[{"path":"a.rs","content_hash":"h","stale":["s"],"replaced_by":["r"],"recheck":false}]}"#;
+    let plan: M006Plan = serde_json::from_str(blob).expect("parse");
+    assert_eq!(plan.files[0].rows_digest, None);
+    assert_eq!(plan.by_content_count(), 0);
 }

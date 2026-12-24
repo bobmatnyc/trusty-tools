@@ -441,9 +441,13 @@ pub(crate) async fn reconcile_with_policy(
                 .map_err(index_err)?;
             // #12315: the ids the batch committed (windows), not the parse.
             let mut committed = Vec::with_capacity(recorded.len());
+            let mut settled = Vec::with_capacity(recorded.len());
             for (key, rel) in recorded {
                 committed.push((key, idx.file_chunk_ids(&rel).await.map_err(index_err)?));
+                settled.push(rel);
             }
+            // #12402: a rescan records no durable hash, so say it here.
+            idx.settle_unproven_files(settled).await;
             (added, committed)
         };
 

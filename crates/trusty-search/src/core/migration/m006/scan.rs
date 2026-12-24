@@ -10,10 +10,12 @@
 //! cover the parent" rule.
 //! What: [`candidate_files`] reads chunk ids only. [`resolve_pipelines`] names
 //! the chunkings this index's write paths produce. [`build_plan`] reads each
-//! candidate from disk, re-chunks the ones whose content is the indexed
-//! revision, and plans the stored ids no current chunking produces. A file
-//! whose rows cannot be proven stale is not planned; its recorded hash is
-//! forgotten, the one write here, so the next reindex re-chunks it.
+//! candidate from disk, re-chunks it, and plans the stored ids no current
+//! chunking produces, if the recorded hash or the stored text
+//! ([`stale_by_content`]) proves the stored rows are those of that content. A
+//! file whose rows cannot be proven stale is not planned; it is listed as kept
+//! and its recorded hash is forgotten, the one write here, so the next reindex
+//! re-chunks it.
 //! Test: `candidate_files_selects_overlapping_spans_of_one_symbol`,
 //! `m006_drops_the_stale_parent_and_keeps_the_windows`,
 //! `m006_keeps_a_stale_row_with_no_stored_current_sibling`,
@@ -24,7 +26,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 
-use super::plan::{M006Plan, PlanFile};
+use super::plan::{rows_digest, M006Plan, PlanFile};
 use super::{M006Report, BATCH_SIZE};
 use crate::core::chunk_id::{self, ChunkIdShape};
 use crate::core::chunker::RawChunk;
@@ -32,6 +34,14 @@ use crate::core::corpus::CorpusStore;
 use crate::core::indexer::CodeIndexer;
 use crate::core::registry::IndexHandle;
 use crate::service::reindex::hash::hash_content;
+
+/// Test-only fault seam: chunking the file at each path listed here fails.
+#[cfg(test)]
+pub(super) static TEST_FAIL_M006_CHUNK: std::sync::Mutex<Vec<String>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// One chunking of one file: each chunk id with its text.
+type FreshChunks = HashMap<String, String>;
 
 /// Candidate files mapped to every chunk id stored for them (#12402).
 ///
@@ -157,20 +167,21 @@ pub(super) async fn resolve_pipelines(index: &IndexHandle, switch: bool) -> Resu
 /// What: lists the corpus ids, selects [`candidate_files`], resolves the
 /// pipelines only when there is a candidate, then per batch of
 /// [`BATCH_SIZE`] files reads each through the extractor, re-chunks it, and
-/// plans the stale rows [`stale_ids`] names, decided per row. Only a file
-/// whose content has the recorded hash is planned: any other content says
-/// nothing about the stored rows. A file gone from disk is skipped (the
-/// reindex prune owns it); any other read failure is an `Err`. The hash of
-/// every candidate that keeps a row it may not need is forgotten before this
-/// returns, so before the plan is stored: a stop in between re-plans, and
-/// the file, now without a hash, is kept again. Polls the #3049 cancel flag
-/// at each batch.
+/// plans the stale rows [`stale_ids`] names, decided per row. A file whose
+/// content has the recorded hash is planned from its ids; any other file only
+/// when [`stale_by_content`] proves it. A file that is gone, cannot be read or
+/// cannot be chunked is kept. Every candidate that keeps a row it may not need
+/// is listed and its hash forgotten before this returns, so before the plan is
+/// stored: a stop in between re-plans and states the list anew. A failed store
+/// read or write is an `Err`. Polls the #3049 cancel flag at each batch.
 /// Test: `m006_drops_the_stale_parent_and_keeps_the_windows`,
 /// `m006_drops_an_old_line_span_after_a_shift`,
 /// `m006_drops_a_stale_row_when_another_current_chunk_is_unstored`,
 /// `an_unindexed_edit_costs_no_window_of_the_indexed_revision`,
 /// `a_file_kept_for_doubt_loses_its_duplicate_at_the_next_reindex`,
-/// `a_file_absent_during_the_pass_loses_its_duplicate_when_it_returns`.
+/// `a_file_absent_during_the_pass_loses_its_duplicate_when_it_returns`,
+/// `a_rescanned_file_with_a_stale_hash_loses_its_duplicate`,
+/// `a_file_the_chunker_fails_on_is_kept_and_its_batch_is_pruned`.
 pub(super) async fn build_plan(
     index: &IndexHandle,
     corpus: &Arc<CorpusStore>,
@@ -195,7 +206,6 @@ pub(super) async fn build_plan(
     let pipelines = resolve_pipelines(index, switch).await?;
     let cancel = crate::service::reindex::index_cancel_flag(&index.id);
     let roots = index.indexer.read().await.chunk_roots();
-    let office_cap = index.size_caps.office;
     let candidates: Vec<(String, Vec<String>)> = candidates.into_iter().collect();
     for (n, batch) in candidates.chunks(BATCH_SIZE).enumerate() {
         if cancel.load(std::sync::atomic::Ordering::Acquire) {
@@ -203,37 +213,45 @@ pub(super) async fn build_plan(
         }
         let reads = futures::future::join_all(batch.iter().map(|(file, _)| {
             let abs = roots.resolve_absolute(file);
-            async move {
-                let content = super::read_source(&abs, office_cap).await;
-                (abs, content)
-            }
+            async move { super::read_source(index, &abs).await }
         }))
         .await;
         let indexer = index.indexer.read().await;
-        let mut proven: Vec<(String, String)> = Vec::with_capacity(batch.len());
-        let mut hashes: HashMap<String, String> = HashMap::new();
-        for ((file, _), (abs, content)) in batch.iter().zip(reads) {
-            let Some(text) = content.context("nothing was deleted")? else {
+        let mut texts: Vec<(String, String)> = Vec::with_capacity(batch.len());
+        // Each readable file's content hash, and whether it is the recorded one.
+        let mut hashes: HashMap<&String, (String, bool)> = HashMap::new();
+        // The rows of the files whose hash proves nothing.
+        let mut wanted: Vec<String> = Vec::new();
+        for ((file, stored), content) in batch.iter().zip(reads) {
+            let Some(text) = content else {
                 report.files_skipped += 1;
                 unproven.push(file.clone());
-                tracing::info!(index_id = %index.id, path = %abs.display(), "M006: file is gone from disk; the reindex prune owns its rows");
                 continue;
             };
             let hash = hash_content(&text);
-            if indexer.recorded_hash(file).await?.as_ref() == Some(&hash) {
-                hashes.insert(file.clone(), hash);
-                proven.push((file.clone(), text));
-            } else {
-                unproven.push(file.clone());
+            let by_hash = indexer.recorded_hash(file).await?.as_ref() == Some(&hash);
+            if !by_hash {
+                wanted.extend(stored.iter().cloned());
             }
+            hashes.insert(file, (hash, by_hash));
+            texts.push((file.clone(), text));
         }
-        let outputs = current_outputs(&indexer, proven, pipelines).await?;
+        let outputs = current_outputs(&indexer, texts, pipelines).await?;
         drop(indexer);
+        let rows = stored_texts(corpus, wanted).await?;
         for (file, stored) in batch {
-            let (Some(hash), Some(fresh)) = (hashes.remove(file), outputs.get(file)) else {
+            let Some((hash, by_hash)) = hashes.remove(file) else {
                 continue;
             };
-            let found = stale_ids(stored, fresh);
+            let proof = match outputs.get(file) {
+                Some(fresh) if by_hash => Some((stale_ids(stored, &id_sets(fresh)), None)),
+                Some(fresh) => stale_by_content(stored, fresh, &rows)?,
+                None => None,
+            };
+            let Some((found, digest)) = proof else {
+                unproven.push(file.clone());
+                continue;
+            };
             if !found.stale.is_empty() {
                 plan.files.push(PlanFile {
                     path: file.clone(),
@@ -241,6 +259,7 @@ pub(super) async fn build_plan(
                     stale: found.stale,
                     replaced_by: found.replaced_by,
                     recheck: found.unreplaced,
+                    rows_digest: digest,
                 });
             } else if found.unreplaced {
                 unproven.push(file.clone());
@@ -250,61 +269,164 @@ pub(super) async fn build_plan(
             tracing::info!(index_id = %index.id, files_done = (n + 1) * BATCH_SIZE, files = candidates.len(), planned = plan.stale_count(), "M006: planning");
         }
     }
+    index
+        .indexer
+        .read()
+        .await
+        .keep_unproven_files(&unproven, true)
+        .await
+        .context("M006: could not mark the kept files for re-chunking")?;
     if !unproven.is_empty() {
-        let indexer = index.indexer.read().await;
-        indexer
-            .forget_file_hashes(&unproven)
-            .await
-            .context("M006: could not mark the kept files for re-chunking")?;
         tracing::info!(index_id = %index.id, files = unproven.len(), "M006: kept every row of files whose rows are not proven stale; the next reindex re-chunks them");
     }
     report.files_unproven = unproven.len();
     report.files_planned = plan.files.len();
     report.rows_planned = plan.stale_count();
+    report.files_by_content = plan.by_content_count();
     Ok((plan, report))
 }
 
-/// Each file's fresh id sets, one per pipeline in `pipelines` (#12402).
+/// Each file's fresh chunks, one set per pipeline in `pipelines` (#12402).
 ///
 /// What: `parse_files_only` (tombstone and sops handling included), then,
 /// for `windowed`, `split_for_embed` over the same chunks. Every input file
-/// gets an entry, so a file that parses to nothing has empty sets. A split
-/// that reports no window after [`resolve_pipelines`] found one is an `Err`.
+/// gets an entry, so a file that parses to nothing has empty sets, except one
+/// the chunker fails on, which has none. A split that reports no window after
+/// [`resolve_pipelines`] found one is an `Err`.
 async fn current_outputs(
     indexer: &CodeIndexer,
     files: Vec<(String, String)>,
     pipelines: Pipelines,
-) -> Result<HashMap<String, Vec<HashSet<String>>>> {
-    let mut out: HashMap<String, Vec<HashSet<String>>> = files
+) -> Result<HashMap<String, Vec<FreshChunks>>> {
+    let mut out: HashMap<String, Vec<FreshChunks>> = files
         .iter()
         .map(|(path, _)| (path.clone(), Vec::new()))
         .collect();
-    let parsed = indexer.parse_files_only(files).await?;
+    let chunks = match parse(indexer, files.clone()).await {
+        Ok(chunks) => chunks,
+        // One failing file fails its whole batch: find it, keep the rest.
+        Err(_) => {
+            let mut chunks = Vec::new();
+            for file in files {
+                let path = file.0.clone();
+                match parse(indexer, vec![file]).await {
+                    Ok(more) => chunks.extend(more),
+                    Err(e) => {
+                        tracing::warn!(file = %path, "M006: could not chunk the file; its rows are kept ({e:#})");
+                        out.remove(&path);
+                    }
+                }
+            }
+            chunks
+        }
+    };
     if pipelines.unsplit {
-        push_ids(&mut out, &parsed.chunks);
+        push_chunks(&mut out, &chunks);
     }
     if pipelines.windowed {
         // An empty input never splits and reports no headers either.
-        let any = !parsed.chunks.is_empty();
-        let (split, headers) = indexer.split_for_embed(parsed.chunks).await?;
+        let any = !chunks.is_empty();
+        let (split, headers) = indexer.split_for_embed(chunks).await?;
         if any && headers.is_none() {
             anyhow::bail!("M006: the embedder window became unknown during the pass");
         }
-        push_ids(&mut out, &split);
+        push_chunks(&mut out, &split);
     }
     Ok(out)
 }
 
-/// Add one more set to each file in `out`, holding its ids in `chunks`.
-fn push_ids(out: &mut HashMap<String, Vec<HashSet<String>>>, chunks: &[RawChunk]) {
+/// The plain parse of `files`; a chunker panic is an `Err`.
+async fn parse(indexer: &CodeIndexer, files: Vec<(String, String)>) -> Result<Vec<RawChunk>> {
+    #[cfg(test)]
+    if TEST_FAIL_M006_CHUNK
+        .lock()
+        .is_ok_and(|f| files.iter().any(|(path, _)| f.contains(path)))
+    {
+        anyhow::bail!("injected chunker failure (#12402 test seam)");
+    }
+    Ok(indexer.parse_files_only(files).await?.chunks)
+}
+
+/// Add one more set to each file in `out`, holding its chunks in `chunks`.
+fn push_chunks(out: &mut HashMap<String, Vec<FreshChunks>>, chunks: &[RawChunk]) {
     for sets in out.values_mut() {
-        sets.push(HashSet::new());
+        sets.push(FreshChunks::new());
     }
     for chunk in chunks {
         if let Some(set) = out.get_mut(&chunk.file).and_then(|sets| sets.last_mut()) {
-            set.insert(chunk.id.clone());
+            set.insert(chunk.id.clone(), chunk.content.clone());
         }
     }
+}
+
+/// The ids of each chunking in `fresh`.
+fn id_sets(fresh: &[FreshChunks]) -> Vec<HashSet<String>> {
+    fresh
+        .iter()
+        .map(|set| set.keys().cloned().collect())
+        .collect()
+}
+
+/// The stored text of each row of `ids`, read in one transaction.
+async fn stored_texts(corpus: &Arc<CorpusStore>, ids: Vec<String>) -> Result<FreshChunks> {
+    let corpus = Arc::clone(corpus);
+    let rows = tokio::task::spawn_blocking(move || {
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        corpus.get_chunks(&ids)
+    })
+    .await
+    .context("M006: chunk row read task panicked")?
+    .context("M006: could not read the stored chunk rows")?;
+    Ok(rows.into_iter().map(|c| (c.id, c.content)).collect())
+}
+
+/// What of a file is stale by its stored text, and the digest that lets the
+/// delete check that text again; `None` when the text proves nothing (#12402).
+///
+/// Why: a rescan before 1.2.0 stored a file's new rows beside its old ones and
+/// recorded no hash, so for exactly the files holding duplicates the hash says
+/// nothing. Rows that are all of the file's current chunks do.
+/// What: a chunking counts when it has a chunk and every one is stored under
+/// its id with identical text. [`stale_ids`] then runs over those chunkings
+/// only; an id only another chunking makes is current and stays out of it.
+/// Test: `a_rescanned_file_with_no_hash_loses_its_duplicate`,
+/// `a_file_with_one_chunk_not_stored_is_kept_and_counted`,
+/// `a_file_with_one_chunk_of_other_text_is_kept_and_counted`.
+fn stale_by_content(
+    stored: &[String],
+    fresh: &[FreshChunks],
+    rows: &FreshChunks,
+) -> Result<Option<(StaleRows, Option<String>)>> {
+    let whole: Vec<HashSet<String>> = fresh
+        .iter()
+        .filter(|set| !set.is_empty() && set.iter().all(|(id, text)| rows.get(id) == Some(text)))
+        .map(|set| set.keys().cloned().collect())
+        .collect();
+    if whole.is_empty() {
+        return Ok(None);
+    }
+    let judged: Vec<String> = stored
+        .iter()
+        .filter(|id| {
+            whole.iter().any(|set| set.contains(*id))
+                || !fresh.iter().any(|set| set.contains_key(*id))
+        })
+        .cloned()
+        .collect();
+    let mut found = stale_ids(&judged, &whole);
+    let current: std::collections::BTreeSet<String> = whole.into_iter().flatten().collect();
+    found.replaced_by = current.into_iter().collect();
+    let Some(proof) = found
+        .replaced_by
+        .iter()
+        .chain(&found.stale)
+        .map(|id| Some((id.as_str(), rows.get(id)?)))
+        .collect::<Option<Vec<(&str, &String)>>>()
+    else {
+        return Ok(None);
+    };
+    let digest = rows_digest(&proof)?;
+    Ok(Some((found, Some(digest))))
 }
 
 /// What [`stale_ids`] found in one file's stored ids.
