@@ -1,6 +1,8 @@
 //! Exercise the packaged files and the actual Python chat adapter together.
 //! The Python wrapper uses tomllib and requires Python 3.11 or later.
 
+mod common;
+
 #[test]
 fn packaged_skills_and_advisory_identity_load() {
     use trusty_assistants::{ask::skills::Skills, assistants::AssistantHomeConfig};
@@ -19,10 +21,10 @@ fn packaged_skills_and_advisory_identity_load() {
 #[cfg(unix)]
 #[test]
 fn architect_profile_contract() -> std::io::Result<()> {
-    let status = std::process::Command::new("python3")
+    let home = tempfile::tempdir()?;
+    let status = common::python_with_ta(&home)
         .args(["-B", "tests/architect_profile.py"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .env("TA_TEST_BIN", env!("CARGO_BIN_EXE_ta"))
         .status()?;
     assert!(status.success(), "Architect profile checks failed");
     Ok(())
