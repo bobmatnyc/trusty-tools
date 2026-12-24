@@ -360,6 +360,24 @@ fn mentions_and_links_are_neutralised() {
     }
 }
 
+/// 🔴 #13316 AC1: the whole posted text, spelled out: header, marker,
+/// escaped label, blank line, escaped body. The label is not in the body.
+#[test]
+fn the_posted_text_is_header_marker_label_and_body() {
+    let tmp = temp();
+    let fake = Fake::new(tmp.path());
+    let p = json!({
+        "key": "inst/task-1",
+        "label": "Nightly <plan>",
+        "body": "3 files & 2 tests\nall green",
+    });
+    result_send(&fake, ta(), p).expect("posted");
+    let want = "Result from ta (sent by the tm daemon) [R-33f93cac504e]\n\
+                Nightly &lt;plan&gt;\n\n\
+                3 files &amp; 2 tests\nall green";
+    assert_eq!(fake.posts(), [(OWNER.to_owned(), want.to_owned())]);
+}
+
 /// The marker is a hash prefix, so the raw key never reaches Slack.
 #[test]
 fn the_marker_is_a_hash_prefix_not_the_key() {
