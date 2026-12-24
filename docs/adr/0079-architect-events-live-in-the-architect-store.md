@@ -44,11 +44,16 @@ Both keep their data in the `trusty-events` process. Neither can share a transac
    | LDG-1.7, LDG-3.2 | One JSON file per document, or JSONL per collection | redb; today's files become a copy |
    | LDG-9.4.7 | The Architect's MCP surface is the `architect_dashboard` tool | The `architect.*` methods |
 
+   LDG-3.1 says that stores are never committed. The redb file and the committed text copy each follow their own rule:
+
+   - The redb file is the store. It is never committed to git. The LDG-3.1 check, that `git status` shows nothing after a write, applies to this file.
+   - After each redb transaction commits, the daemon writes a text export to today's file layout. The export is a copy, not the store. It stays committed to git as today. It is the rollback copy, and it keeps the history.
+
    The rest of DOC-82 stands. The record shapes, ids and validation rules do not change, and the one implementation stays in the `trusty-architect` crate (LDG-1.1). **The ledgers of project PMs stay with `trusty-mpm`**: their files, the `dbatg` methods and `tm dbatg` do not change.
 
 5. **ADR-0019 is narrowed, not replaced.** Commands to the Architect service, and its replies and events, do not travel on the shared bus. ADR-0019 still holds for all other messages between PMs, agents and assistants. The service keeps two of its rules: a message is addressed to a role, not to a pane or process, and it is queued, then delivered, then processed.
 
-6. **The old methods stay for now.** `mpm.architect.*` keeps working until the migration step that retires it. Once all writers go through the `trusty-architect` daemon, these methods must not write the store or its files directly. They forward to the daemon or refuse.
+6. **The old methods forward to the service.** The migration has a step in which all writers go through the `trusty-architect` daemon. Before that step, the `mpm.architect.*` methods work as they do today. From that step, they forward to the daemon. They never write the store or its files around it. When the daemon is down, they refuse with an error. Removing them is not part of Architect 1.0, and `trusty-mpm` keeps linking the `trusty-architect` crate.
 
 This ADR does not fix the request and reply schemas, the order of the migration, or the rules for identity and approval. The Architect 1.0 design covers those.
 
@@ -68,11 +73,11 @@ This ADR does not fix the request and reply schemas, the order of the migration,
 - redb refuses to open a file that another process has open for writing. Every writer, including scripts and hooks, must therefore go through the socket. When the daemon is down, writes fail with an error; they are never written around it.
 - A redb file is binary, so it cannot be read or compared as text. After each commit the daemon writes the changed records to today's file layout. That copy is the rollback path. It is written after the commit, so a crash between the two leaves it one change behind until the daemon writes it again.
 - The one-transaction rule covers a record only once that record is in redb. While events are in redb and some records are still in files, a crash can separate a change from its event.
-- Two sets of method names exist until `mpm.architect.*` is retired.
+- Two sets of method names exist. Architect 1.0 keeps both.
 
 **Dependencies**
 
-The crate gains two dependencies: `redb`, and `trusty-common` with its `uds` feature.
+The crate gains two new dependencies, `redb` and `trusty-common`. There are no others. `trusty-common` comes in for its Unix-socket support only, which is its `uds` feature. The crate uses nothing else from it.
 
 - The crate must not depend on `trusty-mpm` or on any crate that reaches it (`crates/trusty-architect/tests/dependency_boundary.rs`). Neither dependency does, so that rule holds.
 - The crate also limits its dependencies to a short approved list (`crates/trusty-architect/Cargo.toml:198-204`), which until now excluded `trusty-common`. This ADR adds both to that list.
