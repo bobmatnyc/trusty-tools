@@ -22,6 +22,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
+use super::agenda_tool::AGENDA_TOOL_NAME;
+use super::archive_eligibility::MAIL_LABEL_TOOLS;
+use super::availability_tool::AVAILABILITY_TOOL_NAME;
 use super::calendar::CALENDAR_TOOL_NAME;
 use super::config::{
     AskKind, AskLimits, DEFAULT_MAX_REPLAY_CHARS, DEFAULT_MAX_REPLAY_TURNS, DEFAULT_MAX_TURNS,
@@ -477,11 +480,17 @@ fn listed_class(name: &str) -> Option<&'static str> {
         GMAIL_DRAFT_TOOL_NAME | DRIVE_CREATE_TOOL_NAME | WORKSPACE_EDIT_TOOL_NAME => Some("write"),
         // #12453 M47: own-palace memory, owner-channel turns only.
         MEMORY_REMEMBER_TOOL_NAME | MEMORY_FORGET_TOOL_NAME => Some("write"),
+        // #13772: mail archive and label writes, wrapped and screened for eligibility.
+        _ if MAIL_LABEL_TOOLS.contains(&name) => Some("write"),
         // #12453 F1: every read is named; the default below is deny.
         ABOUT_ME_TOOL_NAME
         | SERVICE_DIRECTORY_TOOL_NAME
         | OKG_SEARCH_TOOL_NAME
         | CONFLICTS_TOOL_NAME
+        // #13773: free slots, read-only.
+        | AVAILABILITY_TOOL_NAME
+        // #13783: the joined agenda, read-only.
+        | AGENDA_TOOL_NAME
         | MEMORY_LIST_TOOL_NAME
         // #13437: the native task lists, read-only.
         | TASK_LISTS_TOOL_NAME => Some("read"),

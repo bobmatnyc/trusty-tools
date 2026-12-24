@@ -657,3 +657,52 @@ async fn rescan_without_a_registered_handle_schedules_a_retry() {
     .expect("a loop started without a registry reconciles the whole root");
     assert_eq!(stats.files_reindexed, 1, "{stats:?}");
 }
+
+/// #13721: the watcher's rescan reconcile on a write-quarantined index.
+///
+/// Why: the batch commit fills the in-memory chunk map even with no corpus
+/// wired, so before the guard a rescan grew a chunk corpus on a quarantined
+/// index, which the per-file watcher path refuses.
+/// What: quarantines a fresh indexer over a root holding one source file, runs
+/// `reconcile_registered` as the watch loop does, and requires zero stats, no
+/// chunks, a counted refusal, and an `InSync` follow-up, so
+/// the loop arms no retry. Fails before the guard: one file is reindexed.
+/// Test: this function IS the test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_rescan_of_a_quarantined_index_writes_nothing_and_arms_no_retry() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = std::fs::canonicalize(dir.path()).expect("canonicalize");
+    let (index_id, indexer, tracker) = fixture(&root);
+    std::fs::write(root.join("present.rs"), "fn present() {}\n").expect("write");
+    indexer.write().await.quarantine_detached_corpus(
+        crate::core::corpus::CorpusOpenFailure::Contention,
+        "test quarantine",
+    );
+    assert!(indexer.read().await.is_write_quarantined(), "precondition");
+
+    let stats = crate::service::watch_rescan::reconcile_registered(
+        &index_id,
+        &[crate::service::watch_roots::WatchedRoot::from_pair(
+            &root, &root,
+        )],
+        &indexer,
+        &tracker,
+        None,
+    )
+    .await
+    .expect("a refused pass is settled, not failed");
+
+    assert_eq!(stats, RescanStats::default(), "nothing may be walked");
+    let idx = indexer.read().await;
+    assert_eq!(idx.chunk_count(), 0, "a quarantined index grew chunks");
+    assert!(
+        idx.refused_incremental_writes() > 0,
+        "the refusal is counted"
+    );
+    assert_eq!(
+        rescan_follow_up(Ok(&stats), 0),
+        RescanFollowUp::InSync,
+        "a refused pass must not arm a retry"
+    );
+}

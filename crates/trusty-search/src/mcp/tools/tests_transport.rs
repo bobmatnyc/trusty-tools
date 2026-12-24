@@ -29,6 +29,8 @@ async fn answering_daemon() -> (MockDaemon, Calls) {
                 "root_path": env!("CARGO_MANIFEST_DIR"),
             }),
             "search.health" => json!({ "status": "ok", "version": "9.9.9", "indexes": 1 }),
+            // #13630: `document_read` serves only a file the index holds.
+            "search.index.file.status" => json!({ "present": true, "chunk_count": 1 }),
             _ => json!({ "results": [], "matches": [], "indexes": [], "total": 0 }),
         })
     })
@@ -160,12 +162,13 @@ fn tool_table() -> Vec<(&'static str, Value, Vec<&'static str>)> {
             json!({ "index_id": "demo", "query": "ma" }),
             vec!["search.typeahead"],
         ),
-        // #13630: the scope check reads the pinned index's roots; the read
-        // itself runs the summarizer as a child, not a socket method.
+        // #13630: the scope check reads the pinned index's roots, then asks
+        // the index whether it holds the file; the read itself runs the
+        // summarizer as a child, not a socket method.
         (
             "document_read",
             json!({ "index_id": "demo", "path": "Cargo.toml" }),
-            vec!["search.index.status"],
+            vec!["search.index.status", "search.index.file.status"],
         ),
     ]
 }

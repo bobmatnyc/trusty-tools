@@ -36,6 +36,8 @@
 //! exact shape is confirmed against the live Claude Code hooks reference
 //! (<https://code.claude.com/docs/en/hooks>, confirmed 2026-07-03; see that
 //! function's doc comment for the citation).
+//! The hook applies it only when `TRUSTY_MPM_BASH_REWRITE` opts in; it is off
+//! by default (`hook_bash_decision::bash_rewrite_enabled`).
 //! Test: `rewrite_*`, `is_orchestrator_command_*`, `first_command_token_*`,
 //! `is_safe_tool_name_*`, `build_pretooluse_rewrite_response_*` below.
 
@@ -112,11 +114,10 @@ const ORCHESTRATOR_EXCLUSIONS: &[&str] = &[
 /// stays in `trusty-agents-common` — this module asks
 /// `compress::has_filter_for` rather than keeping a second copy that could
 /// drift from the dispatch it is meant to predict.
-/// It also returns `None` for a read verb applied to a source file (#7120),
-/// asked of the whole command rather than the derived name: `cat foo.rs`
-/// already fails `has_filter_for`, but `cat -n foo.rs` derives `"cat -n"` and
-/// reaches the file-read filter, so the flagged spelling bypass-permissions
-/// mode uses paid a compress spawn for its own bytes back.
+/// It also returns `None` for every file read: no filter covers a read verb,
+/// whatever the path (#13817). One on a source file keeps its own skip reason
+/// (#7120), asked of the whole command because the derived name of
+/// `cat -n foo.rs` is `"cat -n"`, without the path.
 /// One chained form is accepted (D60): a single leading `cd <dir> && <cmd>`,
 /// in the grammar [`super::hook_rewrite_cd::split_leading_cd`] names. Every
 /// guard above runs against `<cmd>` alone, a `<cmd>` that is itself a `cd` is
@@ -206,10 +207,8 @@ pub(crate) fn compressible_tool_decision(trimmed: &str) -> Result<String, SkipRe
         return Err(SkipReason::Unwrappable);
     }
     // #7120: asked of the WHOLE command, because `effective_tool_name` keeps
-    // only the first two tokens and a flag displaces the path out of them —
-    // `cat -n <file>.rs` derives `"cat -n"`, which `classify_tool` routes to
-    // the file-read filter the #6986 passthrough exists to keep source away
-    // from.
+    // only the first two tokens and a flag displaces the path out of them.
+    // #13817: no filter covers a file read, so this only names the reason.
     if is_source_file_read(trimmed) {
         return Err(SkipReason::SourceRead);
     }
@@ -974,7 +973,7 @@ mod tests {
     fn rewrite_skips_a_flagged_source_read() {
         // #7120: bypass-permissions mode reads files with `cat -n <path>`.
         // `effective_tool_name` keeps only the first two tokens, so the flag
-        // pushed the path out and `"cat -n"` reached the file-read filter —
+        // pushed the path out and `"cat -n"` reached the old file-read filter —
         // one compress spawn per read, returning every byte it was given. The
         // unflagged spelling was already skipped by #6986's passthrough.
         for cmd in [
@@ -990,15 +989,22 @@ mod tests {
             );
         }
 
-        // The negative bound: `> /tmp/gate.txt` then `cat` it back is this
-        // project's gate-capture pattern, which is real gate output and still
-        // reaches the file-read filter.
-        let expected = expected_rewrite("cat -n /tmp/gate.txt", "cat -n");
-        assert_eq!(
-            rewrite_bash_command_for_compression("cat -n /tmp/gate.txt").as_deref(),
-            Some(expected.as_str()),
-            "a captured gate log is not a source read"
-        );
+        // #13817: any other file read is raw too, captured gate output
+        // included; its reason is `no_filter`, not `source_read`. In a chain it
+        // refuses the rewrite, as a source read does.
+        for cmd in [
+            "cat -n /tmp/gate.txt",
+            "cat notes/test.log",
+            "cat cargo-diff.txt",
+            "git diff && cat notes.txt",
+            "git diff; cat notes/test.log",
+        ] {
+            assert_eq!(
+                compression_rewrite_decision(cmd),
+                Err(SkipReason::NoFilter),
+                "{cmd}"
+            );
+        }
     }
 
     #[test]

@@ -460,6 +460,23 @@ async fn detect_idle_parking_from_payload_in(
     payload: Option<&serde_json::Value>,
     claude_config_dir: Option<&std::path::Path>,
 ) -> Option<&'static str> {
+    detect_idle_parking_from_payload_within(payload, claude_config_dir, IDLE_PARK_DETECT_TIMEOUT)
+        .await
+}
+
+/// [`detect_idle_parking_from_payload_in`] with the read limit as an argument.
+///
+/// Why (#13877): the 300 ms read limit is a wall-clock bound, so a test that
+/// expects `Some` fails on a loaded runner when the read runs over. Taking the
+/// limit as an argument lets that test pass a generous one; production always
+/// passes [`IDLE_PARK_DETECT_TIMEOUT`].
+/// What: the body of [`detect_idle_parking_from_payload_in`], unchanged.
+/// Test: `detects_parking_in_a_transcript_under_the_config_dir`.
+async fn detect_idle_parking_from_payload_within(
+    payload: Option<&serde_json::Value>,
+    claude_config_dir: Option<&std::path::Path>,
+    read_limit: std::time::Duration,
+) -> Option<&'static str> {
     /// Cap on transcript bytes read from the tail (256 KiB is far more than one
     /// final assistant turn, yet bounds cost on a multi-MB session transcript).
     const MAX_TRANSCRIPT_TAIL: u64 = 256 * 1024;
@@ -468,12 +485,9 @@ async fn detect_idle_parking_from_payload_in(
     // #7278: screen before any read — a refused path is never opened.
     let path =
         trusty_mpm::core::session_record::contained_transcript_path(claude_config_dir?, raw)?;
-    let jsonl = tokio::time::timeout(
-        IDLE_PARK_DETECT_TIMEOUT,
-        read_transcript_tail(&path, MAX_TRANSCRIPT_TAIL),
-    )
-    .await
-    .ok()??;
+    let jsonl = tokio::time::timeout(read_limit, read_transcript_tail(&path, MAX_TRANSCRIPT_TAIL))
+        .await
+        .ok()??;
     trusty_mpm::core::idle_parking::detect_idle_parking_in_transcript(&jsonl)
 }
 
@@ -488,17 +502,20 @@ async fn detect_idle_parking_from_payload_in(
 /// (#1956) otherwise, `None` when neither applies. Inside an isolation
 /// worktree, or with an unreadable cwd, a heavy build is leased uncompressed
 /// (#7477) and any other covered command takes the one-command compression
-/// shape (#10973, `hook_rewrite_isolated`).
+/// shape (#10973, `hook_rewrite_isolated`). Compression is off by default:
+/// without `TRUSTY_MPM_BASH_REWRITE` only the lease applies.
 /// Test: `hook_emits_the_guards_lease_rewrite_for_a_heavy_build` in
 /// `tests/tm_hook_pm_guard_build_lease.rs`;
-/// `hook_compresses_a_filter_covered_command_inside_an_isolation_worktree`.
+/// `hook_compresses_a_filter_covered_command_inside_an_isolation_worktree`,
+/// `hook_rewrites_no_bash_command_without_the_opt_in`.
 fn pretooluse_bash_rewrite(
     cmd: &str,
     tool_input: Option<&serde_json::Value>,
     cwd: Option<&std::path::Path>,
 ) -> Option<String> {
     // #10973: one decision, shared with the opportunity observer's skip reason.
-    super::hook_bash_decision::pretooluse_bash_decision(cmd, tool_input, cwd).ok()
+    use super::hook_bash_decision::{bash_rewrite_enabled, pretooluse_bash_decision};
+    pretooluse_bash_decision(cmd, tool_input, cwd, bash_rewrite_enabled()).ok()
 }
 
 /// `hook` subcommand — handle a Claude Code lifecycle hook event.
@@ -517,7 +534,8 @@ fn pretooluse_bash_rewrite(
 /// relay: it now also reads Claude Code's stdin JSON payload (see
 /// [`read_stdin_hook_payload`]) so `hook_event_name`/`tool_name`/`tool_input`
 /// can be forwarded to the daemon for observability, AND — for `PreToolUse`
-/// events where `tool_name == "Bash"` — attempts to rewrite the command to
+/// events where `tool_name == "Bash"`, only when `TRUSTY_MPM_BASH_REWRITE`
+/// opts in (off by default) — attempts to rewrite the command to
 /// pipe through `tm compress --tool "<effective tool name>"` (see
 /// `commands::hook_rewrite`, which derives a dispatch-relevant tool name
 /// from the command rather than a hardcoded `"bash"`), printing the
@@ -983,6 +1001,11 @@ mod tests {
         path
     }
 
+    /// Read limit for every test here. #13877: no loaded runner exceeds it, so a
+    /// `None` comes from the screen and never from the read running out; a
+    /// refusal test would otherwise stay green on a broken screen.
+    const READ_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
     fn payload(transcript_path: &str) -> serde_json::Value {
         serde_json::json!({
             "hook_event_name": "Stop",
@@ -1001,9 +1024,13 @@ mod tests {
         let transcript = parking_transcript(config.path());
         let payload = payload(&transcript.to_string_lossy());
         assert!(
-            super::detect_idle_parking_from_payload_in(Some(&payload), Some(config.path()))
-                .await
-                .is_some(),
+            super::detect_idle_parking_from_payload_within(
+                Some(&payload),
+                Some(config.path()),
+                READ_LIMIT,
+            )
+            .await
+            .is_some(),
             "an in-boundary transcript must still be scanned"
         );
     }
@@ -1018,7 +1045,12 @@ mod tests {
         let transcript = parking_transcript(elsewhere.path());
         let payload = payload(&transcript.to_string_lossy());
         assert_eq!(
-            super::detect_idle_parking_from_payload_in(Some(&payload), Some(config.path())).await,
+            super::detect_idle_parking_from_payload_within(
+                Some(&payload),
+                Some(config.path()),
+                READ_LIMIT,
+            )
+            .await,
             None,
             "a transcript outside the config directory must never be read"
         );
@@ -1034,7 +1066,12 @@ mod tests {
         let _ = parking_transcript(config.path());
         let payload = payload("session.jsonl");
         assert_eq!(
-            super::detect_idle_parking_from_payload_in(Some(&payload), Some(config.path())).await,
+            super::detect_idle_parking_from_payload_within(
+                Some(&payload),
+                Some(config.path()),
+                READ_LIMIT,
+            )
+            .await,
             None,
             "a relative transcript_path must be refused"
         );
@@ -1055,7 +1092,12 @@ mod tests {
             .join(transcript.file_name().expect("file name"));
         let payload = payload(&traversing.to_string_lossy());
         assert_eq!(
-            super::detect_idle_parking_from_payload_in(Some(&payload), Some(config.path())).await,
+            super::detect_idle_parking_from_payload_within(
+                Some(&payload),
+                Some(config.path()),
+                READ_LIMIT,
+            )
+            .await,
             None,
             "a `..` component must be refused before the path is resolved"
         );

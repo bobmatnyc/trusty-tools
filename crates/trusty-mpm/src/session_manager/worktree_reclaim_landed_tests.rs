@@ -364,8 +364,13 @@ fn detached_donor(name: &str) -> (GitWorktreeFixture, std::path::PathBuf) {
     let (fx, wt) = donor(name);
     git(&wt, &["checkout", "-q", "--detach"]);
     git(&wt, &["branch", "-q", "-D", &format!("session/{name}")]);
+    // #13959: idle past the window, so the #8721 admission is what is tested.
+    GitWorktreeFixture::age_git_dir(&wt, IDLE);
     (fx, wt)
 }
+
+/// Past the #13959 idle window, with margin.
+const IDLE: std::time::Duration = std::time::Duration::from_secs(48 * 60 * 60);
 
 /// The survey's verdict for `wt` under `index`, with `probe` offered.
 fn survey_verdict(
@@ -426,6 +431,7 @@ fn worktree_8721_the_sweep_admits_a_detached_head_whose_content_landed() {
 fn worktree_8721_the_sweep_refuses_a_detached_head_holding_residue() {
     let (fx, wt) = detached_donor("detached-residue-8721");
     GitWorktreeFixture::commit_unpushed(&wt);
+    GitWorktreeFixture::age_git_dir(&wt, IDLE);
     let (_, verdict) = survey_verdict(&fx, &wt, &unrelated_index, &reclaim_landed_content);
     assert!(!verdict.is_reclaimable(), "{verdict:?}");
     let shown = format!("{verdict:?}");
@@ -518,6 +524,7 @@ fn worktree_8721_a_failed_commit_search_never_reclaims_a_detached_head() {
 
     let published = published_elsewhere(&fx, "published-detached-8721");
     git(&published, &["checkout", "-q", "--detach"]);
+    GitWorktreeFixture::age_git_dir(&published, IDLE);
     // No probe offered: only the #7771 (f) route can permit, and it does.
     assert_eq!(super::landing_recheck(&published, &pr, None), None);
 }

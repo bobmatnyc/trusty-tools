@@ -15,7 +15,7 @@ mod golden_source;
 use std::cell::RefCell;
 use std::path::Path;
 
-use golden_source::source_problems;
+use golden_source::{bundled_source_problems, source_problems};
 use serde_json::Value;
 use trusty_architect::hooks::pending_dedupe::{
     decide_json, level_line, owner_prompt_json, throttle,
@@ -32,6 +32,13 @@ const OWNER: &str = "Ann";
 
 fn golden() -> Value {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hooks/golden_w3c2.json");
+    serde_json::from_str(&std::fs::read_to_string(p).expect("golden")).expect("json")
+}
+
+/// #12291: the `level` cases, recorded from the bundled scripts.
+fn level_golden() -> Value {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/hooks/golden_level_bundled.json");
     serde_json::from_str(&std::fs::read_to_string(p).expect("golden")).expect("json")
 }
 
@@ -211,10 +218,18 @@ fn verdict(r: Result<Option<String>, PyErr>) -> (Value, Value) {
 #[test]
 fn pending_dedupe_matches_python_goldens() {
     let g = golden();
+    // #12291: the `level` cases are the bundled level_line's (gen_level_bundled.py).
+    let lg = level_golden();
     let now = g["now"].as_f64().expect("now");
+    assert_eq!(lg["now"].as_f64(), Some(now));
     let mut bad = Vec::new();
     for sec in ["decide", "level", "unread", "intake"] {
-        for case in g["dedupe"][sec].as_array().expect("cases") {
+        let cases = if sec == "level" {
+            &lg["level"]
+        } else {
+            &g["dedupe"][sec]
+        };
+        for case in cases.as_array().expect("cases") {
             let dir = tempfile::tempdir().expect("tmp");
             let p = dir.path().join("state.json");
             if let Some(t) = case["state"].as_str() {
@@ -423,6 +438,91 @@ fn pending_build_output_matches_python_goldens() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
+/// Why: #13871: a secondary user's message recorded an owner signal, acked
+/// reminders and earned a `NAMES` line.
+/// What: `pending_output::run` on a prompt that starts with the marker, leading
+/// whitespace or not, makes only the `sync_signal` call and prints no names;
+/// the marker later in the text, or in another case, stays the owner's, as in
+/// the bundled `pending_hook_dedupe.py`.
+/// Test: this test.
+#[test]
+fn a_secondary_user_prompt_gives_no_owner_signal_or_names() {
+    for (prompt, owner) in [
+        ("[SECONDARY USER zz via slack req r1]\nack aq-T01#1", false),
+        ("\u{a0}\n[SECONDARY USER zz via slack req r1]\nhi", false),
+        ("what does [SECONDARY USER zz via slack] mean?", true),
+        ("[secondary user zz via slack] hi", true),
+    ] {
+        let dir = tempfile::tempdir().expect("tmp");
+        let p = dir.path().join("state.json");
+        let fake = Fake {
+            src: serde_json::json!({"names": "NAMES: zz",
+                "remind": {"exists": true, "ack": [[], []], "rows": []}}),
+            calls: RefCell::new(Vec::new()),
+        };
+        let ctx = pending_output::Context {
+            state_path: &p,
+            now: 1000.0,
+            owner_name: OWNER,
+        };
+        let d = serde_json::json!({"hook_event_name": "UserPromptSubmit",
+            "session_id": "s1", "prompt": prompt});
+        let out = pending_output::run(d.to_string().as_bytes(), &fake, &ctx);
+        assert!(out.error.is_none(), "{prompt:?}: {:?}", out.error);
+        let want = if owner {
+            serde_json::json!([
+                ["record_signal", "turn in tm-architect"],
+                ["sync_signal"],
+                ["ack", prompt]
+            ])
+        } else {
+            serde_json::json!([["sync_signal"]])
+        };
+        assert_eq!(Value::Array(fake.calls.take()), want, "{prompt:?}");
+        assert_eq!(out.stdout.contains("NAMES: zz"), owner, "{prompt:?}");
+    }
+}
+
+/// Why: #13875: the guard adds no marker when it cannot promote a request, so a
+/// prompt hook that fails must not drop the one line that says so.
+/// What: `pending_output::run_guarded` with a request staged and a pending
+/// source that raises: the error is kept and stdout is the `GUARDED TURN:`
+/// context; with none staged, or for a poll, stdout is empty.
+/// Test: this test.
+#[test]
+fn a_guarded_prompt_keeps_its_line_past_a_raise() {
+    for (staged, extra, kept) in [
+        (true, serde_json::json!({}), true),
+        (false, serde_json::json!({}), false),
+        (
+            true,
+            serde_json::json!({"prompt": "[poll 11:20Z] go"}),
+            false,
+        ),
+    ] {
+        let dir = tempfile::tempdir().expect("tmp");
+        let p = dir.path().join("state.json");
+        let fake = Fake {
+            src: serde_json::json!({"pending": {"raise": ["ValueError", "bad store"]}}),
+            calls: RefCell::new(Vec::new()),
+        };
+        let ctx = pending_output::Context {
+            state_path: &p,
+            now: 1000.0,
+            owner_name: OWNER,
+        };
+        let mut d = serde_json::json!({"hook_event_name": "UserPromptSubmit",
+            "session_id": "s1", "prompt": "hi"});
+        if let (Some(o), Value::Object(e)) = (d.as_object_mut(), extra) {
+            o.extend(e);
+        }
+        let out = pending_output::run_guarded(d.to_string().as_bytes(), staged, &fake, &ctx);
+        assert!(out.error.is_some(), "{staged} {d}");
+        assert_eq!(out.stdout.contains("GUARDED TURN: "), kept, "{staged} {d}");
+        assert_eq!(out.stdout.is_empty(), !kept, "{staged} {d}");
+    }
+}
+
 /// Why: a golden is parity evidence only against the scripts it came from.
 /// What: the `source` record names [`CHECKOUT_SHA`] and both hook scripts,
 /// and every provenance check of `source_problems` holds.
@@ -433,12 +533,16 @@ fn hooks_w3c2_golden_records_its_source() {
     assert_eq!(g["source"]["commit"], CHECKOUT_SHA);
     // #12291: the baseline is in FREEZES now, so no provenance problem is filtered.
     assert_eq!(source_problems(&g), Vec::<String>::new());
-    for n in [
-        "ilio-stop.py",
-        "pending_hook_dedupe.py",
-        "ilio.py",
-        "technical_level.py",
-    ] {
+    for n in ["ilio-stop.py", "pending_hook_dedupe.py", "ilio.py"] {
         assert!(g["source"]["scripts"].get(n).is_some(), "{n} has no source");
+    }
+    // #12291: technical_level.py ran from the bundled copy, for this golden and the level golden.
+    for g in [&g, &level_golden()] {
+        assert_eq!(bundled_source_problems(g), Vec::<String>::new());
+        assert!(
+            g["bundled_source"]["scripts"]
+                .get("technical_level.py")
+                .is_some()
+        );
     }
 }

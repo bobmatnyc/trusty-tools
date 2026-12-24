@@ -30,7 +30,8 @@ mod archive_unavailable;
 // #12262: the typed fault behind a fallback that must not read as "no release".
 mod prebuilt_failure;
 // #9974: a prebuilt that places the launcher takes cargo's record of it over.
-mod cargo_record;
+// #13842: crate-visible for `tctl uninstall`'s cargo-metadata read.
+pub(crate) mod cargo_record;
 // #12470: a CLI that needs its companion binary beside it.
 mod companions;
 // Tools released outside this workspace (tga, trusty-audit) — ruling 2026-09-28.
@@ -288,18 +289,19 @@ pub(crate) async fn try_install_prebuilt_at(
 ///
 /// Why (#10584): `tctl install` must never replace a newer dev build with an
 /// older `latest`.
-/// What: production endpoints; `installed` is the build already at the
-/// destination (`None` when nothing is installed).
+/// What: `endpoints` (#14016: injected so a test drives `install_one_in`);
+/// `installed` is the build already at the destination (`None` when nothing
+/// is installed).
 /// Test: `mod_tests::a_release_older_than_the_installed_build_is_refused_before_download`.
 pub(crate) async fn try_install_prebuilt_no_downgrade(
+    endpoints: &pinned::Endpoints<'_>,
     crate_name: &str,
     install_dir: &std::path::Path,
     installed: Option<&version_guard::InstalledBuild>,
 ) -> Outcome {
-    let endpoints = pinned::Endpoints::for_crate(crate_name);
     try_install_prebuilt_guarded_at(
         &http_client(),
-        &endpoints,
+        endpoints,
         crate_name,
         install_dir,
         None,

@@ -153,8 +153,10 @@ same thing without depending on the external ztk Zig binary at all, by piping th
   original before executing it — the model still sees a `Bash` tool call, just with a
   different, tm-mediated command string.
 - **Preconditions:** The project has `tm hook` wired in as a `PreToolUse` hook (already
-  standard for `tm`-managed sessions). No new opt-in surface beyond what's already
-  required to use `tm hook` at all — a meaningful UX simplification versus Option 1.
+  standard for `tm`-managed sessions), and the operator has set
+  `TRUSTY_MPM_BASH_REWRITE=1`. The rewrite is off by default: `tm compress` sees no
+  exit status, so it cannot show a result was captured
+  ([environment-variables.md](../reference/environment-variables.md)).
 - **Postconditions:** The Bash subprocess Claude Code actually runs already has its
   output filtered in-flight; the tool result the model reads reflects the compressed
   size, matching Option 1's postcondition but without a new tool name in the

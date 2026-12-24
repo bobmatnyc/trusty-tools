@@ -145,8 +145,11 @@ pub fn render_markdown_summary(result: &ReviewResult) -> String {
         md.push_str(&format!("**Summary excerpt:** {snippet}{ellipsis}\n\n"));
     }
     md.push_str(&format!(
-        "**Telemetry:** input={} tokens, output={} tokens, cost=${:.6}, latency={}ms\n\n",
-        result.input_tokens, result.output_tokens, result.cost_estimate_usd, result.latency_ms
+        "**Telemetry:** input={} tokens, output={} tokens, cost={}, latency={}ms\n\n",
+        result.input_tokens,
+        result.output_tokens,
+        cost_text(result.cost_estimate_usd),
+        result.latency_ms
     ));
 
     if !result.findings.is_empty() {
@@ -176,6 +179,13 @@ pub fn render_markdown_summary(result: &ReviewResult) -> String {
     md
 }
 
+/// A cost for text output: `$0.001575`, or `unpriced` for `None` (#13849).
+///
+/// Test: `render_markdown_summary_says_unpriced_for_an_unpriced_cost`.
+fn cost_text(cost: Option<f64>) -> String {
+    cost.map_or_else(|| "unpriced".to_string(), |c| format!("${c:.6}"))
+}
+
 // ─── STDOUT rendering ─────────────────────────────────────────────────────────
 
 /// Print a formatted review result to STDOUT.
@@ -194,8 +204,11 @@ pub fn print_review_result(result: &ReviewResult) {
     println!("Verdict: {}", result.verdict);
     println!("Model:   {}", result.model);
     println!(
-        "Tokens:  {} in / {} out | cost: ${:.6} | latency: {}ms",
-        result.input_tokens, result.output_tokens, result.cost_estimate_usd, result.latency_ms
+        "Tokens:  {} in / {} out | cost: {} | latency: {}ms",
+        result.input_tokens,
+        result.output_tokens,
+        cost_text(result.cost_estimate_usd),
+        result.latency_ms
     );
     if !result.review_body.is_empty() {
         let snippet: String = result.review_body.chars().take(400).collect();
@@ -259,7 +272,7 @@ mod tests {
         r.review_body = "This PR has a SQL injection risk.".to_string();
         r.input_tokens = 1000;
         r.output_tokens = 200;
-        r.cost_estimate_usd = 0.001575;
+        r.cost_estimate_usd = Some(0.001575);
         r.latency_ms = 1234;
         r.findings.push(Finding::new(
             "src/main.rs",
@@ -278,6 +291,16 @@ mod tests {
         let stem = log_stem(&result);
         assert!(stem.starts_with("acme-backend-pr42-"), "stem: {stem}");
         assert!(!stem.contains('/'), "stem must not contain slashes");
+    }
+
+    /// #13849: the markdown summary shows `cost=unpriced`, not `$0.000000`.
+    #[test]
+    fn render_markdown_summary_says_unpriced_for_an_unpriced_cost() {
+        let mut result = sample_result();
+        result.set_cost_estimate(None);
+        let md = render_markdown_summary(&result);
+        assert!(md.contains("cost=unpriced,"), "{md}");
+        assert!(!md.contains("cost=$"), "{md}");
     }
 
     #[test]

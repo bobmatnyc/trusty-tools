@@ -18,6 +18,8 @@ mod client_tests;
 // #13350: declining a pending proposal.
 mod decline_tests;
 mod flow_tests;
+// See #12453: a tm or tc proposal binds only an isolated project_dir.
+mod isolation_tests;
 mod ledger_tests;
 // #12797: the finished-handoff turn, once, recorded before and after the post.
 mod notify_tests;
