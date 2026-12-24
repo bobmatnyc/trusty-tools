@@ -4,7 +4,7 @@
 //! through the ask engine and compare what it would have done, with no side
 //! effect on the assistant or the outside world.
 //! What: [`ReplayHarness::replay`] reads the home's turn log without changing
-//! it, builds a sandbox copy of the home inside the home (`sandbox`) whose
+//! it, builds a sandbox inside the home from an allow list (`sandbox`) whose
 //! turn log holds only the turns before the replayed one, and runs
 //! [`AskEngine`] there with the injected adapter. Every tool the engine
 //! registers is replaced by a refusing stub (`stubbed`) that records the
@@ -17,6 +17,10 @@
 
 mod sandbox;
 
+// #14169: the tests name the sandbox layout.
+#[cfg(test)]
+pub(crate) use sandbox::SANDBOX_MARKER;
+
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -26,11 +30,11 @@ use serde_json::Value;
 use trusty_code::llm::InferenceAdapter;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
-use super::AskEngine;
 use super::error::AskError;
 use super::owner_turns::AskOrigin;
 use super::tools::AskTools;
 use super::turn_log::{TurnLog, TurnRecord};
+use super::{AskEngine, SharedMcp};
 use crate::assistants::AssistantHome;
 
 /// The error text every tool returns during a replay.
@@ -147,6 +151,9 @@ pub enum ReplayError {
         #[source]
         source: std::io::Error,
     },
+    /// The home's `config.toml` is not TOML; no detail, which could quote a value.
+    #[error("replay: {} is not TOML; no sandbox config was written", .0.display())]
+    Config(PathBuf),
     /// The sandbox turn log could not be written.
     #[error("replay: the sandbox turn log could not be written: {0}")]
     SandboxLog(#[source] AskError),
@@ -180,17 +187,19 @@ impl ReplayHarness {
     /// [`ReplayVerdict::ContextUnavailable`] at once, with no log read, no
     /// sandbox and no model request. Otherwise the turn log is read with
     /// [`TurnLog::read`], which never changes the file; the turns after the
-    /// case are dropped and the recorded answer is withheld. A sandbox copy of
-    /// the home is made inside the home with the turns before the case; the
-    /// engine runs there with the recorded origin and window key, an empty
-    /// MCP server list, and every tool refused ([`REFUSED_IN_REPLAY`]). The
+    /// case are dropped and the recorded answer is withheld. A sandbox holding
+    /// the home's allow list is made inside the home with the turns before
+    /// the case; the engine runs there with the recorded origin and window
+    /// key, an MCP set preloaded empty ([`SharedMcp::loaded_empty`], so no
+    /// server is spawned), and every tool refused ([`REFUSED_IN_REPLAY`]). The
     /// sandbox is removed, then `store` receives the proposed actions, and
     /// only after it returns `Ok` is the recorded answer revealed and scored.
     /// An engine error is a proposal with a `failure` and score 0.
     /// Test: `super::tests::replay_tests::a_replay_leaves_the_home_unchanged_and_removes_its_sandbox`,
     /// `super::tests::replay_tests::the_adapter_sees_no_recorded_answer_and_no_later_turn`,
     /// `super::tests::replay_tests::a_replayed_tool_call_is_refused_and_opens_no_connection`,
-    /// `super::tests::replay_tests::a_case_needing_external_state_is_context_unavailable_and_unscored`.
+    /// `super::tests::replay_tests::a_case_needing_external_state_is_context_unavailable_and_unscored`,
+    /// `super::tests::replay_tests::a_replay_spawns_no_mcp_server_from_the_home_config`.
     pub async fn replay(
         &self,
         case: &ReplayCase,
@@ -206,6 +215,8 @@ impl ReplayHarness {
         let sandbox = sandbox::Sandbox::create(&self.home, &request.prior)?;
         let engine = AskEngine::new(sandbox.home().clone(), Arc::clone(&self.llm))
             .with_mcp_config(sandbox.servers_toml())
+            // #14169: preloaded empty, so no MCP server is loaded, spawned or indexed.
+            .with_shared_mcp(SharedMcp::loaded_empty())
             .with_origin(request.origin)
             .with_thread_key(request.thread_key.clone());
         let calls = ReplayCalls::default();

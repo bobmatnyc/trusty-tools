@@ -89,6 +89,14 @@ impl SharedMcp {
     pub fn reset(&self) {
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Arc::default();
     }
+
+    /// A set already loaded with no server: an engine holding it never
+    /// loads, spawns or indexes an MCP server (#14169).
+    /// Test: `super::tests::replay_tests::a_replay_spawns_no_mcp_server_from_the_home_config`.
+    pub(crate) fn loaded_empty() -> Self {
+        let cell = McpCell::new_with(Some(Arc::new(LoadedMcp::default())));
+        Self(Arc::new(std::sync::Mutex::new(Arc::new(cell))))
+    }
 }
 
 // #13525: moved from `ask/mod.rs` unchanged, for the SLOC cap.

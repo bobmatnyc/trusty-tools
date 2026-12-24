@@ -3,15 +3,21 @@
 //! Why: the engine reads and writes its home; a replay must not change the
 //! real one, and its copy must stay inside the home rather than in `/tmp` or
 //! any shared path.
-//! What: [`Sandbox::create`] makes `<home>/.replay-<uuid>/` with the home's
-//! permissions, copies the home into `<that>/<id>/` keeping each entry's
-//! permissions, writes the turns before the replayed one as its turn log,
-//! and an empty `servers.toml` beside it. The home's `stores/` (time-varying
-//! state and the real turn log), `okg/` and `attachments/` (read only through
-//! tools, which a replay refuses), any other replay's sandbox and every
-//! symlink are not copied. [`Sandbox::remove`] deletes the whole sandbox;
-//! dropping an unremoved one deletes it too.
-//! Test: `super::super::tests::replay_tests::a_replay_leaves_the_home_unchanged_and_removes_its_sandbox`.
+//! What: [`Sandbox::create`] first reaps stale sandboxes ([`reap_stale`]),
+//! then makes `<home>/.replay-<uuid>/` with the home's permissions, holding a
+//! locked [`SANDBOX_MARKER`] file, a `.gitignore` of `*` and an empty
+//! `servers.toml`. Into `<that>/<id>/` it copies an ALLOW list, nothing else:
+//! - `instructions.md`, byte for byte with its permissions;
+//! - `config.toml` with only the top-level keys [`CONFIG_KEYS`], and inside
+//!   them no key naming a secret, env value or endpoint ([`SECRET_PARTS`]);
+//! - `stores/ask-turns.jsonl`, written fresh with the turns before the
+//!   replayed one (the real `stores/` is never copied).
+//!
+//! [`Sandbox::remove`] deletes the whole sandbox; dropping an unremoved one
+//! deletes it too.
+//! Test: `super::super::tests::replay_tests::a_replay_leaves_the_home_unchanged_and_removes_its_sandbox`,
+//! `super::super::tests::replay_tests::the_sandbox_copies_only_the_allow_list`,
+//! `super::super::tests::replay_tests::a_stale_sandbox_is_reaped_and_a_live_one_is_kept`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,16 +29,41 @@ use crate::assistants::AssistantHome;
 /// Name prefix of a sandbox directory inside a home.
 pub(crate) const SANDBOX_PREFIX: &str = ".replay-";
 
+/// The file that marks a directory as a replay sandbox; a live replay holds
+/// an exclusive lock on it, so an unlocked one is stale.
+pub(crate) const SANDBOX_MARKER: &str = ".replay-sandbox";
+
+/// The top-level `config.toml` keys a sandbox keeps; `[mcp]`, `[memory]`,
+/// `project_dir`, `[gworkspace]` and every other key are dropped.
+pub(crate) const CONFIG_KEYS: &[&str] = &["id", "display_name", "ask", "grants"];
+
+/// A kept key whose lowercased name holds any of these is dropped.
+pub(crate) const SECRET_PARTS: &[&str] = &[
+    "key",
+    "token",
+    "secret",
+    "password",
+    "credential",
+    "env",
+    "header",
+    "url",
+];
+
 /// One replay's sandbox; removed on [`Sandbox::remove`] or drop.
 pub(super) struct Sandbox {
     root: PathBuf,
     home: AssistantHome,
     removed: bool,
+    /// The locked marker; the lock ends with the process, so a crashed
+    /// replay's sandbox is reapable.
+    _marker: Option<fs::File>,
 }
 
 impl Sandbox {
     /// A sandbox copy of `home` whose turn log holds `prior`.
     pub(super) fn create(home: &AssistantHome, prior: &[TurnRecord]) -> Result<Self, ReplayError> {
+        // #14169: a killed replay skips `Drop`; its copy is reaped here.
+        reap_stale(home);
         let perms = fs::metadata(home.path())
             .map_err(failed(home.path()))?
             .permissions();
@@ -41,19 +72,24 @@ impl Sandbox {
             .join(format!("{SANDBOX_PREFIX}{}", uuid::Uuid::new_v4()));
         fs::create_dir(&root).map_err(failed(&root))?;
         // #14169: from here on, any error drops the guard, which deletes it.
-        let sandbox = Self {
+        let mut sandbox = Self {
             home: AssistantHome::under(&root, home.id().clone()),
             root,
             removed: false,
+            _marker: None,
         };
-        fs::set_permissions(&sandbox.root, perms).map_err(failed(&sandbox.root))?;
-        copy_tree(home, home.path(), sandbox.home.path())?;
-        let stores = home.stores_dir();
-        if let Ok(meta) = fs::metadata(&stores) {
-            let to = sandbox.home.stores_dir();
-            fs::create_dir(&to).map_err(failed(&to))?;
-            fs::set_permissions(&to, meta.permissions()).map_err(failed(&to))?;
-        }
+        fs::set_permissions(&sandbox.root, perms.clone()).map_err(failed(&sandbox.root))?;
+        let marker = sandbox.root.join(SANDBOX_MARKER);
+        let file = fs::File::create(&marker).map_err(failed(&marker))?;
+        file.lock().map_err(failed(&marker))?;
+        sandbox._marker = Some(file);
+        // #14169: a leftover copy can never be committed from a parent tree.
+        let ignore = sandbox.root.join(".gitignore");
+        fs::write(&ignore, "*\n").map_err(failed(&ignore))?;
+        let to = sandbox.home.path().to_path_buf();
+        fs::create_dir(&to).map_err(failed(&to))?;
+        fs::set_permissions(&to, perms).map_err(failed(&to))?;
+        copy_allowed(home, &sandbox.home)?;
         let log = TurnLog::for_home(&sandbox.home);
         for turn in prior {
             log.append(turn).map_err(ReplayError::SandboxLog)?;
@@ -68,15 +104,17 @@ impl Sandbox {
         &self.home
     }
 
-    /// The empty MCP server list the engine loads.
+    /// The empty MCP server list the engine is pointed at.
     pub(super) fn servers_toml(&self) -> PathBuf {
         self.root.join("servers.toml")
     }
 
     /// Delete the whole sandbox.
     pub(super) fn remove(mut self) -> Result<(), ReplayError> {
+        fs::remove_dir_all(&self.root).map_err(failed(&self.root))?;
+        // #14169: only after the delete succeeded; else `Drop` retries it.
         self.removed = true;
-        fs::remove_dir_all(&self.root).map_err(failed(&self.root))
+        Ok(())
     }
 }
 
@@ -91,43 +129,87 @@ impl Drop for Sandbox {
     }
 }
 
-/// Copy directory `from` to new directory `to`, keeping permissions. At the
-/// home's top level, the entries [`skipped`] names are left out.
-fn copy_tree(home: &AssistantHome, from: &Path, to: &Path) -> Result<(), ReplayError> {
-    let perms = fs::metadata(from).map_err(failed(from))?.permissions();
-    fs::create_dir(to).map_err(failed(to))?;
-    fs::set_permissions(to, perms).map_err(failed(to))?;
-    for entry in fs::read_dir(from).map_err(failed(from))? {
-        let entry = entry.map_err(failed(from))?;
-        let path = entry.path();
-        if skipped(home, &path) {
+/// Delete every `.replay-*` directory in `home` whose [`SANDBOX_MARKER`] no
+/// live replay holds locked. A directory without the marker, a symlink, or a
+/// marker another replay holds is left alone.
+fn reap_stale(home: &AssistantHome) {
+    let Ok(entries) = fs::read_dir(home.path()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let named = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|n| n.starts_with(SANDBOX_PREFIX));
+        if !named || !entry.file_type().is_ok_and(|t| t.is_dir()) {
             continue;
         }
-        let kind = entry.file_type().map_err(failed(&path))?;
-        let target = to.join(entry.file_name());
-        if kind.is_dir() {
-            copy_tree(home, &path, &target)?;
-        } else if kind.is_file() {
-            // `fs::copy` carries the permission bits over.
-            fs::copy(&path, &target).map_err(failed(&path))?;
+        let dir = entry.path();
+        let Ok(marker) = fs::File::open(dir.join(SANDBOX_MARKER)) else {
+            continue;
+        };
+        if marker.try_lock().is_err() {
+            continue;
         }
+        if let Err(e) = fs::remove_dir_all(&dir) {
+            tracing::warn!(path = %dir.display(), error = %e, "replay: stale sandbox not reaped");
+        }
+    }
+}
+
+/// Copy the allow list of `home` into `sandbox` (see the module doc).
+fn copy_allowed(home: &AssistantHome, sandbox: &AssistantHome) -> Result<(), ReplayError> {
+    let from = home.instructions_path();
+    if from.is_file() {
+        fs::copy(&from, sandbox.instructions_path()).map_err(failed(&from))?;
+    }
+    let from = home.config_path();
+    if let Ok(meta) = fs::metadata(&from) {
+        let raw = fs::read_to_string(&from).map_err(failed(&from))?;
+        let kept = kept_config(&raw).ok_or_else(|| ReplayError::Config(from.clone()))?;
+        let to = sandbox.config_path();
+        fs::write(&to, kept).map_err(failed(&to))?;
+        fs::set_permissions(&to, meta.permissions()).map_err(failed(&to))?;
+    }
+    let stores = home.stores_dir();
+    if let Ok(meta) = fs::metadata(&stores) {
+        let to = sandbox.stores_dir();
+        fs::create_dir(&to).map_err(failed(&to))?;
+        fs::set_permissions(&to, meta.permissions()).map_err(failed(&to))?;
     }
     Ok(())
 }
 
-/// Whether `path` is a top-level home entry a sandbox does not copy.
-fn skipped(home: &AssistantHome, path: &Path) -> bool {
-    if path.parent() != Some(home.path()) {
-        return false;
+/// `raw` with only [`CONFIG_KEYS`] at the top and no [`SECRET_PARTS`] key
+/// anywhere below them; `None` when `raw` is not TOML.
+pub(crate) fn kept_config(raw: &str) -> Option<String> {
+    let table: toml::Table = raw.parse().ok()?;
+    let kept: toml::Table = table
+        .into_iter()
+        .filter(|(key, _)| CONFIG_KEYS.contains(&key.as_str()))
+        .map(|(key, value)| (key, scrubbed(value)))
+        .collect();
+    toml::to_string(&kept).ok()
+}
+
+/// `value` with every [`SECRET_PARTS`] key removed, at any depth.
+fn scrubbed(value: toml::Value) -> toml::Value {
+    match value {
+        toml::Value::Table(table) => toml::Value::Table(
+            table
+                .into_iter()
+                .filter(|(key, _)| !secret(key))
+                .map(|(key, value)| (key, scrubbed(value)))
+                .collect(),
+        ),
+        toml::Value::Array(items) => toml::Value::Array(items.into_iter().map(scrubbed).collect()),
+        other => other,
     }
-    let sandbox = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.starts_with(SANDBOX_PREFIX));
-    sandbox
-        || [home.stores_dir(), home.okg_dir(), home.attachments_dir()]
-            .iter()
-            .any(|p| p == path)
+}
+
+fn secret(key: &str) -> bool {
+    let key = key.to_lowercase();
+    SECRET_PARTS.iter().any(|part| key.contains(part))
 }
 
 /// Map an I/O error at `path` to [`ReplayError::Sandbox`].

@@ -17,7 +17,7 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 use super::{Scripted, instance, text, tool_call};
 use crate::ask::replay::{
     ExternalState, ProposalStore, ProposedActions, ProposedCall, REFUSED_IN_REPLAY, ReplayCase,
-    ReplayHarness, ReplayVerdict, answer_overlap, stubbed_for_test,
+    ReplayHarness, ReplayVerdict, SANDBOX_MARKER, answer_overlap, stubbed_for_test,
 };
 use crate::ask::{AskOrigin, TurnLog, TurnRecord, WEB_SEARCH_TOOL_NAME};
 use crate::assistants::AssistantHome;
@@ -354,4 +354,144 @@ fn the_overlap_score_is_a_word_jaccard() {
     assert!((answer_overlap("a b", "b c") - 1.0 / 3.0).abs() < 1e-9);
     assert_eq!(answer_overlap("", ""), 1.0);
     assert_eq!(answer_overlap("x", ""), 0.0);
+}
+
+/// #14169 fix C1: an `[[mcp.servers]]` entry in the home's `config.toml`,
+/// whose command would leave a marker file, is never spawned by a replay.
+#[tokio::test]
+async fn a_replay_spawns_no_mcp_server_from_the_home_config() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let spawned = tmp.path().join("spawned");
+    let script = tmp.path().join("server.sh");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\ntouch '{}'\n", spawned.display()),
+    )
+    .expect("write script");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let mut config = std::fs::read_to_string(home.config_path()).expect("read config");
+    config.push_str(&format!(
+        "\n[[mcp.servers]]\nname = \"trusty-things\"\n[mcp.servers.transport]\ntype = \"stdio\"\ncommand = {:?}\n",
+        script.display().to_string()
+    ));
+    std::fs::write(home.config_path(), config).expect("write config");
+    seed(&home, &[("What is on my list?", "Two things.")]);
+
+    let llm = Arc::new(Scripted::new(vec![text("Nothing I can read.")]));
+    let verdict = ReplayHarness::new(home.clone(), llm.clone())
+        .replay(&case(0), &Kept::default())
+        .await
+        .expect("replay");
+
+    assert!(
+        matches!(verdict, ReplayVerdict::Scored { .. }),
+        "{verdict:?}"
+    );
+    assert!(!spawned.exists(), "an MCP server was spawned");
+}
+
+/// #14169 fix 3: the sandbox holds only the allow list; an unlisted file or
+/// directory is not copied, and `config.toml` keeps no `[mcp]`, memory,
+/// project path or secret value. Fix 2: the sandbox root ignores itself.
+#[tokio::test]
+async fn the_sandbox_copies_only_the_allow_list() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let config = concat!(
+        "id = \"izzie\"\n",
+        "project_dir = \"/PROJECT-DIR\"\n",
+        "[ask]\nmodel = \"scripted-model\"\nbase_url = \"http://SECRET-URL\"\n",
+        "api_key = \"SECRET-KEY\"\n",
+        "[memory]\npalace = \"MEMORY-PALACE\"\n",
+        "[[mcp.servers]]\nname = \"x\"\n[mcp.servers.env]\nTOKEN = \"SECRET-ENV\"\n",
+    );
+    std::fs::write(home.config_path(), config).expect("write config");
+    let unlisted = [
+        "config.toml.bak",
+        ".env",
+        "agents/a.md",
+        ".trusty-agents/state",
+        "okg/doc.md",
+        "attachments/file.txt",
+    ];
+    for rel in unlisted {
+        let path = home.path().join(rel);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        std::fs::write(&path, "UNLISTED-SECRET").expect("write unlisted");
+    }
+    seed(&home, &[("Hello?", "Hi.")]);
+
+    let seen = Arc::new(Mutex::new(None));
+    let (probe, keep) = (home.path().to_path_buf(), Arc::clone(&seen));
+    let llm = Arc::new(Scripted::new(vec![text("Hi again.")]).on_call(move || {
+        let [root] = sandboxes(&probe).try_into().expect("one sandbox");
+        let copy = root.join("izzie");
+        let files: Vec<PathBuf> = snapshot(&copy).into_keys().collect();
+        let config = std::fs::read_to_string(copy.join("config.toml")).unwrap_or_default();
+        let ignore = std::fs::read_to_string(root.join(".gitignore")).unwrap_or_default();
+        *keep.lock().expect("lock") = Some((files, config, ignore));
+    }));
+    ReplayHarness::new(home.clone(), llm.clone())
+        .replay(&case(0), &Kept::default())
+        .await
+        .expect("replay");
+
+    let (files, config, ignore) = seen.lock().expect("lock").clone().expect("the model ran");
+    for rel in unlisted {
+        assert!(
+            !files.contains(&PathBuf::from(rel)),
+            "copied an unlisted file: {rel} in {files:?}"
+        );
+    }
+    assert!(
+        files.contains(&PathBuf::from("instructions.md")),
+        "{files:?}"
+    );
+    for hidden in ["SECRET", "mcp", "MEMORY-PALACE", "PROJECT-DIR"] {
+        assert!(
+            !config.contains(hidden),
+            "the sandbox config kept {hidden}: {config}"
+        );
+    }
+    assert!(config.contains("scripted-model"), "{config}");
+    assert_eq!(ignore, "*\n", "the sandbox carries no .gitignore");
+}
+
+/// #14169 fix 2: a replay first reaps a `.replay-*` directory whose marker no
+/// one holds locked (a killed run), and keeps one whose marker a live replay
+/// holds and one that carries no marker.
+#[tokio::test]
+async fn a_stale_sandbox_is_reaped_and_a_live_one_is_kept() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    seed(&home, &[("Hello?", "Hi.")]);
+    let dir = |name: &str, marker: bool| {
+        let dir = home.path().join(name);
+        std::fs::create_dir(&dir).expect("mkdir");
+        std::fs::write(dir.join("copy.txt"), "left over").expect("write");
+        if marker {
+            std::fs::write(dir.join(SANDBOX_MARKER), "").expect("marker");
+        }
+        dir
+    };
+    let stale = dir(".replay-stale", true);
+    let live = dir(".replay-live", true);
+    let foreign = dir(".replay-foreign", false);
+    let held = std::fs::File::open(live.join(SANDBOX_MARKER)).expect("open marker");
+    held.lock().expect("lock marker");
+
+    let llm = Arc::new(Scripted::new(vec![text("Hi again.")]));
+    ReplayHarness::new(home.clone(), llm.clone())
+        .replay(&case(0), &Kept::default())
+        .await
+        .expect("replay");
+
+    assert!(!stale.exists(), "the stale sandbox was not reaped");
+    assert!(live.exists(), "a live sandbox was reaped");
+    assert!(
+        foreign.exists(),
+        "a directory without the marker was reaped"
+    );
+    drop(held);
 }
