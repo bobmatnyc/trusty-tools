@@ -33,6 +33,7 @@ Risk labels map onto the rungs (1–2 Low, 3–4 Normal, 5–6 High).
   paste after `cargo test`/`cargo check`). CI's PR job
   `Rust tests (affected crates)` runs the same selection
   ([ci-gates.md](ci-gates.md)).
+- Test tiers and result reuse: [DOC-98](../specs/DOC-98-tiered-testing.md).
 - 🔴 **`cargo test --workspace` is not the default inner-loop proof for a
   localized change** — it belongs at the publish boundary; a rung-4 PR does not
   owe one to merge.

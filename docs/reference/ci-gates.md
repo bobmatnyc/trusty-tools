@@ -189,6 +189,8 @@ hand, not by this change.
 
 ## The pre-publish shards do not run on a PR or a push to `main`
 
+Test tiers, events and release runs: [DOC-98](../specs/DOC-98-tiered-testing.md).
+
 🔴 **`Rust tests (pre-publish gate)` — the eight shards — does not run on pull
 requests, nor on a push to `main` (#14170).** Not required, skipped outright on
 both; runs nightly on `main` at 08:17 UTC and on `workflow_dispatch`. Do not wait
