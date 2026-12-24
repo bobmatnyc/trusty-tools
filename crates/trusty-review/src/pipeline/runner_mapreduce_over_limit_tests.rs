@@ -72,9 +72,40 @@ async fn run(diff: &str, llm: Arc<dyn LlmProvider>) -> crate::models::ReviewResu
     run_review(&ReviewConfig::load(None), input(source), deps(llm)).await
 }
 
-/// Assert the review approved only with reservations, is partial, and names
-/// each of `named` and none of `unnamed` in both the body and the error.
-fn assert_partial_naming(result: &crate::models::ReviewResult, named: &[&str], unnamed: &[&str]) {
+/// Whether the webhook drain accepts a review that ended as `result`; `false`
+/// keeps the delivery for a retry.
+async fn drain_accepts(result: &crate::models::ReviewResult) -> bool {
+    use crate::pipeline::pr_index::tests::{Registry, startup_config, two_repo_registry};
+    let deps = ReviewDeps {
+        search: Arc::new(Registry::new(Some(two_repo_registry()))),
+        ..deps(Arc::new(RecordingReviewer::approving()))
+    };
+    let target = crate::webhook_drain::ReviewTarget {
+        owner: "bobmatnyc".to_string(),
+        repo: "trusty-tools".to_string(),
+        pr: 42,
+        head_sha: "deadbeef".to_string(),
+        requested_reviewer: None,
+    };
+    let result = result.clone();
+    crate::webhook_drain::review_target_with(
+        &startup_config(None),
+        deps,
+        &target,
+        move |_config, _input, _deps| async move { result },
+    )
+    .await
+    .is_ok()
+}
+
+/// Assert a review whose only gap is code past a limit: partial, approved only
+/// with reservations, and not a failed run. The body's notice names each of
+/// `named` and none of `unnamed`; the JSON lists exactly `named`.
+async fn assert_limit_only_partial(
+    result: &crate::models::ReviewResult,
+    named: &[&str],
+    unnamed: &[&str],
+) {
     assert_eq!(
         result.verdict,
         Verdict::ApproveWithReservations,
@@ -82,20 +113,23 @@ fn assert_partial_naming(result: &crate::models::ReviewResult, named: &[&str], u
         result.error
     );
     assert_eq!(result.status, ReviewStatus::Degraded);
-    let error = result.error.as_deref().unwrap_or_default();
+    assert_eq!(result.error, None, "a limit is not a pipeline error");
+    assert!(!crate::run_output::run_is_failure(result), "`run` exits 0");
+    assert!(drain_accepts(result).await, "a retry hits the same limit");
     let notice = result
         .review_body
         .lines()
         .find(|l| l.contains("Coverage notice"))
         .unwrap_or_default();
-    for text in [error, notice] {
-        for path in named {
-            assert!(text.contains(path), "{path} must be named: {text}");
-        }
-        for path in unnamed {
-            assert!(!text.contains(path), "{path} is no gap: {text}");
-        }
+    for path in named {
+        assert!(notice.contains(path), "{path} must be named: {notice}");
     }
+    for path in unnamed {
+        assert!(!notice.contains(path), "{path} is no gap: {notice}");
+    }
+    let json = serde_json::to_value(result).expect("serialises");
+    assert_eq!(json["status"], "degraded");
+    assert_eq!(json["over_limit_files"], serde_json::json!(named));
 }
 
 /// #14133: two files past the call limit are named, and the deleted, renamed
@@ -108,7 +142,7 @@ async fn mapreduce_files_past_the_call_limit_make_the_review_partial() {
     let result = run(&diff, reviewer.clone()).await;
     let mut unnamed = vec!["src/lim00.rs", "src/lim39.rs"];
     unnamed.extend(NOTHING_TO_REVIEW_PATHS);
-    assert_partial_naming(&result, &["src/lim40.rs", "src/lim41.rs"], &unnamed);
+    assert_limit_only_partial(&result, &["src/lim40.rs", "src/lim41.rs"], &unnamed).await;
     assert_eq!(
         reviewer.prompts().len(),
         CALL_LIMIT + 1,
@@ -129,7 +163,7 @@ async fn mapreduce_code_past_the_character_limit_makes_the_review_partial() {
         + &large_file("src/whole.rs", 1, 60_000)
         + &small_files(1);
     let result = run(&diff, reviewer.clone()).await;
-    assert_partial_naming(&result, &["src/part.rs", "src/whole.rs"], &["src/lim00.rs"]);
+    assert_limit_only_partial(&result, &["src/part.rs", "src/whole.rs"], &["src/lim00.rs"]).await;
     assert_eq!(
         reviewer.prompts().len(),
         11,
@@ -148,6 +182,24 @@ async fn mapreduce_no_file_reviewed_names_the_files_past_a_limit() {
     let error = result.error.as_deref().unwrap_or_default();
     assert!(error.contains("src/lim40.rs"), "{error}");
     assert_eq!(result.status, ReviewStatus::Degraded);
+    assert!(crate::run_output::run_is_failure(&result));
+}
+
+/// #14133: a failed file beside a file past the limit keeps the failed-file
+/// treatment: `error` names both, and the run still counts as failed.
+#[tokio::test]
+#[serial]
+async fn mapreduce_failed_file_beside_a_limit_is_still_a_failed_run() {
+    let failing = Arc::new(SelectivelyFailingReviewer::fail_on("pub fn lim_7()"));
+    let result = run(&small_files(CALL_LIMIT + 1), failing).await;
+    assert_eq!(result.verdict, Verdict::ApproveWithReservations);
+    assert_eq!(result.status, ReviewStatus::Degraded);
+    let error = result.error.as_deref().unwrap_or_default();
+    for path in ["src/lim07.rs", "src/lim40.rs"] {
+        assert!(error.contains(path), "{path}: {error}");
+    }
+    assert!(crate::run_output::run_is_failure(&result));
+    assert!(!drain_accepts(&result).await);
 }
 
 /// #14133: deleted, renamed and binary files hold no code to review, so they do
@@ -162,6 +214,8 @@ async fn mapreduce_deleted_and_binary_files_alone_are_not_a_gap() {
     assert_eq!(result.status, ReviewStatus::Completed);
     assert_eq!(result.error, None);
     assert!(!result.review_body.contains("Coverage notice"));
+    let json = serde_json::to_value(&result).expect("serialises");
+    assert!(json.get("over_limit_files").is_none(), "omitted when empty");
     assert_eq!(reviewer.prompts().len(), CALL_LIMIT + 1);
 }
 
