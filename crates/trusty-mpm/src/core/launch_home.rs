@@ -116,8 +116,10 @@ impl SandboxScope {
     /// `path` is absolute, has no `..` component, and its physical location
     /// (the deepest existing ancestor canonicalized, the rest appended) starts
     /// with the canonical root, so a symlink inside the sandbox that leads out
-    /// is not admitted.
-    /// Test: `a_sandbox_scope_admits_only_paths_inside_the_sandbox_13351`.
+    /// is not admitted. A path or root [`physical`] cannot place, a dangling
+    /// link or a link loop among them, is not admitted (Fail-Open Check).
+    /// Test: `a_sandbox_scope_admits_only_paths_inside_the_sandbox_13351`,
+    /// `a_dangling_link_in_the_sandbox_is_never_admitted_13351`.
     pub fn admits(&self, path: &Path) -> bool {
         match self {
             Self::Off => true,
@@ -130,8 +132,10 @@ impl SandboxScope {
                 {
                     return false;
                 }
-                let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
-                physical(path).starts_with(root)
+                match (physical(root), physical(path)) {
+                    (Some(root), Some(path)) => path.starts_with(root),
+                    _ => false,
+                }
             }
         }
     }
@@ -154,20 +158,26 @@ impl SandboxScope {
 }
 
 /// `path` with its deepest existing ancestor canonicalized (#13351).
-fn physical(path: &Path) -> PathBuf {
+///
+/// What: only a component `symlink_metadata` reports as not found counts as
+/// missing. One that exists and does not canonicalize (a dangling link, a link
+/// loop, an unreadable dir) is `None`: a later write could follow it anywhere.
+/// Test: `a_dangling_link_in_the_sandbox_is_never_admitted_13351`.
+fn physical(path: &Path) -> Option<PathBuf> {
+    // A trailing `/` makes `symlink_metadata` follow the link; `components` drops it.
+    let path: PathBuf = path.components().collect();
     let mut rest = Vec::new();
-    let mut cur = path;
+    let mut cur = path.as_path();
     loop {
         if let Ok(real) = std::fs::canonicalize(cur) {
-            return rest.iter().rev().fold(real, |acc, part| acc.join(part));
+            return Some(rest.iter().rev().fold(real, |acc, part| acc.join(part)));
         }
-        match (cur.parent(), cur.file_name()) {
-            (Some(parent), Some(name)) => {
-                rest.push(name.to_owned());
-                cur = parent;
-            }
-            _ => return path.to_path_buf(),
+        match std::fs::symlink_metadata(cur) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return None,
         }
+        rest.push(cur.file_name()?);
+        cur = cur.parent()?;
     }
 }
 

@@ -114,13 +114,15 @@ pub fn config_dir_for_home_scoped(
 /// `Some` and not `process_home`, otherwise `ambient`. In a sandbox
 /// ([`SandboxScope::Root`]): `ambient` only when the sandbox admits it; else
 /// `None` when `home` is inside the sandbox (the user tier is then
-/// `<home>/.claude`), else the sandbox-owned config dir. An unresolved sandbox
+/// `<home>/.claude`), else the sandbox-owned config dir, or `Err` when the
+/// sandbox does not admit that one either (a link leads out). An unresolved sandbox
 /// is `Err`: `None` would fall back to `<home>/.claude` and `<home>/.claude.json`,
 /// so every caller refuses before it writes (Fail-Open Check). Never the live
 /// dir in a sandbox.
 /// Test: `a_sandboxed_session_start_writes_nothing_to_the_real_config_dir_10025`,
 /// `a_sandboxed_session_start_with_the_sandbox_home_leaves_the_live_config_byte_identical_13351`,
-/// `a_sandboxed_config_dir_is_never_the_live_one_13351`.
+/// `a_sandboxed_config_dir_is_never_the_live_one_13351`,
+/// `a_sandboxed_config_dir_is_never_a_dangling_link_13351`.
 pub fn config_dir_for_home_in(
     home: Option<&Path>,
     process_home: Option<&Path>,
@@ -133,11 +135,19 @@ pub fn config_dir_for_home_in(
             _ => ambient,
         }),
         // #13351: the sandbox value wins over the caller's env and home.
-        SandboxScope::Root(_) => Ok(match ambient.filter(|dir| scope.admits(dir)) {
-            Some(dir) => Some(dir),
-            None if home.is_some_and(|home| scope.admits(home)) => None,
-            None => scope.claude_config_dir(),
-        }),
+        SandboxScope::Root(root) => match ambient.filter(|dir| scope.admits(dir)) {
+            Some(dir) => Ok(Some(dir)),
+            None if home.is_some_and(|home| scope.admits(home)) => Ok(None),
+            // #13351: the fallback is held to the same check, never assumed inside.
+            None => match scope.claude_config_dir().filter(|dir| scope.admits(dir)) {
+                Some(dir) => Ok(Some(dir)),
+                None => Err(format!(
+                    "refusing a user-tier write: the config dir under the sandbox {} does not \
+                     resolve inside it",
+                    root.display()
+                )),
+            },
+        },
         // #13351: refuse, never fall back to a home or the caller's env.
         SandboxScope::Unresolved(why) => Err(format!(
             "refusing a user-tier write: TRUSTY_SANDBOX=1 but the sandbox dir is unknown ({why})"
