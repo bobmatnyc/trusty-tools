@@ -925,6 +925,13 @@ title or no `summary`/`detail` (`check_item_text`). Thirteen recordings wrote on
 that freeze with a `summary` added to the written item, so each still reaches
 the rule it records. `validate-untitled` (new, same freeze) is `validate`'s
 store plus untitled open items, for the `open item has no title` warning.
+#14221: the live script counts an interactive `D` item as answered, exempts a
+`brief_pending` item from the detail minimum and prints `asked interactively:`.
+`../dashboard-db/awaiting.json` lists what waits for a run of it: 17 `stale`
+recordings here, `dashboard_derive/predicates`, and nine `new` cases. A stale
+one must still differ in `stdout` alone. To record them all, with
+the live `scripts/` exported to `P/scripts` (the drivers are copied into it):
+`python3 -I tests/fixtures/dashboard-db/record.py <trusty-architect-replay> P/scripts`.
 
 `dashboard-db/driver.py` is copied beside `dashboard-db.py` and the modules
 it imports as `ddb_driver.py`. It points the script's checkout at the

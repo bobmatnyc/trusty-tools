@@ -96,11 +96,12 @@ fn footer_equals_tally_line() -> R {
     Ok(())
 }
 
-/// #12029 P2e: `tally_corpus.json` through the live count path gives the
-/// frozen `dashboard-db.py tally` (derive.tally + running + answers_waiting)
-/// on the same documents at the same clock: canaries skipped, `interactive`
-/// open, a `decision` counted as a question, relayed answers left out, and
-/// the `decisions`, `blockers` and `interactive` keys in Python's order.
+/// #12029 P2e: `tally_corpus.json` through the live count path follows
+/// `dashboard-db.py tally` (derive.tally + running + answers_waiting):
+/// canaries skipped, a `decision` counted as a question, relayed answers left
+/// out, and the `decisions`, `blockers` and `interactive` keys in Python's
+/// order. #14221: an interactive `D` item is answered, any other interactive
+/// item is open; the counts below follow that rule and are not a recording.
 #[test]
 fn tally_follows_the_python_rule_for_canaries_interactive_decisions_and_relays() -> R {
     let corpus: serde_json::Value =
@@ -116,11 +117,11 @@ fn tally_follows_the_python_rule_for_canaries_interactive_decisions_and_relays()
     let reply = trusty_architect::dashboard::verbs::Reply::Tally(t.clone(), true);
     assert_eq!(
         trusty_architect::dashboard::verbs::render(&reply),
-        "{\n  \"open\": 7,\n  \"questions\": 3,\n  \"actions\": 3,\n  \"tasks\": 1,\n  \
-         \"answered_unrelayed\": 1,\n  \"parked\": 2,\n  \"decisions\": 3,\n  \"blockers\": 2,\n  \
+        "{\n  \"open\": 6,\n  \"questions\": 2,\n  \"actions\": 3,\n  \"tasks\": 1,\n  \
+         \"answered_unrelayed\": 2,\n  \"parked\": 2,\n  \"decisions\": 2,\n  \"blockers\": 2,\n  \
          \"interactive\": 2,\n  \"running\": 1,\n  \"answers_waiting\": 1\n}\n"
     );
-    assert_eq!(tally_line(&t), "3 decisions, 2 blockers");
+    assert_eq!(tally_line(&t), "2 decisions, 2 blockers");
     Ok(())
 }
 
@@ -142,7 +143,7 @@ fn footer_links_the_questions_part_and_carries_the_reminders_line() -> R {
     let plain = footer(&store, NOW, &links())?;
     assert_eq!(
         plain.footer,
-        "Dashboard: [local](L) \u{b7} [tail](T) \u{2014} 2 decisions, 1 blockers \u{b7} questions: 2"
+        "Dashboard: [local](L) \u{b7} [tail](T) \u{2014} 0 decisions, 1 blockers \u{b7} questions: 2"
     );
     let linked = FooterLinks {
         local: "L".into(),
@@ -153,7 +154,7 @@ fn footer_links_the_questions_part_and_carries_the_reminders_line() -> R {
     let f = footer(&store, NOW, &linked)?;
     assert_eq!(
         f.footer,
-        "Dashboard: [local](L) \u{2014} 2 decisions, 1 blockers \u{b7} \
+        "Dashboard: [local](L) \u{2014} 0 decisions, 1 blockers \u{b7} \
          [questions: 2](https://claude.ai/code/session_SampleQna)"
     );
     use trusty_architect::dashboard::verbs::{Reply, render};

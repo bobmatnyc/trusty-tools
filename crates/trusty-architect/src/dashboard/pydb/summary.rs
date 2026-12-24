@@ -229,10 +229,8 @@ pub(crate) fn summary_lines(ctx: &Ctx) -> R<Vec<String>> {
         .map(|d| d.id.as_str())
         .collect();
     if !asked.is_empty() {
-        out.push(format!(
-            "asked interactively (open until answered): {}",
-            asked.join(", ")
-        ));
+        // #14221: these items are answered, so the line no longer calls them open.
+        out.push(format!("asked interactively: {}", asked.join(", ")));
     }
     let (to_decide, waiting) = counts::decision_counts(&docs);
     let trial = (ctx.o.env)("DASHBOARD_ACTOR").as_deref() == Some(pyanswers::ILIO_ACTOR);
