@@ -193,6 +193,10 @@ pub fn pricing(model: &str) -> Option<Pricing> {
 // ── Tests ────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
+#[path = "pricing_claude_tests.rs"]
+mod claude_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

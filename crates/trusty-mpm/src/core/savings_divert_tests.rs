@@ -414,3 +414,28 @@ fn a_recorded_opus_session_prices_its_diversion_at_opus() {
         total.cost_saved_usd
     );
 }
+
+/// Why (#13818): a Claude version outside the price table took its family's old
+/// price, and the ledger stored it as a measured saving. Haiku 5.5 has two
+/// prices by prompt size, which a savings row does not know, so it writes none.
+/// What: both producers that share `resolve_session_price` leave no ledger.
+/// Test: itself.
+#[test]
+fn a_session_without_one_certain_price_writes_no_row() {
+    for model in ["claude-opus-5-7", "claude-haiku-5-5"] {
+        let dir = tempfile::tempdir().expect("temp dir");
+        crate::core::session_model::record_session_model(dir.path(), "sess-a", model);
+
+        assert_eq!(resolve_session_price(dir.path(), "sess-a"), None, "{model}");
+        record_divert(dir.path(), "sess-a", 400_000, 4_000, 0.0);
+        crate::core::savings_compress::record_compress(
+            dir.path(),
+            "sess-a",
+            "cargo",
+            400_000,
+            4_000,
+            "native_fallback",
+        );
+        assert!(!savings_log_in(dir.path()).exists(), "{model} wrote a row");
+    }
+}
