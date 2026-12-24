@@ -256,6 +256,10 @@ fn instructions_steps_match_python_goldens() {
 
 /// What a step does, in the form the goldens and the generator share.
 fn shape(step: &Value) -> Value {
+    // The generator lists a command as its bare argument list.
+    if step.is_array() {
+        return serde_json::json!(["argv", step]);
+    }
     ["argv", "write", "remove", "copy"]
         .into_iter()
         .find(|k| !step[*k].is_null())

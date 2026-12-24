@@ -25,8 +25,9 @@ owner `Pat`. The schema's descriptions get the same treatment.
 `../open_cases/14222-instructions.txt` lists them, and the one step whose
 recorded refusal text is out of date; `cargo test` prints each as
 `NOT RECORDED`. Run the command below once to record them, then delete the
-lines (a test fails until then) and `NO_SOURCES_RECORDED` in
-`tests/instructions_parity.rs`.
+lines (a test fails until then). In `tests/instructions_parity.rs` remove
+`NO_SOURCES_RECORDED` with `is_swapped`, and raise the pinned count of
+compared steps.
 
 ## Regenerate
 
