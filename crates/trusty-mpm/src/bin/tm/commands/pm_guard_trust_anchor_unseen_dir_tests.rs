@@ -1033,8 +1033,9 @@ fn a_heredoc_a_defined_function_reads_is_judged_13972() {
             &format!("{define}while read -r l; do\nf\ndone <<'E'\n{live}"),
             &format!("bash <<'O'\n{define}f <<'E'\n{live}O\n"),
             &format!("{define}f <<'E'\nf <<'I'\nprint *(e:'cd @A':)\nI\nE\n"),
-            // The reader gives up on this body: its wide reading counts.
+            // The reader gives up on these bodies: the wide reading counts.
             &format!("{define}f <<'E'\necho \"open\n{live}"),
+            &format!("{define}f <<'E'\necho `open\n{live}"),
         ],
     );
     for row in rows {
@@ -1048,6 +1049,8 @@ fn a_heredoc_a_defined_function_reads_is_judged_13972() {
             &format!("function fg_x {{ ls; }}\nnf() {{ ls; }}\n{body}"),
             // Prose that `cat` reads is data beside a function call too.
             &format!("{define}f one; {prose}"),
+            // Python reads this body, in the function's own definition.
+            "mk() { python3 - <<'E'\ny(e:1)\nE\n}\nmk\necho x >> notes.md",
             &format!("case x in x) true;; esac\nbash x.sh; {prose}"),
         ],
     );
