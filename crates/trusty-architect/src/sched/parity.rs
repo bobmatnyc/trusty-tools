@@ -66,8 +66,9 @@ use super::parity_join::{
 };
 use super::parity_kind::{self, ByKind, unraised_row};
 use super::parity_live;
-use super::parity_race::{self, Listed};
+use super::parity_race::{self, Listed, read_lines};
 use super::parity_relax::{self, Relax, RelaxReport};
+use super::parity_remind;
 use super::parity_step;
 use super::shadow::{EventKey, ShadowAlert, ShadowRecord};
 use super::slot::parse_iso;
@@ -144,6 +145,10 @@ pub struct Report {
     /// Unmatched `idle` and `dialog` rows the live state proves raced, left
     /// out like `ack_races` (#11826, [`parity_live`]).
     pub state_races: Vec<AckRace>,
+    /// Repeating-reminder rows left out per side, acked-unfired rows with
+    /// their proof or why they stay, and an unreadable ledger
+    /// ([`parity_remind`], #13716).
+    pub reminders: parity_remind::Stripped,
     /// Rows still counted but listed: possible races, window-edge rows and
     /// live rows in a failed shadow slot (#11826).
     pub listed: Vec<Listed>,
@@ -499,14 +504,7 @@ pub fn load(layout: &Layout, since: i64) -> Result<Report, SchedError> {
             None => unread += 1,
         }
     }
-    let mut rep = compute_sids(&records, &live, &wakes, &haiku, &sids);
-    rep.unread = unread;
-    // #11826 fix round: the ack time is the earliest ack or reply row.
     let inbox = layout.root.join("inbox");
-    let acked =
-        parity_ack::earliest_acks(&[inbox.join("pm-acks.jsonl"), inbox.join("mcp-replies.jsonl")]);
-    // #13234: the poller-only arm needs each message's arrival.
-    let arrived = parity_ack::arrivals(&inbox);
     // #11826: cycle starts and ends, failed slots, and
     // the live owner reads (poll-phases.jsonl, rotated once to `.1`).
     let phases = [
@@ -514,6 +512,16 @@ pub fn load(layout: &Layout, since: i64) -> Result<Report, SchedError> {
         inbox.join("poll-phases.jsonl"),
     ];
     let mut t = parity_race::timeline(&records, &layout.runs(), &phases);
+    // #13716: reminder rows leave before the join; the ack race reads `t`.
+    let reminders = parity_remind::apply(layout, since, &t, &mut records, &mut live, &wakes);
+    let mut rep = compute_sids(&records, &live, &wakes, &haiku, &sids);
+    rep.unread = unread;
+    rep.reminders = reminders;
+    // #11826 fix round: the ack time is the earliest ack or reply row.
+    let acked =
+        parity_ack::earliest_acks(&[inbox.join("pm-acks.jsonl"), inbox.join("mcp-replies.jsonl")]);
+    // #13234: the poller-only arm needs each message's arrival.
+    let arrived = parity_ack::arrivals(&inbox);
     t.live_idle = parity_live::idle_epochs(&live);
     // #11826: the shadow's own lap log bounds each cycle's PM-intake and
     // owner reads; the owner items carry `relayed_at`.
@@ -542,12 +550,6 @@ fn live_woke(line: &str) -> bool {
         Some(n) => n.parse::<u64>().is_ok_and(|n| n > 0),
         None => line.contains(" wake=sent"),
     }
-}
-
-fn read_lines(path: &std::path::Path) -> Vec<String> {
-    std::fs::read_to_string(path)
-        .map(|t| t.lines().map(str::to_owned).collect())
-        .unwrap_or_default()
 }
 
 /// The report as text against the default [`Thresholds`].
@@ -601,6 +603,7 @@ pub fn render_with(r: &Report, th: &Thresholds) -> String {
         "ctxwatch excluded: {} (shared debounce state: the first poller to run raises it)\n",
         r.ctxwatch_excluded
     );
+    s += &parity_remind::summary(r);
     let [due, miss, maxed, account] = r.unraised_excluded;
     s += &format!(
         "never raised by a dry-run poll, excluded: {} ({} {due}, {} {miss}, {} {maxed}, {} {account}: meta_due.py writes them; a dry run skips auto-send and the account check)\n",
@@ -688,14 +691,17 @@ impl Report {
 
     /// PASS: at least `th.min_cycles` joined cycles, both the alert and the
     /// wake match (identity plus fallback) at least `th.min_match_pct`, and
-    /// every per-step row passes `parity_step::StepReport::passes`.
+    /// every per-step row passes `parity_step::StepReport::passes`, and the
+    /// repeating-reminder alert rows left out agree per side (#13716).
     /// Test: `parity_verdict_fails_on_a_differed_step_cycle`,
-    /// `parity_verdict_fails_with_fewer_than_min_cycles`.
+    /// `parity_verdict_fails_with_fewer_than_min_cycles`,
+    /// `parity_verdict_fails_on_a_one_sided_repeating_reminder`.
     pub fn passes(&self, th: &Thresholds) -> bool {
         self.cycles >= th.min_cycles
             && self.alert_pct() >= th.min_match_pct
             && self.wake_pct() >= th.min_match_pct
             // #12301 wire-3e: the per-step rows count by default.
             && self.steps.passes(th)
+            && self.reminders.passes()
     }
 }

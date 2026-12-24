@@ -266,7 +266,9 @@ pub(super) async fn spawn_managed_on_main(
     let tmux_driver = tmux_arc.clone();
     // #8233: the daemon's own framework root, never the process home.
     // #12077: the record carries the sandbox opt-in.
-    let adapter = crate::runtime::build_record_adapter(&record, tmux_arc, state.framework_root());
+    // #13775: a micro launch's version probe runs off the async worker.
+    let adapter =
+        crate::runtime::build_launch_adapter(&record, tmux_arc, state.framework_root()).await;
     let gh_env = resolve_gh_env(state, local_path).await;
     if let Err(e) = adapter.spawn(
         &record.tmux_name,
