@@ -14,8 +14,8 @@ proven. `check_node` asks the node for its tcode's version (`Node.tcode_version`
 `NO_CREDENTIAL_ENV` empties the AWS chain (no metadata address, no config or
 credentials file); `local_mock_env` keeps only `PASS_ENV` from the driver's
 environment, so no provider key or AWS variable passes, and points `HOME` at
-an empty directory, so `~/.env.local`, `~/.aws` and `~/.trusty-tools` are
-not read.
+an empty directory, so `~/.env.local`, `~/.aws` and the home's `.trusty-tools`
+directory are not read.
 Test: `tests.test_mock_guard`,
 `tests.test_flow.FlowTest.test_a_stale_tcode_stops_the_start_before_any_session`,
 `tests.test_flow.FlowTest.test_local_mock_run_gets_the_mock_mode_and_an_empty_credential_chain`.

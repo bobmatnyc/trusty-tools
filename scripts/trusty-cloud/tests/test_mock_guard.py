@@ -215,7 +215,7 @@ class MockEnvTest(unittest.TestCase):
         self.assertEqual(sorted(k for k in env if k.startswith("AWS_")), sorted(EMPTY_CHAIN))
         home = Path(env["HOME"])
         self.assertNotEqual(home, Path.home())
-        self.assertEqual(list(home.iterdir()), [], "no ~/.env.local, ~/.aws or ~/.trusty-tools to read")
+        self.assertEqual(list(home.iterdir()), [], "no ~/.env.local, ~/.aws or home .trusty-tools directory to read")
         self.assertEqual(node.serve_cwd(), str(home), "the ~/.env.local walk starts in the empty home")
         node.remove()
         self.assertFalse(home.exists(), "the run's empty home goes with the run")
