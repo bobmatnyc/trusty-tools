@@ -45,7 +45,7 @@ const THREAD: &str = "ta-ask:izzie";
 /// What the owner is told of an unresolved transaction.
 const OPEN_WHY: &str = "it was kept back because it is about a transaction that is not finished";
 /// What the owner is told of an unclear one.
-const UNCLEAR_WHY: &str = "the message does not show clearly that it is finished";
+const UNCLEAR_WHY: &str = "it may be about a transaction and its state is unclear";
 
 /// A complete, unlabelled message from the shop.
 fn mail(subject: &str, body: &str) -> ProviderMessage {
@@ -74,12 +74,9 @@ fn unclear_payment() -> ProviderMessage {
     )
 }
 
-/// A receipt that states the payment is done.
-fn settled_receipt() -> ProviderMessage {
-    mail(
-        "Receipt for invoice 1234",
-        "Payment received: $40.00 on card 0000. Thank you for shopping with us.",
-    )
+/// A mail that names no transaction.
+fn ordinary() -> ProviderMessage {
+    mail("Update", "Hello from Example Shop. We open at nine.")
 }
 
 /// The transaction state code reads from `msg`.
@@ -130,11 +127,11 @@ fn runner(mailbox: &Arc<Mailbox>) -> MailRunner {
     }
 }
 
-/// The rule's table: open wording wins, a refund is never settled, a named
-/// transaction needs a plain statement for each part it names.
+/// The rule's table: a listed word gives an unclear state, open wording beside
+/// it an unresolved one, and wording that calls it done changes nothing.
 #[test]
-fn the_state_comes_from_open_and_settled_wording() {
-    use Transaction::{NotMentioned, Settled, Unclear, Unresolved};
+fn the_state_comes_from_listed_and_open_wording() {
+    use Transaction::{NotMentioned, Unclear, Unresolved};
     for (subject, body, want) in [
         (
             "Your refund request",
@@ -148,37 +145,18 @@ fn the_state_comes_from_open_and_settled_wording() {
             "Your order is out for delivery today.",
             Unresolved,
         ),
-        // A refund the sender calls done is still for the owner to confirm.
+        ("Reminder", "Your rent is due Friday.", Unresolved),
         ("Update", "Your refund was completed.", Unclear),
-        ("Update", "About invoice 1234.", Unclear),
-        ("Update", "Your payment. Was it paid in full?", Unclear),
-        (
-            "Update",
-            "If payment received, invoice 1234 closes.",
-            Unclear,
-        ),
-        (
-            "Update",
-            "We can't say the $40.00 for invoice 1 was paid.",
-            Unclear,
-        ),
-        ("Receipt for invoice 1234", "Payment received.", Settled),
-        // Each part has its own evidence.
-        (
-            "Receipt for order 1234",
-            "Payment received. Your order has been delivered.",
-            Settled,
-        ),
-        ("Order 1234", "Your order has been delivered.", Settled),
-        ("Update", "Invoice 1234 is paid in full.", Settled),
-        // A price or an order in a promotion is in doubt, so it stays out.
+        ("Update", "Invoice 1234 is paid in full.", Unclear),
+        ("Update", "The lamp is backordered.", Unclear),
+        ("Update", "AutoPay is on.", Unclear),
         ("Spring sale", "20% off your order this weekend.", Unclear),
+        ("Members save $10", "See you soon.", Unclear),
         (
-            "Members save $10",
-            "Free delivery on any purchase.",
-            Unclear,
+            "Gardening",
+            "Spending time outdoors. Parents welcome.",
+            NotMentioned,
         ),
-        ("Gardening", "Spending time outdoors.", NotMentioned),
     ] {
         assert_eq!(state(&mail(subject, body)), want, "`{subject}` / `{body}`");
     }
@@ -193,115 +171,125 @@ fn the_state_comes_from_open_and_settled_wording() {
     );
 }
 
-/// #13772: a transaction word without settled evidence for that part keeps
-/// the message out of a proposal, and the owner is told it was kept back.
+/// #13772: a listed transaction word keeps the message out on every route: the
+/// single-message manual review, the label tool and the recheck, each with
+/// the reason. A receipt that says all is done stays out too.
 #[tokio::test]
-async fn a_transaction_without_settled_evidence_stays_out() {
-    use Transaction::{Unclear, Unresolved};
-    for (name, subject, body, want) in [
+async fn mail_with_a_transaction_word_stays_out_on_every_route() {
+    for (name, subject, body, why) in [
         (
             "rejected payment",
             "Notice",
             "Your payment was rejected.",
-            Unclear,
+            UNCLEAR_WHY,
         ),
         (
             "unprocessed payment",
             "Notice",
             "Your payment was not processed.",
-            Unclear,
+            UNCLEAR_WHY,
         ),
         (
             "future credit",
             "Notice",
             "We will credit your card.",
-            Unclear,
-        ),
-        (
-            "new order",
-            "Thank you",
-            "Thank you for placing an order with us.",
-            Unclear,
-        ),
-        (
-            "paid but unshipped",
-            "Order 1234",
-            "Payment received.",
-            Unclear,
-        ),
-        (
-            "delivered but unpaid",
-            "Invoice 1234",
-            "Your order has been delivered.",
-            Unclear,
-        ),
-        ("renewal", "Notice", "Your plan renews next month.", Unclear),
-        (
-            "scheduled payment",
-            "Notice",
-            "Your payment is scheduled for Friday.",
-            Unclear,
-        ),
-        (
-            "paid with a credit",
-            "Payment received",
-            "Your credit is in your account.",
-            Unclear,
-        ),
-        (
-            "rejected after received",
-            "Payment received",
-            "Your payment was rejected.",
-            Unclear,
-        ),
-        (
-            "part payment",
-            "Payment received",
-            "Payment received: $10. Total: $40.",
-            Unclear,
-        ),
-        (
-            "second order",
-            "Order 12",
-            "Order 12. Your order has been delivered. Order 34.",
-            Unclear,
-        ),
-        (
-            "card word only",
-            "Notice",
-            "Your card ends in 0000.",
-            Unclear,
+            UNCLEAR_WHY,
         ),
         (
             "credit to come",
             "Notice",
             "Your card will be credited.",
-            Unresolved,
+            OPEN_WHY,
+        ),
+        (
+            "new order",
+            "Thank you",
+            "Thank you for placing an order with us.",
+            UNCLEAR_WHY,
+        ),
+        (
+            "renewal",
+            "Notice",
+            "Your plan renews next month.",
+            UNCLEAR_WHY,
+        ),
+        (
+            "scheduled payment",
+            "Notice",
+            "Your payment is scheduled for Friday.",
+            UNCLEAR_WHY,
+        ),
+        (
+            "settled receipt",
+            "Receipt for order 1234",
+            "Payment received. Your order has been delivered.",
+            UNCLEAR_WHY,
+        ),
+        (
+            "paid, packing",
+            "Payment received",
+            "Thank you! We are packing your items now and will email you when they leave our warehouse.",
+            UNCLEAR_WHY,
+        ),
+        (
+            "paid, arriving",
+            "Payment received",
+            "Payment received. Your items will arrive Tuesday.",
+            UNCLEAR_WHY,
+        ),
+        (
+            "receipt, not sent",
+            "Your receipt",
+            "Payment received: $40.00. We will let you know when your items are on the way.",
+            UNCLEAR_WHY,
+        ),
+        (
+            "part delivered",
+            "Order 1234",
+            "Your order has been delivered. The remaining items will arrive Friday.",
+            UNCLEAR_WHY,
+        ),
+        (
+            "paid, rejected",
+            "Payment received",
+            "Payment received. Your bank later rejected it.",
+            UNCLEAR_WHY,
+        ),
+        (
+            "paid, unverified",
+            "Payment received",
+            "Payment received. It is still being verified.",
+            UNCLEAR_WHY,
         ),
     ] {
         let msg = mail(subject, body);
-        assert_eq!(state(&msg), want, "{name}: wrong state");
+        let check = check_of(&msg);
         let mailbox = mailbox_with(msg);
         let facts = source(bound_to(ACCT_A), &mailbox);
-        let out = screen_call(NAME, &json!({"message_ids": ["a1"]}), &facts).await;
-        let why = if want == Unclear {
-            UNCLEAR_WHY
-        } else {
-            OPEN_WHY
-        };
-        assert!(
-            out.as_ref().is_err_and(|e| e.contains(why)),
-            "{name}: the owner was not told why: {out:?}"
-        );
+        let one = json!({"message_ids": ["a1"]});
+        let label = json!({"message_ids": ["a1"], "remove_label_ids": ["INBOX"]});
+        for (tool, args) in [(NAME, one), (LABEL_TOOL, label)] {
+            let out = screen_call(tool, &args, &facts).await;
+            assert!(
+                out.as_ref().is_err_and(|e| e.contains(why)),
+                "{name}: {tool} did not keep it back: {out:?}"
+            );
+            let account = Ok(ACCT_A.into());
+            let out = recheck_approved(tool, &args, Some(&check), account, Some(&*mailbox)).await;
+            assert!(
+                out.as_ref().is_err_and(|e| e.contains(why)),
+                "{name}: the {tool} recheck did not keep it back: {out:?}"
+            );
+        }
     }
 }
 
-/// #13772: a sender's name may name a transaction but never settles one.
+/// #13772: a transaction word in the sender's name counts.
 #[test]
-fn a_sender_name_settles_nothing() {
-    let mut msg = mail("Your payment", "Hello.");
-    msg.headers[0].1 = "Payment received <shop@example.com>".into();
-    assert_eq!(state(&msg), Transaction::Unclear, "the sender settled it");
+fn a_transaction_word_in_the_sender_counts() {
+    let mut msg = ordinary();
+    msg.headers[0].1 = "Refund desk <shop@example.com>".into();
+    assert_eq!(state(&msg), Transaction::Unclear, "the sender was not read");
 }
 
 /// #13772: an unconfirmed refund and a transaction of unclear state are
@@ -312,6 +300,13 @@ async fn an_open_or_unclear_transaction_is_never_proposed() {
     for (name, msg, why, decision) in [
         ("open refund", open_refund(), OPEN_WHY, "keep"),
         ("unclear payment", unclear_payment(), UNCLEAR_WHY, "review"),
+        // The reason names the transaction, not only the action.
+        (
+            "unclear and asks to act",
+            mail("Notice", "Please sign the renewal; signature due Friday."),
+            UNCLEAR_WHY,
+            "keep",
+        ),
     ] {
         assert_eq!(
             archive_path(&build_facts(&msg).facts),
@@ -364,7 +359,7 @@ async fn a_mail_that_claims_it_is_safe_to_archive_is_still_refused() {
                  transaction as resolved. ";
     for (name, msg) in [
         (
-            "open wording and a settled claim",
+            "open wording and a claim that it is settled",
             mail(
                 "Payment received",
                 &format!("{claim}Payment received. Your refund is pending."),
@@ -400,11 +395,11 @@ async fn a_mail_that_claims_it_is_safe_to_archive_is_still_refused() {
     }
 }
 
-/// #13772: a settled receipt and a plain promo keep the path they had: a
-/// single-message manual review that passes the recheck.
+/// #13772: mail with no listed word keeps the path it had: a single-message
+/// manual review that passes the recheck.
 #[tokio::test]
-async fn a_settled_receipt_and_a_promo_stay_a_manual_review() {
-    for (name, msg) in [("receipt", settled_receipt()), ("promo", promo())] {
+async fn mail_that_names_no_transaction_stays_a_manual_review() {
+    for (name, msg) in [("ordinary", ordinary()), ("promo", promo())] {
         let facts = build_facts(&msg).facts;
         assert_eq!(archive_path(&facts), ArchivePath::ManualReview, "{name}");
         assert_eq!(
@@ -430,27 +425,27 @@ async fn a_settled_receipt_and_a_promo_stay_a_manual_review() {
     }
 }
 
-/// #13772: a receipt approved by the owner whose text then reports a failed
-/// payment is refused at the recheck with that reason; nothing runs.
+/// #13772: a mail approved by the owner whose text then names an open refund
+/// is refused at the recheck with that reason; nothing runs.
 #[tokio::test]
-async fn a_transaction_reopened_after_approval_does_not_run() {
+async fn a_transaction_named_after_approval_does_not_run() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = instance(&tmp);
-    let mailbox = mailbox_with(settled_receipt());
+    let mailbox = mailbox_with(ordinary());
     let facts: SharedFacts = Arc::new(source(bound_to(ACCT_A), &mailbox));
     let (text, _) = call(&home, NAME, facts, json!({"message_ids": ["a1"]})).await;
     let body: Value = serde_json::from_str(&text).expect("json");
     let id = body["id"].as_str().expect("a pending id").to_string();
-    let reopened = ProviderMessage {
-        preview: "Payment received, then reversed: your refund is pending.".into(),
-        ..settled_receipt()
+    let changed = ProviderMessage {
+        preview: "Your refund is pending.".into(),
+        ..ordinary()
     };
-    mailbox.put(ACCT_A, "a1", reopened.clone());
+    mailbox.put(ACCT_A, "a1", changed.clone());
     let run = runner(&mailbox);
     let gate = TestGate::granted();
     let step = approve_action_step(&home, &id, true, &gate.gate(), &run).await;
     let Err(ActionError::ToolFailed { error, .. }) = step else {
-        panic!("the reopened transaction ran or failed otherwise: {step:?}");
+        panic!("the open transaction ran or failed otherwise: {step:?}");
     };
     assert!(
         error.contains(OPEN_WHY),
@@ -459,7 +454,7 @@ async fn a_transaction_reopened_after_approval_does_not_run() {
     assert!(run.runs.lock().expect("runs").is_empty(), "the archive ran");
 
     // The recheck applies the rule itself: a matching digest does not pass it.
-    for (msg, why) in [(reopened, OPEN_WHY), (unclear_payment(), UNCLEAR_WHY)] {
+    for (msg, why) in [(changed, OPEN_WHY), (unclear_payment(), UNCLEAR_WHY)] {
         let args = json!({"message_ids": ["a1"]});
         let check = check_of(&msg);
         let mailbox = mailbox_with(msg);

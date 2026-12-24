@@ -148,15 +148,15 @@ pub enum Preview {
 }
 
 /// The state of a transaction (a refund, payment or order) a message is about.
-/// A missing state is `Unclear`, which keeps the message out (#13772).
+/// A missing state is `Unclear`. Only `NotMentioned` lets a message into an
+/// archive proposal (#13772).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Transaction {
     /// Code found no transaction in the message.
     NotMentioned,
-    /// The message states plainly that it finished.
-    Settled,
     /// The message says it is not finished.
     Unresolved,
+    /// The message names one, whatever it says of it.
     #[default]
     Unclear,
 }
@@ -230,24 +230,18 @@ impl Decision {
 /// `None` when no transaction holds it.
 ///
 /// Why: #13772 — an unconfirmed refund never enters an archive proposal, and
-/// an unclear state counts as unresolved. A message already kept for a known
-/// action or importance keeps that reason in place of an unclear state.
+/// an unclear state counts as unresolved.
 /// Test: `crate::ask::tests::archive_transaction_tests::an_open_or_unclear_transaction_is_never_proposed`.
 pub fn transaction_refusal(facts: &MessageFacts) -> Option<&'static str> {
     match facts.transaction {
-        Transaction::NotMentioned | Transaction::Settled => None,
+        Transaction::NotMentioned => None,
         Transaction::Unresolved => Some(
             "it was kept back because it is about a transaction that is not finished, \
              such as an unconfirmed refund",
         ),
-        // #13772: still refused, by the action or importance itself.
-        Transaction::Unclear if facts.action == Signal::Yes || facts.important == Signal::Yes => {
-            None
+        Transaction::Unclear => {
+            Some("it was kept back because it may be about a transaction and its state is unclear")
         }
-        Transaction::Unclear => Some(
-            "it was kept back because it mentions a transaction and the message does not \
-             show clearly that it is finished",
-        ),
     }
 }
 
@@ -256,10 +250,10 @@ pub fn transaction_refusal(facts: &MessageFacts) -> Option<&'static str> {
 /// Why: #13772 — one pure rule, so no prompt text can archive an important
 /// message.
 /// What: in order: an incomplete or missing preview gives `Review`; an
-/// unresolved transaction gives `Keep` and an unclear one `Review`; an action
-/// or important information gives `Keep`; an unknown action or importance
-/// gives `Review`; a basis made only of guesses (or none) gives `Review`.
-/// Only what is left is `ArchiveEligible`.
+/// unresolved transaction gives `Keep` and an unclear one `Review`, or `Keep`
+/// beside an action or important information, which alone give `Keep` too; an
+/// unknown action or importance gives `Review`; a basis made only of guesses
+/// (or none) gives `Review`. Only what is left is `ArchiveEligible`.
 /// Test: `crate::ask::tests::archive_eligibility_tests::the_four_cases_and_each_failing_condition`.
 pub fn archive_eligibility(facts: &MessageFacts) -> Decision {
     match facts.preview {
@@ -268,9 +262,15 @@ pub fn archive_eligibility(facts: &MessageFacts) -> Decision {
         Preview::Complete => {}
     }
     if let Some(reason) = transaction_refusal(facts) {
-        return match facts.transaction {
-            Transaction::Unresolved => Decision::Keep(reason),
-            _ => Decision::Review(reason),
+        // #13772: a known action or importance still keeps it; the reason
+        // names the transaction.
+        let keep = facts.transaction == Transaction::Unresolved
+            || facts.action == Signal::Yes
+            || facts.important == Signal::Yes;
+        return if keep {
+            Decision::Keep(reason)
+        } else {
+            Decision::Review(reason)
         };
     }
     if facts.action == Signal::Yes {
@@ -377,8 +377,8 @@ pub enum ArchivePath {
     /// A complete preview with no known action or importance, but not
     /// eligible: only a single-message manual review (#13772 Review path).
     ManualReview,
-    /// Cut off, missing, important or action mail, or mail about a
-    /// transaction not shown to be finished: never proposed.
+    /// Cut off, missing, important or action mail, or mail that names a
+    /// transaction: never proposed.
     Refused,
 }
 

@@ -86,7 +86,7 @@ pub(super) fn signature_due() -> ProviderMessage {
     ProviderMessage {
         label_ids: labels(&["INBOX"]),
         headers: headers(&[("From", "legal@partner.example.org")]),
-        preview: "Please sign the renewal; signature due Friday.".into(),
+        preview: "Please sign the agreement; signature due Friday.".into(),
         preview_complete: true,
         other_text: Some(String::new()),
     }

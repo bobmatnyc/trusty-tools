@@ -193,18 +193,15 @@ pub fn build_facts(msg: &ProviderMessage) -> BuiltFacts {
     let mut prov = Vec::new();
     let mut push = |fact: Fact, field: String| prov.push(Provenance { fact, field });
     // #13772: a repeated header is read in full, not only its first value.
-    let every = |name: &str| -> Vec<&str> {
-        msg.headers
-            .iter()
-            .filter(|(n, _)| n.eq_ignore_ascii_case(name))
-            .map(|(_, v)| v.as_str())
-            .collect()
-    };
-    let senders = every("From");
-    let mut texts = every("Subject");
+    let mut texts: Vec<&str> = msg
+        .headers
+        .iter()
+        .filter(|(n, _)| n.eq_ignore_ascii_case("From") || n.eq_ignore_ascii_case("Subject"))
+        .map(|(_, v)| v.as_str())
+        .collect();
     texts.push(&msg.preview);
     texts.extend(msg.other_text.as_deref());
-    let size: usize = senders.iter().chain(&texts).map(|t| t.len()).sum();
+    let size: usize = texts.iter().map(|t| t.len()).sum();
     let over_cap = msg.other_text.is_none() || size > TEXT_CAP;
     let preview = if over_cap {
         // #13772: the unclear transaction below refuses the message, so the
@@ -261,7 +258,7 @@ pub fn build_facts(msg: &ProviderMessage) -> BuiltFacts {
     let (mut transaction, phrase) = if over_cap {
         (Transaction::Unclear, None)
     } else {
-        transaction_of(&senders, &texts)
+        transaction_of(&texts)
     };
     if let Some(p) = phrase {
         push(Fact::Transaction, format!("text:phrase:{p}"));

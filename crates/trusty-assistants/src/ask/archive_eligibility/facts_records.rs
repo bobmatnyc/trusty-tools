@@ -293,7 +293,7 @@ pub async fn recheck_approved(
         };
         let facts = build_facts(&msg).facts;
         // #13772: before the digest, so the owner reads this reason for a
-        // message whose transaction reopened since the proposal.
+        // message that names a transaction since the proposal.
         if facts.preview == Preview::Complete
             && let Some(reason) = transaction_refusal(&facts)
         {

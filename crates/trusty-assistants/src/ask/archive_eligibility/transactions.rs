@@ -1,35 +1,29 @@
-//! What code can tell about a transaction in one message (#13772).
+//! Whether a message names a transaction, and whether it is open (#13772).
 //!
 //! Why: #13772 — mail about an unresolved transaction, such as an unconfirmed
 //! refund, never enters an archive proposal, and mail whose transaction state
-//! is unclear stays out too.
-//! What: [`transaction_of`] reads the sender, subject and every text body.
-//! A transaction word makes the message `Unclear` by default, or `Unresolved`
-//! beside open wording ([`OPEN_PHRASES`]). Only positive evidence clears it:
-//! every kind of transaction it names ([`PARTS`]) has its own finished
-//! statement, every sentence naming one is a plain statement
-//! ([`plain_statement`]), and it shows one amount, order and invoice at most. A refund, credit,
-//! renewal, booking or deposit has no such statement, so it always stays out.
-//! Known misses: a transaction named by no listed word, languages other than
-//! English (bar the refund words), look-alike letters, images and
-//! attachments, a sentence that reopens a settled one without a listed word,
-//! and a sender's false statement. Known over-keeping: most promotions that
-//! name an order, a price or a delivery, and most real receipts, because a
-//! shop name in the sentence is not a known word; a message with only an HTML
-//! body is read with its markup too, so it never counts as settled.
-//! Cost: every pass is linear in the text; `build_facts` scans no text over
+//! is unclear stays out too. Prose cannot prove a transaction finished: a
+//! later sentence can reopen it in words no list holds.
+//! What: [`transaction_of`] reads the sender, subject and every text body. A
+//! listed word makes the message `Unclear`, or `Unresolved` beside open
+//! wording ([`OPEN_PHRASES`]); nothing in the message clears it.
+//! Cost: mail with a listed transaction word is never proposed, settled receipts included.
+//! Limits: a transaction named by no listed word, languages other than
+//! English (bar the refund words), look-alike letters, images and attachments
+//! are not seen. A body that is only HTML is read with its markup too, so a
+//! listed word there keeps the message back.
+//! Every pass is linear in the text; `build_facts` scans no text over
 //! `TEXT_CAP` and calls it `Unclear`.
 //! Test: `crate::ask::tests::archive_transaction_tests` — the whole module.
 
 use super::Transaction;
 
-/// Money owed back or contested, matched inside words. Never `Settled`.
+/// Money owed back or contested, matched anywhere, also inside a word.
 const CLAIM_TERMS: &[&str] = &[
     "refund",
     "reimburs",
     "chargeback",
     "charge back",
-    "charge-back",
     "disput",
     "rembours",
     "reembols",
@@ -37,99 +31,56 @@ const CLAIM_TERMS: &[&str] = &[
     "erstattung",
 ];
 
-/// One kind of transaction: the words that name it and the statements that
-/// say it finished. A statement about one part never settles another.
-struct Part {
-    /// Matched at the start of a word (`charg` in `charged`).
-    stems: &'static [&'static str],
-    /// Matched as whole words, with or without a plural `s`.
-    words: &'static [&'static str],
-    /// Empty when no wording proves it finished.
-    settled: &'static [&'static str],
-}
+/// Transaction words matched at the start of a word (`charg` in `charged`).
+const STEMS: &[&str] = &[
+    "pay",
+    "paid",
+    "unpaid",
+    "prepaid",
+    "repay",
+    "autopay",
+    "invoic",
+    "charg",
+    "billed",
+    "billing",
+    "receipt",
+    "transaction",
+    "debit",
+    "order",
+    "preorder",
+    "reorder",
+    "backorder",
+    "purchas",
+    "deliver",
+    "shipp",
+    "shipment",
+    "dispatch",
+    "parcel",
+    "transfer",
+    "credit",
+    "renew",
+    "subscription",
+    "booking",
+    "booked",
+    "reserv",
+    "return",
+    "claim",
+    "deposit",
+    "withdraw",
+    "payout",
+    "rebate",
+    "cashback",
+    "compensat",
+    "installment",
+    "instalment",
+    "donat",
+];
 
-/// The transaction kinds; the last one is never `Settled`.
-const PARTS: &[Part] = &[
-    // Money the owner pays.
-    Part {
-        stems: &[
-            "pay",
-            "paid",
-            "unpaid",
-            "prepaid",
-            "repay",
-            "invoic",
-            "charg",
-            "billed",
-            "billing",
-            "receipt",
-            "transaction",
-            "debit",
-        ],
-        words: &[
-            "bill", "card", "amount", "fee", "money", "fund", "balance", "$", "€", "£", "usd",
-            "eur", "gbp",
-        ],
-        settled: &[
-            "payment received",
-            "payment was received",
-            "payment has been received",
-            "received your payment",
-            "payment successful",
-            "payment was successful",
-            "payment complete",
-            "payment completed",
-            "paid in full",
-            "has been paid",
-            "was paid",
-            "successfully paid",
-            "successfully charged",
-            "transaction complete",
-            "transaction completed",
-            "transaction was successful",
-        ],
-    },
-    // Goods on their way to the owner.
-    Part {
-        stems: &[
-            "order", "preorder", "reorder", "purchas", "deliver", "shipp", "shipment", "dispatch",
-            "parcel",
-        ],
-        words: &["ship", "package", "bought"],
-        settled: &[
-            "order delivered",
-            "order was delivered",
-            "order has been delivered",
-        ],
-    },
-    Part {
-        stems: &["transfer"],
-        words: &[],
-        settled: &["transfer complete", "transfer completed"],
-    },
-    Part {
-        stems: &[
-            "credit",
-            "renew",
-            "subscription",
-            "booking",
-            "booked",
-            "reserv",
-            "return",
-            "claim",
-            "deposit",
-            "withdraw",
-            "payout",
-            "rebate",
-            "cashback",
-            "compensat",
-            "installment",
-            "instalment",
-            "donat",
-        ],
-        words: &["owe", "owed", "owing", "loan", "mortgage", "salary", "cash"],
-        settled: &[],
-    },
+/// Transaction words matched whole, with or without a plural `s`.
+const WORDS: &[&str] = &[
+    "bill", "card", "amount", "fee", "money", "fund", "balance", "$", "€", "£", "usd", "eur",
+    "gbp", "ship", "package", "bought", "owe", "owed", "owing", "loan", "mortgage", "rent",
+    "salary", "cash",
 ];
 
 /// Wording that says something is not finished.
@@ -188,61 +139,6 @@ const OPEN_PHRASES: &[&str] = &[
     "estimated delivery",
 ];
 
-/// The signs an amount follows.
-const CURRENCY: &[&str] = &["$", "€", "£"];
-
-/// The only words a sentence about a settled transaction may hold. Any other
-/// word (`if`, `rejected`, `second`, a name) leaves the state unclear.
-const PLAIN_WORDS: &[&str] = &[
-    "a",
-    "an",
-    "the",
-    "your",
-    "you",
-    "we",
-    "us",
-    "our",
-    "is",
-    "was",
-    "has",
-    "have",
-    "been",
-    "in",
-    "on",
-    "for",
-    "with",
-    "by",
-    "and",
-    "thank",
-    "thanks",
-    "number",
-    "reference",
-    "date",
-    "total",
-    "amount",
-    "usd",
-    "eur",
-    "gbp",
-    "card",
-    "bill",
-    "invoice",
-    "receipt",
-    "payment",
-    "transaction",
-    "transfer",
-    "order",
-    "purchase",
-    "paid",
-    "charged",
-    "received",
-    "delivered",
-    "complete",
-    "completed",
-    "successful",
-    "successfully",
-    "full",
-];
-
 /// Whether `c` shows nothing, so it must not split a word past the rule.
 fn invisible(c: char) -> bool {
     matches!(
@@ -298,107 +194,32 @@ fn first_of(text: &str, phrases: &[&'static str]) -> Option<&'static str> {
     phrases.iter().copied().find(|p| has_words(text, p))
 }
 
-impl Part {
-    /// The first word of this part that `text` holds.
-    fn term_in(&self, text: &str) -> Option<&'static str> {
-        let starts = |stem: &str| {
-            text.match_indices(stem)
-                .any(|(at, _)| !wordy(text[..at].chars().next_back()))
-        };
-        self.stems
-            .iter()
-            .copied()
-            .find(|stem| starts(stem))
-            .or_else(|| first_of(text, self.words))
-    }
+/// The first listed transaction word in the folded `text`.
+fn term_in(text: &str) -> Option<&'static str> {
+    let starts = |stem: &str| {
+        text.match_indices(stem)
+            .any(|(at, _)| !wordy(text[..at].chars().next_back()))
+    };
+    let claim = CLAIM_TERMS.iter().copied().find(|t| text.contains(t));
+    claim
+        .or_else(|| STEMS.iter().copied().find(|stem| starts(stem)))
+        .or_else(|| first_of(text, WORDS))
 }
 
-/// The sentences of the folded `text`.
-fn sentences(text: &str) -> Vec<&str> {
-    let mut start = 0;
-    let mut found = Vec::new();
-    for (at, c) in text.char_indices() {
-        let next = at + c.len_utf8();
-        // A stop inside an amount (`$40.00`) does not end a sentence.
-        let ends = text[next..].chars().next().is_none_or(|n| n == ' ');
-        if matches!(c, '.' | '!' | '?') && ends {
-            found.push(&text[start..next]);
-            start = next;
-        }
-    }
-    found.push(&text[start..]);
-    found
-}
-
-/// Whether `sentence` is no question and holds only [`PLAIN_WORDS`] and
-/// numbers.
-fn plain_statement(sentence: &str) -> bool {
-    !sentence.ends_with('?')
-        && sentence
-            .split(|c: char| !c.is_alphanumeric() && c != '\'')
-            .all(|w| w.chars().all(|c| c.is_ascii_digit()) || PLAIN_WORDS.contains(&w))
-}
-
-/// Whether `text` shows two different numbers after `markers`: two amounts,
-/// or two orders of which only one may be finished.
-fn numbers_differ(text: &str, markers: &[&str]) -> bool {
-    let mut first: Option<&str> = None;
-    for marker in markers {
-        for (at, _) in text.match_indices(marker) {
-            let rest = text[at + marker.len()..].trim_start_matches([' ', '#']);
-            let rest = rest.strip_prefix("number ").unwrap_or(rest);
-            let end = rest
-                .find(|c: char| !c.is_ascii_digit() && !matches!(c, '.' | ','))
-                .unwrap_or(rest.len());
-            let number = rest[..end].trim_end_matches(['.', ',']);
-            if !number.is_empty() && *first.get_or_insert(number) != number {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-/// The transaction state of a message, with the phrase it rests on. `senders`
-/// may name a transaction but never settle one; `texts` may do both.
+/// The transaction state `texts` give, with the phrase it rests on.
 ///
 /// Why: #13772 — the one rule, so propose, manual review and recheck agree.
 /// What: see the module header.
-/// Test: `crate::ask::tests::archive_transaction_tests::the_state_comes_from_open_and_settled_wording`,
-/// `crate::ask::tests::archive_transaction_tests::a_transaction_without_settled_evidence_stays_out`.
-pub(super) fn transaction_of(
-    senders: &[&str],
-    texts: &[&str],
-) -> (Transaction, Option<&'static str>) {
-    let stated = folded(&texts.join(" . "));
-    let text = format!("{} . {stated}", folded(&senders.join(" . ")));
-    let claim = CLAIM_TERMS.iter().copied().find(|t| text.contains(t));
-    let named: Vec<(&Part, &'static str)> = PARTS
-        .iter()
-        .filter_map(|part| part.term_in(&text).map(|term| (part, term)))
-        .collect();
-    let Some(term) = claim.or_else(|| named.first().map(|(_, term)| *term)) else {
+/// Test: `crate::ask::tests::archive_transaction_tests::the_state_comes_from_listed_and_open_wording`,
+/// `crate::ask::tests::archive_transaction_tests::mail_with_a_transaction_word_stays_out_on_every_route`.
+pub(super) fn transaction_of(texts: &[&str]) -> (Transaction, Option<&'static str>) {
+    let text = folded(&texts.join(" . "));
+    let Some(term) = term_in(&text) else {
         return (Transaction::NotMentioned, None);
     };
-    if let Some(open) = first_of(&text, OPEN_PHRASES) {
-        return (Transaction::Unresolved, Some(open));
-    }
-    // #13772: unclear unless every part named has its own settled evidence.
-    let settled = claim.is_none()
-        && named
-            .iter()
-            .all(|(part, _)| first_of(&stated, part.settled).is_some())
-        && ![CURRENCY, &["order"], &["invoice"]]
-            .iter()
-            .any(|markers| numbers_differ(&stated, markers))
-        && sentences(&stated)
-            .into_iter()
-            .filter(|s| PARTS.iter().any(|part| part.term_in(s).is_some()))
-            .all(plain_statement);
-    if settled {
-        (Transaction::Settled, Some(term))
-    } else {
-        (Transaction::Unclear, Some(term))
+    match first_of(&text, OPEN_PHRASES) {
+        Some(open) => (Transaction::Unresolved, Some(open)),
+        None => (Transaction::Unclear, Some(term)),
     }
 }
 
