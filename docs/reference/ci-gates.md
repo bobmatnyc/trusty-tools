@@ -54,8 +54,9 @@ main). `scripts/ci-gate-selftest.sh` holds that table equal to the job's
 red on a failed or cancelled need, a failed `changes` classifier, a job
 missing from `needs:`, or a skip the classifier did not order. It also
 covers `Rust tests (pre-publish gate)` (job `test`, #10631), which runs only
-off `pull_request`: its skip passes on a `pull_request` and fails on any other
-event, an unset one included. `test` stays out of the required list.
+nightly and on a `workflow_dispatch` (#14170): its skip passes on a
+`pull_request`, a `merge_group` and a `push`, and fails on any other event, an
+unset one included. `test` stays out of the required list.
 
 - **Why the covered jobs live in `ci.yml`.** `needs:` cannot name a job in
   another workflow file, so #8378 moved the teardown guard, the tmux gate, the
@@ -186,11 +187,20 @@ costly steps, so the `paths:` filters are gone; adding `Website content corpus`
 to `required_status_checks.contexts` is a branch-protection decision, made by
 hand, not by this change.
 
-## The pre-publish shards do not run on a PR
+## The pre-publish shards do not run on a PR or a push to `main`
 
 🔴 **`Rust tests (pre-publish gate)` — the eight shards — does not run on pull
-requests.** Not required, skipped outright on a PR; runs on push to `main` and
-`workflow_dispatch`. Do not wait for it.
+requests, nor on a push to `main` (#14170).** Not required, skipped outright on
+both; runs nightly on `main` at 08:17 UTC and on `workflow_dispatch`. Do not wait
+for it. A green push run is therefore no proof that the workspace tests pass: a
+release commit needs a dispatched run
+([release-workflow.md, step 4a](release-workflow.md#release-steps)).
+
+🟡 **The nightly run writes the caches the PR legs restore.** `test-shard` on
+`main` is the only writer of the `test` cargo cache, so it is refreshed nightly
+or by a dispatch on `main`. After a `Cargo.lock` or stable-toolchain change, or
+an eviction, PR legs compile the difference until then. A dispatch on `main`
+refreshes it at once.
 
 🔴 **Those shards run `cargo nextest`, which gives every test its own PROCESS,
 so `#[serial_test::serial]` serializes nothing there (#4162).** The `$HOME`
@@ -202,7 +212,7 @@ processes (a fixed path, a fixed port, one real file): use
 Measurements: [test-ladder-baseline.md](test-ladder-baseline.md).
 
 🟡 A PR proves every test target COMPILES, and executes the tests of the crates
-it affects (next section); the full workspace suite defers to `main`, so run
+it affects (next section); the full workspace suite defers to the nightly run, so run
 the ladder rung your change earns before merging. Full suite on a branch:
 Actions → CI → "Run workflow".
 
@@ -252,8 +262,8 @@ above.
   `crates/trusty-common/src/launchd_labels/tests.rs`, which
   `codesign_scripts_name_identifiers_by_convention` reads; change the two
   together.
-- **Nothing to test still reports.** A docs-only PR, a push to `main` and a
-  `workflow_dispatch` plan zero crates. The matrix is skipped, and the roll-up
+- **Nothing to test still reports.** A docs-only PR, a push to `main`, the
+  nightly run and a `workflow_dispatch` plan zero crates. The matrix is skipped, and the roll-up
   job, named exactly `Rust tests (affected crates)`, reports success with a
   "no affected crates" line. The roll-up reads the plan's result, never the
   skipped matrix, so a failed plan turns it red.
@@ -272,12 +282,16 @@ above.
   `[package.metadata.trusty-test-coverage]`, one after another, with `CI`
   unset so `update::tests::cache_fresh_returns_some_when_newer` runs too. The
   job always reports; when the plan did not select trusty-common its steps
-  no-op. A push or dispatch run always runs the lanes. `CI gate` covers it.
+  no-op. A nightly or dispatch run always runs the lanes, and so does a push
+  that is not docs-only. `CI gate` covers it.
 
 ## A red `main` files an issue
 
 🟡 `ci.yml`'s `notify-main-failure` opens or comments on the
-`ci-red-main`-labelled tracking issue, then fails the run. A `needs:` list cannot
+`ci-red-main`-labelled tracking issue, then fails the run. It runs on a push to
+`main` and on the nightly run (#14170), and names which one was red. No run
+closes the issue: a green push does not clear a red nightly. The branch badge and
+"latest run on main" do show only the newest run, so read the issue. A `needs:` list cannot
 cross workflow files, so every OTHER push-to-main workflow is watched by
 `red-main-notify.yml` over `workflow_run` instead (#5657). Adding a push-to-main
 workflow means adding its `name:` to that list —
