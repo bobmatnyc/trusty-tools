@@ -587,12 +587,14 @@ pub(super) async fn restore_indexes(
 /// bug.
 /// What: runs `restore_one_index_bounded` and hands the entry plus its typed
 /// outcome to `ColdIndexStore::park_if_parkable`, which owns the decision — this
-/// function no longer has a branch to get wrong. Returns the outcome for the
-/// caller's tally.
+/// function no longer has a branch to get wrong. #13752: an index deleted since
+/// the restore started is not parked. Returns the outcome for the caller's
+/// tally.
 /// Test: `only_timed_out_is_parkable` (the predicate) and
 /// `panicked_restore_is_not_parked_in_cold_store` /
 /// `timed_out_entry_is_parked_in_cold_store` (the effect) in
-/// `service::server::tests_4087`.
+/// `service::server::tests_4087`;
+/// `an_index_deleted_during_a_timed_out_boot_restore_is_not_parked`.
 async fn restore_eager_entry(
     state: &SearchAppState,
     embedder: &Arc<dyn crate::core::Embedder>,
@@ -603,18 +605,22 @@ async fn restore_eager_entry(
     let e = Arc::clone(embedder);
     // Keep a copy so a TIMED-OUT restore can be parked cold rather than dropped.
     let parked = entry.clone();
+    let id = crate::core::registry::IndexId::new(entry.id.clone());
+    let watch = crate::service::lazy_restore::DeleteWatch::start(&id);
     // #12810: mark the restore in flight until it really ends. A query in the
     // meantime answers `index_loading`, not `unknown index`, and after a
     // timeout park the lazy path starts no second restore on the same corpus.
-    let in_flight = state
-        .cold_store
-        .begin_restore(&crate::core::registry::IndexId::new(entry.id.clone()));
+    let in_flight = state.cold_store.begin_restore(&id);
     let outcome = restore_one_index_bounded(entry, move |en| async move {
         let _in_flight = in_flight;
         restore_one_index(&s, &e, en, relocation).await;
     })
     .await;
-    state.cold_store.park_if_parkable(parked, outcome);
+    if outcome.is_parkable() {
+        if let Some(_no_delete) = watch.hold_unless_deleted().await {
+            state.cold_store.park_if_parkable(parked, outcome);
+        }
+    }
     outcome
 }
 

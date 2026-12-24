@@ -5,9 +5,11 @@ Fixed
   is needed. This covers an index loaded on first request after it was parked
   cold (age gate, residency cap, idle park), and an index whose boot restore
   outlasted its deadline and finished in the background. While the chain
-  runs, requests for the index answer the existing retryable
-  `503 index_loading`. Once the index serves, the chain holds nothing, so a
+  runs, queries for the index answer the existing retryable
+  `503 index_loading`, status answers `503 index_not_resident`, and a config
+  PATCH answers `404`. Once the index serves, the chain holds nothing, so a
   config PATCH right after the load is accepted. A failed chain is reported
-  as `migration_error` with status `degraded`, as at boot; a chain stopped by
-  a delete registers nothing. `TRUSTY_DISABLE_MIGRATIONS=1` skips it, as at
+  as `migration_error` with status `degraded`, as at boot. An index deleted
+  while it loads stays deleted: it is not registered, not parked cold, and
+  its files are not written back. `TRUSTY_DISABLE_MIGRATIONS=1` skips it, as at
   boot (Refs #13752).
