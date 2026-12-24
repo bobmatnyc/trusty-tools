@@ -28,7 +28,7 @@ use std::time::Duration;
 
 use cycle_support::TestResult;
 use factory_live_support::{NOW, json_at, step, tmux, world};
-use python_gate::{Tally, assert_gate_names, skip};
+use python_gate::{Tally, assert_gate_names, expect_exit, skip};
 use serde_json::json;
 use trusty_architect::poller::steps::scripts::{ChildOutput, Subprocess};
 
@@ -137,10 +137,11 @@ fn python_and_the_live_factory_step_share_a_store_copy() -> TestResult {
         gate.wait();
         let got = step(root, &NoChild, &tmux(), NOW)?;
         let out = python.join().map_err(|_| "python thread")??;
-        assert!(
-            out.status.success(),
-            "python update: {}",
-            String::from_utf8_lossy(&out.stderr)
+        expect_exit(
+            &format!("python update {n}"),
+            out.status.code(),
+            &String::from_utf8_lossy(&out.stderr),
+            &[0],
         );
         let doc = json_at(root, ITEM)?;
         assert_eq!(doc["detail"], format!("note {n}"), "Python's field is kept");

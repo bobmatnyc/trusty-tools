@@ -23,7 +23,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use python_gate::{Tally, assert_gate_names, skip};
+use python_gate::{Tally, assert_gate_names, expect_exit, skip};
 use serde_json::{Value, json};
 use trusty_architect::ledger::fresh::{Verdict, fresh, ready, state_dir};
 
@@ -45,13 +45,13 @@ fn datg_py() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../python/trusty-architect/scripts/datg.py")
 }
 
-/// `datg.py --state-dir <dir> <verb>`: (exit code, stdout), or `None` without python3.
-fn python(dir: &Path, verb: &str) -> Option<(i32, String)> {
-    python_at(&datg_py(), dir, verb)
+/// The stdout of `datg.py --state-dir <dir> <verb>`, which must exit `want`; `None` without python3.
+fn python(name: &str, dir: &Path, verb: &str, want: i32) -> Option<String> {
+    python_at(&datg_py(), name, dir, verb, want)
 }
 
 /// [`python`] against the script at `script`.
-fn python_at(script: &Path, dir: &Path, verb: &str) -> Option<(i32, String)> {
+fn python_at(script: &Path, name: &str, dir: &Path, verb: &str, want: i32) -> Option<String> {
     if !script.is_file() {
         skip(&format!("{} is missing", script.display()));
     }
@@ -63,11 +63,17 @@ fn python_at(script: &Path, dir: &Path, verb: &str) -> Option<(i32, String)> {
         .arg(dir)
         .arg(verb)
         .output();
-    let Some((code, out)) = out.ok().and_then(|o| Some((o.status.code()?, o))) else {
+    let Ok(out) = out else {
         skip("python3 does not run");
         return None;
     };
-    Some((code, String::from_utf8_lossy(&out.stdout).trim().to_owned()))
+    expect_exit(
+        &format!("{name}: {verb} by {}", script.display()),
+        out.status.code(),
+        &String::from_utf8_lossy(&out.stderr),
+        &[want],
+    );
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
 /// Copies fixture `store` into `root/<name>` and returns it.
@@ -154,16 +160,15 @@ fn rust_verdict_equals_datg_py_on_every_case() -> R {
         let r = ready(&dir, None, None, 0.0);
         assert_eq!(f.code, want_fresh, "{name}: fresh {f:?}");
         assert_eq!(r.code, want_ready, "{name}: ready {r:?}");
-        if let Some((code, line)) = python(&dir, "fresh") {
+        // Python must exit with Rust's code.
+        if let Some(line) = python(&name, &dir, "fresh", f.code) {
             ran_python = true;
-            assert_eq!(code, f.code, "{name}: fresh vs datg.py");
             // A code-2 line carries the JSON parser's own error text.
-            if code != 2 {
+            if f.code != 2 {
                 assert_eq!(line, f.reasons[0], "{name}: fresh line vs datg.py");
             }
             tally.add("datg.py fresh", 1);
-            let (pcode, _) = python(&dir, "ready").ok_or("python ready")?;
-            assert_eq!(pcode, r.code, "{name}: ready vs datg.py");
+            python(&name, &dir, "ready", r.code).ok_or("python ready")?;
             tally.add("datg.py ready", 1);
         }
     }
@@ -304,8 +309,7 @@ fn gap_parity(tally: &mut Tally, name: &str, dir: &Path, f: &Verdict) {
     let Some(script) = post_drift_datg_py() else {
         return;
     };
-    if let Some((code, line)) = python_at(&script, dir, "fresh") {
-        assert_eq!(code, f.code, "{name}: fresh vs {}", script.display());
+    if let Some(line) = python_at(&script, name, dir, "fresh", f.code) {
         assert_eq!(line, f.reasons[0], "{name}: fresh line vs datg.py");
         tally.add(GAP_WRITER, 1);
     }

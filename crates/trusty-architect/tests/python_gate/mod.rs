@@ -4,7 +4,8 @@
 //! script or a variable is missing, so a run that compared nothing was green.
 //! What: with [`GATE`] set, [`skip`] panics naming the missing input and
 //! [`Tally::finish`] prints each writer's compared cases and panics on a zero.
-//! Without it both do nothing. Each test binary uses a subset, so unused items
+//! Without it both do nothing. [`expect_exit`] fails on a Python exit the test
+//! does not expect, in every run. Each test binary uses a subset, so unused items
 //! are allowed here.
 //! Test: `tests/python_gate_rules.rs` and the `the_gate_names_*` tests of the
 //! four parity binaries.
@@ -29,6 +30,22 @@ pub fn skip(missing: &str) {
     assert!(
         !gate_on(),
         "parity gate: {missing}; nothing was compared against Python"
+    );
+}
+
+/// Fails unless Python ended as the test expects; call it before comparing any output.
+///
+/// Why: a Python that crashed prints no stdout, and the comparison then shows only `py: None`.
+/// What: panics with the exit code (`None`: ended by a signal) and stderr when `code` is not in
+/// `want`, and on a traceback or an argparse usage error, whose codes 1 and 2 a refusal also uses.
+/// Test: `an_unexpected_python_exit_shows_its_code_and_stderr`,
+/// `a_python_crash_is_never_an_expected_refusal`, `an_expected_refusal_passes`.
+pub fn expect_exit(label: &str, code: Option<i32>, stderr: &str, want: &[i32]) {
+    let crashed =
+        stderr.contains("Traceback (most recent call last)") || stderr.starts_with("usage: ");
+    assert!(
+        !crashed && code.is_some_and(|c| want.contains(&c)),
+        "{label}: python ended with exit code {code:?}, expected one of {want:?}; its stderr:\n{stderr}"
     );
 }
 

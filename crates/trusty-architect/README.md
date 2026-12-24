@@ -58,7 +58,8 @@ row in `tests/fixtures/sources.json`: its Python commit, or `unknown`.
 
 Some parity tests run a real Python and skip without it. With
 `ARCHITECT_PARITY_GATE=1` a skip fails and names what is missing, and each test
-prints `PARITY GATE <test> <writer>: <n> cases compared`; zero fails. The gate
+prints `PARITY GATE <test> <writer>: <n> cases compared`; zero fails. A Python
+that exits with a code the test does not expect fails with its code and stderr. The gate
 uses made-up ledgers only. It needs `python3`, `ARCHITECT_SCRIPTS` (a
 `scripts/` directory with `datg.py` and `ilio.py`) for `il_parity`, and
 `TRUSTY_ARCHITECT_DATG_PY` (a `datg.py` with the act-gap rule) for

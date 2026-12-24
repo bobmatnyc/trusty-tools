@@ -25,7 +25,7 @@ use std::sync::{Arc, Barrier};
 use std::thread;
 
 use live_views_support::{live, options, serve_tree, sources};
-use python_gate::{Tally, assert_gate_names, skip};
+use python_gate::{Tally, assert_gate_names, expect_exit, skip};
 use serde_json::{Value, json};
 use trusty_architect::dashboard::serve::{DashRequest, Dashboard, Views};
 
@@ -166,10 +166,11 @@ fn pass_creates(scripts: &Path, store: &Path, dash: &Arc<Dashboard>, token: &str
                 &store,
                 &["set", COLL, &id, "--json", &data, "--if-version", "0"],
             );
-            assert!(
-                out.status.success(),
-                "python create {id}: {}",
-                String::from_utf8_lossy(&out.stderr)
+            expect_exit(
+                &format!("python create {id}"),
+                out.status.code(),
+                &String::from_utf8_lossy(&out.stderr),
+                &[0],
             );
         }));
     }
@@ -184,10 +185,11 @@ fn pass_creates(scripts: &Path, store: &Path, dash: &Arc<Dashboard>, token: &str
         assert_eq!(version(dash, token, id), 1, "rust reader sees {id}");
     }
     let out = py(scripts, store, &["list", COLL]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    expect_exit(
+        "python list",
+        out.status.code(),
+        &String::from_utf8_lossy(&out.stderr),
+        &[0],
     );
     let listed: Value = serde_json::from_slice(&out.stdout).expect("python list is JSON");
     let seen: Vec<&str> = listed
@@ -241,11 +243,9 @@ fn round(scripts: &Path, store: &Path, dash: &Arc<Dashboard>, token: &str, v: u6
                 ],
             );
             let code = out.status.code();
-            assert!(
-                code == Some(0) || code == Some(3),
-                "python update: {code:?} {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
+            // 3 is the version conflict of a lost race.
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            expect_exit("python update", code, &stderr, &[0, 3]);
             code == Some(0)
         }));
     }

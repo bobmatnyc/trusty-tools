@@ -2,7 +2,8 @@
 //!
 //! Why: a gate run that compared nothing for a writer must fail, and a stored
 //! recording of Python output is evidence only when it names its Python commit.
-//! What: the zero rule of [`python_gate::Tally`], and the source of every
+//! What: the zero rule of [`python_gate::Tally`], the exit rule of
+//! [`python_gate::expect_exit`], and the source of every
 //! `.json` and `.jsonl` file under `tests/fixtures`: a `source` or
 //! `bundled_source` record in the file, or a row of `fixtures/sources.json`.
 //! A row's `commit` is a commit id, `unknown`, or `input` for a file that is
@@ -14,7 +15,7 @@ mod python_gate;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use python_gate::Tally;
+use python_gate::{Tally, expect_exit};
 use serde_json::Value;
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -33,6 +34,40 @@ fn a_run_with_a_case_per_writer_passes() {
     tally.add("datg.py", 3);
     tally.add("ilio.py", 1);
     tally.require_every_writer();
+}
+
+/// The message holds the label, the code and all of stderr.
+#[test]
+#[should_panic(
+    expected = "digest: python ended with exit code Some(1), expected one of [0]; its stderr:\nboom"
+)]
+fn an_unexpected_python_exit_shows_its_code_and_stderr() {
+    expect_exit("digest", Some(1), "boom", &[0]);
+}
+
+/// A crash exits 1 and a usage error 2, the codes of a refusal; neither passes as one.
+#[test]
+fn a_python_crash_is_never_an_expected_refusal() {
+    for (code, stderr) in [
+        (
+            Some(1),
+            "Traceback (most recent call last):\nAttributeError: x\n",
+        ),
+        (
+            Some(2),
+            "usage: datg.py [-h]\ndatg.py: error: invalid choice\n",
+        ),
+        (None, ""),
+    ] {
+        let ran = std::panic::catch_unwind(|| expect_exit("refusal", code, stderr, &[1, 2]));
+        assert!(ran.is_err(), "{code:?} {stderr:?} passed");
+    }
+}
+
+#[test]
+fn an_expected_refusal_passes() {
+    expect_exit("refusal", Some(1), "datg: no such task\n", &[1]);
+    expect_exit("conflict", Some(3), "", &[0, 3]);
 }
 
 fn fixtures() -> PathBuf {
