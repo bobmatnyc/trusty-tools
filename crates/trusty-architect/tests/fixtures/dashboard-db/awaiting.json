@@ -1,0 +1,163 @@
+{
+ "stale": {
+  "dashboard-db": [
+   "footer-config-bad.json",
+   "footer-json.json",
+   "footer-linked.json",
+   "footer-rc-env.json",
+   "footer-rc-off.json",
+   "footer-reminders.json",
+   "footer-reminders-absent.json",
+   "footer-reminders-failed.json",
+   "footer-reminders-json.json",
+   "footer-reminders-none.json",
+   "footer-tailnet.json",
+   "footer-unlinked.json",
+   "jsonl-summary.json",
+   "jsonl-tally.json",
+   "summary.json",
+   "tally-json.json",
+   "tally-text.json"
+  ],
+  "dashboard_derive": [
+   "predicates.json"
+  ]
+ },
+ "new": [
+  {
+   "name": "create-d-brief-pending.json",
+   "base": "create-d-short.json",
+   "argv": [
+    "--root",
+    "local/owner-queue",
+    "create",
+    "items",
+    "D",
+    "--json",
+    "{\"title\": \"Sample choice\", \"status\": \"brief_pending\", \"detail\": \"short\"}"
+   ],
+   "files": {}
+  },
+  {
+   "name": "create-d-brief-pending-context.json",
+   "base": "create-d-short.json",
+   "argv": [
+    "--root",
+    "local/owner-queue",
+    "create",
+    "items",
+    "D",
+    "--json",
+    "{\"title\": \"Sample choice\", \"status\": \"brief_pending\", \"context\": \"short\"}"
+   ],
+   "files": {}
+  },
+  {
+   "name": "create-d-brief-pending-summary.json",
+   "base": "create-d-short.json",
+   "argv": [
+    "--root",
+    "local/owner-queue",
+    "create",
+    "items",
+    "D",
+    "--json",
+    "{\"title\": \"Sample choice\", \"status\": \"brief_pending\", \"summary\": \"short\"}"
+   ],
+   "files": {}
+  },
+  {
+   "name": "create-d-brief-pending-blank.json",
+   "base": "create-d-short.json",
+   "argv": [
+    "--root",
+    "local/owner-queue",
+    "create",
+    "items",
+    "D",
+    "--json",
+    "{\"title\": \"Sample choice\", \"status\": \"brief_pending\"}"
+   ],
+   "files": {}
+  },
+  {
+   "name": "create-d-open-short.json",
+   "base": "create-d-short.json",
+   "argv": [
+    "--root",
+    "local/owner-queue",
+    "create",
+    "items",
+    "D",
+    "--json",
+    "{\"title\": \"Sample choice\", \"status\": \"open\", \"detail\": \"short\"}"
+   ],
+   "files": {}
+  },
+  {
+   "name": "interactive-tally-json.json",
+   "base": "tally-json.json",
+   "argv": [
+    "--root",
+    "local/owner-queue",
+    "tally",
+    "--json"
+   ],
+   "files": {
+    "local/owner-queue/items/B05.json": "{\n  \"kind\": \"blocker\",\n  \"status\": \"interactive\",\n  \"title\": \"Sample blocker\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D05.json": "{\n  \"kind\": \"decision\",\n  \"status\": \"interactive\",\n  \"title\": \"Sample relayed\",\n  \"relayed_at\": \"2026-11-26T10:00:00Z\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D06.json": "{\n  \"kind\": \"question\",\n  \"status\": \"interactive\",\n  \"title\": \"Sample parked\",\n  \"parked\": true,\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D07.json": "{\n  \"kind\": \"decision\",\n  \"status\": \"interactive\",\n  \"title\": \"Sample canary\",\n  \"selftest\": true,\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/Q05.json": "{\n  \"kind\": \"decision\",\n  \"status\": \"interactive\",\n  \"title\": \"Sample other prefix\",\n  \"version\": 1\n}\n"
+   }
+  },
+  {
+   "name": "interactive-tally-text.json",
+   "base": "tally-text.json",
+   "argv": [
+    "--root",
+    "local/owner-queue",
+    "tally"
+   ],
+   "files": {
+    "local/owner-queue/items/B05.json": "{\n  \"kind\": \"blocker\",\n  \"status\": \"interactive\",\n  \"title\": \"Sample blocker\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D05.json": "{\n  \"kind\": \"decision\",\n  \"status\": \"interactive\",\n  \"title\": \"Sample relayed\",\n  \"relayed_at\": \"2026-11-26T10:00:00Z\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D06.json": "{\n  \"kind\": \"question\",\n  \"status\": \"interactive\",\n  \"title\": \"Sample parked\",\n  \"parked\": true,\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D07.json": "{\n  \"kind\": \"decision\",\n  \"status\": \"interactive\",\n  \"title\": \"Sample canary\",\n  \"selftest\": true,\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/Q05.json": "{\n  \"kind\": \"decision\",\n  \"status\": \"interactive\",\n  \"title\": \"Sample other prefix\",\n  \"version\": 1\n}\n"
+   }
+  },
+  {
+   "name": "interactive-summary.json",
+   "base": "summary.json",
+   "argv": [
+    "--root",
+    "local/owner-queue",
+    "summary"
+   ],
+   "files": {
+    "local/owner-queue/items/B05.json": "{\n  \"kind\": \"blocker\",\n  \"status\": \"interactive\",\n  \"title\": \"Sample blocker\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D05.json": "{\n  \"kind\": \"decision\",\n  \"status\": \"interactive\",\n  \"title\": \"Sample relayed\",\n  \"relayed_at\": \"2026-11-26T10:00:00Z\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D06.json": "{\n  \"kind\": \"question\",\n  \"status\": \"interactive\",\n  \"title\": \"Sample parked\",\n  \"parked\": true,\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D07.json": "{\n  \"kind\": \"decision\",\n  \"status\": \"interactive\",\n  \"title\": \"Sample canary\",\n  \"selftest\": true,\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/Q05.json": "{\n  \"kind\": \"decision\",\n  \"status\": \"interactive\",\n  \"title\": \"Sample other prefix\",\n  \"version\": 1\n}\n"
+   }
+  },
+  {
+   "name": "interactive-footer.json",
+   "base": "footer-unlinked.json",
+   "argv": [
+    "--root",
+    "local/owner-queue",
+    "footer"
+   ],
+   "files": {
+    "local/owner-queue/items/B05.json": "{\n  \"kind\": \"blocker\",\n  \"status\": \"interactive\",\n  \"title\": \"Sample blocker\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D05.json": "{\n  \"kind\": \"decision\",\n  \"status\": \"interactive\",\n  \"title\": \"Sample relayed\",\n  \"relayed_at\": \"2026-11-26T10:00:00Z\",\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D06.json": "{\n  \"kind\": \"question\",\n  \"status\": \"interactive\",\n  \"title\": \"Sample parked\",\n  \"parked\": true,\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/D07.json": "{\n  \"kind\": \"decision\",\n  \"status\": \"interactive\",\n  \"title\": \"Sample canary\",\n  \"selftest\": true,\n  \"version\": 1\n}\n",
+    "local/owner-queue/items/Q05.json": "{\n  \"kind\": \"decision\",\n  \"status\": \"interactive\",\n  \"title\": \"Sample other prefix\",\n  \"version\": 1\n}\n"
+   }
+  }
+ ]
+}
