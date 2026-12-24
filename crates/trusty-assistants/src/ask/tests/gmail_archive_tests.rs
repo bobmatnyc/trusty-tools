@@ -56,7 +56,7 @@ fn promo_from(sender: &str, subject: &str) -> ProviderMessage {
     msg.headers = headers(&[
         ("From", sender),
         ("Subject", subject),
-        ("List-Unsubscribe", "<mailto:u@x.io>"),
+        ("List-Unsubscribe", "<mailto:unsubscribe@example.com>"),
         ("Precedence", "bulk"),
     ]);
     msg
@@ -95,8 +95,8 @@ async fn the_proposal_and_touch_id_text_show_each_sender_and_subject() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = instance(&tmp);
     let mailbox = Arc::new(Mailbox::default());
-    mailbox.put(ACCT_A, "a1", promo_from("a@x.io", "Sale"));
-    mailbox.put(ACCT_A, "b2", promo_from("b@y.io", "News"));
+    mailbox.put(ACCT_A, "a1", promo_from("a@example.com", "Sale"));
+    mailbox.put(ACCT_A, "b2", promo_from("b@example.net", "News"));
     // A stand-in source that calls both eligible, so two may share a proposal.
     let facts: SharedFacts = Arc::new(EligibleAsRead(Arc::clone(&mailbox)));
     let (body, ran) = propose(&home, facts, json!({"message_ids":["a1","b2"]})).await;
@@ -105,8 +105,8 @@ async fn the_proposal_and_touch_id_text_show_each_sender_and_subject() {
     assert_eq!(
         body["messages"],
         json!([
-            {"id":"a1","from":"a@x.io","subject":"Sale"},
-            {"id":"b2","from":"b@y.io","subject":"News"}
+            {"id":"a1","from":"a@example.com","subject":"Sale"},
+            {"id":"b2","from":"b@example.net","subject":"News"}
         ])
     );
     let id = body["id"].as_str().expect("id").to_string();
@@ -117,8 +117,8 @@ async fn the_proposal_and_touch_id_text_show_each_sender_and_subject() {
         panic!("{review:?}");
     };
     for want in [
-        "1) id a1: from \"a@x.io\" subject \"Sale\"",
-        "2) id b2: from \"b@y.io\" subject \"News\"",
+        "1) id a1: from \"a@example.com\" subject \"Sale\"",
+        "2) id b2: from \"b@example.net\" subject \"News\"",
     ] {
         assert!(text.contains(want), "{want}: {text}");
     }
@@ -127,8 +127,8 @@ async fn the_proposal_and_touch_id_text_show_each_sender_and_subject() {
     assert_eq!(asked.len(), 1, "{asked:?}");
     assert!(
         asked[0].contains(
-            "gmail_archive: remove INBOX from 2 messages: 1) from \"a@x.io\" subject \"Sale\"; \
-             2) from \"b@y.io\" subject \"News\""
+            "Archive 2 messages: 1) from \"a@example.com\" subject \"Sale\"; \
+             2) from \"b@example.net\" subject \"News\""
         ),
         "{}",
         asked[0]
@@ -146,7 +146,7 @@ async fn the_proposal_and_touch_id_text_show_each_sender_and_subject() {
 #[test]
 fn a_hostile_or_missing_subject_cannot_fake_another_entry() {
     let shown = Shown {
-        sender: "a@x.io".into(),
+        sender: "a@example.com".into(),
         subject: "Hi\"; 2) from \"bank\nnext".into(),
     };
     let action = StoredAction {
@@ -168,7 +168,7 @@ fn a_hostile_or_missing_subject_cannot_fake_another_entry() {
     let line = request_line(&action);
     assert!(!line.contains('\n'), "{line}");
     assert!(
-        line.contains(r#"1) from "a@x.io" subject "Hi\"; 2) from \"bank\nnext""#),
+        line.contains(r#"1) from "a@example.com" subject "Hi\"; 2) from \"bank\nnext""#),
         "{line}"
     );
     assert!(
@@ -184,8 +184,8 @@ fn a_hostile_or_missing_subject_cannot_fake_another_entry() {
 #[tokio::test]
 async fn unknown_mail_is_a_single_message_review_only() {
     let mailbox = Arc::new(Mailbox::default());
-    mailbox.put(ACCT_A, "a1", promo_from("a@x.io", "Sale"));
-    mailbox.put(ACCT_A, "b2", promo_from("b@y.io", "News"));
+    mailbox.put(ACCT_A, "a1", promo_from("a@example.com", "Sale"));
+    mailbox.put(ACCT_A, "b2", promo_from("b@example.net", "News"));
     let facts = source(bound_to(ACCT_A), &mailbox);
     assert_eq!(
         archive_path(&build_facts(&promo()).facts),
@@ -209,7 +209,10 @@ async fn unknown_mail_is_a_single_message_review_only() {
         .await
         .expect("one")
         .expect("check");
-    assert_eq!(check.shown["a1"], shown_of(&promo_from("a@x.io", "Sale")));
+    assert_eq!(
+        check.shown["a1"],
+        shown_of(&promo_from("a@example.com", "Sale"))
+    );
     let again = recheck_approved(NAME, &one, Some(&check), Ok(ACCT_A.into()), Some(&*mailbox));
     assert_eq!(again.await, Ok(()));
 }
@@ -287,7 +290,7 @@ async fn a_recorded_sender_or_subject_unlike_the_mailbox_does_not_run() {
     check.shown.insert(
         "a1".into(),
         Shown {
-            sender: "it@bank.example".into(),
+            sender: "bank@example.org".into(),
             subject: "Statement".into(),
         },
     );
@@ -465,7 +468,7 @@ async fn an_archive_declined_timed_out_or_wrong_id_runs_nothing() {
     let home = instance(&tmp);
     let mailbox = Arc::new(Mailbox::default());
     mailbox.put(ACCT_A, "a1", promo());
-    mailbox.put(ACCT_A, "b2", promo_from("b@y.io", "News"));
+    mailbox.put(ACCT_A, "b2", promo_from("b@example.net", "News"));
     let facts: SharedFacts = Arc::new(source(bound_to(ACCT_A), &mailbox));
     let (body, _) = propose(&home, Arc::clone(&facts), json!({"message_ids":["a1"]})).await;
     let id = body["id"].as_str().expect("id").to_string();
@@ -514,4 +517,43 @@ async fn an_archive_declined_timed_out_or_wrong_id_runs_nothing() {
         1,
         "the declined archive ran"
     );
+}
+
+/// #13772 (Architect ruling): a sender display name over 60 characters is
+/// capped in the Touch ID line, so the dialog still shows the whole normal
+/// subject and nothing is left out.
+#[tokio::test]
+async fn a_long_sender_is_capped_so_the_touch_id_dialog_shows_the_subject() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let mailbox = Arc::new(Mailbox::default());
+    let sender = "Very Long Display Name Of The Shop Newsletter Team <shop@example.com>";
+    assert!(sender.chars().count() > 60);
+    mailbox.put(ACCT_A, "a1", promo_from(sender, "Spring sale this weekend"));
+    let facts: SharedFacts = Arc::new(source(bound_to(ACCT_A), &mailbox));
+    let (body, _) = propose(&home, facts, json!({"message_ids":["a1"]})).await;
+    assert_eq!(
+        body["messages"][0]["from"], sender,
+        "the answer is cut: {body}"
+    );
+    let id = body["id"].as_str().expect("id").to_string();
+    let run = runner(&mailbox);
+    let gate = TestGate::granted();
+    let review = approve_action_step(&home, &id, false, &gate.gate(), &run).await;
+    let Ok(ActionStep::Review(text)) = review else {
+        panic!("{review:?}");
+    };
+    assert!(text.contains(sender), "the review is cut: {text}");
+    let step = approve_action_step(&home, &id, true, &gate.gate(), &run).await;
+    assert!(matches!(step, Ok(ActionStep::Ran { .. })), "{step:?}");
+    let asked = gate.asked();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    let capped: String = sender.chars().take(40).collect();
+    for want in [
+        format!("from \"{capped}\u{2026}\""),
+        "subject \"Spring sale this weekend\"".to_string(),
+    ] {
+        assert!(asked[0].contains(&want), "{want}: {}", asked[0]);
+    }
+    assert!(!asked[0].contains("NOT ALL SHOWN"), "{}", asked[0]);
 }

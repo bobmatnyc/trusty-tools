@@ -126,10 +126,34 @@ fn quoted(text: &str) -> String {
     shown(&format!("{text:?}"))
 }
 
-/// One message as the owner reads it: sender and subject, or a notice.
-fn entry(id: &str, found: Option<&Shown>) -> String {
+/// The most shown characters of a sender or subject in the Touch ID line.
+const DIALOG_FIELD_CHARS: usize = 40;
+
+/// `text` as [`quoted`], cut after [`DIALOG_FIELD_CHARS`] shown characters
+/// with an ellipsis before the closing quote; an escape is never split.
+// #13772 (Architect ruling): the 120-character dialog must show every field.
+fn capped(text: &str) -> String {
+    if text.is_empty() {
+        return "(none)".to_string();
+    }
+    let (mut out, mut width) = (String::new(), 0usize);
+    for c in text.chars() {
+        let piece = shown(&c.escape_debug().to_string());
+        let len = piece.chars().count();
+        if width + len > DIALOG_FIELD_CHARS {
+            return format!("\"{out}\u{2026}\"");
+        }
+        out.push_str(&piece);
+        width += len;
+    }
+    format!("\"{out}\"")
+}
+
+/// One message as the owner reads it: sender and subject, each shown by
+/// `show`, or a notice.
+fn entry(id: &str, found: Option<&Shown>, show: fn(&str) -> String) -> String {
     match found {
-        Some(s) => format!("from {} subject {}", quoted(&s.sender), quoted(&s.subject)),
+        Some(s) => format!("from {} subject {}", show(&s.sender), show(&s.subject)),
         None => format!("{} (sender and subject not recorded)", shown(id)),
     }
 }
@@ -137,24 +161,26 @@ fn entry(id: &str, found: Option<&Shown>) -> String {
 /// The one line the Touch ID prompt shows for an archive `action`.
 ///
 /// Why: #13772 — the owner approves what this line names, so it names each
-/// message by the sender and subject code read, never by hex id alone.
-/// What: `gmail_archive: remove INBOX from <n> message(s): 1) from "<sender>"
-/// subject "<subject>"; 2) ...`, in the order of the stored ids; each value
-/// is quoted and escaped, so it stays one line.
-/// Test: `crate::ask::tests::gmail_archive_tests::the_proposal_and_touch_id_text_show_each_sender_and_subject`.
+/// message by the sender and subject code read, never by hex id alone, and
+/// both fit the dialog's 120 characters.
+/// What: `Archive 1 message: from "<sender>" subject "<subject>"`, or for
+/// several `Archive <n> messages: 1) from ... ; 2) ...` in the order of the
+/// stored ids. Each value is quoted, escaped and cut at
+/// [`DIALOG_FIELD_CHARS`] ([`capped`]), so it stays one line; the review and
+/// the pending answer keep the whole text.
+/// Test: `crate::ask::tests::gmail_archive_tests::the_proposal_and_touch_id_text_show_each_sender_and_subject`,
+/// `crate::ask::tests::gmail_archive_tests::a_long_sender_is_capped_so_the_touch_id_dialog_shows_the_subject`.
 pub(crate) fn request_line(action: &StoredAction) -> String {
     let items = listed(action);
+    if let [(id, found)] = items.as_slice() {
+        return format!("Archive 1 message: {}", entry(id, found.as_ref(), capped));
+    }
     let shown: Vec<String> = items
         .iter()
         .enumerate()
-        .map(|(i, (id, found))| format!("{}) {}", i + 1, entry(id, found.as_ref())))
+        .map(|(i, (id, found))| format!("{}) {}", i + 1, entry(id, found.as_ref(), capped)))
         .collect();
-    let plural = if items.len() == 1 { "" } else { "s" };
-    format!(
-        "{NAME}: remove INBOX from {} message{plural}: {}",
-        items.len(),
-        shown.join("; ")
-    )
+    format!("Archive {} messages: {}", items.len(), shown.join("; "))
 }
 
 /// The `messages:` block `ta approve` prints for an archive `action`; empty
@@ -172,7 +198,7 @@ pub(crate) fn review_lines(action: &StoredAction) -> String {
                 "  {}) id {}: {}",
                 i + 1,
                 shown(id),
-                entry(id, found.as_ref())
+                entry(id, found.as_ref(), quoted)
             )
         })
         .collect();
