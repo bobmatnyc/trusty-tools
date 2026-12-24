@@ -203,6 +203,70 @@ async fn launch_session_writes_the_user_tier_under_the_config_dir_9999() {
     assert!(!home.path().join(".claude.json").exists());
 }
 
+/// #13351: the TUI `/launch` in a sandbox, with the caller's live config dir as
+/// `CLAUDE_CONFIG_DIR`, leaves that dir byte-identical; an unknown sandbox dir
+/// refuses the launch before prep.
+///
+/// What: `launch_session` under a pinned home outside the sandbox, the live
+/// dir pinned as the config dir and a [`crate::core::launch_home::SandboxScope`]
+/// pinned. Red before #13351 round 2: the launch took the pinned (live) dir
+/// unchecked, so prep wrote the trust seed into the live `.claude.json`.
+/// Test: itself.
+#[tokio::test]
+async fn launch_session_in_a_sandbox_leaves_the_live_config_dir_byte_identical_13351() {
+    use crate::core::launch_home::SandboxScope;
+    let bin_dir = tempfile::tempdir().unwrap();
+    let tmux = bin_dir.path().join("fake-tmux");
+    // See #10248
+    trusty_common::exec_stub::write_executable(&tmux, "#!/bin/sh\nexit 1\n").unwrap();
+    let home = crate::test_support::hermetic_temp_dir();
+    let live = crate::test_support::hermetic_temp_dir();
+    let sandbox = crate::test_support::hermetic_temp_dir();
+    let sandbox = std::fs::canonicalize(sandbox.path()).unwrap();
+    let project = crate::test_support::hermetic_temp_dir();
+    let workdir = project.path().to_string_lossy().into_owned();
+    let seeded = "{\n  \"model\": \"opus\"\n}\n";
+    std::fs::write(live.path().join("settings.json"), seeded).unwrap();
+    std::fs::write(live.path().join(".claude.json"), seeded).unwrap();
+    let url = spawn_launch_stub_12048().await;
+    let client_in = |scope: SandboxScope| {
+        DaemonClient::new(url.clone())
+            .with_home(home.path())
+            .with_claude_config_dir(live.path())
+            .with_sandbox_scope(scope)
+    };
+
+    let scope = SandboxScope::Root(sandbox.clone());
+    let ours = scope.claude_config_dir().expect("a sandbox config dir");
+    let client = client_in(scope);
+    let result = crate::core::tmux::with_tmux_binary(tmux.clone(), client.launch_session(&workdir));
+    assert!(result.await.is_err(), "the fake tmux ends this launch");
+    for file in ["settings.json", ".claude.json"] {
+        assert_eq!(
+            std::fs::read(live.path().join(file)).unwrap(),
+            seeded.as_bytes(),
+            "{file}"
+        );
+    }
+    assert!(
+        ours.join(".claude.json").exists(),
+        "the trust seed lands in the sandbox"
+    );
+
+    let client = client_in(SandboxScope::Unresolved("no data dir".to_owned()));
+    let result = crate::core::tmux::with_tmux_binary(tmux, client.launch_session(&workdir)).await;
+    let err = result.expect_err("an unknown sandbox dir refuses the launch");
+    assert!(err.to_string().contains("sandbox dir is unknown"), "{err}");
+    assert_eq!(
+        std::fs::read(live.path().join(".claude.json")).unwrap(),
+        seeded.as_bytes()
+    );
+    assert!(
+        !home.path().join(".claude.json").exists(),
+        "nothing written under the home"
+    );
+}
+
 /// A stub daemon answering the launch's `/health`, name-rule and register calls.
 async fn spawn_launch_stub_12048() -> String {
     use std::future::IntoFuture as _;

@@ -350,6 +350,14 @@ describe('production build', () => {
 			for (const copy of [tool.tagline, tool.lede, ...(command ? [command] : [])]) {
 				expect(html, `${file} is missing ${JSON.stringify(copy)}`).toContain(copy);
 			}
+			// An unreleased tool offers no Install button and no command block.
+			if (command === null) {
+				expect(html, `${file} has an Install button`).not.toContain('href="#install"');
+				const start = html.indexOf('id="install"');
+				expect(start, `${file} has no Install section`).toBeGreaterThan(-1);
+				const section = html.slice(start, html.indexOf('</section>', start));
+				expect(section, `${file} has an install command block`).not.toContain('<pre');
+			}
 			if (tool.docsPath) {
 				expect(html, `${file} does not link ${tool.docsPath}`).toContain(`href="${tool.docsPath}"`);
 			}

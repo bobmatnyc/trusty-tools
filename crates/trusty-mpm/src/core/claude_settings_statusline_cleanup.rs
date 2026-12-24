@@ -257,14 +257,28 @@ pub fn clean_tm_home_statusline_once(
 /// What: [`clean_tm_home_statusline_once`] for each of
 /// [`user_statusline_files`]; a removal logs at info, a kept operator value, a
 /// symlink skip and a failure (naming the file) at warn.
-pub(super) fn clean_tm_home_statusline_on_launch(home: &Path, config_dir: Option<&Path>) {
+///
+/// #13351: a file `scope` does not admit is skipped, logged at error.
+pub(super) fn clean_tm_home_statusline_on_launch(
+    home: &Path,
+    config_dir: Option<&Path>,
+    scope: &crate::core::launch_home::SandboxScope,
+) {
     // #8545: a test that reached a launch without pinning its home skips the
     // operator's real files and marker; the fence is never armed in production.
     let marker_fenced =
         home_marker(home).is_ok_and(|marker| crate::core::home_write_fence::is_fenced(&marker));
+    // #13351: the marker is a write too; outside the sandbox, the step is skipped.
+    if home_marker(home).is_ok_and(|marker| !super::cleanup::admitted(scope, &marker)) {
+        return;
+    }
     for file in user_statusline_files(home, config_dir) {
         if marker_fenced || crate::core::home_write_fence::is_fenced(&file) {
             tracing::debug!(path = %file.display(), "#12077: fenced test home; statusLine cleanup skipped");
+            continue;
+        }
+        // #13351: a sandboxed launch never rewrites a live user tier.
+        if !super::cleanup::admitted(scope, &file) {
             continue;
         }
         match clean_tm_home_statusline_once(home, &file) {
