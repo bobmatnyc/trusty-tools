@@ -486,6 +486,16 @@ Returns a `ReviewResult` JSON object with:
 - `grade` (A+ | A | A- | B+ | B | B- | C+ | C | C- | D+ | D | D- | F) — letter grade
 - `verdict` (APPROVE | APPROVE* | REQUEST_CHANGES | BLOCK | UNKNOWN)
 - `findings` (array of findings with severity + confidence)
+- `status` (completed | degraded | skipped) — `degraded` marks a review that is
+  not authoritative; its APPROVE is reported as APPROVE*. A map-reduce review is
+  `degraded` when some changed code was not reviewed: a per-file call failed, a
+  reply was cut off or did not parse, one hunk was over the per-file limit, or
+  code was past the per-review limit of 40 calls or 1,000,000 characters
+  (`TRUSTY_REVIEW_MAP_MAX_CALLS`, `TRUSTY_REVIEW_MAP_TOTAL_CHAR_BUDGET`).
+  Deleted files, pure renames and binary files are not a gap
+- `error` — for such a review, names every file not reviewed in full, and
+  separately every file past a limit. The coverage notice in `review_body` names
+  them too, up to 8,000 characters per list. `run` exits non-zero when it is set
 - `input_tokens` / `output_tokens` — LLM token usage of the counted calls (see
   `cost_estimate_usd`)
 - `cache_read_input_tokens` / `cache_write_input_tokens` — Bedrock prompt-cache

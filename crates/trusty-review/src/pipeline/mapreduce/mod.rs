@@ -43,6 +43,7 @@ pub use map::{MapContext, run_map_stage};
 pub use outcome::{MapOutcome, MapReduceStats, ReducedReview};
 pub use reduce::reduce;
 use reduce::reduce_with_unread; // #14133
+use splitter::files_past_a_limit; // #14133
 pub use splitter::split_into_units;
 pub use synthesis::synthesize_review;
 use synthesis::synthesize_review_graded; // #9310 ruling 50
@@ -93,6 +94,9 @@ pub(crate) struct MapReduceRunOutput {
     /// #14133: replies that were cut off or not parsed, a subset of
     /// `stats.files_failed`.
     pub(crate) unread_replies: usize,
+    /// #14133: every file wholly or partly past the call or character limit,
+    /// a subset of `stats.files_skipped`.
+    pub(crate) over_limit_files: BTreeSet<String>,
 }
 
 /// [`run_map_reduce`], also returning the strictest verdict a chunk reported
@@ -113,6 +117,7 @@ pub(crate) async fn run_map_reduce_with_wiped(
     sections: ChunkSections<'_>, // #9197, #9195: caller sections per chunk prompt
 ) -> MapReduceRunOutput {
     let units = split_into_units(filtered, config);
+    let over_limit_files = files_past_a_limit(&units); // #14133
     info!(
         files = filtered.files.len(),
         units = units.len(),
@@ -217,5 +222,6 @@ pub(crate) async fn run_map_reduce_with_wiped(
         questions,
         unreviewed_files,
         unread_replies,
+        over_limit_files,
     }
 }

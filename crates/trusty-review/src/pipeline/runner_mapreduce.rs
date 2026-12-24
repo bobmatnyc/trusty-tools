@@ -53,6 +53,10 @@ use crate::{
     voice::VoiceConfig,
 };
 
+/// Longest file list in the coverage notice; well under GitHub's
+/// 65,536-character comment limit (#14133).
+const GAP_LIST_CAP_CHARS: usize = 8_000;
+
 /// Owned inputs the map-reduce branch needs beyond the borrowed config/deps.
 ///
 /// Why: bundling the per-run values (filtered diff, PR metadata, gathered
@@ -95,7 +99,8 @@ pub(super) struct MapReduceRun {
 /// result fails CLOSED to UNKNOWN (the #1639 backstop, now only for the truly
 /// pathological all-failed case).  Partial coverage (some files failed/oversized)
 /// is honestly labelled via a degraded banner that names the files, not failed
-/// closed. #14133: a file whose reply was cut off or did not parse counts as failed.
+/// closed. #14133: a file whose reply was cut off or did not parse counts as
+/// failed, and code past the call or character limit also makes coverage partial.
 /// Test: `run_review_oversized_diff_mapreduce_reviews_tail_signature`,
 /// `run_review_mapreduce_chunk_request_changes_propagates`.
 pub(super) async fn run_mapreduce_branch(
@@ -154,6 +159,7 @@ pub(super) async fn run_mapreduce_branch(
         questions,
         unreviewed_files,
         unread_replies,
+        over_limit_files,
     } = run_map_reduce_with_wiped(
         &run.filtered,
         &deps.llm,
@@ -207,8 +213,9 @@ pub(super) async fn run_mapreduce_branch(
         );
         result.questions = questions;
         mark_no_files_reviewed(&mut result, &run.raw_diff); // #10762
-        if unread_replies > 0 {
-            mark_unread_replies(&mut result, unread_replies, &unreviewed_files);
+        if unread_replies > 0 || !over_limit_files.is_empty() {
+            let gaps = coverage_gaps(&unreviewed_files, &over_limit_files, usize::MAX);
+            mark_unread_coverage(&mut result, unread_replies, &gaps);
         }
         return abort_dry(result, config, input, deps, DedupClaim::Held).await;
     }
@@ -296,33 +303,43 @@ pub(super) async fn run_mapreduce_branch(
     // authoritative.  Surface it in BOTH the posted body (a visible banner) and
     // the internal `error` field so neither the PR author nor a log consumer
     // mistakes a partial review for a complete one.
-    let is_partial_coverage = reduced.stats.is_partial();
+    // #14133: code past a limit is changed code nobody read, unlike the other
+    // skipped units (deleted, renamed, binary, summary-only).
+    let is_partial_coverage = reduced.stats.is_partial() || !over_limit_files.is_empty();
     if is_partial_coverage {
         let llm_errors = reduced
             .stats
             .files_failed
             .saturating_sub(reduced.stats.hunks_oversized)
             .saturating_sub(unread_replies); // #14133
-        let files = file_list(&unreviewed_files); // #14133
+        // #14133: the body's lists are capped; `error` below names every file.
+        let gaps = coverage_gaps(&unreviewed_files, &over_limit_files, GAP_LIST_CAP_CHARS);
         let notice = format!(
             "> **Coverage notice:** {} file(s) could not be reviewed \
-             ({} LLM error(s), {} over-cap hunk(s), {unread_replies} incomplete reply(ies)) — \
-             this review is partial. Not reviewed in full: {files}\n\n",
-            reduced.stats.files_failed, llm_errors, reduced.stats.hunks_oversized,
+             ({} LLM error(s), {} over-cap hunk(s), {unread_replies} incomplete reply(ies)), \
+             {} file(s) past a review limit — this review is partial; {gaps}\n\n",
+            reduced.stats.files_failed,
+            llm_errors,
+            reduced.stats.hunks_oversized,
+            over_limit_files.len(),
         );
         result.review_body = format!("{notice}{}", result.review_body);
-        if result.error.is_none() {
-            result.error = Some(format!(
-                "map-reduce coverage partial: {} reviewed, {} skipped, {} failed \
-                 ({} LLM error(s), {} over-cap hunk(s), {unread_replies} incomplete reply(ies)); \
-                 not reviewed in full: {files}",
-                reduced.stats.files_reviewed,
-                reduced.stats.files_skipped,
-                reduced.stats.files_failed,
-                llm_errors,
-                reduced.stats.hunks_oversized,
-            ));
-        }
+        let gaps = coverage_gaps(&unreviewed_files, &over_limit_files, usize::MAX);
+        let partial = format!(
+            "map-reduce coverage partial: {} reviewed, {} skipped, {} failed \
+             ({} LLM error(s), {} over-cap hunk(s), {unread_replies} incomplete reply(ies)); \
+             {gaps}",
+            reduced.stats.files_reviewed,
+            reduced.stats.files_skipped,
+            reduced.stats.files_failed,
+            llm_errors,
+            reduced.stats.hunks_oversized,
+        );
+        // #14133: a gate's earlier note must not drop the file names.
+        result.error = Some(match result.error.take() {
+            Some(earlier) => format!("{earlier}; {partial}"),
+            None => partial,
+        });
     }
 
     // Degraded labelling (#590 parity with the unified path): when an operator
@@ -346,12 +363,12 @@ pub(super) async fn run_mapreduce_branch(
     // status for one trigger (e.g. distinguishing partial-coverage from an
     // opted-out dependency) would have been silently overwritten by whichever
     // block ran second.  `result.error` above already establishes the intended
-    // precedence when both fire (partial-coverage's message wins, since its
-    // `is_none()` guard runs first); this mirrors that by deriving the single
+    // precedence when both fire (partial-coverage's message wins, since it
+    // is set first); this mirrors that by deriving the single
     // status write from the same two conditions.
     // Note: status is set AFTER the fold so finalize_run cannot clobber it.
     if is_partial_coverage || degraded_reason.is_some() {
-        result.status = ReviewStatus::Degraded;
+        mark_degraded(&mut result);
     }
 
     finalize_run(result, config, input, deps.dedup.as_ref()).await
@@ -615,28 +632,74 @@ fn mark_no_files_reviewed(result: &mut ReviewResult, raw_diff: &str) {
     attach_inline_comments(result, raw_diff);
 }
 
-/// Name the files behind a review no reply of which could be read whole (#14133).
+/// Label `result` non-authoritative: the one place this file sets the status
+/// (#1661). The two callers are separate exits, so neither overwrites the other.
+/// Test: `mapreduce_degraded_status_assigned_exactly_once`.
+fn mark_degraded(result: &mut ReviewResult) {
+    result.status = ReviewStatus::Degraded;
+}
+
+/// Name the coverage gaps behind a review that assessed no file (#14133).
 ///
 /// Why: the abort's own error says only that no file was assessed, and
 /// `abort_dry` would label the run `no_reviewer_output` although replies came.
-/// What: status `Degraded` and `verdict_status` `ParseFailed`, as the unified
-/// path marks a truncated reply (#13226), and the count and file list appended
-/// to `error`. The verdict stays `Unknown`.
-/// Test: `mapreduce_every_reply_unread_is_unknown_naming_every_file`.
-fn mark_unread_replies(result: &mut ReviewResult, replies: usize, files: &BTreeSet<String>) {
-    result.status = ReviewStatus::Degraded;
-    result.verdict_status = Some(crate::models::VerdictStatus::ParseFailed);
-    let error = result.error.take().unwrap_or_default();
-    result.error = Some(format!(
-        "{error}; {replies} reply(ies) cut off or not parsed; not reviewed in full: {}",
-        file_list(files)
-    ));
+/// What: status `Degraded`, and `gaps` appended to `error`. With unread
+/// `replies`, also `verdict_status` `ParseFailed`, as the unified path marks a
+/// truncated reply (#13226), and their count. The verdict stays `Unknown`.
+/// Test: `mapreduce_every_reply_unread_is_unknown_naming_every_file`,
+/// `mapreduce_no_file_reviewed_names_the_files_past_a_limit`.
+fn mark_unread_coverage(result: &mut ReviewResult, replies: usize, gaps: &str) {
+    mark_degraded(result);
+    let mut error = result.error.take().unwrap_or_default();
+    if replies > 0 {
+        result.verdict_status = Some(crate::models::VerdictStatus::ParseFailed);
+        error.push_str(&format!("; {replies} reply(ies) cut off or not parsed"));
+    }
+    result.error = Some(format!("{error}; {gaps}"));
+}
+
+/// The files a partial review did not read, by cause (#14133).
+///
+/// What: the files whose review failed, then the files past the call or
+/// character limit; an empty set adds nothing. Each list holds about
+/// `max_chars` characters.
+/// Test: `mapreduce_files_past_the_call_limit_make_the_review_partial`.
+fn coverage_gaps(
+    unreviewed: &BTreeSet<String>,
+    over_limit: &BTreeSet<String>,
+    max_chars: usize,
+) -> String {
+    [
+        ("not reviewed in full", unreviewed),
+        ("past the call or character limit", over_limit),
+    ]
+    .into_iter()
+    .filter(|(_, files)| !files.is_empty())
+    .map(|(cause, files)| format!("{cause}: {}", file_list(files, max_chars)))
+    .collect::<Vec<_>>()
+    .join("; ")
 }
 
 /// `files` as one comma-separated line of code spans (#14133).
-fn file_list(files: &BTreeSet<String>) -> String {
-    let names: Vec<String> = files.iter().map(|f| format!("`{}`", one_line(f))).collect();
-    names.join(", ")
+///
+/// Why: a very large PR can leave enough files out that naming each one would
+/// pass GitHub's comment limit, and the whole review would fail to post.
+/// What: stops before `max_chars` characters, always after at least one name,
+/// and counts the rest.
+/// Test: `coverage_file_list_counts_what_it_leaves_out`.
+fn file_list(files: &BTreeSet<String>, max_chars: usize) -> String {
+    let mut out = String::new();
+    for (shown, file) in files.iter().enumerate() {
+        let name = format!("`{}`", one_line(file));
+        if shown > 0 {
+            if out.chars().count() + name.chars().count() > max_chars {
+                return format!("{out} and {} more", files.len() - shown);
+            }
+            out.push_str(", ");
+        }
+        out.push_str(&name);
+    }
+    out
 }
 
 /// Flag and grade-cap a suspiciously shallow clean review on the map-reduce path.

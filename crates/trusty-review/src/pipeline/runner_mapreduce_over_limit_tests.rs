@@ -164,3 +164,15 @@ async fn mapreduce_deleted_and_binary_files_alone_are_not_a_gap() {
     assert!(!result.review_body.contains("Coverage notice"));
     assert_eq!(reviewer.prompts().len(), CALL_LIMIT + 1);
 }
+
+/// #14133: a capped list names what fits and counts the rest; an uncapped one
+/// names every file.
+#[test]
+fn coverage_file_list_counts_what_it_leaves_out() {
+    let files: std::collections::BTreeSet<String> =
+        ["a.rs", "b.rs", "c.rs"].map(String::from).into();
+    let list = |max| crate::pipeline::runner_mapreduce::file_list(&files, max);
+    assert_eq!(list(usize::MAX), "`a.rs`, `b.rs`, `c.rs`");
+    assert_eq!(list(14), "`a.rs`, `b.rs` and 1 more");
+    assert_eq!(list(0), "`a.rs` and 2 more");
+}
