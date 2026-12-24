@@ -3,7 +3,7 @@ name: tm-cli-operations
 description: Operate the tm / trusty-mpm CLI — set up and manage MCP servers, drive session lifecycle, and run health diagnostics
 user-invocable: true
 metadata:
-  version: "1.1.2"
+  version: "1.1.3"
 category: pm-reference
 tags: [cli, mcp, sessions, services, doctor, auth, operations, pm-recommended]
 effort: medium
@@ -319,9 +319,9 @@ tm session rename <new-name>           # rename the CURRENT session (in-session 
 
 `send` into a Claude Code session is a relay: its text carries `Task: <id>`
 with an Intent Ledger id, such as `Task: zz-T0x@0101`. The setting
-`[pm] task_ref_mode` in `~/.trusty-mpm/config.toml` is `warn` in 2.0 (sent, with
-a warning) and becomes `refuse` in a later release (exit non-zero,
-`task_id_missing`, nothing typed) (#12897).
+`[pm] task_ref_mode` in `~/.trusty-mpm/config.toml` defaults to `refuse` (exit
+non-zero, `task_id_missing`, nothing typed); an explicit `warn` sends it with a
+warning, for one release (#12897, #13308).
 
 `rename` is the only lifecycle verb with a one-arg in-session form: with no
 target it resolves the current session from `$TM_MANAGED_SESSION_ID`. A managed
