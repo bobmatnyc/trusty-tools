@@ -222,6 +222,7 @@ pub use error::AskError;
 pub use mail::{SEND_EMAIL_TOOL_NAME, SendEmailTool};
 pub use okg_search::{OKG_SEARCH_TOOL_NAME, OkgSearchTool};
 pub use owner_turns::AskOrigin;
+use owner_turns::check_thread_key; // Moved for the SLOC cap.
 pub use prompt::{
     current_time_line, profile_time_line, prompt_now, system_prompt, turn_prompt, turn_prompt_in,
 }; // #12453 F3: thread-scoped prompt.
@@ -408,11 +409,6 @@ impl AskEngine {
     #[must_use]
     pub fn with_kind(mut self, kind: AskKind) -> Self {
         self.kind = kind;
-        self
-    }
-
-    fn with_feedback(mut self, feedback: Vec<(String, bool)>) -> Self {
-        self.reply_feedback = feedback;
         self
     }
 
@@ -613,9 +609,7 @@ impl AskEngine {
         system.push_str(&profile_time_line());
         // #11650: replay only the newest turns that fit the limits.
         let window = replay_window(&turns, limits.max_replay_turns, limits.max_replay_chars);
-        if self.thread_key.is_some() && self.kind == AskKind::Ask {
-            turn_log::apply_reply_feedback(&mut system, window, &self.reply_feedback);
-        }
+        self.apply_feedback(&mut system, window);
         // #12453: recall matching turns from before the window into the system
         // message, which compaction never shrinks; none match, nothing changes.
         // #12453 M2.1: its header says every replayed turn is newer than every
@@ -878,22 +872,6 @@ pub(crate) fn turn_for(
         turn
     } else {
         turn.off_owner_channel()
-    }
-}
-
-/// Refuse a window-thread key that is malformed or sent with a thread.
-/// Test: `approval::tests::a_window_thread_key_is_validated`.
-fn check_thread_key(key: Option<&str>, threaded: bool) -> Result<(), AskError> {
-    match key {
-        None => Ok(()),
-        Some(_) if threaded => Err(AskError::InvalidThreadKey(
-            "a thread ask takes no window-thread key".into(),
-        )),
-        Some(k) if owner_turns::valid_thread_key(k) => Ok(()),
-        Some(_) => Err(AskError::InvalidThreadKey(format!(
-            "it must be 1 to {} ASCII letters, digits, `_` or `-`",
-            owner_turns::MAX_THREAD_KEY_LEN
-        ))),
     }
 }
 

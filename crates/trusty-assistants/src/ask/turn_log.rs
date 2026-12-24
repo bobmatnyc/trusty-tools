@@ -426,6 +426,24 @@ fn replayed_answer(turn: &TurnRecord) -> String {
     }
 }
 
+// Beside `apply_reply_feedback` for the `ask/mod.rs` SLOC cap.
+impl super::AskEngine {
+    /// The client's reply ratings for this ask; digests and helpfulness only.
+    /// Test: `super::tests::engine_tests::reply_feedback_reaches_only_the_matching_thread_without_a_new_user_turn`.
+    pub(super) fn with_feedback(mut self, feedback: Vec<(String, bool)>) -> Self {
+        self.reply_feedback = feedback;
+        self
+    }
+
+    /// Add the ratings to `system` for a window-thread plain ask only.
+    /// Test: `super::tests::engine_tests::reply_feedback_reaches_only_the_matching_thread_without_a_new_user_turn`.
+    pub(super) fn apply_feedback(&self, system: &mut String, window: &[TurnRecord]) {
+        if self.thread_key.is_some() && self.kind == super::AskKind::Ask {
+            apply_reply_feedback(system, window, &self.reply_feedback);
+        }
+    }
+}
+
 /// Match only the visible replay window. Never insert client text into the prompt.
 pub(super) fn apply_reply_feedback(
     system: &mut String,
