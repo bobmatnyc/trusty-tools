@@ -146,8 +146,9 @@ fn a_relative_cd_adds_the_unmoved_cwd_as_a_second_candidate() {
     assert_eq!(plain.ops, vec![WorktreeOp::Add(vec![p("/r/main/wt")])]);
 }
 
-/// Criterion 6 (parse side): a call that cannot be resolved is an error, never
-/// a guess and never silence.
+/// Criterion 6 (parse side): a call that cannot be resolved is reported, never
+/// a guess and never silence. A shell-dependent path (#12664, #13740) is
+/// reported apart from a command the parser cannot read.
 #[test]
 fn unresolvable_calls_are_reported_not_guessed() {
     let cases = [
@@ -159,18 +160,13 @@ fn unresolvable_calls_are_reported_not_guessed() {
     for command in cases {
         let parsed = parse(command);
         assert!(parsed.ops.is_empty(), "{command}: {parsed:?}");
-        // #12664: an unresolved remove is reported apart from the others.
-        let (errors, removals) = if command.contains("remove") {
-            (0, 1)
-        } else {
+        let (errors, unresolved) = if command.contains("unbalanced") {
             (1, 0)
+        } else {
+            (0, 1)
         };
         assert_eq!(parsed.errors.len(), errors, "{command}: {parsed:?}");
-        assert_eq!(
-            parsed.unresolved_removals.len(),
-            removals,
-            "{command}: {parsed:?}"
-        );
+        assert_eq!(parsed.unresolved.len(), unresolved, "{command}: {parsed:?}");
     }
     let no_cwd = parse_worktree_command("git worktree add wt", None);
     assert!(
@@ -179,4 +175,66 @@ fn unresolvable_calls_are_reported_not_guessed() {
     );
     let absolute = parse_worktree_command("git worktree add /abs/wt", None);
     assert_eq!(absolute.ops, vec![WorktreeOp::Add(vec![p("/abs/wt")])]);
+}
+
+/// #13740: every form of a shell-dependent `add` path yields one unresolved
+/// call, and never a path, literal or cut short, and never an error.
+#[test]
+fn every_shell_dependent_add_path_is_unresolved_13740() {
+    let paths = [
+        "\"$VAR/x\"",
+        "$VAR/x",
+        "${VAR}/x",
+        "\"${VAR}/x\"",
+        "/abs/$VAR",
+        "$(cmd)",
+        "$(cmd -a)/x",
+        "\"$(cmd -a)/x\"",
+        "wt-$(cmd)",
+        "`cmd`",
+        "`cmd -a`/x",
+        "wt-`cmd`",
+        "\"`cmd`/x\"",
+        "~/x",
+        "~user/x",
+    ];
+    for path in paths {
+        for command in [
+            format!("git worktree add {path}"),
+            format!("git worktree add -b feat/x {path} main"),
+            format!("git worktree add -B feat/x {path}"),
+            format!("git worktree add --detach {path}"),
+            format!("git worktree add {path} -b feat/x"),
+            format!("git worktree add {path} -B feat/x"),
+            format!("git worktree add {path} --detach"),
+        ] {
+            let parsed = parse(&command);
+            assert!(parsed.ops.is_empty(), "{command}: {parsed:?}");
+            assert_eq!(parsed.errors, Vec::<String>::new(), "{command}");
+            assert_eq!(parsed.unresolved.len(), 1, "{command}: {parsed:?}");
+        }
+    }
+    // The path is hidden behind a substitution, or relative to an unknown `-C`.
+    for command in [
+        "git worktree add -b $(cmd) ../wt",
+        "git worktree add -b x-`cmd` ../wt",
+        "git -C \"$REPO\" worktree add wt",
+    ] {
+        let parsed = parse(command);
+        assert!(parsed.ops.is_empty(), "{command}: {parsed:?}");
+        assert_eq!(parsed.errors, Vec::<String>::new(), "{command}");
+        assert_eq!(parsed.unresolved.len(), 1, "{command}: {parsed:?}");
+    }
+    // Control: a substitution elsewhere does not hide a literal path.
+    for command in [
+        "git worktree add -b \"$B\" ../wt",
+        "git worktree add ../wt `cmd`",
+        "git worktree add ../wt $(cmd)",
+        "echo `git worktree add ../wt`",
+        "echo $(git worktree add ../wt)",
+    ] {
+        let parsed = parse(command);
+        assert_eq!(first_paths(&parsed), vec![("add", p("/r/wt"))], "{command}");
+        assert_eq!(parsed.unresolved, Vec::<String>::new(), "{command}");
+    }
 }
