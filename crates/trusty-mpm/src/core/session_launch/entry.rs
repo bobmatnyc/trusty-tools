@@ -125,7 +125,9 @@ pub fn prepare_session_with_repo_url_and_exe(
 ) -> Result<PrepReport, PrepError> {
     let home = dirs::home_dir();
     // #9846: the ambient user tier is `CLAUDE_CONFIG_DIR` when that is set.
-    let config_dir = crate::core::session_record::claude_config_dir_override();
+    // #13351: bounded by the sandbox; an unknown sandbox dir refuses.
+    let config_dir =
+        super::user_tier::config_dir_for_home(home.as_deref()).map_err(PrepError::Sandbox)?;
     prepare_session_for_repair_in(
         fw,
         project_dir,
@@ -329,8 +331,33 @@ pub fn prepare_isolated_session_under(
     repo_url: Option<&str>,
     home: Option<&Path>,
 ) -> Result<PrepReport, PrepError> {
+    // #13351: the sandbox this process runs in, if any, bounds the user tier.
+    prepare_isolated_session_scoped(
+        project_dir,
+        repo_url,
+        home,
+        &crate::core::launch_home::sandbox_scope(),
+    )
+}
+
+/// [`prepare_isolated_session_under`] with the sandbox scope passed in (#13351).
+///
+/// Why: `tm meta launch` reaches here with the process home and no sandbox
+/// check of its own; with `TRUSTY_SANDBOX=1` and no sandbox dir the user tier
+/// fell back to `<home>/.claude.json`, the operator's real file.
+/// What: resolves the user tier through
+/// [`super::user_tier::config_dir_for_home_scoped`]; an unknown sandbox dir is
+/// [`PrepError::Sandbox`] (fatal) before any write.
+/// Test: `an_unknown_sandbox_dir_refuses_isolated_prep_and_leaves_the_home_byte_identical_13351`.
+pub(super) fn prepare_isolated_session_scoped(
+    project_dir: &Path,
+    repo_url: Option<&str>,
+    home: Option<&Path>,
+    scope: &crate::core::launch_home::SandboxScope,
+) -> Result<PrepReport, PrepError> {
     // #10025: `tm launch`, `tm connect`, `tm fleet init` and meta launch.
-    let config_dir = super::user_tier::config_dir_for_home(home);
+    let config_dir =
+        super::user_tier::config_dir_for_home_scoped(home, scope).map_err(PrepError::Sandbox)?;
     prepare_isolated_session_in(project_dir, repo_url, home, config_dir.as_deref())
 }
 
@@ -430,7 +457,9 @@ pub fn prepare_session_with_style_and_native(
     let home = dirs::home_dir();
     // #12166: `prepare_session` reaches here too; resolve the user tier from
     // `CLAUDE_CONFIG_DIR` (process home only), as the isolated launch does.
-    let config_dir = super::user_tier::config_dir_for_home(home.as_deref());
+    // #13351: an unknown sandbox dir refuses before any write.
+    let config_dir =
+        super::user_tier::config_dir_for_home(home.as_deref()).map_err(PrepError::Sandbox)?;
     prepare_session_with_home_in(
         fw,
         project_dir,

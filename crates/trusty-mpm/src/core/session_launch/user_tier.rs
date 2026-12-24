@@ -16,6 +16,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::core::launch_home::SandboxScope;
+
 /// Where the user-tier Claude config lives for one launch.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct UserTier {
@@ -79,27 +81,77 @@ pub fn user_tier_config_dir(
 /// must never read it, the case [`user_tier_config_dir`] guards for the daemon.
 /// What: [`user_tier_config_dir`], with `home` pinned when it is not
 /// `dirs::home_dir()`; the process home (or none) reads `CLAUDE_CONFIG_DIR`.
+/// #13351: `Err` when this process runs in a sandbox whose dir is unknown.
 /// Test: `a_cli_home_reads_the_config_dir_only_as_the_process_home_10025`.
-pub(super) fn config_dir_for_home(home: Option<&Path>) -> Option<PathBuf> {
-    let process_home = dirs::home_dir();
-    let ambient = crate::core::session_record::claude_config_dir_override();
-    config_dir_for_home_in(home, process_home.as_deref(), ambient)
+pub(super) fn config_dir_for_home(home: Option<&Path>) -> Result<Option<PathBuf>, String> {
+    // #13351: the sandbox, when this process runs in one, bounds the answer.
+    config_dir_for_home_scoped(home, &crate::core::launch_home::sandbox_scope())
 }
 
-/// [`config_dir_for_home`] with the process home and `CLAUDE_CONFIG_DIR` passed in.
+/// [`config_dir_for_home`] with the sandbox scope passed in (#13351).
+///
+/// What: the process home and `CLAUDE_CONFIG_DIR` through
+/// [`config_dir_for_home_in`] under `scope`.
+/// Test: `an_unknown_sandbox_dir_refuses_isolated_prep_and_leaves_the_home_byte_identical_13351`.
+pub fn config_dir_for_home_scoped(
+    home: Option<&Path>,
+    scope: &SandboxScope,
+) -> Result<Option<PathBuf>, String> {
+    let process_home = dirs::home_dir();
+    let ambient = crate::core::session_record::claude_config_dir_override();
+    config_dir_for_home_in(home, process_home.as_deref(), ambient, scope)
+}
+
+/// [`config_dir_for_home`] with the process home, `CLAUDE_CONFIG_DIR` and the
+/// sandbox scope passed in.
 ///
 /// Why (#10025): `tm session start` resolves a sandbox home in the binary, and
 /// a test must name the "real" config dir without a process-global env write.
-/// What: `None` when `home` is `Some` and not `process_home`; otherwise `ambient`.
-/// Test: `a_sandboxed_session_start_writes_nothing_to_the_real_config_dir_10025`.
+/// #13351: a sandboxed client run with `HOME=<sandbox>/home` made `home` equal
+/// `process_home`, so the caller's live `CLAUDE_CONFIG_DIR` came back and the
+/// #12077 migration rewrote the operator's `claude-config/settings.json`.
+/// What: outside a sandbox ([`SandboxScope::Off`]), `None` when `home` is
+/// `Some` and not `process_home`, otherwise `ambient`. In a sandbox
+/// ([`SandboxScope::Root`]): `ambient` only when the sandbox admits it; else
+/// `None` when `home` is inside the sandbox (the user tier is then
+/// `<home>/.claude`), else the sandbox-owned config dir, or `Err` when the
+/// sandbox does not admit that one either (a link leads out). An unresolved sandbox
+/// is `Err`: `None` would fall back to `<home>/.claude` and `<home>/.claude.json`,
+/// so every caller refuses before it writes (Fail-Open Check). Never the live
+/// dir in a sandbox.
+/// Test: `a_sandboxed_session_start_writes_nothing_to_the_real_config_dir_10025`,
+/// `a_sandboxed_session_start_with_the_sandbox_home_leaves_the_live_config_byte_identical_13351`,
+/// `a_sandboxed_config_dir_is_never_the_live_one_13351`,
+/// `a_sandboxed_config_dir_is_never_a_dangling_link_13351`.
 pub fn config_dir_for_home_in(
     home: Option<&Path>,
     process_home: Option<&Path>,
     ambient: Option<PathBuf>,
-) -> Option<PathBuf> {
-    match home {
-        Some(home) if process_home != Some(home) => None,
-        _ => ambient,
+    scope: &SandboxScope,
+) -> Result<Option<PathBuf>, String> {
+    match scope {
+        SandboxScope::Off => Ok(match home {
+            Some(home) if process_home != Some(home) => None,
+            _ => ambient,
+        }),
+        // #13351: the sandbox value wins over the caller's env and home.
+        SandboxScope::Root(root) => match ambient.filter(|dir| scope.admits(dir)) {
+            Some(dir) => Ok(Some(dir)),
+            None if home.is_some_and(|home| scope.admits(home)) => Ok(None),
+            // #13351: the fallback is held to the same check, never assumed inside.
+            None => match scope.claude_config_dir().filter(|dir| scope.admits(dir)) {
+                Some(dir) => Ok(Some(dir)),
+                None => Err(format!(
+                    "refusing a user-tier write: the config dir under the sandbox {} does not \
+                     resolve inside it",
+                    root.display()
+                )),
+            },
+        },
+        // #13351: refuse, never fall back to a home or the caller's env.
+        SandboxScope::Unresolved(why) => Err(format!(
+            "refusing a user-tier write: TRUSTY_SANDBOX=1 but the sandbox dir is unknown ({why})"
+        )),
     }
 }
 
@@ -186,15 +238,85 @@ mod tests {
         );
     }
 
+    /// #13351: in a sandbox the resolved config dir is never the caller's live
+    /// one, whatever the home; a config dir inside the sandbox is kept.
+    #[test]
+    fn a_sandboxed_config_dir_is_never_the_live_one_13351() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let base = std::fs::canonicalize(tmp.path()).expect("canonical");
+        let (sbx, real_home) = (base.join("sbx"), base.join("real-home"));
+        let live = real_home.join(".trusty-tools/trusty-mpm/claude-config"); // path-literal: allow (#13351 test fixture mimics the live dir)
+        let sbx_home = sbx.join("home");
+        for dir in [&live, &sbx_home] {
+            std::fs::create_dir_all(dir).expect("mkdir");
+        }
+        let scope = SandboxScope::Root(sbx.clone());
+        let ours = scope.claude_config_dir().expect("a sandbox config dir");
+        // HOME=<sandbox>/home: the user tier stays under the sandbox home.
+        let got =
+            config_dir_for_home_in(Some(&sbx_home), Some(&sbx_home), Some(live.clone()), &scope);
+        assert_eq!(got, Ok(None));
+        // The real home: the sandbox-owned config dir, not the live one.
+        let got = config_dir_for_home_in(
+            Some(&real_home),
+            Some(&real_home),
+            Some(live.clone()),
+            &scope,
+        );
+        assert_eq!(got, Ok(Some(ours.clone())));
+        // The dir `scripts/sandbox_daemon.sh` prints is kept.
+        let got = config_dir_for_home_in(
+            Some(&sbx_home),
+            Some(&real_home),
+            Some(ours.clone()),
+            &scope,
+        );
+        assert_eq!(got, Ok(Some(ours)));
+        // An unknown sandbox dir refuses; `None` would mean `<home>/.claude`.
+        let unresolved = SandboxScope::Unresolved("no data dir".to_owned());
+        let got =
+            config_dir_for_home_in(Some(&real_home), Some(&real_home), Some(live), &unresolved);
+        assert!(got.is_err(), "{got:?}");
+    }
+
+    /// #13351: a `CLAUDE_CONFIG_DIR` that is a dangling link in the sandbox is
+    /// dropped, and a sandbox home that is one refuses; neither is a write base.
+    #[cfg(unix)]
+    #[test]
+    fn a_sandboxed_config_dir_is_never_a_dangling_link_13351() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let base = std::fs::canonicalize(tmp.path()).expect("canonical");
+        let (sbx, real_home) = (base.join("sbx"), base.join("real-home"));
+        let sbx_home = sbx.join("home");
+        for dir in [&sbx_home, &real_home] {
+            std::fs::create_dir_all(dir).expect("mkdir");
+        }
+        let link = sbx_home.join("cfg");
+        symlink(real_home.join("not-yet"), &link).expect("symlink");
+        let scope = SandboxScope::Root(sbx);
+        let got = config_dir_for_home_in(Some(&sbx_home), Some(&sbx_home), Some(link), &scope);
+        assert_eq!(got, Ok(None));
+        // `<sandbox>/home` itself dangling: no dir under it is a safe answer.
+        let other = base.join("other");
+        std::fs::create_dir_all(&other).expect("mkdir");
+        symlink(real_home.join("not-yet"), other.join("home")).expect("symlink");
+        let scope = SandboxScope::Root(other);
+        let got = config_dir_for_home_in(Some(&real_home), Some(&real_home), None, &scope);
+        assert!(got.is_err(), "{got:?}");
+    }
+
     /// #10025: a sandbox or test home never reads the ambient
     /// `CLAUDE_CONFIG_DIR`; the process home reads it, as the daemon does.
     #[test]
     #[serial_test::serial]
     fn a_cli_home_reads_the_config_dir_only_as_the_process_home_10025() {
         let temp = tempfile::tempdir().expect("tempdir");
-        assert_eq!(config_dir_for_home(Some(temp.path())), None);
+        let off = SandboxScope::Off;
+        let at = |home: Option<&Path>| config_dir_for_home_scoped(home, &off).expect("no sandbox");
+        assert_eq!(at(Some(temp.path())), None);
         let ambient = crate::core::session_record::claude_config_dir_override();
-        assert_eq!(config_dir_for_home(dirs::home_dir().as_deref()), ambient);
-        assert_eq!(config_dir_for_home(None), ambient);
+        assert_eq!(at(dirs::home_dir().as_deref()), ambient);
+        assert_eq!(at(None), ambient);
     }
 }
