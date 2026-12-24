@@ -8,6 +8,7 @@ functions use from the poller (settings, sibling functions) is read through `P`,
 bind(), so rebinding `fleet-poll.tmux` or `fleet-poll.LOG` still steers them, as before the split.
 Test: tests/test_fleet_poll.py, tests/test_fleet_poll_workspace_servers.py (through fleet-poll.py)
 """
+import errno
 import fcntl
 import json
 import os
@@ -83,8 +84,12 @@ def socket_dir():
     return os.path.join(base, f"tmux-{os.getuid()}")
 
 
-def workspace_servers(directory=None):
-    """#8928: live workspace servers (`tm-ws-*` sockets that answer), sorted."""
+GONE_ERRNOS = (errno.ECONNREFUSED, errno.ENOENT, errno.ENOTSOCK)   # #13273: no server behind the name; any other error is an unread server
+
+
+def workspace_servers(directory=None, unread=None):
+    """#8928: live workspace servers (`tm-ws-*` sockets that answer), sorted.
+    #13273: `unread`, when a list, gets each name whose connect failed for a reason other than GONE_ERRNOS."""
     directory = directory or P.socket_dir()
     try:
         names = os.listdir(directory)
@@ -97,8 +102,9 @@ def workspace_servers(directory=None):
         try:
             s.connect(os.path.join(directory, name))
             live.append(name)
-        except OSError:
-            pass  # not a socket, or a server that exited
+        except OSError as e:   # GONE_ERRNOS: not a socket, or a server that exited
+            if unread is not None and e.errno not in GONE_ERRNOS:
+                unread.append(name)
         finally:
             s.close()
     return live

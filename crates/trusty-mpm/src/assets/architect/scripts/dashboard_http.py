@@ -269,10 +269,12 @@ class Handler(BaseHTTPRequestHandler):
         ustate = settings.get("user_state") if isinstance(settings, dict) else None   # settings absent: unknown, never sleeping
         pane = dashboard_harness.pane_cwds()   # one git call per distinct cwd, read-only; the 15 s harness cache bounds the rate
         read = lambda f: dashboard_harness.read_json(os.path.join(sv.inbox, f))
-        shown = dashboard_harness.shown_names(read("dashboard-live.json"), read("dashboard-feed.json"))   # only the sessions build() serves spend the git budget
+        tmux = dashboard_harness.tmux_sessions()
+        fb = dashboard_harness.fleet_names(sdocs, tmux, read("poll-state.json"))[0]   # #13273: the names build() falls back to when both files are absent
+        shown = dashboard_harness.shown_names(read("dashboard-live.json"), read("dashboard-feed.json"), fb)   # only the sessions build() serves spend the git budget
         wt = dashboard_harness.collect_worktrees(shown, pane, cwds)
         return dashboard_harness.build(sv.inbox, sv.claude_projects, sdocs, idocs, project_cwds=cwds, roots=roots, goal_docs=gdocs,
-                                       user_state=ustate, tmux=dashboard_harness.tmux_sessions(), worktrees=wt, worktrees_partial=wt.partial,
+                                       user_state=ustate, tmux=tmux, worktrees=wt, worktrees_partial=wt.partial,
                                        daemon_sessions=dashboard_harness.daemon_sessions_path(),   # the tm daemon's records: orphan reason, current vs earlier session
                                        sizes=dashboard_harness.worktree_sizes())   # size bars: the daemon's cached disk survey, re-read at most every 300 s
 
