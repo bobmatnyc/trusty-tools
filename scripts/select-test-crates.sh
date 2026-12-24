@@ -429,6 +429,9 @@ trusty-console crates/trusty-mpm/src # linux_lifecycle/tests.rs joins a bare cra
 trusty-console crates/trusty-search/src # linux_lifecycle/tests.rs joins a bare crate name
 trusty-installer crates/trusty-architect/src/bin # architect_release_12265.rs lists the bins through cargo metadata (#14170)
 trusty-mpm docs/reference/guard-policies.md # guard_policy_tests.rs compares it with the rendered table at run time (#14170)
+trusty-mpm docs/specs/SPEC-PMINSTR-01-p1-p2-instruction-restructure.md # instruction_safety_core_tests.rs reads its table at run time (#14170)
+trusty-architect docs/specs/DOC-82-portfolio-intent-ledger-dashboard.md # dashboard_hardening.rs reads its method row at run time (#14170)
+trusty-secrets docs/specs/DOC-74-secrets-integration.md # granted_tests.rs reads it at run time (#14170)
 trusty-mpm CLAUDE.md # project_rules_tests.rs reads the root file at run time (#14170)
 trusty-assistants crates/trusty-console/ui-assistants/src/lib/scheduleBlock.js # prototype/chat/test_schedule_parity.py imports it
 "

@@ -911,12 +911,18 @@ assert_eq "architect src/bin: a file moved out, only the old side is under it" \
   "${AB_WANT}" "$(ab_range "git mv ${AB_BIN}/old.rs crates/trusty-architect/src/old.rs")"
 assert_eq "architect src outside bin/ -> no trusty-installer" \
   "trusty-architect" "$(ab_range "echo '// edit' >crates/trusty-architect/src/bin_util.rs")"
-# #14170: two documents that trusty-mpm tests read at run time. The class of
+# #14170: the documents that crate tests read at run time. The class of
 # every other docs/** and root *.md path stays "nothing" (cases above).
 assert_eq "live: docs/reference/guard-policies.md -> trusty-mpm" \
   "trusty-mpm" "$(live_run docs/reference/guard-policies.md)"
 assert_eq "live: root CLAUDE.md -> trusty-mpm" \
   "trusty-mpm" "$(live_run CLAUDE.md)"
+assert_eq "live: SPEC-PMINSTR-01 -> trusty-mpm" \
+  "trusty-mpm" "$(live_run docs/specs/SPEC-PMINSTR-01-p1-p2-instruction-restructure.md)"
+assert_eq "live: DOC-82 -> trusty-architect" \
+  "trusty-architect" "$(live_run docs/specs/DOC-82-portfolio-intent-ledger-dashboard.md)"
+assert_eq "live: DOC-74 -> trusty-secrets" \
+  "trusty-secrets" "$(live_run docs/specs/DOC-74-secrets-integration.md)"
 assert_eq "live: a sibling doc and docs/CLAUDE.md -> nothing" \
   "" "$(live_run docs/reference/guard-policies-x.md docs/CLAUDE.md)"
 # Drift guard: the derived lines are exactly what the planner's own

@@ -78,16 +78,23 @@ A red push to `main` or a red nightly opens or updates the `ci-red-main` issue. 
 
 ### 4.1 Closed selector gaps
 
-[#14170](https://github.com/bobmatnyc/trusty-tools/issues/14170) closed three gaps. `scripts/select-test-crates_selftest.sh` proves each one.
+[#14170](https://github.com/bobmatnyc/trusty-tools/issues/14170) closed these gaps. `scripts/select-test-crates_selftest.sh` proves each one.
 
 A `trusty-installer` test, `architect_binaries_match_src_bin_and_release_yml`, lists the binaries of `trusty-architect` through `cargo metadata`. The selector declared only the `trusty-architect` manifest as its input, so a new file in `crates/trusty-architect/src/bin` did not select `trusty-installer`. Now any file added, edited, deleted or renamed under that directory selects it.
 
-Two `trusty-mpm` tests read a document at run time, and a change to it selected nothing. Now each document selects `trusty-mpm`:
+Five documents are read by crate tests at run time, and a change to one selected nothing. Now each document selects the crate that reads it:
 
-- `docs/reference/guard-policies.md`, read by `policy_doc_matches_table`;
-- the root `CLAUDE.md`, read by `this_repos_claude_md_carries_the_build_and_test_rules`.
+| Document | Crate | Test |
+|---|---|---|
+| `docs/reference/guard-policies.md` | `trusty-mpm` | `policy_doc_matches_table` |
+| root `CLAUDE.md` | `trusty-mpm` | `this_repos_claude_md_carries_the_build_and_test_rules` |
+| `docs/specs/SPEC-PMINSTR-01-p1-p2-instruction-restructure.md` | `trusty-mpm` | `the_docs_name_every_safety_core_member` |
+| `docs/specs/DOC-82-portfolio-intent-ledger-dashboard.md` | `trusty-architect` | `doc82_names_the_dashboard_methods_with_the_mpm_prefix` |
+| `docs/specs/DOC-74-secrets-integration.md` | `trusty-secrets` | `granted_docs_drop_the_pipe_limit` |
 
-A PR that changes only documents still runs no crate tests in GitHub CI, because `ci.yml` classifies it as docs-only before it calls the selector. For such a PR the nightly finds a failure of these two tests.
+### 4.2 Docs-only PRs
+
+A PR that changes only documents runs no crate tests in GitHub CI. `ci.yml` classifies it as docs-only before it calls the selector. The nightly covers such a PR. A break found that way goes into the [miss log](#7-miss-log). The second such miss reopens this decision.
 
 ## 5. Accepted limit
 
@@ -140,10 +147,3 @@ The replays ran the selection only. The test failures come from the historical l
 | Dependent crate | [#8075](https://github.com/bobmatnyc/trusty-tools/pull/8075) (`f2af4904da`), [#8118](https://github.com/bobmatnyc/trusty-tools/pull/8118); issue [#8107](https://github.com/bobmatnyc/trusty-tools/issues/8107) | `trusty-code`, a dependent of `trusty-agents-common`: `embedded_agent_skill_pointers_open_with_read_file` | `7f6a667129..7954f5eed6` lists `trusty-code` | tier 1 PR selection |
 | No Cargo edge | [#12624](https://github.com/bobmatnyc/trusty-tools/pull/12624) (`f0444a1346`), [#12636](https://github.com/bobmatnyc/trusty-tools/pull/12636); issue [#12633](https://github.com/bobmatnyc/trusty-tools/issues/12633) | `trusty-console`: `the_wire_structs_match_the_source` | `e081f09511..b313b1447a` lists `trusty-console`, through the declared-reader list that [#12649](https://github.com/bobmatnyc/trusty-tools/pull/12649) added after the failure | PR selection, today |
 | Two PRs, each green alone | [#12328](https://github.com/bobmatnyc/trusty-tools/pull/12328) (`09c5e53439`) with [#12270](https://github.com/bobmatnyc/trusty-tools/pull/12270) (`bcd69fdf4b`), [#12334](https://github.com/bobmatnyc/trusty-tools/pull/12334) | `trusty-installer`: `architect_binaries_match_src_bin_and_release_yml` | `baf54947f2..10386acbeb` and `6940ac4a4f..29c82574f7` both list `trusty-installer` | only a combined tree or the nightly: neither PR tree had both the test and the new binaries |
-
-## 9. Open questions
-
-1. Three more tests read a document under `docs/specs/` at run time, and a change to that document alone selects nothing. Is each one declared to the selector too?
-   - `trusty-mpm`: `instruction_safety_core_tests.rs` reads `SPEC-PMINSTR-01-p1-p2-instruction-restructure.md`;
-   - `trusty-architect`: `dashboard_hardening.rs` reads `DOC-82-portfolio-intent-ledger-dashboard.md`;
-   - `trusty-secrets`: `granted_tests.rs` reads `DOC-74-secrets-integration.md`.
