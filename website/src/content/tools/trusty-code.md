@@ -9,19 +9,6 @@ The daemon listens on a Unix socket in your data directory, created `0600`
 inside a `0700` directory, or serves NDJSON on stdio with `--stdio`. It opens
 no TCP listener.
 
-## Install
-
-trusty-code is published on crates.io. Install it with cargo, which needs Rust
-1.94 or later:
-
-```bash
-cargo install trusty-code --locked
-```
-
-Check the install with `tcode --version`. The output carries the version and
-its build provenance. Prebuilt archives are attached to each
-`trusty-code-v<version>` GitHub release.
-
 ## Your Claude Code configuration, read in place
 
 `tcode` looks up agents, skills, plugins, `settings.json` and `CLAUDE.md` in

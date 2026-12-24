@@ -47,7 +47,9 @@
 		<p class="mt-6 max-w-2xl text-lg text-foundry-secondary">{tool.lede}</p>
 
 		<div class="mt-8 flex flex-wrap gap-3">
-			<a href="#install" class="btn btn-primary">Install</a>
+			{#if command}
+				<a href="#install" class="btn btn-primary">Install</a>
+			{/if}
 			{#if tool.docsPath}
 				<a href={tool.docsPath} class="btn btn-secondary">Read the docs</a>
 			{/if}

@@ -683,6 +683,11 @@ describe('production build', () => {
 		);
 		expect(existsSync(path.join(STATIC, 'tools/trusty-analyze.html'))).toBe(true);
 		expect(visibleText(landingPage)).toContain('Not yet released');
+		// The intro names the same count as the heading.
+		expect(visibleText(landingPage)).toContain('six flagship tools for');
+		// The lead card's screenshot carried scrambled sample text with no caption.
+		// Rendered tags only: the page data also serializes each article's HTML.
+		expect(landingPage).not.toMatch(/<img\b[^>]*S3-goals-directed\.png/);
 		for (const name of toolPages()) {
 			expect(readFileSync(path.join(STATIC, name), 'utf8'), name).not.toMatch(/UNIT \d/);
 		}

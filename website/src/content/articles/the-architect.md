@@ -5,8 +5,6 @@ summary: "The Architect ships with trusty-mpm 2.0.0. It is an AI session that re
 kind: feature
 status: ready
 date: 2026-12-23
-hero: S3-goals-directed.png
-hero_alt: "The Architect dashboard's directed goals in rank order, each with a progress bar"
 author: Bob
 ---
 

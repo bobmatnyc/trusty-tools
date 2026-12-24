@@ -1,10 +1,8 @@
 ## Not yet released
 
-trusty-assistants (binary `ta`) is in development in this repository. It has
-no release: it is not on crates.io, it has no public install, and the
-trusty-tools installer does not include it. This page describes the work as
-the repository states it today. Commands and behavior can change before the
-first release.
+trusty-assistants (binary `ta`) is in development in this repository and has
+no release. This page describes the work as the repository states it today.
+Commands and behavior can change before the first release.
 
 ## An assistant core, not a harness
 

@@ -21,7 +21,7 @@
 	const strips = $derived(new Map(data.strips.map((strip) => [strip.name, strip])));
 
 	const description =
-		'trusty-tools is one Cargo workspace for the trusty-* ecosystem: hybrid code search, a memory palace, multi-agent orchestration, code review, and a coding harness.';
+		'trusty-tools is one Cargo workspace for the trusty-* ecosystem: six flagship tools for hybrid code search, a memory palace, multi-agent orchestration, code review, a coding harness, and an assistant core in development.';
 </script>
 
 <svelte:head>

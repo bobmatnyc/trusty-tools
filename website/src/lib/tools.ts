@@ -237,7 +237,7 @@ export const TOOLS: Tool[] = [
 		install: {
 			via: 'script',
 			command: 'cargo install trusty-code --locked',
-			note: 'tctl does not manage trusty-code. Install the released crate from crates.io with cargo, which needs Rust 1.94 or later.'
+			note: 'tctl does not manage trusty-code. Install the released crate from crates.io with cargo, which needs Rust 1.94 or later, then check it with tcode --version. Prebuilt archives are also attached to each trusty-code-v<version> GitHub release.'
 		},
 		released: true,
 		highlighted: true,
