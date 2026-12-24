@@ -19,11 +19,18 @@
 //! resetting a trap (`trap - NAME`) is no unseen code.
 //! Test: `pm_guard_trust_anchor_unseen_dir_tests.rs`.
 
-use super::super::{Assigned, is_shell_name};
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+
+use super::super::{Assigned, is_shell_name, line_words};
+use super::Unmodeled;
 use crate::commands::pm_guard_bash::heredoc::HeredocBodies;
-use crate::commands::pm_guard_bash::shell_lex::QuoteScan;
+use crate::commands::pm_guard_bash::heredoc::scan_work::{Site, charge};
+use crate::commands::pm_guard_bash::shell_lex::{QuoteScan, WrappedCommand, wrapped_command};
 use crate::commands::pm_guard_bash::write_targets::blank_data_bodies;
-use crate::commands::pm_guard_bash::{split_heredoc_bodies, tokenize};
+use crate::commands::pm_guard_bash::{
+    MAX_SUBSTITUTION_DEPTH, split_heredoc_bodies, split_shell_segments_raw, tokenize,
+};
 
 // #13972: the text the shell reads as code.
 #[path = "live_text.rs"]
@@ -52,10 +59,78 @@ pub(crate) fn unseen_order(command: &str) -> Option<bool> {
     unseen_text_order(command)
 }
 
-/// Whether one segment runs unseen code other than a glob qualifier, which
-/// [`unseen_order`] reads from the whole command and never orders (#13972).
-pub(crate) fn runs_unseen_text(segment: &str) -> bool {
-    unseen_text_order(segment).is_some()
+/// The unseen code of the segments one walk judges, a glob qualifier
+/// excepted, which [`unseen_order`] reads from the whole command (#13972).
+///
+/// Why: the walk judges a wrapper's segment and then the text inside it, so a
+/// full read of each segment read the innermost text once per level; a short
+/// command of nested wrappers took several times the guard's usual time.
+/// What: [`Self::first_in`] answers for the segments in walk order. The
+/// caller uses only the first segment that runs unseen code, so nothing is
+/// read after it. Until then each text read to its end with nothing found is
+/// kept, and is not read again.
+/// Test: `a_nested_command_is_read_once_per_level_13972`,
+/// `a_segment_answer_matches_the_full_read_13972`.
+#[derive(Default)]
+pub(crate) struct UnseenReads {
+    /// A segment of this walk runs unseen code.
+    found: Cell<bool>,
+    /// The texts that run none, themselves and in every wrapped string.
+    clear: RefCell<HashSet<String>>,
+}
+
+impl UnseenReads {
+    /// Whether `segment` is the first of the walk to run unseen code.
+    pub(crate) fn first_in(&self, segment: &str) -> bool {
+        if self.found.get() {
+            return false;
+        }
+        // The framing of [`unseen_text_order`].
+        let text = blank_data_bodies(segment, &HeredocBodies::scan(segment));
+        let found = may_hold_unseen(&text) && self.runs_in(&text, 0);
+        self.found.set(found);
+        found
+    }
+
+    /// Whether `text`, `depth` wrappers deep, runs unseen code: the reading
+    /// [`Assigned::scan`] gives [`Unmodeled`], stopped at the first find.
+    ///
+    /// What: text nested past [`MAX_SUBSTITUTION_DEPTH`] counts as unseen
+    /// code; the walk refuses that nesting itself.
+    fn runs_in(&self, text: &str, depth: usize) -> bool {
+        if depth > MAX_SUBSTITUTION_DEPTH {
+            return true;
+        }
+        if self.clear.borrow().contains(text) {
+            return false;
+        }
+        charge(Site::TextRead, text.len());
+        let (shown, _) = split_heredoc_bodies(text);
+        let live = live_lines(&shown);
+        let mut notes = Unmodeled::default();
+        for line in shown.lines() {
+            let words = line_words(line);
+            let marks = marks_of(live.as_deref(), &shown, line, &words);
+            notes.note(&words, marks.as_deref());
+            if runs_unseen(&notes) {
+                return true;
+            }
+        }
+        for segment in split_shell_segments_raw(&shown) {
+            if let WrappedCommand::Inner(inner) = wrapped_command(segment.trim())
+                && self.runs_in(&inner, depth + 1)
+            {
+                return true;
+            }
+        }
+        self.clear.borrow_mut().insert(text.to_owned());
+        false
+    }
+}
+
+/// Whether `notes` hold unseen code. AC6 counts an `eval` (#13972).
+fn runs_unseen(notes: &Unmodeled) -> bool {
+    notes.handler_unseen || notes.eval || notes.source_runs
 }
 
 /// [`unseen_order`] without the glob-qualifier reading.
@@ -69,9 +144,7 @@ fn unseen_text_order(command: &str) -> Option<bool> {
     let mut assigned = Assigned::default();
     assigned.scan(&text, 0);
     let notes = &assigned.unmodeled;
-    // #13972: AC6 counts an `eval` as unseen code.
-    let unseen = notes.handler_unseen || notes.eval || notes.source_runs;
-    unseen.then_some(!notes.in_loop)
+    runs_unseen(notes).then_some(!notes.in_loop)
 }
 
 /// Whether every name `command` assigns keeps the values the guard reads past
@@ -389,4 +462,44 @@ pub(super) fn words_and_marks(line: &str) -> Option<(Vec<String>, Vec<String>)> 
         .collect();
     let (words, marks) = (tokenize(line).ok()?, tokenize(&marked).ok()?);
     (words.len() == marks.len()).then_some((words, marks))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{UnseenReads, unseen_text_order};
+
+    /// #13972: the answer for a segment is the one a full read of it gives,
+    /// whatever clear text was read before it, and only the first is marked.
+    #[test]
+    fn a_segment_answer_matches_the_full_read_13972() {
+        let shared = UnseenReads::default();
+        let rows = [
+            "echo a.b",
+            "echo eval a",
+            "nohup bash -c 'echo eval; echo a.'",
+            "trap 'echo hi' EXIT",
+            "cat <<E\n. ./x.sh\nE",
+            "git commit -m \"one\n(two).\nthree\"",
+            "nohup eval nohup eval echo a",
+            "eval 'echo a'",
+            ". ./x.sh",
+            "bash -c 'echo a; . ./x.sh'",
+            "nohup eval nohup eval . ./x.sh",
+            "trap 'cd x' EXIT",
+            "alias h='cd x'",
+            "bash <<E\n. ./x.sh\nE",
+        ];
+        for row in rows {
+            let full = unseen_text_order(row).is_some();
+            let alone = UnseenReads::default();
+            assert_eq!(alone.first_in(row), full, "{row:?}");
+            // A second read answers from what the first one kept.
+            assert!(!alone.first_in(row), "{row:?}");
+            if !full {
+                assert!(!shared.first_in(row), "{row:?}");
+            }
+        }
+        assert!(shared.first_in("nohup eval . ./x.sh"));
+        assert!(!shared.first_in(". ./x.sh"), "a later segment is marked");
+    }
 }

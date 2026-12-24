@@ -193,11 +193,16 @@ impl AnchorWrite {
 
 /// [`anchor_writes`] with no assigned-variable readings: the words as written.
 fn written_writes(command: &str) -> Result<Vec<AnchorWrite>, UnplaceableWrite> {
-    write_segments_map(command, &segment_anchor_writes)
+    // #13972: one set of answers for the walk, so no text is read per level.
+    let unseen = assigned::UnseenReads::default();
+    write_segments_map(command, &|segment| segment_anchor_writes(segment, &unseen))
 }
 
 /// [`anchor_writes`] for ONE segment.
-fn segment_anchor_writes(segment: &str) -> Result<Vec<AnchorWrite>, UnplaceableWrite> {
+fn segment_anchor_writes(
+    segment: &str,
+    unseen: &assigned::UnseenReads,
+) -> Result<Vec<AnchorWrite>, UnplaceableWrite> {
     // #13972: the shell's redirects come before a wrapper's directory, and
     // every write its program makes (`tee`, a git option, a verb) after it.
     let mut out: Vec<AnchorWrite> = segment_redirect_targets(segment)
@@ -220,9 +225,9 @@ fn segment_anchor_writes(segment: &str) -> Result<Vec<AnchorWrite>, UnplaceableW
         }));
     }
     out.extend(writes);
-    // #13972: where unseen code runs; `with_unseen` puts the mark here. The
-    // segment's own writes open before its code runs.
-    if assigned::runs_unseen_text(segment) {
+    // #13972: where unseen code first runs; `with_unseen` puts the mark here.
+    // The segment's own writes open before its code runs.
+    if unseen.first_in(segment) {
         out.push(AnchorWrite::Unseen);
     }
     Ok(out)

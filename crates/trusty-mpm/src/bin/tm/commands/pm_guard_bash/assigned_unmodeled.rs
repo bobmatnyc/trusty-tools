@@ -495,5 +495,5 @@ pub(super) fn line_marks(line: &str, words: &[String]) -> Option<Vec<String>> {
 // #13972: whether unseen code may move where a relative write lands.
 #[path = "unseen_dir.rs"]
 mod unseen;
+pub(crate) use unseen::{UnseenReads, names_read_past, unseen_order};
 pub(super) use unseen::{live_lines, marks_of};
-pub(crate) use unseen::{names_read_past, runs_unseen_text, unseen_order};
