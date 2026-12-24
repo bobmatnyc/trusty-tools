@@ -19,7 +19,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use trusty_common::search_rpc;
 
-/// How long a start waits between the queries that load a parked index.
+/// How long a start waits between the queries that load a parked index, and
+/// between two tries of a correction that search refuses during a walk.
 const POLL: Duration = Duration::from_secs(5);
 
 /// One instance's own index and the log its lines go to.
@@ -91,7 +92,8 @@ pub(super) fn report(store: &ProtectedStore, result: &anyhow::Result<Value>) {
 }
 
 /// What a start has to log about `result`; `None` for a healthy index.
-/// Test: `a_start_logs_every_result_but_a_healthy_one`.
+/// Test: `a_start_logs_every_result_but_a_healthy_one`,
+/// `a_conflict_past_the_bound_is_reported_as_refused`.
 pub(super) fn problem(result: &anyhow::Result<Value>) -> Option<String> {
     match result {
         Ok(status) if status["connected"] == json!(true) => None,
@@ -99,6 +101,9 @@ pub(super) fn problem(result: &anyhow::Result<Value>) -> Option<String> {
             let reason = status["reason"].as_str().unwrap_or("not connected");
             Some(reason.to_owned())
         }
+        Err(e) if e.is::<repair::Refused>() => Some(format!(
+            "the correction was refused, next try at the next start: {e:#}"
+        )),
         Err(e) => Some(format!("not checked, next try at the next start: {e:#}")),
     }
 }

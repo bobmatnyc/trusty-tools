@@ -378,6 +378,10 @@ mod tests {
         pub(super) state: Option<&'static str>,
         /// Calls of a method still to refuse, with no effect.
         pub(super) refuse: Option<(&'static str, usize)>,
+        /// `config.set` calls still to refuse, as search does during a walk.
+        pub(super) walking_sets: usize,
+        /// What somebody else changes while the first such call is refused.
+        pub(super) meanwhile: Option<fn(&mut Daemon)>,
         /// The index is listed under `parked`; only a query loads it.
         pub(super) parked: bool,
         /// Queries still to answer `index_loading`.
@@ -415,6 +419,18 @@ mod tests {
                 d.refuse_removes -= 1;
                 return Box::pin(async {
                     Err(crate::uds_mock::RpcError::new(-32050, "remove_files_busy"))
+                });
+            }
+            if method == "search.index.config.set" && d.walking_sets > 0 {
+                d.walking_sets -= 1;
+                if let Some(change) = d.meanwhile.take() {
+                    change(&mut d);
+                }
+                return Box::pin(async {
+                    Err(crate::uds_mock::RpcError::new(
+                        search_rpc::CODE_CONFLICT,
+                        "a reindex or component catch-up is already in progress",
+                    ))
                 });
             }
             if let Some((refused, left)) = d.refuse.as_mut()

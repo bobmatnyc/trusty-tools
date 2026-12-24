@@ -184,6 +184,90 @@ async fn a_failed_config_write_asks_for_no_reindex_and_is_retried() {
     assert_no_reindex(&daemon);
 }
 
+/// What: search walks an index with 0 chunks by itself after the load, and
+/// answers a conflict until that walk ends.
+#[tokio::test]
+async fn a_correction_refused_by_a_running_walk_is_tried_again() {
+    let tmp = folder();
+    let index = Daemon {
+        walking_sets: 2,
+        ..parked(tmp.path())
+    };
+    let (mock, daemon) = fake(tmp.path(), index).await;
+    start(mock.socket(), tmp.path()).await;
+    assert_eq!(daemon.lock().unwrap().config["include_paths"], json!([]));
+    assert_eq!(sent(&daemon, SET).len(), 3);
+    assert_eq!(sent(&daemon, QUERY).len(), 1);
+    assert_no_reindex(&daemon);
+}
+
+#[tokio::test]
+async fn a_conflict_past_the_bound_is_reported_as_refused() {
+    let tmp = folder();
+    let mut index = narrowed(tmp.path(), json!(["notes"]));
+    index.walking_sets = usize::MAX;
+    let (mock, daemon) = fake(tmp.path(), index).await;
+    let started = super::check_at_start(mock.socket(), &store(tmp.path()), TICK).await;
+    let logged = super::at_start::problem(&started).unwrap();
+    assert!(logged.contains("the correction was refused"), "{logged}");
+    assert!(!logged.contains("not checked"), "{logged}");
+    let tries = super::repair::CLEAR_TRIES as usize;
+    assert_eq!(sent(&daemon, SET).len(), tries);
+    let kept = daemon.lock().unwrap().config["include_paths"].clone();
+    assert_eq!(kept, json!(["notes"]));
+    assert_no_reindex(&daemon);
+}
+
+#[tokio::test]
+async fn a_refusal_other_than_a_conflict_is_not_tried_again() {
+    let tmp = folder();
+    let mut index = narrowed(tmp.path(), json!(["notes"]));
+    index.refuse = Some((SET, usize::MAX));
+    let (mock, daemon) = fake(tmp.path(), index).await;
+    let started = super::check_at_start(mock.socket(), &store(tmp.path()), TICK).await;
+    let logged = super::at_start::problem(&started).unwrap();
+    assert!(logged.contains("the correction was refused"), "{logged}");
+    assert_eq!(sent(&daemon, SET).len(), 1);
+}
+
+/// One start whose first write meets a walk; `meanwhile` happens in the wait.
+async fn changed_in_the_wait(
+    root: &Path,
+    meanwhile: fn(&mut Daemon),
+) -> (anyhow::Result<Value>, Arc<Mutex<Daemon>>) {
+    let mut index = narrowed(root, json!(["notes"]));
+    index.walking_sets = 1;
+    index.meanwhile = Some(meanwhile);
+    let (mock, daemon) = fake(root, index).await;
+    let started = super::check_at_start(mock.socket(), &store(root), TICK).await;
+    (started, daemon)
+}
+
+#[tokio::test]
+async fn a_value_set_during_the_wait_is_kept() {
+    let tmp = folder();
+    let (started, daemon) = changed_in_the_wait(tmp.path(), |d| {
+        d.config["include_paths"] = json!(["private"]);
+    })
+    .await;
+    started.unwrap();
+    let kept = daemon.lock().unwrap().config["include_paths"].clone();
+    assert_eq!(kept, json!(["private"]));
+    assert_eq!(sent(&daemon, SET).len(), 1);
+}
+
+#[tokio::test]
+async fn an_index_that_changes_root_during_the_wait_is_not_written() {
+    let tmp = folder();
+    let (started, daemon) = changed_in_the_wait(tmp.path(), |d| {
+        d.listed = Some(json!({"id": "assistant-okg-twin", "root_path": "/"}));
+    })
+    .await;
+    let error = format!("{:#}", started.unwrap_err());
+    assert!(error.contains("another root"), "{error}");
+    assert_eq!(sent(&daemon, SET).len(), 1);
+}
+
 #[tokio::test]
 async fn start_with_no_search_daemon_is_an_error_not_a_hang() {
     let tmp = folder();

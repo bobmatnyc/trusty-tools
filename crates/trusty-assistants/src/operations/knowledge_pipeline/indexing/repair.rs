@@ -16,6 +16,16 @@ use crate::knowledge::ProtectedStore;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::time::Duration;
+use trusty_common::search_rpc::SearchRpcError;
+
+/// Times a start sends the correction while search answers a conflict: about
+/// 10 minutes at the 5 s between tries that `super::at_start` uses.
+pub(super) const CLEAR_TRIES: u32 = 120;
+
+/// Marks an error as search refusing the correction, not a failed check.
+#[derive(Debug, thiserror::Error)]
+#[error("search refused to clear the legacy include_paths")]
+pub(super) struct Refused;
 
 /// Whether `config` carries exactly the list an older `ta` wrote.
 ///
@@ -63,7 +73,7 @@ pub(super) async fn parked_is_stale(socket: &Path, store: &ProtectedStore) -> bo
 /// instance set up long ago never binds again.
 /// What: an unregistered index is reported and left alone, a foreign root is
 /// an error before any load or write. A parked index is loaded, `every` apart
-/// between loading queries. The one settings write clears `include_paths`;
+/// between loading queries. [`clear_legacy`] makes the one settings change;
 /// nothing else is written and no reindex is asked for. Returns the same
 /// status value as `super::at`.
 /// Test: `start_clears_the_legacy_include_paths_and_a_second_start_is_quiet`,
@@ -82,14 +92,51 @@ pub(super) async fn check_at_start(
         Registration::Parked => load::load(socket, store, load::TRIES, every).await?,
         Registration::Loaded => {}
     }
-    let config = super::config(socket, store).await?;
-    if stale_include(store, &config) {
-        // #13766: the only settings change; the owner runs the rebuild.
-        super::set_config(socket, store, json!({"include_paths": []})).await?;
-        tracing::info!(index_id = %store.index_id,
-            "cleared the legacy include_paths; the index needs a rebuild");
-    }
+    clear_legacy(socket, store, every).await?;
     super::verdict(socket, store).await
+}
+
+/// Clear the legacy list of the loaded own index, if it has it.
+///
+/// Why: a load makes search walk an index with 0 chunks by itself, and search
+/// answers a settings write with a conflict until that walk ends (#13766).
+/// What: a conflict is tried again, `every` apart and [`CLEAR_TRIES`] times at
+/// most; any other error is returned at once. Each try first reads the list
+/// again, so a value set in the meantime is kept, and each wait ends with a
+/// check that the index is still loaded with the own root. A write that search
+/// refused is returned as [`Refused`].
+/// Test: `a_correction_refused_by_a_running_walk_is_tried_again`,
+/// `a_conflict_past_the_bound_is_reported_as_refused`,
+/// `a_refusal_other_than_a_conflict_is_not_tried_again`,
+/// `a_value_set_during_the_wait_is_kept`,
+/// `an_index_that_changes_root_during_the_wait_is_not_written`.
+async fn clear_legacy(
+    socket: &Path,
+    store: &ProtectedStore,
+    every: Duration,
+) -> anyhow::Result<()> {
+    let mut tried = 1;
+    while stale_include(store, &super::config(socket, store).await?) {
+        // #13766: the only settings change; the owner runs the rebuild.
+        let Err(e) = super::set_config(socket, store, json!({"include_paths": []})).await else {
+            tracing::info!(index_id = %store.index_id,
+                "cleared the legacy include_paths; the index needs a rebuild");
+            return Ok(());
+        };
+        let Some(refusal) = e.downcast_ref::<SearchRpcError>() else {
+            return Err(e);
+        };
+        if !refusal.is_conflict() || tried >= CLEAR_TRIES {
+            return Err(e.context(Refused));
+        }
+        tried += 1;
+        tokio::time::sleep(every).await;
+        anyhow::ensure!(
+            super::registered(socket, store).await? == Registration::Loaded,
+            "Search unloaded the index before the legacy include_paths could be cleared"
+        );
+    }
+    Ok(())
 }
 
 fn chunks(status: &Value) -> Option<u64> {
