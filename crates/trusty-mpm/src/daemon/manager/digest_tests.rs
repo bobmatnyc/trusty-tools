@@ -6,7 +6,8 @@
 //! What: covers [`super::parse_scope`], [`super::deterministic_narrative`], and
 //! [`super::build_digest_messages`] against an empty deterministic snapshot,
 //! plus the #13490 stalled-provider bound, socket hang-up cancellation, and the
-//! thinking-model empty narrative (budget, warn, fallback).
+//! thinking-model empty narrative (budget, warn, fallback), the #13624 prompt
+//! cap, and the #13738 token estimate and context clamp.
 //! Test: this file IS the test module.
 
 use std::sync::Arc;
@@ -20,8 +21,8 @@ use trusty_common::inference::{ChatRequest, ChatResponse, InferenceAdapter, Infe
 
 use super::super::status::aggregate_portfolio_status;
 use super::{
-    DIGEST_CHAT_TIMEOUT, DigestOutcome, DigestQuery, DigestScope, build_digest_messages,
-    deterministic_narrative, digest_op, parse_scope,
+    DIGEST_CHAT_TIMEOUT, DIGEST_MAX_TOKENS, DigestOutcome, DigestQuery, DigestScope,
+    build_digest_messages, deterministic_narrative, digest_op, parse_scope,
 };
 use crate::core::paths::FrameworkPaths;
 use crate::daemon::state::DaemonState;
@@ -375,7 +376,7 @@ async fn an_empty_narrative_from_a_thinking_model_warns_and_falls_back_13490() {
 
 // ── #13624: digest prompt budget ─────────────────────────────────────────
 
-use super::super::digest_budget::estimate_tokens;
+use super::super::digest_budget::{effective_budget, estimate_tokens};
 use super::super::status::rollup_of;
 use crate::daemon::managed_routes::{
     DeliverableStatusCounts, MilestoneStatusCounts, ProjectConfigFlags, ProjectStatusResponse,
@@ -422,7 +423,7 @@ fn project(name: &str, active: usize, age_secs: Option<i64>) -> ProjectStatusRes
     }
 }
 
-/// Estimated tokens of a built prompt (system + user), bytes / 4.
+/// Estimated tokens of a built prompt (system + user), via [`estimate_tokens`].
 fn prompt_tokens(messages: &[trusty_common::inference::ChatMessage]) -> usize {
     estimate_tokens(
         messages
@@ -482,7 +483,7 @@ fn idle_projects_collapse_before_the_oldest_active_is_dropped_13624() {
     );
 
     // Room for the three active projects but not for 40 idle ones.
-    let budget = base + (3 * p_bytes + 200) / 4;
+    let budget = base + estimate_tokens(3 * p_bytes + 200);
     assert!(budget < full_tokens);
     let messages = build_digest_messages(&scope, &status, budget);
     assert!(prompt_tokens(&messages) <= budget);
@@ -495,7 +496,7 @@ fn idle_projects_collapse_before_the_oldest_active_is_dropped_13624() {
     );
 
     // Room for two: exactly the oldest active project goes.
-    let tighter_budget = base + (2 * p_bytes + 400) / 4;
+    let tighter_budget = base + estimate_tokens(2 * p_bytes + 400);
     let tighter = build_digest_messages(&scope, &status, tighter_budget);
     assert!(prompt_tokens(&tighter) <= tighter_budget);
     let user = tighter[1].content.as_deref().unwrap_or_default();
@@ -544,10 +545,14 @@ fn a_configured_digest_budget_is_honoured_13624() {
 }
 
 /// Why: #13624 critic round — a budget below the fixed-text size is used
-/// exactly, never raised to a floor; the snapshot is cut to fit.
+/// exactly, never raised to a floor; the snapshot is cut to fit, and a warn
+/// names the budget (#13738 review: the warn was unasserted).
 /// Test: itself.
 #[test]
+#[serial_test::serial]
 fn a_sub_floor_budget_is_used_exactly_with_a_warning_13624() {
+    use tracing_subscriber::layer::SubscriberExt;
+
     let projects = (0..50)
         .map(|i| project(&format!("p{i:02}"), 1, Some(i)))
         .collect();
@@ -559,30 +564,59 @@ fn a_sub_floor_budget_is_used_exactly_with_a_warning_13624() {
         .len();
     // Above the system prompt, below system + totals: the exact budget holds.
     let budget = estimate_tokens(system_only) + 20;
-    let messages = build_digest_messages("portfolio", &status, budget);
+    crate::test_support::enable_event_capture();
+    let buffer = trusty_common::log_buffer::LogBuffer::new(64);
+    let subscriber = tracing_subscriber::registry().with(
+        trusty_common::log_buffer::LogBufferLayer::new(buffer.clone()),
+    );
+    let messages = tracing::subscriber::with_default(subscriber, || {
+        build_digest_messages("portfolio", &status, budget)
+    });
     assert!(
         prompt_tokens(&messages) <= budget,
         "budget {budget} not met"
     );
+    let lines = buffer.tail(64);
+    let warn = lines
+        .iter()
+        .find(|l| l.contains("WARN") && l.contains("below the fixed-text size"))
+        .unwrap_or_else(|| panic!("no sub-floor warn: {lines:#?}"));
+    assert!(warn.contains(&format!("budget_tokens={budget}")), "{warn}");
     // Below the system prompt alone: the user message is empty.
     let messages = build_digest_messages("portfolio", &status, 10);
     assert_eq!(messages[1].content.as_deref().unwrap_or_default(), "");
 }
 
-/// Prompt token estimates each request carried, recorded by [`ScriptedAdapter`].
-type SeenPromptTokens = Arc<std::sync::Mutex<Vec<usize>>>;
+/// One prompt a [`ScriptedAdapter`] received.
+#[derive(Clone)]
+struct SeenPrompt {
+    /// Estimated tokens of system + user.
+    tokens: usize,
+    /// The user message, so a test can see the cap's markers.
+    user: String,
+}
 
-/// A stub adapter that records each prompt's size, then answers or fails.
+/// The prompts a [`ScriptedAdapter`] received, in order.
+type SeenPrompts = Arc<std::sync::Mutex<Vec<SeenPrompt>>>;
+
+/// The context window the OpenAI-shaped stubs report by default.
+const ROOMY_CONTEXT: usize = 128_000;
+
+/// A stub adapter that records each prompt, then answers or fails.
 ///
 /// Why: #13624 AC3/AC4 need the whole `digest_op` path with a provider that
-/// either writes a narrative or refuses the call.
+/// either writes a narrative or refuses the call; #13738 needs one whose
+/// model has a small context window.
 /// What: `fail: false` answers a fixed narrative; `fail: true` returns
 /// [`InferenceError::Transport`], as an overflowing context would surface.
+/// `context` is what [`InferenceAdapter::context_window`] reports.
 /// Test: `a_200_project_portfolio_gets_an_llm_digest_13624`,
-/// `a_failed_digest_call_logs_the_prompt_size_13624`.
+/// `a_failed_digest_call_logs_the_prompt_size_13624`,
+/// `a_32k_context_clamps_the_budget_and_trims_the_prompt_13738`.
 struct ScriptedAdapter {
     fail: bool,
-    seen: SeenPromptTokens,
+    context: usize,
+    seen: SeenPrompts,
 }
 
 #[async_trait]
@@ -595,11 +629,23 @@ impl InferenceAdapter for ScriptedAdapter {
         capabilities(ProviderId::OpenAI)
     }
 
+    fn context_window(&self, _model: &str) -> usize {
+        self.context
+    }
+
     async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse, InferenceError> {
+        let user = request
+            .messages
+            .get(1)
+            .and_then(|m| m.content.clone())
+            .unwrap_or_default();
         self.seen
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .push(prompt_tokens(&request.messages));
+            .push(SeenPrompt {
+                tokens: prompt_tokens(&request.messages),
+                user,
+            });
         if self.fail {
             return Err(InferenceError::Transport("context overflow".to_string()));
         }
@@ -616,12 +662,24 @@ impl InferenceAdapter for ScriptedAdapter {
     }
 }
 
-/// A hermetic state with `count` registered projects and a [`ScriptedAdapter`].
+/// A hermetic state with `count` registered projects and a [`ScriptedAdapter`]
+/// reporting `context`; `budget` writes `[manager] digest_prompt_budget_tokens`.
 async fn portfolio_state(
     count: usize,
     fail: bool,
-) -> (Arc<DaemonState>, tempfile::TempDir, SeenPromptTokens) {
+    context: usize,
+    budget: Option<usize>,
+) -> (Arc<DaemonState>, tempfile::TempDir, SeenPrompts) {
     let dir = tempfile::tempdir().expect("temp dir for hermetic DaemonState");
+    if let Some(budget) = budget {
+        let root = FrameworkPaths::under(dir.path()).root;
+        std::fs::create_dir_all(&root).expect("framework root");
+        std::fs::write(
+            root.join("config.toml"),
+            format!("[manager]\ndigest_prompt_budget_tokens = {budget}\n"),
+        )
+        .expect("write config");
+    }
     let state = Arc::new(DaemonState::with_paths(&FrameworkPaths::under(dir.path())));
     let registry = state.project_registry().await;
     for i in 0..count {
@@ -637,6 +695,7 @@ async fn portfolio_state(
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
     let adapter: Arc<dyn InferenceAdapter> = Arc::new(ScriptedAdapter {
         fail,
+        context,
         seen: Arc::clone(&seen),
     });
     state
@@ -648,11 +707,13 @@ async fn portfolio_state(
 
 /// #13624 AC3: a 200-project portfolio stays in budget and gets an LLM digest.
 /// Why: the budget tests only measure the prompt; this one drives `digest_op`
-/// end to end, so a cap that broke the call would show as a fallback.
+/// end to end, so a cap that broke the call would show as a fallback. The
+/// snapshot must exceed the default budget, so the cap path really runs
+/// (#13738 review: at bytes / 4 it never did).
 /// Test: itself.
 #[tokio::test]
 async fn a_200_project_portfolio_gets_an_llm_digest_13624() {
-    let (state, _dir, seen) = portfolio_state(200, false).await;
+    let (state, _dir, seen) = portfolio_state(200, false, ROOMY_CONTEXT, None).await;
     let budget = state.manager_state().digest_prompt_budget_tokens();
 
     let outcome = digest_op(&state, DigestQuery { scope: None })
@@ -667,9 +728,121 @@ async fn a_200_project_portfolio_gets_an_llm_digest_13624() {
     assert_eq!(body.generated_by, "llm");
     assert_eq!(body.narrative, "synthetic digest");
     assert_eq!(body.status.projects.len(), 200, "snapshot covers all 200");
+    let full = serde_json::to_string(&body.status).expect("serializes");
+    assert!(
+        estimate_tokens(full.len()) > budget,
+        "premise: the full snapshot ({} bytes) exceeds the budget {budget}",
+        full.len()
+    );
     let seen = seen.lock().unwrap_or_else(|p| p.into_inner()).clone();
     assert_eq!(seen.len(), 1, "exactly one call");
-    assert!(seen[0] <= budget, "prompt {} > budget {budget}", seen[0]);
+    let sent = &seen[0];
+    assert!(
+        sent.tokens <= budget,
+        "prompt {} > budget {budget}",
+        sent.tokens
+    );
+    // Registered projects have no sessions, so the cap collapses all as idle.
+    assert!(
+        sent.user.contains("\"idle_projects\":{\"count\":200}"),
+        "the cap path must run: {}",
+        sent.user
+    );
+}
+
+/// #13738 AC2: a 32k-context model clamps the budget and trims the prompt.
+/// Why: the configured budget was never compared with the model's context.
+/// Pre-fix, the 1,000,000-token budget is honoured, so the snapshot goes out
+/// whole, with no idle-collapse marker and no clamp warn.
+/// What: drives `digest_op` against a stub reporting a 32,768-token context;
+/// the prompt plus the reply's `max_tokens` must fit, and the warn names the
+/// configured and the clamped budget (the fail-open arm: state advances).
+/// Test: itself.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_32k_context_clamps_the_budget_and_trims_the_prompt_13738() {
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::layer::SubscriberExt;
+
+    const CONTEXT: usize = 32_768;
+    crate::test_support::enable_event_capture();
+    let (state, _dir, seen) = portfolio_state(200, false, CONTEXT, Some(1_000_000)).await;
+    assert_eq!(
+        state.manager_state().digest_prompt_budget_tokens(),
+        1_000_000,
+        "premise: the configured budget is read"
+    );
+    let buffer = trusty_common::log_buffer::LogBuffer::new(64);
+    let subscriber = tracing_subscriber::registry().with(
+        trusty_common::log_buffer::LogBufferLayer::new(buffer.clone()),
+    );
+
+    let outcome = digest_op(&state, DigestQuery { scope: None })
+        .with_subscriber(subscriber)
+        .await
+        .expect("digest");
+
+    assert!(
+        matches!(outcome, DigestOutcome::Generated(_)),
+        "a clamp is a warning, never a failure: {outcome:?}"
+    );
+    let ceiling = CONTEXT - DIGEST_MAX_TOKENS as usize;
+    let seen = seen.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    assert_eq!(seen.len(), 1, "exactly one call");
+    assert!(
+        seen[0].tokens <= ceiling,
+        "prompt {} + reply {DIGEST_MAX_TOKENS} > context {CONTEXT}",
+        seen[0].tokens
+    );
+    assert!(
+        seen[0].user.contains("\"idle_projects\":{\"count\":200}"),
+        "the prompt must be trimmed: {}",
+        seen[0].user
+    );
+    let lines = buffer.tail(64);
+    let warn = lines
+        .iter()
+        .find(|l| l.contains("WARN") && l.contains("clamping"))
+        .unwrap_or_else(|| panic!("no clamp warn: {lines:#?}"));
+    assert!(warn.contains("configured_budget_tokens=1000000"), "{warn}");
+    assert!(
+        warn.contains(&format!("clamped_budget_tokens={ceiling}")),
+        "{warn}"
+    );
+}
+
+/// #13738: the budget ceiling is the context minus the reply, inclusive.
+/// Test: itself.
+#[test]
+fn the_budget_clamps_to_the_context_minus_the_reply_13738() {
+    assert_eq!(effective_budget(32_000, 128_000, 4096), 32_000, "fits");
+    assert_eq!(effective_budget(28_672, 32_768, 4096), 28_672, "boundary");
+    assert_eq!(effective_budget(32_000, 32_768, 4096), 28_672, "clamped");
+    assert_eq!(effective_budget(32_000, 2_000, 4096), 0, "reply > context");
+}
+
+/// #13738 AC1: the estimate never under-counts compact-JSON digest input.
+/// Why: #13624 measured 86,035 bytes as 30,117 tokens (2.86 bytes/token);
+/// pre-fix bytes / 4 gives 21,509 for it, so both assertions fail there.
+/// Test: itself.
+#[test]
+fn the_token_estimate_covers_the_measured_ratio_13738() {
+    assert!(
+        estimate_tokens(86_035) >= 30_117,
+        "measured count: {}",
+        estimate_tokens(86_035)
+    );
+    let projects = (0..200)
+        .map(|i| project(&format!("p{i:03}"), 1, Some(i)))
+        .collect();
+    let json = serde_json::to_string(&rollup_of(projects)).expect("serializes");
+    let implied = (json.len() * 100).div_ceil(286);
+    assert!(
+        estimate_tokens(json.len()) >= implied,
+        "{} bytes: estimate {} < implied {implied}",
+        json.len(),
+        estimate_tokens(json.len())
+    );
 }
 
 /// #13624 AC4: a failed call logs the prompt size and budget it sent.
@@ -684,7 +857,7 @@ async fn a_failed_digest_call_logs_the_prompt_size_13624() {
     use tracing_subscriber::layer::SubscriberExt;
 
     crate::test_support::enable_event_capture();
-    let (state, _dir, seen) = portfolio_state(3, true).await;
+    let (state, _dir, seen) = portfolio_state(3, true, ROOMY_CONTEXT, None).await;
     let budget = state.manager_state().digest_prompt_budget_tokens();
     let buffer = trusty_common::log_buffer::LogBuffer::new(64);
     let subscriber = tracing_subscriber::registry().with(
@@ -697,7 +870,7 @@ async fn a_failed_digest_call_logs_the_prompt_size_13624() {
         .expect("a failed call is a degrade, never an error");
 
     assert!(matches!(outcome, DigestOutcome::Failed(_)), "{outcome:?}");
-    let sent = seen.lock().unwrap_or_else(|p| p.into_inner())[0];
+    let sent = seen.lock().unwrap_or_else(|p| p.into_inner())[0].tokens;
     let lines = buffer.tail(64);
     let line = lines
         .iter()

@@ -13,11 +13,11 @@
 //! that stay Python (`ilio.apply_block`, `ledger_spec_check.py`).
 //!
 //! Differences from the script, all stated here:
-//! - the canary writes to two live stores, so it runs only with
-//!   `--canary-root DIR`, and only when all it writes lies inside `DIR`;
-//!   without it the canary is a failure line (see the `confine` module). Its
-//!   item is deleted on every path, and a failed delete is a failure line (see
-//!   the `canary` module);
+//! - the canary runs only with `--canary-root DIR`, on a checkout-shaped
+//!   tree of stores under `DIR`, never the live ones (#13850); without it, or
+//!   with a `DIR` that overlaps a live store, the canary is a failure line
+//!   (see the `confine` module). Its item is deleted on every path, and a
+//!   failed delete is a failure line (see the `canary` module);
 //! - the poller check follows `local/meta/cutover.json` (see the `poller` module);
 //! - the HTTP check does not follow a redirect and uses no proxy (see the `http` module).
 //!

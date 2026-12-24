@@ -20,6 +20,9 @@
 //! - the reminders line names the configured owner, `the owner` when unset,
 //!   where the script carries the owner's name as a literal.
 //!
+//! #13875: a prompt that reads as the owner's while the secondary guard has a
+//! request staged ([`run_guarded`]) gets none of the owner's steps.
+//!
 //! Test: `pending_build_output_matches_python_goldens` (tests/hooks_w3c2_parity.rs),
 //! `pending_output_error_arms` (tests/hooks_fail_open.rs).
 
@@ -33,6 +36,7 @@ use crate::hooks::{HookError, Outcome};
 use crate::pyjson_load::{PyValue, loads};
 use crate::pystr::strip;
 use crate::pyval::{dumps, get, has, is_str, py_str, truthy};
+use crate::secondary::sender::GUARDED_LINE;
 
 /// What `build_output` reads, one method per sibling-module call.
 ///
@@ -108,19 +112,24 @@ fn is_prompt(d: &PyValue) -> bool {
 
 /// Why: reminders the owner has not acked must be acted on, and an owner
 /// `ack ...` turn is applied first.
-/// What: `reminder_lines(d, now)`: nothing without a ledger; on an owner turn
+/// What: `reminder_lines(d, now)`: nothing without a ledger; on an `owner` turn
 /// the ack result lines; then the `REMINDERS DUE` line, every prompt, else on
 /// change or every [`REMIND_SECS`]; no rows drops the throttle entry.
 /// Test: `pending_build_output_matches_python_goldens` (`remind-*`, `*-everything`).
 ///
 /// # Errors
 /// Any source raise, a footer with no `: `, a bad throttle entry.
-fn reminder_lines(d: &PyValue, src: &dyn Sources, ctx: &Context) -> Result<Vec<String>, PyErr> {
+fn reminder_lines(
+    d: &PyValue,
+    owner: bool,
+    src: &dyn Sources,
+    ctx: &Context,
+) -> Result<Vec<String>, PyErr> {
     if !src.remind_ready()? {
         return Ok(Vec::new());
     }
     let mut lines = Vec::new();
-    if owner_prompt(d) {
+    if owner {
         let prompt = get(d, "prompt")
             .filter(|v| truthy(v))
             .map_or_else(String::new, py_str);
@@ -191,13 +200,14 @@ fn reminder_lines(d: &PyValue, src: &dyn Sources, ctx: &Context) -> Result<Vec<S
 /// The first block of `build_output`: owner signal, pending line, level line.
 fn state_lines(
     d: &PyValue,
+    owner: bool,
     src: &dyn Sources,
     ctx: &Context,
     out: &mut Built,
     parts: &mut Vec<String>,
 ) -> Result<(), PyErr> {
     let session = session_of(d);
-    let signal = (if owner_prompt(d) {
+    let signal = (if owner {
         src.record_signal(ctx.now)
     } else {
         Ok(())
@@ -249,7 +259,8 @@ fn state_lines(
 /// Why: the script's whole per-turn context, line by line, each under the
 /// guard the script gives it.
 /// What: `build_output(d, now)`: `None` for a non-dict input or a subagent
-/// (`agent_id`). Else, in order: owner signal, pending line and level line
+/// (`agent_id`). Else, in order: [`GUARDED_LINE`] for a prompt `staged` takes
+/// from the owner (#13875), owner signal, pending line and level line
 /// (an `OSError` from a source skips the rest of this block), the unread
 /// block, the `NAMES` line (owner turns), the intake line, the reminder lines,
 /// the stalled lines (UserPromptSubmit), the model-case tick; then
@@ -264,6 +275,7 @@ fn state_lines(
 /// an `OSError`); the hook then prints nothing.
 pub(crate) fn build_output(
     d: &PyValue,
+    staged: bool,
     src: &dyn Sources,
     ctx: &Context,
     out: &mut Built,
@@ -273,8 +285,12 @@ pub(crate) fn build_output(
     }
     let session = session_of(d);
     let mut parts = Vec::new();
+    let owner = owner_prompt(d) && !staged;
+    if guarded(d, staged) {
+        parts.push(GUARDED_LINE.to_owned());
+    }
     // The script's `except OSError: pass` around the state block.
-    if let Err(e) = state_lines(d, src, ctx, out, &mut parts)
+    if let Err(e) = state_lines(d, owner, src, ctx, out, &mut parts)
         && !e.is_os_error()
     {
         return Err(e);
@@ -292,7 +308,7 @@ pub(crate) fn build_output(
         Ok(None) => {}
         Err(e) => parts.push(format!("PM MESSAGES: unread check failed ({})", e.line())),
     }
-    if owner_prompt(d) {
+    if owner {
         let prompt = get(d, "prompt")
             .filter(|v| truthy(v))
             .map_or_else(String::new, py_str);
@@ -322,7 +338,7 @@ pub(crate) fn build_output(
         Err(_) if src.quiet_intake_failure() => {}
         Err(e) => parts.push(format!("INSTRUCTIONS INTAKE: check failed ({})", e.line())),
     }
-    match reminder_lines(d, src, ctx) {
+    match reminder_lines(d, owner, src, ctx) {
         Ok(lines) => parts.extend(lines),
         Err(e) => parts.push(format!("REMINDERS: check failed ({})", e.line())),
     }
@@ -348,6 +364,17 @@ pub(crate) fn build_output(
     if parts.is_empty() {
         return Ok(());
     }
+    out.stdout = Some(context_json(d, &parts.join("\n")));
+    Ok(())
+}
+
+/// Whether `d` is a prompt that reads as the owner's while a request is staged.
+fn guarded(d: &PyValue, staged: bool) -> bool {
+    staged && matches!(d, PyValue::Dict(_)) && !has(d, "agent_id") && owner_prompt(d)
+}
+
+/// The `hookSpecificOutput` document that adds `text` to the context.
+fn context_json(d: &PyValue, text: &str) -> String {
     let event = get(d, "hook_event_name")
         .filter(|v| truthy(v))
         .map_or_else(|| "PostToolUse".to_owned(), py_str);
@@ -355,11 +382,10 @@ pub(crate) fn build_output(
         "hookSpecificOutput".into(),
         PyValue::Dict(vec![
             ("hookEventName".into(), PyValue::Str(event)),
-            ("additionalContext".into(), PyValue::Str(parts.join("\n"))),
+            ("additionalContext".into(), PyValue::Str(text.to_owned())),
         ]),
     )]);
-    out.stdout = Some(dumps(&json, None, true));
-    Ok(())
+    dumps(&json, None, true)
 }
 
 /// Why: the hook's whole contract is stdout and exit code.
@@ -371,18 +397,34 @@ pub(crate) fn build_output(
 /// Test: `pending_build_output_matches_python_goldens`, `pending_output_error_arms`,
 /// `pending_output_stderr_survives_a_raise`.
 pub fn run(stdin: &[u8], src: &dyn Sources, ctx: &Context) -> Outcome {
+    run_guarded(stdin, false, src, ctx)
+}
+
+/// Why: #13875: the secondary guard runs after this hook and names the sender
+/// only in the context it adds, so the prompt alone reads as the owner's.
+/// What: [`run`]; with `staged` (the guard has a request staged, or that cannot
+/// be ruled out) a prompt is not the owner's: no owner signal, no reminder ack,
+/// no `NAMES` line, and [`GUARDED_LINE`] first in the context, also when a
+/// raise drops the rest.
+/// Test: `a_guarded_prompt_gives_no_owner_signal_and_acks_nothing`,
+/// `a_guarded_prompt_keeps_its_line_past_a_raise`.
+pub fn run_guarded(stdin: &[u8], staged: bool, src: &dyn Sources, ctx: &Context) -> Outcome {
     let d = std::str::from_utf8(stdin)
         .ok()
         .and_then(|t| loads(t).ok())
         .unwrap_or(PyValue::Dict(Vec::new()));
     // #12291: `built` outlives the result, so a raise keeps the stderr lines.
     let mut built = Built::default();
-    let r = build_output(&d, src, ctx, &mut built);
+    let r = build_output(&d, staged, src, ctx, &mut built);
     let warning = (!built.stderr.is_empty()).then(|| built.stderr.join("\n"));
     let mut out = Outcome::from_result(
         r.map(|()| built.stdout)
             .map_err(|e| HookError::Raised(e.line())),
     );
     out.warning = warning;
+    // #13875: the guard may add no marker of its own, so this line never drops.
+    if out.error.is_some() && guarded(&d, staged) {
+        out.stdout = context_json(&d, GUARDED_LINE);
+    }
     out
 }

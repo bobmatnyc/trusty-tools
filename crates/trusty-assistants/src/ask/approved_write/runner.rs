@@ -18,9 +18,15 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use trusty_code::tools::ToolResult;
 
+use trusty_code::mcp::register_configured_tools;
+
 use super::store::StoredAction;
 use crate::ask::AskEngine;
 use crate::ask::about_me::AboutTurn;
+use crate::ask::archive_eligibility::facts_records::{
+    GworkspaceReader, MailReader, recheck_approved,
+};
+use crate::ask::archive_eligibility::is_archive_or_label;
 use crate::ask::bound_account::forced_account;
 use crate::ask::gw_backend::GWORKSPACE_PROVIDER;
 use crate::ask::owner_turns::{AskOrigin, AskTurn, in_turn};
@@ -45,6 +51,36 @@ pub trait ActionRunner: Send + Sync {
         let binding = ConfigAccountBinding::for_home(home);
         forced_account(&binding, home.id().as_str(), GWORKSPACE_PROVIDER).map_err(|e| e.to_string())
     }
+
+    /// A reader of `home`'s mail for the recheck before an approved archive
+    /// or label run (#13772); the default has none, so such a run is refused.
+    async fn mail_reader(&self, _home: &AssistantHome) -> Option<Arc<dyn MailReader>> {
+        None
+    }
+}
+
+/// [`recheck_approved`] for `action` with `runner`'s account and reader;
+/// `Err` is the review text, and the action does not run.
+/// Test: `crate::ask::tests::provider_facts_tests::a_message_changed_after_approval_does_not_run`.
+pub(super) async fn recheck(
+    home: &AssistantHome,
+    action: &StoredAction,
+    runner: &dyn ActionRunner,
+) -> Result<(), String> {
+    if !is_archive_or_label(&action.tool, &action.args) {
+        return Ok(());
+    }
+    let reader = runner.mail_reader(home).await;
+    let account = runner.bound_account(home);
+    let check = action.facts_check.as_ref();
+    recheck_approved(
+        &action.tool,
+        &action.args,
+        check,
+        account,
+        reader.as_deref(),
+    )
+    .await
 }
 
 /// The production runner: the instance's own tools, built in this process.
@@ -58,6 +94,18 @@ impl ActionRunner for LiveRunner {
             Ok(engine) => engine.run_approved(action).await,
             Err(e) => ToolResult::err(format!("the assistant's tools could not be built: {e}")),
         }
+    }
+
+    /// The loaded gworkspace read tool of a fresh production engine; `None`
+    /// when the engine or its MCP set cannot be built.
+    // #13772 fix round: loaded for archive and label runs only.
+    async fn mail_reader(&self, home: &AssistantHome) -> Option<Arc<dyn MailReader>> {
+        let engine = AskEngine::production(home.clone()).ok()?;
+        let root = engine.project_root().ok()?;
+        let mcp = engine.mcp_tools(&root).await.ok()?;
+        let mut loaded = trusty_code::tools::ToolRegistry::new();
+        register_configured_tools(&mut loaded, &mcp);
+        Some(Arc::new(GworkspaceReader::from_loaded(&loaded)))
     }
 }
 

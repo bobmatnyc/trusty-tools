@@ -1,0 +1,236 @@
+<!doctype html>
+<!-- #13963: the presence approval page. Served by presence_uds/routes.rs only on
+     the https `tailscale serve` front; tm renders every field shown here. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Device approval</title>
+<style>
+  :root { color-scheme: light dark; --gap: 0.75rem; --line: #8884; }
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 40rem; padding: 1rem; }
+  section { border: 1px solid var(--line); border-radius: 8px; padding: var(--gap); margin: var(--gap) 0; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem var(--gap); margin: 0; }
+  dt { font-weight: 600; }
+  dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, monospace; }
+  button { font: inherit; padding: 0.4rem 0.9rem; margin-top: var(--gap); }
+  textarea { width: 100%; min-height: 6rem; font-family: ui-monospace, monospace; }
+  .notice { opacity: 0.8; font-size: 0.9em; }
+  .error { color: #c33; font-weight: 600; }
+  .ok { color: #2a7; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>Device approval</h1>
+<p id="message" role="status"></p>
+<div id="app" hidden>
+  <section>
+    <h2>Pending requests</h2>
+    <button id="refresh" type="button">Refresh</button>
+    <div id="pending"></div>
+  </section>
+  <section>
+    <h2>Enrol this device</h2>
+    <p class="notice">Run <code>tm presence devices add &lt;name&gt;</code> on the host and paste the ticket JSON here.</p>
+    <textarea id="ticket" spellcheck="false"></textarea>
+    <button id="enrol" type="button">Enrol</button>
+  </section>
+</div>
+<script type="application/json" id="config">"__PRESENCE_CONFIG__"</script>
+<script>
+"use strict";
+const config = JSON.parse(document.getElementById("config").textContent);
+const message = document.getElementById("message");
+
+function say(text, cls) {
+  message.textContent = text;
+  message.className = cls || "";
+}
+
+// #13963: WebAuthn only on the https origin this console serves.
+function secureOrigin() {
+  return window.isSecureContext === true && location.origin === config.rp_origin;
+}
+
+function b64urlToBytes(text) {
+  const b64 = text.replace(/-/g, "+").replace(/_/g, "/");
+  const bin = atob(b64 + "===".slice((b64.length + 3) % 4));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+}
+
+function bytesToB64url(buffer) {
+  let bin = "";
+  for (const byte of new Uint8Array(buffer)) bin += String.fromCharCode(byte);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function api(verb, body) {
+  const response = await fetch("/api/presence/" + verb, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json", "x-trusty-presence-csrf": config.csrf },
+    body: JSON.stringify(body || {}),
+  });
+  let reply = {};
+  try { reply = await response.json(); } catch (_) { reply = {}; }
+  // An error status is never success, whatever the body says.
+  if (!response.ok) throw new Error(reply.error || ("request failed: " + response.status));
+  return reply;
+}
+
+function field(list, name, value) {
+  const dt = document.createElement("dt");
+  dt.textContent = name;
+  const dd = document.createElement("dd");
+  dd.textContent = String(value);
+  list.append(dt, dd);
+}
+
+// The branch is chosen by the `kind` field tm sets, never by action text.
+const RENDERERS = {
+  computer_grant(list, item) {
+    const c = item.computer || {};
+    field(list, "Kind", "Computer control grant");
+    field(list, "App", c.app);
+    field(list, "Bundle", c.bundle_id);
+    field(list, "PID", c.pid);
+    field(list, "Tools", (c.tools || []).join(", "));
+    field(list, "Duration", c.ttl_secs + " s");
+  },
+  claude(list, item) {
+    field(list, "Kind", "Claude action");
+    if (item.project !== undefined) field(list, "Project", item.project);
+    if (item.session !== undefined) field(list, "Session", item.session);
+    if (item.pid !== undefined) field(list, "PID", item.pid);
+    field(list, "Action (unverified text)", item.action);
+  },
+};
+
+function render(item) {
+  const list = document.createElement("dl");
+  const draw = Object.prototype.hasOwnProperty.call(RENDERERS, item.kind) ? RENDERERS[item.kind] : null;
+  if (!draw) {
+    field(list, "Refused", "unknown request kind");
+    return null;
+  }
+  draw(list, item);
+  return list;
+}
+
+async function approve(row) {
+  if (!secureOrigin()) return refuseInsecure();
+  say("Opening the request…");
+  const reply = await api("approve", { request_id: row.id });
+  if (reply.kind !== row.kind) throw new Error("the request changed kind; refresh and retry");
+  const shown = render(reply);
+  if (!shown) throw new Error("unknown request kind");
+  const box = document.getElementById("pending");
+  box.replaceChildren(shown);
+  if (reply.notice) {
+    const note = document.createElement("p");
+    note.className = "notice";
+    note.textContent = reply.notice;
+    box.append(note);
+  }
+  const confirm = document.createElement("button");
+  confirm.type = "button";
+  confirm.textContent = "Approve with this device";
+  box.append(confirm);
+  await new Promise((resolve) => confirm.addEventListener("click", resolve, { once: true }));
+  if (!secureOrigin()) return refuseInsecure();
+  const options = reply.options.publicKey;
+  options.challenge = b64urlToBytes(options.challenge);
+  options.allowCredentials = (options.allowCredentials || []).map((c) => ({ ...c, id: b64urlToBytes(c.id) }));
+  const credential = await navigator.credentials.get({ publicKey: options });
+  const r = credential.response;
+  const done = await api("verify", {
+    request_id: row.id,
+    credential_id: credential.id,
+    action_hash: reply.action_hash,
+    credential: {
+      id: credential.id,
+      rawId: bytesToB64url(credential.rawId),
+      type: credential.type,
+      extensions: {},
+      response: {
+        authenticatorData: bytesToB64url(r.authenticatorData),
+        clientDataJSON: bytesToB64url(r.clientDataJSON),
+        signature: bytesToB64url(r.signature),
+        userHandle: r.userHandle ? bytesToB64url(r.userHandle) : null,
+      },
+    },
+  });
+  // Only tm's own confirmation reads as approved: `approved: true` for a
+  // computer grant, the granted pid for a Claude action.
+  const approved = reply.kind === "computer_grant" ? done.approved === true : Number.isInteger(done.pid);
+  say(approved ? "Approved." : "tm did not confirm the approval.", approved ? "ok" : "error");
+  await refresh();
+}
+
+async function refresh() {
+  const box = document.getElementById("pending");
+  const reply = await api("pending");
+  box.replaceChildren();
+  for (const row of reply.pending || []) {
+    const shown = render(row);
+    const item = document.createElement("div");
+    if (shown) {
+      item.append(shown);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = "Review";
+      button.addEventListener("click", () => approve(row).catch((e) => say(e.message, "error")));
+      item.append(button);
+    } else {
+      item.textContent = "A request of an unknown kind was not shown.";
+    }
+    box.append(item);
+  }
+  if (!box.childElementCount) box.textContent = "No pending requests.";
+}
+
+async function enrol() {
+  if (!secureOrigin()) return refuseInsecure();
+  const ticket = JSON.parse(document.getElementById("ticket").value);
+  const reply = await api("enrol/begin", { ticket });
+  const options = reply.options.publicKey;
+  options.challenge = b64urlToBytes(options.challenge);
+  options.user.id = b64urlToBytes(options.user.id);
+  options.excludeCredentials = (options.excludeCredentials || []).map((c) => ({ ...c, id: b64urlToBytes(c.id) }));
+  const credential = await navigator.credentials.create({ publicKey: options });
+  const r = credential.response;
+  const done = await api("enrol/finish", {
+    ticket,
+    credential: {
+      id: credential.id,
+      rawId: bytesToB64url(credential.rawId),
+      type: credential.type,
+      extensions: {},
+      response: {
+        attestationObject: bytesToB64url(r.attestationObject),
+        clientDataJSON: bytesToB64url(r.clientDataJSON),
+      },
+    },
+  });
+  say("Enrolled " + done.name + ".", "ok");
+}
+
+function refuseInsecure() {
+  document.getElementById("app").hidden = true;
+  say("device approval needs https; run tailscale serve and set [presence] rp_origin", "error");
+}
+
+if (!secureOrigin()) {
+  refuseInsecure();
+} else {
+  document.getElementById("app").hidden = false;
+  document.getElementById("refresh").addEventListener("click", () => refresh().catch((e) => say(e.message, "error")));
+  document.getElementById("enrol").addEventListener("click", () => enrol().catch((e) => say(e.message, "error")));
+  api("status")
+    .then((s) => say(s.notice || "Ready."))
+    .then(refresh)
+    .catch((e) => say(e.message, "error"));
+}
+</script>
+</body>
+</html>

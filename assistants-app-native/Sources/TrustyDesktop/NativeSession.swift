@@ -143,15 +143,8 @@ struct SessionView: View {
     var body: some View {
         Group {
             if let store = gate.store {
-                WorkspaceShell(store: store, lock: { gate.lock() }, editingCanvas: { editingCanvas = $0 }) { assets, settings in
-                    DesktopView(store: store)
-                        .toolbar {
-                            ToolbarItem(placement: .navigation) {
-                                WorkspaceMenu(assets: assets, settings: settings) {
-                                    Button("Lock session", systemImage: "lock") { gate.lock() }
-                                }
-                            }
-                        }
+                WorkspaceShell(store: store, lock: { gate.lock() }, editingCanvas: { editingCanvas = $0 }) { openSettings, _ in
+                    DesktopView(store: store, openSettings: openSettings)
                 }
             } else {
                 VStack(spacing: 16) {

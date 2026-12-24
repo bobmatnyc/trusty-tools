@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>rich text editors fixture</title>
+<!-- Synthetic editors, each named by its aria-label. See ../test_replace_text.py. -->
+<div contenteditable="true" aria-label="Drops links"><p>Read <a href="https://example.test/a">the guide</a> first.</p><p>Second block.</p></div>
+<div contenteditable="true" aria-label="Edits elsewhere"><p>One word here.</p><p>Neighbour <b>text</b>.</p></div>
+<div contenteditable="true" aria-label="Drops marks late"><p>One <b>bold word</b> here.</p></div>
+<div contenteditable="true" aria-label="Cancels"><p>Keep this text.</p></div>
+<div contenteditable="true" aria-label="Applies itself"><p>Keep this text.</p></div>
+<div contenteditable="true" aria-label="Replaces itself"><p>Keep this text.</p></div>
+<div contenteditable="true" aria-label="Sheds focus"><p>Keep this text.</p></div>
+<div contenteditable="true" aria-label="Counts edits"><p>Start <a href="https://example.test/b"><b>bold</b> link</a> tail words.</p></div>
+<div contenteditable="true" aria-label="Withholds" data-note="ATTRIBUTE-NOTE"><p title="TITLE-NOTE">Shown word<span style="display:none">HIDDEN-TEXT</span><!-- COMMENT-NOTE --> <span contenteditable="true" autocomplete="one-time-code">246810</span> end.</p></div>
+<div contenteditable="true" aria-label="Secret" autocomplete="one-time-code">135791</div>
+<div contenteditable="true" aria-label="Links"><p>See the <a href="https://example.test/docs">docs</a> page now.</p><p><a href="https://example.test/one">first one</a><a href="https://example.test/two">second</a> end.</p><p>Gap <a href="https://example.test/none"></a>here.</p></div>
+<div contenteditable="true" aria-label="Keeps links on paste"><p>See <a href="https://example.test/docs">the project handbook</a> for details.</p></div>
+<div contenteditable="true" aria-label="Pastes plain text"><p>See <a href="https://example.test/docs">the project handbook</a> for details.</p></div>
+<div contenteditable="true" aria-label="Changes its card"><p>One word here.</p><div contenteditable="false">Card <a href="https://example.test/card">link</a></div></div>
+<div contenteditable="true" aria-label="Unwraps at 150"><p>Read <a href="https://example.test/a">the guide</a> first.</p></div>
+<div contenteditable="true" aria-label="Applies at 200"><p>Keep this text.</p></div>
+<textarea aria-label="Plain field">Keep this text.</textarea>
+<iframe title="inner" srcdoc='<body><div contenteditable="true" aria-label="Framed"><p>Go to <a href="https://example.test/f">the framed page</a> now.</p><p>Other.</p></div>'></iframe>
+<script>
+  const editor = name => document.querySelector(`[aria-label="${name}"]`);
+  const plain = el => el?.replaceWith(...el.childNodes);
+  editor("Drops links").addEventListener("input", e => plain(e.currentTarget.querySelector("a")));
+  editor("Edits elsewhere").addEventListener("input", e => plain(e.currentTarget.querySelector("b")));
+  editor("Drops marks late").addEventListener("input", e => {
+    const el = e.currentTarget;
+    setTimeout(() => plain(el.querySelector("b")), 60);
+  });
+  editor("Cancels").addEventListener("beforeinput", e => e.preventDefault());
+  editor("Applies itself").addEventListener("beforeinput", e => {
+    e.preventDefault();
+    const [at] = e.getTargetRanges();
+    at.startContainer.replaceData(at.startOffset, at.endOffset - at.startOffset, e.data);
+  });
+  editor("Replaces itself").addEventListener("input", e => e.currentTarget.replaceWith(e.currentTarget.cloneNode(true)));
+  editor("Sheds focus").addEventListener("focus", e => e.currentTarget.blur());
+  // As ProseMirror and Lexical do: a paste keeps its link; text typed at a link's edge goes outside it.
+  const keeps = editor("Keeps links on paste"), linkText = keeps.querySelector("a").textContent;
+  keeps.addEventListener("paste", e => {
+    e.preventDefault();
+    const at = getSelection().getRangeAt(0), link = at.startContainer.parentElement.closest("a");
+    if (link?.textContent === at.toString()) at.selectNode(link);
+    at.deleteContents();
+    at.insertNode(at.createContextualFragment(e.clipboardData.getData("text/html")));
+  });
+  keeps.addEventListener("input", () => {
+    const link = keeps.querySelector("a"), [head, tail] = [linkText.slice(0, 3), linkText.slice(-3)];
+    if (!link?.textContent.startsWith(head) || !link.textContent.endsWith(tail)) plain(link);
+  });
+  editor("Pastes plain text").addEventListener("paste", e => {
+    e.preventDefault();
+    document.execCommand("insertText", false, e.clipboardData.getData("text/plain"));
+  });
+  editor("Changes its card").addEventListener("input", e => e.currentTarget.querySelector("a").removeAttribute("href"));
+  editor("Unwraps at 150").addEventListener("input", e => {
+    const el = e.currentTarget;
+    setTimeout(() => plain(el.querySelector("a")), 150);
+  });
+  editor("Applies at 200").addEventListener("beforeinput", e => {
+    e.preventDefault();
+    const [at] = e.getTargetRanges(), {data} = e;
+    setTimeout(() => at.startContainer.replaceData(at.startOffset, at.endOffset - at.startOffset, data), 200);
+  });
+  globalThis.edits = [];
+  for (const type of ["beforeinput", "input"]) {
+    editor("Counts edits").addEventListener(type, e => edits.push([type, e.inputType, e.data]));
+  }
+</script>
+</html>
