@@ -59,7 +59,7 @@ Sections, top to bottom, mirroring `ConsoleTab.svelte`: header, MACHINE STATUS, 
   Console   0.12.6   RUNNING      1.1   96 MiB   ▂▂▁▂▂▃▂▂▁▂▂▂       ▂▂▂▂▂▂▂▂▂▂▂▂
   Memory    0.9.2    READY        0.2  310 MiB   ▁▁▁▁▂▁▁▁▁▁▁▁       ▄▄▄▄▄▅▅▅▅▅▅▅
   MPM       1.12.1   RUNNING      2.3  140 MiB   ▂▃▂▂▅▃▂▂▃▂▂▃       ▃▃▃▃▃▃▃▃▃▃▃▃
- [↑↓] select  [Enter] open  [a] architect  [q] quit
+ [Enter] open  [i] info  [a] architect  [v] live  [s] savings  [q] quit
 ```
 
 - Cards: `Block` with a border-strong title, a bold value line, a muted meta line, and a
@@ -106,7 +106,8 @@ Opened with `s` from Home (#11038). It shows the 14-day compression trend of the
 Savings page: the window totals, one row of bars, and a table with one row per day. It reads the
 daemon's `savings_trend` tool, never the ledger. The badge word names each state (`UNAVAILABLE`,
 `COMPRESSION OFF`, `NO ROWS`), so it reads without colour. A narrow panel drops the
-`Tokens compressed` column; a low one drops the oldest days and says how many.
+`Tokens compressed` column, and `…` replaces a figure that does not fit; a low one drops the
+oldest days and says how many.
 
 ## 5. Data source per panel
 

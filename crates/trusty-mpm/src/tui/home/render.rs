@@ -27,8 +27,9 @@ use crate::tui::architect::render::ARCHITECT_HINT;
 
 /// Footer on the home screen.
 pub const HOME_HINT: &str =
-    // #11038: 80 columns, so `[q] quit` stays whole on an 80-column screen.
-    "[↑↓] row  [Enter] open  [i] info  [a] architect  [v] live  [s] savings  [q] quit";
+    // #11038: 70 columns, so `[q] quit` stays whole on every screen it was
+    // whole on before; the arrow keys go unnamed for it.
+    "[Enter] open  [i] info  [a] architect  [v] live  [s] savings  [q] quit";
 /// Footer on a service view and on the Savings view.
 pub const SERVICE_HINT: &str = "[Esc] home  [q] quit";
 /// Most metrics lines a service view lists.

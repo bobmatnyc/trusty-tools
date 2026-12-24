@@ -35,6 +35,10 @@ const TOOL: &str = "savings_trend";
 const SURFACE_TM: &str = "tm";
 /// Width of the label before a window total.
 const LABEL_WIDTH: usize = 19;
+/// Stands where a text does not fit: a cut figure would read as a smaller one.
+const CUT: &str = "…";
+/// Widest first column once a table is too wide; a date with its mark fits.
+const NAME_WIDTH: usize = 12;
 /// Bar heights for a day with rows, low to high.
 const BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 
@@ -173,7 +177,7 @@ pub fn savings_lines(
     let total = SurfaceFigures::sum(trend.totals.values());
     let mut lines = state_lines(&trend.rewrite, total.compress_rows > 0, width);
     if total.compress_rows > 0 {
-        lines.extend(total_lines(trend, &total));
+        lines.extend(total_lines(trend, &total, width));
     }
     if total.unknown_saved_rows > 0 {
         let note = format!(
@@ -258,27 +262,47 @@ fn notice(word: &str, tone: Tone, text: &str, width: usize) -> Vec<Line<'static>
 }
 
 /// The window's totals and the days as one row of bars, oldest first.
-fn total_lines(trend: &SavingsTrend, total: &SurfaceFigures) -> Vec<Line<'static>> {
+///
+/// What: a value that does not fit beside its label gets a line of its own.
+/// Test: `a_figure_that_does_not_fit_is_whole_or_marked`.
+fn total_lines(trend: &SavingsTrend, total: &SurfaceFigures, width: usize) -> Vec<Line<'static>> {
     let p = palette();
     let accent = Style::default().fg(p.accent).add_modifier(Modifier::BOLD);
-    let line = |label: &str, value: String| format!("{label:<LABEL_WIDTH$}{value}");
+    let mut lines = Vec::new();
+    let mut add = |label: &str, value: String, style: Style| {
+        let beside = format!("{label:<LABEL_WIDTH$}{value}");
+        if beside.chars().count() <= width {
+            lines.push(Line::styled(beside, style));
+        } else {
+            let value = fitted(value, width.saturating_sub(2));
+            lines.push(Line::styled(label.to_string(), style));
+            lines.push(Line::styled(format!("  {value}"), style));
+        }
+    };
     let rows: Vec<u64> = trend
         .days
         .iter()
         .map(|day| SurfaceFigures::sum(day.surfaces.values()).compress_rows)
         .collect();
-    vec![
-        Line::styled(line("Tokens saved", saved_text(total)), accent),
-        Line::from(line(
-            "Tokens compressed",
-            count_text(total.tokens_compressed),
-        )),
-        Line::from(line("Compressed results", count_text(total.compress_rows))),
-        Line::styled(
-            line("Rows, old to new", bars(&rows)),
-            Style::default().fg(p.sparkline),
-        ),
-    ]
+    let plain = Style::default();
+    add("Tokens saved", saved_text(total), accent);
+    add(
+        "Tokens compressed",
+        count_text(total.tokens_compressed),
+        plain,
+    );
+    add("Compressed results", count_text(total.compress_rows), plain);
+    add("Rows, old to new", bars(&rows), plain.fg(p.sparkline));
+    lines
+}
+
+/// `text`, or [`CUT`] when it is wider than `width`.
+fn fitted(text: String, width: usize) -> String {
+    if text.chars().count() <= width {
+        text
+    } else {
+        CUT.to_string()
+    }
 }
 
 /// One character per day; a day without rows is a dot, not a low bar.
@@ -297,8 +321,11 @@ fn bars(rows: &[u64]) -> String {
 /// A header and one line per row, the figures right-aligned.
 ///
 /// What: columns are as wide as their text. `Tokens compressed` goes first when
-/// the panel is too narrow, so the saved figure stays readable.
-/// Test: `the_view_draws_its_figures_at_80_and_at_40_columns`.
+/// the panel is too narrow, so the saved figure stays readable. When that is
+/// not enough, a long name is shortened and [`CUT`] replaces each figure that
+/// does not fit.
+/// Test: `the_view_draws_its_figures_at_80_and_at_40_columns`,
+/// `a_figure_that_does_not_fit_is_whole_or_marked`.
 fn table(
     first: &str,
     rows: impl Iterator<Item = (String, SurfaceFigures)>,
@@ -326,10 +353,31 @@ fn table(
             })
             .collect()
     };
+    let too_wide = |wide: &[usize]| wide.iter().sum::<usize>() + 2 * (wide.len() - 1) > width;
     let mut wide = widths(&cells);
-    if wide.iter().sum::<usize>() + 2 * (wide.len() - 1) > width {
+    if too_wide(&wide) {
         for row in &mut cells {
             row.remove(2);
+        }
+        wide = widths(&cells);
+    }
+    // #11038: the panel cuts what is too long, and a cut figure looks whole.
+    if too_wide(&wide) {
+        cells[0][2] = "Saved".to_string();
+        for row in &mut cells {
+            if row[0].chars().count() > NAME_WIDTH {
+                row[0] = row[0].chars().take(NAME_WIDTH - 1).collect::<String>() + CUT;
+            }
+        }
+        let mut room = width.saturating_sub(widths(&cells)[0]);
+        for i in 1..wide.len() {
+            // Two spaces before this column, and three cells for a mark in
+            // each column after it.
+            let cell_room = room.saturating_sub(2 + 3 * (wide.len() - 1 - i));
+            for row in &mut cells {
+                row[i] = fitted(std::mem::take(&mut row[i]), cell_room);
+            }
+            room = room.saturating_sub(2 + widths(&cells)[i]);
         }
         wide = widths(&cells);
     }
