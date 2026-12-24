@@ -1,7 +1,9 @@
 // #7685: the public entry points moved to `entry.rs`; the ones re-exported at
 // the module boundary still arrive via `use super::*` below, and this one —
 // which has no production caller outside `entry` — is imported directly.
-use super::entry::{isolated_framework_paths, prepare_isolated_session_in};
+use super::entry::{
+    isolated_framework_paths, prepare_isolated_session_in, prepare_isolated_session_scoped,
+};
 use super::search_index::register_project_index;
 use super::settings::{
     clean_global_trusty_memory_hooks, deploy_output_style, is_stale_bare_statusline_command,
@@ -2693,4 +2695,34 @@ fn isolated_prep_writes_the_user_tier_under_the_config_dir_10025() {
             "{stray} must not be written under the home when a config dir is named"
         );
     }
+}
+
+/// #13351: `tm meta launch` (`prepare_isolated_session`) in a sandbox whose dir
+/// is unknown refuses, and the home's `.claude.json` stays byte-identical.
+///
+/// What: a temp home holding a seeded `.claude.json`, prepared through
+/// [`prepare_isolated_session_scoped`] under [`SandboxScope::Unresolved`]. Red
+/// before #13351 round 2: the unresolved scope gave no config dir, so the user
+/// tier fell back to `<home>/.claude.json` and the trust seed rewrote it.
+/// Test: itself.
+#[test]
+fn an_unknown_sandbox_dir_refuses_isolated_prep_and_leaves_the_home_byte_identical_13351() {
+    use crate::core::launch_home::SandboxScope;
+    let home = tempdir().unwrap();
+    let project = tempdir().unwrap();
+    let seeded = "{\n  \"numStartups\": 7\n}\n";
+    let claude_json = home.path().join(".claude.json");
+    std::fs::write(&claude_json, seeded).unwrap();
+    let scope = SandboxScope::Unresolved("TRUSTY_DATA_DIR_OVERRIDE is unset".to_owned());
+
+    let err = prepare_isolated_session_scoped(project.path(), None, Some(home.path()), &scope)
+        .expect_err("an unknown sandbox dir must refuse the prep");
+
+    assert!(err.is_fatal(), "the refusal must stop the launch: {err}");
+    assert!(matches!(err, PrepError::Sandbox(_)), "{err}");
+    assert_eq!(std::fs::read(&claude_json).unwrap(), seeded.as_bytes());
+    assert!(
+        !home.path().join(".claude").exists(),
+        "nothing written under the home"
+    );
 }
