@@ -661,7 +661,11 @@ pub(crate) async fn hook(client: &reqwest::Client, url: &str) -> anyhow::Result<
         && let Some(response) =
             pretooluse_bash_rewrite(cmd, tool_input, hook_cwd(stdin_payload.as_ref()).as_deref())
     {
-        println!("{response}");
+        // #11034: the row this call writes names its agent.
+        println!(
+            "{}",
+            super::hook_rewrite_agent::with_agent(response, stdin_payload.as_ref())
+        );
         return Ok(());
     }
 

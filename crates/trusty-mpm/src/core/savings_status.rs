@@ -18,7 +18,9 @@ use std::path::Path;
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
-use crate::core::savings::{BYTES_PER_TOKEN, TECHNIQUE_COMPRESS, savings_log_in};
+use crate::core::savings::{
+    BYTES_PER_TOKEN, TECHNIQUE_COMPRESS, cost_unknown_phrase, savings_log_in,
+};
 use crate::core::savings_opportunity::{
     OPPORTUNITY_DROP_COUNTER_CAP_BYTES, OpportunityRow, opportunity_dir_in,
 };
@@ -145,6 +147,8 @@ pub struct DayReport {
     pub compress_sessions: usize,
     /// Distinct sessions in the opportunity ledger.
     pub opportunity_sessions: usize,
+    /// `compress` rows whose cost is unknown (#11034); their tokens are counted.
+    pub cost_unknown_rows: u64,
     /// Figures per group label.
     pub groups: BTreeMap<String, GroupStats>,
 }
@@ -200,6 +204,8 @@ struct LedgerRow {
     /// #10973: the subagent's name; no writer sets it yet.
     #[serde(default)]
     agent: Option<String>,
+    #[serde(default)]
+    cost_unknown: bool,
 }
 
 /// The file's text, empty when it does not exist; any other failure goes to
@@ -343,6 +349,7 @@ pub fn fold_status(root: &Path, by: GroupBy, days: u32, today: NaiveDate) -> Sta
         if row.tool_type.is_none() {
             unattributed_rows += 1;
         }
+        reports[i].cost_unknown_rows += u64::from(row.cost_unknown); // #11034
         let g = reports[i].groups.entry(ledger_group(by, &row)).or_default();
         let saved = u64::try_from(row.tokens_saved).unwrap_or(0);
         g.add_ledger(1, row.tokens_before, saved);
@@ -425,6 +432,14 @@ pub fn render_text(report: &StatusReport) -> String {
                 out,
                 "  PARTIAL: {share} of the day's opportunity rows are missing; \
                  seen and would-save count stored rows only"
+            );
+        }
+        // #11034: the tokens below include these rows; no money is claimed.
+        if day.cost_unknown_rows > 0 {
+            let _ = writeln!(
+                out,
+                "  {}; tokens are counted",
+                cost_unknown_phrase(day.cost_unknown_rows, "compress row")
             );
         }
         if day.groups.is_empty() {

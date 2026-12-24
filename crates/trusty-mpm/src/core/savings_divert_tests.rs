@@ -17,12 +17,12 @@ use crate::core::savings::{fold_session, savings_log_in};
 
 /// A price stand-in: Sonnet's published input rate, as the shared table carries
 /// it. Used so the arithmetic below is hand-checkable.
-fn sonnet_price() -> Option<ParentModel> {
-    Some(ParentModel {
+fn sonnet_price() -> ParentModel {
+    ParentModel {
         id: "claude-sonnet-4-6".to_string(),
-        input_per_million: 3.0,
+        input_per_million: Some(3.0),
         source: MODEL_SOURCE_STATUSLINE,
-    })
+    }
 }
 
 /// The real price lookup, pinned to a Fable parent session.
@@ -30,18 +30,17 @@ fn sonnet_price() -> Option<ParentModel> {
 /// Why (#6972): this is `resolve_session_price`'s tail with the model fixed
 /// instead of resolved from the three sources, so the test exercises the shared
 /// table rather than a stand-in. Before #6972 the table returned `None` for this
-/// slug and the closure declined, which is exactly what the test below rejects.
+/// slug, which is exactly what the test below rejects.
 /// What: `claude-fable-5-1` and its table input rate, attributed to the
 /// statusline record — the source a real Fable session prices from.
 /// Test: `a_fable_parent_session_produces_a_priced_row`.
-fn fable_price() -> Option<ParentModel> {
+fn fable_price() -> ParentModel {
     let model = "claude-fable-5-1".to_string();
-    let pricing = trusty_common::inference::pricing(&model)?;
-    Some(ParentModel {
-        input_per_million: pricing.input,
+    ParentModel {
+        input_per_million: trusty_common::inference::pricing(&model).map(|p| p.input),
         id: model,
         source: MODEL_SOURCE_STATUSLINE,
-    })
+    }
 }
 
 /// Why (#6959 acceptance criterion 1): the hand-computed delta is the whole
@@ -105,11 +104,11 @@ fn divert_row_carries_the_named_technique() {
 #[test]
 fn no_row_at_a_zero_rate() {
     assert!(
-        divert_row("sess-a", 400_000, 4_000, 0.02, || Some(ParentModel {
+        divert_row("sess-a", 400_000, 4_000, 0.02, || ParentModel {
             id: "m".to_string(),
-            input_per_million: 0.0,
+            input_per_million: Some(0.0),
             source: MODEL_SOURCE_CONFIG_FALLBACK,
-        }))
+        })
         .is_none(),
         "a zero rate must write no row"
     );
@@ -254,20 +253,17 @@ fn a_ledger_write_failure_does_not_fail_the_diversion() {
 #[test]
 fn resolve_session_price_agrees_with_the_shared_table() {
     let dir = tempfile::tempdir().expect("temp dir");
-    // A machine configured for a model outside the table resolves to `None`,
-    // which declines the row — the documented behaviour, not a test failure.
-    if let Some(parent) = resolve_session_price(dir.path(), "sess-a") {
-        let table = trusty_common::inference::pricing(&parent.id)
-            .expect("the resolved model must be one the table knows");
-        assert_eq!(
-            parent.input_per_million, table.input,
-            "the rate must be the table's input rate"
-        );
-        assert!(
-            parent.input_per_million > 0.0,
-            "a priced model must have a positive input rate"
-        );
-    }
+    // #11034: a machine configured for a model outside the table has no rate.
+    let parent = resolve_session_price(dir.path(), "sess-a");
+    let table = trusty_common::inference::pricing(&parent.id).map(|p| p.input);
+    assert_eq!(
+        parent.input_per_million, table,
+        "the rate must be the table's input rate"
+    );
+    assert!(
+        table.is_none_or(|rate| rate > 0.0),
+        "a priced model must have a positive input rate"
+    );
 }
 
 /// Why (#6972): this is the precedence the issue is about, driven with every
@@ -362,12 +358,10 @@ fn the_config_chain_is_the_last_resort() {
 /// Test: itself.
 #[test]
 fn divert_row_names_the_model_source() {
-    let guessed = divert_row("sess-a", 400_000, 4_000, 0.02, || {
-        Some(ParentModel {
-            id: "claude-sonnet-4-6".to_string(),
-            input_per_million: 3.0,
-            source: MODEL_SOURCE_CONFIG_FALLBACK,
-        })
+    let guessed = divert_row("sess-a", 400_000, 4_000, 0.02, || ParentModel {
+        id: "claude-sonnet-4-6".to_string(),
+        input_per_million: Some(3.0),
+        source: MODEL_SOURCE_CONFIG_FALLBACK,
     })
     .expect("a row");
     assert_eq!(guessed.model_source, MODEL_SOURCE_CONFIG_FALLBACK);
@@ -394,9 +388,9 @@ fn a_recorded_opus_session_prices_its_diversion_at_opus() {
     let dir = tempfile::tempdir().expect("temp dir");
     crate::core::session_model::record_session_model(dir.path(), "sess-a", "claude-opus-4-5");
 
-    let parent = resolve_session_price(dir.path(), "sess-a").expect("opus must price");
+    let parent = resolve_session_price(dir.path(), "sess-a");
     assert_eq!(parent.id, "claude-opus-4-5");
-    assert_eq!(parent.input_per_million, 5.0);
+    assert_eq!(parent.input_per_million, Some(5.0));
     assert_eq!(parent.source, MODEL_SOURCE_STATUSLINE);
 
     record_divert(dir.path(), "sess-a", 400_000, 4_000, 0.02);
@@ -428,6 +422,7 @@ fn a_session_without_one_certain_price_keeps_its_tokens_with_the_cost_unknown() 
             400_000,
             4_000,
             "native_fallback",
+            None,
         );
 
         let ledger = savings_log_in(dir.path());

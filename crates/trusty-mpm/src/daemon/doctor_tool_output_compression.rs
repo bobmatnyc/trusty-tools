@@ -24,7 +24,9 @@
 use std::path::Path;
 
 use crate::core::doctor::{CheckStatus, DoctorCheck};
-use crate::core::savings::{BYTES_PER_TOKEN, PerCallFold, savings_log_in, try_fold_per_call};
+use crate::core::savings::{
+    BYTES_PER_TOKEN, PerCallFold, cost_unknown_phrase, savings_log_in, try_fold_per_call,
+};
 use crate::core::savings_status_window::{RewriteState, rewrite_state};
 
 /// The check's name, asserted on by the tests and by `tm doctor --json`.
@@ -106,12 +108,17 @@ fn build_check(fold: Result<PerCallFold, String>, rewrite: &RewriteState) -> Doc
     let tokens = fold.total.tokens_saved;
     let bytes = (tokens as f64 * BYTES_PER_TOKEN) as u64;
     let last = fold.last_ts.as_deref().unwrap_or("unknown");
+    // #11034: said only when a row has no price, so the usual line is unchanged.
+    let unknown = match fold.total.cost_unknown_rows as u64 {
+        0 => String::new(),
+        n => format!("; {}", cost_unknown_phrase(n, "row")),
+    };
     DoctorCheck::new(
         NAME,
         CheckStatus::Ok,
         format!(
             "tool-output compression ACTIVE: {rows} compress/divert rows, \
-             {tokens} tokens (~{bytes} B) saved, last row {last}",
+             {tokens} tokens (~{bytes} B) saved, last row {last}{unknown}",
             rows = fold.total.rows
         ),
     )
@@ -134,6 +141,7 @@ mod tests {
             cost_saved_usd: 0.02,
             basis: "fixture".to_string(),
             model_source: "statusline".to_string(),
+            ..SavingsRow::default()
         }
     }
 

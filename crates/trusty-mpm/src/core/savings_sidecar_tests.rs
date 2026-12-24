@@ -29,6 +29,7 @@ fn staged_row(session_id: &str) -> SavingsRow {
         cost_saved_usd: 0.0018,
         basis: "hand-built".to_string(),
         model_source: crate::core::session_model::MODEL_SOURCE_LAUNCH_CONFIG.to_string(),
+        ..SavingsRow::default()
     }
 }
 

@@ -162,6 +162,7 @@ fn fold_counts_each_skipped_summarizer_line_by_reason() {
         cost_saved_usd: 0.0,
         basis: "not a summarizer row".to_string(),
         model_source: String::new(),
+        ..SavingsRow::default()
     });
     let mut lines = fixture_lines();
     lines.extend([
@@ -279,6 +280,7 @@ fn summarizer_rows_leave_every_existing_fold_unchanged() {
             cost_saved_usd: usd,
             basis: format!("fixture {technique}"),
             model_source: String::new(),
+            ..SavingsRow::default()
         })
     };
     let base = vec![

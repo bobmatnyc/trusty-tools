@@ -73,7 +73,7 @@
 //!
 //! Test: the inline suite in `savings_instructions_tests.rs` —
 //! `no_row_when_the_compiled_prompt_is_not_smaller`,
-//! `a_folded_source_set_produces_a_row`, `no_row_when_the_model_cannot_be_priced`,
+//! `a_folded_source_set_produces_a_row`, `a_model_without_a_certain_price_marks_the_cost_unknown`,
 //! `folded_source_bytes_adds_an_override_body`,
 //! `the_row_is_keyed_by_the_claude_session_id`,
 //! `no_claude_id_stages_the_row_instead_of_writing_an_unfoldable_one`,
@@ -95,8 +95,8 @@ use std::path::Path;
 use crate::core::harness_root::{HARNESS_DIR, SESSIONS_DIR};
 use crate::core::instruction_pipeline::COMPILED_PROMPT_FILE;
 use crate::core::savings::{
-    BYTES_PER_TOKEN, SavingsRow, TECHNIQUE_INSTRUCTION_COMPRESSION, claude_code_session_id, now_ts,
-    savings_log_in,
+    BYTES_PER_TOKEN, SURFACE_TM, SavingsRow, TECHNIQUE_INSTRUCTION_COMPRESSION,
+    claude_code_session_id, now_ts, savings_log_in,
 };
 use crate::core::savings_sidecar::{log_no_fold_once, stage_row};
 
@@ -539,11 +539,12 @@ pub(crate) fn min_plausible_compiled_bytes(sections: SectionBytes) -> usize {
 /// what makes "writes no row when the compiled output is not smaller" a unit
 /// test rather than a filesystem assertion.
 /// What: returns `None` when the compiled output is not strictly smaller, when
-/// the byte delta rounds to no whole token, when `price` cannot price the
-/// session's model, or when the resulting cost is not strictly positive.
-/// `price` resolves the session's model and its USD-per-million input rate.
+/// the byte delta rounds to no whole token, or when the resulting cost is not
+/// strictly positive. `price` resolves the session's model and its
+/// USD-per-million input rate; `None` means no certain price, and the row is
+/// then marked `cost_unknown` (#11034).
 /// Test: `no_row_when_the_compiled_prompt_is_not_smaller`,
-/// `no_row_when_the_model_cannot_be_priced`,
+/// `a_model_without_a_certain_price_marks_the_cost_unknown`,
 /// `instruction_compression_tokens_use_the_shared_divisor`.
 fn instruction_compression_row(
     session_id: &str,
@@ -568,11 +569,21 @@ fn instruction_compression_row(
     if tokens_saved <= 0 {
         return None;
     }
-    let (model, input_per_million) = price()?;
-    let cost_saved_usd = (tokens_saved as f64 / 1_000_000.0) * input_per_million;
-    if !cost_saved_usd.is_finite() || cost_saved_usd <= 0.0 {
-        return None;
-    }
+    let price = price();
+    let (cost_saved_usd, priced) = match &price {
+        Some((model, rate)) => {
+            let cost = (tokens_saved as f64 / 1_000_000.0) * rate;
+            if !cost.is_finite() || cost <= 0.0 {
+                return None;
+            }
+            (cost, format!("priced at {model} input ${rate}/Mtok"))
+        }
+        // #11034: the tokens are real; the money is not known, so not claimed.
+        None => (
+            0.0,
+            "saving not priced: no certain price for the session's model".to_string(),
+        ),
+    };
     Some(SavingsRow {
         ts: now_ts(),
         session_id: session_id.to_string(),
@@ -584,12 +595,13 @@ fn instruction_compression_row(
         cost_saved_usd,
         basis: format!(
             "sources {source_bytes} B - compiled {compiled_bytes} B, \
-             at {BYTES_PER_TOKEN} B/token, priced at {model} input \
-             ${input_per_million}/Mtok"
+             at {BYTES_PER_TOKEN} B/token, {priced}"
         ),
         // #6972: authoritative here, unlike in the divert producer — this runs at
         // launch, off the chain that produced the session's own `--model` flag.
         model_source: crate::core::session_model::MODEL_SOURCE_LAUNCH_CONFIG.to_string(),
+        surface: SURFACE_TM.to_string(),
+        cost_unknown: price.is_none(),
     })
 }
 
@@ -598,8 +610,8 @@ fn instruction_compression_row(
 /// Why: the price table is `trusty_common::inference::pricing` — the
 /// most complete of the workspace's three and the one the epic already names as
 /// the consolidation target. This feature adds no fourth table, and it prices
-/// nothing it cannot look up: an unrecognised model slug declines the row
-/// rather than substituting a guessed rate.
+/// nothing it cannot look up: an unrecognised model slug has no rate (#11034),
+/// never a guessed one.
 /// What: resolves the PM model through the same `resolve_pm_model` chain the
 /// launcher uses, then returns `(slug, input USD per million tokens)`, or `None`
 /// with a `warn!` when the table has no single price for that version (#13818:
@@ -612,7 +624,7 @@ fn resolve_pm_price() -> Option<(String, f64)> {
         // #13818: name the model, as the divert and compress producers do.
         tracing::warn!(
             %model,
-            "no single known price for this model; writing no instruction-compression savings row"
+            "no single known price for this model; the instruction-compression row says its cost is unknown"
         );
         return None;
     };

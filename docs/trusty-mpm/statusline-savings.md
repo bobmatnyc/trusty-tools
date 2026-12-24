@@ -184,6 +184,10 @@ saved nothing either. Both write **no row**. A fall-through — no worker on
 `PATH`, a worker error, an error reported inside the worker's JSON — writes no
 row either, because no diversion happened.
 
+When the session's model has no certain price, the row is still written: it keeps
+its token counts and is marked `cost_unknown`. The worker's own cost stays in
+`basis`, and the row claims no money saved.
+
 #### Where the parent model comes from
 
 The price a `divert` row uses depends entirely on which model the parent session
@@ -363,8 +367,15 @@ under whatever framework root your `--root` flag, `TRUSTY_MPM_ROOT`, or
 `[standalone] root` config key resolves to. One object per line:
 
 ```json
-{"ts":"2026-09-07T02:41:00Z","session_id":"trusty-tools-ec","technique":"instruction-compression","tokens_saved":5300,"tokens_before":11750,"cost_saved_usd":0.0159,"basis":"sources 47000 B - compiled 25800 B, at 4 B/token, priced at claude-sonnet-4-6 input $3/Mtok","model_source":"launch-config"}
+{"ts":"2026-09-07T02:41:00Z","session_id":"trusty-tools-ec","technique":"instruction-compression","tokens_saved":5300,"tokens_before":11750,"cost_saved_usd":0.0159,"basis":"sources 47000 B - compiled 25800 B, at 4 B/token, priced at claude-sonnet-4-6 input $3/Mtok","model_source":"launch-config","surface":"tm"}
 ```
+
+`surface` names the product that wrote the row; a row without it was written by
+`tm`. `"cost_unknown":true` means the model has no certain price: the tokens
+count, and `cost_saved_usd` is a 0 that states nothing. A `compress` row also
+carries `agent`, the subagent that made the call or `main` for the main session.
+A row without `agent` reads as unknown, for example after a `tm compress` typed
+by hand.
 
 `model_source` names where the model the row was priced at came from. For a
 `divert` or a `compress` row — both resolve the price the same way — it is one
@@ -400,7 +411,8 @@ fold rejects three kinds of row and logs each rejection at `warn`:
 - a line that is not valid JSON — a crash mid-write costs that one row, nothing
   else;
 - `tokens_saved` at or below zero;
-- `cost_saved_usd` at or below zero, or unreadable.
+- `cost_saved_usd` at or below zero, or unreadable — unless the row is marked
+  `cost_unknown` and states exactly 0.
 
 A rejected row contributes nothing. It can neither lower nor inflate the total.
 

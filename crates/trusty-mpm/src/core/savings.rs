@@ -10,7 +10,8 @@
 //!
 //! What: `~/.trusty-mpm/usage/savings.jsonl` — one JSON object per line,
 //! `{ts, session_id, technique, tokens_saved, tokens_before, cost_saved_usd,
-//! basis}`. [`append_row`] is the single writer, [`fold_session`] and
+//! basis, model_source, surface}`, plus `cost_unknown: true` on an unpriced row
+//! (#11034). [`append_row`] is the single writer, [`fold_session`] and
 //! [`fold_all`] the single readers. `technique` is an open string, so a new
 //! producer needs no schema change here.
 //!
@@ -22,6 +23,8 @@
 //! - **A bad row cannot move the total.** A line that does not parse, a row
 //!   with `tokens_saved <= 0`, and a row with a non-positive or non-finite
 //!   `cost_saved_usd` are each skipped with a `warn!` and contribute nothing.
+//!   One exception (#11034): a row marked `cost_unknown` with a cost of exactly
+//!   0 adds its tokens and is counted in [`SavingsTotal::cost_unknown_rows`].
 //!   A producer bug that undercounts its baseline therefore shows as a missing
 //!   contribution, never as a negative or inflated displayed figure.
 //!
@@ -182,6 +185,28 @@ pub fn claude_code_session_id() -> Option<String> {
         .filter(|value| !value.trim().is_empty())
 }
 
+/// [`SavingsRow::surface`] of every row tm writes (#11034).
+pub const SURFACE_TM: &str = "tm";
+
+/// The surface of a row written before the field existed: only tm wrote then.
+fn surface_tm() -> String {
+    SURFACE_TM.to_string()
+}
+
+/// serde's `skip_serializing_if` for a `false` marker.
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// `cost unknown for 2 rows` — the one wording every reader prints (#11034).
+///
+/// Test: `unpriced_summarizer_rows_keep_tokens_and_never_read_as_zero_dollars`,
+/// `an_unpriced_row_adds_its_tokens_and_is_counted_apart`.
+pub(crate) fn cost_unknown_phrase(rows: u64, noun: &str) -> String {
+    let plural = if rows == 1 { "" } else { "s" };
+    format!("cost unknown for {rows} {noun}{plural}")
+}
+
 /// One producer's claim that a technique avoided sending some tokens.
 ///
 /// Why: estimates and measurements share one row shape, which is why `basis` is
@@ -221,7 +246,8 @@ pub struct SavingsRow {
     /// `a_row_written_before_tokens_before_existed_still_folds`.
     #[serde(default)]
     pub tokens_before: u64,
-    /// Estimated USD not spent. Rows at or below zero are skipped.
+    /// Estimated USD not spent. Rows at or below zero are skipped, unless
+    /// [`SavingsRow::cost_unknown`] is set; the value is then 0 and no claim.
     pub cost_saved_usd: f64,
     /// Free text stating how the two figures above were arrived at.
     pub basis: String,
@@ -242,6 +268,34 @@ pub struct SavingsRow {
     /// `instruction_compression_row_names_its_model_source`.
     #[serde(default)]
     pub model_source: String,
+    /// Which product wrote the row (#11034): [`SURFACE_TM`], also for a row
+    /// written before the field existed.
+    /// Test: `every_compress_row_carries_the_tm_surface`.
+    #[serde(default = "surface_tm")]
+    pub surface: String,
+    /// The model has no certain price (#11034): the token counts stand, and
+    /// `cost_saved_usd` is a 0 that states nothing. Omitted when false.
+    /// Test: `old_and_new_rows_fold_together_and_broken_rows_still_drop`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub cost_unknown: bool,
+}
+
+impl Default for SavingsRow {
+    /// An empty row of tm's own surface; every producer sets the measurement.
+    fn default() -> Self {
+        Self {
+            ts: String::new(),
+            session_id: String::new(),
+            technique: String::new(),
+            tokens_saved: 0,
+            tokens_before: 0,
+            cost_saved_usd: 0.0,
+            basis: String::new(),
+            model_source: String::new(),
+            surface: surface_tm(),
+            cost_unknown: false,
+        }
+    }
 }
 
 /// The folded total of every accepted row in one read.
@@ -259,10 +313,13 @@ pub struct SavingsTotal {
     pub tokens_saved: u64,
     /// Sum of `tokens_before` across accepted rows — the percent denominator.
     pub tokens_before: u64,
-    /// Sum of `cost_saved_usd` across accepted rows.
+    /// Sum of `cost_saved_usd` across accepted rows whose cost is known.
     pub cost_saved_usd: f64,
     /// How many rows were accepted.
     pub rows: usize,
+    /// How many of `rows` have an unknown cost (#11034). Above zero,
+    /// `cost_saved_usd` is incomplete.
+    pub cost_unknown_rows: usize,
 }
 
 impl SavingsTotal {
@@ -744,7 +801,12 @@ pub struct PerCallFold {
 fn accumulate(total: &mut SavingsTotal, row: &SavingsRow) {
     total.tokens_saved += row.tokens_saved as u64;
     total.tokens_before += row.tokens_before;
-    total.cost_saved_usd += row.cost_saved_usd;
+    // #11034: an unknown cost is counted apart, never added as 0.
+    if row.cost_unknown {
+        total.cost_unknown_rows += 1;
+    } else {
+        total.cost_saved_usd += row.cost_saved_usd;
+    }
     total.rows += 1;
 }
 
@@ -958,13 +1020,19 @@ fn visit_accepted_rows(
             );
             continue;
         }
-        if !row.cost_saved_usd.is_finite() || row.cost_saved_usd <= 0.0 {
+        // #11034: a marked row states no amount; one that does is broken.
+        let cost_ok = if row.cost_unknown {
+            row.cost_saved_usd == 0.0
+        } else {
+            row.cost_saved_usd.is_finite() && row.cost_saved_usd > 0.0
+        };
+        if !cost_ok {
             tracing::warn!(
                 ledger = %ledger.display(),
                 line = index + 1,
                 technique = %row.technique,
                 cost_saved_usd = row.cost_saved_usd,
-                "skipping a savings row with non-positive cost_saved_usd"
+                "skipping a savings row with a broken cost_saved_usd"
             );
             continue;
         }

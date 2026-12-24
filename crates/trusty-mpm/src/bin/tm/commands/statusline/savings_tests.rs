@@ -10,6 +10,7 @@ fn total(tokens_saved: u64, tokens_before: u64) -> SavingsTotal {
         tokens_before,
         cost_saved_usd: 0.01,
         rows: 1,
+        ..SavingsTotal::default()
     }
 }
 
@@ -43,6 +44,7 @@ fn write_technique_row(
             cost_saved_usd: 0.18,
             basis: "fixture".to_string(),
             model_source: "launch-config".to_string(),
+            ..SavingsRow::default()
         },
     )
     .expect("append");
@@ -233,6 +235,7 @@ fn savings_segment_is_absent_on_a_zero_fold() {
                 tokens_before: 0,
                 cost_saved_usd: 0.0,
                 rows: 3,
+                ..SavingsTotal::default()
             },
             &[40],
         ),
@@ -255,6 +258,7 @@ fn savings_segment_is_absent_without_a_percent_denominator() {
                 tokens_before: 0,
                 cost_saved_usd: 0.01,
                 rows: 1,
+                ..SavingsTotal::default()
             },
             &[],
         ),

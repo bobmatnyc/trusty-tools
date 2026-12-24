@@ -31,6 +31,7 @@ fn row(session: &str, tokens: i64, usd: f64) -> SavingsRow {
         cost_saved_usd: usd,
         basis: "sources 1000 B - compiled 400 B".to_string(),
         model_source: crate::core::session_model::MODEL_SOURCE_LAUNCH_CONFIG.to_string(),
+        ..SavingsRow::default()
     }
 }
 
@@ -166,6 +167,7 @@ fn zero_fold_is_zero() {
             tokens_before: 0,
             cost_saved_usd: 0.0,
             rows: 4,
+            ..SavingsTotal::default()
         }
         .is_zero()
     );
@@ -175,6 +177,7 @@ fn zero_fold_is_zero() {
             tokens_before: 2,
             cost_saved_usd: 0.0,
             rows: 1,
+            ..SavingsTotal::default()
         }
         .is_zero()
     );
@@ -193,6 +196,7 @@ fn percent_saved_rounds_to_nearest_whole_number() {
             tokens_before: 3,
             cost_saved_usd: 0.01,
             rows: 1,
+            ..SavingsTotal::default()
         }
         .percent_saved(None),
         Some(33)
@@ -203,6 +207,7 @@ fn percent_saved_rounds_to_nearest_whole_number() {
             tokens_before: 20_000,
             cost_saved_usd: 0.05,
             rows: 1,
+            ..SavingsTotal::default()
         }
         .percent_saved(None),
         Some(25)
@@ -231,6 +236,7 @@ fn percent_saved_never_rounds_down_to_zero() {
             tokens_before: 10_000,
             cost_saved_usd: 0.000_01,
             rows: 1,
+            ..SavingsTotal::default()
         }
         .percent_saved(None),
         Some(1)
@@ -249,6 +255,7 @@ fn percent_saved_clamps_a_legacy_mixed_fold() {
             tokens_before: 0,
             cost_saved_usd: 0.01,
             rows: 1,
+            ..SavingsTotal::default()
         }
         .percent_saved(None),
         None
@@ -269,6 +276,7 @@ fn percent_saved_uses_the_session_actual_denominator_when_given() {
         tokens_before: 999_999,
         cost_saved_usd: 0.5,
         rows: 3,
+        ..SavingsTotal::default()
     };
     assert_eq!(total.percent_saved(Some(160_000)), Some(20));
 }
@@ -284,6 +292,7 @@ fn percent_saved_falls_back_to_tokens_before_when_actual_is_unknown() {
         tokens_before: 20_000,
         cost_saved_usd: 0.05,
         rows: 1,
+        ..SavingsTotal::default()
     };
     assert_eq!(total.percent_saved(None), Some(25));
 }
