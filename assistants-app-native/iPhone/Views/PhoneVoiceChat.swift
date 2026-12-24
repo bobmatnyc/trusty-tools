@@ -88,6 +88,12 @@ final class PhoneVoiceChat {
               let message = store.messages[key]?.last, message.id == turn,
               store.isStreaming(message, in: key) else { return }
         target = (store, key)
+        // #14217: a reply that breaks off closes its queue, so speech ends after the text received.
+        store.replyCutShort = { [weak self] turn, text in
+            guard let self, self.reply.turn == turn else { return }
+            self.reply.finish(turn: turn, text: text)
+            self.syncEcho()
+        }
         reply.progress(turn: turn, text: message.text)
         syncEcho()
     }

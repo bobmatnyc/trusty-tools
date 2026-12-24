@@ -1,4 +1,5 @@
 import CryptoKit
+import os
 import XCTest
 @testable import Trusty
 
@@ -10,26 +11,70 @@ private final class NoGateway: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
+/// Accepts one made-up turn and streams the start of its reply; the test decides how the stream ends.
+private final class BrokenReplyGateway: URLProtocol, @unchecked Sendable {
+    private static let stream = OSAllocatedUnfairLock<BrokenReplyGateway?>(initialState: nil)
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let path = request.url!.path
+        if path.hasSuffix("/chat/turn") {
+            answer("application/json", #"{"turn_id":"t1","thread":{"id":"thread","assistant":"sample","name":"Sample","project":""}}"#)
+            client?.urlProtocolDidFinishLoading(self)
+        } else if path.contains("/chat/cancel/") {
+            answer("application/json", #"{"turn_id":"t1","state":"cancelling"}"#)
+            client?.urlProtocolDidFinishLoading(self)
+        } else if path.contains("/chat/stream/") {
+            Self.stream.withLock { $0 = self }
+            answer("text/event-stream", """
+            event: progress
+            data: {"state":"reply_received"}
+
+            event: chunk
+            data: {"text":"1 is first. 2 is sec"}
+
+
+            """)
+        } else { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)) }
+    }
+    private func answer(_ type: String, _ body: String) {
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": type])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+    }
+    static func breakOff() {
+        let open = stream.withLock { value in defer { value = nil }; return value }
+        guard let open else { return }
+        open.client?.urlProtocol(open, didFailWithError: URLError(.networkConnectionLost))
+    }
+}
+
+@MainActor private final class Flag { var isSet = false }
+
 /// Keeps what it was asked to play. `playAll` stands for the time it takes to hear it.
 @MainActor private final class MadeUpPlayer: PhoneSpeechPlayer {
     private(set) var heard: [Int16] = []
-    private var waiting: [@MainActor @Sendable (ContinuousClock.Instant) -> Void] = []
+    private var waiting: [(frames: Int, played: @MainActor @Sendable (ContinuousClock.Instant) -> Void)] = []
+    private(set) var playedFrames = 0
     var broken = false
     var unplayed: Int { waiting.count }
 
     func schedule(_ data: Data, played: @escaping @MainActor @Sendable (ContinuousClock.Instant) -> Void) throws {
         if broken { throw PhonePlaybackError("The made-up player broke.") }
         heard.append(data.withUnsafeBytes { Int16(littleEndian: $0.loadUnaligned(as: Int16.self)) })
-        waiting.append(played)
+        waiting.append((data.count / 2, played))
     }
     func setPaused(_ paused: Bool, apply: Bool) {}
     func stop() { waiting = [] }
 
-    func playAll() {
-        let done = waiting
-        waiting = []
-        for played in done { played(.now) }
+    func playNext() {
+        guard !waiting.isEmpty else { return }
+        let buffer = waiting.removeFirst()
+        playedFrames += buffer.frames
+        buffer.played(.now)
     }
+    func playAll() { for _ in 0..<waiting.count { playNext() } }
     /// The sentences heard, in order, each named once.
     var order: [Int16] { heard.reduce(into: []) { if $0.last != $1 { $0.append($1) } } }
 }
@@ -79,7 +124,8 @@ private final class NoGateway: URLProtocol, @unchecked Sendable {
 
 /// Why: #14217: a spoken reply stopped after its first sentence.
 /// What: drives `PhoneSpeechOutput`, and `PhoneVoiceChat` on top of it, with a made-up source and player.
-/// No test waits for real time: the slow answer is held until the test releases it.
+/// The slow answer is held until the test releases it, so a passing test waits for no real time.
+/// A condition that is never met fails after five seconds; no test waits without end.
 /// Test: the methods below.
 @MainActor final class PhoneSpeechOutputTests: XCTestCase {
     private static let text = "1 is first. 2 is second. 3 is third."
@@ -87,16 +133,29 @@ private final class NoGateway: URLProtocol, @unchecked Sendable {
     private let key = ThreadKey(assistant: "sample", thread: "thread")
 
     private func until(_ what: String, line: UInt = #line, _ condition: () -> Bool) async {
-        for _ in 0..<20_000 where !condition() { await Task.yield() }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !condition(), ContinuousClock.now < deadline { await Task.yield() }
         let met = condition()
         XCTAssertTrue(met, what, line: line)
     }
 
     private func settle() async { for _ in 0..<200 { await Task.yield() } }
 
-    private func makeAPI() -> ChatAPI {
+    /// The run's outcome. A run that does not end by itself fails the test and is cancelled.
+    private func outcome(_ run: Task<Void, Error>, _ source: MadeUpSource, line: UInt = #line) async -> Result<Void, Error> {
+        let ended = Flag()
+        Task { _ = await run.result; ended.isSet = true }
+        await until("the reply ends by itself", line: line) { ended.isSet }
+        if !ended.isSet {
+            run.cancel()
+            source.release()
+        }
+        return await run.result
+    }
+
+    private func makeAPI(_ gateway: URLProtocol.Type = NoGateway.self) -> ChatAPI {
         let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [NoGateway.self]
+        config.protocolClasses = [gateway]
         #if targetEnvironment(simulator)
         let signer = PhoneSigningKey.simulator(P256.Signing.PrivateKey())
         #else
@@ -110,8 +169,9 @@ private final class NoGateway: URLProtocol, @unchecked Sendable {
         PhoneSpeechOutput(player: player, source: { try await source.speak($0, receive: $1) }, retryPause: {})
     }
 
-    private func makeChat(_ source: MadeUpSource, _ player: MadeUpPlayer) -> (PhoneVoiceChat, ChatStore) {
-        let store = ChatStore(api: makeAPI())
+    private func makeChat(_ source: MadeUpSource, _ player: MadeUpPlayer,
+                          gateway: URLProtocol.Type = NoGateway.self) -> (PhoneVoiceChat, ChatStore) {
+        let store = ChatStore(api: makeAPI(gateway))
         store.selection = key
         store.messages[key] = [Message(id: "t1", fromUser: false, text: Self.text, replyTurnID: "t1")]
         let chat = PhoneVoiceChat(output: makeOutput(source, player))
@@ -132,6 +192,62 @@ private final class NoGateway: URLProtocol, @unchecked Sendable {
         }
     }
 
+    func testADelayedSecondSentenceLeavesNoSilence() async {
+        // Issue criterion 1: ten seconds of audio, then an answer that takes five. Silence allowed: 0 s.
+        let source = MadeUpSource([Self.sentences[0]: [.audio(frames: 240_000)], Self.sentences[1]: [.held(frames: 100)]])
+        let player = MadeUpPlayer()
+        let (chat, store) = makeChat(source, player)
+        chat.read("t1", store: store, key: key)
+        await until("sentence 2 is requested before any audio has played") { source.isHolding }
+        XCTAssertEqual(player.playedFrames, 0)
+        while player.playedFrames < 120_000, player.unplayed > 0 { // Five seconds are heard.
+            player.playNext()
+            for _ in 0..<5 { await Task.yield() }
+        }
+        XCTAssertGreaterThanOrEqual(player.playedFrames, 120_000)
+        XCTAssertGreaterThan(player.unplayed, 0, "sentence 1 still plays when the answer arrives")
+        XCTAssertEqual(player.order, [1000])
+        source.release()
+        await until("the rest is spoken in order") { player.order == [1000, 2000, 3000] }
+        XCTAssertGreaterThan(player.unplayed, 0, "no silence before the last sentence")
+        XCTAssertTrue(chat.speaking)
+        await settle()
+        player.playAll()
+        await until("the reply ends after its last word") { !chat.speaking }
+        XCTAssertNil(store.errors[key])
+        XCTAssertEqual(source.requests, Self.sentences)
+        chat.disconnect()
+        source.release()
+    }
+
+    func testAReplyThatBreaksOffEndsSpeechAfterTheTextReceived() async {
+        let ends: [(String, @MainActor (ChatStore, Task<Void, Never>) async -> Void)] = [
+            ("failed", { _, _ in BrokenReplyGateway.breakOff() }),
+            ("cancelled", { _, sending in sending.cancel() }),
+            ("stopped", { [key] store, _ in await store.stop(key); BrokenReplyGateway.breakOff() }),
+        ]
+        for (name, end) in ends {
+            let source = MadeUpSource([:]), player = MadeUpPlayer()
+            let (chat, store) = makeChat(source, player, gateway: BrokenReplyGateway.self)
+            store.messages[key] = []
+            store.drafts[key] = "A question"
+            let sending = Task { await chat.send(store: store, key: key) }
+            await until("\(name): the first text arrives") { store.messages[key]?.last?.text == "1 is first. 2 is sec" }
+            chat.progress(store: store, key: key) // PhoneChat calls this on each text change.
+            await until("\(name): sentence 1 is spoken") { player.order == [1000] }
+            await end(store, sending)
+            await until("\(name): the turn ends") { !store.busy.contains(key) }
+            await until("\(name): the rest of the received text is spoken") { player.order == [1000, 2000] }
+            await settle()
+            player.playAll()
+            await until("\(name): speech ends, so the microphone is live again") { !chat.speaking }
+            XCTAssertFalse(chat.playbackLive, name)
+            XCTAssertNotNil(store.errors[key], "\(name): the error stays visible")
+            sending.cancel()
+            chat.disconnect()
+        }
+    }
+
     func testTheNextSentenceIsRequestedWhileEarlierAudioStillPlays() async throws {
         // Ten seconds of audio for sentence 1. Longest silence allowed here: none.
         let source = MadeUpSource([Self.sentences[0]: [.audio(frames: 240_000)]]), player = MadeUpPlayer()
@@ -142,7 +258,7 @@ private final class NoGateway: URLProtocol, @unchecked Sendable {
         XCTAssertEqual(prepares, 6, "a warm worker is asked for at each request and at each first audio")
         await settle()
         player.playAll()
-        try await run.value
+        try await outcome(run, source).get()
     }
 
     func testReadAheadIsBounded() async throws {
@@ -176,6 +292,7 @@ private final class NoGateway: URLProtocol, @unchecked Sendable {
         XCTAssertNil(store.errors[key])
         XCTAssertEqual(source.requests, Self.sentences)
         chat.disconnect()
+        source.release()
     }
 
     func testAFailedSentenceIsShownAndTheRestIsSpoken() async {
@@ -200,7 +317,7 @@ private final class NoGateway: URLProtocol, @unchecked Sendable {
         await until("every sentence is spoken") { player.order == [1000, 2000, 3000] }
         await settle()
         player.playAll()
-        try await run.value
+        try await outcome(run, source).get()
         XCTAssertEqual(failures, 0)
     }
 
@@ -211,7 +328,7 @@ private final class NoGateway: URLProtocol, @unchecked Sendable {
         await until("sentence 3 is spoken") { player.order == [1000, 2000, 3000] }
         await settle()
         player.playAll()
-        if case .success = await run.result { XCTFail("the broken sentence must be reported") }
+        if case .success = await outcome(run, source) { XCTFail("the broken sentence must be reported") }
         XCTAssertEqual(source.requests, Self.sentences)
         XCTAssertEqual(failures, 1)
     }
@@ -220,7 +337,7 @@ private final class NoGateway: URLProtocol, @unchecked Sendable {
         let passages = (1...6).map { "\($0) is here." }
         let source = MadeUpSource(Dictionary(uniqueKeysWithValues: passages.map { ($0, [.fails]) }))
         let run = speak(passages, makeOutput(source, MadeUpPlayer()))
-        if case .success = await run.result { XCTFail("the user must see that speech failed") }
+        if case .success = await outcome(run, source) { XCTFail("the user must see that speech failed") }
         XCTAssertEqual(Set(source.requests).count, PhoneSpeechOutput.failedSentenceLimit)
     }
 
@@ -228,7 +345,7 @@ private final class NoGateway: URLProtocol, @unchecked Sendable {
         let source = MadeUpSource([:]), player = MadeUpPlayer()
         player.broken = true
         let run = speak(Self.sentences, makeOutput(source, player))
-        if case .success = await run.result { XCTFail("the user must see that speech failed") }
+        if case .success = await outcome(run, source) { XCTFail("the user must see that speech failed") }
         XCTAssertEqual(source.requests, [Self.sentences[0]])
     }
 
@@ -238,7 +355,7 @@ private final class NoGateway: URLProtocol, @unchecked Sendable {
         await until("both sentences are spoken") { player.order == [1000, 3000] }
         await settle()
         player.playAll()
-        try await run.value
+        try await outcome(run, source).get()
         XCTAssertEqual(source.requests, [Self.sentences[0], Self.sentences[2]])
     }
 
