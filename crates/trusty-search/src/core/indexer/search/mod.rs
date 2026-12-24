@@ -227,17 +227,16 @@ impl CodeIndexer {
     /// embedder call per request is enough when every index shares it.
     /// What: `query_vector` replaces this index's own query embed, a failed one
     /// included. `None`, or an index with no embedder wired (BM25-only), embeds
-    /// as `search` does.
-    /// Test: `global_search_embeds_the_query_once_for_every_index`.
+    /// as `search` does. #10193: answers the whole [`SearchOutcome`], so the
+    /// fan-out sees a vector lane that missed its deadline.
+    /// Test: `global_search_embeds_the_query_once_for_every_index`,
+    /// `a_cold_vector_lane_marks_the_fan_out_partial`.
     pub async fn search_with_query_vector(
         &self,
         query: &SearchQuery,
         query_vector: Option<PrecomputedQueryVector<'_>>,
-    ) -> Result<Vec<CodeChunk>> {
-        Ok(self
-            .search_with_outcome_vec(query, query_vector)
-            .await?
-            .results)
+    ) -> Result<SearchOutcome> {
+        self.search_with_outcome_vec(query, query_vector).await
     }
 
     async fn search_with_outcome_vec(

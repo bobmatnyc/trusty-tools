@@ -490,7 +490,9 @@ pub(crate) async fn global_search_report(
         + skips.errored
         + deadline_skipped
         > 0
-        || embed.status.degraded();
+        || embed.status.degraded()
+        // #10193: an index that answered without its vector lane.
+        || !skips.vector_degraded_ids.is_empty();
     let n_searched = indexes_searched.len();
     super::search_log::log_fanout(
         &targets,
@@ -547,7 +549,11 @@ pub(crate) async fn global_search_report(
         // index answered from the lexical lane because the embed failed.
         "query_embed": embed.status.label(),
         "embed_degraded": embed.status.degraded(),
+        // #10193: searched indexes that answered from the lexical lanes only,
+        // because the vector lane missed its deadline or the embed failed.
+        "vector_degraded_index_ids": skips.vector_degraded_ids,
         // #9027: true when any index was skipped or the embed degraded.
+        // #10193: or any searched index answered without its vector lane.
         "partial": partial,
         // #9970: the active/intended embedder and the agent note.
         "embedder": super::search_meta::embedder_entry(state),

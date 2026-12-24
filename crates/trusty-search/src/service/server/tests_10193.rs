@@ -26,10 +26,14 @@ const COLD_TRAVERSE: Duration = Duration::from_secs(40);
 /// The default vector-lane deadline (`DEFAULT_VECTOR_LANE_DEADLINE_MS`).
 /// The tests leave `TRUSTY_VECTOR_LANE_DEADLINE_MS` unset: every search reads
 /// it, so a test that wrote it would race every other search test.
-const DEADLINE: Duration = Duration::from_millis(1_500);
+/// #10193 critic: 600 ms, so the whole reply fits [`REPLY_BUDGET`].
+const DEADLINE: Duration = Duration::from_millis(600);
 /// Allowed time past the deadline for fusion and the reply. Pre-fix the reply
-/// waits out [`COLD_TRAVERSE`], which this bound excludes.
+/// waits out [`COLD_TRAVERSE`], or the old 1.5 s deadline, which this bound
+/// excludes.
 const SLACK: Duration = Duration::from_millis(500);
+/// #10193 acceptance criterion 1: the whole reply, not the lane alone.
+const REPLY_BUDGET: Duration = Duration::from_millis(1_500);
 
 /// A `UsearchStore` whose searches wait `delay` first, standing in for a
 /// traversal that page-faults through a cold mmap view.
@@ -161,6 +165,10 @@ async fn a_cold_vector_lane_answers_lexically_at_its_deadline() {
         "the reply must arrive at the vector-lane deadline, not after the \
          traversal: {elapsed:?}"
     );
+    assert!(
+        DEADLINE + SLACK < REPLY_BUDGET,
+        "the deadline leaves room for post-lane work inside the reply budget"
+    );
     let results = body["results"].as_array().expect("results array");
     assert!(
         results.iter().any(|r| r["id"] == "auth.rs:1:3"),
@@ -195,4 +203,97 @@ async fn a_vector_lane_inside_its_deadline_is_not_flagged() {
     assert_eq!(meta["vector_unavailable"], false, "{body}");
     assert_eq!(meta["embedder_error"], serde_json::Value::Null, "{body}");
     assert_eq!(meta["timings"]["vector_deadline_missed"], false, "{body}");
+}
+
+/// #10193 critic finding 1: the all-index fan-out carries a per-index vector
+/// lane miss into `partial`, and names the index.
+///
+/// Pre-fix the fan-out kept only the rows and answered `partial: false`.
+/// Test: this test.
+#[tokio::test(start_paused = true)]
+#[serial_test::parallel]
+async fn a_cold_vector_lane_marks_the_fan_out_partial() {
+    let id = "cold-fanout-10193";
+    let (state, _tmp) = state_with_store_delay(id, COLD_TRAVERSE).await;
+    let req: GlobalSearchRequest =
+        serde_json::from_value(serde_json::json!({ "query": "authenticate session token" }))
+            .expect("request");
+
+    let body = super::search_global::global_search_report(&state, req)
+        .await
+        .unwrap_or_else(|(s, b)| panic!("expected 200, got {s}: {b}"));
+    assert_eq!(body["indexes_searched"], serde_json::json!([id]), "{body}");
+    assert_eq!(body["partial"], true, "a lane miss is partial: {body}");
+    assert_eq!(
+        body["vector_degraded_index_ids"],
+        serde_json::json!([id]),
+        "{body}"
+    );
+}
+
+/// A fan-out whose vector lanes answer stays full.
+/// Test: this test.
+#[tokio::test(start_paused = true)]
+#[serial_test::parallel]
+async fn a_warm_vector_lane_keeps_the_fan_out_full() {
+    let id = "warm-fanout-10193";
+    let (state, _tmp) = state_with_store_delay(id, Duration::from_millis(10)).await;
+    let req: GlobalSearchRequest =
+        serde_json::from_value(serde_json::json!({ "query": "authenticate session token" }))
+            .expect("request");
+
+    let body = super::search_global::global_search_report(&state, req)
+        .await
+        .unwrap_or_else(|(s, b)| panic!("expected 200, got {s}: {b}"));
+    assert_eq!(body["partial"], false, "{body}");
+    assert_eq!(
+        body["vector_degraded_index_ids"],
+        serde_json::json!([]),
+        "{body}"
+    );
+}
+
+/// #10193 critic finding 2: blended typeahead says it is partial when the
+/// vector lane missed. Pre-fix the body had no such field.
+/// Test: this test.
+#[tokio::test(start_paused = true)]
+#[serial_test::parallel]
+async fn a_cold_vector_lane_marks_blended_typeahead_partial() {
+    use crate::core::indexer::typeahead::TypeaheadMode;
+    let id = "cold-typeahead-10193";
+    let (state, _tmp) = state_with_store_delay(id, COLD_TRAVERSE).await;
+    let params = super::typeahead::TypeaheadParams {
+        q: "authenticate session".into(),
+        limit: None,
+        mode: Some(TypeaheadMode::Blended),
+    };
+
+    let reply = super::typeahead::typeahead_report(&state, id, params)
+        .await
+        .unwrap_or_else(|(s, b)| panic!("expected 200, got {s}: {b}"));
+    let body = serde_json::to_value(&reply).expect("serialise");
+    assert_eq!(body["partial"], true, "{body}");
+    let why = body["partial_reason"].as_str().unwrap_or_default();
+    assert!(why.contains("vector lane"), "{body}");
+}
+
+/// #10193 critic finding 2: chat context built from a degraded search tells
+/// the model, and reports the reason. Pre-fix the context read as full.
+/// Test: this test.
+#[tokio::test(start_paused = true)]
+#[serial_test::parallel]
+async fn a_cold_vector_lane_marks_chat_context_partial() {
+    let id = "cold-chat-10193";
+    let (state, _tmp) = state_with_store_delay(id, COLD_TRAVERSE).await;
+
+    let (context, sources, partial) =
+        crate::service::ui::search_for_context(&state, id, "authenticate session token", 5)
+            .await
+            .expect("context");
+    assert!(!sources.is_empty(), "the lexical hit is context");
+    assert!(context.starts_with("[Partial results"), "{context}");
+    assert!(
+        partial.is_some_and(|why| why.contains("vector lane")),
+        "the reason reaches the chat reply"
+    );
 }

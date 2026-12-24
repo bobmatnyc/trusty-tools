@@ -90,6 +90,10 @@ fn render_text(query: &str, target_label: &str, body_json: &serde_json::Value, f
         )
         .dimmed()
     );
+    // #10193: a reply without its vector lane is said to be partial.
+    if let Some(notice) = degraded_notice(body_json) {
+        println!("  {}", notice.yellow());
+    }
     if results.is_empty() {
         println!("  {}", "(no matches)".dimmed());
     }
@@ -132,6 +136,39 @@ fn render_text(query: &str, target_label: &str, body_json: &serde_json::Value, f
             println!("    {}", "...".dimmed());
         }
     }
+}
+
+/// The line telling the reader this reply is partial, or `None` for a full one.
+///
+/// Why: #10193 — a vector lane that missed its deadline answered from the
+/// lexical lanes, and the text output looked the same as a full answer.
+/// What: a single-index reply is partial when `meta.vector_unavailable` is
+/// true (the reason is `meta.embedder_error`); a fan-out reply when
+/// `partial` is true (`vector_degraded_index_ids` names the indexes).
+/// Test: `degraded_notice_names_a_partial_reply`.
+fn degraded_notice(body: &serde_json::Value) -> Option<String> {
+    let meta = &body["meta"];
+    if meta["vector_unavailable"].as_bool() == Some(true) {
+        let why = meta["embedder_error"].as_str().unwrap_or("no reason given");
+        return Some(format!(
+            "partial: keyword matches only, the vector lane is missing ({why})"
+        ));
+    }
+    if body["partial"].as_bool() != Some(true) {
+        return None;
+    }
+    let ids: Vec<&str> = body["vector_degraded_index_ids"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+        .unwrap_or_default();
+    Some(if ids.is_empty() {
+        "partial: some indexes were skipped or answered without the vector lane".to_string()
+    } else {
+        format!(
+            "partial: keyword matches only from {} (vector lane missing)",
+            ids.join(", ")
+        )
+    })
 }
 
 /// Execute the `trusty-search query` subcommand.
@@ -265,6 +302,29 @@ mod tests {
         // "a," or "a, " should not produce MultiIndex([a]) but SingleIndex(a).
         let target = classify_target(&None, "a,");
         assert!(matches!(target, QueryTarget::SingleIndex(ref s) if s == "a"));
+    }
+
+    /// #10193: a degraded single-index or fan-out reply renders a partial
+    /// notice; a full reply renders none.
+    #[test]
+    fn degraded_notice_names_a_partial_reply() {
+        let single = serde_json::json!({"meta": {
+            "vector_unavailable": true,
+            "embedder_error": "the vector lane missed its 600 ms deadline"
+        }});
+        let notice = degraded_notice(&single).expect("single-index notice");
+        assert!(
+            notice.starts_with("partial") && notice.contains("600 ms"),
+            "{notice}"
+        );
+        let fanout = serde_json::json!({"partial": true, "vector_degraded_index_ids": ["cto"]});
+        let notice = degraded_notice(&fanout).expect("fan-out notice");
+        assert!(
+            notice.starts_with("partial") && notice.contains("cto"),
+            "{notice}"
+        );
+        let full = serde_json::json!({"partial": false, "meta": {"vector_unavailable": false}});
+        assert_eq!(degraded_notice(&full), None);
     }
 
     /// #9214: no daemon on the socket is an error naming the socket, never a

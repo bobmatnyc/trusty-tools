@@ -358,7 +358,7 @@ mod tests {
             )
         };
         let default = Some(Duration::from_millis(DEFAULT_VECTOR_LANE_DEADLINE_MS));
-        assert_eq!(default, Some(Duration::from_millis(1_500)));
+        assert_eq!(default, Some(Duration::from_millis(600))); // #10193: fits a 1.5 s reply
         assert_eq!(parse(None), default);
         assert_eq!(parse(Some("1.5s")), default);
         assert_eq!(parse(Some("0")), None);

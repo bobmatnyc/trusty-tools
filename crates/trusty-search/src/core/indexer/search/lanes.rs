@@ -29,9 +29,13 @@ use super::timings::StageClock;
 /// The env var naming the vector-lane deadline in milliseconds (#10193).
 pub(crate) const VECTOR_LANE_DEADLINE_ENV: &str = "TRUSTY_VECTOR_LANE_DEADLINE_MS";
 
-/// Default vector-lane deadline: 1.5 s (#10193). A warm traversal takes
+/// Default vector-lane deadline: 600 ms (#10193). A warm traversal takes
 /// milliseconds; a cold mmap view measured up to 34 s.
-pub(crate) const DEFAULT_VECTOR_LANE_DEADLINE_MS: u64 = 1_500;
+///
+/// #10193: the whole reply must fit 1.5 s. Budget: embed (p95 68 ms) + this
+/// deadline (600 ms) + post-lane lexical and fusion (p95 577 ms measured at
+/// 105k chunks, about 700 ms estimated at 140k) = about 1.37 s.
+pub(crate) const DEFAULT_VECTOR_LANE_DEADLINE_MS: u64 = 600;
 
 /// The deadline from [`VECTOR_LANE_DEADLINE_ENV`], read per query: unset is
 /// the default, `0` turns it off, a malformed value warns and uses the default.

@@ -161,6 +161,13 @@ pub struct TypeaheadResponse {
     /// read-lock is acquired, so it reflects BM25 + HNSW time only — not
     /// lock-acquisition wait under contention).
     pub latency_ms: u64,
+    /// #10193: `true` when a blended query answered without its vector lane
+    /// (the lane missed its deadline or the query embed failed).
+    #[serde(default)]
+    pub partial: bool,
+    /// #10193: why the vector lane is missing; `None` when `partial` is false.
+    #[serde(default)]
+    pub partial_reason: Option<String>,
 }
 
 // ── Unit tests ────────────────────────────────────────────────────────────────
