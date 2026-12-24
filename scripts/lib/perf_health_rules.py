@@ -16,7 +16,7 @@ import re
 import statistics
 from datetime import datetime, timedelta, timezone
 
-from perf_health_calls import KINDS, RPC_ALLOWED, TYPES, dig
+from perf_health_calls import KINDS, TYPES, dig, rpc_allowed
 
 DAY_S = 86400
 GIB = 1 << 30
@@ -215,7 +215,7 @@ def _validate_call(call):
     _need(kind in KINDS, f"call {name}: unknown kind")
     if kind == "rpc":
         _need(isinstance(call.get("socket"), str), f"call {name}: no socket")
-        _need((call.get("method"), call.get("params", {})) in RPC_ALLOWED,
+        _need(rpc_allowed(call.get("method"), call.get("params", {})),
               f"call {name}: method is not on the read-only list")
     elif kind == "footprint":
         _need(isinstance(call.get("label"), str), f"call {name}: no label")
@@ -223,6 +223,8 @@ def _validate_call(call):
         argv = call.get("argv")
         _need(isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv),
               f"call {name}: argv must be a list of strings")
+        _need(not argv[0].rpartition("/")[2].startswith("trusty-"),
+              f"call {name}: a trusty CLI may start its daemon; use rpc")
     _need(isinstance(call.get("require", {}), dict)
           and all(k in TYPES for k in call.get("require", {}).values()), f"call {name}: bad require")
 

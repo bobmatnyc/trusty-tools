@@ -9,6 +9,7 @@ import copy
 import json
 import os
 import shutil
+import socket
 import socketserver
 import subprocess
 import sys
@@ -16,6 +17,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1]
@@ -30,18 +32,25 @@ START, TICK, GIB = 1_800_000_000, 900, 1 << 30
 EXPECT = {c["id"]: c["expect"] for c in DATA["checks"] if c["type"] == "query"}
 
 
-class Memory(socketserver.ThreadingUnixStreamServer):
-    """A fake memory daemon: `replies` maps a method to a result, None hangs."""
+QUERY_IDS = {c["params"]["body"]["text"]: c["id"] for c in DATA["calls"]
+             if c.get("method") == "search.query"}
+
+
+class Daemons(socketserver.ThreadingUnixStreamServer):
+    """Both fake daemons on one socket. `replies` maps a method, or the call id of a
+    Search query, to a result; None hangs and bytes are sent as they are."""
     daemon_threads, block_on_close = True, False
 
 
 class Handler(socketserver.StreamRequestHandler):
     def handle(self):
-        method = json.loads(self.rfile.readline())["method"]
+        request = json.loads(self.rfile.readline())
+        method, params = request["method"], request["params"]
         self.server.seen.append(method)
-        result = self.server.replies[method]
+        name = QUERY_IDS[params["body"]["text"]] if method == "search.query" else method
+        result = self.server.replies[name]
         if result is None:
-            time.sleep(3)
+            self.server.quit.wait(8)
         elif isinstance(result, bytes):
             self.wfile.write(result)
         else:
@@ -57,10 +66,38 @@ def tool_reply(body):
 
 
 def query_reply(path, content):
-    meta = {"bm25_lane_degraded": False, "vector_unavailable": False,
-            "results_may_be_stale": False, "embedder_error": None, "stale_index_root": False}
-    row = {"path": path, "content": content}
-    return {"results": [{"path": "other.rs", "content": "#76750"}, row], "meta": meta}
+    """A search.query result: crates/trusty-search/src/service/server/search.rs:1000-1006,
+    `meta` from search_meta.rs:59-124 with `embedder` from embedder_view.rs:72-83, a row from
+    core/indexer/types.rs:19-43. From source only: the one live query timed out."""
+    meta = {"last_indexed": store.iso(START), "results_may_be_stale": False,
+            "search_capabilities": ["bm25", "vector", "kg"], "stale_index_root": False,
+            "dropped_total": 0, "bm25_lane_degraded": False, "bm25_truncated": False,
+            "bm25_truncation_unavailable_reason": None, "vector_unavailable": False,
+            "embedder_error": None, "vector_disabled_by_config": False,
+            "exact_match_floor": True, "exact_match_literal": None,
+            "exact_match_degraded": False, "exact_match_full_scan": False,
+            "embedder": {"active": "python", "intended": "python", "bootstrap": "ready",
+                         "note": None}}
+
+    def row(path, content):
+        return {"id": f"{path}:1:2", "file": f"/r/{path}", "path": path, "start_line": 1,
+                "end_line": 2, "content": content, "score": 0.5, "match_reason": "hybrid"}
+    return {"results": [row("other.rs", "#76750"), row(path, content)], "intent": "Definition",
+            "latency_ms": 9, "meta": meta}
+
+
+def status_reply():
+    """A search.index.status result: crates/trusty-search/src/service/server/status.rs:448-545,
+    seen live 2026-12-24."""
+    stage = {"status": "ready", "paused": False}
+    return {"index_id": "i", "root_path": "/r", "chunk_count": 1000, "corpus_open_failure": None,
+            "migration_error": None, "status": "ready",
+            "stages": {"lexical": dict(stage), "semantic": dict(stage), "graph": dict(stage)},
+            "semantic_coverage": {"vectors_present": 1000, "vectors_unavailable_reason": None},
+            "last_indexed": store.iso(START), "last_walk_error": None, "walk_refused": False,
+            "watcher": {"active": False, "network_mount_degraded": False, "degraded_reason": None,
+                        "roots": []},
+            "degraded_reason": None, "vector_lane": "enabled", "vector_lane_block": None}
 
 
 class World(unittest.TestCase):
@@ -68,8 +105,9 @@ class World(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(prefix="ph"))
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         self.state = self.root / "state"
-        self.server = Memory(str(self.root / "s"), Handler)
-        self.server.seen = []
+        self.server = Daemons(str(self.root / "s"), Handler)
+        self.server.seen, self.server.quit = [], threading.Event()
+        self.addCleanup(self.server.quit.set)
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
@@ -79,12 +117,20 @@ class World(unittest.TestCase):
             "search.exact": query_reply(EXPECT["search.exact"], ""),
             "search.issue": query_reply("a.rs", "// #7675: x"),
             "search.semantic": query_reply(EXPECT["search.semantic"], ""),
-            "search.status": {"chunk_count": 1000, "last_indexed": store.iso(START),
-                              "status": "ready", "watcher": {"degraded_reason": None}},
-            "git.main": START, "search.footprint": 20 * GIB, "memory.footprint": GIB}
-        self.server.replies = {
-            "memory.status": {"palace_count": 3},
-            "tools/call": {"metrics": {"total_drawers": 1000, "total_vectors": 2000}}}
+            "search.index.status": status_reply(),
+            # crates/trusty-memory/src/service/types.rs:336-353, seen live 2026-12-24
+            "memory.status": {
+                "version": "0.0.0", "palace_count": 3, "default_palace": None, "data_root": "/r",
+                "total_drawers": 900, "total_vectors": 1900, "total_kg_triples": 5,
+                "cached_palace_count": 1},
+            # crates/trusty-memory/src/console_metrics/mod.rs:147-161, in the envelope; seen live 2026-12-24
+            "tools/call": {
+                "service_id": "trusty-memory", "status": "ok", "version": "0.0.0",
+                "metrics_schema_version": 5, "collected_at_unix": START,
+                "metrics": {"total_drawers": 1000, "total_vectors": 2000, "palace_count": 3,
+                            "palaces": [{"id": "p", "drawer_count": 3}]}}}
+        self.server.replies = self.replies
+        self.files = {"git.main": START, "search.footprint": 20 * GIB, "memory.footprint": GIB}
         for call in self.data["calls"]:
             path = str(self.root / call["id"])
             if call["kind"] == "rpc":
@@ -112,18 +158,16 @@ class World(unittest.TestCase):
         return next(c for c in self.data["checks"] if c["id"] == name)
 
     def write(self):
-        for name, reply in self.replies.items():
+        for name, reply in self.files.items():
             if name.endswith("footprint"):
                 reply = f"    phys_footprint: {reply} B\n    phys_footprint_peak: 1 B"
-            text = reply if isinstance(reply, str) else json.dumps(reply)
-            (self.root / name).write_text(text)
+            (self.root / name).write_text(str(reply))
         (self.root / "data.json").write_text(json.dumps(self.data))
 
     def tick(self, times=1, step=TICK, seconds=120):
         """Run ticks; the exit code of the last. New alerts are read by `due`."""
         for _ in range(times):
             self.write()
-            self.replies["search.status"] = dict(self.replies["search.status"])
             code, self.line = engine.tick(self.root / "data.json", self.state, seconds,
                                           now=self.now, load_fn=lambda: self.load)
             self.now += step
@@ -192,37 +236,76 @@ class Checks(World):
                           "search.flags", "degraded")
 
     def test_degraded_reason_in_the_index_status(self):
-        self.case(self.replies, "search.status", self.changed("search.status", degraded_reason="x"),
+        self.case(self.replies, "search.index.status", self.changed("search.index.status", degraded_reason="x"),
                   "search.flags", "degraded")
 
     def test_malformed_replies(self):
-        for name, value in (("search.exact", "{"), ("search.exact", {"results": 3}),
-                            ("search.status", {"chunk_count": "9"}), ("search.issue", [])):
+        for name, value in (("search.exact", b"{\n"), ("search.exact", {"results": 3}),
+                            ("search.index.status", {"chunk_count": "9"}), ("search.issue", [])):
             with self.subTest(name=name, value=value):
                 self.setUp()
                 self.case(self.replies, name, value, "search.reply", "malformed")
 
     def test_malformed_memory_reply(self):
-        self.case(self.server.replies, "tools/call", {"metrics": {}}, "memory.reply", "malformed")
+        self.case(self.replies, "tools/call", {"metrics": {}}, "memory.reply", "malformed")
         self.setUp()
-        self.case(self.server.replies, "memory.status", b"nope\n", "memory.reply", "malformed")
+        self.case(self.replies, "memory.status", b"nope\n", "memory.reply", "malformed")
 
     def test_a_metrics_reply_without_the_tool_envelope(self):
         for result in ({"metrics": {"total_drawers": 1, "total_vectors": 1}}, {"content": []},
                        {"content": [{"type": "text", "text": "{"}]}, {"content": [3]}):
             with self.subTest(result):
                 self.setUp()
-                self.case(self.server.replies, "tools/call",
+                self.case(self.replies, "tools/call",
                           json.dumps({"id": 1, "result": result}).encode() + b"\n",
                           "memory.reply", "malformed")
 
-    def test_search_program_fails(self):
-        call = self.call("search.status")
-        self.case(call, "argv", ["false"], "search.reply", "call-failed")
-        self.case(call, "argv", ["no-such-program-14231"], "search.reply", "unreachable")
+    def test_a_search_error_reply(self):
+        # crates/trusty-search/src/service/rpc/error.rs:77; this reply was seen live 2026-12-24
+        error = {"code": -32005, "message": "query_timeout: /private/path"}
+        self.case(self.replies, "search.exact", json.dumps(
+            {"jsonrpc": "2.0", "id": 1, "error": error}).encode() + b"\n",
+            "search.reply", "call-failed")
+        self.assertNotIn("private", (self.state / store.ALERTS).read_text())
+        self.assertIn("-32005", (self.state / store.ALERTS).read_text())
+
+    def test_a_stopped_search_daemon_is_down_and_nothing_starts_it(self):
+        """The calls as committed, a dead socket, and a trusty-search that records a start."""
+        self.tick()
+        home, started = self.root / "home", self.root / "started"
+        (home / "trusty-search").mkdir(parents=True)
+        with socket.socket(socket.AF_UNIX) as dead:  # the file a stopped daemon leaves
+            dead.bind(str(home / "trusty-search" / "trusty-search.sock"))
+        for name in ("trusty-search", "launchctl"):
+            (self.root / name).write_text(f"#!/bin/sh\necho $0 $* >>{started}\nexit 1\n")
+            (self.root / name).chmod(0o755)
+        env = {"TRUSTY_DATA_DIR_OVERRIDE": str(home), "PATH": f"{self.root}:{os.environ['PATH']}"}
+        for call in DATA["calls"]:
+            if call["group"].startswith("search"):
+                self.call(call["id"]).clear()
+                self.data["calls"][DATA["calls"].index(call)].update(call)
+        with unittest.mock.patch.dict(os.environ, env):
+            self.tick(2)
+        self.assertFalse(started.exists(), started.exists() and started.read_text())
+        self.assertEqual(self.due(), [("search.reply", "bad")])
+        self.assertEqual(self.entry("search.reply")["code"], "unreachable")
+
+    def test_only_listed_read_only_calls_are_accepted(self):
+        query = {"index_id": "i", "body": {"text": "t", "top_k": 5}}
+        for change in ({"method": "search.index.reindex", "params": {"index_id": "i"}},
+                       {"method": "search.index.status", "params": {}},
+                       {"method": "search.query", "params": dict(query, more=1)},
+                       {"method": "search.query", "params": {"index_id": "i", "body": {
+                           "text": "t", "top_k": 5, "full": True}}},
+                       {"kind": "cli", "argv": ["trusty-search"]},
+                       {"kind": "text_int", "argv": ["/x/trusty-search", "status"]}):
+            data = copy.deepcopy(self.data)
+            data["calls"][0].update(change)
+            with self.subTest(change), self.assertRaises(rules.DataError):
+                rules.validate(data)
 
     def test_a_chunk_count_drop(self):
-        self.case(self.replies, "search.status", dict(self.replies["search.status"],
+        self.case(self.replies, "search.index.status", dict(self.replies["search.index.status"],
                                                       chunk_count=890), "search.chunks", "count-drop")
 
     def test_a_memory_count_drop_is_a_warning_and_never_an_alert(self):
@@ -231,14 +314,14 @@ class Checks(World):
             with self.subTest(field):
                 self.setUp()
                 self.tick()
-                self.server.replies["tools/call"]["metrics"][field] = low
+                self.replies["tools/call"]["metrics"][field] = low
                 self.assertEqual((self.tick(5), self.due()), (10, []))
                 self.assertEqual(self.entry(check)["code"], "count-drop")
 
     def test_the_daily_change_of_a_count_is_kept(self):
         for count in (1000, 990, 1089):
-            self.server.replies["tools/call"]["metrics"]["total_drawers"] = count
-            self.replies["search.status"]["last_indexed"] = store.iso(self.now)
+            self.replies["tools/call"]["metrics"]["total_drawers"] = count
+            self.replies["search.index.status"]["last_indexed"] = store.iso(self.now)
             self.tick(4, step=6 * 3600)
         days = json.loads((self.state / store.STATE).read_text())["daily"]["memory.drawers"]
         self.assertEqual(len(days), 4)  # START is not midnight
@@ -247,14 +330,14 @@ class Checks(World):
 
     def test_a_count_within_the_limit_is_silent(self):
         self.tick()
-        self.replies["search.status"]["chunk_count"] = 901
-        self.server.replies["tools/call"]["metrics"].update(total_drawers=981, total_vectors=1961)
+        self.replies["search.index.status"]["chunk_count"] = 901
+        self.replies["tools/call"]["metrics"].update(total_drawers=981, total_vectors=1961)
         self.assertEqual((self.tick(3), self.due()), (0, []))
 
     def test_a_count_drop_across_a_two_day_gap_is_seen(self):
         self.tick()
         self.now += 2 * 86400
-        self.replies["search.status"].update(chunk_count=500, last_indexed=store.iso(self.now))
+        self.replies["search.index.status"].update(chunk_count=500, last_indexed=store.iso(self.now))
         self.tick(2)
         self.assertEqual(self.due(), [("search.chunks", "bad")])
 
@@ -262,11 +345,11 @@ class Checks(World):
         self.tick()
         self.now += 2 * 86400
         self.assertEqual((self.tick(2), self.due()), (0, []), "main has not moved")
-        self.replies["git.main"] = START + 60
+        self.files["git.main"] = START + 60
         self.assert_one_alert("search.freshness", "stale", lambda: self.replies[
-            "search.status"].update(last_indexed=store.iso(self.now)))
+            "search.index.status"].update(last_indexed=store.iso(self.now)))
         self.now += 2 * 86400
-        self.replies["git.main"] = "not a number"
+        self.files["git.main"] = "not a number"
         self.tick(2)
         self.assertEqual(self.due(), [("search.freshness", "bad")])
 
@@ -274,14 +357,14 @@ class Checks(World):
         for name, high, warn in (("search", 29, 25), ("memory", 4, 2.5)):
             with self.subTest(name):
                 self.setUp()
-                self.replies[f"{name}.footprint"] = int(warn * GIB)
+                self.files[f"{name}.footprint"] = int(warn * GIB)
                 self.assertEqual((self.tick(3), self.due()), (10, []), "warn is recorded only")
-                self.replies[f"{name}.footprint"] = high * GIB
+                self.files[f"{name}.footprint"] = high * GIB
                 self.tick(2)
                 self.assertEqual(self.due(), [(f"{name}.footprint", "bad")])
-                self.replies[f"{name}.footprint"] = int(warn * GIB)
+                self.files[f"{name}.footprint"] = int(warn * GIB)
                 self.assertEqual((self.tick(), self.due()), (11, []), "warn does not clear bad")
-                self.replies[f"{name}.footprint"] = GIB
+                self.files[f"{name}.footprint"] = GIB
                 self.assertEqual((self.tick(), self.due()),
                                  (0, [(f"{name}.footprint", "recovered")]))
 
@@ -291,7 +374,8 @@ class Checks(World):
 
     def test_no_recall_is_sent_or_accepted(self):
         self.tick()
-        self.assertEqual(set(self.server.seen), {"memory.status", "tools/call"})
+        self.assertEqual(set(self.server.seen), {
+            "memory.status", "tools/call", "search.query", "search.index.status"})
         self.call("memory.metrics")["params"] = {"name": "memory_recall", "arguments": {}}
         with self.assertRaises(engine.RunError):
             self.tick()
@@ -306,8 +390,9 @@ class HungCalls(World):
 
     def test_a_hung_search_leaves_the_other_checks_running(self):
         self.tick()
-        for name in EXPECT:  # `sh` starts a grandchild that holds the pipe
-            self.call(name)["argv"] = ["sh", "-c", "sleep 30; true"]
+        self.replies.update({name: None for name in EXPECT})
+        # `sh` starts a grandchild that holds the pipe
+        self.call("git.main")["argv"] = ["sh", "-c", "sleep 30; true"]
         begun = time.monotonic()
         self.tick(2)
         self.assertLess(time.monotonic() - begun, 15)
@@ -319,13 +404,14 @@ class HungCalls(World):
 
     def test_a_hung_memory_daemon(self):
         self.tick()
-        self.server.replies["memory.status"] = None
+        self.replies["memory.status"] = None
         self.tick(2)
         self.assertEqual(self.due(), [("memory.reply", "bad")])
         self.assertEqual(self.entry("search.exact")["result"], "ok")
 
     def test_the_command_ends_within_its_bound(self):
         self.data["limits"]["call_timeout_s"] = 30
+        self.replies.update({name: None for name in EXPECT})
         for call in self.data["calls"]:
             if "argv" in call:
                 call["argv"] = ["sleep", "31.14231"]
@@ -548,7 +634,7 @@ class Pause(World):
 
     def test_the_pause_command(self):
         self.now = time.time()
-        self.replies["search.status"]["last_indexed"] = store.iso(self.now)
+        self.replies["search.index.status"]["last_indexed"] = store.iso(self.now)
         self.assertEqual(self.main("pause", "--minutes", "30", "--reason", "bench"), 0)
         self.assertEqual(self.tick(), 10)
         self.assertIn("paused until", self.line)

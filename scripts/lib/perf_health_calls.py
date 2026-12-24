@@ -5,8 +5,9 @@ Why: one hung daemon must not stop the checks of the other, and a call that
 What: `run_calls` runs each call group from the data file in its own thread.
   Each call gets at most `call_timeout_s`, and never more than an equal share of
   the time left for its group, so a late call still runs. Kinds:
-    cli        argv, stdout is one JSON object
-    rpc        one JSON-RPC line on a unix socket; only RPC_ALLOWED may be sent
+    rpc        one JSON-RPC line on a unix socket; only what rpc_allowed lists.
+               A trusty CLI is never run: it starts a daemon that is down. A
+               connect starts nothing, so a stopped daemon is `unreachable`.
     footprint  pid from launchd, then phys_footprint, which counts compressed
                memory, from footprint(1)
     text_int   argv, stdout is one whole number
@@ -26,13 +27,24 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-# Read-only methods. A recall raises the rank of what it returns, so none is here.
-RPC_ALLOWED = (
-    ("memory.status", {}),
-    ("tools/call", {"name": "console_metrics", "arguments": {}}),
-)
 _LIVE = set()
 _LIVE_LOCK = threading.Lock()
+
+
+def rpc_allowed(method, params):
+    """True for the read-only calls. A recall raises the rank of what it returns: not listed."""
+    if method == "memory.status":
+        return params == {}
+    if method == "tools/call":
+        return params == {"name": "console_metrics", "arguments": {}}
+    if not isinstance(params, dict) or not isinstance(params.get("index_id"), str):
+        return False
+    if method == "search.index.status":
+        return set(params) == {"index_id"}
+    body = params.get("body")
+    return (method == "search.query" and set(params) == {"index_id", "body"}
+            and isinstance(body, dict) and set(body) == {"text", "top_k"}
+            and isinstance(body["text"], str) and TYPES["int"](body["top_k"]))
 
 
 class CallError(Exception):
@@ -199,7 +211,6 @@ TYPES = {
     "rows": lambda v: isinstance(v, list) and all(isinstance(r, dict) for r in v),
 }
 KINDS = {
-    "cli": lambda c, t: _json_object(run_program(c["argv"], t), os.path.basename(c["argv"][0])),
     "rpc": _rpc,
     "footprint": _footprint,
     "text_int": _text_int,
