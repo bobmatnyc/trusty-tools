@@ -209,7 +209,7 @@ test("rules that apply late go without any session, by the alarm", async () => {
   assert.equal((await probe(w)).ok, true);
 });
 
-test("a retry that fails keeps the hold, and unanswered ones do not pile up", async () => {
+test("a retry that fails keeps the hold", async () => {
   const w = await unanswered();
   w.landed = never();
   await w.apply();
@@ -220,17 +220,37 @@ test("a retry that fails keeps the hold, and unanswered ones do not pile up", as
   await settle();
   assert.deepEqual([w.ofTab(7).length, marks(w), count(w, "remove")], [2, [7, 8], 1], "refused");
   w.stall.remove = never();
-  for (let minute = 0; minute < 60; minute++) {
+  for (let minute = 0; minute < 5; minute++) {
     await alarm(w);
     await alarm(w); // Two at once share one try.
-    if (minute === 30) assert.equal((await probe(w, B, 8)).ok, true, "another tab waits");
+    if (minute === 2) assert.equal((await probe(w, B, 8)).ok, true, "another tab waits");
     await w.pass(60000);
   }
-  assert.ok(count(w, "remove") >= 4 && count(w, "remove") <= 8, `${count(w, "remove")} removals in an hour`);
   assert.deepEqual([w.ofTab(7).length, w.ofTab(8).length, marks(w), w.standing.length], [2, 2, [7, 8], 2]);
   delete w.stall.remove;
-  for (let minute = 0; minute < 64 && w.ofTab(7).length > 0; minute++) { await alarm(w); await w.pass(60000); }
-  assert.deepEqual([w.ofTab(7), w.ofTab(8).length, marks(w)], [[], 2, [8]], "a later try frees the tab, and only it");
+  await alarm(w);
+  await settle();
+  assert.deepEqual([w.ofTab(7), w.ofTab(8).length, marks(w)], [[], 2, [8]], "the next try frees the tab, and only it");
+});
+
+test("the first alarm after a long silence of Chrome frees the tab", async () => {
+  const w = await unanswered();
+  w.stall.list = never(); // Chrome answers nothing,
+  for (let minute = 0; minute < 10; minute++) {
+    await alarm(w);
+    await w.pass(10000);
+    refused(await probe(w)); // and page ops run into its silence too.
+    await w.pass(47000);
+  }
+  assert.deepEqual(marks(w), [7]);
+  w.landed = never(); // Now it applies the set, still without an answer to it, and answers the rest.
+  await w.apply();
+  delete w.stall.list;
+  assert.equal(w.ofTab(7).length, 2, "the late set never applied");
+  await alarm(w);
+  await settle();
+  assert.deepEqual([w.rules, marks(w)], [[], []], "the late rules outlast the first alarm after the silence");
+  assert.equal((await probe(w)).ok, true);
 });
 
 test("ops that wait for one tab share one removal", async () => {

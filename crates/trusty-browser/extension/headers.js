@@ -30,8 +30,8 @@ globalThis.TrustyHeaders = (() => {
   // tab -> {grant} of the set in force; jobs: the sets under way; tails: each tab's queue.
   const active = new Map(), jobs = new Set(), tails = new Map();
   // marks: tab -> {ids, live, open}. ids: the rules of its last set; live: that set is in force, as Chrome answered;
-  //   open: Chrome has not answered the set and has not listed it, so it can still apply; hung: removals of it that
-  //   got no answer in time; wait: `retry` calls to let pass. trying: tab -> the removal under way.
+  //   open: Chrome has not answered the set and has not listed it, so it can still apply. trying: tab -> the
+  //   removal under way.
   const marks = new Map(), trying = new Map();
   let nextRule = 1, swept = null, loaded = false;
 
@@ -80,7 +80,7 @@ globalThis.TrustyHeaders = (() => {
     const {[MARKS]:stored} = await chrome.storage.local.get(MARKS);
     if (loaded) return; // An earlier, slower call finished meanwhile.
     for (const [tab, ids] of Object.entries(stored ?? {})) {
-      marks.set(Number(tab), {ids, live:false, open:false, hung:0, wait:0});
+      marks.set(Number(tab), {ids, live:false, open:false});
       nextRule = Math.max(nextRule, ...ids.map(id => id + 1)); // Its set can still be on its way to Chrome.
     }
     loaded = true;
@@ -146,11 +146,7 @@ globalThis.TrustyHeaders = (() => {
       unmark(tab, mark);
       forget(tab);
     };
-    await bounded(remove(), ANSWER_MS, () => {
-      run.over = true;
-      if (mark) mark.wait = 2 ** mark.hung++ - 1;
-      return unconfirmed(true);
-    });
+    await bounded(remove(), ANSWER_MS, () => { run.over = true; return unconfirmed(true); });
   }
   function forget(tab) {
     active.delete(tab);
@@ -178,17 +174,12 @@ globalThis.TrustyHeaders = (() => {
     return trying.get(tab);
   }
   // Why: a set that applies late, with no answer, would stay in force on a tab nobody asks for (#14102 N1).
-  // What: worker.js's alarm calls it each minute, port open or not: one `attempt` per held tab. It waits for nothing
-  //   and leaves the connection alone. A removal Chrome never answers stays queued in Chrome, so after each one
-  //   `retry` lets twice as many minutes pass.
+  // What: worker.js's alarm calls it each minute, port open or not: one `attempt` per held tab, whatever came of
+  //   the earlier ones. It waits for nothing and leaves the connection alone.
   // Test: tests/extension/test_headers_unconfirmed.mjs `rules that apply late go without any session, by the alarm`,
-  //   `a retry that fails keeps the hold, and unanswered ones do not pile up`.
+  //   `a retry that fails keeps the hold`, `the first alarm after a long silence of Chrome frees the tab`.
   function retry() {
-    for (const [tab, mark] of marks) {
-      if (mark.live) continue;
-      if (mark.wait > 0) { mark.wait--; continue; }
-      attempt(tab).catch(() => {});
-    }
+    for (const tab of marks.keys()) if (blocked(tab)) attempt(tab).catch(() => {});
   }
   // Why: an earlier set on the tab can still apply, and its headers would go with this op's requests (#14102 N1).
   // What: at once for a tab without such a set. Otherwise one removal, shared by the ops that wait for it, and
@@ -236,7 +227,7 @@ globalThis.TrustyHeaders = (() => {
       throw refuse("PermissionNeeded", {tab}); // Chrome would accept the rules and never apply them.
     }
     let tried = false;
-    const older = marks.get(tab), mark = {ids:[], live:false, open:false, hung:0, wait:0};
+    const older = marks.get(tab), mark = {ids:[], live:false, open:false};
     try {
       await TrustyEmulation.holdForHeaders(tab);
       const change = {removeRuleIds:await job.wait(ruleIds(tab)), addRules:rulesFor(tab, req.origin, req.headers)};
