@@ -149,7 +149,7 @@ struct PhoneChat: View {
                         ConversationLoadingView(directory: false)
                     }
                     ForEach(messages) { message in
-                        PhoneMessage(message: message, streaming: store.isStreaming(message, in: key), canBranch: !store.busy.contains(key) && !store.creating) {
+                        PhoneMessage(store: store, threadKey: key, message: message, streaming: store.isStreaming(message, in: key), canBranch: !store.busy.contains(key) && !store.creating) {
                             guard let turn = message.replyTurnID else { return }
                             editing = false
                             Task { await store.create(key.assistant, branch: (key.thread, turn)) }
@@ -379,6 +379,8 @@ enum TranscriptGutter {
 }
 
 struct PhoneMessage: View {
+    var store: ChatStore? = nil
+    var threadKey: ThreadKey? = nil
     let message: Message
     let streaming: Bool
     @State private var rendered: AttributedString?
@@ -412,6 +414,19 @@ struct PhoneMessage: View {
                     let source = message.text
                     let formatted = await Self.format(source)
                     if !Task.isCancelled { rendered = formatted }
+                }
+                if let store, let key = threadKey, let turn = message.replyTurnID, !streaming {
+                    HStack(spacing: 0) {
+                        Button("Copy reply", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+                            .frame(width: 44, height: 44)
+                        if message.unfinished != true {
+                            ReplyFeedback(store: store, key: key, turn: turn, current: message.feedback)
+                                .id(key)
+                        }
+                        Button("Fork", systemImage: "arrow.triangle.branch", action: branch)
+                            .frame(width: 44, height: 44).disabled(!canBranch)
+                    }
+                    .buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(Foundry.secondary)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
             .contextMenu {

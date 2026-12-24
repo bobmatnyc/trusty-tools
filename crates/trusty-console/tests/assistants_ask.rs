@@ -876,3 +876,27 @@ async fn a_client_hangup_mid_ask_closes_the_daemon_stream() {
     );
     server.abort();
 }
+
+#[tokio::test]
+async fn reply_feedback_is_scoped_and_separate_from_the_question() {
+    let fx = Fixture::new(&["izzie"]);
+    let daemon = fake_daemon(
+        &fx.socket("izzie"),
+        Duration::ZERO,
+        reply_line(
+            &json!({"protocol": 4, "daemon_pid": 4242, "outcome": "answer", "answer": "ok"}),
+        ),
+    );
+    let key = "thr_0000000000000000";
+    let mut body = json!({"question": "continue", "thread_key": key, "thread_id": key,
+        "reply_feedback": [["yes", true]]});
+    let (status, _) = post_ask(fx.state(), "izzie", &body.to_string(), Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    body["reply_feedback"] = json!([["a".repeat(64), false]]);
+    let (status, got) = post_ask(fx.state(), "izzie", &body.to_string(), Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    let request = daemon.await.expect("daemon task").request;
+    assert_eq!(request["question"], "continue");
+    assert_eq!(request["reply_feedback"], body["reply_feedback"]);
+    assert_eq!(request["origin"], "chat");
+}

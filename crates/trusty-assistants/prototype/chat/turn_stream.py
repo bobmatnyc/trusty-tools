@@ -57,7 +57,7 @@ import thread_names
 import turn_files
 import viz
 from console_backend import BackendError, Cancelled, ConsoleBackend
-from threads import ThreadError
+from threads import ThreadError, reply_key
 
 KEEPALIVE_SECS = 5.0  # #13419 AC1: under half the 10 s longest gap a phone may see while an ask runs
 
@@ -197,6 +197,9 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
         # #13525: a digest turn names its kind; an ordinary ask passes none, as before.
         kind = assistant.kind_of(turn_id)
         extra = {"kind": kind} if kind is not None else {}
+        tid = assistant.thread_of(turn_id)
+        if tid and kind is None and (ratings := assistant.threads.ratings(tid)):
+            extra["reply_feedback"] = ratings
         if progress:
             out._send_event("progress", {"state": "dispatched"})
         reply = _ask_with_keepalive(out, period, lambda: backend.ask(
@@ -219,7 +222,9 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
         # #12832 Dc4: the files the ask saved for this thread join the turn.
         work.files.extend(turn_files.ask_saved(handler.server.assistants_dir, assistant, assistant.thread_of(turn_id), reply.files))
         # #12453 Part F: a closing ta-request fence is recorded on the turn; the text is stored as is.
-        renamed, lost = _try_store(assistant, turn_id, text, name, viz=found, **owner_requests.finished(text),
+        renamed, lost = _try_store(assistant, turn_id, text, name, viz=found,
+                                   reply_key=reply_key(assistant.text_of(turn_id), thread_names.split_name(reply)[0]),
+                                   **owner_requests.finished(text),
                                    **work.record())  # before any reply byte
         if progress and not lost and assistant.thread_of(turn_id) is not None:
             out._send_event("progress", {"state": "saved"})

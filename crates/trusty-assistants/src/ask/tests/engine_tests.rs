@@ -1047,3 +1047,38 @@ async fn no_prompt_part_of_one_assistant_carries_another_assistants_turns() {
         }
     }
 }
+
+#[tokio::test]
+async fn reply_feedback_reaches_only_the_matching_thread_without_a_new_user_turn() {
+    use crate::ask::owner_turns::{WINDOW_FORMAT_NOTE, WINDOW_NAME_REQUEST};
+    use sha2::{Digest, Sha256};
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let asked = format!("Plan the review{WINDOW_FORMAT_NOTE}{WINDOW_NAME_REQUEST}");
+    let llm = Arc::new(Scripted::new(vec![text(
+        "Here is a plan.\n\nthread-name: Review plan",
+    )]));
+    engine(&home, &llm, &tmp)
+        .with_thread_key(Some("a".into()))
+        .ask(&asked)
+        .await
+        .unwrap();
+    let digest = format!("{:x}", Sha256::digest(b"Plan the review\0Here is a plan."));
+    for (key, expected) in [("b", false), ("a", true)] {
+        let llm = Arc::new(Scripted::new(vec![text("Next step.")]));
+        engine(&home, &llm, &tmp)
+            .with_thread_key(Some(key.into()))
+            .with_feedback(vec![(digest.clone(), false)])
+            .ask("Continue")
+            .await
+            .unwrap();
+        let request = &llm.requests()[0];
+        let system = request.messages[0].content.as_deref().unwrap();
+        assert_eq!(system.contains("oldest first: unhelpful"), expected);
+        assert_eq!(request.messages.len(), if expected { 4 } else { 2 });
+        assert_eq!(
+            request.messages.last().unwrap().content.as_deref(),
+            Some("Continue")
+        );
+    }
+}

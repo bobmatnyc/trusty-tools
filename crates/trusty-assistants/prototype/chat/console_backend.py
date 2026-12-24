@@ -261,7 +261,7 @@ class ConsoleBackend:
 
     def ask(self, question: str, instance: str = INSTANCE, key: Optional[str] = None,
             thread_key: Optional[str] = None, thread: Optional[str] = None,
-            kind: Optional[str] = None) -> str:
+            kind: Optional[str] = None, reply_feedback: Optional[list[tuple[str, bool]]] = None) -> str:
         """One question to ``instance``; the final answer text, or ``BackendError``.
 
         With ``key``, ``cancel(key)`` from another thread stops it: ``Cancelled`` (#12453 I7).
@@ -280,6 +280,8 @@ class ConsoleBackend:
             payload["thread_key"] = check_thread_key(thread_key)
         if thread is not None:
             payload["thread_id"] = thread
+        if reply_feedback and thread_key and kind is None:
+            payload["reply_feedback"] = reply_feedback
         if kind is not None:  # #13525: a digest turn; the console refuses any other kind
             if kind != ASK_KIND_DIGEST:
                 raise BackendError(f"bad ask kind {kind!r}: only {ASK_KIND_DIGEST!r}")
