@@ -42,8 +42,9 @@ def show_verdict(verdict):
     print(f"test-gate verdict: {verdict['state']} (exit {verdict['exit']}) {verdict['reason']}")
     for check in verdict["checks"]:
         mark = "" if check["required"] else " (optional, does not decide)"
+        seconds = check.get("seconds")
         print(f"  {check['state']:8}{check['id']}{mark}  {check.get('source') or '-'}  "
-              f"{check.get('seconds', '-')}s  {check['why'] or ''}")
+              f"{'-' if seconds is None else seconds}s  {check['why'] or ''}")
     for step in verdict["extra_steps"]:
         print(f"  extra   {step['step']}  exit {step['exit_code']}{'  RED' if step['red'] else ''}")
 

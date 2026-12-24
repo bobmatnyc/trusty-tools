@@ -9,6 +9,7 @@ Test: this IS the test.
 """
 
 import copy
+import hashlib
 import json
 import os
 import shutil
@@ -21,6 +22,7 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent.parent
 ROOT = SCRIPTS.parent
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 MAIN = "0" * 40
 GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t", "GIT_COMMITTER_NAME": "t",
            "GIT_COMMITTER_EMAIL": "t", "GIT_CONFIG_GLOBAL": "/dev/null",
@@ -280,7 +282,7 @@ def step_for(plan, check, **changes):
             "ignored": 0 if test else None, "failing": [], "fresh": True, "reused_from": None,
             "log_out": "logs/x.out", "log_err": "logs/x.err"}
     if check["kind"] == "secret-scan":
-        step["evidence"] = "evidence.txt"
+        step.update(end=None, toolchain=None, env={})
     if check["kind"] == "proof-red":
         step.update(rc=101, passed=0, failed=1, failing=["tests::" + check["scope"]], verdict="RED")
     return {**step, **changes}
@@ -289,8 +291,8 @@ def step_for(plan, check, **changes):
 def good(env, tier="pr"):
     """The shared plan of a tier and a results file that satisfies it."""
     plan = copy.deepcopy(env.plans[tier])
-    write(env.work / "evidence.txt", f"range {plan['base']}..{plan['head']}\nhead {plan['head']}\n")
     steps = [step_for(plan, c) for c in plan["checks"] if c["required"]]
+    steps[ALWAYS.index("secret-scan")].update(scan_report(env, plan, "scan.txt"))
     return plan, {"schema": "row-results/0", "row": "row-1", "host": "host-1", "steps": steps}
 
 
@@ -312,7 +314,7 @@ def case_verify_pass(env):
         plan, results = good(env, tier)
         code, verdict = env.verify(plan, results)
         want((code, verdict["state"]), (0, "pass"), verdict["reason"])
-        want(verdict["seconds_fresh"], 60.0 * len(results["steps"]))
+        want(verdict["seconds_fresh"], 60.0 * (len(results["steps"]) - 1))
         want(verdict["checks"][0]["log"], "logs/x.out")
 
 
@@ -349,7 +351,6 @@ def case_verify_plan_without_required_check(env):
 
 
 def redigest(plan):
-    import hashlib
     body = {k: v for k, v in plan.items() if k != "plan_id"}
     return hashlib.sha256((json.dumps(body, indent=2, sort_keys=True) + "\n").encode()).hexdigest()
 
@@ -428,11 +429,35 @@ def case_verify_gui_needs_its_own_counts(env):
     want(gui_from_workspace(env, {"trusty-code-gui": {**counts, "passed": 0}})[0], 3)
 
 
+def scan_report(env, plan, name, **changes):
+    """The neutral copy of a real scan report, for this plan; returns the step's fields."""
+    text = (FIXTURES / "test_gate_secret_scan.txt").read_text(encoding="utf-8")
+    text = text.replace("BASE", plan["base"][:10]).replace("HEAD", plan["head"])
+    for old, new in changes.items():
+        assert old in text
+        text = text.replace(old, new)
+    write(env.work / name, text)
+    return {"log_out": name, "sha256": hashlib.sha256(text.encode()).hexdigest()}
+
+
 def case_verify_secret_evidence(env):
-    changed(env, "secret-scan", 3, evidence=None)
-    changed(env, "secret-scan", 3, evidence="absent.txt")
-    write(env.work / "other.txt", "range x..y\n")
-    changed(env, "secret-scan", 3, evidence="other.txt")
+    plan = env.plans["pr"]
+    verdict = changed(env, "secret-scan", 0, **scan_report(env, plan, "a.txt"))
+    want(next(c["seconds"] for c in verdict["checks"] if c["id"] == "secret-scan"), None, "a null end")
+    changed(env, "secret-scan", 3, log_out="absent.txt")
+    changed(env, "secret-scan", 3, sha256="0" * 64)
+    changed(env, "secret-scan", 3, sha256=None)
+    changed(env, "secret-scan", 3, **scan_report(env, {**plan, "head": "1" * 40}, "b.txt"))
+    changed(env, "secret-scan", 3, **scan_report(env, {**plan, "base": "1" * 40}, "c.txt"))
+    changed(env, "secret-scan", 3, **scan_report(env, plan, "d.txt", **{"result: PASS": "note: PASS"}))
+    changed(env, "secret-scan", 1, **scan_report(env, plan, "e.txt", **{"result: PASS": "result: FAIL"}))
+    changed(env, "secret-scan", 1, rc=1)
+
+
+def case_verify_null_end_is_for_the_scan_only(env):
+    changed_plan, results = good(env)
+    pick(results, "test:beta")["end"] = None
+    want(env.verify(changed_plan, results)[0], 5)
 
 
 def reuse(plan, **changes):
@@ -528,7 +553,7 @@ def case_verify_malformed_step(env):
 def case_verify_row_sample(env):
     """The row file format as the build hosts write it, against a full plan."""
     plan, _ = good(env, "full")
-    text = (Path(__file__).parent / "fixtures/test_gate_row_results.json").read_text()
+    text = (FIXTURES / "test_gate_row_results.json").read_text()
     text = text.replace("BASE", plan["base"]).replace("HEAD", plan["head"]).replace("TREE", plan["tree"])
     code, verdict = env.verify(plan, text)
     want(code, 4)
@@ -556,8 +581,10 @@ MUTANTS = [
     ("equivalence table", 'for other in check["accepts"]:', "for other in ():", case_verify_accepted_equivalents),
     ("crate counts of a workspace run", 'if rule == "leaf-crate-in-workspace" and', "if False and",
      case_verify_gui_needs_its_own_counts),
-    ("secret evidence", "return secret_evidence(check, step, base_dir, head)", 'return "pass", ""',
+    ("secret evidence", "return secret_evidence(check, step, base_dir)", 'return "pass", ""',
      case_verify_secret_evidence),
+    ("secret evidence says FAIL", 'if any(r != "PASS" for r in results):', "if False:", case_verify_secret_evidence),
+    ("null end", 'if scan and "end" in step', 'if "end" in step', case_verify_null_end_is_for_the_scan_only),
     ("reuse: selector lists the crate", 'if crate in asked["crates"]:', "if False:", case_verify_stale_reuse),
     ("reuse: sweeping crate", "if any(p.startswith(dirs) and", "if False and any(p.startswith(dirs) and",
      case_verify_reuse_sweeping_crate),

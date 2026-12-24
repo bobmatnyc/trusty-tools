@@ -178,7 +178,7 @@ Each entry in `checks` has `id`, `command`, `toolchain`, `env`, `scope`, `reason
 
 Their results are shown and do not decide.
 
-**Results.** One JSON file per row: `schema` (`row-results/0` or `/1`, with any prefix), `host` and a list `steps`. Each step has `step`, `command`, `toolchain`, `env`, `tested_commit`, `tested_tree`, `merged_main`, `rc`, `start`, `end`, `passed`, `failed`, `ignored`, `failing`, `fresh`, `reused_from` and `log_out`. The secret scan also has `evidence`: a file that names the range `<base>..<head>` and, separately, the head sha. An optional `check` holds the plan id. A step with that id and another command is stale.
+**Results.** One JSON file per row: `schema` (`row-results/0` or `/1`, with any prefix), `host` and a list `steps`. Each step has `step`, `command`, `toolchain`, `env`, `tested_commit`, `tested_tree`, `merged_main`, `rc`, `start`, `end`, `passed`, `failed`, `ignored`, `failing`, `fresh`, `reused_from` and `log_out`. The secret scan is a step of `kind` `secret-scan`. Its `log_out` is the scan report and `sha256` is the digest of that file; `end` and `toolchain` may be null. The report must have one line `range: <base>..<head>`, with the full head sha and at least 10 digits of the base, and a line `result: PASS`. An optional `check` holds the plan id. A step with that id and another command is stale.
 
 **What counts.** A result counts only when its tested commit and tree equal those of the check. A step that ran merged with a newer `main` is stale; to accept it, plan that merge commit. Toolchain `1.94` accepts any `1.94.x`. `stable` accepts any release from the clippy toolchain on. Only these other commands are accepted:
 
@@ -189,7 +189,7 @@ Their results are shown and do not decide.
 | `wider-package-set` | `clippy`, `msrv`, `test:workspace` | the same command without `--exclude trusty-code-gui` |
 | `leaf-crate-in-workspace` | clippy of `trusty-code-gui`; its tests in the `full` tier | the workspace command. The tests also need `per_crate` counts for the crate |
 | `reports-every-failure` | tests of `trusty-code-gui` | the same command with `--no-fail-fast` |
-| `same-range` | `secret-scan` | any `gitleaks` command that names the range |
+| `scan-evidence` | `secret-scan` | any scan whose report meets the rules above |
 
 A workspace test run does not stand for a per-crate test check, because it unifies features across crates.
 

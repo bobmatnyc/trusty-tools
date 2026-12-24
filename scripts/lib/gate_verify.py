@@ -5,6 +5,7 @@ What: matches each step of a results file to the checks of a plan and judges it.
 Test: scripts/test_gate_selftest.sh
 """
 
+import hashlib
 import json
 import re
 from datetime import datetime
@@ -38,7 +39,8 @@ def read_step(step):
     if not isinstance(step, dict):
         raise Doubt("a step is not an object")
     named, form = parse_command(need(step, "command", str))
-    toolchain = need(step, "toolchain", str)
+    scan = step.get("kind") == "secret-scan"
+    toolchain = None if scan and step.get("toolchain") is None else need(step, "toolchain", str)
     if named not in (None, toolchain):
         raise Doubt("the command and the toolchain field name two toolchains")
     need(step, "rc", int)
@@ -54,7 +56,9 @@ def read_step(step):
             raise Doubt(f"field {key} is negative")
     if not all(isinstance(n, str) for n in need(step, "failing", list)):
         raise Doubt("field failing holds a non-name")
-    start, end = moment(step, "start"), moment(step, "end")
+    start = moment(step, "start")
+    # A scan report has only a start time; its duration is then unknown.
+    end = start if scan and "end" in step and step["end"] is None else moment(step, "end")
     try:
         seconds = (end - start).total_seconds()
     except TypeError:
@@ -66,15 +70,13 @@ def read_step(step):
         raise Doubt("fresh and reused_from disagree")
     if not fresh and not (isinstance(source, dict) and source.get("row") and source.get("log")):
         raise Doubt("reused_from names no source row and log path")
-    return {"form": form, "seconds": seconds}
+    return {"form": form, "seconds": None if step["end"] is None else seconds}
 
 
 def covers(check, step, form):
     """The rule under which this step's command stands for the check, or None."""
     if check["kind"] == "secret-scan":
-        words = form[1] if form[0] == "other" else ()
-        span = check["scope"]
-        return "same-range" if words[:1] == ("gitleaks",) and any(span in w for w in words) else None
+        return "scan-evidence" if step.get("kind") == "secret-scan" else None
     if parse_command(check["command"])[1] == form:
         return "same-command"
     for other in check["accepts"]:
@@ -142,7 +144,7 @@ def stale_reuse(plan, check, step):
     return None
 
 
-def judge(check, step, base_dir, head, rule):
+def judge(check, step, base_dir, rule):
     """State of one result that describes the planned inputs."""
     passed, failed = step.get("passed"), step.get("failed")
     if check["kind"] == "proof-red":
@@ -152,7 +154,7 @@ def judge(check, step, base_dir, head, rule):
     if step["rc"] != 0 or failed or step["failing"] or step.get("verdict") not in (None, "GREEN"):
         return "failed", f"exit {step['rc']}, {failed} failed"
     if check["kind"] == "secret-scan":
-        return secret_evidence(check, step, base_dir, head)
+        return secret_evidence(check, step, base_dir)
     if check["kind"] in ("test", "proof-green"):
         if passed is None or failed is None or step.get("ignored") is None:
             raise Doubt("a test result carries no counts")
@@ -165,16 +167,24 @@ def judge(check, step, base_dir, head, rule):
     return "pass", ""
 
 
-def secret_evidence(check, step, base_dir, head):
-    name = step.get("evidence")
-    if not isinstance(name, str) or not name:
-        return "missing", "the secret scan names no evidence file"
+def secret_evidence(check, step, base_dir):
+    """Judge the scan's own report: right file, right range, and it says PASS."""
+    base, head = check["scope"].split("..")
     try:
-        text = (base_dir / name).read_text(encoding="utf-8")
-    except (OSError, UnicodeError):
+        data = (base_dir / step["log_out"]).read_bytes()
+    except OSError:
         return "missing", "the evidence file of the secret scan cannot be read"
-    if check["scope"] not in text or head not in text.replace(check["scope"], "", 1):
-        return "missing", "the evidence file does not name the range and the head sha"
+    if step.get("sha256") != hashlib.sha256(data).hexdigest():
+        return "missing", "the evidence file does not have the sha256 the step names"
+    text = data.decode("utf-8", "replace")
+    ranges = re.findall(r"^range: ([0-9a-f]{10,40})\.\.([0-9a-f]{40})\s*$", text, re.M)
+    if len(ranges) != 1 or not base.startswith(ranges[0][0]) or ranges[0][1] != head:
+        return "missing", "the evidence file does not name the planned base and head"
+    results = re.findall(r"^result: *(\S*)", text, re.M)
+    if not results:
+        return "missing", "the evidence file has no result line"
+    if any(r != "PASS" for r in results):
+        return "failed", "the evidence file does not say PASS"
     return "pass", ""
 
 
@@ -233,7 +243,7 @@ def fill_verdict(verdict, plan, rows, steps, base_dir):
             elif rule:
                 try:
                     why = stale_reason(plan, check, step, rule)
-                    state, why = ("stale", why) if why else judge(check, step, base_dir, plan["head"], rule)
+                    state, why = ("stale", why) if why else judge(check, step, base_dir, rule)
                 except Doubt as err:
                     state, why = "unknown", str(err)
                 found.append((n, step, facts, state, why, rule))
@@ -268,5 +278,5 @@ def fill_verdict(verdict, plan, rows, steps, base_dir):
     verdict["state"] = next((s for s in PRIORITY if s in states), "pass")
     verdict["reason"] = "; ".join(bad) or ", ".join(
         f"{c['id']}: {c['state']}" for c in verdict["checks"] if c["required"] and c["state"] != "pass")
-    verdict["seconds_fresh"] = sum(f["seconds"] for n, s, f in read if n in used and s["fresh"])
-    verdict["seconds_reused"] = sum(f["seconds"] for n, s, f in read if n in used and not s["fresh"])
+    verdict["seconds_fresh"] = sum(f["seconds"] or 0 for n, s, f in read if n in used and s["fresh"])
+    verdict["seconds_reused"] = sum(f["seconds"] or 0 for n, s, f in read if n in used and not s["fresh"])
