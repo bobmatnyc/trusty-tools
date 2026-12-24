@@ -928,7 +928,7 @@ store plus untitled open items, for the `open item has no title` warning.
 #14221: the live script counts an interactive `D` item as answered, exempts a
 `brief_pending` item from the detail minimum and prints `asked interactively:`.
 `../dashboard-db/awaiting.json` lists what waits for a run of it: 17 `stale`
-recordings here, `dashboard_derive/predicates`, and nine `new` cases. A stale
+recordings here, `dashboard_derive/predicates`, and nineteen `new` cases. A stale
 one must still differ in `stdout` alone. To record them all, with
 the live `scripts/` exported to `P/scripts` (the drivers are copied into it):
 `python3 -I tests/fixtures/dashboard-db/record.py <trusty-architect-replay> P/scripts`.
@@ -996,7 +996,8 @@ Intended divergences (#12029 P2g):
   line, as the script's `isfile` is false; any other failure there is the
   `check failed` line
   (`reminders_line_is_absent_when_the_tmux_pm_has_no_ledger`).
-- (d) uncaught exceptions: a schema that cannot load, an `OSError` outside
+- (d) uncaught exceptions: a list or an object as a sub-question `key` or, beside
+  a title URL, as a `specs` `url`; a schema that cannot load, an `OSError` outside
   the store, a bad counter digit, a lock wait past 10 s and the writer-class
   refusal print one `<Class>: <msg>` line and exit 1, where the script prints
   a traceback. `a_create_whose_counter_cannot_be_written_exits_1_after_the_write`

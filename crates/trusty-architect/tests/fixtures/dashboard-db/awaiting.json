@@ -158,6 +158,145 @@
     "local/owner-queue/items/D07.json": "{\n  \"kind\": \"decision\",\n  \"status\": \"interactive\",\n  \"title\": \"Sample canary\",\n  \"selftest\": true,\n  \"version\": 1\n}\n",
     "local/owner-queue/items/Q05.json": "{\n  \"kind\": \"decision\",\n  \"status\": \"interactive\",\n  \"title\": \"Sample other prefix\",\n  \"version\": 1\n}\n"
    }
+  },
+  {
+   "name": "create-subs-key-types.json",
+   "base": "create-d-short.json",
+   "argv": [
+    "--root",
+    "local/owner-queue",
+    "create",
+    "items",
+    "B",
+    "--json",
+    "{\"title\": \"x\", \"summary\": \"A sample summary of the item\", \"subs\": [{\"key\": \"a\", \"question\": \"q\"}, {\"key\": \"1\", \"question\": \"q\"}, {\"key\": 1, \"question\": \"q\"}, {\"key\": 2.5, \"question\": \"q\"}, {\"key\": false, \"question\": \"q\"}, {\"key\": null, \"question\": \"q\"}, {\"key\": 9007199254740993, \"question\": \"q\"}, {\"key\": 9007199254740992.0, \"question\": \"q\"}, {\"key\": 100000000000000000001, \"question\": \"q\"}, {\"key\": 1e20, \"question\": \"q\"}]}"
+   ],
+   "files": {}
+  },
+  {
+   "name": "create-subs-key-bool-dup.json",
+   "base": "create-d-short.json",
+   "argv": [
+    "--root",
+    "local/owner-queue",
+    "create",
+    "items",
+    "B",
+    "--json",
+    "{\"title\": \"x\", \"summary\": \"A sample summary of the item\", \"subs\": [{\"key\": 1, \"question\": \"q\"}, {\"key\": true, \"question\": \"q\"}]}"
+   ],
+   "files": {}
+  },
+  {
+   "name": "create-subs-key-float-dup.json",
+   "base": "create-d-short.json",
+   "argv": [
+    "--root",
+    "local/owner-queue",
+    "create",
+    "items",
+    "B",
+    "--json",
+    "{\"title\": \"x\", \"summary\": \"A sample summary of the item\", \"subs\": [{\"key\": 1, \"question\": \"q\"}, {\"key\": 1.0, \"question\": \"q\"}]}"
+   ],
+   "files": {}
+  },
+  {
+   "name": "create-subs-key-big-dup.json",
+   "base": "create-d-short.json",
+   "argv": [
+    "--root",
+    "local/owner-queue",
+    "create",
+    "items",
+    "B",
+    "--json",
+    "{\"title\": \"x\", \"summary\": \"A sample summary of the item\", \"subs\": [{\"key\": 100000000000000000000, \"question\": \"q\"}, {\"key\": 1e20, \"question\": \"q\"}]}"
+   ],
+   "files": {}
+  },
+  {
+   "name": "create-subs-key-nan-dup.json",
+   "base": "create-d-short.json",
+   "argv": [
+    "--root",
+    "local/owner-queue",
+    "create",
+    "items",
+    "B",
+    "--json",
+    "{\"title\": \"x\", \"summary\": \"A sample summary of the item\", \"subs\": [{\"key\": NaN, \"question\": \"q\"}, {\"key\": NaN, \"question\": \"q\"}]}"
+   ],
+   "files": {}
+  },
+  {
+   "name": "create-specs-url-types.json",
+   "base": "create-d-short.json",
+   "argv": [
+    "--root",
+    "local/owner-queue",
+    "create",
+    "items",
+    "B",
+    "--json",
+    "{\"kind\": \"blocker\", \"status\": \"open\", \"title\": \"See https://example.com/a\", \"summary\": \"A sample summary of the item\", \"specs\": [{\"url\": \"https://example.com/a\"}, {\"url\": 1}, {\"url\": 1.5}, {\"url\": true}, {\"url\": null}, {\"label\": \"no url\"}, \"text\"]}"
+   ],
+   "files": {}
+  },
+  {
+   "name": "set-specs-url-types.json",
+   "base": "create-d-short.json",
+   "argv": [
+    "--root",
+    "local/owner-queue",
+    "set",
+    "items",
+    "B0x",
+    "--allow-id",
+    "--json",
+    "{\"kind\": \"blocker\", \"status\": \"open\", \"title\": \"See https://example.com/a\", \"summary\": \"A sample summary of the item\", \"specs\": [{\"url\": \"https://example.com/a\"}, {\"url\": 1}, {\"url\": 1.5}, {\"url\": true}, {\"url\": null}, {\"label\": \"no url\"}, \"text\"]}"
+   ],
+   "files": {}
+  },
+  {
+   "name": "update-specs-url-types.json",
+   "base": "create-d-short.json",
+   "argv": [
+    "--root",
+    "local/owner-queue",
+    "update",
+    "items",
+    "B01",
+    "--json",
+    "{\"kind\": \"blocker\", \"status\": \"open\", \"title\": \"See https://example.com/a\", \"summary\": \"A sample summary of the item\", \"specs\": [{\"url\": \"https://example.com/a\"}, {\"url\": 1}, {\"url\": 1.5}, {\"url\": true}, {\"url\": null}, {\"label\": \"no url\"}, \"text\"]}"
+   ],
+   "files": {}
+  },
+  {
+   "name": "batch-specs-url-types.json",
+   "base": "create-d-short.json",
+   "argv": [
+    "--root",
+    "local/owner-queue",
+    "batch",
+    "[{\"op\": \"set\", \"collection\": \"items\", \"id\": \"B0x\", \"data\": {\"kind\": \"blocker\", \"status\": \"open\", \"title\": \"See https://example.com/a\", \"summary\": \"A sample summary of the item\", \"specs\": [{\"url\": \"https://example.com/a\"}, {\"url\": 1}, {\"url\": 1.5}, {\"url\": true}, {\"url\": null}, {\"label\": \"no url\"}, \"text\"]}}]"
+   ],
+   "files": {}
+  },
+  {
+   "name": "set-subs-key-list.json",
+   "base": "create-d-short.json",
+   "argv": [
+    "--root",
+    "local/owner-queue",
+    "set",
+    "items",
+    "B0x",
+    "--allow-id",
+    "--json",
+    "{\"kind\": \"blocker\", \"status\": \"open\", \"title\": \"x\", \"summary\": \"A sample summary of the item\", \"subs\": [{\"key\": [\"a\"], \"question\": \"q\"}]}"
+   ],
+   "files": {}
   }
  ]
 }
