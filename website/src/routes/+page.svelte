@@ -87,7 +87,7 @@
 		Six flagship tools
 	</h2>
 	<p class="mt-3 max-w-2xl text-foundry-secondary">
-		Each one has its own page — what it does, how it works, and how to install it.
+		Each one has its own page — what it does, how it works and, once released, how to install it.
 	</p>
 	<!-- #8507: switch the link to https://tga.trustytools.dev once bobmatnyc/trusty-git-analytics#127 is live -->
 	<p class="mt-3 max-w-2xl text-sm text-foundry-secondary">
