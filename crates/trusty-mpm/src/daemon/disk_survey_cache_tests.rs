@@ -287,3 +287,47 @@ fn warm_never_takes_a_held_slot() {
     );
     assert!(!cache.warm(&key()), "still held");
 }
+
+/// Write `body` as the trusty-mpm YAML config under the scratch home `home`.
+fn write_yaml_config(home: &std::path::Path, body: &str) {
+    let path = trusty_common::crate_config::crate_config_path_at(
+        &crate::core::config_base::config_base_under(home),
+        crate::core::trusty_tools_config::CRATE_NAME,
+    );
+    std::fs::create_dir_all(path.parent().expect("config dir")).expect("create config dir");
+    std::fs::write(&path, body).expect("write config");
+}
+
+/// #13915: `disk.size_index_max_entries` sets the daemon index's entry cap;
+/// no file, or no key, is the shipped default.
+#[test]
+fn the_size_index_entry_cap_comes_from_the_disk_config() {
+    let missing = tempfile::tempdir().expect("tempdir");
+    assert_eq!(
+        configured_max_entries(missing.path()),
+        crate::disk::size_index::DEFAULT_MAX_ENTRIES
+    );
+
+    let absent = tempfile::tempdir().expect("tempdir");
+    write_yaml_config(absent.path(), "disk:\n  max_usage_pct: 90\n");
+    assert_eq!(
+        configured_max_entries(absent.path()),
+        crate::disk::size_index::DEFAULT_MAX_ENTRIES
+    );
+
+    let set = tempfile::tempdir().expect("tempdir");
+    write_yaml_config(set.path(), "disk:\n  size_index_max_entries: 1234\n");
+    assert_eq!(configured_max_entries(set.path()), 1234);
+}
+
+/// #13915 error arm: an unreadable config keeps the default cap in force, so
+/// a bad file can never leave the index uncapped.
+#[test]
+fn an_unreadable_config_keeps_the_default_entry_cap() {
+    let home = tempfile::tempdir().expect("tempdir");
+    write_yaml_config(home.path(), "disk:\n  size_index_max_entries: [not, a\n");
+    assert_eq!(
+        configured_max_entries(home.path()),
+        crate::disk::size_index::DEFAULT_MAX_ENTRIES
+    );
+}
