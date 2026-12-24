@@ -15,13 +15,23 @@ use super::router::{State, account_machine};
 use crate::api::{SecretKey, SiteOrigin};
 use crate::store::timeout_note;
 
-/// Refuse unless every one of `keys` lists `destination` for `project`.
+/// The refusal of a destination for a project that does not use its default
+/// vaults and backend; it names neither.
+const NOT_DEFAULT: &str =
+    "header sites are not available for a project with its own vault or backend setting";
+
+/// Refuse unless every one of `keys` lists `destination` for `project`, and
+/// `project` uses its default vaults and backend.
 ///
 /// What: with no destination, nothing is checked. Otherwise the file is
 /// [`State::file_consent_config`], the account's own one, never the file
 /// `--machine-config` or `$HOME` names; missing, unreadable or malformed, it
 /// lists nothing. The first unlisted key is named in the audit record and in
-/// the reply, with the origin. Opens no backend and reads no value.
+/// the reply, with the origin. Header sites work only for a project that uses
+/// its default vaults ([`ProjectContext::uses_default_vaults`]) and backend
+/// ([`ProjectContext::uses_default_backend`]); a project setting that cannot
+/// be read is already refused by [`ProjectContext::resolve`]. Opens no backend
+/// and reads no value.
 ///
 /// # Errors
 ///
@@ -31,7 +41,10 @@ use crate::store::timeout_note;
 /// `header_site_missing_or_malformed_list_refuses`,
 /// `header_site_one_unlisted_key_refuses_the_whole_grant`,
 /// `header_site_list_edit_counts_without_a_restart`,
-/// `header_site_list_is_read_from_the_account_file_only`.
+/// `header_site_list_is_read_from_the_account_file_only`,
+/// `header_site_grant_needs_the_default_vaults_and_backend`,
+/// `header_site_resolve_needs_the_default_vaults_and_backend`,
+/// `header_site_unreadable_settings_refuse`.
 pub(super) fn require_listed<'k>(
     state: &State,
     gate: &mut Gate<'_>,
@@ -42,12 +55,10 @@ pub(super) fn require_listed<'k>(
     let Some(origin) = destination else {
         return Ok(());
     };
-    let sites = account_machine(state.file_consent_config.as_deref())
-        .map(|machine| machine.header_sites)
-        .unwrap_or_default();
+    let account = account_machine(state.file_consent_config.as_deref()).unwrap_or_default();
     let identity = project.identity();
     for key in keys {
-        if !sites.allows(identity, key, origin) {
+        if !account.header_sites.allows(identity, key, origin) {
             gate.key(key);
             // Validated names only; never a value.
             timeout_note::note_refusal(format!(
@@ -56,6 +67,11 @@ pub(super) fn require_listed<'k>(
             ));
             return Err(ErrorKind::SiteNotListed);
         }
+    }
+    // #14196: header sites work only for a project that uses its defaults.
+    if !project.uses_default_vaults() || !project.uses_default_backend(&account) {
+        timeout_note::note_refusal(NOT_DEFAULT.to_owned());
+        return Err(ErrorKind::SiteNotListed);
     }
     Ok(())
 }

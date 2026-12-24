@@ -484,6 +484,13 @@ lowercase, no default port, no path, no wildcard (`http://` only for
 `127.0.0.1` and `localhost`). List a key from the shared owner vault under
 each project. An edit counts at the next call.
 
+Header sites work only for a project that uses its default vaults and backend.
+With a `vault` or `backend` in the project file, a `project_vaults` entry for
+the project, or a `--machine-config` file that names another default backend, a
+grant or a resolve that names a site is refused with `site_not_listed`. The
+`default_backend` in the account's own file is the default one. Calls that name
+no site are unchanged.
+
 Do not fall back to `resolve` after a refusal: that call names no site, so the
 server checks none. Any process of the same user can edit the list.
 

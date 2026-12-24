@@ -1702,9 +1702,17 @@ header (`trusty-browser`, #14102).
    grant made with no destination does not open for a resolve that names one.
    Each mismatch is `grant_refused`.
 3. The resolve then checks the list again, as the file is at that moment.
+4. Header sites work only for a project that uses its default vaults and
+   backend. A grant or resolve that names a destination is refused when the
+   project's vaults are not the ones its identity gives (§15.3), when the
+   project file names a backend, or when the backend in force is not the
+   default one of the account's own machine config (§6.1). An override that
+   names the default vault changes nothing. The refusal is `site_not_listed`
+   and names no vault. Settings that cannot be read refuse with
+   `config_invalid`, as for every request. Both calls check it.
 
 An unlisted site is `site_not_listed` (-32091). The reply and the deny record
-name the key and the origin, never a value. All three checks run before a
+name the key and the origin, never a value. All these checks run before a
 backend is opened. A `grant` or `resolve` audit record carries `destination`
 when the request names one.
 

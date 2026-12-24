@@ -14,7 +14,8 @@ use crate::api::methods::{ExecGrantRequest, ResolveRequest};
 const SITE: &str = "https://preview.example.com";
 const OTHER_SITE: &str = "https://other.example.com";
 /// `API_KEY` for [`SITE`] and [`OTHER_SITE`], under a differently cased name.
-const LISTED: &str = "secrets:\n  header_sites:\n    ACME/Web:\n      API_KEY: ['https://preview.example.com', 'https://other.example.com']\n";
+/// The default backend is named, so every host runs one path.
+const LISTED: &str = "secrets:\n  default_backend: keychain\n  header_sites:\n    ACME/Web:\n      API_KEY: ['https://preview.example.com', 'https://other.example.com']\n";
 
 fn site(origin: &str) -> SiteOrigin {
     SiteOrigin::new(origin).unwrap()
@@ -36,11 +37,7 @@ impl Sites {
         let fx = fixture();
         seed(&fx, "API_KEY", SENTINEL_VALUE, true);
         // The decoy: the spawner's file lists the site and must not count.
-        std::fs::write(
-            &fx.settings.machine_config,
-            LISTED.replace("secrets:\n", "secrets:\n  default_backend: keychain\n"),
-        )
-        .unwrap();
+        std::fs::write(&fx.settings.machine_config, LISTED).unwrap();
         let procs = procs_with_me();
         if agent {
             procs.set_agent(10);
@@ -394,4 +391,223 @@ async fn header_site_granted_client_resolves_only_for_the_granted_site() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+/// The settings that give a project its own vault or backend: a name, the
+/// project file's text, the `--machine-config` file's text, and the value a
+/// request that names no site reads.
+const OWN_SETTINGS: [(&str, Option<&str>, &str, &str); 5] = [
+    (
+        "tracked vault",
+        Some("secrets:\n  vault: trusty/acme/shared\n"),
+        LISTED,
+        OPEN_VALUE,
+    ),
+    (
+        "machine vault",
+        None,
+        "secrets:\n  default_backend: keychain\n  project_vaults:\n    acme/web: trusty/acme/shared\n",
+        OPEN_VALUE,
+    ),
+    (
+        "tracked backend",
+        Some("secrets:\n  backend: spare\n"),
+        LISTED,
+        OPEN_VALUE,
+    ),
+    (
+        "tracked backend that is the default one",
+        Some("secrets:\n  backend: keychain\n"),
+        LISTED,
+        SENTINEL_VALUE,
+    ),
+    (
+        "another machine config's backend",
+        None,
+        "secrets:\n  default_backend: spare\n",
+        OPEN_VALUE,
+    ),
+];
+
+impl Sites {
+    /// Put `API_KEY` = [`OPEN_VALUE`] where [`OWN_SETTINGS`] lead.
+    fn seed_own(&self) {
+        for (backend, name) in [
+            (&self.fx.keychain, "trusty/acme/shared"),
+            (&self.fx.spare, PROJECT_VAULT),
+        ] {
+            let index = NamesIndex::at(&self.fx.settings.index_root);
+            SecretStore::new(Arc::clone(backend) as Arc<dyn SecretBackend>, index)
+                .set(&vault(name), &key("API_KEY"), &SecretValue::new(OPEN_VALUE))
+                .unwrap();
+        }
+    }
+
+    /// Write the project file, or remove it, and the `--machine-config` file.
+    fn settings(&self, tracked: Option<&str>, machine: &str) {
+        let file = self.fx.repo.join(PROJECT_CONFIG_SUBPATH);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        match tracked {
+            Some(text) => std::fs::write(file, text).unwrap(),
+            None => drop(std::fs::remove_file(file)),
+        }
+        std::fs::write(&self.fx.settings.machine_config, machine).unwrap();
+    }
+}
+
+/// The reply is `site_not_listed` with the one fixed text: no value, no key,
+/// no vault and no backend.
+fn assert_not_default(response: &RpcResponse, method: &str, case: &str) {
+    assert_no_value(response);
+    let error = response.error.as_ref().unwrap();
+    assert_eq!(error.code, -32091, "{case}: {error:?}");
+    assert_eq!(error.data, Some(json!({"kind": "site_not_listed"})));
+    assert_eq!(
+        error.message,
+        format!(
+            "{method}: header sites are not available for a project with its own vault or backend setting"
+        ),
+        "{case}"
+    );
+}
+
+/// Why: header sites work only for a project that uses its default vaults and
+/// backend. The registrar is an agent, whose grant otherwise opens the
+/// backend, so an open here means the check ran too late.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn header_site_grant_needs_the_default_vaults_and_backend() {
+    let s = Sites::start(Some(LISTED), true).await;
+    s.seed_own();
+    for (case, tracked, machine, _) in OWN_SETTINGS {
+        s.settings(tracked, machine);
+        let refused = s.grant(&["API_KEY"], Some(SITE)).await;
+        assert_not_default(&refused, method::GRANT, case);
+    }
+    assert_eq!(s.opened(), 0, "a backend was opened");
+    assert_eq!(s.grants.has_unexpired(), Ok(false), "nothing was minted");
+    // The control: the same grant with the defaults opens the backend.
+    s.settings(None, LISTED);
+    s.token(&["API_KEY"], Some(SITE)).await;
+    assert!(s.opened() > 0);
+    s.server.stop().await;
+    let all = records(&s.fx);
+    assert_eq!(all.len(), OWN_SETTINGS.len() + 1, "{all:?}");
+    for record in &all[..OWN_SETTINGS.len()] {
+        let want = (AuditMethod::Grant, AuditDecision::Deny);
+        assert_eq!((record.method, record.decision), want);
+        assert_eq!(shape(record).2, Some("site_not_listed"));
+        assert_eq!(record.destination, Some(site(SITE)));
+    }
+}
+
+/// Why: the settings count as they are at the read: a grant made with the
+/// defaults does not open once the project has its own setting, and opens
+/// again when that setting is gone.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn header_site_resolve_needs_the_default_vaults_and_backend() {
+    let s = Sites::start(Some(LISTED), false).await;
+    s.seed_own();
+    let token = s.token(&["API_KEY"], Some(SITE)).await;
+    for (case, tracked, machine, _) in OWN_SETTINGS {
+        s.settings(tracked, machine);
+        let refused = s.resolve(&token, "API_KEY", Some(SITE)).await;
+        assert_not_default(&refused, method::RESOLVE, case);
+    }
+    assert_eq!(s.opened(), 0, "a backend was opened");
+    s.settings(None, LISTED);
+    let answer = ok(s.resolve(&token, "API_KEY", Some(SITE)).await);
+    assert_eq!(answer["value"], SENTINEL_VALUE);
+    s.server.stop().await;
+}
+
+/// Why: a call that names no site works with every setting, as it did.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn header_site_own_settings_leave_calls_without_a_site_unchanged() {
+    let s = Sites::start(Some(LISTED), false).await;
+    s.seed_own();
+    for (case, tracked, machine, value) in OWN_SETTINGS {
+        s.settings(tracked, machine);
+        let token = s.token(&["API_KEY"], None).await;
+        let answer = ok(s.resolve(&token, "API_KEY", None).await);
+        assert_eq!(answer["value"], value, "{case}");
+    }
+    s.server.stop().await;
+}
+
+/// Why: a vault setting that names the default vault changes nothing.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn header_site_settings_that_name_the_defaults_are_accepted() {
+    let s = Sites::start(Some(LISTED), false).await;
+    for (tracked, machine) in [
+        (Some("secrets:\n  vault: trusty/acme/web\n"), LISTED),
+        (
+            None,
+            "secrets:\n  default_backend: keychain\n  project_vaults:\n    acme/web: trusty/acme/web\n",
+        ),
+        (Some("secrets: {}\n"), LISTED),
+    ] {
+        s.settings(tracked, machine);
+        let token = s.token(&["API_KEY"], Some(SITE)).await;
+        let answer = ok(s.resolve(&token, "API_KEY", Some(SITE)).await);
+        assert_eq!(answer["value"], SENTINEL_VALUE);
+    }
+    s.server.stop().await;
+}
+
+/// Why: the backend the user sets for the whole machine is the default one.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn header_site_machine_default_backend_is_accepted() {
+    let text = LISTED.replace("keychain", "spare");
+    let s = Sites::start(Some(&text), false).await;
+    s.seed_own();
+    s.settings(None, &text);
+    let token = s.token(&["API_KEY"], Some(SITE)).await;
+    let answer = ok(s.resolve(&token, "API_KEY", Some(SITE)).await);
+    s.server.stop().await;
+    assert_eq!(answer["value"], OPEN_VALUE);
+}
+
+/// Why: a project file or machine file that is there and cannot be read
+/// refuses, at the grant and at the resolve, before a backend opens.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn header_site_unreadable_settings_refuse() {
+    let s = Sites::start(Some(LISTED), false).await;
+    let token = s.token(&["API_KEY"], Some(SITE)).await;
+    for (tracked, machine) in [
+        (Some("secrets: [unclosed\n"), LISTED),
+        (Some("secrets: [not, a, mapping]\n"), LISTED),
+        (Some("secrets:\n  vault: 7/../x\n"), LISTED),
+        (Some("secrets:\n  backend: [spare]\n"), LISTED),
+        (None, "secrets: [unclosed\n"),
+        (None, "secrets:\n  project_vaults: 3\n"),
+    ] {
+        s.settings(tracked, machine);
+        for (method, refused) in [
+            (method::GRANT, s.grant(&["API_KEY"], Some(SITE)).await),
+            (
+                method::RESOLVE,
+                s.resolve(&token, "API_KEY", Some(SITE)).await,
+            ),
+        ] {
+            assert!(refused.error.is_some(), "allowed: {tracked:?} {machine:?}");
+            assert_no_value(&refused);
+            assert_eq!(fixed_error(&refused, method), ErrorKind::ConfigInvalid);
+        }
+    }
+    // Not a regular file: cannot be read at all.
+    s.settings(None, LISTED);
+    std::fs::create_dir(s.fx.repo.join(PROJECT_CONFIG_SUBPATH)).unwrap();
+    let refused = s.resolve(&token, "API_KEY", Some(SITE)).await;
+    assert_eq!(
+        fixed_error(&refused, method::RESOLVE),
+        ErrorKind::ConfigInvalid
+    );
+    assert_eq!(s.opened(), 0, "a backend was opened");
+    s.server.stop().await;
 }
