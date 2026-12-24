@@ -2633,3 +2633,127 @@ async fn page_capture_network_leaves_no_file_when_the_worker_refuses() {
     assert!(quiet.is_err(), "a refused capture reached the worker");
     broker.close().await;
 }
+
+/// #14034: a capture's `worker_exception` reaches the agent with its
+/// `exception` class token beside `reason` and `site`; an `exception` that is
+/// not a short token (a message, a URL) is dropped. Each case runs on its own
+/// broker and lease.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_worker_exception_names_its_class_and_drops_free_text() {
+    let cases = [
+        (r#""type_error""#, Some("type_error")),
+        (r#""TypeError: e is null at https://a.test/x""#, None),
+    ];
+    for (exception, want) in cases {
+        let dir = state_dir();
+        let state = dir.path();
+        let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+        let mut conns = replay(state, Some("select-reply")).await;
+        let mut a = conns.remove("a").expect("a");
+        let mut worker = conns.remove("worker").expect("worker");
+        send_json(&mut a, &net_request(&state.join("x.jsonl"), "")).await;
+        let fields = format!(
+            r#","tab":7,"reason":"worker_exception","site":"netcapture.record","exception":{exception}"#
+        );
+        refuse_next(&mut worker, "BrowserDisconnected", &fields).await;
+        let reply = recv_json(&mut a).await;
+        let text = |k: &str| reply.get(k).and_then(Json::as_str).map(str::to_owned);
+        let shown = wire(&reply);
+        let kept = [
+            ("error", Some("BrowserDisconnected")),
+            ("reason", Some("worker_exception")),
+            ("site", Some("netcapture.record")),
+            ("exception", want),
+        ];
+        for (key, value) in kept {
+            assert_eq!(text(key).as_deref(), value, "{key}: {shown}");
+        }
+        broker.close().await;
+    }
+}
+
+/// #14053: the frame of one `page_replace_text`.
+fn replace_text(id: &str) -> String {
+    format!(
+        r#"{{"op":"page_replace_text","lease":"{A_LEASE}","request_id":"{id}","ref":"7:22.0","find":"private one","replace":"private two"}}"#
+    )
+}
+
+/// #14053: the worker gets every field, `occurrence` null when omitted; its
+/// result, the child frame included, reaches the agent; a damage report keeps
+/// its fields and the lease, and a retry answers it from the journal without
+/// editing again; the audit log holds none of the text.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn page_replace_text_relays_its_result_and_its_damage_report() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    send_json(&mut a, &replace_text("t1")).await;
+    let result = r#""document":"d","matches":1,"before":"<p>private one</p>","after":"<p>private two</p>","frame":{"id":7,"origin":"https://b.test:8443"}"#;
+    let cmd = answer(&mut worker, &format!("{{{result}}}")).await;
+    assert_eq!(cmd.get("op"), Some(&Json::from("page_replace_text")));
+    assert_eq!(cmd.get("find"), Some(&Json::from("private one")));
+    assert_eq!(cmd.get("replace"), Some(&Json::from("private two")));
+    assert_eq!(cmd.get("occurrence"), Some(&Json::Null));
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        format!(r#"{{"ok":true,"tab":7,{result}}}"#)
+    );
+
+    send_json(&mut a, &replace_text("t2")).await;
+    let damage = r#","tab":7,"cause":"A link was lost, split or changed","next":"repair it","matches":1,"before":"<p>private one</p>","after":"<p>private</p>""#;
+    refuse_next(&mut worker, "TextDamaged", damage).await;
+    let want = format!(r#"{{"ok":false,"error":"TextDamaged"{damage}}}"#);
+    assert_eq!(wire(&recv_json(&mut a).await), want);
+    send_json(&mut a, &replace_text("t2")).await;
+    assert_eq!(wire(&recv_json(&mut a).await), want, "a retry edited again");
+
+    // The lease survived, and the next frame the worker sees is this one, not the retry.
+    send_json(&mut a, &replace_text("t3")).await;
+    refuse_next(&mut worker, "AmbiguousText", r#","tab":7,"matches":2"#).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"AmbiguousText","tab":7,"matches":2}"#
+    );
+    // So do these, and the lease holds.
+    for (id, error) in [("t5", "LinkInRange"), ("t6", "EmbeddedContent")] {
+        send_json(&mut a, &replace_text(id)).await;
+        refuse_next(&mut worker, error, r#","tab":7,"matches":1"#).await;
+        assert_eq!(
+            wire(&recv_json(&mut a).await),
+            format!(r#"{{"ok":false,"error":"{error}","tab":7,"matches":1}}"#)
+        );
+    }
+    // A result without the comparison fields is not a success.
+    send_json(&mut a, &replace_text("t4")).await;
+    answer(&mut worker, r#"{"document":"d"}"#).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"BrowserRefused"}"#
+    );
+    broker.close().await;
+    let audit = fs::read_to_string(state.join("audit.jsonl")).expect("audit");
+    assert!(!audit.contains("private"), "page text in the audit log");
+}
+
+/// #14053: an extension without the op answers `InvalidOperation`; the agent
+/// reads that nothing changed and that the extension must be reloaded.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn page_replace_text_on_an_older_extension_names_the_reload() {
+    let dir = state_dir();
+    let broker = Broker::start(options(dir.path(), Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(dir.path(), Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    send_json(&mut a, &replace_text("o1")).await;
+    refuse_next(&mut worker, "InvalidOperation", "").await;
+    let next = trusty_browser::refusal::RELOAD_NEXT;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        format!(r#"{{"ok":false,"error":"InvalidOperation","next":"{next}"}}"#)
+    );
+    broker.close().await;
+}

@@ -960,3 +960,51 @@ async fn an_owner_list_without_the_daemon_echo_shows_no_memory() {
     );
     assert_logged(&log, &needed);
 }
+
+/// A daemon whose every call fails with `code` and `message` (#14052).
+async fn refusing_daemon(code: i64, message: String) -> crate::uds_mock::MockMemoryDaemon {
+    crate::uds_mock::spawn(move |_: &str, _: Value| {
+        let message = message.clone();
+        Box::pin(async move { Err(crate::uds_mock::RpcError::new(code, message)) })
+    })
+    .await
+}
+
+/// Why: #14052 criterion 1 — on an owner ask, `memory_list` of an own palace
+/// not yet created answered the read-failed lead; it now finds nothing saved,
+/// as the ask's MCP reads do (#13470). Fail-Open Check: another palace's
+/// absence and any other daemon error still lead with the read failure.
+#[tokio::test]
+async fn an_owner_list_of_an_own_palace_not_yet_created_finds_nothing_saved() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let own = own_palace_of(&a).expect("own palace");
+    let cases = [
+        (-32004, format!("palace not found: {own}"), true),
+        (-32004, format!("palace not found: {own}-archive"), false),
+        (-32004, "palace not found: home-b".to_string(), false),
+        (
+            -32603,
+            "internal error: the drawer store is locked".into(),
+            false,
+        ),
+    ];
+    for (code, message, empty) in cases {
+        let daemon = refusing_daemon(code, message.clone()).await;
+        let calls = [("memory_list", json!({}))];
+        let cli = Some(AskOrigin::Cli);
+        let ((_, results), flags) =
+            with_error_flags(ask(&tmp, &a, cli, false, daemon.socket(), &calls)).await;
+        assert_eq!(results.len(), 1, "{message}: {results:?}");
+        if empty {
+            assert!(!flags[0], "{message}: {results:?}");
+            assert!(
+                results[0].contains("Nothing is saved in memory yet"),
+                "{message}: {results:?}"
+            );
+        } else {
+            let lead = assert_plain_error(&results[0], flags[0], &[own.as_str()], &message);
+            assert_eq!(lead, READ_FAILED.to_lowercase(), "{message}");
+        }
+    }
+}

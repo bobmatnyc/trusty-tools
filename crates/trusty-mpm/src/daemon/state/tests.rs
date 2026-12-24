@@ -1095,6 +1095,15 @@ async fn reap_dead_managed_sessions_marks_stopped() {
     )
     .await
     .expect("set Active");
+    // #13883: only a dead server process proves the server lost.
+    let mut seeded = mgr.get(&id).await.expect("record");
+    seeded.tmux_server = Some(crate::test_support::dead_tmux_server());
+    mgr.store
+        .write()
+        .await
+        .upsert(seeded)
+        .await
+        .expect("seed server");
 
     // Wire into a DaemonState via with_session_manager.
     let state = DaemonState::with_session_manager(std::sync::Arc::clone(&mgr));
@@ -1253,6 +1262,17 @@ async fn reap_leaves_a_whole_server_loss_auto_resumable() {
     let mgr = std::sync::Arc::new(mgr);
     let first = active_session_in_state(&mgr, "fleet-a", "/tmp/test-reap-fleet-a").await;
     let second = active_session_in_state(&mgr, "fleet-b", "/tmp/test-reap-fleet-b").await;
+    // #13883: the server process is dead, so the empty listing is a real loss.
+    for id in [&first, &second] {
+        let mut record = mgr.get(id).await.expect("record");
+        record.tmux_server = Some(crate::test_support::dead_tmux_server());
+        mgr.store
+            .write()
+            .await
+            .upsert(record)
+            .await
+            .expect("seed server");
+    }
     let state = DaemonState::with_session_manager(std::sync::Arc::clone(&mgr));
 
     // No tmux session of any kind on the host — the server itself is gone.

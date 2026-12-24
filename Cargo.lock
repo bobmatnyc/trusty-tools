@@ -11544,7 +11544,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-architect"
-version = "0.4.9"
+version = "0.4.10"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -11620,7 +11620,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-browser"
-version = "0.13.1"
+version = "0.13.2"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -12033,7 +12033,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-installer"
-version = "0.19.0-rc.1"
+version = "0.19.0-rc.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -12128,7 +12128,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-mpm"
-version = "2.0.0-rc.3"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-trait",

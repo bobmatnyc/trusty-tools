@@ -22,6 +22,8 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::{Scripted, empty_servers, instance, text, tool_names, unbound, without_turn_lines};
 use crate::ask::about_me::{AboutTurn, is_read_class};
+use crate::ask::agenda_tool::AGENDA_TOOL_NAME;
+use crate::ask::availability_tool::AVAILABILITY_TOOL_NAME;
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
 use crate::ask::invite::{COPY_TOOL_NAME, FIND_TOOL_NAME};
@@ -43,6 +45,8 @@ use crate::tasks::TASK_LISTS_TOOL_NAME;
 /// The tools a full registry holds with no `[grants]` row.
 pub(super) const UNGRANTED: &[&str] = &[
     ABOUT_ME_TOOL_NAME,
+    // #13773: read class, registered with no grant.
+    AVAILABILITY_TOOL_NAME,
     CONFLICTS_TOOL_NAME,
     // #12974: the invite read and its approval-gated private copy.
     COPY_TOOL_NAME,
@@ -54,6 +58,8 @@ pub(super) const UNGRANTED: &[&str] = &[
     // #12832 crit 7: the saved-file read, offered beside `save_markdown`.
     "read_saved_markdown",
     SAVE_MARKDOWN_TOOL_NAME,
+    // #13783: read class, registered with no grant.
+    AGENDA_TOOL_NAME,
     SERVICE_DIRECTORY_TOOL_NAME,
     // #13437: the read-only native task lists.
     TASK_LISTS_TOOL_NAME,
@@ -80,8 +86,12 @@ const NEVER_ON_EVENT: &[&str] = &[
 /// #12453 F2: `web_search` is not one; its query text leaves the machine.
 pub(super) const READS: &[&str] = &[
     ABOUT_ME_TOOL_NAME,
+    // #13773: read class, registered with no grant.
+    AVAILABILITY_TOOL_NAME,
     CONFLICTS_TOOL_NAME,
     OKG_SEARCH_TOOL_NAME,
+    // #13783: read class, registered with no grant.
+    AGENDA_TOOL_NAME,
     SERVICE_DIRECTORY_TOOL_NAME,
     // #13437: read class, so an event turn keeps it.
     TASK_LISTS_TOOL_NAME,
@@ -745,8 +755,8 @@ fn prompt_at_2fa2f34224(home: &AssistantHome, instructions: &str) -> String {
          next message is that yes, call `{SEND_EMAIL_TOOL_NAME}` again with the same draft and the \
          approval id. Never say it was sent until a call with the approval id returns status \
          `sent`.\n\
-         To suggest coding work, call `{PROPOSE_HANDOFF_TOOL_NAME}` with target `architect`; the \
-         Architect routes it to trusty-code or a PM. The call only records a proposal the owner \
+         For coding tasks call `{PROPOSE_HANDOFF_TOOL_NAME}` with target `tc` for Trusty Code. \
+         Use target `architect` only when asked to route through the Architect. The call only records a proposal the owner \
          reviews and approves with `ta approve … --yes`; you never hand work off yourself. After \
          the call, tell the user the request is proposed and awaiting their approval, give the \
          `approve_command` it returned, and say you did not do the work yourself. Never say it \
