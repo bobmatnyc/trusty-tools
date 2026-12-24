@@ -18,6 +18,7 @@ use super::{Scripted, empty_servers, text, tool_call};
 use crate::ask::SEND_EMAIL_TOOL_NAME;
 use crate::ask::calendar::CALENDAR_TOOL_NAME;
 use crate::ask::conflicts::CONFLICTS_TOOL_NAME;
+use crate::ask::count_claims::NO_TOOL_RESULT;
 use crate::ask::invite::COPY_TOOL_NAME;
 use crate::ask::live_state::{BUILTIN_SERVER, ToolCallRecord};
 use crate::ask::memory_read::{MEMORY_RECALL, MEMORY_SERVER};
@@ -718,13 +719,15 @@ fn a_slack_name_in_inline_code_still_names_a_slack_result() {
     let reply = "I can call `slack_read_channel`; a message saying \"the build failed\" would \
                  show there.";
     assert_eq!(checked_for(reply, question, &[]), reply);
+    // #13309: "slacking" names no Slack, so the unbacked count gets the generic line.
     let slacking = "The team kept slacking, and the search returned 0 messages.";
-    assert_eq!(checked_for(slacking, question, &[]), slacking);
+    assert_eq!(checked_for(slacking, question, &[]), NO_TOOL_RESULT);
 }
 
 /// Why: #13309 — when the owner asked about Slack, a message count that does
 /// not repeat the word Slack is still a Slack result, and is replaced.
-/// What: the same count is unchanged when the question names no Slack.
+/// What: when the question names no Slack the same count gets no Slack line;
+/// with no read in the turn the generic guard replaces it (#13309).
 #[test]
 fn a_message_count_in_a_slack_turn_gets_the_no_slack_line() {
     let reply = "The search returned 3 messages.";
@@ -732,7 +735,7 @@ fn a_message_count_in_a_slack_turn_gets_the_no_slack_line() {
     assert!(!answer.contains("3 messages"), "{answer}");
     assert_eq!(answer, NO_SLACK);
     let email = "Search my email for the launch thread.";
-    assert_eq!(checked_for(reply, email, &[]), reply);
+    assert_eq!(checked_for(reply, email, &[]), NO_TOOL_RESULT);
 }
 
 /// Why: #13309 — a successful channel list backs no search count, so a

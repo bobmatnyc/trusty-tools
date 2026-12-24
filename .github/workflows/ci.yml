@@ -34,6 +34,8 @@
 #   teardown-guard / tmux-exact-targets – pure-shell text gates, skipped at the
 #               job level when `changes` says the diff reaches none of their
 #               inputs (#8378)
+#   install-sh-tests – every tests/test-install-*.sh under bash and dash,
+#               skipped at the job level like the two above (#13997)
 #   parity-selftest / check5-decision / check8-decision – release-decision
 #               fixtures, unconditional
 #   fastembed-cache-selftest – the model-cache check and key sites, unconditional
@@ -262,6 +264,7 @@ jobs:
       teardown_guard_relevant: ${{ steps.detect-shell-gates.outputs.teardown_guard_relevant }}
       tmux_targets_relevant: ${{ steps.detect-shell-gates.outputs.tmux_targets_relevant }}
       sled_static_relevant: ${{ steps.detect-shell-gates.outputs.sled_static_relevant }}
+      install_sh_relevant: ${{ steps.detect-shell-gates.outputs.install_sh_relevant }}
     steps:
       # fetch-depth: 0 — the detector needs `git merge-base` against the base
       # branch, which a shallow checkout cannot resolve.
@@ -370,6 +373,10 @@ jobs:
         run: |
           python3 -m unittest discover -s scripts/tests -p 'test_drift_mem_search_isolation.py'
           python3 -I scripts/test_drift_test_mem_search.py
+
+      # #14013: the voice-test problem reporter; fake MCP server, temp store, no build.
+      - name: Voice-test reporter tests (#14013)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_voice_test_report.py'
 
       - name: Sandbox install-paths selftest (#11821)
         run: bash scripts/sandbox_install_paths_selftest.sh
@@ -592,6 +599,7 @@ jobs:
           bash scripts/ci-gate-relevance.sh teardown-guard > /dev/null
           bash scripts/ci-gate-relevance.sh tmux-targets > /dev/null
           bash scripts/ci-gate-relevance.sh sled-static > /dev/null
+          bash scripts/ci-gate-relevance.sh install-sh > /dev/null
 
   # --------------------------------------------------------------------------
   # fmt: enforce cargo fmt --all --check (stable toolchain + rustfmt component)
@@ -2834,6 +2842,31 @@ jobs:
       - name: shellcheck the sled scripts
         run: shellcheck -x docker/sled/check_tailscale.sh docker/sled/entrypoint.sh docker/sled/exercise.sh scripts/check_sled_tailscale_isolation.sh docker/sled/launch.sh docker/sled/launch_lib.sh docker/sled/proxy/sled-bind-addr docker/sled/proxy/entrypoint.sh scripts/check_sled_launch.sh scripts/test-data/sled-launch/docker docker/sled/check_v1.sh scripts/check_sled_v1_gateway.sh docker/sled/pinned-tarballs.sh docker/sled/fetch.sh scripts/check_sled_pinned_tarballs.sh
 
+  # #13997: install.sh's unit tests. Every tests/test-install-*.sh runs under
+  # bash and under dash, the /bin/sh a Debian or Ubuntu `curl | sh` uses. The
+  # #13995 regression reached main because no job ran them. Path-filtered at
+  # the job like the gates above, and covered by `CI gate`. The selftest step
+  # breaks install.sh in this checkout and requires the run to go red.
+  install-sh-tests:
+    name: install.sh unit tests (bash, dash)
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.outputs.install_sh_relevant != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      # zsh: test-install-path.sh drives real zsh shells; a skip fails it.
+      - name: Install zsh and dash
+        run: bash scripts/ci-apt-install.sh zsh dash
+
+      - name: Every tests/test-install-*.sh passes under bash and dash
+        run: ./scripts/check_install_sh_tests.sh
+
+      - name: Selftest (a broken install.sh must turn the run red)
+        if: ${{ !cancelled() }}
+        run: ./scripts/check_install_sh_tests.sh --selftest
+
   # The three release-decision selftests (#5620, #5755). Each gate can only run
   # where a publish runs, so CI runs its fixtures to keep it able to fail.
   # Unconditional: ~10 s each, and a `paths:` filter is scoped to what changed,
@@ -3202,6 +3235,7 @@ jobs:
         teardown-guard,
         tmux-exact-targets,
         sled-static,
+        install-sh-tests,
         parity-selftest,
         check5-decision,
         check8-decision,

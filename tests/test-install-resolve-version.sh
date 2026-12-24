@@ -18,6 +18,8 @@
 # - newest installer tag a prerelease: the newest stable tag wins (#13995)
 # - TRUSTY_VERSION naming a prerelease: accepted, no network (#13995)
 # - malformed TRUSTY_VERSION: rejected, nothing on stdout (#13995)
+# #13997: INSTALL_SH_SHELL names the shell that sources install.sh (default
+# bash); CI runs this file once with bash and once with dash.
 #
 # Test: This file *is* the test. Run with: tests/test-install-resolve-version.sh
 
@@ -25,6 +27,11 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALL_SH="$(cd "$SCRIPT_DIR/.." && pwd)/install.sh"
+SH_UNDER_TEST="${INSTALL_SH_SHELL:-bash}"
+if ! command -v "$SH_UNDER_TEST" >/dev/null 2>&1; then
+    echo "error: INSTALL_SH_SHELL '$SH_UNDER_TEST' is not on PATH" >&2
+    exit 2
+fi
 
 PASS=0
 FAIL=0
@@ -97,11 +104,12 @@ gen_tags() {
 run_resolve() {
     local mode="$1" pin="${2:-}"
     : >"$CURL_LOG"
+    # shellcheck disable=SC2016  # $1 expands in the child shell
     OUT="$(
         PATH="$WORK/bin:$PATH" STUB_MODE="$mode" FIXTURE_TAGS="$WORK/tags" \
             CURL_LOG="$CURL_LOG" TRUSTY_VERSION="$pin" TRUSTY_INSTALL_SOURCE_ONLY=1 \
             GITHUB_TOKEN="" GH_TOKEN="" \
-            bash -c '. "$1"; resolve_version' _ "$INSTALL_SH" 2>"$WORK/stderr"
+            "$SH_UNDER_TEST" -c '. "$1"; resolve_version' _ "$INSTALL_SH" 2>"$WORK/stderr"
     )"
     RC=$?
     ERR="$(cat "$WORK/stderr")"

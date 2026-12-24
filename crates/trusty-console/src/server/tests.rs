@@ -288,6 +288,56 @@ async fn health_uptime_is_monotonic() {
     );
 }
 
+/// Why: #13064 — a running console must name the commit that built it on a
+/// read-only route a script can call with no page origin.
+/// What: `GET /health` with no `Origin` header answers 200 with the build's
+/// `commit`, `commit_full` and `dirty`, and keeps `status`, `version` and
+/// `uptime_secs` with their old shapes; no other key appears.
+/// Test: this test itself.
+#[tokio::test]
+async fn health_reports_commit_without_an_origin_header_13064() {
+    let router = build_router(make_test_state());
+    let req = Request::builder()
+        .uri("/health")
+        .body(Body::empty())
+        .expect("request");
+    assert!(req.headers().get(axum::http::header::ORIGIN).is_none());
+    let resp = router.oneshot(req).await.expect("response");
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let body: serde_json::Value =
+        serde_json::from_slice(&get_bytes(resp).await).expect("parse json");
+    assert_eq!(body["commit"], crate::build_info::GIT_HASH, "{body}");
+    assert_eq!(
+        body["commit_full"],
+        crate::build_info::GIT_HASH_FULL,
+        "{body}"
+    );
+    assert_eq!(body["dirty"], crate::build_info::is_dirty(), "{body}");
+    assert_eq!(body["status"], "ok", "{body}");
+    assert_eq!(body["version"], env!("CARGO_PKG_VERSION"), "{body}");
+    assert!(body["uptime_secs"].is_u64(), "{body}");
+    let mut keys: Vec<&str> = body
+        .as_object()
+        .expect("object body")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "commit",
+            "commit_full",
+            "dirty",
+            "status",
+            "uptime_secs",
+            "version"
+        ],
+        "{body}"
+    );
+}
+
 /// Why: the services route must serialise `Degraded` status and the
 /// `hint` field correctly so the UI can render a distinct badge.
 /// What: builds the router with a Degraded stub connector, issues GET

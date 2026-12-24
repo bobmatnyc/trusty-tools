@@ -7,6 +7,7 @@ import os
 import pwd
 import re
 import secrets
+import stat
 import sys
 import subprocess
 import threading
@@ -24,6 +25,32 @@ import marin_speech
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
+
+
+OWNER_TOKEN_HEADER = "X-TA-Owner-Token"
+
+
+def owner_token(path):
+    """The owner token in ``path``, or None (#13070).
+
+    The file must be a regular file with no group or other permission bit and
+    hold 32 to 4096 visible ASCII bytes after trailing whitespace: the same
+    rules trusty-console applies. The value is never logged.
+    """
+    if path is None:
+        return None
+    try:
+        st = os.stat(path)
+        if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o077:
+            return None
+        with open(path, "rb") as f:
+            raw = f.read(4097)
+    except OSError:
+        return None
+    token = raw.rstrip(b" \t\r\n\f\v")
+    if len(raw) > 4096 or len(token) < 32 or not all(33 <= b <= 126 for b in token):
+        return None
+    return token.decode("ascii")
 
 
 def public(encoded):
@@ -99,9 +126,10 @@ routes = {
 config_instance = r"(?!settings/)[A-Za-z0-9_-]{1,64}"
 config_prefix = "/api/console/assistants/"
 config_routes = {
-    "GET": re.compile(config_prefix + rf"(settings/profile|{config_instance}/(project|search-indexes|skills|sign-ins))"),
+    "GET": re.compile(config_prefix + rf"(settings/(profile|projects)|{config_instance}/(project|search-indexes|skills|sign-ins))"),
     "PUT": re.compile(config_prefix + config_instance + "/project"),
-    "PATCH": re.compile(config_prefix + "settings/profile"),
+    "POST": re.compile(config_prefix + "settings/projects"),
+    "PATCH": re.compile(config_prefix + r"settings/(profile|projects)"),
 }
 
 
@@ -141,6 +169,8 @@ def workspace_target(operation, body):
         if not all(isinstance(v, str) for v in values.values()):
             raise ValueError("Invalid document reference")
         leaf = {"files": "list", "read": "read", "document": "blocks"}[operation]
+        if operation == "files" and fields.get("dates") is True:
+            values["dates"] = "1"
         return "GET", "/api/docs/" + leaf + "?" + urlencode(values), None
     if operation in ("save", "append"):
         return "POST", "/api/docs/" + ("block" if operation == "save" else "append"), body
@@ -241,13 +271,14 @@ class Gateway(BaseHTTPRequestHandler):
         devices = device_route.fullmatch(self.path) if self.command == "POST" else None
         rule = config_routes.get(self.command)
         config = rule is not None and rule.fullmatch(self.path) is not None
-        if (devices or config) and (not getattr(self.server, "owner_admin", False) or
+        usage = self.command == "POST" and self.path == "/api/usage"
+        if (usage or devices or config) and (not getattr(self.server, "owner_admin", False) or
                         self.client_address[0] != "127.0.0.1" or self.server.server_address[0] != "127.0.0.1"):
             return self.send_error(404)
         speech = self.command == "POST" and self.path == "/api/speech"
         prepare = self.command == "POST" and self.path == "/api/speech/prepare"
         chat_route = routes.get(self.command)
-        if not (prepare or speech or upload or workspace or devices or config or (chat_route and chat_route.fullmatch(self.path))):
+        if not (usage or prepare or speech or upload or workspace or devices or config or (chat_route and chat_route.fullmatch(self.path))):
             return self.send_error(404)
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -302,6 +333,16 @@ class Gateway(BaseHTTPRequestHandler):
             return self.speak(body)
 
         method, path = self.command, self.path
+        if usage:
+            try:
+                from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+                zone = json.loads(body)["zone"]
+                if not isinstance(zone, str) or len(zone) > 128:
+                    return self.send_error(400)
+                ZoneInfo(zone)
+            except (TypeError, ValueError, KeyError, RecursionError, ZoneInfoNotFoundError):
+                return self.send_error(400)
+            method, path, body = "GET", "/api/usage?" + urlencode({"zone": zone}), None
         if workspace:
             if not self.workspace_allowed():
                 self.send_response(403)
@@ -348,6 +389,17 @@ class Gateway(BaseHTTPRequestHandler):
                         headers[name] = self.headers[name]
             if config_origin is not None:
                 headers["Origin"] = config_origin
+            # Only a verified Mac session may authenticate writes to local TA.
+            # Never relay caller credentials or attach these to console/config routes.
+            # The ask runs on the signed stream GET, after the turn POST.
+            stream = method == "GET" and re.fullmatch(
+                r"/api/assistants/[A-Za-z0-9_-]{1,64}/chat/stream/turn_[0-9a-f]{16}", path)
+            if ((method == "POST" or stream) and not config and port == 47617
+                    and getattr(self.server, "owner_admin", False)
+                    and self.client_address[0] == self.server.server_address[0] == "127.0.0.1"):
+                token = owner_token(getattr(self.server, "mac_owner_file", None))
+                if token is not None:
+                    headers[OWNER_TOKEN_HEADER] = token
             upstream.request(method, path, body=body or None, headers=headers)
             reply = upstream.getresponse()
             self.send_response(reply.status)
@@ -391,6 +443,8 @@ def main():
     with ThreadingHTTPServer(("127.0.0.1", 0), Gateway) as server:
         server.prepared_voice = marin_speech.PreparedVoice()
         server.owner_admin = not phone
+        if sys.argv[1:] == ["--mac-unlock"]:
+            server.mac_owner_file = Path.home() / "Library/Application Support/Trusty Mobile Gateway/owner-token"
         server.key = public(grant["key"])
         if phone:
             server.phone_grant = {"key": grant["key"], "challenge": challenge, "identity": enrolled["publicKey"]}

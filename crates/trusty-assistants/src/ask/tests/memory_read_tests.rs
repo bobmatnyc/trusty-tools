@@ -1028,7 +1028,10 @@ impl trusty_code::tools::ToolExecutor for Recorder {
     }
 
     async fn execute(&self, args: Value) -> trusty_code::tools::ToolResult {
-        self.calls.lock().expect("calls").push(args);
+        // #14051: the wrapper's prompts-room lookup is not a forwarded read.
+        if args["room"] != json!("prompts") {
+            self.calls.lock().expect("calls").push(args);
+        }
         trusty_code::tools::ToolResult::ok(r#"{"drawers":[],"hide_retired":true}"#)
     }
 }

@@ -30,6 +30,9 @@
 mod rm_targets;
 #[path = "live_root_removal_vars.rs"]
 mod vars;
+// #13814: a wildcard delete under a shared temp root.
+#[path = "shared_temp_wildcard.rs"]
+mod shared_temp_wildcard;
 
 use std::path::{Path, PathBuf};
 
@@ -57,16 +60,18 @@ fn live_root_removal_deny(command: &str, cwd: &Path) -> Option<String> {
     )
 }
 
-/// The guard's two delete rules, in order (#12224, #4031).
+/// The guard's delete rules, in order (#12224, #13814, #4031).
 ///
 /// Why: the live-root rule must run before the destructive-root denylist, or
 /// an `rm -rf` of a live `.worktrees/` entry is refused without naming who
 /// holds it. One call site in `pm_guard` keeps that file under its SLOC cap.
 /// What: the live-root refusal under [`guard_policy::LIVE_ROOT_REMOVAL`]; else
-/// the denylist's class under [`guard_policy::DESTRUCTIVE_DELETE`], with the
-/// worktree class waived for the Architect (#8878 D5), unchanged.
+/// a shared-temp wildcard delete (#13814); else the denylist's class. Both
+/// deny under [`guard_policy::DESTRUCTIVE_DELETE`], with the worktree class
+/// waived for the Architect (#8878 D5), unchanged.
 /// Test: `pm_guard_refuses_removing_a_live_sessions_root_12224`,
-/// `pm_guard_denies_destructive_delete_of_a_worktree_root`.
+/// `pm_guard_denies_destructive_delete_of_a_worktree_root`,
+/// `pm_guard_refuses_a_wildcard_delete_under_a_shared_temp_root_13814`.
 pub(crate) fn delete_refusal(
     command: &str,
     cwd: &Path,
@@ -76,6 +81,11 @@ pub(crate) fn delete_refusal(
     let _text = crate::commands::pm_guard_text_clock::stretch();
     if let Some(reason) = live_root_removal_deny(command, cwd) {
         return Some((&guard_policy::LIVE_ROOT_REMOVAL, reason));
+    }
+    // #13814: a wildcard under `/tmp` or `/var/folders/*/*/T/` reaches other
+    // sessions' files; refused for every caller, after the live-root rule.
+    if let Some(reason) = shared_temp_wildcard::shared_temp_wildcard_refusal(command, cwd) {
+        return Some((&guard_policy::DESTRUCTIVE_DELETE, reason));
     }
     let class = evaluate_destructive_delete_command(command, cwd)?;
     if class == DeleteTarget::Worktree && is_architect {

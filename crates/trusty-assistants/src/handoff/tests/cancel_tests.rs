@@ -301,7 +301,7 @@ async fn a_cancelled_key_never_dispatches_or_replays() {
     ));
 
     // An approved proposal, cancelled, is not replayed by a second approve.
-    propose(&home, Target::Tc, Some("p1"), "build it")
+    propose(&home, Some(home.path()), Target::Tc, Some("p1"), "build it")
         .await
         .expect("propose");
     let (tm, architect, gate) = (
@@ -314,14 +314,14 @@ async fn a_cancelled_key_never_dispatches_or_replays() {
         tc: &tc,
         architect: &architect,
     };
-    approve(&home, "p1", clients(), &gate.gate())
+    approve(&home, Some(home.path()), "p1", clients(), &gate.gate())
         .await
         .expect("approve");
     let target = FakeTarget::running(&Ledger::path_for(&home));
     cancel(&home, "p1", &target, &target)
         .await
         .expect("cancel p1");
-    let replay = approve(&home, "p1", clients(), &gate.gate()).await;
+    let replay = approve(&home, Some(home.path()), "p1", clients(), &gate.gate()).await;
     assert!(
         matches!(
             replay,
@@ -349,12 +349,24 @@ async fn every_refusal_calls_nothing_and_writes_nothing() {
     assert!(!home.stores_dir().exists(), "no ledger is created");
 
     let _project = with_project(&home);
-    propose(&home, Target::Tc, Some("proposed"), "plan it")
-        .await
-        .expect("propose");
-    propose(&home, Target::Tc, Some("declined"), "plan it")
-        .await
-        .expect("propose");
+    propose(
+        &home,
+        Some(home.path()),
+        Target::Tc,
+        Some("proposed"),
+        "plan it",
+    )
+    .await
+    .expect("propose");
+    propose(
+        &home,
+        Some(home.path()),
+        Target::Tc,
+        Some("declined"),
+        "plan it",
+    )
+    .await
+    .expect("propose");
     decline(&home, "declined", DeclineVia::Cli)
         .await
         .expect("decline");
@@ -401,12 +413,24 @@ async fn only_a_key_that_ends_cancelled_exits_zero() {
     let (_root, home) = home();
     let _project = with_project(&home);
     let target = FakeTarget::running(&Ledger::path_for(&home));
-    propose(&home, Target::Tc, Some("proposed"), "plan it")
-        .await
-        .expect("propose");
-    propose(&home, Target::Tc, Some("declined"), "plan it")
-        .await
-        .expect("propose");
+    propose(
+        &home,
+        Some(home.path()),
+        Target::Tc,
+        Some("proposed"),
+        "plan it",
+    )
+    .await
+    .expect("propose");
+    propose(
+        &home,
+        Some(home.path()),
+        Target::Tc,
+        Some("declined"),
+        "plan it",
+    )
+    .await
+    .expect("propose");
     decline(&home, "declined", DeclineVia::Cli)
         .await
         .expect("decline");

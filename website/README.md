@@ -203,11 +203,13 @@ tracks replacing copy-paste distribution of Foundry assets with a real package.
 
 ## The flagship tool pages
 
-`/tools/<slug>` serves five pages, all rendering their prose from markdown.
-`tga` and `trusty-audit` had the sixth and seventh — `trusty-audit`'s was the
-one still Svelte, its copy embedding live `CopyButton` components next to the
-commands an operator has to run — until both moved to their own site in
-#8507.
+`/tools/<slug>` serves seven pages, all rendering their prose from markdown.
+The home page cards six of them, the `TOOLS` records with `highlighted: true`
+(`FLAGSHIPS` in `src/lib/site.ts`). trusty-analyze has `highlighted: false`:
+it keeps its page, its docs and its `/whats-new` section, and has no card.
+`tga` and `trusty-audit` had pages too — `trusty-audit`'s was the one still
+Svelte, its copy embedding live `CopyButton` components next to the commands
+an operator has to run — until both moved to their own site in #8507.
 
 | To change                          | Edit                                 |
 | ---------------------------------- | ------------------------------------ |
@@ -217,7 +219,7 @@ commands an operator has to run — until both moved to their own site in
 
 A crate README is not a source for any of them — nothing in the build reads one.
 
-One route serves all five: `src/routes/tools/[slug]/`, whose `entries` are the
+One route serves all seven: `src/routes/tools/[slug]/`, whose `entries` are the
 markdown files themselves, so adding `src/content/tools/<slug>.md` for a slug
 already in `TOOLS` is the whole of adding a page. A page whose copy needs live
 Svelte can still take its own static route instead, which takes precedence

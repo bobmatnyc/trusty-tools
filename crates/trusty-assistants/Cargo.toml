@@ -17,6 +17,8 @@ include = [
     # #8787: `build.rs` `include!`s this, so a published crate without it
     # would not build at all.
     "build_git_paths.rs",
+    # #11733: `build.rs` `include!`s this too.
+    "build_provenance.rs",
     "Cargo.toml",
     "README.md",
     "LICENSE",
