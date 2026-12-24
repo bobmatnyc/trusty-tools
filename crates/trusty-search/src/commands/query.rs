@@ -149,11 +149,15 @@ fn render_text(query: &str, target_label: &str, body_json: &serde_json::Value, f
 /// fan-out reply when `partial` is true (`vector_degraded_index_ids` names
 /// the indexes).
 /// Test: `degraded_notice_names_a_partial_reply`,
-/// `a_lexical_only_warm_reply_has_no_notice`.
+/// `a_lexical_only_warm_reply_has_no_notice`,
+/// `a_lane_that_ran_and_missed_is_partial_even_when_off_by_config`.
 pub(crate) fn degraded_notice(body: &serde_json::Value) -> Option<String> {
     let meta = &body["meta"];
-    // #10193 critic: a lane off by configuration is not a degraded reply.
-    let off_by_config = meta["vector_disabled_by_config"].as_bool() == Some(true);
+    // #10193 critic: a lane off by configuration is not a degraded reply, but
+    // only when it did not run: a PATCH racing a reindex can leave the flag
+    // set while the lane runs and misses, which sets `embedder_error`.
+    let off_by_config = meta["vector_disabled_by_config"].as_bool() == Some(true)
+        && meta["embedder_error"].is_null();
     if meta["vector_unavailable"].as_bool() == Some(true) && !off_by_config {
         let why = meta["embedder_error"].as_str().unwrap_or("no reason given");
         return Some(format!(
@@ -368,6 +372,22 @@ mod tests {
             "vector_disabled_by_config": true
         }});
         assert_eq!(degraded_notice(&body), None);
+    }
+
+    /// #10193 critic: the config-off flag set while the lane still ran and
+    /// missed (a PATCH racing a reindex) is partial, not full.
+    #[test]
+    fn a_lane_that_ran_and_missed_is_partial_even_when_off_by_config() {
+        let body = serde_json::json!({"results": [], "meta": {
+            "vector_unavailable": true,
+            "embedder_error": "the vector lane missed its 600 ms deadline",
+            "vector_disabled_by_config": true
+        }});
+        let notice = degraded_notice(&body).expect("partial notice");
+        assert!(
+            notice.starts_with("partial") && notice.contains("600 ms"),
+            "{notice}"
+        );
     }
 
     /// #9214: no daemon on the socket is an error naming the socket, never a
