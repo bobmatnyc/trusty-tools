@@ -344,11 +344,6 @@ fn built_tm() -> &'static str {
     common::tm_bin()
 }
 
-/// `rewritten` with its `tm compress` stage pointed at the built binary.
-fn with_the_built_tm(rewritten: &str) -> String {
-    rewritten.replace("| tm compress", &format!("| '{}' compress", built_tm()))
-}
-
 /// Run `script` under `/bin/sh` in `cwd` with the real `tm` on the filter
 /// stage and a scratch `$HOME`: (exit code, stdout, stderr).
 fn run_sh_in(cwd: &std::path::Path, script: &str) -> (Option<i32>, String, String) {
@@ -395,7 +390,7 @@ fn hook_rewrites_a_cd_prefixed_command_and_it_runs_like_the_original() {
             rewritten.starts_with(&format!("{prefix}&& {{ ")),
             "the `cd` stays in front of the group: {rewritten}"
         );
-        with_the_built_tm(&rewritten)
+        rewritten
     };
 
     let ok = "cd sub && grep -n hi marker.txt";
@@ -454,14 +449,13 @@ fn a_compressed_chain_writes_a_row_and_the_footer_shows_a_number() {
     let rewritten = parsed["hookSpecificOutput"]["updatedInput"]["command"]
         .as_str()
         .expect("a rewritten command");
-    let rewritten = with_the_built_tm(rewritten);
 
     let session = "footer-10973";
     let home = tempfile::tempdir().expect("scratch home");
     let mut shell = std::process::Command::new("/bin/sh");
     common::isolate_spawned_tm(&mut shell, home.path());
     let out = shell
-        .args(["-c", &rewritten])
+        .args(["-c", rewritten])
         .current_dir(&root)
         .env(trusty_agents_common::compress::ENV_COMPRESS_NO_RTK, "1")
         .env(
@@ -539,7 +533,7 @@ fn built_tm_first() -> String {
 /// [`agent_on_the_row_with`], with the built `tm` first on both `PATH`s.
 fn agent_on_the_row(payload: &serde_json::Value) -> serde_json::Value {
     let path = built_tm_first();
-    agent_on_the_row_with(payload, (&*path, &*path), 0)
+    agent_on_the_row_with(payload, (path.as_str(), path.as_str()), 0)
 }
 
 /// The `agent` value of the `compress` row a hook-rewritten call writes.
@@ -677,13 +671,13 @@ fn a_mise_starter_first_on_path_keeps_the_subagent_on_the_row() {
     // Keeps every write descriptor out of this process (ETXTBSY, #10248).
     trusty_common::exec_stub::write_executable(
         &shims.join("tm"),
-        &format!("#!/bin/sh\nexec '{}' \"$@\"\n", built_tm()),
+        format!("#!/bin/sh\nexec '{}' \"$@\"\n", built_tm()),
     )
     .expect("write the starter");
     let path = format!("{}:{}", shims.display(), built_tm_first());
     for (payload, code) in a_call_in_every_shape(&root) {
         assert_eq!(
-            agent_on_the_row_with(&payload, (&*path, &*path), code),
+            agent_on_the_row_with(&payload, (path.as_str(), path.as_str()), code),
             "rust-engineer",
             "{payload}"
         );
@@ -708,7 +702,8 @@ fn an_older_tm_on_path_never_costs_the_command_its_output() {
     .expect("write the stub");
     let own = built_tm_first();
     let older = format!("{}:{own}", bin.display());
-    for paths in [(&*older, &*older), (&*own, &*older), (&*older, &*own)] {
+    let (own, older) = (own.as_str(), older.as_str());
+    for paths in [(older, older), (own, older), (older, own)] {
         for (payload, code) in a_call_in_every_shape(&root) {
             assert_eq!(
                 agent_on_the_row_with(&payload, paths, code),
