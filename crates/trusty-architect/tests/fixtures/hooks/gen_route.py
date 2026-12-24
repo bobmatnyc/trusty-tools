@@ -1,7 +1,9 @@
 """Records the routed-hook parity goldens for tests/hooks_route_parity.rs (#12599 PR 4, AC4).
 
 Run: env -i HOME=<tmp> TZ=UTC PATH=/usr/bin:/bin /opt/homebrew/bin/python3 -I gen_route.py <architect checkout> <sha> \
-     [--live-path <abs>] [--base-datg <dir>] > golden_route.json (README.md names the values)
+     <trusty-tools checkout> <bundled commit> [--live-path <abs>] [--base-datg <dir>] > golden_route.json
+(README.md names the values)
+#12291: technical_level.py in the export is the bundled copy at <bundled commit> (bundled_source).
 AC4: "Every current hook keeps its output, proved by a before-and-after comparison on recorded inputs." Exports
 scripts/ at <sha> (freeze_source.py) into a synthetic Architect checkout <W> and, per case, runs every hook entry the
 Architect's .claude/settings.json runs for the case's event, each as settings runs it (`/bin/sh <W>/scripts/<x>.sh
@@ -37,8 +39,12 @@ CHECKOUT, SHA = sys.argv[1], sys.argv[2]
 # changed in #13011 after golden_route.json was recorded).
 LIVE_ROOT = os.path.realpath(CHECKOUT)
 BASE = os.path.join(os.path.dirname(HERE), "il", "base_datg")
-OPTS = sys.argv[3:]
-assert len(OPTS) % 2 == 0, "usage: gen_route.py <checkout> <sha> [--live-path <abs>] [--base-datg <dir>]"
+# #12291: argv 3 and 4 are always the bundled source; the `--` options follow them.
+USAGE = ("usage: gen_route.py <architect checkout> <sha> <trusty-tools checkout> <bundled commit> "
+         "[--live-path <abs>] [--base-datg <dir>]")
+TOOLS_ARGS, OPTS = sys.argv[3:5], sys.argv[5:]
+assert len(TOOLS_ARGS) == 2 and not any(a.startswith("--") for a in TOOLS_ARGS), USAGE
+assert len(OPTS) % 2 == 0, USAGE
 for flag, value in zip(OPTS[::2], OPTS[1::2]):
     if flag == "--live-path":
         assert os.path.isabs(value), "--live-path takes an absolute path"
@@ -52,6 +58,8 @@ NOW_ISO = _dt.datetime.fromtimestamp(NOW, _dt.timezone.utc).strftime("%Y-%m-%dT%
 OWNER = "QQQ"
 
 SRC = freeze_source.extract(CHECKOUT, SHA)
+# #12291: technical_level.py comes from the bundled copy at <bundled commit> (argv 3 and 4).
+BUNDLED = freeze_source.overlay_bundled(SRC, *TOOLS_ARGS)
 with open(os.path.join(SRC, "datg.py"), encoding="utf-8") as f:
     REAL = re.search(r"act on them this turn; (\S+) acks with", f.read()).group(1)
 LIVE = LIVE_ROOT.rstrip("/") + "/scripts/"
@@ -430,7 +438,9 @@ src = freeze_source.source(CHECKOUT, SHA, ran, os.path.join(W, "scripts"))
 # #12599 AC4: the overlaid scripts, by the commit each came from.
 src["overlay"] = {fn: {"commit": c, "blob": freeze_source._git(CHECKOUT, "rev-parse", f"{c}:scripts/{fn}").decode().strip()}
                   for fn, c in OVERLAY.items()}
-json.dump({"source": src, "now": NOW, "w_len": W_LEN, "now_iso": NOW_ISO, "owner": OWNER, "repointed": REPOINTED,
+for n in freeze_source.OVERLAID:   # #12291: recorded under bundled_source
+    src["scripts"].pop(n, None)
+json.dump({"source": src, "bundled_source": BUNDLED, "now": NOW, "w_len": W_LEN, "now_iso": NOW_ISO, "owner": OWNER, "repointed": REPOINTED,
            "env": ENV, "tmux_env": TMUX_ENV,
            "cases": out}, sys.stdout, indent=1, ensure_ascii=False)
 sys.stdout.write("\n")

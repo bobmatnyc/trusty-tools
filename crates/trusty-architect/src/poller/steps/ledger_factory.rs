@@ -1,16 +1,16 @@
 //! #12301 wire-3c: `factory_overdue_alerts` as the shadow tap, compute only.
 //!
-//! Why: the factory step's live path (the check's store update and the cue
-//! it types) stays in `fleet-poll-ledger.py` until the poller flip (#12293);
-//! a shadow cycle still needs the Rust answer to compare with it.
+//! Why: until the poller flip (#12293) the Python poller runs the factory step
+//! live; a shadow cycle needs the Rust answer to compare with it, through a
+//! path that cannot write. The live Rust step is `ledger_factory_live`.
 //! What: [`factory_tap`] reads the store's `items` and `sessions` over
-//! [`DashDeps`], the owner label and the rig's factory sessions from the
-//! checkout's config, and the inbox (`ARCHITECT_INBOX_DIR`, then
+//! [`DashDeps`], the owner label, the rig's factory sessions and their sender
+//! aliases from the checkout's config, and the inbox (`ARCHITECT_INBOX_DIR`, then
 //! `SUPERVISOR_INBOX_DIR`, then `<root>/inbox`, as the factory verb reads
 //! it), then runs [`overdue::compute`]: the `factory_overdue` alert and the
 //! cue per overdue session. A read or check error is the wrapper's `factory
 //! tasks ERROR <Class>: <message>` line and no alert. It writes nothing and
-//! starts nothing, whatever the run's dry flag says.
+//! starts nothing.
 //! Test: `factory_tap_in_shadow_writes_no_store_and_types_nothing`,
 //! `live_cycle_never_reaches_the_factory_tap` (tests/ledger_wire3c_cycle.rs).
 
@@ -29,7 +29,7 @@ use crate::tasks::track::overdue::{self, FactoryRig, Item, OverdueOut};
 pub type Tapped = (Vec<Json>, Vec<(String, String)>, Vec<String>);
 
 /// `store.list_docs(coll)` as the factory check reads it.
-fn items(store: &PyStore, coll: &str) -> Result<Vec<Item>, PyStoreError> {
+fn docs(store: &PyStore, coll: &str) -> Result<Vec<Item>, PyStoreError> {
     let name = PyValue::Str(coll.to_owned());
     Ok(store
         .list_docs(&name, None, None, false, None)?
@@ -43,6 +43,42 @@ fn items(store: &PyStore, coll: &str) -> Result<Vec<Item>, PyStoreError> {
             data: crate::pyval::to_json(&d.data),
         })
         .collect())
+}
+
+/// The store's `items` and `sessions`.
+///
+/// # Errors
+/// The store exception as `<Class>: <message>`.
+// #12301 wire-3f: shared with the live step (`ledger_factory_live`).
+pub(super) fn collections(store: &PyStore) -> Result<(Vec<Item>, Vec<Item>), String> {
+    docs(store, "items")
+        .and_then(|i| Ok((i, docs(store, "sessions")?)))
+        .map_err(|e| class_line(&e))
+}
+
+/// The store as the poller opens it, and the rig's factory values.
+///
+/// # Errors
+/// A config, rig or store error as `<Class>: <message>`.
+pub(super) fn open(
+    d: &DashDeps<'_>,
+    checkout: &Path,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<(PyStore, FactoryRig), String> {
+    let bad_config = |e: crate::architect_config::ConfigError| format!("ConfigError: {e}");
+    let cfg = load(checkout, env).map_err(bad_config)?;
+    let rig = load_rig(checkout, env).map_err(bad_config)?;
+    let store = d
+        .open(checkout, Some("poller"))
+        .map_err(|e| class_line(&e))?;
+    let frig = FactoryRig {
+        owner_label: cfg.owner_name,
+        extra: rig.factory_sessions,
+        // #12301 gap 1: a run reported under an alias is a run.
+        aliases: rig.factory_sender_aliases.into_iter().collect(),
+        ..FactoryRig::default()
+    };
+    Ok((store, frig))
 }
 
 /// The poller's inbox as the factory verb resolves it.
@@ -59,19 +95,8 @@ fn compute(
     env: &dyn Fn(&str) -> Option<String>,
     now: f64,
 ) -> Result<OverdueOut, String> {
-    let bad_config = |e: crate::architect_config::ConfigError| format!("ConfigError: {e}");
-    let cfg = load(checkout, env).map_err(bad_config)?;
-    let rig = load_rig(checkout, env).map_err(bad_config)?;
-    let frig = FactoryRig {
-        owner_label: cfg.owner_name,
-        extra: rig.factory_sessions,
-        ..FactoryRig::default()
-    };
-    let store = d
-        .open(checkout, Some("poller"))
-        .map_err(|e| class_line(&e))?;
-    let found = items(&store, "items").and_then(|i| Ok((i, items(&store, "sessions")?)));
-    let (all, sessions) = found.map_err(|e| class_line(&e))?;
+    let (store, frig) = open(d, checkout, env)?;
+    let (all, sessions) = collections(&store)?;
     overdue::compute(now, &all, &sessions, &inbox_dir(checkout, env), &frig)
 }
 

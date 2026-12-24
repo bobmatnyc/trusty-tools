@@ -106,8 +106,12 @@ pub struct Config {
     pub zone_log: PathBuf,
     /// `<read_inbox>/ctx-cycle-alerts.jsonl`: failures `ctx-cycle.py` queues.
     pub ctx_cycle_alerts: PathBuf,
-    /// `<read_inbox>/selftest-state.json`: `runtime_selftest.py`'s result.
+    /// `<read_inbox>/selftest-state.json`: the runtime self-test's result.
     pub selftest_state: PathBuf,
+    /// `ARCHITECT_SELFTEST_CANARY_ROOT`: the directory the self-test's canary
+    /// may write in. No default: unset or empty, the self-test step does not
+    /// start (#13850, `steps::selftest_step`).
+    pub selftest_canary_root: Option<PathBuf>,
     /// `ARCHITECT_PYTHON`, else `python3`: runs the prototype's scripts.
     pub python: String,
     /// The script-step switches set to `off` (`steps::scripts::OFF_SWITCHES`).
@@ -257,6 +261,10 @@ impl Config {
             ),
             ctx_cycle_alerts: read_inbox.join("ctx-cycle-alerts.jsonl"),
             selftest_state: read_inbox.join("selftest-state.json"),
+            // #13850: required, never defaulted; see `steps::selftest_step`.
+            selftest_canary_root: get(super::steps::selftest_step::CANARY_ROOT_VAR)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from),
             read_inbox,
             triage_rules: path("TRIAGE_RULES", root.join("local/triage-rules.json")),
             // #12301: fleet-poll.py's `os.environ.get("TRIAGE_LOG") or TRIAGE`.
@@ -349,6 +357,19 @@ impl Config {
     /// `<inbox>/poll-state.json`: dedup and sensor state across cycles.
     pub fn state(&self) -> PathBuf {
         self.out_dir().join("poll-state.json")
+    }
+
+    /// `<inbox>/script-clocks.json`: the script steps' last starts, shared by
+    /// `--once` processes. Its own file, because the Python poller shares
+    /// `poll-state.json` (#12301).
+    pub fn script_clocks(&self) -> PathBuf {
+        self.out_dir().join("script-clocks.json")
+    }
+
+    /// `<inbox>/script-runs`: each timed script's last exit status and stderr
+    /// (#13847).
+    pub fn script_runs(&self) -> PathBuf {
+        self.out_dir().join("script-runs")
     }
 
     /// The state file a run reads: [`Config::dry_run_state`] in a dry run

@@ -20,6 +20,7 @@ use crate::hooks::HookError;
 use crate::pyjson_load::{PyValue, loads};
 use crate::pystr::strip;
 use crate::pyval::{get, has, is_str, truthy, type_name};
+use crate::secondary::sender;
 
 const REMINDER_OPEN: &str = "<system-reminder>";
 const REMINDER_CLOSE: &str = "</system-reminder>";
@@ -195,7 +196,14 @@ pub(crate) fn prompt_text(rec: &PyValue) -> Result<String, String> {
 /// [`HookError::Read`], [`HookError::Encoding`], or [`HookError::Record`]
 /// where [`prompt_text`] raises.
 pub fn last_prompt(path: &Path) -> Result<String, HookError> {
-    let mut last = String::new();
+    last_turn(path).map(|(prompt, _)| prompt)
+}
+
+/// [`last_prompt`], and whether a hook context after it says the secondary
+/// guard brought it in (#13875).
+/// Test: `a_guarded_turn_is_recorded_as_no_owner_turn`.
+pub(crate) fn last_turn(path: &Path) -> Result<(String, bool), HookError> {
+    let (mut last, mut guarded) = (String::new(), false);
     for (i, line) in lines(path)?.iter().enumerate() {
         let Ok(rec) = loads(line) else {
             continue;
@@ -205,8 +213,12 @@ pub fn last_prompt(path: &Path) -> Result<String, HookError> {
         }
         let text = prompt_text(&rec).map_err(|m| record_err(path, i + 1, m))?;
         if !text.is_empty() {
-            last = text;
+            (last, guarded) = (text, false);
+        } else if line.contains("UserPromptSubmit")
+            && serde_json::from_str::<serde_json::Value>(line).is_ok_and(|v| sender::marks(&v))
+        {
+            guarded = true;
         }
     }
-    Ok(last)
+    Ok((last, guarded))
 }

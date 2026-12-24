@@ -7,7 +7,8 @@
 //! a rule after those exemptions would never see them.
 //!
 //! Two `PreToolUse` hooks may rewrite one Bash call: this one and `tm hook`'s
-//! output-compression rewrite (#1956). Claude Code runs them in parallel, so
+//! output-compression rewrite (#1956, opt-in via `TRUSTY_MPM_BASH_REWRITE`,
+//! off by default). Claude Code runs them in parallel, so
 //! for a heavy build BOTH emit [`decide_rewrite`]'s single answer —
 //! compression first, then the lease inserted inside it — and whichever
 //! response is applied, the command is the same.
@@ -110,7 +111,9 @@ fn wait_for_call(tool_input: Option<&Value>, config_wait: u64) -> Option<u64> {
 ///
 /// Why: see the module doc — the two hooks must agree byte for byte.
 /// What: [`LeaseRewrite::None`] when the original matches a `deny` Bash
-/// permission rule; otherwise [`rewrite_bash_command_unless_isolated`] when it
+/// permission rule; otherwise, when `compress` is set (the opt-in,
+/// `hook_bash_decision::bash_rewrite_enabled`),
+/// [`rewrite_bash_command_unless_isolated`] when it
 /// applies (never inside an isolation worktree, #7477), then
 /// [`rewrite_for_lease_with`] over the result, each lease carrying the
 /// directory a preceding `cd` meant ([`lease_prefix`], #8969), paired with the
@@ -124,8 +127,10 @@ pub(crate) fn decide_rewrite(
     command: &str,
     tool_input: Option<&Value>,
     cwd: &Path,
+    compress: bool,
 ) -> (LeaseRewrite, Option<RewriteDecision>) {
-    let lease = BuildLeaseConfig::load_default();
+    // #13887: config reads, off the text clock.
+    let lease = crate::commands::pm_guard_text_clock::outside(BuildLeaseConfig::load_default);
     let heavy = lease.effective_heavy_build_commands();
     let Some(permission) = rewrite_permission(command, cwd) else {
         return (LeaseRewrite::None, None);
@@ -135,13 +140,17 @@ pub(crate) fn decide_rewrite(
         prefix.push_str(&format!(" --wait-secs {wait}"));
     }
     // #7477: no compression wrap inside an isolation worktree; the lease stays.
-    let compressed = rewrite_bash_command_unless_isolated(command, Some(cwd));
+    let compressed = compress
+        .then(|| rewrite_bash_command_unless_isolated(command, Some(cwd)))
+        .flatten();
     let text = compressed.as_deref().unwrap_or(command);
     // #8969: each lease carries the directory its build's `cd` meant.
     let base = Some(cwd).filter(|c| c.is_absolute());
     let prefix_at = |at| lease_prefix(&prefix, text, at, base);
     // #11886: remote runners come from the per-install settings file only.
-    let runners = trusty_mpm::core::trusty_tools_config::load_remote_runners();
+    let runners = crate::commands::pm_guard_text_clock::outside(
+        trusty_mpm::core::trusty_tools_config::load_remote_runners,
+    );
     (
         rewrite_for_lease_with(text, &heavy, &runners, &prefix_at),
         permission,
@@ -199,6 +208,8 @@ pub(crate) fn rewrite_response(
 ///
 /// Test: `tests/tm_hook_pm_guard_build_lease.rs`.
 pub(crate) fn evaluate(tool_name: &str, tool_input: Option<&Value>, cwd: &Path) -> LeaseVerdict {
+    // #13887: the rule's text work counts on the deadline's text clock.
+    let _text = crate::commands::pm_guard_text_clock::stretch();
     if tool_name != "Bash" {
         return LeaseVerdict::None;
     }
@@ -208,7 +219,8 @@ pub(crate) fn evaluate(tool_name: &str, tool_input: Option<&Value>, cwd: &Path) 
     else {
         return LeaseVerdict::None;
     };
-    match decide_rewrite(command, tool_input, cwd) {
+    let compress = super::hook_bash_decision::bash_rewrite_enabled();
+    match decide_rewrite(command, tool_input, cwd, compress) {
         (LeaseRewrite::Rewrite(new), permission) => {
             LeaseVerdict::Rewrite(rewrite_response(tool_input, &new, permission))
         }
@@ -281,7 +293,10 @@ fn permission_rules(cwd: &Path) -> Rules {
     }
     let docs: Vec<Value> = files
         .iter()
-        .filter_map(|f| std::fs::read_to_string(f).ok())
+        // #13887: a disk read, off the text clock.
+        .filter_map(|f| {
+            crate::commands::pm_guard_text_clock::outside(|| std::fs::read_to_string(f)).ok()
+        })
         .filter_map(|raw| serde_json::from_str::<Value>(&raw).ok())
         .collect();
     let of_kind = |kind: &str| -> Vec<String> {
@@ -487,7 +502,8 @@ mod tests {
     #[test]
     fn a_compressible_heavy_build_is_compressed_and_leased() {
         let dir = cwd();
-        let (LeaseRewrite::Rewrite(out), _) = decide_rewrite("cargo test -p x", bg(), dir.path())
+        let (LeaseRewrite::Rewrite(out), _) =
+            decide_rewrite("cargo test -p x", bg(), dir.path(), true)
         else {
             panic!("a heavy build is rewritten");
         };
@@ -504,7 +520,8 @@ mod tests {
     #[test]
     fn an_isolation_worktree_build_is_leased_uncompressed() {
         let cwd = Path::new("/repo/.claude/worktrees/agent-a/crates/x");
-        let (LeaseRewrite::Rewrite(out), _) = decide_rewrite("cargo test -p x", bg(), cwd) else {
+        let (LeaseRewrite::Rewrite(out), _) = decide_rewrite("cargo test -p x", bg(), cwd, true)
+        else {
             panic!("a heavy build is leased in an isolation worktree too");
         };
         assert!(out.ends_with(" build-lease -- cargo test -p x"), "{out}");
@@ -545,7 +562,7 @@ mod tests {
         assert_eq!(wait_for_call(Some(&bg), 90), None);
         let dir = cwd();
         let (LeaseRewrite::Rewrite(out), _) =
-            decide_rewrite("cargo check", Some(&short), dir.path())
+            decide_rewrite("cargo check", Some(&short), dir.path(), true)
         else {
             panic!("rewritten");
         };
@@ -572,14 +589,14 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    decide_rewrite(denied, None, dir.path()),
+                    decide_rewrite(denied, None, dir.path(), true),
                     (LeaseRewrite::None, _)
                 ),
                 "{denied}"
             );
         }
         assert!(matches!(
-            decide_rewrite("cargo check", None, dir.path()),
+            decide_rewrite("cargo check", None, dir.path(), true),
             (LeaseRewrite::Rewrite(_), None)
         ));
         assert!(glob_match("cargo * --release", "cargo build --release"));
@@ -597,18 +614,19 @@ mod tests {
             r#"{"permissions":{"ask":["Bash(git push:*)"],"allow":["Bash(cargo test:*)","Bash(cargo check:*)"]}}"#,
         )
         .expect("settings");
-        let (rewrite, permission) = decide_rewrite("cargo test && git push", bg(), dir.path());
+        let (rewrite, permission) =
+            decide_rewrite("cargo test && git push", bg(), dir.path(), true);
         let LeaseRewrite::Rewrite(out) = rewrite else {
             panic!("an ask rule must not drop the lease: {rewrite:?}");
         };
         assert!(out.contains("build-lease -- cargo test"), "{out}");
         assert_eq!(permission, Some(RewriteDecision::Ask));
         assert_eq!(
-            decide_rewrite("cargo test -p x", None, dir.path()).1,
+            decide_rewrite("cargo test -p x", None, dir.path(), true).1,
             Some(RewriteDecision::Allow)
         );
         assert_eq!(
-            decide_rewrite("cargo test && rm -rf x", None, dir.path()).1,
+            decide_rewrite("cargo test && rm -rf x", None, dir.path(), true).1,
             None,
             "one unallowed segment: no allow"
         );
@@ -633,12 +651,12 @@ mod tests {
     fn assert_no_allow(commands: &[&str]) {
         let dir = allowing();
         assert_eq!(
-            decide_rewrite("cargo test -p x", bg(), dir.path()).1,
+            decide_rewrite("cargo test -p x", bg(), dir.path(), true).1,
             Some(RewriteDecision::Allow),
             "control: the plain build is allowed"
         );
         for command in commands {
-            let (rewrite, permission) = decide_rewrite(command, bg(), dir.path());
+            let (rewrite, permission) = decide_rewrite(command, bg(), dir.path(), true);
             assert!(
                 matches!(rewrite, LeaseRewrite::Rewrite(_)),
                 "{command:?} keeps its lease: {rewrite:?}"
@@ -716,7 +734,12 @@ mod tests {
         ]);
         // Not leased at all (the classifier skips it), and still no allow.
         let dir = allowing();
-        let prefixed = decide_rewrite("CARGO_TARGET_DIR=$(rm -rf ~) cargo test", bg(), dir.path());
+        let prefixed = decide_rewrite(
+            "CARGO_TARGET_DIR=$(rm -rf ~) cargo test",
+            bg(),
+            dir.path(),
+            true,
+        );
         assert_eq!(prefixed.1, None);
         assert!(hides_a_command("FOO=1 eval x"));
         assert!(!hides_a_command("cargo test -p x -- --exact"));
@@ -731,7 +754,7 @@ mod tests {
             "RUSTC_WRAPPER=sccache cargo test",
         ] {
             assert_eq!(
-                decide_rewrite(allowed, bg(), dir.path()).1,
+                decide_rewrite(allowed, bg(), dir.path(), true).1,
                 Some(RewriteDecision::Allow),
                 "{allowed}"
             );

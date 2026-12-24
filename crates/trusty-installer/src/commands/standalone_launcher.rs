@@ -13,7 +13,8 @@
 //! What: asks `cargo install --list` whether the standalone package owns the
 //! launcher, and when it does, runs the crate's install with `--force`
 //! through the guarded `trusty_common::update::perform_upgrade*_with_force`.
-//! tctl never runs `cargo uninstall`. Every other install is unchanged:
+//! No install runs `cargo uninstall`; only `tctl uninstall trusty-review`
+//! does, for its own crate (#13842). Every other install is unchanged:
 //! `cargo install <crate> --locked`, no `--force`.
 //!
 //! Test: `standalone_launcher_tests.rs`.

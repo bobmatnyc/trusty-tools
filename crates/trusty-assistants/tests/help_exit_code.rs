@@ -68,6 +68,7 @@ fn subcommand_help_exits_zero_and_prints_usage() {
         (&["config", "profile"], "ta config profile"),
         (&["config"], "ta config"),
         (&["list"], "ta list"),
+        (&["status"], "ta status [--all] [<instance>]"), // #13064
         (&["mcp-serve"], "ta mcp-serve"),
         (&["ask-daemon"], "ta ask-daemon <instance>"),
         // #12453: the stop and agenda verbs.

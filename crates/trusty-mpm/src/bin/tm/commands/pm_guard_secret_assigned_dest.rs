@@ -15,6 +15,7 @@
 
 use crate::commands::pm_guard_bash::assigned_write_readings;
 use crate::commands::pm_guard_secret_read::{Scan, denies_as_a_read_target, deny_reason};
+use crate::commands::pm_guard_work_budget::spend;
 
 /// The deny for a write destination an assigned variable resolves to a
 /// secret-bearing name; `None` when every reading is ordinary.
@@ -35,9 +36,11 @@ pub(crate) fn assigned_dest_secret_write(command: &str) -> Option<String> {
             ));
         }
     };
-    let hit = readings
-        .iter()
-        .find(|reading| denies_as_a_read_target(reading, Scan::Argv))?;
+    let hit = readings.iter().find(|reading| {
+        // Each reading is compared with every secret-name pattern.
+        spend(2_048 + 8 * reading.len());
+        denies_as_a_read_target(reading, Scan::Argv)
+    })?;
     Some(deny_reason(
         hit,
         "a write destination a variable assigned in the same command spells",

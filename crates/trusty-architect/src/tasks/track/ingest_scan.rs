@@ -284,7 +284,7 @@ pub fn scan_bytes(
     for line in data[..end].split(|b| *b == b'\n') {
         let is_a = find(line, b"\"role\":\"assistant\"").is_some();
         let has_task = find(line, b"Task:").is_some();
-        if !is_a && !(has_task && find(line, b"\"role\":\"user\"").is_some()) {
+        if !is_a && (!has_task || find(line, b"\"role\":\"user\"").is_none()) {
             continue;
         }
         let Some(ts) = rfind(line, b"\"timestamp\":\"")

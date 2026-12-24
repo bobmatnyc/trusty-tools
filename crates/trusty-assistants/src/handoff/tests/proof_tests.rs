@@ -418,7 +418,7 @@ async fn approve_with(
         tc: &tc,
         architect,
     };
-    approve(home, "k", clients, &gate.gate()).await
+    approve(home, None, "k", clients, &gate.gate()).await
 }
 
 /// Why: the proof rides on the `decided` line as an audit copy and verifies
@@ -428,7 +428,7 @@ async fn approve_with(
 #[tokio::test]
 async fn approve_records_a_verifiable_proof_on_the_decision() {
     let (_root, home) = home();
-    propose(&home, Target::Architect, Some("k"), BODY)
+    propose(&home, None, Target::Architect, Some("k"), BODY)
         .await
         .expect("propose");
     let (architect, gate) = (FakeArchitect::default(), TestGate::granted());
@@ -481,7 +481,7 @@ async fn a_refused_gate_records_and_sends_nothing() {
     ];
     for gate in gates {
         let (_root, home) = home();
-        propose(&home, Target::Architect, Some("k"), BODY)
+        propose(&home, None, Target::Architect, Some("k"), BODY)
             .await
             .expect("propose");
         let architect = FakeArchitect::default();
@@ -781,7 +781,7 @@ fn a_long_or_multi_line_request_says_what_is_not_shown() {
 #[tokio::test]
 async fn one_approval_checks_presence_exactly_once() {
     let (_root, home) = home();
-    propose(&home, Target::Architect, Some("k"), BODY)
+    propose(&home, None, Target::Architect, Some("k"), BODY)
         .await
         .expect("propose");
     let (architect, gate) = (FakeArchitect::default(), TestGate::granted());
@@ -800,7 +800,7 @@ async fn one_approval_checks_presence_exactly_once() {
 async fn a_replayed_or_decided_proposal_never_checks_presence() {
     let (_sent_root, sent_home) = home();
     let (_lost_root, lost_home) = home();
-    propose(&sent_home, Target::Architect, Some("k"), BODY)
+    propose(&sent_home, None, Target::Architect, Some("k"), BODY)
         .await
         .expect("propose");
     let architect = FakeArchitect::default();
@@ -815,7 +815,7 @@ async fn a_replayed_or_decided_proposal_never_checks_presence() {
     assert!(replay.asked().is_empty(), "{:?}", replay.asked());
     assert_eq!(architect.seen().len(), 1);
 
-    propose(&lost_home, Target::Architect, Some("k"), BODY)
+    propose(&lost_home, None, Target::Architect, Some("k"), BODY)
         .await
         .expect("propose");
     let path = Approvals::path_for(&lost_home);
@@ -846,7 +846,7 @@ async fn a_replayed_or_decided_proposal_never_checks_presence() {
 #[tokio::test]
 async fn a_retry_after_a_failed_send_checks_presence_again() {
     let (_root, home) = home();
-    propose(&home, Target::Architect, Some("k"), BODY)
+    propose(&home, None, Target::Architect, Some("k"), BODY)
         .await
         .expect("propose");
     let architect = FakeArchitect::default();
@@ -874,7 +874,7 @@ async fn a_stopped_instance_refuses_approve_before_any_prompt_or_write() {
     let (_pending_root, pending) = home();
     let (_sent_root, sent) = home();
     for home in [&pending, &sent] {
-        propose(home, Target::Architect, Some("k"), BODY)
+        propose(home, None, Target::Architect, Some("k"), BODY)
             .await
             .expect("propose");
     }

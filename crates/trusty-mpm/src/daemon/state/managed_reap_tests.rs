@@ -292,3 +292,100 @@ async fn reap_marks_a_targeted_kill_on_the_same_default_server_deliberate() {
         assert!(!after.is_auto_resumable());
     }
 }
+
+/// Store `identity` as `id`'s tmux server identity (#13883).
+async fn set_server(mgr: &SessionManager, id: &ManagedSessionId, identity: Option<String>) {
+    let mut record = mgr.get(id).await.expect("record");
+    record.tmux_server = identity;
+    mgr.store
+        .write()
+        .await
+        .upsert(record)
+        .await
+        .expect("seed server");
+}
+
+/// #13883 criteria 1 and 3: an empty default listing stops a record only when
+/// its server process is dead, and then within this one pass. Red on
+/// ebf70961a7, which stopped both on the empty listing alone.
+#[tokio::test]
+async fn the_reaper_holds_a_record_whose_server_process_lives_on_an_empty_listing_13883() {
+    let (_tmp, mgr, state, ids) = seeded(&[("alive", None), ("dead", None)]).await;
+    set_server(&mgr, &ids[0], Some(crate::test_support::live_tmux_server())).await;
+    set_server(&mgr, &ids[1], Some(crate::test_support::dead_tmux_server())).await;
+
+    state.reap_managed_against(&LiveSessions::default()).await;
+
+    let alive = mgr.get(&ids[0]).await.expect("alive");
+    assert_eq!(alive.state, ManagedSessionState::Active);
+    assert_eq!(alive.stop_cause, None);
+    let dead = mgr.get(&ids[1]).await.expect("dead");
+    assert_eq!(dead.state, ManagedSessionState::Stopped);
+    assert_eq!(dead.stop_cause, Some(StopCause::Unexpected));
+}
+
+/// #13883 criterion 2: the default server lists another identity than the
+/// record's, but the record's server process still runs, so the record is
+/// left alone. Red on ebf70961a7, which stopped it as lost (#10700).
+#[tokio::test]
+async fn the_reaper_holds_a_record_whose_server_process_lives_on_another_identity_13883() {
+    let (_tmp, mgr, state, ids) = seeded(&[("listed", None), ("missing", None)]).await;
+    let listed = mgr.get(&ids[0]).await.expect("listed").tmux_name;
+    set_server(&mgr, &ids[1], Some(crate::test_support::live_tmux_server())).await;
+    let live = LiveSessions {
+        default: HashSet::from([listed]),
+        default_server: Some("2:2".to_owned()),
+        ..LiveSessions::default()
+    };
+
+    state.reap_managed_against(&live).await;
+
+    let after = mgr.get(&ids[1]).await.expect("missing");
+    assert_eq!(after.state, ManagedSessionState::Active);
+    assert_eq!(after.stop_cause, None);
+}
+
+/// #13883 error arms (Fail-Open Check): no identity, an unreadable one and a
+/// pid that is no process are no proof the server died, so an empty listing
+/// leaves each record alone. Red on ebf70961a7, which stopped all three.
+#[tokio::test]
+async fn the_reaper_holds_a_record_with_no_proof_its_server_died_13883() {
+    let unproven = [None, Some("unreadable"), Some("0:1")];
+    let (_tmp, mgr, state, ids) = seeded(&[("none", None), ("text", None), ("zero", None)]).await;
+    for (id, identity) in ids.iter().zip(unproven) {
+        set_server(&mgr, id, identity.map(str::to_owned)).await;
+    }
+
+    state.reap_managed_against(&LiveSessions::default()).await;
+
+    for (id, identity) in ids.iter().zip(unproven) {
+        let after = mgr.get(id).await.expect("after");
+        assert_eq!(after.state, ManagedSessionState::Active, "{identity:?}");
+        assert_eq!(after.stop_cause, None, "{identity:?}");
+    }
+}
+
+/// #13883 criterion 3: a record with no server identity names no process to
+/// test, yet one created before the last host boot lost its server to the
+/// reboot, so an empty listing still stops it within one pass, while one
+/// created this boot waits.
+#[tokio::test]
+async fn the_reaper_stops_an_identityless_record_from_before_the_boot_13883() {
+    if crate::core::tmux_server::last_host_boot().is_none() {
+        return;
+    }
+    let (_tmp, mgr, state, ids) = seeded(&[("old", None), ("new", None)]).await;
+    let mut old = mgr.get(&ids[0]).await.expect("old");
+    old.tmux_server = None;
+    old.created_at = chrono::DateTime::from_timestamp(1, 0).expect("epoch");
+    mgr.store.write().await.upsert(old).await.expect("seed age");
+    set_server(&mgr, &ids[1], None).await;
+
+    state.reap_managed_against(&LiveSessions::default()).await;
+
+    let old = mgr.get(&ids[0]).await.expect("old");
+    assert_eq!(old.state, ManagedSessionState::Stopped);
+    assert_eq!(old.stop_cause, Some(StopCause::Unexpected));
+    let new = mgr.get(&ids[1]).await.expect("new");
+    assert_eq!(new.state, ManagedSessionState::Active);
+}

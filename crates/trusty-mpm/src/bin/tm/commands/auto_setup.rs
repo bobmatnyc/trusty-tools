@@ -6,7 +6,9 @@
 //! --locked` (run from a directory outside any workspace, ADR-0043), then
 //! registers it at user scope through the core calls `tm mcp add` uses
 //! (`mcp_config::build_stdio_entry` + `add_server`). An existing entry is never
-//! replaced. [`doctor_rows`] reports each server. Nothing here probes a macOS
+//! replaced. #13504: the `cargo install` runs only under [`CargoInstall::Allowed`]:
+//! `tm install --install-mcp-servers` or a launching `tm fleet init`.
+//! [`doctor_rows`] reports each server. Nothing here probes a macOS
 //! permission. #11587: on macOS [`sign_browser`] then runs `tctl sign
 //! trusty-browser`, which reads the signing identity from the Keychain.
 //! Test: `auto_setup_tests.rs`.
@@ -69,6 +71,41 @@ pub(crate) const SERVERS: [Server; 2] = [
     },
 ];
 
+/// #13504: whether a run may `cargo install` a missing published server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CargoInstall {
+    /// Install it (`tm install --install-mcp-servers`, a launching `tm fleet init`).
+    Allowed,
+    /// Never spawn cargo; holds why, named in the report line.
+    Skipped(&'static str),
+}
+
+impl CargoInstall {
+    /// `tm fleet init`'s choice: `--no-launch` (`launch` false) only lays out
+    /// the fleet, so it builds nothing.
+    /// Test: `fleet_init_runs_cargo_install_only_when_it_launches_13504`.
+    pub(crate) fn for_fleet_init(launch: bool) -> Self {
+        if launch {
+            Self::Allowed
+        } else {
+            Self::Skipped("--no-launch builds nothing")
+        }
+    }
+
+    /// `tm install`'s choice: `cargo install` only with [`OPT_IN_FLAG`].
+    /// Test: `tm_install_runs_cargo_install_only_with_the_flag_13504`.
+    pub(crate) fn for_install(opt_in: bool) -> Self {
+        if opt_in {
+            Self::Allowed
+        } else {
+            Self::Skipped("it is opt-in")
+        }
+    }
+}
+
+/// #13504: the `tm install` flag that asks for a `cargo install`.
+pub(crate) const OPT_IN_FLAG: &str = "--install-mcp-servers";
+
 /// The paths and tools one run uses; tests point every field at a temp dir.
 #[derive(Debug, Clone)]
 pub(crate) struct Env {
@@ -87,6 +124,8 @@ pub(crate) struct Env {
     pub install_cwd: PathBuf,
     /// #11587: the `tctl` that signs trusty-browser, or `None` when none is found.
     pub tctl: Option<PathBuf>,
+    /// #13504: whether a missing published server may be `cargo install`ed.
+    pub cargo_install: CargoInstall,
 }
 
 impl Env {
@@ -116,6 +155,7 @@ impl Env {
             config_dir: trusty_mpm::core::trusty_tools_config::managed_claude_config_dir()?,
             install_cwd: std::env::temp_dir(),
             cargo_bin,
+            cargo_install: CargoInstall::Allowed,
         })
     }
 }
@@ -187,10 +227,12 @@ pub(crate) fn ensure(env: &Env) -> Vec<Outcome> {
 /// <cargo_home>`. It is polled against `install_timeout`; on expiry it is
 /// killed and reaped. A missing cargo, a spawn error, a timeout, a non-zero
 /// exit, or an exit 0 that left no binary is `Missing`. #11909: an absent
-/// unpublished server is `Missing` without spawning cargo.
+/// unpublished server is `Missing` without spawning cargo. #13504: so is
+/// any server under [`CargoInstall::Skipped`].
 /// Test: `cargo_install_failure_is_reported`, `fake_cargo_install_then_register`,
 /// `a_hung_cargo_install_is_killed_at_the_deadline`,
-/// `install_never_runs_cargo_for_an_unpublished_server`.
+/// `install_never_runs_cargo_for_an_unpublished_server`,
+/// `fleet_init_runs_cargo_install_only_when_it_launches_13504`.
 fn ensure_binary(env: &Env, s: &Server) -> Install {
     let path = env.cargo_bin.join(s.bin);
     if path.is_file() {
@@ -199,6 +241,12 @@ fn ensure_binary(env: &Env, s: &Server) -> Install {
     // #11909: never `cargo install` a crate crates.io does not have.
     if !s.published {
         return Install::Missing(UNPUBLISHED_HOWTO.into());
+    }
+    // #13504: an install that was not asked for never runs, and says so.
+    if let CargoInstall::Skipped(why) = env.cargo_install {
+        return Install::Missing(format!(
+            "cargo install not run ({why}); `tm install {OPT_IN_FLAG}` installs it"
+        ));
     }
     let Some(cargo) = &env.cargo else {
         return Install::Missing("no `cargo` on PATH".into());
@@ -340,17 +388,19 @@ pub(crate) fn report_lines(outcomes: &[Outcome]) -> Vec<String> {
 ///
 /// Why: G0b; a server failure is printed, never returned, so it aborts
 /// nothing. #11587: a failed trusty-browser sign is returned, so the command
-/// exits non-zero (code-critic on PR #12137: it exited 0).
+/// exits non-zero (code-critic on PR #12137: it exited 0). #13504:
+/// `cargo_install` is the caller's [`CargoInstall`] choice.
 /// Test: [`run_with`].
-pub(crate) fn run_and_print() -> anyhow::Result<()> {
+pub(crate) fn run_and_print(cargo_install: CargoInstall) -> anyhow::Result<()> {
     if std::env::var_os(SKIP_ENV).is_some() {
         return Ok(());
     }
     println!("Setting up trusty-browser and trusty-computer MCP servers");
-    let Some(env) = Env::live() else {
+    let Some(mut env) = Env::live() else {
         println!("  skipped: no home directory");
         return Ok(());
     };
+    env.cargo_install = cargo_install;
     // #11587: codesign and the Keychain are macOS-only.
     run_with(&env, cfg!(target_os = "macos"))
 }

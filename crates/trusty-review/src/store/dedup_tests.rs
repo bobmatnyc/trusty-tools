@@ -28,7 +28,9 @@ const CHILD_HOLD_ENV: &str = "TRUSTY_REVIEW_TEST_HOLD_DEDUP";
 /// accepts one; otherwise the platform default temp dir (macOS has no
 /// `/dev/shm`). redb's advisory file lock behaves the same on tmpfs.
 /// Test: `concurrent_threads_claim_exactly_once`,
-/// `async_claim_runs_off_the_runtime_worker`.
+/// `async_claim_runs_off_the_runtime_worker`,
+/// `cross_process_holder_serialises_rather_than_locking_out`,
+/// `concurrent_recovery_waits_and_adopts_the_winners_database`.
 fn lock_race_tempdir() -> tempfile::TempDir {
     let shm = std::path::Path::new("/dev/shm");
     if shm.is_dir()
@@ -395,7 +397,8 @@ fn dedup_lock_holder_child() {
 /// its lifetime, so the child never acquires it and never writes its sentinel.
 #[test]
 fn cross_process_holder_serialises_rather_than_locking_out() {
-    let dir = tempfile::tempdir().unwrap();
+    // #13709: tmpfs, so the child's open/close fsync cannot outlast the 2 s wait.
+    let dir = lock_race_tempdir();
     let path = dir.path().join("dedup.redb");
     let store = DedupStore::open(&path).expect("open");
     let sentinel = PathBuf::from(format!("{}.held", path.display()));
@@ -466,7 +469,8 @@ fn concurrent_recovery_waits_and_adopts_the_winners_database() {
     /// Slack below `HOLD` that still proves the recoverer waited.
     const MIN_WAIT: Duration = Duration::from_millis(120);
 
-    let dir = tempfile::tempdir().unwrap();
+    // #13709: tmpfs, so the winner's rebuild fsyncs cannot outlast the loser's wait.
+    let dir = lock_race_tempdir();
     let path = dir.path().join("dedup.redb");
     let lock_path =
         crate::store::dedup_open::sibling(&path, crate::store::dedup_open::RECOVERY_LOCK_SUFFIX);

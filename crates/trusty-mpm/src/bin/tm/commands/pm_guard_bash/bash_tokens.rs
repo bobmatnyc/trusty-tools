@@ -90,6 +90,7 @@ impl TokenizeError {
 /// `operator_split_cuts_each_redirect_class`,
 /// `operator_split_cuts_control_operators`.
 pub(crate) fn tokenize(segment: &str) -> Result<Vec<String>, TokenizeError> {
+    crate::commands::pm_guard_work_budget::spend(segment.len());
     // #11262: cut glued operators before any rule reads a word.
     let split =
         operator_split::split_operators(segment).map_err(|_| TokenizeError::AmbiguousOperators)?;

@@ -1,18 +1,14 @@
 //! #12301 wire-3: one failed ledger step never stops the others.
 //!
 //! A live cycle over a tempdir root whose Intent Ledger `state.json` is
-//! corrupt (bad shape) and whose share queue holds one request. A fake
-//! runner answers `fleet-poll-ledger.py` for the Python steps with one
-//! `dream` alert. The cycle must finish, keep the share alert and the Python
-//! step's alert, raise one `ledger_shim` failing alert naming `reminder`, and
-//! leave the corrupt ledger as it was. This file uses only API the base
-//! (`af099ea0bd`) has, so it builds there: at the base the shim is the only
-//! ledger step, so there is no `share_request` alert and no `reminder`
-//! failing alert, and `failed_rust_step_alerts_and_the_cycle_goes_on` fails.
+//! corrupt (bad shape) and whose share queue holds one request. The cycle must
+//! finish, keep the share alert, run the steps after the failed one (the
+//! factory step stamps its check, the dream raises its alert), raise one
+//! `ledger_shim` failing alert naming `reminder`, and leave the corrupt ledger
+//! as it was.
 
 mod cycle_support;
 
-use std::cell::RefCell;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -23,31 +19,20 @@ use trusty_architect::FakeClock;
 use trusty_architect::poller::steps::scripts::{ChildOutput, ScriptSteps, Subprocess};
 use trusty_architect::poller::{PollSession, Runner, load_state};
 
-const OK_OUT: &str = r#"{"alerts": [{"ts": "2026-12-01T12:00:00Z", "session": "", "pane": "", "kind": "dream", "fingerprint": "dream|2026-12-01", "detail": "d", "display": "[dashboard]: dream pass due"}], "state": {"dream": {"last": "2026-12-01"}}}"#;
+/// 2026-12-01T12:00:00Z.
+const NOW: f64 = 1_796_126_400.0;
 
-/// Answers the ledger script with [`OK_OUT`]; counts its runs.
-#[derive(Default)]
-struct FakeShim {
-    shim_runs: RefCell<usize>,
-}
+/// Every child exits 0 with no output.
+struct Quiet;
 
-impl Subprocess for FakeShim {
+impl Subprocess for Quiet {
     fn spawn_detached(&self, _: &[String], _: Option<&Path>) -> io::Result<u32> {
         Ok(1)
     }
-    fn output(&self, argv: &[String], _: Duration) -> io::Result<ChildOutput> {
-        let shim = argv.iter().any(|a| a.ends_with("fleet-poll-ledger.py"));
-        if shim {
-            *self.shim_runs.borrow_mut() += 1;
-        }
+    fn output(&self, _: &[String], _: Duration) -> io::Result<ChildOutput> {
         Ok(ChildOutput {
             code: Some(0),
-            stdout: if shim {
-                OK_OUT.to_owned()
-            } else {
-                String::new()
-            },
-            stderr: String::new(),
+            ..ChildOutput::default()
         })
     }
 }
@@ -56,8 +41,9 @@ impl Subprocess for FakeShim {
 fn failed_rust_step_alerts_and_the_cycle_goes_on() -> TestResult {
     let env = Env::new(&[])?;
     let root = env.root();
-    fs::create_dir_all(root.join("scripts"))?;
-    fs::write(root.join("scripts/fleet-poll-ledger.py"), "")?;
+    let meta = root.join("local/owner-queue/meta");
+    fs::create_dir_all(&meta)?;
+    fs::write(meta.join("settings.json"), r#"{"version": 1, "tz": "UTC"}"#)?;
     let queue = "{\"id\": \"sr-1\", \"target\": \"slack\", \"mb_id\": \"MB0001\", \
                  \"title\": \"First brief\", \"status\": \"queued\"}\n";
     fs::write(env.config.inbox.join("share-requests.jsonl"), queue)?;
@@ -67,14 +53,13 @@ fn failed_rust_step_alerts_and_the_cycle_goes_on() -> TestResult {
     fs::write(il.join("state.json"), corrupt)?;
 
     let tmux = fleet(&[("tm-a", "%2", "claude")], &screen(10));
-    let clock = FakeClock::new(1_796_126_400.0);
-    let fake = FakeShim::default();
-    let steps = ScriptSteps::new(&fake, &env.config);
+    let clock = FakeClock::new(NOW);
+    let steps = ScriptSteps::new(&Quiet, &env.config);
     let runner = Runner {
         steps: Some(&steps),
         ..env.runner(&tmux, &clock, &QuietHost)
     };
-    let (mut session, _) = PollSession::load(&env.config, false, 1_796_126_400.0);
+    let (mut session, _) = PollSession::load(&env.config, false, NOW);
     let summary = runner.run_once(&mut session)?;
     let has = |kind: &str, fp: &str| {
         summary
@@ -109,7 +94,9 @@ fn failed_rust_step_alerts_and_the_cycle_goes_on() -> TestResult {
         !il.join("log.jsonl").exists(),
         "the failed step wrote nothing"
     );
-    assert_eq!(*fake.shim_runs.borrow(), 1, "the Python steps still ran");
+    let stamp = fs::read_to_string(env.config.inbox.join("factory-check.json"))?;
+    let stamp: serde_json::Value = serde_json::from_str(&stamp)?;
+    assert_eq!(stamp["ts"], NOW, "the steps after it still ran");
     let (state, err) = load_state(&env.state_path());
     assert!(err.is_none(), "{err:?}");
     assert_eq!(

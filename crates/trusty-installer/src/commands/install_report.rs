@@ -50,7 +50,8 @@ use crate::output::render_json;
 /// version will not take effect" condition, never silently swallowed into a
 /// reported success. `required` (graceful-degrade, demo-critical fix) mirrors
 /// `StableMember::required`: an OPTIONAL member's failure is reported here
-/// (`ok: false`) but never flips [`InstallReport::all_ok`] / the exit code.
+/// (`ok: false`) but never flips [`InstallReport::all_ok`] / the exit code;
+/// its `service_ok: false` does (#13675).
 /// Test: `tests::report_serialises`, `tests::report_all_ok_reflects_service_failure`,
 /// `tests::report_all_ok_reflects_shadow_failure`,
 /// `tests::report_all_ok_ignores_optional_failure`.
@@ -247,13 +248,19 @@ impl InstallReport {
     /// letting an optional member's tampered artifact exit 0 would leave the
     /// signal unreported.
     ///
+    /// #13675: `service_ok` is folded in the same way across every non-soft
+    /// member. An optional member that installed but whose service step left
+    /// the service on the old binary (the trusty-browser broker) is not
+    /// "did not install"; `tctl upgrade` exits 2 for it, and so does this.
+    ///
     /// Test: `tests::report_all_ok`, `tests::report_all_ok_reflects_service_failure`,
     /// `tests::report_all_ok_reflects_shadow_failure`,
     /// `tests::report_all_ok_ignores_optional_failure`,
     /// `tests::all_optional_selection_does_not_fail_open`,
     /// `tests::lone_optional_installer_failure_exits_nonzero`,
     /// `tests::empty_report_is_not_all_ok`,
-    /// `tests::report_all_ok_reflects_an_optional_members_checksum_mismatch`.
+    /// `tests::report_all_ok_reflects_an_optional_members_checksum_mismatch`,
+    /// `tests::an_optional_browser_left_on_the_old_binary_fails_the_install_13675`.
     pub(super) fn build(members: Vec<InstallOutcome>) -> Self {
         let all_ok = !members.is_empty()
             // #10042: a producer's soft bus never gates the run.
@@ -264,7 +271,10 @@ impl InstallReport {
                 |m| m.ok && m.service_ok && m.shadow_ok,
             )
             // #12262, #12278: an unusable release fails the run too.
-            && members.iter().all(|m| m.integrity_ok && m.release_ok);
+            && members.iter().all(|m| m.integrity_ok && m.release_ok)
+            // #13675: so does a service step that left a member's service on
+            // the old binary, optional or not, as `tctl upgrade` exits 2 for it.
+            && members.iter().all(|m| m.soft || m.service_ok);
         Self {
             command: "install",
             members,
@@ -707,7 +717,8 @@ pub(super) struct SummaryLines {
 /// # Postconditions
 /// - Over a non-empty selection, `errors` is empty iff every gating member
 ///   installed, bootstrapped and is unshadowed AND every member passed
-///   verification — the same verdict [`InstallReport::all_ok`] reaches before
+///   verification AND (#13675) every non-soft member's service step held —
+///   the same verdict [`InstallReport::all_ok`] reaches before
 ///   the verify tail folds in. `build(vec![])` is the one deliberate exception:
 ///   no member can fail, so `errors` is empty while `all_ok` is `false`
 ///   ("installed nothing" is not a success).
@@ -716,7 +727,8 @@ pub(super) struct SummaryLines {
 /// Test: `tests::summary_lines_match_the_gating_set`,
 /// `tests::all_optional_failure_summary_does_not_read_as_success`,
 /// `tests::summary_errors_agree_with_all_ok_across_selection_shapes`,
-/// `tests::an_optional_members_checksum_mismatch_is_never_summarised_as_skipped`.
+/// `tests::an_optional_members_checksum_mismatch_is_never_summarised_as_skipped`,
+/// `tests::an_optional_browser_left_on_the_old_binary_fails_the_install_13675`.
 pub(super) fn summary_lines(report: &InstallReport) -> SummaryLines {
     // #5806: read the partition, never re-derive it — `build` above folds
     // `required_gate` over the same split, and the two channels drifting apart
@@ -770,6 +782,15 @@ pub(super) fn summary_lines(report: &InstallReport) -> SummaryLines {
             .iter()
             .filter(|m| !m.integrity_ok || !m.release_ok)
             .map(|m| format!("{}: {}", m.member, m.detail)),
+    );
+    // #13675: `build` fails the run for a non-gating, non-soft member's
+    // failed service step, so the footer names it.
+    errors.extend(
+        split
+            .non_gating
+            .iter()
+            .filter(|m| !m.soft && !m.service_ok)
+            .map(|m| format!("{}: {}", m.member, m.service_detail)),
     );
 
     // #9396: the content step gates the exit code, so the footer names it.
@@ -825,7 +846,8 @@ pub(super) fn summary_lines(report: &InstallReport) -> SummaryLines {
         skipped: split
             .non_gating
             .iter()
-            .filter(|m| !m.ok && m.integrity_ok && m.release_ok)
+            // #13675: a failed service step is an error above, never a skip.
+            .filter(|m| !m.ok && m.integrity_ok && m.release_ok && (m.soft || m.service_ok))
             .map(|m| {
                 // #10042: a soft member was never asked for.
                 if m.soft {

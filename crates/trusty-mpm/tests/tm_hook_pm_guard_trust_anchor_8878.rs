@@ -81,16 +81,19 @@ impl Fixture {
 
 /// Run the guard with raw `stdin`, the named env pairs, and `stamp`.
 pub(crate) fn run(fx: &Fixture, stdin: &str, env: &[(&str, &str)], stamp: Option<&str>) -> String {
+    finish(spawn(fx, env, stamp), stdin)
+}
+
+/// Spawn the guard with piped stdio, the named env pairs, and `stamp`.
+fn spawn(fx: &Fixture, env: &[(&str, &str)], stamp: Option<&str>) -> Child {
     let mut cmd = common::tm_command_in(&fx.home);
     cmd.args(["--url", "http://127.0.0.1:1", "hook", "--pm-guard"]);
     guard_env(fx, &mut cmd, env, stamp);
-    let child = cmd
-        .stdin(Stdio::piped())
+    cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("spawn `tm hook --pm-guard`");
-    finish(child, stdin)
+        .expect("spawn `tm hook --pm-guard`")
 }
 
 /// The hook's environment: the project, `stamp`, and `env` over no bypass.
@@ -239,12 +242,22 @@ fn the_floor_denies_an_anchor_write_under_each_bypass() {
 }
 
 #[test]
-fn an_unreadable_payload_denies_under_each_bypass() {
+fn an_unreadable_payload_ignores_each_bypass_architect_denies_pm_logs() {
     let fx = Fixture::new();
     for bypass in BYPASSES.into_iter().flatten() {
         for stdin in ["", "not json", "[1]"] {
-            let out = run(&fx, stdin, &[bypass], None);
+            // #13758: no bypass lifts the Architect's refusal of GP-001 input.
+            let out = run(&fx, stdin, &[bypass], Some("architect"));
             assert!(out.contains("\"deny\""), "{bypass:?} {stdin:?}: {out}");
+            // #13758: nor the PM session's log line, which its allow needs.
+            let out = output(spawn(&fx, &[bypass], Some("pm")), stdin);
+            assert!(out.status.success(), "PM {bypass:?} {stdin:?}: {out:?}");
+            assert!(out.stdout.is_empty(), "PM {bypass:?} {stdin:?}: {out:?}");
+            let log = String::from_utf8_lossy(&out.stderr);
+            let lines = log
+                .lines()
+                .filter(|l| l.contains("GP-001") && l.contains("the call runs"));
+            assert_eq!(lines.count(), 1, "PM {bypass:?} {stdin:?}: {log}");
         }
     }
 }

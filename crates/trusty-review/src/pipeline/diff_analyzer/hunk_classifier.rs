@@ -194,6 +194,7 @@ impl HunkClassifier {
             temperature: 0.0,
             max_tokens: 1024,
             response_schema: None,
+            reasoning: None,
         };
 
         match self.provider.complete(req).await {

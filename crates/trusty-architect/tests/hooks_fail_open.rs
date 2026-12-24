@@ -43,6 +43,7 @@ fn stop_with(
         cwd: dir,
         owner_name: owner,
         footer,
+        cycle: None,
     };
     run(stdin.as_bytes(), &ctx)
 }
@@ -114,6 +115,7 @@ fn every_error_arm_prints_nothing_and_exits_zero() {
             cwd: d,
             owner_name: "Ann",
             footer: &footer,
+            cycle: None,
         };
         let e = assert_fail_open(&run(&stdin, &ctx), name);
         assert!(want(&e), "{name}: {e:?}");
@@ -319,6 +321,7 @@ fn footer_line_error_fails_open_without_output() {
                 cwd: d,
                 owner_name: "Ann",
                 footer: &footer,
+                cycle: None,
             };
             let out = run(payload(path).as_bytes(), &ctx);
             if want_ok {
@@ -582,7 +585,8 @@ fn pending_output_error_arms() {
     let src = Quiet(Ok("[]".into()), Default::default(), None);
     let out = prun(b"\xff not json", &src, &ctx);
     assert!(
-        out.error.is_none() && out.stdout.contains("TECHNICAL LEVEL: pm"),
+        // #12291: the bundled label.
+        out.error.is_none() && out.stdout.contains("TECH LEVEL: pm"),
         "{out:?}"
     );
     let src = Quiet(Ok("[]".into()), Default::default(), None);

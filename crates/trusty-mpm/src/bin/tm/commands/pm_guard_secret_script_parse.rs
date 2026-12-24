@@ -110,7 +110,9 @@ pub(super) fn script_units(src: &str) -> Result<Vec<Unit>, ParseFailure> {
 /// Test: `a_computed_command_word_refusal_names_the_rewrite_10567`.
 pub(super) fn script_units_naming(src: &str) -> Result<Vec<Unit>, (ParseFailure, Option<String>)> {
     let mut out = Out::default();
-    let read = parse_into(src, 0, 0, false, &mut out);
+    // Reads only `src`, and frees the parser's memory, inside the stretch.
+    let read =
+        crate::commands::pm_guard_text_clock::reading(|| parse_into(src, 0, 0, false, &mut out));
     #[cfg(test)]
     if read.is_err() && FAIL_OPEN.with(std::cell::Cell::get) {
         return Ok(out.units);
@@ -146,7 +148,7 @@ fn parse_into(
     if FORCE_NO_TREE.with(std::cell::Cell::get) {
         return Err(ParseFailure::NoTree);
     }
-    let tree = parser.parse(src, None).ok_or(ParseFailure::NoTree)?;
+    let tree = bounded_tree(&mut parser, src).ok_or(ParseFailure::NoTree)?;
     let root = tree.root_node();
     // #10567: an ERROR or MISSING node anywhere means bash may read it otherwise.
     if root.has_error() {
@@ -164,6 +166,63 @@ fn parse_into(
     };
     names(root, &mut ctx, 0)?;
     visit(root, &mut ctx, depth, 0)
+}
+
+/// The tree of `src`, or `None` without one.
+///
+/// What: the parser reports every hundred steps, and each report is charged to
+/// the call's work budget, at [`PARSE_REPORT`] or the processor time since the
+/// report before it, whichever is more. A step of the parser's error recovery
+/// reads every token since the error, and no report says how many. The parser's
+/// frames may not be unwound, so a spent budget stops the parse and unwinds
+/// from here.
+/// Test: `each_rule_whose_work_can_outgrow_its_command_is_charged`.
+fn bounded_tree(parser: &mut Parser, src: &str) -> Option<tree_sitter::Tree> {
+    let mut last = thread_cpu_nanos();
+    let mut report = |_: &tree_sitter::ParseState| {
+        let now = thread_cpu_nanos();
+        let units = now.saturating_sub(last) / NANOS_PER_UNIT;
+        last = now;
+        let units = usize::try_from(units).unwrap_or(usize::MAX);
+        if crate::commands::pm_guard_work_budget::try_spend(units.max(PARSE_REPORT)) {
+            std::ops::ControlFlow::Continue(())
+        } else {
+            std::ops::ControlFlow::Break(())
+        }
+    };
+    let options = tree_sitter::ParseOptions::new().progress_callback(&mut report);
+    let bytes = src.as_bytes();
+    let tree = parser.parse_with_options(
+        &mut |at, _| &bytes[at.min(bytes.len())..],
+        None,
+        Some(options),
+    );
+    crate::commands::pm_guard_work_budget::spend(src.len());
+    tree
+}
+
+/// The fewest units one progress report of the parser costs.
+const PARSE_REPORT: usize = 1_024;
+
+/// The processor time one unit stands for: a release build reads 100 to 400
+/// million units in a second. A debug build's parser is many times slower, and
+/// no deadline holds there (`pm_guard_refusal::watchdog_enabled`).
+const NANOS_PER_UNIT: u64 = if cfg!(debug_assertions) { 100 } else { 4 };
+
+/// The processor time this thread has used, which the load of the host does
+/// not change; 0 when the system does not tell it.
+fn thread_cpu_nanos() -> u64 {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `time` is a valid, writable `timespec` for the whole call.
+    let read = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) };
+    if read != 0 {
+        return 0;
+    }
+    let (secs, nanos) = (time.tv_sec as u64, time.tv_nsec as u64);
+    secs.saturating_mul(1_000_000_000).saturating_add(nanos)
 }
 
 struct Ctx<'a, 'o> {

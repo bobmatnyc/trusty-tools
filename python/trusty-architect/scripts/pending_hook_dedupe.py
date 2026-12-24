@@ -120,6 +120,23 @@ def turn_speaker(state_path, session, d):
     return who or None
 
 
+GUARDED_LINE = ("GUARDED TURN: a secondary user's request is staged for this prompt (pending.json in the users directory), "
+                "so it does not count as the owner's.")
+
+
+def request_staged():
+    """#13875: True when the secondary guard has a request staged for this prompt (`pending.json`), or that cannot be
+    ruled out. The guard names the sender only in the context it adds, so the prompt alone reads as the owner's."""
+    users = os.environ.get("SECONDARY_USERS_DIR") or os.path.join(ROOT, "local", "users")
+    try:
+        os.lstat(os.path.join(users, "pending.json"))
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
 def owner_prompt(d):
     """True for a UserPromptSubmit turn the owner typed: not a poller wake ("[poll "), a task notification ("<"), a
     slash command (self-clear, resume) or a secondary user's message ("[SECONDARY USER ", #11064). The voice relay
@@ -189,12 +206,14 @@ def owner_turn_text(d):
     return None if NOT_OWNER_TURN.match(p) else p
 
 
-def record_owner_turn(d, now=None):
+def record_owner_turn(d, now=None, staged=None):
     """#10780: append the owner's prompt to the owner-turn record; never raises (a write error goes to stderr).
+    `staged` (request_staged()): the prompt is a secondary user's, so nothing is recorded (#13875).
 
     Test: tests/test_pending_answers_hook.py
     """
-    text = owner_turn_text(d)
+    staged = request_staged() if staged is None else staged
+    text = None if staged else owner_turn_text(d)
     if text is None:
         return
     path = owner_turns_path()
@@ -228,6 +247,9 @@ def build_output(d, now=None):
     if not isinstance(d, dict) or d.get("agent_id"):
         return None
     parts = []
+    staged = request_staged()   # #13875: read once, before the guard's own hook can promote the request
+    if staged and owner_prompt(d):
+        parts.append(GUARDED_LINE)
     import owner_answers
     try:
         import user_state
@@ -235,11 +257,11 @@ def build_output(d, now=None):
         user_state = None
     try:
         qroot = os.path.join(ROOT, "local", "owner-queue")
-        record_owner_turn(d, now)   # #10780: whether or not user_state is installed; owner turns only
+        record_owner_turn(d, now, staged)   # #10780: whether or not user_state is installed; owner turns only
         try:  # a signal write must never block a tool call or hide the state line
             if user_state is None:
                 raise LookupError("user_state not installed")
-            if owner_prompt(d):
+            if owner_prompt(d) and not staged:
                 user_state.record_signal(qroot, f"turn in {os.environ.get('ARCHITECT_SESSION') or 'tm-architect'}", now)
             user_state.sync_signal(qroot, now)
         except LookupError:

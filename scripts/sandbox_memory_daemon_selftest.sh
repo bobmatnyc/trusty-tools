@@ -14,6 +14,9 @@
 #                    TRUSTY_DATA_DIR_OVERRIDE, TRUSTY_SANDBOX and RUST_LOG; no
 #                    fake secret value reaches the stub or the output
 #     rust-log       RUST_LOG passes through when exported and is absent when not
+#     rulings-knob   (#13551) TRUSTY_MEMORY_RULINGS_PALACES reaches the stub when
+#                    exported (dry run and stubbed run), alongside the base env
+#                    and RUST_LOG and nothing else; absent when not exported
 #     argv           argv is `<dir>/bin/trusty-memory serve --foreground`, the
 #                    data-dir override is <dir>/data, the cwd is <dir>/home
 #     envlocal-red   a --dir under an ancestor `.env.local`, and a
@@ -21,6 +24,9 @@
 #     envlocal-green the same layout without the file starts the stub
 #     stop-owned     `--stop DIR` ends a stubbed daemon started by the launcher,
 #                    removes sandbox.pid, and the launcher exits
+#     stop-no-false-error (#13893) a `--stop` during start-up prints no
+#                    "exited before binding"; a daemon that dies on its own
+#                    (exit 3) still prints it and the launcher exits 3
 #     second-launcher a second start on a live sandbox refuses non-zero; the
 #                    first daemon survives with sandbox.pid unchanged, then stops
 #     stop-decoy     `--stop DIR` refuses a recorded pid whose argv lacks DIR and
@@ -67,6 +73,7 @@ STUB="$TMP_ROOT/stub-tmem"
 cat > "$STUB" <<'STUB_EOF'
 #!/bin/sh
 env | cut -d= -f1 | sort > "$HOME/stub-env-names"
+env | cut -d= -f1 | sort > "${0%/*}/stub-env-names-bin"
 printf '%s\n' "$0" > "$HOME/stub-argv0"
 printf '%s\n' "$@" > "$HOME/stub-args"
 pwd -P > "$HOME/stub-pwd"
@@ -85,7 +92,7 @@ chmod +x "$HOLD"
 # The launcher, run from a cleared environment carrying fake secrets, RUST_LOG
 # and a lookalike name. A 1 s socket wait keeps stubbed runs fast.
 run_launcher() {
-  env -i PATH="$PATH" RUST_LOG=warn SANDBOX_SOCKET_WAIT_SECS=1 \
+  env -i PATH="$PATH" RUST_LOG=warn SANDBOX_SOCKET_WAIT_SECS=1 ${EXTRA_ENV:+"$EXTRA_ENV"} \
     GITHUB_TOKEN="$FAKE_TOKEN" OPENROUTER_API_KEY="$FAKE_KEY" ANTHROPIC_API_KEY="$FAKE_KEY" \
     SLACK_BOT_TOKEN="$FAKE_TOKEN" TELEGRAM_BOT_TOKEN="$FAKE_TOKEN" \
     SELFTEST_SECRET_KEY="$FAKE_KEY" bash "$LAUNCHER" "$@"
@@ -130,6 +137,40 @@ if printf '%s' "$OUT2" | grep -q 'RUST_LOG'; then
   fail rust-log-unset "RUST_LOG appeared without being exported"
 else
   pass rust-log-unset
+fi
+
+# 2b. rulings knob (#13551): exported -> forwarded, nothing else added.
+set +e
+OUT2B="$(EXTRA_ENV=TRUSTY_MEMORY_RULINGS_PALACES=supervisor run_launcher --bin "$STUB" --dir "$DIR1" --dry-run 2>&1)"
+set -e
+GOT2B="$(printf '%s\n' "$OUT2B" | sed -n 's/^  \([A-Z_]*\)=.*/\1/p' | tr '\n' ' ')"
+if [ "$GOT2B" != "HOME PATH TRUSTY_DATA_DIR_OVERRIDE TRUSTY_SANDBOX RUST_LOG TRUSTY_MEMORY_RULINGS_PALACES " ]; then
+  fail rulings-knob-set "env [$GOT2B]"
+elif ! printf '%s\n' "$OUT2B" | grep -qx '  TRUSTY_MEMORY_RULINGS_PALACES=supervisor'; then
+  fail rulings-knob-set "value supervisor not passed"
+elif leaks "$OUT2B"; then
+  fail rulings-knob-set "a fake secret value reached the output"
+else
+  pass rulings-knob-set
+fi
+DIR2B="$TMP_ROOT/case2b"
+mkdir -p "$DIR2B"
+ENV2B="$DIR2B/bin/stub-env-names-bin"
+set +e
+EXTRA_ENV=TRUSTY_MEMORY_RULINGS_PALACES=supervisor run_launcher --bin "$STUB" --dir "$DIR2B" >/dev/null 2>&1
+set -e
+if [ ! -f "$ENV2B" ]; then
+  fail rulings-knob-stub "the stub never ran"
+elif [ "$(grep -vxE 'PWD|OLDPWD|SHLVL|_' "$ENV2B" | tr '\n' ' ')" != "HOME PATH RUST_LOG TRUSTY_DATA_DIR_OVERRIDE TRUSTY_MEMORY_RULINGS_PALACES TRUSTY_SANDBOX " ]; then
+  fail rulings-knob-stub "stub env: $(tr '\n' ' ' < "$ENV2B")"
+else
+  pass rulings-knob-stub
+fi
+# Unset: neither dry run (cases 1, 2) nor the stubbed run (case 3) shows it.
+if printf '%s' "$OUT1$OUT2" | grep -q 'TRUSTY_MEMORY_RULINGS_PALACES'; then
+  fail rulings-knob-unset "appeared without being exported"
+else
+  pass rulings-knob-unset
 fi
 
 # 3. allowlist (real run) + argv + data dir + cwd.
@@ -230,6 +271,27 @@ else
   pass stop-owned
 fi
 wait "$LAUNCHER6" 2>/dev/null || true
+
+# 6a. stop-no-false-error (#13893): a stop during start-up is not a failed start,
+# but a daemon that exits by itself before binding still is one.
+if grep -qF "exited before binding" "$TMP_ROOT/case6.log"; then
+  fail stop-no-false-error "a requested stop printed the error: $(cat "$TMP_ROOT/case6.log")"
+else
+  pass stop-no-false-error
+fi
+DIE="$TMP_ROOT/stub-tmem-die"
+printf '#!/bin/sh\nexit 3\n' > "$DIE"
+chmod +x "$DIE"
+mkdir -p "$TMP_ROOT/case6a"
+set +e
+OUT6A="$(run_launcher --bin "$DIE" --dir "$TMP_ROOT/case6a" 2>&1)"
+STATUS6A=$?
+set -e
+if [ "$STATUS6A" -eq 3 ] && printf '%s' "$OUT6A" | grep -qF "exited before binding"; then
+  pass early-exit-still-errors
+else
+  fail early-exit-still-errors "exit $STATUS6A, want 3 with the error: $OUT6A"
+fi
 
 # 6b. second-launcher: a live sandbox refuses a second start and keeps its daemon.
 DIR6B="$TMP_ROOT/case6b"

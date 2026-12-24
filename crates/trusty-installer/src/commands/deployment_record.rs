@@ -298,6 +298,15 @@ pub fn default_record_path() -> Result<PathBuf, String> {
         .map_err(|e| format!("could not resolve the installer's data dir: {e:#}"))
 }
 
+/// [`default_record_path`] without creating the data dir (#13842).
+///
+/// Why: `tctl uninstall --dry-run` must change nothing, not even a directory.
+pub fn record_path_no_create() -> Result<PathBuf, String> {
+    trusty_common::data_dir::resolve_data_dir_no_create(APP)
+        .map(|dir| dir.join(RECORD_FILE))
+        .map_err(|e| format!("could not resolve the installer's data dir: {e:#}"))
+}
+
 /// Reads the record at `path`. A record that cannot be read is
 /// [`RecordLoad::Corrupt`], never an empty record.
 ///
@@ -393,6 +402,32 @@ fn write(path: &Path, record: &DeploymentRecord) -> Result<(), String> {
     std::fs::write(tmp.path(), body).map_err(|e| failed(&e))?;
     tmp.persist(path).map_err(|e| failed(&e))?;
     Ok(())
+}
+
+/// Removes `crate_name`'s entry from the record at `path` (#13842).
+///
+/// Why: `tctl uninstall` must stop the audit expecting a binary it removed. An
+/// empty record reads as [`DriftKind::NoRecord`], which blocks installs, so the
+/// file is rewritten and never deleted.
+/// What: `Ok(true)` when the entry was removed and the remaining members were
+/// rewritten; `Ok(false)` when there is no record or it lacks the member (no
+/// write). A corrupt record is refused with `Err` and left as it is.
+/// Test: `forget_member_rewrites_only_the_other_members_13842`,
+/// `forget_member_refuses_a_corrupt_record_13842`,
+/// `forget_member_writes_nothing_when_absent_13842`.
+pub fn forget_member(path: &Path, crate_name: &str) -> Result<bool, String> {
+    match load(path) {
+        RecordLoad::Absent => Ok(false),
+        RecordLoad::Corrupt(why) => Err(format!(
+            "install record unusable, refused and not rewritten ({why}); {REMEDY}"
+        )),
+        RecordLoad::Loaded(mut record) => {
+            if record.members.remove(crate_name).is_none() {
+                return Ok(false);
+            }
+            write(path, &record).map(|()| true)
+        }
+    }
 }
 
 /// Re-reads one member's digests after `tctl sign` rewrote its binaries.

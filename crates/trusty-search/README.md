@@ -626,7 +626,7 @@ Rust callers use `trusty_search::service::daemon_client::DaemonClient`; the HTTP
 ## MCP tools
 
 <!-- BEGIN GENERATED: mcp-tools -->
-The MCP server registers **24 tools**. Authoritative source: `trusty_search::mcp::tools::tool_descriptors` —
+The MCP server registers **25 tools**. Authoritative source: `trusty_search::mcp::tools::tool_descriptors` —
 this table is generated from it, not maintained by hand.
 
 | Tool | Arguments | Summary |
@@ -636,6 +636,7 @@ this table is generated from it, not maintained by hand.
 | `console_metrics` | — | Return a ConsoleMetricsReport with daemon health and index aggregate statistics (index_count, warm_boot_degraded, index list with… |
 | `create_index` | `id`, `root_path`, `exclude_globs?`, `extra_extensions?`, `follow_links?`, `office_file_max_bytes?`, `source_file_max_bytes?` | Register a new (empty) index. |
 | `delete_index` | `index_id`, `delete_data?` | Delete a registered index and all its on-disk data. |
+| `document_read` | `path`, `cached_only?`, `index_id?` | Read one document of this session's pinned index: the full text when its estimated tokens are at or under the summarizer's one limit… |
 | `embed_missing` | `index_id`, `dry_run?` | Embed only the chunks of an index that have no vector, then settle its semantic stage. |
 | `ensure_project` | `project_key`, `name`, `root`, `exclude?`, `profile?` | Find or create the one index of a trusty-mpm project and pin it for its group. |
 | `get_call_chain` | `entry_point`, `direction?`, `full?`, `include_source?`, `index_id?`, `max_bytes?`, `max_depth?`, `project?` | Annotated call tree for a function entry point (issue #76). |
@@ -820,6 +821,7 @@ Look for `last_walk_error`. Common causes and fixes:
 |--------------------------|-------|-----|
 | `root path does not exist: /…` | Index was registered with a path that no longer exists | Re-register with the correct path: `trusty-search index /new/path --name myproj` |
 | `walk produced zero files … check gitignore rules` | All discovered files were excluded by `.gitignore`, extension allow-list, or `path_filter` | Check `.gitignore` for overly broad rules; ensure at least one supported extension (`.rs`, `.py`, `.ts`, etc.) exists under the root path |
+| `… nothing was replaced, the index keeps its stored chunks` | A reindex found zero files, and the run was forced, or the root or a directory under it could not be read (unmounted, no permission, I/O error) | Restore access or fix the filters, then reindex. To empty the index on purpose, run `trusty-search index remove` and register it again |
 
 If `last_walk_error` is `null` but `chunk_count` is still 0, the walk found
 files but the chunker produced no output — this usually means all files are

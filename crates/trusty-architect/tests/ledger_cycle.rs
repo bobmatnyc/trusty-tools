@@ -1,7 +1,7 @@
-//! #12301 wire-3: the cycle's ledger step runs each step once, in Rust or in Python.
+//! #12301 wire-3: the cycle's ledger step runs each of the ten steps once, in
+//! Rust, and starts no ledger script.
 //!
-//! A fake runner stands in for `fleet-poll-ledger.py`; every path is a
-//! tempdir. The Rust steps run for real over the tempdir root.
+//! Every path is a tempdir. The steps run for real over the tempdir root.
 //! `failed_rust_step_alerts_and_the_cycle_goes_on` lives in
 //! `tests/ledger_step_fail_open.rs` (it builds against the base too).
 
@@ -11,36 +11,22 @@ use std::cell::RefCell;
 use std::fs;
 use std::io;
 use std::path::Path;
-use std::process::{Command, Output};
 use std::time::Duration;
 
 use cycle_support::{Env, QuietHost, TestResult, fleet, screen};
 use serde_json::Value;
 use trusty_architect::FakeClock;
 use trusty_architect::il::Json;
-use trusty_architect::poller::steps::ledger_cycle::{
-    PY_ONLY, RUST_STEPS, SHADOW_TAP, python_steps, run_rust_steps,
-};
+use trusty_architect::poller::steps::ledger_cycle::{RUST_STEPS, SHADOW_TAP, run_rust_steps};
 use trusty_architect::poller::steps::ledger_run::{Alerts, Factory, FleetPoll, Raised, STEPS};
 use trusty_architect::poller::steps::ledger_shim::SHIM_ALERT;
 use trusty_architect::poller::steps::scripts::{ChildOutput, ScriptSteps, Subprocess};
 use trusty_architect::poller::{Config, PollSession, Runner};
 
-/// Answers the ledger script with `{"alerts": [], "state": {}}`; records every argv.
+/// Records every argv; each child exits 0 with no output.
 #[derive(Default)]
 struct FakeShim {
     calls: RefCell<Vec<Vec<String>>>,
-}
-
-impl FakeShim {
-    fn shim_calls(&self) -> Vec<Vec<String>> {
-        self.calls
-            .borrow()
-            .iter()
-            .filter(|a| a.iter().any(|s| s.ends_with("fleet-poll-ledger.py")))
-            .cloned()
-            .collect()
-    }
 }
 
 impl Subprocess for FakeShim {
@@ -50,19 +36,14 @@ impl Subprocess for FakeShim {
     }
     fn output(&self, argv: &[String], _: Duration) -> io::Result<ChildOutput> {
         self.calls.borrow_mut().push(argv.to_vec());
-        let shim = argv.iter().any(|a| a.ends_with("fleet-poll-ledger.py"));
         Ok(ChildOutput {
             code: Some(0),
-            stdout: if shim {
-                "{\"alerts\": [], \"state\": {}}\n".to_owned()
-            } else {
-                String::new()
-            },
-            stderr: String::new(),
+            ..ChildOutput::default()
         })
     }
 }
 
+/// The ledger script is there to run, so a child list without it is a choice.
 fn with_script(env: &Env) -> io::Result<()> {
     fs::create_dir_all(env.root().join("scripts"))?;
     fs::write(env.root().join("scripts/fleet-poll-ledger.py"), "")
@@ -93,137 +74,30 @@ fn one_cycle(
         .collect())
 }
 
-/// The ten steps split in two, in `STEPS` order, no overlap; the cycle starts
-/// the script once, told to skip exactly the Rust steps. #12301 wire-3c: the
-/// Rust steps are no longer a prefix; `factory_overdue` alone is Python, and
-/// the shadow tap names only Python steps.
+/// All ten steps run in Rust in `STEPS` order, the shadow tap is one of them,
+/// and neither a live nor a shadow cycle starts the ledger script: run live,
+/// it would type factory cues next to the Rust step.
 #[test]
-fn each_step_runs_once_rust_or_python() -> TestResult {
-    let in_order: Vec<&str> = STEPS
-        .iter()
-        .copied()
-        .filter(|s| RUST_STEPS.contains(s))
-        .collect();
-    assert_eq!(in_order, RUST_STEPS, "the Rust steps keep STEPS order");
-    let py = python_steps();
-    assert_eq!(py, ["factory_overdue"]);
-    assert!(py.iter().all(|s| !RUST_STEPS.contains(s)));
-    assert!(
-        SHADOW_TAP.iter().all(|s| py.contains(s)),
-        "the tap never replaces the live Python run"
-    );
-    // #12301 wire-3b: every step is named exactly once across the two halves.
-    for step in STEPS {
-        let n = RUST_STEPS.iter().filter(|s| **s == step).count()
-            + py.iter().filter(|s| **s == step).count();
-        assert_eq!(n, 1, "{step} runs once per cycle");
+fn every_step_runs_once_in_rust() -> TestResult {
+    assert_eq!(RUST_STEPS, STEPS);
+    assert_eq!(SHADOW_TAP, ["factory_overdue"]);
+    for shadow in [false, true] {
+        let env = Env::new(&[])?;
+        with_script(&env)?;
+        let mut cfg = env.config.clone();
+        cfg.shadow = shadow;
+        cfg.dry_run_state = shadow.then(|| env.root().join("inbox/shadow-own/dry-run-state.json"));
+        let fake = FakeShim::default();
+        one_cycle(&env, &cfg, &fake, shadow)?;
+        let calls = fake.calls.borrow();
+        assert!(
+            !calls
+                .iter()
+                .flatten()
+                .any(|a| a.contains("fleet-poll-ledger")),
+            "shadow {shadow}: {calls:?}"
+        );
     }
-    assert!(
-        PY_ONLY.contains("x[0] not in skip"),
-        "the filter is by step name"
-    );
-    assert!(PY_ONLY.contains("m.main(sys.argv[3:])"));
-    let env = Env::new(&[])?;
-    with_script(&env)?;
-    let fake = FakeShim::default();
-    one_cycle(&env, &env.config, &fake, false)?;
-    let calls = fake.shim_calls();
-    assert_eq!(calls.len(), 1, "one Python run per cycle: {calls:?}");
-    let argv = &calls[0];
-    assert_eq!(argv[1], "-c");
-    assert_eq!(argv[2], PY_ONLY);
-    assert!(
-        argv[3].ends_with("scripts/fleet-poll-ledger.py"),
-        "{argv:?}"
-    );
-    assert_eq!(argv[4], RUST_STEPS.join(","), "Python skips the Rust steps");
-    assert!(argv.iter().any(|a| a == "--state") && argv.iter().any(|a| a == "--now"));
-    Ok(())
-}
-
-/// A stub `fleet-poll-ledger.py` in the live script's shape: `steps(now,
-/// state, shadow)` returns `(name, call)` pairs in `fleet-poll.cycle` order;
-/// `main` runs them and prints the names that ran and its argv.
-const STUB: &str = r#"import json, sys
-
-
-def steps(now, state, shadow):
-    dry = bool(shadow)
-    return [
-        ("il_cron", lambda: []),
-        ("share_request", lambda: []),
-        ("reminder", lambda: []),
-        ("ctx_watch", lambda: []),
-        ("run_dashboard_updates", lambda: []),
-        ("stale_tasks", lambda: []),
-        ("factory_overdue", lambda: []),
-        ("morning_brief", lambda: []),
-        ("dream", lambda: []),
-        ("exited_step", lambda: []),
-    ]
-
-
-def main(argv=None):
-    ran = []
-    for name, call in steps(0.0, {}, None):
-        call()
-        ran.append(name)
-    json.dump({"ran": ran, "argv": argv}, sys.stdout)
-    return 0
-"#;
-
-/// Runs the real [`PY_ONLY`] under python3 over [`STUB`], skipping `skip`.
-fn run_py_only(skip: &str) -> TestResult<Output> {
-    let dir = tempfile::tempdir()?;
-    let script = dir.path().join("fleet-poll-ledger.py");
-    fs::write(&script, STUB)?;
-    Command::new("python3")
-        .arg("-c")
-        .arg(PY_ONLY)
-        .arg(&script)
-        .arg(skip)
-        .args(["--now", "1"])
-        .output()
-        .map_err(|e| format!("python3 is required (CI and the build host carry it): {e}").into())
-}
-
-/// With the Rust names all in the list, the script's `main` sees only the
-/// Python steps, and the shim's own argv.
-#[test]
-fn py_only_runs_only_the_python_steps() -> TestResult {
-    let out = run_py_only(&RUST_STEPS.join(","))?;
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(0), "stderr: {stderr}");
-    let v: Value = serde_json::from_slice(&out.stdout)?;
-    let ran: Vec<&str> = v["ran"]
-        .as_array()
-        .ok_or("ran")?
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
-    assert_eq!(ran, python_steps());
-    // #12301 wire-3c: the remainder no longer runs the daily and exited steps.
-    for gone in ["morning_brief", "dream", "exited_step"] {
-        assert!(!ran.contains(&gone), "{gone} ran in Python: {ran:?}");
-    }
-    assert_eq!(ran, ["factory_overdue"]);
-    assert_eq!(v["argv"], serde_json::json!(["--now", "1"]));
-    Ok(())
-}
-
-/// A Rust step name the script lacks (a rename) stops the run before any
-/// step: exit 1, the missing name on stderr, nothing on stdout.
-#[test]
-fn py_only_refuses_an_unknown_rust_step() -> TestResult {
-    let out = run_py_only("il_cron,share_request,reminder,ctx_watcher")?;
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(1), "stderr: {stderr}");
-    assert!(stderr.contains("ctx_watcher"), "stderr: {stderr}");
-    assert!(
-        !stderr.contains("il_cron"),
-        "only the missing name: {stderr}"
-    );
-    assert!(out.stdout.is_empty(), "no step ran");
     Ok(())
 }
 
@@ -305,10 +179,10 @@ impl FleetPoll for Recording {
     }
 }
 
-/// The Rust half asks for the Rust steps only, in order; a raising step is
+/// The steps run in order; a raising step is
 /// one `ledger_shim` failing alert naming it and the steps after it still run.
-/// #12301 wire-3c: a live run never reaches the shadow tap and logs no step
-/// line; a shadow run logs one per Rust step.
+/// #12301: a live run logs no step line and no tap line; a shadow run logs one
+/// step line per step but the tap's, and runs the tap last.
 #[test]
 fn rust_part_calls_only_the_rust_steps() -> TestResult {
     let env = Env::new(&[])?;
@@ -318,7 +192,6 @@ fn rust_part_calls_only_the_rust_steps() -> TestResult {
     let mut want: Vec<&str> = RUST_STEPS.to_vec();
     want.insert(want.len() - 1, "list_panes");
     assert_eq!(rec.called, want);
-    assert!(!rec.called.contains(&"factory_overdue"), "no tap live");
     let kinds: Vec<&str> = run.alerts.iter().map(|a| a.kind.as_str()).collect();
     // #12301 wire-3b: stale_tasks is a Rust step now; the ingest raises no alert.
     assert_eq!(
@@ -328,6 +201,7 @@ fn rust_part_calls_only_the_rust_steps() -> TestResult {
             "reminder",
             "ctx_watch",
             "stale_tasks",
+            "factory_overdue",
             "morning_brief",
             "dream",
             "exited_step"
@@ -350,7 +224,10 @@ fn rust_part_calls_only_the_rust_steps() -> TestResult {
         .iter()
         .filter_map(|l| l.strip_prefix("ledger-step "))
         .collect();
-    assert_eq!(steps.len(), RUST_STEPS.len(), "{:?}", shadow.logged);
+    assert_eq!(steps.len(), RUST_STEPS.len() - 1, "{:?}", shadow.logged);
+    assert_eq!(shadow.called.last(), Some(&"factory_overdue"));
+    let taps = shadow.called.iter().filter(|s| **s == "factory_overdue");
+    assert_eq!(taps.count(), 1, "the tap replaces the step in the loop");
     assert_eq!(steps[1], "share_request alerts=0 state_changed=");
     assert_eq!(steps[6], "morning_brief alerts=1 state_changed=");
     let failing: Vec<(&str, &str)> = run
@@ -372,7 +249,7 @@ fn rust_part_calls_only_the_rust_steps() -> TestResult {
 
 /// A shadow cycle: the reminders due and the il-cron job due raise their
 /// alerts, but no ledger, cron state or debounce file is written, the job
-/// is not started, and the only child is the Python remainder in shadow.
+/// is not started, and no child runs.
 #[test]
 fn shadow_cycle_writes_no_ledger_and_starts_no_job() -> TestResult {
     let env = Env::new(&[])?;
@@ -422,7 +299,6 @@ fn shadow_cycle_writes_no_ledger_and_starts_no_job() -> TestResult {
     assert!(!marker.exists(), "a shadow run starts no il-cron job");
     assert!(!root.join("inbox/ctx-watch-state.json").exists());
     let calls = fake.calls.borrow().clone();
-    assert_eq!(calls.len(), 1, "only the Python remainder: {calls:?}");
-    assert!(calls[0].iter().any(|a| a == "--shadow"), "{calls:?}");
+    assert!(calls.is_empty(), "{calls:?}");
     Ok(())
 }

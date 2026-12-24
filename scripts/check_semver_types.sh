@@ -65,10 +65,14 @@
 #   than green.
 #
 # Where the input comes from: the rustdoc JSON is ALREADY BUILT by the existing
-#   gate and cached under `target/semver-checks/`, so `--crate` costs a JSON
-#   parse and no rustdoc build. Run `bash scripts/check_semver.sh --crate <c>`
-#   first if the cache is cold; this script never builds anything, and a cache
-#   miss is a NO VERDICT with that command in the message, never a pass.
+#   gate and cached under `<target_directory>/semver-checks/` (the directory
+#   `cargo metadata` reports), so `--crate` costs a JSON parse and no rustdoc
+#   build. Run `bash scripts/check_semver.sh --crate <c>` first if the cache is
+#   cold; this script never builds anything, and a cache miss is a NO VERDICT
+#   with that command in the message, never a pass. When a `build.target-dir`
+#   redirect leaves the current document flat at
+#   `<target_directory>/doc/<crate>.json`, that file is read only if its
+#   `crate_version` equals the package version (#13958).
 #
 # Usage:
 #   bash scripts/check_semver_types.sh --crate trusty-common
@@ -78,7 +82,7 @@
 #   --crate accepts either the package name (`tga`) or the crates/ directory
 #   name (`trusty-git-analytics`), the same two forms check_semver.sh accepts.
 #   --cache-root <dir>  look for the semver-checks cache under <dir> instead of
-#                       <repo>/target/semver-checks. A self-test seam.
+#                       <target_directory>/semver-checks. A self-test seam.
 #
 # Exit (same vocabulary as check_semver.sh, so the two read alike):
 #   0  compared at least one public item; no type changed.
@@ -391,9 +395,19 @@ refuse_ambiguous() {
   exit "$EXIT_NO_VERDICT"
 }
 
+# semver_slug <string> — the form cargo-semver-checks uses in its cache paths:
+# every character outside [A-Za-z0-9] becomes `_`, so 2.0.0-rc.3 -> 2_0_0_rc_3.
+# #13958: mapping only `.` produced `2_0_0-rc_3`, and no pre-release ever matched.
+semver_slug() {
+  printf '%s' "$1" | tr -c 'A-Za-z0-9' '_'
+}
+
 if [[ -n "$CRATE" ]]; then
   META="${SCRATCH}/metadata.json"
-  if ! cargo metadata --no-deps --format-version 1 > "$META" 2> "${SCRATCH}/meta-err.txt"; then
+  # #13958: same env as check_semver.sh's semver_checks_run, so the reported
+  # target_directory is the one cargo-semver-checks wrote its cache under.
+  if ! env -u CARGO_TARGET_DIR -u CARGO_BUILD_TARGET_DIR \
+    cargo metadata --no-deps --format-version 1 > "$META" 2> "${SCRATCH}/meta-err.txt"; then
     echo "NO VERDICT: 'cargo metadata --no-deps' failed:" >&2
     sed 's/^/       /' "${SCRATCH}/meta-err.txt" >&2
     exit "$EXIT_NO_VERDICT"
@@ -410,24 +424,35 @@ for p in meta["packages"]:
     if p["name"] == want or os.path.realpath(p["manifest_path"]) == target:
         print(p["name"])
         print(p["version"])
+        print(meta.get("target_directory") or "")
         break
 ')"
   PKG="$(printf '%s\n' "$RESOLVED" | sed -n 1p)"
   PKG_VERSION="$(printf '%s\n' "$RESOLVED" | sed -n 2p)"
+  TARGET_DIR="$(printf '%s\n' "$RESOLVED" | sed -n 3p)"
   if [[ -z "$PKG" ]]; then
     echo "NO VERDICT: '${CRATE}' is neither a workspace package name nor a crates/ directory." >&2
     exit "$EXIT_NO_VERDICT"
   fi
 
-  CACHE_ROOT="${CACHE_ROOT:-${REPO_ROOT}/target/semver-checks}"
-  PKG_US="$(printf '%s' "$PKG" | tr '-' '_')"
-  CUR_US="$(printf '%s' "$PKG_VERSION" | tr '.' '_')"
+  # #13958: cargo-semver-checks caches under <target_directory>/semver-checks.
+  # A `build.target-dir` in .cargo/config.toml moves that away from
+  # <repo>/target, which the old default assumed.
+  if [[ -z "$CACHE_ROOT" ]]; then
+    if [[ -z "$TARGET_DIR" ]]; then
+      echo "NO VERDICT: 'cargo metadata' reported no target_directory, so the cache cannot be located." >&2
+      exit "$EXIT_NO_VERDICT"
+    fi
+    CACHE_ROOT="${TARGET_DIR}/semver-checks"
+  fi
+  PKG_US="$(semver_slug "$PKG")"     # #13958: shared slug helper
+  CUR_US="$(semver_slug "$PKG_VERSION")"
 
   shopt -s nullglob
   # shellcheck disable=SC2206
   CUR_MATCHES=(${CACHE_ROOT}/local-${PKG_US}-${CUR_US}-*/target/doc/${PKG_US}.json)
   if [[ -n "$BASELINE_VERSION" ]]; then
-    BASE_US="$(printf '%s' "$BASELINE_VERSION" | tr '.' '_')"
+    BASE_US="$(semver_slug "$BASELINE_VERSION")" # #13958: shared slug helper
     # shellcheck disable=SC2206
     BASE_MATCHES=(${CACHE_ROOT}/cache/${PKG_US}-${BASE_US}-*.json)
   else
@@ -450,10 +475,50 @@ for p in meta["packages"]:
     echo "              bash ${0##*/} --baseline-json <a.json> --current-json <b.json>"
   }
 
+  # #13958: a `build.target-dir` in .cargo/config.toml makes rustdoc write the
+  # current document flat, to <target_directory>/doc/<pkg>.json, and leaves the
+  # per-version directory without one. That file is shared by every build in
+  # the target dir, so it is used only when its own crate_version equals the
+  # version being checked and it is newer than the baseline (checked once the
+  # baseline is picked, below); anything else stays NO VERDICT.
+  FLAT_DOC=""
+  FLAT_PICKED=0
+  if [[ "$PICK_COUNT" -eq 0 && -n "$TARGET_DIR" ]]; then
+    FLAT_DOC="${TARGET_DIR}/doc/${PKG_US}.json"
+  fi
+  if [[ "$PICK_COUNT" -eq 0 && -n "$FLAT_DOC" && -f "$FLAT_DOC" ]]; then
+    FLAT_VERSION="$(FLAT="$FLAT_DOC" python3 -c '
+import json, os, sys
+doc = json.load(open(os.environ["FLAT"]))
+v = doc.get("crate_version") if isinstance(doc, dict) else None
+if not isinstance(v, str) or not v:
+    sys.exit(1)
+print(v)
+' 2> "${SCRATCH}/flat-err.txt")" || FLAT_VERSION=""
+    # #13958: an empty PKG_VERSION matches an unreadable flat document's
+    # empty FLAT_VERSION, so it must never count as a match.
+    if [[ -z "$PKG_VERSION" ]] || [[ "$FLAT_VERSION" != "$PKG_VERSION" ]]; then
+      {
+        echo "NO VERDICT: no per-version rustdoc JSON for ${PKG} ${PKG_VERSION} under"
+        echo "            ${CACHE_ROOT}/local-${PKG_US}-${CUR_US}-*/target/doc/${PKG_US}.json"
+        echo "            and the flat document ${FLAT_DOC}"
+        echo "            reports crate_version '${FLAT_VERSION:-<unreadable>}', not '${PKG_VERSION}'."
+        echo "            It belongs to another build, so nothing was compared. Re-run:"
+        echo "              bash scripts/check_semver.sh --crate ${PKG}"
+      } >&2
+      exit "$EXIT_NO_VERDICT"
+    fi
+    echo "current document: flat rustdoc output, crate_version ${FLAT_VERSION} checked"
+    PICKED="$FLAT_DOC"
+    PICK_COUNT=1
+    FLAT_PICKED=1
+  fi
+
   if [[ "$PICK_COUNT" -eq 0 ]]; then
     {
       echo "NO VERDICT: no cached rustdoc JSON for ${PKG} ${PKG_VERSION} under"
       echo "            ${CACHE_ROOT}/local-${PKG_US}-${CUR_US}-*/target/doc/${PKG_US}.json"
+      [[ -n "$FLAT_DOC" ]] && echo "            nor at ${FLAT_DOC}"
       echo "            Nothing was compared. Build the cache first — it is the same"
       echo "            rustdoc the existing gate needs anyway:"
       echo "              bash scripts/check_semver.sh --crate ${PKG}"
@@ -481,6 +546,21 @@ for p in meta["packages"]:
     refuse_ambiguous "baseline"
   fi
   BASELINE_JSON="$PICKED"
+  # #13958: the version is not bumped between commits, so a matching
+  # crate_version does not make the flat file this build's output. It must be
+  # newer than the baseline it is compared against; -nt is false when either
+  # file's age cannot be read, which is NO VERDICT too.
+  if [[ "$FLAT_PICKED" -eq 1 ]] && ! [[ "$CURRENT_JSON" -nt "$BASELINE_JSON" ]]; then
+    {
+      echo "NO VERDICT: the flat document ${CURRENT_JSON}"
+      echo "            is not newer than the baseline ${BASELINE_JSON},"
+      echo "            or the age of one of them could not be read. It may be left"
+      echo "            from an earlier build at the same version, so nothing was"
+      echo "            compared. Re-run:"
+      echo "              bash scripts/check_semver.sh --crate ${PKG}"
+    } >&2
+    exit "$EXIT_NO_VERDICT"
+  fi
   LABEL="${PKG} ${PKG_VERSION}"
 else
   # Not the basenames: both sides of a real comparison are usually called

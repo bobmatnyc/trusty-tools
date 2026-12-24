@@ -139,6 +139,11 @@ fn build_router_inner(
     let secrets = state.secrets();
     #[cfg(not(unix))]
     let secrets = ();
+    // #13963: the presence page's state, read before `with_state`.
+    #[cfg(unix)]
+    let presence = super::presence_uds::router(state.presence_state());
+    #[cfg(not(unix))]
+    let presence = Router::new();
     // #10907: taken before `with_state` consumes the state.
     let request_metrics = state.request_metrics();
     let core = Router::new()
@@ -302,6 +307,11 @@ fn build_router_inner(
         // listener; the ask POST also needs a same-origin `Origin`.
         // #13133: the owner login alone, for the plan-write guard.
         .merge(crate::assistants_uds::ask_route::router(
+            self_origins.clone(),
+            state.assistants_plan_owner_login.clone(),
+        ))
+        // #14063: the configuration routes, behind the same guards as the plan writes.
+        .merge(crate::assistants_uds::config_routes::router(
             self_origins.clone(),
             state.assistants_plan_owner_login.clone(),
         ))
@@ -522,6 +532,8 @@ fn build_router_inner(
         // #9066 A6: merged after the write-origin guard, so it does not apply
         // to `/api/secrets/*`; the bridge has its own.
         .merge(secrets_routes(secrets))
+        // #13963: the presence page has its own guard (https serve front only).
+        .merge(presence)
         // #10907: counts every request, merged sub-routers and the 404
         // fallback included; `Router::layer` runs after routing, so the
         // matched template is visible to it.

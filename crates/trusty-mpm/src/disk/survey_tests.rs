@@ -383,10 +383,16 @@ fn a_reclaimable_verdict_is_always_shown_stale() {
     // Two directories, because gate 4 keys on which OWNER the sentinel names:
     // a session-owned tree for every row but the last, and an agent-owned one
     // for the row that asks what a live agent does.
-    let session_wt = existing();
-    GitWorktreeFixture::stamp_reclaimable_sentinel(session_wt.path());
-    let agent_wt = existing();
-    let owner = GitWorktreeFixture::stamp_agent_sentinel(agent_wt.path(), "agent-6927");
+    // #13959: gate 5 reads HEAD and fails closed when git cannot, so these are
+    // real branch trees; one unpushed commit keeps #7771 (f)'s published route
+    // from granting the no-PR row, as it never could on a plain directory.
+    let fx = GitWorktreeFixture::new();
+    let session_wt = fx.add_worktree("session-6927");
+    GitWorktreeFixture::commit_unpushed(&session_wt);
+    GitWorktreeFixture::stamp_reclaimable_sentinel(&session_wt);
+    let agent_wt = fx.add_worktree("agent-6927");
+    GitWorktreeFixture::commit_unpushed(&agent_wt);
+    let owner = GitWorktreeFixture::stamp_agent_sentinel(&agent_wt, "agent-6927");
     let _ = &owner;
 
     let claimed = ClaimState::Foreign {
@@ -411,7 +417,7 @@ fn a_reclaimable_verdict_is_always_shown_stale() {
     )> = vec![
         (
             "merged, clean, unclaimed, no live agent",
-            session_wt.path(),
+            session_wt.as_path(),
             Admission::Admitted,
             &unclaimed,
             &merged,
@@ -420,7 +426,7 @@ fn a_reclaimable_verdict_is_always_shown_stale() {
         ),
         (
             "a foreign session claims it",
-            session_wt.path(),
+            session_wt.as_path(),
             Admission::Admitted,
             &claimed,
             &merged,
@@ -429,7 +435,7 @@ fn a_reclaimable_verdict_is_always_shown_stale() {
         ),
         (
             "git does not admit it",
-            session_wt.path(),
+            session_wt.as_path(),
             Admission::Locked,
             &unclaimed,
             &merged,
@@ -438,7 +444,7 @@ fn a_reclaimable_verdict_is_always_shown_stale() {
         ),
         (
             "the pull request is still open",
-            session_wt.path(),
+            session_wt.as_path(),
             Admission::Admitted,
             &unclaimed,
             &BranchPrState::Open { pr: 7 },
@@ -447,7 +453,7 @@ fn a_reclaimable_verdict_is_always_shown_stale() {
         ),
         (
             "no pull request at all",
-            session_wt.path(),
+            session_wt.as_path(),
             Admission::Admitted,
             &unclaimed,
             &BranchPrState::NoPr,
@@ -456,7 +462,7 @@ fn a_reclaimable_verdict_is_always_shown_stale() {
         ),
         (
             "the tree holds unsaved work",
-            session_wt.path(),
+            session_wt.as_path(),
             Admission::Admitted,
             &unclaimed,
             &merged,
@@ -465,7 +471,7 @@ fn a_reclaimable_verdict_is_always_shown_stale() {
         ),
         (
             "a finished agent owned it",
-            agent_wt.path(),
+            agent_wt.as_path(),
             Admission::Admitted,
             &unclaimed,
             &merged,
@@ -474,7 +480,7 @@ fn a_reclaimable_verdict_is_always_shown_stale() {
         ),
         (
             "a live agent owns it",
-            agent_wt.path(),
+            agent_wt.as_path(),
             Admission::Admitted,
             &unclaimed,
             &merged,
@@ -696,6 +702,8 @@ fn a_branchless_worktree_contained_in_a_remote_is_stale() {
         String::from_utf8_lossy(&out.stderr)
     );
 
+    // #13959: idle past the window, so the delete path's age gate is satisfied.
+    GitWorktreeFixture::age_git_dir(&wt, std::time::Duration::from_secs(48 * 3600));
     // The pull-request index cannot answer for a worktree with no branch.
     let survey = survey_fixture(&fx, &Fixed::new(BranchPrState::Unknown), &[], None);
     let row = row_for(&survey, &wt);

@@ -59,6 +59,7 @@ use crate::commands::pm_guard_deny_log::{DenyContext, post_deny_audit, record_de
 use crate::commands::pm_guard_floor::ArchitectGate;
 use crate::commands::pm_guard_response::build_pm_guard_deny_response;
 use crate::commands::pm_guard_trust_anchor::{HookEnv, TRUST_ANCHOR_RULE, evaluate};
+use crate::commands::pm_guard_work_budget as work_budget;
 use trusty_mpm::core::channels_readiness::{NotReady, policy_ready};
 use trusty_mpm::core::config::MpmConfig;
 use trusty_mpm::core::guard_policy;
@@ -364,11 +365,14 @@ where
 {
     match AssertUnwindSafe(run).catch_unwind().await {
         Ok(response) => response,
-        // #10641: GP-048.
-        Err(_) => Some(build_pm_guard_deny_response(
-            &guard_policy::EGRESS_GUARD_PANIC,
-            PANIC_REASON,
-        )),
+        Err(caught) => Some(match work_budget::refusal(&*caught) {
+            // A spent work budget is a refusal, not a panic.
+            Some(reason) => {
+                build_pm_guard_deny_response(&guard_policy::UNCLASSIFIABLE_COMMAND, reason)
+            }
+            // #10641: GP-048.
+            None => build_pm_guard_deny_response(&guard_policy::EGRESS_GUARD_PANIC, PANIC_REASON),
+        }),
     }
 }
 
@@ -461,6 +465,7 @@ async fn guard_once(url: &str) -> Option<serde_json::Value> {
 /// taint arm asks for its policy verdict (#8454 VC) and the audit POST goes to.
 /// Test: `tests/tm_hook_egress_guard_8454.rs`.
 pub(crate) async fn egress_guard(url: &str) -> anyhow::Result<()> {
+    work_budget::open(work_budget::CALL_LIMIT);
     if let Some(response) = deny_on_panic(guard_once(url)).await {
         println!("{response}");
         exit_after_decision();

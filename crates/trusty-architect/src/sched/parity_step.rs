@@ -15,12 +15,11 @@
 //! (`LiveTrace::state`), `exited` by session set and each entry without
 //! its detection time `at`, a malformed `exited` never equal; (C) the
 //! tap's alert presence (Python's non-empty `overdue` means exactly one
-//! alert) and its overdue session set against Python's shadow
+//! alert) and its overdue session set against the live Python poller's
 //! `factory-check.json`; cue text is never compared. A row with no
 //! evidence for the cycle (no ledger trace; no live line; for A, no Rust
 //! keys or no alert on either side; for B, a live state whose mtime is
-//! more than [`STALE_INTERVALS`] intervals old; for C, a stamp older than
-//! the cycle) is not compared, never a match. A read error, an
+//! more than [`STALE_INTERVALS`] intervals old; for C, a live stamp as old) is not compared, never a match. A read error, an
 //! unreadable ledger line, a missing Rust side, a tap error or an alert row
 //! that did not parse is a difference, never a match. [`render`] prints
 //! compared, differed and not compared per row, the match rate over
@@ -42,9 +41,10 @@
 //! `step_parity_exited_ignores_the_detection_time`,
 //! `step_parity_exited_session_on_one_side_differs`,
 //! `step_parity_compares_the_tap_with_the_factory_check`,
+//! `step_parity_tap_accepts_the_live_stamp_within_two_intervals`,
 //! `step_parity_tap_errors_are_differences`,
 //! `step_parity_section_renders_rates_and_flags`,
-//! `parity_verdict_fails_on_a_step_row_below_threshold`.
+//! `parity_verdict_fails_on_a_differed_step_cycle`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -64,8 +64,6 @@ use crate::poller::steps::ledger_trace::{LedgerTrace, LiveTrace, PyFactory};
 
 /// The tap step compared in C.
 pub const TAP_STEP: &str = "factory_overdue";
-/// Python's stamp within this many milliseconds of the cycle's `now` is the cycle's own.
-pub const FRESH_MS: i64 = 1000;
 /// A not-compared share above this percent is flagged.
 pub const NOT_COMPARED_FLAG_PCT: f64 = 5.0;
 
@@ -137,7 +135,7 @@ impl Row {
     /// (#12301 wire-3e ruling: a step below the threshold, or with more than
     /// 5% of its cycles not compared, fails the gate).
     /// What: [`Row::meets`] and a not-compared share at most [`NOT_COMPARED_FLAG_PCT`].
-    /// Test: `step_gate_fails_a_fully_compared_row_below_the_match_rate`,
+    /// Test: `step_gate_fails_a_row_below_the_match_rate_or_min_compared`,
     /// `parity_verdict_fails_when_a_row_is_over_five_percent_not_compared`.
     pub fn gate_ok(&self, th: &Thresholds) -> bool {
         self.meets(th) && self.not_compared_pct() <= NOT_COMPARED_FLAG_PCT
@@ -192,7 +190,7 @@ impl StepReport {
     /// default (#12301 wire-3e).
     /// What: no row of [`gated`] fails; a report with no ledger trace has
     /// no compared B or C row, so it fails.
-    /// Test: `parity_verdict_fails_on_a_step_row_below_threshold`,
+    /// Test: `parity_verdict_fails_on_a_differed_step_cycle`,
     /// `parity_verdict_fails_when_no_cycle_carries_a_ledger_trace`.
     pub fn passes(&self, th: &Thresholds) -> bool {
         self.failing(th).is_empty()
@@ -316,20 +314,24 @@ fn alerts(rep: &mut StepReport, r: &ShadowRecord, live: &[LiveAlert]) {
 
 /// The state key whose entries carry a detection time B ignores.
 pub const EXITED_KEY: &str = "exited";
-/// How many poll intervals old the live `poll-state.json` may be.
+/// How many poll intervals old the live poller's files may be.
 pub const STALE_INTERVALS: i64 = 2;
 /// The staleness bound when a record has no interval (`interval_s` 0).
 pub const STALE_FALLBACK_MS: i64 = 120_000;
 
-/// The live state's mtime is within `STALE_INTERVALS` poll intervals of the
-/// cycle's `now` (`STALE_FALLBACK_MS` with no interval); no mtime is stale.
-fn fresh(live: &LiveTrace, interval_s: u64) -> bool {
-    let bound = match i64::try_from(interval_s) {
+/// `STALE_INTERVALS` poll intervals, `STALE_FALLBACK_MS` with no interval.
+fn stale_ms(interval_s: u64) -> i64 {
+    match i64::try_from(interval_s) {
         Ok(0) | Err(_) => STALE_FALLBACK_MS,
         Ok(s) => s.saturating_mul(1000).saturating_mul(STALE_INTERVALS),
-    };
+    }
+}
+
+/// The live state's mtime is within [`stale_ms`] of the cycle's `now`; no
+/// mtime is stale.
+fn fresh(live: &LiveTrace, interval_s: u64) -> bool {
     live.state_mtime_ms
-        .is_some_and(|m| live.now_ms.saturating_sub(m) <= bound)
+        .is_some_and(|m| live.now_ms.saturating_sub(m) <= stale_ms(interval_s))
 }
 
 /// Session name to its `exited` entry without `at`.
@@ -391,8 +393,9 @@ pub fn state_outcome(t: Option<&LedgerTrace>, key: &str, interval_s: u64) -> Out
     }
 }
 
-/// C: (alert presence, overdue sessions) of one record.
-pub fn tap_outcomes(t: Option<&LedgerTrace>) -> (Outcome, Outcome) {
+/// C: (alert presence, overdue sessions) of one record; `interval_s` is the
+/// record's.
+pub fn tap_outcomes(t: Option<&LedgerTrace>, interval_s: u64) -> (Outcome, Outcome) {
     let both = |o| (o, o);
     let Some(t) = t else {
         return both(Outcome::NotCompared);
@@ -407,8 +410,9 @@ pub fn tap_outcomes(t: Option<&LedgerTrace>) -> (Outcome, Outcome) {
         (Some(p), None) => p,
         _ => return both(Outcome::Differs),
     };
-    // An older stamp is another cycle's: no live side for this one.
-    if (py.ts_ms - live.now_ms).abs() > FRESH_MS {
+    // #12301 ruling E: the live poller writes the stamp in its own cycle, so
+    // it is as old as the live state may be; an older one is no live side.
+    if (py.ts_ms - live.now_ms).abs() > stale_ms(interval_s) {
         return both(Outcome::NotCompared);
     }
     let tap = t.taps.iter().find(|x| x.step == TAP_STEP);
@@ -444,7 +448,7 @@ pub fn tally(records: &[&ShadowRecord], live: &[LiveAlert]) -> StepReport {
                 .or_default()
                 .add(state_outcome(t, k, r.interval_s));
         }
-        let (a, s) = tap_outcomes(t);
+        let (a, s) = tap_outcomes(t, r.interval_s);
         rep.tap_alert.add(a);
         rep.tap_sessions.add(s);
     }

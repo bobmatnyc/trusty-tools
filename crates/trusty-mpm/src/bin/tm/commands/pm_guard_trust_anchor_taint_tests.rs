@@ -1,6 +1,6 @@
 //! #8433 P0: the channel taint directory is a trust anchor for every session.
 
-use super::super::tests::{Fixture, allowlist, architect_env, fixture, payload, pm_env};
+use super::super::tests::{Fixture, allowlist, architect_env, bound_env, fixture, payload, pm_env};
 use super::super::{HookEnv, evaluate};
 use serde_json::{Value, json};
 use trusty_common::install_paths::TOOLS_DIR_NAME;
@@ -192,5 +192,37 @@ fn the_architect_cannot_write_a_variable_after_cd_into_a_live_taint_12419() {
     ] {
         let reason = bash(&fx, &env, command).expect(command);
         assert!(reason.contains("#8433"), "{command}: {reason}");
+    }
+}
+
+/// #13033: while a taint is live, a destination whose variable the guard does
+/// not read as plain text is denied to every session, with a grant or without.
+#[test]
+fn a_live_taint_denies_an_unread_destination_to_every_session_13033() {
+    let fx = tainted();
+    let no_grant = bound_env(&fx);
+    let envs = [pm_env(&fx), no_grant, architect_env(&fx)];
+    let mut missed = Vec::new();
+    for command in [
+        "echo x > \"${D:?}\"",
+        "D=/no-such-13033/x; echo x > \"${D:?}/a.part\"",
+        "D=/no-such-13033/x; echo x > \"${D:-x}/a.part\"",
+        "cp a.txt \"${D:?}/\"",
+        "D=${X:-x}; echo x > \"$D\"",
+        "D=${X:-x}; echo x > \"$D/a.part\"",
+        "for f in \"$@\"; do echo x > \"$f\"; done",
+        "for f in \"$1\"; do cp a.txt \"$f\"; done",
+    ] {
+        for (n, env) in envs.iter().enumerate() {
+            let reason = bash(&fx, env, command).unwrap_or_default();
+            if !reason.contains("write denied (#8433)") {
+                missed.push(format!("{n}: {command}"));
+            }
+        }
+    }
+    assert!(missed.is_empty(), "{missed:#?}");
+    for env in [&envs[0], &envs[2]] {
+        let command = "D=/no-such-13033/x; echo x > \"$D/a.part\"";
+        assert_eq!(bash(&fx, env, command), None, "{command}");
     }
 }

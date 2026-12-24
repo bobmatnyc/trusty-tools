@@ -7,7 +7,8 @@
 # that #6155 deleted, and nothing caught it (QUICK BUILDS, 2026-09-27).
 #
 # What: finds every build script (a `build.rs` next to a `Cargo.toml` under
-# crates/) and extracts two emit shapes:
+# crates/), reads it plus each sibling file it `include!`s (#13064), and
+# extracts two emit shapes:
 #   - a literal `cargo:rerun-if-changed=<path>` (either colon form);
 #   - a `for <var> in [ "...", ... ]` array whose body prints
 #     `rerun-if-changed={<var>}`. The loop is GUARDED when its body calls
@@ -119,7 +120,14 @@ while IFS= read -r buildrs; do
     # findings), not a FAIL. Capture the extractor's own output and status
     # via a plain command substitution instead, so a non-zero status is
     # caught before its (empty or partial) output is trusted.
-    extracted=$(extract < "$buildrs") && extract_status=0 || extract_status=$?
+    # #13064: directives printed from an `include!`d sibling file count too,
+    # so the scan reads every file the build script includes after it. Under
+    # pipefail a missing or unreadable include fails `cat`, and the scan.
+    sources=("$buildrs")
+    while IFS= read -r inc; do
+        if [[ -n "$inc" ]]; then sources+=("$dir/$inc"); fi
+    done < <(perl -ne 'print "$1\n" if /^\s*include!\("([^"]+)"\)/' "$buildrs" 2> /dev/null)
+    extracted=$(cat "${sources[@]}" | extract) && extract_status=0 || extract_status=$?
     if [[ "$extract_status" != 0 ]]; then
         echo "FAIL: could not analyze $rel_script (extractor exited $extract_status)." >&2
         FAILED=1

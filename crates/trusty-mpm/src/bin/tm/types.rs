@@ -24,6 +24,14 @@ pub(crate) struct SessionRow {
     /// Number of active delegations.
     #[serde(default)]
     pub(crate) active_delegations: u32,
+    /// Registered project root, `None` from an older daemon or outside a
+    /// project. #13907: groups a blank-workdir row without consulting the cwd.
+    #[serde(default)]
+    pub(crate) project_path: Option<String>,
+    /// A newer session of the same `claude` replaced this one; `false` from
+    /// an older daemon. #13910: counted by `tm status`.
+    #[serde(default)]
+    pub(crate) superseded: bool,
 }
 
 /// One event row as returned by `GET /events`.

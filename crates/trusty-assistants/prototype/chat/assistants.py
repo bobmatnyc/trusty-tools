@@ -27,6 +27,7 @@ import threading
 from pathlib import Path
 from typing import Any, Optional
 
+import architect_chat
 import mock_stream
 from app_dirs import SHARED
 from console_backend import INSTANCE, BackendError, ConsoleBackend
@@ -198,6 +199,8 @@ class Registry:
 
     def _live(self, aid: str) -> Assistant:
         label = f"instructions: {aid}'s own instructions.md, held by the console (not read here)"
+        if architect_chat.configured(aid):
+            return Assistant(aid, "Architect", "Messages go directly to Architect. Use /reply to check for an answer.", self.run_dir)
         return Assistant(aid, aid, label, self.run_dir)
 
     def _add(self, assistant: Assistant) -> None:

@@ -160,10 +160,15 @@ pub fn convert_cached(
 ///
 /// #2: the key carries the cache schema, so text a converter stored before
 /// a schema bump (e.g. PDFs without `[table ...]` blocks) is never served.
+/// #13630: its own constant, held at 6, so the result-schema bump to 7 does
+/// not convert every document again.
 pub(crate) fn converted_text_key(hash: &str, converter: &str) -> String {
-    let settings = format!("converted-text/{}", crate::pipeline::CACHE_SCHEMA);
+    let settings = format!("converted-text/{CONVERTED_TEXT_SCHEMA}");
     Cache::key(hash, converter, &settings)
 }
+
+/// The converted-text layout version; bumped only when converted text changes.
+pub(crate) const CONVERTED_TEXT_SCHEMA: u32 = 6;
 
 /// Reads UTF-8 text as-is, dropping a leading byte-order mark.
 #[derive(Debug, Default, Clone, Copy)]

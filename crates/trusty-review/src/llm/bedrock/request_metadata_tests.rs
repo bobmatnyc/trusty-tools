@@ -74,6 +74,7 @@ fn request(schema: Option<ResponseSchema>) -> LlmRequest {
         temperature: 0.0,
         max_tokens: 16,
         response_schema: schema,
+        reasoning: None,
     }
 }
 

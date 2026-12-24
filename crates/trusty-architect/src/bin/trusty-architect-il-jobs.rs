@@ -1,7 +1,7 @@
 //! `trusty-architect-il-jobs <verb> [...]`: the Rust port of the Intent
 //! Ledger's scheduled jobs, one verb each (#12294): `ctx-watch` (W3e-1),
 //! `il-archive` and `il-cron` (W3e-2), `il-dashboard-sync` (W3e-3), and the IL reader `hydrate`
-//! (#12290 W3b-1).
+//! (#12290 W3b-1). #12087 adds `runtime-selftest`, the poller's 300 s job.
 //!
 //! Why: one binary for the il jobs, so the poller cutover swaps one path.
 //! What: finds the Architect checkout at or above the working directory
@@ -15,9 +15,12 @@
 //! `trusty-architect-dashboard-db` when `DATG_CMD` / `DASHBOARD_DB_CMD` are
 //! unset; il-dashboard-sync with the sibling `trusty-architect-il` and
 //! `trusty-architect-dashboard-db` when `DATG_CMD` / `DASHBOARD_DB_CMD` are
-//! unset. It sends no keys and is wired into no poller or schedule.
+//! unset; runtime-selftest with those siblings, this binary's
+//! `il-dashboard-sync` and the dashboard on port 7890, its canary only with
+//! `--canary-root DIR`. It sends no keys and is wired into no poller or schedule.
 //! Test: `the_binary_runs_ctx_watch`, `the_binary_runs_il_archive`,
-//! `the_binary_runs_il_cron`, `the_binary_runs_hydrate`, `the_binary_runs_il_dashboard_sync`.
+//! `the_binary_runs_il_cron`, `the_binary_runs_hydrate`, `the_binary_runs_il_dashboard_sync`,
+//! `shipped_runtime_selftest_reports_and_writes_state`.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -26,10 +29,10 @@ use std::sync::Arc;
 
 use trusty_architect::SystemClock;
 use trusty_architect::ctxwatch::cli::{Deps, live_pid, run};
-use trusty_architect::writers::find_checkout;
-use trusty_architect::{bootstrap, ilarchive, ilcron, ilsync};
+use trusty_architect::writers::{find_checkout, no_checkout};
+use trusty_architect::{bootstrap, ilarchive, ilcron, ilsync, runtime_selftest};
 
-const USAGE: &str = "usage: trusty-architect-il-jobs ctx-watch [--json] [--now ISO] [--no-state] [--session NAME]\n       trusty-architect-il-jobs il-archive [--root ROOT] [--projects-dir DIR] {dashboard,pm-ledger} ...\n       trusty-architect-il-jobs il-cron [--dry-run] [--force] [--now ISO] [--list]\n       trusty-architect-il-jobs il-dashboard-sync [--dry-run] [--il-project P] [--pm-sweep] [--pm-root R] [--tasks-db DB] [--root ROOT]\n       trusty-architect-il-jobs hydrate [--since SINCE] [--json] [--max-lines N]\n";
+const USAGE: &str = "usage: trusty-architect-il-jobs ctx-watch [--json] [--now ISO] [--no-state] [--session NAME]\n       trusty-architect-il-jobs il-archive [--root ROOT] [--projects-dir DIR] {dashboard,pm-ledger} ...\n       trusty-architect-il-jobs il-cron [--dry-run] [--force] [--now ISO] [--list]\n       trusty-architect-il-jobs il-dashboard-sync [--dry-run] [--il-project P] [--pm-sweep] [--pm-root R] [--tasks-db DB] [--root ROOT]\n       trusty-architect-il-jobs hydrate [--since SINCE] [--json] [--max-lines N]\n       trusty-architect-il-jobs runtime-selftest [--only ONLY] [--no-state] [--canary-root DIR]\n";
 
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
@@ -82,7 +85,8 @@ fn main() -> ExitCode {
                 env: &env,
                 environ: &environ,
                 checkout: checkout.as_deref(),
-                datg: sibling("trusty-architect-il"),
+                // #13693: the il port takes `datg` first, as #12294 did for the dashboard sync.
+                datg: bootstrap::il_datg_default(exe.as_deref()),
                 archive: me,
             };
             ilcron::cli::run(&argv[1..], &deps)
@@ -117,10 +121,38 @@ fn main() -> ExitCode {
                 env: &env,
                 environ: &environ,
                 checkout: checkout.as_deref(),
-                datg: sibling("trusty-architect-il"),
+                // #13693: the il port takes `datg` first, as #12294 did for the dashboard sync.
+                datg: bootstrap::il_datg_default(exe.as_deref()),
                 dashboard: sibling("trusty-architect-dashboard-db"),
             };
             bootstrap::hydrate::cli::run(&argv[1..], &deps)
+        }
+        Some("runtime-selftest") => {
+            let Some(checkout) = checkout.as_deref() else {
+                let out = no_checkout("runtime-selftest", "");
+                let _ = std::io::stderr().write_all(out.stderr.as_bytes());
+                return ExitCode::from(1);
+            };
+            let opts = runtime_selftest::Options {
+                checkout,
+                env: &env,
+                clock: &SystemClock,
+                commands: runtime_selftest::Commands {
+                    datg: bootstrap::il_datg_default(exe.as_deref()),
+                    dashboard_db: sibling("trusty-architect-dashboard-db"),
+                    sync: exe
+                        .iter()
+                        .map(|e| e.to_string_lossy().into_owned())
+                        .chain(["il-dashboard-sync".to_owned()])
+                        .collect(),
+                    python: "python3".to_owned(),
+                    ps: ["ps", "-axo", "command"].map(str::to_owned).to_vec(),
+                },
+                http: runtime_selftest::live_dashboard(),
+                limits: runtime_selftest::Limits::default(),
+                prefix: ilsync::PREFIX,
+            };
+            runtime_selftest::run(&argv[1..], &opts)
         }
         _ => {
             let _ = std::io::stderr().write_all(USAGE.as_bytes());

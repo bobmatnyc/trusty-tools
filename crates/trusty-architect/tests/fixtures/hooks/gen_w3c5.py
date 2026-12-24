@@ -1,7 +1,8 @@
 """Records the W3c-5 live-source goldens for tests/hooks_live_sources.rs (#12291 W3c-5).
 
-Run: env -i HOME=<tmp> TZ=UTC PATH=/usr/bin:/bin python3 -I gen_w3c5.py <architect checkout> <sha> > golden_w3c5.json
-Exports scripts/ at <sha> (freeze_source.py) into a temp dir; that dir's parent is a synthetic Architect checkout
+Run: env -i HOME=<tmp> TZ=UTC PATH=/usr/bin:/bin python3 -I gen_w3c5.py <architect checkout> <sha> <trusty-tools checkout>
+<bundled commit> > golden_w3c5.json
+Exports scripts/ at <sha> (freeze_source.py), technical_level.py replaced by the bundled copy (#12291), into a temp dir; that dir's parent is a synthetic Architect checkout
 (written as <W>). Each case wipes it (scripts/ kept), writes a synthetic world (owner-queue store, inbox, alias table,
 Intent Ledger, transcripts under <W>/transcripts), then runs pending_hook_dedupe.build_output(d, now) in process with
 the REAL sibling modules, one step per hook call. Fakes, only where the Python would reach past the checkout:
@@ -48,6 +49,8 @@ for k in list(os.environ):
         os.environ.pop(k, None)
 
 SRC = freeze_source.extract(CHECKOUT, SHA)
+# #12291: technical_level.py comes from the bundled copy at <bundled commit> (argv 3 and 4).
+BUNDLED = freeze_source.overlay_bundled(SRC, sys.argv[3], sys.argv[4])
 W = os.path.realpath(os.path.dirname(SRC))
 SRC = os.path.join(W, "scripts")
 sys.path.insert(0, SRC)
@@ -236,7 +239,10 @@ def main():
     rel = lambda o: json.loads(json.dumps(o, ensure_ascii=False).replace(W, "<W>").replace(PROJ, "<PROJ>")
                                .replace(f"until {owner} acks", "until <OWNER> acks"))
     src = freeze_source.source(CHECKOUT, SHA, [], SRC)
-    json.dump({"source": src, "now": NOW, "cases": rel(cs)}, sys.stdout, indent=1, ensure_ascii=False)
+    for n in freeze_source.OVERLAID:   # #12291: recorded under bundled_source
+        src["scripts"].pop(n, None)
+    json.dump({"source": src, "bundled_source": BUNDLED, "now": NOW, "cases": rel(cs)}, sys.stdout, indent=1,
+              ensure_ascii=False)
     sys.stdout.write("\n")
     shutil.rmtree(W, ignore_errors=True)
 

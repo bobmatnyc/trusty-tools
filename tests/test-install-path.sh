@@ -79,6 +79,10 @@
 # - -y / TRUSTY_YES=1: `install -y` as before
 # A skipped case is counted; any skip fails the suite unless ALLOW_SKIP=1.
 #
+# #13997: INSTALL_SH_SHELL, when set, is the shell that sources or runs
+# install.sh at every site; unset, the bash-named sites use bash and the
+# rest use sh. CI runs this file once with bash and once with dash.
+#
 # Every case runs against a temp HOME with ZDOTDIR and the TRUSTY_* knobs
 # removed from the environment; the real $HOME is never touched.
 #
@@ -92,6 +96,14 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 INSTALL_SH="$REPO_ROOT/install.sh"
+
+# #13997: the shells that source or run install.sh (see the header).
+BASH_SITE_SH="${INSTALL_SH_SHELL:-bash}"
+SH_SITE_SH="${INSTALL_SH_SHELL:-sh}"
+if ! command -v "$SH_SITE_SH" >/dev/null 2>&1; then
+    echo "error: INSTALL_SH_SHELL '$SH_SITE_SH' is not on PATH" >&2
+    exit 2
+fi
 
 PASS=0
 FAIL=0
@@ -139,19 +151,19 @@ HERMETIC_ENV=(env -u ZDOTDIR -u TRUSTY_NO_MODIFY_PATH -u TRUSTY_YES -u ASSUME_YE
 run_maybe_update_path() {
     local home="$1" shell_path="$2"
     "${HERMETIC_ENV[@]}" HOME="$home" SHELL="$shell_path" ASSUME_YES=1 TRUSTY_INSTALL_SOURCE_ONLY=1 \
-        bash -c '. "$1"; maybe_update_path "$HOME/.local/bin"' _ "$INSTALL_SH"
+        "$BASH_SITE_SH" -c '. "$1"; maybe_update_path "$HOME/.local/bin"' _ "$INSTALL_SH"
 }
 
 # #11280: runs maybe_update_path "$dir" the way `curl | sh` does — stdin
 # from /dev/null, no ASSUME_YES — under the shell named by RUNNER_SH
-# (default sh). Extra `NAME=value` arguments go into the environment.
+# (default $SH_SITE_SH). Extra `NAME=value` arguments go into the environment.
 # PROBE_TIMEOUT, when set, lowers the zsh probe timeout after sourcing.
 # Prints stdout+stderr; the exit status is maybe_update_path's.
 run_curl_pipe() {
     local home="$1" shell_path="$2" dir="$3"
     shift 3
     "${HERMETIC_ENV[@]}" HOME="$home" SHELL="$shell_path" TRUSTY_INSTALL_SOURCE_ONLY=1 "$@" \
-        "${RUNNER_SH:-sh}" -c '. "$1"; if [ -n "${PROBE_TIMEOUT:-}" ]; then PATH_PROBE_TIMEOUT_SECS="$PROBE_TIMEOUT"; fi; maybe_update_path "$2"' \
+        "${RUNNER_SH:-$SH_SITE_SH}" -c '. "$1"; if [ -n "${PROBE_TIMEOUT:-}" ]; then PATH_PROBE_TIMEOUT_SECS="$PROBE_TIMEOUT"; fi; maybe_update_path "$2"' \
         _ "$INSTALL_SH" "$dir" </dev/null 2>&1
 }
 
@@ -229,7 +241,7 @@ test_bash_already_on_path_is_noop() {
     mkdir -p "$home/.local/bin"
     "${HERMETIC_ENV[@]}" HOME="$home" SHELL="/bin/bash" ASSUME_YES=1 TRUSTY_INSTALL_SOURCE_ONLY=1 \
         PATH="$home/.local/bin:$PATH" \
-        bash -c '. "$1"; maybe_update_path "$HOME/.local/bin"' _ "$INSTALL_SH" >/dev/null
+        "$BASH_SITE_SH" -c '. "$1"; maybe_update_path "$HOME/.local/bin"' _ "$INSTALL_SH" >/dev/null
 
     assert_eq "$([[ -f "$home/.bashrc" ]] && echo yes || echo no)" "no" "no .bashrc created when dir already on PATH"
     assert_eq "$([[ -f "$home/.bash_profile" ]] && echo yes || echo no)" "no" "no .bash_profile created when dir already on PATH"
@@ -669,6 +681,8 @@ test_no_zsh_falls_back_to_adding() {
     for tool in sh basename mktemp sed tail grep rm env sleep dirname; do
         ln -s "$(command -v "$tool")" "$bin/$tool"
     done
+    # #13997: and the shell INSTALL_SH_SHELL names, when it is not `sh`.
+    ln -sf "$(command -v "$SH_SITE_SH")" "$bin/$(basename "$SH_SITE_SH")"
 
     out=$(run_curl_pipe "$home" /nonexistent/zsh "$dir" "PATH=$bin")
 
@@ -689,7 +703,7 @@ test_bash_no_tty_still_skips() {
     dir="$home/.cargo/bin"
 
     out=$(no_ctty "${HERMETIC_ENV[@]}" HOME="$home" SHELL=/bin/bash TRUSTY_INSTALL_SOURCE_ONLY=1 \
-        sh -c '. "$1"; maybe_update_path "$2"' _ "$INSTALL_SH" "$dir" </dev/null 2>&1)
+        "$SH_SITE_SH" -c '. "$1"; maybe_update_path "$2"' _ "$INSTALL_SH" "$dir" </dev/null 2>&1)
 
     assert_eq "$([[ -e "$home/.bashrc" || -e "$home/.bash_profile" ]] && echo yes || echo no)" "no" "no bash rc file written"
     assert_eq "$(has_text "$out" "Skipped PATH modification")" "yes" "prints the manual instructions"
@@ -728,7 +742,7 @@ run_sourced() {
     local home="$1" shell_path="$2" snippet="$3"
     shift 3
     "${HERMETIC_ENV[@]}" HOME="$home" SHELL="$shell_path" TRUSTY_INSTALL_SOURCE_ONLY=1 \
-        sh -c ". \"\$1\"; ${snippet}" _ "$INSTALL_SH" "$@" </dev/null 2>&1
+        "$SH_SITE_SH" -c ". \"\$1\"; ${snippet}" _ "$INSTALL_SH" "$@" </dev/null 2>&1
 }
 
 # #11280 review: an unwritable .zshenv used to end in "Installation complete
@@ -877,6 +891,7 @@ make_release_fixture() {
 #!/bin/sh
 if [ -t 0 ]; then t=yes; else t=no; fi
 printf 'args=%s stdin_tty=%s\n' "\$*" "\$t" >>"$fx/stub.log"
+printf '%s\n' "\${TRUSTY_VERSION-unset}" >>"$fx/pin.log"
 case " \$* " in *" -y "*) exit 0 ;; esac
 if [ "\$t" = no ]; then
     echo "tctl install: refusing to install without confirmation in a non-interactive context" >&2
@@ -923,7 +938,7 @@ curl_pipe_main_cmd() {
         PATH="$fx/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         TRUSTY_VERSION="$FIXTURE_VERSION" TRUSTY_INSTALL_DIR="$home/.cargo/bin"
         TRUSTY_NO_MODIFY_PATH=1 ${EXTRA_ENV[@]+"${EXTRA_ENV[@]}"}
-        bash -c 'f="$1"; shift; cat "$f" | sh -s -- "$@"' _ "$INSTALL_SH" "$@")
+        bash -c 's="$1" f="$2"; shift 2; cat "$f" | "$s" -s -- "$@"' _ "$SH_SITE_SH" "$INSTALL_SH" "$@")
 }
 
 # (a) piped stdin + a terminal: `trusty-installer install` gets the terminal
@@ -1027,6 +1042,27 @@ test_yes_bootstraps_with_yes_flag() {
     done
 }
 
+# #14016: the bootstrap sees the pin install.sh placed, with a pasted tag
+# prefix stripped, so `trusty-installer install` keeps that installer.
+test_bootstrap_receives_the_normalised_pin() {
+    echo "--- test_bootstrap_receives_the_normalised_pin ---"
+    skip_without_no_ctty || return
+    local home fx st
+    home=$(new_home)
+    fx=$(new_home)
+    make_release_fixture "$fx"
+    EXTRA_ENV=(TRUSTY_VERSION="trusty-installer-v${FIXTURE_VERSION}")
+    curl_pipe_main_cmd "$home" "$fx" -y
+    unset EXTRA_ENV
+
+    no_ctty "${CMD[@]}" </dev/null >/dev/null 2>&1
+    st=$?
+
+    assert_eq "$(cat "$fx/pin.log" 2>/dev/null)" "$FIXTURE_VERSION" "bootstrap gets the bare pinned version"
+    assert_eq "$st" "0" "install.sh exits 0"
+    rm -rf "$home" "$fx"
+}
+
 # confirm() under `curl | sh` asks on the terminal: bash's PATH prompt is
 # answered "y" there, so the export line is written.
 test_curl_pipe_confirm_reads_tty() {
@@ -1040,7 +1076,7 @@ test_curl_pipe_confirm_reads_tty() {
     # sending EOF before the prompt reads it.
     out=$( { printf 'y\n'; sleep 2; } | with_pty "${HERMETIC_ENV[@]}" HOME="$home" SHELL=/bin/bash \
         TRUSTY_INSTALL_SOURCE_ONLY=1 \
-        bash -c 'printf "" | sh -c ". \"\$1\"; maybe_update_path \"\$2\"" _ "$1" "$2"' _ "$INSTALL_SH" "$dir" 2>&1 | tr -d '\r')
+        bash -c 's="$1"; shift; printf "" | "$s" -c ". \"\$1\"; maybe_update_path \"\$2\"" _ "$1" "$2"' _ "$SH_SITE_SH" "$INSTALL_SH" "$dir" 2>&1 | tr -d '\r')
 
     assert_eq "$(has_text "$out" "[y/N]")" "yes" "the prompt is shown on the terminal"
     assert_eq "$(count_matches "$home/.bashrc" "PATH='${dir}'")" "1" "the terminal's \"y\" wrote .bashrc"
@@ -1087,6 +1123,7 @@ test_curl_pipe_with_terminal_bootstraps_from_tty
 test_curl_pipe_without_terminal_stops_before_bootstrap
 test_ci_with_terminal_stops_before_bootstrap
 test_yes_bootstraps_with_yes_flag
+test_bootstrap_receives_the_normalised_pin
 test_curl_pipe_confirm_reads_tty
 
 echo "==========================================================="

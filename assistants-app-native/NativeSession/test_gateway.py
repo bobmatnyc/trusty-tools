@@ -63,6 +63,83 @@ class SessionRequests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_usage_requires_local_signed_owner(self):
+        path = "/api/usage"
+        body = b'{"zone":"America/New_York"}'
+        self.assertEqual(self.request("POST", path, self.headers("POST", path, body), body), 404)
+        self.server.owner_admin = True
+        self.assertEqual(self.request("POST", path, self.headers("POST", path, body), body), 200)
+        args = self.upstream.return_value.request.call_args
+        self.assertEqual(args.args, ("GET", "/api/usage?zone=America%2FNew_York"))
+        self.assertNotIn("X-TA-Owner-Token", args.kwargs["headers"])
+
+    def test_signed_mac_delete_uses_only_local_owner_proof(self):
+        path = "/api/assistants/demo/threads/thr_1234567890abcdef/delete"
+        with tempfile.TemporaryDirectory() as temp:
+            proof = Path(temp) / "test"
+            proof.write_text("a" * 40)
+            proof.chmod(0o600)
+            self.server.mac_owner_file = proof
+            for owner in (False, True):
+                self.server.owner_admin = owner
+                headers = self.headers("POST", path, b"{}")
+                headers["X-TA-Owner-Token"] = "untrusted"
+                self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
+                self.assertEqual(self.request("POST", path, headers, b"{}"), 200)
+                sent = self.upstream.return_value.request.call_args.kwargs["headers"]
+                self.assertEqual(sent.get("X-TA-Owner-Token"), "a" * 40 if owner else None)
+
+    def test_refused_owner_token_file_forwards_without_header(self):
+        # See #12453: each refusal in owner_token() still forwards, with no owner header.
+        path = "/api/assistants/demo/threads/thr_1234567890abcdef/delete"
+        self.server.owner_admin = True
+        cases = (("group_other_bits", b"a" * 40, 0o644), ("directory", None, 0o700),
+                 ("31_bytes", b"a" * 31, 0o600), ("4097_bytes", b"a" * 4097, 0o600),
+                 ("outside_33_126", b"a" * 20 + b"\x7f" + b"a" * 20, 0o600))
+        with tempfile.TemporaryDirectory() as temp:
+            for name, content, mode in cases:
+                with self.subTest(case=name):
+                    proof = Path(temp) / name
+                    if content is None:
+                        proof.mkdir()
+                    else:
+                        proof.write_bytes(content)
+                    proof.chmod(mode)
+                    self.server.mac_owner_file = proof
+                    self.upstream.return_value.request.reset_mock()
+                    self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
+                    self.assertEqual(self.request("POST", path, self.headers("POST", path, b"{}"), b"{}"), 200)
+                    sent = self.upstream.return_value.request.call_args.kwargs["headers"]
+                    self.assertNotIn("X-TA-Owner-Token", sent)
+
+    def test_unsigned_post_with_valid_owner_file_is_refused(self):
+        # See #12453: a valid token file never stands in for a signature.
+        path = "/api/assistants/demo/threads/thr_1234567890abcdef/delete"
+        self.server.owner_admin = True
+        with tempfile.TemporaryDirectory() as temp:
+            proof = Path(temp) / "owner-token"
+            proof.write_text("a" * 40)
+            proof.chmod(0o600)
+            self.server.mac_owner_file = proof
+            self.assertEqual(self.request("POST", path, {}, b"{}"), 401)
+            self.upstream.assert_not_called()
+
+    def test_signed_mac_stream_proof_stays_on_exact_chat_route(self):
+        with tempfile.TemporaryDirectory() as temp:
+            proof = Path(temp) / "test"
+            proof.write_text("a" * 40)
+            proof.chmod(0o600)
+            self.server.mac_owner_file = proof
+            stream = "/api/assistants/cto-assistant/chat/stream/turn_1234567890abcdef"
+            for path, owner in [(stream, True), (stream, False), (stream + "x", True), ("/api/threads", True)]:
+                self.server.owner_admin = owner
+                headers = self.headers("GET", path)
+                headers["X-TA-Owner-Token"] = "untrusted"
+                self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
+                self.assertEqual(self.request("GET", path, headers), 200)
+                sent = self.upstream.return_value.request.call_args.kwargs["headers"]
+                self.assertEqual(sent.get("X-TA-Owner-Token"), "a" * 40 if owner and path == stream else None)
+
     def test_valid_request_only_forwarded_once(self):
         path = "/api/assistants"
         headers = self.headers("GET", path)
@@ -76,7 +153,9 @@ class SessionRequests(unittest.TestCase):
             for method, tail, payload in (
                 ("GET", "writer/project", b""), ("GET", "writer/search-indexes", b""),
                 ("GET", "writer/skills", b""), ("GET", "writer/sign-ins", b""),
-                ("GET", "settings/profile", b""),
+                ("GET", "settings/profile", b""), ("GET", "settings/projects", b""),
+                ("POST", "settings/projects", b'{"id":"demo"}'),
+                ("PATCH", "settings/projects", b'{"id":"demo","action":"link","assistant":"writer","revision":"v1"}'),
                 ("PUT", "writer/project", b'{"project_dir":"/tmp/test"}'),
                 ("PATCH", "settings/profile", b'{"name":"Test"}'),
             ):
@@ -108,6 +187,35 @@ class SessionRequests(unittest.TestCase):
             self.assertEqual(self.request("PATCH", "/api/secrets/set", {}, payload), 404)
             self.assertEqual(self.request("POST", path, {}, payload), 404)
             self.upstream.assert_not_called()
+
+    def test_configuration_routes_exclude_remote_and_arbitrary_writes(self):
+        for method, tail in [("GET", "settings/projects"), ("POST", "settings/projects"),
+                             ("PATCH", "settings/projects"), ("PATCH", "writer/hooks"), ("GET", "writer/hooks"), ("GET", "writer/memory"),
+                             ("POST", "writer/media/share"), ("PATCH", "writer/connectors")]:
+            path = "/api/console/assistants/" + tail
+            self.assertEqual(self.request(method, path, self.headers(method, path)), 404)
+        self.server.owner_admin = True
+        for tail in ["writer/hooks", "writer/memory", "writer/channels", "writer/connectors/new"]:
+            path = "/api/console/assistants/" + tail
+            self.assertEqual(self.request("PUT", path, self.headers("PUT", path)), 404)
+        self.upstream.assert_not_called()
+
+    def test_hooks_are_local_only(self):
+        self.server.owner_admin = True
+        path = "/api/console/assistants/writer/hooks"
+        for method in ("GET", "PATCH"):
+            self.assertEqual(self.request(method, path, self.headers(method, path)), 404)
+        self.upstream.assert_not_called()
+
+    def test_unavailable_settings_do_not_reach_console_even_for_owner(self):
+        self.server.owner_admin = True
+        for route in ("instructions", "instructions/suggest", "channels", "connectors",
+                      "assistant-skills", "memory", "media/share"):
+            path = "/api/console/assistants/writer/" + route
+            for method in ("GET", "POST", "PUT", "PATCH"):
+                with self.subTest(route=route, method=method):
+                    self.assertEqual(self.request(method, path, self.headers(method, path)), 404)
+        self.upstream.assert_not_called()
 
     def test_console_discovery_requires_advertised_ipv4_loopback(self):
         reply = self.upstream.return_value.getresponse.return_value

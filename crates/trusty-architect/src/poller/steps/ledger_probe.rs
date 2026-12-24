@@ -1,15 +1,14 @@
 //! #12301 wire-3d: a shadow cycle's live reads for the per-step parity.
 //!
-//! Why: `poll-state.json` is one snapshot the live poller overwrites each
-//! cycle, and Python's shadow `factory-check.json` is overwritten each
-//! shadow cycle, so neither can be compared per cycle after the fact. The
-//! shadow cycle reads both once, right after its Python remainder, and logs
-//! them as one `ledger-live:` line.
+//! Why: `poll-state.json` and `factory-check.json` are snapshots the live
+//! poller overwrites each cycle, so neither can be compared per cycle after
+//! the fact. The shadow cycle reads both once, after its steps,
+//! and logs them as one `ledger-live:` line.
 //! What: [`live_trace`] reads the three `SHIM_STATE_KEYS` of
 //! `<read inbox>/poll-state.json` (the live inbox in a shadow run) with
 //! the file's mtime, which the parity uses to drop a stale state, and
-//! `ts` and `overdue` of `<shadow dir>/factory-check.json` (where the
-//! remainder's `--shadow` writes it). Each read only; a file that is
+//! `ts` and `overdue` of `<read inbox>/factory-check.json`, the live Python
+//! poller's stamp until the flip (#12301 ruling E). Each read only; a file that is
 //! missing, unreadable, not JSON or of the wrong shape is an error string
 //! in the trace, never an empty value that could read as a match.
 //! Test: `live_trace_reads_the_live_state_and_the_factory_check`,
@@ -25,7 +24,7 @@ use super::ledger_trace::{LiveTrace, PyFactory};
 
 /// The live poll state's file name in the read inbox.
 pub const LIVE_STATE: &str = "poll-state.json";
-/// Python's shadow factory stamp in the shadow dir.
+/// The factory step's stamp in the inbox.
 pub const FACTORY_CHECK: &str = "factory-check.json";
 
 /// Seconds as whole milliseconds.
@@ -91,10 +90,10 @@ fn factory(path: &Path, doc: &Map<String, Value>) -> Result<PyFactory, String> {
 /// What: see the module docs; `now` is the cycle's.
 /// Test: `live_trace_reads_the_live_state_and_the_factory_check`,
 /// `live_trace_missing_files_are_errors`, `live_trace_bad_shapes_are_errors`.
-pub fn live_trace(read_inbox: &Path, shadow_dir: &Path, now: f64) -> LiveTrace {
+pub fn live_trace(read_inbox: &Path, now: f64) -> LiveTrace {
     let state_path = read_inbox.join(LIVE_STATE);
     let state = read_object(&state_path).map(|m| shim_keys(&m));
-    let path = shadow_dir.join(FACTORY_CHECK);
+    let path = read_inbox.join(FACTORY_CHECK);
     let check = read_object(&path).and_then(|m| factory(&path, &m));
     LiveTrace {
         now_ms: millis(now),

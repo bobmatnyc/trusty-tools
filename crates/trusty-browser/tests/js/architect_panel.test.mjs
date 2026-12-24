@@ -6,7 +6,7 @@ import {readFile} from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
 
-import {codeFixture, plain, settle} from "./fixture.mjs";
+import {ENROLLED, codeFixture, plain, settle} from "./fixture.mjs";
 
 const ID = "jabfhcolknbbdajilgpficniedhcfahc";
 const PANEL = {id:ID, url:"chrome-extension://" + ID + "/architect_panel.html"};
@@ -159,26 +159,49 @@ test("Open Architect groups the panel's tab under Architect and reuses the group
 function fakeDom() {
   const created = [], byId = new Map();
   const make = tag => {
-    const el = {tagName:tag.toUpperCase(), children:[], className:"", hidden:false, disabled:false, value:"", on:{}, own:"",
+    const el = {tagName:tag.toUpperCase(), children:[], className:"", hidden:false, disabled:false, value:"", style:{}, on:{}, own:"",
       get textContent() { return this.own + this.children.map(c => c.textContent).join(""); },
       set textContent(v) { this.own = String(v); this.children = []; },
       set innerHTML(_) { throw new Error("innerHTML used"); },
       append(...c) { this.children.push(...c); }, replaceChildren(...c) { this.own = ""; this.children = c; },
-      addEventListener(type, fn) { this.on[type] = fn; }};
+      addEventListener(type, fn) { this.on[type] = fn; }, scrollIntoView() {}};
     created.push(el);
     return el;
   };
-  const document = {createElement:make, getElementById:id => byId.get(id) ?? byId.set(id, make("div")).get(id)};
+  const document = {createElement:make, getElementById:id => byId.get(id) ?? byId.set(id, make("div")).get(id),
+    hidden:false, on:{}, addEventListener(type, fn) { this.on[type] = fn; }};
   return {document, created, el:id => document.getElementById(id)};
 }
 const pageSource = await readFile(new URL("../../extension/architect_panel.js", import.meta.url), "utf8");
-async function panelPage({data, state = "online"} = {}) {
-  const dom = fakeDom(), sent = [], intervals = [];
-  const chrome = {storage:{local:{get:async () => ({architect_panel:structuredClone(data)})}, onChanged:{addListener(){}}},
-    runtime:{sendMessage:async msg => { sent.push(plain(msg)); return msg.type === "panel_status" ? {ok:true, state} : {ok:true}; }}};
-  vm.runInNewContext(pageSource, {document:dom.document, chrome, setInterval:(fn, ms) => { intervals.push(ms); return 0; }});
+// `clock.now` is the page's Date.now(). `f` binds the page to a worker fixture: it reads that worker's storage,
+//   hears its writes and sends it every message but panel_status.
+async function panelPage({data, state = "online", clock = {now:0}, f} = {}) {
+  const dom = fakeDom(), sent = [], intervals = [], ticks = [], heard = [];
+  const {local:store} = f?.chrome.storage ?? {};
+  const local = f ? {...store} : {get:async () => ({architect_panel:structuredClone(data)})};
+  if (f) {
+    const set = f.chrome.storage.local.set;
+    f.chrome.storage.local.set = async change => {
+      await set(change);
+      for (const fn of heard) fn({architect_panel:{newValue:structuredClone(stored(f))}}, "local");
+    };
+    // A page write goes through the same store, so a page that wrote the panel's data itself would race the worker.
+    local.set = change => f.chrome.storage.local.set(change);
+    local.get = keys => f.chrome.storage.local.get(keys);
+  }
+  const chrome = {storage:{local, onChanged:{addListener(fn) { heard.push(fn); }}},
+    runtime:{sendMessage:async msg => { sent.push(plain(msg));
+      return msg.type === "panel_status" ? {ok:true, state} : f ? ask(f, plain(msg)) : {ok:true}; }}};
+  vm.runInNewContext(pageSource, {document:dom.document, chrome, Date:{now:() => clock.now}, ResizeObserver:class { observe() {} },
+    setInterval:(fn, ms) => { intervals.push(ms); ticks.push(fn); return 0; }});
   await settle();
-  return {...dom, sent, intervals};
+  const tabs = () => dom.el("threads").children.map(li => li.children[0]);
+  return {...dom, sent, intervals, tabs, tick:async () => { for (const fn of ticks) fn(); await settle(); },
+    open:title => tabs().find(b => b.textContent.startsWith(title)).on.click(),
+    titles:() => tabs().map(b => b.textContent),
+    selected:() => tabs().filter(b => b.className.split(" ").includes("selected")).map(b => b.textContent),
+    metas:() => dom.el("messages").children.map(li => li.children[0].textContent),
+    texts:() => dom.el("messages").children.map(li => li.children[1].textContent)};
 }
 
 test("a reply with markup renders as text and each message shows its state and task id", async () => {
@@ -236,4 +259,144 @@ test("Open Architect enables and opens the panel in the click, then groups the t
   // Synchronous, before any await: the click's user gesture is still live for sidePanel.open.
   assert.deepEqual(JSON.parse(JSON.stringify(calls)), [["setOptions", {tabId:42, path:"architect_panel.html", enabled:true}],
     ["open", {tabId:42}], ["message", {type:"architect_group", tab:42}]]);
+});
+
+// #13420: the wait on a sent message, the saved selection and the unread mark.
+const MIN = 60000;
+// What the extension stored before #13420: no selection, no unread marks.
+const oldState = () => ({threads:[
+  {id:"t-1", title:"Thread 1", created:1, messages:[
+    {key:"m-1", role:"owner", text:"first", state:"answered", task_id:"pn-T01@1211", at:1},
+    {key:"r-0", role:"architect", text:"old answer", task_id:"pn-T01@1211", reply_id:"rep-old", at:2}]},
+  {id:"t-2", title:"Thread 2", created:3, messages:[
+    {key:"m-2", role:"owner", text:"second", state:"sent", task_id:"pn-T02@0202", at:3}]},
+], seen:["rep-old"]});
+const withOldState = () => codeFixture({local:{...structuredClone(ENROLLED), architect_panel:oldState()}});
+
+test("a sent message shows how long it has waited", async () => {
+  const at = 1000000, clock = {now:at};
+  const messages = [{key:"m1", role:"owner", text:"a", state:"sent", task_id:"pn-T01@1", at},
+    {key:"m2", role:"owner", text:"b", state:"answered", task_id:"pn-T01@2", at},
+    {key:"m3", role:"owner", text:"c", state:"failed", error:"Timeout", at}];
+  const page = await panelPage({data:{threads:[{id:"t-1", title:"T", messages}], seen:[]}, clock});
+  const rows = page.el("messages").children;
+  const line = wait => "You · sent · task pn-T01@1 · no reply yet, waiting " + wait;
+  for (const [ms, wait] of [[0, "under 1 min"], [59999, "under 1 min"], [MIN, "1 min"], [10 * MIN, "10 min"], [60 * MIN, "1 h 0 min"],
+    [125 * MIN, "2 h 5 min"], [27 * 60 * MIN, "1 d 3 h"], [-5 * MIN, "under 1 min"]]) {
+    clock.now = at + ms;
+    await page.tick();
+    assert.equal(page.metas()[0], line(wait), String(ms));
+  }
+  assert.deepEqual(page.metas().slice(1), ["You · answered · task pn-T01@2", "You · failed: Timeout"]);
+  assert.equal(page.el("messages").children, rows, "an advancing wait does not rebuild the list");
+  // The list is a live region: the wait must not be announced each time it advances.
+  assert.equal(page.created.findLast(el => el.className === "wait").ariaLive, "off");
+  assert.doesNotMatch(page.metas()[0], /received|read|seen|delivered/i);
+});
+
+test("the selected thread survives a panel reload", async () => {
+  const f = await withOldState();
+  const first = await panelPage({f});
+  assert.deepEqual(first.selected(), ["Thread 1"]);
+  first.open("Thread 2");
+  await settle();
+  const second = await panelPage({f});
+  assert.deepEqual([second.selected(), second.texts()], [["Thread 2"], ["second"]]);
+  // A new thread is selected, and stays selected.
+  second.el("new-thread").on.click();
+  await settle();
+  assert.deepEqual(second.selected(), ["Thread 3"]);
+  assert.deepEqual((await panelPage({f})).selected(), ["Thread 3"]);
+});
+
+test("a saved thread that no longer exists falls back to the first thread", async () => {
+  for (const selected of ["t-gone", 7, null, {id:"t-2"}]) {
+    const page = await panelPage({data:{...oldState(), selected}});
+    assert.deepEqual([page.selected(), page.texts()], [["Thread 1"], ["first", "old answer"]], JSON.stringify(selected));
+  }
+  assert.deepEqual((await panelPage({data:{threads:[], seen:[], selected:"t-gone"}})).selected(), []);
+  const f = await withOldState();
+  assert.deepEqual(await ask(f, {type:"panel_select", thread:"t-gone"}), {ok:false, error:"UnknownThread"});
+  assert.equal(stored(f).selected, undefined);
+});
+
+test("a reply for another thread marks it unread and leaves the open thread unchanged", async () => {
+  const f = await withOldState();
+  const page = await panelPage({f});
+  const before = page.el("messages").children;
+  await push(f, {thread:"t-2", task_id:"pn-T02@0202", reply_id:"rep-2", text:"answer two"});
+  assert.deepEqual(page.titles(), ["Thread 1", "Thread 2 · new reply"], "the mark is text, not colour alone");
+  assert.deepEqual(page.selected(), ["Thread 1"]);
+  assert.equal(page.el("messages").children, before, "the open thread is not rebuilt");
+  const reloaded = await panelPage({f});
+  assert.deepEqual(reloaded.titles(), ["Thread 1", "Thread 2 · new reply"], "the mark survives a reload");
+});
+
+test("opening an unread thread clears its mark", async () => {
+  const f = await withOldState();
+  const page = await panelPage({f});
+  await push(f, {thread:"t-2", task_id:"pn-T02@0202", reply_id:"rep-2", text:"answer two"});
+  page.open("Thread 2");
+  await settle();
+  assert.deepEqual([page.titles(), page.texts()], [["Thread 1", "Thread 2"], ["second", "answer two"]]);
+  const reloaded = await panelPage({f});
+  assert.deepEqual([reloaded.titles(), reloaded.selected()], [["Thread 1", "Thread 2"], ["Thread 2"]]);
+});
+
+test("a reply to the open thread is read only while the panel is visible", async () => {
+  const f = await withOldState();
+  const page = await panelPage({f});
+  await push(f, {thread:"t-1", task_id:"pn-T01@1", reply_id:"rep-3", text:"seen at once"});
+  assert.deepEqual([page.titles(), threadOf(f, "t-1").unread], [["Thread 1", "Thread 2"], undefined]);
+  // The panel of a background tab stays loaded but hidden; nobody has seen its reply.
+  page.document.hidden = true;
+  await push(f, {thread:"t-1", task_id:"pn-T01@1", reply_id:"rep-4", text:"not seen"});
+  assert.equal(threadOf(f, "t-1").unread, "rep-4");
+  page.document.hidden = false;
+  page.document.on.visibilitychange();
+  await settle();
+  assert.equal(threadOf(f, "t-1").unread, undefined);
+  // Reading an earlier reply does not clear the mark of a later one.
+  page.document.hidden = true;
+  await push(f, {thread:"t-1", task_id:"pn-T01@1", reply_id:"rep-5", text:"later"});
+  await ask(f, {type:"panel_read", thread:"t-1", reply_id:"rep-4"});
+  assert.equal(threadOf(f, "t-1").unread, "rep-5");
+});
+
+test("state stored before the upgrade loads whole and shows nothing unread", async () => {
+  const f = await withOldState();
+  const page = await panelPage({f});
+  assert.deepEqual([page.titles(), page.texts()], [["Thread 1", "Thread 2"], ["first", "old answer"]]);
+  page.open("Thread 2");
+  await settle();
+  // An old reply redelivered is acked, not stored or flagged again; a new one is stored.
+  await push(f, {thread:"t-1", task_id:"pn-T01@1211", reply_id:"rep-old", text:"old answer"});
+  assert.deepEqual(page.titles(), ["Thread 1", "Thread 2"]);
+  assert.deepEqual(plain({...stored(f), selected:undefined}), plain(oldState()), "nothing stored before is changed or lost");
+  assert.equal(stored(f).selected, "t-2");
+  await push(f, {thread:"t-1", task_id:"pn-T01@1211", reply_id:"rep-new", text:"new answer"});
+  assert.deepEqual(threadOf(f, "t-1").messages.map(m => m.text), ["first", "old answer", "new answer"]);
+  assert.deepEqual([acks(f), plain(stored(f).seen)], [["rep-old", "rep-new"], ["rep-old", "rep-new"]]);
+});
+
+test("saving the selection and read marks never overwrites a reply stored at the same time", async () => {
+  const f = await withOldState();
+  const page = await panelPage({f});
+  // Each read-modify-write now spans several turns, so an unserialized second writer would lose an update.
+  const {local:store} = f.chrome.storage, {get, set} = store;
+  const slow = fn => async arg => { await new Promise(r => setImmediate(r)); const out = await fn(arg); await new Promise(r => setImmediate(r)); return out; };
+  Object.assign(store, {get:slow(get), set:slow(set)});
+  const ids = Array.from({length:12}, (_, i) => "rep-c" + i);
+  for (const [i, reply_id] of ids.entries()) {
+    page.open(i % 2 ? "Thread 1" : "Thread 2");
+    void f.native.onMessage.fire({op:"panel_reply", thread:i % 3 ? "t-1" : "t-2", task_id:"pn-T01@9", reply_id, text:reply_id});
+    if (i % 4 === 0) await new Promise(r => setImmediate(r));
+  }
+  for (let i = 0; i < 20; i++) await settle();
+  const texts = stored(f).threads.flatMap(t => t.messages.map(m => m.text));
+  assert.deepEqual(texts.filter(t => t.startsWith("rep-c")).sort(), [...ids].sort());
+  assert.deepEqual([...acks(f)].sort(), [...ids].sort());
+  assert.equal(stored(f).selected, "t-1", "the last click wins");
+  assert.deepEqual(page.titles(), ["Thread 1", "Thread 2 · new reply"].map((t, i) => stored(f).threads[i].unread ? t : t.split(" · ")[0]));
+  assert.equal(stored(f).threads[0].unread, undefined, "the open thread is read");
 });

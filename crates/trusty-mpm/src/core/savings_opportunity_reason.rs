@@ -64,6 +64,8 @@ pub enum SkipReason {
     NotExecutable,
     /// Isolation worktree: the original matches a `deny` permission rule.
     Denied,
+    /// The automatic Bash rewrite is off, the default (`TRUSTY_MPM_BASH_REWRITE`).
+    RewriteOff,
     /// Not decidable: a legacy row, an unknown value, or a Bash call with no command.
     #[default]
     #[serde(other)]

@@ -18,7 +18,7 @@
 //! default `auto_update_enabled` path against a default config.
 
 use super::runtime::block_on;
-use super::stable_set::stable_set;
+use super::stable_set::{default_scope, stable_set};
 use super::up::config::{load_boot_config, BootConfig};
 use super::update_engine::gather_candidates;
 
@@ -71,7 +71,8 @@ pub fn maybe_notify() -> bool {
     if !auto_update_enabled(&config) {
         return false;
     }
-    let candidates = block_on(gather_candidates(&stable_set()));
+    // #13770: an absent opt-in member is never offered as an update.
+    let candidates = block_on(gather_candidates(&default_scope(stable_set())));
     match notice_for(candidates.len()) {
         Some(line) => {
             eprintln!("{line}");

@@ -50,9 +50,44 @@ pub fn cost_usd(
         + to_usd(cache_creation, rate_cache_w)
 }
 
+/// The report omits unknown prices instead of charging the legacy default.
+/// Zeroed provider usage may mean no counters were returned.
+pub(crate) fn metered_cost_usd(model: &str, tokens: [u32; 4]) -> Option<f64> {
+    let m = model.to_ascii_lowercase();
+    let supported = [
+        "claude-sonnet-4",
+        "claude-opus-4",
+        "claude-haiku-4",
+        "claude-3-5-haiku",
+    ];
+    if tokens == [0; 4] || !supported.iter().any(|name| m.contains(name)) {
+        return None;
+    }
+    let [input, output, reads, writes] = tokens.map(u64::from);
+    Some(cost_usd(model, input, output, reads, writes))
+}
+
 /// Returns (input, output, cache_read, cache_creation) rates per token.
 fn pricing_for(model: &str) -> (f64, f64, f64, f64) {
     let m = model.to_ascii_lowercase();
+    // Standard list rates, five-minute prompt cache. See
+    // https://platform.claude.com/docs/en/about-claude/pricing
+    if m.contains("opus-4-5") || m.contains("opus-4-6") {
+        return (
+            per_million(5.0),
+            per_million(25.0),
+            per_million(0.50),
+            per_million(6.25),
+        );
+    }
+    if m.contains("haiku-4-5") {
+        return (
+            per_million(1.0),
+            per_million(5.0),
+            per_million(0.10),
+            per_million(1.25),
+        );
+    }
     // Claude Sonnet 4.x — $3 in, $15 out, $0.30 cache read, $3.75 cache write
     if m.contains("sonnet-4") || m.contains("claude-sonnet-4") {
         return (
@@ -63,7 +98,12 @@ fn pricing_for(model: &str) -> (f64, f64, f64, f64) {
         );
     }
     // Claude Haiku 3/4 — $0.80 in, $4 out, $0.08 cache read, $1 cache write
-    if m.contains("haiku-3") || m.contains("haiku-4") || m.contains("claude-haiku") {
+    // See #12453: Bedrock and Anthropic spell Haiku 3.5 `claude-3-5-haiku`.
+    if m.contains("haiku-3")
+        || m.contains("haiku-4")
+        || m.contains("claude-haiku")
+        || m.contains("3-5-haiku")
+    {
         return (
             per_million(0.80),
             per_million(4.0),
@@ -97,6 +137,50 @@ fn per_million(usd: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn report_prices_all_four_counters_and_preserves_unknowns() {
+        for (model, expected) in [
+            ("bedrock/us.anthropic.claude-sonnet-4-6", 0.0075),
+            ("bedrock/global.anthropic.claude-opus-4-6-v1", 0.0125),
+        ] {
+            let price = metered_cost_usd(model, [100, 50, 9000, 1000]).unwrap();
+            assert!((price - expected).abs() < 1e-9);
+            assert_eq!(metered_cost_usd(model, [0; 4]), None);
+        }
+        assert_eq!(metered_cost_usd("unknown", [100; 4]), None);
+    }
+
+    #[test]
+    fn every_supported_family_is_priced_at_its_own_rate() {
+        // See #12453: a supported model never falls to the Sonnet default.
+        for (model, rate_in, rate_out) in [
+            ("bedrock/us.anthropic.claude-sonnet-4-6", 3.0, 15.0),
+            ("bedrock/global.anthropic.claude-opus-4-6-v1", 5.0, 25.0),
+            ("anthropic/claude-opus-4-1", 15.0, 75.0),
+            (
+                "bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0",
+                1.0,
+                5.0,
+            ),
+            (
+                "bedrock/us.anthropic.claude-3-5-haiku-20241022-v1:0",
+                0.80,
+                4.0,
+            ),
+        ] {
+            let got_in = metered_cost_usd(model, [1_000_000, 0, 0, 0]);
+            let got_out = metered_cost_usd(model, [0, 1_000_000, 0, 0]);
+            assert!(
+                got_in.is_some_and(|c| (c - rate_in).abs() < 1e-9),
+                "{model}: input {got_in:?}, want {rate_in}"
+            );
+            assert!(
+                got_out.is_some_and(|c| (c - rate_out).abs() < 1e-9),
+                "{model}: output {got_out:?}, want {rate_out}"
+            );
+        }
+    }
 
     #[test]
     fn cost_usd_known_sonnet() {

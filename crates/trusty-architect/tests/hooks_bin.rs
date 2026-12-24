@@ -16,6 +16,7 @@ use serde_json::Value;
 use trusty_architect::FakeClock;
 use trusty_architect::hooks::cli::{self, Deps, Printed, USAGE, shadow_dir};
 use trusty_architect::hooks::dash_footer_stop::OWNER_UNSET;
+use trusty_architect::hooks::footer_cycle::STATE_REL;
 use trusty_architect::hooks::live_writes::SystemEffects;
 
 const OWNER: &str = "Ann";
@@ -343,6 +344,33 @@ fn a_config_error_exempts_the_footer_with_a_warning() {
     assert_eq!(out.stdout, "");
     assert!(out.stderr.starts_with("hooks: config: "), "{}", out.stderr);
     assert!(out.stderr.contains(OWNER_UNSET), "{}", out.stderr);
+}
+
+/// Why: a named verb writes only to the shadow, and the footer-cycle
+/// counter is one of its files (#12291); the router's live path is pinned
+/// by `every_hook_entry_keeps_its_output_through_its_rule`.
+/// What: `dash-footer-stop` on a non-owner turn ending in an il block
+/// prints nothing and writes `{"n": 1}` to `meta/footer-cycle.json` under
+/// [`shadow_dir`]; the live [`STATE_REL`] counter is never created.
+/// Test: this test.
+#[test]
+fn the_named_footer_verb_counts_in_the_shadow() {
+    let (_d, w, ws) = checkout();
+    let user = serde_json::json!({"type": "user",
+        "message": {"role": "user", "content": "[poll 11:20Z] queue quiet"}});
+    let reply = serde_json::json!({"type": "assistant", "message": {"role": "assistant",
+        "content": [{"type": "text", "text": "Queue checked.\n```il\ntask: fx-T01\ndone: read the queue\n```\n"}]}});
+    write(&w.join("t.jsonl"), &format!("{user}\n{reply}\n"));
+    let stdin = format!("{{\"transcript_path\": \"{ws}/t.jsonl\"}}");
+    let out = deps_run(&["dash-footer-stop"], stdin.as_bytes(), &w, Some(&w), &[]);
+    assert_eq!(out.stdout, "");
+    assert_eq!(out.stderr, "");
+    let shadow = shadow_dir(&w).join("meta").join("footer-cycle.json");
+    assert_eq!(
+        std::fs::read_to_string(&shadow).ok().as_deref(),
+        Some("{\"n\": 1}\n")
+    );
+    assert!(!w.join(STATE_REL).exists(), "live counter written");
 }
 
 /// Why: `std::env::args` panics on a non-UTF-8 argument before any guard,

@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use trusty_architect::FakeClock;
 use trusty_architect::hooks::cli::{self, Printed};
+use trusty_architect::hooks::footer_cycle::STATE_REL;
 use trusty_architect::hooks::live_writes::Effects;
 use trusty_architect::hooks::route::{self, run_with};
 use trusty_architect::hooks::rules::RuleSet;
@@ -191,7 +192,8 @@ pub struct Run {
 }
 
 /// The case's payload routed through `set` in `w`, as the binary routes it,
-/// with what it wrote (writer-class claims dropped) and started.
+/// with what it wrote (writer-class claims and the footer-cycle counter
+/// [`STATE_REL`] dropped; the Python writes neither) and started.
 pub fn routed(g: &Value, case: &Value, w: &Path, set: &RuleSet) -> Run {
     routed_with(g, case, w, set, &FakeEffects::default(), &[])
 }
@@ -205,10 +207,12 @@ pub fn routed_with(
     fx: &FakeEffects,
     extra: &[(&str, &str)],
 ) -> Run {
-    let before = tree(w);
+    let mut before = tree(w);
+    before.remove(STATE_REL);
     let out = route_once(g, case, w, set, fx, extra);
     let after = tree(w)
         .into_iter()
+        .filter(|(k, _)| k != STATE_REL)
         .filter_map(|(k, v)| without_claims(&k, Some(v)).map(|v| (k, v)))
         .collect();
     Run {

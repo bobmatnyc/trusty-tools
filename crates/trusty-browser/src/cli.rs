@@ -246,6 +246,8 @@ fn publish_at_serve(state: &Path) {
 }
 
 async fn serve(state: PathBuf) -> anyhow::Result<()> {
+    // #13767: bound launchd's `service.stderr.log`; a no-op for a tty or pipe.
+    crate::stderr_rotation::arm(&state);
     let options = serve_options(&state);
     // #12851: republish before the broker binds, so an upgrade reaches Chrome.
     publish_at_serve(&state);

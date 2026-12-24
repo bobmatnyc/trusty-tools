@@ -23,6 +23,7 @@ mod options; // See #12599 PR 2
 pub(crate) mod pyerr; // #12599 PR 5: also the hooks' tick line
 mod registry;
 mod reply;
+pub(crate) mod sender; // #13875: the hooks and citations ask who sent a turn
 mod session;
 // #12294 W3e-2: il-cron and il-archive split their command lines with `shlex.split`.
 pub(crate) mod shell;

@@ -85,9 +85,12 @@ struct Pending {
 ///
 /// Test: `heredoc_operators_skip_comments_escapes_and_expansions`.
 pub(crate) fn heredoc_operators(text: &str) -> Vec<(usize, OperatorCtx)> {
-    let mut ops = Vec::new();
-    walk(text, &mut Vec::new(), &mut ops);
-    ops
+    // Reads only `text`.
+    crate::commands::pm_guard_text_clock::reading(|| {
+        let mut ops = Vec::new();
+        walk(text, &mut Vec::new(), &mut ops);
+        ops
+    })
 }
 
 /// Remove comments and quoted-delimiter here-document bodies from `text`.

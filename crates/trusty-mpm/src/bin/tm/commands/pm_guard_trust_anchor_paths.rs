@@ -13,6 +13,8 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use crate::commands::pm_guard_text_clock::outside;
+
 /// Symlink hops followed through a dangling link before giving up.
 const MAX_LINK_HOPS: usize = 40;
 
@@ -22,7 +24,10 @@ pub(crate) type FileId = (u64, u64);
 #[cfg(unix)]
 pub(crate) fn file_id(path: &Path) -> Option<FileId> {
     use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
+    // #13887: a disk read, off the text clock.
+    outside(|| std::fs::metadata(path))
+        .ok()
+        .map(|m| (m.dev(), m.ino()))
 }
 
 #[cfg(not(unix))]
@@ -121,6 +126,89 @@ pub(crate) fn has_shell_pattern(word: &str) -> bool {
     word.contains(['$', '`', '*', '?', '[', '{'])
 }
 
+/// A `${…}` expansion the guard reads as its variable (#13033).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Param<'a> {
+    /// The variable name.
+    pub(crate) name: &'a str,
+    /// The default word of `${NAME-word}` or `${NAME:-word}`.
+    pub(crate) default: Option<&'a str>,
+    /// The bytes the expansion takes after `${`, its closing `}` included.
+    pub(crate) len: usize,
+}
+
+/// The [`Param`] that `text`, which follows a `${`, opens, or `None`.
+///
+/// Why (#13033): `"${D:?}/x"` was read as any text, so it could spell every
+/// trust-anchor name, while `"${D}/x"` passed.
+/// What: `${NAME}`, `${NAME?msg}` and `${NAME:?msg}` expand to the value of
+/// `NAME` or stop the shell, so they read as `NAME`. `${NAME-word}` and
+/// `${NAME:-word}` expand to the value of `NAME` or to `word`, so they carry
+/// `word` as a default. The expansion ends at the first `}`, as bash ends it.
+/// #13033 fix round (critic CRITICAL): `None`, which every caller reads as an
+/// expansion it does not evaluate, when the word holds a character
+/// ([`UNREAD_IN_WORD`]) that can move where a shell ends `${`, or when a `}`
+/// that opens nothing follows it. A quote or backslash removed before this
+/// runs (`"${X:-"}"}"` reaches here as `${X:-}}`) leaves that stray `}`.
+/// Every other form, and an unclosed one, is `None`.
+/// Test: `a_required_variable_target_gets_the_plain_variable_verdict_13033`,
+/// `a_defaulted_variable_target_gets_the_plain_variable_verdict_13033`,
+/// `a_quoted_or_braced_default_word_is_refused_13033`.
+pub(crate) fn braced_param(text: &str) -> Option<Param<'_>> {
+    // #13033 fix round: bash ends `${` at the first `}`, nesting aside.
+    crate::commands::pm_guard_work_budget::spend(text.len());
+    let close = text.find('}')?;
+    let body = &text[..close];
+    let end = body
+        .find(|c: char| c != '_' && !c.is_ascii_alphanumeric())
+        .unwrap_or(body.len());
+    let name = &body[..end];
+    if !name.starts_with(|c: char| c == '_' || c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let op = &body[end..];
+    let (word, default) = if op.is_empty() {
+        ("", None)
+    } else if let Some(msg) = op.strip_prefix(":?").or_else(|| op.strip_prefix('?')) {
+        (msg, None)
+    } else {
+        let word = op.strip_prefix(":-").or_else(|| op.strip_prefix('-'))?;
+        (word, Some(word))
+    };
+    // #13033 fix round: fail closed where the shell may end `${` elsewhere.
+    if word.contains(UNREAD_IN_WORD) || stray_close(&text[close + 1..]) {
+        return None;
+    }
+    Some(Param {
+        name,
+        default,
+        len: close + 1,
+    })
+}
+
+/// Characters a default or message word may not hold (#13033 fix round): each
+/// can quote, escape, nest or expand, so the shell may end `${` past the
+/// first `}`.
+const UNREAD_IN_WORD: [char; 7] = ['{', '}', '\\', '\'', '"', '$', '`'];
+
+/// Whether `tail` holds a `}` that closes no `{` opened in it (#13033 fix
+/// round): the trace of a quoted or escaped `}` inside the `${…}` before it.
+fn stray_close(tail: &str) -> bool {
+    let mut depth = 0usize;
+    tail.chars().any(|c| match c {
+        '{' => {
+            depth += 1;
+            false
+        }
+        '}' if depth == 0 => true,
+        '}' => {
+            depth -= 1;
+            false
+        }
+        _ => false,
+    })
+}
+
 /// A raw redirect word with its quotes removed, when it lexes to one word.
 /// The redirect scan hands back the word as written (`"$HOME/x"`).
 pub(crate) fn dequote(word: &str) -> String {
@@ -182,12 +270,17 @@ pub(crate) fn resolve(path: &Path) -> Resolved {
 }
 
 fn resolve_hops(path: &Path, hops: usize) -> Resolved {
-    if let Ok(canonical) = std::fs::canonicalize(path) {
+    crate::commands::pm_guard_work_budget::spend(
+        crate::commands::pm_guard_work_budget::RESOLVE + path.as_os_str().len(),
+    );
+    // #13887: each lookup is a disk read, off the text clock.
+    if let Ok(canonical) = outside(|| std::fs::canonicalize(path)) {
         return Resolved::Path(canonical);
     }
-    match std::fs::symlink_metadata(path) {
+    match outside(|| std::fs::symlink_metadata(path)) {
         Ok(meta) if meta.file_type().is_symlink() && hops > 0 => {
-            let (Ok(dest), Some(parent)) = (std::fs::read_link(path), path.parent()) else {
+            let link = outside(|| std::fs::read_link(path));
+            let (Ok(dest), Some(parent)) = (link, path.parent()) else {
                 return Resolved::Unresolvable;
             };
             resolve_hops(&parent.join(dest), hops - 1)

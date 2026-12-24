@@ -63,6 +63,7 @@ mod messages;
 pub mod owner_answers;
 pub mod owner_kinds; // #11881
 pub mod pm_intake;
+mod probe_record; // #12301
 pub mod push;
 // See #12028: `architect_config` reads numbers through it too.
 pub(crate) mod pyfmt;

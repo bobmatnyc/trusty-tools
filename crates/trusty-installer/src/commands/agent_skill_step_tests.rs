@@ -57,8 +57,35 @@ fn the_deploy_runs_tm_install_with_auto_setup_skipped_12488() {
 fn the_browser_opt_in_line_names_tm_install_12488() {
     let line = browser_opt_in_line(std::path::Path::new("/bin/dir/tm"));
     assert!(line.starts_with("browser MCP: "), "{line}");
-    assert!(line.contains("run `/bin/dir/tm install`"), "{line}");
+    // #13504: the opt-in flag follows `install`.
+    assert!(
+        line.contains("run `/bin/dir/tm install --install-mcp-servers`"),
+        "{line}"
+    );
     assert!(!line.contains("TM_SKIP_MCP_AUTO_SETUP"), "{line}");
+}
+
+/// #13504: a bare `tm install` no longer builds the browser, so the opt-in
+/// line names the flag that does.
+#[test]
+fn the_browser_opt_in_line_names_the_install_mcp_servers_flag_13504() {
+    let line = browser_opt_in_line(std::path::Path::new("bin/tm"));
+    assert!(
+        line.contains("run `bin/tm install --install-mcp-servers`"),
+        "{line}"
+    );
+}
+
+/// #13675: tctl places trusty-browser, so the opt-in no longer reads as a
+/// source build.
+#[test]
+fn the_browser_opt_in_line_says_tctl_places_the_binary_13675() {
+    let line = browser_opt_in_line(std::path::Path::new("bin/tm"));
+    assert!(line.contains("server tctl installs"), "{line}");
+    assert!(
+        !line.contains("that builds trusty-browser from source"),
+        "{line}"
+    );
 }
 
 /// The default `run_env` refuses rather than dropping the environment.

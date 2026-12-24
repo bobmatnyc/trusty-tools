@@ -48,11 +48,8 @@ fn main() -> ExitCode {
         };
     if let Some(verb) = boot {
         let environ: Vec<(String, String)> = std::env::vars().collect();
-        let datg = std::env::current_exe()
-            .ok()
-            .and_then(|e| e.parent().map(|d| d.join("trusty-architect-il")))
-            .map(|p| vec![p.to_string_lossy().into_owned()])
-            .unwrap_or_default();
+        // #13693: the il port takes `datg` first; doctor's "IL acts readable" needs it.
+        let datg = bootstrap::il_datg_default(std::env::current_exe().ok().as_deref());
         let deps = bootstrap::Deps {
             env: &env,
             environ: &environ,

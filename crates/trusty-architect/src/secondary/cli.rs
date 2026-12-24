@@ -28,7 +28,7 @@ use super::intake::{Inbound, begin, on_prompt};
 use super::pyerr::PyErr;
 use super::reply::{reply_check, sweep};
 use super::time::{Stamp, parse_ts};
-use super::{fsio, session};
+use super::{fsio, sender, session};
 use crate::argparse::{Args, HELP, Opt};
 use crate::argparse_sub::{self, Cli, Cmd, Sub};
 use crate::pyjson_load::{PyValue, loads};
@@ -202,37 +202,9 @@ fn value(a: &Args, i: usize) -> String {
     a.values.get(i).cloned().flatten().unwrap_or_default()
 }
 
-/// `str` as `pathlib.Path(str)` prints it: repeated and trailing `/` and
-/// `.` segments dropped, a leading `//` kept.
-fn pathlib(s: &str) -> PathBuf {
-    let lead = if s.starts_with("//") && !s.starts_with("///") {
-        "//"
-    } else if s.starts_with('/') {
-        "/"
-    } else {
-        ""
-    };
-    let parts: Vec<&str> = s
-        .split('/')
-        .filter(|p| !p.is_empty() && *p != ".")
-        .collect();
-    let joined = format!("{lead}{}", parts.join("/"));
-    PathBuf::from(if joined.is_empty() {
-        "."
-    } else {
-        joined.as_str()
-    })
-}
-
 /// `users_dir()`: `None` when neither the variable nor a checkout names one.
 fn users_dir(opts: &Options) -> Option<PathBuf> {
-    match opts.env("SECONDARY_USERS_DIR") {
-        Some(v) => Some(pathlib(v)),
-        None => opts
-            .checkout
-            .as_ref()
-            .map(|c| c.join("local").join("users")),
-    }
+    sender::users_dir(opts.env("SECONDARY_USERS_DIR"), opts.checkout.as_deref())
 }
 
 /// `_now()`.
@@ -647,12 +619,5 @@ mod tests {
                 1
             )
         );
-    }
-
-    #[test]
-    fn pathlib_normalises_like_python() {
-        assert_eq!(pathlib("a//b/./c/"), PathBuf::from("a/b/c"));
-        assert_eq!(pathlib("//x/"), PathBuf::from("//x"));
-        assert_eq!(pathlib("///x"), PathBuf::from("/x"));
     }
 }

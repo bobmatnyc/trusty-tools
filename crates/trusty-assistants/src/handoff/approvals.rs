@@ -39,11 +39,11 @@ use thiserror::Error;
 use super::approval_gate::{GateError, PresenceGate, needs_escape, shown};
 use super::architect::{self, ArchitectEnvelope, HandoffOrigin};
 use super::decline::Declined;
+use super::isolation::{ProjectDirRefusal, required_project_dir};
 use super::ledger::{JsonlRecord, LockedJsonl, now};
 use super::proof::{ApprovalProof, Binding};
 use super::{
-    Clients, HandoffArgs, HandoffError, HandoffReport, Target, handoff_with_proof, project_dir,
-    validate_key,
+    Clients, HandoffArgs, HandoffError, HandoffReport, Target, handoff_with_proof, validate_key,
 };
 use crate::assistants::AssistantHome;
 use crate::assistants::project::read_home_config;
@@ -165,6 +165,15 @@ pub enum ApprovalError {
         "instance `{instance}` has no project_dir set; set one before handing work off (nothing was proposed or dispatched)"
     )]
     ProjectDirUnset { instance: String },
+    /// See #12453: the `project_dir` is not an isolated coding directory.
+    #[error(
+        "instance `{instance}` cannot hand work off: {reason}; give it its own existing project directory (nothing was proposed or dispatched)"
+    )]
+    ProjectDirNotIsolated {
+        instance: String,
+        #[source]
+        reason: ProjectDirRefusal,
+    },
     /// No proposal carries this key.
     #[error("no proposal with key `{key}`")]
     UnknownProposal { key: String },
@@ -309,13 +318,6 @@ pub fn task_hash(task: &str) -> String {
     format!("{:x}", Sha256::digest(task.as_bytes()))
 }
 
-/// The instance's project dir, or [`ApprovalError::ProjectDirUnset`].
-fn required_project_dir(home: &AssistantHome) -> Result<PathBuf, ApprovalError> {
-    project_dir(home)?.ok_or_else(|| ApprovalError::ProjectDirUnset {
-        instance: home.id().to_string(),
-    })
-}
-
 /// The instance's frozen Architect envelope: the ask origin and the
 /// configured `[architect] authority`.
 fn architect_envelope(home: &AssistantHome) -> Result<ArchitectEnvelope, ApprovalError> {
@@ -342,6 +344,8 @@ fn architect_envelope(home: &AssistantHome) -> Result<ArchitectEnvelope, Approva
 /// lock, the same key with the same target, task and project returns the recorded proposal
 /// (`created: false`); with anything different it is
 /// [`ApprovalError::KeyConflict`]. Otherwise appends one `proposed` line.
+/// #12453: `user_home` is the caller's, from [`super::isolation::user_home`]
+/// in production; the tm or tc project check reads no `$HOME`.
 /// Test: `ask::tests::tools_tests::propose_handoff_writes_only_a_pending_proposal`,
 /// `super::tests::approval_tests::an_unset_project_dir_is_refused_by_propose_and_approve`,
 /// `super::tests::approval_tests::a_reused_proposal_key_must_match`,
@@ -349,6 +353,8 @@ fn architect_envelope(home: &AssistantHome) -> Result<ArchitectEnvelope, Approva
 /// `super::tests::architect_tests::a_message_the_architect_would_refuse_is_never_proposed`.
 pub async fn propose(
     home: &AssistantHome,
+    // See #12453: passed down, never read from the process.
+    user_home: Option<&Path>,
     target: Target,
     key: Option<&str>,
     task: &str,
@@ -371,7 +377,8 @@ pub async fn propose(
             }
             (None, Some(envelope))
         }
-        Target::Tm | Target::Tc => (Some(required_project_dir(home)?), None),
+        // See #12453: the caller's user home, never `$HOME`.
+        Target::Tm | Target::Tc => (Some(required_project_dir(home, user_home)?), None),
     };
     let task_sha256 = task_hash(task);
     let mut approvals = Approvals::open(&Approvals::path_for(home)).await?;
@@ -451,6 +458,8 @@ pub async fn propose(
 /// `super::tests::cancel_tests::a_cancelled_key_never_dispatches_or_replays`.
 pub async fn approve(
     home: &AssistantHome,
+    // See #12453: as in [`propose`], the caller's user home.
+    user_home: Option<&Path>,
     key: &str,
     clients: Clients<'_>,
     gate: &PresenceGate<'_>,
@@ -479,7 +488,8 @@ pub async fn approve(
         (Target::Architect, Some(envelope)) => envelope.message(home.id(), &key, &proposal.task),
         (Target::Architect, None) => return Err(ApprovalError::EnvelopeMissing { key }),
         (Target::Tm | Target::Tc, _) => {
-            let current = required_project_dir(home)?;
+            // See #12453: the caller's user home, never `$HOME`.
+            let current = required_project_dir(home, user_home)?;
             if proposal.project_dir.as_ref() != Some(&current) {
                 return Err(ApprovalError::ProjectChanged {
                     key,
@@ -688,6 +698,8 @@ pub(crate) fn shown_lines(text: &str) -> String {
 /// `super::tests::approval_tests::the_review_escapes_control_characters_in_the_task`.
 pub async fn approve_step(
     home: &AssistantHome,
+    // See #12453: handed to [`approve`]; the review reads no project check.
+    user_home: Option<&Path>,
     key: &str,
     yes: bool,
     clients: Clients<'_>,
@@ -695,7 +707,7 @@ pub async fn approve_step(
 ) -> Result<ApproveStep, ApprovalError> {
     if yes {
         return Ok(ApproveStep::Dispatched(
-            approve(home, key, clients, gate).await?,
+            approve(home, user_home, key, clients, gate).await?,
         ));
     }
     let key = validate_key(key)?;

@@ -45,8 +45,8 @@
 # Test: see the PR description for this script (issue #2227) for raw
 #   terminal output proving: (a) PASS from a merged+tagged commit,
 #   (b) FAIL from an unmerged branch HEAD, (c) ALLOW_UNMERGED_PUBLISH=1
-#   downgrades both failures to a warning and exits 0. No shell-test harness
-#   exists in this repo (scripts/ has none); this is exercised manually.
+#   downgrades both failures to a warning and exits 0. Version parsing
+#   (incl. pre-release) is covered by scripts/check-publish-ready-selftest.sh.
 
 set -euo pipefail
 
@@ -89,15 +89,28 @@ resolve_crate_dir() {
 }
 
 # Why: mirrors read_package_version() in scripts/bump-version.sh — anchor on
-# the FIRST `version = "X.Y.Z"` line so a dependency pin is never matched.
-# What: prints the package version from a crate's Cargo.toml, or fails.
+# the FIRST `version = "..."` line so a dependency pin is never matched. That
+# line is read loosely and then checked: a refused package version must be
+# reported as refused, never skipped in favour of a later dependency's version.
+# The only publishable forms are X.Y.Z and X.Y.Z-rc.N (N a positive integer, no
+# leading zero), per the Architect ruling (#13646).
+# What: prints the package version from a crate's Cargo.toml, or fails with a
+# message that says whether the version is missing or refused.
+# Test: scripts/check-publish-ready-selftest.sh
 read_package_version() {
   local manifest="$1"
   local version
-  version="$(grep -m1 -E '^version[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"' "${manifest}" \
-    | sed -E 's/^version[[:space:]]*=[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)".*/\1/')"
+  local re='^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$'
+  # `|| true`: no match must reach the ERROR below, not die silently under
+  # pipefail + errexit.
+  version="$(grep -m1 -E '^version[[:space:]]*=[[:space:]]*"[^"]*"' "${manifest}" \
+    | sed -E 's/^version[[:space:]]*=[[:space:]]*"([^"]*)".*/\1/' || true)"
   if [[ -z "${version}" ]]; then
-    echo "ERROR: could not find a package version (version = \"X.Y.Z\") in ${manifest}" >&2
+    echo "ERROR: could not find a package version (version = \"X.Y.Z[-rc.N]\") in ${manifest}" >&2
+    return 1
+  fi
+  if ! [[ "${version}" =~ ${re} ]]; then
+    echo "ERROR: package version '${version}' in ${manifest} is refused: only X.Y.Z or X.Y.Z-rc.N may publish" >&2
     return 1
   fi
   echo "${version}"

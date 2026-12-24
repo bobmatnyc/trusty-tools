@@ -18,7 +18,7 @@
 use serde::Serialize;
 
 use super::runtime::block_on;
-use super::stable_set::stable_set;
+use super::stable_set::{default_scope, stable_set};
 use super::update_engine::{
     check_candidates, CheckOutcome, LookupFailure, UpdateCandidate, EXIT_SKIPPED_UNPUBLISHED,
 };
@@ -119,10 +119,12 @@ pub fn run(latest: bool, json: bool) -> i32 {
 /// Probe the stable set for candidates and build the report.
 ///
 /// Why: The async core, isolated from the sync CLI shell.
-/// What: Calls `check_candidates(stable_set())`, which keeps failed lookups.
+/// What: Calls `check_candidates` over the bare scope, which keeps failed
+/// lookups. #13770: an absent opt-in member is not looked up.
 /// Test: `check_with_unreachable_crates_io_exits_nonzero_and_names_members`.
 async fn gather() -> UpdatesReport {
-    UpdatesReport::build(check_candidates(&stable_set()).await)
+    // #13770: `tctl updates` takes no names, so it is always the bare scope.
+    UpdatesReport::build(check_candidates(&default_scope(stable_set())).await)
 }
 
 /// Render the human-readable updates listing.

@@ -112,8 +112,7 @@ fn filter_git_log_passthrough_short() {
 #[test]
 fn filter_file_read_strips_blank_comment_lines() {
     let mut input = String::new();
-    // 50 code lines + 50 comment lines + 50 blank lines = 150
-    // But we need > 200 for dispatch — generate enough.
+    // 120 code lines + 60 comment lines + 60 blank lines.
     for i in 0..120 {
         input.push_str(&format!("let x_{i} = {i};\n"));
     }
@@ -123,7 +122,9 @@ fn filter_file_read_strips_blank_comment_lines() {
     for _ in 0..60 {
         input.push('\n');
     }
-    let out = compress_tool_output("read_file", &input);
+    // #13817: called directly; no tool name reaches this filter any more.
+    assert_eq!(compress_tool_output("read_file", &input), input);
+    let out = filter_file_read(&input);
     assert!(!out.contains("// comment"));
     assert!(out.contains("let x_0"));
     assert!(out.contains("let x_119"));
@@ -548,7 +549,7 @@ fn rtk_pipe_argv_never_carries_the_tool_name() {
     // would execute `git status` and return its output instead of filtering
     // the output we captured. Nothing from the tool name may reach argv as an
     // executable position.
-    let argv = rtk_pipe_argv("git status");
+    let argv = rtk_pipe_argv("git status").expect("git status has a named filter");
     assert_eq!(argv[0], "pipe");
     assert!(
         !argv.contains(&"git"),
@@ -558,36 +559,40 @@ fn rtk_pipe_argv_never_carries_the_tool_name() {
         !argv.contains(&"status"),
         "`status` must never reach argv: {argv:?}"
     );
-    assert_eq!(argv, vec!["pipe", "-f", "git-status"]);
+    assert_eq!(argv, ["pipe", "-f", "git-status"]);
 }
 
 #[test]
 fn rtk_pipe_argv_is_always_pipe_mode_with_a_vetted_filter() {
-    // The general invariant behind the case above: argv[0] is always `pipe`,
-    // and the only other elements are `-f` and a name rtk itself accepts.
-    for tool in [
-        "git status",
-        "cargo test -p trusty-agents-common",
-        "rm -rf /",
-        "kubectl get pods",
-        "",
+    // The general invariant behind the case above: an argv is always `pipe`,
+    // `-f` and a name rtk itself accepts, or there is no argv (#13811).
+    for (tool, has_argv) in [
+        ("git status", true),
+        ("cargo test -p trusty-agents-common", true),
+        ("rm -rf /", false),
+        ("kubectl get pods", false),
+        ("", false),
     ] {
         let argv = rtk_pipe_argv(tool);
-        assert_eq!(argv[0], "pipe", "tool {tool:?} left pipe mode");
-        for element in &argv[1..] {
+        assert_eq!(argv.is_some(), has_argv, "tool {tool:?}: {argv:?}");
+        if let Some([mode, flag, filter]) = argv {
+            assert_eq!(mode, "pipe", "tool {tool:?} left pipe mode");
+            assert_eq!(flag, "-f", "tool {tool:?} named no filter");
             assert!(
-                *element == "-f" || rtk_filter_for(&element.replace('-', " ")).is_some(),
-                "tool {tool:?} put an unvetted element {element:?} in argv"
+                super::rtk::RTK_PIPE_FILTERS.contains(&filter),
+                "tool {tool:?} put an unvetted filter {filter:?} in argv"
             );
         }
     }
 }
 
 #[test]
-fn rtk_pipe_argv_falls_back_to_bare_pipe_for_an_unknown_tool() {
-    // rtk exits 1 on an unrecognised `-f`, so an unknown tool must omit it.
-    assert_eq!(rtk_pipe_argv("kubectl get pods"), vec!["pipe"]);
-    assert_eq!(rtk_pipe_argv(""), vec!["pipe"]);
+fn rtk_pipe_argv_is_none_for_an_unknown_tool() {
+    // #13811: rtk exits 1 on an unrecognised `-f` and guesses a filter without
+    // one, so an unknown tool must get no argv at all.
+    for tool in ["kubectl get pods", "cat notes.txt", "git fetch", ""] {
+        assert_eq!(rtk_pipe_argv(tool), None, "tool {tool:?}");
+    }
 }
 
 #[test]
@@ -644,16 +649,25 @@ async fn rtk_binary_receives_the_pipe_invocation() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn rtk_binary_omits_the_filter_flag_for_an_unknown_tool() {
+async fn rtk_binary_is_never_spawned_for_an_unknown_tool() {
+    // #13811: the marker separates "not spawned" from "spawned and failed",
+    // which both read as `None`.
     let dir = tempfile::tempdir().expect("tempdir");
+    let marker = dir.path().join("shim-ran.marker");
     let shim = write_rtk_shim(
         dir.path(),
-        "#!/bin/sh\nfor a in \"$@\"; do echo \"arg=$a\"; done\ncat >/dev/null\n",
+        &format!(
+            "#!/bin/sh\ntouch '{}'\ncat >/dev/null\necho guessed\n",
+            marker.display()
+        ),
     );
-    let out = compress_via_rtk_binary(&shim, "kubectl get pods", "payload\n")
-        .await
-        .expect("shim exits zero");
-    assert_eq!(out, "arg=pipe\n");
+    let out = compress_via_rtk_binary(&shim, "kubectl get pods", "payload\n").await;
+    assert_eq!(out, None);
+    assert!(!marker.exists(), "rtk must not be spawned without a filter");
+    // The same shim does run for a named filter, so the marker can fail.
+    let out = compress_via_rtk_binary(&shim, "git status", "payload\n").await;
+    assert_eq!(out.as_deref(), Some("guessed\n"));
+    assert!(marker.exists(), "a named filter must reach the shim");
 }
 
 /// Round-trip a marker payload through the REAL `rtk`, when one is installed.
@@ -672,8 +686,9 @@ async fn real_rtk_pipe_round_trips_a_marker_payload() {
     }
     const MARKER: &str = "RTK_PIPE_MARKER_8f3a";
     let payload = format!("{MARKER}\nsecond line\nthird line\n");
-    // An unmapped tool name so rtk applies no filter and passes content through.
-    let (text, path) = compress_tool_output_async_with_path("kubectl get pods", &payload).await;
+    // #13811: a named filter, because rtk never runs without one. `git-status`
+    // keeps lines it does not recognise, so the marker survives it.
+    let (text, path) = compress_tool_output_async_with_path("git status", &payload).await;
     assert_eq!(
         path,
         CompressionPath::RtkBinary,
@@ -741,9 +756,10 @@ async fn a_resolver_naming_a_missing_binary_falls_back_to_native() {
             "/nonexistent/definitely-not-rtk-7325",
         ))
     }
+    // #13811: a named filter, so the spawn is really attempted.
     let payload = "line one\nline two\n".repeat(20);
     let (_text, path) =
-        compress_tool_output_async_with_path_using(ghost, "kubectl get pods", &payload).await;
+        compress_tool_output_async_with_path_using(ghost, "git status", &payload).await;
     assert_eq!(
         path,
         CompressionPath::NativeFallback,
@@ -836,13 +852,11 @@ fn classify_tool_routes_known_tool_families() {
     assert_eq!(classify_tool("cargo clippy"), Some(ToolFilter::CargoCheck));
     assert_eq!(classify_tool("git diff"), Some(ToolFilter::GitDiff));
     assert_eq!(classify_tool("git log"), Some(ToolFilter::GitLog));
-    // #6986: `cat file.rs` now short-circuits to `None` — a source read is a
-    // passthrough. The FileRead branch still routes for a read verb applied
-    // to something that is not source, which is what this line now pins.
-    assert_eq!(
-        classify_tool("cat /tmp/gate.txt"),
-        Some(ToolFilter::FileRead)
-    );
+    // #13817: was `FileRead`. A file read is raw, captured gate output included.
+    assert_eq!(classify_tool("cat /tmp/gate.txt"), None);
+    // #13817: `read`/`cat` inside an argument no longer wins over the program.
+    assert_eq!(classify_tool("grep thread"), Some(ToolFilter::Grep));
+    assert_eq!(classify_tool("ls category"), Some(ToolFilter::Ls));
     assert_eq!(classify_tool("grep -n foo"), Some(ToolFilter::Grep));
     assert_eq!(classify_tool("rg foo"), Some(ToolFilter::Grep));
     assert_eq!(classify_tool("find ."), Some(ToolFilter::Grep));
@@ -873,14 +887,15 @@ fn classify_tool_returns_none_for_uncovered_tools() {
 
 #[test]
 fn has_filter_for_true_for_covered_tools() {
-    for name in ["cargo test", "git diff", "git log", "grep -n", "ls", "cat"] {
+    for name in ["cargo test", "git diff", "git log", "grep -n", "ls"] {
         assert!(has_filter_for(name), "expected a filter for {name}");
     }
 }
 
 #[test]
 fn has_filter_for_false_for_uncovered_tools() {
-    for name in ["git status", "sed -n", "gh pr", "wc -l", "ssh"] {
+    // #13817: `cat` moved here from the covered list.
+    for name in ["git status", "sed -n", "gh pr", "wc -l", "ssh", "cat"] {
         assert!(!has_filter_for(name), "expected no filter for {name}");
     }
 }
@@ -900,6 +915,8 @@ fn has_filter_for_agrees_with_classify_tool() {
         "git diff",
         "git log",
         "read",
+        "cat /tmp/gate.txt",
+        "locate notes",
         "grep",
         "ls",
         "git status",
@@ -959,10 +976,10 @@ fn cat_of_a_rust_test_file_survives_compression_byte_for_byte() {
 #[test]
 fn cat_of_a_rust_module_keeps_its_doc_comments() {
     // The second symptom in #6986: `cat …/mod.rs` cleared the `test`/`cargo`
-    // substring branches, reached `FileRead`, and `filter_file_read` dropped
+    // substring branches, reached `FileRead` (gone in #13817), and `filter_file_read` dropped
     // every `//`-prefixed line — the doc comments were the point of the read.
     let src = rust_source_fixture(120);
-    assert!(src.lines().count() > FILE_READ_LINE_GATE);
+    assert!(src.lines().count() > 200, "long enough for the old filter");
     let out = compress_tool_output("cat crates/trusty-agents/src/ticketing/gh_cli/mod.rs", &src);
     assert!(
         out.contains("/// Why: item 0"),
@@ -1002,6 +1019,22 @@ fn classify_tool_passes_through_source_reads() {
 }
 
 #[test]
+fn classify_tool_passes_through_every_file_read() {
+    // #13817: every read verb, each with a path word that names a filter.
+    for verb in ["cat", "bat", "head", "tail", "nl", "less", "more", "sed"] {
+        for path in ["notes/test.log", "cargo-diff.txt", "git.log", "checks.out"] {
+            let name = format!("{verb} {path}");
+            assert_eq!(classify_tool(&name), None, "{name}");
+            assert!(!has_filter_for(&name), "{name}");
+        }
+    }
+    assert_eq!(classify_tool("/bin/CAT -n /tmp/gate.txt"), None);
+    // The same words outside a file read still choose their filter.
+    assert_eq!(classify_tool("git diff test"), Some(ToolFilter::TestRunner));
+    assert_eq!(classify_tool("diff a.txt"), Some(ToolFilter::GitDiff));
+}
+
+#[test]
 fn is_source_file_read_matches_the_reported_shapes() {
     assert!(is_source_file_read("cat crates/x/src/tests.rs"));
     assert!(is_source_file_read("head -50 crates/x/src/mod.rs"));
@@ -1025,7 +1058,7 @@ fn is_source_file_read_requires_a_read_verb() {
 #[test]
 fn is_source_file_read_ignores_gate_capture_extensions() {
     // `<gate> > /tmp/gate.txt` is this project's documented capture pattern,
-    // so reading one back is genuine gate output and stays compressible.
+    // so reading one back is not a SOURCE read. #13817: it is raw all the same.
     for name in [
         "cat /tmp/gate.txt",
         "cat /tmp/cargo-test.log",
@@ -1033,6 +1066,7 @@ fn is_source_file_read_ignores_gate_capture_extensions() {
         "cat .zshrc",
     ] {
         assert!(!is_source_file_read(name), "{name}");
+        assert_eq!(classify_tool(name), None, "{name}");
     }
 }
 

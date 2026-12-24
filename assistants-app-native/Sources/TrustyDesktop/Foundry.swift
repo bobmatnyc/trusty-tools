@@ -59,33 +59,13 @@ enum Foundry {
 struct ReplyWork: View {
     let message: Message
 
-    private func duration(_ ms: Int) -> String {
-        let seconds = max(0, ms) / 1000
-        if seconds == 0 { return "<1s" }
-        if seconds < 60 { return "\(seconds)s" }
-        return "\(seconds / 60)m \(seconds % 60)s"
-    }
-
     var body: some View {
-        let steps = message.steps.compactMap { step in
-            step.label.map { label in label + (step.ms.map { " · " + duration($0) } ?? "") }
+        let details = message.steps.compactMap(\.activityDetail)
+        if !details.isEmpty {
+            let elapsed = message.workedMS.map { "Worked for " + TurnStep.duration($0) }
+            let count = String(details.count) + (details.count == 1 ? " step" : " steps")
+            ActivityRow(title: [elapsed, count].compactMap { $0 }.joined(separator: " · "), details: details)
         }
-        let title = message.workedMS.map { "Worked for " + duration($0) }
-        let tools = message.steps.filter { $0.kind == "tool" }.count
-        let delegations = message.steps.filter { $0.kind == "delegation" || $0.kind == "handoff" }.count
-        let summary = [title,
-                       tools == 0 ? nil : String(tools) + (tools == 1 ? " tool call" : " tool calls"),
-                       delegations == 0 ? nil : String(delegations) + (delegations == 1 ? " delegation" : " delegations")]
-            .compactMap { $0 }.joined(separator: " · ")
-        Group {
-            if tools > 0 || delegations > 0 {
-                DisclosureGroup(summary.isEmpty ? "Activity" : summary) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(steps.indices, id: \.self) { Text(verbatim: steps[$0]) }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-        }.font(.caption).foregroundStyle(Foundry.secondary)
     }
 }
 
@@ -121,19 +101,14 @@ struct ReplyClock: View {
     var stopLabel = "Stop reply"
     let stop: () -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
-        TimelineView(.animation(minimumInterval: reduceMotion ? 1 : 1.0 / 30)) { _ in
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
             let elapsed = start.duration(to: .now).components
             let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
             let clock = String(format: "%d:%02d", Int(seconds) / 60, Int(seconds) % 60)
             Button(action: stop) {
                 ZStack {
                     Circle().strokeBorder(Foundry.border, lineWidth: 2)
-                    Circle().inset(by: 1).trim(from: 0, to: 0.28)
-                        .stroke(Foundry.accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                        .rotationEffect(.degrees(reduceMotion ? -90 : seconds * 220 - 90))
                     Image(systemName: "stop.fill").font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Foundry.accent)
                 }.frame(width: 36, height: 36).frame(width: 44, height: 44)

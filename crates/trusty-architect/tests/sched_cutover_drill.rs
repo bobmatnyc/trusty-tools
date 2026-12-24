@@ -26,9 +26,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use cycle_support::{Env, QuietHost, fleet, screen};
-use sched_support::{FakeRunner, layout};
+use sched_support::{FakeRunner, layout, put_default_registry};
 use serde_json::{Value, json};
-use trusty_architect::FakeClock;
 use trusty_architect::poller::steps::ledger_run::{changed_state, load_state, shim_state};
 use trusty_architect::poller::steps::ledger_shim::SHIM_STATE_KEYS;
 use trusty_architect::poller::steps::scripts::{ChildOutput, ScriptSteps, Subprocess};
@@ -36,6 +35,7 @@ use trusty_architect::poller::{PollSession, Runner};
 use trusty_architect::sched::cli::{Deps, Outcome, execute};
 use trusty_architect::sched::cutover::{Mode, Ops, Thresholds, cutover, read_mode, rollback};
 use trusty_architect::sched::{Layout, SchedError};
+use trusty_architect::{Clock, FakeClock};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -75,11 +75,27 @@ impl Ops for FakeOps {
             Ok("started".into())
         }
     }
+    fn running_relays(&self) -> Result<Vec<u32>, String> {
+        Ok(Vec::new())
+    }
+}
+
+/// Reads a fixed time and sleeps for real: the rollback waits out a child that
+/// a parallel test forked while the lock was held (#13852).
+struct At(f64);
+
+impl Clock for At {
+    fn now_unix(&self) -> f64 {
+        self.0
+    }
+    fn sleep(&self, d: Duration) {
+        std::thread::sleep(d);
+    }
 }
 
 /// One drill command at `now`, as `trusty-architect-sched <line> --root <dir>`.
 fn sched(dir: &Path, line: &str, now: f64, ops: &FakeOps) -> Result<Outcome, SchedError> {
-    let clock = FakeClock::new(now);
+    let clock = At(now);
     let deps = Deps {
         clock: &clock,
         runner: FakeRunner::new(),
@@ -120,6 +136,7 @@ fn log_lines(l: &Layout) -> TestResult<Vec<String>> {
 fn drill_cutover_force_then_rollback_restores_shadow_and_supervisor() -> TestResult {
     let dir = tempfile::tempdir()?;
     let l = layout(dir.path());
+    put_default_registry(dir.path())?;
     let ops = FakeOps::default();
     let out = sched(dir.path(), "cutover --force", MON_0800, &ops)?;
     assert_eq!(out.code, 0, "{}", out.stdout);
@@ -160,6 +177,7 @@ fn drill_cutover_force_then_rollback_restores_shadow_and_supervisor() -> TestRes
 fn drill_rollback_when_supervisor_fails_still_leaves_mode_shadow() -> TestResult {
     let dir = tempfile::tempdir()?;
     let l = layout(dir.path());
+    put_default_registry(dir.path())?;
     let ops = FakeOps::default();
     sched(dir.path(), "cutover --force", MON_0800, &ops)?;
     assert_eq!(read_mode(&l)?, Mode::Live);
@@ -199,23 +217,17 @@ fn put(root: &Path, coll: &str, id: &str, body: &str) -> TestResult {
     Ok(())
 }
 
-/// Stands in for `fleet-poll-ledger.py`: the Python remainder changes no key.
-struct FakeShim;
+/// Every child exits 0 with no output.
+struct Quiet;
 
-impl Subprocess for FakeShim {
+impl Subprocess for Quiet {
     fn spawn_detached(&self, _: &[String], _: Option<&Path>) -> io::Result<u32> {
         Ok(1)
     }
-    fn output(&self, argv: &[String], _: Duration) -> io::Result<ChildOutput> {
-        let shim = argv.iter().any(|a| a.ends_with("fleet-poll-ledger.py"));
+    fn output(&self, _: &[String], _: Duration) -> io::Result<ChildOutput> {
         Ok(ChildOutput {
             code: Some(0),
-            stdout: if shim {
-                "{\"alerts\": [], \"state\": {}}\n".to_owned()
-            } else {
-                String::new()
-            },
-            stderr: String::new(),
+            ..ChildOutput::default()
         })
     }
 }
@@ -243,12 +255,10 @@ fn rust_owned_state_keys_survive_the_rollback_round_trip() -> TestResult {
     put(root, "meta", "settings", settings)?;
     let alpha = r#"{"version": 1, "name": "tm-alpha", "state": "busy", "status": "Working"}"#;
     put(root, "sessions", "S1", alpha)?;
-    fs::create_dir_all(root.join("scripts"))?;
-    fs::write(root.join("scripts/fleet-poll-ledger.py"), "")?;
     // tm-alpha has no pane, so `exited_step` records it.
     let tmux = fleet(&[("tm-a", "%2", "claude")], &screen(10));
     let clock = FakeClock::new(MON_0800);
-    let fake = FakeShim;
+    let fake = Quiet;
     let steps = ScriptSteps::new(&fake, &env.config);
     let runner = Runner {
         steps: Some(&steps),
@@ -278,7 +288,14 @@ fn rust_owned_state_keys_survive_the_rollback_round_trip() -> TestResult {
         ..Thresholds::default()
     };
     cutover(&l, &ops, &forced, MON_0800 as i64 + 60)?;
-    rollback(&l, &ops, MON_0800 as i64 + 120)?;
+    put_default_registry(root)?;
+    rollback(
+        &l,
+        &ops,
+        MON_0800 as i64 + 120,
+        &l.registry(),
+        &At(MON_0800),
+    )?;
     assert_eq!(read_mode(&l)?, Mode::Shadow);
     assert_eq!(
         fs::read(&state_path)?,

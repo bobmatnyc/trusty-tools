@@ -99,8 +99,9 @@ impl LlmProvider for RecordingReviewer {
             input_tokens: 10,
             output_tokens: 5,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -302,8 +303,9 @@ impl LlmProvider for QuestioningReviewer {
             input_tokens: 10,
             output_tokens: 5,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -498,8 +500,9 @@ impl LlmProvider for PhantomMissingFileReviewer {
             input_tokens: 10,
             output_tokens: 5,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -583,8 +586,9 @@ impl LlmProvider for GradedFSynthesisReviewer {
             input_tokens: 10,
             output_tokens: 5,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -650,8 +654,9 @@ impl LlmProvider for SelectivelyFailingReviewer {
             input_tokens: 10,
             output_tokens: 5,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -886,8 +891,9 @@ impl LlmProvider for MediumRcReviewer {
             input_tokens: 10,
             output_tokens: 5,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -957,8 +963,9 @@ impl LlmProvider for LowTokenApprover {
             input_tokens: 10,
             output_tokens: self.output_tokens,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -1110,8 +1117,9 @@ impl LlmProvider for FabricatingReviewer {
             input_tokens: 10,
             output_tokens: 5,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -1336,8 +1344,9 @@ impl LlmProvider for PerFileFindingReviewer {
             input_tokens: 10,
             output_tokens: 400,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -1368,8 +1377,9 @@ impl LlmProvider for DiffRecordingVerifier {
             input_tokens: 5,
             output_tokens: 3,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: None,
+            ..Default::default()
         })
     }
 }
@@ -1457,8 +1467,9 @@ impl LlmProvider for SelfNegatingChunkReviewer {
             input_tokens: 10,
             output_tokens: 400,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -1537,8 +1548,9 @@ impl LlmProvider for ScriptedReviewer {
             input_tokens: 10,
             output_tokens: 5,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -1612,8 +1624,9 @@ impl LlmProvider for RefutingVerifier {
             input_tokens: 5,
             output_tokens: 3,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: None,
+            ..Default::default()
         })
     }
 }

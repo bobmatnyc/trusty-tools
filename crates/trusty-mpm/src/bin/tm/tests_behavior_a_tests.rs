@@ -81,6 +81,20 @@ fn cli_parses_install_with_force() {
     }
 }
 
+/// #13504: `cargo install` is off unless `--install-mcp-servers` is passed.
+#[test]
+fn cli_parses_install_mcp_servers_opt_in_13504() {
+    let parse = |args: &[&str]| match Cli::try_parse_from(args).unwrap().command.unwrap() {
+        Command::Install {
+            install_mcp_servers,
+            ..
+        } => install_mcp_servers,
+        other => panic!("expected Install, got {other:?}"),
+    };
+    assert!(!parse(&["trusty-mpm", "install"]));
+    assert!(parse(&["trusty-mpm", "install", "--install-mcp-servers"]));
+}
+
 #[test]
 fn cli_parses_hook() {
     let cli = Cli::try_parse_from(["trusty-mpm", "hook"]).unwrap();

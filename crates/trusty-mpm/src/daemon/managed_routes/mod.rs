@@ -86,6 +86,8 @@ pub mod rebind;
 // #9162: `tm sessions output <managed name>`.
 pub mod output;
 pub mod reconcile;
+// #13708: settle one record whose tmux session is gone.
+pub mod settle;
 // #7087: the `mpm.residency.active` producer route.
 pub(crate) mod residency;
 // #6497: the explicit ownership transfer for a dead owner's worktree.

@@ -1,0 +1,2 @@
+Fixed
+- `page_capture_network` with `until:"idle"` (the default) no longer fails as `BrowserDisconnected` (`worker_exception`, site `netcapture.record`) when a request is outside `url_filter` or over the 2000-entry cap; such a capture now ends at idle as documented. A `worker_exception` reply also names the exception class in a new `exception` field (a token such as `type_error`, never the message) (#14034).

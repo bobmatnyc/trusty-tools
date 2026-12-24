@@ -1,0 +1,16 @@
+{
+ "source": {
+  "repo": "architect",
+  "commit": "c825fbee2131e6c1e995c4a51b8d58dcdc7a873b",
+  "scripts_tree": "6794249a18cc76e53f7892c859ae3d0dc3aa1813",
+  "scripts": {
+   "dashboard-db.py": "2f8cad36e5b18b5a89e5544cb613f05c67eb54f9",
+   "datg.py": "dfd9c5ec160b5974f1c8ecbe9dc5e537de592e9c",
+   "il_dashboard_sync.py": "1e8c46f15254cc81d6043a4498825e68f6bc16a7",
+   "pm_cursor.py": "fa87788c5d47389a5599b68632e870dc7c03c34d",
+   "pm_intake.py": "77b148a5c6a4b79ba80986a90ab37d33eb6202ab",
+   "runtime_selftest.py": "4eb01973c683cf7b31bf7281fbef9302d17820ee",
+   "track_events.py": "efa7be3ed24744d3e4ad50d4446eca7afb265bd3"
+  }
+ }
+}

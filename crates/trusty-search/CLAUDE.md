@@ -829,7 +829,8 @@ Hybrid search (BM25 + vector + KG expansion + RRF fusion).
   - `meta.vector_unavailable` / `meta.vector_disabled_by_config` (#5068): `true`
     when no vector lane contributed to this result set — the results are
     lexical however conceptual the query was. The second field separates "off
-    for this index" from "not built yet". Counterparts to the existing
+    for this index" (`skip_vector` or `lexical_only`) from "not built yet", by
+    the same rule as the 503's `reason` (#13424). Counterparts to the existing
     `meta.bm25_lane_degraded`.
   - `meta.bm25_truncated` / `meta.bm25_docs_dropped` / `meta.bm25_corpus_cap`
     / `meta.bm25_truncation_unavailable_reason` (#9235): the
@@ -933,11 +934,12 @@ Hybrid search (BM25 + vector + KG expansion + RRF fusion).
   lexical rows under a `200` would answer a different question than the one
   asked, so this mirrors the `503 kg_unavailable` contract `get_call_chain`
   already uses for `skip_kg` indexes. `reason` is `skipped_by_config`
-  (`retryable: false` — the index was built with the vector component
-  disabled, which is the default for worktree indexes since #5060; change it
-  via `PATCH /indexes/{id}/config`) or `stage_not_ready` (`retryable: true` —
-  the embed pass has not finished). The body carries the `stages` snapshot so
-  the caller need not re-probe. An UNPINNED query is unaffected: it still
+  (`retryable: false` — the index is `skip_vector`, the default for worktree
+  indexes since #5060, changed via `PATCH /indexes/{id}/config
+  {"vector": true}`; or it is `lexical_only` (#13424), which only deleting and
+  re-registering the index without that flag undoes) or `stage_not_ready`
+  (`retryable: true` — the embed pass has not finished). The body carries the
+  `stages` snapshot so the caller need not re-probe. An UNPINNED query is unaffected: it still
   returns `200` and degrades to whatever lanes are ready, reporting that via
   the `meta` flags above.
 
@@ -1393,7 +1395,7 @@ server or `OPENROUTER_API_KEY` in the daemon's environment.
 ### MCP Tools
 
 <!-- BEGIN GENERATED: mcp-tools -->
-The MCP server registers **24 tools**. Authoritative source: `trusty_search::mcp::tools::tool_descriptors` —
+The MCP server registers **25 tools**. Authoritative source: `trusty_search::mcp::tools::tool_descriptors` —
 this table is generated from it, not maintained by hand.
 
 | Tool | Arguments | Summary |
@@ -1403,6 +1405,7 @@ this table is generated from it, not maintained by hand.
 | `console_metrics` | — | Return a ConsoleMetricsReport with daemon health and index aggregate statistics (index_count, warm_boot_degraded, index list with… |
 | `create_index` | `id`, `root_path`, `exclude_globs?`, `extra_extensions?`, `follow_links?`, `office_file_max_bytes?`, `source_file_max_bytes?` | Register a new (empty) index. |
 | `delete_index` | `index_id`, `delete_data?` | Delete a registered index and all its on-disk data. |
+| `document_read` | `path`, `cached_only?`, `index_id?` | Read one document of this session's pinned index: the full text when its estimated tokens are at or under the summarizer's one limit… |
 | `embed_missing` | `index_id`, `dry_run?` | Embed only the chunks of an index that have no vector, then settle its semantic stage. |
 | `ensure_project` | `project_key`, `name`, `root`, `exclude?`, `profile?` | Find or create the one index of a trusty-mpm project and pin it for its group. |
 | `get_call_chain` | `entry_point`, `direction?`, `full?`, `include_source?`, `index_id?`, `max_bytes?`, `max_depth?`, `project?` | Annotated call tree for a function entry point (issue #76). |

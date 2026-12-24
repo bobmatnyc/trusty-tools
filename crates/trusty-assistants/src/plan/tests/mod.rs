@@ -10,6 +10,8 @@ mod agent_tests;
 // #12837: missed runs after downtime.
 mod catchup_tests;
 mod cli_tests;
+// #13876: a turn the daemon finished and the tick did not hear about.
+mod late_reply_tests;
 // #13141: loading the agent, against a fake launchctl.
 mod load_tests;
 mod rule_tests;

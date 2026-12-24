@@ -51,6 +51,11 @@ build       = "build.rs"
 include = [
     "src/**/*",
     "build.rs",
+    # #13064: `build.rs` `include!`s this, so a published crate without it
+    # would not build at all.
+    "build_provenance.rs",
+    # #13064: the UI rerun directives, `include!`d by `build.rs` too.
+    "build_ui_rerun.rs",
     "ui/dist/**/*",
     # #6155: the trusty-search SPA the console serves at /tools/search/.
     "ui-search-dist/**/*",
@@ -126,14 +131,14 @@ rand_core          = { workspace = true }
 # #9066 (Architect Q2): `proc_pidinfo` for the macOS peer-pid lookup.
 libc               = { workspace = true }
 
-# #12302: the Architect dashboard port (`architect_dashboard`). Optional and
-# off by default: the routes are shadow-only until the cutover wires them.
+# #12302: the Architect dashboard port (`architect_dashboard`). On by default
+# (#12717 PR3d); it mounts only when ARCHITECT_PROJECT_DIR is set.
 # The edge is console -> architect; trusty-architect is a leaf and never
 # depends back.
 trusty-architect   = { workspace = true, optional = true }
 
 [features]
-default = []
+default = ["architect-dashboard"]
 # #12302: compile `architect_dashboard::router` and its adapter.
 architect-dashboard = ["dep:trusty-architect"]
 

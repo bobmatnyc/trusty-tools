@@ -650,3 +650,115 @@ fn questions_sources_carry_no_tmux_stub() {
             .is_file()
     );
 }
+
+/// An executable `name` in `dir` that appends its argv to `<dir>/<name>.argv`.
+fn argv_recorder(dir: &Path, name: &str) -> PathBuf {
+    let path = dir.join(name);
+    let log = dir.join(format!("{name}.argv"));
+    let body = format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", log.display());
+    exec_stub::write_executable(&path, body).expect("write the recorder");
+    path
+}
+
+fn recorded(dir: &Path, name: &str) -> String {
+    std::fs::read_to_string(dir.join(format!("{name}.argv"))).unwrap_or_default()
+}
+
+/// Why: #13643 — the questions session is created as `q_a_b` for an
+/// `ARCH_Q_SESSION` of `q:a.b`, so every later reference must use that name.
+/// What: drives rc-on, rc-off, the running prompt and the stopped start with
+/// that name and asserts every tmux target, the `rc-restore.sh` and
+/// `rc-disconnect.sh` argument, the `input-state.py` target and the
+/// `relay.sh --no-task` session carry `q_a_b`.
+/// Test: this test.
+#[test]
+fn questions_session_name_is_mapped_at_every_call_site_13643() {
+    let raw = env_of(vec![("ARCH_Q_SESSION", "q:a.b".into())]);
+    let all_mapped = |calls: Vec<String>| {
+        assert!(!calls.is_empty());
+        for c in &calls {
+            assert!(c.contains("=q_a_b") || c.contains("-s q_a_b"), "{c}");
+            assert!(!c.contains("q:a.b"), "{c}");
+        }
+    };
+
+    // rc on: a running session, RC off, one open id -> rc-restore.sh.
+    let (root, _) = rc_root();
+    let r = root.path();
+    let item = r#"{"kind": "question", "status": "interactive", "version": 1}"#;
+    std::fs::write(r.join("local/owner-queue/items/D01.json"), item).expect("item");
+    argv_recorder(&r.join("scripts"), "rc-restore.sh");
+    let server = Server::new();
+    server.answer("has-session", "", 0);
+    server.answer("capture-pane", "", 0);
+    rc::run(&[], &rc_options(r, server.tmux(), &raw));
+    assert_eq!(recorded(&r.join("scripts"), "rc-restore.sh"), "q_a_b\n");
+    all_mapped(server.calls());
+
+    // rc off: a running session, RC on, no open id -> rc-disconnect.sh.
+    let (root, _) = rc_root();
+    let r = root.path();
+    argv_recorder(&r.join("scripts"), "rc-disconnect.sh");
+    let server = Server::new();
+    server.answer("has-session", "", 0);
+    server.answer("capture-pane", "x /rc\n", 0);
+    rc::run(&[], &rc_options(r, server.tmux(), &raw));
+    assert_eq!(recorded(&r.join("scripts"), "rc-disconnect.sh"), "q_a_b\n");
+    all_mapped(server.calls());
+
+    // start, running: input-state.py's target and relay.sh's session.
+    let root = tempfile::tempdir().expect("temp dir");
+    let r = root.path();
+    let log = r.join("input-state.argv");
+    let py = r.join("input-state.py");
+    let body = format!(
+        "import sys\nopen({:?}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\nprint('x empty')\n",
+        log.display().to_string()
+    );
+    std::fs::write(&py, body).expect("input-state.py");
+    let relay = argv_recorder(r, "relay.sh");
+    let server = Server::new();
+    server.answer("has-session", "", 0);
+    let env = env_of(vec![
+        ("ARCH_Q_SESSION", "q:a.b".into()),
+        ("ARCH_Q_INPUT_STATE", py.display().to_string()),
+        ("ARCH_Q_RELAY", relay.display().to_string()),
+    ]);
+    let o = start::run(
+        &["D01".into()],
+        &start_options(r, server.tmux(), &env, &no_rc),
+    );
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert_eq!(std::fs::read_to_string(&log).expect("argv"), "=q_a_b:\n");
+    assert!(
+        recorded(r, "relay.sh").starts_with("--no-task q_a_b "),
+        "{}",
+        recorded(r, "relay.sh")
+    );
+    all_mapped(server.calls());
+
+    // start, stopped: new-session, then has-session and capture-pane.
+    let root = start_root();
+    let r = root.path();
+    let server = Server::new();
+    server.answer("has-session", "", 1);
+    let mut pairs = vec![("ARCH_Q_SESSION", "q:a.b".into())];
+    pairs.push(("CLAUDE_CONFIG_DIR", r.join("cfg").display().to_string()));
+    pairs.push(("ARCH_Q_RC_SLEEP", "0".into()));
+    pairs.push(("ARCH_Q_RC_TRIES", "1".into()));
+    let env = env_of(pairs);
+    start::run(
+        &["D01".into()],
+        &start_options(r, server.tmux(), &env, &no_rc),
+    );
+    let calls = server.calls();
+    assert!(
+        calls.iter().any(|c| c.contains("new-session -d -s q_a_b ")),
+        "{calls:?}"
+    );
+    // The launch command names the session too; drop it before the scan.
+    let calls = calls
+        .into_iter()
+        .map(|c| c.split(" claude ").next().unwrap_or("").to_owned());
+    all_mapped(calls.collect());
+}

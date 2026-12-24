@@ -9,6 +9,18 @@ Sections are rolled up from `content/changelog.d/` by
 
 ---
 
+## [2.9.0-rc.1] — 2026-12-21
+
+### Added
+
+- `tm-capabilities` lists `tm savings record read|build` ([#13629](https://github.com/bobmatnyc/trusty-tools/issues/13629)).
+- BASE-AGENT forbids writing or citing `MEMORY.md` or any other static memory file; durable facts go to the PM ([#13632](https://github.com/bobmatnyc/trusty-tools/issues/13632)).
+
+### Changed
+
+- BASE-AGENT and both research agents, "Read Long Documents": read a document with `trusty-summarizer open`, which returns the full text at or under the summarizer's one limit (`[read] full_max_tokens`, 8,000) and a summary plus outline over it; the "about 2,000 tokens" rule is gone ([#13630](https://github.com/bobmatnyc/trusty-tools/issues/13630)).
+- The trusty-review reviewer prompts (stock and coverage-gating) gain a "Writing findings" block: one issue per finding at one cited line; backticks in `body` and `consequence` hold only code copied verbatim from the cited file; fix code goes in `suggested_replacement` or plain words, never in backticks; a finding that rests on a stated rule names it in plain words ([#13652](https://github.com/bobmatnyc/trusty-tools/issues/13652)).
+
 ## [2.8.0] — 2026-12-15
 
 ### Added

@@ -1,12 +1,13 @@
-// Real-Chromium harness for the extension's worker (#12440, #12660), shared by test_streamed_read.mjs and
-// test_background_click.mjs. Lives under lib/ so `node --test tests/extension/*.mjs` does not run it as a test.
+// Real-Chromium harness for the extension's worker (#12440, #12660), shared by test_streamed_read.mjs,
+// test_background_click.mjs and test_architect_panel.mjs. Lives under lib/ so `node --test tests/extension/*.mjs` does not run it as a test.
 // Why: the fake-Chrome tests cannot show what Chromium does with a background tab (no frames drawn).
 // What: `withChromium` launches Chromium (the Playwright download CI installs, or TRUSTY_CHROMIUM) headless
 //   with a copy of the extension granted `http://127.0.0.1/*`, serves one fixture page on loopback, attaches to
 //   the extension's service worker over --remote-debugging-pipe and hands the body `run(fn, arg)`, which
-//   evaluates `fn(arg)` in the worker. The browser, server and copy are removed afterwards.
+//   evaluates `fn(arg)` in the worker, and `openPage(file, width, height)` for an extension page (#13420). The browser, server and copy are removed afterwards.
 // Test: `a background tab's read returns the streamed content, not the fallback`,
-//   `a trusted click lands on a link and a button in a background tab`.
+//   `a trusted click lands on a link and a button in a background tab`,
+//   `a new reply scrolls into view when the list is at the bottom`.
 import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
 import {cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from "node:fs";
@@ -138,13 +139,40 @@ export async function withChromium(t, fixture, body) {
   try {
     const send = pipe(proc);
     const sessionId = await attachWorker(send);
-    const run = async (fn, arg) => {
+    const runIn = session => async (fn, arg) => {
       const out = await send("Runtime.evaluate", {expression:`(${fn})(${JSON.stringify(arg)})`,
-        awaitPromise:true, returnByValue:true}, sessionId);
+        awaitPromise:true, returnByValue:true}, session);
       if (out.exceptionDetails) throw new Error(JSON.stringify(out.exceptionDetails));
       return out.result.value;
     };
-    return await body({run, url:`http://127.0.0.1:${server.address().port}/`});
+    const run = runIn(sessionId);
+    // #13420: one of the extension's own pages in a foreground tab; answers its `run` and a `reload`.
+    const openPage = async (file, width, height) => {
+      const target = await send("Target.createTarget", {url:await run("f => chrome.runtime.getURL(f)", file)});
+      const page = (await send("Target.attachToTarget", {targetId:target.targetId, flatten:true})).sessionId;
+      await send("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor:1, mobile:false}, page);
+      const inPage = runIn(page);
+      // `__left` marks the document being left, so the wait cannot take it for the new one.
+      const loaded = async () => {
+        for (let i = 0; i < 100; i++) {
+          if (await inPage(`() => !window.__left && location.protocol === "chrome-extension:" && document.readyState === "complete"`)
+            .catch(() => false)) return;
+          await sleep(50);
+        }
+        throw new Error(file + " never loaded");
+      };
+      await loaded();
+      // `onLoad` runs `source` before the page's own scripts at each later load.
+      return {run:inPage, onLoad:async source => {
+        await send("Page.enable", {}, page);
+        await send("Page.addScriptToEvaluateOnNewDocument", {source}, page);
+      }, reload:async () => {
+        await inPage("() => { window.__left = true; }");
+        await send("Page.reload", {}, page);
+        await loaded();
+      }};
+    };
+    return await body({run, openPage, url:`http://127.0.0.1:${server.address().port}/`});
   } finally {
     if (proc.pid && proc.exitCode === null && proc.signalCode === null) {
       await new Promise(done => { proc.once("exit", done); proc.kill(); });

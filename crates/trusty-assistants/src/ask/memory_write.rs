@@ -177,7 +177,7 @@ pub(crate) fn write_palace_in(
         .ok_or("the assistant home has no root directory")?;
     let instances = crate::assistants::discover_instances(dirs);
     memory_policy::ensure_unshared(dirs, &instances, root, home.id().as_str(), &own)
-        .map(|()| own)
+        .map(|_| own)
         .map_err(|e| e.to_string())
 }
 

@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::manager::{ManagedError, ManagedTmuxDriver};
-use super::record::SessionRecord;
+use super::record::{SessionRecord, StopCause};
 
 /// The `-L` server name `record` lives on; `None` for the default server.
 ///
@@ -206,6 +206,10 @@ pub(crate) struct LiveSessions {
     /// The default server's `<pid>:<start>` identity, read from one of its
     /// live sessions' panes; `None` when unread (#10700).
     pub(crate) default_server: Option<String>,
+    /// Each listed named server's `<pid>:<start>` identity, read as
+    /// `default_server` is; a server whose identity is unread is absent
+    /// (#13883).
+    pub(crate) named_servers: HashMap<String, String>,
 }
 
 impl LiveSessions {
@@ -269,17 +273,19 @@ impl LiveSet for LiveSessions {
     /// on either side checks nothing. A named
     /// server whose state is unknown is never lost. Otherwise, per the
     /// Architect's ruling on #10101: a record started before the last host
-    /// boot was lost to the reboot; a listed server is lost when it listed no
-    /// session of any kind; a server that was not listed is lost when its
-    /// socket is still on disk (it crashed), and not when the socket is gone
-    /// (it exited cleanly or was killed: a decision, #6194).
+    /// boot was lost to the reboot; a listed server is lost when its identity
+    /// differs from the record's (#13883: replaced on the same socket path)
+    /// or it listed no session of any kind; a server that was not listed is
+    /// lost when its socket is still on disk (it crashed), and not when the
+    /// socket is gone (it exited cleanly or was killed: a decision, #6194).
     /// Test: `the_reaper_never_stops_a_live_pm_on_a_workspace_server`,
     /// `a_vanished_server_with_no_socket_is_a_deliberate_stop`,
     /// `a_vanished_server_whose_socket_refuses_is_lost`,
     /// `a_record_started_before_the_last_boot_is_lost`,
     /// `a_server_listing_only_unmanaged_sessions_is_not_lost`,
     /// `reap_keeps_sessions_lost_to_a_restarted_default_server_auto_resumable`,
-    /// `reap_marks_a_targeted_kill_on_the_same_default_server_deliberate`.
+    /// `reap_marks_a_targeted_kill_on_the_same_default_server_deliberate`,
+    /// `a_named_server_replaced_on_its_socket_leaves_a_live_servers_record_alone_13883`.
     fn server_lost(&self, record: &SessionRecord) -> bool {
         let server = match record_server(record) {
             // #10700: a record read on an earlier default-server instance lost
@@ -303,6 +309,17 @@ impl LiveSet for LiveSessions {
         if in_socket_dir(record, self.socket_dir.as_deref())
             && let Some(names) = self.named.get(&server)
         {
+            // #13883: a server replaced on the same socket path lists under
+            // another identity, so the record lost its own server, as a
+            // default-server record does (#10700); an unread identity checks
+            // nothing.
+            if let (Some(was), Some(now)) = (
+                record.tmux_server.as_deref(),
+                self.named_servers.get(&server),
+            ) && was != now.as_str()
+            {
+                return true;
+            }
             return names.is_empty() && !self.unmanaged_only.contains(&server);
         }
         record
@@ -401,6 +418,246 @@ pub(crate) fn observe_workspace_servers(
         }
     }
     live
+}
+
+/// The live set the tmux-gone reaper judges records against (#13708: shared
+/// with the on-demand settle, so both read one definition of "gone").
+///
+/// What: [`observe_workspace_servers`] with the default server's identity
+/// (#10700) and each listed named server's (#13883), to tell a session lost
+/// with an earlier server from one killed on this one. `default` is every
+/// session the default server listed.
+/// Test: `a_launch_claims_the_name_of_a_session_killed_outside_tm_13708`,
+/// `a_named_server_replaced_on_its_socket_leaves_a_live_servers_record_alone_13883`.
+pub(crate) fn observe_for_reap(
+    tmux: &dyn ManagedTmuxDriver,
+    default: HashSet<String>,
+) -> LiveSessions {
+    let identity = default_server_identity(tmux, &default);
+    let mut live = observe_workspace_servers(tmux, default);
+    live.default_server = identity;
+    let socket_dir = live.socket_dir.clone();
+    for (server, names) in &live.named {
+        let key = socket_dir.as_deref().map(|d| d.join(server));
+        if let Some(identity) = named_server_identity(tmux, server, names, key.as_deref()) {
+            live.named_servers.insert(server.clone(), identity);
+        }
+    }
+    live
+}
+
+/// Named server `server`'s identity, read from `names`' panes as
+/// [`default_server_identity`] reads the default server's, within
+/// [`crate::core::tmux_server::PROBE_BUDGET`]; `None` when unread (#13883).
+fn named_server_identity(
+    tmux: &dyn ManagedTmuxDriver,
+    server: &str,
+    names: &HashSet<String>,
+    key: Option<&Path>,
+) -> Option<String> {
+    use crate::core::tmux_server::{PROBE_BUDGET, bounded_call, bounded_probe};
+    let driver = tmux.on_server(server)?;
+    let names = names.clone();
+    let read = move || default_server_identity(driver.as_ref(), &names);
+    match key {
+        Some(key) => bounded_probe(key, PROBE_BUDGET, read),
+        None => bounded_call(PROBE_BUDGET, read),
+    }
+    .flatten()
+}
+
+/// What the tmux-gone check concludes about a record (#13883).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GoneVerdict {
+    /// Its session is live.
+    Live,
+    /// Its session is gone; stop it with this cause.
+    Gone(StopCause),
+    /// Its server is lost but not proven dead, so it is held; the reason why.
+    Unproven(&'static str),
+}
+
+/// What [`gone_verdict`] concludes about `record` against `live` (#13708:
+/// shared by the reaper and the settle).
+///
+/// Why (#6194): a lost tmux SERVER is not N killed sessions. #13883: a held
+/// record must say why it is held, or a dead server's record sits `Active`
+/// with no trace.
+/// What: `Live` when `live` holds the record; `Gone(Deliberate)` when its
+/// server is up; `Gone(Unexpected)` when its server is lost and the record's
+/// server process is proven dead ([`server_death`], or a record with no
+/// identity created before the last host boot); otherwise `Unproven` with
+/// [`server_death`]'s reason.
+/// Test: `reap_marks_a_targeted_kill_deliberate`,
+/// `reap_leaves_a_whole_server_loss_auto_resumable`,
+/// `the_reaper_holds_a_record_whose_server_process_lives_on_an_empty_listing_13883`,
+/// `the_reaper_holds_a_record_whose_server_process_lives_on_another_identity_13883`,
+/// `the_reaper_holds_a_record_with_no_proof_its_server_died_13883`,
+/// `the_reaper_stops_an_identityless_record_from_before_the_boot_13883`,
+/// `a_lost_record_with_no_proof_its_server_died_is_unproven_13883`,
+/// `a_named_server_replaced_on_its_socket_leaves_a_live_servers_record_alone_13883`.
+pub(crate) fn gone_verdict(live: &impl LiveSet, record: &SessionRecord) -> GoneVerdict {
+    if live.holds(record) {
+        return GoneVerdict::Live;
+    }
+    if !live.server_lost(record) {
+        return GoneVerdict::Gone(StopCause::Deliberate);
+    }
+    match server_death(record.tmux_server.as_deref()) {
+        Ok(()) => GoneVerdict::Gone(StopCause::Unexpected),
+        // #13883: a record with no identity names no process to test, but no
+        // server outlives a reboot; without this it would never be reaped.
+        Err(_)
+            if record.tmux_server.is_none()
+                && crate::core::tmux_server::last_host_boot()
+                    .is_some_and(|boot| started_at(record) < boot) =>
+        {
+            GoneVerdict::Gone(StopCause::Unexpected)
+        }
+        // #13883: a live server that refuses a connection lists nothing, and a
+        // new server on the socket lists another identity; neither proves the
+        // record's own server died.
+        Err(reason) => GoneVerdict::Unproven(reason),
+    }
+}
+
+/// The cause to stop `record` with, from [`gone_verdict`]; `None` when it is
+/// live or held.
+pub(crate) fn gone_cause(live: &impl LiveSet, record: &SessionRecord) -> Option<StopCause> {
+    match gone_verdict(live, record) {
+        GoneVerdict::Gone(cause) => Some(cause),
+        GoneVerdict::Live | GoneVerdict::Unproven(_) => None,
+    }
+}
+
+/// One `Active` record [`gone_verdict`] holds as `Unproven` (#13883).
+///
+/// Why: the reaper holds such a record forever unless its server is proven
+/// dead, so the operator must be told which record it is and how to clear it.
+/// What: the record's id and tmux name, the verdict's reason, and
+/// [`clearing_command`]; the reaper's warning and the `tm doctor` row both
+/// print [`Self::describe`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HeldLost {
+    /// The managed record's id.
+    pub(crate) id: String,
+    /// Its tmux session name.
+    pub(crate) tmux_name: String,
+    /// Why its server is not proven dead.
+    pub(crate) reason: &'static str,
+    /// The command that clears it.
+    pub(crate) clear: String,
+    /// What the command does beyond stopping, shown after it; empty for a stop.
+    pub(crate) clear_note: &'static str,
+}
+
+impl HeldLost {
+    /// `record`, held for `reason`.
+    pub(crate) fn of(record: &SessionRecord, reason: &'static str) -> Self {
+        Self {
+            id: record.id.to_string(),
+            tmux_name: record.tmux_name.clone(),
+            reason,
+            clear: clearing_command(record),
+            clear_note: clearing_note(record),
+        }
+    }
+
+    /// One line naming the record, the reason and the clearing command.
+    /// Test: `a_held_record_names_itself_and_its_clearing_command_13883`.
+    pub(crate) fn describe(&self) -> String {
+        format!(
+            "session {} (tmux '{}') is held Active: its tmux server is lost but not proven \
+             dead ({}); if it is gone, clear it with `{}`{}",
+            self.id, self.tmux_name, self.reason, self.clear, self.clear_note
+        )
+    }
+}
+
+/// The existing command that clears `record` when [`gone_verdict`] holds it
+/// (#13883).
+///
+/// What: `tm session stop <id>` for an ordinary record: a stop does not ask
+/// whether the server died, and a session it cannot find or prove its own
+/// moves the record to `Stopped` without signalling anything. A protected
+/// record (the Architect's) refuses every verb, so it is `tm fleet init`,
+/// whose relaunch rewrites the record under the same id.
+/// Test: `tm_session_stop_clears_a_held_record_and_the_doctor_row_13883`,
+/// `tm_fleet_init_replaces_a_held_architect_record_13883`.
+pub(crate) fn clearing_command(record: &SessionRecord) -> String {
+    if record.kind.is_protected() {
+        "tm fleet init".to_owned()
+    } else {
+        format!("tm session stop {}", record.id)
+    }
+}
+
+/// What [`clearing_command`] does for `record` beyond stopping it (#13883):
+/// `tm fleet init` relaunches the Architect session, so the text says so.
+/// Test: `a_held_record_names_itself_and_its_clearing_command_13883`.
+pub(crate) fn clearing_note(record: &SessionRecord) -> &'static str {
+    if record.kind.is_protected() {
+        " (relaunches the Architect session)"
+    } else {
+        ""
+    }
+}
+
+/// Every `Active` record of `records` that [`gone_verdict`] holds against
+/// `live` (#13883: the `tm doctor` row reads the reaper's own verdict).
+/// Test: `tm_session_stop_clears_a_held_record_and_the_doctor_row_13883`.
+pub(crate) fn held_lost_of(live: &impl LiveSet, records: &[SessionRecord]) -> Vec<HeldLost> {
+    records
+        .iter()
+        .filter(|r| matches!(r.state, super::record::ManagedSessionState::Active))
+        .filter_map(|r| match gone_verdict(live, r) {
+            GoneVerdict::Unproven(reason) => Some(HeldLost::of(r, reason)),
+            GoneVerdict::Live | GoneVerdict::Gone(_) => None,
+        })
+        .collect()
+}
+
+/// Whether the server process a record's `<pid>:<start>` identity names is
+/// proven dead (#13708, #13883); see [`server_death`].
+/// Test: `an_empty_listing_settles_only_with_a_dead_server_process_13708`,
+/// `only_a_well_formed_identity_of_a_dead_process_is_proof_13708`.
+pub(crate) fn server_process_is_dead(identity: Option<&str>) -> bool {
+    server_death(identity).is_ok()
+}
+
+/// `Ok` when the server process a record's `<pid>:<start>` identity names is
+/// proven dead; otherwise the reason it is not (#13883).
+///
+/// What: no identity, an unreadable one, a pid that is no process, and a live
+/// process (the server, or a later process with its pid) are not proof,
+/// unless the process started before the last host boot: no process outlives
+/// a reboot, and its pid may now be another process's.
+/// Test: `only_a_well_formed_identity_of_a_dead_process_is_proof_13708`,
+/// `a_lost_record_with_no_proof_its_server_died_is_unproven_13883`.
+pub(crate) fn server_death(identity: Option<&str>) -> Result<(), &'static str> {
+    let Some(identity) = identity else {
+        return Err("the record has no tmux server identity");
+    };
+    let Some((pid, start)) = identity.split_once(':') else {
+        return Err("the record's tmux server identity is unreadable");
+    };
+    // `is_process_alive` reads a pid outside positive `pid_t` as dead.
+    let Ok(pid) = pid.parse::<i32>() else {
+        return Err("the record's tmux server identity is unreadable");
+    };
+    if pid <= 0 {
+        return Err("the record's tmux server identity names no process");
+    }
+    let before_boot = start
+        .parse::<u64>()
+        .ok()
+        .zip(crate::core::tmux_server::last_host_boot())
+        .is_some_and(|(start, boot)| start < boot);
+    if before_boot || !crate::core::process::is_process_alive(pid.unsigned_abs()) {
+        Ok(())
+    } else {
+        Err("the record's tmux server process is still running")
+    }
 }
 
 /// The live default server's `<pid>:<start>` identity, read from the first

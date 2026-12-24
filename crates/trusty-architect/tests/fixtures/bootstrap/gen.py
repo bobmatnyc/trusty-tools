@@ -12,6 +12,9 @@ port's replay sets DATG_CMD to the shell stand-in datg.sh. Each case records the
 directories it starts from and, per run, the argv, stdout, stderr, exit code and every file, symlink and
 directory under <W> after the run. A Python traceback is kept as its last line (the frames name the host's
 Python install). Every session, project and text is made up.
+#13749: the frozen init.sh and doctor.sh lift the PM guard by default; the product default is owner
+ruling Dca A (lift only on --guard-lift or ARCHITECT_GUARD_LIFT=1, doctor reports it as INFO). Each
+case is corrected for that one point after recording: dca_a.py, whose doc says what it rewrites.
 """
 import json
 import os
@@ -23,6 +26,8 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import freeze_source  # noqa: E402
+sys.path.insert(0, HERE)
+import dca_a  # noqa: E402
 
 CHECKOUT, FREEZE, TOOLS, BUNDLED = sys.argv[1:5]
 SRC = freeze_source.extract(CHECKOUT, FREEZE)
@@ -209,6 +214,7 @@ def main():
         start = scrub_tree(snapshot(w), w)
         case = {"name": name, "start": start, "exec": EXEC, "env": case_env,
                 "runs": [run(w, s, a, case_env) for s, a in runs]}
+        dca_a.correct(case)  # #13749: the recording lifts the guard by default; Dca A does not
         cases.append(case)
         shutil.rmtree(os.path.dirname(w))
     source = freeze_source.source(CHECKOUT, FREEZE, FROZEN, SRC)

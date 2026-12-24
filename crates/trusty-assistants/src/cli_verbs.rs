@@ -155,6 +155,8 @@ pub(crate) enum Verb {
     // #13350
     Decline,
     List,
+    /// #13064.
+    Status,
     McpServe,
     /// #12453.
     Stop,
@@ -173,6 +175,7 @@ pub(crate) fn verb_usage(verb: Verb) -> &'static str {
         Verb::Approve => APPROVE_USAGE,
         Verb::Decline => DECLINE_USAGE,
         Verb::List => LIST_USAGE,
+        Verb::Status => crate::cli_status::STATUS_USAGE,
         Verb::McpServe => MCP_SERVE_USAGE,
         Verb::Stop => crate::cli_lifecycle::STOP_USAGE,
         Verb::Agenda => crate::cli_lifecycle::AGENDA_USAGE,
@@ -221,6 +224,7 @@ pub(crate) fn wants_help(verb: Verb, tail: &[String]) -> bool {
         | Verb::Approve
         | Verb::Decline
         | Verb::List
+        | Verb::Status
         | Verb::McpServe
         | Verb::Tui => tail.iter().take_while(|w| w.as_str() != "--").any(is_help),
     }
@@ -254,4 +258,33 @@ pub(crate) fn run_list() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The message and exit status of a refused `ta plan|tasks|contacts|settings`
+/// request, or `None` for any other error.
+///
+/// Why: each of these verbs exits 2 on a refusal so the console can tell it
+/// from a failure (#12835, #13437, #13436); #14063 adds `settings` and moved
+/// the checks here so `cli.rs` does not grow.
+/// What: the first refusal `e` downcasts to, with that verb's exit status.
+/// Test: `an_invalid_rule_exits_2_with_a_message` (`tests/plan_cli.rs`).
+pub(crate) fn refusal_exit(e: &anyhow::Error) -> Option<(String, u8)> {
+    if let Some(r) = e.downcast_ref::<crate::plan::PlanError>() {
+        return r
+            .is_refusal()
+            .then(|| (r.to_string(), crate::plan::EXIT_REFUSED));
+    }
+    if let Some(r) = e.downcast_ref::<crate::tasks::TaskError>() {
+        return r
+            .is_refusal()
+            .then(|| (r.to_string(), crate::tasks::EXIT_REFUSED));
+    }
+    if let Some(r) = e.downcast_ref::<crate::contacts::ContactError>() {
+        return r
+            .is_refusal()
+            .then(|| (r.to_string(), crate::contacts::EXIT_REFUSED));
+    }
+    let r = e.downcast_ref::<crate::settings::SettingsError>()?;
+    r.is_refusal()
+        .then(|| (r.to_string(), crate::settings::EXIT_REFUSED))
 }

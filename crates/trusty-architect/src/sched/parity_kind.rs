@@ -60,6 +60,24 @@ fn row(e: &Event, poller: bool) -> Unmatched {
     }
 }
 
+// #11826: moved from parity.rs (line cap); one never-raised proof line.
+/// `<kind> <side> <id>@<at> <session>`, `-` for a missing id or session.
+pub(super) fn unraised_row(kind: &str, e: &Event, live_side: bool) -> String {
+    let side = if live_side {
+        "poller-only"
+    } else {
+        "scheduler-only"
+    };
+    let id = e.key.as_ref().map_or("-", |k| k.fingerprint.as_str());
+    let session = match (&e.key, &e.sk) {
+        (Some(k), _) if !k.session.is_empty() => k.session.as_str(),
+        (_, Some((s, _))) if !s.is_empty() => s.as_str(),
+        _ => "-",
+    };
+    let at = iso(e.ts as f64);
+    format!("{kind} {side} {id}@{at} {session}")
+}
+
 /// Counts `j`'s fates per kind; see the module doc.
 pub fn tally(
     shadow: &[Event],

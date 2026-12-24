@@ -42,7 +42,8 @@ use super::completion::{completion_alerts, il_task_complete_for};
 use super::config::Config;
 use super::ctx::TranscriptCtx;
 use super::cycle_host::{
-    ArchitectPane, account_step, architect_steps, host_off_alert, quota_steps, tailscale_step,
+    ArchitectPane, account_step, architect_steps, host_off_alert, quota_steps, script_clocks_alert,
+    tailscale_step,
 };
 use super::dep_health::{dep_health_step, read_tm_health};
 use super::dry_keys::{pm_intake_line, wall_ms};
@@ -62,7 +63,7 @@ use super::self_ctx_alerts::self_ctx_alerts;
 use super::self_refresh::self_refresh_fault_alerts;
 use super::slack::PushSender;
 use super::state::PollState;
-// #12301 wire-3: the Rust ledger steps, then the Python remainder.
+// #12301 wire-3: the ten ledger steps, in Rust.
 use super::steps::ledger_cycle::ledger_step;
 use super::steps::live_reminders::shadow_reminder_step;
 use super::steps::scripts::ScriptSteps;
@@ -325,7 +326,6 @@ pub fn collect<T: Tmux + ?Sized>(
     laps.lap("scripts");
     let mut shim_failing = Vec::new();
     if let Some(steps) = s.steps.filter(|_| !s.dry_run || s.config.shadow) {
-        // #12301 wire-3: the ported steps in Rust, the rest in fleet-poll-ledger.py.
         // #12301 wire-3c: `exited_step` lists panes over this cycle's tmux.
         let shim = ledger_step(steps, s.config, now, s.tmux);
         candidates.extend(shim.alerts);
@@ -414,6 +414,8 @@ pub fn collect<T: Tmux + ?Sized>(
     failing.extend(rc_failing);
     failing.extend(host_failing);
     failing.extend(host_off_alert(&s, now, &mut log));
+    // #12301: the timed scripts and the ledger step held back this cycle.
+    failing.extend(script_clocks_alert(&s, now, &mut log));
     failing.extend(intake.failing);
     // #11541: self-refresh faults (last run's record, this cycle's reads).
     let sup = &s.config.supervisor;

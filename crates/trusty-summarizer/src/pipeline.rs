@@ -38,7 +38,10 @@ use crate::walk;
 /// 4 (trial): results carry `text_chars` and `tokens_est`.
 /// 5 (B4): converted-document titles skip footer and boilerplate lines.
 /// 6 (spec PR #2): converted PDFs carry `[table ...]` blocks.
-pub(crate) const CACHE_SCHEMA: u32 = 6;
+/// 7 (#13630): `tokens_est` is the piece estimate; this constant, not the
+/// crate version, is the version in the key, so a release that changes no
+/// cache-affecting setting still hits.
+pub(crate) const CACHE_SCHEMA: u32 = 7;
 
 /// Counts for a finished batch.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -259,6 +262,24 @@ impl Summarizer {
                 stages,
             )));
         }
+        // #13630: single-flight per key. The holder builds; a reader that
+        // waited finds the holder's result in the cache.
+        let _held = match &self.cache {
+            Some(cache) => {
+                let held = cache.lock_key(&key)?;
+                if let Some(hit) = cache.get(&key).filter(|h| !h.summary.trim().is_empty()) {
+                    stages.push(StageStats::timed(Stage::Cache, t.elapsed()));
+                    let stages = std::mem::take(stages);
+                    return Ok(FileRecord::Ok(hit.into_record(
+                        display,
+                        CacheStatus::Hit,
+                        stages,
+                    )));
+                }
+                Some(held)
+            }
+            None => None,
+        };
         let lookup = t.elapsed();
 
         let t = Instant::now();
@@ -274,49 +295,7 @@ impl Summarizer {
         let text = converted?;
 
         let t = Instant::now();
-        let sections = segment(
-            &text,
-            SegmentOptions {
-                markdown: format == MARKDOWN,
-                max_section_lines: self.config.outline.max_section_lines,
-                hard_bound: self.config.outline.describe,
-            },
-        );
-        // B4: a converted document (PDF, PPTX, ...) has no headings; its
-        // titles skip footers, copyright lines and bare values.
-        let mut sections = sections;
-        if ![MARKDOWN, TEXT, CODE].contains(&format.as_str()) {
-            let index = LineIndex::new(&text);
-            for s in &mut sections {
-                s.title = meaningful_title(&index, s.lines);
-            }
-        }
-        let terms = if self.config.outline.describe {
-            section_terms(
-                &text,
-                &sections,
-                TermLimits {
-                    max_terms: self.config.outline.max_terms,
-                    max_chars: self.config.outline.max_term_chars,
-                },
-            )
-        } else {
-            vec![Vec::new(); sections.len()]
-        };
-        let outline = sections
-            .iter()
-            .zip(terms)
-            .map(|(s, terms)| OutlineEntry {
-                terms,
-                title: s.title.clone(),
-                lines: self.config.references.then_some(s.lines),
-                paragraphs: if self.config.references {
-                    s.paragraphs
-                } else {
-                    None
-                },
-            })
-            .collect();
+        let (sections, outline) = outline_of(&self.config, &text, &format);
         let lines = LineIndex::new(&text).line_count();
         let text_chars = text.chars().count();
         stages.push(StageStats::timed(Stage::Segment, t.elapsed()));
@@ -377,7 +356,7 @@ impl Summarizer {
             bytes: bytes.len() as u64,
             lines,
             text_chars,
-            tokens_est: estimate_tokens(text_chars),
+            tokens_est: estimate_tokens(&text),
             format,
             class,
             summary,
@@ -450,9 +429,67 @@ fn best_label(backend: &str, scores: &[Vec<f32>], labels: &[Label]) -> Result<Cl
     })
 }
 
+/// The sections and outline entries of converted `text` in `format`.
+///
+/// Why (#13630): `open` shows the outline of a document it has no summary
+/// for, with no model; it must be the outline `summarize` caches.
+/// What: segmentation, converted-document titles (B4) and, with
+/// `outline.describe`, section terms. No backend runs.
+/// Test: `not_ready_returns_the_outline_and_queues_one_build`.
+pub(crate) fn outline_of(
+    config: &Config,
+    text: &str,
+    format: &str,
+) -> (Vec<crate::segment::Section>, Vec<OutlineEntry>) {
+    let mut sections = segment(
+        text,
+        SegmentOptions {
+            markdown: format == MARKDOWN,
+            max_section_lines: config.outline.max_section_lines,
+            hard_bound: config.outline.describe,
+        },
+    );
+    // B4: a converted document (PDF, PPTX, ...) has no headings; its
+    // titles skip footers, copyright lines and bare values.
+    if ![MARKDOWN, TEXT, CODE].contains(&format) {
+        let index = LineIndex::new(text);
+        for s in &mut sections {
+            s.title = meaningful_title(&index, s.lines);
+        }
+    }
+    let terms = if config.outline.describe {
+        section_terms(
+            text,
+            &sections,
+            TermLimits {
+                max_terms: config.outline.max_terms,
+                max_chars: config.outline.max_term_chars,
+            },
+        )
+    } else {
+        vec![Vec::new(); sections.len()]
+    };
+    let outline = sections
+        .iter()
+        .zip(terms)
+        .map(|(s, terms)| OutlineEntry {
+            terms,
+            title: s.title.clone(),
+            lines: config.references.then_some(s.lines),
+            paragraphs: if config.references {
+                s.paragraphs
+            } else {
+                None
+            },
+        })
+        .collect();
+    (sections, outline)
+}
+
 /// Canonical JSON of every setting that changes a result; part of the
 /// cache key. `serde_json` maps are sorted, so the text is stable.
-fn settings_fingerprint(config: &Config) -> Result<String> {
+/// Test: `fingerprint_carries_no_crate_version`
+pub(crate) fn settings_fingerprint(config: &Config) -> Result<String> {
     let summary = &config.summary.backend;
     let classifier = &config.classifier.backend;
     let (classifier_options, labeler_options) = if classifier == NO_CLASSIFIER {
@@ -468,8 +505,8 @@ fn settings_fingerprint(config: &Config) -> Result<String> {
         (own, inner)
     };
     let value = serde_json::json!({
+        // #13630: no crate version; CACHE_SCHEMA is the cache-affecting one.
         "schema": CACHE_SCHEMA,
-        "version": env!("CARGO_PKG_VERSION"),
         "references": config.references,
         "outline": config.outline,
         "summary": config.summary,
@@ -485,6 +522,21 @@ fn settings_fingerprint(config: &Config) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fingerprint_carries_no_crate_version() {
+        // #13630: a release that changes no cache-affecting setting must
+        // produce the same key, so the crate version is not in it.
+        let fp = settings_fingerprint(&Config::default()).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&fp).unwrap();
+        assert!(v.get("version").is_none(), "{fp}");
+        assert_eq!(v["schema"], CACHE_SCHEMA);
+        // #13630: single 8,000 limit (D7s)
+        // `[read]` picks the form; it never changes a cached result.
+        let mut other = Config::default();
+        other.read.full_max_tokens = 4_000;
+        assert_eq!(settings_fingerprint(&other).unwrap(), fp);
+    }
 
     #[test]
     fn best_label_checks_shape() {

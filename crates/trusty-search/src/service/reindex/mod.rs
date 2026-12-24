@@ -78,6 +78,8 @@ mod stage_timings;
 mod stages;
 // #13137: the walk runs off the async workers under a deadline.
 mod walk_bound;
+// #13768: a zero-file walk never empties a populated index.
+mod zero_walk;
 // #13170: download an opted-in root's cloud-only documents before indexing.
 mod hydrate;
 #[cfg(test)]
@@ -334,6 +336,9 @@ mod embed_pause_tests;
 // test-file cap; see the module doc comment there for the incident writeup.
 #[cfg(test)]
 mod root_hijack_tests;
+// #13768: a zero-file walk never empties a populated index.
+#[cfg(test)]
+mod zero_walk_13768_tests;
 // #7434: the multi-root walk and the per-root corpus-path encoding.
 #[cfg(test)]
 mod multi_root_tests;

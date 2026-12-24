@@ -380,27 +380,111 @@ fn a_failed_sign_never_starts_the_service() {
     assert_eq!(ran.get(), 0, "the service must not start");
 }
 
+/// Why (#13675): tctl runs `trusty-browser install-service --no-sign` over
+/// attested binaries, and (owner ruling "Restart with --no-sign") over a
+/// no-identity host's unsigned ones; a `NoIdentity` sign is `Ok` too, so the
+/// gate must say which one it was, and a partial result must not pass as
+/// either.
+/// What: with an identity both browser binaries sign: `Attested`; with none:
+/// `NoIdentity`; a missing MCP sibling, or one binary already signed beside
+/// one with no identity: `Partial`, carrying whether the host has an identity.
+/// Test: This is the test.
+#[cfg(unix)]
+#[test]
+fn the_attested_gate_tells_signed_from_no_identity() {
+    let member: Vec<String> = vec!["trusty-browser".into(), "trusty-browser-mcp".into()];
+    let gate = |identity: Option<&str>, names: &[&str], marked: Option<&str>| {
+        let f = fake("never-matches");
+        let bin = bin_dir(names);
+        if let Some(name) = marked {
+            std::fs::write(
+                bin.path().join(format!("{name}.signed")),
+                "com.trusty.browser",
+            )
+            .expect("marker");
+        }
+        let mut signer = InstallSigner::with_codesign(&f.codesign, identity);
+        signer.sign_then_start_attested(&bin.path().join("trusty-browser"), &member, |a| a)
+    };
+    let both = ["trusty-browser", "trusty-browser-mcp"];
+    assert_eq!(gate(Some(IDENTITY), &both, None), Ok(Attestation::Attested));
+    assert_eq!(gate(None, &both, None), Ok(Attestation::NoIdentity));
+    assert_eq!(
+        gate(Some(IDENTITY), &["trusty-browser"], None),
+        Ok(Attestation::Partial {
+            host_identity: true
+        }),
+        "a missing MCP sibling is not attested"
+    );
+    assert_eq!(
+        gate(None, &["trusty-browser"], None),
+        Ok(Attestation::Partial {
+            host_identity: false
+        }),
+        "a missing MCP sibling is not NoIdentity either"
+    );
+    assert_eq!(
+        gate(None, &both, Some("trusty-browser")),
+        Ok(Attestation::Partial {
+            host_identity: false
+        }),
+        "one signed, one not, is a partial attestation"
+    );
+}
+
+/// Why (#13675): only a host with NO identity restarts the broker over
+/// unsigned binaries; a sign that FAILED with an identity configured must
+/// never reach `install-service`, `--no-sign` or not.
+/// What: the fake fails to sign `trusty-browser-mcp`; the gate is `Err`
+/// naming it, and the broker restart closure never runs.
+/// Test: This is the test.
+#[cfg(unix)]
+#[test]
+fn a_failed_browser_sign_never_restarts_the_broker() {
+    let f = fake("trusty-browser-mcp");
+    let bin = bin_dir(&["trusty-browser", "trusty-browser-mcp"]);
+    let mut signer = InstallSigner::with_codesign(&f.codesign, Some(IDENTITY));
+    let member: Vec<String> = vec!["trusty-browser".into(), "trusty-browser-mcp".into()];
+    let ran = std::cell::Cell::new(0);
+    let why = signer
+        .sign_then_start_attested(&bin.path().join("trusty-browser"), &member, |_| {
+            ran.set(ran.get() + 1)
+        })
+        .expect_err("a failed sign must refuse the restart");
+    assert!(why.starts_with("trusty-browser-mcp: NOT signed: "), "{why}");
+    assert_eq!(ran.get(), 0, "install-service must not run");
+}
+
 /// Why (#11587, code-critic on PR #12137): the gate proves nothing if a call
 /// site starts a service around it. `tctl install` (`install_all`) and `tctl
 /// upgrade` (`finish_member`, both install branches) are the two that start
 /// or restart a daemon.
 /// What: in `install.rs` and `upgrade_finish.rs`, every non-comment call of the
-/// start (`install_start::start_member`) or restart (`restart_daemon_member`)
-/// sits inside a `sign_then_start(` call opened on the same line or one of
-/// the two before it; each file has at least one such site, and `install.rs`
-/// calls neither bootstrap primitive directly.
+/// start (`install_start::start_member`), the restart (`restart_daemon_member`)
+/// or (#13675) the browser broker restart (`browser_service::restart_broker`)
+/// sits inside a `sign_then_start(` or `sign_then_start_attested(` call opened
+/// on the same line or one of the two before it; each needle has at least one
+/// such site, and `install.rs` calls neither bootstrap primitive directly.
 /// Test: This is the test.
 #[test]
 fn every_service_start_goes_through_the_sign_gate() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/commands");
     let read = |f: &str| std::fs::read_to_string(dir.join(f)).expect("source must be readable");
     // Assembled at runtime so these needles never match this file.
-    let gate = format!("{}(", "sign_then_start");
+    let gates = [
+        format!("{}(", "sign_then_start"),
+        format!("{}_attested(", "sign_then_start"),
+    ];
     let starts = [
         ("install.rs", format!("install_start::{}(", "start_member")),
         (
             "upgrade_finish.rs",
             format!("{}(c)", "restart_daemon_member"),
+        ),
+        // #13675: the browser broker restart on `tctl upgrade`.
+        (
+            "upgrade_finish.rs",
+            format!("browser_service::{}(", "restart_broker"),
         ),
     ];
     for (file, start) in &starts {
@@ -415,7 +499,9 @@ fn every_service_start_goes_through_the_sign_gate() {
             sites += 1;
             let window = &lines[n.saturating_sub(2)..=n];
             assert!(
-                window.iter().any(|l| l.contains(gate.as_str())),
+                window
+                    .iter()
+                    .any(|l| gates.iter().any(|g| l.contains(g.as_str()))),
                 "{file}:{}: `{start}` runs outside the sign gate",
                 n + 1
             );

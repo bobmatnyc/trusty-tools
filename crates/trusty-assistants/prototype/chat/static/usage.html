@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Usage costs · Trusty Assistants</title>
+<link rel="stylesheet" href="/design/tokens.css">
+<style>
+@font-face { font-family: Plex; font-weight: 400 700; src: url('/design/fonts/ibm-plex-sans-var.woff2') format('woff2'); }
+* { box-sizing: border-box }
+body { margin:0; font: 15px/1.5 Plex,system-ui,sans-serif; background:var(--trusty-content-bg);color:var(--trusty-text-primary);font-variant-numeric:tabular-nums }
+main { width:min(100%,1040px); margin:auto; padding:24px clamp(16px,4vw,48px) 60px }
+nav,.tools,.filters,summary,.row { display:flex;align-items:center;gap:10px }
+nav,.tools { justify-content:space-between;flex-wrap:wrap }
+a,button,select { color:inherit; font:inherit; cursor:pointer }
+a { text-decoration:none }
+a:hover { text-decoration:underline }
+button,select,.switch { border:1px solid var(--trusty-border);background:var(--trusty-card-bg);border-radius:10px;padding:8px 13px }
+button:hover,select:hover { border-color:currentColor }
+.switch { display:flex;padding:3px }
+.switch button { border:0;background:transparent;padding:6px 13px;border-radius:7px }
+.switch [aria-pressed=true] { color:var(--trusty-content-bg);background:var(--trusty-text-primary);font-weight:600 }
+h1 { font: bold clamp(32px,5vw,46px) Georgia,serif;letter-spacing:-1px;margin:34px 0 22px }
+h2 { font-size:20px; margin:0 }
+.filters { flex-wrap:wrap }
+select { max-width:100%;min-width:0 }
+.stats { display:grid;grid-template-columns:2fr 1fr 1fr;gap:14px; margin:22px 0 10px }
+.stats div,article { border:1px solid var(--trusty-border);border-radius:16px;background:var(--trusty-card-bg);padding:18px 20px;min-width:0 }
+.stats strong { display:block;font-size:clamp(21px,3vw,32px);letter-spacing:-.6px;overflow-wrap:anywhere }
+small,.muted,footer,.stats span { color:var(--trusty-text-muted);font-size:14px }
+article { margin:18px 0 }
+summary,.row { display:grid;grid-template-columns:minmax(0,1fr) 105px 110px 116px;padding:13px 0;border-top:1px solid var(--trusty-border);text-align:right }
+summary { cursor:pointer;list-style:none;font-weight:600 }
+summary::-webkit-details-marker { display:none }
+summary span:first-child::before { content:"›"; margin-right:10px; display:inline-block; transition:transform .14s }
+details[open] summary span:first-child::before { transform:rotate(90deg) }
+summary:hover { color:var(--trusty-accent) }
+.row span:first-child,summary span:first-child { text-align:left;overflow-wrap:anywhere }
+details .row { padding-left:22px }
+.labels { border:0;padding:0 0 10px }
+.period { display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:18px }
+.track { height:5px;border-radius:4px;background:var(--trusty-surface-raised);overflow:hidden;margin-top:6px }
+.track i { display:block;height:100%;background:var(--trusty-accent);border-radius:4px }
+#notice { margin:16px 0;overflow-wrap:anywhere }
+footer { margin-top:24px }
+@media(max-width:660px){
+.stats { grid-template-columns:1fr 1fr;gap:8px }
+.stats div:first-child { grid-column:span 2 }
+.stats div,article { padding:12px }
+summary,.row { grid-template-columns:minmax(0,1fr) 52px 82px;gap:5px;font-size:14px }
+summary span:nth-child(3),.row span:nth-child(3) { display:none }
+details .row { padding-left:10px }
+.filters,select { width:100% }
+}
+</style>
+</head>
+<body>
+<main>
+<nav><a href="/" id="back">‹ &nbsp; Back to chat</a><button id="refresh">Refresh</button></nav>
+<h1>Usage costs</h1>
+<div class="tools">
+<div class="switch" role="group" aria-label="Group by">
+<button aria-pressed="true" data-period="day">Day</button>
+<button aria-pressed="false" data-period="week">Week</button>
+<button aria-pressed="false" data-period="month">Month</button>
+</div>
+<div class="filters">
+<select id="agent" aria-label="Assistant"><option value="">All assistants</option></select>
+<select id="period" aria-label="Period"><option value="">All dates</option></select>
+</div>
+</div>
+<section class="stats" aria-label="Selection totals">
+<div><span>Estimated cost · USD</span><strong id="cost">—</strong></div>
+<div><span>Model calls</span><strong id="calls">—</strong></div>
+<div><span>Tokens</span><strong id="tokens">—</strong></div>
+</section>
+<div id="notice" role="status">Loading usage…</div>
+<div id="results"></div>
+<footer id="notes"></footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const theme = matchMedia("(prefers-color-scheme: dark)");
+function setTheme(){ document.documentElement.dataset.theme = theme.matches ? "dark" : "light"; }
+setTheme(); theme.addEventListener("change",setTheme);
+const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+const number = n => n.toLocaleString("en-US");
+const money = n => n > 0 && n < 10000000 ? "<$0.01" : (n/1e9).toLocaleString("en-US",{style:"currency",currency:"USD"});
+let data, unit = "day";
+function node(tag, text, cls) {
+  const e=document.createElement(tag);
+  if(text !== undefined) e.textContent=text;
+  if(cls) e.className=cls;
+  return e;
+}
+function group(rows,key) {
+  const m=new Map();
+  for(const r of rows){
+    const k=key(r);
+    if(!m.has(k)) m.set(k,[]);
+    m.get(k).push(r);
+  }
+  return m;
+}
+function bucket(day) {
+  if(unit==="month") return day.slice(0,7)+"-01";
+  if(unit==="day") return day;
+  const date=new Date(day+"T00:00:00Z");
+  date.setUTCDate(date.getUTCDate()-(date.getUTCDay()+6)%7);
+  return date.toISOString().slice(0,10);
+}
+function label(key) {
+  const d=new Date(key+"T00:00:00Z");
+  const str=d.toLocaleDateString("en-US",{timeZone:"UTC",month:unit==="month"?"long":"short",day:unit==="month"?undefined:"numeric",year:"numeric"});
+  return unit==="week"?"Week of "+str:str;
+}
+function totals(rows) {
+  const t={nanos:0,requests:0,unpriced:0,tokens:0};
+  for(const r of rows) for(const k of Object.keys(t)) t[k]+=r[k];
+  t.price=t.requests===t.unpriced?"—":money(t.nanos);
+  return t;
+}
+function cells(el,values) {
+  for(const v of values) el.append(node("span",v));
+  return el;
+}
+function line(tag,name,t) {
+  const el=cells(node(tag,undefined,tag==="div"?"row":""),[name,number(t.requests),number(t.tokens),t.price]);
+  if(t.unpriced) el.firstChild.append(node("small"," · "+t.unpriced+" unpriced"));
+  return el;
+}
+function breakdown(date,rows) {
+  const box=node("article"), sum=totals(rows);
+  const heading=node("div",undefined,"period");
+  heading.append(node("h2",label(date)),node("b",sum.price));
+  box.append(heading,cells(node("div",undefined,"row labels muted"),["Assistant / thread","Calls","Tokens","Est. cost"]));
+  const agents=[...group(rows,r=>r.assistant)].map(([id,items])=>({id,items,t:totals(items)}));
+  for(const {id,items,t} of agents.sort((a,b)=>b.t.nanos-a.t.nanos)){
+    const details=node("details"), header=line("summary",data.assistants[id]||id,t);
+    details.open=Boolean($("agent").value) || agents.length===1;
+    if(sum.nanos){
+      const bar=node("div",undefined,"track"), fill=node("i");
+      fill.style.width=(100*t.nanos/sum.nanos)+"%";
+      bar.append(fill); header.firstChild.append(bar);
+    }
+    details.append(header);
+    const threads=[...group(items,r=>r.thread)].map(([key,rs])=>({key,name:rs[0].title,t:totals(rs)}));
+    const names=group(threads,r=>r.name);
+    for(const thread of threads.sort((a,b)=>b.t.nanos-a.t.nanos)){
+      const title=thread.name===thread.key && thread.key.startsWith("thr_")?"Thread "+thread.key.slice(-8):thread.name;
+      const name=title+(names.get(thread.name).length>1?" · "+thread.key.slice(-8):"");
+      const row=line("div",name,thread.t);
+      row.title=thread.key+" · "+number(thread.t.tokens)+" tokens";
+      details.append(row);
+    }
+    box.append(details);
+  }
+  return box;
+}
+function render(){
+  if(!data) return;
+  const id=$("agent").value, period=$("period");
+  const rows=data.rows.filter(r=>!id||r.assistant===id);
+  const groups=group(rows,r=>bucket(r.day));
+  const dates=[...groups.keys()].sort().reverse();
+  const prior=period.value;
+  period.replaceChildren(new Option("All dates",""),...dates.map(d=>new Option(label(d),d)));
+  if(groups.has(prior)) period.value=prior;
+  const t=totals(period.value?groups.get(period.value):rows);
+  $("cost").textContent=t.price;
+  $("calls").textContent=t.requests?number(t.requests):"—";
+  $("tokens").textContent=t.requests?number(t.tokens):"—";
+  const notes=[];
+  if(!rows.length) notes.push("No metered requests yet. Earlier chats without token counts can’t be priced.");
+  else {
+    notes.push("Open an assistant to see its threads.");
+    if(t.unpriced) notes.push(number(t.unpriced)+(t.unpriced===1?" unpriced call":" unpriced calls")+" excluded from cost.");
+    const missing=data.missing.filter(a=>!id||a===id);
+    if(missing.length) notes.push("No usage records for "+missing.map(a=>data.assistants[a]).join(", ")+".");
+  }
+  if(data.excluded) notes.push(number(data.excluded)+" unreadable records skipped.");
+  if(data.unmetered>0) notes.push(number(data.unmetered)+(data.unmetered===1?" request was":" requests were")+" not recorded, so costs are incomplete.");
+  $("notice").textContent=notes.join(" ");
+  $("results").replaceChildren(...(period.value?[period.value]:dates).map(d=>breakdown(d,groups.get(d))));
+  $("notes").textContent="Times in "+zone.replaceAll("_"," ")+". Weeks start Monday. Estimates use recorded input, output and cached tokens at standard model rates with five-minute cache writes. Only metered assistant requests are included. Your provider invoice may differ.";
+}
+async function load(){
+  $("refresh").disabled=true;
+  try{
+    const response=await fetch("/api/usage?zone="+encodeURIComponent(zone),{cache:"no-store"});
+    if(!response.ok) throw Error();
+    data=await response.json();
+    const old=$("agent").value;
+    $("agent").replaceChildren(new Option("All assistants",""),...Object.entries(data.assistants).map(([id,name])=>new Option(name,id)));
+    if(Object.hasOwn(data.assistants,old)) $("agent").value=old;
+    render();
+  }catch{
+    $("notice").textContent="Couldn’t refresh usage. "+(data?"Showing the last results. ":"")+"Try again.";
+  }finally{ $("refresh").disabled=false; }
+}
+for(const b of document.querySelectorAll("[data-period]")) b.onclick=()=>{
+  unit=b.dataset.period;
+  for(const c of document.querySelectorAll("[data-period]")) c.setAttribute("aria-pressed",String(c===b));
+  $("period").value=""; render();
+};
+$("agent").onchange=$("period").onchange=render;
+$("refresh").onclick=load;
+load();
+</script>
+</body></html>

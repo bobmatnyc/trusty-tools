@@ -678,6 +678,12 @@ fn wake_alert_record_counts_failures_and_clears_on_sent() -> TestResult {
 
 // --- the run_* script steps --------------------------------------------------------------
 
+/// #13850: the self-test starts only with a canary root; the fakes run nothing.
+const CANARY: (&str, &str) = (
+    "ARCHITECT_SELFTEST_CANARY_ROOT",
+    "/nonexistent/selftest-canary-13850",
+);
+
 fn steps_config(
     off: &[(&str, &str)],
 ) -> Result<(tempfile::TempDir, Config), Box<dyn std::error::Error>> {
@@ -691,6 +697,10 @@ fn names(run: &FakeRun) -> Vec<String> {
         .borrow()
         .iter()
         .map(|c| {
+            // #13850: the Rust self-test, by its verb.
+            if c.iter().any(|a| a == "runtime-selftest") {
+                return "runtime-selftest".to_owned();
+            }
             let script = c
                 .iter()
                 .find(|a| a.ends_with(".py"))
@@ -717,7 +727,7 @@ fn names(run: &FakeRun) -> Vec<String> {
 
 #[test]
 fn script_steps_follow_the_prototype_cadence() -> TestResult {
-    let (_root, cfg) = steps_config(&[])?;
+    let (_root, cfg) = steps_config(&[CANARY])?;
     let run = FakeRun::default();
     let steps = ScriptSteps::new(&run, &cfg);
     steps.run(1000.0);
@@ -731,7 +741,7 @@ fn script_steps_follow_the_prototype_cadence() -> TestResult {
             "task_progress.py",
             "il_dashboard_sync.py --pm-sweep",
             "track_gh.py",
-            "runtime_selftest.py"
+            "runtime-selftest"
         ]
     );
     run.calls.borrow_mut().clear();
@@ -759,7 +769,7 @@ fn script_steps_follow_the_prototype_cadence() -> TestResult {
             "task_progress.py",
             "il_dashboard_sync.py --pm-sweep",
             "track_gh.py",
-            "runtime_selftest.py"
+            "runtime-selftest"
         ]
     );
     Ok(())
@@ -786,7 +796,7 @@ fn script_steps_honour_off_switches() -> TestResult {
 /// other steps still run.
 #[test]
 fn a_failing_script_is_a_log_line() -> TestResult {
-    let (_root, cfg) = steps_config(&[])?;
+    let (_root, cfg) = steps_config(&[CANARY])?;
     let timeout = io::Error::new(io::ErrorKind::TimedOut, "timed out after 240 seconds");
     let ok = ChildOutput {
         code: Some(0),

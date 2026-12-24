@@ -819,6 +819,7 @@ fn seed_proposal(home: &AssistantHome, id: &str, tool: &str, args: Value, accoun
             thread_id: THREAD.to_string(),
             session: "ta-ask:test".to_string(),
             account: account.map(str::to_string),
+            facts_check: None,
         })
         .expect("append");
 }

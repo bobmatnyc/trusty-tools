@@ -256,7 +256,6 @@ crates/trusty-mpm/src/bin/tm/cli/mod.rs	cli_parses_slack_start
 crates/trusty-mpm/src/bin/tm/cli/mod.rs	cli_parses_ticket_with_system
 crates/trusty-mpm/src/bin/tm/commands/auth.rs	set_token_reads_from_explicit_arg
 crates/trusty-mpm/src/bin/tm/commands/auth.rs	set_token_reads_from_stdin
-crates/trusty-mpm/src/bin/tm/commands/daemon.rs	group_sessions_by_git_root_groups_correctly
 crates/trusty-mpm/src/bin/tm/commands/install.rs	install_claude_hooks_is_idempotent
 crates/trusty-mpm/src/bin/tm/commands/issue/ops.rs	ops_transition_assignee_unchanged
 crates/trusty-mpm/src/bin/tm/commands/issue/state.rs	sm_assignee_none
@@ -554,7 +553,6 @@ crates/trusty-review/src/llm/bedrock/tool_use.rs	tool_config_contains_schema_nam
 crates/trusty-review/src/llm/mod.rs	provider_factory_builds_bedrock
 crates/trusty-review/src/llm/mod.rs	provider_factory_builds_openrouter
 crates/trusty-review/src/llm/openrouter.rs	cost_estimate_for_known_model
-crates/trusty-review/src/llm/openrouter.rs	cost_estimate_unknown_model
 crates/trusty-review/src/mcp/mod.rs	dispatch_tools_list_returns_three_tools
 crates/trusty-review/src/mcp/tools.rs	call_unknown_tool_returns_error
 crates/trusty-review/src/mcp/tools.rs	missing_field_returns_invalid_params

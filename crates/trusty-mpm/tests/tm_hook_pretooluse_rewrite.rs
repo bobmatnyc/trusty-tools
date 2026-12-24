@@ -59,13 +59,27 @@ fn without_the_lease_insertion(command: &serde_json::Value) -> String {
 
 use std::process::Stdio;
 
+/// The opt-in for the automatic Bash rewrite, which is off by default.
+const BASH_REWRITE_ENV: &str = "TRUSTY_MPM_BASH_REWRITE";
+
 /// Spawn `tm hook` with the given `CLAUDE_HOOK_EVENT` and stdin JSON,
-/// returning stdout as a string.
+/// returning stdout as a string. The rewrite is opted in.
 ///
 /// The command comes from `common::tm_command`, so the child runs against a
 /// scratch `$HOME` (#7568).
 fn run_hook_with_stdin(event: &str, stdin_json: &str) -> String {
-    let mut child = common::tm_command()
+    run_hook_with_opt_in(event, stdin_json, true)
+}
+
+/// [`run_hook_with_stdin`], with [`BASH_REWRITE_ENV`] set or removed.
+fn run_hook_with_opt_in(event: &str, stdin_json: &str, opt_in: bool) -> String {
+    let mut command = common::tm_command();
+    if opt_in {
+        command.env(BASH_REWRITE_ENV, "1");
+    } else {
+        command.env_remove(BASH_REWRITE_ENV);
+    }
+    let mut child = command
         .args(["--url", "http://127.0.0.1:1", "hook"])
         // #7477: a payload without `cwd` falls back to the hook's own cwd, and
         // cargo runs this target from an agent's isolation worktree, where the
@@ -96,6 +110,26 @@ fn run_hook_with_stdin(event: &str, stdin_json: &str) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8(output.stdout).expect("stdout is utf8")
+}
+
+/// Default off: with no opt-in, `tm hook` compresses no Bash command. A
+/// filter-covered `git diff` gets no rewrite at all, and a heavy build keeps
+/// its build lease without the `tm compress` wrapper.
+#[test]
+fn hook_rewrites_no_bash_command_without_the_opt_in() {
+    let stdout = run_hook_with_opt_in(
+        "PreToolUse",
+        r#"{"tool_name":"Bash","tool_input":{"command":"git diff HEAD~1"}}"#,
+        false,
+    );
+    assert_eq!(stdout.trim(), "", "no rewrite without the opt-in");
+    let stdout = run_hook_with_opt_in(
+        "PreToolUse",
+        r#"{"tool_name":"Bash","tool_input":{"command":"cargo test"}}"#,
+        false,
+    );
+    assert!(stdout.contains(" build-lease "), "still leased: {stdout}");
+    assert!(!stdout.contains("tm compress"), "not compressed: {stdout}");
 }
 
 #[test]
@@ -236,6 +270,7 @@ fn hook_rewrite_stdout_contains_only_the_json_object() {
 fn run_hook_with_stdin_only(stdin_json: &str) -> String {
     let mut child = common::tm_command()
         .args(["--url", "http://127.0.0.1:1", "hook"])
+        .env(BASH_REWRITE_ENV, "1")
         // #7477: a payload without `cwd` falls back to the hook's own cwd, and
         // cargo runs this target from an agent's isolation worktree, where the
         // hook rightly never rewrites. Pin it outside any worktree.

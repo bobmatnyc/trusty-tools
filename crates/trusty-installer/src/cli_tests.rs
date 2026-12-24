@@ -681,3 +681,73 @@ fn install_long_help_documents_every_bundle_keyword() {
         );
     }
 }
+
+/// Why (#13842): `tctl uninstall` takes members positionally, so a bare run
+/// parses and `run` refuses it with exit 3 instead of clap's exit 2.
+/// What: bare, named with `--dry-run`, and with the global `-y`/`--json`.
+/// Test: This is the test.
+#[test]
+fn parse_uninstall_13842() {
+    let bare = Cli::try_parse_from(["trusty-installer", "uninstall"]).expect("bare parses");
+    assert!(
+        matches!(bare.command, Commands::Uninstall { ref members, dry_run: false } if members.is_empty())
+    );
+    let named = Cli::try_parse_from([
+        "tctl",
+        "uninstall",
+        "trusty-review",
+        "--dry-run",
+        "-y",
+        "--json",
+    ])
+    .expect("named parses");
+    assert!(named.yes && named.json);
+    assert!(
+        matches!(named.command, Commands::Uninstall { ref members, dry_run: true } if members == &["trusty-review"])
+    );
+}
+
+/// Why (#13842 review): `main` exits 3 for a refused `uninstall` argv only.
+/// What: the subcommand is found past global flags and their values; another
+/// subcommand, a bare argv and `--` do not match.
+/// Test: This is the test.
+#[test]
+fn names_uninstall_finds_the_subcommand_13842() {
+    let argv = |v: &[&str]| v.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
+    assert!(crate::cli::names_uninstall(&argv(&[
+        "tctl",
+        "uninstall",
+        "x",
+        "--force"
+    ])));
+    assert!(crate::cli::names_uninstall(&argv(&[
+        "tctl",
+        "--json",
+        "--manifest",
+        "m",
+        "-y",
+        "uninstall"
+    ])));
+    assert!(crate::cli::names_uninstall(&argv(&[
+        "tctl",
+        "--timeout=3",
+        "uninstall"
+    ])));
+    assert!(!crate::cli::names_uninstall(&argv(&[
+        "tctl",
+        "--manifest",
+        "uninstall",
+        "install"
+    ])));
+    assert!(!crate::cli::names_uninstall(&argv(&[
+        "tctl",
+        "install",
+        "uninstall"
+    ])));
+    assert!(!crate::cli::names_uninstall(&argv(&[
+        "tctl",
+        "--",
+        "uninstall"
+    ])));
+    assert!(!crate::cli::names_uninstall(&argv(&["tctl"])));
+}

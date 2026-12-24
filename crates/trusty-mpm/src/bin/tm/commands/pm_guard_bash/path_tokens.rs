@@ -94,6 +94,7 @@ impl PathEnv {
 /// unchanged. Anything it could NOT expand survives as a literal path
 /// component; [`unresolved_target`] is how a caller finds out.
 pub(crate) fn resolve_target_path(token: &str, base: &Path, env: &PathEnv) -> PathBuf {
+    crate::commands::pm_guard_work_budget::spend(4 * (token.len() + base.as_os_str().len()));
     let mut expanded = token.to_string();
     if let Some(tmpdir) = env.tmpdir.as_deref() {
         expanded = expanded

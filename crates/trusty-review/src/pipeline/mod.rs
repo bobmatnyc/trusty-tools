@@ -74,6 +74,8 @@ pub mod pr_index;
 pub mod prompt;
 // #10782: a finding that quotes no code is withheld before the gate.
 pub mod quote_admission;
+// #13849: the reviewer's per-model reasoning setting, checked once per review.
+pub(crate) mod reasoning;
 // #11899: repo-named review skills, read at the PR base commit (DOC-93).
 pub mod repo_skills;
 // #9310: the bounded reply shape a parse failure records.

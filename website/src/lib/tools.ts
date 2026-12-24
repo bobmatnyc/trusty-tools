@@ -35,8 +35,8 @@ const TCTL_BOOTSTRAP =
  * `STABLE_SET`, but a `publish = false` crate that ships its own bootstrap
  * script is not a `STABLE_SET` member. Flattening both into a single command
  * string would leave the tctl prose on a page whose crate tctl cannot
- * install — no current TOOLS entry needs the `'script'` variant, but the
- * shape stays available for one that does.
+ * install. trusty-code uses `'script'` for its crates.io install. A crate with
+ * no release has no command to print, so `'none'` carries only the note.
  */
 export type ToolInstall =
 	| {
@@ -46,9 +46,14 @@ export type ToolInstall =
 	  }
 	| {
 			via: 'script';
-			/** The crate's own bootstrap one-liner, printed verbatim. */
+			/** The crate's own install one-liner, printed verbatim. */
 			command: string;
 			/** One sentence under the Install heading, in place of the tctl prose. */
+			note: string;
+	  }
+	| {
+			via: 'none';
+			/** Why there is nothing to install, shown under the Install heading. */
 			note: string;
 	  };
 
@@ -59,8 +64,6 @@ export interface Tool {
 	name: string;
 	/** `cargo … -p <package>`; `crates/trusty-git-analytics` is package `tga`. */
 	cargoPackage: string;
-	/** Foundry unit stamp shown above the name. */
-	unit: string;
 	tagline: string;
 	/** Landing-page card bullets. */
 	points: string[];
@@ -87,6 +90,12 @@ export interface Tool {
 	 */
 	released: boolean;
 	/**
+	 * Whether the landing page cards this tool (`$lib/site`'s `FLAGSHIPS`).
+	 * `false` keeps the tool page, its docs and its `/whats-new` entry, and
+	 * drops only the card.
+	 */
+	highlighted: boolean;
+	/**
 	 * The doc reader's page for this crate, at `/docs/tools/<crate>` — a
 	 * different URL from this page by one path segment. `null` for
 	 * trusty-review, which publishes no doc page.
@@ -99,12 +108,18 @@ export interface Tool {
  *
  * Why here and not in the component: `tests/build-smoke.test.ts` asserts the
  * built page contains it, and re-deriving the two-line tctl form there would be
- * a second implementation of this concatenation.
+ * a second implementation of this concatenation. `null` for a tool with no
+ * release, which has nothing to install.
  */
-export function installCommand(tool: Tool): string {
-	return tool.install.via === 'tctl'
-		? `${TCTL_BOOTSTRAP}\ntctl install ${tool.install.target}`
-		: tool.install.command;
+export function installCommand(tool: Tool): string | null {
+	switch (tool.install.via) {
+		case 'tctl':
+			return `${TCTL_BOOTSTRAP}\ntctl install ${tool.install.target}`;
+		case 'script':
+			return tool.install.command;
+		case 'none':
+			return null;
+	}
 }
 
 export const TOOLS: Tool[] = [
@@ -112,7 +127,6 @@ export const TOOLS: Tool[] = [
 		slug: 'trusty-search',
 		name: 'trusty-search',
 		cargoPackage: 'trusty-search',
-		unit: 'UNIT 01',
 		tagline: 'Hybrid code search',
 		points: [
 			'BM25, vector, and knowledge-graph retrieval fused with Reciprocal Rank Fusion',
@@ -129,13 +143,13 @@ export const TOOLS: Tool[] = [
 		],
 		install: { via: 'tctl', target: 'trusty-search' },
 		released: true,
+		highlighted: true,
 		docsPath: '/docs/tools/trusty-search'
 	},
 	{
 		slug: 'trusty-memory',
 		name: 'trusty-memory',
 		cargoPackage: 'trusty-memory',
-		unit: 'UNIT 02',
 		tagline: 'Memory palace storage',
 		points: [
 			'Named palaces, one per project, with rooms and wings inside them',
@@ -152,13 +166,13 @@ export const TOOLS: Tool[] = [
 		],
 		install: { via: 'tctl', target: 'trusty-memory' },
 		released: true,
+		highlighted: true,
 		docsPath: '/docs/tools/trusty-memory'
 	},
 	{
 		slug: 'trusty-mpm',
 		name: 'trusty-mpm',
 		cargoPackage: 'trusty-mpm',
-		unit: 'UNIT 03',
 		tagline: 'Multi-agent orchestration',
 		points: [
 			'One `tm` binary: daemon, CLI, TUI dashboard, and MCP server',
@@ -176,36 +190,13 @@ export const TOOLS: Tool[] = [
 		],
 		install: { via: 'tctl', target: 'trusty-mpm' },
 		released: true,
+		highlighted: true,
 		docsPath: '/docs/tools/trusty-mpm'
-	},
-	{
-		slug: 'trusty-analyze',
-		name: 'trusty-analyze',
-		cargoPackage: 'trusty-analyze',
-		unit: 'UNIT 04',
-		tagline: 'Code analysis sidecar',
-		points: [
-			'Cyclomatic and cognitive complexity per chunk, file, and index',
-			'Code-smell detection with configurable thresholds and named categories',
-			'Git-blame temporal decay, so stale complex code sorts to the top',
-			'Tree-sitter adapters for 14 languages, behind a Unix socket and one MCP server'
-		],
-		lede: 'A second daemon that reads trusty-search’s corpus and answers the question search cannot: not where the code is, but how bad it is.',
-		facts: [
-			{ label: 'Package', value: 'trusty-analyze' },
-			{ label: 'Transport', value: 'Unix socket; dashboard via trusty-console' },
-			{ label: 'Languages', value: '14 tree-sitter adapters' },
-			{ label: 'Requires', value: 'trusty-search daemon' }
-		],
-		install: { via: 'tctl', target: 'trusty-analyze' },
-		released: true,
-		docsPath: '/docs/tools/trusty-analyze'
 	},
 	{
 		slug: 'trusty-review',
 		name: 'trusty-review',
 		cargoPackage: 'trusty-review',
-		unit: 'UNIT 05',
 		tagline: 'LLM code review',
 		points: [
 			'Reviews a GitHub PR, a git ref range, or a diff on stdin',
@@ -222,6 +213,83 @@ export const TOOLS: Tool[] = [
 		],
 		install: { via: 'tctl', target: 'trusty-review' },
 		released: true,
+		highlighted: true,
 		docsPath: null
+	},
+	{
+		slug: 'trusty-code',
+		name: 'trusty-code',
+		cargoPackage: 'trusty-code',
+		tagline: 'Per-project coding harness',
+		points: [
+			'One `tcode serve` daemon per project, bound to its configuration root',
+			'Reads Claude Code agents, skills, settings and `CLAUDE.md` from `.claude/`, and writes its own configuration only under `.trusty-code/`, never into `.claude/`',
+			'Runs tasks through daemon-owned sessions, from the CLI or the TUI',
+			'Per-run model pins for the top-level and delegated agents, and a turn cap'
+		],
+		lede: 'A coding harness bound to one project: it reads that project’s Claude Code configuration and runs tasks through sessions its daemon owns.',
+		facts: [
+			{ label: 'Package', value: 'trusty-code' },
+			{ label: 'Binary', value: 'tcode' },
+			{ label: 'Transport', value: 'Unix socket or stdio JSON-RPC' },
+			{ label: 'Config', value: '.trusty-code/, reads .claude/' }
+		],
+		install: {
+			via: 'script',
+			command: 'cargo install trusty-code --locked',
+			note: 'tctl does not manage trusty-code. Install the released crate from crates.io with cargo, which needs Rust 1.94 or later, then check it with tcode --version. Prebuilt archives are also attached to each trusty-code-v<version> GitHub release.'
+		},
+		released: true,
+		highlighted: true,
+		docsPath: '/docs/tools/trusty-code'
+	},
+	{
+		slug: 'trusty-assistants',
+		name: 'trusty-assistants',
+		cargoPackage: 'trusty-assistants',
+		tagline: 'Assistant core, not yet released',
+		points: [
+			'Not yet released: in development in this repository',
+			'Each assistant gets its own home directory and instructions',
+			'`ta ask` prints the answer on stdout, so a script can call it',
+			'`ta handoff` passes a task to trusty-mpm or trusty-code'
+		],
+		lede: 'The assistant core of the trusty-* tools, in development: per-assistant homes, channels, memory and knowledge, served over a stdio MCP server.',
+		facts: [
+			{ label: 'Status', value: 'Not yet released' },
+			{ label: 'Package', value: 'trusty-assistants' },
+			{ label: 'Binary', value: 'ta' },
+			{ label: 'Serving', value: 'stdio MCP server' }
+		],
+		install: {
+			via: 'none',
+			note: 'trusty-assistants is not yet released. It has no crates.io release and no public install, and the installer does not include it.'
+		},
+		released: false,
+		highlighted: true,
+		docsPath: '/docs/tools/trusty-assistants'
+	},
+	{
+		slug: 'trusty-analyze',
+		name: 'trusty-analyze',
+		cargoPackage: 'trusty-analyze',
+		tagline: 'Code analysis sidecar',
+		points: [
+			'Cyclomatic and cognitive complexity per chunk, file, and index',
+			'Code-smell detection with configurable thresholds and named categories',
+			'Git-blame temporal decay, so stale complex code sorts to the top',
+			'Tree-sitter adapters for 14 languages, behind a Unix socket and one MCP server'
+		],
+		lede: 'A second daemon that reads trusty-search’s corpus and answers the question search cannot: not where the code is, but how bad it is.',
+		facts: [
+			{ label: 'Package', value: 'trusty-analyze' },
+			{ label: 'Transport', value: 'Unix socket; dashboard via trusty-console' },
+			{ label: 'Languages', value: '14 tree-sitter adapters' },
+			{ label: 'Requires', value: 'trusty-search daemon' }
+		],
+		install: { via: 'tctl', target: 'trusty-analyze' },
+		released: true,
+		highlighted: false,
+		docsPath: '/docs/tools/trusty-analyze'
 	}
 ];

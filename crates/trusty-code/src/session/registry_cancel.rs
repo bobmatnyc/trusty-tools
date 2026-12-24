@@ -217,7 +217,7 @@ impl SessionRegistry {
     /// on purpose. `Failed` is the status `finish_with_failure` already uses for
     /// a run that broke, and it is not resumable, so the next prompt is refused
     /// with a reason rather than silently continuing.
-    /// What: mirrors `executor::finish_with_failure`'s shape (failed
+    /// What: mirrors `task::result_capture::finish_with_failure`'s shape (failed
     /// `TaskResult` carrying the reason, then `finish(Failed)`) but only when
     /// [`Self::release_claimed_execution`] confirms the dead run still holds the
     /// slot — a NEWER run that has already taken it owns both the slot and the

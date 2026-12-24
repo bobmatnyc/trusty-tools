@@ -30,6 +30,9 @@ impl Ops for Calls {
         self.0.lock().unwrap().push("start");
         Ok("started".into())
     }
+    fn running_relays(&self) -> Result<Vec<u32>, String> {
+        Ok(Vec::new())
+    }
 }
 
 fn deps<'a>(

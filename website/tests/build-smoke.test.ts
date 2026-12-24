@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { installCommand, TOOLS } from '../src/lib/tools';
-import { RELEASED_FLAGSHIPS, SITE_URL } from '../src/lib/site';
+import { FLAGSHIPS, RELEASED_FLAGSHIPS, SITE_URL } from '../src/lib/site';
 import { AUDIENCES } from '../src/lib/install/audiences';
 import { DELIVERY_ORDER } from '../src/lib/articles/articles';
 import { parseArticleMeta, splitFrontMatter } from '../src/lib/articles/frontmatter';
@@ -271,7 +271,8 @@ describe('production build', () => {
 
 	it('renders the What’s new strip on every RELEASED landing-page card, with real items', () => {
 		const text = visibleText(landingPage);
-		for (const tool of RELEASED_FLAGSHIPS) {
+		// trusty-analyze is released but not carded (`highlighted: false`).
+		for (const tool of RELEASED_FLAGSHIPS.filter((f) => f.highlighted)) {
 			const { version, phrase } = newestRelease(tool.name);
 			expect(landingPage, `${tool.name} card has no All-changes link`).toContain(
 				`href="/whats-new#${tool.name}"`
@@ -334,8 +335,8 @@ describe('production build', () => {
 	// suite reads a tool page's body.
 	// What: for each `TOOLS` entry, re-derives what that page must contain from
 	// the same record the page renders from, and pins it to the route's own
-	// artifact — the `<h1>` must name THAT crate, and the unit stamp, tagline,
-	// lede, install command, and docs link must all be present.
+	// artifact — the `<h1>` must name THAT crate, and the tagline, lede, install
+	// command (none for an unreleased tool), and docs link must all be present.
 	it('renders each flagship page from its own tool record, not a shell', () => {
 		for (const tool of TOOLS) {
 			const file = `tools/${tool.slug}.html`;
@@ -345,7 +346,8 @@ describe('production build', () => {
 			expect(heading, `${file} has no <h1>`).not.toBeNull();
 			expect(heading?.[1], `${file} <h1>`).toContain(tool.name);
 
-			for (const copy of [tool.unit, tool.tagline, tool.lede, installCommand(tool)]) {
+			const command = installCommand(tool);
+			for (const copy of [tool.tagline, tool.lede, ...(command ? [command] : [])]) {
 				expect(html, `${file} is missing ${JSON.stringify(copy)}`).toContain(copy);
 			}
 			if (tool.docsPath) {
@@ -374,7 +376,9 @@ describe('production build', () => {
 			'trusty-memory': 'A place to put what was learned',
 			'trusty-mpm': 'One binary, one daemon, many sessions',
 			'trusty-analyze': 'A sidecar, on purpose',
-			'trusty-review': 'Context first, opinion second'
+			'trusty-review': 'Context first, opinion second',
+			'trusty-code': 'One harness per project',
+			'trusty-assistants': 'Not yet released'
 		};
 		for (const [slug, heading] of Object.entries(opening)) {
 			const file = `tools/${slug}.html`;
@@ -566,8 +570,8 @@ describe('production build', () => {
 		const bundle = clientBundle();
 		expect(bundle).toContain('/_vercel/insights/script.js');
 		// Vite 8's minifier writes string literals as template literals, hence the backtick.
-		expect(bundle).toMatch(/\{\s*mode:\s*["'`]production["'`]\s*\}/);
-		expect(bundle).not.toMatch(/\{\s*mode:\s*["'`]development["'`]\s*\}/);
+		expect(bundle).toMatch(/\{\s*mode:\s*["'`]production["'`]\s*,/);
+		expect(bundle).not.toMatch(/\{\s*mode:\s*["'`]development["'`]\s*,/);
 	});
 
 	it('renders real documentation, with rewritten links and no blob/main', () => {
@@ -662,10 +666,30 @@ describe('production build', () => {
 
 	it('renders real landing-page content, not a shell', () => {
 		expect(landingPage).toContain('trusty-search');
-		expect(landingPage).toContain('Five flagship tools');
+		expect(landingPage).toContain('Six flagship tools');
 		expect(landingPage).toContain('brew tap bobmatnyc/trusty');
-		for (const tool of TOOLS) {
+		for (const tool of FLAGSHIPS) {
 			expect(landingPage, tool.slug).toContain(`/tools/${tool.slug}`);
+		}
+	});
+
+	// Six cards, no UNIT numbering, and trusty-analyze off the cards while its
+	// own page stays.
+	it('cards the six highlighted tools with no UNIT stamp', () => {
+		expect(FLAGSHIPS).toHaveLength(6);
+		expect(landingPage).not.toMatch(/UNIT \d/);
+		expect(landingPage, 'trusty-analyze still carded').not.toContain(
+			'href="/tools/trusty-analyze"'
+		);
+		expect(existsSync(path.join(STATIC, 'tools/trusty-analyze.html'))).toBe(true);
+		expect(visibleText(landingPage)).toContain('Not yet released');
+		// The intro names the same count as the heading.
+		expect(visibleText(landingPage)).toContain('six flagship tools for');
+		// The lead card's screenshot carried scrambled sample text with no caption.
+		// Rendered tags only: the page data also serializes each article's HTML.
+		expect(landingPage).not.toMatch(/<img\b[^>]*S3-goals-directed\.png/);
+		for (const name of toolPages()) {
+			expect(readFileSync(path.join(STATIC, name), 'utf8'), name).not.toMatch(/UNIT \d/);
 		}
 	});
 

@@ -25,8 +25,9 @@ use thiserror::Error;
 use super::classes::{WriteClass, class_now_for};
 use super::google::is_google_write;
 use super::is_gated_write;
-use super::runner::ActionRunner;
+use super::runner::{ActionRunner, recheck};
 use crate::ask::approval::payload_hash;
+use crate::ask::archive_eligibility::FactsCheck;
 use crate::ask::bound_account::run_as_approved;
 use crate::ask::owner_turns::AskTurn;
 use crate::assistants::AssistantHome;
@@ -70,6 +71,9 @@ pub(crate) enum ActionRecord {
         /// #13317: the bound account id (never a token) of a Google write.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         account: Option<String>,
+        /// #13772: what an archive or label call was checked against.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        facts_check: Option<FactsCheck>,
     },
     /// Written by `ta approve --yes` after Granted, before the run.
     Approved {
@@ -139,6 +143,8 @@ pub struct StoredAction {
     /// #13317: the account a Google write was proposed under; `None` for
     /// any other write.
     pub account: Option<String>,
+    /// #13772: the archive or label check recorded with the proposal.
+    pub facts_check: Option<FactsCheck>,
     pub state: ActionState,
 }
 
@@ -151,6 +157,8 @@ pub struct ProposeRequest {
     pub session: String,
     /// #13317: the bound account of a Google write; `None` otherwise.
     pub account: Option<String>,
+    /// #13772: the archive or label check; `None` for any other write.
+    pub facts_check: Option<FactsCheck>,
 }
 
 /// Why nothing was proposed, approved or run.
@@ -266,6 +274,7 @@ pub(crate) fn fold(records: &[ActionRecord]) -> HashMap<String, StoredAction> {
                 thread_id,
                 session,
                 account,
+                facts_check,
                 ..
             } => {
                 out.entry(id.clone()).or_insert_with(|| StoredAction {
@@ -277,6 +286,7 @@ pub(crate) fn fold(records: &[ActionRecord]) -> HashMap<String, StoredAction> {
                     thread_id: thread_id.clone(),
                     session: session.clone(),
                     account: account.clone(),
+                    facts_check: facts_check.clone(),
                     state: ActionState::Pending,
                 });
             }
@@ -359,6 +369,7 @@ pub fn propose_blocking(
         thread_id: request.thread_id.clone(),
         session: request.session.clone(),
         account: request.account.clone(),
+        facts_check: request.facts_check.clone(),
     })
     .map_err(store_err)?;
     Ok(StoredAction {
@@ -370,6 +381,7 @@ pub fn propose_blocking(
         thread_id: request.thread_id,
         session: request.session,
         account: request.account,
+        facts_check: request.facts_check,
         state: ActionState::Pending,
     })
 }
@@ -620,7 +632,11 @@ pub async fn approve_action_step(
     drop(log);
     // #13317: a rebind during the run's setup refuses where the tool
     // resolves its account; the write runs on the recorded account or not at all.
-    let result = run_as_approved(approved.account.clone(), runner.run(home, &approved)).await;
+    // #13772 fix round: an archive or label call re-reads its messages first.
+    let result = match recheck(home, &approved, runner).await {
+        Err(review) => trusty_code::tools::ToolResult::err(review),
+        Ok(()) => run_as_approved(approved.account.clone(), runner.run(home, &approved)).await,
+    };
     let outcome = if result.is_error() {
         ActionOutcome::Failed {
             error: result.content().chars().take(MAX_RESULT_CHARS).collect(),

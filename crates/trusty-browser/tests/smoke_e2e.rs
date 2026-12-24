@@ -4,7 +4,7 @@
 //! in-memory key store, open enrollment check), `native-host` driven by a
 //! fake Chrome on its stdio for pairing, connect and the worker, then
 //! `trusty-browser-mcp` in connect mode for `tools/list`, `browser_connect`,
-//! `browser_select` and one `page_read`, then `browser_tabs`, `page_screenshot`,
+//! `browser_select`, one `page_read` and one `page_replace_text` (#14053), then `browser_tabs`, `page_screenshot`,
 //! `browser_open_tab` and `browser_close_tab` (#11208, #11211 AC5), and a clean
 //! shutdown that leaves no child process and no socket behind.
 //!
@@ -153,6 +153,9 @@ fn fake_worker(mut stdin: ChildStdin, rx: Receiver<Value>) -> JoinHandle<Vec<Str
                 "page_open_tab" => json!({"tab": 12, "window": 1, "access": true,
                     "document": "doc-2", "origin": "https://example.test", "title": "New"}),
                 "page_close_tab" => json!({"closed": true}),
+                // #14053
+                "page_replace_text" => json!({"document": "doc-1", "matches": 1,
+                    "before": "<p>old</p>", "after": "<p>new</p>"}),
                 _ => json!({"document": "doc-1"}),
             };
             let reply = json!({"id": cmd["id"], "ok": true, "email": cmd["email"],
@@ -342,6 +345,14 @@ fn smoke_serve_pair_connect_page_op_shutdown() {
     let read = mcp.tool("page_read", json!({"lease": lease["lease"]}));
     assert!(read.contains("https://example.test/a"), "{read}");
 
+    // #14053: the range replacement through the binaries.
+    let replaced = mcp.tool(
+        "page_replace_text",
+        json!({"lease": lease["lease"], "ref": "e1", "find": "old", "replace": "new"}),
+    );
+    let replaced: Value = serde_json::from_str(&replaced).expect("replace json");
+    assert_eq!(replaced["after"], json!("<p>new</p>"), "{replaced}");
+
     // #11208 AC5, #11211 AC5: the tab tools and the screenshot through the binaries.
     let tabs: Value = serde_json::from_str(&mcp.tool("browser_tabs", json!({}))).expect("tabs");
     assert_eq!(tabs["tabs"][0]["tab"], json!(7), "{tabs}");
@@ -391,6 +402,7 @@ fn smoke_serve_pair_connect_page_op_shutdown() {
         [
             "page_tab",
             "page_read",
+            "page_replace_text",
             "page_tabs",
             "page_screenshot",
             "page_open_tab",

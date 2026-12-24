@@ -44,7 +44,8 @@
 #                  is already canonicalised to the crate directory name
 #                  upstream (#1128), so this is always the canonical name.
 #     --version    the crate version, X.Y.Z. Appears in the formula and in every
-#                  asset filename.
+#                  asset filename. A pre-release (any '-', e.g. 2.0.0-rc.2) is
+#                  refused with exit 1 (#13578).
 #     --tag        the release tag the assets hang off, e.g.
 #                  trusty-review-v0.36.0. NOT derivable from crate+version — an
 #                  alias tag series is why (#5455).
@@ -189,6 +190,9 @@ check_identity() {
   esac
 
   case "$VERSION" in
+    # See #13578: never bump the Homebrew formula for a pre-release.
+    *-*) fail "version '${VERSION}' is a pre-release (contains '-'); the Homebrew tap
+       carries stable versions only, so no formula is rendered for it" ;;
     [0-9]*.[0-9]*.[0-9]*) pass "version: ${VERSION}" ;;
     *) fail "version '${VERSION}' is not X.Y.Z" ;;
   esac

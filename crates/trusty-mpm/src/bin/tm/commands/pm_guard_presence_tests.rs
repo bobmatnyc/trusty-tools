@@ -316,3 +316,51 @@ fn hook_request_failure_does_not_change_the_deny_8878() {
     assert!(reason.contains("unverified origin"), "{reason}");
     assert!(grants(&fx).is_empty());
 }
+
+/// #13033: on the Architect's main thread a destination whose variable has no
+/// readable value needs a grant; a destination the guard places elsewhere
+/// needs none. With a grant it passes, unless a required variable or a script
+/// argument is the whole file name: the question table (#9815) denies that.
+#[test]
+fn an_unread_destination_needs_a_grant_13033() {
+    let fx = fixture();
+    let run = |command: &str| {
+        let call = payload(&fx, "Bash", json!({ "command": command }));
+        evaluate(&call, &gated_env(&fx), || allowlist(&fx))
+    };
+    let gated = [
+        "echo x > \"${D:?}\"",
+        "echo x > \"${D:?}/notes.md\"",
+        "echo x > \"${D:-x}\"",
+        "echo x > \"${D-x}/notes.md\"",
+        "cp a.txt \"${D:?}/\"",
+        "D=${X:-x}; echo x > \"$D\"",
+        "D=${X:-x}; echo x > \"$D/notes.md\"",
+        "D=${X:-x}; cp a.txt \"$D/\"",
+        "X=/no-such-13033/x; D=${X:-x}; echo x > \"$D/notes.md\"",
+        "X=/no-such-13033/x; D=${X:?}; echo x > \"$D/notes.md\"",
+        "for f in \"$@\"; do echo x > \"$f\"; done",
+        "for f in $*; do echo x > \"$f\"; done",
+        "for f in \"$1\" \"${2}\"; do cp a.txt \"$f\"; done",
+    ];
+    let passed: Vec<&str> = gated.into_iter().filter(|c| run(c).is_none()).collect();
+    assert!(passed.is_empty(), "passed with no grant: {passed:#?}");
+    for command in gated {
+        let reason = run(command).expect("denied with no grant");
+        assert!(
+            reason.contains("Presence required (#8878)"),
+            "{command}: {reason}"
+        );
+    }
+    for command in ["echo x > notes.md", "echo x > \"$D/notes.md\""] {
+        assert_eq!(run(command), None, "{command}");
+    }
+    grant_idle(&fx, 0);
+    let table = [gated[0], gated[4], gated[10], gated[11], gated[12]];
+    for command in gated {
+        let reason = run(command);
+        let denied = reason.as_ref().is_some_and(|r| r.contains("#9815"));
+        assert_eq!(denied, table.contains(&command), "{command}: {reason:?}");
+        assert_eq!(denied, reason.is_some(), "{command}: {reason:?}");
+    }
+}

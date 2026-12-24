@@ -1,6 +1,6 @@
 [package]
 name = "trusty-summarizer"
-version = "0.2.2"
+version = "0.3.0"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
@@ -42,6 +42,15 @@ toml = "1"
 # hf-hub links. #12262: rustls (ring, webpki roots) matches fastembed's TLS
 # choice and links no OpenSSL.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[features]
+# #13712: the AL2023 release asset (glibc 2.34). fastembed's `ort-load-dynamic`,
+# as trusty-search's `load-dynamic` selects through trusty-common, so the binary
+# dlopen()s `ORT_DYLIB_PATH` instead of linking the glibc-2.38 prebuilt ORT
+# archive. Additive: `ort/load-dynamic` sets `ort-sys/disable-linking`, whose
+# build script returns before it downloads or links that archive, so the
+# default build is unchanged. Build: `--features trusty-summarizer/load-dynamic`.
+load-dynamic = ["fastembed/ort-load-dynamic"]
 
 [dev-dependencies]
 tempfile.workspace = true

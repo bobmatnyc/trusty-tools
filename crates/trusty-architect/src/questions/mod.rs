@@ -87,14 +87,44 @@ pub enum Socket {
     Path(PathBuf),
 }
 
+/// A session name as tmux 3.6 stores it: `:` and `.` become `_`.
+///
+/// Why: tmux 3.7 keeps them, and splits a `-t` target at the first `:`, so a
+/// raw name cannot be targeted (#13643). One spelling for create and target
+/// gives the same stored name on both versions. Only the questions session
+/// gets it: `rc::Options::session`, `start`'s `Vars` and the [`TmuxCli`]
+/// calls, since that code creates the session it targets. [`ExactTarget`]
+/// keeps a live name as listed (the Python `=<session>:` parity).
+/// Test: `questions_session_maps_colon_and_dot_to_underscore_13643`,
+/// `questions_session_name_is_mapped_at_every_call_site_13643`,
+/// `pane_matches_python_goldens`.
+pub(crate) fn tmux_session_name(name: &str) -> String {
+    name.replace([':', '.'], "_")
+}
+
 /// An exact tmux target: `=<session>` or `=<session>:` (its active window).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ExactTarget(String);
 
 impl ExactTarget {
-    /// `=<name>`: the session named exactly `name` (#8443).
+    /// The session named exactly `name` (#8443): `=<name>`, or `=<name>:`
+    /// when `name` holds a `.`.
+    ///
+    /// Why: tmux 3.7 keeps a `.` in a session name and reads `=tm-x.y` as
+    /// session `tm-x`, pane `y`; the trailing `:` ends the session part
+    /// (#13643, tmux 3.7b). Other names keep the bare form the
+    /// frozen scripts send, so the rc, bootstrap and questions goldens hold.
+    /// What: `=` makes the match exact, so a name that is a prefix of another
+    /// session never reaches that session. A `:` in a name is not
+    /// addressable by any form; such names are refused at creation.
+    /// Test: `exact_session_target_ends_a_dotted_name_13643`.
     pub(crate) fn session(name: &str) -> Self {
-        Self(format!("={name}"))
+        // #13643: `=tm-x.y` is pane `y` of `tm-x` on tmux 3.7; `=tm-x.y:` is the session.
+        if name.contains('.') {
+            Self(format!("={name}:"))
+        } else {
+            Self(format!("={name}"))
+        }
     }
 
     /// `=<name>:`: the active window of that session.
@@ -219,7 +249,8 @@ impl TmuxCli {
 
     /// `tmux has-session -t =<session>`: true on exit 0.
     pub(crate) fn has_session(&self, session: &str) -> Result<bool, QuestionsError> {
-        let target = ExactTarget::session(session);
+        // #13643: the questions session is created under the mapped name.
+        let target = ExactTarget::session(&tmux_session_name(session));
         Ok(self.call(&["has-session", "-t", target.as_target()])?.0 == 0)
     }
 
@@ -228,7 +259,8 @@ impl TmuxCli {
     /// # Errors
     /// A non-zero exit too (#12029 P2f: the script reads it as an empty pane).
     pub(crate) fn capture(&self, session: &str) -> Result<String, QuestionsError> {
-        let target = ExactTarget::active_window(session);
+        // #13643: the questions session is created under the mapped name.
+        let target = ExactTarget::active_window(&tmux_session_name(session));
         let args = ["capture-pane", "-t", target.as_target(), "-p", "-J"];
         let (code, out) = self.call(&[&args[..], &["-S", "-200"]].concat())?;
         if code != 0 {
@@ -249,7 +281,9 @@ impl TmuxCli {
         command: &str,
     ) -> Result<(), QuestionsError> {
         let dir = dir.to_string_lossy();
-        let args = ["new-session", "-d", "-s", session, "-c", &dir, "-e", env];
+        // #13643: create under the name `has_session` and `capture` target.
+        let session = tmux_session_name(session);
+        let args = ["new-session", "-d", "-s", &session, "-c", &dir, "-e", env];
         let (code, _) = self.call(&[&args[..], &[command]].concat())?;
         if code != 0 {
             return Err(QuestionsError::Tmux {
@@ -303,6 +337,29 @@ mod tests {
             matches!(err, Err(QuestionsError::NoTmux(ref m)) if m == "/nonexistent/a, /nonexistent/b")
         );
         Ok(())
+    }
+
+    /// #13643: an `ARCH_Q_SESSION` holding `:` or `.` is spelled as tmux 3.6
+    /// stores it; a live name passed to `ExactTarget` stays as listed.
+    #[test]
+    fn questions_session_maps_colon_and_dot_to_underscore_13643() {
+        assert_eq!(tmux_session_name("q:a.b"), "q_a_b");
+        assert_eq!(tmux_session_name("tm-q"), "tm-q");
+        assert_eq!(ExactTarget::session("tm-x.y").as_target(), "=tm-x.y:");
+        assert_eq!(ExactTarget::active_window("tm-x.y").as_target(), "=tm-x.y:");
+    }
+
+    /// #13643: a dotted name ends in `:`, so tmux 3.7 reads it as the
+    /// session and not as `tm-x` pane `y`; other names keep `=<name>`.
+    #[test]
+    fn exact_session_target_ends_a_dotted_name_13643() {
+        assert_eq!(ExactTarget::session("tm-x.y").as_target(), "=tm-x.y:");
+        assert_eq!(ExactTarget::session("tm-a.b.c").as_target(), "=tm-a.b.c:");
+        assert_eq!(ExactTarget::session("tm-x").as_target(), "=tm-x");
+        assert_eq!(
+            ExactTarget::session("tm-architect-poll").as_target(),
+            "=tm-architect-poll"
+        );
     }
 
     #[test]

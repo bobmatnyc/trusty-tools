@@ -29,6 +29,8 @@ pub enum Kind {
     OptStr,
     /// `int`.
     Int,
+    /// `int | None` (#14053).
+    OptInt,
     /// `bool`.
     Bool,
     /// `list[str]`.
@@ -162,7 +164,10 @@ fn coerce(f: &Field, v: &Json, issues: &mut Vec<Issue>) -> Option<Json> {
         });
         None
     };
-    let nullable = matches!(f.kind, Kind::OptStr | Kind::OptListStr | Kind::OptListInt);
+    let nullable = matches!(
+        f.kind,
+        Kind::OptStr | Kind::OptInt | Kind::OptListStr | Kind::OptListInt
+    );
     if nullable && *v == Json::Null {
         return Some(Json::Null);
     }
@@ -171,7 +176,7 @@ fn coerce(f: &Field, v: &Json, issues: &mut Vec<Issue>) -> Option<Json> {
             Json::Str(_) => Some(v.clone()),
             _ => fail("string_type", "Input should be a valid string"),
         },
-        Kind::Int => match int(v) {
+        Kind::Int | Kind::OptInt => match int(v) {
             Ok(i) => Some(i),
             Err((kind, msg)) => fail(kind, msg),
         },

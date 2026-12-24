@@ -319,6 +319,7 @@ async fn run_probe(llm: &Arc<dyn LlmProvider>, model: &str, timeout: Duration) -
         temperature: 0.0,
         max_tokens: 1,
         response_schema: None,
+        reasoning: None,
     };
 
     let result = tokio::time::timeout(timeout, llm.complete(req)).await;

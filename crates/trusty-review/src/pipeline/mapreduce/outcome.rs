@@ -26,19 +26,39 @@ use crate::models::{Finding, Verdict, WithheldFinding};
 /// `output_tokens == 0` on exactly the largest diffs and never fires (#1885).
 /// This struct is the accumulator that lets each stage add its call's usage so
 /// the runner can apply the SAME heuristic to the aggregate.
-/// What: sums of input/output tokens and USD cost across the calls it covers.
-/// `merged` folds another usage in with saturating integer arithmetic so a
-/// pathological chunk count can never overflow-panic.
-/// Test: `token_usage_add_sums_fields`, `token_usage_add_saturates` (outcome_tests.rs);
+/// What: sums of input/output/cache tokens and USD cost across the calls it
+/// covers. `merged` folds another usage in with saturating integer arithmetic
+/// so a pathological chunk count can never overflow-panic. `Default` is the
+/// empty total: zero tokens and a priced `Some(0.0)` cost.
+/// Test: `token_usage_add_sums_fields`, `token_usage_add_saturates`,
+/// `aggregate_with_one_unpriced_call_is_unpriced` (outcome_tests.rs);
 /// aggregation wired end-to-end by `reduce_sums_output_tokens` (reduce_tests.rs).
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TokenUsage {
     /// Sum of prompt (input) tokens across the covered calls.
     pub input_tokens: u32,
     /// Sum of completion (output) tokens across the covered calls.
     pub output_tokens: u32,
-    /// Sum of estimated USD cost across the covered calls.
-    pub cost_usd: f64,
+    /// #13849: sum of prompt-cache read tokens across the covered calls.
+    pub cache_read_input_tokens: u32,
+    /// #13849: sum of prompt-cache write tokens across the covered calls.
+    pub cache_write_input_tokens: u32,
+    /// Sum of estimated USD cost across the covered calls; `None` once any
+    /// covered call is unpriced (#13849).
+    pub cost_usd: Option<f64>,
+}
+
+impl Default for TokenUsage {
+    /// The empty total: no calls, so a measured zero cost.
+    fn default() -> Self {
+        Self {
+            input_tokens: 0,
+            output_tokens: 0,
+            cache_read_input_tokens: 0,
+            cache_write_input_tokens: 0,
+            cost_usd: Some(0.0),
+        }
+    }
 }
 
 impl TokenUsage {
@@ -48,14 +68,35 @@ impl TokenUsage {
     /// synthesis stage adds its own call; a single associative combinator keeps
     /// that summation in one tested place.
     /// What: returns a new `TokenUsage` whose integer fields are saturating sums
-    /// (never overflow-panic) and whose cost is the `f64` sum.
-    /// Test: `token_usage_add_sums_fields`, `token_usage_add_saturates`.
+    /// (never overflow-panic) and whose cost is the `f64` sum, or `None` when
+    /// either side is unpriced (#13849: a partial sum would read as complete).
+    /// Test: `token_usage_add_sums_fields`, `token_usage_add_saturates`,
+    /// `aggregate_with_one_unpriced_call_is_unpriced`.
     #[must_use]
     pub fn merged(self, other: Self) -> Self {
         Self {
             input_tokens: self.input_tokens.saturating_add(other.input_tokens),
             output_tokens: self.output_tokens.saturating_add(other.output_tokens),
-            cost_usd: self.cost_usd + other.cost_usd,
+            cache_read_input_tokens: self
+                .cache_read_input_tokens
+                .saturating_add(other.cache_read_input_tokens),
+            cache_write_input_tokens: self
+                .cache_write_input_tokens
+                .saturating_add(other.cache_write_input_tokens),
+            cost_usd: self.cost_usd.zip(other.cost_usd).map(|(a, b)| a + b),
+        }
+    }
+
+    /// The usage of one model call.
+    ///
+    /// Test: `aggregate_with_one_unpriced_call_is_unpriced`.
+    pub fn of_response(resp: &crate::llm::LlmResponse) -> Self {
+        Self {
+            input_tokens: resp.input_tokens,
+            output_tokens: resp.output_tokens,
+            cache_read_input_tokens: resp.cache_read_input_tokens,
+            cache_write_input_tokens: resp.cache_write_input_tokens,
+            cost_usd: resp.cost_usd,
         }
     }
 }

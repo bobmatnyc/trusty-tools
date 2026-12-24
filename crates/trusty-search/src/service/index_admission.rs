@@ -196,7 +196,7 @@ pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathB
         })
         .collect();
     let mut walked_files: Vec<PathBuf> = Vec::new();
-    let mut total_skipped_dirs: usize = 0;
+    let (mut total_skipped_dirs, mut unreadable) = (0usize, 0usize);
     let mut oversized: Vec<(PathBuf, u64)> = Vec::new();
     let (mut cloud_only, mut unsupported_ext) = (Vec::new(), 0usize);
     let walk_opts = walk_options(handle);
@@ -207,6 +207,7 @@ pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathB
         cloud_only.extend(w.cloud_only);
         unsupported_ext += w.unsupported_ext;
         total_skipped_dirs = total_skipped_dirs.saturating_add(w.skipped_dirs);
+        unreadable += w.unreadable;
     }
 
     walked_files.retain(|path| configured_file(handle, path));
@@ -226,6 +227,7 @@ pub(crate) fn walk_roots(handle: &IndexHandle) -> (walker::WalkResult, Vec<PathB
     let walked = crate::service::walker::WalkResult {
         files: walked_files,
         skipped_dirs: total_skipped_dirs,
+        unreadable,
         oversized,
         cloud_only,
         unsupported_ext,
