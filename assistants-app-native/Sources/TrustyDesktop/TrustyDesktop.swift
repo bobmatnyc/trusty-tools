@@ -26,7 +26,7 @@ struct DesktopView: View {
             .frame(width: sidebarVisible ? sidebarWidth : 0, alignment: .trailing)
             .clipped()
             .disabled(!sidebarVisible)
-            .accessibilityHidden(!sidebarVisible)
+            .accessibilityHidden(!sidebarVisible || editorOpen)
 
             conversation
                 .foregroundStyle(Foundry.text)
@@ -115,6 +115,10 @@ struct DesktopView: View {
         .frame(minWidth: 770, minHeight: 570)
     }
 
+    private func closeEditor() {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { editorOpen = false }
+    }
+
     private var sidebar: some View {
         let items = store.threads.filter { $0.assistant == store.activeAssistant }.sorted(by: order.precedes)
         return VStack(spacing: 0) {
@@ -197,7 +201,7 @@ struct DesktopView: View {
                         .padding(.horizontal, 16)
                 }
                 }.accessibilityHidden(editorOpen)
-                ComposerScrim(shown: editorOpen) { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { editorOpen = false } }
+                ComposerScrim(shown: editorOpen, close: closeEditor)
                 let draft = Binding(get: { store.drafts[thread.key, default: ""] }, set: { store.drafts[thread.key] = $0 })
                 DesktopComposer(draft: draft, pointSize: DesktopText.pointSize(step: textStep, base: 16),
                                 placeholder: "Message \(thread.assistant)…",

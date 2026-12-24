@@ -97,14 +97,16 @@ struct DesktopComposer: View {
         .background {
             RoundedRectangle(cornerRadius: 24).fill(messageActive ? inputAccent.opacity(0.14) : .clear)
         }
-        .background(Foundry.raised, in: RoundedRectangle(cornerRadius: 24))
+        .background {
+            RoundedRectangle(cornerRadius: 24).fill(Foundry.raised)
+                .shadow(color: .black.opacity(expanded.wrappedValue ? 0.25 : 0), radius: 24, y: 8)
+        }
         .overlay { RoundedRectangle(cornerRadius: 24).strokeBorder(messageActive || focused ? inputAccent : Foundry.border) }
         .background {
             if focused {
                 RoundedRectangle(cornerRadius: 27).fill(inputAccent.opacity(0.16)).padding(-3)
             }
         }
-        .shadow(color: .black.opacity(expanded.wrappedValue ? 0.25 : 0), radius: 24, y: 8)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(expanded.wrappedValue ? .isModal : [])
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: messageActive)
@@ -197,7 +199,8 @@ struct DesktopComposer: View {
             HStack(alignment: .bottom, spacing: 8) { controls }
         }
         .font(.system(size: 20))
-        .padding(.leading, 18).padding(.trailing, 6).padding(.vertical, 5)
+        .padding(.leading, 18).padding(.trailing, expanded.wrappedValue ? 18 : 6)
+        .padding(.top, 5).padding(.bottom, expanded.wrappedValue ? 14 : 5)
         .overlay(alignment: .bottomLeading) {
             if let issue = dictation.issue {
                 Text(issue).font(.caption).foregroundStyle(Foundry.text)

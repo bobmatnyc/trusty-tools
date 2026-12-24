@@ -88,12 +88,17 @@ struct ComposerScrim: View {
     let shown: Bool
     let close: () -> Void
     var body: some View {
-        Color.black.opacity(shown ? 0.38 : 0)
-            .contentShape(Rectangle())
-            .onTapGesture(perform: close)
+        Button(action: close) { Color.black.opacity(shown ? 0.38 : 0).contentShape(Rectangle()) }
+            .buttonStyle(ScrimStyle())
+            .focusable(false)
             .allowsHitTesting(shown)
             .accessibilityHidden(true)
     }
+}
+
+/// No pressed or hover look.
+private struct ScrimStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { configuration.label }
 }
 
 struct ComposerHeader: View {
