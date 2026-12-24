@@ -27,6 +27,8 @@ Every tier also requires:
 - the secret scan;
 - every red-then-green proof the issue requires.
 
+A docs-only PR is exempt from `fmt`, `clippy` and the MSRV check in tier 1 ([section 4.2](#42-docs-only-prs)). Tiers 2 and 3 have no such exemption.
+
 `ci.yml` has no secret-scan job. A green `CI gate` does not show that the scan ran.
 
 ## 2. Which dependents count
@@ -103,7 +105,7 @@ Five documents are read by crate tests at run time, and a change to one selected
 
 ### 4.2 Docs-only PRs
 
-A PR that changes only documents runs no crate tests in GitHub CI. `ci.yml` classifies it as docs-only before it calls the selector. The nightly covers such a PR. A break found that way goes into the [miss log](#7-miss-log). The second such miss reopens this decision.
+A PR that changes only documents runs no crate tests in GitHub CI. Its `fmt`, `clippy` and MSRV jobs report green without running the check. `ci.yml` classifies it as docs-only before it calls the selector. The nightly covers such a PR. A break found that way goes into the [miss log](#7-miss-log). The second such miss reopens this decision.
 
 ## 5. Accepted limit
 
@@ -172,7 +174,11 @@ Two options of `plan` can be repeated:
 - `--proof <red-commit> <test> <command>` declares a red-then-green proof. The verdict shows the number of declared proofs.
 - `--reuse-from <sha>` names a commit, besides the base, whose crate results the row may reuse.
 
-**Plan.** The checkout must be clean and at the head commit, and the base must be an ancestor of the head. The gate may come from another checkout, but its selector files must equal those of the tree under test; otherwise the plan is held with exit 5 and names them. Git settings of the user and the repository do not change the plan. A file hidden from `git status` (assume-unchanged, skip-worktree) also holds the plan. The crate scope comes from `scripts/select-test-crates.sh`. The toolchains, and the clippy and MSRV commands, come from `ci.yml` in the tree under test. The same inputs give the same bytes. When every crate is selected, `impact.wide_paths` names the paths that cause it.
+**Plan.** The checkout must be clean and at the head commit, and the base must be an ancestor of the head. The gate may come from another checkout, but its selector files must equal those of the tree under test; otherwise the plan is held with exit 5 and names them. Git settings of the user and the repository do not change the plan. A file hidden from `git status` (assume-unchanged, skip-worktree) also holds the plan. The crate scope comes from `scripts/select-test-crates.sh`. The toolchains, and the clippy and MSRV commands, come from `ci.yml` in the tree under test. The same inputs give the same bytes.
+
+The `env` of a check holds the variables that its `ci.yml` step sets and that change which code is built or which tests run: `SKIP_UI_BUILD`, `TRUSTY_OKF_REQUIRE_SANDBOX` and `CI`. An empty `CI` equals an unset one. Variables that change only output, speed, debug info, credentials or a host path are listed with their reasons in `inputs.env_not_compared`. A result does not owe them and they are not compared, with two exceptions: `RUSTC_WRAPPER` must be `sccache`, and `RUSTUP_TOOLCHAIN` must not contradict the toolchain unless the command has a `+toolchain`. A variable of the step on neither list, or a value the gate cannot read, holds the plan with exit 5. Any other variable in a result makes it stale.
+
+When every crate is selected, `impact.wide_paths` names the paths that cause it.
 
 Each entry in `checks` has `id`, `command`, `toolchain`, `env`, `scope`, `reason`, `required` and `accepts`. In every tier the plan requires what `ci.yml` requires of the checks it covers:
 
@@ -182,7 +188,7 @@ Each entry in `checks` has `id`, `command`, `toolchain`, `env`, `scope`, `reason
 
 One case has checks that are not required: a docs-only change in the `pr` tier. As in `ci.yml`, only the secret scan is then required, and there are no crate tests. The `combined` and `full` tiers have no such exemption. A planned check that ran red fails the verdict, required or not.
 
-**Results.** One JSON file per row: `schema` (`row-results/0` or `/1`, with any prefix), `host` and a list `steps`. Each step has `step`, `command`, `toolchain`, `env`, `tested_commit`, `tested_tree`, `merged_main`, `rc`, `start`, `end`, `passed`, `failed`, `ignored`, `failing`, `fresh`, `reused_from` and `log_out`. The secret scan is a step of `kind` `secret-scan`. Its `log_out` is the scan report and `sha256` is the digest of that file; `end` and `toolchain` may be null. The report must have one line `range: <base>..<head>`, with the full head sha and at least 10 digits of the base, and exactly one result line, `result: PASS`. A line that reports a failure, a leak or another head, base or commit refuses it. An optional `check` holds the plan id. A step with that id and another command is stale. An optional `per_crate` holds counts per crate; a failure there makes the step red. A row whose own `verdict` is not `GREEN` while none of its steps is red fails.
+**Results.** One JSON file per row: `schema` (`row-results/0` or `/1`, with any prefix), `host` and a list `steps`. Each step has `step`, `command`, `toolchain`, `env`, `tested_commit`, `tested_tree`, `merged_main`, `rc`, `start`, `end`, `passed`, `failed`, `ignored`, `failing`, `fresh`, `reused_from` and `log_out`. The secret scan is a step of `kind` `secret-scan`. Its `log_out` is the scan report and `sha256` is the digest of that file; `end` and `toolchain` may be null. The report must have one line `range: <base>..<head>`, with the full head sha and at least 10 digits of the base, exactly one result line, `result: PASS`, and exactly one line of the scan tool that starts with `PASS:`. Without the tool line the scan is missing. A line that reports a failure, a leak, a nonzero exit or another head, base or commit refuses it. The path on the `worktree` line, `0 failed` and `no error found` do not count as a failure. An optional `check` holds the plan id. A step with that id that is red on the planned tree fails the check, with any command, environment or toolchain and also beside a green step. A green step with that id and another command is stale. An optional `per_crate` holds counts per crate; a failure there makes the step red. A row whose own `verdict` is not `GREEN` while none of its steps is red fails.
 
 **What counts.** A result counts only when its tested commit and tree equal those of the check. A step that ran merged with a newer `main` is stale; to accept it, plan that merge commit. Toolchain `1.94` accepts any `1.94.x`. `stable` accepts any release from the clippy toolchain on. Only these other commands are accepted:
 
@@ -215,8 +221,9 @@ A workspace test run does not stand for a per-crate test check, because it unifi
 - Only `#[test]` and `#[<path>::test]` attributes count as tests. A crate whose only tests use another macro, such as `#[rstest]`, is not expected to run tests, so zero tests pass there.
 - `stable` is not tied to one release. The label `stable` and any release from the clippy toolchain on are accepted.
 - Under bash 3 the selector selects every crate, so the plan is wider than under bash 4.
-- A red step that the plan does not know is shown and does not decide, also when it is a workspace test run.
+- A red step that the plan does not know, and that names no planned check, is shown and does not decide, also when it is a workspace test run.
 - `base` and `head` at the top of a results file are not compared with the plan. The tested commit and tree of each step are.
 - The gate trusts the counts and exit codes of a results file. It opens the scan report and no other log.
 - The plan covers the `fmt`, `clippy`, `msrv`, `code-gui`, affected-test and `trusty-common` jobs. The other `ci.yml` jobs are outside it.
+- The CI gate still enforces the jobs outside the tiers, and the test gate does not plan them: rustdoc links, the `trusty-search` daemon smoke test, public-leaks and the changelog fragment. The UI checks also run outside the plan, but the CI gate does not wait for them.
 - Host needs are not checked. Some feature passes need Linux with bubblewrap, and `trusty-code-gui` needs WebKit2GTK.

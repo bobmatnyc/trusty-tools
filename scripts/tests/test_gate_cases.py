@@ -32,7 +32,7 @@ GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t", "GIT_COMMITTER_NAME"
 GATE_SOURCES = ("test_gate.py", "lib/gate_common.py", "lib/gate_plan.py", "lib/gate_verify.py")
 SELECTOR_FILES = ("select-test-crates.sh", "ci-crate-relevance.sh", "detect-docs-only.sh", "lib/source_class.sh")
 GATE_FILES = (*GATE_SOURCES, *SELECTOR_FILES)
-CRATES = {"alpha": "", "beta": 'alpha = { path = "../alpha" }', "lonely": "", "trusty-common": "",
+CRATES = {"alpha": "", "trusty-okf": "", "beta": 'alpha = { path = "../alpha" }', "lonely": "", "trusty-common": "",
           "trusty-mpm": "", "trusty-code": "", "trusty-search": "", "trusty-sld-lint": "",
           "trusty-code-gui": 'trusty-code = { path = "../trusty-code" }'}
 
@@ -228,6 +228,47 @@ def case_plan_ci_passes_required(env):
         want([c for c in feature_passes() if c not in commands], [], tier)
         want(len(feature_passes()), 9)
         want([i for i in ids(plan) if i in extra], extra, tier)
+
+
+OKF = "test:trusty-okf:extract-worker"
+SANDBOX = {"SKIP_UI_BUILD": "1", "TRUSTY_OKF_REQUIRE_SANDBOX": "1"}
+
+
+def case_plan_env_from_ci(env):
+    """A check carries the variables of its ci.yml step that change what runs, and names no other."""
+    repo, base, head = env.repo({"crates/trusty-okf/src/lib.rs": "// x\n"})
+    for tier in ("pr", "full"):
+        code, plan, text = env.plan(repo, base, head, tier)
+        want(code, 0, text)
+        found = {c["id"]: c["env"] for c in plan["checks"]}
+        want(found.pop(OKF), SANDBOX, text)
+        want(found.pop("secret-scan"), {})
+        want(found.pop("test:trusty-common:lanes", None), {"SKIP_UI_BUILD": "1", "CI": ""} if tier == "full" else None)
+        want([i for i, e in found.items() if e != {"SKIP_UI_BUILD": "1"}], [])
+        assert "secrets." not in json.dumps(plan), "a plan copies no expression"
+
+
+def case_plan_unknown_ci_variable(env):
+    """A variable on neither list, at any level, and a value or a place the gate cannot read hold the plan."""
+    path = ".github/workflows/ci.yml"
+    text = (ROOT / path).read_text(encoding="utf-8")
+    okf = '          TRUSTY_OKF_REQUIRE_SANDBOX: "1"\n'
+    for n, (old, new, reason) in enumerate((
+            (okf, okf + '          BRAND_NEW: "1"\n', "BRAND_NEW"),
+            (okf, "          TRUSTY_OKF_REQUIRE_SANDBOX: ${{ matrix.x }}\n", "TRUSTY_OKF_REQUIRE_SANDBOX"),
+            (okf, okf + "        # a comment\n", None),
+            ("          LEG_CRATES: ", "          NEW_IN_STEP: 1\n          LEG_CRATES: ", "NEW_IN_STEP"),
+            ('\nenv:\n  SKIP_UI_BUILD: "1"\n', '\nenv:\n  SKIP_UI_BUILD: "1"\n  NEW_ON_TOP: x\n', "NEW_ON_TOP"),
+            ("          rc=0\n          cargo nextest run --profile ci -p trusty-okf --features extract-worker",
+             "          export A=1\n          cargo nextest run --profile ci -p trusty-okf --features extract-worker",
+             "exports a variable"))):
+        want(text.count(old), 1, old)
+        inner = Env(env.work / str(n), env.template, env.gate)
+        where = inner.repo({path: text.replace(old, new), "crates/trusty-okf/src/lib.rs": "// x\n"})
+        if reason:
+            held(inner, reason, *where)
+        else:
+            want(inner.plan(*where)[0], 0)
 
 
 def case_plan_gui_follows_ci_relevance(env):
@@ -464,6 +505,54 @@ def case_verify_stale_environment(env):
     changed(env, "test:beta", 4, lockfile_sha256="0" * 64)
 
 
+def case_verify_sandbox_flag(env):
+    changed(env, OKF, 0, tier="full", env=SANDBOX)
+    changed(env, OKF, 4, tier="full", env={"SKIP_UI_BUILD": "1"})
+    changed(env, OKF, 4, tier="full", env={**SANDBOX, "TRUSTY_OKF_REQUIRE_SANDBOX": "0"})
+    lanes = "test:trusty-common:lanes"
+    changed(env, lanes, 0, tier="full", env={"SKIP_UI_BUILD": "1"})
+    changed(env, lanes, 4, tier="full", env={"SKIP_UI_BUILD": "1", "CI": "true"})
+
+
+ROW_ENV = {"SKIP_UI_BUILD": "1", "RUST_TEST_THREADS": "14", "CARGO_BUILD_JOBS": "14", "RUSTC_WRAPPER": "sccache",
+           "CARGO_TARGET_DIR": "/target", "TMPDIR": "/tmp", "RUSTUP_TOOLCHAIN": "1.99.0", "CARGO_TERM_COLOR": "never",
+           "FASTEMBED_CACHE_DIR": "/cache"}
+
+
+def case_verify_row_environment(env):
+    """The commands and variables of a real full row; the variables of the short list do not count."""
+    plan, results = good(env, "full")
+    counts = {c: {"passed": 1, "failed": 0, "ignored": 0} for c in CRATES}
+    gui = [pick(results, i) for i in GUI_CHECKS]
+    results["steps"] = [s for s in results["steps"] if s not in gui]
+    for name, command, toolchain in (
+            ("fmt", "cargo +1.99.0 fmt --check", "1.99.0"), ("msrv", "cargo +1.94.1 check --workspace", "1.94.1"),
+            ("clippy", "cargo +1.98.1 clippy --workspace --all-targets -- -D warnings", "1.98.1"),
+            ("test:workspace", "cargo +1.99.0 test --locked --workspace --no-fail-fast", "1.99.0")):
+        pick(results, name).update(command=command, toolchain=toolchain, env=ROW_ENV, per_crate=counts)
+    code, verdict = env.verify(plan, results)
+    want(code, 0, verdict["reason"])
+    want([state(verdict, i) for i in (*ALWAYS, "test:workspace", *GUI_CHECKS)], ["pass"] * 7)
+    for name, value in (("RUSTFLAGS", "--cfg x"), ("CARGO_BUILD_TARGET", "x"), ("CARGO_PROFILE_DEV_OPT_LEVEL", "3"),
+                        ("TRUSTY_NEW", "1"), ("RUSTC_WRAPPER", "/opt/other"), ("CI", "true")):
+        changed(env, "test:workspace", 4, tier="full", env={**ROW_ENV, name: value})
+    # Without a +toolchain, RUSTUP_TOOLCHAIN decides what ran.
+    changed(env, "msrv", 4, tier="full", env=ROW_ENV)
+    changed(env, "msrv", 0, tier="full", env={**ROW_ENV, "RUSTUP_TOOLCHAIN": "1.94.1-x86_64-unknown-linux-gnu"})
+
+
+def case_verify_red_named_step_decides(env):
+    """A red step on the planned tree that names a check fails it, beside a green one and in any form."""
+    for change in ({"command": "cargo test -p beta --no-fail-fast --lib"}, {"env": {}}, {"toolchain": "1.97.1"}):
+        for keep in (True, False):
+            plan, results = good(env)
+            green = pick(results, "test:beta")
+            red = {**green, "step": "again", "check": "test:beta", "rc": 101, "failing": ["t"], **change}
+            results["steps"] = [s for s in results["steps"] if keep or s is not green] + [red]
+            code, verdict = env.verify(plan, results)
+            want((code, state(verdict, "test:beta")), (1, "failed"), str(change))
+
+
 def case_verify_stale_command(env):
     changed(env, "test:beta", 4, check="test:beta", command="cargo test -p beta --features x --no-fail-fast")
 
@@ -544,6 +633,26 @@ def case_verify_secret_evidence(env):
     for old, new in ((f"head {plan['head']}", f"head {'9' * 40}"), (f"base {plan['base'][:10]}", f"base {'8' * 10}"),
                      ("names lane: 0 hits", "names lane: 3 hits"), ("result=OK", "result=FAIL")):
         changed(env, "secret-scan", 1, **scan_report(env, plan, "g.txt", **{old: new}))
+
+
+def case_verify_scan_wording(env):
+    """The worktree path and phrases that report nothing found do not count against a PASS."""
+    plan, line = env.plans["pr"], "worktree WORKTREE head"
+    for path in ("/x/fix-fail-open", "/x/12-gate-red", "/x/ingest-failure-lock"):
+        changed(env, "secret-scan", 0, **scan_report(env, plan, "h.txt", **{line: f"worktree {path} head"}))
+    changed(env, "secret-scan", 1, **scan_report(env, plan, "i.txt", **{
+        f"{line} {plan['head']}": f"worktree /x/red head {'9' * 40}"}))
+    changed(env, "secret-scan", 1, **scan_report(env, plan, "j.txt", **{line: "worktree /x FAIL head"}))
+    for text, code in (("0 failed", 0), ("no error found", 0), ("10 failed", 1), ("1 error found", 1),
+                       ("gitleaks exit 1", 1), ("gitleaks exited with code 0", 0)):
+        changed(env, "secret-scan", code, **scan_report(env, plan, "k.txt", **{"WARN: base not refreshed": text}))
+
+
+def case_verify_scan_needs_the_tool_line(env):
+    plan, line = env.plans["pr"], "PASS: names 0, gitleaks clean, public-leaks OK\n"
+    changed(env, "secret-scan", 3, **scan_report(env, plan, "l.txt", **{line: ""}))
+    changed(env, "secret-scan", 3, **scan_report(env, plan, "m.txt", **{line: " " + line}))
+    changed(env, "secret-scan", 1, **scan_report(env, plan, "n.txt", **{line: line * 2}))
 
 
 def case_verify_null_end_is_for_the_scan_only(env):
@@ -749,7 +858,7 @@ MUTANTS = [
     ("stale commit", 'if step["tested_commit"] != check["commit"]:', "if False:", case_verify_stale_commit),
     ("stale toolchain", 'if not toolchain_ok(want, plan["inputs"]["stable_minimum"], step["toolchain"]):',
      "if False:", case_verify_stale_toolchain),
-    ("stale environment", 'if step["env"] != check["env"]:', "if False:", case_verify_stale_environment),
+    ("stale environment", 'if compared(plan, step) != compared(plan, check):', "if False:", case_verify_stale_environment),
     ("stale command or features", 'step.get("check") == check["id"]', "False", case_verify_stale_command),
     ("unlisted command", "    for other in check[\"accepts\"]:\n", '    if form[1] == check["kind"]:\n        return "any"\n'
      '    for other in check["accepts"]:\n', case_verify_unlisted_command_is_missing),
@@ -765,6 +874,20 @@ MUTANTS = [
      case_verify_secret_evidence),
     ("scan: one result line", "if len(results) != 1 or", "if", case_verify_secret_evidence),
     ("scan: words against the PASS", "    if against:", "    if False:", case_verify_secret_evidence),
+    ("ci env carried", "            answers.append(env)", "            answers.append({'SKIP_UI_BUILD': '1'})",
+     case_plan_env_from_ci),
+    ("ci env: unknown variable", "            if unknown:", "            if False:", case_plan_unknown_ci_variable),
+    ("ci env: unreadable value", "                if not value:", "                value = value or re.match('(1)', '1')\n                if not value:",
+     case_plan_unknown_ci_variable),
+    ("sandbox flag", '("SKIP_UI_BUILD", "TRUSTY_OKF_REQUIRE_SANDBOX", "CI")', '("SKIP_UI_BUILD", "CI")',
+     case_plan_env_from_ci),
+    ("row variables", "if k not in listed and", "if", case_verify_row_environment),
+    ("RUSTUP_TOOLCHAIN contradiction", '        counts["RUSTUP_TOOLCHAIN"] = named', "        pass",
+     case_verify_row_environment),
+    ("scan: neutral text", 'SCAN_NEUTRAL.sub(" ", text)', "text", case_verify_scan_wording),
+    ("scan: tool line", "    if passes != 1:", "    if False:", case_verify_scan_needs_the_tool_line),
+    ("scan: exit code", r'\bexit(s|ed)?( code| status)?[ :=]+[1-9]|', "", case_verify_scan_wording),
+    ("red named step", 'if named and is_red(step) and', "if False and", case_verify_red_named_step_decides),
     ("reuse: merged source", 'if source["merged_main"] is not None or', "if False and", case_verify_reuse_source_quality),
     ("reuse: chained source", 'if not source["fresh"] or source["reused_from"] is not None:', "if False:",
      case_verify_reuse_source_quality),

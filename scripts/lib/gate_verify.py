@@ -20,7 +20,10 @@ EXITS = {"pass": 0, "failed": 1, "missing": 3, "stale": 4, "unknown": 5}
 SWEEPS = {"trusty-search": ("crates/",), "trusty-sld-lint": ("crates/", "docs/specs/")}
 # Words of a scan report that contradict a PASS.
 SCAN_RED = re.compile(r"\bfail|\berr(or)?\b|\bfatal\b|\bnot[ _]run\b|\bred\b|(?<!no )\bleaks found"
-                      r"|result=(?!ok\b)|\b[1-9]\d* (hits? on|leaks?)\b|\bnames [1-9]", re.I)
+                      r"|\bexit(s|ed)?( code| status)?[ :=]+[1-9]|result=(?!ok\b)"
+                      r"|\b[1-9]\d* (hits? on|leaks?)\b|\bnames [1-9]", re.I)
+# Read before that search: the worktree path of the tool, and phrases that report zero failures.
+SCAN_NEUTRAL = re.compile(r"^worktree \S+|(?<![\d.,])0 failed\b|\bno (errors?|failures?) found\b", re.M | re.I)
 PRIORITY = ("unknown", "failed", "stale", "missing")
 
 
@@ -95,6 +98,22 @@ def wanted_toolchain(check, rule):
     return next((a["toolchain"] for a in check["accepts"] if a["rule"] == rule), check["toolchain"])
 
 
+def compared(plan, result):
+    """The variables of a check or result that count, plus any listed one with a value that does.
+
+    An empty CI is an unset CI: ci.yml clears it so the run matches a host. A
+    `+toolchain` in the command outranks RUSTUP_TOOLCHAIN, as rustup does it.
+    """
+    env, listed = result["env"], plan["inputs"]["env_not_compared"]
+    counts = {k: v for k, v in env.items() if k not in listed and (k, v) != ("CI", "")}
+    if str(env.get("RUSTC_WRAPPER") or "sccache").split("/")[-1] != "sccache":
+        counts["RUSTC_WRAPPER"] = env["RUSTC_WRAPPER"]
+    named, ran = env.get("RUSTUP_TOOLCHAIN"), result["toolchain"]
+    if named and not parse_command(result["command"])[0] and named != ran and not str(named).startswith(f"{ran}-"):
+        counts["RUSTUP_TOOLCHAIN"] = named
+    return counts
+
+
 def stale_reason(plan, check, step, rule):
     """Why this result does not describe the planned commit, tree, toolchain and environment."""
     if not step["fresh"]:
@@ -108,7 +127,7 @@ def stale_reason(plan, check, step, rule):
     if check["kind"] != "secret-scan":
         if not toolchain_ok(want, plan["inputs"]["stable_minimum"], step["toolchain"]):
             return f"ran on toolchain {step['toolchain']}, the check needs {want}"
-        if step["env"] != check["env"]:
+        if compared(plan, step) != compared(plan, check):
             return "ran with another environment"
     lock = step.get("lockfile_sha256")
     if lock is not None and lock != plan["inputs"]["lockfile_sha256"]:
@@ -143,7 +162,7 @@ def stale_reuse(plan, check, step):
     if source["toolchain"] != step["toolchain"] or not toolchain_ok(
             check["toolchain"], plan["inputs"]["stable_minimum"], source["toolchain"]):
         return "the source ran another toolchain"
-    if source["env"] != step["env"] or step["env"] != check["env"] or source["host"] != step.get("host"):
+    if not compared(plan, source) == compared(plan, step) == compared(plan, check) or source["host"] != step.get("host"):
         return "the source ran on another host or environment"
     return reuse_scope(plan, crate, step, source)
 
@@ -239,9 +258,12 @@ def scan_text(text, base, head, tree):
         return "missing", "the evidence file has no result line"
     if len(results) != 1 or not re.match(r"PASS\b", results[0]):
         return "failed", "the evidence file does not say PASS exactly once"
-    against = SCAN_RED.search(text)
+    against = SCAN_RED.search(SCAN_NEUTRAL.sub(" ", text))
     if against:
         return "failed", f"the evidence file contradicts its PASS: {against.group(0)!r}"
+    passes = len(re.findall(r"^PASS:", text, re.M))
+    if passes != 1:
+        return ("failed" if passes else "missing"), f"the evidence file has {passes} `PASS:` lines of the tool, not one"
     return "pass", ""
 
 
@@ -296,7 +318,10 @@ def fill_verdict(verdict, plan, rows, steps, base_dir):
         found = []
         for n, step, facts in read:
             rule = covers(check, step, facts["form"])
-            if not rule and step.get("check") == check["id"]:
+            named = step.get("check") == check["id"]
+            if named and is_red(step) and step["tested_tree"] == check["tree"] and check["kind"] != "proof-red":
+                found.append((n, step, facts, "failed", "a red step on the planned tree names this check", rule))
+            elif not rule and named:
                 found.append((n, step, facts, "stale", "ran another command or other features", None))
             elif rule:
                 try:
