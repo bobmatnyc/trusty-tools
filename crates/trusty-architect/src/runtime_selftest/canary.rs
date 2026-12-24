@@ -11,14 +11,16 @@
 //! dashboard half stays Python by ruling, so a Rust apply here would test a
 //! path no live turn takes.
 //! Known differences:
-//! - the script has no guard. Here the caller must name the root the canary
-//!   may write in (the `confine` module), so a default run, a test or a
-//!   copied command line never reaches a live store;
+//! - the script writes the live stores and has no guard. Here the caller
+//!   must name a root, and the canary writes only a checkout-shaped tree of
+//!   stores under it, `tasks.db` included (the `confine` module, #13850), so
+//!   no run reaches a live store;
 //! - the script deletes only an item it has seen open, and drops a failed
 //!   delete. Here [`retire`] also looks the item up by its title, and what it
 //!   could not delete is in the failure line.
 //!
 //! Test: `the_canary_writes_nothing_without_a_named_root`,
+//! `the_canary_runs_inside_its_root_and_leaves_the_live_stores_alone`,
 //! `the_canary_reports_each_broken_step`,
 //! `the_canary_item_is_deleted_on_every_path`,
 //! `a_failed_canary_delete_is_a_failure_line`, and the `canary-*` recordings.
@@ -28,7 +30,7 @@ use std::io::ErrorKind;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::child::{argv, dash_items, head, index, ledger, run, stores, sync};
-use super::confine::{Confined, named_root};
+use super::confine::{Confined, named_root, under};
 use super::{Cx, Verdict, panic_text};
 use crate::il::Json;
 use crate::ilcron::Crash;
@@ -99,11 +101,13 @@ fn id(v: &Json) -> Result<String, Crash> {
 }
 
 /// Why: the canary's children get their own `TMPDIR`, so the sync child's lock
-/// is not the one a live sync takes; two syncs at once can create one item twice.
-/// What: `_sync(c)` while this process holds the live lock file, opened and
-/// never made (no file: no live sync has run). Held by another run for the
-/// child limit: not run, as the script's sync skips.
-/// Test: `the_canary_sync_waits_for_the_live_sync_lock`.
+/// is not the one another sync of the store takes; two syncs at once can
+/// create one item twice.
+/// What: `_sync(c)` with the canary's `tasks.db` (#13850), while this process
+/// holds the store's lock file, opened and never made (no file: no other
+/// sync has run). Held by another run for the child limit: not run, as the
+/// script's sync skips.
+/// Test: `the_canary_sync_waits_for_its_store_lock`.
 fn synced(cx: &Cx<'_>) -> Result<(), Crash> {
     let path = lock_path(&cx.dash_root.to_string_lossy(), cx.o.env);
     let held = match File::open(&path) {
@@ -118,7 +122,9 @@ fn synced(cx: &Cx<'_>) -> Result<(), Crash> {
         }
     };
     // The script reads no result of the two syncs: the dashboard shows it.
-    sync(cx, &[])?;
+    // #13850: the sync's default `tasks.db` is the live one.
+    let db = cx.tasks_db.to_string_lossy();
+    sync(cx, &["--tasks-db", &db])?;
     drop(held);
     Ok(())
 }
@@ -226,13 +232,23 @@ fn with_cleanup(
     })
 }
 
-/// `check_canary(c)`, behind [`named_root`].
+/// `check_canary(c)`, behind [`named_root`], on the stores under the root
+/// (#13850). What the apply printed joins this run's output.
 pub(super) fn check(cx: &Cx<'_>) -> Verdict {
     let root = match named_root(cx) {
         Ok(root) => root,
         Err(line) => return Ok(Some(line)),
     };
-    let _confined = Confined::new(cx, &root)?;
+    let canary = under(cx, &root);
+    let verdict = canary_run(&canary, &root);
+    cx.out.borrow_mut().push_str(&canary.out.take());
+    cx.err.borrow_mut().push_str(&canary.err.take());
+    verdict
+}
+
+/// The round trip and its cleanup in the confined environment.
+fn canary_run(cx: &Cx<'_>, root: &std::path::Path) -> Verdict {
+    let _confined = Confined::new(cx, root)?;
     let title = format!("{TITLE} {}", cx.now as i64);
     with_cleanup(
         |item| round_trip(cx, &title, item),

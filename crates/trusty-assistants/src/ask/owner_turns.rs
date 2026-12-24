@@ -37,6 +37,23 @@ use crate::handoff::architect::ask_thread_id;
 /// Test: `super::approval::tests::the_window_name_request_matches_the_python_source`.
 pub const WINDOW_NAME_REQUEST: &str = "\n\n(Thread naming, not part of the question: end your reply with one last line of the form `thread-name: <a 2 to 6 word name for this conversation>`.)";
 
+/// The request-format note the window appends before [`WINDOW_NAME_REQUEST`].
+/// A copy of `FORMAT_NOTE` in `prototype/chat/owner_requests.py`; it is not
+/// the owner's text (#13309).
+/// Test: `super::tests::unbacked_claim_cases_tests::the_window_format_note_matches_the_python_source`.
+pub const WINDOW_FORMAT_NOTE: &str = concat!(
+    "\n\n(Owner requests, not part of the question: only when you need the owner's answer to continue, end ",
+    "your reply with one fenced block of language ta-request holding one JSON object, for example\n",
+    "```ta-request\n",
+    r#"{"id": "pick-slot", "question": "Which slot?", "fields": [{"name": "slot", "label": "Slot", "#,
+    r#""kind": "choice", "choices": ["am", "pm"], "required": true}]}"#,
+    "\n```\n",
+    "Keys: id, question, fields (1-12). Field keys: name, label, kind (text, choice or ",
+    "bool), required; choices (1-20) for choice only. At most one per reply. It is the ",
+    "last thing in the reply; only the thread-name line may follow. Your turn ends there; the answer comes ",
+    "as your next question.)",
+);
+
 /// Longest window-thread key accepted.
 pub const MAX_THREAD_KEY_LEN: usize = 64;
 
@@ -330,6 +347,15 @@ pub fn plain_thread_id(instance: &AssistantInstanceId, key: Option<&str>) -> Str
 /// Test: `super::tests::turn_log_tests::replay_drops_the_naming_request_and_name_line`.
 pub(crate) fn owner_part(text: &str) -> &str {
     text.strip_suffix(WINDOW_NAME_REQUEST).unwrap_or(text)
+}
+
+/// `text` without the naming request and then the request-format note, as
+/// `strip_request` in `prototype/chat/thread_names.py` strips a window ask.
+/// #13309: the claim guard reads only the owner's own words.
+/// Test: `super::tests::unbacked_claim_cases_tests::a_window_ask_match_or_count_with_no_call_is_replaced`.
+pub(crate) fn owner_question(text: &str) -> &str {
+    let text = owner_part(text);
+    text.strip_suffix(WINDOW_FORMAT_NOTE).unwrap_or(text)
 }
 
 /// Whether `text` is the owner's yes to write action `id`.

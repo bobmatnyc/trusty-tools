@@ -74,6 +74,7 @@ use crate::commands::pm_guard_bash::{AnchorWrite, UnplaceableWrite, anchor_write
 use crate::commands::pm_guard_deny_log::DenyContext;
 use crate::commands::pm_guard_presence::{BRIDGE_ENV, KeyLookup, presence_gate};
 use crate::commands::pm_guard_refusal::refuse;
+use crate::commands::pm_guard_text_clock::outside;
 use crate::commands::pm_guard_trust_anchor_paths::{
     FileId, Placed, Resolved, dequote, file_id, has_shell_pattern, is_json, place, resolve,
     same_ci, starts_with_ci,
@@ -200,6 +201,8 @@ pub(crate) fn evaluate(
     env: &HookEnv,
     config: impl FnOnce() -> MpmConfig,
 ) -> Option<String> {
+    // #13887: the rule's text work counts on the deadline's text clock.
+    let _text = crate::commands::pm_guard_text_clock::stretch();
     let tool_name = payload.get("tool_name").and_then(Value::as_str)?;
     let writes = call_writes(tool_name, payload.get("tool_input"))?;
     let cwd = payload.get("cwd").and_then(Value::as_str).map(Path::new);
@@ -228,11 +231,15 @@ pub(crate) fn evaluate(
     }
     // #8878: the ONE identity decision; an identity ruling swaps this call only.
     // #8878 PR-I: the deny names the identity check that failed.
-    let Err(why) = architect_main_thread(payload, env, config) else {
+    // #13887: launch records, processes and config: off the text clock.
+    let Err(why) = outside(|| architect_main_thread(payload, env, config)) else {
         // #8878 PR2a: the Architect's anchor write needs a live presence grant.
         // #13033: a destination the guard does not read needs the grant too.
         let anchor = decide(read(), cwd, env.home.as_deref(), command, true);
-        if let Some(reason) = anchor.and_then(|anchor| presence_gate(anchor, payload, env)) {
+        // #13887: the presence check reads the key store, off the text clock.
+        if let Some(reason) =
+            anchor.and_then(|anchor| outside(|| presence_gate(anchor, payload, env)))
+        {
             return Some(reason);
         }
         // #9815: the question table binds the Architect too, taint or none.
@@ -548,11 +555,13 @@ impl Anchors {
             Resolved::Path(resolved) => resolved,
             Resolved::Unresolvable => return Some(unresolvable_reason(dest)),
         };
-        if !resolved.is_dir() || dest_too {
+        // #13887: a disk read, off the text clock.
+        let is_dir = outside(|| resolved.is_dir());
+        if !is_dir || dest_too {
             if self.is_anchor(&resolved) {
                 return Some(anchor_reason(dest));
             }
-            if !resolved.is_dir() {
+            if !is_dir {
                 return None;
             }
         }
@@ -589,17 +598,20 @@ impl Anchors {
         if self.is_anchor(&resolved) {
             return Some(anchor_reason(dir));
         }
-        let entries = match std::fs::read_dir(&resolved) {
+        // #13887: the listing is a disk read, off the text clock.
+        let listed = outside(|| -> std::io::Result<Vec<PathBuf>> {
+            std::fs::read_dir(&resolved)?
+                .map(|entry| entry.map(|e| e.path()))
+                .collect()
+        });
+        let entries = match listed {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
             Err(_) => return Some(unresolvable_reason(dir)),
             Ok(entries) => entries,
         };
         for entry in entries {
-            let Ok(entry) = entry else {
-                return Some(unresolvable_reason(dir));
-            };
-            let spelling = entry.path().display().to_string();
-            let reason = self.judge_placed(&spelling, Placed::At(entry.path()));
+            let spelling = entry.display().to_string();
+            let reason = self.judge_placed(&spelling, Placed::At(entry));
             if reason.is_some() {
                 return reason;
             }
@@ -614,6 +626,12 @@ impl Anchors {
 /// an entry that cannot be listed, is live — fail closed.
 /// Test: `a_live_armed_record_is_an_anchor`, `an_unreadable_armed_dir_is_live`.
 pub(super) fn live_armed(dir: PathBuf) -> Option<ArmedAnchors> {
+    // #13887: a disk read, off the text clock.
+    outside(|| live_armed_on_disk(dir))
+}
+
+/// [`live_armed`], reading the disk.
+fn live_armed_on_disk(dir: PathBuf) -> Option<ArmedAnchors> {
     let entries = match std::fs::read_dir(&dir) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
         Err(_) => {

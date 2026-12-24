@@ -109,7 +109,7 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
-use trusty_mpm::core::project_aliases::main_checkout_root;
+use crate::commands::pm_guard_bash::io_islands::main_checkout_root; // #13887: off the text clock.
 
 use super::continuation;
 use super::heredoc::{HeredocBodies, blank_spans, data_bodies};

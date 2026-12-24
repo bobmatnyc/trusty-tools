@@ -110,6 +110,8 @@ pub(crate) fn classify_linked_worktree_head_move(
     cwd: &Path,
     caller_is_subagent: bool,
 ) -> Vec<LinkedHeadMoveCheck> {
+    // #13887: the rule's text work counts on the deadline's text clock.
+    let _text = crate::commands::pm_guard_text_clock::stretch();
     classify_in(command, cwd, caller_is_subagent, &PathEnv::from_process())
 }
 

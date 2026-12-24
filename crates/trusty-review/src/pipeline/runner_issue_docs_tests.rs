@@ -58,8 +58,9 @@ impl LlmProvider for CitingReviewer {
             input_tokens: 100,
             output_tokens: 400,
             latency_ms: 42,
-            cost_usd: 0.000042,
+            cost_usd: Some(0.000042),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }

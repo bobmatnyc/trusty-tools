@@ -129,7 +129,8 @@ pub(crate) fn decide_rewrite(
     cwd: &Path,
     compress: bool,
 ) -> (LeaseRewrite, Option<RewriteDecision>) {
-    let lease = BuildLeaseConfig::load_default();
+    // #13887: config reads, off the text clock.
+    let lease = crate::commands::pm_guard_text_clock::outside(BuildLeaseConfig::load_default);
     let heavy = lease.effective_heavy_build_commands();
     let Some(permission) = rewrite_permission(command, cwd) else {
         return (LeaseRewrite::None, None);
@@ -147,7 +148,9 @@ pub(crate) fn decide_rewrite(
     let base = Some(cwd).filter(|c| c.is_absolute());
     let prefix_at = |at| lease_prefix(&prefix, text, at, base);
     // #11886: remote runners come from the per-install settings file only.
-    let runners = trusty_mpm::core::trusty_tools_config::load_remote_runners();
+    let runners = crate::commands::pm_guard_text_clock::outside(
+        trusty_mpm::core::trusty_tools_config::load_remote_runners,
+    );
     (
         rewrite_for_lease_with(text, &heavy, &runners, &prefix_at),
         permission,
@@ -205,6 +208,8 @@ pub(crate) fn rewrite_response(
 ///
 /// Test: `tests/tm_hook_pm_guard_build_lease.rs`.
 pub(crate) fn evaluate(tool_name: &str, tool_input: Option<&Value>, cwd: &Path) -> LeaseVerdict {
+    // #13887: the rule's text work counts on the deadline's text clock.
+    let _text = crate::commands::pm_guard_text_clock::stretch();
     if tool_name != "Bash" {
         return LeaseVerdict::None;
     }
@@ -288,7 +293,10 @@ fn permission_rules(cwd: &Path) -> Rules {
     }
     let docs: Vec<Value> = files
         .iter()
-        .filter_map(|f| std::fs::read_to_string(f).ok())
+        // #13887: a disk read, off the text clock.
+        .filter_map(|f| {
+            crate::commands::pm_guard_text_clock::outside(|| std::fs::read_to_string(f)).ok()
+        })
         .filter_map(|raw| serde_json::from_str::<Value>(&raw).ok())
         .collect();
     let of_kind = |kind: &str| -> Vec<String> {

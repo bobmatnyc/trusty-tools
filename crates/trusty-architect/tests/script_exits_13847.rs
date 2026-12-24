@@ -24,6 +24,11 @@ use trusty_architect::poller::steps::scripts::{
 use trusty_architect::poller::{Config, Runner, load_state};
 
 const T0: f64 = 1_763_294_400.0;
+/// #13850: the self-test starts only with a canary root; the fakes run nothing.
+const CANARY: (&str, &str) = (
+    "ARCHITECT_SELFTEST_CANARY_ROOT",
+    "/nonexistent/selftest-canary-13850",
+);
 /// How long a test waits for a real child; far over what one takes.
 const PATIENCE: Duration = Duration::from_secs(120);
 const EVERY: [&str; 5] = [
@@ -119,10 +124,14 @@ impl Subprocess for Fake<'_> {
     fn spawn_detached(&self, argv: &[String], _: Option<&Path>) -> io::Result<u32> {
         let Some(env) = self.env else { return Ok(1) };
         let script = argv.iter().find(|a| a.ends_with(".py"));
-        let stem = script
+        let mut stem = script
             .and_then(|s| Path::new(s).file_stem())
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
+        // #13850: the Rust self-test keeps the Python script's run files.
+        if argv.iter().any(|a| a == "runtime-selftest") {
+            stem = "runtime_selftest".to_owned();
+        }
         *self.runs.borrow_mut() += 1;
         let id = *self.runs.borrow();
         if stem == "runtime_selftest" && self.selftest {
@@ -285,7 +294,7 @@ fn poller_process() -> TestResult {
         ("RUNTIME_SELFTEST", "off"),
     ];
     let cfg = config_at(Path::new(&root), &vars)?;
-    let env = Env::new(&[])?;
+    let env = Env::new(&[CANARY])?;
     once(&env, &cfg, &SystemSubprocess, 0.0)
 }
 
@@ -366,7 +375,7 @@ fn each_script_alerts_on_its_third_failed_run_in_a_row() -> TestResult {
         ("track_gh", "track_gh", 300.0),
         ("runtime_selftest", "runtime selftest", 300.0),
     ] {
-        let env = Env::new(&[])?;
+        let env = Env::new(&[CANARY])?;
         let fake = Fake::new(&env, &[]);
         for (n, code) in [2, 2, 0, 137, 2, 2].into_iter().enumerate() {
             fake.set(stem, Some(code));
@@ -385,7 +394,7 @@ fn each_script_alerts_on_its_third_failed_run_in_a_row() -> TestResult {
 #[test]
 fn the_loop_alerts_on_the_third_failed_run() -> TestResult {
     let _turn = turn();
-    let env = Env::new(&[])?;
+    let env = Env::new(&[CANARY])?;
     let fake = Fake::new(&env, &[("task_progress", Some(2))]);
     let tmux = fleet(&[("tm-a", "%2", "claude")], &screen(10));
     let clock = FakeClock::new(T0);
@@ -409,7 +418,7 @@ fn the_loop_alerts_on_the_third_failed_run() -> TestResult {
 /// keeps an open alert; it is never taken as a good run.
 #[test]
 fn an_unreadable_status_is_never_a_good_run() -> TestResult {
-    let env = Env::new(&[])?;
+    let env = Env::new(&[CANARY])?;
     let fake = Fake::new(&env, &[("task_progress", Some(2))]);
     for at in [0.0, 60.0, 120.0, 180.0] {
         once(&env, &env.config, &fake, at)?;
@@ -438,7 +447,7 @@ fn an_unreadable_status_is_never_a_good_run() -> TestResult {
 /// status is counted once, so it neither clears the alert nor adds to it.
 #[test]
 fn ten_starts_without_a_result_alert_until_one_comes() -> TestResult {
-    let env = Env::new(&[])?;
+    let env = Env::new(&[CANARY])?;
     let fake = Fake::new(&env, &[]);
     once(&env, &env.config, &fake, 0.0)?;
     fake.set("task_progress", None);
@@ -463,7 +472,7 @@ fn ten_starts_without_a_result_alert_until_one_comes() -> TestResult {
 /// cycle that starts a script, and the silent alert, never a healthy read.
 #[test]
 fn a_run_directory_that_cannot_be_made_is_reported() -> TestResult {
-    let env = Env::new(&[])?;
+    let env = Env::new(&[CANARY])?;
     fs::write(env.config.inbox.join("script-runs"), "")?;
     let fake = Fake::new(&env, &EVERY.map(|s| (s, None)));
     for n in 0..10 {
@@ -484,7 +493,7 @@ fn an_old_selftest_state_is_reported_until_a_fresh_one_comes() -> TestResult {
     let old = json!({"ts": T0 - 90_000.0, "failures": [], "lines": []}).to_string();
     let unstamped = json!({"failures": []}).to_string();
     for state in [Some(old.as_str()), None, Some("{"), Some(&unstamped)] {
-        let env = Env::new(&[])?;
+        let env = Env::new(&[CANARY])?;
         let mut fake = Fake::new(&env, &[("runtime_selftest", Some(1))]);
         fake.selftest = false;
         if let Some(text) = state {
@@ -510,7 +519,7 @@ fn an_old_selftest_state_is_reported_until_a_fresh_one_comes() -> TestResult {
 /// comes from a poller that did not run (the machine slept) is none.
 #[test]
 fn a_selftest_failure_is_one_alert_and_a_pause_is_none() -> TestResult {
-    let env = Env::new(&[])?;
+    let env = Env::new(&[CANARY])?;
     let mut fake = Fake::new(&env, &[("runtime_selftest", Some(2))]);
     fake.selftest = false;
     for n in 0..8 {
@@ -518,7 +527,7 @@ fn a_selftest_failure_is_one_alert_and_a_pause_is_none() -> TestResult {
     }
     assert_eq!(open_keys(&env), ["exit:runtime selftest"]);
 
-    let env = Env::new(&[])?;
+    let env = Env::new(&[CANARY])?;
     let fake = Fake::new(&env, &[("runtime_selftest", Some(1))]);
     for at in [0.0, 300.0, 600.0, 40_000.0, 40_060.0] {
         once(&env, &env.config, &fake, at)?;
@@ -532,7 +541,7 @@ fn a_selftest_failure_is_one_alert_and_a_pause_is_none() -> TestResult {
 /// not count again.
 #[test]
 fn a_script_switched_off_clears_its_exit_alert() -> TestResult {
-    let env = Env::new(&[])?;
+    let env = Env::new(&[CANARY])?;
     let mut fake = Fake::new(&env, &[("task_progress", Some(2))]);
     fake.selftest = false;
     for n in 0..4 {
@@ -556,7 +565,7 @@ fn a_script_switched_off_clears_its_exit_alert() -> TestResult {
 #[test]
 fn a_broken_run_count_is_logged_and_restarts() -> TestResult {
     for broken in [json!("x"), json!({"scripts": {"task progress": 3}})] {
-        let env = Env::new(&[])?;
+        let env = Env::new(&[CANARY])?;
         let book = json!({"last": {}, "runs": broken});
         fs::write(clock_file(&env), book.to_string())?;
         let fake = Fake::new(&env, &[("task_progress", Some(2))]);
@@ -575,7 +584,7 @@ fn a_broken_run_count_is_logged_and_restarts() -> TestResult {
 /// `script_clocks:write` says so; once writable, the same result is counted.
 #[test]
 fn an_unsaved_exit_count_is_not_taken_as_saved() -> TestResult {
-    let env = Env::new(&[])?;
+    let env = Env::new(&[CANARY])?;
     let fake = Fake::new(&env, &[("task_progress", Some(2))]);
     for at in [0.0, 60.0, 120.0] {
         once(&env, &env.config, &fake, at)?;

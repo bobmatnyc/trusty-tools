@@ -17,10 +17,9 @@ thread_local! {
     static PAUSE: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
 }
 
-/// [`reading`] in a test build.
-pub(super) fn on_this_thread<T>(read: impl FnOnce() -> T) -> T {
+/// Count a stretch [`stretch`] opens in a test build.
+pub(super) fn count_stretch() {
     STRETCHES.set(STRETCHES.get() + 1);
-    this_thread().reading(read)
 }
 
 /// The clock [`reading`] uses on this thread.
@@ -85,6 +84,35 @@ fn only_a_long_stretch_that_is_still_running_ran_out() {
     }));
 }
 
+/// #13887: a disk, daemon or process read inside a stretch is off the clock;
+/// the stretch runs again when it ends, also by an unwind, and a stretch
+/// opened inside the read does not count.
+#[test]
+fn an_outside_read_pauses_the_stretch_and_an_unwind_resumes_it_13887() {
+    let clock = clock(LIMIT);
+    clock.reading(|| {
+        assert!(clock.ran_out(LIMIT), "the stretch runs");
+        clock.outside(|| {
+            assert!(!clock.ran_out(LIMIT), "a read pauses it");
+            clock.reading(|| assert!(!clock.ran_out(LIMIT), "nested text inside a read"));
+            assert!(!clock.ran_out(LIMIT));
+        });
+        assert!(clock.ran_out(LIMIT), "the stretch runs again");
+        let unwound = catch_unwind(AssertUnwindSafe(|| {
+            clock.outside(|| std::panic::resume_unwind(Box::new(())))
+        }));
+        assert!(unwound.is_err());
+        assert!(clock.ran_out(LIMIT), "an unwind ends the read");
+    });
+    assert!(!clock.ran_out(LIMIT), "the stretch ended");
+    // Time spent in the read is not text time.
+    let fresh = TextClock::new();
+    fresh.reading(|| {
+        fresh.outside(|| std::thread::sleep(LIMIT));
+        assert!(!fresh.ran_out(LIMIT), "the read's time is not counted");
+    });
+}
+
 #[test]
 fn nested_stretches_and_unwinds_end_the_stretch_once() {
     let clock = clock(LIMIT);
@@ -122,3 +150,313 @@ fn the_text_readers_are_on_the_clock() {
     let heredocs = || drop(split_heredoc_bodies("cat <<E\na\nE\n"));
     assert_eq!(stretches(&heredocs), 1, "the here-document operators");
 }
+
+/// No repository facts: every question is unanswered.
+pub(crate) struct NoGit;
+
+impl crate::commands::pm_guard_bash::GitProbe for NoGit {
+    fn default_branch(&self, _dir: &std::path::Path, _remote: &str) -> Option<String> {
+        None
+    }
+    fn current_branch(&self, _dir: &std::path::Path) -> Option<String> {
+        None
+    }
+    fn has_remote(&self, _dir: &std::path::Path, _name: &str) -> Option<bool> {
+        None
+    }
+    fn config(&self, _dir: &std::path::Path, _key: &str) -> Option<Vec<String>> {
+        None
+    }
+}
+
+/// A rule the guard runs on a Bash command, as a call on the command alone.
+pub(crate) type Rule<'a> = (&'static str, Box<dyn Fn(&str) + 'a>);
+
+/// #13887: the rules that read a Bash command's text, judged from a scratch
+/// directory with a scratch home. Each command is judged only, never run.
+pub(crate) struct Rules {
+    dir: tempfile::TempDir,
+}
+
+impl Rules {
+    pub(crate) fn new() -> Self {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join("home")).expect("mkdir home");
+        Self { dir }
+    }
+
+    fn cwd(&self) -> &std::path::Path {
+        self.dir.path()
+    }
+
+    fn payload(&self, command: &str) -> serde_json::Value {
+        serde_json::json!({ "session_id": "s-13887", "cwd": self.cwd().display().to_string(),
+                            "tool_name": "Bash", "tool_input": { "command": command } })
+    }
+
+    fn env(&self) -> crate::commands::pm_guard_trust_anchor::HookEnv {
+        crate::commands::pm_guard_trust_anchor::HookEnv {
+            home: Some(self.cwd().join("home")),
+            ..Default::default()
+        }
+    }
+
+    /// Every rule, by name.
+    pub(crate) fn each(&self) -> Vec<Rule<'_>> {
+        use crate::commands::pm_guard_architect_envfile::evaluate_secret_file_read_gated;
+        use crate::commands::pm_guard_bash::worktree_remove::live_root_removal::delete_refusal;
+        use crate::commands::pm_guard_bash::{
+            DispatchIdentity, deny_linked_worktree_head_move, deny_main_checkout_head_move,
+            evaluate_bash_command, evaluate_main_checkout_commit_command,
+            evaluate_main_checkout_destructive_command, evaluate_main_checkout_head_switch,
+            evaluate_read_only_dispatch_command, evaluate_secret_file_copy_command,
+            evaluate_worktree_add, evaluate_worktree_remove_command, extract_shell_edit_target,
+            unclassifiable_reason,
+        };
+        use crate::commands::pm_guard_cost::is_persistence_escape;
+        use crate::commands::pm_guard_floor::{ArchitectGate, Probes, evaluate_floors};
+        use crate::commands::pm_guard_write_boundary::evaluate_main_checkout_write;
+        use crate::commands::{pm_guard_build_lease, pm_guard_stale_copy, pm_guard_trust_anchor};
+        use trusty_mpm::core::config::MpmConfig;
+
+        const URL: &str = "http://127.0.0.1:9";
+        let cwd = self.cwd();
+        let floors = move |bypassed: bool| {
+            move |c: &str| {
+                let p = self.payload(c);
+                let gate = ArchitectGate::new(&p, self.env(), MpmConfig::default);
+                let probes = Probes {
+                    git: &NoGit,
+                    panes: &NoPanes,
+                };
+                drop(evaluate_floors(&p, cwd, &gate, &probes, bypassed));
+            }
+        };
+        let gated = move |rule: fn(&serde_json::Value, &ArchitectGate<'_>, &std::path::Path)| {
+            move |c: &str| {
+                let p = self.payload(c);
+                let gate = ArchitectGate::new(&p, self.env(), MpmConfig::default);
+                rule(&p, &gate, cwd);
+            }
+        };
+        let input = move |c: &str| self.payload(c)["tool_input"].clone();
+        fn run(future: std::pin::Pin<Box<dyn std::future::Future<Output = bool> + '_>>) {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime");
+            let _ = rt.block_on(future);
+        }
+        vec![
+            ("floors", Box::new(floors(false))),
+            ("floors, bypassed", Box::new(floors(true))),
+            (
+                "trust anchor",
+                Box::new(move |c: &str| {
+                    let p = self.payload(c);
+                    drop(pm_guard_trust_anchor::evaluate(
+                        &p,
+                        &self.env(),
+                        MpmConfig::default,
+                    ));
+                }),
+            ),
+            (
+                "secret read",
+                Box::new(gated(|p, gate, cwd| {
+                    drop(evaluate_secret_file_read_gated(
+                        "Bash",
+                        p.get("tool_input"),
+                        cwd,
+                        gate,
+                    ));
+                })),
+            ),
+            (
+                "head move",
+                Box::new(gated(|p, gate, cwd| {
+                    let c = p["tool_input"]["command"].as_str().unwrap_or_default();
+                    run(Box::pin(deny_main_checkout_head_move(
+                        URL,
+                        "s-13887",
+                        p,
+                        (c, cwd),
+                        gate,
+                    )));
+                })),
+            ),
+            (
+                "linked head move",
+                Box::new(gated(|p, gate, cwd| {
+                    let c = p["tool_input"]["command"].as_str().unwrap_or_default();
+                    run(Box::pin(deny_linked_worktree_head_move(
+                        URL,
+                        "s-13887",
+                        p,
+                        (c, cwd, false),
+                        gate,
+                    )));
+                })),
+            ),
+            (
+                "unclassifiable",
+                Box::new(|c: &str| drop(unclassifiable_reason(c))),
+            ),
+            (
+                "read-only dispatch",
+                Box::new(move |c: &str| {
+                    drop(evaluate_read_only_dispatch_command(c, &self.payload(c)));
+                }),
+            ),
+            (
+                "worktree add",
+                Box::new(move |c: &str| drop(evaluate_worktree_add(c, cwd))),
+            ),
+            (
+                "delete",
+                Box::new(move |c: &str| drop(delete_refusal(c, cwd, false))),
+            ),
+            (
+                "secret copy",
+                Box::new(move |c: &str| drop(evaluate_secret_file_copy_command(c, cwd))),
+            ),
+            (
+                "main checkout destructive",
+                Box::new(move |c: &str| drop(evaluate_main_checkout_destructive_command(c, cwd))),
+            ),
+            (
+                "head switch",
+                Box::new(move |c: &str| drop(evaluate_main_checkout_head_switch(c, cwd, true))),
+            ),
+            (
+                "commit",
+                Box::new(move |c: &str| drop(evaluate_main_checkout_commit_command(c, cwd))),
+            ),
+            (
+                "stale copy",
+                Box::new(move |c: &str| {
+                    drop(pm_guard_stale_copy::evaluate_stale_copy(
+                        "Bash",
+                        Some(&input(c)),
+                        cwd,
+                    ));
+                }),
+            ),
+            (
+                "worktree remove",
+                Box::new(move |c: &str| {
+                    let p = self.payload(c);
+                    let who = DispatchIdentity::from_payload(&p);
+                    drop(evaluate_worktree_remove_command(c, true, who, cwd));
+                }),
+            ),
+            (
+                "build lease",
+                Box::new(move |c: &str| {
+                    drop(pm_guard_build_lease::evaluate("Bash", Some(&input(c)), cwd));
+                }),
+            ),
+            (
+                "bash command",
+                Box::new(|c: &str| {
+                    let _ = evaluate_bash_command(c);
+                }),
+            ),
+            (
+                "edit target",
+                Box::new(|c: &str| drop(extract_shell_edit_target(c))),
+            ),
+            (
+                "write boundary",
+                Box::new(move |c: &str| {
+                    drop(evaluate_main_checkout_write("Bash", Some(&input(c)), cwd));
+                }),
+            ),
+            (
+                "persistence",
+                Box::new(move |c: &str| {
+                    let _ = is_persistence_escape("Bash", Some(&input(c)));
+                }),
+            ),
+        ]
+    }
+}
+
+/// #13887: commands of cheap text with a protected write at one end, and
+/// ordinary commands that reach the directory, git and copy rules.
+pub(crate) fn long_commands() -> Vec<String> {
+    let write = "echo x > ~/.trusty-mpm/config.toml\n"; // path-literal: allow (guard input)
+    let newlines = "\n".repeat(200);
+    let heredocs = "a <<E\nx\nE\n".repeat(20);
+    vec![
+        format!("a {newlines}{write}"),
+        format!("{write}{newlines}"),
+        format!("{heredocs}{write}"),
+        format!("{write}{heredocs}"),
+    ]
+}
+
+/// The commands the sweep judges: [`long_commands`] and ordinary ones.
+fn swept_commands() -> Vec<String> {
+    let mut commands = long_commands();
+    commands.extend(
+        [
+            "D=/tmp/p; O=$D/out; cd $D && env -C $D tee $O; git commit -am x; rm -rf build",
+            "cp .env /tmp/x; git worktree add /tmp/wt -b x && git worktree remove /tmp/wt",
+            "git merge main; git checkout main; git push --force origin main",
+            "bash -c 'cd /tmp && printf -v X %s y; echo $X > f' | tee out.md",
+            "tmux kill-server; tm fleet relaunch; sed -i s/a/b/ f.rs",
+        ]
+        .map(str::to_owned),
+    );
+    commands
+}
+
+/// #13887, #13861: every step of every rule's text work is on the clock, so a
+/// deadline anywhere in it finds a running stretch and refuses; a step inside
+/// a disk, daemon or process read would not be.
+#[test]
+fn every_step_of_every_rule_is_on_the_clock_13887() {
+    use std::rc::Rc;
+
+    /// Record at every step whether a stretch runs, while `on` holds.
+    fn watch(on: Rc<Cell<bool>>, seen: Rc<std::cell::RefCell<Vec<bool>>>) {
+        pause_at_next_step(move || {
+            if on.get() {
+                seen.borrow_mut()
+                    .push(this_thread().ran_out(Duration::ZERO));
+                watch(on, seen);
+            }
+        });
+    }
+    let rules = Rules::new();
+    let (mut off, mut stepless) = (Vec::new(), Vec::new());
+    for (name, rule) in rules.each() {
+        let mut steps = 0;
+        for (at, command) in swept_commands().iter().enumerate() {
+            let on = Rc::new(Cell::new(true));
+            let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+            watch(Rc::clone(&on), Rc::clone(&seen));
+            rule(command);
+            on.set(false);
+            let seen = seen.borrow();
+            steps += seen.len();
+            if let Some(step) = seen.iter().position(|counted| !counted) {
+                off.push(format!(
+                    "{name}: command {at}, step {step} of {}",
+                    seen.len()
+                ));
+            }
+        }
+        if steps == 0 {
+            stepless.push(name);
+        }
+    }
+    assert!(off.is_empty(), "steps off the clock: {off:#?}");
+    assert_eq!(stepless, NO_STEPS, "rules that took no step");
+}
+
+/// Rules that take no step on the swept commands: the read-only dispatch rule
+/// reads only a read-only agent's call, and the stale-copy rule only a project
+/// that configures it.
+const NO_STEPS: [&str; 2] = ["read-only dispatch", "stale copy"];

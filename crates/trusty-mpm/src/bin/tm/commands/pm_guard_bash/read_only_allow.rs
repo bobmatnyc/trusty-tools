@@ -76,6 +76,8 @@ pub(crate) fn evaluate_read_only_dispatch_command(
     command: &str,
     payload: &serde_json::Value,
 ) -> Option<String> {
+    // #13887: the rule's text work counts on the deadline's text clock.
+    let _text = crate::commands::pm_guard_text_clock::stretch();
     let agent = DispatchIdentity::from_payload(payload).agent_type?;
     if !READ_ONLY_DISPATCH_AGENTS.contains(&agent) {
         return None;

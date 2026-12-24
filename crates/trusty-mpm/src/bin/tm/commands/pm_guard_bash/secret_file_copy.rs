@@ -711,6 +711,8 @@ fn unplaceable_copy_deny_reason(word: &str) -> String {
 /// so the policy underneath stays testable without touching `std::env`.
 /// Test: see the module doc's test list.
 pub(crate) fn evaluate_secret_file_copy_command(command: &str, cwd: &Path) -> Option<String> {
+    // #13887: the rule's text work counts on the deadline's text clock.
+    let _text = crate::commands::pm_guard_text_clock::stretch();
     evaluate_secret_file_copy_command_in(command, cwd, &PathEnv::from_process())
 }
 

@@ -62,6 +62,11 @@ mod destructive_delete;
 // #7497: the disk-usage half of the worktree-add gate, beside the temp-root
 // half it shares a target resolver with.
 mod disk_usage;
+// #13887: the rules' disk and process reads, off the text clock.
+pub(crate) mod io_islands;
+// #13887: the `git worktree add` argv readers, moved out for the line cap.
+mod worktree_add_argv;
+use worktree_add_argv::{git_dash_c_override, worktree_add_target_token};
 // #8572: an agent's branch switch in a dirty main checkout.
 mod head_switch;
 mod heredoc;
@@ -352,6 +357,8 @@ fn unclassifiable_at(command: &str, depth: usize) -> Option<&'static str> {
 /// Test: `evaluate_bash_command_denies_*`, `evaluate_bash_command_allows_*`,
 /// `evaluate_bash_command_denies_composition_*`.
 pub(crate) fn evaluate_bash_command(command: &str) -> Option<&'static str> {
+    // #13887: the rule's text work counts on the deadline's text clock.
+    let _text = crate::commands::pm_guard_text_clock::stretch();
     evaluate_bash_command_inner(command, Walk::new(&std::cell::Cell::new(0)))
 }
 
@@ -631,6 +638,8 @@ fn classify_bash_segment(segment: &str, walk: Walk<'_>) -> Option<&'static str> 
 /// on.
 /// Test: `extract_shell_edit_target_*`.
 pub(crate) fn extract_shell_edit_target(command: &str) -> Option<String> {
+    // #13887: the rule's text work counts on the deadline's text clock.
+    let _text = crate::commands::pm_guard_text_clock::stretch();
     for segment in split_shell_segments(command) {
         let trimmed = segment.trim();
         if trimmed.is_empty() {
@@ -863,13 +872,6 @@ const WORKTREE_TMP_DENYLIST_ROOTS: &[&str] = &[
     "/private/var/folders",
 ];
 
-/// `git worktree add`'s own flags that consume a following argv token.
-///
-/// Why: needed so [`worktree_add_target_token`] can skip past `-b <branch>` /
-/// `-B <branch>` / `--reason <text>` (used with `--lock`) without mistaking
-/// the flag's value for the target path.
-const WORKTREE_ADD_FLAGS_WITH_ARG: &[&str] = &["-b", "-B", "--reason"];
-
 /// Detect a `git worktree add` call whose target resolves under a denylisted
 /// temp root, regardless of who dispatches the `Bash` call.
 ///
@@ -964,6 +966,8 @@ pub(crate) fn evaluate_worktree_add_command(command: &str, cwd: &Path) -> Option
 /// Test: `evaluate_worktree_add_command_*` for the first rule, `disk_usage`'s
 /// own tests for the second, and `tests/tm_hook_pm_guard.rs` for both end to end.
 pub(crate) fn evaluate_worktree_add(command: &str, cwd: &Path) -> Option<String> {
+    // #13887: the rule's text work counts on the deadline's text clock.
+    let _text = crate::commands::pm_guard_text_clock::stretch();
     evaluate_worktree_add_command(command, cwd)
         .map(str::to_string)
         .or_else(|| disk_usage::evaluate_worktree_add_disk_usage(command, cwd))
@@ -1044,59 +1048,6 @@ fn worktree_add_targets_in(command: &str, cwd: &Path, env: &PathEnv) -> Vec<Path
         targets.push(resolve_target_path(&target, &base, env));
     }
     targets
-}
-
-/// The `-C <path>` value preceding a resolved `worktree` subcommand token, if
-/// any — git's own global working-directory override.
-///
-/// Why: `git -C /tmp worktree add wt-foo` changes git's effective working
-/// directory for the whole invocation exactly as a preceding `cd /tmp &&`
-/// would, so it must feed the same resolution base as
-/// [`evaluate_worktree_add_command`]'s `cd`-tracking. Scoped to `argv[..worktree_idx]`
-/// so a `-C` appearing after `worktree` (not valid git syntax, but shlex would
-/// still tokenize it) is never mistaken for the global option.
-/// What: the last `-C <value>` pair found before `worktree_idx` (real git
-/// applies multiple `-C` flags cumulatively/relative to each other — this
-/// collapses to "last wins", a documented simplification; see the residual
-/// bypass list on [`evaluate_worktree_add_command`]).
-fn git_dash_c_override(argv: &[String], worktree_idx: usize) -> Option<&str> {
-    let mut i = 0;
-    let mut last = None;
-    while i < worktree_idx {
-        if argv[i] == "-C" && i + 1 < worktree_idx {
-            last = Some(argv[i + 1].as_str());
-            i += 2;
-            continue;
-        }
-        i += 1;
-    }
-    last
-}
-
-/// The target-path token of a `git worktree add …` argv tail (everything
-/// after the `add` token), skipping flags and their values.
-///
-/// Why: `git worktree add [-f] [--detach] [--checkout] [--lock [--reason
-/// <text>]] [--orphan] [(-b | -B) <branch>] <path> [<commit-ish>]` — the path
-/// is the first non-flag positional, but `-b`/`-B`/`--reason` each consume a
-/// following token that must not be mistaken for it.
-/// What: walks `tail`, skipping [`WORKTREE_ADD_FLAGS_WITH_ARG`] pairs and any
-/// other `-`-prefixed flag, returning the first remaining token.
-fn worktree_add_target_token(tail: &[String]) -> Option<String> {
-    let mut i = 0;
-    while i < tail.len() {
-        let tok = &tail[i];
-        if WORKTREE_ADD_FLAGS_WITH_ARG.contains(&tok.as_str()) {
-            i += 2;
-            continue;
-        }
-        if tok.starts_with('-') {
-            i += 1;
-            continue;
-        }
-        return Some(tok.clone());
-    }
-    None
 }
 
 /// Whether `path` lexically starts with one of [`WORKTREE_TMP_DENYLIST_ROOTS`].

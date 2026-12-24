@@ -75,6 +75,8 @@ pub(super) struct Kinds {
     late: bool,
     /// Its first assignment appends, so it starts with an inherited value.
     pub(super) append_first: bool,
+    /// #13941: the command holds text zsh may run as glob-qualifier code.
+    qualifier: bool,
 }
 
 /// Why a destination cannot be resolved; the text completes "`<token>` …".
@@ -96,6 +98,8 @@ enum Unresolved {
     Appended,
     /// #13068: `~` after the command binds `HOME`.
     HomeBound,
+    /// #13941: the command holds text zsh may run as glob-qualifier code.
+    QualifierCode,
 }
 
 impl Unresolved {
@@ -118,6 +122,11 @@ impl Unresolved {
                  `unset` or `${HOME:=…}`), so the guard models no value for it"
             }
             Self::Appended => "is first assigned with `+=` in this command",
+            Self::QualifierCode => {
+                "may be changed by zsh glob-qualifier code: the command holds `(#q`, or a `(` \
+                 whose text before the next `)` holds an `e`, `+` or `$` followed by more text \
+                 (`*(e:'D=x':)`, `*(+f)`, `*($q)`), quoted or not"
+            }
             Self::Unbraced => {
                 "is not assigned in this command; to end a shorter name before more letters, \
                  brace it (`\"${S}_bak\"`, not `\"$S\"_bak`)"
@@ -141,6 +150,16 @@ impl Assigned {
     /// Record a literal source for `name`.
     pub(super) fn mark_literal(&mut self, name: &str) {
         self.kind(name).literal = true;
+    }
+
+    /// #13887: record an input source (`printf -vNAME`) for `name`.
+    pub(super) fn mark_input(&mut self, name: &str) {
+        self.kind(name).input = true;
+    }
+
+    /// #13941: record that glob-qualifier code may change `name`.
+    pub(super) fn mark_qualifier(&mut self, name: &str) {
+        self.kind(name).qualifier = true;
     }
 
     /// Record a value the guard cannot read for `name`.
@@ -405,7 +424,10 @@ impl Assigned {
 
     /// Why a name with these sources has a value the guard does not read.
     fn unread_source(&self, kinds: Kinds) -> Option<Unresolved> {
-        if kinds.input {
+        // #13941: qualifier code may reassign any name, a `mktemp` one too.
+        if kinds.qualifier {
+            Some(Unresolved::QualifierCode)
+        } else if kinds.input {
             Some(Unresolved::Input)
         } else if kinds.late {
             // #13020: before its first assignment the name is inherited.
@@ -649,6 +671,7 @@ pub(crate) fn opaque_dest(command: &str) -> Option<String> {
             let what = format!("`{token}` in `{word}`");
             return Some(match why {
                 Unresolved::Appended => reason(&what, &append::why(&token)),
+                Unresolved::QualifierCode => qualifier_reason(&what),
                 why => reason(&what, why.why()),
             });
         }
@@ -662,6 +685,19 @@ pub(crate) fn opaque_dest(command: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// #13941: the refusal for a destination qualifier code may change, with the
+/// rephrasings that pass.
+fn qualifier_reason(what: &str) -> String {
+    format!(
+        "Write denied (#13941): the guard cannot rule out that this write's destination names a \
+         protected file: {what} {}. To pass, rephrase so no such text is on the command line: \
+         put a regex like `(e|es|ed)` in a file and read it with `grep -f FILE`, or in a quoted \
+         here-document; run that part as a separate command; or write to the literal absolute \
+         path.",
+        Unresolved::QualifierCode.why()
+    )
 }
 
 /// The #12322 refusal text: what the guard could not resolve, and the two

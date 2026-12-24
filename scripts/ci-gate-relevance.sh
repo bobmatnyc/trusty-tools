@@ -26,6 +26,10 @@
 #                     check_sled_v1_gateway.sh and check_sled_pinned_tarballs.sh,
 #                     and the docker/cloudtest files B4 reads (#11156: tailscaled
 #                     isolation, DOC-90 IN-7; the launch rule, DOC-90 §12)
+#     install-sh      install.sh, tests/test-install-*, the runner
+#                     scripts/check_install_sh_tests.sh, and
+#                     docs/reference/release-workflow.md, which
+#                     test-install-fda-note.sh reads (#13997)
 #   Every mode: this script and .github/workflows/ci.yml, the workflow that
 #   hosts the gates — a change to either must exercise the jobs it governs.
 #   The file status is ignored: a DELETE can strand an allowlist or manifest
@@ -43,7 +47,7 @@
 #
 # Output: `true` or `false` on stdout. When $GITHUB_OUTPUT is set, also
 #   `<mode>_relevant=<verdict>` with `-` mapped to `_` (teardown_guard_relevant,
-#   tmux_targets_relevant, sled_static_relevant).
+#   tmux_targets_relevant, sled_static_relevant, install_sh_relevant).
 #
 # Test: scripts/ci-gate-selftest.sh (`ci-gate-relevance:` cases).
 
@@ -99,6 +103,12 @@ is_relevant() {
         docker/cloudtest/tarballs.pin | docker/cloudtest/pinned-tarballs.sh) return 0 ;;
       esac
       ;;
+    install-sh)
+      case "$p" in
+        install.sh | tests/test-install-?*) return 0 ;;
+        scripts/check_install_sh_tests.sh | docs/reference/release-workflow.md) return 0 ;;
+      esac
+      ;;
   esac
   return 1
 }
@@ -129,9 +139,9 @@ changed_paths() {
 main() {
   local mode="${1:-}"
   case "$mode" in
-    teardown-guard | tmux-targets | sled-static) ;;
+    teardown-guard | tmux-targets | sled-static | install-sh) ;;
     *)
-      echo "ci-gate-relevance: usage: $0 <teardown-guard|tmux-targets|sled-static> [< changed-paths]" >&2
+      echo "ci-gate-relevance: usage: $0 <teardown-guard|tmux-targets|sled-static|install-sh> [< changed-paths]" >&2
       return 2
       ;;
   esac
