@@ -310,21 +310,39 @@ async fn a_restore_parked_at_boot_runs_the_schema_chain_before_it_serves() {
     );
 }
 
+/// Create the corpus at `root` with an M006 plan marker that does not parse.
+///
+/// What: written with redb itself, since the marker's writer is private to the
+/// library; the names are those of `META_TABLE` and `META_KEY_M006_PLAN`.
+fn plant_unreadable_plan(root: &std::path::Path) {
+    const META: redb::TableDefinition<&str, &[u8]> = redb::TableDefinition::new("_meta");
+    let dir = root.join(".trusty-search");
+    std::fs::create_dir_all(&dir).expect("setup: storage directory");
+    let db = redb::Database::create(dir.join("index.redb")).expect("setup: create the corpus");
+    let txn = db.begin_write().expect("setup: write txn");
+    {
+        let mut meta = txn.open_table(META).expect("setup: _meta");
+        meta.insert("m006_plan", b"not json".as_slice())
+            .expect("setup: plant the plan");
+    }
+    txn.commit().expect("setup: commit");
+}
+
 /// A parked boot restore whose chain fails registers the index as faulted.
 ///
 /// Why (#13752): the boot rule (#7979) keeps a failed index serving at its old
 /// schema and reports `migration_error`; the parked restore must follow it and
 /// never serve the index as if migrated. Against the pre-fix code no chain
 /// runs, so no fault is recorded.
-/// What: parks the boot restore of a schema-5 index whose M006 candidate file
-/// is a directory, so M006 cannot read it and fails. Asserts the registered
-/// index holds a migration fault (status `degraded`) and is still at schema 5.
+/// What: parks the boot restore of a schema-5 index holding an unreadable M006
+/// plan marker, so M006 refuses to run. Asserts the registered index holds a
+/// migration fault (status `degraded`) and is still at schema 5.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]
 async fn a_parked_restore_whose_chain_fails_registers_with_migration_error() {
     let (_dir, root) = canonical_root("ts-13752-boot-fail-");
-    std::fs::create_dir_all(root.join(SEEDED_FILE)).expect("setup: a directory where the file was");
+    plant_unreadable_plan(&root);
     let entry = colocated_entry("boot-park-13752-fail", root);
     let id = IndexId::new(entry.id.clone());
     let embedder: Arc<dyn Embedder> = Arc::new(TestEmbedder);

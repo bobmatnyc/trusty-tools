@@ -291,11 +291,11 @@ async fn a_cancelled_chain_registers_nothing_and_the_next_load_finishes_it() {
 /// Why (#13752): the boot rule (#7979) keeps a failed index serving at its old
 /// schema and reports `migration_error`; the lazy path must follow it and never
 /// serve the index as if migrated.
-/// What: parks a schema-5 index whose M006 candidate file is a directory, so
-/// M006 cannot read it and fails. The resolve registers the index at schema 5
-/// with `migration_error` set, status `degraded`, and the permit free. Once
-/// the directory is gone, a park and a second resolve reach the current
-/// schema with the fault cleared.
+/// What: parks a schema-5 index holding an unreadable M006 plan marker, so
+/// M006 refuses to run. The resolve registers the index at schema 5 with
+/// `migration_error` set, status `degraded`, and the permit free. Once the
+/// marker is gone, a park and a second resolve reach the current schema with
+/// the fault cleared.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::parallel]
@@ -304,10 +304,19 @@ async fn a_failed_chain_reports_migration_error_and_the_next_load_finishes_it() 
     let (_dir, root) = super::test_support::allowlisted_index_root("ts-13752-fail-");
     let name = "lazy-chain-13752-fail";
     let id = IndexId::new(name.to_string());
-    let unreadable = root.join(SEEDED_FILE);
-    std::fs::create_dir_all(&unreadable).expect("setup: a directory where the file was");
     let entry = seeded_entry(name, root);
     park_at_schema_5(&state, &entry).await;
+    {
+        let embedder = state.current_embedder().await.expect("mock embedder");
+        let indexer = build_indexer_from_entry(&entry, &embedder)
+            .await
+            .expect("reopen the parked corpus");
+        indexer
+            .corpus_store()
+            .expect("corpus")
+            .write_m006_plan_sync(b"not json")
+            .expect("setup: plant an unreadable plan");
+    }
 
     let handle = resolve_or_load_index(&state, &id)
         .await
@@ -328,9 +337,16 @@ async fn a_failed_chain_reports_migration_error_and_the_next_load_finishes_it() 
         1,
         "a failed chain leaves the permit free"
     );
+    handle
+        .indexer
+        .read()
+        .await
+        .corpus_store()
+        .expect("corpus")
+        .clear_m006_plan_sync()
+        .expect("remove the unreadable plan");
     drop(handle);
 
-    std::fs::remove_dir(&unreadable).expect("remove the directory");
     park(&state, &entry).await;
     let handle = resolve_or_load_index(&state, &id)
         .await
