@@ -76,6 +76,13 @@ assert_eq "sled: B4 tarball test (#11156)"      "true"  "$(rel sled-static 'scri
 assert_eq "sled: cloudtest Dockerfile (B4 reads)" "true" "$(rel sled-static 'docker/cloudtest/Dockerfile')"
 assert_eq "sled: cloudtest entrypoint is not read" "false" "$(rel sled-static 'docker/cloudtest/entrypoint.sh')"
 assert_eq "sled: docs only"                     "false" "$(rel sled-static 'docs/a.md')"
+assert_eq "install-sh: install.sh (#13997)"     "true"  "$(rel install-sh 'install.sh')"
+assert_eq "install-sh: an install test"         "true"  "$(rel install-sh 'tests/test-install-path.sh')"
+assert_eq "install-sh: its runner"              "true"  "$(rel install-sh 'scripts/check_install_sh_tests.sh')"
+assert_eq "install-sh: the doc fda-note reads"  "true"  "$(rel install-sh 'docs/reference/release-workflow.md')"
+assert_eq "install-sh: the hosting workflow"    "true"  "$(rel install-sh '.github/workflows/ci.yml')"
+assert_eq "install-sh: another test"            "false" "$(rel install-sh 'tests/test-other.sh')"
+assert_eq "install-sh: a nested install.sh"     "false" "$(rel install-sh 'crates/x/install.sh')"
 assert_eq "C-quoted path (fail closed)"         "true"  "$(rel teardown-guard '"crates/caf\303\251.rs"')"
 assert_eq "empty change set (fail closed)"      "true"  "$(rel tmux-targets '')"
 assert_eq "no usable base (fail closed)" "true" \
@@ -196,8 +203,21 @@ assert_eq "tmux-exact-targets skips only on an explicit false" "1" \
   "$(grep -cF "if: \${{ !cancelled() && needs.changes.outputs.tmux_targets_relevant != 'false' }}" "$ci")"
 assert_eq "sled-static skips only on an explicit false" "1" \
   "$(grep -cF "if: \${{ !cancelled() && needs.changes.outputs.sled_static_relevant != 'false' }}" "$ci")"
-assert_eq "changes exports all three relevance outputs" "3" \
-  "$(grep -cE '^      (teardown_guard|tmux_targets|sled_static)_relevant: \$\{\{ steps\.detect-shell-gates\.outputs\.' "$ci")"
+assert_eq "install-sh-tests skips only on an explicit false" "1" \
+  "$(grep -cF "if: \${{ !cancelled() && needs.changes.outputs.install_sh_relevant != 'false' }}" "$ci")"
+assert_eq "changes exports all four relevance outputs" "4" \
+  "$(grep -cE '^      (teardown_guard|tmux_targets|sled_static|install_sh)_relevant: \$\{\{ steps\.detect-shell-gates\.outputs\.' "$ci")"
+# #13997: the job must run the real suite and the mutation selftest.
+ish_job="$(sed -n '/^  install-sh-tests:$/,/^  # /p' "$ci")"
+assert_eq "install-sh-tests runs the runner" "1" \
+  "$(printf '%s\n' "$ish_job" | grep -c '^        run: \./scripts/check_install_sh_tests\.sh$')"
+assert_eq "install-sh-tests runs the mutation selftest" "1" \
+  "$(printf '%s\n' "$ish_job" | grep -c '^        run: \./scripts/check_install_sh_tests\.sh --selftest$')"
+assert_eq "install-sh-tests skipped, classifier said true" "1" \
+  "$(verdict install-sh-tests=skipped out:install_sh_relevant=true)"
+assert_eq "install-sh-tests skipped, classifier said false" "0" \
+  "$(verdict install-sh-tests=skipped out:install_sh_relevant=false)"
+assert_eq "install-sh-tests failed" "1" "$(verdict install-sh-tests=failure)"
 # Owner ruling 2026-09-27: trusty-common is tested by its coverage lanes and
 # nowhere else, so no single `-p trusty-common` run can pass for the crate.
 lanes_job="$(sed -n '/^  trusty-common-lanes:$/,/^  # ----/p' "$ci")"

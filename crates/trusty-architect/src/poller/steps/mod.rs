@@ -41,4 +41,6 @@ mod script_clocks;
 mod script_exits;
 // df-T7i P1b: the prototype's run_* scripts, started on its cadence.
 pub mod scripts;
+// #13850: the Rust runtime self-test the script steps start, and its canary root.
+pub mod selftest_step;
 pub mod usage;

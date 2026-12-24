@@ -90,8 +90,9 @@ impl LlmProvider for PerCallLlm {
             input_tokens: 10,
             output_tokens: 5,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -111,8 +112,9 @@ impl LlmProvider for RecordingLlm {
             input_tokens: 10,
             output_tokens: 5,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -176,6 +178,7 @@ fn ctx<'a>(
         voice_config: voice,
         coverage_enabled: false,
         reviewer_caps: &NO_CAPS,
+        reasoning: None,
     }
 }
 
@@ -514,6 +517,7 @@ async fn map_per_file_request_carries_the_per_model_cap() {
         let llm: Arc<dyn LlmProvider> = recorder.clone();
         let c = MapContext {
             reviewer_caps: caps,
+            reasoning: None,
             ..ctx(&pm, &context, &voice)
         };
         let _ = run_map_stage(&units, &llm, &c, 2).await;

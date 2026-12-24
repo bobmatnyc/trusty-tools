@@ -331,6 +331,13 @@ class ThreadStore:
             self._save(item)
             return self._summary(item)
 
+    def record_architect_receipt(self, tid: str, turn_id: str, mid: str) -> None:
+        """Keep the delivery receipt across disconnects and restarts, scoped to its original thread."""
+        with self._lock:
+            item = self._copy(tid)
+            _turn(item, turn_id).update(architect_receipt=mid, architect_thread=tid)
+            self._save(item)
+
     def finish_turn(self, tid: Any, turn_id: str, reply: str, name: Optional[str],
                     state: str = "done", **extra: Any) -> None:
         """Store a reply and, when it carried one, the model's name; a reply without one keeps the name.

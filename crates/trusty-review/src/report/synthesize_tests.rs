@@ -56,8 +56,9 @@ impl LlmProvider for FixedLlm {
             input_tokens: 100,
             output_tokens: 80,
             latency_ms: 5,
-            cost_usd: 0.0001,
+            cost_usd: Some(0.0001),
             finish_reason: self.finish_reason.clone(),
+            ..Default::default()
         })
     }
 }
@@ -132,8 +133,9 @@ impl LlmProvider for QueuedLlm {
             input_tokens: 10,
             output_tokens: 10,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason,
+            ..Default::default()
         })
     }
 }
@@ -2091,8 +2093,9 @@ impl LlmProvider for CeilingLlm {
             input_tokens: 4000,
             output_tokens: needed.min(req.max_tokens),
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             finish_reason: Some(if truncated { "length" } else { "stop" }.to_string()),
+            ..Default::default()
         })
     }
 }

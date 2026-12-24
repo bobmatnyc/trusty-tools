@@ -7,6 +7,7 @@
 //! What: [`PresenceConfig::request_ttl`] is the configured TTL, clamped to
 //! 1 minute .. `presence_request::MAX_TTL`; a clamp is logged. `rp_id` and
 //! `rp_origin` feed `presence_webauthn::WebauthnVerifier::from_config`.
+//! `computer_grants` (#13963, default false) gates the `computer_grant` kind.
 //! Test: `the_request_ttl_defaults_to_five_minutes_and_is_clamped_8878`.
 
 use std::time::Duration;
@@ -28,6 +29,9 @@ pub struct PresenceConfig {
     pub rp_id: Option<String>,
     /// The one origin approvals may come from, `https://<rp_id>`; no default.
     pub rp_origin: Option<String>,
+    /// #13963: allow `computer_grant` requests; off until #13185 closes,
+    /// and only with an `https://` `rp_origin` (`presence_computer::computer_gate`).
+    pub computer_grants: bool,
 }
 
 impl Default for PresenceConfig {
@@ -36,6 +40,7 @@ impl Default for PresenceConfig {
             request_ttl_minutes: DEFAULT_REQUEST_TTL_MINUTES,
             rp_id: None,
             rp_origin: None,
+            computer_grants: false,
         }
     }
 }

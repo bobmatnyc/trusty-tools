@@ -13,6 +13,8 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use crate::commands::pm_guard_text_clock::outside;
+
 /// Symlink hops followed through a dangling link before giving up.
 const MAX_LINK_HOPS: usize = 40;
 
@@ -22,7 +24,10 @@ pub(crate) type FileId = (u64, u64);
 #[cfg(unix)]
 pub(crate) fn file_id(path: &Path) -> Option<FileId> {
     use std::os::unix::fs::MetadataExt;
-    std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
+    // #13887: a disk read, off the text clock.
+    outside(|| std::fs::metadata(path))
+        .ok()
+        .map(|m| (m.dev(), m.ino()))
 }
 
 #[cfg(not(unix))]
@@ -268,12 +273,14 @@ fn resolve_hops(path: &Path, hops: usize) -> Resolved {
     crate::commands::pm_guard_work_budget::spend(
         crate::commands::pm_guard_work_budget::RESOLVE + path.as_os_str().len(),
     );
-    if let Ok(canonical) = std::fs::canonicalize(path) {
+    // #13887: each lookup is a disk read, off the text clock.
+    if let Ok(canonical) = outside(|| std::fs::canonicalize(path)) {
         return Resolved::Path(canonical);
     }
-    match std::fs::symlink_metadata(path) {
+    match outside(|| std::fs::symlink_metadata(path)) {
         Ok(meta) if meta.file_type().is_symlink() && hops > 0 => {
-            let (Ok(dest), Some(parent)) = (std::fs::read_link(path), path.parent()) else {
+            let link = outside(|| std::fs::read_link(path));
+            let (Ok(dest), Some(parent)) = (link, path.parent()) else {
                 return Resolved::Unresolvable;
             };
             resolve_hops(&parent.join(dest), hops - 1)

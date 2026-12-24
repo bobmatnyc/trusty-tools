@@ -14,6 +14,11 @@
 //! handler does not serve (#12302): the `Host` guard (the console's listener
 //! checks it) and the SSE stream (not served). Each is held to the golden of
 //! the request it now answers as.
+//!
+//! #14001: every write here needs an allowed `Origin`, where the Python
+//! checked one only when sent. The write cases that sent none now send
+//! `http://127.0.0.1:{port}`, which the Python admits with the same answer;
+//! the no-Origin refusals are in `tests/dashboard_origin_required.rs`.
 
 mod golden_source;
 

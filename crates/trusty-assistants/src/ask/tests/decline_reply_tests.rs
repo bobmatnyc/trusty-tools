@@ -20,6 +20,7 @@ use crate::handoff::approvals::{Approvals, Proposal, propose};
 async fn proposed(home: &AssistantHome, key: &str) {
     propose(
         home,
+        None,
         Target::Architect,
         Some(key),
         "Export my drafts to HTML.",

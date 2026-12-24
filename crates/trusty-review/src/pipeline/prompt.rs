@@ -513,6 +513,7 @@ fn build_review_prompt_inner(
         temperature: REVIEWER_TEMPERATURE,
         max_tokens: max_tokens_for_model(reviewer_model),
         response_schema: Some(review_response_schema()),
+        reasoning: None,
     }
 }
 

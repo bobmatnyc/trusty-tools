@@ -401,9 +401,11 @@ pub(super) fn host_off_alert<T: Tmux + ?Sized>(
 /// failed (#13834); each failed start is already a log line.
 /// `exit:<script>`, `silent:<script>` and `stale:runtime selftest` for runs
 /// that started and then failed, gave no result, or left the selftest's state
-/// unchanged (#13847).
+/// unchanged (#13847). `selftest:not-configured` while the self-test has no
+/// usable canary root and is not switched off (#13850).
 ///
 /// Test: `unwritable_clocks_start_no_timed_script_and_alert`,
+/// `an_unusable_canary_root_is_an_open_alert_until_it_is_fixed`,
 /// `an_unsaved_release_raises_the_write_alert`,
 /// `a_third_failed_start_alerts_until_the_script_starts`,
 /// `the_loop_alerts_on_the_third_failed_start`,
@@ -431,6 +433,12 @@ pub(super) fn script_clocks_alert<T: Tmux + ?Sized>(
     // #13847: one that starts and then fails is as dead.
     for (fp, detail) in steps.run_faults() {
         found.push(alert("script_clocks", &fp, &detail, sup, "", now));
+    }
+    // #13850: a self-test that cannot start is off without a word.
+    if let Some(why) = steps.selftest_unconfigured() {
+        let detail = format!("the runtime selftest does not start: {why}");
+        let fp = "selftest:not-configured";
+        found.push(alert("script_clocks", fp, &detail, sup, "", now));
     }
     found
 }

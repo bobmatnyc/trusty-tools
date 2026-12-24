@@ -518,6 +518,7 @@ pub(super) fn build_synthesis_prompt(
         temperature: SYNTHESIS_TEMPERATURE,
         max_tokens: tier.budget(budget),
         response_schema: Some(schema),
+        reasoning: None,
     }
 }
 

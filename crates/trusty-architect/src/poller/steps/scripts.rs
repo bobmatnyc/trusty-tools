@@ -10,9 +10,11 @@
 //! with `SHARE_SYNC_POLL=off`) and `questions_rc.py` (300 s), logging their
 //! first output lines; then, detached, `task_ingest.py --sweep`,
 //! `task_progress.py` and `il_dashboard_sync.py` every 60 s (the
-//! `--pm-sweep` flag every 300 s), and `track_gh.py` and
-//! `runtime_selftest.py` every 300 s, each off with its variable set to `off`
-//! (`TASK_SWEEP`, `TASK_PROGRESS`, `IL_DASH_SYNC`, `TRACK_GH`,
+//! `--pm-sweep` flag every 300 s), `track_gh.py` every 300 s, and #13850 the
+//! Rust `trusty-architect-il-jobs runtime-selftest --canary-root DIR` every
+//! 300 s in the Architect root, only with a canary root configured (else one
+//! log line, once; see `selftest_step`). Each is off with its variable set to
+//! `off` (`TASK_SWEEP`, `TASK_PROGRESS`, `IL_DASH_SYNC`, `TRACK_GH`,
 //! `RUNTIME_SELFTEST`). GitHub is read only by `track_gh.py`, on that fixed
 //! timer: no webhook, no listener. A failure is one `ERROR` log line and
 //! never stops the cycle. #13847: a detached script's exit status and stderr
@@ -21,7 +23,8 @@
 //! [`ScriptSteps::run`]). `dashboard_updates.ingest` is an in-process call to
 //! the dashboard store and is not started here.
 //! Test: `script_steps_follow_the_prototype_cadence`,
-//! `script_steps_honour_off_switches`, `a_failing_script_is_a_log_line`.
+//! `script_steps_honour_off_switches`, `a_failing_script_is_a_log_line`,
+//! `the_selftest_step_starts_the_rust_binary_with_the_canary_root`.
 
 use std::fs::OpenOptions;
 use std::io;
@@ -33,6 +36,7 @@ use std::time::Duration;
 use super::script_clocks::ScriptClocks;
 pub use super::script_exits::RunFiles;
 use super::script_exits::{SELFTEST, prepare, read_status, recorded, selftest_stamp};
+use super::selftest_step;
 use crate::classify::Alert;
 use crate::poller::Config;
 use crate::poller::host_steps::HostSteps;
@@ -123,37 +127,45 @@ fn command(argv: &[String]) -> io::Result<Command> {
     Ok(cmd)
 }
 
+/// [`Subprocess::spawn_detached`], in `cwd` when one is given (#13850).
+fn detached(argv: &[String], log: Option<&Path>, cwd: Option<&Path>) -> io::Result<u32> {
+    use std::os::unix::process::CommandExt;
+    let mut cmd = command(argv)?;
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
+    let (out, err) = match log {
+        Some(p) => {
+            let f = OpenOptions::new().create(true).append(true).open(p)?;
+            (Stdio::from(f.try_clone()?), Stdio::from(f))
+        }
+        None => (Stdio::null(), Stdio::null()),
+    };
+    // The prototype's start_new_session=True: no terminal signal reaches it.
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(out)
+        .stderr(err)
+        .process_group(0)
+        .spawn()?;
+    let pid = child.id();
+    // #13847: the loop lives on, so a child nobody waits for stays a
+    // zombie. The thread ends with the child, or with this process, and
+    // launchd or init then reaps the child.
+    let reaper = std::thread::Builder::new().name("reap-script".to_owned());
+    if let Err(e) = reaper.spawn(move || child.wait()) {
+        tracing::warn!(error = %e, pid, "no thread to reap a detached child");
+    }
+    Ok(pid)
+}
+
 impl Subprocess for SystemSubprocess {
     fn spawn_detached(&self, argv: &[String], log: Option<&Path>) -> io::Result<u32> {
-        use std::os::unix::process::CommandExt;
-        let mut cmd = command(argv)?;
-        let (out, err) = match log {
-            Some(p) => {
-                let f = OpenOptions::new().create(true).append(true).open(p)?;
-                (Stdio::from(f.try_clone()?), Stdio::from(f))
-            }
-            None => (Stdio::null(), Stdio::null()),
-        };
-        // The prototype's start_new_session=True: no terminal signal reaches it.
-        let mut child = cmd
-            .stdin(Stdio::null())
-            .stdout(out)
-            .stderr(err)
-            .process_group(0)
-            .spawn()?;
-        let pid = child.id();
-        // #13847: the loop lives on, so a child nobody waits for stays a
-        // zombie. The thread ends with the child, or with this process, and
-        // launchd or init then reaps the child.
-        let reaper = std::thread::Builder::new().name("reap-script".to_owned());
-        if let Err(e) = reaper.spawn(move || child.wait()) {
-            tracing::warn!(error = %e, pid, "no thread to reap a detached child");
-        }
-        Ok(pid)
+        detached(argv, log, None)
     }
 
     fn spawn_recorded(&self, argv: &[String], files: &RunFiles) -> io::Result<u32> {
-        self.spawn_detached(&recorded(argv, files)?, None)
+        detached(&recorded(argv, files)?, None, files.cwd.as_deref())
     }
 
     fn output(&self, argv: &[String], timeout: Duration) -> io::Result<ChildOutput> {
@@ -167,10 +179,21 @@ impl Subprocess for SystemSubprocess {
     }
 }
 
+/// What a timed step starts (#13850).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Program {
+    /// A prototype script in `<root>/scripts`, run by the interpreter.
+    Script(&'static str),
+    /// The Rust self-test; see `selftest_step`.
+    Selftest,
+}
+
 /// One detached script and its cadence.
 struct Detached {
     name: &'static str,
-    script: &'static str,
+    program: Program,
+    /// The name of its run files.
+    stem: &'static str,
     args: &'static [&'static str],
     every: f64,
     off: &'static str,
@@ -178,17 +201,11 @@ struct Detached {
     findings: Option<i32>,
 }
 
-impl Detached {
-    /// The script's file name without `.py`: the stem of its run files.
-    fn stem(&self) -> &'static str {
-        self.script.trim_end_matches(".py")
-    }
-}
-
 static DETACHED: [Detached; 5] = [
     Detached {
         name: "task sweep",
-        script: "task_ingest.py",
+        program: Program::Script("task_ingest.py"),
+        stem: "task_ingest",
         args: &["--sweep"],
         every: 60.0,
         off: "TASK_SWEEP",
@@ -196,7 +213,8 @@ static DETACHED: [Detached; 5] = [
     },
     Detached {
         name: "task progress",
-        script: "task_progress.py",
+        program: Program::Script("task_progress.py"),
+        stem: "task_progress",
         args: &[],
         every: 60.0,
         off: "TASK_PROGRESS",
@@ -204,7 +222,8 @@ static DETACHED: [Detached; 5] = [
     },
     Detached {
         name: "il dashboard sync",
-        script: "il_dashboard_sync.py",
+        program: Program::Script("il_dashboard_sync.py"),
+        stem: "il_dashboard_sync",
         args: &[],
         every: 60.0,
         off: "IL_DASH_SYNC",
@@ -212,7 +231,8 @@ static DETACHED: [Detached; 5] = [
     },
     Detached {
         name: "track_gh",
-        script: "track_gh.py",
+        program: Program::Script("track_gh.py"),
+        stem: "track_gh",
         args: &[],
         every: 300.0,
         off: "TRACK_GH",
@@ -220,7 +240,9 @@ static DETACHED: [Detached; 5] = [
     },
     Detached {
         name: SELFTEST,
-        script: "runtime_selftest.py",
+        // #13850: the Rust port; the stem keeps its run files and alerts.
+        program: Program::Selftest,
+        stem: "runtime_selftest",
         args: &[],
         every: 300.0,
         off: "RUNTIME_SELFTEST",
@@ -233,6 +255,8 @@ static DETACHED: [Detached; 5] = [
 const IL_PM_SWEEP_EVERY: f64 = 300.0;
 /// The `--pm-sweep` flag's name on the clocks.
 const IL_PM_SWEEP: &str = "il pm sweep";
+/// #13850: on the clocks once the missing canary root was logged.
+const SELFTEST_UNSET: &str = "runtime selftest unset";
 
 /// The script steps of one poller process: the scripts directory, the
 /// interpreter, the off switches read once, and the cadence clocks, in memory
@@ -247,6 +271,12 @@ pub struct ScriptSteps<'a> {
     pub python: String,
     /// The variables that were set to `off`.
     pub off: Vec<String>,
+    /// #13850: the self-test binary ([`selftest_step::il_jobs_program`]).
+    pub il_jobs: String,
+    /// #13850: the canary root, or why the self-test does not start.
+    canary: Result<PathBuf, String>,
+    /// #13850: the Architect root, where the self-test runs.
+    root: PathBuf,
     /// The last starts, and the ledger shim's failures carried over the
     /// cycles it skips.
     clocks: Mutex<ScriptClocks>,
@@ -279,6 +309,9 @@ impl<'a> ScriptSteps<'a> {
             scripts: cfg.root.join("scripts"),
             python: cfg.python.clone(),
             off: cfg.scripts_off.clone(),
+            il_jobs: selftest_step::il_jobs_program(selftest_step::exe_dir().as_deref()),
+            canary: selftest_step::canary_root(cfg),
+            root: cfg.root.clone(),
             clocks: Mutex::new(ScriptClocks::default()),
             host: None,
             host_off: None,
@@ -342,7 +375,7 @@ impl<'a> ScriptSteps<'a> {
     pub(in crate::poller) fn run_faults(&self) -> Vec<(String, String)> {
         self.clocks().runs().faults(|name| {
             let script = DETACHED.iter().find(|d| d.name == name);
-            script.map_or_else(|| name.to_owned(), |d| d.stem().to_owned())
+            script.map_or_else(|| name.to_owned(), |d| d.stem.to_owned())
         })
     }
 
@@ -352,8 +385,8 @@ impl<'a> ScriptSteps<'a> {
     /// `an_unreadable_status_is_never_a_good_run`.
     fn count_results(&self, clocks: &mut ScriptClocks, log: &mut Vec<String>) {
         let mut ended = Vec::new();
-        for d in DETACHED.iter().filter(|d| !self.is_off(d.off)) {
-            match read_status(&self.runs.join(d.stem())) {
+        for d in DETACHED.iter().filter(|d| !self.skipped(d)) {
+            match read_status(&self.runs.join(d.stem)) {
                 Ok(Some((id, code))) => ended.push((d, id, code)),
                 Ok(None) => {}
                 Err(e) => log.push(format!("{} ERROR exit status unreadable: {e}", d.name)),
@@ -361,7 +394,7 @@ impl<'a> ScriptSteps<'a> {
         }
         let stamp = selftest_stamp(&self.selftest_state);
         clocks.update_runs(|runs| {
-            for d in DETACHED.iter().filter(|d| self.is_off(d.off)) {
+            for d in DETACHED.iter().filter(|d| self.skipped(d)) {
                 runs.forget(d.name);
             }
             for (d, id, code) in ended {
@@ -397,6 +430,34 @@ impl<'a> ScriptSteps<'a> {
 
     fn is_off(&self, name: &str) -> bool {
         self.off.iter().any(|o| o == name)
+    }
+
+    /// Off by its switch, or #13850 the self-test with no usable canary root.
+    fn skipped(&self, d: &Detached) -> bool {
+        self.is_off(d.off) || (d.program == Program::Selftest && self.canary.is_err())
+    }
+
+    /// Why: #13850: with no usable canary root the self-test is off, and one
+    /// log line is easy to miss.
+    /// What: why the self-test does not start, unless it is switched off;
+    /// the poll cycle holds the `selftest:not-configured` alert open while
+    /// this is `Some`.
+    /// Test: `an_unusable_canary_root_is_an_open_alert_until_it_is_fixed`.
+    pub(in crate::poller) fn selftest_unconfigured(&self) -> Option<&str> {
+        let why = self.canary.as_ref().err()?;
+        (!self.is_off("RUNTIME_SELFTEST")).then_some(why.as_str())
+    }
+
+    /// #13850: why the self-test does not start, once per clock book (once per
+    /// process for clocks in memory); nothing while it is switched off.
+    fn say_selftest_unset(&self, clocks: &mut ScriptClocks, now: f64, log: &mut Vec<String>) {
+        let Err(why) = &self.canary else { return };
+        if self.is_off("RUNTIME_SELFTEST") || !clocks.is_due(SELFTEST_UNSET, f64::INFINITY, now) {
+            return;
+        }
+        log.push(format!("{SELFTEST} not started: {why}"));
+        // A claim that cannot be saved is the clock fault's alert already.
+        let _ = clocks.claim(&[SELFTEST_UNSET], now);
     }
 
     fn argv(&self, isolated: bool, script: &str, args: &[&str]) -> Vec<String> {
@@ -445,16 +506,17 @@ impl<'a> ScriptSteps<'a> {
         self.bounded("questions rc", &rc, 300, true, 4, &mut log);
         let mut clocks = self.clocks();
         // #13834: a script switched off is no longer failing to start.
-        clocks.keep_failing(|n| DETACHED.iter().any(|d| d.name == n && !self.is_off(d.off)));
+        clocks.keep_failing(|n| DETACHED.iter().any(|d| d.name == n && !self.skipped(d)));
         self.count_results(&mut clocks, &mut log);
+        self.say_selftest_unset(&mut clocks, now, &mut log);
         let due: Vec<&Detached> = DETACHED
             .iter()
-            .filter(|d| !self.is_off(d.off) && clocks.is_due(d.name, d.every, now))
+            .filter(|d| !self.skipped(d) && clocks.is_due(d.name, d.every, now))
             .collect();
         if due.is_empty() {
             return log;
         }
-        let sweep = due.iter().any(|d| d.script == "il_dashboard_sync.py")
+        let sweep = due.iter().any(|d| d.stem == "il_dashboard_sync")
             && clocks.is_due(IL_PM_SWEEP, IL_PM_SWEEP_EVERY, now);
         let mut names: Vec<&str> = due.iter().map(|d| d.name).collect();
         if sweep {
@@ -477,16 +539,27 @@ impl<'a> ScriptSteps<'a> {
         let mut failed_flags: Vec<&str> = Vec::new();
         for d in &due {
             let mut args = d.args.to_vec();
-            let sweeps = sweep && d.script == "il_dashboard_sync.py";
+            let sweeps = sweep && d.stem == "il_dashboard_sync";
             if sweeps {
                 args.push("--pm-sweep");
             }
-            let argv = self.argv(true, d.script, &args);
-            let files = RunFiles {
+            let mut files = RunFiles {
                 id: now.to_string(),
-                base: self.runs.join(d.stem()),
+                base: self.runs.join(d.stem),
+                cwd: None,
             };
-            if let Err(e) = self.runner.spawn_recorded(&argv, &files) {
+            let argv = match (d.program, &self.canary) {
+                (Program::Script(script), _) => Ok(self.argv(true, script, &args)),
+                // #13850: the Rust self-test, in the root it finds its checkout from.
+                (Program::Selftest, Ok(canary)) => {
+                    files.cwd = Some(self.root.clone());
+                    Ok(selftest_step::argv(&self.il_jobs, canary))
+                }
+                // `skipped` keeps it out of `due`; a failed start if it ever is not.
+                (Program::Selftest, Err(why)) => Err(io::Error::other(why.clone())),
+            };
+            let started = argv.and_then(|argv| self.runner.spawn_recorded(&argv, &files));
+            if let Err(e) = started {
                 log.push(format!("{} ERROR {e}", d.name));
                 failed.push(d.name);
                 if sweeps {

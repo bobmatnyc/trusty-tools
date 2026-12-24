@@ -16,6 +16,7 @@ use tracing::warn;
 use trusty_common::inference::ModelTier;
 
 use super::Provider;
+pub use super::reasoning::ReviewerReasoning;
 
 // ─── Per-role config ──────────────────────────────────────────────────────────
 
@@ -57,6 +58,10 @@ pub struct RoleConfigOverride {
     /// (#13849). Read for the reviewer role only; empty when absent.
     #[serde(default)]
     pub max_tokens_by_model: BTreeMap<String, u32>,
+    /// `[models.reviewer.reasoning_by_model]` (#13849), kept raw so a bad
+    /// value fails the review, not the whole file; see [`ReviewerReasoning`].
+    #[serde(default)]
+    pub reasoning_by_model: Option<toml::Value>,
 }
 
 /// The reviewer's configured output caps (#13226, #13849).
@@ -118,6 +123,9 @@ pub struct RoleModels {
     /// call on its built-in ceiling (`prompt::reviewer_max_tokens`);
     /// `reviewer.max_tokens` always holds a value.
     pub reviewer_output_caps: ReviewerOutputCaps,
+    /// `[models.reviewer.reasoning_by_model]` as the config file sets it
+    /// (#13849); validated per call by `pipeline::reasoning`.
+    pub reviewer_reasoning: ReviewerReasoning,
     /// Model slugs the operator's account is authorized to invoke (#10757).
     /// Empty when neither `TRUSTY_REVIEW_AUTHORIZED_MODELS` nor
     /// `[models] authorized` names any; see [`resolve_authorized_models`].
@@ -296,6 +304,11 @@ impl RoleModels {
                     by_model: r.max_tokens_by_model.clone(),
                 })
                 .unwrap_or_default(),
+            reviewer_reasoning: ReviewerReasoning::from_raw(
+                file_models
+                    .and_then(|f| f.reviewer.as_ref())
+                    .and_then(|r| r.reasoning_by_model.clone()),
+            ),
             // #10757: model access comes from config, not a hard-coded list.
             authorized_models: resolve_authorized_models(
                 env.authorized_models.as_deref(),
