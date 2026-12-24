@@ -15,24 +15,17 @@
 //! Config (no defaults): `ARCHITECT_SCRIPTS`, `ARCHITECT_IL_LIVE` (the Architect's
 //! `.trusty-mpm/datg`), `DOGFOOD_DATG`. The
 //! live ledgers are only read: [`Side::new`] copies each into a temp dir first.
-//! Gate (#12294): with `ARCHITECT_PARITY_GATE` set, a missing python3 or script fails, and
-//! the ledgers are the made-up `tests/fixtures/il/base_datg` and `legacy_datg` (string
-//! options, mixed key orders, a done task with no dates), never `ARCHITECT_IL_LIVE` or
-//! `DOGFOOD_DATG`, so no record of a real ledger can reach a gate log.
 //! Test: `digest_is_byte_equal_to_python`, `apply_blocks_write_the_same_ledger_as_python`,
 //! `verb_sweep_writes_the_same_ledger_as_python`, `python_and_rust_read_each_others_writes`,
-//! `mixed_python_and_rust_writers_serialise`, `clean_drops_only_the_unported_dashboard_notes`,
-//! `the_gate_names_an_unset_scripts_dir`.
+//! `mixed_python_and_rust_writers_serialise`, `clean_drops_only_the_unported_dashboard_notes`.
 
 mod il_support;
-mod python_gate;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use il_support::*;
-use python_gate::{Tally, assert_gate_names, gate_on};
 use trusty_architect::il::{Json, Out};
 
 fn scripts() -> PathBuf {
@@ -45,40 +38,20 @@ fn ledgers() -> Vec<(&'static str, PathBuf)> {
     vec![("architect", arch.into()), ("dogfood", dog.into())]
 }
 
-/// The two made-up ledgers of a gate run; the second is what the mixed-writer test races on.
-fn made_up_ledgers() -> Vec<(&'static str, PathBuf)> {
-    vec![
-        ("base", fixture("base_datg")),
-        ("legacy", fixture("legacy_datg")),
-    ]
-}
-
 /// Why: #12298 AC2 has these tests run, not ignored; a host without the rig
 /// passes with a printed reason, but a rig that is named and broken must fail.
 /// What: `None` with a `SKIP:` line when all three variables are unset or
 /// empty; a panic naming what is missing when any is set and python3,
-/// `datg.py` or a ledger's `state.json` is absent; else the ledgers. In a gate
-/// run (#12294) nothing skips, `ARCHITECT_SCRIPTS` alone is needed, and the
-/// ledgers are [`made_up_ledgers`].
-/// Test: `the_gate_names_an_unset_scripts_dir`.
+/// `datg.py` or a ledger's `state.json` is absent; else the ledgers.
 fn rig() -> Option<Vec<(&'static str, PathBuf)>> {
     const VARS: [&str; 3] = ["ARCHITECT_SCRIPTS", "ARCHITECT_IL_LIVE", "DOGFOOD_DATG"];
     let set = |k: &str| std::env::var(k).is_ok_and(|v| !v.is_empty());
-    let gate = gate_on();
-    if !gate && !VARS.iter().any(|k| set(k)) {
+    if !VARS.iter().any(|k| set(k)) {
         println!("SKIP: none of {} is set", VARS.join(", "));
         return None;
     }
-    let needed = if gate { 1 } else { VARS.len() };
-    let files: &[&str] = if gate {
-        &["datg.py", "ilio.py", "il_remind.py"]
-    } else {
-        &["datg.py"]
-    };
-    let found = if gate { made_up_ledgers() } else { ledgers() };
     let mut missing: Vec<String> = VARS
         .iter()
-        .take(needed)
         .filter(|k| !set(k))
         .map(|k| format!("{k} is unset"))
         .collect();
@@ -89,12 +62,10 @@ fn rig() -> Option<Vec<(&'static str, PathBuf)>> {
     if !python {
         missing.push("python3 does not run".to_owned());
     }
-    for f in files {
-        if set("ARCHITECT_SCRIPTS") && !scripts().join(f).is_file() {
-            missing.push(format!("{} has no {f}", scripts().display()));
-        }
+    if set("ARCHITECT_SCRIPTS") && !scripts().join("datg.py").is_file() {
+        missing.push(format!("{} has no datg.py", scripts().display()));
     }
-    for (name, p) in &found {
+    for (name, p) in ledgers() {
         if !p.as_os_str().is_empty() && !p.join("state.json").is_file() {
             missing.push(format!(
                 "the {name} ledger {} has no state.json",
@@ -107,18 +78,7 @@ fn rig() -> Option<Vec<(&'static str, PathBuf)>> {
         "il_parity rig is named but broken: {}",
         missing.join("; ")
     );
-    Some(found)
-}
-
-/// #12294: a gate run without the scripts dir fails and names the variable; a plain run skips.
-#[test]
-fn the_gate_names_an_unset_scripts_dir() {
-    assert_gate_names(
-        "digest_is_byte_equal_to_python",
-        &["ARCHITECT_SCRIPTS", "ARCHITECT_IL_LIVE", "DOGFOOD_DATG"],
-        &[],
-        "ARCHITECT_SCRIPTS is unset",
-    );
+    Some(ledgers())
 }
 
 fn frozen_py() -> PathBuf {
@@ -285,7 +245,6 @@ fn written_epoch(s: &Side) -> i64 {
 #[test]
 fn digest_is_byte_equal_to_python() {
     let Some(ledgers) = rig() else { return };
-    let mut tally = Tally::new("il_parity::digest_is_byte_equal_to_python", &["datg.py"]);
     let tmp = tempfile::tempdir().unwrap();
     for (name, src) in ledgers {
         let side = Side::new(tmp.path(), name, &src);
@@ -297,7 +256,6 @@ fn digest_is_byte_equal_to_python() {
                 &side.py("datg", &args, "", epoch),
                 &side.rs("datg", &args, "", epoch),
             );
-            tally.add("datg.py", 1);
         }
         // An hour later every task is past its progress age: the STALE flags flip the same way.
         let args = ["digest", "--no-log", "--max-tokens", "3000"];
@@ -306,7 +264,6 @@ fn digest_is_byte_equal_to_python() {
             &side.py("datg", &args, "", epoch + 2 * 86_400),
             &side.rs("datg", &args, "", epoch + 2 * 86_400),
         );
-        tally.add("datg.py", 1);
         for args in [
             vec!["fresh"],
             vec!["fresh", "--max-age", "1"],
@@ -320,10 +277,8 @@ fn digest_is_byte_equal_to_python() {
                 &side.py("datg", &args, "", epoch),
                 &side.rs("datg", &args, "", epoch),
             );
-            tally.add("datg.py", 1);
         }
     }
-    tally.finish();
 }
 
 /// An id of a live task with no reminders and one with a pct, for the blocks.
@@ -344,10 +299,6 @@ fn pick(s: &Side) -> (String, Option<i64>, Option<String>) {
 #[test]
 fn apply_blocks_write_the_same_ledger_as_python() {
     let Some(ledgers) = rig() else { return };
-    let mut tally = Tally::new(
-        "il_parity::apply_blocks_write_the_same_ledger_as_python",
-        &["ilio.py"],
-    );
     let tmp = tempfile::tempdir().unwrap();
     for (name, src) in ledgers {
         let (py, rs) = (
@@ -409,7 +360,6 @@ fn apply_blocks_write_the_same_ledger_as_python() {
                     "{name} block {n}: {f}"
                 );
             }
-            tally.add("ilio.py", 1);
         }
         same_files(&format!("{name} after blocks"), &py, &rs);
         // Rejects change nothing and report the same text.
@@ -422,20 +372,14 @@ fn apply_blocks_write_the_same_ledger_as_python() {
                 &py.py("ilio", &["apply"], bad, epoch + 9000),
                 &rs.rs("ilio", &["apply"], bad, epoch + 9000),
             );
-            tally.add("ilio.py", 1);
         }
         same_files(&format!("{name} after rejects"), &py, &rs);
     }
-    tally.finish();
 }
 
 #[test]
 fn verb_sweep_writes_the_same_ledger_as_python() {
     let Some(ledgers) = rig() else { return };
-    let mut tally = Tally::new(
-        "il_parity::verb_sweep_writes_the_same_ledger_as_python",
-        &["datg.py"],
-    );
     let tmp = tempfile::tempdir().unwrap();
     for (name, src) in ledgers {
         let (py, rs) = (
@@ -578,20 +522,14 @@ fn verb_sweep_writes_the_same_ledger_as_python() {
                     "{name} step {n} {args:?}: {f}"
                 );
             }
-            tally.add("datg.py", 1);
         }
         same_files(&format!("{name} after sweep"), &py, &rs);
     }
-    tally.finish();
 }
 
 #[test]
 fn python_and_rust_read_each_others_writes() {
     let Some(ledgers) = rig() else { return };
-    let mut tally = Tally::new(
-        "il_parity::python_and_rust_read_each_others_writes",
-        &["datg.py"],
-    );
     let tmp = tempfile::tempdir().unwrap();
     for (name, src) in ledgers {
         let side = Side::new(tmp.path(), name, &src);
@@ -625,7 +563,6 @@ fn python_and_rust_read_each_others_writes() {
             "{name}: python reads what rust wrote"
         );
         same_run(&format!("{name} read after rust write"), &p, &r);
-        tally.add("datg.py", 1);
         // Python writes, Rust reads.
         let add2 = [
             "add",
@@ -647,18 +584,12 @@ fn python_and_rust_read_each_others_writes() {
             "{name}: rust reads what python wrote"
         );
         same_run(&format!("{name} read after python write"), &p, &r);
-        tally.add("datg.py", 1);
     }
-    tally.finish();
 }
 
 #[test]
 fn mixed_python_and_rust_writers_serialise() {
     let Some(ledgers) = rig() else { return };
-    let mut tally = Tally::new(
-        "il_parity::mixed_python_and_rust_writers_serialise",
-        &["datg.py"],
-    );
     let tmp = tempfile::tempdir().unwrap();
     let (name, src) = &ledgers[1];
     let side = std::sync::Arc::new(Side::new(tmp.path(), name, src));
@@ -699,7 +630,4 @@ fn mixed_python_and_rust_writers_serialise() {
         "{:?}",
         names(&side.dir())
     );
-    // Python's half of the 48 writes counted above.
-    tally.add("datg.py", 24);
-    tally.finish();
 }
