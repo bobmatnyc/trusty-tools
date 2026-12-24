@@ -75,7 +75,8 @@ pub(super) fn truncation_token_ratio() -> f64 {
 /// `is_truncated_ratio_fallback_at_ceiling_true`,
 /// `is_truncated_ratio_fallback_well_under_false`,
 /// `is_truncated_unset_ceiling_false`.
-pub(super) fn is_truncated(
+// #14133: the map stage asks the same question of every per-file reply.
+pub(in crate::pipeline) fn is_truncated(
     finish_reason: Option<&str>,
     output_tokens: u32,
     max_tokens: u32,

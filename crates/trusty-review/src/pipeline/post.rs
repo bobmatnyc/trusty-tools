@@ -412,13 +412,11 @@ pub(crate) async fn finalize_review_at(
             pr = post_ctx.pr,
             "no head SHA to key the dedup claim — logging instead of posting (#6062)"
         );
-        if result.error.is_none() {
-            result.error = Some(
-                "not posted: no head SHA, so the dedup claim cannot be completed and a \
-                 re-run could post a duplicate comment (#6062)"
-                    .to_string(),
-            );
-        }
+        append_error(
+            &mut result,
+            "not posted: no head SHA, so the dedup claim cannot be completed and a \
+             re-run could post a duplicate comment (#6062)",
+        );
         action = FinalizeAction::LogOnly;
     }
 
@@ -460,9 +458,7 @@ pub(crate) async fn finalize_review_at(
                     let e = failure.error();
                     warn!("live post failed (falling back to dry-run log): {e}");
                     result.dry_run = true;
-                    if result.error.is_none() {
-                        result.error = Some(format!("post failed: {e}"));
-                    }
+                    append_error(&mut result, &format!("post failed: {e}"));
                     // #9348: release so a retry can run — but only when no
                     // comment can exist; see `PostFailure::may_have_landed`.
                     release_after_failed_post(&failure, &post_ctx).await;
@@ -483,6 +479,17 @@ pub(crate) async fn finalize_review_at(
     }
 
     result
+}
+
+/// Add `reason` to `result.error`, after any reason already there (#14133).
+///
+/// Why: a coverage error set before the post hid why the review was not posted.
+/// Test: `drain_retries_a_failed_post_behind_an_unread_reply`.
+fn append_error(result: &mut ReviewResult, reason: &str) {
+    result.error = Some(match result.error.take() {
+        Some(earlier) => format!("{earlier}; {reason}"),
+        None => reason.to_string(),
+    });
 }
 
 /// A failed live post, split by whether the review POST was sent (#9348).
