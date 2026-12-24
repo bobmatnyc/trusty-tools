@@ -146,6 +146,7 @@ VIEW_STEPS = r"""
   const LIST = [
     { id: "thr_c", assistant: "uat", name: "Child", project: "notes", parent: "thr_p", updated: 5, turn_count: 0 },
     { id: "thr_o", assistant: "other", name: "Other one", project: "Unsorted", parent: null, updated: 4, turn_count: 1 },
+    { id: "thr_u", assistant: "uat", name: "Second root", project: "Unsorted", parent: null, updated: 4, turn_count: 1 },
     { id: "thr_p", assistant: "uat", name: "Parent", project: "notes", parent: null, updated: 3, turn_count: 2 },
   ];
   listBody = { threads: LIST, assistants: ["uat", "other"] };
@@ -254,18 +255,18 @@ class ThreadsViewClientTests(unittest.TestCase):
         self.assertTrue(self.got["back_hidden"])
 
     def test_projects_view_groups_threads_newest_first(self) -> None:
-        self.assertEqual(self.got["projects_view"], ["notes: thr_p,thr_c"])
+        self.assertEqual(self.got["projects_view"], ["notes: thr_p,thr_c", "Unsorted: thr_u"])
 
     def test_threads_view_nests_children_under_their_parent(self) -> None:
-        self.assertEqual(self.got["threads_view"], ["  thr_p", "    thr_c"])
+        self.assertEqual(self.got["threads_view"], ["  thr_u", "  thr_p", "    thr_c"])
 
     def test_both_views_indent_a_child_under_its_parent(self) -> None:
         # #12616 AC2: a root row sits in one list, a child in a list inside it (the indented, bordered
         # "#threads-list ul ul"), directly after its parent, in the Threads and the Projects view.
-        self.assertEqual(self.got["threads_rows"], ["thr_p@1", "thr_c@2"])
-        self.assertEqual(self.got["projects_rows"], [["notes", ["thr_p@1", "thr_c@2"]]])
+        self.assertEqual(self.got["threads_rows"], ["thr_u@1", "thr_p@1", "thr_c@2"])
+        self.assertEqual(self.got["projects_rows"], [["notes", ["thr_p@1", "thr_c@2"]], ["Unsorted", ["thr_u@1"]]])
         # a child in another project than its parent is still shown under the parent
-        self.assertEqual(self.got["projects_rows_cross"], [["notes", ["thr_p@1", "thr_c@2"]]])
+        self.assertEqual(self.got["projects_rows_cross"], [["notes", ["thr_p@1", "thr_c@2"]], ["Unsorted", ["thr_u@1"]]])
         self.assertRegex(PAGE.read_text(encoding="utf-8"), r"#threads-list ul ul \{ padding-left: [^;]+; border-left: ")
 
     def test_the_view_spans_assistants_with_a_filter(self) -> None:

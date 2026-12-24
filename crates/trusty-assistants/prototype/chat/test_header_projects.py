@@ -146,7 +146,7 @@ HARNESS = DOM + r"""
 const calls = [];
 const T = (aid, n, name, src, updated) => ({ id: "thr_" + String(n).repeat(16), assistant: aid, name, name_source: src,
   project: "notes", project_source: "root", parent: null, created: 1, updated, turn_count: 0 });
-const LISTS = { uat: [T("uat", 2, "Newest plan", "model", 9), T("uat", 1, "Older plan", "model", 3)],
+const LISTS = { uat: [T("uat", 2, "Newest plan", "model", 9), T("uat", 1, "Older plan", "model", 3), T("uat", 5, "New thread", "new", 2)],
   other: [T("other", 3, "New thread", "new", 5)], empty: [] };
 const ENTRIES = [{ name: "notes", title: "Fixture Notes Project", path: "~/work/notes" }, { name: "Unsorted", title: "Unsorted", path: null }];
 const LISTED = [...ENTRIES, { name: "garden", title: "Fixture Garden Project", path: "~/work/garden" }]; // #12453: no thread yet
@@ -247,7 +247,7 @@ class HeaderClientTests(unittest.TestCase):
 
     def test_an_unnamed_thread_shows_as_untitled(self) -> None:
         self.assertEqual(self.got["other"], {"value": "other", "title": "Untitled thread"})
-        self.assertEqual(self.got["rows"], ["Newest plan", "Older plan"])
+        self.assertEqual(self.got["rows"], ["Newest plan", "Older plan", "Untitled thread"])
         self.assertNotIn("New thread", self.got["rows"])
 
     def test_an_assistant_with_no_thread_opens_a_new_untitled_one(self) -> None:

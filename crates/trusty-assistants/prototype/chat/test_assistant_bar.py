@@ -112,14 +112,24 @@ const snap = () => ({
 """
 
 
-# #12453: /api/threads lists a thread of "late", an assistant missing from /api/assistants; the owner opens
-# it from All threads while Mock A is selected.
+# #12453: "late" is an assistant missing from /api/assistants. The server's list may still name one of its
+# threads; the page never shows it. Mode "race": a reload drew late's saved thread, the owner pressed New chat,
+# and the assistant list, now without late, arrives before the answer to that press.
 STALE_NODE = BASE_HARNESS[: BASE_HARNESS.index("const calls = [];")] + r"""
 const ASSISTANTS = JSON.parse(process.argv[3]);
 const LATE = { id: "thr_" + "7".repeat(16), assistant: "late", name: "late plan", name_source: "model", project: "notes",
   project_source: "root", parent: null, created: 1, updated: 2, turn_count: 0 };
-global.fetch = async (url) => {
+const race = process.argv[4] === "race";
+let answerNew = null;
+if (race) global.sessionStorage = { setItem() {}, getItem: (k) => (k !== "trusty.chat.session.v1" ? null : JSON.stringify([
+  ["selected", { aid: "late", tid: LATE.id }], ["assistants", [{ id: "late", name: "Late One" }]],
+  ["/api/assistants/late/threads/" + LATE.id, { ...LATE, turns: [] }]])) };
+global.fetch = async (url, opts) => {
   let body = { roots: [], turns: [] };
+  if (opts && opts.method === "POST" && url === "/api/assistants/late/threads") {
+    await new Promise((r) => { answerNew = r; });
+    return { ok: true, status: 200, json: async () => ({ ...LATE, name: "New thread", name_source: "new" }) };
+  }
   if (url === "/api/assistants") body = { mode: "console", backend: "fixture", default: ASSISTANTS[0].id, assistants: ASSISTANTS };
   else if (url.startsWith("/api/threads?assistant=")) body = { threads: [LATE], assistants: ["late"], projects: [] };
   else if (url.startsWith("/api/threads")) body = { threads: [], assistants: [] };
@@ -131,8 +141,18 @@ const strip = document.getElementById("assistant");
 const snap = () => ({ chrome: byId.chrome.style.cssText, bar_icon: byId["ab-icon"].textContent, bar_name: byId["ab-name"].textContent,
   expanded: byId["ab-current"].attrs["aria-expanded"], selected: strip.children.map((t) => t.attrs["aria-checked"]),
   tabindex: strip.children.map((t) => t.tabIndex), tab_ids: strip.children.map((t) => t.id) });
+// The stand-in DOM's remove() does nothing; the menu's items need the real one here.
+strip.append = (x) => { strip.children.push(x); x.remove = () => strip.children.splice(strip.children.indexOf(x), 1); };
 (async () => {
   new Function(code)();
+  if (race) {
+    const out = { restored: snap() };
+    byId["new-btn"].onclick(); await tick(); await tick();
+    out.load = snap();
+    answerNew(); await tick();
+    out.opened = snap();
+    console.log(JSON.stringify(out)); return;
+  }
   await tick(); await tick();
   const out = { load: snap() };
   byId["menu-btn"].onclick(); await tick();
@@ -147,11 +167,11 @@ const snap = () => ({ chrome: byId.chrome.style.cssText, bar_icon: byId["ab-icon
 """
 
 
-def run_node(assistants: list[dict[str, Any]], harness: str = NODE) -> dict[str, Any]:
+def run_node(assistants: list[dict[str, Any]], harness: str = NODE, mode: str = "") -> dict[str, Any]:
     with tempfile.TemporaryDirectory() as d:
         script = Path(d) / "harness.js"
         script.write_text(harness, encoding="utf-8")
-        run = subprocess.run(["node", str(script), str(PAGE), json.dumps(assistants)],
+        run = subprocess.run(["node", str(script), str(PAGE), json.dumps(assistants), mode],
                              capture_output=True, text=True, timeout=60, check=False)
     if run.returncode != 0:
         raise AssertionError(run.stderr)
@@ -227,6 +247,16 @@ class LookTests(unittest.TestCase):
         self.assertEqual(opened, load)
         self.assertIn('id="events" role="region" aria-labelledby="ab-name"', PAGE.read_text())
         self.assertIn('aria-controls="assistant" aria-expanded="false"', PAGE.read_text())
+        self.assertEqual(opened["tabindex"], [-1] * len(FIXTURE), "menu items must not be in the tab order")
+
+    def test_an_assistant_missing_from_the_list_gets_a_neutral_bar_one(self) -> None:
+        # #12453: New chat pressed on a restored assistant that the server no longer lists.
+        got = run_node(self.fixture(), STALE_NODE, "race")
+        self.assertEqual((got["restored"]["bar_name"], got["load"]["bar_name"]), ("Late One", "Mock A"))
+        opened = got["opened"]
+        self.assertEqual((opened["bar_name"], opened["bar_icon"]), ("late", "?"), "bar 1 kept the previous assistant")
+        self.assertNotIn("--ta-color", opened["chrome"], "bar 1 kept an assistant colour")
+        self.assertEqual(opened["selected"], ["false"] * len(FIXTURE), "a menu item is marked selected")
         self.assertEqual(opened["tabindex"], [-1] * len(FIXTURE), "menu items must not be in the tab order")
 
 

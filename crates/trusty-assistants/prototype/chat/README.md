@@ -6,7 +6,7 @@ replies, and (mock mode only) a marker while a tool call runs. The marker
 never shows the tool's name, arguments or result.
 
 The assistant on screen heads the page: the topmost bar, full width, shows
-its icon and name in its colour, with a centered dropdown. Open it to choose another assistant or see which ones have new replies (#12453, MB183c). Each assistant keeps its own instructions label, state, history,
+its icon on a badge in its colour and its name, with a centered dropdown. Open it to choose another assistant or see which ones have new replies (#12453, MB183c). Each assistant keeps its own instructions label, state, history,
 clips, files and briefs: the server keys all of it by assistant id
 (`assistants.py`), and every per-assistant route sits under
 `/api/assistants/<id>/`. A reply that arrives after the owner switched
@@ -420,9 +420,9 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   entry when present: an icon of 1-2 letters or one emoji, set as text only,
   and a colour matching `^#[0-9a-fA-F]{6}$`. Anything else falls back to the
   default: the first letter of its name, upper case, and one of 8 palette
-  colours picked by a hash of its id. Text and icons on the colour are black
+  colours picked by a hash of its id. The icon on the badge is black
   or white, whichever has the higher WCAG contrast. An unlisted assistant
-  gets a neutral bar showing a question mark and its id. The menu
+  gets a neutral badge with a question mark, beside its id. The menu
   remains available without a checkmark.
 - Reading layout (#12453): bar 2 is the thread header, one line (menu, back
   to the threads screen, title, then New chat and More). More
@@ -888,6 +888,9 @@ waiting badges per thread and per project.
 transcript reopened after a restart of the server and of a fake console,
 and, under Node, the menu, both views, the filter, opening a thread, "New
 thread" and "branch from here".
+`test_thread_list_browser.py` checks, in WebKit through Playwright, the
+project order by shown title and the texts for a list that is loading,
+failed, out of date or empty.
 `test_transcript.py` checks the recorded work steps and result, the produced
 text and image files and their routes (escapes, symlinks and other
 assistants refused), the attachment route after a restart, and, under Node,
@@ -960,8 +963,9 @@ preview or `copy_text` holds tool content.
 
 `test_assistant_bar.py` checks, under Node, the default letter icon and
 palette colour per id, the `look` contract with a hostile icon and colour,
-the black-or-white ink rule against 13 colours, the menu semantics and the
-neutral bar 1 for an assistant missing from the list; it composites each
+the black-or-white ink rule against 13 colours, the menu semantics, the
+neutral badge of an assistant missing from the list and that such an
+assistant's threads stay out of the thread list; it composites each
 bar and menu item's background over 12 colours and checks every glyph at
 4.5:1. In headless Chrome at 2560, 1728, 1440, 820, 768, 390 and 320 px, with a
 stand-in `fetch` of five assistants and IBM Plex Sans inlined in the frame,
