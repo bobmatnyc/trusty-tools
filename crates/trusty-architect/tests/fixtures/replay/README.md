@@ -1363,8 +1363,10 @@ script has its table in its code, so it cannot be missing). Not recorded yet: th
 script changes after that commit, which are the tmux name restore (architect
 `e9549f0413`) and the GitHub cooldown stamp (`a30b62c647`). `gen_feeds.py`
 holds their cases under the names `dashboard_feed_live` and `board_feed_live`
-(not in the default set). Record them with the scripts at architect
-`354ab9ec57` or later, then replay both directories in that test file.
+(not in the default set). `../open_cases/14224-feeds.txt` lists every case
+not compared in live mode, and `cargo test` prints each as `NOT RECORDED`.
+Record them with the scripts at architect `354ab9ec57` or later, replay both
+directories in that test file, then delete the lines (a test fails until then).
 
 ## architect_mcp (#12300 W4c)
 

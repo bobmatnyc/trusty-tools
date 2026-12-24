@@ -18,8 +18,11 @@ use trusty_architect::replay::{Recording, Target, load, replay};
 
 // See #10248: stubs go through the crate's ETXTBSY-safe writer.
 mod exec_stub;
+mod open_cases;
 mod replay_support;
 
+/// The list of cases not compared with Python in live mode (`fixtures/open_cases/`).
+const OPEN: &str = "14224-feeds";
 const LIVE: &str = "TRUSTY_ARCHITECT_FEEDS_LIVE";
 const ACCOUNT: &str = "local/owner-queue/accounts/ops-example-com.json";
 
@@ -51,10 +54,11 @@ fn on_live_paths(rec: &Recording, tmp: &Path) -> Recording {
     rec
 }
 
-/// Replays `fixtures/replay/<script>` on the live paths, without `skip`;
-/// returns the number of recordings and every path under
-/// `local/owner-queue/` they write.
-fn replay_live(script: &str, skip: &[&str]) -> (usize, Vec<String>) {
+/// Replays `fixtures/replay/<script>` on the live paths; returns the number
+/// of recordings compared and every path under `local/owner-queue/` they
+/// write. A recording listed as open is not counted, and must still differ.
+fn replay_live(script: &str) -> (usize, Vec<String>) {
+    let open = open_cases::load(OPEN);
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/replay")
         .join(script);
@@ -68,11 +72,18 @@ fn replay_live(script: &str, skip: &[&str]) -> (usize, Vec<String>) {
     for entry in std::fs::read_dir(&dir).expect("recordings") {
         let path = entry.expect("entry").path();
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
-        if path.extension().is_none_or(|e| e != "json") || skip.contains(&&*name) {
+        if path.extension().is_none_or(|e| e != "json") {
             continue;
         }
         let rec = on_live_paths(&load(&path).expect("recording"), tmp.path());
         let found = replay(&rec, &target, &parent, Duration::from_secs(30)).expect("replay");
+        let case = format!("{script}_live/{name}");
+        if open.iter().any(|c| c.name == case) {
+            if found.is_empty() {
+                bad.push(format!("{case} replays clean: delete its line"));
+            }
+            continue;
+        }
         if !found.is_empty() {
             let lines: Vec<String> = found.iter().map(ToString::to_string).collect();
             bad.push(format!("{}: {}", path.display(), lines.join("; ")));
@@ -90,7 +101,7 @@ fn replay_live(script: &str, skip: &[&str]) -> (usize, Vec<String>) {
 
 #[test]
 fn live_dashboard_feed_replays_the_python_recordings_on_the_live_paths() {
-    let (n, stored) = replay_live("dashboard_feed", &[]);
+    let (n, stored) = replay_live("dashboard_feed");
     assert_eq!(n, 15);
     assert!(stored.iter().any(|p| p == ACCOUNT), "{stored:?}");
     // A stale account's deletion is among the compared writes.
@@ -104,8 +115,8 @@ fn live_dashboard_feed_replays_the_python_recordings_on_the_live_paths() {
 
 #[test]
 fn live_board_feed_replays_the_python_recordings_on_the_live_paths() {
-    // `no-rig` differs by design: `a_live_board_feed_without_a_board_table_stops`.
-    let (n, stored) = replay_live("board_feed", &["no-rig"]);
+    // `no-rig` is listed as open: `a_live_board_feed_without_a_board_table_stops`.
+    let (n, stored) = replay_live("board_feed");
     assert_eq!(n, 12);
     assert!(
         stored
@@ -113,6 +124,53 @@ fn live_board_feed_replays_the_python_recordings_on_the_live_paths() {
             .any(|p| p == "local/owner-queue/sessions/S01.json"),
         "{stored:?}"
     );
+}
+
+/// Prints the cases not compared in live mode, and keeps their list true:
+/// each generator case is recorded or listed, never both. A live case with
+/// the name of a trial recording is compared through it ([`replay_live`]).
+#[test]
+fn feeds_open_cases_are_exactly_the_unrecorded_cases() {
+    let open = open_cases::load(OPEN);
+    open_cases::announce(&open);
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/replay");
+    let has = |script: &str, name: &str| dir.join(script).join(format!("{name}.json")).is_file();
+    let trial = |script: &str, name: &str| {
+        script
+            .strip_suffix("_live")
+            .is_some_and(|script| has(script, name))
+    };
+    let made = open_cases::generator_cases("replay/gen_feeds.py");
+    let made = made.as_object().expect("scripts");
+    let mut bad = Vec::new();
+    for (script, names) in made {
+        for name in names.as_array().expect("names") {
+            let name = name.as_str().expect("a name");
+            let case = format!("{script}/{name}");
+            let listed = open.iter().any(|c| c.name == case);
+            if !listed && !has(script, name) && !trial(script, name) {
+                bad.push(format!("{case}: neither recorded nor listed"));
+            }
+        }
+    }
+    for c in &open {
+        let (script, name) = c.name.split_once('/').expect("<script>/<case>");
+        if has(script, name) {
+            bad.push(format!(
+                "{}: has a recording; replay it in this file and delete its line",
+                c.name
+            ));
+        }
+        let known = made
+            .get(script)
+            .and_then(|n| n.as_array())
+            .is_some_and(|n| n.iter().any(|n| n == name));
+        // `replay_live` proves a listed trial recording still differs.
+        if !known && !trial(script, name) {
+            bad.push(format!("{}: no such generator case", c.name));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
 fn w(path: &Path, text: &[u8]) {
@@ -319,12 +377,7 @@ fn a_cut_registry_name_is_restored_from_live_tmux() {
 fn a_github_cooldown_stops_the_board_feed_before_any_gh_call() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let co = world(tmp.path());
-    w(
-        &co.join("local/rig.json"),
-        b"{\"boards\": [{\"key\": \"owner-a/45\", \"owner\": \"owner-a\", \"kind\": \"user\", \
-          \"number\": 45, \"gh_config\": \"gh-x\", \"url\": \"https://host.example.com/u/45\", \
-          \"sessions\": [\"pm-alpha\"]}]}",
-    );
+    w(&co.join("local/rig.json"), RIG);
     let doc = "local/owner-queue/sessions/S01.json";
     w(&co.join(doc), b"{\"name\": \"pm-alpha\", \"version\": 2}\n");
     let called = tmp.path().join("gh-called");
@@ -358,6 +411,11 @@ fn a_github_cooldown_stops_the_board_feed_before_any_gh_call() {
     }
 }
 
+/// A board table with one board for session `pm-alpha`.
+const RIG: &[u8] =
+    b"{\"boards\": [{\"key\": \"owner-a/45\", \"owner\": \"owner-a\", \"kind\": \"user\", \
+          \"number\": 45, \"gh_config\": \"gh-x\", \"url\": \"https://host.example.com/u/45\", \
+          \"sessions\": [\"pm-alpha\"]}]}";
 const S01: &str = "local/owner-queue/sessions/S01.json";
 const S01_BODY: &[u8] =
     b"{\"board\": {\"polled_at\": \"old\"}, \"name\": \"pm-alpha\", \"version\": 2}\n";
@@ -433,12 +491,7 @@ fn a_live_board_feed_with_a_valid_board_table_writes_the_session() {
     let co = world(tmp.path());
     w(&co.join(S01), S01_BODY);
     gh_stub(tmp.path());
-    w(
-        &co.join("local/rig.json"),
-        b"{\"boards\": [{\"key\": \"owner-a/45\", \"owner\": \"owner-a\", \"kind\": \"user\", \
-          \"number\": 45, \"gh_config\": \"gh-x\", \"url\": \"https://host.example.com/u/45\", \
-          \"sessions\": [\"pm-alpha\"]}]}",
-    );
+    w(&co.join("local/rig.json"), RIG);
     let before = files(&co);
     let out = run(&co, tmp.path(), Some("1"), &["board-feed", "--force"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
@@ -460,4 +513,70 @@ fn a_live_board_feed_with_a_valid_board_table_writes_the_session() {
             S01
         ]
     );
+}
+
+/// Damaged document files: cut off, empty, not an object, not UTF-8.
+const DAMAGED: [&[u8]; 4] = [
+    b"{\"name\": \"pm-alpha\", \"vers",
+    b"",
+    b"[1]\n",
+    b"{\"name\": \"\xff\"}\n",
+];
+
+#[test]
+fn a_damaged_account_record_is_reported_and_never_overwritten() {
+    for body in DAMAGED {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let co = world(tmp.path());
+        w(&co.join(ACCOUNT), body);
+        let out = run(&co, tmp.path(), Some("1"), &["dashboard-feed"]);
+        let err = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{err}");
+        assert_eq!(std::fs::read(co.join(ACCOUNT)).expect("read"), body);
+        assert!(
+            err.starts_with("dashboard_feed: accounts not written ("),
+            "{err}"
+        );
+        assert!(err.contains("ops-example-com.json"), "{err}");
+    }
+}
+
+#[test]
+fn a_damaged_session_record_is_reported_and_never_overwritten() {
+    for body in DAMAGED {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let co = world(tmp.path());
+        w(&co.join(S01), body);
+        gh_stub(tmp.path());
+        w(&co.join("local/rig.json"), RIG);
+        let out = run(&co, tmp.path(), Some("1"), &["board-feed", "--force"]);
+        let said = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        assert_eq!(std::fs::read(co.join(S01)).expect("read"), body);
+        assert!(said.contains("wrote=[] conflicts=[] errors=["), "{said}");
+        assert!(said.contains("S01.json"), "{said}");
+    }
+}
+
+#[test]
+fn a_live_board_feed_keeps_the_fields_of_other_writers() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let co = world(tmp.path());
+    let mut want = serde_json::json!({
+        "board": {"polled_at": "old"}, "name": "pm-alpha", "version": 2,
+        "usage": {"measured_at": "2026-11-27T11:00:00Z", "out_5h": 7},
+        "note": "written by hand",
+    });
+    w(&co.join(S01), want.to_string().as_bytes());
+    gh_stub(tmp.path());
+    w(&co.join("local/rig.json"), RIG);
+    let out = run(&co, tmp.path(), Some("1"), &["board-feed", "--force"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let got: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(co.join(S01)).expect("read")).expect("JSON");
+    assert_eq!(got["board"]["counts"], serde_json::json!({"Todo": 1}));
+    // Only `board` and `version` are this writer's.
+    want["version"] = 3.into();
+    want["board"] = got["board"].clone();
+    assert_eq!(got, want);
 }

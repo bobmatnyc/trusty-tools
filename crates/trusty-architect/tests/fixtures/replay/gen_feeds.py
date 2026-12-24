@@ -9,7 +9,8 @@ writing `<script>/<case>.json` next to this file. The frozen scripts are an expo
 slice 5 freeze (`git archive <sha> scripts | tar -x`) into a temp directory; nothing runs inside the live checkout.
 Every `gh` call answers from a fake; the graphql argv is built with the frozen `board_feed.items_query`.
 Usage: python3 -I -B gen_feeds.py <exported scripts dir> <trusty-architect-replay binary> [script...]
-Test: tests/replay_feeds.rs.
+   or: python3 -I -B gen_feeds.py --list   (print every script's case names as JSON; record nothing)
+Test: tests/replay_feeds.rs, tests/feeds_live_14224.rs.
 """
 import json
 import os
@@ -282,12 +283,26 @@ def record(recorder, prog, script, c, tmp):
         sys.exit(f"{script}/{c['name']}: {r.stderr.strip()}")
 
 
+def scripts_of(bf):
+    return {"dashboard_feed": dashboard_feed, "board_feed": lambda: board_feed(bf),
+            "dashboard_feed_live": dashboard_feed_live, "board_feed_live": lambda: board_feed_live(bf)}
+
+
+class NoQuery:
+    """Stands in for the frozen `board_feed` where only the case names count."""
+    @staticmethod
+    def items_query(_board):
+        return ""
+
+
 def main(argv):
+    if argv == ["--list"]:        # #14224: feeds_live_14224.rs checks its list of open cases against this
+        print(json.dumps({s: [c["name"] for c in cases()] for s, cases in scripts_of(NoQuery).items()}))
+        return
     scripts_dir, recorder = argv[0], argv[1]
     sys.path.insert(0, scripts_dir)
     import board_feed as bf  # noqa: E402 - the frozen module, for its query text
-    scripts = {"dashboard_feed": dashboard_feed, "board_feed": lambda: board_feed(bf),
-               "dashboard_feed_live": dashboard_feed_live, "board_feed_live": lambda: board_feed_live(bf)}
+    scripts = scripts_of(bf)
     for script in argv[2:] or ["dashboard_feed", "board_feed"]:
         prog = os.path.join(scripts_dir, f"feeds_{script}_driver.py")
         shutil.copyfile(os.path.join(HERE, script.removesuffix("_live"), "driver.py"), prog)
