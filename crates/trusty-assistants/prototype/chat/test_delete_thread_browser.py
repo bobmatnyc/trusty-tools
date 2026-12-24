@@ -48,6 +48,40 @@ class DeleteThreadTests(MockCase):
             self.assertEqual(page.locator("#ab-name").inner_text(), "Mock B")
             browser.close()
 
+    def test_the_sort_choice_survives_a_reload(self):
+        # #12453: kept for the tab session; an unknown value or blocked storage shows Date, without an error.
+        store = self.srv.assistant(A).threads
+        for title in ("A2", "B", "A10"):
+            store.set_name(store.create()["id"], title)
+        with sync_playwright() as pw:
+            browser = pw.webkit.launch()
+            page = browser.new_page()
+            page.set_default_timeout(4000)
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+
+            def shown():
+                page.locator("#menu-btn").click()
+                page.locator("#tab-threads").click()
+                page.locator(".tname").first.wait_for()
+                return page.locator("#threads-sort").input_value(), page.locator(".tname").all_text_contents()
+
+            by_date = ("date", ["A10", "B", "A2"])
+            page.goto(self.base + "/")
+            self.assertEqual(shown(), by_date)
+            page.locator("#threads-sort").select_option("name")
+            page.reload()
+            self.assertEqual(shown(), ("name", ["A2", "A10", "B"]))
+            page.evaluate("sessionStorage.setItem('trusty.threadSort', 'size')")
+            page.reload()
+            self.assertEqual(shown(), by_date)
+            page.add_init_script("Object.defineProperty(window, 'sessionStorage', { get() { throw Error('blocked'); } })")
+            page.reload()
+            self.assertEqual(page.evaluate("(() => { try { return !!sessionStorage; } catch (e) { return e.message; } })()"), "blocked")
+            self.assertEqual(shown(), by_date)
+            self.assertEqual(errors, [])
+            browser.close()
+
     def exercise(self, engine):
         store = self.srv.assistant(A).threads
         tid = store.create()["id"]

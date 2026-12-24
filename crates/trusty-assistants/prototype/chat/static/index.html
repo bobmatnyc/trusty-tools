@@ -527,7 +527,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // #12453: a tab-session snapshot of server answers (thread lists, opened threads, the assistant list and the
   // selected thread), so a reload paints the last conversation before the server answers; every snapshot is
   // replaced by the fresh answer. This prototype has no account ID: sessionStorage is confined to this origin
-  // and tab session, and only bounded snapshots of server responses are kept.
+  // and tab session, and only bounded snapshots of server responses are kept under this key.
   const cacheKey = "trusty.chat.session.v1";
   let snapshots = new Map();
   try { snapshots = new Map(JSON.parse(sessionStorage.getItem(cacheKey) || "[]")); } catch (_) { /* no storage */ }
@@ -1637,9 +1637,12 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     }));
     sel.value = current;
   }
-  try { $("threads-sort").value = localStorage.getItem("trusty.threadSort") || "date"; } catch {}
+  // #12453: the sort choice lasts for the tab session; missing, blocked or unknown shows Date.
+  let savedSort = null;
+  try { savedSort = sessionStorage.getItem("trusty.threadSort"); } catch { /* no storage */ }
+  $("threads-sort").value = ["date", "name", "project"].includes(savedSort) ? savedSort : "date";
   $("threads-sort").onchange = () => {
-    try { localStorage.setItem("trusty.threadSort", $("threads-sort").value); } catch {}
+    try { sessionStorage.setItem("trusty.threadSort", $("threads-sort").value); } catch { /* no storage */ }
     paintThreads();
   };
   const showThreads = (on) => { $("threads-screen").hidden = !on; $("menu-btn").setAttribute("aria-expanded", String(on)); };

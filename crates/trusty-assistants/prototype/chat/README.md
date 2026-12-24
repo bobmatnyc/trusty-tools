@@ -355,9 +355,11 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   choice replaces it. The thread records how its project was chosen
   (`root`, `assistant-default`, `unsorted`, `manual`).
 - Threads view (#12616): the menu button at the top left covers the whole
-  screen with every assistant's threads (a filter narrows it to one), in two
-  views of one newest-first list: Projects (each project, then its threads)
-  and Threads (each parent, its children nested). Back returns to the open
+  screen with the active assistant's threads (choosing another assistant
+  there switches to it), in two views of one list: Projects (each project,
+  then its threads) and Threads (each parent, its children nested). "Sort by"
+  orders it by Date (newest first, the default), Name or Project; the choice
+  is kept in `sessionStorage` for this tab. Back returns to the open
   thread. Selecting a thread opens its transcript from its file, not from the
   console. "New thread" starts an empty thread with no project question;
   "Branch from here" on any message (the owner's message, or an assistant
@@ -406,14 +408,14 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   right-aligned bubble with thumbnails of its image attachments above it.
   The header shows the thread title and, beneath it, "host • project".
 - Assistant bar (#12453, MB183c): bar 1, about 44 px high and the full
-  window width, is filled with the selected assistant's colour and shows its
-  icon, name and chevron centered at every width. Open the menu to see
+  window width, has the page's background and shows the selected assistant's
+  icon on a badge in its colour, its name and a chevron, centered at every
+  width. Open the menu to see
   all assistants. A checkmark indicates the current assistant. Use Up,
   Down, Home or End to move focus, Enter or Space to choose, and Escape
   to cancel. A dot indicates activity. The menu identifies answering
-  assistants and new replies. A switch recolours the bar and the
-  thread header's 3 px top line in 200 ms,
-  with no transition under reduced motion. The look of an assistant comes
+  assistants and new replies. A switch recolours the badge; the thread
+  header's 1 px top line stays neutral. The look of an assistant comes
   from `"look": {"icon": ..., "color": "#rrggbb"}` on its `/api/assistants`
   entry when present: an icon of 1-2 letters or one emoji, set as text only,
   and a colour matching `^#[0-9a-fA-F]{6}$`. Anything else falls back to the

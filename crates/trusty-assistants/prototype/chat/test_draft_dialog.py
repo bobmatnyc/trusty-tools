@@ -259,7 +259,7 @@ class PageSourceTests(unittest.TestCase):
         self.assertIn("new Map()", code)  # the page-memory store of edits
 
     def test_the_page_uses_no_persistent_browser_storage(self) -> None:
-        # sessionStorage holds snapshots of server answers only (#12453); drafts never come from one.
+        # sessionStorage holds only snapshots of server answers and the thread sort choice (#12453), never drafts.
         self.assertEqual([w for w in ("localStorage", "indexedDB", "document.cookie") if w in self.html], [])
 
 
