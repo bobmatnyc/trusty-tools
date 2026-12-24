@@ -254,6 +254,10 @@ if [ "$MODE" = "--dry-run-r2b" ] && { [ -z "${PERF_DIR:-}" ] || { [ -z "${R2B_ST
 	echo "perf_timer: --dry-run-r2b needs PERF_DIR and R2B_STUB (or PERF_WT)" >&2
 	exit 2
 fi
+if [ "$MODE" = "--dry-run-health" ] && { [ -z "${PERF_DIR:-}" ] || [ -z "${PERF_WT:-}" ]; }; then
+	echo "perf_timer: --dry-run-health needs PERF_DIR and PERF_WT" >&2
+	exit 2
+fi
 if [ "$MODE" = "--dry-run-r3" ] && { [ -z "${PERF_DIR:-}" ] || [ -z "${R3_STUB:-}" ]; }; then
 	echo "perf_timer: --dry-run-r3 needs PERF_DIR and R3_STUB" >&2
 	exit 2
@@ -271,15 +275,23 @@ R2_LIMIT_S="${R2_LIMIT_S:-1200}"
 R2_DURATION_S="${R2_DURATION_S:-1080}"
 R3_LIMIT_S="${R3_LIMIT_S:-3600}"
 R2B_LIMIT_S="${R2B_LIMIT_S:-900}"
-# Scripts come from this worktree of origin/main, never the main checkout.
-TIMER_CHECKOUT="${PERF_WT:-$REPO/.trusty-mpm/perf/timer-checkout}"
-WT_REFRESH_S=300 # fetch 33 s + status 18 s seen under nice 10 + background policy
-R2B_BASELINE="$TIMER_CHECKOUT/testdata/drift/mem-search/baseline.json" # the 2026-11-16 baseline
+# Scripts come from a worktree of origin/main, never the main checkout:
+# WT_BASE, or the one WT_SETS/current names (wt_resolve sets TIMER_CHECKOUT).
+WT_BASE="${PERF_WT:-$REPO/.trusty-mpm/perf/timer-checkout}"
+WT_SETS="${WT_BASE}s"
+WT_REFRESH_S=600 # a fetch took 33 s and one status of 16,000 files 18 s on a calm host
+WT_DIRTY_S=300
+# Tick checks (#14231).
+TICK_S="${TICK_S:-900}"                     # the plist's StartInterval; ticker period
+HEALTH_LIMIT_S="${HEALTH_LIMIT_S:-180}"     # the script bounds itself at 120
+HEALTH_DATA="${HEALTH_DATA:-testdata/perf-health/checks.json}" # inside the timer checkout
+STALE_TICK_S=3600
+STALE_DAILY_S=129600 # 36 h
 R3_BIN_DIR="${R3_BIN_DIR:-$HOME/.cargo/bin}"
 R3_INT_GRACE_S="${R3_INT_GRACE_S:-10}" # SIGINT-to-TERM (Python finally blocks)
 R3_GRACE_S="${R3_GRACE_S:-10}"         # TERM-to-KILL; INT+TERM+5 s fits ExitTimeOut (30)
 R3_PGID_FILE="$STATE/r3.pgid"
-LOCK_MAX_AGE_S=$((R1_LIMIT_S + 2 * R2_LIMIT_S + R2B_LIMIT_S + R3_LIMIT_S + WT_REFRESH_S + 900)) # 8400
+LOCK_MAX_AGE_S=$((2 * R1_LIMIT_S + 2 * HEALTH_LIMIT_S + 2 * R2_LIMIT_S + R2B_LIMIT_S + R3_LIMIT_S + WT_REFRESH_S + WT_DIRTY_S + 900)) # 9660
 LOG_MAX_BYTES="${LOG_MAX_BYTES:-1048576}"
 LOG_KEEP_LINES="${LOG_KEEP_LINES:-2000}"
 LAUNCHD_LOG_MAX_BYTES=65536
@@ -290,13 +302,7 @@ FINDINGS_KEEP_LINES="${FINDINGS_KEEP_LINES:-2000}"
 STATUS_WRITE_LIMIT_S="${STATUS_WRITE_LIMIT_S:-60}"
 PRUNE_LIMIT_S="${PRUNE_LIMIT_S:-60}"
 STATUS_WRITER_FALLBACK=""
-if [ -z "${STATUS_WRITER:-}" ]; then
-	STATUS_WRITER="$TIMER_CHECKOUT/scripts/perf_status_write.sh"
-	if [ ! -x "$STATUS_WRITER" ]; then # status only; see header "Scripts"
-		STATUS_WRITER="$REPO/scripts/perf_status_write.sh"
-		STATUS_WRITER_FALLBACK=1
-	fi
-fi
+STATUS_WRITER_FIXED="${STATUS_WRITER:-}" # set by the caller: wt_resolve keeps it
 
 mkdir -p "$PERF" "$STATE" || exit 2
 
@@ -325,6 +331,25 @@ proc_lstart() { ps -p "$1" -o lstart= 2>/dev/null | sed 's/^ *//;s/ *$//'; }
 . "$HERE/lib/perf_timer_wt.sh"
 # shellcheck source=lib/perf_timer_routines.sh
 . "$HERE/lib/perf_timer_routines.sh"
+# shellcheck source=lib/perf_timer_health.sh
+. "$HERE/lib/perf_timer_health.sh"
+wt_resolve
+
+# One tick, under the tick lock: the short checks first, then the daily and
+# two-week work, with the checks repeated meanwhile (ticker_start).
+tick_body() {
+	r3_reap_orphan
+	reap_orphan "$R2B_PGID_FILE" R2b
+	tick_checks
+	ticker_start
+	prune_bounded
+	if wt_refresh_due; then run_wt_refresh; fi
+	if r2_due; then run_r2; fi
+	r2_window_check
+	if r2b_due; then run_r2b; fi
+	if r3_due; then run_r3; fi
+	ticker_stop
+}
 
 # ---- main ---------------------------------------------------------------------
 if [ "$MODE" = "--selftest" ]; then
@@ -346,8 +371,12 @@ if [ "$MODE" = "--wt-refresh" ]; then # child of run_wt_refresh; takes no lock
 	wt_refresh_steps
 	exit $?
 fi
-case "$MODE" in '' | --dry-run-r3 | --dry-run-r2b | --dry-run-r2 | --dry-run-wt) ;; *)
-	echo "usage: perf_timer.sh [--selftest | --dry-run-r3 | --dry-run-r2b | --dry-run-r2 | --dry-run-wt]" >&2
+if [ "$MODE" = "--wt-dirty" ]; then # child of run_wt_refresh; takes no lock
+	wt_dirty_steps
+	exit $?
+fi
+case "$MODE" in '' | --dry-run-health | --dry-run-r3 | --dry-run-r2b | --dry-run-r2 | --dry-run-wt) ;; *)
+	echo "usage: perf_timer.sh [--selftest | --dry-run-health | --dry-run-r3 | --dry-run-r2b | --dry-run-r2 | --dry-run-wt]" >&2
 	exit 2
 	;;
 esac
@@ -357,7 +386,7 @@ if ! lock_acquire; then
 	log info "previous tick still running; skipped"
 	exit 0
 fi
-trap lock_release EXIT
+trap 'ticker_stop nowait; lock_release' EXIT
 trap 'exit 143' TERM INT
 [ -n "$STATUS_WRITER_FALLBACK" ] &&
 	log warn "status writer: timer-checkout copy missing; using $STATUS_WRITER for status only"
@@ -365,6 +394,13 @@ if [ "$MODE" = "--dry-run-wt" ]; then # daily refresh only, against PERF_DIR and
 	log info "dry-run-wt start (worktree $TIMER_CHECKOUT, hour $(local_hour), day $(local_day))"
 	if wt_refresh_due; then run_wt_refresh; else log info "timer-checkout refresh not due"; fi
 	log info "dry-run-wt end"
+	exit 0
+fi
+if [ "$MODE" = "--dry-run-health" ]; then # overdue check and health checks, no R1
+	log info "dry-run-health start (worktree $TIMER_CHECKOUT)"
+	check_stale
+	run_health
+	log info "dry-run-health end"
 	exit 0
 fi
 if [ "$MODE" = "--dry-run-r3" ]; then # R3 path only, against PERF_DIR, stub command
@@ -379,7 +415,6 @@ if [ "$MODE" = "--dry-run-r2" ]; then # R2 then R2b steps of a tick, stubs
 	if r2_due; then run_r2; else log info "R2 not due"; fi
 	r2_window_check
 	if r2b_due; then run_r2b; else log info "R2b not due"; fi
-	r2b_window_check
 	log info "dry-run-r2 end"
 	exit 0
 fi
@@ -387,21 +422,11 @@ if [ "$MODE" = "--dry-run-r2b" ]; then # R2b path only, against PERF_DIR, stub c
 	log info "dry-run-r2b start (stub ${R2B_STUB:-none; worktree $TIMER_CHECKOUT}, hour $(local_hour), day $(local_day))"
 	reap_orphan "$R2B_PGID_FILE" R2b
 	if r2b_due; then run_r2b; else log info "R2b not due"; fi
-	r2b_window_check
 	log info "dry-run-r2b end"
 	exit 0
 fi
 rotate_logs
 log info "tick start"
-r3_reap_orphan
-reap_orphan "$R2B_PGID_FILE" R2b
-run_r1
-prune_bounded
-if wt_refresh_due; then run_wt_refresh; fi
-if r2_due; then run_r2; fi
-r2_window_check
-if r2b_due; then run_r2b; fi
-r2b_window_check
-if r3_due; then run_r3; fi
+tick_body
 log info "tick end"
 exit 0

@@ -42,7 +42,7 @@ dest="$main/.trusty-mpm/perf/timer-bin"
 mkdir -p "$src/scripts/lib" "$src/scripts/launchd" "$main"
 for f in perf_timer.sh perf_timer_selftest.sh perf_timer_install.sh perf_proc_mem_sample.py \
 	launchd/com.trusty.perf-monitoring.plist lib/perf_timer_gate.sh lib/perf_timer_status.sh \
-	lib/perf_timer_wt.sh lib/perf_timer_routines.sh; do
+	lib/perf_timer_wt.sh lib/perf_timer_routines.sh lib/perf_timer_health.sh; do
 	[ -e "$SCRIPTS/$f" ] && cp -p "$SCRIPTS/$f" "$src/scripts/$f"
 done
 gitq init -q "$src"

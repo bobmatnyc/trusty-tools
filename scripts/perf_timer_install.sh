@@ -50,7 +50,8 @@ case "$DEST" in /*) ;; *) DEST="$PWD/$DEST" ;; esac
 
 SHA="$(git -C "$SRC" rev-parse HEAD)"
 FILES="perf_timer.sh perf_timer_selftest.sh perf_proc_mem_sample.py
-lib/perf_timer_gate.sh lib/perf_timer_status.sh lib/perf_timer_wt.sh lib/perf_timer_routines.sh"
+lib/perf_timer_gate.sh lib/perf_timer_status.sh lib/perf_timer_wt.sh lib/perf_timer_routines.sh
+lib/perf_timer_health.sh"
 
 mkdir -p "$(dirname "$DEST")"
 stage="$(mktemp -d "$(dirname "$DEST")/.timer-bin.XXXXXX")"
