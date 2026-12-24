@@ -183,6 +183,7 @@ def main(argv):
             code, line = tick(args.data, folder, args.max_seconds)
             guard.cancel()
             print(line, flush=True)
+            calls_mod.kill_live()
             os._exit(code)  # an abandoned call thread must not hold the exit
         folder.mkdir(parents=True, exist_ok=True)
         if args.command == "init":

@@ -303,8 +303,8 @@ class HungCalls(World):
         self.assertLess(time.monotonic() - begun, 6)
         self.assertEqual(run.returncode, 10, run.stdout + run.stderr)
         self.assertRegex(run.stdout.splitlines()[-1], r"^perf-health warn: .*search.reply timeout")
-        left = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True).stdout
-        self.assertNotIn("sleep 31.14231", left)
+        rows = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True).stdout
+        self.assertEqual(sum(r.startswith("sleep 31.14231") for r in rows.splitlines()), 0)
 
 
 class AlertRule(World):
@@ -385,3 +385,140 @@ class Latency(World):
         self.assertEqual(self.due(), [])
         self.assertEqual(self.entry("search.latency")["result"], "ungraded")
         self.assertIn("6.00 s at L15 24.0", self.entry("search.latency")["detail"])
+
+
+class StateFile(World):
+    def break_state(self, text):
+        self.tick()
+        (self.state / store.STATE).write_text(text)
+        self.assertEqual((self.tick(), self.due()), (11, [("engine.state", "bad", "corrupt")]))
+        self.assertEqual((self.state / "state.corrupt.json").read_text(), text)
+        self.assertEqual((self.tick(), self.due()), (0, [("engine.state", "recovered", "")]))
+        self.assertEqual((self.tick(2), self.due()), (0, []))
+
+    def test_corrupt_state_is_an_alert(self):
+        for text in ("", '{"version": 1, "che', "[]", '{"version": 2}',
+                     '{"version": 1, "last_run": null, "pause_since": null, "series": {},'
+                     ' "outbox": [], "checks": {"search.exact": {"state": "ok"}}}'):
+            with self.subTest(text):
+                self.setUp()
+                self.break_state(text)
+
+    def test_missing_state_is_an_alert_unless_marked_as_the_first_run(self):
+        self.assertEqual((self.tick(), self.due()), (0, []))
+        self.assertFalse((self.state / store.MARKER).exists(), "the marker serves one run")
+        (self.state / store.STATE).unlink()
+        self.assertEqual((self.tick(), self.due()), (11, [("engine.state", "bad", "missing")]))
+
+    def test_init_refuses_an_existing_state(self):
+        self.tick()
+        self.assertEqual(self.main("init"), engine.RUN_FAILED)
+
+    def test_a_killed_write_leaves_the_old_state(self):
+        self.tick()
+        before = (self.state / store.STATE).read_bytes()
+        real, store.os.replace = os.replace, None
+        try:
+            with self.assertRaises(TypeError):
+                self.tick()
+        finally:
+            store.os.replace = real
+        self.assertEqual((self.state / store.STATE).read_bytes(), before)
+        self.assertEqual((self.tick(), self.due()), (0, []))
+
+    def test_an_alert_cut_by_a_kill_is_written_once(self):
+        self.tick()
+        self.replies["search.exact"]["results"] = []
+        self.tick(2)
+        path = self.state / store.ALERTS
+        whole = path.read_text()
+        path.write_text(whole[:25])  # killed in the middle of the append
+        self.tick()
+        lines = path.read_text().splitlines()
+        self.assertEqual(lines[1:], whole.splitlines())
+        self.tick(2)
+        self.assertEqual(path.read_text().splitlines(), lines)
+
+    def test_a_second_run_at_the_same_time_is_refused(self):
+        self.tick()
+        with open(self.state / "lock", "w") as held:
+            engine.fcntl.flock(held, engine.fcntl.LOCK_EX)
+            with self.assertRaises(engine.RunError):
+                self.tick()
+
+    def test_a_bad_data_file_fails_the_run(self):
+        self.write()
+        for change in (lambda d: d["checks"][1].pop("expect"), lambda d: d.update(checks=[]),
+                       lambda d: d["limits"].pop("fail_after"),
+                       lambda d: d["checks"][1].update(blocked_by="memory.reply"),
+                       lambda d: d["checks"][0].update(known_failure={"code": "a", "reason": "b"})):
+            data = copy.deepcopy(self.data)
+            change(data)
+            with self.assertRaises(rules.DataError):
+                rules.validate(data)
+        (self.root / "data.json").write_text("{")
+        run = subprocess.run([sys.executable, "-I", str(SCRIPTS / "perf_health_checks.py"), "tick",
+                              "--data", str(self.root / "data.json"), "--state-dir",
+                              str(self.state)], capture_output=True, text=True)
+        self.assertEqual((run.returncode, run.stdout),
+                         (20, "perf-health failed: data file is not JSON\n"))
+
+
+class Pause(World):
+    def pause(self, text=None, **times):
+        body = dict({"since": self.now, "until": self.now + 3600, "reason": "bench"}, **times)
+        (self.state / store.PAUSE).write_text(json.dumps(body) if text is None else text)
+
+    def test_a_pause_is_recorded_and_ends_by_itself(self):
+        self.tick()
+        self.replies["search.exact"]["results"] = []
+        self.server.seen.clear()
+        self.pause()
+        self.assertEqual((self.tick(4), self.due()), (10, []))
+        self.assertEqual(self.server.seen, [], "no call is made while paused")
+        self.assertIn("bench", self.entry("engine.pause")["detail"])
+        self.assertIn("paused until", self.line)
+        self.assertEqual((self.tick(2), self.due()), (11, [("search.exact", "bad", "empty")]))
+        self.assertFalse((self.state / store.PAUSE).exists())
+
+    def test_an_overlong_pause_alerts_and_does_not_silence(self):
+        self.tick()
+        self.replies["search.exact"]["results"] = []
+        self.pause(until=self.now + 5 * 3600)
+        self.assertEqual((self.tick(), self.due()),
+                         (11, [("engine.pause", "bad", "pause-too-long")]))
+        self.tick(2)
+        self.assertEqual(self.due(), [("search.exact", "bad", "empty")])
+        self.main("resume")
+        self.tick()
+        self.assertEqual(self.due(), [("engine.pause", "recovered", "")])
+
+    def test_a_pause_renewed_over_the_limit_alerts(self):
+        self.tick()
+        for _ in range(20):
+            self.pause()
+            self.tick()
+        self.assertEqual(self.due(), [("engine.pause", "bad", "pause-too-long")])
+        self.assertGreater(self.entry("search.exact")["last_run"], START)
+
+    def test_an_unparsable_pause_alerts_and_does_not_silence(self):
+        for text in ("", "{", "[]", '{"since": 1, "until": "later", "reason": "x"}',
+                     '{"since": NaN, "until": NaN, "reason": "x"}'):
+            with self.subTest(text):
+                self.setUp()
+                self.tick()
+                self.pause(text)
+                self.assertEqual((self.tick(2), self.due()),
+                                 (11, [("engine.pause", "bad", "pause-unreadable")]))
+                self.assertEqual(self.entry("search.exact")["last_run"], self.now - TICK)
+
+    def test_the_pause_command(self):
+        self.now = time.time()
+        self.replies["search.status"]["last_indexed"] = store.iso(self.now)
+        self.assertEqual(self.main("pause", "--minutes", "30", "--reason", "bench"), 0)
+        self.assertEqual(self.tick(), 10)
+        self.assertIn("paused until", self.line)
+
+
+if __name__ == "__main__":
+    unittest.main()
