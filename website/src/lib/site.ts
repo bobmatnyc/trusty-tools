@@ -168,7 +168,7 @@ export const INSTALL_OPTIONS: InstallOption[] = [
 		// `tctl install trusty-search --dry-run` resolves and exits 0.
 		id: 'tctl',
 		title: 'Bootstrap, then tctl',
-		note: 'Recommended. No Rust toolchain needed on a supported platform. Resolves the runtime dependency graph, and keeps macOS signing grants stable across upgrades.',
+		note: 'Recommended. No Rust toolchain needed on a supported platform. Resolves the runtime dependency graph, and keeps macOS signing grants stable across upgrades. Needs git, python3 3.9 or newer and tmux; running the Architect also needs Claude Code.',
 		command:
 			'curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh\ntctl install'
 	},

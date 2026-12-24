@@ -70,7 +70,18 @@ These are the jobs the Architect does in the current release.
 
 Start with one project and one goal. The Architect ships in the [trusty-mpm 2.0.0 release](https://github.com/bobmatnyc/trusty-tools/releases/tag/trusty-mpm-v2.0.0).
 
-1. Run the installer. It installs trusty-mpm (`tm`), the services it needs and the Architect's files. It does not start a session: `curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh`. You need Claude Code, git and tmux.
+1. Before you run it, install Claude Code, git, curl, tmux and python3 3.9 or newer. On Ubuntu, run `sudo apt-get update && sudo apt-get install -y curl ca-certificates git python3 tmux` (as root, leave out `sudo`), and install Claude Code separately.
+
+   Run the installer. It installs trusty-mpm (`tm`), the services it needs and the Architect's files. It does not start a session.
+
+   ```bash
+   curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
+   ```
+
+   Then open a new terminal, or run `export PATH="$HOME/.cargo/bin:$PATH"`.
+
+   On Linux, the installer does not start the memory and search services. Start them with `trusty-memory start` and `trusty-search start`.
+
 2. Run `tm architect`. The installer prints this as its next step. It starts the Architect and attaches to it, and later runs reattach to it. The Architect's project is a folder called architect under your trusty-mpm-projects directory. It is a local-only project with no remote. Check its state with `tm fleet status`.
 3. Tell the Architect your goals in conversation, in rank order. For example: quick builds, effective tests, managed worktrees. It keeps them in a goals file, ranks them, and maps each coding session to one.
 4. Add the projects it should watch with `tm fleet project add <project>`, which adds a registered project to the Architect's watch list. The same command group has `remove` and `list`.

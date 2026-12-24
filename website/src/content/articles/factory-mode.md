@@ -47,7 +47,7 @@ It is probably not for a one-off script or a repository where you keep work in y
 
 Factory mode is not a command or a setting. No `tm` flag or config key turns it on. A factory session is a designation: the Architect asks you whether a new session should be one, and it records your answer before it gives the session any work. So the first step is to get an Architect running.
 
-1. Run the installer. It does not start a session. You need Claude Code, git and tmux.
+1. Run the installer. It does not start a session. Before you run it, install Claude Code, git, curl, tmux and python3 3.9 or newer. On Ubuntu, run `sudo apt-get update && sudo apt-get install -y curl ca-certificates git python3 tmux` (as root, leave out `sudo`), and install Claude Code separately.
 
    ```bash
    curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
