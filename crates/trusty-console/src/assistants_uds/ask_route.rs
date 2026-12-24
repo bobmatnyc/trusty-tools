@@ -8,7 +8,8 @@
 //! What: [`router`] mounts the assistants routes behind
 //! [`require_gated_listener`], and the POST behind [`require_same_origin`] and
 //! a body cap. [`ask_handler`] validates, dials the instance's running daemon
-//! through [`ask_socket_with_surface`], maps the outcome to a status, and logs one line.
+//! through [`ask_socket_with_surface`](super::ask::ask_socket_with_surface),
+//! maps the outcome to a status, and logs one line.
 //! Test: `tests/assistants_ask.rs`, `gate_tests.rs`.
 
 use std::path::PathBuf;

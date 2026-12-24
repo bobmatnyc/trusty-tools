@@ -387,6 +387,7 @@ trusty-console crates/trusty-architect/tests/fixtures/serve
 trusty-console crates/trusty-architect/tests/fixtures/serve/tree
 trusty-console crates/trusty-assistants/Cargo.toml
 trusty-console crates/trusty-assistants/src/ask/config.rs
+trusty-console crates/trusty-assistants/src/ask/daemon/activity.rs
 trusty-console crates/trusty-assistants/src/ask/daemon/mod.rs
 trusty-console crates/trusty-assistants/src/ask/daemon/run.rs
 trusty-console crates/trusty-assistants/src/ask/owner_turns.rs
