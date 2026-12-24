@@ -122,11 +122,14 @@ class World(unittest.TestCase):
         return code
 
     def due(self):
-        """The alerts written since the last call, as (check, kind, code)."""
+        """The alerts written since the last call, as (check, change)."""
         path = self.state / store.ALERTS
         rows = [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
         fresh, self.count = rows[self.count:], len(rows)
-        return [(r["check"], r["kind"], r["code"]) for r in fresh]
+        for row in fresh:
+            self.assertEqual(sorted(row), ["change", "check", "id", "text", "ts"])
+            self.assertNotIn("\n", row["text"])
+        return [(r["check"], r["change"]) for r in fresh]
 
     def entry(self, name):
         return json.loads((self.state / store.STATE).read_text())["checks"][name]
@@ -134,10 +137,11 @@ class World(unittest.TestCase):
     def assert_one_alert(self, check, code, good):
         """Bad on the second failure only, silent while bad, one alert on recovery."""
         self.assertEqual((self.tick(), self.due()), (10, []), self.line)
-        self.assertEqual((self.tick(), self.due()), (11, [(check, "bad", code)]), self.line)
+        self.assertEqual((self.tick(), self.due()), (11, [(check, "bad")]), self.line)
+        self.assertEqual(self.entry(check)["code"], code)
         self.assertEqual((self.tick(3), self.due()), (11, []), self.line)
         good()
-        self.assertEqual((self.tick(), self.due()), (0, [(check, "recovered", "")]), self.line)
+        self.assertEqual((self.tick(), self.due()), (0, [(check, "recovered")]), self.line)
         self.assertEqual((self.tick(2), self.due()), (0, []), self.line)
 
 
@@ -200,16 +204,29 @@ class Checks(World):
         self.case(call, "argv", ["false"], "search.reply", "call-failed")
         self.case(call, "argv", ["no-such-program-14231"], "search.reply", "unreachable")
 
-    def test_count_drops(self):
-        status = self.replies["search.status"]
-        self.case(self.replies, "search.status", dict(status, chunk_count=890),
-                  "search.chunks", "count-drop")
-        for field, check in (("total_drawers", "drawers"), ("total_vectors", "vectors")):
-            self.setUp()
-            metrics = dict(self.server.replies["tools/call"]["metrics"])
-            metrics[field] = int(metrics[field] * 0.97)
-            self.case(self.server.replies, "tools/call", {"metrics": metrics},
-                      "memory." + check, "count-drop")
+    def test_a_chunk_count_drop(self):
+        self.case(self.replies, "search.status", dict(self.replies["search.status"],
+                                                      chunk_count=890), "search.chunks", "count-drop")
+
+    def test_a_memory_count_drop_is_a_warning_and_never_an_alert(self):
+        for field, check, low in (("total_drawers", "memory.drawers", 970),
+                                  ("total_vectors", "memory.vectors", 0)):
+            with self.subTest(field):
+                self.setUp()
+                self.tick()
+                self.server.replies["tools/call"]["metrics"][field] = low
+                self.assertEqual((self.tick(5), self.due()), (10, []))
+                self.assertEqual(self.entry(check)["code"], "count-drop")
+
+    def test_the_daily_change_of_a_count_is_kept(self):
+        for count in (1000, 990, 1089):
+            self.server.replies["tools/call"]["metrics"]["total_drawers"] = count
+            self.replies["search.status"]["last_indexed"] = store.iso(self.now)
+            self.tick(4, step=6 * 3600)
+        days = json.loads((self.state / store.STATE).read_text())["daily"]["memory.drawers"]
+        self.assertEqual(len(days), 4)  # START is not midnight
+        self.assertEqual([d["change_pct"] for d in days], [None, -1.0, 10.0, 0.0])
+        self.assertEqual(max(d["max_fall_pct"] for d in days), 1.0)
 
     def test_a_count_within_the_limit_is_silent(self):
         self.tick()
@@ -222,7 +239,7 @@ class Checks(World):
         self.now += 2 * 86400
         self.replies["search.status"].update(chunk_count=500, last_indexed=store.iso(self.now))
         self.tick(2)
-        self.assertEqual(self.due(), [("search.chunks", "bad", "count-drop")])
+        self.assertEqual(self.due(), [("search.chunks", "bad")])
 
     def test_freshness(self):
         self.tick()
@@ -234,7 +251,7 @@ class Checks(World):
         self.now += 2 * 86400
         self.replies["git.main"] = "not a number"
         self.tick(2)
-        self.assertEqual(self.due(), [("search.freshness", "bad", "stale")])
+        self.assertEqual(self.due(), [("search.freshness", "bad")])
 
     def test_footprint_limits(self):
         for name, high, warn in (("search", 29, 25), ("memory", 4, 2.5)):
@@ -244,12 +261,12 @@ class Checks(World):
                 self.assertEqual((self.tick(3), self.due()), (10, []), "warn is recorded only")
                 self.replies[f"{name}.footprint"] = high * GIB
                 self.tick(2)
-                self.assertEqual(self.due(), [(f"{name}.footprint", "bad", "over-limit")])
+                self.assertEqual(self.due(), [(f"{name}.footprint", "bad")])
                 self.replies[f"{name}.footprint"] = int(warn * GIB)
                 self.assertEqual((self.tick(), self.due()), (11, []), "warn does not clear bad")
                 self.replies[f"{name}.footprint"] = GIB
                 self.assertEqual((self.tick(), self.due()),
-                                 (0, [(f"{name}.footprint", "recovered", "")]))
+                                 (0, [(f"{name}.footprint", "recovered")]))
 
     def test_footprint_without_a_process(self):
         self.case(self.call("memory.footprint"), "pid_argv", ["echo", "{}"],
@@ -277,7 +294,7 @@ class HungCalls(World):
         begun = time.monotonic()
         self.tick(2)
         self.assertLess(time.monotonic() - begun, 15)
-        self.assertEqual(self.due(), [("search.reply", "bad", "timeout")])
+        self.assertEqual(self.due(), [("search.reply", "bad")])
         self.assertEqual(self.entry("search.exact")["result"], "blocked")
         for name in ("memory.reply", "memory.drawers", "search.footprint"):
             self.assertEqual((self.entry(name)["result"], self.entry(name)["last_run"]),
@@ -287,7 +304,7 @@ class HungCalls(World):
         self.tick()
         self.server.replies["memory.status"] = None
         self.tick(2)
-        self.assertEqual(self.due(), [("memory.reply", "bad", "timeout")])
+        self.assertEqual(self.due(), [("memory.reply", "bad")])
         self.assertEqual(self.entry("search.exact")["result"], "ok")
 
     def test_the_command_ends_within_its_bound(self):
@@ -308,53 +325,53 @@ class HungCalls(World):
 
 
 class AlertRule(World):
-    def fail(self, on=True):
+    def wrong(self, on=True):
         self.replies["search.exact"] = query_reply("no.rs" if on else EXPECT["search.exact"], "")
 
     def test_one_failure_is_recorded_and_not_alerted(self):
         self.tick()
         for _ in range(3):
-            self.fail()
+            self.wrong()
             self.assertEqual(self.tick(), 10)
-            self.fail(False)
+            self.wrong(False)
             self.assertEqual(self.tick(), 0)
         self.assertEqual(self.due(), [])
 
-    def test_repeats_once_a_day_while_bad(self):
+    def test_a_bad_state_of_many_days_gives_one_alert(self):
         self.tick()
-        self.fail()
+        self.wrong()
         self.tick(2)
-        self.assertEqual(self.due(), [("search.exact", "bad", "wrong-answer")])
-        self.tick(23, step=3600)
-        self.assertEqual(self.due(), [])
-        self.tick(3, step=3600)
-        self.assertEqual(self.due(), [("search.exact", "repeat", "wrong-answer")])
-        self.tick(20, step=3600)
-        self.assertEqual(self.due(), [])
+        self.assertEqual(self.due(), [("search.exact", "bad")])
+        self.tick(20)
+        self.assertEqual((self.tick(20, step=6 * 3600), self.due()), (11, []))
+        self.wrong(False)
+        self.assertEqual((self.tick(), self.due()), (0, [("search.exact", "recovered")]))
 
     def test_known_failure_alerts_only_when_it_changes(self):
         self.check("search.exact")["known_failure"] = {"code": "wrong-answer", "reason": "x"}
-        self.fail()
+        self.wrong()
         self.assertEqual((self.tick(4, step=40000), self.due()), (0, []))
         self.assertTrue(self.entry("search.exact")["known_failure"])
         self.replies["search.exact"]["results"] = []
         self.assertEqual((self.tick(), self.due()), (10, []))
-        self.assertEqual((self.tick(), self.due()), (11, [("search.exact", "changed", "empty")]))
-        self.fail()
+        self.assertEqual((self.tick(), self.due()), (11, [("search.exact", "bad")]))
+        self.wrong()
         self.tick(2)
-        self.assertEqual(self.due(), [("search.exact", "changed", "wrong-answer")])
-        self.fail(False)
-        self.assertEqual((self.tick(2), self.due()), (0, [("search.exact", "changed", "")]))
+        self.assertEqual(self.due(), [("search.exact", "recovered")])
+        self.wrong(False)
+        self.assertEqual((self.tick(2), self.due()), (0, [("search.exact", "recovered")]))
 
-    def test_record_carries_since_load_and_reason(self):
+    def test_an_alert_says_what_was_measured_and_the_limit(self):
         self.tick()
-        self.fail()
+        self.wrong()
         self.load = [40.0, 30.0, 26.0]
         self.tick(2)
         row = json.loads((self.state / store.ALERTS).read_text())
-        self.assertEqual((row["since"], row["load"], row["failures"]),
-                         (store.iso(START + TICK), self.load, 2))
-        self.assertIn("not in the top 3", row["detail"])
+        self.assertEqual(row, {
+            "id": f"search.exact|bad|{START + 2 * TICK}", "ts": store.iso(START + 2 * TICK),
+            "check": "search.exact", "change": "bad",
+            "text": f"search.exact is bad since {store.iso(START + TICK)}: {EXPECT['search.exact']}"
+                    " not in the 2 results, limit rank 3 (load L15 26.0)"})
         self.assertTrue(all(e["load"] == self.load for e in json.loads(
             (self.state / store.STATE).read_text())["checks"].values()))
 
@@ -377,7 +394,7 @@ class Latency(World):
         self.slow(4)
         self.assertEqual(self.due(), [])
         self.slow(1)
-        self.assertEqual(self.due(), [("search.latency", "bad", "slow")])
+        self.assertEqual(self.due(), [("search.latency", "bad")])
 
     def test_slow_answers_are_only_recorded_at_high_load(self):
         self.load = [1.0, 1.0, 24.0]
@@ -391,9 +408,9 @@ class StateFile(World):
     def break_state(self, text):
         self.tick()
         (self.state / store.STATE).write_text(text)
-        self.assertEqual((self.tick(), self.due()), (11, [("engine.state", "bad", "corrupt")]))
+        self.assertEqual((self.tick(), self.due()), (11, [("engine.state", "bad")]))
         self.assertEqual((self.state / "state.corrupt.json").read_text(), text)
-        self.assertEqual((self.tick(), self.due()), (0, [("engine.state", "recovered", "")]))
+        self.assertEqual((self.tick(), self.due()), (0, [("engine.state", "recovered")]))
         self.assertEqual((self.tick(2), self.due()), (0, []))
 
     def test_corrupt_state_is_an_alert(self):
@@ -408,7 +425,7 @@ class StateFile(World):
         self.assertEqual((self.tick(), self.due()), (0, []))
         self.assertFalse((self.state / store.MARKER).exists(), "the marker serves one run")
         (self.state / store.STATE).unlink()
-        self.assertEqual((self.tick(), self.due()), (11, [("engine.state", "bad", "missing")]))
+        self.assertEqual((self.tick(), self.due()), (11, [("engine.state", "bad")]))
 
     def test_init_refuses_an_existing_state(self):
         self.tick()
@@ -478,7 +495,7 @@ class Pause(World):
         self.assertEqual(self.server.seen, [], "no call is made while paused")
         self.assertIn("bench", self.entry("engine.pause")["detail"])
         self.assertIn("paused until", self.line)
-        self.assertEqual((self.tick(2), self.due()), (11, [("search.exact", "bad", "empty")]))
+        self.assertEqual((self.tick(2), self.due()), (11, [("search.exact", "bad")]))
         self.assertFalse((self.state / store.PAUSE).exists())
 
     def test_an_overlong_pause_alerts_and_does_not_silence(self):
@@ -486,19 +503,19 @@ class Pause(World):
         self.replies["search.exact"]["results"] = []
         self.pause(until=self.now + 5 * 3600)
         self.assertEqual((self.tick(), self.due()),
-                         (11, [("engine.pause", "bad", "pause-too-long")]))
+                         (11, [("engine.pause", "bad")]))
         self.tick(2)
-        self.assertEqual(self.due(), [("search.exact", "bad", "empty")])
+        self.assertEqual(self.due(), [("search.exact", "bad")])
         self.main("resume")
         self.tick()
-        self.assertEqual(self.due(), [("engine.pause", "recovered", "")])
+        self.assertEqual(self.due(), [("engine.pause", "recovered")])
 
     def test_a_pause_renewed_over_the_limit_alerts(self):
         self.tick()
         for _ in range(20):
             self.pause()
             self.tick()
-        self.assertEqual(self.due(), [("engine.pause", "bad", "pause-too-long")])
+        self.assertEqual(self.due(), [("engine.pause", "bad")])
         self.assertGreater(self.entry("search.exact")["last_run"], START)
 
     def test_an_unparsable_pause_alerts_and_does_not_silence(self):
@@ -509,7 +526,7 @@ class Pause(World):
                 self.tick()
                 self.pause(text)
                 self.assertEqual((self.tick(2), self.due()),
-                                 (11, [("engine.pause", "bad", "pause-unreadable")]))
+                                 (11, [("engine.pause", "bad")]))
                 self.assertEqual(self.entry("search.exact")["last_run"], self.now - TICK)
 
     def test_the_pause_command(self):

@@ -20,6 +20,7 @@ from perf_health_calls import KINDS, RPC_ALLOWED, TYPES, dig
 
 DAY_S = 86400
 GIB = 1 << 30
+DAYS_KEPT = 60
 
 
 class DataError(Exception):
@@ -53,16 +54,21 @@ def _reply(spec, calls, ctx):
 def _query(spec, calls, ctx):
     rows = calls[spec["calls"][0]]["data"]["results"]
     if not rows:
-        return outcome("fail", "empty", "no results")
-    top, want = rows[:spec["top"]], spec["expect"]
-    for rank, row in enumerate(top, 1):
+        return outcome("fail", "empty", f"no results, expected {spec['expect']}")
+    want, found = spec["expect"], None
+    for rank, row in enumerate(rows, 1):
         text = str(row.get(spec["field"]) or "")
         # A digit after the literal would be another issue number.
         hit = text == want if spec["match"] == "equals" else re.search(
             re.escape(want) + r"(?!\d)", text)
         if hit:
-            return outcome("ok", detail=f"rank {rank}")
-    return outcome("fail", "wrong-answer", f"{want} not in the top {spec['top']}")
+            found = rank
+            break
+    place = f"at rank {found}" if found else f"not in the {len(rows)} results"
+    text = f"{want} {place}, limit rank {spec['top']}"
+    if found and found <= spec["top"]:
+        return outcome("ok", detail=text)
+    return outcome("fail", "wrong-answer", text)
 
 
 def _flags_in(obj, pattern, prefix=""):
@@ -101,7 +107,7 @@ def _freshness(spec, calls, ctx):
     if main["ok"] and main["data"]["value"] <= last:
         return outcome("ok", detail=f"age {age_h:.1f} h, source has not moved")
     why = "source has moved" if main["ok"] else "source time not readable"
-    return outcome("fail", "stale", f"age {age_h:.1f} h, {why}")
+    return outcome("fail", "stale", f"age {age_h:.1f} h, limit {spec['max_age_h']} h, {why}")
 
 
 def _count_drop(spec, calls, ctx):
@@ -116,12 +122,29 @@ def _count_drop(spec, calls, ctx):
     points = older + [p for p in points if now - p[0] <= DAY_S]
     reference = max([p[1] for p in points] or [value])
     ctx["series"][spec["id"]] = points + [[now, value]]
-    if value == 0:
-        return outcome("fail", "empty", "count is 0")
     fall = 100.0 * (reference - value) / reference if reference else 0.0
-    if fall > spec["max_drop_pct"]:
-        return outcome("fail", "count-drop", f"{reference} to {value}, down {fall:.1f} %")
-    return outcome("ok", detail=f"{value}, highest in a day {reference}")
+    _record_day(ctx, spec["id"], value, fall)
+    text = f"count {value}, {fall:.1f} % under the day's high {reference}, " \
+           f"limit {spec['max_drop_pct']} %"
+    if fall > spec["max_drop_pct"] or value == 0:
+        return outcome(spec["on_drop"], "count-drop", text)
+    return outcome("ok", detail=text)
+
+
+def _record_day(ctx, name, value, fall):
+    """Keep one row a UTC day, so a limit can be set from measured daily change.
+
+    `change_pct` compares the day's last count with the last count of the row
+    before; `max_fall_pct` is the largest fall graded that day.
+    """
+    days = ctx["daily"].setdefault(name, [])
+    date = datetime.fromtimestamp(ctx["now"], timezone.utc).strftime("%Y-%m-%d")
+    if not days or days[-1]["date"] != date:
+        days.append({"date": date, "max_fall_pct": 0.0})
+    row, before = days[-1], days[-2]["count"] if len(days) > 1 else None
+    row.update(count=value, max_fall_pct=round(max(row["max_fall_pct"], fall), 3),
+               change_pct=round(100.0 * (value - before) / before, 3) if before else None)
+    del days[:-DAYS_KEPT]
 
 
 def _footprint(spec, calls, ctx):
@@ -129,7 +152,7 @@ def _footprint(spec, calls, ctx):
     for status, limit in (("fail", spec["alert_gib"]), ("warn", spec["warn_gib"])):
         if size > limit:
             return outcome(status, "over-limit", f"{size:.2f} GiB, limit {limit}")
-    return outcome("ok", detail=f"{size:.2f} GiB")
+    return outcome("ok", detail=f"{size:.2f} GiB, limit {spec['alert_gib']}")
 
 
 def _latency(spec, calls, ctx):
@@ -149,7 +172,7 @@ def _latency(spec, calls, ctx):
     median = statistics.median(p[1] for p in keep)
     if median > spec["max_s"]:
         return outcome("fail", "slow", f"median {median:.2f} s, limit {spec['max_s']}")
-    return outcome("ok", detail=f"median {median:.2f} s")
+    return outcome("ok", detail=f"median {median:.2f} s, limit {spec['max_s']}")
 
 
 NUM, TEXT, LIST = (int, float), str, list
@@ -159,11 +182,11 @@ GRADERS = {
     "query": (_query, {"top": int, "field": TEXT, "match": TEXT, "expect": TEXT}),
     "flags": (_flags, {"pattern": TEXT, "sources": LIST}),
     "freshness": (_freshness, {"field": TEXT, "max_age_h": NUM, "source_call": TEXT}),
-    "count_drop": (_count_drop, {"field": TEXT, "max_drop_pct": NUM}),
+    "count_drop": (_count_drop, {"field": TEXT, "max_drop_pct": NUM, "on_drop": TEXT}),
     "footprint": (_footprint, {"warn_gib": NUM, "alert_gib": NUM}),
     "latency": (_latency, {"max_s": NUM, "max_l15": NUM, "ticks": int, "window_s": NUM}),
 }
-LIMITS = ("call_timeout_s", "fail_after", "repeat_after_h", "pause_max_h")
+LIMITS = ("call_timeout_s", "fail_after", "pause_max_h")
 
 
 def grade(spec, calls, ctx):
@@ -217,6 +240,8 @@ def _validate_check(spec, call_ids, replies):
     if spec["type"] == "query":
         _need(spec["match"] in ("equals", "contains") and spec["expect"] and spec["top"] > 0,
               f"check {name}: bad match, expect or top")
+    if spec["type"] == "count_drop":
+        _need(spec["on_drop"] in ("warn", "fail"), f"check {name}: on_drop must be warn or fail")
     if spec["type"] == "flags":
         _need(spec["sources"] and all(isinstance(s, dict) and s.get("call") in used
                                       for s in spec["sources"]), f"check {name}: bad sources")

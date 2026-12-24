@@ -46,21 +46,29 @@ class RunError(Exception):
     """The run could not be done; no state was written."""
 
 
+def _alert(name, change, result, entry, before, load, now):
+    """One line for the timer to deliver. The id is saved with the state, so a retry keeps it."""
+    def shown(epoch):
+        return store.iso(epoch) if epoch is not None else "unknown"
+    text = f"{name} is bad since {shown(entry['since'])}: {result['detail']}" if change == "bad" \
+        else f"{name} recovered, it was bad since {shown(before)}: {result['detail']}"
+    if load:
+        text += f" (load L15 {load[2]:.1f})"
+    return {"id": f"{name}|{change}|{int(now)}", "ts": store.iso(now), "check": name,
+            "change": change, "text": " ".join(text.split())}
+
+
 def _apply(state, spec, result, load, now, limits):
     """Record one result in the state; add its alert to the outbox when one is due."""
     entry = {**store.new_entry(), **state["checks"].get(spec["id"], {})}
-    entry["repeat_s"] = limits["repeat_after_h"] * 3600
-    due = store.advance(entry, result, now, spec.get("fail_after", limits["fail_after"]),
-                        spec.get("known_failure", {}).get("code"))
-    del entry["repeat_s"]
+    before = entry["since"]
+    change = store.advance(entry, result, now, spec.get("fail_after", limits["fail_after"]),
+                           spec.get("known_failure", {}).get("code"))
     entry.update(result=result["status"], code=result["code"], detail=result["detail"],
                  load=load, last_run=now)
     state["checks"][spec["id"]] = entry
-    if due:
-        state["outbox"].append({
-            "id": f"{spec['id']}|{due}|{int(now)}", "ts": store.iso(now), "check": spec["id"],
-            "kind": due, "code": result["code"], "detail": result["detail"], "load": load,
-            "since": store.iso(entry["since"]), "failures": entry["failures"]})
+    if change:
+        state["outbox"].append(_alert(spec["id"], change, result, entry, before, load, now))
 
 
 def _summary(state, live, paused, data, load, seconds):
@@ -126,7 +134,7 @@ def tick(data_path, folder, max_seconds, now=None, load_fn=calls_mod.read_load):
             # The reserve is for grading and the state write.
             deadline = begun + max_seconds - min(5, max_seconds * 0.1) - 1
             replies = calls_mod.run_calls(data["calls"], limits["call_timeout_s"], deadline, load_fn)
-            ctx = {"now": now, "series": state["series"]}
+            ctx = {"now": now, "series": state["series"], "daily": state["daily"]}
             for spec in data["checks"]:
                 _apply(state, spec, rules.grade(spec, replies, ctx),
                        replies[spec["calls"][0]]["load"], now, limits)

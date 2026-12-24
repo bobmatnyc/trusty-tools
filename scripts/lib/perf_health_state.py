@@ -1,14 +1,15 @@
 """perf_health_state.py: the state file, the alert rule and the pause (#14231).
 
 Why: a warning seen on every run is not read, so an alert is due only when a
-  check changes, and once a day while it stays bad.
+  check turns from good to bad and when it turns back.
 What:
   state.json     one entry per check, count history, and the alerts of the last
                  tick (`outbox`). Replaced by rename, so a killed write leaves
                  the old file. The outbox is flushed after the write and again
                  on the next tick by id, so a kill between the two neither
                  loses an alert nor writes it twice.
-  alerts.ndjson  append-only, one alert record a line
+  alerts-due.jsonl  append-only, one alert a line: id, ts, check, change (bad or
+                 recovered), text. The timer delivers them; nothing here does
   pause.json     a pause and its end
   first-run      marker from `init`; without it a missing state is an alert
 Test: scripts/tests/test_perf_health_checks.py
@@ -19,7 +20,7 @@ import math
 import os
 from datetime import datetime, timezone
 
-STATE, ALERTS, PAUSE, MARKER = "state.json", "alerts.ndjson", "pause.json", "first-run"
+STATE, ALERTS, PAUSE, MARKER = "state.json", "alerts-due.jsonl", "pause.json", "first-run"
 OK_STATES = ("new", "ok", "bad", "known")
 HELD = ("blocked", "ungraded")
 _NUM = (int, float)
@@ -41,12 +42,12 @@ def write_atomic(path, obj):
 
 def new_entry():
     return {"state": "new", "since": None, "failures": 0, "target": None, "streak_start": None,
-            "last_run": None, "last_alert": None, "known_failure": False}
+            "last_run": None, "known_failure": False}
 
 
 def new_state():
-    return {"version": 1, "last_run": None, "pause_since": None, "series": {}, "checks": {},
-            "outbox": []}
+    return {"version": 1, "last_run": None, "pause_since": None, "series": {}, "daily": {},
+            "checks": {}, "outbox": []}
 
 
 def _number(value):
@@ -63,8 +64,11 @@ def _well_formed(state):
                         for point in points for n in (point[0], point[1]))
                 and all(e["state"] in OK_STATES and isinstance(e["failures"], int)
                         and e["target"] in (None, "bad", "known")
-                        and all(maybe(e[k]) for k in ("since", "streak_start", "last_alert"))
+                        and all(maybe(e[k]) for k in ("since", "streak_start"))
                         for e in state["checks"].values())
+                and all(isinstance(d["date"], str) and _number(d["count"])
+                        and maybe(d["change_pct"]) and _number(d["max_fall_pct"])
+                        for days in state["daily"].values() for d in days)
                 and all(isinstance(a["id"], str) for a in state["outbox"]))
     except (KeyError, TypeError, AttributeError, IndexError, OverflowError):
         return False
@@ -109,11 +113,11 @@ def flush_alerts(folder, records):
 
 
 def advance(entry, result, now, fail_after, known_code=None):
-    """Move one entry by one result; the kind of alert now due, or None.
+    """Move one entry by one result; "bad" or "recovered" when an alert is due, else None.
 
     States: new, ok, bad, known. `known` is a failure the data file lists with
-    this code; it is silent until it changes. A result held back (blocked,
-    ungraded) moves nothing. A warn does not clear a bad state: the value must
+    this code. It is silent until it changes: another failure is due as bad, a
+    pass as recovered. A result held back (blocked, ungraded) moves nothing. A warn does not clear a bad state: the value must
     fall below the warn limit first.
     """
     before, status = entry["state"], result["status"]
@@ -126,7 +130,7 @@ def advance(entry, result, now, fail_after, known_code=None):
         entry.update(failures=0, target=None, streak_start=None)
         if before != "ok":
             become("ok", now)
-            due = {"bad": "recovered", "known": "changed"}.get(before)
+            due = "recovered" if before in ("bad", "known") else None
     elif status == "warn":
         entry.update(failures=0, target=None, streak_start=None)
     elif status == "fail":
@@ -140,15 +144,8 @@ def advance(entry, result, now, fail_after, known_code=None):
                 become("known", now)
             elif entry["failures"] >= fail_after:
                 become(target, entry["streak_start"])
-                due = "changed" if "known" in (before, target) else "bad"
+                due = "recovered" if (before, target) == ("bad", "known") else "bad"
     entry["known_failure"] = entry["state"] == "known"
-    if due is None and before == "bad" == entry["state"] and status != "blocked":
-        last = entry["last_alert"]
-        # A last alert in the future is a clock that went back: repeat.
-        if last is None or not 0 <= now - last < entry["repeat_s"]:
-            due = "repeat"
-    if due:
-        entry["last_alert"] = now
     return due
 
 

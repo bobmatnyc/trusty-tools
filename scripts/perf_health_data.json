@@ -1,6 +1,6 @@
 {
  "version": 1,
- "limits": {"call_timeout_s": 30, "fail_after": 2, "repeat_after_h": 24, "pause_max_h": 4},
+ "limits": {"call_timeout_s": 30, "fail_after": 2, "pause_max_h": 4},
  "calls": [
   {"id": "search.exact", "group": "search-queries", "kind": "cli", "argv": ["trusty-search", "--json", "--index", "trusty-tools-4e2cf878", "search", "PalaceBm25Index", "-k", "5"], "require": {"results": "rows", "meta": "object", "meta.bm25_lane_degraded": "bool", "meta.vector_unavailable": "bool", "meta.results_may_be_stale": "bool"}},
   {"id": "search.issue", "group": "search-queries", "kind": "cli", "argv": ["trusty-search", "--json", "--index", "trusty-tools-4e2cf878", "search", "#7675", "-k", "5"], "require": {"results": "rows", "meta": "object", "meta.bm25_lane_degraded": "bool", "meta.vector_unavailable": "bool", "meta.results_may_be_stale": "bool"}},
@@ -19,12 +19,12 @@
   {"id": "search.semantic", "type": "query", "calls": ["search.semantic"], "blocked_by": "search.reply", "field": "path", "match": "equals", "expect": "crates/trusty-search/src/service/network_fs.rs", "top": 3},
   {"id": "search.flags", "type": "flags", "calls": ["search.exact", "search.issue", "search.semantic", "search.status"], "blocked_by": "search.reply", "pattern": "degraded|unavailable|stale|embedder_error|corpus_open_failure|migration_error", "sources": [{"call": "search.exact", "path": "meta"}, {"call": "search.issue", "path": "meta"}, {"call": "search.semantic", "path": "meta"}, {"call": "search.status"}]},
   {"id": "search.freshness", "type": "freshness", "calls": ["search.status"], "blocked_by": "search.reply", "field": "last_indexed", "max_age_h": 24, "source_call": "git.main"},
-  {"id": "search.chunks", "type": "count_drop", "calls": ["search.status"], "blocked_by": "search.reply", "field": "chunk_count", "max_drop_pct": 10},
+  {"id": "search.chunks", "type": "count_drop", "calls": ["search.status"], "blocked_by": "search.reply", "field": "chunk_count", "max_drop_pct": 10, "on_drop": "fail"},
   {"id": "search.latency", "type": "latency", "calls": ["search.exact", "search.issue", "search.semantic"], "blocked_by": "search.reply", "max_s": 5, "max_l15": 24, "ticks": 4, "window_s": 7200},
   {"id": "search.footprint", "type": "footprint", "calls": ["search.footprint"], "warn_gib": 24, "alert_gib": 28},
   {"id": "memory.reply", "type": "reply", "calls": ["memory.status", "memory.metrics"]},
-  {"id": "memory.drawers", "type": "count_drop", "calls": ["memory.metrics"], "blocked_by": "memory.reply", "field": "metrics.total_drawers", "max_drop_pct": 2},
-  {"id": "memory.vectors", "type": "count_drop", "calls": ["memory.metrics"], "blocked_by": "memory.reply", "field": "metrics.total_vectors", "max_drop_pct": 2},
+  {"id": "memory.drawers", "type": "count_drop", "calls": ["memory.metrics"], "blocked_by": "memory.reply", "field": "metrics.total_drawers", "max_drop_pct": 2, "on_drop": "warn"},
+  {"id": "memory.vectors", "type": "count_drop", "calls": ["memory.metrics"], "blocked_by": "memory.reply", "field": "metrics.total_vectors", "max_drop_pct": 2, "on_drop": "warn"},
   {"id": "memory.footprint", "type": "footprint", "calls": ["memory.footprint"], "warn_gib": 2, "alert_gib": 3}
  ],
  "not_checked": [
