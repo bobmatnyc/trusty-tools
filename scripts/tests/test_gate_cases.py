@@ -194,10 +194,36 @@ def case_plan_shared_input(env):
     want(ids(plan, required=False), [], "every planned check is required")
 
 
-def case_plan_unclassified_path_widens(env):
-    repo, base, head = env.repo({"strange/file.xyz": "x\n"})
-    _, plan, _ = env.plan(repo, base, head)
-    want((plan["impact"]["state"], plan["impact"]["wide_paths"]), ("wide", ["strange/file.xyz"]))
+UNCLASSIFIED = ["odd.x", "strange/file name.xyz"]
+
+
+def case_plan_unclassified_path_holds(env):
+    """No rule knows two of the paths: `pr` and `combined` owe nothing yet and are held (#14240)."""
+    where = env.repo({"crates/beta/src/lib.rs": "// x\n", "clippy.toml": "# x\n", **dict.fromkeys(UNCLASSIFIED, "x\n")})
+    for tier in ("pr", "combined"):
+        held(env, "unclassified", *where, tier)
+        _, plan, text = env.plan(*where, tier)
+        want(plan["impact"].get("unclassified_paths"), UNCLASSIFIED, tier)
+        assert all(f"unclassified: {p}\n" in text for p in UNCLASSIFIED), text
+
+
+def case_plan_unclassified_path_in_a_docs_only_change(env):
+    """detect-docs-only.sh calls a README inert also where no crate is; the `pr` tier is held all the same."""
+    where = env.repo({"docs/a.md": "b\n", "crates/newthing/README.md": "r\n"})
+    held(env, "unclassified", *where)
+    _, plan, _ = env.plan(*where)
+    want(plan["impact"].get("unclassified_paths"), ["crates/newthing/README.md"])
+
+
+def case_plan_unclassified_path_in_the_full_tier(env):
+    """The full tier tests everything whatever the paths are, so it is not held; it still names them."""
+    where = env.repo({"crates/beta/src/lib.rs": "// x\n", **dict.fromkeys(UNCLASSIFIED, "x\n")})
+    code, plan, text = env.plan(*where, "full")
+    want((code, plan["impact"]["state"], plan["impact"].get("unclassified_paths")), (0, "wide", UNCLASSIFIED), text)
+    other = Env(env.work / "plain", env.template, env.gate)
+    _, plain, _ = other.plan(*other.repo({"crates/beta/src/lib.rs": "// x\n"}), "full")
+    want(ids(plan), ids(plain))
+    assert "unclassified_paths" not in plain["impact"], plain["impact"]
 
 
 def lock_bump(env, name, old="0.0.0", new="0.0.1"):
@@ -400,6 +426,11 @@ def broken_selector(env, body, reason):
 
 def case_plan_selector_fails(env):
     broken_selector(env, 'echo "alpha beta"; exit 3\n', "exited 3")
+
+
+def case_plan_selector_holds_without_a_path(env):
+    broken_selector(env, 'case "$*" in *--range*) echo beta; exit 10 ;; esac\n'
+                    + "printf '" + "\\n".join(sorted(CRATES)) + "\\n'\n", "unclassified")
 
 
 def case_plan_selector_silent(env):
@@ -892,6 +923,8 @@ def case_verify_row_sample(env):
 MUTANTS = [
     ("the lock sides of a single path", '"--lock-range", f"{base}..{head}", "--files", "--", p)', '"--files", "--", p)',
      case_plan_member_version_in_the_lock),
+    ("the selector's hold", "got.returncode == HOLD_EXIT", "False", case_plan_unclassified_path_in_the_full_tier),
+    ("full tier: never held", 'if tier != "full":\n            raise', "raise", case_plan_unclassified_path_in_the_full_tier),
     ("notes are no warnings", "if line and not line.startswith(NOTE)", "if line", case_plan_wide_is_not_failed_open),
     ("reuse: selector warnings", 'or warnings_of(asked["stderr"])', "", case_verify_reuse_without_evidence),
     ("failed check", 'return "failed", f"exit', 'return "pass", f"exit', case_verify_failed),
