@@ -147,7 +147,10 @@ impl<'a> Client<'a> {
             let l = l.to_ascii_lowercase();
             l.starts_with("link:") && l.contains("rel=\"next\"")
         });
-        let value = serde_json::from_str(body).map_err(|e| ReadError::Partial(e.to_string()))?;
+        // The position only: serde's message can quote the untrusted reply.
+        let value = serde_json::from_str(body).map_err(|e| {
+            ReadError::Partial(format!("not the expected JSON at column {}", e.column()))
+        })?;
         Ok((value, next))
     }
 

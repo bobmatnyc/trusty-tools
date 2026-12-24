@@ -22,6 +22,7 @@ mod report;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -34,7 +35,7 @@ use crate::clock::Clock;
 use crate::gh_limit;
 use crate::gh_session_track::cli::gh_env;
 use crate::il::store::session_ok;
-use crate::poller::PollLock;
+use crate::ledger::store::lock as lock_file;
 use crate::sched::config::Job;
 use crate::sched::slot::parse_iso;
 use crate::sched::{Layout, config};
@@ -49,6 +50,9 @@ const ARCHITECT: &str = "architect";
 const OVERLAP_S: i64 = 3600;
 /// A comment this long before the close still belongs to it.
 const CLOSING_S: i64 = 3600;
+
+/// How long a run waits for another one to end.
+const LOCK_WAIT: Duration = Duration::from_secs(2);
 
 /// `merge_check.mode`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -434,7 +438,8 @@ impl Run<'_> {
     /// `mode: on`; returns the summary, with the failures in `failed`.
     fn live(&self, cfg: &MergeCheck, failed: &mut Vec<String>) -> Result<String, String> {
         let lock = self.layout.merge_check_lock();
-        let _held = PollLock::acquire(&lock).map_err(|e| e.to_string())?;
+        // This guard is free at its drop even while a forked child has a copy (#12183).
+        let _held = lock_file(&lock, Some(LOCK_WAIT)).map_err(|e| e.to_string())?;
         let mut memory = Memory::load(&self.layout.merge_check())?;
         let paths = ledger::paths(&self.layout.root, &|k| self.var(k))?;
         let snap = ledger::read(&paths)?;

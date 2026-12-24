@@ -420,6 +420,17 @@ fn a_missing_ledger_is_a_failure_and_not_an_empty_one() {
 }
 
 #[test]
+fn a_second_run_at_the_same_time_changes_nothing_and_alerts() {
+    let w = World::new("on");
+    w.merged(&[issue(7)]);
+    let lock = w.root().join("local/meta/merge-check.lock");
+    let held = trusty_architect::poller::PollLock::acquire(&lock).unwrap();
+    assert_failed(&w, T0, "held by another");
+    assert!(w.calls().is_empty());
+    drop(held);
+}
+
+#[test]
 fn a_failed_ledger_write_alerts_and_is_retried() {
     let w = World::new("on");
     w.merged(&[issue(7)]);

@@ -127,7 +127,12 @@ pub(super) fn entries(snap: &Snapshot, memory: &Memory, now: i64) -> Vec<Entry> 
             _ if !memory.announced.contains(&key) => ("new: no check yet".to_owned(), true),
             _ => continue,
         };
-        let why = format!("{why} (task {}, with {})", t.id, t.to);
+        let id = if t.id.is_empty() {
+            "not added yet"
+        } else {
+            &t.id
+        };
+        let why = format!("{why} (task {id}, with {})", t.to);
         out.push(Entry { key, why, once });
     }
     for key in memory.reopened.difference(&memory.announced) {
