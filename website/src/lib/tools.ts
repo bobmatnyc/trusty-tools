@@ -223,7 +223,7 @@ export const TOOLS: Tool[] = [
 		tagline: 'Per-project coding harness',
 		points: [
 			'One `tcode serve` daemon per project, bound to its configuration root',
-			'Reads Claude Code agents, skills, settings and `CLAUDE.md` from `.claude/`, and writes only to `.trusty-code/`',
+			'Reads Claude Code agents, skills, settings and `CLAUDE.md` from `.claude/`, and writes its own configuration only under `.trusty-code/`, never into `.claude/`',
 			'Runs tasks through daemon-owned sessions, from the CLI or the TUI',
 			'Per-run model pins for the top-level and delegated agents, and a turn cap'
 		],

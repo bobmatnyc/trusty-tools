@@ -18,8 +18,8 @@ three directories, highest precedence first:
 2. `<project>/.claude/`, read only.
 3. `<project>/.open-mpm/`, a legacy input, read only.
 
-Writes go to `.trusty-code/` only. A write aimed outside it, including one that
-reaches outside through a symlink, is refused. A directory that exists but
+`tcode` writes its own configuration only under `.trusty-code/`, never into `.claude/`. Any of `tcode`'s own configuration writes aimed outside
+`.trusty-code/`, including one that escapes through a symlink, is refused. A directory that exists but
 cannot be read is skipped with a warning naming the path. `tcode paths show`
 reports which directory won for each entry, and `tcode paths import` copies an
 existing `.claude/` catalog into `.trusty-code/`.

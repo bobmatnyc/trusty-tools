@@ -15,7 +15,7 @@ trusty-summarizer gives agents a fast, low-inference outline, summary and keywor
 
 It is built for coding agents. The reader of its output is a model, not a person scrolling a page. If you run agents that keep running into long specs, reports and logs, this is aimed at you.
 
-An optional Claude Code hook steers an agent to the outline, find and read commands for long documents. The hook is opt-in: you register it yourself. trusty-mpm's health check reports whether trusty-summarizer is installed.
+An optional Claude Code hook steers an agent to the outline, find and read commands for long text documents and for PDF, Office, HTML and email files. The hook is opt-in: you register it yourself. trusty-mpm's health check reports whether trusty-summarizer is installed.
 
 ## What It Does
 
@@ -26,7 +26,7 @@ Four commands carry most of the work: summarize, find, read and size. A usage lo
 - **read** returns only the line range you ask for.
 - **size** gives a token estimate, so you can decide whether the file is worth the tool at all.
 
-It reads text, Markdown and source code directly. PDF, Word, PowerPoint, HTML and email go through a converter worker. By default it runs locally with no model call, so there is no per-file inference bill and no network round trip.
+It reads text, Markdown and source code directly. PDF, Word (.docx), PowerPoint (.pptx), HTML and email go through a converter worker. By default it runs locally with no model call, so there is no per-file inference bill and no network round trip.
 
 ## The One Task It Does Best
 
@@ -36,19 +36,19 @@ Ask it for the outline of a 60-page PDF. Run `find` for a term. Then run `read -
 
 In one internal test of 63 questions, it matched full-document accuracy at roughly a quarter of the tokens on long non-Markdown files. That was an early, small internal test, so treat the numbers as indicative.
 
-The rule of thumb: under about 8,000 tokens, just read the file. The outline earns its keep on long documents.
+The rule of thumb: under about 15,000 tokens, just read the file. The outline earns its keep on long documents.
 
 ## How to Try It
 
-trusty-summarizer 0.2.2 is released. It is on crates.io, and its GitHub release carries prebuilt archives for macOS arm64, Linux x86_64 and Linux arm64. The archives do not include the PDF and Office converter worker.
+trusty-summarizer 0.2.2 is released. It is on crates.io, and its GitHub release carries prebuilt archives for macOS arm64, Linux x86_64 and Linux arm64. Each archive includes the PDF and Office converter worker, `trusty-summarizer-convert`, beside the command-line tool.
 
-For early access, you can build the command-line tool from the repository:
+To install the command-line tool from crates.io:
 
 ```sh
-cargo install --git https://github.com/bobmatnyc/trusty-tools --rev 3d3c9e2206 trusty-summarizer --locked
+cargo install trusty-summarizer --locked
 ```
 
-I haven't built this exact command myself, so treat it as untested. That gives you the CLI alone, without the PDF and Office worker. Then:
+That gives you the CLI alone, without the PDF and Office worker; the release archive or the trusty-tools installer provides the worker. Then:
 
 ```sh
 trusty-summarizer --version
@@ -56,7 +56,7 @@ trusty-summarizer size notes.md
 trusty-summarizer summarize notes.md
 ```
 
-Run `size` for a token estimate, then `summarize`. There is nothing to install as a daemon. The first call starts a background helper that exits by itself after ten idle minutes.
+Run `size` for a token estimate, then `summarize`. There is nothing to install as a daemon. The first `summarize` call starts a background helper that exits by itself after ten idle minutes.
 
 trusty-summarizer is a member of the set the trusty-tools installer manages.
 
@@ -66,12 +66,12 @@ trusty-summarizer is a member of the set the trusty-tools installer manages.
 - Token counts are estimates.
 - Classification is off until you configure it.
 - Excel files are not supported yet.
-- PDF and Office conversion needs a separate worker build, which is not in the early-access install above.
+- The `cargo install` above does not include PDF and Office conversion; the release archives do.
 - The measurements come from a small internal test. Treat them as a reason to try it on your own documents, not as a guarantee.
 
 ## What Is Coming
 
-A packaged PDF and Office converter is not in the release archives yet. Better PowerPoint table handling is on the backlog, not scheduled.
+Better PowerPoint table handling is on the backlog, not scheduled.
 
 ## Where to Go Next
 

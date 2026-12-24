@@ -53,6 +53,10 @@ Factory mode is not a command or a setting. No `tm` flag or config key turns it 
    curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
    ```
 
+   Then open a new terminal, or run `export PATH="$HOME/.cargo/bin:$PATH"`.
+
+   On Linux, the installer does not start the memory and search services. Start them with `trusty-memory start` and `trusty-search start`. On Linux, `trusty-search start` may print Terminated and exit with status 143; the service still starts, and `trusty-search health` confirms it.
+
 2. Set up the Architect with `tm fleet init`. It creates a local-only project and starts the session. After that, `tm architect` starts the Architect or reattaches to it.
 
    ```bash
