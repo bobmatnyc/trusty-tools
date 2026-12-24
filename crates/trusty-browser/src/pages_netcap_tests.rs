@@ -642,9 +642,13 @@ fn non_json_bodies_are_skipped_by_the_broker_pass_alone() {
     }
 }
 
-/// R2: a body of `eyJ` repeated to the 2 MiB cap is redacted in under 1 s
-/// (debug build; a quadratic scan of it takes minutes), as a JSON string and
-/// as raw header-shaped text.
+/// The bound on one scan of a 2 MiB body: 8x the slowest loaded CI scan
+/// (1.194 s). A scan that re-reads the run from each `eyJ` reads about 7e11
+/// bytes, over 12 minutes at 1 ns a byte, so it still fails.
+const SCAN_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// R2: a body of `eyJ` repeated to the 2 MiB cap is redacted in linear time
+/// (under [`SCAN_LIMIT`]), as a JSON string and as raw header-shaped text.
 #[test]
 fn a_repeated_jwt_prefix_body_is_redacted_in_linear_time() {
     let run = "eyJ".repeat((MIB2 - 16) / 3);
@@ -657,7 +661,7 @@ fn a_repeated_jwt_prefix_body_is_redacted_in_linear_time() {
     let _ = scrub_text(&run);
     let text = started.elapsed();
     assert!(
-        json.as_millis() < 1000 && text.as_millis() < 1000,
+        json < SCAN_LIMIT && text < SCAN_LIMIT,
         "json {json:?}, text {text:?}"
     );
 }
