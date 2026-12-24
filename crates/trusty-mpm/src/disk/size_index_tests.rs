@@ -27,7 +27,26 @@ fn test_policy(max_age: Duration, node_max_age: Duration) -> IndexPolicy {
         // Sealing off: these tests pin per-directory incremental behaviour.
         // The sealing tests below opt in through `sealing`.
         seal_max_dirs: 0,
+        max_entries: None,
     }
+}
+
+/// [`always_refresh`] with sealing off and the entry cap at `max_entries`.
+fn capped(max_entries: usize) -> IndexPolicy {
+    IndexPolicy {
+        max_entries: Some(max_entries),
+        ..always_refresh()
+    }
+}
+
+/// A tree of `n` sibling directories, each holding one 3-byte file, under
+/// `root/wide`, plus `root/f` of 1 byte: `n + 2` directories, `3n + 1` bytes.
+fn wide_tree(root: &Path, n: usize) -> u64 {
+    write_file(&root.join("f"), 1);
+    for i in 0..n {
+        write_file(&root.join(format!("wide/{i}/f")), 3);
+    }
+    3 * n as u64 + 1
 }
 
 /// [`always_refresh`] with sealing at `seal_max_dirs`.
@@ -868,4 +887,71 @@ fn a_child_is_held_as_its_name_not_a_second_full_path() {
         children, 3,
         "a, a/deep and b are the tree's child directories"
     );
+}
+
+/// 🔴 REGRESSION (#13915, criterion 1): a walk over a tree larger than the
+/// configured entry cap leaves the index at or under the cap, and the total is
+/// still exact — the cap costs re-reads, never bytes.
+///
+/// Fails on 1bc62eb1c2, which has no entry cap: the index keeps one node per
+/// directory, 42 here.
+#[test]
+fn a_walk_over_a_tree_larger_than_the_cap_leaves_the_index_at_the_cap() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    let exact = wide_tree(root, 40);
+
+    let mut index = DirSizeIndex::with_policy(capped(8));
+    for pass in 0..3 {
+        let size = index.measure(root).expect("measure");
+        assert_eq!(
+            size.bytes, exact,
+            "pass {pass}: the cap must not cost bytes"
+        );
+        assert!(
+            !size.truncated,
+            "pass {pass}: an exact total is not truncated"
+        );
+        assert!(
+            index.nodes.len() <= 8,
+            "pass {pass}: {} entries exceed the cap of 8",
+            index.nodes.len()
+        );
+    }
+
+    // A deletion after a capped walk still drops out of the total.
+    fs::remove_dir_all(root.join("wide/7")).expect("remove");
+    assert_eq!(index.measure(root).expect("after delete").bytes, exact - 3);
+    assert!(index.nodes.len() <= 8);
+}
+
+/// 🔴 REGRESSION (#13915): the entries a capped walk keeps are each reachable
+/// from their parent's node, so a later prune of a deleted parent can still
+/// find them — the cap never leaves an orphan behind.
+///
+/// Fails on 1bc62eb1c2 for the same reason as the test above: no cap.
+#[test]
+fn a_capped_index_keeps_no_entry_its_parent_does_not_link() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let root = tmp.path();
+    for i in 0..6 {
+        write_file(&root.join(format!("a/{i}/x/f")), 1);
+        write_file(&root.join(format!("b/{i}/f")), 2);
+    }
+
+    let mut index = DirSizeIndex::with_policy(capped(10));
+    assert_eq!(index.measure(root).expect("measure").bytes, 18);
+    assert!(index.nodes.len() <= 10, "{} entries", index.nodes.len());
+    for dir in index.nodes.keys() {
+        if dir.as_ref() == root {
+            continue;
+        }
+        let parent = dir.parent().expect("a non-root entry has a parent");
+        let name = dir.file_name().expect("a non-root entry has a name");
+        let linked = index
+            .nodes
+            .get(parent)
+            .is_some_and(|node| node.children.iter().any(|c| &**c == name));
+        assert!(linked, "{dir:?} is kept but its parent does not link it");
+    }
 }
