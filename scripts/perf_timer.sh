@@ -1,10 +1,25 @@
 #!/usr/bin/env bash
 #
 # perf_timer.sh - entry point of the com.trusty.perf-monitoring launchd job
-# (runs every 15 minutes). Dispatches three routines, in the foreground, under
+# (runs every 15 minutes). Dispatches the tick checks and three routines under
 # one lock. R1 and R2 are read-only; R3 writes to the live trusty-memory
 # daemon. The two-week checkup runs unattended on this timer behind a
 # busy-machine check.
+#
+# Tick checks (lib/perf_timer_health.sh, #14231), first in every tick, at any
+#   load: overdue results (stale-results: tick checks 60 min, daily runs 36 h),
+#   scripts/perf_health_checks.py from the timer checkout (health-checks; exit
+#   0 ok, 10 warn, 11 alert, other or missing failed; its `init` runs once per
+#   installation, recorded in <perf dir>/health-initialized), alert delivery
+#   (alert-delivery), then R1. launchd starts no second instance of a running
+#   job, so while the longer routines run a background subshell of the tick
+#   repeats the tick checks every TICK_S (900).
+#   Alert delivery: one line per change of state, never per tick, from
+#   timer-state/health/alerts-due.jsonl (see perf_alert_deliver.py) through
+#   `trusty-architect-inbox notify`. The command is ARCHITECT_INBOX_BIN, else
+#   R3_BIN_DIR/trusty-architect-inbox (a dry run has no default). The inbox
+#   directory is ARCHITECT_INBOX_DIR, else the first line of the uncommitted
+#   file <perf dir>/architect-inbox-dir.
 #
 # Routines:
 #   R1  perf_proc_mem_sample.py   every tick. Reads: `launchctl list`,
@@ -29,8 +44,9 @@
 #       `failed` sample) and sends no recall, search query or write. Whether a
 #       daemon does lazy work on memory.status or search.health is not
 #       verified.
-#       Retry: rc=30 (the sampler's own stop, L1 > 8
-#       at start) is a busy skip, not a run: one log line, no status, nothing
+#       It runs at any load and records it (#14231).
+#       Retry: rc=30 (only from a sampler older than #14231, which stopped at
+#       L1 > 8) is a busy skip, not a run: one log line, no status, nothing
 #       stamped, and the tool is tried again on the next tick in the window.
 #       Each tool is tracked on its own: timer-state/r2-done-<tool> holds the
 #       day it last ran to any exit other than 30 (ok, 31 stopped early, a
@@ -40,10 +56,9 @@
 #       (first tick seen, so the install day is not a false miss), writes one
 #       sampler-<tool> `skipped` per tool not done, with its last busy reason
 #       or "no tick in window", once (timer-state/r2-missed-<tool>). A night
-#       asleep past midnight is not reported (same gap as R2b).
+#       asleep past midnight shows as an overdue result.
 #   R2b scripts/drift_test_mem_search.py --lanes search   (daily drift),
-#       once per local day in R2's 03:00-06:59 window,
-#       after R2, behind R3's busy gate. Read-only: the search lane uses the
+#       once per local day at any hour, after R2, behind R3's busy gate. Read-only: the search lane uses the
 #       trusty-search stdio shim with the default tool allowlist (search,
 #       index_status; drift_mem_core.py ALLOWED_TOOLS, enforced in Mcp.call);
 #       no trusty-memory client is started. Graded against the committed
@@ -52,12 +67,10 @@
 #       the shared ~/.trusty-tools runs.jsonl. Limit R2B_LIMIT_S (900) with
 #       R3's group stop (SIGINT to the leader, TERM, KILL). timer-state/r2b-day
 #       is written when it starts, so it runs at most once a day. A busy skip
-#       retries on the next tick in the window; the first tick after the
-#       window on a day it did not run writes drift-daily `skipped`, once
-#       (timer-state/r2b-missed), with the last busy reason or "no tick in
-#       window" (asleep). timer-state/r2b-since holds the day of the first
-#       tick that saw no such file; only later days are reported, so the
-#       install day is not a false miss. Exit: 0 ok, 2 findings -> warn
+#       retries on the next tick; a day without a run shows as an overdue
+#       result with the last busy reason. Verdict: alert when a search lane of
+#       the new runs.jsonl row has recall@10 under 0.70 or a degraded share
+#       over 10 %, naming it; failed with no new row. Else exit 0 ok, 2 findings -> warn
 #       (#12374: the script exits 2 on search-lane latency findings too),
 #       2 with `refused:` in the run log (broken install.toml) -> failed,
 #       other -> failed.
@@ -107,8 +120,9 @@
 #       3 aborted unrecorded -> failed, 124 timeout -> failed.
 #
 # Scripts: every R2, R2b and R3 scripts/ and testdata/ path
-#   comes from TIMER_CHECKOUT, a detached worktree of origin/main (default
-#   <repo>/.trusty-mpm/perf/timer-checkout, created by version-control), never
+#   comes from TIMER_CHECKOUT, a detached worktree of origin/main: the one
+#   <repo>/.trusty-mpm/perf/timer-checkouts/current names, else the first,
+#   hand-made .trusty-mpm/perf/timer-checkout; never
 #   from the main checkout, which is a detached HEAD the timer cannot move.
 #   The cwd of every routine stays the main checkout (the plist
 #   WorkingDirectory); only script paths change. Path derivation:
@@ -123,12 +137,13 @@
 #   nothing. The status writer itself comes from the worktree; when that is
 #   missing it alone falls back to the main checkout's copy (logged), since
 #   otherwise no `failed` status could be written at all.
-#   Refresh: once per local day in R2's window, before R2:
-#   `git -C <wt> fetch origin main`, then, only if `status --porcelain` is
-#   empty, `checkout --detach --force origin/main`; bounded at WT_REFRESH_S
-#   (300; git under launchd's background throttling took ~50 s) as a child `--wt-refresh`. Failure (or a dirty worktree) logs and
-#   writes `timer-checkout failed`; routines then use the previous commit.
-#   Success writes `timer-checkout ok`. R2, R2b and R3 log the commit used.
+#   perf_alert_deliver.py also lives beside this file.
+#   Refresh: once per local day, before R2: fetch, build a new sparse worktree
+#   under timer-checkouts/, then switch with one rename, so a kill leaves the
+#   old checkout or the new one (lib/perf_timer_wt.sh, #14231). Bounded at
+#   WT_REFRESH_S (600). Failure logs and writes `timer-checkout failed`;
+#   routines then use the previous commit. A checkout with local changes gives
+#   `timer-checkout alert` and is kept as it is. R2, R2b and R3 log the commit.
 #
 # Writes: <repo>/.trusty-mpm/perf/{timer.log, timer-launchd.log,
 #   status.json (via scripts/perf_status_write.sh), timer-state/,
@@ -157,10 +172,9 @@
 # Lock (one per tick, $STATE/tick.lock/owner = pid, process start time, boot
 # time, epoch). Stale and cleared when: the boot time differs (reboot), the
 # pid is gone, the pid's start time differs (pid reused), the lock is older
-# than LOCK_MAX_AGE_S (R1 + 2 x R2 + R2b + R3 + refresh limits + 900 s margin =
-# 8400 s), or
+# than LOCK_MAX_AGE_S (the limits of every step + 900 s margin), or
 # the dir has no owner file after 2 minutes. There is no unbounded wait.
-# While R3 runs (up to an hour) every other tick is skipped, so R1 has a gap.
+# While R3 runs (up to an hour) there is no other tick; see "Tick checks".
 #
 # Log files: the dispatcher redirects its own output with `>>` (O_APPEND) to
 # timer.log and truncates it in place. launchd's StandardOut/ErrorPath point
@@ -177,7 +191,8 @@
 #   The busy thresholds and R3_PERIOD_S are constants at the top, not env.
 #
 # Layout (#12742): this file holds the header, configuration, clocks and the
-#   main tick; lib/perf_timer_gate.sh (bounds, group kill, lock, busy gate),
+#   main tick; lib/perf_timer_health.sh (tick checks, alerts),
+#   lib/perf_timer_gate.sh (bounds, group kill, lock, busy gate),
 #   lib/perf_timer_status.sh (status, logs, pruning), lib/perf_timer_wt.sh
 #   (worktree refresh) and lib/perf_timer_routines.sh (R1, R2, R2b, R3) are
 #   sourced. Install, schedule and rollback: docs/reference/perf-monitoring-timer.md.
@@ -188,7 +203,8 @@
 #   logic, busy gate, bound, group kill; runs no routine). Also `bash -n`,
 #   the shellcheck lint, `perf_proc_mem_sample.py --selftest`.
 #   `perf_timer.sh --selftest` runs the same file.
-# Dry run: `PERF_DIR=<tmp> R3_STUB=<executable> perf_timer.sh --dry-run-r3`
+# Dry run: `--dry-run-health` (PERF_DIR, PERF_WT) runs the overdue check, the
+#   health checks and the alert delivery. `PERF_DIR=<tmp> R3_STUB=<executable> perf_timer.sh --dry-run-r3`
 #   runs only the R3 path (orphan check, due check, busy gate, stub run,
 #   status write) against <tmp>; it refuses to start without both variables
 #   and never runs the drift test. R3_FAKE_PROBE="ncpu=.. l1=.. l5=..
@@ -254,6 +270,10 @@ if [ "$MODE" = "--dry-run-r2b" ] && { [ -z "${PERF_DIR:-}" ] || { [ -z "${R2B_ST
 	echo "perf_timer: --dry-run-r2b needs PERF_DIR and R2B_STUB (or PERF_WT)" >&2
 	exit 2
 fi
+if [ "$MODE" = "--dry-run-health" ] && { [ -z "${PERF_DIR:-}" ] || [ -z "${PERF_WT:-}" ]; }; then
+	echo "perf_timer: --dry-run-health needs PERF_DIR and PERF_WT" >&2
+	exit 2
+fi
 if [ "$MODE" = "--dry-run-r3" ] && { [ -z "${PERF_DIR:-}" ] || [ -z "${R3_STUB:-}" ]; }; then
 	echo "perf_timer: --dry-run-r3 needs PERF_DIR and R3_STUB" >&2
 	exit 2
@@ -271,15 +291,29 @@ R2_LIMIT_S="${R2_LIMIT_S:-1200}"
 R2_DURATION_S="${R2_DURATION_S:-1080}"
 R3_LIMIT_S="${R3_LIMIT_S:-3600}"
 R2B_LIMIT_S="${R2B_LIMIT_S:-900}"
-# Scripts come from this worktree of origin/main, never the main checkout.
-TIMER_CHECKOUT="${PERF_WT:-$REPO/.trusty-mpm/perf/timer-checkout}"
-WT_REFRESH_S=300 # fetch 33 s + status 18 s seen under nice 10 + background policy
-R2B_BASELINE="$TIMER_CHECKOUT/testdata/drift/mem-search/baseline.json" # the 2026-11-16 baseline
+# Scripts come from a worktree of origin/main, never the main checkout:
+# WT_BASE, or the one WT_SETS/current names (wt_resolve sets TIMER_CHECKOUT).
+WT_BASE="${PERF_WT:-$REPO/.trusty-mpm/perf/timer-checkout}"
+WT_SETS="${WT_BASE}s"
+WT_REFRESH_S=600 # a fetch took 33 s and one status of 16,000 files 18 s on a calm host
+WT_DIRTY_S=300
 R3_BIN_DIR="${R3_BIN_DIR:-$HOME/.cargo/bin}"
+# Tick checks (#14231).
+TICK_S="${TICK_S:-900}"                     # the plist's StartInterval; ticker period
+HEALTH_LIMIT_S="${HEALTH_LIMIT_S:-180}"     # the script bounds itself at 120
+HEALTH_SEEN="$PERF/health-initialized"
+HEALTH_DATA="${HEALTH_DATA:-scripts/perf_health_data.json}" # inside the timer checkout
+# Alert delivery (#14231). A dry run never falls back to the real command.
+INBOX_DIR="${ARCHITECT_INBOX_DIR:-}" # else the first line of $PERF/architect-inbox-dir
+INBOX_BIN="${ARCHITECT_INBOX_BIN:-}"
+[ -n "$INBOX_BIN" ] || [ -n "$MODE" ] || INBOX_BIN="$R3_BIN_DIR/trusty-architect-inbox"
+DELIVER_LIMIT_S=120
+STALE_TICK_S=3600
+STALE_DAILY_S=129600 # 36 h
 R3_INT_GRACE_S="${R3_INT_GRACE_S:-10}" # SIGINT-to-TERM (Python finally blocks)
 R3_GRACE_S="${R3_GRACE_S:-10}"         # TERM-to-KILL; INT+TERM+5 s fits ExitTimeOut (30)
 R3_PGID_FILE="$STATE/r3.pgid"
-LOCK_MAX_AGE_S=$((R1_LIMIT_S + 2 * R2_LIMIT_S + R2B_LIMIT_S + R3_LIMIT_S + WT_REFRESH_S + 900)) # 8400
+LOCK_MAX_AGE_S=$((2 * R1_LIMIT_S + 2 * HEALTH_LIMIT_S + 3 * DELIVER_LIMIT_S + 2 * R2_LIMIT_S + R2B_LIMIT_S + R3_LIMIT_S + WT_REFRESH_S + WT_DIRTY_S + 900)) # 10020
 LOG_MAX_BYTES="${LOG_MAX_BYTES:-1048576}"
 LOG_KEEP_LINES="${LOG_KEEP_LINES:-2000}"
 LAUNCHD_LOG_MAX_BYTES=65536
@@ -290,13 +324,7 @@ FINDINGS_KEEP_LINES="${FINDINGS_KEEP_LINES:-2000}"
 STATUS_WRITE_LIMIT_S="${STATUS_WRITE_LIMIT_S:-60}"
 PRUNE_LIMIT_S="${PRUNE_LIMIT_S:-60}"
 STATUS_WRITER_FALLBACK=""
-if [ -z "${STATUS_WRITER:-}" ]; then
-	STATUS_WRITER="$TIMER_CHECKOUT/scripts/perf_status_write.sh"
-	if [ ! -x "$STATUS_WRITER" ]; then # status only; see header "Scripts"
-		STATUS_WRITER="$REPO/scripts/perf_status_write.sh"
-		STATUS_WRITER_FALLBACK=1
-	fi
-fi
+STATUS_WRITER_FIXED="${STATUS_WRITER:-}" # set by the caller: wt_resolve keeps it
 
 mkdir -p "$PERF" "$STATE" || exit 2
 
@@ -325,6 +353,26 @@ proc_lstart() { ps -p "$1" -o lstart= 2>/dev/null | sed 's/^ *//;s/ *$//'; }
 . "$HERE/lib/perf_timer_wt.sh"
 # shellcheck source=lib/perf_timer_routines.sh
 . "$HERE/lib/perf_timer_routines.sh"
+# shellcheck source=lib/perf_timer_health.sh
+. "$HERE/lib/perf_timer_health.sh"
+wt_resolve
+
+# One tick, under the tick lock: the short checks first, then the daily and
+# two-week work, with the checks repeated meanwhile (ticker_start).
+tick_body() {
+	r3_reap_orphan
+	reap_orphan "$R2B_PGID_FILE" R2b
+	tick_checks
+	ticker_start
+	prune_bounded
+	if wt_refresh_due; then run_wt_refresh; fi
+	if r2_due; then run_r2; fi
+	r2_window_check
+	if r2b_due; then run_r2b; fi
+	if r3_due; then run_r3; fi
+	ticker_stop
+	deliver_alerts # what the daily work found
+}
 
 # ---- main ---------------------------------------------------------------------
 if [ "$MODE" = "--selftest" ]; then
@@ -346,8 +394,12 @@ if [ "$MODE" = "--wt-refresh" ]; then # child of run_wt_refresh; takes no lock
 	wt_refresh_steps
 	exit $?
 fi
-case "$MODE" in '' | --dry-run-r3 | --dry-run-r2b | --dry-run-r2 | --dry-run-wt) ;; *)
-	echo "usage: perf_timer.sh [--selftest | --dry-run-r3 | --dry-run-r2b | --dry-run-r2 | --dry-run-wt]" >&2
+if [ "$MODE" = "--wt-dirty" ]; then # child of run_wt_refresh; takes no lock
+	wt_dirty_steps
+	exit $?
+fi
+case "$MODE" in '' | --dry-run-health | --dry-run-r3 | --dry-run-r2b | --dry-run-r2 | --dry-run-wt) ;; *)
+	echo "usage: perf_timer.sh [--selftest | --dry-run-health | --dry-run-r3 | --dry-run-r2b | --dry-run-r2 | --dry-run-wt]" >&2
 	exit 2
 	;;
 esac
@@ -357,7 +409,7 @@ if ! lock_acquire; then
 	log info "previous tick still running; skipped"
 	exit 0
 fi
-trap lock_release EXIT
+trap 'ticker_stop nowait; lock_release' EXIT
 trap 'exit 143' TERM INT
 [ -n "$STATUS_WRITER_FALLBACK" ] &&
 	log warn "status writer: timer-checkout copy missing; using $STATUS_WRITER for status only"
@@ -365,6 +417,14 @@ if [ "$MODE" = "--dry-run-wt" ]; then # daily refresh only, against PERF_DIR and
 	log info "dry-run-wt start (worktree $TIMER_CHECKOUT, hour $(local_hour), day $(local_day))"
 	if wt_refresh_due; then run_wt_refresh; else log info "timer-checkout refresh not due"; fi
 	log info "dry-run-wt end"
+	exit 0
+fi
+if [ "$MODE" = "--dry-run-health" ]; then # overdue check and health checks, no R1
+	log info "dry-run-health start (worktree $TIMER_CHECKOUT)"
+	check_stale
+	run_health
+	deliver_alerts
+	log info "dry-run-health end"
 	exit 0
 fi
 if [ "$MODE" = "--dry-run-r3" ]; then # R3 path only, against PERF_DIR, stub command
@@ -379,7 +439,6 @@ if [ "$MODE" = "--dry-run-r2" ]; then # R2 then R2b steps of a tick, stubs
 	if r2_due; then run_r2; else log info "R2 not due"; fi
 	r2_window_check
 	if r2b_due; then run_r2b; else log info "R2b not due"; fi
-	r2b_window_check
 	log info "dry-run-r2 end"
 	exit 0
 fi
@@ -387,21 +446,11 @@ if [ "$MODE" = "--dry-run-r2b" ]; then # R2b path only, against PERF_DIR, stub c
 	log info "dry-run-r2b start (stub ${R2B_STUB:-none; worktree $TIMER_CHECKOUT}, hour $(local_hour), day $(local_day))"
 	reap_orphan "$R2B_PGID_FILE" R2b
 	if r2b_due; then run_r2b; else log info "R2b not due"; fi
-	r2b_window_check
 	log info "dry-run-r2b end"
 	exit 0
 fi
 rotate_logs
 log info "tick start"
-r3_reap_orphan
-reap_orphan "$R2B_PGID_FILE" R2b
-run_r1
-prune_bounded
-if wt_refresh_due; then run_wt_refresh; fi
-if r2_due; then run_r2; fi
-r2_window_check
-if r2b_due; then run_r2b; fi
-r2b_window_check
-if r3_due; then run_r3; fi
+tick_body
 log info "tick end"
 exit 0

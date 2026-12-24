@@ -3,7 +3,7 @@
 # perf_timer_routines.sh - the R1, R2, R2b and R3 routines
 #
 # What: run_r1; r2_due, sampler_verdict, run_r2, r2_window_check;
-#   in_r2_window, r2b_due, r2b_window_check, run_r2b; r3_due, r3_overdue,
+#   r2b_due, drift_limits, run_r2b; r3_due, r3_overdue,
 #   run_r3. Schedules and exit mapping are in perf_timer.sh's header.
 #   Sourced by scripts/perf_timer.sh after its configuration block; it
 #   relies on that block's variables (PERF, STATE, LOCK, limits) and on
@@ -45,7 +45,7 @@ sampler_verdict() { # $1 tool
 	bounded_run "$R2_LIMIT_S" "$sampler" --tool "$tool" \
 		--duration-s "$R2_DURATION_S" --out-dir "$PERF/$tool/sampler/timer-$stamp"
 	s_rc=$? # not rc: write_status sets that global, and the log below needs this one
-	if [ "$s_rc" = 30 ]; then # busy skip: no status, no stamp; retried next tick
+	if [ "$s_rc" = 30 ]; then # a sampler older than #14231 (it stopped on load): no status, no stamp; retried next tick
 		why="sampler stop L1 > 8; load(L1/L5/L15)=$(loadavg)"
 		printf '%s\n%s\n' "$(local_day)" "$why" >"$STATE/r2-busy-$tool"
 		log info "R2 $tool busy skip (rc=30): $why; retry next tick in window"
@@ -57,7 +57,7 @@ sampler_verdict() { # $1 tool
 		local_day >"$STATE/r2-day"
 	fi
 	case "$s_rc" in
-	0) write_status "sampler-$tool" ok "daily sampler complete" timer-r2 ;;
+	0) write_status "sampler-$tool" ok "daily sampler complete; load(L1/L5/L15)=$(loadavg)" timer-r2 ;;
 	31) write_status "sampler-$tool" warn "stopped early: host load rose above L1 8" timer-r2 ;;
 	124) write_status "sampler-$tool" failed "exceeded the ${R2_LIMIT_S}s limit; terminated" timer-r2 ;;
 	*) write_status "sampler-$tool" failed "perf_sampler.sh exit $s_rc" timer-r2 ;;
@@ -101,7 +101,6 @@ run_r2() {
 }
 
 # After today's window, once per tool: a tool not done today is `skipped`.
-# Same rule as r2b_window_check, with its own r2-since file.
 r2_window_check() {
 	today="$(local_day)"
 	[ -s "$STATE/r2-since" ] || echo "$today" >"$STATE/r2-since"
@@ -122,28 +121,24 @@ r2_window_check() {
 
 # ---- R2b ---------------------------------------------------------------------
 R2B_PGID_FILE="$STATE/r2b.pgid"
-in_r2_window() {
-	hour=$((10#$(local_hour)))
-	[ "$hour" -ge "$R2_FIRST_HOUR" ] && [ "$hour" -le "$R2_LAST_HOUR" ]
-}
-r2b_due() { in_r2_window && [ "$(cat "$STATE/r2b-day" 2>/dev/null)" != "$(local_day)" ]; }
+# Any hour, once per local day (#14231): the busy gate picks the moment. A day
+# without a run shows as an overdue result (check_stale).
+r2b_due() { [ "$(cat "$STATE/r2b-day" 2>/dev/null)" != "$(local_day)" ]; }
 
-# After today's window, once: a day with no R2b run is a `skipped` status.
-r2b_window_check() {
-	today="$(local_day)"
-	[ -s "$STATE/r2b-since" ] || echo "$today" >"$STATE/r2b-since"
-	[ $((10#$(local_hour))) -gt "$R2_LAST_HOUR" ] || return 0
-	# YYYY-MM-DD sorts as text; the first day this job saw is never reported.
-	[[ "$today" > "$(cat "$STATE/r2b-since")" ]] || return 0
-	[ "$(cat "$STATE/r2b-day" 2>/dev/null)" != "$today" ] || return 0
-	[ "$(cat "$STATE/r2b-missed" 2>/dev/null)" != "$today" ] || return 0
-	echo "$today" >"$STATE/r2b-missed"
-	why="no tick in window"
-	if [ "$(sed -n 1p "$STATE/r2b-busy" 2>/dev/null)" = "$today" ]; then
-		why="last busy reason:$(sed -n 2p "$STATE/r2b-busy")"
-	fi
-	log warn "R2b missed $today: window closed; $why"
-	write_status drift-daily skipped "window closed without a run on $today; $why" timer-r2b
+# Grades the row this run appended to runs.jsonl. Prints each search lane
+# whose recall@10 is under 0.70 or whose degraded share is over 10 %, and each
+# figure that is missing. Fails when there is no new row with a search lane.
+drift_limits() { # $1 runs.jsonl, $2 its line count before the run
+	tail -n +$(($2 + 1)) "$1" 2>/dev/null | jq -ers '
+		[last | .metrics // {} | to_entries[] | select(.key | startswith("search:"))]
+		| if length == 0 then error("no search lane") else . end
+		| [.[] | .key as $k | .value
+		   | (if (.recall10 | type) != "number" then "\($k) recall@10 missing"
+		      elif .recall10 < 0.70 then "\($k) recall@10 \(.recall10) < 0.70" else empty end),
+		     (if (.degraded_share | type) != "number" then "\($k) degraded share missing"
+		      elif .degraded_share > 0.10 then "\($k) degraded \(.degraded_share * 1000 | round / 10)% > 10%"
+		      else empty end)]
+		| join("; ")' 2>/dev/null
 }
 
 run_r2b() {
@@ -155,7 +150,7 @@ run_r2b() {
 		return 0
 	fi
 	if { [ "$MODE" = "--dry-run-r2b" ] || [ "$MODE" = "--dry-run-r2" ]; } && [ -n "${R2B_STUB:-}" ]; then
-		set -- "$R2B_STUB"
+		set -- "$R2B_STUB" --results "$PERF/drift-daily/runs.jsonl"
 	else
 		if ! wt_present; then
 			log error "R2b not run: timer-checkout missing: $TIMER_CHECKOUT"
@@ -185,6 +180,7 @@ run_r2b() {
 	fi
 	rm -f "$STATE/r2b-busy"
 	mkdir -p "$PERF/drift-daily"
+	r2b_rows="$(($(cat "$PERF/drift-daily/runs.jsonl" 2>/dev/null | wc -l)))"
 	r2b_out="drift-daily/timer-$(date -u +%Y%m%dT%H%M%SZ).log"
 	write_status drift-daily failed "started $r2b_out; no result recorded" timer-r2b
 	log info "R2b start commit=$(wt_sha) measured: $probe"
@@ -195,7 +191,24 @@ run_r2b() {
 	if [ "$r2b_rc" = 2 ] && grep -q 'refused:' "$PERF/$r2b_out" 2>/dev/null; then
 		r2b_rc=refused
 	fi
+	r2b_bad=""
+	if [ "$r2b_rc" = 0 ] || [ "$r2b_rc" = 2 ]; then
+		if ! r2b_bad="$(drift_limits "$PERF/drift-daily/runs.jsonl" "$r2b_rows")"; then
+			r2b_rc="$r2b_rc without a readable result row"
+		else
+			case "$r2b_bad" in
+			*recall@10*) alert_state drift-recall bad "daily drift run: $r2b_bad" ;;
+			*) alert_state drift-recall good "daily drift run: search recall@10 is 0.70 or more" ;;
+			esac
+			case "$r2b_bad" in
+			*degraded*) alert_state drift-degraded bad "daily drift run: $r2b_bad" ;;
+			*) alert_state drift-degraded good "daily drift run: degraded answers are 10% or less" ;;
+			esac
+			[ -z "$r2b_bad" ] || r2b_rc="limit (exit $r2b_rc)"
+		fi
+	fi
 	case "$r2b_rc" in
+	limit*) write_status drift-daily alert "$r2b_bad; $r2b_out" timer-r2b ;;
 	0) write_status drift-daily ok "no findings vs 2026-11-16 baseline; $r2b_out" timer-r2b ;;
 	2) write_status drift-daily warn "findings (exit 2; #12374: latency findings too); $r2b_out" timer-r2b ;;
 	refused) write_status drift-daily failed "refused (exit 2, install paths); $r2b_out" timer-r2b ;;

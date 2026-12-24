@@ -27,7 +27,8 @@ RSS, oldest etime, largest single RSS), one host row. Rules (inventory sec. 4):
      warn/critical alert
   E  more than 200 shims of one tool: warn
   A  role RSS >= 1.5x (warn) / 2x (alert) the trailing 14-day median for 3
-     consecutive samples; needs >= 7 days and >= 200 baseline samples
+     consecutive samples; needs >= 7 days and >= 200 baseline samples, and
+     a current RSS >= 200 MiB (#14231; for shims, the tool's total)
   C  one pid, no restart, 24 h of samples rising monotonically (1% noise
      tolerance) by > 20% (and > 10 MiB): leak candidate, warn
 Findings repeat-suppression: an identical (rule, role, pid, level) finding is
@@ -92,6 +93,7 @@ CAP_DEFAULT_MB = (150, 400)
 SWAP_WARN_MB, SWAP_ALERT_MB, FREE_WARN_PCT = 3072, 3584, 30
 SHIM_COUNT_LIMIT = 200
 A_WARN, A_ALERT, A_SAMPLES = 1.5, 2.0, 3
+A_MIN_RSS_KB = 200 * 1024
 A_MIN_BASE, A_MIN_SPAN_S, A_WINDOW_S = 200, 7 * 86400, 14 * 86400
 C_RISE, C_MIN_SPAN_S, C_MIN_POINTS, C_MIN_RISE_KB = 1.2, 23 * 3600, 12, 10240
 DEDUP_S = 6 * 3600
@@ -346,7 +348,7 @@ def pid_series(rows: List[dict]) -> Dict[int, List[Point]]:
 def eval_a(ts: str, now: int, series: Dict[str, List[Point]]) -> List[dict]:
     out: List[dict] = []
     for role, pts in series.items():
-        if not pts or pts[-1][0] != now or len(pts) < A_SAMPLES + A_MIN_BASE:
+        if not pts or pts[-1][0] != now or len(pts) < A_SAMPLES + A_MIN_BASE or pts[-1][1] < A_MIN_RSS_KB:
             continue
         recent = pts[-A_SAMPLES:]
         if recent[-1][0] - recent[0][0] > 3 * 3600:
@@ -423,12 +425,13 @@ def selftest() -> int:
     assert parse_etime("5-14:00:01") == 5 * 86400 + 14 * 3600 + 1
     now = 1_800_000_000
     ts = "t"
-    # Rule A: 8 days of flat 100 MB, then 3 samples at 160 MB -> warn; 210 MB -> alert.
-    flat = [(now - 900 * i - 3 * 900, 100000, 1, 5000 + i, "r") for i in range(800)]
-    for level_mult, want in ((1.6, "warn"), (2.1, "alert"), (1.2, None)):
-        tail = [(now - 900 * k, int(100000 * level_mult), 1, 9, "r") for k in (2, 1, 0)]
+    # Rule A: 8 days flat, then 3 samples at a multiple of it; under 200 MiB, no finding (#14231).
+    for base_kb, level_mult, want in ((200000, 1.6, "warn"), (200000, 2.1, "alert"), (200000, 1.2, None),
+                                      (10000, 4.0, None), (100000, 2.047, None), (100000, 2.048, "alert")):
+        flat = [(now - 900 * i - 3 * 900, base_kb, 1, 5000 + i, "r") for i in range(800)]
+        tail = [(now - 900 * k, round(base_kb * level_mult), 1, 9, "r") for k in (2, 1, 0)]
         got = eval_a(ts, now, {"r": sorted(flat + tail)})
-        assert (got[0]["level"] if got else None) == want, (level_mult, got)
+        assert (got[0]["level"] if got else None) == want, (base_kb, level_mult, got)
     # Rule C: 96 samples over 24 h rising 100 -> 130 MB, pid stable -> warn; with a restart -> none.
     pts = [(now - 900 * (95 - i), 100000 + i * 316, 7, 10000 + 900 * i, "r") for i in range(96)]
     assert eval_c(ts, now, {7: pts})[0]["rule"] == "C"

@@ -140,8 +140,8 @@ Output goes to the gitignored `.trusty-mpm/perf/<tool>/sampler/<UTC stamp>/` (or
 It fails closed. The outcome is one of:
 
 - `ok`, exit 0: every sample was good and the run reached `--duration-s` or `--max-samples`.
-- `stopped`, exit 31: the 1-minute load went above 8 (`--load-stop`) after at least one good sample. `reason` names the load. `results` covers the good samples only.
-- `skipped`, exit 30: the load was above 8 at the first sample. No call is made and `results` is empty.
+- `stopped`, exit 31: only with `--load-stop L`: the 1-minute load went above L after at least one good sample. `reason` names the load. `results` covers the good samples only.
+- `skipped`, exit 30: only with `--load-stop L`: the load was above L at the first sample. No call is made and `results` is empty. Without the flag the sampler runs at any load and records it in every row and in `load` (#14231).
 - `failed`, exit 20: an unreadable load, no daemon socket, no reply, a reply that is not JSON, a JSON-RPC error, or a required figure that is missing, not a number, or zero where zero is impossible (RAM, disk, RSS). The first failed sample ends the run and `results` is empty, even after good samples.
 
 The sampler writes no status file and no committed file.
