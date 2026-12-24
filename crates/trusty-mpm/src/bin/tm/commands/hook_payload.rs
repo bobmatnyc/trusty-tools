@@ -106,7 +106,10 @@ fn carries_tool_response(tool_name: &str) -> bool {
 /// (#2610); `tool`/`input` from `tool_name`/`tool_input` (#1956); each present
 /// member of [`PASSTHROUGH_FIELDS`]; and, only for a
 /// [`is_subagent_dispatch_tool`](trusty_mpm::core::agent::is_subagent_dispatch_tool)
-/// tool, a [`compact_tool_response`] under `tool_response` (#2864).
+/// tool, a [`compact_tool_response`] under `tool_response` (#2864). On a
+/// `SessionStart` it adds `session_cwd`, stdin's own `cwd` when non-blank, for
+/// the daemon's record workdir (#13910); `cwd` stays the hook process's folder,
+/// which the #1744 match and the #8433 taint check read.
 ///
 /// This function performs no I/O and writes nothing to stdout — it is called on
 /// the `PreToolUse` path, which has a hard stdout-purity contract (the hook's
@@ -147,6 +150,14 @@ pub(crate) fn build_hook_payload(
         {
             payload[*field] = v.clone();
         }
+    }
+
+    // #13910: a separate key, so no reader of `cwd` changes meaning.
+    if stdin.get("hook_event_name").and_then(Value::as_str) == Some("SessionStart")
+        && let Some(session_cwd) = stdin.get("cwd").and_then(Value::as_str)
+        && !session_cwd.trim().is_empty()
+    {
+        payload["session_cwd"] = Value::String(session_cwd.to_string());
     }
 
     // #2864: the dispatch response, compacted — this is where `agentId` comes
@@ -205,6 +216,31 @@ mod tests {
         let stdin = serde_json::json!({ "hook_event_name": "SessionStart", "source": "clear" });
         let p = build_hook_payload("/w", Some(&stdin), None);
         assert_eq!(p["source"], "clear");
+    }
+
+    /// #13910: a SessionStart forwards the payload's folder beside the hook
+    /// process's; a blank or absent one, and any other event, adds nothing.
+    #[test]
+    fn session_start_forwards_the_payload_cwd_beside_the_process_cwd_13910() {
+        let build = |event: &str, cwd: Value| {
+            let stdin = serde_json::json!({ "hook_event_name": event, "cwd": cwd });
+            build_hook_payload("/process", Some(&stdin), None)
+        };
+        let p = build("SessionStart", "/payload".into());
+        assert_eq!(p["session_cwd"], "/payload");
+        assert_eq!(p["cwd"], "/process", "the #1744 match key is unchanged");
+
+        for (event, cwd) in [
+            ("SessionStart", Value::Null),
+            ("SessionStart", "".into()),
+            ("SessionStart", " ".into()),
+            ("SessionStart", 7.into()),
+            ("SubagentStop", "/payload".into()),
+        ] {
+            let p = build(event, cwd.clone());
+            assert_eq!(p["cwd"], "/process", "{event} {cwd}");
+            assert!(p.get("session_cwd").is_none(), "{event} {cwd}: {p}");
+        }
     }
 
     #[test]
