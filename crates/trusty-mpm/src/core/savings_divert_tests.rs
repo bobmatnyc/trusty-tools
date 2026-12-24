@@ -393,7 +393,7 @@ fn divert_row_names_the_model_source() {
 /// Why (#6972 closure condition 1, end to end): the render writes the record,
 /// the diversion reads it, and the row that lands in the ledger is priced at
 /// Opus rather than the config chain's Sonnet. This is the whole issue in one
-/// assertion — 99,000 tokens at $15/Mtok is $1.485, less the worker's $0.02.
+/// assertion — 99,000 tokens at $5/Mtok is $0.495, less the worker's $0.02.
 /// Test: itself.
 #[test]
 fn a_recorded_opus_session_prices_its_diversion_at_opus() {
@@ -402,14 +402,14 @@ fn a_recorded_opus_session_prices_its_diversion_at_opus() {
 
     let parent = resolve_session_price(dir.path(), "sess-a").expect("opus must price");
     assert_eq!(parent.id, "claude-opus-4-5");
-    assert_eq!(parent.input_per_million, 15.0);
+    assert_eq!(parent.input_per_million, 5.0);
     assert_eq!(parent.source, MODEL_SOURCE_STATUSLINE);
 
     record_divert(dir.path(), "sess-a", 400_000, 4_000, 0.02);
     let total = fold_session(&savings_log_in(dir.path()), "sess-a");
     assert_eq!(total.rows, 1);
     assert!(
-        (total.cost_saved_usd - 1.465).abs() < 1e-9,
+        (total.cost_saved_usd - 0.475).abs() < 1e-9,
         "the row must be priced at Opus, not the config chain: {}",
         total.cost_saved_usd
     );

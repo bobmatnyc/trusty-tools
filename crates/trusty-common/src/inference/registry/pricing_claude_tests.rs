@@ -7,6 +7,7 @@
 //! Test: this file.
 
 use super::*;
+use crate::inference::registry::cache_write_1h_rate;
 
 /// `(model, input, 5-minute cache write, cache read, output)`, USD per million
 /// tokens, from <https://platform.claude.com/docs/en/about-claude/pricing>,
@@ -151,6 +152,58 @@ fn haiku_5_5_has_no_price_without_a_prompt_size() {
     ] {
         assert_eq!(pricing(model), None, "{model}");
     }
+}
+
+/// Why (#13818): each Haiku 5.5 request is priced alone, by its whole prompt.
+/// What: 100,000 tokens is the last prompt at the lower price; a model with one
+/// price ignores the size, and an unlisted version stays unknown.
+/// Test: itself.
+#[test]
+fn haiku_5_5_is_priced_by_the_prompt_size_of_one_request() {
+    let short = Pricing {
+        input: 0.10,
+        output: 0.50,
+        cache_read: 0.01,
+        cache_write: 0.125,
+    };
+    let long = Pricing {
+        input: 0.50,
+        output: 2.50,
+        cache_read: 0.05,
+        cache_write: 0.625,
+    };
+    for (prompt, want) in [(0, short), (100_000, short), (100_001, long)] {
+        let got = pricing_for_prompt("claude-haiku-5-5", prompt);
+        assert_eq!(got, Some(want), "prompt of {prompt} tokens");
+    }
+    for model in ["claude-opus-5-6", "openai/gpt-5.5"] {
+        assert_eq!(pricing_for_prompt(model, 500_000), pricing(model));
+    }
+    assert_eq!(pricing_for_prompt("claude-haiku-5-6", 1), None);
+}
+
+/// Why (#13818): a 1-hour cache write costs more than the 5-minute one.
+/// Test: itself.
+#[test]
+fn one_hour_cache_writes_have_their_published_price() {
+    for (model, prompt, want) in [
+        ("claude-fable-5-2", 1, 16.0),
+        ("claude-mythos-5-1", 1, 20.0),
+        ("claude-fable-5", 1, 20.0),
+        ("claude-opus-5-6", 1, 8.0),
+        ("claude-opus-4-8", 1, 10.0),
+        ("claude-opus-4-1", 1, 30.0),
+        ("claude-sonnet-5-6", 1, 4.0),
+        ("claude-sonnet-5", 1, 4.0),
+        ("claude-sonnet-4-6", 1, 6.0),
+        ("claude-haiku-5-5", 100_000, 0.20),
+        ("claude-haiku-5-5", 100_001, 1.0),
+        ("claude-haiku-4-5", 1, 2.0),
+    ] {
+        assert_eq!(cache_write_1h_rate(model, prompt), Some(want), "{model}");
+    }
+    assert_eq!(cache_write_1h_rate("claude-opus-5-7", 1), None);
+    assert_eq!(cache_write_1h_rate("openai/gpt-5.5", 1), None);
 }
 
 /// Why (#13818): the Claude change must not move another vendor's price. This
