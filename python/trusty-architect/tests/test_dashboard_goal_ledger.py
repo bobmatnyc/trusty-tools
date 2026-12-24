@@ -198,6 +198,35 @@ def test_one_session_name_in_two_projects_is_two_ledger_rows():
     assert [(o, "alpha" in t, "beta" in t) for o, t in got] == [(True, True, False), (False, False, True)]
 
 
+# What renderGoal() calls beside the functions under test: no store, no controls.
+ROW = """Object.defineProperty(N.prototype, "childNodes", { get() { return this.children; } });
+    N.prototype.classList = { add() {} };
+    const effort = null, tunes = [], priorities = [], sessionRows = new Map(), optimisticTune = new Set();
+    function pendingRemoval() { return null; } function bindOpen() {} function idTitle(id, t) { return el("span", "", id + " " + t); }
+    function clampBias() { return 0; } function effortSummary() { return el("i"); } function tunePending() { return false; } function briefDoc() { return false; }
+    function goalStatusLine() { return ""; } function effortDetailRows() { return []; } function utc(v) { return txt(v); } function canReorder() { return false; }
+    function addKV(kv, k, v) { const d = new N("dd"); kv.append(d); return d; }
+    function tuneControl() { return el("b"); } function goalDoneControl() { return null; } function briefControl() {} function overflowControl() { return el("b"); }
+"""
+
+
+@needs_node
+@pytest.mark.parametrize("status, parked, chips, aside", [
+    ("active", {"until": None}, [], False),                                  # parked only in the dashboard's record
+    ("parked", None, ["parked"], True),                                      # parked only in the ledger
+    ("parked", {"until": None}, ["parked until unparked"], True),
+    ("parked", "no record", ["parked"], True), ("active", "no record", [], False)])
+def test_the_parked_chip_and_style_follow_the_ledger(status, parked, chips, aside):
+    view, records = case("a_")
+    view = json.loads(json.dumps(view))
+    view["sessions"][0]["goals"][0]["status"] = status
+    records = [] if parked == "no record" else [dict(records[0], parked=parked)]
+    got = page(ROW + fn_src(SRC, "renderGoal") + """
+        const row = goalRows(allGoalsEff(), "standing")[0];
+        console.log(JSON.stringify([row.find((n) => /park-chip/.test(n.className)).map((n) => n.textContent), / gparked/.test(row.className)]));""", view, records)
+    assert got == [chips, aside]
+
+
 VIZ_GOAL = {"id": "G05", "rank": 7, "title": "old title", "lifecycle": "done", "sessions": ["tm-one"]}
 
 

@@ -418,11 +418,11 @@ footer#key .key-text { flex: 1 1 16rem; min-width: 0; }
 /* Done, Architect Do and Won't Do share one size on every viewport. */
 .act-tools .act-btn { flex: 0 0 auto; width: auto; min-height: 32px; padding: 4px 12px; font-size: var(--fs-sm); }
 .act-btn { box-sizing: border-box; white-space: nowrap; flex: 0 0 9rem; width: 9rem; min-height: 36px; padding: 6px 12px; font-size: var(--fs-sm); text-align: center; }
-.goal-row.gparked .title { color: var(--ink-2); }
+.goal-row.gparked .title, .goal.gparked .title { color: var(--ink-2); }
 .chip.clash, .note.bad { color: var(--st-stop-ink); }
 .il-check { margin: 0 0 8px; }
 .il-check ul { margin: 4px 0 0; padding-left: 1.25rem; }
-.goal-row.gparked { opacity: 0.8; }
+.goal-row.gparked, .goal.gparked { opacity: 0.8; }
 /* One tidy action area per D and A: row 1 the answer controls, row 2 .act-tools = one compact row of equal small buttons (brief, interactive, won't do, attach, "Park until" menu). */
 .act-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .act-tools > button, .act-tools > label.att-btn, .act-tools > details.park-menu > summary { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-height: 32px; width: auto; flex: 0 0 auto; margin: 0; padding: 4px 12px; font: inherit; font-size: var(--fs-sm); font-weight: 400; line-height: 1.2; white-space: nowrap; text-align: center; color: var(--ink-2); background: transparent; border: 1px solid var(--line); border-radius: var(--r-sm); cursor: pointer; list-style: none; }
@@ -5350,7 +5350,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (g.ledger && g.ledger !== g.id) sum.appendChild(el("span", "chip", g.ledger));
     if (g.by && g.by.length) sum.appendChild(el("span", "chip", "linked by " + g.by.join(", ")));
     if (kind === "factory") sum.appendChild(el("span", "chip factory-chip", "Factory"));
-    if (parkedG) sum.appendChild(el("span", "chip park-chip", goalParkText(g)));
+    if (setAside(g)) sum.appendChild(el("span", "chip park-chip", goalParkText(g) || "parked"));   /* #14005: the ledger says whether; the record may add until when */
     if (g.rank != null && g.rank !== "") sum.appendChild(el("span", "chip rank", "rank " + txt(g.rank)));
     const ef = effort && effort.byGoal.get(g.id) || { spend: 0, share: 0, unit: "", rows: [] };
     if (!SESSION) sum.appendChild(effortSummary(ef, clampBias(g.effort_bias), tunePending(tunes, g.id) || optimisticTune.has(g.id)));
@@ -5411,7 +5411,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (!doneG) bar.appendChild(overflowControl(g, kind, rmDoc));
     if (bar.childNodes.length) body.appendChild(bar);
     d.appendChild(body);
-    const row = el("div", "goal-row" + (parkedG ? " gparked" : ""));
+    const row = el("div", "goal-row" + (setAside(g) ? " gparked" : ""));
     row.dataset.id = g.id;
     row.appendChild(d);
     if (canReorder() && n > 1) row.appendChild(gripFor(g, i, n, kind, row));
@@ -5426,6 +5426,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     bindOpen(d, "goal:" + g.id, false);
     sum.appendChild(idTitle(g.id, txt(g.title)));
     if (goalIsDone(g)) sum.appendChild(el("span", "chip", "complete"));
+    if (setAside(g)) { d.className += " gparked"; sum.appendChild(el("span", "chip park-chip", "parked")); }
     if (g.clash) sum.appendChild(el("span", "chip clash", "clash: another goal also points to " + g.clash));
     if (g.rank != null) sum.appendChild(el("span", "chip rank", "rank " + g.rank));
     addKV(kv, "Status", g.status);
