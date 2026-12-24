@@ -28,6 +28,10 @@
 //! - remove its rules itself on a clear, when the tab closes, the grant ends,
 //!   the port closes or the debugger detaches, and as the first step of every
 //!   start of its worker, before it connects;
+//! - refuse every page op on a tab whose set it cannot confirm as removed,
+//!   with `HeadersFailed`, until a removal is confirmed or the tab closes, and
+//!   keep that state over a lost port and a restart of its worker. The record
+//!   here is gone after a dropped connection, so only the extension can (N1);
 //! - accept a clear for a grant it no longer knows;
 //! - answer within 7 s, before the broker's wait ends, and never with a code
 //!   in `refusal::UNFINISHED`: the broker reads that as no answer and drops
@@ -707,7 +711,8 @@ impl ActiveHeaders {
     ///
     /// Why: headers must not outlive their owner because a command failed, and
     /// the extension removes every rule when its port closes, or at its next
-    /// start if it was stopped.
+    /// start if it was stopped. It refuses the tab to every session until
+    /// Chrome confirmed that.
     /// Test: `a_refused_clear_drops_the_connection`,
     /// `a_tab_or_op_the_worker_does_not_have_counts_as_cleared`.
     async fn send_clear(&self, to: &Owner, worker: &impl Worker) -> Result<(), Refusal> {

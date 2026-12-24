@@ -207,6 +207,41 @@ async fn a_takeover_whose_clear_is_not_confirmed_is_refused() {
     }
 }
 
+/// #14102 N1: after an unanswered set and clear the extension refuses the tab,
+/// also over the next connection. Whoever asks gets its answer and no lease.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tab_the_extension_holds_back_goes_to_no_session() {
+    const WHY: &str = r#""cause":"not confirmed as removed","next":"Retry browser_select""#;
+    let mut rig = rig().await;
+    let mut b = attach(rig.dir.path()).await;
+    let grant = rig.secrets.grant("OPEN_KEY").await;
+    send_json(&mut rig.a, &set_frame("secret://OPEN_KEY", &grant)).await;
+    refuse_next(&mut rig.worker, "HeadersFailed", "").await;
+    refuse_next(&mut rig.worker, "HeadersFailed", "").await; // The clear.
+    let reply = recv_json(&mut rig.a).await;
+    assert_eq!(reply.get("error"), Some(&Json::from("HeadersFailed")));
+    let mut rest = Vec::new();
+    let read = rig.worker.read_to_end(&mut rest);
+    let read = tokio::time::timeout(Duration::from_secs(5), read).await;
+    assert!(matches!(read, Ok(Ok(0))), "the connection stayed: {read:?}");
+    let mut worker = worker_back(rig.dir.path()).await;
+    let want = format!(r#"{{"ok":false,"error":"HeadersFailed","tab":7,{WHY}}}"#);
+    for agent in [&mut b, &mut rig.a] {
+        send_json(agent, SELECT).await;
+        let cmd = recv_json(&mut worker).await;
+        assert_eq!(cmd.get("op"), Some(&Json::from("page_tab")));
+        let id = s(&cmd, "id");
+        let refusal =
+            format!(r#"{{"id":"{id}","ok":false,"error":"HeadersFailed","tab":7,{WHY}}}"#);
+        send_json(&mut worker, &refusal).await;
+        assert_eq!(wire(&recv_json(agent).await), want);
+        assert!(rig.broker.core().lock().claims.is_empty(), "a lease");
+    }
+    // Once the extension lets it go, a session gets it.
+    select(&mut b, &mut worker, 7).await;
+    rig.broker.close().await;
+}
+
 /// The setting session keeps its headers over a release and an expiry; they
 /// are still on the record afterwards, so its end clears them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
