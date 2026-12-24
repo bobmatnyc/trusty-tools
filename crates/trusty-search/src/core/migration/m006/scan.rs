@@ -335,9 +335,9 @@ pub(super) struct StaleRows {
 /// `a_stale_parent_stays_until_every_window_that_replaces_it_is_stored`.
 pub(super) fn stale_ids(stored: &[String], fresh: &[HashSet<String>]) -> StaleRows {
     let held: HashSet<&str> = stored.iter().map(String::as_str).collect();
-    let mut by_symbol: Vec<HashMap<_, Vec<((usize, usize), &String)>>> = Vec::new();
+    let mut by_symbol: Vec<SpansBySymbol> = Vec::new();
     for set in fresh {
-        let mut symbols: HashMap<_, Vec<_>> = HashMap::new();
+        let mut symbols = SpansBySymbol::new();
         for id in set {
             if let Some((key, span)) = named_span(id) {
                 symbols.entry(key).or_default().push((span, id));
@@ -377,6 +377,9 @@ pub(super) fn stale_ids(stored: &[String], fresh: &[HashSet<String>]) -> StaleRo
 
 /// `((file, type, name), (start, end))` of a named chunk id.
 type NamedSpan = ((String, String, String), (usize, usize));
+
+/// Each `(file, type, name)` mapped to its spans and their chunk ids.
+type SpansBySymbol<'a> = HashMap<(String, String, String), Vec<((usize, usize), &'a String)>>;
 
 /// The [`NamedSpan`] of a named chunk id; `None` for any other shape.
 fn named_span(id: &str) -> Option<NamedSpan> {
