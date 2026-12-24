@@ -610,3 +610,7 @@ fn a_content_update_leaves_skills_stale_until_the_refresh_deploys() {
     assert!(ok, "{detail}");
     assert_eq!(detail, format!("{} Architect skills current", new.len()));
 }
+
+// #12441 AC3: the trusty-tools skill index against `cargo metadata`.
+#[path = "trusty_tools_index_tests.rs"]
+mod trusty_tools_index;
