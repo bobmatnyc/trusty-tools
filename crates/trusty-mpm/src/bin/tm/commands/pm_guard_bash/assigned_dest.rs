@@ -175,6 +175,7 @@ impl Assigned {
     /// ([`home::segment`]) in `home_scopes`, and returns whether `command`
     /// binds it in the shell that runs it; an `eval` string runs there too.
     fn scan(&mut self, command: &str, depth: usize) -> bool {
+        charge(Site::TextRead, command.len());
         let (text, _) = split_heredoc_bodies(command);
         let mut inners = Vec::new();
         let mut bound = false;
