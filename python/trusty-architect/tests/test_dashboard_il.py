@@ -236,7 +236,8 @@ class TestEndpoint(ServerCase):
         status, body = self.call("GET", "/api/il")
         self.assertEqual(status, 200)
         j = json.loads(body)
-        self.assertEqual(set(j), {"generated_at", "totals", "sessions"})
+        self.assertEqual(set(j), {"generated_at", "totals", "sessions", "daily_check"})
+        self.assertEqual((j["daily_check"]["status"], j["daily_check"]["age_s"]), ("never", None))
         self.assertEqual([s["session"] for s in j["sessions"]], ["tm-architect", "tm-alpha", "tm-beta"])
         self.assertTrue({"session", "code", "architect", "error", "written_at", "age_s", "goals", "items", "tasks", "counts"} <= set(j["sessions"][0]))
         for m in ("POST", "PUT", "DELETE"):

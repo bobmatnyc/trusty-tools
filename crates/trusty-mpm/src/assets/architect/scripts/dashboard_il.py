@@ -11,6 +11,7 @@ nothing is ever written (files are opened for reading only). Served by dashboard
 mode only). Output: {generated_at, totals, sessions: [{session, code, architect, project, state_path, store, schema, other_ledgers, error, v,
 written_at, written_epoch, age_s, stale, task, next, goals, items, tasks, counts}]}. Every item and task carries
 `session`. Only open/answered items and open/running tasks are listed; done work lives in the ledger archive.
+`daily_check` is il_check.read(): the poller's daily check of the live sessions' ledgers, with its age and status (#14005).
 Test: tests/test_dashboard_il.py
 """
 import json
@@ -18,6 +19,8 @@ import os
 import re
 import time
 from datetime import datetime, timezone
+
+import il_check
 
 STALE_S = 24 * 3600          # a ledger not written for a day is flagged stale
 MAX_STATE = 2 << 20          # a state.json past 2 MB is an error row (datg refuses writes past its caps.datg_size_refuse bar, 64 KB by default)
@@ -242,4 +245,5 @@ def aggregate(projects, schedule_path, architect_il, now=None):
         for k in ("items_open", "items_answered", "tasks_open", "tasks_running"):
             totals[k] += r["counts"][k]
     return {"generated_at": datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "totals": totals, "sessions": rows}
+            "totals": totals, "sessions": rows,
+            "daily_check": il_check.read(il_check.result_path(schedule_path), now)}
