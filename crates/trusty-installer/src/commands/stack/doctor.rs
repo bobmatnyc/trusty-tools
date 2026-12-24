@@ -34,7 +34,9 @@ use crate::commands::deployment_record::{
 };
 use crate::commands::plist_label::plist_path_for;
 use crate::commands::probe::{health_str, probe_member_health};
-use crate::commands::stable_set::{daemon_members, ManageStrategy, StableMember};
+use crate::commands::stable_set::{
+    daemon_members, default_scope_with, is_on_host, ManageStrategy, StableMember,
+};
 use crate::commands::update_engine::installed_version;
 use crate::output::render_json;
 
@@ -231,22 +233,32 @@ fn diagnose(m: &StableMember) -> (MemberDoctor, RunningVersion) {
     (row, running_of(m, &outcome))
 }
 
+/// The daemons an unscoped `tctl stack doctor` diagnoses (#13770).
+///
+/// Why: an absent opt-in daemon is off `PATH`, which fails its row and turns a
+/// healthy stack `degraded`. vmtest-harness derives its daemon-liveness set
+/// from this member table.
+/// What: [`default_scope_with`] over [`daemon_members`], `present` injected.
+/// Test: `tests::an_absent_opt_in_daemon_leaves_doctor_ok_13770`.
+fn unscoped(present: impl Fn(&StableMember) -> bool) -> Vec<StableMember> {
+    default_scope_with(daemon_members(), present)
+}
+
 /// Handle `tctl stack doctor [<member>]`.
 ///
 /// Why: Phase-2 deep diagnostic sweep (DOC-4).
 /// What: resolves the in-scope daemon members (all, or the one named — unknown →
 /// exit 3), diagnoses each, builds + renders the report, returns the exit code.
 /// #13675: an unscoped sweep, or one naming trusty-browser, adds the broker row.
+/// #13770: an unscoped sweep is [`unscoped`]; a named member is still found.
 /// Test: side-effecting; the aggregation is tested via `DoctorReport`/`MemberDoctor`.
 pub fn run_doctor(member: Option<&str>, json: bool) -> i32 {
-    // vmtest-harness derives its daemon-liveness set from this member table.
-    let all = daemon_members();
     // #13675: the broker row rides along unscoped, or alone when named.
     let with_broker = member.is_none_or(is_broker_name);
     let scoped: Vec<StableMember> = match member {
-        None => all,
+        None => unscoped(is_on_host),
         Some(name) => {
-            let found: Vec<StableMember> = all
+            let found: Vec<StableMember> = daemon_members()
                 .into_iter()
                 .filter(|m| m.crate_name == name || m.binary == name)
                 .collect();
@@ -379,6 +391,27 @@ mod tests {
             port_recorded: true,
             version: Some("1.0.0".to_owned()),
         }
+    }
+
+    /// Why (#13770): an absent trusty-review was off `PATH`, which failed its
+    /// row and turned a healthy stack `degraded`.
+    /// What: the unscoped sweep without review's binary holds no review row;
+    /// healthy on-PATH rows for it read `ok`, exit 0. With the binary present
+    /// the row returns.
+    /// Test: This is the test.
+    #[test]
+    fn an_absent_opt_in_daemon_leaves_doctor_ok_13770() {
+        let rows: Vec<MemberDoctor> = unscoped(|m| !m.is_opt_in())
+            .iter()
+            .map(|m| md(&m.crate_name, "healthy", true))
+            .collect();
+        assert!(rows.iter().all(|r| r.member != "trusty-review"));
+        let report = DoctorReport::build(rows);
+        assert_eq!(report.verdict, "ok");
+        assert_eq!(report.exit_code(), 0);
+        assert!(unscoped(|_| true)
+            .iter()
+            .any(|m| m.crate_name == "trusty-review"));
     }
 
     /// Why: `ok` must require the binary on PATH AND health not `down`; an

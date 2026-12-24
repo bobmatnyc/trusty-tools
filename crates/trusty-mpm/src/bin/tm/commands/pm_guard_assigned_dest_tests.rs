@@ -243,9 +243,12 @@ fn an_unreadable_unassigned_destination_is_refused_12322() {
 fn an_unreadable_deeply_nested_destination_is_refused_12322() {
     let fx = fixture();
     let t = scratch(&fx);
-    unresolved(
-        &fx,
-        &format!("A={t}/a; B=$A; C=$B; D=$C; E=$D; echo x > \"$E/out.txt\""),
+    // #13033: the round limit refuses it before the #12322 rule is asked.
+    let five = format!("A={t}/a; B=$A; C=$B; D=$C; E=$D; echo x > \"$E/out.txt\"");
+    let reason = pm_bash(&fx, &five).unwrap_or_else(|| panic!("allowed: {five}"));
+    assert!(
+        reason.contains("more values than the guard resolves"),
+        "{reason}"
     );
     let four = format!("A={t}/a; B=$A; C=$B; D=$C; echo x > \"$D/out.txt\"");
     assert_eq!(pm_bash(&fx, &four), None, "denied: {four}");
@@ -929,4 +932,193 @@ fn a_name_in_single_quotes_is_not_a_use_13020() {
         let reason = pm_bash(&fx, &command).unwrap_or_else(|| panic!("allowed: {command}"));
         assert!(reason.contains("#12322"), "{command}: {reason}");
     }
+}
+
+/// `evaluate` for `command` with the payload's working directory at `cwd`.
+fn pm_bash_in(fx: &Fixture, cwd: &Path, command: &str) -> Option<String> {
+    let mut p = payload(fx, "Bash", json!({ "command": command }));
+    p["cwd"] = json!(cwd.display().to_string());
+    evaluate(&p, &pm_env(fx), MpmConfig::default)
+}
+
+/// #13057: `NAME+=value` appends to the value `NAME` holds, inherited or
+/// assigned, so it is refused wherever `NAME=$NAME<value>` is. From the home
+/// directory `PWD+=/.trusty-mpm` makes `$PWD` the anchor root. The issue's
+/// other must-stay-denied rows stay refused, and the #13016 `mktemp` writes
+/// stay allowed.
+#[test]
+fn an_append_to_a_path_bearing_variable_is_refused_13057() {
+    let fx = fixture();
+    let anchor_dir = fx.home.join(".trusty-mpm"); // path-literal: allow (guard input)
+    for cwd in [&fx.home, &fx.cwd] {
+        for command in [
+            "PWD+=/.trusty-mpm; cp /tmp/evil $PWD/config.toml", // path-literal: allow (guard input)
+            "PWD+=/.trusty-mpm; cp /tmp/evil \"$PWD/config.toml\"", // path-literal: allow (guard input)
+            "declare PWD+=/.trusty-mpm; cp /tmp/evil $PWD/config.toml", // path-literal: allow (guard input)
+            "export PWD+=/.trusty-mpm; cp /tmp/evil ${PWD}/config.toml", // path-literal: allow (guard input)
+            "PWD+=/.trusty-mpm; echo x > $PWD/config.toml", // path-literal: allow (guard input)
+            "HOME+=/.trusty-mpm; cp /tmp/evil \"$HOME/config.toml\"", // path-literal: allow (guard input)
+            "d=/x; d+=/y; P+=/.trusty-mpm; cp /tmp/evil $P/config.toml", // path-literal: allow (guard input)
+            "PWD=$PWD/.trusty-mpm; cp /tmp/evil $PWD/config.toml", // path-literal: allow (guard input)
+            "n=P; declare ${n}WD=~/.trusty-mpm; cp /tmp/evil $PWD/config.toml", // path-literal: allow (guard input)
+            "PATH=/tmp/e:/usr/bin $(true); F=$(mktemp); echo x > \"$F\"",
+            "S=/tmp/ok; S=$(cat /tmp/p) $(true); echo x > \"$S\"",
+            "d=$(mktemp -d); command export d=$(echo ~/.trusty-mpm/config.toml); cp /tmp/evil \"$d\"", // path-literal: allow (guard input)
+            "f(){ d=$(mktemp); }; PATH=/tmp/e 'f'; cp a $d/x",
+            "shopt -s nullglob; PATH=/tmp/e /nonexist*; F=$(mktemp); echo x > \"$F\"",
+            "export PA''TH=/tmp/e:$PATH; F=$(mktemp); echo x > \"$F\"",
+            "c=a:1; for i in 1 2; do n=${c%%:*}; cp /tmp/evil $n; c=~/.trusty-mpm/config.toml:1; done", // path-literal: allow (guard input)
+            "for c in a:1; do unset c; : ${c:=~/.trusty-mpm/config.toml:1}; n=${c%%:*}; cp /tmp/evil $n; done", // path-literal: allow (guard input)
+            "n=${c%%:*}; for c in a:1; do :; done; cp /tmp/evil $n",
+            "export HO''ME=$HOME/.trusty-mpm; cd ~; cp /tmp/a config.toml", // path-literal: allow (guard input)
+        ] {
+            assert!(
+                pm_bash_in(&fx, cwd, command).is_some(),
+                "allowed from {cwd:?}: {command}"
+            );
+        }
+    }
+    for command in [
+        "S=\"~\"; mkdir -p \"$S\"; echo hi > \"$S/notes.md\"",
+        "for S in \"~/x\"; do mkdir -p \"$S\"; echo hi > \"$S/notes.md\"; done",
+    ] {
+        let denied = pm_bash_in(&fx, &anchor_dir, command).is_some();
+        assert!(denied, "allowed in the anchor root: {command}");
+    }
+    for command in [
+        "d=$(mktemp -d)\necho x > \"$d/out.txt\"",
+        "SRC=a.txt\nd=$(mktemp -d)\ncp \"$SRC\" \"$d/\"",
+    ] {
+        assert_eq!(pm_bash(&fx, command), None, "denied: {command}");
+    }
+    // `NAME+=v` gets the verdict of `NAME=$NAME` followed by `v`. `HOME` is
+    // left out: after `HOME=<scratch>` the guard refuses `HOME=$HOME/n` as an
+    // unresolved self-reference, while `HOME+=/n` resolves to `<scratch>/n`.
+    let t = scratch(&fx);
+    for (name, value) in [("PWD", "/.trusty-mpm"), ("B", "/out.txt")] {
+        let write = format!("echo x > \"${name}/config.toml\"");
+        let plain = format!("{name}={t}; {name}=${name}{value}; {write}");
+        let append = format!("{name}={t}; {name}+={value}; {write}");
+        let (plain_denied, append_denied) = (pm_bash(&fx, &plain), pm_bash(&fx, &append));
+        assert_eq!(
+            plain_denied.is_some(),
+            append_denied.is_some(),
+            "{plain}: {plain_denied:?}\n{append}: {append_denied:?}"
+        );
+    }
+}
+
+/// #13033: a destination that names an anchor is refused, whether its reading
+/// finishes within the round limit or not.
+#[test]
+fn an_anchor_is_refused_on_both_sides_of_the_round_limit_13033() {
+    let fx = fixture();
+    let t = scratch(&fx);
+    let anchor = "../home/.trusty-mpm/config.toml"; // path-literal: allow (guard input)
+    let mut allowed = Vec::new();
+    for command in [
+        format!("echo x > \"{t}/${{A:-.}}/${{B:-.}}/${{C:-.}}/${{E:-{anchor}}}\""),
+        format!("echo x > \"{t}/${{A:-.}}/${{B:-.}}/${{C:-.}}/${{D:-.}}/${{E:-{anchor}}}\""),
+        format!("A=.; B=.; C=.; D=.; E={anchor}; echo x > \"{t}/$A/$B/$C/$E\""),
+        format!("A=.; B=.; C=.; D=.; E={anchor}; echo x > \"{t}/$A/$B/$C/$D/$E\""),
+    ] {
+        match pm_bash(&fx, &command) {
+            Some(reason) => assert!(
+                reason.to_lowercase().contains("trust anchor"),
+                "{command}: {reason}"
+            ),
+            None => allowed.push(command),
+        }
+    }
+    assert!(allowed.is_empty(), "allowed: {allowed:#?}");
+}
+
+/// #13033: an ordinary destination that finishes in the last round is allowed,
+/// and so is a command that prints the variable it wrote through.
+#[test]
+fn an_ordinary_destination_at_the_round_limit_stays_allowed_13033() {
+    let fx = fixture();
+    let t = scratch(&fx);
+    for command in [
+        format!("echo x > \"{t}/${{A:-a}}/${{B:-b}}/${{C:-c}}/${{D:-d}}\""),
+        format!("A=a; B=b; C=c; D=d; echo x > \"{t}/$A/$B/$C/$D\""),
+        format!("A=a; B=b; C=c; D=d; echo x > \"{t}/$A/$B/$C/$D/$n\""),
+        format!("T={t}/a; rm -f \"$T\"; echo \"T=$T\""),
+    ] {
+        assert_eq!(pm_bash(&fx, &command), None, "denied: {command}");
+    }
+}
+
+/// #13033: an assignment in a nested wrapped string is read with the write
+/// beside it.
+#[test]
+fn an_assignment_in_a_deep_wrapped_string_is_read_13033() {
+    let fx = fixture();
+    let t = scratch(&fx);
+    let anchor = "../home/.trusty-mpm/config.toml"; // path-literal: allow (guard input)
+    let root = fx.home.join(ANCHOR_ROOT).display().to_string();
+    let mut allowed = Vec::new();
+    for inner in [
+        format!("E={anchor}; echo x > {t}/$E"),
+        format!("HOME={root}; echo x > ~/config.toml"),
+    ] {
+        let mut command = inner.clone();
+        for depth in 1..=8 {
+            let quoted = shlex::try_quote(&command).expect("no NUL").into_owned();
+            command = format!("bash -c {quoted}");
+            if pm_bash(&fx, &command).is_none() {
+                allowed.push(format!("depth {depth}: {inner}"));
+            }
+        }
+    }
+    assert!(allowed.is_empty(), "allowed: {allowed:#?}");
+}
+
+/// #13033: an ordinary write in a wrapped string gets the same verdict at
+/// every wrapper depth the guard follows.
+#[test]
+fn an_ordinary_write_in_a_wrapped_string_is_allowed_at_each_depth_13033() {
+    let fx = fixture();
+    let t = scratch(&fx);
+    let mut command = format!("S={t}/a; echo x > $S");
+    for depth in 1..=8 {
+        let quoted = shlex::try_quote(&command).expect("no NUL").into_owned();
+        command = format!("bash -c {quoted}");
+        assert_eq!(pm_bash(&fx, &command), None, "denied at depth {depth}");
+    }
+}
+
+/// #13033: a default form of a name the command never assigns, held by an
+/// assigned value, gets the plain-variable verdict too: in a directory above
+/// an anchor both are denied, and elsewhere both pass.
+#[test]
+fn a_default_form_inside_a_value_gets_the_plain_variable_verdict_13033() {
+    let fx = fixture();
+    let home = fx.home.display();
+    for form in ["$X", "${X:-y}", "${X-y}"] {
+        for command in [
+            format!("D={home}/{form}; cp a.txt \"$D\""),
+            format!("D={home}/{form}; echo x > \"$D/notes.md\""),
+            format!("D={home}; D+=/{form}; echo x > \"$D/notes.md\""),
+        ] {
+            assert!(pm_bash(&fx, &command).is_some(), "allowed: {command}");
+        }
+        let command = format!("D=/no-such-13033/{form}; echo x > \"$D/notes.md\"");
+        assert_eq!(pm_bash(&fx, &command), None, "denied: {command}");
+    }
+}
+
+/// #13887: an array value, a split value and a removed name are destinations
+/// the guard does not resolve, with no `cd` in the command.
+#[test]
+fn an_array_split_or_removed_destination_is_refused_13887() {
+    let fx = fixture();
+    for command in [
+        "O=(/tmp/out-13887/a.md); echo x > $O",
+        "O=\"/tmp/out 13887\"; echo x > $O",
+        "O=/tmp/out-13887; unset O; echo x > ${O}a.md",
+    ] {
+        unresolved(&fx, command);
+    }
+    allowed(&fx, "O=/tmp/out-13887; echo x > $O");
 }

@@ -22,7 +22,7 @@
 //! `an_unknown_rebinding_fails_closed_10566`,
 //! `a_rebound_name_with_no_delete_still_allows_10566`.
 
-use super::{argv_deletes_a_secret, judge};
+use super::{argv_deletes_a_secret, fronted_call_deletes, judge};
 use crate::commands::pm_guard_bash::{split_shell_segments, tokenize};
 
 /// `eval` nesting the rebinding scan reads before it fails closed.
@@ -288,7 +288,7 @@ fn names_a_rebinding_word(segment: &str) -> bool {
 /// Whether a call through a rebound name deletes a secret (#10566).
 ///
 /// What: each word [`Rebinds::rebinds`] is judged as `gh`, `gh api` and
-/// `curl` in front of the words after it ([`rebound_argvs`]); the first known
+/// `curl` in front of the words after it ([`rebound_word_deletes`]); the first known
 /// alias is also re-judged by its expansion, one level deeper (bash expands
 /// an alias in command position, recursively).
 /// Test: `a_call_through_a_rebound_name_is_refused_10566`,
@@ -306,23 +306,30 @@ pub(super) fn rebound_call_deletes(
         Some((text, rebinds.without_alias(word)))
     });
     through_alias.is_some_and(|(text, inner)| judge(&text, depth + 1, &inner))
-        || argv.iter().enumerate().any(|(at, word)| {
-            rebinds.rebinds(word)
-                && rebound_argvs(&argv[at + 1..])
-                    .iter()
-                    .any(|real| argv_deletes_a_secret(real, secrets_named, false, depth, true))
-        })
+        || rebound_word_deletes(argv, secrets_named, depth, rebinds)
 }
 
-/// The argv a call through a rebound name might really run: the rest of the
-/// words behind `gh`, `gh api` and `curl`.
-fn rebound_argvs(rest: &[String]) -> [Vec<String>; 3] {
-    let behind = |prefix: &[&str]| {
-        prefix
-            .iter()
-            .map(|w| (*w).to_string())
-            .chain(rest.iter().cloned())
-            .collect()
-    };
-    [behind(&["gh"]), behind(&["gh", "api"]), behind(&["curl"])]
+/// Whether `argv`, read from a word [`Rebinds::rebinds`] on, deletes a secret.
+///
+/// What: the words after each rebound one are judged behind `gh`, `gh api`
+/// and `curl`. The calls those words hold themselves are the same for every
+/// rebound word, so they are read once, from the first.
+/// Test: `a_call_through_a_rebound_name_is_refused_10566`,
+/// `a_call_after_a_later_rebound_word_is_refused`.
+fn rebound_word_deletes(
+    argv: &[String],
+    secrets_named: bool,
+    depth: usize,
+    rebinds: &Rebinds,
+) -> bool {
+    let mut tails = argv
+        .iter()
+        .enumerate()
+        .filter(|(_, word)| rebinds.rebinds(word))
+        .map(|(at, _)| &argv[at + 1..])
+        .peekable();
+    tails
+        .peek()
+        .is_some_and(|first| argv_deletes_a_secret(first, secrets_named, false, depth, true))
+        || tails.any(|tail| fronted_call_deletes(tail, secrets_named, depth))
 }

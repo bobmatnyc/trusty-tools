@@ -104,6 +104,10 @@ mod watch_budget_tests;
 pub mod watch_rescan;
 // #7434: per-root watch identity and state for a multi-root index.
 pub mod watch_roots;
+// #13721: what the watcher hands the OS, and the consumer's skip test.
+pub(crate) mod watch_scope;
+// #13721: per-child OS watches plus a root-level poll behind `FileWatcher`.
+pub(crate) mod split_watcher;
 #[cfg(test)]
 pub(crate) mod watch_test_support;
 pub mod watcher;

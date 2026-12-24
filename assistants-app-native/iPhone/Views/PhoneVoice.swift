@@ -77,6 +77,8 @@ final class PhoneVoice {
     private(set) var issue: String?
     private(set) var requesting = false
     private(set) var lastUtteranceEnd: ContinuousClock.Instant?
+    /// #13703: live dictated words for the composer; empty outside dictation.
+    private(set) var partial = ""
     @ObservationIgnored var onUtterance: ((String) -> Void)?
     @ObservationIgnored var onSpeechEnding: (() -> Void)?
     @ObservationIgnored private var preparedAt: ContinuousClock.Instant?
@@ -381,6 +383,7 @@ final class PhoneVoice {
                 mode = .awake
             }
             if turn.words != old { changedAt = .now }
+            partial = PhoneDictationLive.partial(mode: mode, words: turn.words)
         }
         if final {
             if finishingAt != nil { finishTurn(); return }
@@ -481,6 +484,7 @@ final class PhoneVoice {
         speechTask?.cancel()
         speechTask = nil
         turn = PhoneVoiceTurn()
+        partial = ""
         changedAt = nil
         preparedAt = nil
         finishingAt = nil
@@ -520,3 +524,16 @@ final class PhoneVoice {
         mode = .off
     }
 }
+
+#if DEBUG
+/// Test seam (#13703): drives the real recognition and turn-finish path without audio hardware.
+extension PhoneVoice {
+    func simulateRecognition(_ hypotheses: [String], mode target: Mode) {
+        mode = target
+        listening = true
+        for text in hypotheses { received(id: recognitionID, text: text, final: false, problem: nil) }
+    }
+
+    func simulateTurnEnd() { finishTurn() }
+}
+#endif

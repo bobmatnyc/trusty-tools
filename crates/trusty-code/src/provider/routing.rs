@@ -397,16 +397,28 @@ pub fn resolve_context_window(model: &str) -> usize {
 
 /// [`resolve_context_window`] under explicit `overrides`.
 pub fn resolve_context_window_with(model: &str, overrides: &super::RequestOverrides) -> usize {
+    listed_context_window(model, overrides).unwrap_or(DEFAULT_CONTEXT_WINDOW)
+}
+
+/// The context window of `model`, or `None` when it is not listed and
+/// [`resolve_context_window`] would answer its default (#13775).
+///
+/// Test: `task::micro_tests::context::an_unknown_figure_is_shown_as_unknown`.
+pub(crate) fn known_context_window(model: &str) -> Option<usize> {
+    listed_context_window(model, super::RequestOverrides::current())
+}
+
+fn listed_context_window(model: &str, overrides: &super::RequestOverrides) -> Option<usize> {
     if let Some(window) = overrides.context_window(model) {
-        window
+        Some(window)
     } else if model.contains("claude-sonnet") || model.contains("claude-opus") {
-        200_000
+        Some(200_000)
     } else if model.starts_with("atlascloud/") {
-        1_050_000
+        Some(1_050_000)
     } else if model.contains("gpt-4o") {
-        128_000
+        Some(128_000)
     } else {
-        DEFAULT_CONTEXT_WINDOW
+        None
     }
 }
 

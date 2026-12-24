@@ -21,7 +21,9 @@ use super::install_member::{
     cargo_fallback_bin_path, existed_before_at_both, fallback_error, install_via_cargo,
 };
 use super::install_report::build_dry_run_report;
-use crate::commands::stable_set::{stable_set, ManageStrategy, TransitiveSelection};
+use crate::commands::stable_set::{
+    select_members_transitive_on, stable_set, ManageStrategy, TransitiveSelection,
+};
 
 /// Build an `InstallOutcome` with the pre-#2566 default service state
 /// (not attempted — `service_ok: true`, empty detail) and the pre-#3554
@@ -1062,6 +1064,7 @@ fn with_verify_failure_flips_all_ok() {
     let verify_failed = crate::commands::verify_tail::VerifyTailReport {
         command: "install.verify",
         ensure_ok: true,
+        ensure_skipped: Vec::new(),
         members: Vec::new(),
         verified: false,
         services_skipped: None,
@@ -1084,6 +1087,7 @@ fn with_verify_success_preserves_all_ok() {
     let verify_ok = crate::commands::verify_tail::VerifyTailReport {
         command: "install.verify",
         ensure_ok: true,
+        ensure_skipped: Vec::new(),
         members: Vec::new(),
         verified: true,
         services_skipped: None,
@@ -1355,11 +1359,12 @@ fn dry_run_report_shape() {
 /// resolves to) fed into `build_dry_run_report`.
 /// What: Resolving `&[]` yields every [`stable_set`] member tctl can
 /// install (#10130: internal members excluded), in order, and the dry-run
-/// report carries them all.
+/// report carries them all. #13770: on a host holding every binary, so the
+/// opt-in member is in the bare scope too.
 /// Test: This is the test.
 #[test]
 fn dry_run_full_set_when_no_members_named() {
-    let resolved = select_members_transitive(&[]);
+    let resolved = select_members_transitive_on(&[], |_| true);
     let all: Vec<StableMember> = stable_set().into_iter().filter(|m| !m.internal).collect();
     assert_eq!(
         resolved.members.len(),
@@ -1628,10 +1633,10 @@ fn bundle_core_resolves_to_the_two_core_daemons() {
 
 /// Why (#4714): `tctl install agents` must resolve to the members a verified
 /// from-scratch install has to bring up, CLOSED over the runtime-dependency
-/// graph — trusty-review pulls trusty-analyze in, so the closure is strictly
-/// larger than the four `required` members.
-/// What: Asserts the resolved order and that trusty-analyze arrives as a
-/// transitively-added member rather than an explicit one.
+/// graph. #13770: trusty-review left the bundle, so neither it nor the
+/// trusty-analyze it pulled in is selected; the closure adds nothing.
+/// What: Asserts the resolved order and that nothing arrives as a
+/// transitively-added member.
 /// Test: This is the test.
 #[test]
 fn bundle_agents_resolves_transitively_in_topological_order() {
@@ -1646,29 +1651,15 @@ fn bundle_agents_resolves_transitively_in_topological_order() {
         .iter()
         .map(|m| m.crate_name.as_str())
         .collect();
-    assert_eq!(
-        names,
-        [
-            "trusty-search",
-            "trusty-memory",
-            "trusty-analyze",
-            "trusty-review",
-            "trusty-mpm",
-        ]
-    );
-    // #10130: mpm and analyze softly use the bus, which is internal.
+    assert_eq!(names, ["trusty-search", "trusty-memory", "trusty-mpm"]);
+    // #10130: mpm softly uses the bus, which is internal.
     assert_eq!(
         resolved.internal_skipped,
         vec!["trusty-events".to_owned()],
         "the agents bundle skips the internal bus"
     );
-    assert!(
-        resolved
-            .added
-            .iter()
-            .any(|a| a.crate_name == "trusty-analyze"),
-        "trusty-analyze must be reported as pulled in by trusty-review"
-    );
+    // #13770: every member is named by the bundle, so none is pulled in.
+    assert!(resolved.added.is_empty(), "{:?}", resolved.added);
 }
 
 /// Why (#4714): `--dry-run` with a bundle keyword must preview and exit 0. On
@@ -2693,8 +2684,68 @@ fn install_dry_run_omits_internal_bus() {
             report.members
         );
     }
-    let full = build_dry_run_report(&select_members_transitive(&[]).members, true, dir);
+    // #13770: every binary present, so only the internal bus is left out.
+    let full = build_dry_run_report(
+        &select_members_transitive_on(&[], |_| true).members,
+        true,
+        dir,
+    );
     assert_eq!(full.members.len(), stable_set().len() - 1);
+}
+
+/// Why (#13770): trusty-review is on request now, but `tctl install
+/// trusty-review` must still fail when the review install fails. Marking it
+/// `required: false` would have let that run exit 0.
+/// What: builds the report a named review install produces when every
+/// member installs except trusty-review: not `all_ok`, exit 2. The required
+/// and soft flags come from the selection itself.
+/// Test: This is the test.
+#[test]
+fn a_failed_named_review_install_exits_nonzero_13770() {
+    let sel = select_members_transitive_on(&["trusty-review".to_owned()], |_| false);
+    assert!(sel.unknown.is_empty(), "{sel:?}");
+    let boom = anyhow::anyhow!("no prebuilt and no cargo");
+    let outcomes: Vec<InstallOutcome> = sel
+        .members
+        .iter()
+        .map(|m| {
+            if m.crate_name == "trusty-review" {
+                InstallOutcome::failed(&m.crate_name, m.required, m.soft, &boom)
+            } else {
+                InstallOutcome {
+                    required: m.required,
+                    soft: m.soft,
+                    ..outcome(&m.crate_name, true, "installed")
+                }
+            }
+        })
+        .collect();
+    let report = InstallReport::build(outcomes);
+    assert!(!report.all_ok, "{report:?}");
+    assert_eq!(report.exit_code(), 2);
+}
+
+/// Why (#13770): a bare `tctl install --dry-run` previewed trusty-review on a
+/// host without it.
+/// What: the bare preview with review's binary absent lists every installable
+/// member but trusty-review; `tctl install trusty-review --dry-run` lists
+/// search, analyze and review.
+/// Test: This is the test.
+#[test]
+fn bare_dry_run_omits_an_absent_review_13770() {
+    let dir = std::path::Path::new("/tmp/tctl-test-bin");
+    let bare = build_dry_run_report(
+        &select_members_transitive_on(&[], |_| false).members,
+        true,
+        dir,
+    );
+    let names: Vec<&str> = bare.members.iter().map(|m| m.member.as_str()).collect();
+    assert!(!names.contains(&"trusty-review"), "{names:?}");
+    assert_eq!(names.len(), stable_set().len() - 2, "{names:?}");
+    let named = select_members_transitive_on(&["trusty-review".to_owned()], |_| false);
+    let preview = build_dry_run_report(&named.members, true, dir);
+    let names: Vec<&str> = preview.members.iter().map(|m| m.member.as_str()).collect();
+    assert_eq!(names, ["trusty-search", "trusty-analyze", "trusty-review"]);
 }
 
 /// Why (#10130): the skip must read only the static flag. A crates.io probe

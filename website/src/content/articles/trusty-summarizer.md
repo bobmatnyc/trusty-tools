@@ -1,22 +1,21 @@
 ---
 title: "trusty-summarizer: Read the Part You Need"
 slug: trusty-summarizer
-summary: "trusty-summarizer gives coding agents a fast outline, summary and keyword lookup for a long file, so they read the part they need instead of the whole document. Coming with 2.0.0."
+summary: "trusty-summarizer gives coding agents a fast outline, summary and keyword lookup for a long file, so they read the part they need instead of the whole document. Released."
 kind: feature
 status: ready
-coming: "2.0.0"
 author: Bob
 ---
 
 An agent that opens a 60-page PDF to answer one question has loaded 59 pages it didn't need. Every one of those pages costs tokens, and the answer is no better for them.
 
-trusty-summarizer gives agents a fast, low-inference outline, summary and keyword lookup for a file, so they read the part they need instead of the whole document. It is coming with trusty-mpm 2.0.0. This article covers what it does, how to try the early build, and where it stops.
+trusty-summarizer gives agents a fast, low-inference outline, summary and keyword lookup for a file, so they read the part they need instead of the whole document. It is released, and the trusty-tools installer manages it. This article covers what it does, how to try it, and where it stops.
 
 ## Who It Is For
 
 It is built for coding agents. The reader of its output is a model, not a person scrolling a page. If you run agents that keep running into long specs, reports and logs, this is aimed at you.
 
-An optional Claude Code hook steers an agent to the outline, find and read commands for long documents. The hook is opt-in: you register it yourself. trusty-mpm's health check reports whether trusty-summarizer is installed.
+An optional Claude Code hook steers an agent to the outline, find and read commands for long text documents and for PDF, Office, HTML and email files. The hook is opt-in: you register it yourself. trusty-mpm's health check reports whether trusty-summarizer is installed.
 
 ## What It Does
 
@@ -27,7 +26,7 @@ Four commands carry most of the work: summarize, find, read and size. A usage lo
 - **read** returns only the line range you ask for.
 - **size** gives a token estimate, so you can decide whether the file is worth the tool at all.
 
-It reads text, Markdown and source code directly. PDF, Word, PowerPoint, HTML and email go through a converter worker. By default it runs locally with no model call, so there is no per-file inference bill and no network round trip.
+It reads text, Markdown and source code directly. PDF, Word (.docx), PowerPoint (.pptx), HTML and email go through a converter worker. By default it runs locally with no model call, so there is no per-file inference bill and no network round trip.
 
 ## The One Task It Does Best
 
@@ -41,15 +40,15 @@ The rule of thumb: under about 15,000 tokens, just read the file. The outline ea
 
 ## How to Try It
 
-trusty-summarizer is at version 0.2.0 and is pre-release. It is not yet published on crates.io, and there is no prebuilt download yet. Don't run `tctl install trusty-summarizer` expecting it to work today.
+trusty-summarizer 0.2.2 is released. It is on crates.io, and its GitHub release carries prebuilt archives for macOS arm64, Linux x86_64 and Linux arm64. Each archive includes the PDF and Office converter worker, `trusty-summarizer-convert`, beside the command-line tool.
 
-For early access, you can build the command-line tool from the repository:
+To install the command-line tool from crates.io:
 
 ```sh
-cargo install --git https://github.com/bobmatnyc/trusty-tools --rev 3d3c9e2206 trusty-summarizer --locked
+cargo install trusty-summarizer --locked
 ```
 
-I haven't built this exact command myself, so treat it as untested. That gives you the CLI alone, without the PDF and Office worker. Then:
+That gives you the CLI alone, without the PDF and Office worker; the release archive or the trusty-tools installer provides the worker. Then:
 
 ```sh
 trusty-summarizer --version
@@ -57,9 +56,9 @@ trusty-summarizer size notes.md
 trusty-summarizer summarize notes.md
 ```
 
-Run `size` for a token estimate, then `summarize`. There is nothing to install as a daemon. The first call starts a background helper that exits by itself after ten idle minutes.
+Run `size` for a token estimate, then `summarize`. There is nothing to install as a daemon. The first `summarize` call starts a background helper that exits by itself after ten idle minutes.
 
-For the supported route, wait for 2.0.0. It is coming with trusty-mpm 2.0.0.
+trusty-summarizer is a member of the set the trusty-tools installer manages.
 
 ## Limits
 
@@ -67,12 +66,12 @@ For the supported route, wait for 2.0.0. It is coming with trusty-mpm 2.0.0.
 - Token counts are estimates.
 - Classification is off until you configure it.
 - Excel files are not supported yet.
-- PDF and Office conversion needs a separate worker build, which is not in the early-access install above.
+- The `cargo install` above does not include PDF and Office conversion; the release archives do.
 - The measurements come from a small internal test. Treat them as a reason to try it on your own documents, not as a guarantee.
 
 ## What Is Coming
 
-A packaged PDF and Office converter is planned for 2.0.0, along with the release and installer. Better PowerPoint table handling is on the backlog, not scheduled.
+Better PowerPoint table handling is on the backlog, not scheduled.
 
 ## Where to Go Next
 
@@ -81,4 +80,4 @@ A packaged PDF and Office converter is planned for 2.0.0, along with the release
 - The design plan: [summarizer plan](https://github.com/bobmatnyc/trusty-tools/blob/main/docs/summarizer/2026-11-14-trusty-summarizer-plan.md)
 - A sample configuration: [config.example.toml](https://github.com/bobmatnyc/trusty-tools/blob/main/crates/trusty-summarizer/config.example.toml)
 
-If your agents spend tokens on documents they only need a page of, this is the tool to watch for 2.0.0.
+If your agents spend tokens on documents they only need a page of, this is the tool to try.

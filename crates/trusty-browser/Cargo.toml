@@ -1,6 +1,6 @@
 [package]
 name = "trusty-browser"
-version = "0.13.0"
+version = "0.13.2"
 description = "Trusty Browser broker and MCP server: lets local AI agents drive your own Chrome profile through paired, per-workflow grants"
 readme = "README.md"
 homepage = "https://trustytools.dev"
@@ -42,6 +42,8 @@ tokio = { workspace = true }
 base64 = { workspace = true }
 hex = { workspace = true }
 hmac = { workspace = true }
+# #13675: getentropy needs glibc 2.25; the 2.17 release builds link through getrandom.
+getrandom = "0.3"
 libc = { workspace = true }
 rusqlite = { workspace = true }
 serde = { workspace = true }

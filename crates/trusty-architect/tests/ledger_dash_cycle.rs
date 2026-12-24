@@ -1,14 +1,9 @@
 //! #12301 wire-3b: the dashboard ledger steps in the cycle: fail open, and a
 //! shadow run writes no dashboard.
 //!
-//! A cycle over a tempdir root; a fake runner answers `fleet-poll-ledger.py`
-//! for the Python steps with one `dream` alert. With the host steps off, the
-//! dashboard steps read no variable, so the store is `<root>/local/owner-queue`;
-//! with them on, the host's environment seam names the store.
-//! This file uses only API the base (`28fccea8c5`) has, so it builds there:
-//! at the base `stale_tasks` runs in the (fake) Python remainder, so no
-//! `ledger_shim` alert names it and `failed_dashboard_step_alerts_and_the_cycle_goes_on`
-//! fails.
+//! A cycle over a tempdir root. With the host steps off, the dashboard steps
+//! read no variable, so the store is `<root>/local/owner-queue`; with them on,
+//! the host's environment seam names the store.
 
 mod cycle_support;
 
@@ -27,9 +22,7 @@ use trusty_architect::poller::{Config, PollSession, Runner, load_state};
 
 const NOW: f64 = 1_796_126_400.0;
 
-const OK_OUT: &str = r#"{"alerts": [{"ts": "2026-12-01T12:00:00Z", "session": "", "pane": "", "kind": "dream", "fingerprint": "dream|2026-12-01", "detail": "d", "display": "[dashboard]: dream pass due"}], "state": {}}"#;
-
-/// Answers the ledger script with [`OK_OUT`]; records every argv.
+/// Records every argv; each child exits 0 with no output.
 #[derive(Default)]
 struct FakeShim {
     calls: RefCell<Vec<Vec<String>>>,
@@ -42,15 +35,9 @@ impl Subprocess for FakeShim {
     }
     fn output(&self, argv: &[String], _: Duration) -> io::Result<ChildOutput> {
         self.calls.borrow_mut().push(argv.to_vec());
-        let shim = argv.iter().any(|a| a.ends_with("fleet-poll-ledger.py"));
         Ok(ChildOutput {
             code: Some(0),
-            stdout: if shim {
-                OK_OUT.to_owned()
-            } else {
-                String::new()
-            },
-            stderr: String::new(),
+            ..ChildOutput::default()
         })
     }
 }
@@ -94,8 +81,7 @@ const TASK: &str = r#"{"kind": "task", "task": "ar-T24", "status": "open", "titl
 const NOTE: &str = "{\"ts\": \"2099-01-01T00:00:00Z\", \"task\": \"ar-T24\", \"by\": \"architect\", \"text\": \"Cut the branch.\"}\n";
 
 /// A store the stale step cannot read: it fails, alone, and the cycle goes
-/// on. The share step and the Python remainder still raise their alerts,
-/// one `ledger_shim` failing alert names `stale_tasks`, and the store is
+/// on. The share step still raises its alert, one `ledger_shim` failing alert names `stale_tasks`, and the store is
 /// left as it was (the failed step advances nothing).
 #[test]
 fn failed_dashboard_step_alerts_and_the_cycle_goes_on() -> TestResult {
@@ -111,7 +97,6 @@ fn failed_dashboard_step_alerts_and_the_cycle_goes_on() -> TestResult {
     let new = one_cycle(&env, &env.config, &fake, false)?;
     let has = |kind: &str, fp: &str| new.iter().any(|(k, f, _)| k == kind && f == fp);
     assert!(has("share_request", "sr-1"), "{new:#?}");
-    assert!(has("dream", "dream|2026-12-01"), "{new:#?}");
     let shim: Vec<_> = new.iter().filter(|(k, _, _)| k == "ledger_shim").collect();
     let stale: Vec<_> = shim
         .iter()
@@ -132,13 +117,18 @@ fn failed_dashboard_step_alerts_and_the_cycle_goes_on() -> TestResult {
     }
     assert_eq!(fs::read_to_string(items.join("T01.json"))?, "not json");
     assert_eq!(fs::read_dir(&items)?.count(), 1, "the store gained no file");
-    let shim_runs = fake
-        .calls
-        .borrow()
-        .iter()
-        .filter(|a| a.iter().any(|s| s.ends_with("fleet-poll-ledger.py")))
-        .count();
-    assert_eq!(shim_runs, 1, "the Python steps still ran");
+    // #12301 wire-3f: the factory step reads the same store; it fails too,
+    // and with no store read it neither stamps nor types.
+    assert!(
+        shim.iter().any(|(_, f, _)| f.contains("factory_overdue")),
+        "{shim:#?}"
+    );
+    assert!(!env.config.inbox.join("factory-check.json").exists());
+    let calls = fake.calls.borrow().clone();
+    assert!(
+        !calls.iter().flatten().any(|a| a.contains("relay.sh")),
+        "{calls:?}"
+    );
     let (state, err) = load_state(&env.state_path());
     assert!(err.is_none(), "{err:?}");
     assert!(
@@ -153,7 +143,7 @@ fn failed_dashboard_step_alerts_and_the_cycle_goes_on() -> TestResult {
 
 /// A shadow cycle: the stale step reads the store and alerts, but the ingest
 /// does not run, so the task item keeps its bytes though a note is due; the
-/// only child is the Python remainder, in shadow.
+/// cycle starts no child.
 #[test]
 fn shadow_cycle_writes_no_dashboard() -> TestResult {
     let env = Env::new(&[])?;
@@ -185,8 +175,7 @@ fn shadow_cycle_writes_no_dashboard() -> TestResult {
         .collect();
     assert!(shim.is_empty(), "{shim:#?}");
     let calls = fake.calls.borrow().clone();
-    assert_eq!(calls.len(), 1, "only the Python remainder: {calls:?}");
-    assert!(calls[0].iter().any(|a| a == "--shadow"), "{calls:?}");
+    assert!(calls.is_empty(), "{calls:?}");
     Ok(())
 }
 

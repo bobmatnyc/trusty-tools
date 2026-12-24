@@ -278,7 +278,10 @@ pub(crate) fn check_pin(
 /// `owner_named_unknown_owner_sentinel_is_invalid`,
 /// `filter_ignoring_daemon_still_resolves_the_right_repo_and_refuses_the_wrong_one`,
 /// `review_pr_resolves_an_index_listed_only_as_parked`,
-/// `review_pr_refuses_a_parked_index_of_another_owner`.
+/// `review_pr_refuses_a_parked_index_of_another_owner`,
+/// `review_pr_refuses_a_parked_hash_suffixed_index_of_another_owner`,
+/// `a_failed_parked_listing_is_no_index`,
+/// `no_index_names_the_identity_and_the_ids_compared`.
 pub(crate) async fn resolve_repo_index(
     client: &dyn SearchClient,
     owner: &str,
@@ -310,24 +313,65 @@ pub(crate) async fn resolve_repo_index(
     // the daemon files under this repo's identity counts, the parked analogue
     // of the ForeignPin refusal: a bare id match would take acme/widget's
     // parked `widget` index for bobmatnyc/widget.
-    let parked = client
-        .list_parked_index_ids(Some(&repo_key))
-        .await
-        .inspect_err(|e| warn!(repo = %repo_key, "review_pr: parked indexes unreadable: {e}"))
-        .unwrap_or_default();
-    if parked.contains(&index_id) {
-        info!(repo = %repo_key, index = %index_id, "review_pr: resolved a parked index");
-        return Ok(index_id);
-    }
+    // #13736: a registered id is `<repo>-<hash>`, so pick among the filtered
+    // rows instead of testing for the bare repo name; a failed listing is a miss.
+    let parked_seen = match client.list_parked_index_ids(Some(&repo_key)).await {
+        Ok(parked) => {
+            if let Some(id) = pick_parked(&parked, &repo_key, &index_id, pinned) {
+                info!(repo = %repo_key, index = %id, "review_pr: resolved a parked index");
+                return Ok(id);
+            }
+            format!("{parked:?}")
+        }
+        Err(e) => {
+            warn!(repo = %repo_key, "review_pr: parked indexes unreadable: {e}");
+            format!("unreadable ({e})")
+        }
+    };
+    let compared: Vec<&str> = indexes.iter().map(|i| i.id.as_str()).collect();
     Err(RepoIndexError::NoIndex {
         repo: repo_key.clone(),
         index_id: index_id.clone(),
         registered: indexes.len(),
         detail: format!(
-            "{detail}. Index a checkout of {repo_key} with `trusty-search index <path>`, then \
-             retry"
+            "{detail}; compared registered index ids {compared:?} and parked index ids \
+             {parked_seen} filed under {repo_key}. Index a checkout of {repo_key} with \
+             `trusty-search index <path>`, then retry"
         ),
     })
+}
+
+/// The parked id to use among rows the daemon filed under `repo_key`.
+///
+/// Why: #13736 — a parked id differs from the repo name, and one repo can
+/// park several indexes, so the choice must be deterministic.
+/// What: the pin when parked, else the id equal to `repo_name`, else
+/// [`pick_identity_match`]'s order. `parked` must come from the
+/// identity-filtered listing only; rows carry no identity of their own.
+/// Test: `review_pr_resolves_a_parked_hash_suffixed_index`,
+/// `parked_choice_prefers_pin_then_repo_name_then_smallest_id`.
+fn pick_parked(
+    parked: &[String],
+    repo_key: &str,
+    repo_name: &str,
+    pinned: Option<&str>,
+) -> Option<String> {
+    if let Some(pin) = pinned.filter(|pin| parked.iter().any(|id| id == pin)) {
+        return Some(pin.to_string());
+    }
+    if parked.iter().any(|id| id == repo_name) {
+        return Some(repo_name.to_string());
+    }
+    let rows: Vec<IndexIdentity> = parked
+        .iter()
+        .map(|id| IndexIdentity {
+            id: id.clone(),
+            root_path: None,
+            repo_identity: Some(repo_key.to_string()),
+            last_used_unix: None,
+        })
+        .collect();
+    pick_identity_match(&rows, repo_key, None)
 }
 
 /// The canonical identity an index records, or `None` when absent/unparseable.

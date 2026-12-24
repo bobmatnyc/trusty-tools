@@ -2,14 +2,12 @@
 //! their poll-state keys, and the shadow-only factory tap.
 //!
 //! Why: once `morning_brief`, `dream` and `exited_step` leave the Python
-//! remainder, the Rust half owns their state keys; without the hand-off the
+//! script, the Rust steps own their state keys; without the hand-off the
 //! brief and the dream would fire every poll and each exit would get a new
-//! detected time. The factory step stays live in Python; the Rust tap may
-//! only compute.
+//! detected time. In a shadow cycle the factory step may only compute.
 //! What: each test builds a tempdir root (a dir-format dashboard store under
 //! `local/owner-queue`) and runs `run_rust_steps` over a real
-//! `RustFleetPoll` with a scripted tmux, or one whole cycle with a fake
-//! runner standing in for `fleet-poll-ledger.py`.
+//! `RustFleetPoll` with a scripted tmux, or one whole cycle.
 //! Test: this file.
 #![cfg(unix)]
 
@@ -172,13 +170,19 @@ fn rust_steps_thread_their_state_and_fire_once() -> TestResult {
 const FACTORY_ITEM: &str = r#"{"version": 1, "kind": "task", "status": "open", "title": "pm-beta: factory run", "factory": {"session": "pm-beta", "cadence": "daily", "last_run_at": "2026-11-28T10:00:00Z", "next_due": "2026-11-29T10:00:00Z"}}"#;
 
 /// A shadow cycle's tap reports the alert and the cue it would type, joins
-/// neither to the cycle's alerts, writes nothing and types nothing; the
-/// cycle logs one step line per Rust step.
+/// the alert to the cycle's, writes nothing and types nothing; the cycle logs
+/// one step line per other step.
 #[test]
 fn factory_tap_in_shadow_writes_no_store_and_types_nothing() -> TestResult {
     let env = Env::new(&[])?;
     let root = env.root();
     put(root, "items", "T05", FACTORY_ITEM)?;
+    // #12301: without an owner label the live path refuses the cue, and the tap names none.
+    fs::create_dir_all(root.join("local"))?;
+    fs::write(
+        root.join("local/architect.json"),
+        r#"{"owner_name": "Owner"}"#,
+    )?;
     let mut cfg = env.config.clone();
     cfg.shadow = true;
     cfg.dry_run_state = Some(root.join("inbox/shadow-own/dry-run-state.json"));
@@ -199,7 +203,11 @@ fn factory_tap_in_shadow_writes_no_store_and_types_nothing() -> TestResult {
         .filter_map(|l| l.strip_prefix("ledger-step "))
         .filter_map(|l| l.split(' ').next())
         .collect();
-    assert_eq!(steps, RUST_STEPS, "{:?}", got.written);
+    let want: Vec<&str> = RUST_STEPS
+        .into_iter()
+        .filter(|s| *s != "factory_overdue")
+        .collect();
+    assert_eq!(steps, want, "{:?}", got.written);
     let tap: TapTrace = serde_json::from_str(taps[0])?;
     assert_eq!(tap.step, "factory_overdue");
     assert_eq!(tap.error, None, "{:?}", got.written);
@@ -228,9 +236,10 @@ fn factory_tap_in_shadow_writes_no_store_and_types_nothing() -> TestResult {
         "{}",
         tap.text[0].1
     );
-    assert!(
-        !got.run.alerts.iter().any(|a| a.kind == "factory_overdue"),
-        "Python keeps the live alert"
+    // #12301 wire-3f: the cycle raises it, as the live poller does.
+    assert_eq!(
+        fingerprints(&got.run, "factory_overdue"),
+        [tap.alerts[0].fingerprint.as_str()]
     );
     assert_eq!(snapshot(&store)?, before, "the store is byte-equal");
     assert!(!actions.exists(), "no actions file");
@@ -241,14 +250,20 @@ fn factory_tap_in_shadow_writes_no_store_and_types_nothing() -> TestResult {
     Ok(())
 }
 
-/// A live cycle never reaches the tap: no tap line, no factory alert, and
-/// the factory item keeps its bytes.
+/// A live cycle never reaches the tap: no tap line. Here the live factory
+/// seam is not wired, so the step fails loud: no factory alert, and the
+/// factory item keeps its bytes.
 #[test]
 fn live_cycle_never_reaches_the_factory_tap() -> TestResult {
     let env = Env::new(&[])?;
     let root = env.root();
     put(root, "items", "T05", FACTORY_ITEM)?;
     let item = root.join("local/owner-queue/items/T05.json");
+    // An empty ledger, so that the reminder step does not fail beside it.
+    let ledger = root.join("local/il/.trusty-mpm/datg");
+    fs::create_dir_all(&ledger)?;
+    let empty = r#"{"code": "ar", "v": 1, "next": {}, "goals": [], "items": [], "tasks": []}"#;
+    fs::write(ledger.join("state.json"), empty)?;
     let tmux = ScriptedTmux::new().fallback("list-panes", "");
     let got = rust(&env, &env.config, &tmux, MON_0800)?;
     assert!(
@@ -259,16 +274,24 @@ fn live_cycle_never_reaches_the_factory_tap() -> TestResult {
         got.written
     );
     assert!(!got.run.alerts.iter().any(|a| a.kind == "factory_overdue"));
+    let failed: Vec<&str> = got
+        .run
+        .failing
+        .iter()
+        .map(|a| a.fingerprint.as_str())
+        .collect();
+    assert_eq!(failed, ["step-factory_overdue"]);
     assert_eq!(fs::read_to_string(item)?, FACTORY_ITEM);
     Ok(())
 }
 
 /// #12301 wire-3d (PR #13651 critic): a tap whose factory check fails (an
 /// `architect.json` that is not JSON) carries the step's cleaned ERROR line
-/// as its error, and no alert, cue or overdue session; the failure never
-/// joins the cycle's `failing` set, since Python keeps the live step.
+/// as its error, and no factory alert, cue or overdue session. #12301
+/// wire-3f: the failure is one alert in the cycle's `failing` set, as the live
+/// poller raises it.
 #[test]
-fn factory_tap_error_is_the_tap_line_error_and_no_alert() -> TestResult {
+fn factory_tap_error_is_the_tap_line_error_and_one_alert() -> TestResult {
     let env = Env::new(&[])?;
     let root = env.root();
     put(root, "items", "T05", FACTORY_ITEM)?;
@@ -298,55 +321,43 @@ fn factory_tap_error_is_the_tap_line_error_and_no_alert() -> TestResult {
     assert!(tap.alerts.is_empty(), "{tap:?}");
     assert!(tap.text.is_empty(), "{tap:?}");
     assert!(tap.overdue.is_empty(), "{tap:?}");
-    assert!(
-        !got.run
-            .failing
-            .iter()
-            .any(|a| a.fingerprint == "step-factory_overdue"),
-        "{:?}",
-        got.run.failing
-    );
+    let failed = got
+        .run
+        .failing
+        .iter()
+        .filter(|a| a.fingerprint == "step-factory_overdue")
+        .count();
+    assert_eq!(failed, 1, "{:?}", got.run.failing);
     Ok(())
 }
 
-/// Answers the ledger script with no alert and no state; every other child
-/// exits 0 with no output.
-struct FakeShim;
+/// Every child exits 0 with no output.
+struct Quiet;
 
-impl Subprocess for FakeShim {
+impl Subprocess for Quiet {
     fn spawn_detached(&self, _: &[String], _: Option<&Path>) -> io::Result<u32> {
         Ok(1)
     }
-    fn output(&self, argv: &[String], _: Duration) -> io::Result<ChildOutput> {
-        let shim = argv.iter().any(|a| a.ends_with("fleet-poll-ledger.py"));
+    fn output(&self, _: &[String], _: Duration) -> io::Result<ChildOutput> {
         Ok(ChildOutput {
             code: Some(0),
-            stdout: if shim {
-                "{\"alerts\": [], \"state\": {}}\n".to_owned()
-            } else {
-                String::new()
-            },
-            stderr: String::new(),
+            ..ChildOutput::default()
         })
     }
 }
 
-/// One live cycle: the key the Rust half changed (`dream`) is saved though
-/// the Python remainder returned no key, and the key no half touched
-/// (`morning_brief`, past its window) keeps its value. Red under the old
-/// merge, which replaced the Rust keys with the remainder's.
+/// One live cycle: the key a step changed (`dream`) is saved, and the key no
+/// step touched (`morning_brief`, past its window) keeps its value.
 #[test]
 fn cycle_merge_keeps_the_rust_state_keys() -> TestResult {
     let env = Env::new(&[])?;
     let root = env.root();
     put(root, "meta", "settings", SETTINGS)?;
-    fs::create_dir_all(root.join("scripts"))?;
-    fs::write(root.join("scripts/fleet-poll-ledger.py"), "")?;
     let seeded = json!({"morning_brief": {"last": "2026-11-27"}});
     fs::write(env.state_path(), seeded.to_string())?;
     let tmux = fleet(&[("tm-a", "%2", "claude")], &screen(10));
     let clock = FakeClock::new(TUE_1200);
-    let fake = FakeShim;
+    let fake = Quiet;
     let steps = ScriptSteps::new(&fake, &env.config);
     let runner = Runner {
         steps: Some(&steps),

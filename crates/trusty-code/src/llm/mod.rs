@@ -41,6 +41,8 @@
 //! [`DispatchingLlmClient`]: crate::llm::DispatchingLlmClient
 
 mod bedrock;
+// #13793: failed calls that may have been charged.
+pub(crate) mod charge;
 mod client;
 mod debug_capture;
 mod dispatch;

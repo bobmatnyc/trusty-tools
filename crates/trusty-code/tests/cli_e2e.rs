@@ -1183,3 +1183,66 @@ fn an_unusable_private_state_path_warns_instead_of_panicking() {
         "the staged file must be left alone"
     );
 }
+
+/// Run `tcode run-task python-engineer "say hi" --mode micro` with `extra`
+/// arguments and, when given, `TRUSTY_CODE_MODE`.
+fn run_micro(
+    project: &std::path::Path,
+    extra: &[&str],
+    env_mode: Option<&str>,
+) -> std::process::Output {
+    let mut cmd = support::tcode_command();
+    cmd.args(["run-task", "python-engineer", "say hi", "--mode", "micro"])
+        .args(["--project", &project.display().to_string()])
+        .args(extra)
+        .env("TCODE_MOCK_LLM", "echo");
+    if let Some(mode) = env_mode {
+        cmd.env("TRUSTY_CODE_MODE", mode);
+    }
+    cmd.output().expect("spawn tcode run-task --mode micro")
+}
+
+/// `--mode micro` runs in micro mode and says so on the final line (#13775).
+///
+/// Test: this test.
+#[test]
+fn a_micro_run_prints_its_mode() {
+    let project = project_with_agents();
+    let output = run_micro(project.path(), &[], None);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("mode=micro"), "{stdout}");
+    assert!(stdout.contains("status=finished"), "{stdout}");
+}
+
+/// `--mode micro` never runs another mode: not when the environment forces one
+/// (#13775).
+///
+/// Test: this test.
+#[test]
+fn a_micro_request_fails_when_the_environment_forces_another_mode() {
+    let project = project_with_agents();
+    let output = run_micro(project.path(), &[], Some("parity"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(stderr.contains("micro"), "{stderr}");
+    assert!(stderr.contains("parity"), "{stderr}");
+}
+
+/// `--legacy-in-process` has no micro mode, so it refuses the request as a
+/// configuration error (#13775). The agent does not exist, so no model can be
+/// called even if the refusal is missing.
+///
+/// Test: this test.
+#[test]
+fn the_in_process_path_refuses_micro_mode() {
+    let project = project_with_agents();
+    let output = support::tcode_command()
+        .args(["run-task", "no-such-agent", "say hi", "--mode", "micro"])
+        .args(["--project", &project.path().display().to_string()])
+        .arg("--legacy-in-process")
+        .output()
+        .expect("spawn tcode run-task --legacy-in-process");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("micro mode"), "{stderr}");
+}

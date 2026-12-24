@@ -18,6 +18,7 @@ use crate::dashboard::pyjsonl::join;
 use crate::pyjson_load::{PyValue, loads};
 use crate::pystr::{is_space, is_word, lstrip, py_repr, starts_with_ci, strip};
 use crate::pyval::get;
+use crate::secondary::sender::Guarded;
 use serde_json::Value;
 
 const MIN_CHARS: usize = 40;
@@ -124,6 +125,7 @@ fn turns(ctx: &Ctx, mark: &str) -> R<Vec<Turn>> {
             .map(|x| x.to_string_lossy().into_owned())
             .unwrap_or_default();
         let bytes = std::fs::read(&path).map_err(cant)?;
+        let guarded = Guarded::scan(&bytes); // #13875
         for raw in bytes.split_inclusive(|b| *b == b'\n') {
             let has = |n: &[u8]| raw.windows(n.len()).any(|w| w == n);
             if (!has(b"\"user\"") && !has(b"queued_command")) || has(b"\"tool_result\"") {
@@ -148,7 +150,7 @@ fn turns(ctx: &Ctx, mark: &str) -> R<Vec<Turn>> {
             if !after(ts, mark) {
                 continue;
             }
-            let Ok((t, _)) = owner_turn(&d) else {
+            let Ok((t, _)) = owner_turn(&d, &guarded) else {
                 continue;
             };
             let machine = WRAPPERS
