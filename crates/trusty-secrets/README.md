@@ -403,8 +403,9 @@ The server records each credential access in
 
 A record holds `ts`, `stream`, `method`, `decision` (`allow` or `deny`),
 `reason` (the error kind, such as `vault_out_of_scope`), `vault`, `key`,
-`backend`, `project_root` and `caller_pid`. It never holds a value or any text
-the caller sent.
+`backend`, `project_root` and `caller_pid`. A `grant` or `resolve` record that
+names a site also holds `destination`, a validated origin. A record never holds
+a value or free text the caller sent.
 
 The log is a 0600 file in a 0700 directory. The server refuses it if it is a
 symlink, has a wider mode, or belongs to another user. Each record is synced
@@ -454,6 +455,37 @@ you, and waits up to 135 s. It resolves only: it never grants, revokes or
 starts the server. Every failure is a `GrantedError`; a server refusal
 carries the wire code and kind. An async caller wraps the call in
 `spawn_blocking`.
+
+## Sending a value to a site
+
+A program that puts a value into a request header names the site. The server
+checks it before it reads the key (#14196). List each site in the account's
+own `~/.trusty-tools/trusty-common/config.yaml`:
+
+```yaml
+secrets:
+  header_sites:
+    acme/web:                                  # <owner>/<repo>
+      PREVIEW_BYPASS: ["https://preview.example.com"]
+```
+
+1. The grant names the site: `ExecGrantRequest::for_destination(origin)`. If
+   the list lacks the site for any requested key, the server refuses the whole
+   request.
+2. The program reads the value with
+   `GrantedClient::resolve_for(&key, &origin)`. The site must be the grant's
+   own, and it must still be listed.
+
+An unlisted site, or a missing, unreadable or malformed list, is
+`site_not_listed` (-32091). The error and the audit record name the key and
+the site. A grant for another site, or for none, is `grant_refused`. No
+backend is opened in either case. An origin is exact: `https://host[:port]`,
+lowercase, no default port, no path, no wildcard (`http://` only for
+`127.0.0.1` and `localhost`). List a key from the shared owner vault under
+each project. An edit counts at the next call.
+
+Do not fall back to `resolve` after a refusal: that call names no site, so the
+server checks none. Any process of the same user can edit the list.
 
 ## Library example
 
