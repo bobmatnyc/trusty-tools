@@ -23,6 +23,11 @@ use super::{Basis, MessageFacts, Preview, Shown, Signal, Transaction};
 
 /// The largest decoded body read as a complete preview, in bytes.
 pub const PREVIEW_CAP: usize = 16 * 1024;
+/// The most message text the transaction scan reads, over all parts together,
+/// in bytes; more is unclear. Twice the size at which Gmail clips a message
+/// (about 102 KB of HTML), with room for its plain-text copy.
+// #13772: checked before tags are removed and again before the phrase scan.
+pub const TEXT_CAP: usize = 256 * 1024;
 
 /// Provider labels that mark a message as one the owner needs.
 const IMPORTANT_LABELS: &[&str] = &["IMPORTANT", "STARRED"];
@@ -65,8 +70,9 @@ pub struct ProviderMessage {
     /// Whether `preview` holds the whole body and every text part was read.
     pub preview_complete: bool,
     /// #13772: the text of the other text parts, HTML with its tags removed,
-    /// so an HTML body unlike the plain one cannot hide a transaction.
-    pub other_text: String,
+    /// so an HTML body unlike the plain one cannot hide a transaction. `None`
+    /// when the parts are over [`TEXT_CAP`], which leaves the state unclear.
+    pub other_text: Option<String>,
 }
 
 impl ProviderMessage {
@@ -130,7 +136,10 @@ pub fn preview_digest(msg: &ProviderMessage) -> String {
     }
     field(b'c', &[u8::from(msg.preview_complete)]);
     field(b'p', msg.preview.as_bytes());
-    field(b'o', msg.other_text.as_bytes());
+    match &msg.other_text {
+        Some(text) => field(b'o', text.as_bytes()),
+        None => field(b'x', &[]),
+    }
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -176,14 +185,32 @@ fn phrase_in(preview: &str, phrases: &[&'static str]) -> Option<&'static str> {
 /// promotions label and bulk headers are recorded as evidence only.
 /// #13772: the transaction state is `transaction_of` the senders, subjects
 /// and every text part; with an incomplete preview it is `Unclear`, unless
-/// what was read is already `Unresolved`. Each fact pushes the provider field
-/// it rests on into the provenance.
+/// what was read is already `Unresolved`. Text over [`TEXT_CAP`] is `Unclear`
+/// too. Each fact pushes the provider field it rests on into the provenance.
 /// Test: `crate::ask::tests::provider_facts_tests::the_four_cases_hold_through_the_real_source`,
 /// `crate::ask::tests::provider_facts_tests::each_fact_records_its_provider_field`.
 pub fn build_facts(msg: &ProviderMessage) -> BuiltFacts {
     let mut prov = Vec::new();
     let mut push = |fact: Fact, field: String| prov.push(Provenance { fact, field });
-    let preview = if msg.preview.trim().is_empty() {
+    // #13772: a repeated header is read in full, not only its first value.
+    let every = |name: &str| -> Vec<&str> {
+        msg.headers
+            .iter()
+            .filter(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+            .collect()
+    };
+    let senders = every("From");
+    let mut texts = every("Subject");
+    texts.push(&msg.preview);
+    texts.extend(msg.other_text.as_deref());
+    let size: usize = senders.iter().chain(&texts).map(|t| t.len()).sum();
+    let over_cap = msg.other_text.is_none() || size > TEXT_CAP;
+    let preview = if over_cap {
+        // #13772: the unclear transaction below refuses the message, so the
+        // owner reads that reason and not "cut-off".
+        Preview::Complete
+    } else if msg.preview.trim().is_empty() {
         Preview::Missing
     } else if msg.preview_complete {
         Preview::Complete
@@ -191,6 +218,7 @@ pub fn build_facts(msg: &ProviderMessage) -> BuiltFacts {
         Preview::Truncated
     };
     let state = match preview {
+        _ if over_cap => "over-cap",
         Preview::Complete => "complete",
         Preview::Truncated => "truncated",
         Preview::Missing => "missing",
@@ -229,15 +257,12 @@ pub fn build_facts(msg: &ProviderMessage) -> BuiltFacts {
     } else {
         Signal::Unknown
     };
-    // #13772: a repeated header is read in full, not only its first value.
-    let mut texts: Vec<&str> = msg
-        .headers
-        .iter()
-        .filter(|(n, _)| n.eq_ignore_ascii_case("From") || n.eq_ignore_ascii_case("Subject"))
-        .map(|(_, v)| v.as_str())
-        .collect();
-    texts.extend([msg.preview.as_str(), msg.other_text.as_str()]);
-    let (mut transaction, phrase) = transaction_of(&texts);
+    // #13772: text over the cap is unclear, and is not scanned.
+    let (mut transaction, phrase) = if over_cap {
+        (Transaction::Unclear, None)
+    } else {
+        transaction_of(&senders, &texts)
+    };
     if let Some(p) = phrase {
         push(Fact::Transaction, format!("text:phrase:{p}"));
     }
@@ -285,25 +310,35 @@ fn find_body(part: &Value, mime: &str) -> Option<String> {
 }
 
 /// Every text part under `part`: whether it is HTML, and its body, or `None`
-/// for one that came without its body or does not decode.
+/// for one that came without its body or does not decode. `left` is the bytes
+/// still allowed of [`TEXT_CAP`]; false, reading no more, when a part is over.
 // #13772: an unread text part makes the preview incomplete.
-fn text_parts(part: &Value, out: &mut Vec<(bool, Option<String>)>) {
+fn text_parts(part: &Value, left: &mut usize, out: &mut Vec<(bool, Option<String>)>) -> bool {
     let mime = part.get("mimeType").and_then(Value::as_str).unwrap_or("");
     let mime = mime.to_ascii_lowercase();
     if mime.starts_with("text/") {
         let filename = part.get("filename").and_then(Value::as_str).unwrap_or("");
         let empty = part.pointer("/body/size").and_then(Value::as_u64) == Some(0);
         match part.pointer("/body/data").and_then(Value::as_str) {
-            Some(data) => out.push((mime == "text/html", decode_part(data))),
+            Some(data) => {
+                // The decoded size, known before the decode.
+                let size = data.trim_end_matches('=').len() * 3 / 4;
+                let Some(after) = left.checked_sub(size) else {
+                    return false;
+                };
+                *left = after;
+                out.push((mime == "text/html", decode_part(data)));
+            }
             // A named file is an attachment, not a body the owner reads inline.
             None if !filename.is_empty() || empty => {}
             None => out.push((false, None)),
         }
     }
     let children = part.get("parts").and_then(Value::as_array);
-    for child in children.into_iter().flatten() {
-        text_parts(child, out);
-    }
+    children
+        .into_iter()
+        .flatten()
+        .all(|child| text_parts(child, left, out))
 }
 
 /// The [`ProviderMessage`] of a Gmail `format=full` message, or `None`
@@ -312,7 +347,8 @@ fn text_parts(part: &Value, out: &mut Vec<(bool, Option<String>)>) {
 /// What: `labelIds`, `payload.headers`, and as preview the first inline
 /// `text/plain` body (else `text/html`) up to [`PREVIEW_CAP`]; a longer body
 /// or a message with only a `snippet` is an incomplete preview. #13772: the
-/// other text parts go to `other_text`; an unread one is incomplete too.
+/// other text parts go to `other_text`, or `None` there when all the parts are
+/// over [`TEXT_CAP`]; a part sent without its body is incomplete too.
 /// Test: `crate::ask::tests::provider_facts_tests::a_gmail_message_parses_labels_headers_and_preview`.
 pub fn parse_gmail_message(v: &Value) -> Option<ProviderMessage> {
     v.get("id").and_then(Value::as_str)?;
@@ -342,10 +378,11 @@ pub fn parse_gmail_message(v: &Value) -> Option<ProviderMessage> {
     let payload = v.get("payload").cloned().unwrap_or(Value::Null);
     let body = find_body(&payload, "text/plain").or_else(|| find_body(&payload, "text/html"));
     let mut parts = Vec::new();
-    text_parts(&payload, &mut parts);
+    let mut left = TEXT_CAP;
+    let within_cap = text_parts(&payload, &mut left, &mut parts);
     let all_read = parts.iter().all(|(_, text)| text.is_some());
     let mut other_text = String::new();
-    for (html, text) in &parts {
+    for (html, text) in parts.iter().filter(|_| within_cap) {
         let Some(text) = text else { continue };
         if *html {
             // A tag may stand between two words or inside one: read both ways.
@@ -377,6 +414,6 @@ pub fn parse_gmail_message(v: &Value) -> Option<ProviderMessage> {
         headers,
         preview,
         preview_complete: preview_complete && all_read,
-        other_text,
+        other_text: within_cap.then_some(other_text),
     })
 }

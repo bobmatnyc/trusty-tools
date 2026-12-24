@@ -230,7 +230,8 @@ impl Decision {
 /// `None` when no transaction holds it.
 ///
 /// Why: #13772 — an unconfirmed refund never enters an archive proposal, and
-/// an unclear state counts as unresolved.
+/// an unclear state counts as unresolved. A message already kept for a known
+/// action or importance keeps that reason in place of an unclear state.
 /// Test: `crate::ask::tests::archive_transaction_tests::an_open_or_unclear_transaction_is_never_proposed`.
 pub fn transaction_refusal(facts: &MessageFacts) -> Option<&'static str> {
     match facts.transaction {
@@ -239,6 +240,10 @@ pub fn transaction_refusal(facts: &MessageFacts) -> Option<&'static str> {
             "it was kept back because it is about a transaction that is not finished, \
              such as an unconfirmed refund",
         ),
+        // #13772: still refused, by the action or importance itself.
+        Transaction::Unclear if facts.action == Signal::Yes || facts.important == Signal::Yes => {
+            None
+        }
         Transaction::Unclear => Some(
             "it was kept back because it mentions a transaction and the message does not \
              show clearly that it is finished",

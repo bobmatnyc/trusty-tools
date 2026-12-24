@@ -24,7 +24,7 @@ use super::provider_facts_tests::{
 use super::{bound_to, instance};
 use crate::ask::archive_eligibility::facts_records::recheck_approved;
 use crate::ask::archive_eligibility::provider_facts::{
-    Fact, ProviderMessage, build_facts, parse_gmail_message, preview_digest, shown_of,
+    Fact, ProviderMessage, TEXT_CAP, build_facts, parse_gmail_message, preview_digest, shown_of,
 };
 use crate::ask::archive_eligibility::{
     ArchivePath, Decision, FactsCheck, SharedFacts, Transaction, archive_eligibility, archive_path,
@@ -54,7 +54,7 @@ fn mail(subject: &str, body: &str) -> ProviderMessage {
         headers: headers(&[("From", "shop@example.com"), ("Subject", subject)]),
         preview: body.into(),
         preview_complete: true,
-        other_text: String::new(),
+        other_text: Some(String::new()),
     }
 }
 
@@ -77,7 +77,7 @@ fn unclear_payment() -> ProviderMessage {
 /// A receipt that states the payment is done.
 fn settled_receipt() -> ProviderMessage {
     mail(
-        "Receipt for order 1234",
+        "Receipt for invoice 1234",
         "Payment received: $40.00 on card 0000. Thank you for shopping with us.",
     )
 }
@@ -131,7 +131,7 @@ fn runner(mailbox: &Arc<Mailbox>) -> MailRunner {
 }
 
 /// The rule's table: open wording wins, a refund is never settled, a named
-/// transaction needs a plain statement, a promotion is no transaction.
+/// transaction needs a plain statement for each part it names.
 #[test]
 fn the_state_comes_from_open_and_settled_wording() {
     use Transaction::{NotMentioned, Settled, Unclear, Unresolved};
@@ -162,18 +162,21 @@ fn the_state_comes_from_open_and_settled_wording() {
             "We can't say the $40.00 for invoice 1 was paid.",
             Unclear,
         ),
-        ("Receipt for order 1234", "Payment received.", Settled),
+        ("Receipt for invoice 1234", "Payment received.", Settled),
+        // Each part has its own evidence.
+        (
+            "Receipt for order 1234",
+            "Payment received. Your order has been delivered.",
+            Settled,
+        ),
         ("Order 1234", "Your order has been delivered.", Settled),
         ("Update", "Invoice 1234 is paid in full.", Settled),
-        (
-            "Spring sale",
-            "20% off your order this weekend.",
-            NotMentioned,
-        ),
+        // A price or an order in a promotion is in doubt, so it stays out.
+        ("Spring sale", "20% off your order this weekend.", Unclear),
         (
             "Members save $10",
             "Free delivery on any purchase.",
-            NotMentioned,
+            Unclear,
         ),
         ("Gardening", "Spending time outdoors.", NotMentioned),
     ] {
@@ -188,6 +191,117 @@ fn the_state_comes_from_open_and_settled_wording() {
         "{:?}",
         built.provenance
     );
+}
+
+/// #13772: a transaction word without settled evidence for that part keeps
+/// the message out of a proposal, and the owner is told it was kept back.
+#[tokio::test]
+async fn a_transaction_without_settled_evidence_stays_out() {
+    use Transaction::{Unclear, Unresolved};
+    for (name, subject, body, want) in [
+        (
+            "rejected payment",
+            "Notice",
+            "Your payment was rejected.",
+            Unclear,
+        ),
+        (
+            "unprocessed payment",
+            "Notice",
+            "Your payment was not processed.",
+            Unclear,
+        ),
+        (
+            "future credit",
+            "Notice",
+            "We will credit your card.",
+            Unclear,
+        ),
+        (
+            "new order",
+            "Thank you",
+            "Thank you for placing an order with us.",
+            Unclear,
+        ),
+        (
+            "paid but unshipped",
+            "Order 1234",
+            "Payment received.",
+            Unclear,
+        ),
+        (
+            "delivered but unpaid",
+            "Invoice 1234",
+            "Your order has been delivered.",
+            Unclear,
+        ),
+        ("renewal", "Notice", "Your plan renews next month.", Unclear),
+        (
+            "scheduled payment",
+            "Notice",
+            "Your payment is scheduled for Friday.",
+            Unclear,
+        ),
+        (
+            "paid with a credit",
+            "Payment received",
+            "Your credit is in your account.",
+            Unclear,
+        ),
+        (
+            "rejected after received",
+            "Payment received",
+            "Your payment was rejected.",
+            Unclear,
+        ),
+        (
+            "part payment",
+            "Payment received",
+            "Payment received: $10. Total: $40.",
+            Unclear,
+        ),
+        (
+            "second order",
+            "Order 12",
+            "Order 12. Your order has been delivered. Order 34.",
+            Unclear,
+        ),
+        (
+            "card word only",
+            "Notice",
+            "Your card ends in 0000.",
+            Unclear,
+        ),
+        (
+            "credit to come",
+            "Notice",
+            "Your card will be credited.",
+            Unresolved,
+        ),
+    ] {
+        let msg = mail(subject, body);
+        assert_eq!(state(&msg), want, "{name}: wrong state");
+        let mailbox = mailbox_with(msg);
+        let facts = source(bound_to(ACCT_A), &mailbox);
+        let out = screen_call(NAME, &json!({"message_ids": ["a1"]}), &facts).await;
+        let why = if want == Unclear {
+            UNCLEAR_WHY
+        } else {
+            OPEN_WHY
+        };
+        assert!(
+            out.as_ref().is_err_and(|e| e.contains(why)),
+            "{name}: the owner was not told why: {out:?}"
+        );
+    }
+}
+
+/// #13772: a sender's name may name a transaction but never settles one.
+#[test]
+fn a_sender_name_settles_nothing() {
+    let mut msg = mail("Your payment", "Hello.");
+    msg.headers[0].1 = "Payment received <shop@example.com>".into();
+    assert_eq!(state(&msg), Transaction::Unclear, "the sender settled it");
 }
 
 /// #13772: an unconfirmed refund and a transaction of unclear state are
@@ -432,6 +546,64 @@ fn every_text_body_is_read() {
         "an unread text part was called complete"
     );
     assert_eq!(archive_path(&build_facts(&msg).facts), ArchivePath::Refused);
+}
+
+/// #13772: message text over the cap is not scanned; it stays out with the
+/// unclear explanation, whether one body or several parts together pass it.
+/// Text under the cap with no transaction word is as before.
+#[tokio::test]
+async fn text_over_the_cap_stays_out_with_the_same_explanation() {
+    let part = "news ".repeat(TEXT_CAP / 10);
+    let whole = "news ".repeat(TEXT_CAP / 5 + 1);
+    let hello = ("text/plain", "Hello.");
+    for (name, parts) in [
+        ("one body", vec![("text/plain", whole.as_str())]),
+        ("one HTML part", vec![hello, ("text/html", whole.as_str())]),
+        (
+            "parts together",
+            vec![
+                hello,
+                ("text/plain", part.as_str()),
+                ("text/plain", part.as_str()),
+                hello,
+            ],
+        ),
+        // HTML is read twice, so half the cap fills it.
+        ("HTML read twice", vec![hello, ("text/html", part.as_str())]),
+    ] {
+        let msg = parse_gmail_message(&gmail(&parts)).expect("a message");
+        let mailbox = mailbox_with(msg);
+        let facts = source(bound_to(ACCT_A), &mailbox);
+        let out = screen_call(NAME, &json!({"message_ids": ["a1"]}), &facts).await;
+        assert!(
+            out.as_ref().is_err_and(|e| e.contains(UNCLEAR_WHY)),
+            "{name}: text over the cap was not kept back as unclear: {out:?}"
+        );
+    }
+    let under =
+        parse_gmail_message(&gmail(&[hello, ("text/plain", part.as_str())])).expect("a message");
+    assert_eq!(
+        archive_path(&build_facts(&under).facts),
+        ArchivePath::ManualReview,
+        "text under the cap was kept back"
+    );
+}
+
+/// #13772: a hostile body at the cap (many `<` or `&`, unclosed tags and
+/// comments) is answered and stays out when it also names a refund. The cost
+/// is counted in `transactions::tests::a_hostile_body_costs_linear_work`.
+#[test]
+fn a_hostile_body_at_the_cap_is_answered() {
+    for unit in ["<", "<a ", "<!--", "&", "&#"] {
+        let mut body = String::from("Your refund ");
+        body.push_str(&unit.repeat((TEXT_CAP - body.len()) / unit.len()));
+        let msg = parse_gmail_message(&gmail(&[("text/html", body.as_str())])).expect("a message");
+        assert_eq!(
+            state(&msg),
+            Transaction::Unclear,
+            "`{unit}`: a hostile body passed"
+        );
+    }
 }
 
 /// Label changes no archive may ask for: a delete, or more than `INBOX`.

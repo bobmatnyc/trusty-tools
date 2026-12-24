@@ -67,7 +67,7 @@ pub(super) fn promo() -> ProviderMessage {
         ]),
         preview: "Spring sale: 20% off garden tools this weekend.".into(),
         preview_complete: true,
-        other_text: String::new(),
+        other_text: Some(String::new()),
     }
 }
 
@@ -78,7 +78,7 @@ pub(super) fn fyi() -> ProviderMessage {
         headers: headers(&[("From", "status@hosting.example.net")]),
         preview: "Service interruption on Tuesday 02:00-04:00 UTC for your account.".into(),
         preview_complete: true,
-        other_text: String::new(),
+        other_text: Some(String::new()),
     }
 }
 
@@ -88,7 +88,7 @@ pub(super) fn signature_due() -> ProviderMessage {
         headers: headers(&[("From", "legal@partner.example.org")]),
         preview: "Please sign the renewal; signature due Friday.".into(),
         preview_complete: true,
-        other_text: String::new(),
+        other_text: Some(String::new()),
     }
 }
 
@@ -640,7 +640,7 @@ fn promo_by_headers(subject: &str, body: &str) -> ProviderMessage {
         ]),
         preview: body.into(),
         preview_complete: true,
-        other_text: String::new(),
+        other_text: Some(String::new()),
     }
 }
 
