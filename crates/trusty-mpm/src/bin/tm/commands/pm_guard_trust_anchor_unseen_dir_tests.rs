@@ -938,11 +938,11 @@ const CLOSED_HEREDOCS: [&str; 9] = [
 
 /// The rows of `heredocs` crossed with `rests`.
 fn beside(heredocs: &[&str], rests: &[&str]) -> Vec<String> {
-    let row = |rest: &&str| heredocs.iter().map(move |h| format!("{h}{rest}"));
-    rests
-        .iter()
-        .flat_map(|rest| row(rest).collect::<Vec<_>>())
-        .collect()
+    let mut rows = Vec::new();
+    for rest in rests {
+        rows.extend(heredocs.iter().map(|heredoc| format!("{heredoc}{rest}")));
+    }
+    rows
 }
 
 /// #13972: a closed here-document leaves the text outside it as it was, so a
