@@ -185,8 +185,9 @@ mod tests {
         // #9758 adds dbatg → 39; #10063 adds architect_dashboard → 40.
         // #10988 adds project_decommission → 41.
         // #10991 adds session_archive → 42.
-        assert_eq!(tool_catalog().len(), 42);
-        assert_eq!(TOOL_CATALOG.len(), 42);
+        // #11038 adds savings_trend → 43.
+        assert_eq!(tool_catalog().len(), 43);
+        assert_eq!(TOOL_CATALOG.len(), 43);
     }
 
     #[test]

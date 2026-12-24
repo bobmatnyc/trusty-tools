@@ -186,6 +186,8 @@ pub mod doctor_repair_scope;
 pub mod error;
 pub mod exit_codes;
 pub mod external_session;
+// #11038: an append-only file folded once, then only its new bytes.
+pub mod folded_file;
 pub mod frontmatter;
 pub mod gh_account;
 // #9776: per-account gh config dir bootstrap, moved out of `daemon` so
@@ -445,6 +447,8 @@ pub mod savings_repair;
 pub mod savings_status;
 // #10973: window totals and the Bash-rewrite state for the doctor rows.
 pub mod savings_status_window;
+// #11038: the per-day savings aggregate behind the trend views.
+pub mod savings_trend;
 // #13629: Trusty Summarizer read/build rows and their signed net fold.
 pub mod savings_summarizer;
 // #7245: the side files that carry an instruction-compression row from the
