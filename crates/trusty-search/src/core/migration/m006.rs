@@ -126,7 +126,7 @@ impl M006DropSupersededChunks {
     /// assumed (see `scan::resolve_pipelines`).
     /// What: resumes an outstanding plan, or (absent one) builds a plan and
     /// stores it when it deletes anything, then runs phase B and removes the
-    /// marker. Returns before any write when the plan is empty.
+    /// marker. Deletes no row when the plan is empty.
     /// Test: `m006_drops_the_stale_parent_and_keeps_the_windows`,
     /// `a_second_m006_run_is_a_no_op`,
     /// `m006_resumes_after_a_crash_between_the_redb_delete_and_the_vector_drop`,
