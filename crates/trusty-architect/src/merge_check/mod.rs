@@ -7,10 +7,11 @@
 //! default), `report` (print what a run would do, write nothing) or `on`.
 //! [`MergeCheck::job`] puts the job into the scheduler's list; it starts
 //! `trusty-architect-sched merge-check`, which calls [`run`]. For each
-//! repository [`run`] first makes every GitHub read ([`read_repo`]) and only
+//! repository [`run`] first makes every GitHub read ([`plan`]) and only
 //! then changes the ledger, so a failed read changes nothing there. It adds
 //! `verify <owner>/<repo>#N` for a merged issue with no task, closes a task
-//! whose issue is closed with evidence for each criterion ([`evidence`]), and
+//! whose issue is closed with evidence for each criterion ([`evidence`]), adds a
+//! new one when that issue is reopened, and
 //! raises at most one list alert and one failure alert per UTC day
 //! ([`report`]). It never writes to GitHub ([`github`]).
 //! Test: `tests/merge_check.rs`.
@@ -18,26 +19,25 @@
 mod evidence;
 mod github;
 mod ledger;
+mod plan;
 mod report;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
 
 use serde::Deserialize;
 
-use self::github::{Client, Issue, MAX_CHECKS, ReadError};
+use self::github::{Client, ReadError};
 use self::ledger::{Key, Snapshot, Task};
-use self::report::{Memory, OPEN, PENDING};
+use self::plan::{Plan, read_repo};
+use self::report::Memory;
 use crate::architect_config::{self, Config};
-use crate::classify::alerts::iso;
 use crate::clock::Clock;
 use crate::gh_limit;
 use crate::gh_session_track::cli::gh_env;
-use crate::il::store::session_ok;
 use crate::ledger::store::lock as lock_file;
 use crate::sched::config::Job;
-use crate::sched::slot::parse_iso;
 use crate::sched::{Layout, config};
 
 /// The builtin job's id in `runs.jsonl` and `sched-state.json`.
@@ -46,10 +46,6 @@ pub const JOB: &str = "merge-check";
 const CRON: &str = "17 13 * * *";
 /// Who a task goes to without a usable `ws/` label.
 const ARCHITECT: &str = "architect";
-/// A changed-issue read starts this long before the last one, for clock skew.
-const OVERLAP_S: i64 = 3600;
-/// A comment this long before the close still belongs to it.
-const CLOSING_S: i64 = 3600;
 
 /// How long a run waits for another one to end.
 const LOCK_WAIT: Duration = Duration::from_secs(2);
@@ -149,190 +145,12 @@ impl MergeCheck {
     }
 }
 
-/// What one repository's reads say to do.
-struct Plan {
-    repo: String,
-    /// `(repo, number, owner)` of the tasks to add.
-    add: Vec<(String, u64, String)>,
-    close: Vec<Task>,
-    /// What each tracked issue's state is now.
-    marks: BTreeMap<String, String>,
-    /// Merged and open, with only an archived task.
-    reopened: Vec<Key>,
-    /// Where the next changed-issue read starts.
-    cursor: String,
-}
-
 /// One run's inputs.
 struct Run<'a> {
     layout: &'a Layout,
     clock: &'a dyn Clock,
     env: &'a [(String, String)],
     now: i64,
-}
-
-/// The session of the first `ws/` label that is a plain name, else the Architect.
-fn owner(issue: &Issue) -> String {
-    let ws = issue
-        .labels
-        .iter()
-        .filter_map(|l| l.name.strip_prefix("ws/"));
-    ws.into_iter()
-        .find(|s| session_ok(s))
-        .unwrap_or(ARCHITECT)
-        .to_owned()
-}
-
-/// The mark of a closed issue: `None` when its evidence covers every criterion.
-///
-/// Why: a task clears on evidence, not on the close; see [`evidence`].
-/// What: counts the requests it makes in `used`. Only comments of the
-/// repository's own people from [`CLOSING_S`] before the close on are read.
-/// Test: `evidence_from_an_outsider_an_old_comment_or_a_later_failure_does_not_count`,
-/// `not_planned_close_keeps_its_task`.
-fn judge(
-    client: &Client<'_>,
-    env: &[(String, String)],
-    repo: &str,
-    issue: &Issue,
-    used: &mut usize,
-) -> Result<Option<String>, ReadError> {
-    let doubt = |why: &str| Ok(Some(format!("closed without evidence: {why}")));
-    if issue.state_reason.as_deref() != Some("completed") {
-        return doubt("not closed as completed");
-    }
-    let criteria = match evidence::criteria(issue.body.as_deref().unwrap_or("")) {
-        Ok(c) => c,
-        Err(why) => return doubt(&format!("{why}; needs a person")),
-    };
-    let Some(closed) = issue.closed_at.as_deref().and_then(parse_iso) else {
-        return Err(ReadError::Partial(format!(
-            "#{} has no close time",
-            issue.number
-        )));
-    };
-    *used += 1;
-    let since = iso((closed - CLOSING_S) as f64);
-    let Some(rows) = client.comments(env, repo, issue.number, &since)? else {
-        return doubt("over 100 closing comments; needs a person");
-    };
-    let mut texts = Vec::new();
-    for c in &rows {
-        let at = parse_iso(&c.created_at)
-            .ok_or_else(|| ReadError::Partial("a comment has no time".to_owned()))?;
-        let ours = ["OWNER", "MEMBER", "COLLABORATOR"].contains(&c.author_association.as_str());
-        if ours && at >= closed - CLOSING_S {
-            texts.push((at, c.body.as_deref().unwrap_or("")));
-        }
-    }
-    texts.sort_by_key(|(at, _)| *at);
-    let texts: Vec<&str> = texts.into_iter().map(|(_, t)| t).collect();
-    let open = evidence::uncovered(&criteria, &texts);
-    if open.is_empty() {
-        return Ok(None);
-    }
-    let open: Vec<String> = open.iter().map(usize::to_string).collect();
-    doubt(&format!("criterion {}; needs a person", open.join(", ")))
-}
-
-/// Every read of one repository, and what follows from it. Changes nothing.
-///
-/// Why: a repository is changed only when all its reads are whole.
-/// What: reads the merged issues, then what changed since the last run. A
-/// tracked issue in neither keeps its last mark, so an unchanged backlog costs
-/// no request. One with no mark, or one the last run had no request left for,
-/// is read alone; past [`MAX_CHECKS`] requests it is [`PENDING`].
-/// Test: `github_read_errors_change_nothing_and_alert`,
-/// `a_backfill_of_180_issues_stays_inside_the_request_bound`,
-/// `a_task_stays_open_when_the_label_is_gone`.
-fn read_repo(
-    client: &Client<'_>,
-    env: &[(String, String)],
-    repo: &str,
-    snap: &Snapshot,
-    memory: &Memory,
-    now: i64,
-) -> Result<Plan, ReadError> {
-    let merged = client.merged(env, repo)?;
-    let start = iso((now - OVERLAP_S) as f64);
-    let lower = repo.to_lowercase();
-    let since = memory.cursors.get(&lower).unwrap_or(&start);
-    let changed = client.changed(env, repo, since)?;
-    let cursor = match changed.issues.last().filter(|_| changed.behind) {
-        Some(last) if parse_iso(&last.updated_at).is_some() => last.updated_at.clone(),
-        Some(_) => return Err(ReadError::Partial("a changed issue has no time".to_owned())),
-        None => start.clone(),
-    };
-    let changed: HashMap<u64, Issue> = changed.issues.into_iter().map(|i| (i.number, i)).collect();
-    let mut plan = Plan {
-        repo: lower.clone(),
-        add: Vec::new(),
-        close: Vec::new(),
-        marks: BTreeMap::new(),
-        reopened: Vec::new(),
-        cursor,
-    };
-    let live: HashSet<&Key> = snap.live.iter().map(|t| &t.key).collect();
-    let mut open = HashSet::new();
-    for issue in &merged {
-        let key = Key::new(repo, issue.number);
-        if !open.insert(key.clone()) {
-            continue;
-        }
-        plan.marks.insert(key.to_string(), OPEN.to_owned());
-        if live.contains(&key) {
-            continue;
-        }
-        if snap.archived.contains(&key) {
-            plan.reopened.push(key);
-        } else {
-            plan.add.push((repo.to_owned(), issue.number, owner(issue)));
-        }
-    }
-    let mut used = 0;
-    for task in snap.live.iter().filter(|t| t.key.repo == lower) {
-        let name = task.key.to_string();
-        if open.contains(&task.key) {
-            continue;
-        }
-        let last = memory.marks.get(&name).filter(|m| *m != PENDING);
-        let seen = changed.get(&task.key.n);
-        if let (None, Some(last)) = (seen, last) {
-            plan.marks.insert(name, last.clone());
-            continue;
-        }
-        if used + 2 > MAX_CHECKS {
-            plan.marks.insert(name, PENDING.to_owned());
-            continue;
-        }
-        let single;
-        let issue = match seen {
-            Some(issue) => issue,
-            None => {
-                used += 1;
-                single = match client.issue(env, repo, task.key.n) {
-                    Ok(issue) => issue,
-                    Err(ReadError::Missing(_)) => {
-                        let mark = "the issue cannot be found; needs a person";
-                        plan.marks.insert(name, mark.to_owned());
-                        continue;
-                    }
-                    Err(e) => return Err(e),
-                };
-                &single
-            }
-        };
-        let mark = match issue.state.as_str() {
-            "open" => Some(OPEN.to_owned()),
-            "closed" => judge(client, env, repo, issue, &mut used)?,
-            other => return Err(ReadError::Partial(format!("issue state {other:?}"))),
-        };
-        match mark {
-            Some(mark) => drop(plan.marks.insert(name, mark)),
-            None => plan.close.push(task.clone()),
-        }
-    }
-    Ok(plan)
 }
 
 impl Run<'_> {
@@ -415,7 +233,7 @@ impl Run<'_> {
             for (repo, n, to) in &plan.add {
                 snap.live.push(Task::new(Key::new(repo, *n), to, self.now));
             }
-            let gone: HashSet<&str> = plan.close.iter().map(|t| t.id.as_str()).collect();
+            let gone: HashSet<&str> = plan.close.iter().map(|(t, _)| t.id.as_str()).collect();
             snap.live
                 .retain(|t| t.id.is_empty() || !gone.contains(t.id.as_str()));
             next.take(plan);
@@ -448,7 +266,7 @@ impl Run<'_> {
             let wrote = ledger::add(&paths, self.clock, &plan.add).and_then(|()| {
                 plan.close
                     .iter()
-                    .try_for_each(|t| ledger::close(&paths, self.clock, t))
+                    .try_for_each(|(t, at)| ledger::close(&paths, self.clock, t, at))
             });
             if let Err(e) = wrote {
                 // Nothing of this repository is remembered, so the next run repeats it.

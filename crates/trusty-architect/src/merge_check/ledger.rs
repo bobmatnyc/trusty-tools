@@ -1,7 +1,7 @@
 //! The job's side of the Intent Ledger: which issues have a verify task, and
 //! the two writes, add and close.
 //!
-//! Why: one task per issue, ever (#14154). The key is the issue reference in
+//! Why: one live task per issue (#14154). The key is the issue reference in
 //! the title, so the lookup must see every place a task can be: `state.json`,
 //! `parked.json`, `archive.jsonl` and the monthly `archive-<YYYYMM>.jsonl`.
 //! What: [`read`] is strict: a file it cannot read is an error, never an empty
@@ -14,7 +14,7 @@
 //! `an_unreadable_ledger_changes_nothing_and_alerts`,
 //! `a_failed_ledger_write_alerts_and_is_retried` (tests/merge_check.rs).
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::clock::Clock;
@@ -31,6 +31,8 @@ const BATCH: usize = 40;
 /// The `done_when` of every verify task; short, for the ledger's size.
 const DONE_WHEN: &str = "issue closed, each criterion has evidence";
 
+/// How the outcome of a task this job closed starts.
+const OUTCOME: &str = "closed with evidence for each criterion: ";
 /// The goal every verify task serves.
 const GOAL: &str = "Check merged issues before they close";
 /// From rank 7 on a goal's tasks have priority 5, the lowest.
@@ -49,6 +51,12 @@ impl Key {
             repo: repo.to_lowercase(),
             n,
         }
+    }
+
+    /// The key of `<owner>/<repo>#N`, the form [`std::fmt::Display`] writes.
+    pub(crate) fn parse(s: &str) -> Option<Self> {
+        let (repo, n) = s.split_once('#')?;
+        n.parse().ok().map(|n| Self::new(repo, n))
     }
 
     /// The key of a `verify <owner>/<repo>#N ...` title.
@@ -99,8 +107,36 @@ impl Task {
 #[derive(Debug, Default)]
 pub(crate) struct Snapshot {
     pub(crate) live: Vec<Task>,
-    /// Keys of closed tasks.
-    pub(crate) archived: HashSet<Key>,
+    /// The last closed task of each key.
+    pub(crate) archived: HashMap<Key, Closed>,
+}
+
+/// What a closed verify task tells about its close.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Closed {
+    /// When the task was closed, Unix seconds.
+    pub(crate) at: Option<i64>,
+    /// The `closed_at` of the issue when this job closed the task; `None` when
+    /// a person did.
+    pub(crate) issue_closed: Option<String>,
+}
+
+impl Snapshot {
+    /// Notes a closed task; the latest one of a key counts.
+    fn closed(&mut self, t: &Json, at: Option<i64>) {
+        let Some(key) = Key::from_title(t.s("title")) else {
+            return;
+        };
+        let ours = t.s("outcome").strip_prefix(OUTCOME);
+        let seen = ours.and_then(|o| o.strip_suffix(')')?.rsplit_once("(issue closed "));
+        let new = Closed {
+            at,
+            issue_closed: seen.map(|(_, at)| at.to_owned()),
+        };
+        if self.archived.get(&key).is_none_or(|old| old.at <= at) {
+            self.archived.insert(key, new);
+        }
+    }
 }
 
 /// The Architect's ledger: `$ARCHITECT_IL_DIR`, else `<root>/local/il`, with
@@ -169,8 +205,8 @@ fn archive_files(paths: &Paths) -> Result<Vec<PathBuf>, String> {
     Ok(out)
 }
 
-/// The keys of the archived tasks in `file`; lines above `v` never committed.
-fn archived(file: &Path, v: i64, out: &mut HashSet<Key>) -> Result<(), String> {
+/// Notes the archived tasks of `file`; lines above `v` never committed.
+fn archived(file: &Path, v: i64, out: &mut Snapshot) -> Result<(), String> {
     let text = std::fs::read_to_string(file)
         .map_err(|e| format!("ledger: read {}: {e}", file.display()))?;
     for (i, line) in text.lines().enumerate() {
@@ -185,8 +221,8 @@ fn archived(file: &Path, v: i64, out: &mut HashSet<Key>) -> Result<(), String> {
         if row.i("cv").is_some_and(|cv| cv > v) {
             continue;
         }
-        if let Some(key) = row.get("item").and_then(|t| Key::from_title(t.s("title"))) {
-            out.insert(key);
+        if let Some(t) = row.get("item") {
+            out.closed(t, parse_ts(row.s("closed_at")));
         }
     }
     Ok(())
@@ -209,10 +245,10 @@ pub(crate) fn read(paths: &Paths) -> Result<Snapshot, String> {
         let v = st.i("v").unwrap_or(0);
         let mut snap = Snapshot::default();
         for t in st.arr("tasks") {
-            match (task(t, false), t.s("status")) {
-                (Some(t), "done") => drop(snap.archived.insert(t.key)),
-                (Some(t), _) => snap.live.push(t),
-                _ => {}
+            if t.s("status") == "done" {
+                snap.closed(t, None);
+            } else if let Some(t) = task(t, false) {
+                snap.live.push(t);
             }
         }
         for t in read_parked(paths, true).map_err(bad)? {
@@ -222,7 +258,7 @@ pub(crate) fn read(paths: &Paths) -> Result<Snapshot, String> {
             }
         }
         for file in archive_files(paths)? {
-            archived(&file, v, &mut snap.archived)?;
+            archived(&file, v, &mut snap)?;
         }
         if load_state(paths).map_err(bad)?.i("v") == Some(v) {
             return Ok(snap);
@@ -308,19 +344,20 @@ pub(crate) fn add(
     Ok(())
 }
 
-/// Closes `task` with a link to its issue as the outcome.
+/// Closes `task`; the outcome links its issue and names the issue's own close
+/// time `at`, so a later run can tell another close from this one.
 ///
 /// Test: `full_evidence_clears_the_task`.
 ///
 /// # Errors
 /// A refused or failed write; the task then stays open.
-pub(crate) fn close(paths: &Paths, clock: &dyn Clock, task: &Task) -> IlResult<()> {
+pub(crate) fn close(paths: &Paths, clock: &dyn Clock, task: &Task, at: &str) -> IlResult<()> {
     let ledger = Ledger::new(paths.clone());
     if task.aside {
         ledger.park_restore(&ctx(clock), &task.id)?;
     }
     let outcome = format!(
-        "closed with evidence for each criterion: https://github.com/{}/issues/{}",
+        "{OUTCOME}https://github.com/{}/issues/{} (issue closed {at})",
         task.key.repo, task.key.n
     );
     let op = obj([

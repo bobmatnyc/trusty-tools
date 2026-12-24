@@ -9,7 +9,7 @@
 //! request of the run. One run makes at most [`MAX_REQUESTS`] requests: per
 //! repository [`MERGED_PAGES`] pages of merged issues, [`CHANGED_PAGES`] pages
 //! of issues changed since the last run and [`MAX_CHECKS`] requests for single
-//! issues and closing comments; what is left waits for the next run.
+//! issues, their closing comments and their events; what is left waits for the next run.
 //! Test: `the_job_makes_no_github_write`,
 //! `github_read_errors_change_nothing_and_alert`,
 //! `a_partial_page_changes_nothing_and_alerts`,
@@ -23,6 +23,7 @@ use serde::de::DeserializeOwned;
 
 use crate::clock::Clock;
 use crate::gh_session_track::gh::gh_text;
+use crate::sched::slot::parse_iso;
 
 /// The most requests one run makes, over every repository.
 pub(crate) const MAX_REQUESTS: usize = 165;
@@ -30,7 +31,7 @@ pub(crate) const MAX_REQUESTS: usize = 165;
 pub(crate) const MERGED_PAGES: usize = 5;
 /// The most pages of changed issues read per repository and run.
 pub(crate) const CHANGED_PAGES: usize = 10;
-/// The most single-issue and comment requests per repository and run.
+/// The most single-issue, comment and event requests per repository and run.
 pub(crate) const MAX_CHECKS: usize = 40;
 /// Rows on a full page.
 const PER_PAGE: usize = 100;
@@ -81,6 +82,23 @@ pub(crate) struct Comment {
     pub(crate) created_at: String,
     pub(crate) author_association: String,
     pub(crate) body: Option<String>,
+}
+
+/// An event row of an issue.
+#[derive(Debug, Clone, Deserialize)]
+struct Event {
+    event: String,
+    created_at: String,
+}
+
+/// When an issue was last reopened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reopened {
+    Never,
+    /// Unix seconds.
+    At(i64),
+    /// Its events do not fit one page.
+    Unknown,
 }
 
 /// The changed issues of one read.
@@ -249,5 +267,32 @@ impl<'a> Client<'a> {
         let path = format!("repos/{repo}/issues/{n}/comments?since={since}&per_page={PER_PAGE}");
         let (rows, next) = self.get(env, &path)?;
         Ok((!next).then_some(rows))
+    }
+
+    /// When issue `n` was last reopened.
+    ///
+    /// # Errors
+    /// Any failure; a reopening without a time.
+    pub(crate) fn reopened(
+        &self,
+        env: &[(String, String)],
+        repo: &str,
+        n: u64,
+    ) -> Result<Reopened, ReadError> {
+        let path = format!("repos/{repo}/issues/{n}/events?per_page={PER_PAGE}");
+        let (rows, next): (Vec<Event>, bool) = self.get(env, &path)?;
+        if next {
+            return Ok(Reopened::Unknown);
+        }
+        let mut last = Reopened::Never;
+        for e in rows.iter().filter(|e| e.event == "reopened") {
+            let at = parse_iso(&e.created_at)
+                .ok_or_else(|| ReadError::Partial("an event has no time".to_owned()))?;
+            last = match last {
+                Reopened::At(t) => Reopened::At(t.max(at)),
+                _ => Reopened::At(at),
+            };
+        }
+        Ok(last)
     }
 }

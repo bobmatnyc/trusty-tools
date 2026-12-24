@@ -992,11 +992,19 @@ configured mode. Run `report` first: the first run lists the whole backlog.
   in `state.json`, `parked.json` and every archive file before it adds a task.
   A task goes to the session of the issue's `ws/` label, else the Architect.
 - **Closing.** The job closes a task when the issue is closed as completed and
-  the closing comments cover each acceptance criterion. Cover a criterion with
-  one line that starts `AC <N>:` or repeats its text, and that cites a pull
-  request, an issue, a commit, a run or a URL. A line that says failed,
-  pending, only, not or the like does not count. Otherwise the task stays,
-  listed as "closed without evidence".
+  the closing comments prove each acceptance criterion. End the comment with
+  one row per criterion: `- AC<N>: pass, <references>`. The row may also start
+  with the criterion's whole text, or follow a `>` quote of it. After the pass
+  word (`pass`, `passed`, `met` or `verified`) only references may stand:
+  `#12`, `PR 12`, `run 991`, a commit or an `https` link. Put limits and other
+  prose before the rows. Any other text in or after the rows, or a later
+  comment without rows, keeps the task, listed as "closed without evidence".
+- **Criteria.** The issue body needs one flat `Acceptance criteria` list of
+  items with four words or more. A list that may go on in another form (a
+  subheading, a table, prose, a nested list) goes to a person.
+- **Reopening.** An issue reopened after its task closed gets a live task
+  again under the same key. Evidence from before the reopening does not count.
+  A task that a person closed under an open issue is named once, not added.
 - **Alert.** At most one list alert a day, kind `meta_miss`, fingerprint
   `merge-check`. It names new issues, tasks open 7 days (30 with a named
   blocker) and issues closed without evidence. The whole list is in

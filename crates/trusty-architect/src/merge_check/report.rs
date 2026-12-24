@@ -6,7 +6,7 @@
 //! issues already announced, the last mark of each tracked issue and the read
 //! position per repository. [`entries`] is the list: closed without evidence,
 //! overdue ([`OVERDUE_D`] days, [`BLOCKED_D`] with a named blocker), new, or
-//! reopened with only an archived task. [`raise`] writes the whole list to
+//! open with a task that a person closed. [`raise`] writes the whole list to
 //! `local/meta/merge-check-list.md`, then one alert that names as many issues
 //! as fit; an issue counts as announced only after both writes.
 //! [`raise_failure`] keeps its day in the alert file itself, so it works when
@@ -21,8 +21,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::Plan;
 use super::ledger::{Key, Snapshot};
+use super::plan::Plan;
 use crate::classify::alerts::{Alert, clean};
 use crate::poller::append_alerts;
 use crate::sched::Layout;
@@ -48,15 +48,18 @@ pub(super) struct Memory {
     /// The UTC day of the last list alert.
     #[serde(default)]
     pub(super) alerted: String,
-    /// Issues a list alert has named as new or reopened.
+    /// Issues a list alert has named as new or closed by hand.
     #[serde(default)]
     pub(super) announced: BTreeSet<String>,
     /// The last mark of each tracked issue.
     #[serde(default)]
     pub(super) marks: BTreeMap<String, String>,
-    /// Merged issues whose only task is archived.
+    /// Merged, open and not reopened issues with a task that a person closed.
     #[serde(default)]
-    pub(super) reopened: BTreeSet<String>,
+    pub(super) handled: BTreeSet<String>,
+    /// Issues with a closed task that no request was left for.
+    #[serde(default)]
+    pub(super) recheck: BTreeSet<String>,
     /// Per repository, where the next changed-issue read starts.
     #[serde(default)]
     pub(super) cursors: BTreeMap<String, String>,
@@ -89,20 +92,25 @@ impl Memory {
     pub(super) fn take(&mut self, plan: Plan) {
         let ours = |key: &str| key.rsplit_once('#').is_some_and(|(r, _)| r == plan.repo);
         self.marks.retain(|k, _| !ours(k));
-        self.reopened.retain(|k| !ours(k));
+        self.handled.retain(|k| !ours(k));
+        self.recheck.retain(|k| !ours(k));
         self.marks.extend(plan.marks);
-        self.reopened
-            .extend(plan.reopened.iter().map(Key::to_string));
+        self.handled.extend(plan.handled.iter().map(Key::to_string));
+        self.recheck.extend(plan.recheck.iter().map(Key::to_string));
+        for (repo, n, _) in &plan.add {
+            // A reopened issue is new again.
+            self.announced.remove(&Key::new(repo, *n).to_string());
+        }
         self.cursors.insert(plan.repo, plan.cursor);
     }
 
-    /// Forgets issues with no live task and no reopened note.
+    /// Forgets issues with no live task and no closed-by-hand note.
     pub(super) fn keep(&mut self, snap: &Snapshot) {
         let live: HashSet<String> = snap.live.iter().map(|t| t.key.to_string()).collect();
         self.marks.retain(|k, _| live.contains(k));
-        let reopened = &self.reopened;
+        let handled = &self.handled;
         self.announced
-            .retain(|k| live.contains(k) || reopened.contains(k));
+            .retain(|k| live.contains(k) || handled.contains(k));
     }
 }
 
@@ -135,10 +143,10 @@ pub(super) fn entries(snap: &Snapshot, memory: &Memory, now: i64) -> Vec<Entry> 
         let why = format!("{why} (task {id}, with {})", t.to);
         out.push(Entry { key, why, once });
     }
-    for key in memory.reopened.difference(&memory.announced) {
+    for key in memory.handled.difference(&memory.announced) {
         out.push(Entry {
             key: key.clone(),
-            why: "reopened: its task is archived, no new one is added".to_owned(),
+            why: "open, but its task was closed by hand; no new one is added".to_owned(),
             once: true,
         });
     }

@@ -411,7 +411,7 @@ fn unreadable_criteria_keep_the_task_and_mark_it_for_a_person() {
 
 #[test]
 fn a_criterion_line_that_starts_with_an_issue_number_is_read_whole() {
-    let body = "## Acceptance criteria\n- the first thing works as in\n#12 on Linux\n\
+    let body = "## Acceptance criteria\n- the first thing works as in\n#30 on Linux\n\
         - the second thing works well\n\n## Notes\n- a note";
     for (proof, left) in [("- AC1: pass, #13", 1), (GOOD, 0)] {
         let w = closed_world(Some(body), &[comment(T0 + DAY, proof)]);

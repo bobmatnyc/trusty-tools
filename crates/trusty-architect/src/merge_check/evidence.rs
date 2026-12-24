@@ -1,206 +1,208 @@
 //! Does a closed issue's closing evidence cover every acceptance criterion?
 //!
-//! Why: a verify task may clear only on evidence for each criterion (#14154),
-//! and issue text is untrusted. The match is plain text work with fixed bounds:
-//! nothing here runs the text or passes it to a shell or a model, and every
-//! doubt answers "not covered".
+//! Why: a verify task may clear only on proof for each criterion (#14154), and
+//! issue text is untrusted. Both readers accept a fixed form and refuse all
+//! else, so text nobody foresaw keeps the task. Nothing here runs the text or
+//! passes it to a shell or a model.
 //! What: [`criteria`] reads the one `Acceptance criteria` list of an issue
-//! body. [`uncovered`] walks the closing comments and returns the criteria
-//! without evidence. A row (list item, table row or line) belongs to criterion
-//! N when it starts with `AC N` / `criterion N`, is item N of a numbered list
-//! under an `Acceptance criteria` heading, or repeats the criterion's whole
-//! text. It counts when it cites a reference ([`has_evidence`]) that the
-//! criterion itself does not hold, and carries no word of [`DOUBT`]. The
-//! latest row of a criterion decides, and a failure word in a later comment
-//! withdraws everything.
+//! body; a line it does not know is an error. [`uncovered`] reads the closing
+//! comments. A row names one criterion by `AC N`, by its whole text, or by a
+//! `>` quote of it on the line before. What follows must be a word of [`PASS`]
+//! and then references and [`LINK`] words, nothing more. From its first row to
+//! its end a comment may hold only rows, table rules and the attribution
+//! line; text before the first row is not read. A comment that breaks this
+//! proves nothing and withdraws what earlier ones proved.
 //! Test: `full_evidence_clears_the_task`,
 //! `closed_without_evidence_for_each_criterion_keeps_its_task`,
-//! `unreadable_criteria_keep_the_task_and_mark_it_for_a_person` (tests/merge_check.rs).
+//! `unreadable_criteria_keep_the_task_and_mark_it_for_a_person`,
+//! `one_row_cannot_prove_two_criteria` (tests/merge_check.rs).
 
-use crate::il::evidence::has_evidence;
-
-/// The longest issue body or comment that is read; a longer one is not cut, it is refused.
+/// The longest issue body or comment that is read; a longer one is refused, not cut.
 pub(crate) const MAX_TEXT: usize = 65_536;
 /// The most criteria one issue may state (TICKETING.md allows four).
 const MAX_CRITERIA: usize = 20;
-
-/// Words that say a check failed.
-const FAILED: [&str; 5] = ["fail", "failed", "fails", "failing", "failure"];
-/// Words that make a row no evidence: undone, narrowed or put off.
-const DOUBT: [&str; 34] = [
-    "not",
-    "cannot",
-    "didn",
-    "doesn",
-    "isn",
-    "wasn",
-    "couldn",
-    "won",
-    "unverified",
-    "untested",
-    "unmet",
-    "unchecked",
-    "pending",
-    "todo",
-    "tbd",
-    "skipped",
-    "partial",
-    "partially",
-    "deferred",
-    "only",
-    "except",
-    "excluding",
-    "blocked",
-    "incomplete",
-    "missing",
-    "without",
-    "outstanding",
-    "assumed",
-    "later",
-    "narrowed",
-    "waived",
-    "awaiting",
-    "awaits",
-    "follow",
+/// Fewer words than this could be ordinary prose, so a person decides.
+const MIN_WORDS: usize = 4;
+/// The words that state a pass.
+const PASS: [&str; 4] = ["pass", "passed", "met", "verified"];
+/// The words that may stand between references.
+const LINK: [&str; 10] = [
+    "see", "pr", "run", "id", "ci", "commit", "job", "at", "in", "and",
 ];
+/// How a line after the criteria list may start; any other text may be a criterion.
+const AFTER: [&str; 6] = [
+    "related",
+    "refs ",
+    "part of ",
+    "---",
+    "\u{1f916}",
+    "follow-up",
+];
+const SPLIT: &str = "the acceptance criteria list may not end where it seems to";
 
-/// One list item, table row or line of a text.
-struct Row {
-    /// The number of a `N.` / `N)` item.
-    number: Option<usize>,
-    /// A list item (against a plain line).
-    item: bool,
-    /// Under an `Acceptance criteria` heading or label.
-    in_section: bool,
-    /// An unticked `[ ]` box.
-    unticked: bool,
-    text: String,
-}
+/// Tracks Markdown code fences over the lines of a text.
+#[derive(Default)]
+struct Fence(Option<(char, usize)>);
 
-/// A list marker: the item's number, if any, and its text.
-fn marker(line: &str) -> Option<(Option<usize>, &str)> {
-    for m in ["- ", "* ", "+ "] {
-        if let Some(rest) = line.strip_prefix(m) {
-            return Some((None, rest));
+impl Fence {
+    /// True when `line` opens, closes or is inside a fence.
+    fn holds(&mut self, line: &str) -> bool {
+        let c = line.chars().next().unwrap_or(' ');
+        let n = line.chars().take_while(|x| *x == c).count();
+        let rest = line.trim_start_matches(c);
+        let mark = matches!(c, '`' | '~') && n >= 3;
+        match self.0 {
+            Some((open, len)) => {
+                if mark && c == open && n >= len && rest.trim().is_empty() {
+                    self.0 = None;
+                }
+                true
+            }
+            // "```x```" is a code span on one line.
+            None if mark && !(c == '`' && rest.contains('`')) => {
+                self.0 = Some((c, n));
+                true
+            }
+            None => false,
         }
     }
+}
+
+/// A list item: its marker, its number when it has one, and its text.
+fn marker(line: &str) -> Option<(char, Option<usize>, &str)> {
     let digits = line.bytes().take_while(u8::is_ascii_digit).count();
-    let rest = line.get(digits..)?;
-    let body = rest
-        .strip_prefix(". ")
-        .or_else(|| rest.strip_prefix(") "))?;
-    let n = line.get(..digits)?.parse().ok()?;
-    Some((Some(n), body))
+    let (number, rest) = line.split_at(digits);
+    let kind = rest.chars().next()?;
+    let known = match number {
+        "" => "-*+".contains(kind),
+        _ => ".)".contains(kind),
+    };
+    let text = rest.get(1..)?.strip_prefix(' ')?;
+    known.then(|| (kind, number.parse().ok(), text.trim()))
 }
 
-/// An `Acceptance criteria` heading, or that label at the start of a line ending in `:`.
-fn is_section(line: &str) -> bool {
-    let bare = line.trim_matches(|c: char| c == '#' || c == '*' || c == '_' || c.is_whitespace());
-    let label = bare.to_lowercase().starts_with("acceptance criteria");
-    label
-        && (line.starts_with('#')
-            || bare.trim_end_matches(['*', '_']).ends_with(':')
-            || line.starts_with("**"))
-}
-
-/// The rows of `text`; code fences and `>` quotes are left out.
-fn rows(text: &str) -> Vec<Row> {
-    let mut out: Vec<Row> = Vec::new();
-    // `attach`: the last row is a list item that a wrapped line may continue.
-    let (mut fence, mut section, mut gap, mut attach) = (false, false, true, false);
-    for raw in text.lines() {
-        let line = raw.trim();
-        if line.starts_with("```") || line.starts_with("~~~") {
-            (fence, attach) = (!fence, false);
-            continue;
-        }
-        if fence || line.starts_with('>') {
-            continue;
-        }
-        if line.is_empty() {
-            gap = true;
-            continue;
-        }
-        if is_section(line) || line.starts_with('#') {
-            (section, attach) = (is_section(line), false);
-            continue;
-        }
-        let found = marker(line);
-        // Indented text, a nested item or a wrapped line belongs to the item above it.
-        let nested = raw.starts_with("  ") || raw.starts_with('\t');
-        let wrapped = !gap && found.is_none();
-        gap = false;
-        if attach
-            && (nested || wrapped)
-            && let Some(last) = out.last_mut()
-        {
-            last.text.push(' ');
-            last.text.push_str(line);
-            continue;
-        }
-        attach = found.is_some();
-        let (number, body) = found.unwrap_or((None, line));
-        let body = body.trim();
-        let ticked = ["[x]", "[X]"].iter().find_map(|t| body.strip_prefix(t));
-        let open = body.strip_prefix("[ ]");
-        out.push(Row {
-            number,
-            item: found.is_some(),
-            in_section: section,
-            unticked: open.is_some(),
-            text: ticked.or(open).unwrap_or(body).trim().to_owned(),
-        });
+/// `line` without its list marker and checkbox, and whether the box is unticked.
+fn item(line: &str) -> (&str, bool) {
+    let text = marker(line).map_or(line, |(_, _, t)| t);
+    if let Some(t) = text.strip_prefix("[ ]") {
+        return (t.trim(), true);
     }
-    out
+    let ticked = ["[x]", "[X]"].iter().find_map(|t| text.strip_prefix(t));
+    (ticked.unwrap_or(text).trim(), false)
+}
+
+/// The level of a `#` heading, 0 for any other line (`#12` is no heading).
+fn heading(line: &str) -> usize {
+    let n = line.bytes().take_while(|b| *b == b'#').count();
+    let rest = &line[n..];
+    let ok = (1..=6).contains(&n) && (rest.is_empty() || rest.starts_with([' ', '\t']));
+    if ok { n } else { 0 }
+}
+
+/// The level of an `Acceptance criteria` heading; 0 for a bold or `:` label.
+fn section(line: &str) -> Option<usize> {
+    let bare = line.trim_matches(|c: char| "#*_: ".contains(c));
+    let level = heading(line);
+    let label = line.starts_with("**") || line.trim_end_matches(['*', '_']).ends_with(':');
+    (bare.eq_ignore_ascii_case("acceptance criteria") && (level > 0 || label)).then_some(level)
+}
+
+/// True when a line without a marker can only go on with the item above it.
+fn wraps(line: &str) -> bool {
+    let plain = |c: char| c.is_alphanumeric() || "`\"'([#*_".contains(c);
+    let first = line.split_whitespace().next().unwrap_or("");
+    let listed = first.len() <= 4 && first.ends_with(['.', ')']);
+    let fence = line.starts_with("```");
+    line.starts_with(plain) && !listed && !fence && label(line).is_none()
 }
 
 /// The acceptance criteria of an issue body, in order.
 ///
 /// Why: a list read short would let an issue close on part of its criteria.
-/// What: the list items under the one `Acceptance criteria` heading or label.
-/// No list, two lists, a second list in the same section, more than
-/// [`MAX_CRITERIA`] items or an oversized body is an error, never a guess.
+/// What: every line from the heading or label to the end of its section must
+/// be known: an item of one flat list with one kind of marker, a wrapped line
+/// of an item, a line of [`AFTER`], or a heading that ends the section. No
+/// list, a second list, a fence, a table, a nested item, a gap in the numbers,
+/// an item under [`MIN_WORDS`] words or two equal items is an error.
 /// Test: `unreadable_criteria_keep_the_task_and_mark_it_for_a_person`,
-/// `criteria_are_read_whole_or_refused`.
+/// `a_criterion_line_that_starts_with_an_issue_number_is_read_whole`,
+/// `a_criterion_too_short_to_match_goes_to_a_person`.
 pub(crate) fn criteria(body: &str) -> Result<Vec<String>, &'static str> {
     if body.len() > MAX_TEXT {
         return Err("the issue body is too long to read");
     }
-    let sections = body.lines().filter(|l| is_section(l.trim())).count();
-    if sections != 1 {
+    let named = body.to_lowercase().matches("acceptance criteri").count();
+    if named != 1 || body.contains("<!--") {
         return Err("no single acceptance criteria list");
     }
-    let mut out = Vec::new();
-    let mut ended = false;
-    for row in rows(body).into_iter().filter(|r| r.in_section) {
-        if !row.item {
-            ended = ended || !out.is_empty();
+    let mut lines = body.lines();
+    let mut fence = Fence::default();
+    let level = lines
+        .by_ref()
+        .filter(|l| !fence.holds(l.trim()))
+        .find_map(|l| section(l.trim()))
+        .ok_or("no single acceptance criteria list")?;
+    let mut out: Vec<String> = Vec::new();
+    let mut form = None;
+    let (mut gap, mut ended) = (false, false);
+    for raw in lines {
+        let line = raw.trim();
+        let indent = raw.len() - raw.trim_start().len();
+        if line.is_empty() {
+            gap = true;
             continue;
         }
-        if ended {
-            return Err("the acceptance criteria are split over two lists");
+        match heading(line) {
+            0 => {}
+            h if h <= level => break,
+            _ => return Err(SPLIT),
         }
-        if words(&row.text).is_empty() {
-            return Err("an acceptance criterion is empty");
+        let low = line.to_lowercase();
+        if gap && !out.is_empty() && AFTER.iter().any(|a| low.starts_with(a)) {
+            ended = true;
+        } else if let Some((kind, number, _)) = marker(line) {
+            let same = *form.get_or_insert((kind, indent)) == (kind, indent);
+            let (text, _) = item(line);
+            let n = out.len() + 1;
+            let counted = number.is_none_or(|x| x == n) && label(text).is_none_or(|l| l.0 == n);
+            if ended || !same || !counted {
+                return Err(SPLIT);
+            }
+            out.push(text.to_owned());
+        } else {
+            let Some(last) = out.last_mut().filter(|_| !ended) else {
+                return Err(SPLIT);
+            };
+            if (gap && indent < 2) || !wraps(line) {
+                return Err(SPLIT);
+            }
+            last.push(' ');
+            last.push_str(line);
         }
-        out.push(row.text);
+        gap = false;
     }
-    match out.len() {
-        0 => Err("no acceptance criteria list items"),
-        n if n > MAX_CRITERIA => Err("too many acceptance criteria"),
-        _ => Ok(out),
+    let read: Vec<Vec<String>> = out.iter().map(|c| plain_words(c)).collect();
+    if out.is_empty() || out.len() > MAX_CRITERIA {
+        return Err("no acceptance criteria list of a usable length");
     }
+    if read.iter().any(|w| w.len() < MIN_WORDS) {
+        return Err("an acceptance criterion is too short to match");
+    }
+    if (1..read.len()).any(|i| read[..i].contains(&read[i])) {
+        return Err("two acceptance criteria read the same");
+    }
+    Ok(out)
 }
 
-/// The alphanumeric words of `s`, lower case, with their byte ranges.
-fn words(s: &str) -> Vec<(String, usize, usize)> {
+/// The alphanumeric words of `s`, lower case, each with the byte after it.
+fn words(s: &str) -> Vec<(String, usize)> {
     let mut out = Vec::new();
     let mut start = None;
     for (i, c) in s.char_indices().chain([(s.len(), ' ')]) {
         match (c.is_alphanumeric(), start) {
             (true, None) => start = Some(i),
             (false, Some(a)) => {
-                out.push((s[a..i].to_lowercase(), a, i));
+                out.push((s[a..i].to_lowercase(), i));
                 start = None;
             }
             _ => {}
@@ -209,20 +211,22 @@ fn words(s: &str) -> Vec<(String, usize, usize)> {
     out
 }
 
-/// `text` without the whole criterion, when it repeats every word of it in order.
-fn without_criterion(text: &str, criterion: &str) -> Option<String> {
-    let (have, want) = (words(text), words(criterion));
-    let at = have
-        .windows(want.len().max(1))
-        .position(|w| w.iter().map(|x| &x.0).eq(want.iter().map(|x| &x.0)))?;
-    let (from, to) = (have[at].1, have[at + want.len() - 1].2);
-    Some(format!("{} {}", &text[..from], &text[to..]))
+fn plain_words(s: &str) -> Vec<String> {
+    words(s).into_iter().map(|(w, _)| w).collect()
 }
 
-/// The criterion number a row starts with: `AC2: ..`, `| AC 2 | ..`, `Criterion 2 - ..`.
+/// What follows `criterion` in `text`, when `text` starts with all its words.
+fn after<'a>(text: &'a str, criterion: &str) -> Option<&'a str> {
+    let (have, want) = (words(text), plain_words(criterion));
+    let head = have.get(..want.len())?;
+    let same = head.iter().map(|(w, _)| w).eq(want.iter());
+    same.then(|| head.last().map_or(text, |(_, end)| &text[*end..]))
+}
+
+/// The number a row starts with, and what follows: `AC2: ..`, `Criterion 2 ..`.
+/// `AC1-2`, `AC1/2` and `AC1, AC2` name more than one criterion, so none.
 fn label(text: &str) -> Option<(usize, &str)> {
-    let t =
-        text.trim_start_matches(|c: char| c == '|' || c == '*' || c == '_' || c.is_whitespace());
+    let t = text.trim_start_matches(['*', '_', ' ']);
     let low = t.to_ascii_lowercase();
     let head = ["acceptance criterion", "criterion", "ac"]
         .iter()
@@ -230,9 +234,7 @@ fn label(text: &str) -> Option<(usize, &str)> {
         .len();
     let rest = t[head..].trim_start_matches([' ', '-', '#']);
     let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-    let n = rest[..digits].parse().ok()?;
-    let tail = &rest[digits..];
-    // `AC1-2`, `AC1/2` and `AC1, AC2` name more than one criterion.
+    let (n, tail) = rest.split_at(digits);
     let mut next = tail.chars();
     let one = match (next.next(), next.next()) {
         (Some('-'), Some(c)) => !c.is_ascii_digit(),
@@ -240,79 +242,138 @@ fn label(text: &str) -> Option<(usize, &str)> {
         (Some(c), _) => !c.is_alphanumeric(),
         (None, _) => true,
     };
-    one.then_some((n, tail))
+    n.parse().ok().filter(|_| one).map(|n| (n, tail))
 }
 
-/// True when `text` holds one of `list` that no zero count (`0 failed`) explains.
-fn says(text: &str, list: &[&str]) -> bool {
-    let w = words(text);
-    w.iter().enumerate().any(|(i, (word, ..))| {
-        let zero = i > 0 && matches!(w[i - 1].0.as_str(), "0" | "no" | "zero");
-        list.contains(&word.as_str()) && !zero
-    })
-}
-
-/// What one row says about `criterion`: evidence, a doubt, or nothing.
-fn verdict(row: &Row, rest: &str, criterion: &str) -> Option<bool> {
-    if row.unticked || says(rest, &DOUBT) || says(rest, &FAILED) {
-        return Some(false);
-    }
-    // Left out: a reference the criterion holds itself, a bare "verified", an
-    // English word of hex letters ("defaced") and a long count ("1000000 rows").
-    let bare = |t: &str| {
-        t.trim_matches(|c: char| !c.is_alphanumeric() && c != '#')
-            .to_lowercase()
+/// True when `text` states a pass and cites a reference, and says nothing else.
+///
+/// Why: a list of words that spoil a proof is never complete, so this names
+/// the words that make one.
+/// What: the first word is one of [`PASS`]. Each other one is a [`LINK`] word
+/// or a reference: `#12`, `PR 12`, `run 991`, a commit or an `https` URL. At
+/// least one reference is not in `criterion`, which would prove nothing.
+/// Test: `closed_without_evidence_for_each_criterion_keeps_its_task`,
+/// `only_a_pass_with_a_reference_is_proof`.
+fn proof(text: &str, criterion: &str) -> bool {
+    let tokens = |s: &str| -> Vec<String> {
+        s.split(|c: char| c.is_whitespace() || "|,;()[]".contains(c))
+            .map(|t| t.trim_matches(|c: char| "*_`.:-\u{2013}\u{2014}".contains(c)))
+            .filter(|t| !t.is_empty())
+            .map(str::to_lowercase)
+            .collect()
     };
-    let own: Vec<String> = criterion.split_whitespace().map(bare).collect();
-    let mut cited: Vec<String> = Vec::new();
-    for t in rest.split_whitespace().map(bare) {
-        let number = !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
-        let named = cited
-            .last()
-            .is_some_and(|p| ["run", "id", "pr"].contains(&p.as_str()));
-        let hex_word = t.len() >= 7 && t.bytes().all(|b| matches!(b, b'a'..=b'f'));
-        let known = t.contains(|c: char| c.is_ascii_digit() || c == '/') && own.contains(&t);
-        if !(known || hex_word || t.contains("verified") || (number && !named)) {
-            cited.push(t);
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let (said, own) = (tokens(text), tokens(criterion));
+    let Some((first, rest)) = said.split_first() else {
+        return false;
+    };
+    let (mut cited, mut before) = (false, first.as_str());
+    for t in rest {
+        let named = ["pr", "run", "id", "job"].contains(&before) && digits(t);
+        let hex = (7..=40).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_hexdigit());
+        let commit = hex && !digits(t) && t.contains(|c: char| c.is_ascii_digit());
+        let url = t.strip_prefix("https://").is_some_and(|u| u.contains('.'));
+        if named || commit || url || t.strip_prefix('#').is_some_and(digits) {
+            cited = cited || !own.contains(t);
+        } else if !LINK.contains(&t.as_str()) {
+            return false;
         }
+        before = t;
     }
-    has_evidence(&cited.join(" ")).then_some(true)
+    cited && PASS.contains(&first.as_str())
 }
 
-/// The numbers (from 1) of the `criteria` that `comments`, oldest first, do not cover.
+/// The criterion a row names, by index, and whether the row proves it. A row
+/// that fits more than one criterion proves none of them.
+fn row(line: &str, criteria: &[String]) -> Vec<(usize, bool)> {
+    let line = line.trim_start_matches(['|', ' ']);
+    let (text, unticked) = item(line);
+    if let Some((n, tail)) = label(text) {
+        let Some(criterion) = n.checked_sub(1).and_then(|i| criteria.get(i)) else {
+            return Vec::new();
+        };
+        let rest = after(tail, criterion).unwrap_or(tail);
+        return vec![(n - 1, !unticked && proof(rest, criterion))];
+    }
+    let fits: Vec<(usize, &str)> = criteria
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| after(text, c).map(|rest| (i, rest)))
+        .collect();
+    let one = fits.len() == 1 && !unticked;
+    fits.into_iter()
+        .map(|(i, rest)| (i, one && proof(rest, &criteria[i])))
+        .collect()
+}
+
+/// What one comment says of each criterion; `None` when it proves nothing.
+fn verdicts(text: &str, criteria: &[String]) -> Option<Vec<Option<bool>>> {
+    if text.len() > MAX_TEXT || text.contains("<!--") {
+        return None;
+    }
+    let mut said: Vec<Option<bool>> = vec![None; criteria.len()];
+    // A second row for a criterion makes both worthless.
+    let mut say = |i: usize, v: bool| said[i] = Some(v && said[i].is_none());
+    let mut fence = Fence::default();
+    let (mut started, mut quoted) = (false, None);
+    for raw in text.lines() {
+        let line = raw.trim();
+        let code = fence.holds(line) || raw.starts_with("    ") || raw.starts_with('\t');
+        if line.is_empty() && !code {
+            continue;
+        }
+        if code {
+            if started {
+                return None;
+            }
+            continue;
+        }
+        if let Some(q) = line.strip_prefix('>') {
+            let q = plain_words(item(q.trim()).0);
+            if let Some(i) = quoted.take() {
+                say(i, false);
+            }
+            quoted = criteria.iter().position(|c| plain_words(c) == q);
+            if quoted.is_none() && started {
+                return None;
+            }
+            started = started || quoted.is_some();
+            continue;
+        }
+        if let Some(i) = quoted.take() {
+            say(i, proof(line, &criteria[i]));
+            continue;
+        }
+        let found = row(line, criteria);
+        let rule = line.contains("--") && line.chars().all(|c| "|-: ".contains(c));
+        if found.is_empty() && started && !rule && !line.starts_with('\u{1f916}') {
+            return None;
+        }
+        started = started || !found.is_empty();
+        found.into_iter().for_each(|(i, v)| say(i, v));
+    }
+    if let Some(i) = quoted {
+        say(i, false);
+    }
+    started.then_some(said)
+}
+
+/// The numbers (from 1) of the `criteria` that `comments`, oldest first, do not prove.
 ///
 /// Why: "closed" is not "checked"; see the module doc for the rule.
-/// What: see the module doc. A comment over [`MAX_TEXT`] covers nothing and
-/// withdraws what came before, since it cannot be read whole.
+/// What: the latest row of a criterion decides. A comment without readable
+/// rows withdraws what came before it: it may say that the check is void.
 /// Test: `full_evidence_clears_the_task`,
-/// `closed_without_evidence_for_each_criterion_keeps_its_task`,
 /// `evidence_from_an_outsider_an_old_comment_or_a_later_failure_does_not_count`.
 pub(crate) fn uncovered(criteria: &[String], comments: &[&str]) -> Vec<usize> {
     let mut covered = vec![false; criteria.len()];
     for text in comments {
-        if text.len() > MAX_TEXT {
-            covered.fill(false);
-            continue;
-        }
-        let mut spoke = false;
-        for row in rows(text) {
-            let labelled = label(&row.text);
-            let numbered = row.number.filter(|_| row.in_section);
-            for (i, criterion) in criteria.iter().enumerate() {
-                let rest = match (labelled, without_criterion(&row.text, criterion)) {
-                    (_, Some(rest)) => rest,
-                    (Some((n, tail)), None) if n == i + 1 => tail.to_owned(),
-                    (None, None) if numbered == Some(i + 1) => row.text.clone(),
-                    _ => continue,
-                };
-                spoke = true;
-                if let Some(v) = verdict(&row, &rest, criterion) {
-                    covered[i] = v;
-                }
+        match verdicts(text, criteria) {
+            Some(said) => {
+                let new = covered.iter_mut().zip(said);
+                new.for_each(|(c, v)| *c = v.unwrap_or(*c));
             }
-        }
-        if !spoke && says(text, &FAILED) {
-            covered.fill(false);
+            None => covered.fill(false),
         }
     }
     let open = covered.iter().enumerate().filter(|(_, c)| !**c);
@@ -324,58 +385,73 @@ mod tests {
     use super::*;
 
     #[test]
-    fn criteria_are_read_whole_or_refused() {
-        let two = ["a works on x and y".to_owned(), "b works".to_owned()];
+    fn criteria_are_read_whole() {
         for body in [
-            "Acceptance criteria:\n- a works on x\n  - and y\n- [ ] b works\n",
-            "## Acceptance criteria\n\n1. a works on x\nand y\n\n2. b works\n\n## Next\n- c",
-            "**Acceptance criteria**\n* a works on x and y\n* b works\n\nRefs #1",
+            "Acceptance criteria:\n- a works on x and y\n- [ ] b works on x and y\n",
+            "## Acceptance criteria\n\n1. a works on x\nand y\n\n2. b works on x and\n   y\n\n# N\n- c",
+            "**Acceptance criteria**\n* a works on x\n\n  and y\n* b works on x and y\n\nRefs #1",
+            "```x```\n### Acceptance criteria:\n- a works on x and y\n- b works on x and y\n### Next\nx",
         ] {
-            let got =
-                criteria(body).map(|v| v.iter().map(|c| c.replace("- ", "")).collect::<Vec<_>>());
-            assert_eq!(got.as_deref(), Ok(&two[..]), "{body}");
+            let got = criteria(body);
+            let want = ["a works on x and y", "b works on x and y"].map(str::to_owned);
+            assert_eq!(got.as_deref(), Ok(&want[..]), "{body}");
         }
-        for body in [
-            "Acceptance criteria: it works",
-            "Acceptance criteria:\nit works",
-            "```\n## Acceptance criteria\n- a\n```",
-            "## Acceptance criteria\n- a\n## Acceptance criteria\n- b",
-            "## Acceptance criteria\n- a\n\nMore:\n- b",
+        let many = "- a works on x and y\n".repeat(MAX_CRITERIA + 1);
+        assert!(criteria(&format!("## Acceptance criteria\n{many}")).is_err());
+        assert!(criteria("```\n## Acceptance criteria\n- a works on x\n```").is_err());
+    }
+
+    #[test]
+    fn only_a_pass_with_a_reference_is_proof() {
+        let c = "the rule of #12 and PR 5 holds";
+        for yes in [
+            ": pass, #13",
+            " | **Pass** | [CI](https://example.com/1) |",
+            " - passed (PR 13, commit 7180713a63).",
+            ": met: run 991 and #12",
+            " verified in job 5",
         ] {
-            assert!(criteria(body).is_err(), "{body}");
+            let own = proof(yes, c);
+            assert_eq!(own, !yes.contains("job 5"), "{yes}");
+            assert!(proof(yes, "other"), "{yes}");
+        }
+        for no in [
+            "",
+            ": #13",
+            ": pass",
+            ": pass, #12",
+            ": pass, PR 5",
+            ": pass? #13",
+            ": pass/fail #13",
+            ": ~~pass~~ #13",
+            ": passing, #13",
+            ": pass, #13 later",
+            ": pass, 1234567",
+            ": pass, #x",
+            ": pass, defaced",
+            ": pass, http://example.com",
+            ": un-pass #13",
+            ": no pass #13",
+        ] {
+            assert!(!proof(no, c), "{no}");
         }
     }
 
     #[test]
-    fn a_reference_inside_the_criterion_is_not_evidence() {
-        let c = ["the rule of #12 holds".to_owned()];
-        assert_eq!(uncovered(&c, &["- the rule of #12 holds"]), [1]);
-        assert_eq!(uncovered(&c, &["AC1: the rule of #12"]), [1]);
-        assert_eq!(uncovered(&c, &["AC1: verified"]), [1]);
-        for loose in ["AC1: defaced", "AC1: 1000000 rows", "AC1: holds"] {
-            assert_eq!(uncovered(&c, &[loose]), [1], "{loose}");
-        }
-        for text in [
-            "- the rule of #12 holds: #13",
-            "AC1: at 7180713a63",
-            "AC1: run 991",
-        ] {
-            assert!(uncovered(&c, &[text]).is_empty(), "{text}");
-        }
-        // A word of the criterion does not break up the reference beside it.
-        assert!(uncovered(&["a second run".to_owned()], &["AC1: run 991"]).is_empty());
-    }
-
-    #[test]
-    fn the_latest_row_decides_and_ten_failed_is_not_zero_failed() {
-        let c = ["a works".to_owned()];
-        assert_eq!(uncovered(&c, &["AC1: #12", "AC1: failed, #13"]), [1]);
-        assert!(uncovered(&c, &["AC1: failed, #12", "AC1: #13"]).is_empty());
-        assert!(uncovered(&c, &["AC1: 9 passed; 0 failed, #12"]).is_empty());
-        assert_eq!(uncovered(&c, &["AC1: 9 passed; 10 failed, #12"]), [1]);
-        assert_eq!(uncovered(&c, &["AC1, AC2: #12"]), [1]);
-        assert_eq!(uncovered(&c, &["AC12: #12"]), [1]);
+    fn the_latest_comment_decides() {
+        let c = ["a works on x".to_owned()];
+        assert_eq!(uncovered(&c, &["AC1: pass, #12", "AC1: failed, #13"]), [1]);
+        assert!(uncovered(&c, &["AC1: failed, #12", "AC1: pass, #13"]).is_empty());
+        assert_eq!(uncovered(&c, &["AC12: pass, #12"]), [1]);
+        assert_eq!(uncovered(&c, &["AC0: pass, #12"]), [1]);
         let long = "x".repeat(MAX_TEXT + 1);
-        assert_eq!(uncovered(&c, &["AC1: #12", &long]), [1]);
+        for void in [
+            &long,
+            "Thanks.",
+            "<!-- AC1: pass, #12",
+            "    AC1: pass, #12",
+        ] {
+            assert_eq!(uncovered(&c, &["AC1: pass, #12", void]), [1], "{void:.20}");
+        }
     }
 }
