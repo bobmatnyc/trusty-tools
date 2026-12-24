@@ -45,7 +45,15 @@ class Handler(socketserver.StreamRequestHandler):
         elif isinstance(result, bytes):
             self.wfile.write(result)
         else:
-            self.wfile.write(json.dumps({"id": 1, "result": result}).encode() + b"\n")
+            if method == "tools/call":
+                result = tool_reply(result)
+            self.wfile.write(json.dumps({"jsonrpc": "2.0", "id": 1, "result": result}).encode()
+                             + b"\n")
+
+
+def tool_reply(body):
+    """The MCP envelope of every tools/call: crates/trusty-memory/src/transport/rpc.rs:426-442."""
+    return {"content": [{"type": "text", "text": json.dumps(body)}]}
 
 
 def query_reply(path, content):
@@ -198,6 +206,15 @@ class Checks(World):
         self.case(self.server.replies, "tools/call", {"metrics": {}}, "memory.reply", "malformed")
         self.setUp()
         self.case(self.server.replies, "memory.status", b"nope\n", "memory.reply", "malformed")
+
+    def test_a_metrics_reply_without_the_tool_envelope(self):
+        for result in ({"metrics": {"total_drawers": 1, "total_vectors": 1}}, {"content": []},
+                       {"content": [{"type": "text", "text": "{"}]}, {"content": [3]}):
+            with self.subTest(result):
+                self.setUp()
+                self.case(self.server.replies, "tools/call",
+                          json.dumps({"id": 1, "result": result}).encode() + b"\n",
+                          "memory.reply", "malformed")
 
     def test_search_program_fails(self):
         call = self.call("search.status")

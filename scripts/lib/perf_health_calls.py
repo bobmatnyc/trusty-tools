@@ -145,10 +145,22 @@ def _rpc(call, timeout_s):
         raise CallError("unreachable", f"{method}: connection closed with no reply")
     reply = _json_object(chunks.split(b"\n", 1)[0].decode("utf-8", "replace"), method)
     if "error" in reply:
-        raise CallError("call-failed", f"{method}: daemon returned an error")
-    if not isinstance(reply.get("result"), dict):
+        number = dig(reply, "error.code")
+        raise CallError("call-failed", f"{method}: daemon returned error "
+                        f"{number if isinstance(number, int) else '(no code)'}")
+    result = reply.get("result")
+    if not isinstance(result, dict):
         raise CallError("malformed", f"{method}: result is not an object")
-    return reply["result"]
+    if method != "tools/call":
+        return result
+    # A tool's own reply is JSON text in the MCP envelope (trusty-memory transport/rpc.rs).
+    try:
+        text = result["content"][0]["text"]
+    except (KeyError, IndexError, TypeError):
+        text = None
+    if not isinstance(text, str):
+        raise CallError("malformed", f"{method}: no text in the tool reply")
+    return _json_object(text, method)
 
 
 def _footprint(call, timeout_s):
