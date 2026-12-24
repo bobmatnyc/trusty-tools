@@ -950,7 +950,7 @@ fn a_sandboxed_repair_deploys_nothing_under_the_real_home_13351() {
     // `tm validate` resolves its layout first, so an unknown sandbox dir ends it here.
     let unresolved = SandboxScope::Unresolved("no data dir".to_owned());
     let refused = super::workspace_paths_in(workspace.path(), &unresolved);
-    let why = refused.err().expect("an unknown sandbox dir is refused");
+    let why = refused.expect_err("an unknown sandbox dir is refused");
     assert!(why.contains("no data dir"), "{why}");
 }
 
