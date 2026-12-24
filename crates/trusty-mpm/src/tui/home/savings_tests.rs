@@ -18,7 +18,7 @@ use super::state::{HomeState, View, handle_key};
 use crate::core::savings::savings_log_in;
 use crate::core::savings_status::{GroupBy, fold_status};
 use crate::core::savings_status_window::window_totals;
-use crate::core::savings_trend::{SavingsTrend, SavingsTrendCache};
+use crate::core::savings_trend::{SavingsTrend, SavingsTrendCache, SurfaceFigures};
 use crate::tui::architect::{Fetch, REFRESH};
 
 /// A `compress` row of `day`; `saved` is a JSON number or `null`.
@@ -262,10 +262,59 @@ fn the_view_draws_its_figures_at_80_and_at_40_columns() {
         narrow.contains("2026-11-20     2  at least 1,000,000"),
         "{narrow}"
     );
-    // The home screen names the key, whole at 80 columns.
-    assert!(HOME_HINT.contains("[s] savings"));
-    let home = screen(&HomeState::default(), 80, 24);
-    assert!(home.contains("[s] savings  [q] quit"), "{home}");
+    // The home screen names every key, whole from 70 columns on.
+    let home = screen(&HomeState::default(), 70, 24);
+    assert!(home.contains(HOME_HINT), "{home}");
+    assert!(HOME_HINT.ends_with("[s] savings  [q] quit"));
+}
+
+/// A figure cut at the panel's edge would read as a smaller one. It is whole,
+/// or `…` stands in its place, down to a terminal of 30 columns.
+#[test]
+fn a_figure_that_does_not_fit_is_whole_or_marked() {
+    let mut trend = trend(&[
+        row("2026-11-20", 100_000_000, "null"),
+        row("2026-11-20", 100_000_000, "100000000"),
+        row("2026-11-19", 50, "0"),
+    ]);
+    let figures = "0 1 2 3 50 100,000,000 200,000,000 200,000,050";
+    for width in 28..=78 {
+        let lines = text_in(trend.clone(), width, 60);
+        for line in &lines {
+            assert!(line.chars().count() <= width, "{width}: {line:?}");
+            for word in line.split_whitespace() {
+                let figure = word.starts_with(|c: char| c.is_ascii_digit());
+                assert!(
+                    !figure || word.contains('-') || figures.split(' ').any(|f| f == word),
+                    "{width}: {word:?} is no figure of the trend"
+                );
+            }
+        }
+        let all = lines.join("\n");
+        assert!(all.contains("at least 100,000,000"), "{width}: {all}");
+        assert!(all.contains("200,000,050"), "{width}: {all}");
+    }
+    let mut state = HomeState {
+        view: View::Savings,
+        ..HomeState::default()
+    };
+    state.savings.apply(Ok(trend.clone()));
+    let narrow = screen(&state, 30, 40);
+    assert!(narrow.contains("  at least 100,000,000"), "{narrow}");
+    assert!(narrow.contains("2026-11-20     2      …"), "{narrow}");
+    assert!(narrow.contains("2026-11-19     1      0"), "{narrow}");
+
+    // A long name never pushes a figure out of the panel unseen.
+    let mut figures = SurfaceFigures::sum(trend.totals.values());
+    figures.compress_rows = 12_345_678;
+    trend
+        .totals
+        .insert("a-product-name-24-chars-".to_string(), figures);
+    let lines = text_in(trend, 28, 60);
+    assert_eq!(
+        words(&lines, "a-product"),
+        ["a-product-n…", "12,345,678", "…"]
+    );
 }
 
 #[test]
