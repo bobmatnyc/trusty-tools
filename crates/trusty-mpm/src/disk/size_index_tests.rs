@@ -27,14 +27,14 @@ fn test_policy(max_age: Duration, node_max_age: Duration) -> IndexPolicy {
         // Sealing off: these tests pin per-directory incremental behaviour.
         // The sealing tests below opt in through `sealing`.
         seal_max_dirs: 0,
-        max_entries: DEFAULT_MAX_ENTRIES,
+        max_entries: None,
     }
 }
 
 /// [`always_refresh`] with sealing off and the entry cap at `max_entries`.
 fn capped(max_entries: usize) -> IndexPolicy {
     IndexPolicy {
-        max_entries,
+        max_entries: Some(max_entries),
         ..always_refresh()
     }
 }

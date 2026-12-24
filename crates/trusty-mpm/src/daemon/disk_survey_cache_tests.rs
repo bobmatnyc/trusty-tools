@@ -299,35 +299,79 @@ fn write_yaml_config(home: &std::path::Path, body: &str) {
 }
 
 /// #13915: `disk.size_index_max_entries` sets the daemon index's entry cap;
-/// no file, or no key, is the shipped default.
+/// no file, or no key, is no cap.
 #[test]
 fn the_size_index_entry_cap_comes_from_the_disk_config() {
     let missing = tempfile::tempdir().expect("tempdir");
-    assert_eq!(
-        configured_max_entries(missing.path()),
-        crate::disk::size_index::DEFAULT_MAX_ENTRIES
-    );
+    assert_eq!(configured_max_entries(missing.path()), None);
 
     let absent = tempfile::tempdir().expect("tempdir");
     write_yaml_config(absent.path(), "disk:\n  max_usage_pct: 90\n");
-    assert_eq!(
-        configured_max_entries(absent.path()),
-        crate::disk::size_index::DEFAULT_MAX_ENTRIES
-    );
+    assert_eq!(configured_max_entries(absent.path()), None);
 
     let set = tempfile::tempdir().expect("tempdir");
     write_yaml_config(set.path(), "disk:\n  size_index_max_entries: 1234\n");
-    assert_eq!(configured_max_entries(set.path()), 1234);
+    assert_eq!(configured_max_entries(set.path()), Some(1234));
 }
 
-/// #13915 error arm: an unreadable config keeps the default cap in force, so
-/// a bad file can never leave the index uncapped.
+/// #13915: `0` would cache nothing, so it is rejected (with a `warn!`) and
+/// the index stays uncapped, as `disk.max_usage_pct` rejects `0`.
 #[test]
-fn an_unreadable_config_keeps_the_default_entry_cap() {
+fn a_zero_entry_cap_is_rejected() {
+    let home = tempfile::tempdir().expect("tempdir");
+    write_yaml_config(home.path(), "disk:\n  size_index_max_entries: 0\n");
+    assert_eq!(configured_max_entries(home.path()), None);
+}
+
+/// #13915 error arm: an unreadable config is logged and leaves the index as
+/// it was before the cap existed — uncapped.
+#[test]
+fn an_unreadable_config_leaves_the_index_uncapped() {
     let home = tempfile::tempdir().expect("tempdir");
     write_yaml_config(home.path(), "disk:\n  size_index_max_entries: [not, a\n");
-    assert_eq!(
-        configured_max_entries(home.path()),
-        crate::disk::size_index::DEFAULT_MAX_ENTRIES
-    );
+    assert_eq!(configured_max_entries(home.path()), None);
+}
+
+/// `dirs` sibling leaf directories under a fresh root, one 1-byte file each.
+///
+/// The root's subtree is over the default seal limit and a leaf is never
+/// sealed, so the default policy keeps one node per directory: `dirs + 1`.
+fn wide_root(dirs: usize) -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    for i in 0..dirs {
+        let dir = tmp.path().join(format!("d{i}"));
+        std::fs::create_dir(&dir).expect("create dir");
+        std::fs::write(dir.join("f"), b"x").expect("write file");
+    }
+    tmp
+}
+
+/// 🔴 #13915: the daemon's survey index — built by the same
+/// `DiskResources::configured_at` the daemon runs — holds the configured cap
+/// through a real measure, with the total still exact.
+#[test]
+fn the_daemon_survey_index_runs_under_the_configured_cap() {
+    let home = tempfile::tempdir().expect("tempdir");
+    write_yaml_config(home.path(), "disk:\n  size_index_max_entries: 50\n");
+    let resources = DiskResources::configured_at(home.path());
+    let root = wide_root(600);
+
+    let mut index = resources.index.lock();
+    assert_eq!(index.policy().max_entries, Some(50));
+    assert_eq!(index.measure(root.path()).expect("measure").bytes, 600);
+    assert!(index.entries() <= 50, "{} entries", index.entries());
+}
+
+/// 🔴 #13915: with the key unset the daemon's index has no cap at all, so it
+/// keeps every node exactly as before the cap existed.
+#[test]
+fn an_unset_entry_cap_means_no_cap() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let resources = DiskResources::configured_at(home.path());
+    let root = wide_root(600);
+
+    let mut index = resources.index.lock();
+    assert_eq!(index.policy().max_entries, None, "the default must be no cap");
+    assert_eq!(index.measure(root.path()).expect("measure").bytes, 600);
+    assert_eq!(index.entries(), 601, "root plus 600 leaves, none evicted");
 }

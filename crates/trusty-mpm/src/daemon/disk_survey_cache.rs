@@ -23,7 +23,7 @@ use parking_lot::Mutex;
 use serde_json::Value;
 
 use crate::core::trusty_tools_config::TrustyToolsConfig;
-use crate::disk::size_index::{DEFAULT_MAX_ENTRIES, DirSizeIndex, IndexPolicy};
+use crate::disk::size_index::{DirSizeIndex, IndexPolicy};
 
 /// How old a served cached pass may get before a call starts a refresh.
 ///
@@ -57,15 +57,21 @@ pub(crate) struct DiskResources {
 }
 
 impl DiskResources {
-    /// [`Default`], with the index's entry cap read from the operator's
-    /// config (#13915).
-    ///
-    /// Why: the daemon's index must run under the configured cap; tests keep
-    /// the hermetic [`Default`].
-    /// Test: `the_size_index_entry_cap_comes_from_the_disk_config`.
+    /// [`Self::configured_at`] for the operator's home; no home is no cap.
     pub(crate) fn configured() -> Self {
-        let max_entries =
-            dirs::home_dir().map_or(DEFAULT_MAX_ENTRIES, |home| configured_max_entries(&home));
+        dirs::home_dir().map_or_else(Self::default, |home| Self::configured_at(&home))
+    }
+
+    /// [`Default`], with the index's entry cap read from the config under
+    /// `home` (#13915).
+    ///
+    /// Why: the daemon's index must run under the operator's cap; this is the
+    /// one config-to-[`IndexPolicy`] step the daemon's survey index goes
+    /// through, so a test can drive it with a scratch home.
+    /// Test: `the_daemon_survey_index_runs_under_the_configured_cap`,
+    /// `an_unset_entry_cap_means_no_cap`.
+    pub(crate) fn configured_at(home: &std::path::Path) -> Self {
+        let max_entries = configured_max_entries(home);
         let policy = IndexPolicy {
             max_entries,
             ..IndexPolicy::default()
@@ -79,27 +85,33 @@ impl DiskResources {
 
 /// The size index's entry cap from `disk.size_index_max_entries` under `home`.
 ///
-/// Why (#13915): the cap is the index's only memory bound that holds for any
-/// fleet size, so a config that cannot be read must not lift it.
-/// What: the configured value; an absent file, section or key is
-/// [`DEFAULT_MAX_ENTRIES`]; a read or parse error is the default plus a
-/// `warn!`.
+/// Why (#13915): the cap is opt-in, because a cap below the fleet's size
+/// costs warm reads; see `DiskConfig::size_index_max_entries`.
+/// What: `Some(n)` for a configured `n >= 1`. An absent file, section or key
+/// is `None`. `0` is rejected with a `warn!` and is `None`, the same
+/// reject-and-default pattern as `disk.max_usage_pct`. A read or parse error
+/// is `None` plus a `warn!`.
 /// Test: `the_size_index_entry_cap_comes_from_the_disk_config`,
-/// `an_unreadable_config_keeps_the_default_entry_cap`.
-pub(crate) fn configured_max_entries(home: &std::path::Path) -> usize {
+/// `a_zero_entry_cap_is_rejected`,
+/// `an_unreadable_config_leaves_the_index_uncapped`.
+pub(crate) fn configured_max_entries(home: &std::path::Path) -> Option<usize> {
     let path = trusty_common::crate_config::crate_config_path_at(
         &crate::core::config_base::config_base_under(home),
         crate::core::trusty_tools_config::CRATE_NAME,
     );
     match trusty_common::crate_config::load_at::<TrustyToolsConfig>(&path) {
-        Ok(config) => config
-            .and_then(|c| c.disk)
-            .and_then(|d| d.size_index_max_entries)
-            .unwrap_or(DEFAULT_MAX_ENTRIES),
+        Ok(config) => match config.and_then(|c| c.disk).and_then(|d| d.size_index_max_entries) {
+            Some(0) => {
+                // #13915: a zero cap would cache nothing; reject it loudly.
+                tracing::warn!(path = %path.display(), "disk.size_index_max_entries 0 is not a usable cap and was ignored; the size index is uncapped");
+                None
+            }
+            cap => cap,
+        },
         Err(e) => {
-            // #13915: an unreadable config keeps the default cap, never none.
-            tracing::warn!(path = %path.display(), "disk size index: config unreadable ({e}); using the default entry cap");
-            DEFAULT_MAX_ENTRIES
+            // #13915: an unreadable config leaves the index as it was before the cap.
+            tracing::warn!(path = %path.display(), "disk size index: config unreadable ({e}); the size index is uncapped");
+            None
         }
     }
 }

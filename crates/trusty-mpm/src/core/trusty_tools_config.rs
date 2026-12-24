@@ -306,7 +306,7 @@ pub struct TrustyToolsConfig {
 ///     - ~/work/hotstats
 ///     - "**/scratch-*"
 ///   max_usage_pct: 90
-///   size_index_max_entries: 200000
+///   size_index_max_entries: 500000
 /// ```
 ///
 /// Test: `disk_config_yaml_round_trip`, `disk_keep_list_defaults_to_empty`,
@@ -335,14 +335,20 @@ pub struct DiskConfig {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ledger_reclaim_remove: bool,
 
-    /// Most directory entries the daemon's disk-size index keeps (#13915).
+    /// Most directory entries the daemon's disk-size index keeps after a
+    /// refresh (#13915).
     ///
-    /// Why: without a cap the index grows with the fleet's directory count.
-    /// What: `None` → [`DEFAULT_MAX_ENTRIES`](crate::disk::size_index::DEFAULT_MAX_ENTRIES)
-    /// (200,000). Read once at daemon start; past the cap totals stay exact
-    /// and the evicted directories are re-read on each refresh.
+    /// Why: sealing slows the index's growth but does not stop it; an operator
+    /// who must bound the daemon's memory sets this.
+    /// What: `None`, the default, is no cap. A cap below the fleet's directory
+    /// count bounds the index's memory but forces a cold re-read of the excess
+    /// directories on every survey, so warm reads lose their cache there, and
+    /// a survey that runs out of walk budget reports those totals truncated or
+    /// null. It bounds the index after a refresh, not peak memory during one.
+    /// `0` is rejected with a warning and means no cap. Read at daemon start.
     /// Test: `the_size_index_entry_cap_comes_from_the_disk_config`,
-    /// `an_unreadable_config_keeps_the_default_entry_cap`.
+    /// `an_unset_entry_cap_means_no_cap`, `a_zero_entry_cap_is_rejected`,
+    /// `an_unreadable_config_leaves_the_index_uncapped`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size_index_max_entries: Option<usize>,
 }
