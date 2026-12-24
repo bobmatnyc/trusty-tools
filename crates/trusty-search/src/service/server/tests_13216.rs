@@ -17,7 +17,6 @@ use super::state::SearchAppState;
 use crate::core::corpus::CorpusStore;
 use crate::core::registry::{IndexHandle, IndexId, IndexRegistry};
 use crate::core::Embedder;
-use crate::service::lazy_loader::cold_park_index;
 use crate::service::persistence::PersistedIndex;
 use crate::service::reindex::{spawn_reindex_awaitable, ReindexProgress, ReindexStatus};
 
@@ -57,16 +56,6 @@ async fn staged_swap_index(
         .await
         .expect("reindex task");
     assert_eq!(progress.status.load(), ReindexStatus::Complete);
-    // #14094: the reindex queued an embed pass, and a park is refused while it
-    // is live. These cases are about the corpus close, so let it end first.
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
-    while crate::service::reindex::deferred_embed_queue_depth() > 0 {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "the reindex's embed pass never ended"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
     (dir, entry, handle)
 }
 
@@ -80,8 +69,7 @@ async fn hits(state: &Arc<SearchAppState>, name: &str) -> usize {
 }
 
 async fn park(state: &Arc<SearchAppState>, entry: PersistedIndex) -> bool {
-    let id = IndexId::new(entry.id.clone());
-    cold_park_index(&id, &state.registry, &state.cold_store, entry, || false).await
+    super::test_support::park_when_unheld(state, entry).await
 }
 
 /// After a staged-swap force reindex, a park closes the corpus even while

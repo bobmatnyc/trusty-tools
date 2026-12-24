@@ -10,6 +10,7 @@
 //!
 //! Submodule layout (added in issue #1175):
 //! - `progress`    — `ReindexProgress`, `ReindexStatus`, broadcast/replay constants.
+//! - `unload_hold` — keeps an index resident while a job is live (#14094).
 //! - `semaphore`   — interactive + background semaphores, queue-depth counter.
 //! - `hash`        — per-batch content hashing (SHA-256 fingerprints).
 //! - `stages`      — stage-transition helpers (lexical→semantic→graph pipeline).
@@ -76,6 +77,8 @@ mod semaphore;
 // #5024: coarse per-stage wall-clock accumulator threaded runner → finish.
 mod stage_timings;
 mod stages;
+// #14094: what keeps an index resident while a job still owes it work.
+mod unload_hold;
 // #13137: the walk runs off the async workers under a deadline.
 mod walk_bound;
 // #13768: a zero-file walk never empties a populated index.
@@ -193,6 +196,11 @@ pub(crate) use semaphore::index_task_in_flight;
 // #8659: who holds an index's permit, so a waiting migration can name it.
 mod permit_holder;
 pub(crate) use permit_holder::{index_permit_holder, mark_index_permit_holder};
+
+// #14094: `pub` because the eager warm-boot restore in the binary takes one.
+pub use unload_hold::{hold_index, HoldReason, UnloadHold};
+// #14094: read by every unload path.
+pub(crate) use unload_hold::{detach_unless_held, unload_hold};
 
 /// Re-export the cancel-signal accessors `service::server::search` needs (#3049).
 ///

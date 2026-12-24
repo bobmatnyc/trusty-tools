@@ -144,6 +144,13 @@ pub(super) async fn claim_semantic_rearm(handle: &IndexHandle) -> bool {
     true
 }
 
+/// Keep `handle`'s index resident until its embed work is queued or done
+/// (#14094). Test: `a_semantic_rearm_waiting_to_queue_blocks_query_idle_eviction`.
+pub(super) fn hold_for_embedding(handle: &IndexHandle) -> crate::service::reindex::UnloadHold {
+    use crate::service::reindex::{hold_index, HoldReason};
+    hold_index(&handle.id, HoldReason::Embedding)
+}
+
 /// Queue the embed-only re-arm on the deferred-embed queue (#8148).
 ///
 /// Why: the re-arm first ran through [`spawn_component_catch_up`], which never
@@ -154,8 +161,11 @@ pub(super) async fn claim_semantic_rearm(handle: &IndexHandle) -> bool {
 /// What: sets the durable `deferred_embed_pending` marker (a restart re-arms a
 /// pass it interrupts, as for a reindex's C2 pass), then enqueues via
 /// `spawn_deferred_embed_pass`, keyed on the cheap `chunk_count()` upper bound.
-/// Test: `service::server::tests_8148::rearm_patches_across_indexes_wait_for_the_background_permit`.
+/// Test: `service::server::tests_8148::rearm_patches_across_indexes_wait_for_the_background_permit`,
+/// `a_semantic_rearm_waiting_to_queue_blocks_query_idle_eviction`.
 pub(super) async fn spawn_semantic_rearm(handle: Arc<IndexHandle>) {
+    // #14094: the indexer lock below can wait; the queued job then takes over.
+    let _hold = hold_for_embedding(&handle);
     let chunks = handle.indexer.read().await.chunk_count();
     crate::service::boot_markers::persist_deferred_embed_pending(&handle.id.0, true);
     let progress = Arc::new(crate::service::reindex::ReindexProgress::new());
@@ -269,7 +279,10 @@ pub(super) fn spawn_component_catch_up(
     permit: tokio::sync::OwnedSemaphorePermit,
     teardown_guard: tokio::sync::OwnedRwLockReadGuard<()>,
 ) {
+    // #14094: the permit alone already blocks an unload; the hold adds since when.
+    let hold = hold_for_embedding(&handle);
     tokio::spawn(async move {
+        let _hold = hold;
         let _permit = permit;
         let _teardown_guard = teardown_guard;
         let index_id = handle.id.0.clone();

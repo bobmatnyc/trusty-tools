@@ -571,6 +571,10 @@ pub(crate) async fn restore_one_index(
             entry.office_file_max_bytes,
         ),
     };
+    // #14094: the owed embed pass is queued only at the end of this function;
+    // the index stays resident until then.
+    let _hold =
+        crate::service::reindex::hold_index(&id, crate::service::reindex::HoldReason::Restore);
     let registered = state.registry.register(handle);
     // #14094: the charge follows residency again now the index is registered.
     state.resident_budget.registered(&id.0);

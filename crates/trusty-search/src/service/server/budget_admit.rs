@@ -24,7 +24,7 @@ use axum::http::StatusCode;
 use axum::Json;
 
 use super::idle_budget_sweep::{
-    drop_stale_charges, evict_detached, evict_index, never_evict, refresh_charges,
+    drop_stale_charges, evict_detached, evict_index, held_summary, never_evict, refresh_charges,
     resident_entries_lrq, EvictReason,
 };
 use super::resident_budget::{
@@ -327,6 +327,18 @@ async fn evict_for(
         if parked {
             freed = freed.saturating_add(charge);
         }
+    }
+    // #14094: name what the load could not unload; the caller may refuse it.
+    if freed < deficit {
+        tracing::warn!(
+            index_id = %target.0,
+            deficit_bytes = deficit,
+            freed_bytes = freed,
+            held = %held_summary(state),
+            "budget-admit: could not free the bytes this load needs; an index with queued \
+             or running embedding, a reindex, an in-flight query or a config pin is never \
+             unloaded"
+        );
     }
     if freed > 0 {
         super::idle_budget_sweep::purge_allocator_then_sample("budget-admit", None);

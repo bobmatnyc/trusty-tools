@@ -233,6 +233,7 @@ async fn run_residency_sweep_tick_at(
 /// ingest advances. An indexer whose lock is held counts as active.
 /// Test: `non_member_parks_only_after_the_grace_period_with_no_query`,
 /// `running_reindex_blocks_an_active_set_grace_park`,
+/// `a_queued_embed_job_blocks_an_active_set_grace_park`,
 /// `a_search_without_a_stamp_write_keeps_a_non_member_within_grace`,
 /// `grep_and_list_chunks_keep_a_non_member_resident_within_grace`,
 /// `a_recent_reindex_counts_as_activity_for_the_grace_period`.
@@ -249,6 +250,10 @@ fn grace_candidate(
     let id = IndexId::new(entry.id.clone());
     // #14094: nor does a config pin ever grace-park.
     if state.warm.is_pinned(&entry.id) || entry.resident_pin || reindex_running(state, &id) {
+        return false;
+    }
+    // #14094: nor does an index a live embed job, reindex or restore holds.
+    if crate::service::reindex::unload_hold(&id).is_some() {
         return false;
     }
     // #10533: the stamp is written at most once per 60 s, and grep, chunk

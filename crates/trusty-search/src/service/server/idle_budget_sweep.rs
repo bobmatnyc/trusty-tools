@@ -11,8 +11,8 @@
 //! the resident indexes' durable chunk counts, (2) evicts every index past
 //! the query-idle window, (3) evicts LRQ indexes while over budget, then
 //! (4) purges the allocator and samples RSS after a settle delay. Eviction is
-//! a cold park ([`evict_index`]); an in-flight query, a running reindex or a
-//! config pin (`resident_pin`) blocks it ([`never_evict`]). A warm-all pin
+//! a cold park ([`evict_index`]); an in-flight query, a reindex, an embed job
+//! or a config pin (`resident_pin`) blocks it ([`never_evict`]). A warm-all pin
 //! is not durable and lapses on query idle like any other pin (#14094).
 //! Test: `query_idle_14094_tests`, `resident_budget_14094_tests`.
 
@@ -25,6 +25,7 @@ use super::resident_budget::{estimate_resident_bytes, BYTES_PER_INDEX};
 use super::state::SearchAppState;
 use crate::core::registry::{IndexHandle, IndexId};
 use crate::service::persistence::PersistedIndex;
+use crate::service::reindex::unload_hold;
 
 /// Cadence of the idle/budget tick. The query-idle window is hours by default,
 /// so a minute of lag is immaterial; the bench sets the window to minutes.
@@ -60,15 +61,18 @@ impl EvictReason {
 
 /// Why `entry` must stay resident now, or `None` when it may be evicted.
 ///
-/// What: a `Running` reindex, an in-flight query, or a config pin
-/// (`resident_pin`, the durable class (a) of #14094). Every eviction reason
-/// honours all three: an over-budget load is refused before it registers
+/// What: a `Running` reindex, a live job's hold (`reindex::unload_hold`: an
+/// embed pass queued, paused or running, a claimed reindex, a restore), an
+/// in-flight query, or a config pin (`resident_pin`, the durable class (a) of
+/// #14094). Every eviction reason honours all of them: an over-budget load is
+/// refused before it registers
 /// (`budget_admit::admit_at_register`), so no eviction ever needs to override
 /// a reader. Durable class (b), an index whose unsaved vectors cannot be
 /// persisted, is refused by the park itself (#6870). A warm-all pin does not
 /// block.
 /// Test: `an_in_flight_query_blocks_query_idle_eviction`,
 /// `a_running_reindex_blocks_query_idle_eviction`,
+/// `a_queued_embed_job_blocks_query_idle_eviction`,
 /// `a_config_pinned_index_is_never_idle_evicted_but_is_charged`,
 /// `a_warm_all_pinned_index_is_evicted_after_12h_without_a_query`,
 /// `an_over_budget_restore_never_parks_an_index_with_a_reader_in_flight`.
@@ -76,6 +80,9 @@ pub(super) fn never_evict(state: &SearchAppState, entry: &PersistedIndex) -> Opt
     let id = IndexId::new(entry.id.clone());
     if super::residency_sweep::reindex_running(state, &id) {
         Some("reindex_running")
+    } else if let Some(held) = unload_hold(&id) {
+        // #14094: unloading here strands the job on a handle nothing reads.
+        Some(held.reason)
     } else if state.query_activity.in_flight(&id.0) {
         Some("query_in_flight")
     } else if entry.resident_pin {
@@ -122,6 +129,17 @@ pub(super) async fn evict_index(
 ) -> bool {
     let id = IndexId::new(entry.id.clone());
     if let Some(why) = never_evict(state, &entry) {
+        // #14094: a held index is due but kept, so say for what and how long.
+        if let Some(held) = unload_hold(&id) {
+            tracing::info!(
+                index_id = %id.0,
+                reason = reason.label(),
+                held_by = held.reason,
+                held_secs = held.held_for.map(|d| d.as_secs()),
+                "evict: index kept resident by a live job (#14094)"
+            );
+            return false;
+        }
         tracing::debug!(
             "evict: '{}' kept resident for {} ({why})",
             id.0,
@@ -185,6 +203,17 @@ pub(super) async fn evict_detached(
             false
         }
     }
+}
+
+/// Resident indexes a live job holds, as `id (embedding for 12s)`, joined by
+/// commas; empty when none is held (#14094).
+///
+/// Test: `budget_sweep_keeps_embedding_indexes_and_reports_the_overshoot`.
+pub(super) fn held_summary(state: &SearchAppState) -> String {
+    let held = state.registry.list().into_iter();
+    held.filter_map(|id| unload_hold(&id).map(|h| format!("{} ({h})", id.0)))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Resident registered entries, LRQ first (never-queried first of all).
@@ -337,8 +366,10 @@ pub(super) async fn run_idle_budget_tick_at(
     if outcome.over_budget_bytes > 0 {
         tracing::warn!(
             over_budget_bytes = outcome.over_budget_bytes,
+            held = %held_summary(state),
             "idle-budget: resident indexes exceed the byte budget and nothing more is \
-             evictable now (in-flight queries, reindexes or config pins)"
+             evictable now (queued or running embedding, reindexes, in-flight queries \
+             or config pins)"
         );
     }
     outcome

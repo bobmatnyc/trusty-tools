@@ -38,6 +38,7 @@ use std::sync::Arc;
 use crate::core::memory_policy::{detect_total_ram_mb, MemoryTier};
 use crate::core::registry::{IndexId, IndexRegistry};
 use crate::service::persistence::PersistedIndex;
+use crate::service::reindex::{detach_unless_held, unload_hold};
 
 use super::store::{select_warmboot_entries, ColdIndexStore};
 
@@ -630,6 +631,15 @@ pub(crate) async fn cold_park_index_inner(
     let Some(expected) = registry.get(id) else {
         return false;
     };
+    // 0.6. #14094: a reindex, an embed job in any state or a restore owes this
+    //    handle work. Refused here, before the save, and again at the detach.
+    if let Some(held) = unload_hold(id) {
+        tracing::info!(
+            "residency-park: '{}' stays resident, held by {held} (#14094)",
+            id.0
+        );
+        return false;
+    }
     // 0.75. #6870: persist before detaching. Nothing has been mutated yet, so a
     //    failed save is a clean no-op and the next sweep retries.
     if !persist_before_park(id, &expected, &entry).await {
@@ -660,8 +670,8 @@ pub(crate) async fn cold_park_index_inner(
     //    from the cold store. The next sweep tick retries.
     if reindex_in_flight() {
         tracing::info!(
-            "residency-park: aborting park of '{}' — a reindex started while the \
-             pre-park snapshot was being persisted (#6957)",
+            "residency-park: aborting park of '{}' — a reindex or query started while \
+             the pre-park snapshot was being persisted (#6957)",
             id.0
         );
         cold_store.mark_loaded_if(id, own_token);
@@ -669,7 +679,20 @@ pub(crate) async fn cold_park_index_inner(
     }
     // 2. Atomically detach the live handle. In-flight readers holding the old
     //    Arc finish safely (see `IndexRegistry::remove_and_get`'s own doc).
-    let (_removed, handle) = registry.remove_and_get(id);
+    //    #14094: the hold check and the detach are one step, so a job that
+    //    starts during the save above is always seen.
+    let detached = detach_unless_held(id, || registry.remove_and_get(id));
+    let (_removed, handle) = match detached {
+        Ok(detached) => detached,
+        Err(held) => {
+            tracing::info!(
+                "residency-park: aborting park of '{}', held by {held} (#14094)",
+                id.0
+            );
+            cold_store.mark_loaded_if(id, own_token);
+            return false;
+        }
+    };
     match handle {
         Some(h) if Arc::ptr_eq(&h, &expected) => {
             // We parked the exact handle we observed at entry. Normal path.

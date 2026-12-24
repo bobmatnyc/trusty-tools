@@ -22,7 +22,6 @@ use super::index_resolve::{
 use super::state::SearchAppState;
 use crate::core::registry::{IndexId, IndexRegistry};
 use crate::core::Embedder;
-use crate::service::lazy_loader::cold_park_index;
 use crate::service::persistence::PersistedIndex;
 
 const TIMEOUT_ENV: &str = "TRUSTY_WARMBOOT_INDEX_TIMEOUT_SECS";
@@ -91,8 +90,7 @@ async fn verdict(state: &Arc<SearchAppState>, id: &IndexId) -> String {
 
 /// Park `id` the way the residency sweep does.
 async fn park(state: &Arc<SearchAppState>, entry: PersistedIndex) -> bool {
-    let id = IndexId::new(entry.id.clone());
-    cold_park_index(&id, &state.registry, &state.cold_store, entry, || false).await
+    super::test_support::park_when_unheld(state, entry).await
 }
 
 /// A restore that outlasts the deadline answers `index_loading`, starts no

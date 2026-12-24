@@ -761,6 +761,11 @@ pub(crate) struct PersistState {
     /// disabled that checkpointing entirely).
     /// Test: `tests::persistence_and_search::test_incremental_persist_redirects_to_staging_while_reindexing`.
     pub(crate) reindexing: AtomicBool,
+    /// `true` from an embed pass's commit until a checkpoint has saved the
+    /// vectors (#14094). A pass with nothing left to embed still owes the save,
+    /// and a coverage count alone must not settle the stage.
+    /// Test: `a_resume_never_settles_vectors_that_were_not_saved`.
+    pub(crate) embed_unsaved: AtomicBool,
 }
 
 impl CodeIndexer {

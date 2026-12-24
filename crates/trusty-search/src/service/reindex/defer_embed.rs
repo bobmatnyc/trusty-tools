@@ -200,12 +200,6 @@ pub(crate) async fn run_embed_catch_up(handle: Arc<IndexHandle>, progress: Arc<R
             // #10294: the pass wrote the HNSW snapshot before it returned, so
             // the vectors survive a restart even if no later reindex runs.
             let (embedded, total) = (outcome.embedded, outcome.total);
-            tracing::info!(
-                "deferred_embed[{}]: embedded {}/{} chunks — marking semantic Ready",
-                index_id.0,
-                embedded,
-                total,
-            );
             // Mark the semantic stage Ready — the full HNSW lane is now
             // queryable. We write the stage directly (not via
             // `mark_semantic_ready_graph_in_progress`) because the graph
@@ -255,7 +249,12 @@ pub(crate) async fn run_embed_catch_up(handle: Arc<IndexHandle>, progress: Arc<R
                 } else {
                     match coverage {
                         PassCoverage::Short(reason) => {
-                            tracing::error!("deferred_embed[{}]: {reason}", index_id.0);
+                            // #14094: this line names the final state; the Ready
+                            // line below used to print before the check.
+                            tracing::error!(
+                                "deferred_embed[{}]: marking semantic Failed — {reason}",
+                                index_id.0
+                            );
                             stages.semantic = StageState::failed(&reason);
                         }
                         PassCoverage::Covered { rejected } => {
@@ -273,6 +272,14 @@ pub(crate) async fn run_embed_catch_up(handle: Arc<IndexHandle>, progress: Arc<R
                             stages.semantic.total = Some(total);
                             stages.semantic.vectors_rejected = (rejected > 0).then_some(rejected);
                             settled = true;
+                            // #14094: printed only once the stage is Ready.
+                            tracing::info!(
+                                "deferred_embed[{}]: embedded {}/{} chunks — marking semantic \
+                                 Ready",
+                                index_id.0,
+                                embedded,
+                                total,
+                            );
                         }
                     }
                 }
