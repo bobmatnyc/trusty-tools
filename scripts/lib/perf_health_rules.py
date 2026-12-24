@@ -71,26 +71,24 @@ def _query(spec, calls, ctx):
     return outcome("fail", "wrong-answer", text)
 
 
-def _flags_in(obj, pattern, prefix=""):
-    if isinstance(obj, list):
-        obj = {str(i): v for i, v in enumerate(obj)}
-    for key, value in obj.items():
-        if isinstance(value, (dict, list)):
-            yield from _flags_in(value, pattern, f"{prefix}{key}.")
-        elif value and (pattern.search(key) or (
-                key == "status" and re.search("degraded|failed|unavailable", str(value)))):
-            yield prefix + key
+def _flag(spec, calls, ctx):
+    """One field, one state: a second flag must be heard while a first one lasts.
 
-
-def _flags(spec, calls, ctx):
-    found = set()
-    for source in spec["sources"]:
-        obj = dig(calls[source["call"]]["data"], source["path"]) if source.get("path") \
-            else calls[source["call"]]["data"]
-        found.update(_flags_in(obj, re.compile(spec["pattern"])))
-    if found:
-        return outcome("fail", "degraded", "set: " + ", ".join(sorted(found)))
-    return outcome("ok", detail="no flag set")
+    Bad when the value is set (not null, false, 0 or empty), or equals `bad` when
+    the check gives it. An absent field is malformed unless `optional`.
+    """
+    for call in spec["calls"]:
+        parent, _, last = spec["path"].rpartition(".")
+        data = calls[call]["data"]
+        holder = dig(data, parent) if parent else data
+        if not isinstance(holder, dict) or last not in holder:
+            if spec.get("optional"):
+                continue
+            return outcome("fail", "malformed", f"{call}: field {spec['path']} is absent")
+        value = holder[last]
+        if value == spec["bad"] if "bad" in spec else value:
+            return outcome("fail", "degraded", f"{call}: {spec['path']} is set")
+    return outcome("ok", detail="not set")
 
 
 def _freshness(spec, calls, ctx):
@@ -175,12 +173,12 @@ def _latency(spec, calls, ctx):
     return outcome("ok", detail=f"median {median:.2f} s, limit {spec['max_s']}")
 
 
-NUM, TEXT, LIST = (int, float), str, list
+NUM, TEXT = (int, float), str
 # type -> grader, the fields it needs beside id, type and calls
 GRADERS = {
     "reply": (_reply, {}),
     "query": (_query, {"top": int, "field": TEXT, "match": TEXT, "expect": TEXT}),
-    "flags": (_flags, {"pattern": TEXT, "sources": LIST}),
+    "flag": (_flag, {"path": TEXT}),
     "freshness": (_freshness, {"field": TEXT, "max_age_h": NUM, "source_call": TEXT}),
     "count_drop": (_count_drop, {"field": TEXT, "max_drop_pct": NUM, "on_drop": TEXT}),
     "footprint": (_footprint, {"warn_gib": NUM, "alert_gib": NUM}),
@@ -244,13 +242,6 @@ def _validate_check(spec, call_ids, replies):
               f"check {name}: bad match, expect or top")
     if spec["type"] == "count_drop":
         _need(spec["on_drop"] in ("warn", "fail"), f"check {name}: on_drop must be warn or fail")
-    if spec["type"] == "flags":
-        _need(spec["sources"] and all(isinstance(s, dict) and s.get("call") in used
-                                      for s in spec["sources"]), f"check {name}: bad sources")
-        try:
-            re.compile(spec["pattern"])
-        except re.error:
-            raise DataError(f"check {name}: bad pattern")
     if spec["type"] == "freshness":
         _need(spec["source_call"] in call_ids, f"check {name}: unknown source_call")
     if spec["type"] == "latency":

@@ -206,11 +206,14 @@ class Checks(World):
         replies[name] = value
         self.assert_one_alert(check, code, lambda: replies.update({name: good}))
 
-    def changed(self, name, **fields):
-        reply = copy.deepcopy(self.replies[name])
-        for path, value in fields.items():
-            reply["meta" if "meta" in reply else "watcher"][path] = value
-        return reply
+    def set_at(self, call, path, value):
+        """Set the field at a dotted path in one canned reply."""
+        *parents, last = path.split(".")
+        obj = self.replies[call]
+        for part in parents:
+            obj = obj[part]
+        old, obj[last] = obj[last], value
+        return old
 
     def test_wrong_answer(self):
         for name in EXPECT:
@@ -227,17 +230,63 @@ class Checks(World):
         reply = dict(self.replies["search.issue"], results=[])
         self.case(self.replies, "search.issue", reply, "search.issue", "empty")
 
-    def test_degraded_flag_in_a_search_reply(self):
-        for flag in ("bm25_lane_degraded", "vector_unavailable", "results_may_be_stale",
-                     "embedder_error"):
-            with self.subTest(flag):
-                self.setUp()
-                self.case(self.replies, "search.exact", self.changed("search.exact", **{flag: True}),
-                          "search.flags", "degraded")
+    # check -> the reply field, and a bad value as the crates write it
+    FLAGS = {
+        "search.flag.bm25-lane": ("meta.bm25_lane_degraded", True),
+        "search.flag.vector-lane": ("meta.vector_unavailable", True),
+        "search.flag.embedder-error": ("meta.embedder_error", "embed timed out"),
+        "search.flag.exact-lane": ("meta.exact_match_degraded", True),
+        "search.flag.index-root": ("meta.stale_index_root", True),
+        # crates/trusty-search/src/service/embedder_supervisor/embedder_view.rs:115
+        "search.flag.fallback-embedder": (
+            "meta.embedder.note", "Degraded: search results come from the ort fallback embedder"),
+        "search.flag.lexical-stage": ("stages.lexical.status", "failed"),
+        "search.flag.semantic-stage": ("stages.semantic.status", "failed"),
+        "search.flag.graph-stage": ("stages.graph.status", "failed"),
+        "search.flag.corpus-open": ("corpus_open_failure", {"kind": "timeout"}),
+        "search.flag.migration": ("migration_error", [{"stage": "x"}]),
+        "search.flag.walk-refused": ("walk_refused", True),
+        "search.flag.vector-gate": ("vector_lane_block", {"reason": "embedder_mismatch"}),
+        "search.flag.vector-count": ("semantic_coverage.vectors_unavailable_reason", "unreadable"),
+        "search.flag.held": ("status", "held"),
+        "search.flag.network-mount": ("watcher.network_mount_degraded", True)}
 
-    def test_degraded_reason_in_the_index_status(self):
-        self.case(self.replies, "search.index.status", self.changed("search.index.status", degraded_reason="x"),
-                  "search.flags", "degraded")
+    def test_each_degraded_flag_has_its_own_state(self):
+        """Each one goes bad while all the ones before it stay bad, and is heard."""
+        self.assertEqual(set(self.FLAGS), {c["id"] for c in DATA["checks"] if c["type"] == "flag"})
+        self.tick()
+        old = {}
+        for check, (path, value) in self.FLAGS.items():
+            call = "search.exact" if path.startswith("meta") else "search.index.status"
+            old[check] = (call, path, self.set_at(call, path, value))
+            self.assertEqual((self.tick(2), self.due()), (11, [(check, "bad")]))
+        for check, back in old.items():
+            self.set_at(*back)
+            self.tick()
+            self.assertEqual(self.due(), [(check, "recovered")])
+        self.assertEqual(self.tick(), 0, self.line)
+
+    def test_a_flag_in_any_query_counts(self):
+        self.tick()
+        self.set_at("search.semantic", "meta.vector_unavailable", True)
+        self.tick(2)
+        self.assertEqual(self.due(), [("search.flag.vector-lane", "bad")])
+
+    def test_a_flag_missing_from_the_reply_is_not_a_pass(self):
+        self.tick()
+        del self.replies["search.exact"]["meta"]["vector_unavailable"]
+        del self.replies["search.exact"]["meta"]["embedder"]  # absent while the daemon starts
+        self.tick(2)
+        self.assertEqual(self.due(), [("search.flag.vector-lane", "bad")])
+        self.assertEqual(self.entry("search.flag.vector-lane")["code"], "malformed")
+
+    def test_a_pull_alone_never_alerts(self):
+        # search.rs:964-970: true from a pull until the next reindex or reconcile
+        self.tick()
+        for name in EXPECT:
+            self.set_at(name, "meta.results_may_be_stale", True)
+        self.files["git.main"] = self.now
+        self.assertEqual((self.tick(20), self.due()), (0, []), self.line)
 
     def test_malformed_replies(self):
         for name, value in (("search.exact", b"{\n"), ("search.exact", {"results": 3}),
