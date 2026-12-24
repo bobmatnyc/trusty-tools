@@ -95,6 +95,8 @@ mod archive_proposal_gate_tests;
 mod archive_facts_source_tests;
 // #13772: the provider facts source, bound to account and preview.
 mod provider_facts_tests;
+// #13772: the `gmail_archive` review rule, its owner-facing text and its run.
+mod gmail_archive_tests;
 // #12453: `service_directory`, its health states and what it never prints.
 mod service_directory_tests;
 // #12453 M66: the shared instruction rules, once and first, in every prompt.
