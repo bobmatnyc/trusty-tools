@@ -10,10 +10,13 @@
 //! and its field survives. Without python3 the test prints a `SKIP:` line and
 //! passes; with python3 and no scripts it panics. `ARCHITECT_SCRIPTS`
 //! overrides the script dir.
-//! Test: `python_and_the_live_factory_step_share_a_store_copy`.
+//! With `ARCHITECT_PARITY_GATE` set a missing python3 fails instead (#12294).
+//! Test: `python_and_the_live_factory_step_share_a_store_copy`,
+//! `the_gate_names_a_missing_python`.
 
 mod cycle_support;
 mod factory_live_support;
+mod python_gate;
 
 use std::fs;
 use std::io;
@@ -25,6 +28,7 @@ use std::time::Duration;
 
 use cycle_support::TestResult;
 use factory_live_support::{NOW, json_at, step, tmux, world};
+use python_gate::{Tally, assert_gate_names, skip};
 use serde_json::json;
 use trusty_architect::poller::steps::scripts::{ChildOutput, Subprocess};
 
@@ -53,7 +57,10 @@ fn scripts() -> Option<PathBuf> {
         .status()
         .is_ok_and(|s| s.success());
     if !runs {
-        println!("SKIP: python3 does not run");
+        skip(
+            "ledger_factory_store::python_and_the_live_factory_step_share_a_store_copy",
+            "python3 does not run",
+        );
         return None;
     }
     let dir = std::env::var_os("ARCHITECT_SCRIPTS")
@@ -102,6 +109,10 @@ fn python_and_the_live_factory_step_share_a_store_copy() -> TestResult {
     let Some(scripts) = scripts() else {
         return Ok(());
     };
+    let mut tally = Tally::new(
+        "ledger_factory_store::python_and_the_live_factory_step_share_a_store_copy",
+        &["dashboard-db.py update"],
+    );
     let (source, dir) = (tempfile::tempdir()?, tempfile::tempdir()?);
     world(source.path(), "")?;
     fs::write(
@@ -151,9 +162,24 @@ fn python_and_the_live_factory_step_share_a_store_copy() -> TestResult {
         let next = step(root, &NoChild, &tmux(), NOW)?;
         assert!(!next.failed, "{next:?}");
         assert_eq!(json_at(root, ITEM)?["factory"]["last_run_at"], at);
+        tally.add("dashboard-db.py update", 1);
     }
     let left = fs::read_dir(store.join("items"))?.count();
     assert_eq!(left, 1, "no temporary file is left");
     assert_eq!(fs::read(source.path().join(ITEM))?, original, "a copy");
+    tally.finish();
+    Ok(())
+}
+
+/// #12294: a gate run with no python3 on `PATH` fails and names it; a plain run skips.
+#[test]
+fn the_gate_names_a_missing_python() -> TestResult {
+    let empty = tempfile::tempdir()?;
+    assert_gate_names(
+        "python_and_the_live_factory_step_share_a_store_copy",
+        &[],
+        &[("PATH", empty.path())],
+        "python3 does not run",
+    );
     Ok(())
 }
