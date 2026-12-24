@@ -17,6 +17,8 @@ include = [
     # #8787: `build.rs` `include!`s this, so a published crate without it
     # would not build at all.
     "build_git_paths.rs",
+    # #11733: `build.rs` `include!`s this too.
+    "build_provenance.rs",
     "Cargo.toml",
     "README.md",
     "LICENSE",
@@ -98,6 +100,8 @@ fs4 = "1.0"
 regex = "1"
 dirs = "5"
 sha2 = "0.10"
+# #13772: decodes a Gmail message body for the code facts source.
+base64 = { workspace = true }
 # #13004: HMAC-SHA256 seal of the approval proof; the workspace pin trusty-mpm uses.
 hmac = { workspace = true }
 tempfile = "3"
@@ -169,11 +173,10 @@ path = "src/bin/tagent.rs"
 tokio = { version = "1", features = ["full", "test-util"] }
 serial_test = { workspace = true }
 # #11632: test-only since the HTTP API was cut. `axum` serves the throwaway
-# Slack/Telegram API stubs the channel adapter tests post to; `base64` and
-# `tokio-tungstenite` are read only by tests (`tests/slack_wss_crypto_provider.rs`
+# Slack/Telegram API stubs the channel adapter tests post to; `tokio-tungstenite`
+# is read only by tests (`tests/slack_wss_crypto_provider.rs`
 # drives the WSS handshake against `tls::install_crypto_provider`).
 axum = { workspace = true }
-base64 = "0.22"
 tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
 # #9123: the shared credential test sandbox. Dev-only because it mutates the
 # process environment; it must never reach a normal build.

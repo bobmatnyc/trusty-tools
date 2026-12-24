@@ -269,7 +269,8 @@ pub async fn stop_running_daemon(home: &AssistantHome) -> Result<Option<u32>, As
 }
 
 /// Connect to `socket`; `None` when nobody serves it (absent or refused).
-async fn connect(socket: &Path) -> Result<Option<UnixStream>, AskDaemonError> {
+// #13064: `pub(super)` so `status::query_status` dials the same way.
+pub(super) async fn connect(socket: &Path) -> Result<Option<UnixStream>, AskDaemonError> {
     // No socket yet: the directory may still be at its created mode, which
     // `connect_hardened` would refuse before it looked for the socket. The
     // daemon's bind hardens the directory.

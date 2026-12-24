@@ -124,7 +124,7 @@ struct OrcUsage {
 /// ranks models by speed/cost/effectiveness.
 /// What: `(input_cost_per_m, output_cost_per_m)` in USD.  Values are per the
 /// OpenRouter model pricing page (June 2026) for the version-stamped slugs.
-/// Unknown model ids fall back to zero (no estimate).
+/// Unknown model ids are unpriced: `None`, never a `0.0` estimate (#13849).
 ///
 /// Source: OpenRouter model pricing page, June 2026.
 /// IMPORTANT: OpenRouter slugs are version-stamped; update this table when
@@ -135,8 +135,8 @@ struct OrcUsage {
 /// family substring (after the exact-slug table misses) rather than exact id.  The
 /// Gemini numbers are a clearly-flagged best-effort estimate from the OpenRouter
 /// pricing page; refine them if exact per-slug pricing is needed for `compare` mode.
-fn cost_per_million(model: &str) -> (f64, f64) {
-    match model {
+fn cost_per_million(model: &str) -> Option<(f64, f64)> {
+    let rates = match model {
         // GPT-5.5 Pro — top-tier, high cost.
         "openai/gpt-5.5-pro-20260423" => (30.00, 180.00),
         // GPT-5.5 — high quality, mid-premium cost.
@@ -150,8 +150,9 @@ fn cost_per_million(model: &str) -> (f64, f64) {
         // Gemini family (#1241): matched by substring so version-stamped point
         // releases still get a non-zero estimate.  BEST-EFFORT pricing (USD per
         // million, input/output) from the OpenRouter pricing page (June 2026).
-        other => gemini_cost_per_million(other),
-    }
+        other => return gemini_cost_per_million(other),
+    };
+    Some(rates)
 }
 
 /// Best-effort `(input, output)` USD-per-million pricing for the Gemini family.
@@ -162,10 +163,10 @@ fn cost_per_million(model: &str) -> (f64, f64) {
 /// releases.  These numbers are a clearly-flagged BEST-EFFORT estimate — refine if
 /// exact per-slug pricing matters for `compare` ranking.
 /// What: returns Pro/Flash/Flash-Lite tier pricing when the lowercased slug
-/// contains the matching family token; `(0.0, 0.0)` for non-Gemini slugs so the
-/// caller's unknown-model fallback is preserved.
+/// contains the matching family token; `None` for non-Gemini slugs, which are
+/// unpriced (#13849).
 /// Test: `cost_estimate_gemini_pro_nonzero`, `cost_estimate_gemini_flash_nonzero`,
-/// `cost_estimate_unknown_model` (still zero).
+/// `cost_estimate_unknown_model_is_unpriced`.
 ///
 /// PRICING PROVENANCE (#1357 item 4):
 ///   Source:    OpenRouter model pricing — https://openrouter.ai/models?q=gemini
@@ -176,34 +177,39 @@ fn cost_per_million(model: &str) -> (f64, f64) {
 ///   TODO: refresh pricing — re-verify these tiers against the OpenRouter pricing
 ///   page; if `compare`-mode cost ranking ever depends on exact per-slug Gemini
 ///   pricing, replace these family-tier estimates with an exact-slug table.
-fn gemini_cost_per_million(model: &str) -> (f64, f64) {
+fn gemini_cost_per_million(model: &str) -> Option<(f64, f64)> {
     let m = model.to_ascii_lowercase();
     if !m.contains("gemini") {
-        return (0.0, 0.0);
+        return None;
     }
     // Flash-Lite is cheapest; Flash mid; Pro top-tier.  Order matters: check the
     // more specific "flash-lite" before "flash".
     // Values: USD per million (input, output); source/date in the doc comment above.
-    if m.contains("flash-lite") {
+    Some(if m.contains("flash-lite") {
         (0.10, 0.40)
     } else if m.contains("flash") {
         (0.30, 2.50)
     } else {
         // Pro (and any unrecognised Gemini variant) → Pro-tier estimate.
         (1.25, 10.00)
-    }
+    })
 }
 
 /// Compute USD cost estimate from token counts and model pricing.
 ///
 /// Why: surfaces cost per call so `compare` mode can rank by cost-efficiency.
-/// What: applies `cost_per_million` pricing table; returns 0.0 for unknown
-/// models.
-/// Test: `cost_estimate_for_known_model` and `cost_estimate_for_unknown_model`.
-pub fn estimate_cost_usd(model: &str, input_tokens: u32, output_tokens: u32) -> f64 {
-    let (in_price, out_price) = cost_per_million(model);
-    (input_tokens as f64 / 1_000_000.0) * in_price
-        + (output_tokens as f64 / 1_000_000.0) * out_price
+/// What: applies `cost_per_million` pricing table; `None` for an unknown
+/// model, which is unpriced (#13849), with a warn log.
+/// Test: `cost_estimate_for_known_model`, `cost_estimate_unknown_model_is_unpriced`.
+pub fn estimate_cost_usd(model: &str, input_tokens: u32, output_tokens: u32) -> Option<f64> {
+    let Some((in_price, out_price)) = cost_per_million(model) else {
+        warn!(model = %model, "OpenRouter: no pricing entry for model — cost is unpriced (null)");
+        return None;
+    };
+    Some(
+        (input_tokens as f64 / 1_000_000.0) * in_price
+            + (output_tokens as f64 / 1_000_000.0) * out_price,
+    )
 }
 
 // ─── Provider implementation ──────────────────────────────────────────────────
@@ -403,19 +409,28 @@ impl LlmProvider for OpenRouterProvider {
             .and_then(|c| c.message.content)
             .unwrap_or_default();
 
-        let (input_tokens, output_tokens) = orc
-            .usage
-            .map(|u| (u.prompt_tokens, u.completion_tokens))
-            .unwrap_or((0, 0));
-
         let model_used = orc.model.unwrap_or_else(|| model.to_string());
-        let cost_usd = estimate_cost_usd(&model_used, input_tokens, output_tokens);
+        // #13849: a reply with no usage block has unknown spend, so it is unpriced.
+        let (input_tokens, output_tokens, cost_usd) = match orc.usage {
+            Some(u) => (
+                u.prompt_tokens,
+                u.completion_tokens,
+                estimate_cost_usd(&model_used, u.prompt_tokens, u.completion_tokens),
+            ),
+            None => {
+                warn!(model = %model_used, "OpenRouter reply has no usage block; cost is unpriced");
+                (0, 0, None)
+            }
+        };
 
         Ok(LlmResponse {
             text,
             model: model_used,
             input_tokens,
             output_tokens,
+            // #13849: this provider reports no prompt-cache token counts.
+            cache_read_input_tokens: 0,
+            cache_write_input_tokens: 0,
             latency_ms,
             cost_usd,
             finish_reason,

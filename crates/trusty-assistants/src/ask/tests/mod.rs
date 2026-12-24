@@ -48,6 +48,8 @@ mod memory_read_tests;
 mod memory_write_tests;
 // #13152: a forget matching several drawers asks first.
 mod memory_forget_tests;
+// #14051: the write-only prompts room is never listed on the ask's reads.
+mod prompts_room_tests;
 // #13178: no save claim stands without a successful write tool call.
 mod store_claims_tests;
 // #12453: the instance's `[mcp]` table in an ask.
@@ -85,8 +87,18 @@ mod approved_save_tests;
 mod approved_write_tests;
 // #13369: declining a pending write action (`pa-` id).
 mod approved_write_decline_tests;
+// #13772: the archive-eligibility rule and its proposal screen.
+mod archive_eligibility_tests;
+// #13772: archive and label proposals through the approved-write wrapper.
+mod archive_proposal_gate_tests;
+// #13772: eligibility reads only code-built facts, never the model's.
+mod archive_facts_source_tests;
+// #13772: the provider facts source, bound to account and preview.
+mod provider_facts_tests;
 // #12453: `service_directory`, its health states and what it never prints.
 mod service_directory_tests;
+// #12453 M66: the shared instruction rules, once and first, in every prompt.
+mod shared_rules_tests;
 // #12453: the Slack read tools without direct messages.
 mod slack_read_tests;
 // #13538: the per-instance `[slack_read]` channel allowlist.
@@ -112,6 +124,8 @@ mod tools_tests;
 // #13309: a failed or Slack-qualified plain-ask turn stays out of the turn log.
 mod turn_left_out_tests;
 mod turn_log_tests;
+// #13309: the 2026-12-21 false-match and restated-count cases.
+mod unbacked_claim_cases_tests;
 // #12453: the read-only web search, HTTP stubbed on loopback.
 mod web_search_tests;
 // #12832: the writing flow: search by title, multi-word search, handoff replies.

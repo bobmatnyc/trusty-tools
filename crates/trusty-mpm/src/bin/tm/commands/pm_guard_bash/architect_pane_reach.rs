@@ -123,6 +123,7 @@ pub(super) fn dynamic_name(word: &Word) -> bool {
 /// Whether `text`, quotes and backslashes removed, names `tmux` in any case
 /// (APFS runs `TMUX` as tmux, #9001 r3) or a deny verb.
 pub(super) fn names_tmux(text: &str) -> bool {
+    crate::commands::pm_guard_work_budget::spend(text.len());
     let flat: String = text
         .chars()
         .filter(|c| !matches!(c, '\'' | '"' | '\\'))

@@ -17,7 +17,7 @@ struct WorkspaceShell<Chat: View>: View {
                 chat({ page = .assets }, { page = .settings })
             case .assets:
                 ZStack {
-                    AssetsWorkspace(store: store, openChat: { key in
+                    AssetsWorkspace(store: store, lock: lock, openChat: { key in
                         store.selection = key
                         page = .chat
                     }, openCanvas: { file in
@@ -44,14 +44,15 @@ struct WorkspaceShell<Chat: View>: View {
     }
 }
 
+#if os(iOS)
 struct WorkspaceMenu<Extras: View>: View {
     let assets: () -> Void
     let settings: () -> Void
     @ViewBuilder let extras: () -> Extras
     var body: some View {
         Menu {
-            Button("Assets", systemImage: "square.grid.2x2", action: assets)
-            Button("Settings", systemImage: "gearshape", action: settings)
+            Button("Configuration", systemImage: "square.grid.2x2", action: assets)
+            Button("Account settings", systemImage: "gearshape", action: settings)
             Divider()
             extras()
         } label: {
@@ -61,6 +62,26 @@ struct WorkspaceMenu<Extras: View>: View {
             #endif
         }
         .accessibilityLabel("Workspace")
-        .help("Assets and settings")
+        .help("Configuration and account settings")
+    }
+}
+
+#endif
+
+extension View {
+    func workspaceDecision<Actions: View>(_ title: String, active: Bool,
+                                          @ViewBuilder actions: () -> Actions) -> some View {
+        disabled(active).safeAreaInset(edge: .top, spacing: 0) {
+            if active {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(title).font(.headline)
+                    ViewThatFits(in: .horizontal) {
+                        HStack { actions() }.fixedSize(horizontal: true, vertical: false)
+                        VStack(alignment: .leading) { actions() }
+                    }.buttonStyle(.bordered)
+                }
+                .padding().frame(maxWidth: .infinity, alignment: .leading).background(Foundry.card)
+            }
+        }
     }
 }

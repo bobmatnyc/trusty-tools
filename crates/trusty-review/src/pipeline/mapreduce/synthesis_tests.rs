@@ -14,7 +14,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use crate::{
-    config::mapreduce::MapReduceConfig,
+    config::{ReviewerOutputCaps, mapreduce::MapReduceConfig},
     llm::{LlmError, LlmProvider, LlmRequest, LlmResponse},
     models::{Effort, Finding, Verdict},
     pipeline::{
@@ -22,7 +22,8 @@ use crate::{
             MapContext,
             outcome::{MapReduceStats, ReducedReview, TokenUsage},
             synthesis::{
-                apply_high_severity_floor_only, synthesize_review, synthesize_review_graded,
+                apply_high_severity_floor_only, synthesis_max_tokens, synthesize_review,
+                synthesize_review_graded,
             },
         },
         prompt::{ReviewContext, ReviewPrMeta},
@@ -35,12 +36,22 @@ use crate::{
 /// Returns a fixed JSON response on every call.
 struct FixedLlm {
     response: String,
+    /// Cost each call reports; `None` models an unpriced call (#13849).
+    cost_usd: Option<f64>,
 }
 
 impl FixedLlm {
     fn new(json: &str) -> Self {
         Self {
             response: json.to_string(),
+            cost_usd: Some(0.0),
+        }
+    }
+
+    fn unpriced(json: &str) -> Self {
+        Self {
+            cost_usd: None,
+            ..Self::new(json)
         }
     }
 }
@@ -57,8 +68,9 @@ impl LlmProvider for FixedLlm {
             input_tokens: 50,
             output_tokens: 20,
             latency_ms: 1,
-            cost_usd: 0.0,
+            cost_usd: self.cost_usd,
             finish_reason: Some("stop".to_string()),
+            ..Default::default()
         })
     }
 }
@@ -124,7 +136,9 @@ fn speculative_finding(kind: &str, desc: &str, effort: Effort, conf: f32) -> Fin
 const BASE_MAP_TOKENS: TokenUsage = TokenUsage {
     input_tokens: 500,
     output_tokens: 100,
-    cost_usd: 0.0,
+    cache_read_input_tokens: 0,
+    cache_write_input_tokens: 0,
+    cost_usd: Some(0.0),
 };
 
 fn reduced_with_findings(verdict: Verdict, findings: Vec<Finding>) -> ReducedReview {
@@ -144,6 +158,9 @@ fn pr_meta() -> ReviewPrMeta {
     ReviewPrMeta::default()
 }
 
+/// No configured reviewer caps: today's defaults (#13849).
+static NO_CAPS: ReviewerOutputCaps = ReviewerOutputCaps::new(None);
+
 fn ctx<'a>(
     pr_meta: &'a ReviewPrMeta,
     context: &'a ReviewContext,
@@ -159,7 +176,8 @@ fn ctx<'a>(
         reviewer_model: "test/fake-synthesis-model",
         voice_config: voice,
         coverage_enabled: false,
-        reviewer_max_tokens: None,
+        reviewer_caps: &NO_CAPS,
+        reasoning: None,
     }
 }
 
@@ -511,6 +529,37 @@ async fn synthesis_parse_error_falls_back() {
     assert!(
         result.grade.is_none(),
         "parse error must not populate grade"
+    );
+}
+
+/// #13849: an unparseable synthesis reply still spent tokens. Its usage joins
+/// the map-stage total, and an unpriced call leaves the total unpriced.
+#[tokio::test]
+async fn synthesis_parse_error_keeps_unpriced_call_usage() {
+    let reduced = reduced_with_findings(Verdict::Approve, vec![]);
+    let llm: Arc<dyn LlmProvider> = Arc::new(FixedLlm::unpriced("not a json object at all"));
+    let pm = pr_meta();
+    let context = ReviewContext::default();
+    let voice = VoiceConfig::default();
+    let c = ctx(&pm, &context, &voice);
+
+    let result = synthesize_review(reduced, &llm, &c, &cfg()).await;
+
+    assert!(
+        result.grade.is_none(),
+        "parse error must not populate grade"
+    );
+    assert_eq!(
+        result.tokens.cost_usd, None,
+        "an unpriced synthesis call must leave the total unpriced"
+    );
+    assert_eq!(
+        result.tokens.input_tokens,
+        BASE_MAP_TOKENS.input_tokens + 50
+    );
+    assert_eq!(
+        result.tokens.output_tokens,
+        BASE_MAP_TOKENS.output_tokens + 20
     );
 }
 
@@ -875,5 +924,50 @@ async fn synthesize_review_graded_floors_on_the_raw_grade() {
         let reduced = reduced_with_findings(Verdict::Approve, Vec::new());
         let (_, got) = synthesize_review_graded(reduced, &llm, &c, &config).await;
         assert_eq!(got, None);
+    }
+}
+
+/// #13849: with no per-model entry for the reviewer model, synthesis sends 512
+/// tokens, whatever the role-wide value or another model's entry says.
+#[test]
+fn synthesis_max_tokens_is_512_without_a_per_model_entry() {
+    let pm = pr_meta();
+    let context = ReviewContext::default();
+    let voice = VoiceConfig::default();
+    let other = ReviewerOutputCaps {
+        configured: Some(16_000),
+        by_model: [("google/gemini-2.5-pro".to_string(), 32_000)]
+            .into_iter()
+            .collect(),
+    };
+    for caps in [&NO_CAPS, &other] {
+        let c = MapContext {
+            reviewer_caps: caps,
+            reasoning: None,
+            ..ctx(&pm, &context, &voice)
+        };
+        assert_eq!(synthesis_max_tokens(&c), 512, "caps {caps:?}");
+    }
+}
+
+/// #13849: a per-model entry for the reviewer model raises synthesis to
+/// `max(512, cap)`; an entry below 512 keeps 512.
+#[test]
+fn synthesis_max_tokens_rises_with_a_per_model_entry() {
+    let pm = pr_meta();
+    let context = ReviewContext::default();
+    let voice = VoiceConfig::default();
+    let model = ctx(&pm, &context, &voice).reviewer_model.to_string();
+    for (cap, expected) in [(20_000, 20_000), (256, 512)] {
+        let caps = ReviewerOutputCaps {
+            configured: None,
+            by_model: [(model.clone(), cap)].into_iter().collect(),
+        };
+        let c = MapContext {
+            reviewer_caps: &caps,
+            reasoning: None,
+            ..ctx(&pm, &context, &voice)
+        };
+        assert_eq!(synthesis_max_tokens(&c), expected, "cap {cap}");
     }
 }

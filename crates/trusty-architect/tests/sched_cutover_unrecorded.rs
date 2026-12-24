@@ -12,6 +12,7 @@
 
 mod cycle_support;
 mod factory_live_support;
+mod sched_support;
 
 use std::cell::RefCell;
 use std::fs;
@@ -25,6 +26,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use cycle_support::TestResult;
 use factory_live_support::{NOW, json_at, put_item, set_mode, step, tmux, world};
 use serde_json::{Value, json};
+use trusty_architect::SystemClock;
 use trusty_architect::poller::steps::scripts::{ChildOutput, Subprocess};
 use trusty_architect::sched::Layout;
 use trusty_architect::sched::cutover::{
@@ -139,6 +141,7 @@ fn two_due(root: &Path) -> TestResult<Layout> {
     world(root, "")?;
     put_item(root, "T06", "pm-gamma")?;
     set_mode(root, "shadow")?;
+    sched_support::put_default_registry(root)?;
     Ok(Layout::new(root, root))
 }
 
@@ -397,7 +400,7 @@ fn cutover_starts_no_poller_when_the_cues_cannot_be_judged() -> TestResult {
     assert!(fs::read_to_string(l.cutover_log())?.contains("no poller was started"));
     // Repaired, the rollback brings the poller back with the cue held.
     item(root, Some("2026-11-28T10:00:00Z"), DUE)?;
-    rollback(&l, &ops, NOW as i64 + 60)?;
+    rollback(&l, &ops, NOW as i64 + 60, &l.registry(), &SystemClock)?;
     assert_held(&ops.starts()[0]["pm-beta"]);
     Ok(())
 }
@@ -417,7 +420,7 @@ fn rollback_after_a_crashed_cutover_holds_the_cue() -> TestResult {
             cutover_within(&l, &ops, &FORCED, NOW as i64 + 30, SHORT)?;
             assert_eq!(live(root, 3)?.0, ["pm-gamma"]);
         } else {
-            let msg = rollback(&l, &ops, NOW as i64 + 30)?;
+            let msg = rollback(&l, &ops, NOW as i64 + 30, &l.registry(), &SystemClock)?;
             assert!(msg.contains("factory cue of pm-beta may have"), "{msg}");
             assert_held(&ops.starts()[0]["pm-beta"]);
         }
@@ -441,7 +444,7 @@ fn rollback_after_a_cutover_keeps_the_held_cue() -> TestResult {
             // The step ran on a fake clock; its file has the real one.
             attempt(root, "pm-gamma", NOW + 130.0)?;
         }
-        let msg = rollback(&l, &ops, NOW as i64 + 300)?;
+        let msg = rollback(&l, &ops, NOW as i64 + 300, &l.registry(), &SystemClock)?;
         assert!(!msg.contains("factory cue"), "nothing new to hold: {msg}");
         let state = &ops.starts()[0];
         assert_eq!(state["pm-beta"]["sends"], 2, "{state}");

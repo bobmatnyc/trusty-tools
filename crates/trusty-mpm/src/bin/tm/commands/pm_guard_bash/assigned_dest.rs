@@ -19,7 +19,8 @@
 //! excepted, and a `for` loop over literal words adds each word as a value.
 //! A word with more than [`MAX_READINGS`] readings, or with one not finished
 //! after [`MAX_DEPTH`] rounds (#13033), is [`TOO_MANY_READINGS`], which the
-//! trust-anchor rule refuses.
+//! trust-anchor rule refuses; the target of a `cd` or of a wrapper's directory
+//! option is then a directory the guard does not know (`assigned_dirs.rs`).
 //! Test: `pm_guard_assigned_dest_tests.rs`
 //! (`a_variable_destination_resolving_to_an_anchor_is_refused_t8m`,
 //! `a_variable_destination_resolving_to_a_secret_name_is_refused_t8m`,
@@ -36,6 +37,7 @@ use crate::commands::pm_guard_bash::{
     tokenize,
 };
 use crate::commands::pm_guard_trust_anchor_paths::{braced_param, dequote};
+use crate::commands::pm_guard_work_budget::spend;
 
 /// The most readings one word may take before the guard stops resolving it.
 const MAX_READINGS: usize = 64;
@@ -91,6 +93,8 @@ pub(crate) struct Assigned {
     arguments: Vec<(String, String)>,
     /// #13033: which `${…}` forms also stay as written.
     keep: Keep,
+    /// #13887: what the lines do to names beyond assigning them.
+    unmodeled: unmodeled::Unmodeled,
 }
 
 /// #13033: the `${…}` forms other than `${NAME}` that stay as written beside
@@ -115,7 +119,8 @@ impl Assigned {
     /// lexer reads still yields its words. A word counts when it is
     /// `NAME=value` or `NAME+=value` after any leading `(` or `{`; `export`,
     /// `local` and `declare` leave the assignment its own word. `+=` adds the
-    /// value appended to each value already seen. The string a `sh -c`,
+    /// value appended to each value already seen (`assigned_append.rs` when
+    /// there is none). The string a `sh -c`,
     /// `bash -c`, `eval` or `xargs` wrapper runs is read the same way, up to
     /// [`MAX_SUBSTITUTION_DEPTH`] wrappers deep, as the write readers reach its
     /// writes (#13033); they refuse a command nested deeper.
@@ -126,11 +131,17 @@ impl Assigned {
     pub(crate) fn of(command: &str) -> Self {
         let mut assigned = Self::default();
         assigned.scan(command, 0);
+        // #13887: emptied, split, array and looped names. #13941: names unseen
+        // code (a sourced file, glob-qualifier code) may change.
+        assigned.finish_unmodeled(command);
         // #12322 fix round: a `$TMPDIR` the command sets decides where a
         // default `mktemp` lands, and a `PATH` it sets decides which runs.
         assigned.finish_mktemp();
         // #13020 ruling (b): every base reading stays a reading.
-        let base = Self::of_base(command);
+        let mut base = Self::of_base(command);
+        if !assigned.unframed {
+            base.clear_append_marks();
+        }
         for (name, values) in &base.values {
             for value in values {
                 push_assigned(&mut assigned.values, name, value.clone(), false);
@@ -151,6 +162,9 @@ impl Assigned {
             ..Self::default()
         };
         assigned.scan(command, 0);
+        // #13887: emptied, split, array and looped names. #13941: names unseen
+        // code (a sourced file, glob-qualifier code) may change.
+        assigned.finish_unmodeled(command);
         assigned.finish_mktemp();
         assigned
     }
@@ -187,6 +201,10 @@ impl Assigned {
         let inners_only: Vec<&String> = inners.iter().map(|(inner, _)| inner).collect();
         for line in text.lines() {
             let words = line_words(line);
+            spend(words.len() * inners_only.len());
+            if self.base_mode {
+                self.mark_line_appends(&words);
+            }
             // #12322: a wrapper's string is read below, not as one assignment.
             for word in words
                 .iter()
@@ -196,6 +214,8 @@ impl Assigned {
             }
             // #12322: `read`, `for` and the other assigning builtins.
             self.add_line_sources(&words);
+            // #13887: `unset`, `local`, arrays, loops and the like.
+            self.unmodeled.note(&words);
         }
         // #13020: the command-position reading takes its sources from the
         // lexed assignments; the base reading takes every `NAME=$(…)`.
@@ -337,6 +357,7 @@ impl Assigned {
                     return Ok(());
                 }
                 charge(Site::Reading, 1);
+                spend(word.len() + value.len());
                 next.push(format!("{}{value}{}", &word[..at], &word[end..]));
                 if next.len() > MAX_READINGS {
                     return Err(TOO_MANY_READINGS);
@@ -364,6 +385,7 @@ impl Assigned {
                 let run = after
                     .find(|c: char| c != '_' && !c.is_ascii_alphanumeric())
                     .unwrap_or(after.len());
+                spend(run);
                 for len in 1..=run {
                     let Some(values) = self.values.get(&after[..len]) else {
                         continue;
@@ -385,8 +407,9 @@ impl Assigned {
     ///
     /// What: a redirect target is unquoted first ([`dequote`]). A copy's
     /// destination is read, and each name it receives is read too, as the
-    /// name it takes inside a directory ([`reading_name`], #13016). A `cd`
-    /// and an edit tool's literal path take no reading. #13033: `Err` when
+    /// name it takes inside a directory ([`reading_name`], #13016). An edit
+    /// tool's literal path takes no reading; a `cd` target's are kept in the
+    /// same write ([`Self::read_directory`]). #13033: `Err` when
     /// the copy's entries pass [`MAX_COPY_ENTRIES`], before they are built.
     /// Test: `a_copy_builds_a_bounded_number_of_entries_13033`.
     pub(crate) fn write_readings(
@@ -423,6 +446,8 @@ impl Assigned {
                     return Err(TOO_MANY_READINGS);
                 }
                 charge(Site::Reading, copies * all.len());
+                let bytes: usize = all.iter().map(|name| 32 + name.len()).sum();
+                spend(copies * bytes);
                 renamed
                     .then(|| dest.clone())
                     .into_iter()
@@ -435,7 +460,9 @@ impl Assigned {
                     })
                     .collect()
             }
-            AnchorWrite::DirChange(_) | AnchorWrite::Literal(_) => Vec::new(),
+            AnchorWrite::DirChange(_)
+            | AnchorWrite::ProgramDir { .. }
+            | AnchorWrite::Literal(_) => Vec::new(),
         })
     }
 }
@@ -471,7 +498,9 @@ fn read_writes(
     writes: Vec<AnchorWrite>,
     arguments: bool,
 ) -> Result<Vec<AnchorWrite>, UnplaceableWrite> {
-    if !writes.iter().any(carries_a_variable) {
+    // A command that only moves writes nothing to read.
+    let read = |write: &AnchorWrite| carries_a_variable(write) || moves_a_program_home(write);
+    if !writes.iter().any(read) || writes.iter().all(AnchorWrite::moves_only) {
         return Ok(writes);
     }
     let mut assigned = Assigned::of(command);
@@ -483,11 +512,14 @@ fn read_writes(
         }
     }
     // #13033: a `${NAME:-word}` default is a reading with nothing assigned.
-    if assigned.is_empty() && !writes.iter().any(carries_a_braced_expansion) {
+    // A directory may expand a name that has no literal value at all.
+    let reads = |write: &AnchorWrite| write.moves_only() || carries_a_braced_expansion(write);
+    if assigned.is_empty() && !writes.iter().any(reads) {
         return Ok(writes);
     }
     let mut out = Vec::with_capacity(writes.len());
-    for write in writes {
+    for mut write in writes {
+        assigned.read_directory(&mut write);
         let extra = assigned.write_readings(&write)?;
         out.push(write);
         out.extend(extra);
@@ -536,6 +568,13 @@ fn carries_a_variable(write: &AnchorWrite) -> bool {
     carries(write, "$")
 }
 
+/// Whether `write` is a wrapper's directory option under `~`, which a command
+/// that binds `HOME` gives a value the guard does not model.
+fn moves_a_program_home(write: &AnchorWrite) -> bool {
+    matches!(write, AnchorWrite::ProgramDir { dirs, .. }
+        if dirs.iter().any(|dir| home::is_tilde_home(dir)))
+}
+
 /// Whether any word of `write` carries a `${` (#13033).
 fn carries_a_braced_expansion(write: &AnchorWrite) -> bool {
     carries(write, "${")
@@ -551,7 +590,10 @@ fn carries(write: &AnchorWrite, text: &str) -> bool {
         AnchorWrite::Into { dest, names, .. } => {
             dest.contains(text) || names.iter().any(|n| n.contains(text))
         }
-        AnchorWrite::DirChange(_) | AnchorWrite::Literal(_) => false,
+        AnchorWrite::DirChange(dirs) | AnchorWrite::ProgramDir { dirs, .. } => {
+            dirs.iter().any(|w| w.contains(text))
+        }
+        AnchorWrite::Literal(_) => false,
     }
 }
 
@@ -575,21 +617,26 @@ fn reading_name(reading: String, parents: bool) -> String {
 }
 
 /// Add `value` to `name`'s slot in `map`, or, with `append`, add it to each
-/// value already there. #13033: a slot stops at [`MAX_VALUES`], where every
+/// value already there, or keep [`append::first_value`] when there is none.
+/// #13033: a slot stops at [`MAX_VALUES`], where every
 /// word that reads `name` is refused.
 /// Test: `a_name_keeps_a_bounded_number_of_values_13033`,
-/// `the_value_limit_is_exact_13033`.
+/// `the_value_limit_is_exact_13033`,
+/// `an_append_to_a_path_bearing_variable_is_refused_13057`.
 fn push_assigned(map: &mut BTreeMap<String, Vec<String>>, name: &str, value: String, append: bool) {
     let slot = map.entry(name.to_owned()).or_default();
     if slot.len() >= MAX_VALUES {
         return;
     }
-    let new: Vec<String> = if append {
+    let new: Vec<String> = if append && slot.is_empty() {
+        vec![append::first_value(name, value)]
+    } else if append {
         slot.iter().map(|v| format!("{v}{value}")).collect()
     } else {
         vec![value]
     };
     charge(Site::Reading, new.len());
+    spend(new.iter().map(String::len).sum::<usize>() + slot.len());
     for value in new {
         if slot.len() < MAX_VALUES && !slot.contains(&value) {
             slot.push(value);
@@ -637,6 +684,14 @@ fn is_shell_name(s: &str) -> bool {
         && s.chars().all(|c| c == '_' || c.is_ascii_alphanumeric())
 }
 
+// #13887: shell forms that change a value the readers do not follow.
+#[path = "assigned_unmodeled.rs"]
+mod unmodeled;
+
+// #13941: zsh glob-qualifier code in the raw command text.
+#[path = "assigned_qualifier.rs"]
+mod qualifier;
+
 // #13068: which shell text binds `HOME`.
 #[path = "home_binding.rs"]
 mod home;
@@ -644,6 +699,14 @@ mod home;
 // #12322: the source of each assigned name, and the unresolved-destination rule.
 #[path = "assigned_sources.rs"]
 mod sources;
+
+// #12322: a name whose first assignment appends to an inherited value.
+#[path = "assigned_append.rs"]
+mod append;
+
+// The readings of a `cd` target or a wrapper's directory option.
+#[path = "assigned_dirs.rs"]
+mod directory;
 
 // #13020: the assignments a command makes in command position.
 #[path = "assigned_words.rs"]

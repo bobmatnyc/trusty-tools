@@ -1,7 +1,8 @@
 //! Host-glibc probing and glibc-aware asset selection for ONNX-Runtime crates.
 //!
-//! Why: `trusty-search` bundles ONNX Runtime (`trusty-analyze` did too until
-//! #5067 removed its unused neural embedder). Its native
+//! Why: `trusty-search`, `trusty-memory` and `trusty-summarizer` bundle ONNX
+//! Runtime (`trusty-analyze` did too until #5067 removed its unused neural
+//! embedder; #13712 added the other two). Their native
 //! `x86_64-unknown-linux-gnu` release asset is built on the CI `ubuntu-latest`
 //! runner and carries a high glibc floor (`GLIBC_2.39`), so it fails to even
 //! execute on Debian 12, Ubuntu 22.04, RHEL 9, and Amazon Linux 2023 with
@@ -36,6 +37,11 @@ use super::platform::{TARGET_LINUX_ARM64, TARGET_LINUX_X86_64};
 /// build natively on ubuntu-24.04 and need glibc 2.38/2.39 with no fallback
 /// asset. `glibc_need` refuses such an asset on an older host before install.
 ///
+/// Why (#13712): trusty-memory and trusty-summarizer bundle the same prebuilt
+/// ORT archive, so their native Linux assets carry the 2.39 floor too and
+/// failed on glibc 2.36. release.yml now builds their AL2023 load-dynamic
+/// assets, so they route here exactly as trusty-search does.
+///
 /// Why (#5067): `trusty-analyze` was removed from this set. It bundled ONNX
 /// Runtime only for a neural clustering embedder nobody selected; with that
 /// embedder gone its default build links no ONNX Runtime, so its native Linux
@@ -46,8 +52,23 @@ use super::platform::{TARGET_LINUX_ARM64, TARGET_LINUX_X86_64};
 /// What: The set of crate names that receive AL2023 asset selection.
 ///
 /// Test: `tests::select_*` exercise the member and non-members, including
-/// `select_analyze_is_no_longer_an_ort_crate`.
-pub const ORT_CRATES: [&str; 1] = ["trusty-search"];
+/// `select_analyze_is_no_longer_an_ort_crate` and
+/// `select_memory_and_summarizer_route_like_search`.
+// #13712: trusty-memory and trusty-summarizer added.
+pub const ORT_CRATES: [&str; 3] = ["trusty-search", "trusty-memory", "trusty-summarizer"];
+
+/// ORT crates whose native `aarch64-unknown-linux-gnu` asset is a load-dynamic
+/// build.
+///
+/// Why (#13712): release.yml builds that asset with the load-dynamic feature
+/// set only for crates whose block sets `AARCH64_GNU_LOAD_DYNAMIC="true"`;
+/// trusty-memory and trusty-summarizer keep bundled ORT there. Flagging their
+/// asset load-dynamic would print an `ORT_DYLIB_PATH` note the binary does not
+/// need, and missing trusty-search's would leave a binary that fails to start.
+/// What: the crate names whose arm64 gnu asset needs `ORT_DYLIB_PATH`.
+/// Test: `tests::select_arm64_native_load_dynamic_is_per_crate`,
+/// `summarizer_release_tests::release_yml_arm64_gnu_load_dynamic_matches_installer`.
+pub(crate) const ARM64_GNU_LOAD_DYNAMIC_CRATES: [&str; 1] = ["trusty-search"];
 
 /// Minimum glibc `(major, minor)` the native Linux ORT assets require.
 ///
@@ -169,9 +190,10 @@ fn parse_major_minor(token: &str) -> Option<(u32, u32)> {
 /// Decide which release asset to download for `crate_name` on `target`.
 ///
 /// Why: On a low-glibc x86_64 Linux host, the native ORT asset crashes with
-/// `GLIBC_2.39 not found`; the portable AL2023 asset runs there instead. The ORT
-/// arm64 Linux asset is always a load-dynamic build (issue #2037), so it needs
-/// the `ORT_DYLIB_PATH` note regardless of glibc. This function is pure — the
+/// `GLIBC_2.39 not found`; the portable AL2023 asset runs there instead.
+/// trusty-search's arm64 Linux asset is a load-dynamic build (issue #2037), so
+/// it needs the `ORT_DYLIB_PATH` note regardless of glibc (#13712: the other
+/// ORT crates bundle ORT there). This function is pure — the
 /// host glibc is injected — so the whole decision matrix is hermetically testable.
 ///
 /// What: For an ORT crate (`ORT_CRATES`):
@@ -180,8 +202,8 @@ fn parse_major_minor(token: &str) -> Option<(u32, u32)> {
 ///   (`load_dynamic = true`);
 /// - on `aarch64-unknown-linux-gnu` with a probed glibc **below** the same
 ///   floor, selects [`AL2023_ARM64_ASSET_SUFFIX`] (#2533 follow-up);
-/// - on `aarch64-unknown-linux-gnu` otherwise, keeps the arm64 suffix but still
-///   flags `load_dynamic = true` (that asset dlopen()s ONNX Runtime too);
+/// - on `aarch64-unknown-linux-gnu` otherwise, keeps the arm64 suffix and flags
+///   `load_dynamic` only for [`ARM64_GNU_LOAD_DYNAMIC_CRATES`];
 /// - otherwise (macOS, or x86_64 with glibc ≥ floor, or unknown glibc) keeps the
 ///   native `target` suffix (`load_dynamic = false`).
 ///
@@ -195,7 +217,9 @@ fn parse_major_minor(token: &str) -> Option<(u32, u32)> {
 /// `tests::select_arm64_ort_is_load_dynamic`,
 /// `tests::select_arm64_prefers_al2023_below_floor`,
 /// `tests::select_arm64_unknown_glibc_keeps_native`,
-/// `tests::select_non_ort_never_switches`.
+/// `tests::select_non_ort_never_switches`,
+/// `tests::select_memory_and_summarizer_route_like_search`,
+/// `tests::select_arm64_native_load_dynamic_is_per_crate`.
 pub fn select_asset_suffix(
     crate_name: &str,
     target: &str,
@@ -218,10 +242,9 @@ pub fn select_asset_suffix(
             },
             _ => native,
         },
-        // The arm64 Linux ORT asset is a load-dynamic build (issue #2037) in
-        // BOTH branches below, so `load_dynamic` is unconditionally true here —
-        // unlike x86_64, where the native asset statically bundles ONNX Runtime.
-        // Only the glibc floor differs between the two arm64 assets.
+        // The arm64 AL2023 asset is a load-dynamic build. #13712: the native
+        // arm64 asset is load-dynamic only for ARM64_GNU_LOAD_DYNAMIC_CRATES
+        // (trusty-search, issue #2037); the others bundle ORT as on x86_64.
         //
         // #2533 follow-up to PR #4822: the native arm64 asset is built on
         // `ubuntu-24.04-arm` and carries that runner's glibc 2.39 floor plus an
@@ -235,7 +258,7 @@ pub fn select_asset_suffix(
             },
             _ => AssetChoice {
                 suffix: TARGET_LINUX_ARM64.to_owned(),
-                load_dynamic: true,
+                load_dynamic: ARM64_GNU_LOAD_DYNAMIC_CRATES.contains(&crate_name),
             },
         },
         _ => native,
@@ -468,13 +491,130 @@ mod tests {
 
     /// Why: Non-ORT crates ship a glibc-2.17 baseline asset that runs everywhere;
     /// they must never be re-routed to AL2023.
-    /// What: trusty-memory on a below-floor x86_64 host → native suffix.
+    /// What: trusty-mpm on a below-floor x86_64 host → native suffix.
     /// Test: This is the test.
     #[test]
     fn select_non_ort_never_switches() {
-        let choice = select_asset_suffix("trusty-memory", TARGET_LINUX_X86_64, Some((2, 28)));
+        // #13712: was trusty-memory, which is an ORT crate now.
+        let choice = select_asset_suffix("trusty-mpm", TARGET_LINUX_X86_64, Some((2, 28)));
         assert_eq!(choice.suffix, TARGET_LINUX_X86_64);
         assert!(!choice.load_dynamic);
+    }
+
+    /// Why (#13712): trusty-memory and trusty-summarizer failed on glibc 2.36
+    /// because no low-glibc asset existed for them. Each must route exactly as
+    /// trusty-search does below the floor: AL2023 on both architectures, and
+    /// native at the floor on x86_64 (arm64 at the floor differs, see
+    /// `select_arm64_native_load_dynamic_is_per_crate`).
+    /// What: for both crates, glibc 2.36 and 2.34 hosts on x86_64 and arm64 get
+    /// the AL2023 suffix with `load_dynamic`; a 2.39 x86_64 host keeps native.
+    /// Test: This is the test.
+    #[test]
+    fn select_memory_and_summarizer_route_like_search() {
+        for krate in ["trusty-memory", "trusty-summarizer"] {
+            for (target, al2023) in [
+                (TARGET_LINUX_X86_64, AL2023_ASSET_SUFFIX),
+                (TARGET_LINUX_ARM64, AL2023_ARM64_ASSET_SUFFIX),
+            ] {
+                for glibc in [(2, 36), (2, 34)] {
+                    let choice = select_asset_suffix(krate, target, Some(glibc));
+                    assert_eq!(choice.suffix, al2023, "{krate} {target} {glibc:?}");
+                    assert!(choice.load_dynamic, "{krate} {target} {glibc:?}");
+                    assert_eq!(
+                        choice,
+                        select_asset_suffix("trusty-search", target, Some(glibc))
+                    );
+                }
+            }
+            let native = select_asset_suffix(krate, TARGET_LINUX_X86_64, Some((2, 39)));
+            assert_eq!(native.suffix, TARGET_LINUX_X86_64, "{krate}");
+            assert!(!native.load_dynamic, "{krate}");
+        }
+    }
+
+    /// Why (#13712): the ORT_DYLIB_PATH note must fire exactly when the asset
+    /// is load-dynamic. trusty-memory and trusty-summarizer ship a bundled-ORT
+    /// arm64 gnu asset, so at or above the floor, or with glibc unknown, they
+    /// get it with no note; below the floor they get the AL2023 asset with one.
+    /// trusty-search's arm64 gnu asset stays load-dynamic.
+    /// What: for both crates on both arches, glibc (2,38) → AL2023 suffix,
+    /// load-dynamic; (2,39) and `None` → native suffix, not load-dynamic. For
+    /// trusty-search the same cases keep their prior answers.
+    /// Test: This is the test.
+    #[test]
+    fn select_arm64_native_load_dynamic_is_per_crate() {
+        let cases = [
+            (TARGET_LINUX_X86_64, AL2023_ASSET_SUFFIX),
+            (TARGET_LINUX_ARM64, AL2023_ARM64_ASSET_SUFFIX),
+        ];
+        for krate in ["trusty-memory", "trusty-summarizer"] {
+            for (target, al2023) in cases {
+                let low = select_asset_suffix(krate, target, Some((2, 38)));
+                assert_eq!(low.suffix, al2023, "{krate} {target} 2.38");
+                assert!(low.load_dynamic, "{krate} {target} 2.38");
+                for glibc in [Some((2, 39)), None] {
+                    let c = select_asset_suffix(krate, target, glibc);
+                    assert_eq!(c.suffix, target, "{krate} {target} {glibc:?}");
+                    assert!(!c.load_dynamic, "{krate} {target} {glibc:?}");
+                }
+            }
+        }
+        for (target, al2023) in cases {
+            let low = select_asset_suffix("trusty-search", target, Some((2, 38)));
+            assert_eq!(low.suffix, al2023, "trusty-search {target}");
+            assert!(low.load_dynamic, "trusty-search {target}");
+            for glibc in [Some((2, 39)), None] {
+                let c = select_asset_suffix("trusty-search", target, glibc);
+                assert_eq!(c.suffix, target, "trusty-search {target} {glibc:?}");
+                assert_eq!(
+                    c.load_dynamic,
+                    target == TARGET_LINUX_ARM64,
+                    "trusty-search {target} {glibc:?}"
+                );
+            }
+        }
+    }
+
+    /// Why (#13712): routing a crate to an AL2023 asset release.yml never builds
+    /// 404s the install (the #5067 failure, reversed), and a wrong package
+    /// qualifier on the feature fails the build.
+    /// What: for each crate #13712 added to [`ORT_CRATES`], its release.yml
+    /// block sets `AL2023_VARIANT="true"` and exactly its expected
+    /// `AL2023_FEATURES` value.
+    /// Test: This is the test.
+    #[test]
+    fn release_yml_builds_al2023_for_added_ort_crates() {
+        use crate::download::summarizer_release_tests::ReleaseBlock;
+        let yml = workflow("release.yml");
+        // #13712: exact per crate; the summarizer build selects two packages.
+        for (krate, features) in [
+            ("trusty-memory", "load-dynamic"),
+            ("trusty-summarizer", "trusty-summarizer/load-dynamic"),
+        ] {
+            assert!(ORT_CRATES.contains(&krate), "{krate}");
+            let block = ReleaseBlock::of(&yml, krate);
+            assert_eq!(block.value("AL2023_VARIANT"), "true", "{krate}");
+            assert_eq!(block.value("AL2023_NO_DEFAULT"), "false", "{krate}");
+            assert_eq!(block.value("AL2023_FEATURES"), features, "{krate}");
+        }
+    }
+
+    /// Why (#13712): release.yml fails a standard Linux leg whose binary needs a
+    /// glibc above `NATIVE_GLIBC_FLOOR`; if that floor drifts above the one the
+    /// selector routes on, a host between the two gets a binary it cannot run.
+    /// What: reads `NATIVE_GLIBC_FLOOR` from release.yml and asserts it equals
+    /// [`NATIVE_LINUX_GLIBC_FLOOR`].
+    /// Test: This is the test.
+    #[test]
+    fn release_workflow_native_glibc_floor_matches_selector() {
+        let wf = workflow("release.yml");
+        let floor = wf
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("NATIVE_GLIBC_FLOOR="))
+            .map(|v| v.trim_matches('"').to_owned())
+            .expect("release.yml sets NATIVE_GLIBC_FLOOR");
+        let (major, minor) = NATIVE_LINUX_GLIBC_FLOOR;
+        assert_eq!(floor, format!("{major}.{minor}"));
     }
 
     /// Why: The runtime note must be actionable — it must name ORT_DYLIB_PATH and

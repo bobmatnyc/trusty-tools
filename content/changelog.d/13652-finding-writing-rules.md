@@ -1,2 +1,0 @@
-Changed
-- The trusty-review reviewer prompts (stock and coverage-gating) gain a "Writing findings" block: one issue per finding at one cited line; backticks in `body` and `consequence` hold only code copied verbatim from the cited file; fix code goes in `suggested_replacement` or plain words, never in backticks; a finding that rests on a stated rule names it in plain words ([#13652](https://github.com/bobmatnyc/trusty-tools/issues/13652)).

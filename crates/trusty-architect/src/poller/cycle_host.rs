@@ -393,21 +393,54 @@ pub(super) fn host_off_alert<T: Tmux + ?Sized>(
     ))
 }
 
-/// The `script_clocks` alert and log line of a cycle whose clock file could
-/// not be written: its timed scripts did not start, or a failed start stays
-/// recorded (#12301).
+/// The `script_clocks` alerts for the failing set.
+///
+/// What: `write`, with a log line, when the clock file could not be written:
+/// the timed scripts did not start, or a failed start stays recorded (#12301).
+/// `start:<script>` for each timed script whose last three or more starts
+/// failed (#13834); each failed start is already a log line.
+/// `exit:<script>`, `silent:<script>` and `stale:runtime selftest` for runs
+/// that started and then failed, gave no result, or left the selftest's state
+/// unchanged (#13847). `selftest:not-configured` while the self-test has no
+/// usable canary root and is not switched off (#13850).
 ///
 /// Test: `unwritable_clocks_start_no_timed_script_and_alert`,
-/// `an_unsaved_release_raises_the_write_alert`.
+/// `an_unusable_canary_root_is_an_open_alert_until_it_is_fixed`,
+/// `an_unsaved_release_raises_the_write_alert`,
+/// `a_third_failed_start_alerts_until_the_script_starts`,
+/// `the_loop_alerts_on_the_third_failed_start`,
+/// `a_missing_script_alerts_once_and_a_good_run_clears_it`.
 pub(super) fn script_clocks_alert<T: Tmux + ?Sized>(
     s: &Sensors<'_, T>,
     now: f64,
     log: &mut Vec<String>,
-) -> Option<Alert> {
-    let detail = s.steps?.clock_fault()?;
-    log.push(format!("script clocks ERROR {detail}"));
+) -> Vec<Alert> {
+    let Some(steps) = s.steps else {
+        return Vec::new();
+    };
     let sup = &s.config.supervisor;
-    Some(alert("script_clocks", "write", &detail, sup, "", now))
+    let mut found = Vec::new();
+    if let Some(detail) = steps.clock_fault() {
+        log.push(format!("script clocks ERROR {detail}"));
+        found.push(alert("script_clocks", "write", &detail, sup, "", now));
+    }
+    // #13834: a timed script that cannot start is dead without this.
+    for name in steps.not_starting() {
+        let fp = format!("start:{name}");
+        let detail = format!("{name} did not start three times in a row; see poll.log");
+        found.push(alert("script_clocks", &fp, &detail, sup, "", now));
+    }
+    // #13847: one that starts and then fails is as dead.
+    for (fp, detail) in steps.run_faults() {
+        found.push(alert("script_clocks", &fp, &detail, sup, "", now));
+    }
+    // #13850: a self-test that cannot start is off without a word.
+    if let Some(why) = steps.selftest_unconfigured() {
+        let detail = format!("the runtime selftest does not start: {why}");
+        let fp = "selftest:not-configured";
+        found.push(alert("script_clocks", fp, &detail, sup, "", now));
+    }
+    found
 }
 
 /// `tailscale_alerts(state, now, dry_run)`: a dry run reads the status only.

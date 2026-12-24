@@ -75,8 +75,8 @@
 #   --provider-key KEY (#12707, off by default): ONE provider key for a live
 #   turn against a real model. tcode's default route is OpenRouter, so the
 #   variable is OPENROUTER_API_KEY and it is the only one forwarded. KEY is a
-#   key name of the caller's project vault, `<vault>/<key>`, or `secret://...`
-#   (same forms as sandbox_assistants_ask.sh). The launcher starts, from the
+#   key name of the caller's project vault, `<vault>/<key>`, or `secret://...`.
+#   The launcher starts, from the
 #   caller's cwd (the checkout whose vault holds KEY) with the caller's env
 #   minus OPENROUTER_API_KEY:
 #     <tm> secrets exec --env OPENROUTER_API_KEY=KEY -- \
