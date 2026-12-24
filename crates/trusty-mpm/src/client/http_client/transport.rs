@@ -473,6 +473,7 @@ impl DaemonClient {
             http: config::default_client(),
             home: None,
             claude_config_dir: None,
+            sandbox_scope: None,
             socket: Some(socket),
             base_url_pinned: false,
         }
