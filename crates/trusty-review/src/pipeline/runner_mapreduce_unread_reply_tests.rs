@@ -12,6 +12,10 @@
 use super::*;
 use crate::models::VerdictStatus;
 
+// #14133: what the webhook drain does with such a review.
+#[path = "runner_mapreduce_drain_tests.rs"]
+mod drain;
+
 /// A clean per-file reply.
 const CLEAN: &str = r#"{"verdict":"APPROVE","summary":"ok","findings":[]}"#;
 

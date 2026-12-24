@@ -366,7 +366,9 @@ async fn drain_index_seen(
             if let Ok(mut slot) = sink.lock() {
                 *slot = Some(config.search_index.clone());
             }
-            ReviewResult::new("o", "r", 42, "PR #42", "")
+            let mut reviewed = ReviewResult::new("o", "r", 42, "PR #42", "");
+            reviewed.verdict = crate::models::Verdict::Approve;
+            reviewed
         },
     )
     .await;

@@ -72,8 +72,8 @@ async fn run(diff: &str, llm: Arc<dyn LlmProvider>) -> crate::models::ReviewResu
     run_review(&ReviewConfig::load(None), input(source), deps(llm)).await
 }
 
-/// Whether the webhook drain accepts a review that ended as `result`; `false`
-/// keeps the delivery for a retry.
+/// Whether the webhook drain, posting live, accepts a review that ended as
+/// `result`; `false` keeps the delivery for a retry.
 async fn drain_accepts(result: &crate::models::ReviewResult) -> bool {
     use crate::pipeline::pr_index::tests::{Registry, startup_config, two_repo_registry};
     let deps = ReviewDeps {
@@ -88,8 +88,10 @@ async fn drain_accepts(result: &crate::models::ReviewResult) -> bool {
         requested_reviewer: None,
     };
     let result = result.clone();
+    let mut base = startup_config(None);
+    base.dry_run = false;
     crate::webhook_drain::review_target_with(
-        &startup_config(None),
+        &base,
         deps,
         &target,
         move |_config, _input, _deps| async move { result },
