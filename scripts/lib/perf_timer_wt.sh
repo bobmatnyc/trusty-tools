@@ -131,6 +131,10 @@ run_wt_refresh() {
 		[ "$wt_verdict" = failed ] || wt_verdict=warn
 		why="dirt check rc=$dirt_rc: $wt_dirt $why"
 	fi
+	case "$dirt_rc" in
+	5) alert_state dirty-checkout bad "timer checkout has local changes: $wt_dirt" ;;
+	0) alert_state dirty-checkout good "no timer checkout has local changes" ;;
+	esac
 	[ "$dirt_rc" = 0 ] || log warn "timer-checkout: dirt check rc=$dirt_rc: $wt_dirt"
 	write_status timer-checkout "$wt_verdict" "$why" timer-wt
 }

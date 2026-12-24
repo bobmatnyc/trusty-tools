@@ -30,6 +30,10 @@ if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 # ---- self-test (temp dir; runs no routine, no sampler) -------------------------
 selftest() {
 	fails=0
+	# Nothing here may reach the real inbox, whatever the caller's environment.
+	export ARCHITECT_INBOX_BIN=/nonexistent/inbox ARCHITECT_INBOX_DIR=/nonexistent
+	INBOX_BIN=/nonexistent/inbox
+	INBOX_DIR=/nonexistent
 	check() { # $1 name, rest: command that must succeed
 		name="$1"
 		shift
@@ -622,6 +626,8 @@ SAMPEOF
 	check "wt dirty: alert again the next day" test "$(grep -c "timer-checkout --verdict alert" "$bb/rec.txt")" = 2
 	check "wt dirty: a dirty checkout in use is replaced" active_is b "$sha_b"
 	wt_run --dry-run-wt 2033-05-20
+	check "wt dirty: one alert is queued for three dirty days" \
+		test "$(jq -r .id "$bb/perf/timer-state/health/alerts-due.jsonl" 2>/dev/null)" = timer-dirty-checkout-1
 	check "wt dirty: no dirty checkout is changed or removed" test "$(cat "$bb/wt/scripts/x")$(cat "$dirty2/scripts/x")" = minemine
 
 	# Fake drift script: records cwd, its own path and the --baseline argument.
@@ -701,6 +707,7 @@ PYSTUB
 		now_epoch() { date -u +%s; }
 		run_health() { echo health >>"$tick_log"; }
 		check_stale() { echo stale >>"$tick_log"; }
+		deliver_alerts() { echo deliver >>"$tick_log"; }
 		run_r1() { echo r1 >>"$tick_log"; }
 		run_r2() { echo r2 >>"$tick_log"; }
 		run_r3() { echo r3-start >>"$tick_log"; sleep 7; echo r3-end >>"$tick_log"; }
@@ -710,7 +717,7 @@ PYSTUB
 	tick_log="$STATE/tick.log"
 	(tick_probe)
 	check "tick: overdue check, health and R1 run before the long routines" \
-		test "$(head -n 5 "$tick_log" 2>/dev/null | tr '\n' ' ')" = "stale health r1 r2 r3-start "
+		test "$(head -n 6 "$tick_log" 2>/dev/null | tr '\n' ' ')" = "stale health deliver r1 r2 r3-start "
 	n="$(sed -n '/r3-start/,/r3-end/p' "$tick_log" 2>/dev/null | grep -c health)"
 	check "tick: health repeats while R3 runs ($n times in 7 s at a 2 s period)" test "$n" -ge 2
 	n="$(wc -l <"$tick_log")"
@@ -750,6 +757,87 @@ PYSTUB
 	write_status drift-daily warn x timer-selftest >/dev/null
 	check_stale >/dev/null
 	check "overdue: a new result clears it" test "$(tail -n 1 "$bb/rec.txt" | grep -c "stale-results --verdict ok")" = 1
+
+	# #14231: delivery to the Architect inbox, with a fake command that appends
+	# its arguments to the inbox file as the real one appends its message.
+	due="perf/timer-state/health/alerts-due.jsonl"
+	inbox_setup() { # $1 case, $2 health script body; sets bb, a fake inbox and command
+		hc_setup "$1" "$2"
+		mkdir -p "$bb/inbox"
+		cat >"$bb/inbox-cmd" <<INBOXEOF
+#!/bin/sh
+echo "\$*" >>"$bb/calls"
+rc=0
+[ -f "$bb/inbox-rc" ] && rc="\$(cat "$bb/inbox-rc")"
+[ "\$rc" = 0 ] || { echo "append failed" >&2; exit "\$rc"; }
+echo "\$*" >>"\$ARCHITECT_INBOX_DIR/pm-messages.jsonl"
+echo "queued-local abc"
+if [ -e "$bb/kill-after" ]; then kill -KILL "\$PPID"; fi
+INBOXEOF
+		chmod +x "$bb/inbox-cmd"
+	}
+	inbox_run() { # rest: environment for one health tick
+		env PERF_DIR="$bb/perf" PERF_WT="$bb/wt" PERF_REPO_ROOT="$bb" STATUS_WRITER="$bb/rec.sh" \
+			ARCHITECT_INBOX_BIN="$bb/inbox-cmd" ARCHITECT_INBOX_DIR="$bb/inbox" "$@" "$sut4" --dry-run-health 2>/dev/null
+	}
+	# shellcheck disable=SC2329 # called through check()
+	calls_are() { [ "$(cat "$bb/calls" 2>/dev/null | wc -l | tr -d ' ')" = "$1" ]; }
+
+	inbox_setup in-once ""
+	inbox_run
+	inbox_run
+	check "inbox: a missing health script is one blocker in two ticks" test "$(cat "$bb/calls" 2>/dev/null)" = \
+		"notify --kind blocker --session tm-performance-monitoring perf-monitoring bad: health checks did not run: the script is missing from the timer checkout [timer-health-run-1]"
+	printf 'import sys\nsys.exit(0)\n' >"$bb/wt/scripts/perf_health_checks.py"
+	inbox_run
+	inbox_run
+	check "inbox: the recovery is one fyi" test "$(tail -n +2 "$bb/calls")" = \
+		"notify --kind fyi --session tm-performance-monitoring perf-monitoring recovered: health checks run again [timer-health-run-2]"
+	echo '{"id":"hc-7","ts":"t","check":"search-exact","change":"bad","text":"two\nlines"}' >>"$bb/$due"
+	inbox_run
+	inbox_run
+	check "inbox: a line from the health checks is sent once, on one line" \
+		test "$(tail -n +3 "$bb/calls")" = "notify --kind blocker --session tm-performance-monitoring perf-monitoring bad: two lines [hc-7]"
+
+	inbox_setup in-retry ""
+	echo 2 >"$bb/inbox-rc"
+	inbox_run
+	check "inbox: a refused send is failed in the status" rec_has "alert-delivery --verdict failed --reason rc=20 send failed: exit 2 append failed; 0 sent, 1 due"
+	rm -f "$bb/inbox-rc"
+	inbox_run
+	inbox_run
+	check "inbox: it is retried on the next tick and then not again" calls_are 2
+	check "inbox: delivery is ok afterwards" rec_has "alert-delivery --verdict ok --reason 1 sent, 0 due"
+
+	inbox_setup in-kill ""
+	touch "$bb/kill-after"
+	inbox_run
+	check "inbox kill: killed after the send, before the record" \
+		test "$(tail -n 1 "$bb/perf/timer-state/health/alerts-sent.jsonl" | jq -r .state)" = sending
+	rm -f "$bb/kill-after"
+	inbox_run
+	check "inbox kill: it is not sent again" calls_are 1
+
+	inbox_setup in-config ""
+	inbox_run ARCHITECT_INBOX_DIR=
+	check "inbox: no location is a failure in the status" rec_has "alert-delivery --verdict failed --reason rc=20 inbox location missing"
+	echo "$bb/inbox" >"$bb/perf/architect-inbox-dir"
+	inbox_run ARCHITECT_INBOX_DIR=
+	check "inbox: the location file is used" calls_are 1
+	inbox_run ARCHITECT_INBOX_BIN= R3_BIN_DIR="$bb"
+	check "inbox: no command is a failure in the status" rec_has "alert-delivery --verdict failed --reason rc=20 inbox command missing"
+
+	# The timer's own changes of state, each once.
+	drift_due() { jq -r '"\(.check) \(.change)"' "$bb/$due" 2>/dev/null | tr '\n' ';'; }
+	drift_case in-drift 0.47 0.5 2
+	r2b_run "$idle_p" 04 2033-05-19
+	drift_stub "$bb/stub.sh" "$bb/ran" '{"metrics":{"search:as-called":{"recall10":0.87,"degraded_share":0.5}}}' 2
+	r2b_run "$idle_p" 04 2033-05-20
+	check "alerts: recall and degraded queue once, recall recovers alone" \
+		test "$(drift_due)" = "drift-recall bad;drift-degraded bad;drift-recall recovered;"
+	check "alerts: overdue results queued bad and recovered" \
+		test "$(jq -r '"\(.check) \(.change)"' "$STATE/health/alerts-due.jsonl" | tr '\n' ';')" = \
+		"stale-health-checks bad;stale-health-checks recovered;stale-drift-daily bad;stale-drift-daily recovered;"
 
 	# PERF_REPO_ROOT wins over the walk up from the script (#12742): the
 	# state dir is created under it before the usage check rejects the mode.

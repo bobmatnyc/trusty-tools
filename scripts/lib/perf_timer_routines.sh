@@ -195,8 +195,16 @@ run_r2b() {
 	if [ "$r2b_rc" = 0 ] || [ "$r2b_rc" = 2 ]; then
 		if ! r2b_bad="$(drift_limits "$PERF/drift-daily/runs.jsonl" "$r2b_rows")"; then
 			r2b_rc="$r2b_rc without a readable result row"
-		elif [ -n "$r2b_bad" ]; then
-			r2b_rc="limit (exit $r2b_rc)"
+		else
+			case "$r2b_bad" in
+			*recall@10*) alert_state drift-recall bad "daily drift run: $r2b_bad" ;;
+			*) alert_state drift-recall good "daily drift run: search recall@10 is 0.70 or more" ;;
+			esac
+			case "$r2b_bad" in
+			*degraded*) alert_state drift-degraded bad "daily drift run: $r2b_bad" ;;
+			*) alert_state drift-degraded good "daily drift run: degraded answers are 10% or less" ;;
+			esac
+			[ -z "$r2b_bad" ] || r2b_rc="limit (exit $r2b_rc)"
 		fi
 	fi
 	case "$r2b_rc" in

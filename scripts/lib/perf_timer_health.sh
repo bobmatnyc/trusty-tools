@@ -1,9 +1,11 @@
 # shellcheck shell=bash
 #
 # perf_timer_health.sh - the tick checks: overdue results, the Memory and
-# Search health checks, and R1; and their repeat during a long tick (#14231)
+# Search health checks, and R1; their repeat during a long tick; and the
+# delivery of alerts to the Architect inbox (#14231)
 #
-# What: check_stale, run_health, tick_checks, ticker_start, ticker_stop.
+# What: alert_state, deliver_alerts, check_stale, run_health, tick_checks,
+#   ticker_start, ticker_stop.
 #   launchd never starts a second instance of a running job, so while R2, R2b
 #   or R3 runs there is no other tick. The ticker, a background subshell of
 #   the running tick, repeats the tick checks every TICK_S meanwhile.
@@ -11,6 +13,46 @@
 #   relies on that block's variables (PERF, STATE, LOCK, limits) and on
 #   log() and the clock functions defined there.
 # Test: `perf_timer_selftest.sh`
+
+# alert_state CHECK bad|good TEXT: on a change of state only, append one line
+# to health/alerts-due.jsonl, the file the health checks use too.
+# timer-state/alert-<check> holds "<state> <n>"; n makes the id, so a kill
+# between the append and the state write repeats an id, which is sent once.
+alert_state() {
+	read -r a_old a_n 2>/dev/null <"$STATE/alert-$1" || { a_old=good; a_n=0; }
+	[ "$a_old" != "$2" ] || return 0
+	a_n=$((a_n + 1))
+	a_change=bad
+	[ "$2" = bad ] || a_change=recovered
+	a_due="$STATE/health/alerts-due.jsonl"
+	mkdir -p "$STATE/health"
+	a_line="$(jq -cn --arg id "timer-$1-$a_n" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg check "$1" \
+		--arg change "$a_change" --arg text "$3" '{id: $id, ts: $ts, check: $check, change: $change, text: $text}')"
+	# A line cut by a kill is closed first, so it cannot swallow this one.
+	if [ -s "$a_due" ] && [ -n "$(tail -c 1 "$a_due")" ]; then echo >>"$a_due"; fi
+	if [ -n "$a_line" ] && printf '%s\n' "$a_line" >>"$a_due"; then
+		echo "$2 $a_n" >"$STATE/alert-$1.tmp" && mv -f "$STATE/alert-$1.tmp" "$STATE/alert-$1"
+	else
+		log error "alert $1 $a_change not queued; retried at the next check"
+	fi
+}
+
+# Send what is due. INBOX_DIR and INBOX_BIN: see perf_timer.sh's header.
+deliver_alerts() {
+	mkdir -p "$STATE/health"
+	inbox="$INBOX_DIR"
+	[ -n "$inbox" ] || inbox="$(head -n 1 "$PERF/architect-inbox-dir" 2>/dev/null)"
+	d_out="$(bounded_run "$DELIVER_LIMIT_S" python3 -I "$HERE/perf_alert_deliver.py" \
+		--state-dir "$STATE/health" --bin "$INBOX_BIN" --inbox "$inbox")"
+	d_rc=$?
+	d_out="$(printf '%s\n' "$d_out" | tail -n 1)"
+	case "$d_rc" in
+	0) write_status alert-delivery ok "$d_out" timer-alerts ;;
+	10) write_status alert-delivery warn "$d_out" timer-alerts ;;
+	*) log error "alert delivery rc=$d_rc: $d_out"
+		write_status alert-delivery failed "rc=$d_rc $d_out" timer-alerts ;;
+	esac
+}
 
 # One `stale-results` status: alert, naming each routine whose last result
 # (write_status: ok, warn or alert; a skipped or failed run is not a result)
@@ -31,7 +73,11 @@ check_stale() {
 			continue
 		fi
 		s_age=$((s_now - s_last))
-		[ "$s_age" -gt "$s_max" ] || continue
+		if [ "$s_age" -le "$s_max" ]; then
+			alert_state "stale-$s_tool" good "$s_tool has a new result"
+			continue
+		fi
+		alert_state "stale-$s_tool" bad "$s_tool: no result for $((s_age / 60)) min (limit $((s_max / 60)))"
 		late="$late $s_tool: no result for $((s_age / 60)) min (limit $((s_max / 60)));"
 		if [ "$s_tool" = drift-daily ] && [ -s "$STATE/r2b-busy" ]; then
 			late="$late last busy reason:$(sed -n 2p "$STATE/r2b-busy")"
@@ -53,6 +99,7 @@ run_health() {
 	if [ ! -f "$h_script" ]; then
 		log error "health checks not run: missing $h_script"
 		write_status health-checks failed "missing: $h_script" timer-health
+		alert_state health-run bad "health checks did not run: the script is missing from the timer checkout"
 		return 0
 	fi
 	mkdir -p "$STATE/health"
@@ -68,11 +115,16 @@ run_health() {
 	124) write_status health-checks failed "exceeded the ${HEALTH_LIMIT_S}s limit; terminated" timer-health ;;
 	*) write_status health-checks failed "rc=$h_rc $h_sum" timer-health ;;
 	esac
+	case "$h_rc" in
+	0 | 10 | 11) alert_state health-run good "health checks run again" ;;
+	*) alert_state health-run bad "health checks failed: rc=$h_rc $h_sum" ;;
+	esac
 }
 
 tick_checks() {
 	check_stale
 	run_health
+	deliver_alerts
 	run_r1
 }
 

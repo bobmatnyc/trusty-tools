@@ -281,17 +281,22 @@ WT_BASE="${PERF_WT:-$REPO/.trusty-mpm/perf/timer-checkout}"
 WT_SETS="${WT_BASE}s"
 WT_REFRESH_S=600 # a fetch took 33 s and one status of 16,000 files 18 s on a calm host
 WT_DIRTY_S=300
+R3_BIN_DIR="${R3_BIN_DIR:-$HOME/.cargo/bin}"
 # Tick checks (#14231).
 TICK_S="${TICK_S:-900}"                     # the plist's StartInterval; ticker period
 HEALTH_LIMIT_S="${HEALTH_LIMIT_S:-180}"     # the script bounds itself at 120
 HEALTH_DATA="${HEALTH_DATA:-testdata/perf-health/checks.json}" # inside the timer checkout
+# Alert delivery (#14231). A dry run never falls back to the real command.
+INBOX_DIR="${ARCHITECT_INBOX_DIR:-}" # else the first line of $PERF/architect-inbox-dir
+INBOX_BIN="${ARCHITECT_INBOX_BIN:-}"
+[ -n "$INBOX_BIN" ] || [ -n "$MODE" ] || INBOX_BIN="$R3_BIN_DIR/trusty-architect-inbox"
+DELIVER_LIMIT_S=120
 STALE_TICK_S=3600
 STALE_DAILY_S=129600 # 36 h
-R3_BIN_DIR="${R3_BIN_DIR:-$HOME/.cargo/bin}"
 R3_INT_GRACE_S="${R3_INT_GRACE_S:-10}" # SIGINT-to-TERM (Python finally blocks)
 R3_GRACE_S="${R3_GRACE_S:-10}"         # TERM-to-KILL; INT+TERM+5 s fits ExitTimeOut (30)
 R3_PGID_FILE="$STATE/r3.pgid"
-LOCK_MAX_AGE_S=$((2 * R1_LIMIT_S + 2 * HEALTH_LIMIT_S + 2 * R2_LIMIT_S + R2B_LIMIT_S + R3_LIMIT_S + WT_REFRESH_S + WT_DIRTY_S + 900)) # 9660
+LOCK_MAX_AGE_S=$((2 * R1_LIMIT_S + 2 * HEALTH_LIMIT_S + 3 * DELIVER_LIMIT_S + 2 * R2_LIMIT_S + R2B_LIMIT_S + R3_LIMIT_S + WT_REFRESH_S + WT_DIRTY_S + 900)) # 10020
 LOG_MAX_BYTES="${LOG_MAX_BYTES:-1048576}"
 LOG_KEEP_LINES="${LOG_KEEP_LINES:-2000}"
 LAUNCHD_LOG_MAX_BYTES=65536
@@ -349,6 +354,7 @@ tick_body() {
 	if r2b_due; then run_r2b; fi
 	if r3_due; then run_r3; fi
 	ticker_stop
+	deliver_alerts # what the daily work found
 }
 
 # ---- main ---------------------------------------------------------------------
@@ -400,6 +406,7 @@ if [ "$MODE" = "--dry-run-health" ]; then # overdue check and health checks, no 
 	log info "dry-run-health start (worktree $TIMER_CHECKOUT)"
 	check_stale
 	run_health
+	deliver_alerts
 	log info "dry-run-health end"
 	exit 0
 fi

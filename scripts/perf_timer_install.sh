@@ -49,7 +49,7 @@ DEST="${DEST:-$REPO/.trusty-mpm/perf/timer-bin}"
 case "$DEST" in /*) ;; *) DEST="$PWD/$DEST" ;; esac
 
 SHA="$(git -C "$SRC" rev-parse HEAD)"
-FILES="perf_timer.sh perf_timer_selftest.sh perf_proc_mem_sample.py
+FILES="perf_timer.sh perf_timer_selftest.sh perf_proc_mem_sample.py perf_alert_deliver.py
 lib/perf_timer_gate.sh lib/perf_timer_status.sh lib/perf_timer_wt.sh lib/perf_timer_routines.sh
 lib/perf_timer_health.sh"
 
