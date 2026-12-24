@@ -31,7 +31,8 @@ use crate::server::AppState;
 pub const MAX_PLAN_BODY_BYTES: usize = 64 * 1024;
 
 /// The instance and the assistants root, once the id is valid and listed.
-async fn listed_instance(
+// #14063: also the config routes' instance check.
+pub(super) async fn listed_instance(
     state: &AppState,
     raw_id: &str,
 ) -> Result<(InstanceId, PathBuf), Response> {

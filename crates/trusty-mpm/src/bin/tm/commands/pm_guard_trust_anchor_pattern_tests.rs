@@ -229,6 +229,28 @@ fn a_loop_over_positional_arguments_is_an_opaque_value_13033() {
     assert_allowed_13033(&fx, &loop_over_13033(&fx, "\"$1\" \"${2}\""));
 }
 
+/// Every loop form gives an agent the verdict it gives a PM.
+#[test]
+fn a_loop_over_arguments_is_judged_alike_for_an_agent_13033() {
+    let fx = fixture();
+    let agent = HookEnv {
+        sub_agent: true,
+        ..pm_env(&fx)
+    };
+    let judge = |command: &str| {
+        let payload = payload(&fx, "Bash", json!({ "command": command }));
+        evaluate(&payload, &agent, MpmConfig::default)
+    };
+    for words in ["\"$@\"", "\"${@}\"", "$*", "\"$1\" \"${2}\""] {
+        let command = loop_over_13033(&fx, words);
+        assert_eq!(judge(&command), None, "{command}");
+        for name in ["settings.json", "config.toml"] {
+            let anchor = command.replace("\"$t/$f\"", &format!("\"$t/$f/{name}\""));
+            assert!(judge(&anchor).is_some(), "allowed: {anchor}");
+        }
+    }
+}
+
 /// #13033: an anchor write behind a `${V:?}`, a default, a `$@` loop or
 /// `${HOME:?}` stays refused.
 #[test]

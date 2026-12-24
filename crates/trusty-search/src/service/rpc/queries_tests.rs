@@ -690,3 +690,42 @@ async fn search_semantic_refuses_a_vector_blocked_index() {
     let rows = hybrid["results"].as_array().expect("results array");
     assert!(!rows.is_empty(), "{hybrid}");
 }
+
+/// Why: #13424 — a semantic query pinned to a `lexical_only` index told the
+/// caller to retry, and its semantic stage never becomes ready.
+/// What: re-registers the planted index as `lexical_only` with the semantic
+/// stage `Skipped`; the socket answers the permanent code with the core's
+/// whole body. With the stage `InProgress` it answers the retryable code.
+/// Test: this function IS the test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn search_semantic_on_a_lexical_only_index_is_permanent_over_the_socket() {
+    use crate::core::registry::StageStatus;
+    use crate::service::rpc::error::CODE_UNAVAILABLE_PERMANENT;
+
+    let (state, rpc) = fixture().await;
+    let planted = state.registry.get(&IndexId::new(INDEX)).expect("planted");
+    let mut handle = IndexHandle::bare(
+        IndexId::new(INDEX),
+        Arc::clone(&planted.indexer),
+        planted.root_path.clone(),
+    );
+    handle.lexical_only = true;
+    let handle = state.registry.register(handle);
+    let semantic = serde_json::json!({ "text": TERM, "stage": "semantic" });
+    let request = serde_json::json!({ "index_id": INDEX, "body": semantic });
+
+    handle.stages.write().await.semantic.status = StageStatus::Skipped;
+    let (_, body) = search_report(&state, INDEX, params(semantic))
+        .await
+        .expect_err("a lexical_only index has no semantic lane");
+    let err = rpc_err(&rpc, queries::METHOD_QUERY, request.clone()).await;
+    assert_eq!(err.code, CODE_UNAVAILABLE_PERMANENT, "{err}");
+    assert_eq!(err.data.as_ref(), Some(&body), "{err}");
+    assert_eq!(body["reason"], "skipped_by_config", "{body}");
+    assert_eq!(body["retryable"], false, "{body}");
+
+    handle.stages.write().await.semantic.status = StageStatus::InProgress;
+    let err = rpc_err(&rpc, queries::METHOD_QUERY, request).await;
+    assert_eq!(err.code, CODE_UNAVAILABLE, "{err}");
+}

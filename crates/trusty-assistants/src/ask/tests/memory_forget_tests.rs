@@ -18,14 +18,15 @@ use super::memory_read_tests::{
 };
 use super::memory_write_tests::{home, rows};
 use super::{Scripted, empty_servers, text, tool_call};
-use crate::ask::memory_forget::{FORGOTTEN, NOT_CONFIRMED, NOT_FORGOTTEN, NOT_FOUND};
+use crate::ask::memory_forget::{FORGOTTEN, NOT_CONFIRMED, NOT_FORGOTTEN, NOT_FOUND, UNREADABLE};
 use crate::ask::memory_read::own_palace_of;
 use crate::ask::memory_write::TEST_SOCKET;
 use crate::ask::tool_fence::fenced_body;
 use crate::ask::{AskEngine, AskOrigin};
 use crate::assistants::AssistantHome;
+use crate::tools::assistant_memory::args::HIDE_RETIRED_SINCE;
 use crate::tools::assistant_memory::m47_tests::{
-    Drawers, failing_forget_daemon, slot_daemon, unaudited_daemon,
+    Drawers, Lists, failing_forget_daemon, listing_daemon, slot_daemon, unaudited_daemon,
 };
 
 /// The current marker and an older one, as in the live report.
@@ -929,4 +930,85 @@ async fn a_confirmed_correction_states_its_completion_once() {
     assert_eq!(answer, UPDATED, "one completion statement");
     assert!(!answer.contains(FORGOTTEN), "{answer}");
     assert_plain(&answer);
+}
+
+/// Two queued forgets of `ids` in one turn against `socket`; the notice above
+/// the pending line. The forget schema takes only `drawer_id` and refuses
+/// any other property, so the model has no way to ask for retired drawers.
+async fn ask_which(
+    tmp: &tempfile::TempDir,
+    home: &AssistantHome,
+    socket: &Path,
+    ids: &[String],
+) -> String {
+    let calls: Vec<_> = ids
+        .iter()
+        .map(|id| ("memory_forget", json!({"drawer_id": id})))
+        .collect();
+    let (_, answer) = ask(tmp, home, "Forget my test marker", socket, &calls).await;
+    above_pending(&answer).to_string()
+}
+
+/// Why: #13432 criterion 1 — the forget labels list hides retired drawers on
+/// its own; the model's forget call cannot change that.
+#[tokio::test]
+async fn forget_labels_hide_retired_whatever_the_model_asks() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let lists = Lists::default();
+    let daemon = listing_daemon(drawers.clone(), lists.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
+
+    let notice = ask_which(&tmp, &a, daemon.socket(), &ids).await;
+
+    let hide = lists.hide_retired();
+    assert!(!hide.is_empty(), "no labels list: {notice}");
+    assert!(hide.iter().all(|h| *h == json!(true)), "{hide:?}");
+    assert!(
+        notice.contains(CURRENT) && notice.contains(OLDER),
+        "{notice}"
+    );
+}
+
+/// Why: #13432 criterion 3 — a labels list whose reply lacks the
+/// `hide_retired` echo is a failed read: the owner is shown no memory text,
+/// only the existing unread wording, and the log names the trusty-memory
+/// version needed. Nothing is deleted.
+#[tokio::test]
+async fn forget_labels_without_the_daemon_echo_show_no_memory() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "izzie");
+    let own = own_palace_of(&a).expect("own palace");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let lists = Lists {
+        no_echo: true,
+        ..Lists::default()
+    };
+    let daemon = listing_daemon(drawers.clone(), lists.clone()).await;
+    let ids = store(&tmp, &a, daemon.socket(), &drawers, &[CURRENT, OLDER]).await;
+
+    let (capture, _guard, _second) = capture_logs();
+    let notice = ask_which(&tmp, &a, daemon.socket(), &ids).await;
+    let out = capture.contents();
+
+    assert!(!lists.hide_retired().is_empty(), "no labels list: {notice}");
+    assert!(
+        !notice.contains(CURRENT) && !notice.contains(OLDER),
+        "{notice}"
+    );
+    assert_eq!(notice.matches(UNREADABLE).count(), 2, "{notice}");
+    assert!(notice.contains("Which one did you mean?"), "{notice}");
+    assert_plain(&notice);
+    let needed = format!("trusty-memory {HIDE_RETIRED_SINCE}");
+    assert!(
+        out.lines()
+            .any(|l| l.contains("ask: memory forget labels unread") && l.contains(&needed)),
+        "`{needed}` not logged: {out}"
+    );
+    assert_eq!(
+        rows(&drawers),
+        vec![(own.clone(), CURRENT.into()), (own, OLDER.into())],
+        "nothing is deleted"
+    );
 }

@@ -50,6 +50,7 @@ pub mod mcp_tools;
 pub mod mcp_upload;
 pub mod native_host;
 pub mod pages;
+mod pages_args;
 pub mod pages_capture;
 mod pages_frames;
 // #13580: page_capture_network, its redaction pass and its capture file.
@@ -80,6 +81,8 @@ pub mod proof;
 pub mod pyjson;
 pub mod refusal;
 pub mod registry;
+// #13767: `serve` rotates its own launchd stderr log.
+pub mod stderr_rotation;
 pub mod vault;
 pub mod wire;
 

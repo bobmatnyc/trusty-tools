@@ -20,13 +20,14 @@ use super::memory_read_tests::{
 };
 use super::{Scripted, empty_servers, text, tool_call, tool_names, unbound};
 use crate::ask::about_me::AboutTurn;
-use crate::ask::memory_read::{MEMORY_UNAVAILABLE, own_palace_in, own_palace_of};
+use crate::ask::memory_read::{MEMORY_UNAVAILABLE, READ_FAILED, own_palace_in, own_palace_of};
 use crate::ask::memory_write::{MEMORY_WRITE_TOOLS, TEST_SOCKET, write_palace_in};
 use crate::ask::tool_fence::fenced_body;
 use crate::ask::tools::build_registry_bound;
 use crate::ask::{AskEngine, AskOrigin, Origin, ThreadRef};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
-use crate::tools::assistant_memory::m47_tests::{Drawers, slot_daemon};
+use crate::tools::assistant_memory::args::HIDE_RETIRED_SINCE;
+use crate::tools::assistant_memory::m47_tests::{Drawers, Lists, listing_daemon, slot_daemon};
 
 /// The slot both corrections write.
 const SLOT: &str = "person:daughter/name";
@@ -880,4 +881,130 @@ async fn an_ask_in_a_new_thread_recalls_from_the_palace_not_the_turn_log() {
         results[0].contains(TOKEN),
         "the memory read did not return the palace's fact: {results:?}"
     );
+}
+
+/// Why: #13432 criterion 1 — the owner list tool always asks the daemon to
+/// hide retired drawers, even when the model asks to see them. The model's
+/// `hide_retired: false` is refused by the strict list schema before any
+/// call reaches the daemon; the list that does reach it asks to hide.
+#[tokio::test]
+async fn an_owner_list_hides_retired_whatever_the_model_asks() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let lists = Lists::default();
+    let daemon = listing_daemon(drawers.clone(), lists.clone()).await;
+    let calls = [
+        ("memory_remember", json!({"text": "Parking spot is B12"})),
+        ("memory_list", json!({"hide_retired": false})),
+        ("memory_list", json!({})),
+    ];
+
+    let (_, results) = ask(
+        &tmp,
+        &a,
+        Some(AskOrigin::Cli),
+        false,
+        daemon.socket(),
+        &calls,
+    )
+    .await;
+
+    assert_eq!(results.len(), 3, "{results:?}");
+    assert!(
+        results[1].contains("unexpected property 'hide_retired'"),
+        "the strict list schema took the model's opt-out: {results:?}"
+    );
+    assert_eq!(lists.hide_retired(), vec![json!(true)], "{results:?}");
+    assert!(results[2].contains("Parking spot is B12"), "{results:?}");
+}
+
+/// Why: #13432 criterion 3 — a daemon older than `hide_retired` ignores it
+/// and lists retired drawers, so a list reply without the echo is a failed
+/// read: no drawer reaches the model, the lead is the plain read failure, and
+/// the log names the trusty-memory version needed.
+#[tokio::test]
+async fn an_owner_list_without_the_daemon_echo_shows_no_memory() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let own = own_palace_of(&a).expect("own palace");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let lists = Lists {
+        no_echo: true,
+        ..Lists::default()
+    };
+    let daemon = listing_daemon(drawers.clone(), lists.clone()).await;
+    let calls = [
+        ("memory_remember", json!({"text": "Parking spot is B12"})),
+        ("memory_list", json!({})),
+    ];
+
+    let ((_, results), flags, log) = with_error_log(ask(
+        &tmp,
+        &a,
+        Some(AskOrigin::Cli),
+        false,
+        daemon.socket(),
+        &calls,
+    ))
+    .await;
+
+    assert_eq!(results.len(), 2, "{results:?}");
+    assert_eq!(lists.hide_retired(), vec![json!(true)], "{results:?}");
+    let needed = format!("trusty-memory {HIDE_RETIRED_SINCE}");
+    let lead = assert_plain_error(&results[1], flags[1], &[own.as_str()], &needed);
+    assert_eq!(lead, READ_FAILED.to_lowercase(), "{results:?}");
+    assert!(
+        !results[1].contains("B12"),
+        "a drawer reached the model: {results:?}"
+    );
+    assert_logged(&log, &needed);
+}
+
+/// A daemon whose every call fails with `code` and `message` (#14052).
+async fn refusing_daemon(code: i64, message: String) -> crate::uds_mock::MockMemoryDaemon {
+    crate::uds_mock::spawn(move |_: &str, _: Value| {
+        let message = message.clone();
+        Box::pin(async move { Err(crate::uds_mock::RpcError::new(code, message)) })
+    })
+    .await
+}
+
+/// Why: #14052 criterion 1 — on an owner ask, `memory_list` of an own palace
+/// not yet created answered the read-failed lead; it now finds nothing saved,
+/// as the ask's MCP reads do (#13470). Fail-Open Check: another palace's
+/// absence and any other daemon error still lead with the read failure.
+#[tokio::test]
+async fn an_owner_list_of_an_own_palace_not_yet_created_finds_nothing_saved() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let a = home(&tmp, "home-a");
+    let own = own_palace_of(&a).expect("own palace");
+    let cases = [
+        (-32004, format!("palace not found: {own}"), true),
+        (-32004, format!("palace not found: {own}-archive"), false),
+        (-32004, "palace not found: home-b".to_string(), false),
+        (
+            -32603,
+            "internal error: the drawer store is locked".into(),
+            false,
+        ),
+    ];
+    for (code, message, empty) in cases {
+        let daemon = refusing_daemon(code, message.clone()).await;
+        let calls = [("memory_list", json!({}))];
+        let cli = Some(AskOrigin::Cli);
+        let ((_, results), flags) =
+            with_error_flags(ask(&tmp, &a, cli, false, daemon.socket(), &calls)).await;
+        assert_eq!(results.len(), 1, "{message}: {results:?}");
+        if empty {
+            assert!(!flags[0], "{message}: {results:?}");
+            assert!(
+                results[0].contains("Nothing is saved in memory yet"),
+                "{message}: {results:?}"
+            );
+        } else {
+            let lead = assert_plain_error(&results[0], flags[0], &[own.as_str()], &message);
+            assert_eq!(lead, READ_FAILED.to_lowercase(), "{message}");
+        }
+    }
 }

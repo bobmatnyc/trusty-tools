@@ -43,6 +43,7 @@ use crate::hooks::py::PyErr;
 use crate::hooks::{
     HookError, Outcome, dash_footer_stop, footer_cycle, ilio_start, ilio_stop, turn_record,
 };
+use crate::secondary::sender;
 
 /// The hook names the binary takes, one per ported script.
 pub const HOOKS: [&str; 4] = [
@@ -223,7 +224,9 @@ pub(crate) fn record_turn(stdin: &[u8], deps: &Deps, writes: Writes) -> Outcome 
         now: deps.clock.now_unix(),
         pane_session: deps.pane_session,
     };
-    turn_record::run(stdin, &ctx)
+    // #13875: the guard's request, if any, is live until the next prompt.
+    let guarded = sender::recorded(sender::LIVE, checkout, deps.env);
+    turn_record::run_guarded(stdin, guarded, &ctx)
 }
 
 fn stop(stdin: &[u8], checkout: &Path, deps: &Deps, writes: Writes) -> Outcome {
@@ -266,6 +269,8 @@ fn pending(stdin: &[u8], checkout: &Path, deps: &Deps, writes: Writes) -> Outcom
         now: deps.clock.now_unix(),
         owner_name: &name,
     };
+    // #13875: the guard's own prompt hook runs after this one.
+    let staged = sender::recorded(sender::STAGED, checkout, deps.env);
     // #12291 W3c-5: the live sources only behind the explicit knob.
     let (live, knob) = match (deps.env)(KNOB).as_deref() {
         Some("live") => (true, None),
@@ -288,12 +293,12 @@ fn pending(stdin: &[u8], checkout: &Path, deps: &Deps, writes: Writes) -> Outcom
             },
             owner: name.clone(),
         });
-        let mut out = pending_output::run(stdin, &src, &ctx);
+        let mut out = pending_output::run_guarded(stdin, staged, &src, &ctx);
         let notes = src.take_warnings();
         out.warning = join(out.warning, (!notes.is_empty()).then(|| notes.join("\n")));
         out
     } else {
-        pending_output::run(stdin, &NoSources, &ctx)
+        pending_output::run_guarded(stdin, staged, &NoSources, &ctx)
     };
     out.warning = join(join(join(warn, made), knob), out.warning);
     // `print(json.dumps(out))`: this script ends its line, the others do not.

@@ -177,7 +177,7 @@ fn own_temp_path(pattern: &str, session_id: Option<&str>) -> bool {
         path.is_absolute()
             && !path.components().any(|c| c == Component::ParentDir)
             && path.components().any(|c| c.as_os_str() == session)
-            && trusty_common::bin_resolve::is_under_system_temp(path)
+            && crate::commands::pm_guard_bash::io_islands::is_under_system_temp(path)
     })
 }
 

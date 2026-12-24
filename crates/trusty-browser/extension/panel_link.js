@@ -3,13 +3,13 @@
 //   worker, which owns that port, carries the panel's requests and the broker's replies; no new secret.
 // What: request() sends `{id, op, ...}` with a fresh `p-<n>` id and resolves with the response of that id;
 //   push() takes a `panel_reply` push (op, no id), stores it under KEY in the extension's local storage, then acks it.
-//   The worker is the one writer of KEY; the panel page reads it and re-renders on storage.onChanged. Message
-//   text is never logged.
+//   The worker is the one writer of KEY; the panel page reads it and re-renders on storage.onChanged, and asks the
+//   worker to save its selection (`selected`) and to clear a thread's `unread` (#13420). Message text is never logged.
 // Test: tests/js/architect_panel.test.mjs.
 globalThis.TrustyPanelLink = ({origin, storageReady, send, architect}) => {
   const KEY = "architect_panel", THREAD = /^[A-Za-z0-9._-]{1,64}$/, ERROR = /^[A-Za-z]{1,40}$/;
   const MAX_TEXT = 4000, REQUEST_MS = 10000, KEEP_MESSAGES = 500, KEEP_SEEN = 1000;
-  const PANEL_TYPES = ["panel_status", "panel_send", "panel_thread"];
+  const PANEL_TYPES = ["panel_status", "panel_send", "panel_thread", "panel_select", "panel_read"];
   const pending = new Map();
   let serial = 0;
   const random = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, "0")).join("");
@@ -69,8 +69,9 @@ globalThis.TrustyPanelLink = ({origin, storageReady, send, architect}) => {
 
   // Why: delivery is at-least-once and repeats on every reconnect until acked, so nothing may be lost or shown twice.
   // What: a well-formed reply is stored under its thread (made if unknown) unless its reply_id was seen; the owner
-  //   messages it answers turn `answered`. The ack goes out only after the write landed, for a repeat too; a
-  //   failed write sends no ack, so the broker pushes it again.
+  //   messages it answers turn `answered`, and the thread's `unread` names it until the panel has shown it. The ack
+  //   goes out only after the write landed, for a repeat too; a failed write sends no ack, so the broker pushes it
+  //   again.
   // Test: `a reply lands under its own thread and marks the message answered`, `a repeated reply_id is stored once
   //   and acked again`, `a reply is acked only after it is stored`, `a reply with no panel open is stored and acked`.
   async function reply(msg) {
@@ -85,6 +86,7 @@ globalThis.TrustyPanelLink = ({origin, storageReady, send, architect}) => {
       thread.messages.push({key:"r-" + data.seen.length + "-" + random(4), role:"architect", text:msg.text,
         task_id:msg.task_id, reply_id:msg.reply_id, at:Date.now()});
       trim(thread.messages, KEEP_MESSAGES);
+      thread.unread = msg.reply_id;
       data.seen.push(msg.reply_id);
       trim(data.seen, KEEP_SEEN);
     });
@@ -137,13 +139,30 @@ globalThis.TrustyPanelLink = ({origin, storageReady, send, architect}) => {
     return sent ? {ok:true, key, task_id:result.task_id} : {ok:false, key, error};
   }
 
+  // Why: a page write of KEY could overwrite a reply being stored, so view state goes through change() too (#13420).
+  // What: `panel_select` saves the open thread; `panel_read` clears `unread` only while it still names the reply the
+  //   page showed, so a later reply keeps its mark. State stored before #13420 has neither field: nothing is unread.
+  // Test: `the selected thread survives a panel reload`, `opening an unread thread clears its mark`,
+  //   `saving the selection and read marks never overwrites a reply stored at the same time`.
+  async function view(msg) {
+    const known = await change(data => {
+      const thread = data.threads.find(t => t.id === msg.thread);
+      if (!thread) return false;
+      if (msg.type === "panel_select") data.selected = thread.id;
+      else if (thread.unread === msg.reply_id) delete thread.unread;
+      return true;
+    });
+    return known ? {ok:true} : {ok:false, error:"UnknownThread"};
+  }
+
   async function answer(msg) {
     if (msg.type === "architect_group") {
       if (!Number.isInteger(msg.tab)) return {ok:false, error:"InvalidRequest"};
       await architect(msg.tab);
       return {ok:true};
     }
-    if (msg.type === "panel_thread") return {ok:true, thread:(await change(data => newThread(data))).id};
+    if (msg.type === "panel_thread") return {ok:true, thread:await change(data => data.selected = newThread(data).id)};
+    if (msg.type === "panel_select" || msg.type === "panel_read") return view(msg);
     if (msg.type === "panel_send") return sendText(msg);
     return {ok:true, state:stateOf(await request({op:"panel_status"}))};
   }

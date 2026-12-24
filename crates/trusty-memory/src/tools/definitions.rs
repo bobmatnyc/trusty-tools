@@ -288,7 +288,9 @@ pub fn tool_definitions_with(has_default: bool) -> Value {
                         "room":   {"type": "string", "description": "Filter by room type (Frontend, Backend, Testing, Planning, Documentation, Research, Configuration, Meetings, General, or custom)"},
                         "wing":   {"type": "string", "description": "ADR-0027: filter by wing (scope) id or label — every drawer in every room that wing owns. Mutually exclusive with `room` for now; passing both is an error rather than a silently-ignored filter. Errors if the wing does not exist (see wing_list)."},
                         "tag":    {"type": "string", "description": "Filter by tag"},
-                        "limit":  {"type": "integer", "description": "Max results (default 50)"}
+                        "limit":  {"type": "integer", "description": "Max results (default 50)"},
+                        // #13432: opt-in; the default list keeps retired drawers.
+                        "hide_retired": {"type": "boolean", "default": false, "description": "Leave out every drawer a later write to its Tier C slot retired (it carries a `superseded-by` marker). Applied before `limit`. The drawers stay stored and stay listed without this flag. When true, the reply carries `hide_retired: true`; a daemon that predates the flag ignores it and omits that field."}
                     },
                     "required": memory_list_required,
                 }

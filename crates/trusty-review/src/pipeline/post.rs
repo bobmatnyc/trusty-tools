@@ -57,18 +57,19 @@ use crate::{
 /// thousands separators, and cost is rounded to 3 decimal places (e.g. `$0.066`).
 /// An empty model string is rendered as `(unknown)` so the line is always well-formed.
 /// A Bedrock ARN model shows with its account id masked, and an
-/// application-inference-profile ARN, which no price table can price, shows
-/// `est. unpriced` in place of a dollar figure (#9200).
+/// application-inference-profile ARN (#9200) or any unpriced cost (`None`,
+/// #13849) shows `est. unpriced` in place of a dollar figure.
 /// Test: `footer_format_known_tuple` (exact-string regression for the sample
 /// tuple from #728), `footer_format_with_grade` (grade-prefixed form from #732),
 /// `footer_thousands_separator` (boundary at 1 000),
-/// `footer_masks_the_account_and_says_unpriced_for_an_application_profile`.
+/// `footer_masks_the_account_and_says_unpriced_for_an_application_profile`,
+/// `footer_says_unpriced_for_an_unpriced_cost`.
 pub fn format_review_footer(
     grade: Option<&str>,
     model: &str,
     input_tokens: u32,
     output_tokens: u32,
-    cost_usd: f64,
+    cost_usd: Option<f64>,
 ) -> String {
     // #9200: the footer is posted publicly; never show an ARN's account id.
     let model_display = if model.is_empty() {
@@ -82,10 +83,12 @@ pub fn format_review_footer(
     // Round cost to 3 decimal places; strip trailing zeros after the 3rd digit.
     // #9200: an application inference profile's $0 is not a measured cost.
     let bare_model = crate::llm::strip_provider_prefix(model);
-    let cost_fmt = if crate::llm::bedrock::arn::is_unpriced(bare_model) {
-        "unpriced".to_string()
-    } else {
-        format!("${}", format_cost(cost_usd))
+    // #13849: an unpriced cost is `None`; never render it as `$0`.
+    let cost_fmt = match cost_usd {
+        Some(cost) if !crate::llm::bedrock::arn::is_unpriced(bare_model) => {
+            format!("${}", format_cost(cost))
+        }
+        _ => "unpriced".to_string(),
     };
     let grade_prefix = match grade {
         Some(g) if !g.is_empty() => format!("Grade: {g} · "),
@@ -733,7 +736,7 @@ mod tests {
             "us.anthropic.claude-sonnet-4-6",
             13499,
             1718,
-            0.066_267,
+            Some(0.066_267),
         );
         assert_eq!(
             footer,
@@ -757,7 +760,7 @@ mod tests {
             "us.anthropic.claude-sonnet-4-6",
             13499,
             1718,
-            0.066_267,
+            Some(0.066_267),
         );
         assert_eq!(
             footer,
@@ -787,7 +790,7 @@ mod tests {
     /// Test: this test itself.
     #[test]
     fn footer_empty_model_renders_unknown() {
-        let footer = format_review_footer(None, "", 10, 5, 0.001);
+        let footer = format_review_footer(None, "", 10, 5, Some(0.001));
         assert!(
             footer.contains("`(unknown)`"),
             "empty model must render as (unknown): {footer}"
@@ -802,7 +805,7 @@ mod tests {
     /// Test: this test itself.
     #[test]
     fn footer_zero_cost() {
-        let footer = format_review_footer(None, "my-model", 1, 1, 0.0);
+        let footer = format_review_footer(None, "my-model", 1, 1, Some(0.0));
         assert!(
             footer.contains("$0"),
             "zero cost must render as $0: {footer}"
@@ -810,6 +813,21 @@ mod tests {
         assert!(
             !footer.contains("$0."),
             "zero cost must not have decimal: {footer}"
+        );
+    }
+
+    /// #13849: an unpriced cost renders `est. unpriced`, never `$0`.
+    ///
+    /// Why: a `$0` footer on an unknown model reads as a measured, free review.
+    /// What: asserts cost=None on a plain model id → `est. unpriced`, no `$`.
+    /// Test: this test itself.
+    #[test]
+    fn footer_says_unpriced_for_an_unpriced_cost() {
+        let footer = format_review_footer(None, "us.example.unknown-1:0", 10, 5, None);
+        assert!(footer.ends_with("est. unpriced"), "{footer}");
+        assert!(
+            !footer.contains('$'),
+            "unpriced must show no dollar figure: {footer}"
         );
     }
 
