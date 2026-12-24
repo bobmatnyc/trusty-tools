@@ -27,8 +27,9 @@ const NOT_DEFAULT: &str =
 /// [`State::file_consent_config`], the account's own one, never the file
 /// `--machine-config` or `$HOME` names; missing, unreadable or malformed, it
 /// lists nothing. The first unlisted key is named in the audit record and in
-/// the reply, with the origin. Header sites work only for a project that uses
-/// its default vaults ([`ProjectContext::uses_default_vaults`]) and backend
+/// the reply, with the origin; the reply also names the file. Header sites
+/// work only for a project that uses its default vaults
+/// ([`ProjectContext::uses_default_vaults`]) and backend
 /// ([`ProjectContext::uses_default_backend`]); a project setting that cannot
 /// be read is already refused by [`ProjectContext::resolve`]. Opens no backend
 /// and reads no value.
@@ -38,6 +39,7 @@ const NOT_DEFAULT: &str =
 /// [`ErrorKind::SiteNotListed`].
 ///
 /// Test: `header_site_unlisted_origin_is_refused_before_any_backend_opens`,
+/// `header_site_refusal_names_the_file_the_server_read`,
 /// `header_site_missing_or_malformed_list_refuses`,
 /// `header_site_one_unlisted_key_refuses_the_whole_grant`,
 /// `header_site_list_edit_counts_without_a_restart`,
@@ -55,14 +57,20 @@ pub(super) fn require_listed<'k>(
     let Some(origin) = destination else {
         return Ok(());
     };
-    let account = account_machine(state.file_consent_config.as_deref()).unwrap_or_default();
+    let path = state.file_consent_config.as_deref();
+    let account = account_machine(path).unwrap_or_default();
     let identity = project.identity();
     for key in keys {
         if !account.header_sites.allows(identity, key, origin) {
             gate.key(key);
-            // Validated names only; never a value.
+            // #14196: the file this check read, not its usual place.
+            let file = match path {
+                Some(path) => format!("the machine config {}", path.display()),
+                None => "this account's machine config (this server has none to read)".to_owned(),
+            };
+            // Validated names and that path only; never a value.
             timeout_note::note_refusal(format!(
-                "{key} is not allowed for {origin}: the site is not listed for that key under {}/{} in secrets.header_sites of this account's ~/.trusty-tools/trusty-common/config.yaml; the key was not read",
+                "{key} is not allowed for {origin}: the site is not listed for that key under {}/{} in secrets.header_sites of {file}; the key was not read",
                 identity.owner, identity.repo
             ));
             return Err(ErrorKind::SiteNotListed);

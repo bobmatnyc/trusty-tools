@@ -116,6 +116,35 @@ fn assert_not_listed(response: &RpcResponse, name: &str, origin: &str) {
     assert!(error.message.contains(origin), "{}", error.message);
 }
 
+/// Why: the refusal tells the user which file to edit, wherever it is, and
+/// says so when the server has none.
+/// Test: itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn header_site_refusal_names_the_file_the_server_read() {
+    const START: &str = "secrets.grant: API_KEY is not allowed for https://preview.example.com: the site is not listed for that key under acme/web in secrets.header_sites of ";
+    let mut s = Sites::start(None, false).await;
+    let path = Sites::account_file(&s.fx).display().to_string();
+    let refused = s.grant(&["API_KEY"], Some(SITE)).await;
+    assert_not_listed(&refused, "API_KEY", SITE);
+    assert_eq!(
+        refused.error.unwrap().message,
+        format!("{START}the machine config {path}; the key was not read")
+    );
+
+    s.server.stop().await;
+    let (mut state, _) = state_with(&s.fx, procs_with_me());
+    state.file_consent_config = None;
+    s.server = s.fx.start_state(state).await;
+    let refused = s.grant(&["API_KEY"], Some(SITE)).await;
+    s.server.stop().await;
+    assert_eq!(
+        refused.error.unwrap().message,
+        format!(
+            "{START}this account's machine config (this server has none to read); the key was not read"
+        )
+    );
+}
+
 /// Why: point 1 — a listed site gets the value; the project name compares
 /// without case, and both records name the site. A key from the shared owner
 /// vault is listed under the project too.
