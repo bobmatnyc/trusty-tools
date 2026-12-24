@@ -53,9 +53,12 @@
 # Output: `key=value` lines on stdout, also appended to $GITHUB_OUTPUT when set:
 #   count=<n>  crates=<space-separated>  reason=<one line>
 #   matrix={"include":[{"leg":1,"total":L,"crates":"a b"},...]}
-#   trusty_common=true|false   (selected; left out of `crates` and `matrix`)
+#   trusty_common=true|false|held   (selected; left out of `crates` and `matrix`)
 #
-# Exit: 0 on every answer, including "no crates". Non-zero only when
+# Exit: 0 on every answer, including "no crates". 10 when the selector holds
+#   (#14240: its exit 10, a changed path no rule knows): no `count`, `crates` or
+#   `matrix`, `trusty_common=held`, and the paths with the next step in the log
+#   and in $GITHUB_STEP_SUMMARY when set. Otherwise non-zero only when
 #   select-test-crates.sh itself exits non-zero (a malformed invocation) or on
 #   a malformed invocation of this script, so the caller's job goes red rather
 #   than guessing.
@@ -150,7 +153,25 @@ if [ -n "$EVENT_NAME" ] && [ "$EVENT_NAME" != "pull_request" ]; then
 fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if ! selected="$("${HERE}/select-test-crates.sh" "$@")"; then
+selector_err="$(mktemp)" || exit 1
+trap 'rm -f "$selector_err"' EXIT
+selected="$("${HERE}/select-test-crates.sh" "$@" 2>"$selector_err")"
+selector_rc=$?
+cat "$selector_err" >&2
+# #14240: a hold is neither "no crates" nor "all crates": someone has to look
+# at the paths before any test leg runs.
+if [ "$selector_rc" -eq 10 ]; then
+  reason="held: $(grep -c '^select-test-crates: unclassified path: ' "$selector_err") unclassified path(s), no test leg started"
+  emit reason "$reason"
+  emit trusty_common held
+  echo "::error::${reason}. The lines above name each path and the next step." >&2
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    # Indented: a code block, whatever a path holds.
+    printf '## Affected-crate plan: %s\n\n%s\n' "$reason" "$(sed 's/^/    /' "$selector_err")" >>"$GITHUB_STEP_SUMMARY"
+  fi
+  exit 10
+fi
+if [ "$selector_rc" -ne 0 ]; then
   echo "::error::select-test-crates.sh failed — cannot plan the affected-crate test run" >&2
   exit 1
 fi

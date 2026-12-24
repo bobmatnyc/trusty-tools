@@ -106,13 +106,27 @@ Five documents are read by crate tests at run time, and a change to one selected
 Two rules selected every crate without need. Both are narrower now, and the selector prints the reason of each on stderr:
 
 - **Member versions in `Cargo.lock`.** A change selects only the changed members and their dependents when the two sides differ in nothing but the `version` of workspace members, including that version in dependency lists. Any other difference still selects every crate: an external package, a dependency set, the lock format, a member added or removed, or a comment alone. So does a side that is absent or cannot be parsed, and a `python3` older than 3.11.
-- **`assistants-app-native/`.** No crate source, build script or manifest names the Swift app, so its files select no crate. One Python test of `trusty-assistants`, `test_session_parity.py`, imports `assistants-app-native/NativeSession`; a change there selects `trusty-assistants`. A file that names a launchd label still selects `trusty-common`. A path that only looks similar selects every crate.
+- **`assistants-app-native/`.** No crate source, build script or manifest names the Swift app, so its files select no crate. One Python test of `trusty-assistants`, `test_session_parity.py`, imports `assistants-app-native/NativeSession`; a change there selects `trusty-assistants`. A file that names a launchd label still selects `trusty-common`.
 
 `scripts/ci-crate-relevance.sh` did not change. It still counts every `Cargo.lock` change as relevant, so the `trusty-code-gui` job runs for one.
 
 ### 4.2 Docs-only PRs
 
 A PR that changes only documents runs no crate tests in GitHub CI. Its `fmt`, `clippy` and MSRV jobs report green without running the check. `ci.yml` classifies it as docs-only before it calls the selector. The nightly covers such a PR. A break found that way goes into the [miss log](#7-miss-log). The second such miss reopens this decision.
+
+### 4.3 Unclassified paths
+
+A changed path that no selector rule knows is held ([#14240](https://github.com/bobmatnyc/trusty-tools/issues/14240)). Someone investigates it before any costly run. The path is never skipped and never green.
+
+- The selector prints no crate, names each such path on stderr and exits 10. The other changed paths do not matter.
+- In GitHub CI the plan job fails, no test leg or `trusty-common` lane starts, and `CI gate` is red.
+- `test_gate.py plan` holds the tiers `pr` and `combined` with exit 5. The tier `full` does not depend on the selection, so it is not held. In every tier `impact.unclassified_paths` lists the paths.
+
+To release a hold, find what reads the path, for example with `git grep`. Then add a rule to `scripts/select-test-crates.sh` and a case to its selftest, and plan again. A rule names the crates that read the path, every crate, or none.
+
+Both sides of a rename and the path of a deleted file are classified too. Rules match names, so a rule for a former directory or a removed crate releases the hold. It can be removed when no range under test contains the deletion.
+
+A failure that is not about one path still selects every crate: an unreadable `Cargo.lock`, no `python3`, a failed `git grep` or `cargo metadata`. The selftest fails when a tracked path has no rule. A docs-only PR ([section 4.2](#42-docs-only-prs)) does not call the selector in GitHub CI. The nightly is unchanged.
 
 ## 5. Accepted limit
 
@@ -181,7 +195,7 @@ Two options of `plan` can be repeated:
 - `--proof <red-commit> <test> <command>` declares a red-then-green proof. The verdict shows the number of declared proofs.
 - `--reuse-from <sha>` names a commit, besides the base, whose crate results the row may reuse.
 
-**Plan.** The checkout must be clean and at the head commit, and the base must be an ancestor of the head. The gate may come from another checkout, but its selector files must equal those of the tree under test; otherwise the plan is held with exit 5 and names them. Git settings of the user and the repository do not change the plan. A file hidden from `git status` (assume-unchanged, skip-worktree) also holds the plan. The crate scope comes from `scripts/select-test-crates.sh`. The toolchains, and the clippy and MSRV commands, come from `ci.yml` in the tree under test. The same inputs give the same bytes.
+**Plan.** The checkout must be clean and at the head commit, and the base must be an ancestor of the head. The gate may come from another checkout, but its selector files must equal those of the tree under test; otherwise the plan is held with exit 5 and names them. A changed path that no selector rule knows holds the tiers `pr` and `combined` in the same way ([section 4.3](#43-unclassified-paths)). Git settings of the user and the repository do not change the plan. A file hidden from `git status` (assume-unchanged, skip-worktree) also holds the plan. The crate scope comes from `scripts/select-test-crates.sh`. The toolchains, and the clippy and MSRV commands, come from `ci.yml` in the tree under test. The same inputs give the same bytes.
 
 The `env` of a check holds the variables that its `ci.yml` step sets and that change which code is built or which tests run: `SKIP_UI_BUILD`, `TRUSTY_OKF_REQUIRE_SANDBOX` and `CI`. An empty `CI` equals an unset one. Variables that change only output, speed, debug info, credentials or a host path are listed with their reasons in `inputs.env_not_compared`. A result does not owe them and they are not compared, with two exceptions: `RUSTC_WRAPPER` must be `sccache`, and `RUSTUP_TOOLCHAIN` must not contradict the toolchain unless the command has a `+toolchain`. A variable of the step on neither list, or a value the gate cannot read, holds the plan with exit 5. Any other variable in a result makes it stale.
 

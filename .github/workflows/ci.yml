@@ -1715,7 +1715,8 @@ jobs:
   #
   # A workspace-wide input (root Cargo.toml / Cargo.lock, deny.toml,
   # rust-toolchain, .cargo/**) selects every crate — that is the selector's own
-  # rule. The 8-leg split keeps that run inside one leg's timeout; trusty-mpm,
+  # rule. A path no rule knows holds the plan (#14240): the plan job is red and
+  # no leg starts. The 8-leg split keeps that run inside one leg's timeout; trusty-mpm,
   # the largest suite, lands in a leg of its own. scripts/** and .github/**
   # select narrowly (#7777): this file and the selector select trusty-common +
   # trusty-mpm; any other such path selects only the crates whose Rust source
@@ -1767,14 +1768,8 @@ jobs:
         if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.docs_only != 'true'
         uses: dtolnay/rust-toolchain@stable
 
-      # Both selectors' fixtures run before the step that consults them.
-      - name: Crate-selection selftests
-        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.docs_only != 'true'
-        run: |
-          bash scripts/select-test-crates_selftest.sh
-          bash scripts/ci-affected-test-plan-selftest.sh
-          bash scripts/test_gate_selftest.sh
-
+      # Exit 10 is the hold of an unclassified path (#14240): this job is red,
+      # `trusty_common` is `held`, and the step summary names the paths.
       - name: Select affected crates
         id: plan
         env:
@@ -1806,6 +1801,15 @@ jobs:
             echo "::warning::cannot resolve a merge-base against ${base} — testing every crate"
           fi
           bash scripts/ci-affected-test-plan.sh --docs-only "${DOCS_ONLY}" -- --range "$range"
+
+      # After the plan, so that a held plan (#14240) reports its paths at once.
+      # A red selftest still fails this job, and no leg starts without it.
+      - name: Crate-selection selftests
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.docs_only != 'true'
+        run: |
+          bash scripts/select-test-crates_selftest.sh
+          bash scripts/ci-affected-test-plan-selftest.sh
+          bash scripts/test_gate_selftest.sh
 
   affected-test:
     name: Rust tests (affected crates) — leg ${{ matrix.leg }} of ${{ matrix.total }}
@@ -2038,7 +2042,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "${PLAN_RESULT}" != "success" ]; then
-            echo "::error::Rust tests (affected crates) is red: the plan job reported '${PLAN_RESULT}'."
+            echo "::error::Rust tests (affected crates) is red: the plan job reported '${PLAN_RESULT}'${PLAN_REASON:+ (${PLAN_REASON})}."
             exit 1
           fi
           if [ "${PLAN_COUNT}" = "0" ]; then
@@ -2094,7 +2098,12 @@ jobs:
           PLAN_RESULT: ${{ needs.affected-plan.result }}
           SELECTED: ${{ needs.affected-plan.outputs.trusty_common }}
         run: |
-          if [ "${SELECTED}" = "false" ]; then
+          # #14240: a held plan starts no test; this job is red, not skipped.
+          if [ "${SELECTED}" = "held" ]; then
+            echo "::error::trusty-common coverage lanes did not run: the affected-crate plan is held; see its job"
+            exit 1
+          fi
+          if [ "${SELECTED}" = "false" ] && [ "${PLAN_RESULT}" = "success" ]; then
             echo "the affected-crate plan did not select trusty-common — nothing to run"
             echo "run=false" >> "$GITHUB_OUTPUT"
           else

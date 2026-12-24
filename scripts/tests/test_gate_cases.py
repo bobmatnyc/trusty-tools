@@ -915,6 +915,8 @@ def case_verify_row_sample(env):
 MUTANTS = [
     ("the lock sides of a single path", '"--lock-range", f"{base}..{head}", "--files", "--", p)', '"--files", "--", p)',
      case_plan_member_version_in_the_lock),
+    ("the selector's hold", "got.returncode == HOLD_EXIT", "False", case_plan_unclassified_path_in_the_full_tier),
+    ("full tier: never held", 'if tier != "full":\n            raise', "raise", case_plan_unclassified_path_in_the_full_tier),
     ("notes are no warnings", "if line and not line.startswith(NOTE)", "if line", case_plan_wide_is_not_failed_open),
     ("reuse: selector warnings", 'or warnings_of(asked["stderr"])', "", case_verify_reuse_without_evidence),
     ("failed check", 'return "failed", f"exit', 'return "pass", f"exit', case_verify_failed),

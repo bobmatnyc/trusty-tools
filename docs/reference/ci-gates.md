@@ -239,10 +239,14 @@ above.
   them. What is left is split into at most 8 legs, largest test suite first.
 - **Workspace-wide inputs select every crate.** A change to the root
   `Cargo.toml` or `Cargo.lock`, `rust-toolchain*`, `.cargo/**`, `clippy.toml`,
-  `rustfmt.toml` or `deny.toml` selects every headless crate, and so does any
-  path the selector cannot classify. One exception (#14170): a `Cargo.lock`
+  `rustfmt.toml` or `deny.toml` selects every headless crate. One exception (#14170): a `Cargo.lock`
   change that only moves the `version` of workspace members selects those
   members and their dependents.
+- **An unclassified path holds the run** (#14240). When no selector rule knows a
+  changed path, the plan job fails, its log and step summary name the path, no
+  test leg starts, and `CI gate` is red. To release it, add a rule and a
+  selftest case to `scripts/select-test-crates.sh` in the same PR. Details:
+  [DOC-98, section 4.3](../specs/DOC-98-tiered-testing.md#43-unclassified-paths).
 - **The native app selects no crate** (#14170). A path under
   `assistants-app-native/` selects nothing, except
   `assistants-app-native/NativeSession`, which a `trusty-assistants` test

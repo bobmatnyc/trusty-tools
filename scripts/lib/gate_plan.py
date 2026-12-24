@@ -13,7 +13,7 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from gate_common import GUI, PLAN_SCHEMA, SHA, Doubt, digest, warnings_of
+from gate_common import GUI, HELD_PATH, HOLD_EXIT, PLAN_SCHEMA, SHA, Doubt, Unclassified, digest, warnings_of
 
 SCRIPTS = Path(__file__).resolve().parent.parent
 SELECTOR_FILES = ("select-test-crates.sh", "ci-crate-relevance.sh",
@@ -165,6 +165,8 @@ def ci_job(jobs, name, want=None, multi=False):
 
 def call_selector(repo, *args):
     got = run(["bash", SCRIPTS / "select-test-crates.sh", *args], repo)
+    if got.returncode == HOLD_EXIT:
+        raise Unclassified(sorted(x[len(HELD_PATH):] for x in got.stderr.split("\n") if x.startswith(HELD_PATH)))
     if got.returncode != 0:
         raise Doubt(f"the selector exited {got.returncode}")
     return got.stdout.split("\n")[:-1], got.stderr.strip()
@@ -177,9 +179,9 @@ def select(repo, base, head, paths, members):
     the cause without a second copy of its rules. The root manifest must select
     every member: a selector that prints nothing at all fails that question.
     """
-    crates, warnings = call_selector(repo, "--range", f"{base}..{head}")
     if sorted(call_selector(repo, "--files", "--", "Cargo.toml")[0]) != members:
         raise Doubt("the selector does not select every crate for the root Cargo.toml")
+    crates, warnings = call_selector(repo, "--range", f"{base}..{head}")
     stray = sorted(set(crates) - set(members))
     if stray:
         raise Doubt(f"the selector named crates outside the workspace: {stray}")
@@ -264,6 +266,8 @@ def build_plan(repo, base, head, tier, proofs, sources=()):
         fill_plan(plan, Path(repo).resolve(), base, head, tier, proofs, sources)
     except (Doubt, OSError, ValueError, LookupError) as err:
         plan["impact"] = {"state": "unknown", "reason": str(err) or type(err).__name__}
+        if isinstance(err, Unclassified):
+            plan["impact"]["unclassified_paths"] = err.paths
         plan["checks"] = []
     plan["plan_id"] = digest(plan)
     return plan
@@ -317,7 +321,14 @@ def fill_plan(plan, repo, base, head, tier, proofs, sources):
     docs_only = tier == "pr" and docs.stdout.strip() == "docs_only=true"
     # The cause of each selection matters only where the selection decides.
     probe = [] if tier == "full" or docs_only else paths
-    crates, stderr, wide, causes = select(repo, base, head, probe, members)
+    unclassified = []
+    try:
+        crates, stderr, wide, causes = select(repo, base, head, probe, members)
+    except Unclassified as err:
+        if tier != "full":
+            raise
+        # The full tier tests every crate whatever the paths are (#14240).
+        crates, stderr, wide, causes, unclassified = [], "", [], {}, err.paths
     warnings = warnings_of(stderr)
     all_args = crate_args(repo, ["Cargo.toml"])
     selector = plan["selector"]
@@ -345,6 +356,8 @@ def fill_plan(plan, repo, base, head, tier, proofs, sources):
     plan["impact"] = {"state": impact[0], "reason": impact[1], "wide_paths": impact[2],
                       "docs_only": docs_only,
                       "selected_not_tested": crates if docs_only else []}
+    if unclassified:
+        plan["impact"]["unclassified_paths"] = unclassified
 
     text = git(repo, "show", f"{head}:{CI_YML}")
     jobs = ci_jobs(text)
