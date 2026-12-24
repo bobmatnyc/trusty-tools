@@ -54,7 +54,11 @@ def put(project, session, store, text=None):
 
 
 def tmux(*names, rc=0, err=""):
-    return lambda argv, **kw: subprocess.CompletedProcess(argv, rc, "".join(n + "\n" for n in names), err)
+    """A tmux whose sessions are `names`, each at a shell in a directory outside every known project."""
+    def run(argv, **kw):
+        row = "{}\t11\t/nowhere\n" if "path" in argv[-1] else "{}\tzsh\n" if "list-panes" in argv else "{}\n"
+        return subprocess.CompletedProcess(argv, rc, "".join(row.format(n) for n in names), err)
+    return run
 
 
 def go(root, now=NOON, run=None, **kw):
@@ -195,6 +199,28 @@ def test_a_new_session_with_a_damaged_ledger_gets_no_grace(root, tmp_path):
     assert (shown(root)["status"], problems(root)) == ("failed", [("ledgers", "tm-new")])
 
 
+@pytest.mark.parametrize("answer", ["timeout", "refused", "no tabs", "no directory", "session not listed"])
+def test_a_directory_answer_that_cannot_be_read_is_unknown(root, tmp_path, answer):
+    """#14005: the sessions are listed, then their directories are not. By its name alone tm-x would pass with alpha's ledger."""
+    beta = tmp_path / "beta"
+    put(tmp_path / "alpha", "tm-x", "dbatg")
+    put(beta, UUID, "dbatg")                                                 # tm-y's ledger, found only by its directory
+    (tmp_path / "architect" / "local" / "projects" / "roots.json").write_text(json.dumps({"alpha": str(tmp_path / "alpha"), "beta": str(beta)}))
+    listed = fleet(("tm-x", beta), ("tm-y", beta))
+
+    def run(argv, **kw):
+        if "path" not in argv[-1]:
+            return listed(argv)
+        if answer == "timeout":
+            raise subprocess.TimeoutExpired(argv, 3)
+        rows = {"refused": "", "no tabs": f"tm-x_11_{beta}\ntm-y_11_{beta}\n", "no directory": "tm-x\t11\t\ntm-y\t11\t\n", "session not listed": ""}[answer]
+        return subprocess.CompletedProcess(argv, int(answer == "refused"), rows, "permission denied" if answer == "refused" else "")
+    go(root, run=run)
+    got = shown(root)
+    assert (got["status"], got["findings"], "directory" in got["error"]) == ("unknown", [], True)
+    assert go(root, NOON + ic.RETRY_S, listed)["result"] == "ok"             # tried again within the hour, not left for the day
+
+
 UUID = "0a1b2c3d-1111-4222-8333-0123456789ab"
 
 
@@ -301,7 +327,7 @@ def test_the_poller_runs_the_check_even_when_its_cycle_fails(fp, root, monkeypat
     def bad_cycle(state, dry_run):
         raise fp.TmuxError("list-panes")
     monkeypatch.setattr(fp, "cycle", bad_cycle)
-    monkeypatch.setattr(fp.il_check, "live_sessions", lambda now, run=None: ({"tm-alpha": {}}, True))
+    monkeypatch.setattr(fp.il_check, "live_sessions", lambda now, run=None: ({"tm-alpha": {"cwds": ["/nowhere"]}}, True))
     assert fp.main(["--once", "--interval", "60"]) == 0
     with open(path(root)) as f:
         assert json.load(f)["result"] == "ok"
