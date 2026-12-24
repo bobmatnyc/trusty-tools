@@ -70,7 +70,7 @@ These are the jobs the Architect does in the current release.
 
 Start with one project and one goal. The Architect ships in the [trusty-mpm 2.0.0 release](https://github.com/bobmatnyc/trusty-tools/releases/tag/trusty-mpm-v2.0.0).
 
-1. Before you run it, install Claude Code, git, curl, tmux and python3 3.9 or newer. On Ubuntu, run `sudo apt-get update && sudo apt-get install -y curl ca-certificates git python3 tmux` (as root, leave out `sudo`), and install Claude Code separately.
+1. Before you run the installer, install Claude Code, git, curl, tmux and python3 3.9 or newer. On Ubuntu, run `sudo apt-get update && sudo apt-get install -y curl ca-certificates git python3 tmux` (as root, leave out `sudo`), and install Claude Code separately.
 
    Run the installer. It installs trusty-mpm (`tm`), the services it needs and the Architect's files. It does not start a session.
 
