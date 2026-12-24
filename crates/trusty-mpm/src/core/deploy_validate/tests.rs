@@ -867,6 +867,138 @@ fn a_sandboxed_repair_leaves_the_live_config_dir_byte_identical_13351() {
     assert!(!home.path().join(".claude.json").exists());
 }
 
+/// Every file under `dir`, with its bytes (#13351).
+fn tree_bytes_13351(dir: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(cur) = stack.pop() {
+        for path in std::fs::read_dir(&cur)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+        {
+            if std::fs::symlink_metadata(&path).unwrap().is_dir() {
+                stack.push(path);
+            } else {
+                out.insert(path.clone(), std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    out
+}
+
+/// #13351: a sandboxed `tm validate --repair` deploys under the sandbox home,
+/// so the whole real home — including the live claude-config dir nested under
+/// it, as in production — is byte-identical afterwards.
+///
+/// What: `fw` is the layout `tm validate` builds from the real config base
+/// (`for_managed_workspace_under(<home>, ..)`), and the live dir is
+/// `<home>/.trusty-tools/trusty-mpm/claude-config`, also the ambient config
+/// dir. Red before #13351 PR 2: [`super::repair_scoped`] repaired through that
+/// `fw`, so it deployed `engineer` and `tm-doctor` into the live `agents/` and
+/// `skills/`. No env is written.
+/// Test: itself.
+#[test]
+fn a_sandboxed_repair_deploys_nothing_under_the_real_home_13351() {
+    use crate::core::launch_home::SandboxScope;
+    let home = TempDir::new().unwrap();
+    let live = crate::core::trusty_tools_config::managed_claude_config_dir_at(home.path());
+    for sub in ["agents", "skills/operator-skill"] {
+        std::fs::create_dir_all(live.join(sub)).unwrap();
+    }
+    std::fs::write(live.join("agents/operator-agent.md"), "operator agent\n").unwrap();
+    std::fs::write(
+        live.join("skills/operator-skill/SKILL.md"),
+        "operator skill\n",
+    )
+    .unwrap();
+    std::fs::write(live.join("settings.json"), "{\"model\":\"opus\"}\n").unwrap();
+    std::fs::write(live.join(".claude.json"), "{}\n").unwrap();
+    let workspace = TempDir::new().unwrap();
+    let mut fw = FrameworkPaths::for_managed_workspace_under(home.path(), workspace.path());
+    fw.trusty_mpm_root = None;
+    seed_agent_source(&fw, &["engineer"]);
+    seed_skill_source(&fw, &["tm-doctor"]);
+    // #13351: the whole real home, not only the claude-config subtree.
+    let before = tree_bytes_13351(home.path());
+    let sandbox = TempDir::new().unwrap();
+    let sandbox = std::fs::canonicalize(sandbox.path()).unwrap();
+    let scope = SandboxScope::Root(sandbox.clone());
+
+    let outcome = super::repair_scoped(
+        &fw,
+        workspace.path(),
+        None,
+        Some(Path::new(crate::test_support::STABLE_HOOK_EXE)),
+        Some(home.path()),
+        Some(live.clone()),
+        &scope,
+    );
+    assert!(outcome.attempted, "the sandbox starts incomplete");
+    assert_eq!(
+        tree_bytes_13351(home.path()),
+        before,
+        "the real home changed"
+    );
+    let ours = scope.claude_config_dir().expect("a sandbox config dir");
+    assert!(
+        ours.join(".claude.json").exists(),
+        "the trust seed lands in the sandbox"
+    );
+
+    // `tm validate` resolves its layout first, so an unknown sandbox dir ends it here.
+    let unresolved = SandboxScope::Unresolved("no data dir".to_owned());
+    let refused = super::workspace_paths_in(workspace.path(), &unresolved);
+    let why = refused.expect_err("an unknown sandbox dir is refused");
+    assert!(why.contains("no data dir"), "{why}");
+}
+
+/// #13351: an `install.toml` in the sandbox home whose `config_dir` is outside
+/// the sandbox repairs nothing: the refusal names that dir, and it is
+/// byte-identical.
+///
+/// Red before the fix: the config base was taken unchecked, so the repair
+/// deployed into the outside dir. No env is written.
+/// Test: itself.
+#[test]
+fn a_sandboxed_repair_refuses_a_config_dir_outside_the_sandbox_13351() {
+    use crate::core::launch_home::SandboxScope;
+    let home = TempDir::new().unwrap();
+    let live = TempDir::new().unwrap();
+    let live = std::fs::canonicalize(live.path()).unwrap();
+    std::fs::write(live.join("operator.txt"), "operator\n").unwrap();
+    let workspace = TempDir::new().unwrap();
+    // The sources sit in the outside dir, so an unchecked repair can deploy.
+    let mut fw = FrameworkPaths::for_managed_workspace_under(&live, workspace.path());
+    fw.trusty_mpm_root = None;
+    seed_agent_source(&fw, &["engineer"]);
+    seed_skill_source(&fw, &["tm-doctor"]);
+    let before = tree_bytes_13351(&live);
+    let sandbox = TempDir::new().unwrap();
+    let sandbox = std::fs::canonicalize(sandbox.path()).unwrap();
+    let tools = sandbox
+        .join("home")
+        .join(trusty_common::install_paths::TOOLS_DIR_NAME);
+    std::fs::create_dir_all(&tools).unwrap();
+    let install = format!("config_dir = {:?}\n", live.display().to_string());
+    std::fs::write(tools.join("install.toml"), install).unwrap();
+
+    let outcome = super::repair_scoped(
+        &fw,
+        workspace.path(),
+        None,
+        Some(Path::new(crate::test_support::STABLE_HOOK_EXE)),
+        Some(home.path()),
+        None,
+        &SandboxScope::Root(sandbox),
+    );
+    assert_eq!(tree_bytes_13351(&live), before, "the outside dir changed");
+    assert!(!outcome.attempted && !outcome.repaired);
+    let why = outcome.repair_error.expect("the repair is refused");
+    assert!(why.contains(&live.display().to_string()), "{why}");
+}
+
 // ---------------------------------------------------------------------------
 // #12077 part 4c — no repair writes tm's hooks into the project file.
 // ---------------------------------------------------------------------------
