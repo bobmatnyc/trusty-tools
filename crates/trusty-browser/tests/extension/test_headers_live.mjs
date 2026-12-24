@@ -7,7 +7,8 @@
 //   before it asks for the native port, and a load carries nothing. The mark it kept of that set goes with the first
 //   page op. Two facts the marks rest on (#14102 N1): Chrome answers a removal after a set asked for before it, and
 //   names a closed tab `No tab with id`. PRELUDE stands in for the port and the signed-in
-//   account and logs the order. Not here: the end of a grant, session or tab, a redirect, a foreign frame. Invented value.
+//   account and logs the order. Not here: the end of a grant, session or tab; a redirect or a
+//   foreign frame is in test_headers_sites_live.mjs. Invented value.
 // Run: node --test crates/trusty-browser/tests/extension/test_headers_live.mjs
 // Test: `the header reaches one tab through a service worker until it is cleared or the worker restarts`.
 import assert from "node:assert/strict";

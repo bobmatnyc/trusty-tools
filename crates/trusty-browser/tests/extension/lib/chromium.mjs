@@ -6,7 +6,8 @@
 //   the extension's service worker over --remote-debugging-pipe and hands the body `run(fn, arg)`, which
 //   evaluates `fn(arg)` in the worker, and `openPage(file, width, height)` for an extension page (#13420).
 //   `restartWorker()` stops the worker, wakes it and hands back the new one's `run` (#14102). `prelude` is source
-//   that runs first in every worker of the copy. The browser, server and copy are removed afterwards.
+//   that runs first in every worker of the copy; `hosts` replaces the granted hosts. The
+//   browser, server and copy are removed afterwards.
 // Test: `a background tab's read returns the streamed content, not the fallback`,
 //   `a trusted click lands on a link and a button in a background tab`,
 //   `a new reply scrolls into view when the list is at the bottom`.
@@ -116,14 +117,14 @@ export const OPEN = `async url => {
   return {tab:tab.id, visibility:seen.result[0], text:seen.result[1]};
 }`;
 
-export async function withChromium(t, fixture, body, {prelude = ""} = {}) {
+export async function withChromium(t, fixture, body, {prelude = "", hosts = ["http://127.0.0.1/*"]} = {}) {
   const binary = chromium();
   assert.ok(binary, "no Chromium: run `python -m playwright install chromium` or set TRUSTY_CHROMIUM");
   const work = mkdtempSync(join(tmpdir(), "trusty-browser-chromium-"));
   const extension = join(work, "extension");
   cpSync(EXTENSION, extension, {recursive:true});
   const manifest = JSON.parse(readFileSync(join(extension, "manifest.json"), "utf8"));
-  manifest.host_permissions = ["http://127.0.0.1/*"];
+  manifest.host_permissions = hosts;
   writeFileSync(join(extension, "manifest.json"), JSON.stringify(manifest));
   const worker = join(extension, "worker.js");
   if (prelude) writeFileSync(worker, prelude + "\n" + readFileSync(worker, "utf8"));
