@@ -16,6 +16,7 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use serde::Deserialize;
 
+use super::deferred_reindex::{loaded_or_deferred, Change};
 use super::state::SearchAppState;
 use crate::core::index_roots::IndexRoots;
 use crate::core::indexer::{BatchRemoveCounts, BatchRemoveError};
@@ -68,9 +69,18 @@ pub(crate) async fn remove_files_report(
 ) -> Result<serde_json::Value, (StatusCode, serde_json::Value)> {
     let index_id = IndexId::new(id);
     check_shape(&index_id.0, &req)?;
-    let handle = super::index_resolve::resolve_or_load_index(state, &index_id)
-        .await
-        .map_err(|(status, body)| (status, body.0))?;
+    // #14185: a removal refused while loading may be owed a reindex.
+    let handle = if req.dry_run {
+        super::index_resolve::resolve_or_load_index(state, &index_id)
+            .await
+            .map_err(|(status, body)| (status, body.0))?
+    } else {
+        let removed = match &req.path_prefix {
+            Some(prefix) => std::slice::from_ref(prefix),
+            None => req.paths.as_deref().unwrap_or_default(),
+        };
+        loaded_or_deferred(state, &index_id, Change::Remove(removed)).await?
+    };
     let selection = selection_for(&index_id.0, &handle.roots(), &req)?;
     // #3049: a concurrent DELETE must not remove_dir_all mid-removal.
     let _teardown_guard = crate::service::reindex::acquire_index_teardown_read(&index_id).await;
@@ -181,7 +191,7 @@ fn selection_for(
 }
 
 /// True for `@root<n>` or `@root<n>/`, the stored key of an additional root.
-fn names_a_whole_root(key: &str) -> bool {
+pub(super) fn names_a_whole_root(key: &str) -> bool {
     key.trim_end_matches('/')
         .strip_prefix("@root")
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))

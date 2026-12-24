@@ -40,6 +40,7 @@ fn s(name: &str, task: Option<&str>, source_id: Option<&str>) -> ManagedSessionS
         auto_resume_parked: None,
         kind: None,
         parent_session_id: None,
+        search_index_warning: None,
     }
 }
 

@@ -42,6 +42,10 @@ pub struct RegisteredProject {
     /// Why the project is still inactive and how to reactivate it.
     #[serde(default)]
     pub inactive_reason: Option<String>,
+    /// Why the project's search index is missing or not refreshed (#14185).
+    /// `None` from a daemon that does not report it.
+    #[serde(default)]
+    pub search_index_error: Option<String>,
 }
 
 /// Serializable body for `POST /api/v1/projects` (registry-B register).

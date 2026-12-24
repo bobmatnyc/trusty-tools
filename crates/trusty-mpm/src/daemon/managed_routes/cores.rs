@@ -108,7 +108,8 @@ pub(crate) async fn spawn_core(state: &Arc<DaemonState>, req: SpawnRequest) -> R
                 runtime: final_record.runtime.as_str().to_owned(),
                 deliverable_id: final_record.deliverable_id.map(|id| id.to_string()),
             };
-            RouteOutcome::created(&resp)
+            let mgr = state.session_manager().await;
+            RouteOutcome::created(&resp).with_index_warning(mgr.index_warning(&final_record.id))
         }
         Err(e) => RouteOutcome::text(500, e),
     }
@@ -454,7 +455,11 @@ pub(crate) async fn resume_core(state: &Arc<DaemonState>, id_str: &str) -> Route
     // inside `SessionManager::resume` and re-spawns the runtime. No pre-flight
     // `get` (which introduced a TOCTOU race) and no `Display`-substring match.
     match resume_managed(state, &id).await {
-        Ok(final_record) => RouteOutcome::ok(&record_to_summary(&final_record)),
+        Ok(final_record) => {
+            let mgr = state.session_manager().await;
+            RouteOutcome::ok(&record_to_summary(&final_record))
+                .with_index_warning(mgr.index_warning(&final_record.id))
+        }
         Err(ResumeManagedError::NotFound(id)) => {
             RouteOutcome::text(404, format!("session {id} not found"))
         }

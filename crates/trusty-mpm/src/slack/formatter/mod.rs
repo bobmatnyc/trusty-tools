@@ -172,6 +172,7 @@ impl SlackFormatter {
                 state,
                 runtime,
                 attach_cmd,
+                ..
             } => format!(
                 "✅ Spawned *{name}* (`{}`) [{state}] runtime={runtime}\nattach: `{attach_cmd}`",
                 short_id(id),

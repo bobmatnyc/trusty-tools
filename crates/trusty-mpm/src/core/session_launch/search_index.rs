@@ -65,6 +65,29 @@ use std::path::Path;
 /// (issue #2914 regression) in `tests.rs`; the promoted logic is unit-tested in
 /// `trusty_common::search_index::tests`.
 pub(crate) fn register_project_index(project_root: &Path) -> Option<String> {
+    register_project_index_reporting(project_root).id
+}
+
+/// What a launch learned about its project's index (#14185).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct LaunchIndex {
+    /// The id to pin, or `None` when the daemon confirmed none.
+    pub(super) id: Option<String>,
+    /// The launch notice when a running daemon refused the index or its
+    /// reindex; `None` when it did not, or when no daemon is running.
+    pub(super) problem: Option<String>,
+}
+
+/// [`register_project_index`], keeping why the index is missing or not
+/// refreshed (#14185).
+///
+/// Why: `prepare_session` dropped every refusal, so a session started on a
+/// stale or absent index with nothing on the terminal.
+/// What: a refusal of `search.project.ensure` stays the `problem` even when the
+/// older path then finds an id, since the index was not refreshed; on the older
+/// path, a daemon that did not confirm the index is the `problem`.
+/// Test: `a_launch_reports_a_refused_index_and_reindex_14185`.
+pub(super) fn register_project_index_reporting(project_root: &Path) -> LaunchIndex {
     let skip_vector = worktree_skip_vector(project_root);
     if skip_vector {
         // #5069: a worktree's index carries no vectors, so launching a session
@@ -80,32 +103,58 @@ pub(crate) fn register_project_index(project_root: &Path) -> Option<String> {
     let registered = registered_project_for(project_root, &crate::project::registry_data_dir());
     // #10531: a registered, non-worktree project asks the daemon the same
     // question registration does; any failure falls through to the older path.
-    if !skip_vector
-        && let Some(id) = registered
-            .as_ref()
-            .and_then(|r| ensure_via_daemon(project_root, r))
-    {
-        return Some(id);
+    let ensured = match &registered {
+        Some(r) if !skip_vector => ensure_via_daemon(project_root, r).unwrap_or_default(),
+        _ => LaunchIndex::default(),
+    };
+    if ensured.id.is_some() {
+        return ensured;
     }
-    trusty_common::search_index::ensure_project_indexed_with_as(
+    let report = trusty_common::search_index::ensure_project_indexed_reporting_as(
         project_root,
         registered.as_ref(),
         trusty_common::search_index::IndexOptions::default().with_skip_vector(skip_vector),
-    )
+    );
+    fallback_outcome(ensured.problem, report)
+}
+
+/// Fold the older find-or-create path's report into the launch outcome (#14185).
+///
+/// What: only a confirmed registration yields an id to pin (#5091). An earlier
+/// `problem` is kept; without one, `NotConfirmed` is the problem.
+/// Test: `an_unconfirmed_registration_is_a_launch_problem_14185`.
+pub(super) fn fallback_outcome(
+    problem: Option<String>,
+    report: trusty_common::search_index::EnsureIndexReport,
+) -> LaunchIndex {
+    use trusty_common::search_index::IndexRegistration;
+    let confirmed = report.registration == IndexRegistration::Confirmed;
+    if !confirmed {
+        tracing::warn!("trusty-search index not confirmed, so none is pinned (#5091): {report:?}");
+    }
+    let unconfirmed = (report.registration == IndexRegistration::NotConfirmed).then(|| {
+        "trusty-search did not confirm this project's index, so searches are unpinned; \
+         see the log and run `tm doctor`"
+            .to_string()
+    });
+    LaunchIndex {
+        id: report.index_id.filter(|_| confirmed),
+        problem: problem.or(unconfirmed),
+    }
 }
 
 /// `search.project.ensure` for a registered project at session launch (#10531).
 ///
 /// Why: registration and launch must find-or-create through one daemon call, so
 /// they agree on the id and the overlap guard applies to both.
-/// What: `Some(index_id)` only when the daemon answered; `None` in a test
-/// harness, with no socket, or on any refusal or transport failure (the caller
-/// then takes the older client-side path, which the same guards refuse).
+/// What: `None` in a test harness or with no socket, when nothing was asked;
+/// otherwise [`ensure_and_refresh`]'s answer. Without an id the caller takes the
+/// older client-side path, which the same guards refuse.
 /// Test: `ensure_via_daemon_is_silent_under_the_test_harness`.
 pub(super) fn ensure_via_daemon(
     project_root: &Path,
     registered: &trusty_common::RegisteredProject,
-) -> Option<String> {
+) -> Option<LaunchIndex> {
     if trusty_common::running_under_test_harness() {
         return None;
     }
@@ -113,7 +162,7 @@ pub(super) fn ensure_via_daemon(
     if !socket.exists() {
         return None;
     }
-    ensure_and_refresh(&socket, project_root, registered)
+    Some(ensure_and_refresh(&socket, project_root, registered))
 }
 
 /// Ensure the index over `socket`, then refresh a pre-existing one if stale.
@@ -123,36 +172,85 @@ pub(super) fn ensure_via_daemon(
 /// stale, or whose first queue failed would otherwise never be populated.
 /// What: `created: true` with `reindex_queued: true` already has its reindex.
 /// For any other reply (found, or created with a failed first queue), runs
-/// `best_effort_trigger_reindex`, which skips a fresh index (chunks and
-/// indexed within the hour) and otherwise queues `search.index.reindex`.
+/// [`refresh_if_stale`]. #14185: a refused ensure (except by a daemon that
+/// predates the method) or a refused reindex is the `problem`.
 /// Test: `a_found_but_empty_index_gets_a_reindex_on_launch`,
 /// `a_found_fresh_index_gets_no_reindex_on_launch`,
 /// `a_created_index_gets_no_second_reindex_on_launch`,
-/// `a_created_index_whose_first_queue_failed_gets_a_reindex_on_launch`.
+/// `a_created_index_whose_first_queue_failed_gets_a_reindex_on_launch`,
+/// `a_launch_reports_a_refused_index_and_reindex_14185`.
 pub(super) fn ensure_and_refresh(
     socket: &Path,
     project_root: &Path,
     registered: &trusty_common::RegisteredProject,
-) -> Option<String> {
+) -> LaunchIndex {
     let root = trusty_common::resolve_project_root(project_root);
-    let body = trusty_common::search_rpc::ensure_project_blocking(
+    let answer = trusty_common::search_rpc::ensure_project_blocking(
         socket,
         &registered.project_key,
         &registered.name,
         &root,
         None,
         std::time::Duration::from_secs(30),
-    )
-    .inspect_err(|e| tracing::warn!("#10531: search.project.ensure at launch: {e:#}"))
-    .ok()?;
-    let id = body.get("index_id")?.as_str()?.to_string();
+    );
+    let body = match answer {
+        Ok(body) => body,
+        Err(e) => {
+            tracing::warn!("#10531: search.project.ensure at launch: {e:#}");
+            let old_daemon = e
+                .downcast_ref::<trusty_common::search_rpc::SearchRpcError>()
+                .is_some_and(|rpc| rpc.code == trusty_common::uds::server::CODE_METHOD_NOT_FOUND);
+            return LaunchIndex {
+                id: None,
+                problem: (!old_daemon)
+                    .then(|| format!("trusty-search refused this project's index: {e:#}")),
+            };
+        }
+    };
+    let Some(id) = body.get("index_id").and_then(serde_json::Value::as_str) else {
+        return LaunchIndex {
+            id: None,
+            problem: Some("trusty-search answered without an index id".to_string()),
+        };
+    };
     let flag = |key: &str| body.get(key).and_then(serde_json::Value::as_bool);
     // A created index whose first queue failed (`reindex_queued` false) is empty
     // and nothing else would populate it.
-    if flag("created") != Some(true) || flag("reindex_queued") != Some(true) {
-        trusty_common::search_index::best_effort_trigger_reindex(socket, &id);
+    let queued = flag("created") == Some(true) && flag("reindex_queued") == Some(true);
+    LaunchIndex {
+        id: Some(id.to_string()),
+        problem: (!queued).then(|| refresh_if_stale(socket, id)).flatten(),
     }
-    Some(id)
+}
+
+/// Queue a reindex of `index_id` unless it is fresh; the problem when none is
+/// queued.
+///
+/// Why: #14185 — `trusty_common`'s `best_effort_trigger_reindex` logs a refusal
+/// and returns nothing, so a launch could not report it.
+/// What: skips an index with chunks indexed within the hour
+/// (`index_is_fresh`); a failed status probe counts as stale. A reindex that is
+/// already running is not a failure.
+/// Test: `a_found_fresh_index_gets_no_reindex_on_launch`,
+/// `a_launch_reports_a_refused_index_and_reindex_14185`,
+/// `a_running_reindex_is_no_launch_problem_14185`.
+fn refresh_if_stale(socket: &Path, index_id: &str) -> Option<String> {
+    use trusty_common::search_rpc::{METHOD_INDEX_REINDEX, METHOD_INDEX_STATUS, call_blocking};
+    const CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+    let params = serde_json::json!({ "index_id": index_id });
+    let fresh = call_blocking(socket, METHOD_INDEX_STATUS, params.clone(), CALL_TIMEOUT)
+        .is_ok_and(|status| trusty_common::search_index::index_is_fresh(&status));
+    if fresh {
+        return None;
+    }
+    let refused = call_blocking(socket, METHOD_INDEX_REINDEX, params, CALL_TIMEOUT).err()?;
+    let problem =
+        format!("search index {index_id} may be stale; its reindex was not queued: {refused:#}");
+    if problem.contains("reindex_already_running") {
+        return None;
+    }
+    tracing::warn!("{problem}");
+    Some(problem)
 }
 
 /// The registry project whose checkout is `project_root`'s project root (#10530).

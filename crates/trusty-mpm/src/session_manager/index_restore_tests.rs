@@ -271,6 +271,51 @@ async fn an_unpark_that_queued_no_reindex_is_a_failure_14185() {
     }
 }
 
+/// Why: #14185 — a promised reindex must not fail a session start nor read as
+/// restored; a running one is a restore; a serve-only index never takes one.
+/// What: one arm per tolerated answer; a failure beside a promise still fails.
+/// Test: this test.
+#[tokio::test]
+async fn a_promised_reindex_is_a_warning_and_a_running_one_a_success_14185() {
+    for (arm, answer) in tolerated_unparks() {
+        let rig = rig(answer, healthy_memory()).await;
+        let state = IndexRestore::at(Some(rig.search_socket()))
+            .restore(&target())
+            .await;
+        let want = match arm {
+            "running" => None,
+            "promised" => Some("owes its reindex"),
+            _ => Some("serve-only"),
+        };
+        match (want, state) {
+            (None, RestoreState::Unparked { ids }) => assert_eq!(ids, ["widget-idx"], "{arm}"),
+            (Some(want), RestoreState::NotRefreshed { ids, warning }) => {
+                assert_eq!(ids, ["widget-idx"], "{arm}");
+                assert!(warning.contains(want), "{arm}: {warning}");
+            }
+            (_, other) => panic!("{arm}: unexpected {other:?}"),
+        }
+    }
+
+    let search: Answer = Arc::new(|m: &str, params: &Value| match m {
+        METHOD_MAP => Ok(json!({ "parked": [
+            row("widget-idx", "acme/widget", "decommissioned"),
+            row("widget-wt", "acme/widget", "decommissioned"),
+        ] })),
+        _ => Ok(json!({ "unparked": true, "reindex_error": { "body": {
+            "error": "index_loading", "reindex_deferred": params["index_id"] == "widget-wt",
+        } } })),
+    });
+    let rig = rig(search, healthy_memory()).await;
+    let state = IndexRestore::at(Some(rig.search_socket()))
+        .restore(&target())
+        .await;
+    match state {
+        RestoreState::Failed { ids, .. } => assert_eq!(ids, ["widget-idx"]),
+        other => panic!("expected Failed, got {other:?}"),
+    }
+}
+
 /// A trusty-search holding `widget-idx`'s decommission park, whose unpark is
 /// confirmed and carries `reindex_error: { status, body }` (#14185).
 pub(crate) fn unpark_without_reindex(status: u16, body: Value) -> Answer {

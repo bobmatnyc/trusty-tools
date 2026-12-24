@@ -389,6 +389,9 @@ pub struct SessionManager {
     /// #12339: the PR lookup the open-PR removal gate asks. Unset in
     /// production; see `worktree_open_pr_gate.rs`.
     pub(crate) pr_state_probe: std::sync::OnceLock<super::worktree_open_pr_gate::PrStateProbe>,
+    /// #14185: why a session's last restore left its index not refreshed; see
+    /// `index_restore.rs`.
+    pub(crate) index_warnings: std::sync::Mutex<HashMap<ManagedSessionId, String>>,
     /// #10989: a test's trusty-search stand-in for the post-start restore.
     #[cfg(test)]
     pub(crate) index_restore_socket: std::sync::OnceLock<PathBuf>,
@@ -442,6 +445,7 @@ impl SessionManager {
             removal_recorder: std::sync::OnceLock::new(),
             inject_recorder: std::sync::OnceLock::new(),
             pr_state_probe: std::sync::OnceLock::new(),
+            index_warnings: Default::default(),
             #[cfg(test)]
             index_restore_socket: std::sync::OnceLock::new(),
         })

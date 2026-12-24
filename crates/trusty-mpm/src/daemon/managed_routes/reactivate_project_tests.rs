@@ -744,3 +744,26 @@ async fn a_reactivate_answers_why_the_index_is_not_refreshed_14185() {
         assert!(warning.is_none_or(|w| w.contains("widget-idx")), "{arm}");
     }
 }
+
+/// Why: #14185 — kept warnings must not grow with every session ever started.
+/// Test: this function IS the test.
+#[tokio::test]
+async fn kept_index_warnings_are_bounded_14185() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (state, id) = bound_session(dir.path()).await;
+    let parked: Parked = Arc::default();
+    let _decommission_rig = decommission(&state, &id, &parked).await;
+    let (_, promised) = crate::session_manager::index_restore::tests::tolerated_unparks().remove(0);
+    let search = rig(promised, healthy_memory()).await;
+    let mgr = state.session_manager().await;
+    let _ = mgr.index_restore_socket.set(search.search_socket());
+    mgr.index_warnings
+        .lock()
+        .expect("warnings")
+        .extend((0..256).map(|_| (ManagedSessionId::new(), "old".to_string())));
+
+    let got = reactivate(&state, &id).await;
+
+    assert!(index_warning(&got).is_some(), "{got:?}");
+    assert_eq!(mgr.index_warnings.lock().expect("warnings").len(), 1);
+}

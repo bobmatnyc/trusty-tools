@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use crate::daemon::project_adoption::{RegisterProjectResponse, adopt_pre_existing_worktrees};
+use crate::daemon::project_adoption::finish_registration;
 use crate::daemon::state::DaemonState;
 use crate::project::record::Project;
 use crate::project::resolver;
@@ -65,10 +65,10 @@ pub async fn project_list(state: &Arc<DaemonState>) -> Result<Value, String> {
 /// item 4 — mirrors [`crate::daemon::managed_routes::project_registry_routes::register_project_registry_route`](crate::daemon::managed_routes::register_project_registry_route)'s
 /// identical fix; see that function's doc for the full rationale and the
 /// deliberate `default_branch` exception). Calls `registry.register`, then runs
-/// the SHARED [`adopt_pre_existing_worktrees`] (#7357 — the CLI transport runs
+/// the SHARED [`finish_registration`] (#7357 — the CLI transport runs
 /// the same function, so neither can adopt what the other does not), and
 /// returns the persisted record with that adoption report beside it as
-/// [`RegisterProjectResponse`]. A decommissioned or archived project keeps
+/// [`crate::daemon::project_adoption::RegisterProjectResponse`]. A decommissioned or archived project keeps
 /// both flags, and the response's `inactive_reason` names a session start as
 /// the way back (#11969).
 /// Test: `dispatch_project_register_tool` in `crate::mcp::tests`;
@@ -137,9 +137,9 @@ pub async fn project_register(
     let project = registry.get(name).await.unwrap_or(project);
     // #7357: the SAME function the CLI transport calls, so the two surfaces
     // cannot diverge on what registration adopts.
-    let adoption = adopt_pre_existing_worktrees(state, &project);
     // #11969: a decommissioned project stays so; the response says how to revive it.
-    serde_json::to_value(RegisterProjectResponse::new(project, adoption)).map_err(|e| e.to_string())
+    // #14185: it also carries a refused search index.
+    serde_json::to_value(finish_registration(state, project).await).map_err(|e| e.to_string())
 }
 
 /// Look up a single project by name.

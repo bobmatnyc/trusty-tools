@@ -290,7 +290,13 @@ pub async fn get_provision_status(
 /// Test: `managed_provision_status_parity` in `daemon::rpc::managed_tests`.
 pub(crate) async fn provision_status_core(state: &Arc<DaemonState>, id_str: &str) -> RouteOutcome {
     if let Some(progress) = state.provisioning.get(id_str) {
-        return RouteOutcome::ok(&ProvisionStatusResponse::from_progress(&progress));
+        let answer = RouteOutcome::ok(&ProvisionStatusResponse::from_progress(&progress));
+        // #14185: the final id is known only once the job is ready.
+        let Some(Ok(id)) = progress.session_id.as_deref().map(parse_id) else {
+            return answer;
+        };
+        let mgr = state.session_manager().await;
+        return answer.with_index_warning(mgr.index_warning(&id));
     }
 
     // Not (or no longer) a tracked job — parse the id and fall back to the live
@@ -458,5 +464,30 @@ mod tests {
             .expect("body");
         let json: Value = serde_json::from_slice(&body).expect("json");
         assert_eq!(json["state"], "provisioning");
+    }
+
+    /// Why: #14185 — `tm launch` polls this route, so the warning must be on
+    /// the ready answer, under the final session id.
+    /// Test: this test.
+    #[tokio::test]
+    async fn a_ready_poll_answers_the_index_warning_14185() {
+        let (state, _tmp) = test_state().await;
+        let (job, id) = (ManagedSessionId::new().to_string(), ManagedSessionId::new());
+        let mgr = state.session_manager().await;
+        mgr.index_warnings
+            .lock()
+            .expect("warnings")
+            .insert(id, "widget-idx: still loads".into());
+        state.provisioning.begin(&job);
+        let field = |outcome: RouteOutcome| {
+            let body = outcome.into_rpc().expect("a success");
+            body["search_index_warning"].as_str().map(str::to_string)
+        };
+        assert_eq!(field(provision_status_core(&state, &job).await), None);
+        state
+            .provisioning
+            .finish_ready(&job, id.to_string(), "tm-x".into());
+        let got = field(provision_status_core(&state, &job).await);
+        assert_eq!(got.as_deref(), Some("widget-idx: still loads"));
     }
 }

@@ -51,7 +51,11 @@ pub(crate) mod helpers;
 mod index_config;
 // #12819: `index_resolve`'s check for a corpus open that is still running.
 mod corpus_refusal;
+// #14185: a change refused with `index_loading` may be owed a reindex.
+mod deferred_reindex;
 // #14185: a change refused with `index_loading` lands after the load.
+#[cfg(test)]
+mod deferred_reindex_task_tests;
 #[cfg(test)]
 mod deferred_reindex_tests;
 // #5349: the single resolve-or-lazy-load path every index-scoped endpoint that

@@ -92,6 +92,7 @@ impl CommandExecutor {
                 state: resp.state,
                 runtime: resp.runtime,
                 attach_cmd: resp.attach_cmd,
+                search_index_warning: resp.search_index_warning,
             },
             Err(e) => CommandResult::Error(format!("spawn failed: {e}")),
         }
@@ -516,6 +517,7 @@ fn lifecycle(
         name: summary.name,
         state: summary.state,
         action: action.to_string(),
+        search_index_warning: summary.search_index_warning,
         workspace_removed,
     }
 }

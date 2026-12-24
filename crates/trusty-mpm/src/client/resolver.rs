@@ -243,6 +243,7 @@ mod tests {
             auto_resume_parked: None,
             kind: None,
             parent_session_id: None,
+            search_index_warning: None,
         };
         let items = vec![summary("m-1", "tmpm-red-owl"), summary("m-2", "api")];
         assert_eq!(
