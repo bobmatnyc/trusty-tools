@@ -35,7 +35,7 @@ impl DaemonClient {
     /// is resumed, a live holder refuses), and the PM lands on its workspace
     /// server through [`Self::start_on_workspace_server`]. #12048: a malformed
     /// `install.toml` refuses before prep. #13351: the user tier is bounded by
-    /// the sandbox, and an unknown sandbox dir refuses before prep; in a
+    /// the sandbox, and an unknown sandbox dir refuses before the probe; in a
     /// sandbox the home prep deploys under is `<sandbox>/home`.
     /// Test: `launch_session_errors_when_daemon_unreachable`,
     /// `launch_session_writes_nothing_when_daemon_unreachable`,
@@ -44,10 +44,17 @@ impl DaemonClient {
     /// `launch_session_deploys_under_the_config_dir_launch_reads_12048`,
     /// `launch_session_refuses_a_malformed_install_toml_12048`,
     /// `launch_session_in_a_sandbox_leaves_the_live_config_dir_byte_identical_13351`,
-    /// `a_sandboxed_launch_deploys_nothing_under_the_real_home_13351`.
+    /// `a_sandboxed_launch_deploys_nothing_under_the_real_home_13351`,
+    /// `a_launch_with_an_unknown_sandbox_dir_refuses_before_any_daemon_call_13351`.
     pub async fn launch_session(&self, workdir: &str) -> anyhow::Result<String> {
         // #8405: the operator's config decides the renderer (see `client_claude_spec`).
         let config_root = crate::core::alt_screen::operator_config_root();
+        // #13351: in a sandbox, `<sandbox>/home` (what `sandbox_launch_home`
+        // answers), never the caller's real home; an unknown sandbox dir refuses
+        // before the name rule, which can resume a stopped session.
+        let launch_home = self.scope().launch_home(self.home.clone()).map_err(|why| {
+            anyhow::anyhow!("refusing to launch: the sandbox dir is unknown ({why})")
+        })?;
         // #8719: probe first, so an unreachable daemon fails the launch before
         // prep writes anything to the project or the home.
         self.get("/health").send().await?.error_for_status()?;
@@ -62,11 +69,6 @@ impl DaemonClient {
         // `CLAUDE.md`. Most prep failures are logged but not fatal (#2149) —
         // the session can still launch with whatever instructions already exist
         // on disk. The exception is #4752's compiled-prompt write.
-        // #13351: in a sandbox, `<sandbox>/home` (what `sandbox_launch_home`
-        // answers), never the caller's real home; an unknown sandbox dir refuses.
-        let launch_home = self.scope().launch_home(self.home.clone()).map_err(|why| {
-            anyhow::anyhow!("refusing to launch: the sandbox dir is unknown ({why})")
-        })?;
         // #8545: under the pinned home when a test set one; else the process home.
         let home = launch_home.clone().or_else(dirs::home_dir);
         // #12048: `under` ignored `install.toml` `config_dir`; launch honours it.

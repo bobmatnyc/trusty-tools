@@ -138,18 +138,31 @@ impl SandboxScope {
     }
 
     /// The home a launch writes under: `process_home` when `Off`,
-    /// `<root>/home` when `Root`, the reason when `Unresolved` (#13351).
+    /// `<root>/home` when `Root` admits it, the reason when `Unresolved` (#13351).
     ///
     /// Why: #13351 — the TUI `/launch` and `tm validate --repair` took the
     /// process home in a sandbox and deployed into the live claude-config.
     /// What: the mapping [`resolve_launch_home`] (and so
     /// [`sandbox_launch_home`]) applies, for a scope a caller already holds.
+    /// A `<root>/home` that [`Self::admits`] turns down (a link out, a dangling
+    /// link) is an error too: a write through it would leave the sandbox.
     /// Test: `sandboxed_launch_home_is_the_sandbox_home_not_the_process_home`,
+    /// `a_sandbox_home_that_leads_out_is_refused_13351`,
     /// `a_sandboxed_launch_deploys_nothing_under_the_real_home_13351`.
     pub fn launch_home(&self, process_home: Option<PathBuf>) -> Result<Option<PathBuf>, String> {
         match self {
             Self::Off => Ok(process_home),
-            Self::Root(root) => Ok(Some(root.join("home"))),
+            Self::Root(root) => {
+                let home = root.join("home");
+                if self.admits(&home) {
+                    Ok(Some(home))
+                } else {
+                    Err(format!(
+                        "{} does not resolve inside the sandbox (#13351)",
+                        home.display()
+                    ))
+                }
+            }
             Self::Unresolved(why) => Err(why.clone()),
         }
     }
