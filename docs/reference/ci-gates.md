@@ -240,7 +240,15 @@ above.
 - **Workspace-wide inputs select every crate.** A change to the root
   `Cargo.toml` or `Cargo.lock`, `rust-toolchain*`, `.cargo/**`, `clippy.toml`,
   `rustfmt.toml` or `deny.toml` selects every headless crate, and so does any
-  path the selector cannot classify.
+  path the selector cannot classify. One exception (#14170): a `Cargo.lock`
+  change that only moves the `version` of workspace members selects those
+  members and their dependents.
+- **The native app selects no crate** (#14170). A path under
+  `assistants-app-native/` selects nothing, except
+  `assistants-app-native/NativeSession`, which a `trusty-assistants` test
+  reads. The plan step's log names each such path and the reason of each
+  `Cargo.lock` answer. Details:
+  [DOC-98, section 4.1](../specs/DOC-98-tiered-testing.md#41-closed-selector-gaps).
 - **`scripts/**` and `.github/**` select narrowly** (owner ruling 2026-09-23,
   #7777). A change to `ci.yml`, `select-test-crates.sh`,
   `ci-affected-test-plan.sh`, their selftests, or the job's helpers

@@ -13,7 +13,7 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from gate_common import GUI, PLAN_SCHEMA, SHA, Doubt, digest
+from gate_common import GUI, PLAN_SCHEMA, SHA, Doubt, digest, warnings_of
 
 SCRIPTS = Path(__file__).resolve().parent.parent
 SELECTOR_FILES = ("select-test-crates.sh", "ci-crate-relevance.sh",
@@ -184,7 +184,8 @@ def select(repo, base, head, paths, members):
     if stray:
         raise Doubt(f"the selector named crates outside the workspace: {stray}")
     with ThreadPoolExecutor(max_workers=8) as pool:
-        answers = list(pool.map(lambda p: call_selector(repo, "--files", "--", p)[0], paths))
+        answers = list(pool.map(lambda p: call_selector(
+            repo, "--lock-range", f"{base}..{head}", "--files", "--", p)[0], paths))
     causes = {}
     for path, answer in zip(paths, answers):
         for crate in answer:
@@ -316,11 +317,13 @@ def fill_plan(plan, repo, base, head, tier, proofs, sources):
     docs_only = tier == "pr" and docs.stdout.strip() == "docs_only=true"
     # The cause of each selection matters only where the selection decides.
     probe = [] if tier == "full" or docs_only else paths
-    crates, warnings, wide, causes = select(repo, base, head, probe, members)
+    crates, stderr, wide, causes = select(repo, base, head, probe, members)
+    warnings = warnings_of(stderr)
     all_args = crate_args(repo, ["Cargo.toml"])
     selector = plan["selector"]
     selector.update({
-        "range": f"{base}..{head}", "crates": crates, "warnings": warnings.splitlines()})
+        "range": f"{base}..{head}", "crates": crates, "warnings": warnings,
+        "notes": [line for line in stderr.splitlines() if line not in warnings]})
     plan["reuse_sources"] = {} if tier == "full" else {
         s: reuse_source(repo, s, head, members) for s in sorted({base, *sources})}
     relevant = run(["bash", SCRIPTS / "ci-crate-relevance.sh", GUI], repo, "\0".join(paths) + "\0")
@@ -331,7 +334,7 @@ def fill_plan(plan, repo, base, head, tier, proofs, sources):
         impact = ("none", "docs-only change (scripts/detect-docs-only.sh): no crate tests, "
                   "and no cargo step required, DOC-98 section 4.2", [])
     elif sorted(crates) == members:
-        why = f"the selector failed open: {warnings}" if warnings else (
+        why = f"the selector failed open: {'; '.join(warnings)}" if warnings else (
             f"{len(wide)} changed path(s) select every crate" if wide
             else "the changed paths together select every crate")
         impact = ("wide", why, wide)

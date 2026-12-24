@@ -11,6 +11,7 @@ import shlex
 
 PLAN_SCHEMA = "test-gate-plan/1"
 GUI = "trusty-code-gui"
+NOTE = "select-test-crates: note: "
 SHA = re.compile(r"[0-9a-f]{40}")
 
 
@@ -20,6 +21,11 @@ class Doubt(Exception):
 
 def dumps(value):
     return json.dumps(value, indent=2, sort_keys=True) + "\n"
+
+
+def warnings_of(stderr):
+    """The selector's stderr without its notes, which explain a rule and report no failure (#14170)."""
+    return [line for line in stderr.splitlines() if line and not line.startswith(NOTE)]
 
 
 def digest(plan):
