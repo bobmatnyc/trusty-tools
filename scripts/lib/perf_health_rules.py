@@ -1,0 +1,260 @@
+"""perf_health_rules.py: grade the replies for perf_health_checks.py (#14231).
+
+Why: queries, expected answers and limits live in the data file, so a check is
+  added or changed there and not in code.
+What: `validate` refuses a data file the engine cannot run in full. `grade`
+  returns one outcome for one check: `status`, `code`, `detail`. Status is
+    ok | warn | fail  the check was graded;
+    blocked           a call it needs failed; the `reply` check named in
+                      `blocked_by` carries that failure, so one cause is one alert;
+    ungraded          the limit does not apply now (load, too few samples).
+  blocked and ungraded are recorded and never count as a pass.
+Test: scripts/tests/test_perf_health_checks.py
+"""
+
+import re
+import statistics
+from datetime import datetime, timedelta, timezone
+
+from perf_health_calls import KINDS, RPC_ALLOWED, TYPES, dig
+
+DAY_S = 86400
+GIB = 1 << 30
+
+
+class DataError(Exception):
+    """The data file cannot be run."""
+
+
+def outcome(status, code="", detail=""):
+    return {"status": status, "code": code, "detail": detail}
+
+
+def parse_time(text):
+    """Epoch seconds of an RFC 3339 time. Any fraction is dropped (Python 3.9)."""
+    match = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?(Z|([+-])(\d\d):(\d\d))",
+                         text if isinstance(text, str) else "")
+    if not match:
+        raise ValueError("not an RFC 3339 time")
+    zone = timezone.utc
+    if match.group(3):
+        offset = timedelta(hours=int(match.group(4)), minutes=int(match.group(5)))
+        zone = timezone(-offset if match.group(3) == "-" else offset)
+    return datetime.fromisoformat(match.group(1)).replace(tzinfo=zone).timestamp()
+
+
+def _reply(spec, calls, ctx):
+    bad = [c for c in spec["calls"] if not calls[c]["ok"]]
+    if not bad:
+        return outcome("ok", detail=f"{len(spec['calls'])} calls answered")
+    return outcome("fail", calls[bad[0]]["code"], "; ".join(calls[c]["detail"] for c in bad))
+
+
+def _query(spec, calls, ctx):
+    rows = calls[spec["calls"][0]]["data"]["results"]
+    if not rows:
+        return outcome("fail", "empty", "no results")
+    top, want = rows[:spec["top"]], spec["expect"]
+    for rank, row in enumerate(top, 1):
+        text = str(row.get(spec["field"]) or "")
+        # A digit after the literal would be another issue number.
+        hit = text == want if spec["match"] == "equals" else re.search(
+            re.escape(want) + r"(?!\d)", text)
+        if hit:
+            return outcome("ok", detail=f"rank {rank}")
+    return outcome("fail", "wrong-answer", f"{want} not in the top {spec['top']}")
+
+
+def _flags_in(obj, pattern, prefix=""):
+    if isinstance(obj, list):
+        obj = {str(i): v for i, v in enumerate(obj)}
+    for key, value in obj.items():
+        if isinstance(value, (dict, list)):
+            yield from _flags_in(value, pattern, f"{prefix}{key}.")
+        elif value and (pattern.search(key) or (
+                key == "status" and re.search("degraded|failed|unavailable", str(value)))):
+            yield prefix + key
+
+
+def _flags(spec, calls, ctx):
+    found = set()
+    for source in spec["sources"]:
+        obj = dig(calls[source["call"]]["data"], source["path"]) if source.get("path") \
+            else calls[source["call"]]["data"]
+        found.update(_flags_in(obj, re.compile(spec["pattern"])))
+    if found:
+        return outcome("fail", "degraded", "set: " + ", ".join(sorted(found)))
+    return outcome("ok", detail="no flag set")
+
+
+def _freshness(spec, calls, ctx):
+    try:
+        last = parse_time(dig(calls[spec["calls"][0]]["data"], spec["field"]))
+    except ValueError:
+        return outcome("fail", "malformed", f"{spec['field']} is not a time")
+    age_h = (ctx["now"] - last) / 3600
+    if age_h < -1:
+        return outcome("fail", "malformed", f"{spec['field']} is in the future")
+    if age_h <= spec["max_age_h"]:
+        return outcome("ok", detail=f"age {age_h:.1f} h")
+    main = calls[spec["source_call"]]
+    if main["ok"] and main["data"]["value"] <= last:
+        return outcome("ok", detail=f"age {age_h:.1f} h, source has not moved")
+    why = "source has moved" if main["ok"] else "source time not readable"
+    return outcome("fail", "stale", f"age {age_h:.1f} h, {why}")
+
+
+def _count_drop(spec, calls, ctx):
+    """Compare with the highest count of the last day; after a longer gap, the last one."""
+    now = ctx["now"]
+    value = dig(calls[spec["calls"][0]]["data"], spec["field"])
+    points = [p for p in ctx["series"].get(spec["id"], []) if p[0] <= now]
+    recent = [p for p in points if now - p[0] <= DAY_S]
+    reference = max(p[1] for p in recent or points[-1:]) if points else value
+    ctx["series"][spec["id"]] = (recent or points[-1:]) + [[now, value]]
+    if value == 0:
+        return outcome("fail", "empty", "count is 0")
+    fall = 100.0 * (reference - value) / reference if reference else 0.0
+    if fall > spec["max_drop_pct"]:
+        return outcome("fail", "count-drop", f"{reference} to {value}, down {fall:.1f} %")
+    return outcome("ok", detail=f"{value}, highest in a day {reference}")
+
+
+def _footprint(spec, calls, ctx):
+    size = calls[spec["calls"][0]]["data"]["bytes"] / GIB
+    for status, limit in (("fail", spec["alert_gib"]), ("warn", spec["warn_gib"])):
+        if size > limit:
+            return outcome(status, "over-limit", f"{size:.2f} GiB, limit {limit}")
+    return outcome("ok", detail=f"{size:.2f} GiB")
+
+
+def _latency(spec, calls, ctx):
+    used = [calls[c] for c in spec["calls"]]
+    if any(c["load"] is None for c in used):
+        return outcome("fail", "load-unreadable", "load average not readable")
+    tick = statistics.median(c["seconds"] for c in used)
+    load = max(c["load"][2] for c in used)
+    if load >= spec["max_l15"]:
+        return outcome("ungraded", "load", f"{tick:.2f} s at L15 {load:.1f}, not graded")
+    keep = [p for p in ctx["series"].get(spec["id"], [])
+            if 0 <= ctx["now"] - p[0] <= spec["window_s"]]
+    keep = (keep + [[ctx["now"], tick]])[-spec["ticks"]:]
+    ctx["series"][spec["id"]] = keep
+    if len(keep) < spec["ticks"]:
+        return outcome("ungraded", "few-samples", f"{tick:.2f} s, {len(keep)} of {spec['ticks']}")
+    median = statistics.median(p[1] for p in keep)
+    if median > spec["max_s"]:
+        return outcome("fail", "slow", f"median {median:.2f} s, limit {spec['max_s']}")
+    return outcome("ok", detail=f"median {median:.2f} s")
+
+
+NUM, TEXT, LIST = (int, float), str, list
+# type -> grader, the fields it needs beside id, type and calls
+GRADERS = {
+    "reply": (_reply, {}),
+    "query": (_query, {"top": int, "field": TEXT, "match": TEXT, "expect": TEXT}),
+    "flags": (_flags, {"pattern": TEXT, "sources": LIST}),
+    "freshness": (_freshness, {"field": TEXT, "max_age_h": NUM, "source_call": TEXT}),
+    "count_drop": (_count_drop, {"field": TEXT, "max_drop_pct": NUM}),
+    "footprint": (_footprint, {"warn_gib": NUM, "alert_gib": NUM}),
+    "latency": (_latency, {"max_s": NUM, "max_l15": NUM, "ticks": int, "window_s": NUM}),
+}
+LIMITS = ("call_timeout_s", "fail_after", "repeat_after_h", "pause_max_h")
+
+
+def grade(spec, calls, ctx):
+    """The outcome of one check."""
+    if spec["type"] != "reply":
+        failed = [c for c in spec["calls"] if not calls[c]["ok"]]
+        if failed and spec.get("blocked_by"):
+            return outcome("blocked", "blocked", f"no reply to grade, see {spec['blocked_by']}")
+        if failed:
+            return outcome("fail", calls[failed[0]]["code"], calls[failed[0]]["detail"])
+    try:
+        return GRADERS[spec["type"]][0](spec, calls, ctx)
+    except Exception as exc:  # a check that cannot run is a failure with a reason
+        return outcome("fail", "check-error", f"grading raised {type(exc).__name__}")
+
+
+def _need(ok, text):
+    if not ok:
+        raise DataError(text)
+
+
+def _validate_call(call):
+    _need(isinstance(call, dict) and all(isinstance(call.get(k), str) and call[k]
+                                         for k in ("id", "group", "kind")), "a call lacks a field")
+    kind, name = call["kind"], call["id"]
+    _need(kind in KINDS, f"call {name}: unknown kind")
+    if kind == "rpc":
+        _need(isinstance(call.get("socket"), str), f"call {name}: no socket")
+        _need((call.get("method"), call.get("params", {})) in RPC_ALLOWED,
+              f"call {name}: method is not on the read-only list")
+    elif kind == "footprint":
+        _need(isinstance(call.get("label"), str), f"call {name}: no label")
+    else:
+        argv = call.get("argv")
+        _need(isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv),
+              f"call {name}: argv must be a list of strings")
+    _need(isinstance(call.get("require", {}), dict)
+          and all(k in TYPES for k in call.get("require", {}).values()), f"call {name}: bad require")
+
+
+def _validate_check(spec, call_ids, replies):
+    _need(isinstance(spec, dict) and isinstance(spec.get("id"), str), "a check lacks an id")
+    name = spec["id"]
+    _need(not name.startswith("engine."), f"check {name}: engine. is reserved")
+    _need(spec.get("type") in GRADERS, f"check {name}: unknown type")
+    used = spec.get("calls")
+    _need(isinstance(used, list) and used and set(used) <= call_ids, f"check {name}: unknown call")
+    for field, kind in GRADERS[spec["type"]][1].items():
+        _need(isinstance(spec.get(field), kind) and not isinstance(spec[field], bool),
+              f"check {name}: field {field} is absent or of the wrong type")
+    if spec["type"] == "query":
+        _need(spec["match"] in ("equals", "contains") and spec["expect"] and spec["top"] > 0,
+              f"check {name}: bad match, expect or top")
+    if spec["type"] == "flags":
+        _need(spec["sources"] and all(isinstance(s, dict) and s.get("call") in used
+                                      for s in spec["sources"]), f"check {name}: bad sources")
+        try:
+            re.compile(spec["pattern"])
+        except re.error:
+            raise DataError(f"check {name}: bad pattern")
+    if spec["type"] == "freshness":
+        _need(spec["source_call"] in call_ids, f"check {name}: unknown source_call")
+    if spec["type"] == "latency":
+        _need(spec["ticks"] > 0, f"check {name}: ticks must be above 0")
+    # A blocked check is silent, so the check that speaks for it must cover its calls.
+    if "blocked_by" in spec:
+        parent = replies.get(spec["blocked_by"])
+        _need(parent and set(used) <= set(parent["calls"]) and "known_failure" not in parent,
+              f"check {name}: blocked_by must name a reply check over the same calls, "
+              "with no known_failure")
+    if "known_failure" in spec:
+        known = spec["known_failure"]
+        _need(isinstance(known, dict) and known.get("code") and known.get("reason"),
+              f"check {name}: known_failure needs code and reason")
+
+
+def validate(data):
+    """Raise DataError with the first fault. Nothing is skipped without a word."""
+    _need(isinstance(data, dict) and data.get("version") == 1, "version must be 1")
+    limits = data.get("limits")
+    _need(isinstance(limits, dict) and all(
+        isinstance(limits.get(k), NUM) and not isinstance(limits[k], bool) and limits[k] > 0
+        for k in LIMITS), "limits: a value is absent or not above 0")
+    for part in ("calls", "checks", "not_checked"):
+        _need(isinstance(data.get(part), list), f"{part} must be a list")
+    _need(data["checks"], "no checks")
+    for call in data["calls"]:
+        _validate_call(call)
+    call_ids = {c["id"] for c in data["calls"]}
+    _need(len(call_ids) == len(data["calls"]), "two calls share an id")
+    replies = {c["id"]: c for c in data["checks"]
+               if isinstance(c, dict) and c.get("type") == "reply" and "calls" in c and "id" in c}
+    for spec in data["checks"]:
+        _validate_check(spec, call_ids, replies)
+    _need(len({c["id"] for c in data["checks"]}) == len(data["checks"]), "two checks share an id")
+    for item in data["not_checked"]:
+        _need(isinstance(item, dict) and item.get("id") and item.get("reason"),
+              "not_checked needs id and reason")
