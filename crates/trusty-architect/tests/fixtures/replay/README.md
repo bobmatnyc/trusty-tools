@@ -1354,6 +1354,18 @@ git -C <architect> archive <sha> scripts | tar -x -C $TMP
 python3 -I -B tests/fixtures/replay/gen_feeds.py $TMP/scripts <target>/debug/trusty-architect-replay [script...]
 ```
 
+Live mode (#14224, `TRUSTY_ARCHITECT_FEEDS_LIVE=1`): `tests/feeds_live_14224.rs`
+replays the recordings a second time with the trial-store paths
+renamed to the live ones; no recorded value is changed. One allowed
+difference: `no-rig` is left out, because a board table that is missing, does
+not load or lists no boards ends the live `board-feed` with exit 1 (the
+script has its table in its code, so it cannot be missing). Not recorded yet: the
+script changes after that commit, which are the tmux name restore (architect
+`e9549f0413`) and the GitHub cooldown stamp (`a30b62c647`). `gen_feeds.py`
+holds their cases under the names `dashboard_feed_live` and `board_feed_live`
+(not in the default set). Record them with the scripts at architect
+`354ab9ec57` or later, then replay both directories in that test file.
+
 ## architect_mcp (#12300 W4c)
 
 Fifty-three runs of `architect-mcp.py` at the Architect freeze `0fbbc81eed`,

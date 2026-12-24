@@ -204,6 +204,59 @@ def board_feed(bf):
     ]
 
 
+# ---- live mode (#14224): the same cases on the live paths, plus the script changes since the 13d3208646 freeze ----
+
+TMUX = ["list-sessions", "-F", "#{session_name}"]
+CUT, FULL = "pm-abcdefghijklmnopqrst", "pm-abcdefghijklmnopqrstuvwxyz"     # the registry cuts a name at 23 characters
+
+
+def live(c):
+    """Case `c` with every trial-store path moved to its live place, and the live switch set."""
+    inbox = "altbox" if "SUPERVISOR_INBOX_DIR" in c["env"] else "inbox"
+
+    def moved(s):
+        for old, new in ((SHADOW + "/dashboard-feed.json", inbox + "/dashboard-feed.json"),
+                         (BSTATE, "inbox/board-feed-state.json"), (STORE, "local/owner-queue"),
+                         (SHADOW + "/", "elsewhere/")):
+            s = s.replace(old, new)
+        return s
+
+    return {**c, "argv": [moved(a) for a in c["argv"]], "files": {moved(k): v for k, v in c["files"].items()},
+            "env": {**c["env"], "TRUSTY_ARCHITECT_FEEDS_LIVE": "1"}}
+
+
+def dashboard_feed_live():
+    none = {"tmux": [answer(TMUX, "", 1, "no server running\n")]}
+    cut = {**feed_inputs(), "sess/105.json": json.dumps({"sessionId": "s-ff06", "tmux": CUT + ":0.0"})}
+
+    def names(*n):
+        return {"tmux": [answer(TMUX, "".join(x + "\n" for x in n))]}
+    more = [
+        case("names-restored", [], cut, FEED_ENV, names("pm-alpha", FULL)),
+        case("names-ambiguous", [], cut, FEED_ENV, names(FULL, FULL + "2")),
+        case("names-tmux-fails", [], cut, FEED_ENV, none),
+        case("ledger-is-dir-keeps-accounts", ["--ledger", "local/usage"], {**feed_inputs(), **STALE}, FEED_ENV, none),
+        case("ledger-missing-keeps-accounts", ["--ledger", "nope.jsonl"], {**feed_inputs(), **STALE}, FEED_ENV, none),
+    ]
+    quiet = [c for c in dashboard_feed() if c["name"] not in ("bad-arg", "help")]
+    return [live({**c, "fakes": none}) for c in quiet] + [live(c) for c in more]
+
+
+def board_feed_live(bf):
+    base = {**RIG, **SESS}
+    ok = {"gh": [rate(500)]}
+
+    def stamp(u):
+        return {**base, "inbox/gh-cooldown.json": json.dumps({"until": u})}
+    more = [
+        case("cooldown-held", ["--force"], stamp(CLOCK + 60), fakes=ok),
+        case("cooldown-over", ["--force"], stamp(CLOCK), fakes=ok),
+        case("cooldown-bad-json", ["--force"], {**base, "inbox/gh-cooldown.json": "{oops"}, fakes=ok),
+    ]
+    # no-rig: in live mode the port refuses a missing board table; the script's table is in its code.
+    return [live(c) for c in board_feed(bf) if c["name"] not in ("bad-arg", "help", "no-rig")] + [live(c) for c in more]
+
+
 def record(recorder, prog, script, c, tmp):
     seed = os.path.join(tmp, "seed")
     shutil.rmtree(seed, ignore_errors=True)
@@ -233,10 +286,12 @@ def main(argv):
     scripts_dir, recorder = argv[0], argv[1]
     sys.path.insert(0, scripts_dir)
     import board_feed as bf  # noqa: E402 - the frozen module, for its query text
-    scripts = {"dashboard_feed": dashboard_feed, "board_feed": lambda: board_feed(bf)}
-    for script in argv[2:] or list(scripts):
+    scripts = {"dashboard_feed": dashboard_feed, "board_feed": lambda: board_feed(bf),
+               "dashboard_feed_live": dashboard_feed_live, "board_feed_live": lambda: board_feed_live(bf)}
+    for script in argv[2:] or ["dashboard_feed", "board_feed"]:
         prog = os.path.join(scripts_dir, f"feeds_{script}_driver.py")
-        shutil.copyfile(os.path.join(HERE, script, "driver.py"), prog)
+        shutil.copyfile(os.path.join(HERE, script.removesuffix("_live"), "driver.py"), prog)
+        os.makedirs(os.path.join(HERE, script), exist_ok=True)
         for old in os.listdir(os.path.join(HERE, script)):
             if old.endswith(".json"):
                 os.remove(os.path.join(HERE, script, old))
