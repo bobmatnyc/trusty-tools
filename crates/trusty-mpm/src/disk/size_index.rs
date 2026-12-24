@@ -90,6 +90,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+// #13915: one directory's listing lives in its own file, for the SLOC cap.
+#[path = "size_index_listing.rs"]
+mod listing;
+use listing::{Listing, sum_entries};
+
 /// How long a cached ROOT total is served without touching the filesystem.
 ///
 /// Matches the 60-second ticker `dir_size_bytes` already runs on for the
@@ -164,14 +169,6 @@ const BUDGET_CHECK_INTERVAL: usize = 256;
 /// an answer in about 200 ms, so under a second the walk pays for one
 /// `Instant::now` per directory, which is nanoseconds against a syscall.
 const CLOCK_EVERY_DIRECTORY_BELOW: Duration = Duration::from_secs(1);
-
-/// Entries listed inside ONE directory between two clock reads.
-///
-/// Why (#12218): the per-directory check alone cannot stop a walk that is
-/// inside one huge directory — a shared `target/debug/deps` held 584,263
-/// entries, and `tm doctor`'s 2-second size budget ran for over 70 seconds.
-/// 64 entry stats cost well under a millisecond, so this is the overshoot.
-const ENTRY_CHECK_INTERVAL: usize = 64;
 
 /// The bounds and cadences one [`DirSizeIndex`] runs under.
 ///
@@ -996,64 +993,6 @@ fn join_into(out: &mut PathBuf, dir: &Path, name: &OsStr) {
     out.clear();
     out.push(dir);
     out.push(name);
-}
-
-/// What one directory's listing found, and whether the deadline cut it.
-struct Listing {
-    /// Sum of the direct regular-file lengths counted.
-    own_bytes: u64,
-    /// Child directory names counted.
-    children: Vec<Box<OsStr>>,
-    /// The deadline stopped the listing, so both fields are a lower bound.
-    cut: bool,
-}
-
-/// One directory's direct file bytes and its child directories.
-///
-/// What: entry types come from `DirEntry::file_type`, which does not traverse a
-/// symlink, and a symlink is skipped outright — neither counted as a file nor
-/// descended into as a directory. That is what keeps a link pointing out of a
-/// worktree from inflating the figure or looping. The clock is read every
-/// [`ENTRY_CHECK_INTERVAL`] entries; past `deadline` the listing stops and
-/// reports [`Listing::cut`]. `None` means no deadline.
-/// Test: `a_symlink_is_neither_followed_nor_counted`,
-/// `the_budget_binds_inside_one_large_directory`.
-fn sum_entries(entries: std::fs::ReadDir, deadline: Option<Instant>) -> Listing {
-    let mut own_bytes = 0u64;
-    let mut children = Vec::new();
-    for (seen, entry) in entries.flatten().enumerate() {
-        // #12218: bound the walk inside one directory, not only between two.
-        if let Some(deadline) = deadline
-            && seen.is_multiple_of(ENTRY_CHECK_INTERVAL)
-            && Instant::now() >= deadline
-        {
-            children.shrink_to_fit();
-            return Listing {
-                own_bytes,
-                children,
-                cut: true,
-            };
-        }
-        let Ok(file_type) = entry.file_type() else {
-            continue;
-        };
-        if file_type.is_symlink() {
-            continue;
-        }
-        if file_type.is_dir() {
-            children.push(entry.file_name().into_boxed_os_str());
-        } else if file_type.is_file()
-            && let Ok(md) = entry.metadata()
-        {
-            own_bytes = own_bytes.saturating_add(md.len());
-        }
-    }
-    children.shrink_to_fit();
-    Listing {
-        own_bytes,
-        children,
-        cut: false,
-    }
 }
 
 #[cfg(test)]
