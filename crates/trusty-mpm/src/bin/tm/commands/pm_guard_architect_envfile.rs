@@ -56,6 +56,7 @@ use crate::commands::pm_guard_secret_read::evaluate_secret_file_read_in;
 use crate::commands::pm_guard_secret_script::{
     evaluate_script_body_secret_read_labelled, evaluate_script_body_value_read,
 };
+use crate::commands::pm_guard_secret_store_tree::evaluate_credential_store_tree_read;
 use crate::commands::pm_guard_trust_anchor::HookEnv;
 use crate::commands::pm_guard_trust_anchor_paths::{Resolved, resolve};
 
@@ -142,6 +143,8 @@ pub(crate) fn evaluate_secret_file_read_gated(
     hook_cwd: &Path,
     gate: &ArchitectGate<'_>,
 ) -> Option<FloorDeny> {
+    // #13887: the rule's text work counts on the deadline's text clock.
+    let _text = crate::commands::pm_guard_text_clock::stretch();
     let secret = |reason| FloorDeny {
         rule: SECRET_FILE_READ_RULE,
         reason,
@@ -192,7 +195,10 @@ pub(crate) fn evaluate_secret_file_read_gated(
     // 2. The #7266 file rule. Its entry point re-runs the Bash value rules,
     // which step 1 has already cleared, so only the file rule can answer.
     // #8093: the hook cwd lets the copy grant see its destination.
-    let Some(reason) = evaluate_secret_file_read_in(tool_name, tool_input, Some(hook_cwd)) else {
+    // #13599: and a search or glob that reaches a credential store's directory.
+    let named = evaluate_secret_file_read_in(tool_name, tool_input, Some(hook_cwd))
+        .or_else(|| evaluate_credential_store_tree_read(tool_name, tool_input, Some(hook_cwd)));
+    let Some(reason) = named else {
         return kuzu();
     };
     // 3. The exemption: the shape first, then the identity.
@@ -397,7 +403,8 @@ fn place_envfile(word: &str, hook_cwd: &Path, may_be_absent: bool) -> Option<Pat
     if !dotenv(&placed) {
         return None;
     }
-    match std::fs::symlink_metadata(&placed) {
+    // #13887: a disk read, off the text clock.
+    match crate::commands::pm_guard_text_clock::outside(|| std::fs::symlink_metadata(&placed)) {
         Ok(meta) if meta.file_type().is_file() => {}
         Err(e) if may_be_absent && e.kind() == std::io::ErrorKind::NotFound => {}
         _ => return None,
@@ -421,6 +428,12 @@ fn place_envfile(word: &str, hook_cwd: &Path, may_be_absent: bool) -> Option<Pat
 /// `a_project_paths_json_entry_grants_no_scope`,
 /// `an_unreadable_config_leaves_only_the_project_dir_in_scope`.
 fn in_scope(path: &Path, env: &HookEnv, config: impl FnOnce() -> MpmConfig) -> bool {
+    // #13887: config and path lookups on the disk, off the text clock.
+    crate::commands::pm_guard_text_clock::outside(|| in_scope_on_disk(path, env, config))
+}
+
+/// [`in_scope`], reading the disk.
+fn in_scope_on_disk(path: &Path, env: &HookEnv, config: impl FnOnce() -> MpmConfig) -> bool {
     let home = env
         .home
         .as_deref()

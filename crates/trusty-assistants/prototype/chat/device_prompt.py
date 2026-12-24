@@ -64,6 +64,7 @@ NO_TOOL_PASSAGES = (
     "alternatives. A web search is not a substitute for live data.\n"
 )
 # src/ask/prompt.rs `SCHEDULE_BLOCK`, verbatim.
+# #13920: an edit is a new proposal and the owner deletes the old task; keep prompt.rs in step.
 SCHEDULE_BLOCK = (
     "When the owner asks you to schedule something (a reminder, a "
     "recurring check, a task at a set time), end your reply with one fenced block whose info "
@@ -76,7 +77,8 @@ SCHEDULE_BLOCK = (
     "time; never add a time zone. A weekly rule takes one weekday; for several days, say that "
     "is not supported yet and write no block. The block only proposes the task: say it is "
     "scheduled only once the owner confirms it. Write no block unless the owner asked to "
-    "schedule something, and never more than one.\n"
+    "schedule something, and never more than one. You cannot change a scheduled task. To "
+    "edit one, propose a new one and ask the owner to delete the old one.\n"
 )
 
 

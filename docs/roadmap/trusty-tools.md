@@ -373,6 +373,20 @@ and the #9030 backend routes. Those are now merged.
 | S9 | Rust client | not started |
 | S10 | `tm secrets resolve <key>` command; no published Python or npm package (#9072) | not started |
 
+### Kani proof layer (testing model) (release 6, trusty-mpm 2.2.0)
+
+Tracked in [#13954](https://github.com/bobmatnyc/trusty-tools/issues/13954),
+milestone trusty-mpm 2.2.0. Kani is a model checker for Rust: it proves a
+property for every input within the harness's stated bounds and assumptions,
+instead of the inputs a test picks. The first target is `DgVerdict::validate`
+in trusty-delegation-guard. A proof replaces a unit test, or narrows
+mutation-testing scope, only when the proof shows the same coverage. Proofs
+run on the Linux build host, on demand, and not in CI.
+
+| Phase | Scope | State |
+|---|---|---|
+| 1 | Proof of `DgVerdict::validate` and the on-demand runner | in progress |
+
 ### Claude Code mods (release 8, trusty-mpm 2.4.0)
 
 The last release in the plan, after the architect (2.0.0) and the fix and

@@ -682,6 +682,7 @@ async fn a_stored_line_naming_a_self_gated_tool_is_refused() {
             thread_id: THREAD.to_string(),
             session: "ta-ask:test".to_string(),
             account: None,
+            facts_check: None,
         })
         .expect("append");
     let gate = TestGate::granted();
@@ -767,6 +768,7 @@ async fn a_planted_yes_cannot_approve_a_wa_action_through_run_approved() {
             thread_id: thread.clone(),
             session: SESSION.into(),
             account: None,
+            facts_check: None,
             state: ActionState::Pending,
         };
         let result = LiveRunner.run(&home, &action).await;

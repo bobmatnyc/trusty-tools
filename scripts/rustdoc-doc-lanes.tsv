@@ -116,11 +116,13 @@ NO-CFG	trusty-common	embedder-load-dynamic
 NO-CFG	trusty-common	unconditional-only
 NO-CFG	trusty-embedderd	coreml
 NO-CFG	trusty-embedderd	http-server
+NO-CFG	trusty-memory	load-dynamic
 NO-CFG	trusty-mpm	cli
 NO-CFG	trusty-search	bundled-ort
 NO-CFG	trusty-search	coreml
 NO-CFG	trusty-search	cuda
 NO-CFG	trusty-search	load-dynamic
+NO-CFG	trusty-summarizer	load-dynamic
 #
 # ---------------------------------------------------------------------------
 # SKIP — cannot be built on a stock runner. Reason mandatory.

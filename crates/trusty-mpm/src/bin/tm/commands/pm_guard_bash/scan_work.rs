@@ -53,6 +53,7 @@ pub(crate) fn charge(_site: Site, _units: usize) {}
 /// Count `units` of work at `site` on this thread.
 #[cfg(test)]
 pub(crate) fn charge(site: Site, units: usize) {
+    crate::commands::pm_guard_text_clock::tests::step();
     counters::UNITS.with(|all| {
         let cell = &all[site as usize];
         cell.set(cell.get().saturating_add(units as u64));

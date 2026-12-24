@@ -181,7 +181,8 @@ impl<'a> CwdTracker<'a> {
         }));
         let unconditional = !self.may_not_run() && !matches!(self.prev, Some(Sep::And | Sep::Or));
         let sure =
-            unconditional && !negated && after.iter().all(|dir| !is_overflow(dir) && dir.is_dir());
+            // #13887: a disk read, off the text clock.
+            unconditional && !negated && after.iter().all(|dir| !is_overflow(dir) && is_dir(dir));
         self.pending = Some(PendingCd {
             before: self.cwds.clone(),
             after,
@@ -240,6 +241,11 @@ pub(in crate::commands::pm_guard_bash) fn cd_destination(segment: &str) -> Optio
         return Some(arg);
     }
     None
+}
+
+/// Whether `dir` is a directory; #13887: a disk read, off the text clock.
+fn is_dir(dir: &Path) -> bool {
+    crate::commands::pm_guard_text_clock::outside(|| dir.is_dir())
 }
 
 /// `paths` in order, each once, and no more than [`MAX_CANDIDATES`].

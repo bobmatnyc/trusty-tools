@@ -10,6 +10,7 @@ import {
 	GITHUB_URL,
 	INSTALL_OPTIONS,
 	NAV_LINKS,
+	RELEASED_FLAGSHIPS,
 	STABLE_SET
 } from './site';
 
@@ -114,6 +115,21 @@ describe('landing-page content', () => {
 		for (const banned of ['lorem', 'ipsum', 'TODO', 'TBD', 'coming soon', 'placeholder']) {
 			expect(prose.toLowerCase()).not.toContain(banned.toLowerCase());
 		}
+	});
+
+	// Six highlighted tools. trusty-analyze leaves the cards but keeps its
+	// /whats-new section.
+	it('cards exactly the six highlighted tools, and keeps trusty-analyze released', () => {
+		expect(FLAGSHIPS.map((f) => f.name)).toEqual([
+			'trusty-search',
+			'trusty-memory',
+			'trusty-mpm',
+			'trusty-review',
+			'trusty-code',
+			'trusty-assistants'
+		]);
+		expect(RELEASED_FLAGSHIPS.map((f) => f.name)).toContain('trusty-analyze');
+		expect(RELEASED_FLAGSHIPS.map((f) => f.name)).not.toContain('trusty-assistants');
 	});
 
 	it('points at the canonical repository', () => {

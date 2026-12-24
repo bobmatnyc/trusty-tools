@@ -136,8 +136,10 @@
 
 use std::path::{Path, PathBuf};
 
-use trusty_mpm::core::project_aliases::{is_main_checkout, main_checkout_root};
-use trusty_mpm::core::staged_paths::staged_paths;
+// #13887: each reads git or the disk, off the text clock.
+use crate::commands::pm_guard_bash::io_islands::{
+    is_main_checkout, main_checkout_root, staged_paths,
+};
 use trusty_mpm::daemon::services::delegation_records::DelegationRecordView;
 
 use super::shell_groups::{self, Step};
@@ -201,6 +203,8 @@ pub(crate) fn evaluate_main_checkout_destructive_command(
     command: &str,
     cwd: &Path,
 ) -> Option<String> {
+    // #13887: the rule's text work counts on the deadline's text clock.
+    let _text = crate::commands::pm_guard_text_clock::stretch();
     evaluate_main_checkout_destructive_command_in(command, cwd, &PathEnv::from_process())
 }
 
@@ -354,6 +358,8 @@ pub(crate) fn evaluate_main_checkout_commit_command(
     command: &str,
     cwd: &Path,
 ) -> Option<CommitVerdict> {
+    // #13887: the rule's text work counts on the deadline's text clock.
+    let _text = crate::commands::pm_guard_text_clock::stretch();
     evaluate_main_checkout_commit_command_in(command, cwd, &PathEnv::from_process())
 }
 
@@ -670,6 +676,8 @@ pub(crate) fn main_checkout_head_move(
     command: &str,
     cwd: &Path,
 ) -> Option<Result<(String, PathBuf, PathBuf), String>> {
+    // #13887: the rule's text work counts on the deadline's text clock.
+    let _text = crate::commands::pm_guard_text_clock::stretch();
     // #9127 critic r4 HIGH: an unplaced `eval "cd <wt>"` must not place it.
     if let Some(reason) = shell_groups::unplaced_git_verb_reason(command, starts_a_head_move) {
         return Some(Err(reason));

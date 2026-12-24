@@ -47,6 +47,9 @@ pub const STAGE_INDEX: &str = "index-register";
 /// Test: asserted in `tests`.
 pub const STAGE_PALACE: &str = "palace-create";
 
+/// Stage name the install tail reports for a skipped `.mcp.json` patch (#13454).
+pub const STAGE_MCP: &str = "mcp-json";
+
 /// A failed [`StageOutcome`] helper.
 ///
 /// Why: the failure-construction boilerplate repeats across both stages;
@@ -82,7 +85,7 @@ fn noop(stage: &str, detail: impl Into<String>) -> StageOutcome {
 /// A project-bound stage that did not run because there is no project folder.
 ///
 /// Test: `no_project_folder_skips_both_stages_without_a_daemon_call`.
-fn skip_no_project(stage: &str) -> StageOutcome {
+pub(crate) fn skip_no_project(stage: &str) -> StageOutcome {
     StageOutcome {
         skipped: Some(project_folder::REASON),
         ..noop(stage, project_folder::HINT)
@@ -281,8 +284,20 @@ pub async fn run_stages(
     project_root: &std::path::Path,
     home: Option<&std::path::Path>,
 ) -> Vec<StageOutcome> {
+    run_stages_for(project_root, project_folder::find(project_root, home)).await
+}
+
+/// [`run_stages`] with the [`project_folder::find`] answer already taken.
+///
+/// Why (#13454): the install tail asks once and also gates the `.mcp.json`
+/// patch on that one answer.
+/// Test: `install::no_project_tests::a_read_only_non_project_cwd_installs_with_exit_0_13454`.
+pub(crate) async fn run_stages_for(
+    project_root: &std::path::Path,
+    folder: anyhow::Result<Option<std::path::PathBuf>>,
+) -> Vec<StageOutcome> {
     // #13727: decided before any stage runs, never from a stage's error.
-    match project_folder::find(project_root, home) {
+    match folder {
         Ok(Some(_)) => {}
         Ok(None) => return vec![skip_no_project(STAGE_INDEX), skip_no_project(STAGE_PALACE)],
         Err(e) => {
