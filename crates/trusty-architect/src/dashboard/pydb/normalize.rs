@@ -173,7 +173,9 @@ fn set_key(v: &PyValue) -> R<SetKey> {
         PyValue::Int(PyInt::Small(n)) => SetKey::Num(n.to_string()),
         PyValue::Int(PyInt::Big(t)) => SetKey::Num(t.clone()),
         PyValue::Float(f) if *f == 0.0 => SetKey::Num("0".to_owned()),
-        // `Display` prints every digit of a whole float, so it equals the integer's text.
+        // #14221: `.0` prints the exact value of a whole float, so it equals the integer's
+        // text. `Display` pads the shortest digits with zeros instead: 2^60 ends in 7000.
+        PyValue::Float(f) if f.fract() == 0.0 => SetKey::Num(format!("{f:.0}")),
         PyValue::Float(f) => SetKey::Num(f.to_string()),
         PyValue::List(_) | PyValue::Dict(_) => {
             let t = type_name(v);

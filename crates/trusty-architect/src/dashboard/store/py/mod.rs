@@ -19,13 +19,15 @@
 //! jsonl parse cache is not kept (it only skips re-reading an unchanged
 //! file); the dir per-file parse cache and list memo behind
 //! `list_docs(shared=True)` are ported in `memo` (#13585) and read by
-//! `GET /api/<coll>` only; a big integer or a non-finite float reaches the schema check as a
-//! float or `null`; the pytest live-store refusal has no Rust twin.
+//! `GET /api/<coll>` only; a big integer reaches the schema check as a float,
+//! and a non-finite one as `null` outside the write commands of `dashboard-db`
+//! (see `encode`); the pytest live-store refusal has no Rust twin.
 //! Test: `dashboard_store_recordings_replay_clean_against_the_port`,
 //! `a_second_writer_class_on_one_collection_is_refused`, and the error-arm
 //! tests in `tests`.
 
 mod cases;
+mod encode; // #14221: what Python cannot encode, for the write commands
 mod fsio;
 mod jsonl;
 mod list; // #13585: the list reads, plain and shared
@@ -45,8 +47,7 @@ pub use cases::replay_cases;
 // #12029 P2d: the ids and qual driver mirrors share these.
 pub(crate) use cases::{error_line, file_op};
 pub(crate) use fsio::makedirs;
-// #12029 P2g: `dashboard-db` checks documents against the schemas and reports write results.
-pub(crate) use jsonl::to_json;
+// #12029 P2g: `dashboard-db` reports write results.
 #[cfg(test)]
 pub(crate) use list::LOADS;
 pub(crate) use memo::LIST_MAX_AGE_NS; // #13585: the view memo's age bound
@@ -90,6 +91,9 @@ pub enum PyStoreError {
     /// #12029 AC2: the collection belongs to the other writer class.
     #[error("{0}")]
     WriterClass(String),
+    /// `UnicodeEncodeError`, which the prototype lets through (#14221).
+    #[error("{0}")]
+    Encode(String),
     /// The lock wait passed (the prototype has no such outcome).
     #[error("{0}")]
     Unavailable(String),
@@ -117,6 +121,7 @@ impl PyStoreError {
             Self::Schema(_) => "SchemaError",
             Self::Os { class, .. } => class,
             Self::WriterClass(_) => "WriterClassError",
+            Self::Encode(_) => "UnicodeEncodeError",
             Self::Unavailable(_) => "Unavailable",
         }
     }
@@ -291,6 +296,10 @@ pub(crate) struct PyStore {
     diag: std::sync::Mutex<String>,
     /// #13585: the shared list reads (`self._lists`).
     lists: memo::ListMemo,
+    /// #14221: a write command of `dashboard-db` runs on this store.
+    strict: bool,
+    /// #14221: a strict load met a lone surrogate.
+    lone: std::sync::atomic::AtomicBool,
 }
 
 #[cfg(test)]
@@ -385,6 +394,8 @@ impl PyStore {
             lock_wait: test_lock_wait().unwrap_or(super::LOCK_WAIT),
             diag: std::sync::Mutex::default(),
             lists: memo::ListMemo::system(),
+            strict: false,
+            lone: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -464,7 +475,7 @@ impl PyStore {
 
     /// `read_coll` for this store, a `JsonlError` re-raised as a `StoreError`.
     fn read_coll(&self, coll: &str) -> Result<Vec<pyjsonl::Line>, PyStoreError> {
-        pyjsonl::read_coll(&self.root, coll).map_err(from_jsonl)
+        pyjsonl::read_coll_with(&self.root, coll, &|raw| self.loads(raw)).map_err(from_jsonl)
     }
 
     /// `_jcoll(coll)`: the collection's lines (no parse cache).

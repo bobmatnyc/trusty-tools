@@ -11,7 +11,9 @@
 //! problem; any other exception prints its last traceback line, exit 1.
 //! Test: `dashboard_db_recordings_replay_clean_against_the_port`.
 
+use std::ffi::OsString;
 use std::io::Read;
+use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,7 +25,7 @@ use crate::argparse_sub::{self, Cli, Cmd, Sub};
 use crate::clock::Clock;
 use crate::dashboard::pyqual;
 use crate::dashboard::store::py::{Options as StoreOptions, PyStore};
-use crate::pyjson_load::{PyInt, PyValue};
+use crate::pyjson_load::{PyInt, PyValue, lone_mark};
 use crate::pyval::{dumps, get};
 use crate::spec_drift::Outcome;
 
@@ -97,6 +99,16 @@ const NAMES: [&str; 17] = [
     "fsck",
     "tally",
     "footer",
+    "batch",
+];
+/// #14221: the sub-commands that write, so refuse what Python cannot store.
+const WRITES: [&str; 7] = [
+    "set",
+    "update",
+    "delete",
+    "create",
+    "log",
+    "status-brief",
     "batch",
 ];
 const CI: Pos = one("collection");
@@ -457,6 +469,48 @@ fn out(stdout: String, stderr: String, code: i32) -> Outcome {
 /// What: see the module doc; `stdin` is read only for `--json -` and `batch -`.
 /// Test: `dashboard_db_recordings_replay_clean_against_the_port`.
 pub fn run(args: &[String], stdin: &mut dyn Read, o: &Options) -> Outcome {
+    run_marked(args, None, stdin, o)
+}
+
+/// Why: Python holds a byte of argv that is not UTF-8 as a lone surrogate,
+/// which `log` and the other write commands then cannot store (#14221).
+/// What: [`run`] on the process's own arguments. A write command gets such a
+/// byte as the mark of its surrogate; any other command reads it lossily.
+/// Test: `an_argument_that_is_not_utf8_is_refused_by_the_write_commands`.
+pub fn run_os(args: &[OsString], stdin: &mut dyn Read, o: &Options) -> Outcome {
+    let lossy: Vec<String> = args
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let marked: Option<Vec<String>> = args
+        .iter()
+        .any(|a| a.to_str().is_none())
+        .then(|| args.iter().map(|a| surrogateescape(a.as_bytes())).collect());
+    run_marked(&lossy, marked.as_deref(), stdin, o)
+}
+
+/// `os.fsdecode(bytes)`: each byte that is not UTF-8 as the mark of `U+DC00 + byte`.
+fn surrogateescape(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    for chunk in bytes.utf8_chunks() {
+        out.push_str(chunk.valid());
+        out.extend(
+            chunk
+                .invalid()
+                .iter()
+                .map(|b| lone_mark(0xdc00 + u32::from(*b))),
+        );
+    }
+    out
+}
+
+/// [`run`] on `args`; a write command takes its own arguments from `marked` when given.
+fn run_marked(
+    args: &[String],
+    marked: Option<&[String]>,
+    stdin: &mut dyn Read,
+    o: &Options,
+) -> Outcome {
     let mut err = String::new();
     let tail = tail_host(o, &mut err);
     let (parsed, top) = argparse_sub::parse_top_required(&CLI, args, &check, &required);
@@ -485,17 +539,36 @@ pub fn run(args: &[String], stdin: &mut dyn Read, o: &Options) -> Outcome {
             return out(String::new(), err + &line, code);
         }
     };
+    let (mut store, mut a) = (store, a);
+    if WRITES.contains(&NAMES[cmd]) {
+        store = store.for_write_command(marked.is_some());
+        let again = marked.map(|m| argparse_sub::parse_top_required(&CLI, m, &check, &required).0);
+        if let Some(Cmd::Run(_, m)) = again {
+            a = m;
+        }
+    }
     let ctx = Ctx::new(store, o, tail, err);
     let result = dispatch(&ctx, cmd, &a, stdin);
-    let stderr = ctx.stderr();
+    let stderr = ctx.store.stderr_text(ctx.stderr());
     match result {
         Ok(Out::Report(v)) => out(emit(&v), stderr, summary::report_exit(&v)),
-        Ok(Out::Json(v)) => out(emit(&v), stderr, 0),
+        Ok(Out::Json(v)) => {
+            let text = emit(&v);
+            // #14221: a replayed answer names the stored choice, which may not encode.
+            match ctx.store.encode_error(&text) {
+                Some(e) => out(
+                    String::new(),
+                    stderr + &format!("UnicodeEncodeError: {e}\n"),
+                    1,
+                ),
+                None => out(text, stderr, 0),
+            }
+        }
         Ok(Out::Lines(v)) => out(lines(v), stderr, 0),
         Ok(Out::Text(t)) => out(t, stderr, 0),
         Err(f) => {
             let (line, code) = failure(f);
-            out(String::new(), stderr + &line, code)
+            out(String::new(), stderr + &ctx.store.stderr_text(line), code)
         }
     }
 }
