@@ -3,7 +3,6 @@
 # ARCH_ID rows for tests/fixtures/ledger_steps_dash/{gen.py,golden.json} and tests/ledger_dash_cycle.rs
 # (trusty-architect, #12301): the ar-T24 and ar-T99 ids are synthetic test task ids. The pinned
 # task regex needs the ar- prefix, and that prefixed path is the behaviour under test.
-.claude/skills/cargo-publish/SKILL.md	OPERATOR_PATH	1
 .claude/skills/cargo-publish/SKILL.md	RULING_DATED	3
 .github/workflows/capabilities-drift.yml	RULING_DATED	1
 .github/workflows/ci.yml	ARCH_ID	2

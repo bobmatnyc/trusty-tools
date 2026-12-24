@@ -658,7 +658,7 @@ cargo search <crate-name> | head -3
 
 ```bash
 # 1. Inside worktree, change to repo root
-cd /Volumes/Kemono/Users/masa/Projects/trusty-tools/.claude/worktrees/publish-<crate>
+cd <repo root>/.claude/worktrees/publish-<crate>
 
 # 2. Verify on origin/main (git status should be clean from worktree creation)
 git status
