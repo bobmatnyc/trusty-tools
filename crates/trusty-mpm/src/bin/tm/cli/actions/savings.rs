@@ -14,8 +14,8 @@ use clap::{Subcommand, ValueEnum};
 pub(crate) enum SavingsGroupArg {
     /// Group by tool type (bash, mcp, read, …).
     Tool,
-    /// Group by event class (SubagentStop, Agent PostToolUse, other) with a
-    /// per-group session count. Rows carry no subagent type yet.
+    /// Group by the subagent the hook event named (#10973); `main` is the main
+    /// thread and `unknown` a row with no name.
     Subagent,
 }
 
@@ -28,9 +28,9 @@ pub(crate) enum SavingsAction {
     /// `usage/opportunity/<day>.jsonl`. Tokens are bytes/4. The would-save
     /// column is an upper bound: opportunity rows are a dry run. A day whose
     /// `<day>.dropped` marker exists gets its own line naming the dry-run
-    /// opportunity rows dropped; savings totals are not affected. `--by subagent`
-    /// groups by event (SubagentStop, Agent PostToolUse) and counts sessions
-    /// per group, because rows carry no subagent type today.
+    /// opportunity rows dropped and their share of the day; savings totals are
+    /// not affected. `--by subagent` groups by the subagent the hook event
+    /// named; older rows and `compress` rows carry no name and are `unknown`.
     Status {
         /// How to group each day's rows.
         #[arg(long, value_enum, default_value_t = SavingsGroupArg::Tool)]

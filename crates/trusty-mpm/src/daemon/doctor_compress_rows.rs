@@ -6,14 +6,17 @@
 //! What: [`check_compress_rows`] counts `compress` rows per UTC day for the 14
 //! complete days ending yesterday (today is partial and would read as a drop
 //! every morning). `Warn` when yesterday is more than 80% below the window's
-//! median; `Ok` otherwise. The message carries rows/day, so `tm doctor
-//! --json` does too. Read-only; never `Fail`.
+//! median, or when the automatic Bash rewrite was on yesterday and wrote no row
+//! at all; `Ok` otherwise. #10973: with that rewrite off, the default, no row
+//! can be written, so the check says so and never warns about a drop. The
+//! message and `data` carry rows/day. Read-only; never `Fail`.
 //! Test: the `tests` module below.
 
 use std::path::Path;
 
 use crate::core::doctor::{CheckStatus, DoctorCheck};
 use crate::core::savings_status::compress_rows_per_day;
+use crate::core::savings_status_window::{RewriteState, rewrite_state};
 
 /// The check's name, as `tm doctor --json` reports it.
 const NAME: &str = "compress_rows_per_day";
@@ -22,16 +25,22 @@ const WINDOW_DAYS: u32 = 14;
 
 /// Probe the savings ledger under `framework_root` against today's UTC date.
 ///
-/// Test: covered through `build_check` — `a_steady_series_is_quiet`,
-/// `a_drop_over_80_percent_warns`.
+/// Test: `a_drop_with_the_rewrite_off_is_ok_and_says_so`,
+/// `no_rows_with_the_rewrite_on_still_warns`.
 pub(super) fn check_compress_rows(framework_root: &Path) -> DoctorCheck {
     let today = chrono::Utc::now().date_naive();
     let yesterday = today.pred_opt().unwrap_or(today);
-    build_check(compress_rows_per_day(
-        framework_root,
-        yesterday,
-        WINDOW_DAYS,
-    ))
+    let series = compress_rows_per_day(framework_root, yesterday, WINDOW_DAYS);
+    let rewrite = rewrite_state(framework_root, yesterday, WINDOW_DAYS);
+    let data = series.as_ref().ok().map(|series| {
+        let rows: std::collections::BTreeMap<_, _> = series.iter().cloned().collect();
+        serde_json::json!({ "rows_per_day": rows, "bash_rewrite": rewrite })
+    });
+    let check = build_check(series, &rewrite);
+    match data {
+        Some(data) => check.with_data(data),
+        None => check,
+    }
 }
 
 /// Median of the counts (mean of the middle two on an even length).
@@ -47,12 +56,13 @@ fn median(counts: &[u64]) -> f64 {
 
 /// Fold the series into a verdict (pure).
 ///
-/// What: `Warn` on a read error; `Warn` when the last day is under 20% of the
-/// median and the median is above zero; `Ok` otherwise. Every arm lists
-/// rows/day.
+/// What: `Warn` on a read error; `Ok` naming the switch when the rewrite is off
+/// (#10973); `Warn` when it was on that same last day and no row arrived; `Warn`
+/// when the last day is under 20% of the median and the median is above zero;
+/// `Ok` otherwise. Every arm but the first lists rows/day.
 /// Test: `a_steady_series_is_quiet`, `a_drop_over_80_percent_warns`,
 /// `an_unreadable_ledger_warns`.
-fn build_check(series: Result<Vec<(String, u64)>, String>) -> DoctorCheck {
+fn build_check(series: Result<Vec<(String, u64)>, String>, rewrite: &RewriteState) -> DoctorCheck {
     let series = match series {
         Ok(series) => series,
         Err(e) => {
@@ -70,6 +80,28 @@ fn build_check(series: Result<Vec<(String, u64)>, String>) -> DoctorCheck {
     let Some((last_day, last)) = series.last() else {
         return DoctorCheck::new(NAME, CheckStatus::Ok, "no days in window");
     };
+    // #10973: off is the default and writes no row, so a drop is expected.
+    if let RewriteState::Off(as_of) = rewrite {
+        return DoctorCheck::new(
+            NAME,
+            CheckStatus::Ok,
+            format!(
+                "the automatic Bash rewrite is off (default; `TRUSTY_MPM_BASH_REWRITE` turns \
+                 it on), as of {as_of}, so few or no compress rows are expected: {last} on \
+                 {last_day}; rows/day: {rows}"
+            ),
+        );
+    }
+    if *last == 0 && matches!(rewrite, RewriteState::On(day) if day == last_day) {
+        return DoctorCheck::new(
+            NAME,
+            CheckStatus::Warn,
+            format!(
+                "the automatic Bash rewrite was on {last_day} and wrote no compress row — \
+                 check the compress hook and the installed tm version; rows/day: {rows}"
+            ),
+        );
+    }
     if med > 0.0 && (*last as f64) < med * 0.2 {
         return DoctorCheck::new(
             NAME,
@@ -104,18 +136,20 @@ mod tests {
 
     #[test]
     fn a_steady_series_is_quiet() {
-        let check = build_check(series(&[
-            40, 42, 38, 41, 39, 40, 44, 37, 40, 41, 43, 39, 40, 35,
-        ]));
+        let check = build_check(
+            series(&[40, 42, 38, 41, 39, 40, 44, 37, 40, 41, 43, 39, 40, 35]),
+            &RewriteState::Unknown,
+        );
         assert_eq!(check.status, CheckStatus::Ok, "{}", check.message);
         assert!(check.message.contains("2026-11-14=35"), "{}", check.message);
     }
 
     #[test]
     fn a_drop_over_80_percent_warns() {
-        let check = build_check(series(&[
-            40, 42, 38, 41, 39, 40, 44, 37, 40, 41, 43, 39, 40, 7,
-        ]));
+        let check = build_check(
+            series(&[40, 42, 38, 41, 39, 40, 44, 37, 40, 41, 43, 39, 40, 7]),
+            &RewriteState::Unknown,
+        );
         assert_eq!(check.status, CheckStatus::Warn, "{}", check.message);
         assert!(
             check.message.contains("over 80% below"),
@@ -195,7 +229,7 @@ mod tests {
 
     #[test]
     fn an_unreadable_ledger_warns() {
-        let check = build_check(Err("permission denied".to_string()));
+        let check = build_check(Err("permission denied".to_string()), &RewriteState::Unknown);
         assert_eq!(check.status, CheckStatus::Warn);
         assert!(check.message.contains("permission denied"));
     }

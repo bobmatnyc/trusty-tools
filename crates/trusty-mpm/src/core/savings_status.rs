@@ -19,11 +19,16 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 use crate::core::savings::{BYTES_PER_TOKEN, TECHNIQUE_COMPRESS, savings_log_in};
-use crate::core::savings_opportunity::{OpportunityRow, opportunity_dir_in};
+use crate::core::savings_opportunity::{
+    OPPORTUNITY_DROP_COUNTER_CAP_BYTES, OpportunityRow, opportunity_dir_in,
+};
 use crate::core::savings_summarizer::{self, SummarizerReport};
 
 /// Group label for a savings row written before rows carried `tool_type`.
 pub const UNATTRIBUTED: &str = "unattributed";
+
+/// `--by subagent` label for a row that names no subagent (#10973).
+pub const UNKNOWN_AGENT: &str = "unknown";
 
 /// How `tm savings status` groups each day's rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -31,9 +36,10 @@ pub const UNATTRIBUTED: &str = "unattributed";
 pub enum GroupBy {
     /// By `tool_type` (`bash`, `mcp`, `read`, …).
     Tool,
-    /// By event class (`SubagentStop`, `Agent PostToolUse`, `other`). Rows
-    /// carry no subagent type yet, so this is the closest grouping; each group
-    /// also counts its distinct sessions.
+    /// By the subagent the hook event named (#10973): its tool results and its
+    /// final response. `main` is the main thread, [`UNKNOWN_AGENT`] a row with
+    /// no name. The `Agent` call's own row repeats the subagent's response, so
+    /// it is the separate group `<name> (Agent result)`.
     Subagent,
 }
 
@@ -66,6 +72,37 @@ pub struct GroupStats {
     bytes_would_save: u64,
 }
 
+impl GroupStats {
+    /// Fill the figures derived from the raw counts.
+    pub(crate) fn settle(&mut self) {
+        self.tokens_seen = to_tokens(self.bytes_seen);
+        self.would_save_tokens_upper_bound = to_tokens(self.bytes_would_save);
+        self.share_compressed_pct = (self.tokens_seen > 0)
+            .then(|| self.tokens_compressed as f64 * 100.0 / self.tokens_seen as f64);
+        self.sessions = self.session_ids.len();
+    }
+
+    /// Add `other`'s raw counts (#10973); [`Self::settle`] then derives the rest,
+    /// so a session seen on two days counts once.
+    pub(crate) fn absorb(&mut self, other: &GroupStats) {
+        self.opportunity_rows += other.opportunity_rows;
+        self.compress_rows += other.compress_rows;
+        self.tokens_compressed += other.tokens_compressed;
+        self.tokens_saved += other.tokens_saved;
+        self.bytes_seen += other.bytes_seen;
+        self.bytes_would_save += other.bytes_would_save;
+        for (reason, n) in &other.skip_reasons {
+            *self.skip_reasons.entry(reason.clone()).or_default() += n;
+        }
+        self.session_ids.extend(other.session_ids.iter().cloned());
+    }
+}
+
+/// `dropped` as a percent of all rows; `None` when none were dropped (#10973).
+pub(crate) fn dropped_share_pct(stored: u64, dropped: u64) -> Option<f64> {
+    (dropped > 0).then(|| dropped as f64 * 100.0 / (stored + dropped) as f64)
+}
+
 /// One day of the report.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct DayReport {
@@ -75,12 +112,32 @@ pub struct DayReport {
     pub undercounted: bool,
     /// Rows the opportunity writer dropped that day (the marker's length).
     pub dropped_rows: u64,
+    /// #10973: the drop counter is full or empty, so `dropped_rows` is a minimum.
+    pub dropped_rows_is_minimum: bool,
+    /// #10973: opportunity rows on disk for the day.
+    pub stored_rows: u64,
+    /// #10973: `dropped_rows` as a percent of the day's rows; `None` on a whole
+    /// day. The day's seen and would-save figures cover stored rows only.
+    pub dropped_share_pct: Option<f64>,
     /// Distinct sessions that wrote a `compress` savings row.
     pub compress_sessions: usize,
     /// Distinct sessions in the opportunity ledger.
     pub opportunity_sessions: usize,
     /// Figures per group label.
     pub groups: BTreeMap<String, GroupStats>,
+}
+
+impl DayReport {
+    /// `75.0%`, or `at least 97.0%`, on a cut day; `None` on a whole one (#10973).
+    pub(crate) fn partial_label(&self) -> Option<String> {
+        let least = if self.dropped_rows_is_minimum {
+            "at least "
+        } else {
+            ""
+        };
+        self.dropped_share_pct
+            .map(|share| format!("{least}{share:.1}%"))
+    }
 }
 
 /// The whole `tm savings status` report.
@@ -92,6 +149,10 @@ pub struct StatusReport {
     pub days: Vec<DayReport>,
     /// `compress` rows with no `tool_type` (old format) inside the window.
     pub unattributed_rows: u64,
+    /// #10973: ledger files that exist and could not be read, with the error;
+    /// their rows are missing from every figure.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub read_errors: Vec<String>,
     /// #13629: the summarizer's signed net, total and per day, and the lines
     /// it skipped; omitted from the JSON when the window holds no summarizer
     /// line.
@@ -114,8 +175,19 @@ struct LedgerRow {
     tokens_before: u64,
     #[serde(default)]
     tool_type: Option<String>,
-    #[serde(default)]
-    tool_name: Option<String>,
+}
+
+/// The file's text, empty when it does not exist; any other failure goes to
+/// `errors` (#10973), because an unreadable ledger is not an empty one.
+fn read_ledger(path: &Path, errors: &mut Vec<String>) -> String {
+    match std::fs::read(path) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => {
+            errors.push(format!("{}: {e}", path.display()));
+            String::new()
+        }
+    }
 }
 
 /// The `days` newest UTC dates ending at `today`, newest first.
@@ -126,21 +198,16 @@ fn window(today: NaiveDate, days: u32) -> Vec<String> {
         .collect()
 }
 
-/// Event-class label for `--by subagent`.
-fn subagent_class(event: Option<&str>, tool_name: Option<&str>) -> &'static str {
-    match (event, tool_name) {
-        (Some("SubagentStop"), _) | (_, Some("SubagentStop")) => "SubagentStop",
-        (_, Some("Agent" | "Task")) => "Agent PostToolUse",
-        (None, None) => UNATTRIBUTED,
-        _ => "other",
-    }
-}
-
 fn opportunity_group(by: GroupBy, row: &OpportunityRow) -> String {
     match by {
         GroupBy::Tool => row.tool_type.clone(),
+        // #10973: the event's own name; the `Agent` row repeats the response.
         GroupBy::Subagent => {
-            subagent_class(Some(row.event.as_str()), Some(row.tool_name.as_str())).to_string()
+            let agent = row.agent.as_deref().unwrap_or(UNKNOWN_AGENT);
+            match row.tool_name.as_str() {
+                "Agent" | "Task" => format!("{agent} (Agent result)"),
+                _ => agent.to_string(),
+            }
         }
     }
 }
@@ -151,7 +218,8 @@ fn ledger_group(by: GroupBy, row: &LedgerRow) -> String {
             .tool_type
             .clone()
             .unwrap_or_else(|| UNATTRIBUTED.to_string()),
-        GroupBy::Subagent => subagent_class(None, row.tool_name.as_deref()).to_string(),
+        // #10973: `tm compress` runs in the call's shell and learns no name.
+        GroupBy::Subagent => UNKNOWN_AGENT.to_string(),
     }
 }
 
@@ -161,14 +229,18 @@ fn ledger_group(by: GroupBy, row: &LedgerRow) -> String {
 /// What: reads `<root>/usage/savings.jsonl` (`compress` rows only) and
 /// `<root>/usage/opportunity/<day>.jsonl` plus `<day>.dropped` for each day in
 /// the window. Unparsable lines and marker rows are skipped; a missing file is
-/// an empty day. A savings row with no `tool_type` folds into
-/// [`UNATTRIBUTED`]; one with no `tokens_before` adds 0 compressed tokens.
+/// an empty day, an unreadable one is named in `read_errors` (#10973). A
+/// savings row with no `tool_type` folds into [`UNATTRIBUTED`]; one with no
+/// `tokens_before` adds 0 compressed tokens.
 /// The `summarizer` field is [`savings_summarizer::fold_summarizer`] over the
 /// same window (#13629).
 /// Test: `fold_reports_seen_compressed_saved_and_skip_split`,
 /// `status_json_carries_the_signed_net_total_and_per_day`,
 /// `old_format_savings_row_folds_as_unattributed`,
-/// `dropped_marker_marks_the_day_undercounted`, `subagent_grouping_uses_event_class`.
+/// `dropped_marker_marks_the_day_undercounted`,
+/// `subagent_grouping_names_the_agent_and_keeps_old_rows_as_unknown`,
+/// `a_cut_day_reports_the_share_it_dropped`,
+/// `a_full_drop_counter_reads_as_at_least`.
 pub fn fold_status(root: &Path, by: GroupBy, days: u32, today: NaiveDate) -> StatusReport {
     let mut reports: Vec<DayReport> = window(today, days)
         .into_iter()
@@ -185,15 +257,20 @@ pub fn fold_status(root: &Path, by: GroupBy, days: u32, today: NaiveDate) -> Sta
     let mut compress_sessions = vec![BTreeSet::<String>::new(); reports.len()];
     let mut opportunity_sessions = vec![BTreeSet::<String>::new(); reports.len()];
     let mut unattributed_rows = 0;
+    let mut read_errors = Vec::new();
 
     let dir = opportunity_dir_in(root);
     for (i, report) in reports.iter_mut().enumerate() {
         if let Ok(meta) = std::fs::metadata(dir.join(format!("{}.dropped", report.day))) {
             report.undercounted = true;
-            report.dropped_rows = meta.len();
+            // #10973: the counter exists only once a row was dropped, and stops
+            // at its own cap.
+            report.dropped_rows = meta.len().max(1);
+            report.dropped_rows_is_minimum =
+                meta.len() == 0 || meta.len() >= OPPORTUNITY_DROP_COUNTER_CAP_BYTES;
         }
-        let text =
-            std::fs::read_to_string(dir.join(format!("{}.jsonl", report.day))).unwrap_or_default();
+        let day_file = dir.join(format!("{}.jsonl", report.day));
+        let text = read_ledger(&day_file, &mut read_errors);
         for row in text
             .lines()
             .filter_map(|l| serde_json::from_str::<OpportunityRow>(l).ok())
@@ -202,6 +279,7 @@ pub fn fold_status(root: &Path, by: GroupBy, days: u32, today: NaiveDate) -> Sta
                 .groups
                 .entry(opportunity_group(by, &row))
                 .or_default();
+            report.stored_rows += 1;
             g.opportunity_rows += 1;
             g.bytes_seen += row.bytes_returned;
             g.bytes_would_save += row.bytes_returned.saturating_sub(row.would_compress_bytes);
@@ -213,9 +291,10 @@ pub fn fold_status(root: &Path, by: GroupBy, days: u32, today: NaiveDate) -> Sta
             g.session_ids.insert(row.session_id.clone());
             opportunity_sessions[i].insert(row.session_id);
         }
+        report.dropped_share_pct = dropped_share_pct(report.stored_rows, report.dropped_rows);
     }
 
-    let ledger = std::fs::read_to_string(savings_log_in(root)).unwrap_or_default();
+    let ledger = read_ledger(&savings_log_in(root), &mut read_errors);
     // #13629: the summarizer rows fold apart from the compress groups below.
     let window_days: Vec<String> = reports.iter().map(|d| d.day.clone()).collect();
     let summarizer = savings_summarizer::fold_summarizer(&ledger, &window_days);
@@ -242,17 +321,14 @@ pub fn fold_status(root: &Path, by: GroupBy, days: u32, today: NaiveDate) -> Sta
         report.compress_sessions = compress_sessions[i].len();
         report.opportunity_sessions = opportunity_sessions[i].len();
         for g in report.groups.values_mut() {
-            g.tokens_seen = to_tokens(g.bytes_seen);
-            g.would_save_tokens_upper_bound = to_tokens(g.bytes_would_save);
-            g.share_compressed_pct = (g.tokens_seen > 0)
-                .then(|| g.tokens_compressed as f64 * 100.0 / g.tokens_seen as f64);
-            g.sessions = g.session_ids.len();
+            g.settle();
         }
     }
     StatusReport {
         by,
         days: reports,
         unattributed_rows,
+        read_errors,
         summarizer,
     }
 }
@@ -268,18 +344,24 @@ fn to_tokens(bytes: u64) -> u64 {
 /// What: one header per day (sessions gap), then, on its own line, any
 /// dry-run opportunity rows dropped at the day cap (savings totals unaffected),
 /// then one line per group with the five figures and the skip-reason split.
-/// Test: `render_labels_upper_bound_and_undercount`.
+/// #10973: a cut day also names the share it lost, and its seen and would-save
+/// figures print as `>=`, its share as `<=`.
+/// Test: `render_labels_upper_bound_and_undercount`,
+/// `a_cut_day_reports_the_share_it_dropped`.
 pub fn render_text(report: &StatusReport) -> String {
     use std::fmt::Write;
     let by = match report.by {
         GroupBy::Tool => "tool",
-        GroupBy::Subagent => "subagent (event class; rows carry no subagent type)",
+        GroupBy::Subagent => "subagent (named by the hook event; `unknown` has no name)",
     };
     let mut out = format!(
         "tm savings status — by {by}, {} day(s), tokens = bytes/4\n\
          would-save is an UPPER BOUND (opportunity rows are a dry run)\n",
         report.days.len()
     );
+    for error in &report.read_errors {
+        let _ = writeln!(out, "UNREADABLE, rows missing below: {error}");
+    }
     for day in &report.days {
         let _ = write!(
             out,
@@ -295,39 +377,54 @@ pub fn render_text(report: &StatusReport) -> String {
                 day.dropped_rows
             );
         }
+        if let Some(share) = day.partial_label() {
+            let _ = writeln!(
+                out,
+                "  PARTIAL: {share} of the day's opportunity rows are missing; \
+                 seen and would-save count stored rows only"
+            );
+        }
         if day.groups.is_empty() {
             out.push_str("  (no rows)\n");
             continue;
         }
         let _ = writeln!(
             out,
-            "  {:<20} {:>12} {:>12} {:>10} {:>7} {:>18} {:>5}  skip reasons",
+            "  {:<30} {:>12} {:>12} {:>10} {:>7} {:>18} {:>5}  skip reasons",
             "group", "seen tok", "compressed", "saved", "share", "would-save (upper)", "sess"
         );
+        // #10973: a figure from a cut day never prints as a whole one.
+        let (least, most) = if day.undercounted {
+            (">=", "<=")
+        } else {
+            ("", "")
+        };
         for (name, g) in &day.groups {
             let share = g
                 .share_compressed_pct
-                .map_or_else(|| "-".to_string(), |p| format!("{p:.1}%"));
+                .map_or_else(|| "-".to_string(), |p| format!("{most}{p:.1}%"));
             let reasons: Vec<String> = g
                 .skip_reasons
                 .iter()
                 .map(|(r, n)| format!("{r}={n}"))
                 .collect();
+            let seen = format!("{least}{}", g.tokens_seen);
+            let would_save = format!("{least}{}", g.would_save_tokens_upper_bound);
             let _ = writeln!(
                 out,
-                "  {:<20} {:>12} {:>12} {:>10} {:>7} {:>18} {:>5}  {}",
+                "  {:<30} {:>12} {:>12} {:>10} {:>7} {:>18} {:>5}  {}",
                 name,
-                g.tokens_seen,
+                seen,
                 g.tokens_compressed,
                 g.tokens_saved,
                 share,
-                g.would_save_tokens_upper_bound,
+                would_save,
                 g.sessions,
                 reasons.join(" ")
             );
         }
     }
-    if report.unattributed_rows > 0 {
+    if report.by == GroupBy::Tool && report.unattributed_rows > 0 {
         let _ = writeln!(
             out,
             "\n{} compress row(s) predate tool_type and are shown as `{UNATTRIBUTED}`",

@@ -2105,6 +2105,17 @@ pub struct DoctorFlags {
     /// Test: `cli_parses_doctor_network`; the row in `doctor_gcloud_tests.rs`.
     #[arg(long)]
     pub network: bool,
+
+    /// Print the report as one JSON document instead of text.
+    ///
+    /// Why (#10973): the savings figures per tool and per subagent are asked
+    /// for in a form a script can read.
+    /// What: `{overall, checks, generated_at}` on stdout; a check that has
+    /// figures carries them in `data`. The exit code is the text report's. It
+    /// conflicts with every write flag, because an action prints its own text.
+    /// Test: `cli_parses_doctor_json`.
+    #[arg(long, conflicts_with_all = ["writes", "prune_stale_skills"])]
+    pub json: bool,
 }
 
 /// Flags for [`Command::Reinstall`].
