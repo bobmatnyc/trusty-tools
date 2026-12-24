@@ -4,7 +4,9 @@
 //   answers `/data` itself, so the server's answer proves the bypass. The worker sets the header, the tab loads and
 //   fetches, then an emulation reset and a network capture run; a second tab never carries it, and a clear ends it.
 //   Then a new set is in force when the worker is stopped: the next worker finds its two rules and removes them
-//   before it asks for the native port, and a load carries nothing. PRELUDE stands in for the port and the signed-in
+//   before it asks for the native port, and a load carries nothing. The mark it kept of that set goes with the first
+//   page op. Two facts the marks rest on (#14102 N1): Chrome answers a removal after a set asked for before it, and
+//   names a closed tab `No tab with id`. PRELUDE stands in for the port and the signed-in
 //   account and logs the order. Not here: the end of a grant, session or tab, a redirect, a foreign frame. Invented value.
 // Run: node --test crates/trusty-browser/tests/extension/test_headers_live.mjs
 // Test: `the header reaches one tab through a service worker until it is cleared or the worker restarts`.
@@ -51,6 +53,21 @@ const RESTARTED = `async () => {
   for (let i = 0; i < 100 && !__log.order.includes("connect"); i++) await new Promise(done => setTimeout(done, 100));
   return {old:typeof __qa, found:await __log.found, order:__log.order.slice(0, 2), standing:await __log.standing};
 }`;
+const ORDER = `async tabId => {
+  const dnr = chrome.declarativeNetRequest, answers = [];
+  const rule = id => ({id, action:{type:"block"}, condition:{tabIds:[tabId], regexFilter:"^https://never\\\\.example/" + id}});
+  const ids = Array.from({length:500}, (_, i) => 100000 + i);
+  await Promise.all([dnr.updateSessionRules({addRules:ids.map(rule)}).then(() => answers.push("set")),
+    dnr.updateSessionRules({removeRuleIds:ids}).then(() => answers.push("removed"))]);
+  return {answers, left:(await dnr.getSessionRules()).length,
+    closed:await chrome.tabs.get(987654321).catch(error => error.message)};
+}`;
+const FREED = `async tab => {
+  const kept = async () => (await chrome.storage.local.get("header_tabs")).header_tabs;
+  const before = await kept();
+  await TrustyHeaders.free(tab);
+  return {before:Object.keys(before), after:await kept()};
+}`;
 const DOCUMENT = `async tabId => (await chrome.scripting.executeScript({target:{tabId}, func:() => 0}))[0].documentId`;
 
 test("the header reaches one tab through a service worker until it is cleared or the worker restarts", {timeout:120000}, async t => {
@@ -88,6 +105,9 @@ test("the header reaches one tab through a service worker until it is cleared or
       await run(ASK, {op:"page_reload", tab});
       assert.equal(loads.at(-1), "none");
       assert.deepEqual(await run("() => chrome.declarativeNetRequest.getSessionRules()"), []);
+      const order = await run(ORDER, tab);
+      assert.deepEqual([order.answers, order.left], [["set", "removed"], 0], "a removal overtook the set before it");
+      assert.match(order.closed, /^No tab with id/);
       // #14102 R3. The pairing comes last: with it the first worker could connect, and a lost port ends the headers.
       const again = await run(ASK, {op:"page_headers", tab, origin, headers:[{name:NAME, value:VALUE}]});
       assert.deepEqual(again.result, {active:1}, JSON.stringify(again));
@@ -97,6 +117,7 @@ test("the header reaches one tab through a service worker until it is cleared or
       await run(`pairing => chrome.storage.local.set({pairing})`, {profile:"p", email:"qa@example.org", key:"a".repeat(64)});
       const next = await restartWorker();
       assert.deepEqual(await next(RESTARTED), {old:"undefined", found:2, order:["removed", "connect"], standing:0});
+      assert.deepEqual(await next(FREED, tab), {before:[String(tab)], after:{}});
       const before = loads.length;
       await next("tab => chrome.tabs.reload(tab)", tab);
       for (let i = 0; i < 100 && loads.length === before; i++) await sleep(100);

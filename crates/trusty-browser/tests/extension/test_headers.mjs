@@ -178,7 +178,7 @@ test("the check after the install is needed", () => guarded(async options => {
   wait.open();
   assert.equal((await reply)?.error, "UnknownGrant");
   assert.deepEqual(w.rules, []);
-}, "headers.js", "      await stands();\n      return", "      return"));
+}, "headers.js", "      await stands();\n      mark.live", "      mark.live"));
 
 test("sets, clears and removals of one tab never overlap and keep their order", () => guarded(async options => {
   const w = await connected(options), wait = gate();
@@ -249,10 +249,12 @@ test("a clear that Chrome refuses or never answers is a fixed code", async () =>
 test("a rule change Chrome applied and never answered is gone before the port opens again", () => guarded(async options => {
   const w = await connected(options);
   w.landed = new Promise(() => {});
+  w.fail.remove = Infinity; // Chrome also refuses every removal until the port is lost.
   await answered(w.set(), "HeadersFailed");
   await answered(w.clear(), "HeadersFailed");
-  assert.equal(w.ofTab(7).length, 2, "the clear waits behind the change");
+  assert.equal(w.ofTab(7).length, 2);
   await w.drop();
+  w.fail.remove = 2; // The queue's removals fail for longer than the port takes to open.
   assert.ok(await w.again(), "never connected again");
   assert.deepEqual([w.standing, w.rules], [[0, 0], []]);
   w.landed = null;

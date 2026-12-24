@@ -45,12 +45,21 @@ function event() {
 }
 
 // `patch(file, text)` edits a source, to show that a test needs the guard it takes out. `rules` are leftovers of an
-//   earlier worker run; `slow` stalls the first check of them.
+//   earlier worker run, and `local` is the storage.local it left; `slow` stalls the first check of the rules.
 export async function worker({rules = [], userAgent = "Mozilla/5.0 Chrome/148.0.0.0", patch = (_, text) => text,
-  failSweep = 0, slow = null, api = true} = {}) {
-  const w = {rules:structuredClone(rules), order:[], sent:[], logs:[], tabs:new Set([7, 8]), hosts:true,
+  failSweep = 0, slow = null, api = true, local = {}, broken = {}, tabError = null} = {}) {
+  const w = {rules:structuredClone(rules), order:[], sent:[], logs:[], tabError, tabs:new Set([7, 8]), hosts:true,
     grants:{"g-1":{scope:"profile", tab:null}, "g-2":{scope:"profile", tab:null}},
     attached:new Map(), stall:slow ? {list:slow} : {}, fail:{}, overlap:0, stored:[], standing:[]};
+  // What storage.local holds. `broken.get`, `broken.set`: how many calls for the header marks fail, or a promise
+  //   that they wait for.
+  w.local = {pairing:{profile:"p", email, key}, ...structuredClone(local)};
+  w.broken = broken;
+  const breaks = async (key, call) => {
+    const how = key === "header_tabs" ? w.broken[call] : 0;
+    if (typeof how === "object") await how;
+    else if (how) { w.broken[call]--; throw new Error(`Chrome says ${VALUE}`); }
+  };
   const time = clock();
   let changing = 0, sweeps = failSweep;
   const step = async name => {
@@ -60,8 +69,8 @@ export async function worker({rules = [], userAgent = "Mozilla/5.0 Chrome/148.0.
   };
   const store = (area, data) => ({
     setAccessLevel:async () => {},
-    get:async keys => Object.fromEntries([keys].flat().map(k => [k, structuredClone(data[k])])),
-    set:async more => { w.stored.push([area, structuredClone(more)]); Object.assign(data, structuredClone(more)); },
+    get:async keys => (await breaks(keys, "get"), Object.fromEntries([keys].flat().map(k => [k, structuredClone(data[k])]))),
+    set:async more => { await breaks(Object.keys(more)[0], "set"); w.stored.push([area, structuredClone(more)]); Object.assign(data, structuredClone(more)); },
     remove:async keys => { for (const k of [keys].flat()) delete data[k]; }});
   w.session = {incarnation:"epoch-1", grants:w.grants};
   const ports = [];
@@ -103,6 +112,7 @@ export async function worker({rules = [], userAgent = "Mozilla/5.0 Chrome/148.0.
       w.overlap = Math.max(w.overlap, ++changing);
       try {
         await step(addRules.length ? "install" : "remove");
+        if (w.kept && !addRules.length) return; // Answered, and the rules stand all the same.
         w.rules = [...w.rules.filter(r => !removeRuleIds.includes(r.id)), ...structuredClone(addRules)];
         if (w.landed && addRules.length) await w.landed;
       } finally { changing--; }
@@ -111,7 +121,7 @@ export async function worker({rules = [], userAgent = "Mozilla/5.0 Chrome/148.0.
   const chrome = {debugger:debug, ...(api ? {declarativeNetRequest:dnr} : {}),
     runtime:{id, onMessage:event(), onStartup:event(), onInstalled:event(), getManifest:() => ({version:"0"}),
       reload(){}, connectNative},
-    storage:{local:store("local", {pairing:{profile:"p", email, key}}), session:store("session", w.session)},
+    storage:{local:store("local", w.local), session:store("session", w.session)},
     identity:{getProfileUserInfo:async () => { if (w.stall.identity) await w.stall.identity; return {email}; },
       onSignInChanged:event()},
     permissions:{contains:async () => w.hosts, getAll:async () => ({origins:[]}), remove:async () => true},
@@ -122,7 +132,7 @@ export async function worker({rules = [], userAgent = "Mozilla/5.0 Chrome/148.0.
       }},
     alarms:{onAlarm:event(), create(){}}, action:{setBadgeText:quiet, setBadgeBackgroundColor:quiet, setTitle:quiet},
     tabs:{onRemoved:event(), onUpdated:event(), query:async () => [],
-      get:async tab => { if (!w.tabs.has(tab)) throw new Error("No tab"); return {id:tab, windowId:1}; }}};
+      get:async tab => { if (!w.tabs.has(tab)) throw new Error(w.tabError ?? `No tab with id: ${tab}.`); return {id:tab, windowId:1}; }}};
   const log = (...a) => w.logs.push(a.map(String).join(" "));
   const ctx = vm.createContext({chrome, crypto:webcrypto, TextEncoder, URL, navigator:{userAgent},
     console:{log, error:log, warn:log, info:log, debug:log},
