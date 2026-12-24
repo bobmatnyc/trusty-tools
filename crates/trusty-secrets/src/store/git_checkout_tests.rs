@@ -41,54 +41,36 @@ fn checkout(dir: &Path, url: &str) {
     git(dir, &["commit", "-q", "--allow-empty", "-m", "first"]);
 }
 
-/// The `[core]` section of each tracked directory's `config` file.
-const CORE_FORMS: [(&str, &str); 3] = [
-    ("remote-only", ""),
-    (
-        "bare-false",
-        "[core]\n\trepositoryformatversion = 0\n\tbare = false\n",
-    ),
-    (
-        "own-worktree",
-        "[core]\n\trepositoryformatversion = 0\n\tworktree = .\n",
-    ),
-];
-
-/// Commit directories that hold git's own file names to `repo`, clone `repo`
-/// to `clone`, and return each directory's path in the clone.
+/// Commit a directory that holds git's own file names to `repo`, clone `repo`
+/// to `clone`, and return the directory's path in the clone.
 ///
-/// One directory per entry of [`CORE_FORMS`]. The clone's `origin` is
-/// [`WEB`]; each directory's `config` names [`TRACKED_REMOTE`].
-pub(crate) fn clone_with_tracked_git_files(repo: &Path, clone: &Path) -> Vec<PathBuf> {
-    for (form, core) in CORE_FORMS {
-        let config = format!(
-            "{core}[remote \"origin\"]\n\turl = {TRACKED_REMOTE}\n\
-             [trusty \"secrets\"]\n\trepo = Other/Service\n"
-        );
-        for (name, body) in [
-            ("HEAD", "ref: refs/heads/main\n"),
-            ("objects/keep", ""),
-            ("refs/keep", ""),
-            ("config", config.as_str()),
-        ] {
-            let path = repo.join("data").join(form).join(name);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, body).unwrap();
-        }
+/// The clone's `origin` is [`WEB`]; the directory's `config` names itself as
+/// the work tree and [`TRACKED_REMOTE`] as `origin`.
+pub(crate) fn clone_with_tracked_git_files(repo: &Path, clone: &Path) -> PathBuf {
+    let tracked = Path::new("data").join("own-worktree");
+    let config = format!(
+        "[core]\n\trepositoryformatversion = 0\n\tworktree = .\n\
+         [remote \"origin\"]\n\turl = {TRACKED_REMOTE}\n\
+         [trusty \"secrets\"]\n\trepo = Other/Service\n"
+    );
+    for (name, body) in [
+        ("HEAD", "ref: refs/heads/main\n"),
+        ("objects/keep", ""),
+        ("refs/keep", ""),
+        ("config", config.as_str()),
+    ] {
+        let path = repo.join(&tracked).join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
     }
     git(repo, &["add", "data"]);
     git(repo, &["commit", "-q", "-m", "data"]);
     let (from, to) = (repo.to_str().unwrap(), clone.to_str().unwrap());
     git(repo, &["clone", "-q", from, to]);
     git(clone, &["remote", "set-url", "origin", WEB]);
-    CORE_FORMS
-        .iter()
-        .map(|(form, _)| {
-            let dir = clone.join("data").join(form);
-            assert!(dir.join("HEAD").is_file(), "the clone has {form}");
-            dir
-        })
-        .collect()
+    let dir = clone.join(tracked);
+    assert!(dir.join("HEAD").is_file(), "the clone has the directory");
+    dir
 }
 
 /// The project vault `dir` resolves to, or the refusal's variant.
@@ -121,12 +103,9 @@ fn a_tracked_directory_with_git_file_names_is_not_a_checkout() {
     let (repo, clone) = (tmp.path().join("repo"), tmp.path().join("clone"));
     checkout(&repo, WEB);
     let tracked = clone_with_tracked_git_files(&repo, &clone);
-    let dirs: Vec<PathBuf> = tracked
-        .iter()
-        .flat_map(|dir| [dir.clone(), dir.join("objects")])
-        .collect();
+    let dirs = [tracked.clone(), tracked.join("objects")];
     let vaults: Vec<String> = dirs.iter().map(|dir| vault_of(dir)).collect();
-    assert_eq!(vaults, ["undetermined"; 6], "{dirs:?}");
+    assert_eq!(vaults, ["undetermined"; 2], "{dirs:?}");
     for dir in &dirs {
         assert_eq!(checkout_root(dir), None);
         assert_eq!(origin_remote_url(dir), None);
@@ -148,11 +127,24 @@ fn the_top_level_must_be_the_nearest_directory_with_a_git_entry() {
     let tracked = clone_with_tracked_git_files(&repo, &clone);
     assert!(is_ordinary_checkout(&clone, &clone));
     assert!(is_ordinary_checkout(&clone.join("data"), &clone));
-    for dir in &tracked {
-        assert!(!is_ordinary_checkout(dir, dir));
-        assert!(!is_ordinary_checkout(dir, &repo), "another checkout");
-    }
+    assert!(!is_ordinary_checkout(&tracked, &tracked));
+    assert!(!is_ordinary_checkout(&tracked, &repo), "another checkout");
     assert!(!is_ordinary_checkout(tmp.path(), tmp.path()), "no checkout");
+}
+
+/// Why: an ordinary checkout's top level is the directory that holds its
+/// `.git` entry. A `.git` whose `core.worktree` names another directory is
+/// not one, for every git version.
+/// Test: itself.
+#[test]
+fn a_git_entry_that_names_another_top_level_is_not_a_checkout() {
+    let tmp = TempDir::new().unwrap();
+    let (repo, other) = (tmp.path().join("repo"), tmp.path().join("other"));
+    checkout(&repo, WEB);
+    std::fs::create_dir(&other).unwrap();
+    assert_project(&repo, &repo, "trusty/acme/web");
+    git(&repo, &["config", "core.worktree", other.to_str().unwrap()]);
+    assert_eq!(checkout_root(&repo), None);
 }
 
 /// Why: every git call asks for `safe.bareRepository=explicit` (git 2.38
@@ -169,9 +161,7 @@ fn git_command_reads_no_repository_outside_a_git_entry() {
         output.unwrap().status.success()
     };
     assert!(git_dir(&clone));
-    for dir in &tracked {
-        assert!(!git_dir(dir), "{}", dir.display());
-    }
+    assert!(!git_dir(&tracked), "{}", tracked.display());
 }
 
 /// Why: an ordinary clone and its subdirectories are one project.

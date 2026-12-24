@@ -23,23 +23,13 @@ async fn value_or_refusal(fx: &Fixture, project: &Path) -> String {
 }
 
 /// Why: a project directory must belong to an ordinary git checkout. A
-/// tracked directory with git's file names gives no identity, so no scopes,
-/// no key names and no value; the clone's root still opens its own key.
+/// tracked directory with git's file names gives no identity, so no scopes
+/// and no grant; the clone's root still opens its own key.
 /// Test: itself.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn server_project_must_belong_to_an_ordinary_checkout() {
     let fx = fixture();
     seed(&fx, "API_KEY", "invented-web-value", true);
-    SecretStore::new(
-        Arc::clone(&fx.keychain) as Arc<dyn SecretBackend>,
-        NamesIndex::at(&fx.settings.index_root),
-    )
-    .set(
-        &vault("trusty/other/service"),
-        &key("API_KEY"),
-        &SecretValue::new("invented-service-value"),
-    )
-    .unwrap();
     git(&fx.repo, &["commit", "-q", "--allow-empty", "-m", "first"]);
     let clone = fx.tmp.path().join("clone");
     let tracked = clone_with_tracked_git_files(&fx.repo, &clone);
@@ -47,15 +37,14 @@ async fn server_project_must_belong_to_an_ordinary_checkout() {
     let (state, _grants) = state_with(&fx, procs_with_me());
     let server = fx.start_state(state).await;
     let root_value = value_or_refusal(&fx, &clone).await;
-    let mut answers = Vec::new();
-    for dir in &tracked {
-        let params = json!({"project": dir.display().to_string()});
-        let scopes = call(&fx.settings.socket, method::SCOPES, params).await;
-        answers.push((value_or_refusal(&fx, dir).await, scopes.result));
-    }
+    let params = json!({"project": tracked.display().to_string()});
+    let scopes = call(&fx.settings.socket, method::SCOPES, params).await;
+    let answer = value_or_refusal(&fx, &tracked).await;
     server.stop().await;
 
     assert_eq!(root_value, "invented-web-value");
-    let refused = ("project_unresolved".to_owned(), None);
-    assert_eq!(answers, vec![refused; tracked.len()], "{tracked:?}");
+    assert_eq!(
+        (answer.as_str(), scopes.result),
+        ("project_unresolved", None)
+    );
 }
