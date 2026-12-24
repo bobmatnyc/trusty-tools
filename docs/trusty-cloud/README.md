@@ -2,20 +2,35 @@
 
 trusty-cloud is a harness that runs coding sessions on a remote node. The
 engine is `tcode` (trusty-code) on Bedrock models, mainly `us.amazon.ergo-1.0`.
-Claude Code is allowed as a second engine (see below). The goal is coding tasks
-at 30% of the cost of Claude. No run has measured that ratio yet. trusty-cloud
-is a name for the harness. No crate or repository carries it.
+Claude Code as a second engine is under evaluation (see below). The goal is
+coding tasks at 30% of the cost of Claude. No run has measured that ratio yet.
+trusty-cloud is a name for the harness. No crate or repository carries it.
 
 Issues: #14138 (micro coder under a PM), #14139 (model-call events and run
 result file), #14140 (VM run and remote driver).
 
 ## Status
 
-One live model run has happened, on the Linux build machine. It ended at a PM
-turn limit (#14192), so task completion on the node is not proven. Its
-inference cost was 0.4775 USD (signer log). Its host cost is unknown. The run
-tooling is on an unmerged branch
+Two paid live runs have happened, on the Linux build machine, both on
+2026-12-24. The first failed at a PM turn limit
+([#14192](https://github.com/bobmatnyc/trusty-tools/issues/14192)). Its inference
+cost was 0.4775 USD (signer log). The second completed: acceptance checks A1 to A4
+accepted the returned patch, and 79 tests pass. Its inference cost was
+0.2374 USD (signer log). Host cost is not known. The run tooling is on an
+unmerged branch
 ([#14167](https://github.com/bobmatnyc/trusty-tools/pull/14167)).
+
+Limits of the second run
+([record](https://github.com/bobmatnyc/trusty-tools/issues/14140)):
+
+- The PM turn limit was raised
+  ([#14192](https://github.com/bobmatnyc/trusty-tools/issues/14192),
+  not merged), but the PM finished on turn 8, so the real model did not go past
+  the old limit. A free rehearsal with scripted replies reached 12.
+- The PM's closing answer replies to the steer, not to the whole task.
+- The coding image has no Python or uv, so the agents could not run the tests.
+  The separate test container did.
+- It is one small task. Long tasks are untested.
 
 The text below is the current design. Session templates, the Claude Code engine
 and the host cost split are not built or tested. Decision records are in
@@ -48,10 +63,11 @@ Follow-up: [#14197](https://github.com/bobmatnyc/trusty-tools/issues/14197).
 
 ## Engines
 
-Claude Code sessions are allowed as well as `tcode` sessions, if the user's
-existing authentication can be used. Bedrock or an API key may go through the
-signer, billed to the key owner and not resold. A subscription sign-in may not
-be stored or carried by it.
+Under evaluation at the owner's request, not decided: Claude Code sessions as
+well as `tcode` sessions, if the user's existing authentication can be used.
+Bedrock or an API key may go through the signer, billed to the key owner and
+not resold or intermediated. A subscription sign-in may not be stored or
+carried by it.
 
 Proposed: Bedrock first. This needs new signer routes and prices. Anthropic's
 self-hosted environments are an alternative to compare before building; we have

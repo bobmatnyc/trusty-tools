@@ -1,16 +1,16 @@
 # Allow Claude Code as a second engine
 
 - **Date:** 2026-12-24
-- **State:** allowing it is decided on a condition; the mechanism is proposed
+- **State:** under evaluation at the owner's request, not decided; the mechanism is proposed
 - **Follow-up:** [#14199](https://github.com/bobmatnyc/trusty-tools/issues/14199)
 
 ## Decision
 
-Decided by the owner: a cloud session can run Claude Code as well as `tcode`, if the user's existing authentication can be used.
+Under evaluation at the owner's request, not decided: whether a cloud session can run Claude Code as well as `tcode`, if the user's existing authentication can be used.
 
 Credentials:
 
-- Amazon Bedrock or an Anthropic API key may go through the signer, billed to the key owner and not resold.
+- Amazon Bedrock or an Anthropic API key may go through the signer, billed to the key owner and not resold or intermediated.
 - A subscription sign-in may not be stored or carried by the signer. Anthropic's terms say: "developers may not collect, store, or intermediate Claude.ai credentials or session tokens" ([legal and compliance](https://code.claude.com/docs/en/legal-and-compliance), read 2026-12-24).
 - Whether a private tool may copy the user's own long-lived token into the user's own container is **not settled**. It is treated as not allowed until Anthropic answers.
 
@@ -37,7 +37,7 @@ With Bedrock or an API key, the current placement holds: credentials stay with t
 
 - **Anthropic's [self-hosted environments](https://code.claude.com/docs/en/self-hosted-environments).** Anthropic's documentation describes sessions that run on the customer's hosts, in public beta on Team and Enterprise plans. This is the nearest existing match. Compare it before building. We have not evaluated it.
 - [Claude Code on the web](https://code.claude.com/docs/en/claude-code-on-the-web). Anthropic runs the VM. It uses subscription plan limits, so there is no dollar cap of ours, and it does not run `tcode`.
-- Keep `tcode` as the only engine. It does not meet the decision.
+- Keep `tcode` as the only engine. It does not meet the request.
 
 ## Next check
 
