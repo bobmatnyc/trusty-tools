@@ -16,7 +16,7 @@
 CLAUDE.md	BRIEF_PATH	1
 CLAUDE.md	EVO_HOST	3
 CLAUDE.md	HOSTNAME	1
-CLAUDE.md	RULING_DATED	4
+CLAUDE.md	RULING_DATED	3
 Cargo.toml	EMAIL	1
 Cargo.toml	HOSTNAME	1
 Cargo.toml	RULING_DATED	2
@@ -629,7 +629,7 @@ crates/trusty-mpm/src/bin/tm/commands/pm_guard_secret_fp_10548_tests.rs	HOSTNAME
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_secret_handling_tests.rs	HOSTNAME	1
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_secret_printed_text.rs	BRIEF_PATH	1
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_secret_read.rs	HOSTNAME	1
-crates/trusty-mpm/src/bin/tm/commands/pm_guard_secret_read.rs	OPERATOR_PATH	3
+crates/trusty-mpm/src/bin/tm/commands/pm_guard_secret_read.rs	OPERATOR_PATH	2
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_secret_substitution_read_tests.rs	HOSTNAME	1
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_trust_anchor.rs	RULING_DATED	1
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_trust_anchor_egress.rs	EVO_HOST	1
@@ -1297,7 +1297,7 @@ docs/reference/pr-stacks.md	RULING_DATED	1
 docs/reference/presence-devices.md	PUB_DECISION_ID	3
 docs/reference/presence-devices.md	PUB_OWNER_RULING	4
 docs/reference/release-workflow.md	PUB_DECISION_ID	1
-docs/reference/release-workflow.md	PUB_OWNER_RULING	8
+docs/reference/release-workflow.md	PUB_OWNER_RULING	7
 docs/reference/release-workflow.md	RULING_DATED	4
 docs/reference/semver-gate.md	PUB_DECISION_ID	1
 docs/reference/semver-gate.md	PUB_OWNER_RULING	4

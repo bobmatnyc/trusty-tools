@@ -115,7 +115,7 @@ while IFS='|' read -r key context relevance; do
         case "${EVENT_NAME:-}" in
           pull_request | merge_group | push)
             verdict="ok"
-            note="skipped: runs nightly and on dispatch only, event=${EVENT_NAME}"
+            note="skipped: no full tests on ${EVENT_NAME}; they run nightly and on dispatch"
             ;;
           *)
             note="skipped on event '${EVENT_NAME:-unset}', which must run it"

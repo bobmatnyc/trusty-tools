@@ -13,7 +13,7 @@
 
 | Tier | Applies to | Tests that run | May skip |
 |---|---|---|---|
-| 1 | one PR that changes one crate | the changed crate | tests of all other crates |
+| 1 | one PR | GitHub CI: the changed crates and all their transitive dependents. A gate row on a build host, for a one-crate change: the changed crate | GitHub CI: crates outside that set. The gate row: tests of all other crates |
 | 2 | a combined merge row, on the combined commit | the changed crates and all their transitive dependents | crates outside that set |
 | 3 | nightly on `main`, and before every release | the full workspace, in a fresh full run (a restored Cargo cache is allowed) | nothing |
 
@@ -70,7 +70,7 @@ The passes of two crates have a stricter rule, because their tests scan the real
 
 | Event | Tests | `CI gate` when the full tests are skipped |
 |---|---|---|
-| `pull_request`, `merge_group` | affected crates and all their dependents; `trusty-common` lanes when selected | passes: `skipped: runs nightly and on dispatch only` |
+| `pull_request`, `merge_group` | affected crates and all their dependents; `trusty-common` lanes when selected | passes: `skipped: no full tests on <event>; they run nightly and on dispatch` |
 | `push` to `main` | no full tests and no affected-crate tests; `trusty-common` lanes unless the change is docs-only | passes, with the same note |
 | `schedule` (08:17 UTC) | full workspace shards, doctests, `trusty-common` lanes | red: a skip is not allowed |
 | `workflow_dispatch` | the same as `schedule` | red: a skip is not allowed |
