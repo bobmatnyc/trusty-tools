@@ -48,7 +48,7 @@ def page(body, view=None, records=()):
         "const SESSION = false; let ledgerSeen = null; const optimisticRank = new Map(), optimisticKind = new Map(), optimisticGoalPark = new Map(), refRows = new Map();",
         "let goals = %s, ledger = { state: 'ok', view: %s, error: '' };" % (json.dumps(list(records)), json.dumps(view)),
         *[region(n) for n in ("park", "goalPark", "goalDone", "goalLedger", "factory")], *[fn_src(SRC, n) for n in names],
-        *[const(n) for n in ("ledgerGoals", "setAside", "shownRank", "goalJumpText", "sessionGoals")], body]))
+        *[const(n) for n in ("ledgerGoals", "ledgerKey", "setAside", "shownRank", "goalJumpText", "sessionGoals")], body]))
 
 
 def test_every_rule_has_a_case():
@@ -196,6 +196,53 @@ def test_one_session_name_in_two_projects_is_two_ledger_rows():
                "const open = { 's:/work/alpha:tm-x': true };" + fns +
                "console.log(JSON.stringify(%s.map((s) => { const d = build(s, true); return [d.open, d.children[0].textContent]; })));" % json.dumps(rows))
     assert [(o, "alpha" in t, "beta" in t) for o, t in got] == [(True, True, False), (False, False, True)]
+
+
+VIZ_GOAL = {"id": "G05", "rank": 7, "title": "old title", "lifecycle": "done", "sessions": ["tm-one"]}
+
+
+def treemap(body, view, records):
+    """`body` after the Treemap's own model functions; `boxes()` are its goal boxes as [label, sub, opens something]."""
+    viz = region("viz")
+    consts = [re.search(r"^    const %s = .*$" % n, viz, re.M).group(0) for n in ("goalKey", "goalDoc", "goalName", "DONE", "kindOf", "plural", "KIND_NAME")]
+    return page("\n".join([
+        "const HOUR = 3600e3, st = { range: '24h', hidden: new Set(), data: null, il: null, err: '', showDone: false }, items = [], gotoRef = () => {};",
+        "const sessions = [{ id: 'S01', name: 'tm-one', goal: 'G05' }], tm = { dim: 'goal', sel: '' }, P = { clientWidth: 900 }; Date.now = () => 0;",
+        "(() => {", *consts, *[fn_src(viz, n) for n in ("winOf", "tokensInWindow", "buildTm")],
+        "const boxes = () => buildTm('goal').kids.map((k) => [k.label, k.sub, !!k.go]);", body, "})();"]), view, records)
+
+
+@needs_node
+def test_the_treemap_s_goal_boxes_have_the_ledger_s_title_and_status():
+    body = "console.log(JSON.stringify(boxes()));"
+    view, _ = case("a_")
+    assert treemap(body, view, [VIZ_GOAL]) == [["G05 · ledger ab-G05", "", True]]              # done in the record, active in the ledger
+    view = json.loads(json.dumps(view))
+    view["sessions"][0]["goals"][0]["status"] = "done"
+    assert treemap(body, view, [dict(VIZ_GOAL, lifecycle="active")]) == [["G05 · ledger ab-G05", "done", True]]
+
+
+@needs_node
+@pytest.mark.parametrize("name", ["f_a_missing", "f_no_answer", "j_", "e_"])
+def test_the_treemap_shows_no_value_of_a_goal_record_the_ledger_does_not_have(name):
+    records = [dict(VIZ_GOAL, id="G09")] if name == "e_" else [VIZ_GOAL]
+    got = treemap("console.log(JSON.stringify(boxes()));", case(name)[0], records)
+    assert [records[0]["id"], "", True] in got
+    assert "old title" not in json.dumps(got) and "done" not in json.dumps(got)
+
+
+@needs_node
+@pytest.mark.parametrize("name", ["drawGraph", "drawTreemap"])
+def test_a_ledger_change_redraws_the_graph_and_the_treemap(name):
+    sig = re.search(r"const sig = (JSON\.stringify\(.*\));", fn_src(region("viz"), name)).group(1)
+    view, _ = case("a_")
+    later = json.loads(json.dumps(view))
+    later["sessions"][0]["goals"][0]["title"] = "new title"
+    got = treemap("""const sig = () => %s, out = [sig(), sig()];
+        ledger = { state: "ok", view: %s, error: "" }; out.push(sig());
+        ledger = { state: "failed", view: null, error: "no answer" }; out.push(sig());
+        console.log(JSON.stringify([out[0] === out[1], new Set(out).size]));""" % (sig, json.dumps(later)), view, [VIZ_GOAL])
+    assert got == [True, 3]
 
 
 def test_the_projects_view_says_when_a_tmux_server_could_not_be_read():

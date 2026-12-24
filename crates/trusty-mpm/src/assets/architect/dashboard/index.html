@@ -7249,7 +7249,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const NS = "http://www.w3.org/2000/svg", HOUR = 3600e3, NCOL = 7;
     const st = { range: "24h", hidden: new Set(), data: null, il: null, err: "", at: 0, ilAt: 0, sig: "", showDone: false, tmSig: "", busy: false };
     const goalKey = (v) => { const t = txt(v).trim(), m = /^(G[0-9a-f]{2})\b/.exec(t); return m ? m[1] : t; };
-    const goalDoc = (k) => goals.find((g) => g.id === k);
+    const goalDoc = (k) => (SESSION ? goals : ledgerGoals()).find((g) => g.id === k);   /* #14005: title, rank and status are the ledger's; without a readable ledger a goal is its id alone */
     const goalName = (k) => { if (k === "") return "Unattributed (no goal)"; const g = goalDoc(k); return g ? k + " · " + txt(g.title) : k; };
     const short = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
     const fmtN = (n) => (n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + "k" : String(Math.round(n)));
@@ -7406,7 +7406,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
 
     function drawGraph() {
       const P = pane("graph"); if (!P || !P.offsetParent) return;
-      const sig = JSON.stringify([st.range, Array.from(st.hidden), st.data && st.data.generated_at, st.err, P.clientWidth, items.length, items.reduce((a, i) => a + (Date.parse(txt(i.answered_at)) || 0) + (Date.parse(txt(i.done_at)) || 0), 0), goals.length, Math.floor(Date.now() / 60000)]);
+      const sig = JSON.stringify([st.range, Array.from(st.hidden), st.data && st.data.generated_at, st.err, P.clientWidth, items.length, items.reduce((a, i) => a + (Date.parse(txt(i.answered_at)) || 0) + (Date.parse(txt(i.done_at)) || 0), 0), goals.length, ledgerKey(), Math.floor(Date.now() / 60000)]);
       if (sig === st.sig) return; st.sig = sig;
       const S = series();
       P.querySelectorAll(".viz-range button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.r === st.range)));
@@ -7484,10 +7484,10 @@ html.lib-strip.rd-open body { padding-right: 0; }
         if (loose.length) top.push({ id: "s:", label: "No session", sub: plural(loose.length, "item"), goal: "", w: null, go: null, kids: loose });
       } else if (dim === "goal") {
         const gm = new Map(), gnode = (gk) => {
-          if (!gm.has(gk)) { const gd = goalDoc(gk); gm.set(gk, { id: "g:" + gk, label: gk === "" ? "No goal recorded" : goalName(gk), sub: gd && gd.lifecycle && gd.lifecycle !== "active" ? txt(gd.lifecycle) : "", goal: gk, w: null, go: gd ? () => gotoRef(gd.id) : null, kids: [] }); }
+          if (!gm.has(gk)) { const gd = goalDoc(gk); gm.set(gk, { id: "g:" + gk, label: gk === "" ? "No goal recorded" : goalName(gk), sub: gd && gd.lifecycle && gd.lifecycle !== "active" ? txt(gd.lifecycle) : "", goal: gk, w: null, go: gd || goals.some((g) => g.id === gk) ? () => gotoRef(gk) : null, kids: [] }); }
           return gm.get(gk);
         };
-        goals.filter((g) => g.lifecycle !== "removed").sort((a, b) => (a.rank == null ? 99 : a.rank) - (b.rank == null ? 99 : b.rank)).forEach((g) => gnode(g.id));
+        goals.filter((g) => g.lifecycle !== "removed").map((g) => goalDoc(g.id) || { id: g.id }).sort((a, b) => (a.rank == null ? 99 : a.rank) - (b.rank == null ? 99 : b.rank)).forEach((g) => gnode(g.id));
         sessMap.forEach((s) => gnode(s.goal).kids.push(sessNode(s)));
         loose.forEach((r) => gnode(r.goal).kids.push(r));
         td.shared.forEach((p) => gnode(p.goal).kids.push(sharedLeaf(p)));
@@ -7549,7 +7549,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
 
     function drawTreemap() {
       const P = pane("treemap"); if (!P || !P.offsetParent) return;
-      const sig = JSON.stringify([tm.dim, st.showDone, st.range, Array.from(st.hidden), items.length, items.reduce((a, i) => a + (i.version || 0), 0), goals.length, sessions.length, st.il && st.il.generated_at, st.data && st.data.generated_at, st.err, P.clientWidth, tm.sel, Math.floor(Date.now() / 60000)]);
+      const sig = JSON.stringify([tm.dim, st.showDone, st.range, Array.from(st.hidden), items.length, items.reduce((a, i) => a + (i.version || 0), 0), goals.length, ledgerKey(), sessions.length, st.il && st.il.generated_at, st.data && st.data.generated_at, st.err, P.clientWidth, tm.sel, Math.floor(Date.now() / 60000)]);
       if (sig === st.tmSig) return; st.tmSig = sig;
       P.querySelectorAll(".viz-range button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.r === st.range)));
       P.querySelectorAll(".viz-dim button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.d === tm.dim)));
