@@ -352,10 +352,11 @@ mod tests {
             notice.starts_with("partial") && notice.contains("600 ms"),
             "{notice}"
         );
-        let fanout = serde_json::json!({"partial": true, "vector_degraded_index_ids": ["cto"]});
+        let fanout =
+            serde_json::json!({"partial": true, "vector_degraded_index_ids": ["demo-10193"]});
         let notice = degraded_notice(&fanout).expect("fan-out notice");
         assert!(
-            notice.starts_with("partial") && notice.contains("cto"),
+            notice.starts_with("partial") && notice.contains("demo-10193"),
             "{notice}"
         );
         let full = serde_json::json!({"partial": false, "meta": {"vector_unavailable": false}});

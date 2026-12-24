@@ -297,3 +297,75 @@ async fn a_cold_vector_lane_marks_chat_context_partial() {
         "the reason reaches the chat reply"
     );
 }
+
+/// A chat provider that answers one fixed delta, so `chat_report` runs to its
+/// reply without a network call.
+struct CannedChatProvider;
+
+#[async_trait::async_trait]
+impl trusty_common::ChatProvider for CannedChatProvider {
+    fn name(&self) -> &str {
+        "canned"
+    }
+    fn model(&self) -> &str {
+        "canned-model"
+    }
+    async fn chat_stream(
+        &self,
+        _messages: Vec<trusty_common::ChatMessage>,
+        _tools: Vec<trusty_common::ToolDef>,
+        tx: tokio::sync::mpsc::Sender<trusty_common::ChatEvent>,
+    ) -> anyhow::Result<()> {
+        let _ = tx.send(trusty_common::ChatEvent::Delta("ok".into())).await;
+        let _ = tx.send(trusty_common::ChatEvent::Done).await;
+        Ok(())
+    }
+}
+
+/// Why: #10193 reviewer: the `search.chat` reply's `context_partial` fields
+/// (`service::ui::chat_report`) had no test; only `search_for_context` did.
+/// What: a cold vector lane, then an unknown index, each answer a chat reply
+/// with `context_partial: true` and a reason. Pre-fix the reply had neither
+/// field, so the first assertion fails on `Null`.
+/// Test: this test.
+#[tokio::test(start_paused = true)]
+#[serial_test::parallel]
+async fn a_cold_vector_lane_marks_the_chat_reply_partial_10193() {
+    let id = "cold-chat-reply-10193";
+    let (state, _tmp) = state_with_store_delay(id, COLD_TRAVERSE).await;
+    let provider: Arc<dyn trusty_common::ChatProvider> = Arc::new(CannedChatProvider);
+    assert!(
+        state.chat_provider.set(Some(provider)).is_ok(),
+        "fresh cell"
+    );
+    let ask = |index_id: &str| -> crate::service::ui::ChatRequest {
+        serde_json::from_value(serde_json::json!({
+            "index_id": index_id,
+            "message": "authenticate session token",
+        }))
+        .expect("ChatRequest")
+    };
+
+    let body = crate::service::ui::chat_report(&state, ask(id))
+        .await
+        .unwrap_or_else(|(s, b)| panic!("expected 200, got {s}: {b}"));
+    assert_eq!(
+        body["context_partial"], true,
+        "a vector-lane miss makes the chat reply partial: {body}"
+    );
+    let why = body["context_partial_reason"].as_str().unwrap_or_default();
+    assert!(
+        why.contains("vector lane"),
+        "the reply names the lane: {body}"
+    );
+    assert_eq!(body["reply"], "ok", "{body}");
+
+    let body = crate::service::ui::chat_report(&state, ask("absent-10193"))
+        .await
+        .unwrap_or_else(|(s, b)| panic!("expected 200, got {s}: {b}"));
+    assert_eq!(
+        body["context_partial"], true,
+        "a reply with no context is partial: {body}"
+    );
+    assert_eq!(body["context_partial_reason"], "index not found", "{body}");
+}
