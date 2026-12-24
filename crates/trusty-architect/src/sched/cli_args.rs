@@ -3,7 +3,7 @@
 //! Why: the leaf crate takes no new dependency; the verb set is small.
 //! What: [`parse`] reads `<verb> [flags]` into [`Args`]. Verbs: `validate`,
 //! `status`, `run` (needs `--once`), `daemon`, `cutover`, `rollback`,
-//! `parity`, `plist`. Flags: `--root DIR`, `--config PATH`, `--once`,
+//! `parity`, `plist`, `merge-check` (#14154). Flags: `--root DIR`, `--config PATH`, `--once`,
 //! `--json`, `--since <N>[smhd]`, `--force`, `--min-cycles N`,
 //! `--min-match-pct P` (`parity` and `cutover`; defaults 120 and 95), `--exe PATH`,
 //! `--by-kind` and `--examples N` (`parity`, #11826). An unknown verb or flag, a flag
@@ -16,8 +16,16 @@ use super::SchedError;
 use super::slot::parse_every;
 
 /// The verbs.
-pub const VERBS: [&str; 8] = [
-    "validate", "status", "run", "daemon", "cutover", "rollback", "parity", "plist",
+pub const VERBS: [&str; 9] = [
+    "validate",
+    "status",
+    "run",
+    "daemon",
+    "cutover",
+    "rollback",
+    "parity",
+    "plist",
+    "merge-check",
 ];
 
 /// A parsed command line.

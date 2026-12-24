@@ -412,6 +412,14 @@ fn an_unreadable_ledger_changes_nothing_and_alerts() {
 }
 
 #[test]
+fn a_missing_ledger_is_a_failure_and_not_an_empty_one() {
+    let w = World::new("on");
+    w.merged(&[issue(7)]);
+    std::fs::remove_file(w.il().join("state.json")).unwrap();
+    assert_failed(&w, T0, "state.json missing");
+}
+
+#[test]
 fn a_failed_ledger_write_alerts_and_is_retried() {
     let w = World::new("on");
     w.merged(&[issue(7)]);
@@ -435,6 +443,25 @@ fn a_failed_alert_write_is_an_error_and_the_issue_is_named_later() {
 }
 
 #[test]
+fn new_tasks_never_park_the_architects_own_work() {
+    let w = World::new("on");
+    w.edit_state(|st| {
+        st["goals"] = json!([{"id": "zz-G01", "rank": 8, "title": "g", "finish": "",
+            "status": "active", "maps": ""}]);
+        let own = |i: u32| {
+            json!({"id": format!("zz-T0{i}"), "goal": "zz-G01", "title": "own work",
+            "status": "running", "to": "", "outcome": "", "created": "2023-10-01T00:00Z"})
+        };
+        st["tasks"] = (1..=8).map(own).collect();
+    });
+    w.merged(&[issue(7), issue(9)]);
+    w.run(T0, 0);
+    let state = std::fs::read_to_string(w.il().join("state.json")).unwrap();
+    assert_eq!(state.matches("\"running\"").count(), 8, "{state}");
+    assert_eq!(w.tasks().len(), 2);
+}
+
+#[test]
 fn a_backfill_of_180_issues_stays_inside_the_request_bound() {
     let w = World::new("on");
     let all: Vec<_> = (1..=180).map(issue).collect();
@@ -444,26 +471,26 @@ fn a_backfill_of_180_issues_stays_inside_the_request_bound() {
     assert_eq!((w.tasks().len(), w.alerts().len()), (180, 1));
     assert_eq!(w.calls().len(), 3);
     assert!(w.list().contains("#180"));
-    // The whole backlog closes in one day: at most 40 checks a run, none lost.
-    let rows: Vec<_> = (1..=180).map(|n| closed(n, T0 + DAY)).collect();
-    for n in 1..=180 {
-        w.reply(
-            &format!("issue-{n}"),
-            &rows[n as usize - 1].to_string(),
-            false,
-        );
+    // 60 close in one day: at most 40 checks a run, and none is lost.
+    let rows: Vec<_> = (1..=60).map(|n| closed(n, T0 + DAY)).collect();
+    for (n, row) in (1..=60).zip(&rows) {
+        w.reply(&format!("issue-{n}"), &row.to_string(), false);
         w.comments(n, &[comment(T0 + DAY, GOOD)]);
     }
-    w.merged(&[]);
-    w.reply("changed-1", &json!(rows[..100]).to_string(), true);
-    w.reply("changed-2", &json!(rows[100..]).to_string(), false);
-    let mut calls = w.calls().len();
-    for d in 1..=8 {
+    w.reply("merged-1", &json!(all[60..160]).to_string(), true);
+    w.reply("merged-2", &json!(all[160..]).to_string(), false);
+    w.changed(&rows);
+    let (mut calls, mut left) = (w.calls().len(), Vec::new());
+    for d in 1..=4 {
         w.run(T0 + d * DAY, 0);
         let now = w.calls().len();
         assert!(now - calls <= 43, "day {d}: {} requests", now - calls);
         calls = now;
+        left.push(w.tasks().len());
         w.changed(&[]);
     }
-    assert_eq!(w.tasks().len(), 0);
+    assert_eq!(left, [141, 121, 120, 120]);
+    // An unchanged backlog costs the three list requests and no more.
+    w.run(T0 + 5 * DAY, 0);
+    assert_eq!(w.calls().len() - calls, 3);
 }
