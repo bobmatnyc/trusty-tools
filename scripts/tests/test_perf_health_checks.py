@@ -130,7 +130,7 @@ class World(unittest.TestCase):
                 "metrics": {"total_drawers": 1000, "total_vectors": 2000, "palace_count": 3,
                             "palaces": [{"id": "p", "drawer_count": 3}]}}}
         self.server.replies = self.replies
-        self.files = {"git.main": START, "search.footprint": 20 * GIB, "memory.footprint": GIB}
+        self.files = {"git.source": START, "search.footprint": 20 * GIB, "memory.footprint": GIB}
         for call in self.data["calls"]:
             path = str(self.root / call["id"])
             if call["kind"] == "rpc":
@@ -150,6 +150,15 @@ class World(unittest.TestCase):
         finally:
             sys.stdout.close()
             sys.stdout = out
+
+    def set_at(self, call, path, value):
+        """Set the field at a dotted path in one canned reply."""
+        *parents, last = path.split(".")
+        obj = self.replies[call]
+        for part in parents:
+            obj = obj[part]
+        old, obj[last] = obj[last], value
+        return old
 
     def call(self, name):
         return next(c for c in self.data["calls"] if c["id"] == name)
@@ -205,15 +214,6 @@ class Checks(World):
         good = replies[name]
         replies[name] = value
         self.assert_one_alert(check, code, lambda: replies.update({name: good}))
-
-    def set_at(self, call, path, value):
-        """Set the field at a dotted path in one canned reply."""
-        *parents, last = path.split(".")
-        obj = self.replies[call]
-        for part in parents:
-            obj = obj[part]
-        old, obj[last] = obj[last], value
-        return old
 
     def test_wrong_answer(self):
         for name in EXPECT:
@@ -285,7 +285,7 @@ class Checks(World):
         self.tick()
         for name in EXPECT:
             self.set_at(name, "meta.results_may_be_stale", True)
-        self.files["git.main"] = self.now
+        self.files["git.source"] = self.now
         self.assertEqual((self.tick(20), self.due()), (0, []), self.line)
 
     def test_malformed_replies(self):
@@ -370,7 +370,7 @@ class Checks(World):
     def test_the_daily_change_of_a_count_is_kept(self):
         for count in (1000, 990, 1089):
             self.replies["tools/call"]["metrics"]["total_drawers"] = count
-            self.replies["search.index.status"]["last_indexed"] = store.iso(self.now)
+            self.set_at("search.exact", "meta.last_indexed", store.iso(self.now))
             self.tick(4, step=6 * 3600)
         days = json.loads((self.state / store.STATE).read_text())["daily"]["memory.drawers"]
         self.assertEqual(len(days), 4)  # START is not midnight
@@ -386,21 +386,54 @@ class Checks(World):
     def test_a_count_drop_across_a_two_day_gap_is_seen(self):
         self.tick()
         self.now += 2 * 86400
-        self.replies["search.index.status"].update(chunk_count=500, last_indexed=store.iso(self.now))
+        self.replies["search.index.status"].update(chunk_count=500)
         self.tick(2)
         self.assertEqual(self.due(), [("search.chunks", "bad")])
 
     def test_freshness(self):
         self.tick()
         self.now += 2 * 86400
-        self.assertEqual((self.tick(2), self.due()), (0, []), "main has not moved")
-        self.files["git.main"] = START + 60
-        self.assert_one_alert("search.freshness", "stale", lambda: self.replies[
-            "search.index.status"].update(last_indexed=store.iso(self.now)))
+        self.assertEqual((self.tick(2), self.due()), (0, []), "no source commit since")
+        self.files["git.source"] = START + 60
+        self.assert_one_alert("search.freshness", "stale", lambda: self.set_at(
+            "search.exact", "meta.last_indexed", store.iso(self.now)))
         self.now += 2 * 86400
-        self.files["git.main"] = "not a number"
+        self.files["git.source"] = "not a number"
         self.tick(2)
         self.assertEqual(self.due(), [("search.freshness", "bad")])
+        self.assertEqual(self.entry("search.freshness")["code"], "source-unreadable")
+
+    def test_an_index_kept_current_by_the_file_watcher_is_fresh(self):
+        """A watcher write moves meta.last_indexed, the corpus file's mtime (server/status.rs:136),
+        and not the last_indexed of index.status, the last reindex (server/status.rs:299-300)."""
+        self.tick()
+        self.now += 2 * 86400
+        self.files["git.source"] = self.now - 7200
+        self.set_at("search.exact", "meta.last_indexed", store.iso(self.now - 3600))
+        self.assertEqual((self.tick(4), self.due()), (0, []), self.line)
+
+    def test_the_source_time_is_that_of_the_indexed_checkout(self):
+        """origin/main moves with every fetch; the indexed files move with the main checkout."""
+        def git(*args, cwd=self.root / "main", day=1):
+            when = f"2026-01-0{day}T00:00:00Z"
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c",
+                            "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+                           cwd=cwd, check=True, capture_output=True,
+                           env=dict(os.environ, GIT_COMMITTER_DATE=when, GIT_AUTHOR_DATE=when))
+        source = self.root / "main" / "crates" / "a" / "src" / "deep" / "x.rs"
+        source.parent.mkdir(parents=True)
+        git("init", "-q")
+        for day, path in ((1, source), (2, self.root / "main" / "README.md")):
+            path.write_text(str(day))
+            git("add", "."), git("commit", "-q", "-m", "x", day=day)
+        git("worktree", "add", "-q", "--detach", str(self.root / "wt"))
+        (self.root / "wt" / "crates/a/src/deep/x.rs").write_text("3")
+        git("commit", "-q", "-am", "x", cwd=self.root / "wt", day=3)
+        git("update-ref", "refs/remotes/origin/main", "HEAD", cwd=self.root / "wt")
+        call = next(c for c in DATA["calls"] if c["id"] == "git.source")
+        with unittest.mock.patch.object(engine.calls_mod, "REPO", self.root / "wt"):
+            got = engine.calls_mod.KINDS["text_int"](call, 30)["value"]
+        self.assertEqual(store.iso(got), "2026-01-01T00:00:00Z")
 
     def test_footprint_limits(self):
         for name, high, warn in (("search", 29, 25), ("memory", 4, 2.5)):
@@ -441,7 +474,7 @@ class HungCalls(World):
         self.tick()
         self.replies.update({name: None for name in EXPECT})
         # `sh` starts a grandchild that holds the pipe
-        self.call("git.main")["argv"] = ["sh", "-c", "sleep 30; true"]
+        self.call("git.source")["argv"] = ["sh", "-c", "sleep 30; true"]
         begun = time.monotonic()
         self.tick(2)
         self.assertLess(time.monotonic() - begun, 15)
@@ -683,7 +716,7 @@ class Pause(World):
 
     def test_the_pause_command(self):
         self.now = time.time()
-        self.replies["search.index.status"]["last_indexed"] = store.iso(self.now)
+        self.set_at("search.exact", "meta.last_indexed", store.iso(self.now))
         self.assertEqual(self.main("pause", "--minutes", "30", "--reason", "bench"), 0)
         self.assertEqual(self.tick(), 10)
         self.assertIn("paused until", self.line)

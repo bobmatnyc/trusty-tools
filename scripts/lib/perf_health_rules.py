@@ -92,6 +92,13 @@ def _flag(spec, calls, ctx):
 
 
 def _freshness(spec, calls, ctx):
+    """Stale is an old index and a newer commit in the checkout it was built from.
+
+    The time is meta.last_indexed of a query reply, the corpus file's mtime. The
+    file watcher moves it, and so does a daemon start: a stale index can look
+    fresh for `max_age_h` after one. last_indexed of index.status is the last
+    reindex, which the watcher does not move.
+    """
     try:
         last = parse_time(dig(calls[spec["calls"][0]]["data"], spec["field"]))
     except ValueError:
@@ -102,10 +109,13 @@ def _freshness(spec, calls, ctx):
     if age_h <= spec["max_age_h"]:
         return outcome("ok", detail=f"age {age_h:.1f} h")
     main = calls[spec["source_call"]]
-    if main["ok"] and main["data"]["value"] <= last:
-        return outcome("ok", detail=f"age {age_h:.1f} h, source has not moved")
-    why = "source has moved" if main["ok"] else "source time not readable"
-    return outcome("fail", "stale", f"age {age_h:.1f} h, limit {spec['max_age_h']} h, {why}")
+    if not main["ok"]:
+        return outcome("fail", "source-unreadable",
+                       f"age {age_h:.1f} h, cannot compare: source commit time not readable")
+    if main["data"]["value"] <= last:
+        return outcome("ok", detail=f"age {age_h:.1f} h, no source commit since")
+    return outcome("fail", "stale", f"age {age_h:.1f} h, limit {spec['max_age_h']} h, "
+                                    "the indexed checkout has a newer source commit")
 
 
 def _count_drop(spec, calls, ctx):
