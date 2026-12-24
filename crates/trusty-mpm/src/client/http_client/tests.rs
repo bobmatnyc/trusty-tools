@@ -366,9 +366,9 @@ async fn a_sandboxed_launch_deploys_nothing_under_the_real_home_13351() {
 /// `--settings` body `client_prompt_spec` provisions, and, once tmux created
 /// the session, the launch spec `send_client_spec` writes. The stub refuses
 /// the registration, so this test covers the body only; the launch spec is
-/// `a_sandboxed_launch_spec_lands_under_the_sandbox_home_13351`. Red on 4b75ca52c7: `connect_session`
-/// passed the pinned real home, so the body landed in that home's
-/// session-settings dir and the snapshot gained a file.
+/// `a_sandboxed_launch_spec_lands_under_the_sandbox_home_13351`. Red while
+/// `connect_session` passed the pinned real home: the body landed in that
+/// home's session-settings dir and the snapshot gained a file.
 /// Test: itself.
 #[tokio::test]
 async fn a_sandboxed_connect_writes_nothing_under_the_real_home_13351() {
@@ -422,9 +422,9 @@ fn logging_tmux_13351() -> (tempfile::TempDir, std::path::PathBuf, std::path::Pa
 /// types nothing.
 ///
 /// What: `send_client_spec` for a PM spec with a fake tmux that succeeds, so
-/// the spec is written, the line typed and the call answers `Ok`. Red on
-/// 35eef42ec4: `send_client_spec` took the pinned real home, so the spec
-/// landed in that home's `launch-specs` dir and the snapshot gained a file.
+/// the spec is written, the line typed and the call answers `Ok`. Red while
+/// `send_client_spec` took the pinned real home: the spec landed in that
+/// home's `launch-specs` dir and the snapshot gained a file.
 /// Test: itself.
 #[serial_test::serial]
 #[tokio::test]
@@ -520,6 +520,41 @@ async fn a_connect_with_an_unknown_sandbox_dir_refuses_before_any_write_13351() 
     assert!(text.contains("refusing to connect"), "{text}");
     assert!(text.contains("sandbox dir is unknown"), "{text}");
     assert!(!log.exists(), "tmux ran for a refused connect");
+    assert_eq!(
+        tree_bytes_13351(home.path()),
+        before,
+        "the real home changed"
+    );
+}
+
+/// #13351: a TUI `/launch` with an unknown sandbox dir refuses before the
+/// daemon is asked anything, since the name rule can resume a stopped session.
+///
+/// What: `launch_session` under [`crate::core::launch_home::SandboxScope::Unresolved`]
+/// against a daemon URL nothing listens on. Red while the refusal sat after
+/// the health probe and the name rule: the error was the failed probe.
+/// Test: itself.
+#[tokio::test]
+async fn a_launch_with_an_unknown_sandbox_dir_refuses_before_any_daemon_call_13351() {
+    use crate::core::launch_home::SandboxScope;
+    let (_bin_dir, tmux, log) = logging_tmux_13351();
+    let home = crate::test_support::hermetic_temp_dir();
+    let live = seed_live_home_13351(home.path());
+    let before = tree_bytes_13351(home.path());
+    let project = crate::test_support::hermetic_temp_dir();
+    let workdir = project.path().to_string_lossy().into_owned();
+    let client = DaemonClient::new("http://127.0.0.1:1")
+        .with_home(home.path())
+        .with_claude_config_dir(&live)
+        .with_sandbox_scope(SandboxScope::Unresolved("no data dir".to_owned()));
+
+    let result = crate::core::tmux::with_tmux_binary(tmux, client.launch_session(&workdir));
+    let err = result
+        .await
+        .expect_err("an unknown sandbox dir refuses the launch");
+    let text = err.to_string();
+    assert!(text.contains("sandbox dir is unknown"), "{text}");
+    assert!(!log.exists(), "tmux ran for a refused launch");
     assert_eq!(
         tree_bytes_13351(home.path()),
         before,

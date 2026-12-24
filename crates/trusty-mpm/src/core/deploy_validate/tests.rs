@@ -946,6 +946,11 @@ fn a_sandboxed_repair_deploys_nothing_under_the_real_home_13351() {
         ours.join(".claude.json").exists(),
         "the trust seed lands in the sandbox"
     );
+
+    // `tm validate` resolves its layout first, so an unknown sandbox dir ends it here.
+    let unresolved = SandboxScope::Unresolved("no data dir".to_owned());
+    let refused = super::workspace_paths_in(workspace.path(), &unresolved);
+    assert_eq!(refused.err().as_deref(), Some("no data dir"));
 }
 
 // ---------------------------------------------------------------------------

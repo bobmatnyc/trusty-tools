@@ -258,6 +258,31 @@ mod tests {
         assert!(off.admits(&live));
     }
 
+    /// #13351: a `<sandbox>/home` that leads out of the sandbox, or that
+    /// dangles, is refused; a missing plain one is the sandbox home.
+    ///
+    /// Red before the fix: `launch_home` answered `<root>/home` unchecked, so
+    /// a write through it followed the link out.
+    #[cfg(unix)]
+    #[test]
+    fn a_sandbox_home_that_leads_out_is_refused_13351() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let base = std::fs::canonicalize(tmp.path()).expect("canonical");
+        let live = base.join("live");
+        std::fs::create_dir_all(&live).expect("mkdir");
+        for (name, target) in [("out", live.clone()), ("dangling", base.join("missing"))] {
+            let root = base.join(name);
+            std::fs::create_dir_all(&root).expect("mkdir");
+            symlink(target, root.join("home")).expect("symlink");
+            let got = SandboxScope::Root(root).launch_home(Some(live.clone()));
+            assert!(got.is_err(), "{name}: admitted {got:?}");
+        }
+        let fresh = base.join("fresh");
+        let got = SandboxScope::Root(fresh.clone()).launch_home(Some(live));
+        assert_eq!(got, Ok(Some(fresh.join("home"))));
+    }
+
     /// #13351: a link whose target does not exist (yet) names a place the check
     /// cannot prove is inside the sandbox, so nothing through it is admitted.
     ///
