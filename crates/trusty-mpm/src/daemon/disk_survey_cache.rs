@@ -100,7 +100,10 @@ pub(crate) fn configured_max_entries(home: &std::path::Path) -> Option<usize> {
         crate::core::trusty_tools_config::CRATE_NAME,
     );
     match trusty_common::crate_config::load_at::<TrustyToolsConfig>(&path) {
-        Ok(config) => match config.and_then(|c| c.disk).and_then(|d| d.size_index_max_entries) {
+        Ok(config) => match config
+            .and_then(|c| c.disk)
+            .and_then(|d| d.size_index_max_entries)
+        {
             Some(0) => {
                 // #13915: a zero cap would cache nothing; reject it loudly.
                 tracing::warn!(path = %path.display(), "disk.size_index_max_entries 0 is not a usable cap and was ignored; the size index is uncapped");

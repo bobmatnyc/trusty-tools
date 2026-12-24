@@ -371,7 +371,11 @@ fn an_unset_entry_cap_means_no_cap() {
     let root = wide_root(600);
 
     let mut index = resources.index.lock();
-    assert_eq!(index.policy().max_entries, None, "the default must be no cap");
+    assert_eq!(
+        index.policy().max_entries,
+        None,
+        "the default must be no cap"
+    );
     assert_eq!(index.measure(root.path()).expect("measure").bytes, 600);
     assert_eq!(index.entries(), 601, "root plus 600 leaves, none evicted");
 }
