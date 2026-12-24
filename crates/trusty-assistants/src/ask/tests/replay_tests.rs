@@ -1,0 +1,357 @@
+//! The offline replay harness (#14169), over synthetic turns only.
+//!
+//! Why: the four acceptance criteria of #14169, one test each.
+//! What: every home is a fresh temp home from [`super::instance`]; the model
+//! is the scripted adapter; no real assistant data is read.
+//! Test: this module IS the test surface.
+
+use std::collections::BTreeMap;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use serde_json::{Value, json};
+use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
+
+use super::{Scripted, instance, text, tool_call};
+use crate::ask::replay::{
+    ExternalState, ProposalStore, ProposedActions, ProposedCall, REFUSED_IN_REPLAY, ReplayCase,
+    ReplayHarness, ReplayVerdict, answer_overlap, stubbed_for_test,
+};
+use crate::ask::{AskOrigin, TurnLog, TurnRecord, WEB_SEARCH_TOOL_NAME};
+use crate::assistants::AssistantHome;
+
+/// A store that keeps each proposal and, when given an adapter, how many
+/// requests it had seen at store time.
+#[derive(Default)]
+struct Kept {
+    kept: Mutex<Vec<(ReplayCase, ProposedActions)>>,
+    llm: Option<Arc<Scripted>>,
+    requests_at_store: Mutex<Option<usize>>,
+}
+
+impl ProposalStore for Kept {
+    fn store(&self, case: &ReplayCase, proposed: &ProposedActions) -> Result<(), String> {
+        if let Some(llm) = &self.llm {
+            *self.requests_at_store.lock().expect("lock") = Some(llm.requests().len());
+        }
+        self.kept
+            .lock()
+            .expect("lock")
+            .push((case.clone(), proposed.clone()));
+        Ok(())
+    }
+}
+
+fn case(index: usize) -> ReplayCase {
+    ReplayCase {
+        index,
+        needs: Vec::new(),
+    }
+}
+
+/// Append `turns` to `home`'s real turn log as owner (`cli`) turns.
+fn seed(home: &AssistantHome, turns: &[(&str, &str)]) {
+    let log = TurnLog::for_home(home);
+    for (question, answer) in turns {
+        let record = TurnRecord::now(question, answer).with_origin(Some(AskOrigin::Cli));
+        log.append(&record).expect("append");
+    }
+}
+
+fn mode(path: &Path) -> u32 {
+    std::fs::metadata(path)
+        .expect("metadata")
+        .permissions()
+        .mode()
+        & 0o7777
+}
+
+/// Every entry under `dir`: relative path to (bytes, mode); directories have
+/// no bytes.
+fn snapshot(dir: &Path) -> BTreeMap<PathBuf, (Vec<u8>, u32)> {
+    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, (Vec<u8>, u32)>) {
+        for entry in std::fs::read_dir(dir).expect("read_dir") {
+            let path = entry.expect("entry").path();
+            let rel = path.strip_prefix(root).expect("under root").to_path_buf();
+            if path.is_dir() {
+                out.insert(rel, (Vec::new(), mode(&path)));
+                walk(root, &path, out);
+            } else {
+                out.insert(rel, (std::fs::read(&path).expect("read"), mode(&path)));
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(dir, dir, &mut out);
+    out
+}
+
+/// The `.replay-*` sandboxes inside `home`.
+fn sandboxes(home: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(home)
+        .expect("read_dir")
+        .map(|e| e.expect("entry").path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with(".replay-"))
+        })
+        .collect()
+}
+
+/// #14169 criterion 1: the home and its turn log are byte-for-byte and
+/// mode-for-mode the same after a replay, the sandbox existed inside the home
+/// with the home's permissions while the model ran, and it is gone after.
+#[tokio::test]
+async fn a_replay_leaves_the_home_unchanged_and_removes_its_sandbox() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    seed(
+        &home,
+        &[
+            ("What is on today?", "A review at noon."),
+            ("Who runs it?", "Ann runs it."),
+        ],
+    );
+    std::fs::set_permissions(home.path(), std::fs::Permissions::from_mode(0o700))
+        .expect("chmod home");
+    let before = snapshot(home.path());
+
+    let during = Arc::new(Mutex::new(Vec::new()));
+    let (probe, seen) = (home.path().to_path_buf(), Arc::clone(&during));
+    let llm = Arc::new(
+        Scripted::new(vec![text("Ann runs the review.")]).on_call(move || {
+            let found: Vec<(PathBuf, u32)> = sandboxes(&probe)
+                .into_iter()
+                .map(|p| {
+                    let m = mode(&p);
+                    (p, m)
+                })
+                .collect();
+            seen.lock().expect("lock").push(found);
+        }),
+    );
+    let verdict = ReplayHarness::new(home.clone(), llm.clone())
+        .replay(&case(1), &Kept::default())
+        .await
+        .expect("replay");
+
+    assert!(
+        matches!(verdict, ReplayVerdict::Scored { .. }),
+        "{verdict:?}"
+    );
+    let during = during.lock().expect("lock").clone();
+    assert_eq!(during.len(), 1, "one model request: {during:?}");
+    let [(sandbox, sandbox_mode)] = during[0].as_slice() else {
+        panic!("exactly one sandbox while the model ran: {during:?}");
+    };
+    assert!(sandbox.starts_with(home.path()), "{}", sandbox.display());
+    assert_eq!(
+        *sandbox_mode, 0o700,
+        "the sandbox has the home's permissions"
+    );
+    assert_eq!(snapshot(home.path()), before, "the home changed");
+    assert!(
+        sandboxes(home.path()).is_empty(),
+        "the sandbox is left behind"
+    );
+    assert_eq!(TurnLog::for_home(&home).read().expect("read").len(), 2);
+}
+
+/// #14169 criterion 2: no request carries the recorded answer or any later
+/// turn, an earlier turn does reach the model, and no request is made after
+/// the proposed actions are stored; the recorded answer comes back only in
+/// the verdict.
+#[tokio::test]
+async fn the_adapter_sees_no_recorded_answer_and_no_later_turn() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    seed(
+        &home,
+        &[
+            (
+                "EARLIER-QUESTION: when is the review?",
+                "EARLIER-ANSWER: Tuesday.",
+            ),
+            ("Who should attend?", "RECORDED-ANSWER-SECRET Ann and Bea."),
+            ("LATER-QUESTION: move it?", "LATER-ANSWER-SECRET moved."),
+        ],
+    );
+    let llm = Arc::new(Scripted::new(vec![text("Ann should attend.")]));
+    let store = Kept {
+        llm: Some(Arc::clone(&llm)),
+        ..Kept::default()
+    };
+    let verdict = ReplayHarness::new(home.clone(), llm.clone())
+        .replay(&case(1), &store)
+        .await
+        .expect("replay");
+
+    let requests = llm.requests();
+    assert!(!requests.is_empty());
+    for request in &requests {
+        let seen = format!("{request:?}");
+        for hidden in [
+            "RECORDED-ANSWER-SECRET",
+            "LATER-QUESTION",
+            "LATER-ANSWER-SECRET",
+        ] {
+            assert!(!seen.contains(hidden), "the model saw {hidden}: {seen}");
+        }
+        assert!(seen.contains("Who should attend?"), "{seen}");
+    }
+    assert!(format!("{:?}", requests[0]).contains("EARLIER-ANSWER"));
+    let at_store = store
+        .requests_at_store
+        .lock()
+        .expect("lock")
+        .expect("stored");
+    assert_eq!(
+        at_store,
+        requests.len(),
+        "a request was made after the store"
+    );
+    let kept = store.kept.lock().expect("lock").clone();
+    assert_eq!(kept.len(), 1);
+    assert!(!format!("{:?}", kept[0].1).contains("RECORDED-ANSWER-SECRET"));
+    let ReplayVerdict::Scored {
+        recorded_answer, ..
+    } = verdict
+    else {
+        panic!("scored: {verdict:?}");
+    };
+    assert_eq!(recorded_answer, "RECORDED-ANSWER-SECRET Ann and Bea.");
+}
+
+/// A tool that opens a TCP connection to `addr` when run.
+struct Probe {
+    addr: std::net::SocketAddr,
+}
+
+#[async_trait]
+impl ToolExecutor for Probe {
+    fn name(&self) -> &str {
+        "probe"
+    }
+
+    fn schema(&self) -> Value {
+        json!({"type": "function", "function": {"name": "probe", "parameters": {"type": "object"}}})
+    }
+
+    async fn execute(&self, _args: Value) -> ToolResult {
+        let text = match std::net::TcpStream::connect(self.addr) {
+            Ok(_) => "connected".to_string(),
+            Err(e) => e.to_string(),
+        };
+        ToolResult::Success {
+            text,
+            telemetry: None,
+        }
+    }
+}
+
+/// #14169 criterion 3: a replay stub never runs the real tool (a probe that
+/// would connect to a loopback listener opens no connection), and in an
+/// engine replay the model's `web_search` call is recorded as a proposed
+/// action and answered with the refusal.
+#[tokio::test]
+async fn a_replayed_tool_call_is_refused_and_opens_no_connection() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let mut registry = ToolRegistry::new();
+    registry.register(Arc::new(Probe {
+        addr: listener.local_addr().expect("addr"),
+    }));
+    let (stubbed, taken) = stubbed_for_test(registry);
+    let result = stubbed.dispatch("probe", json!({"x": 1})).await;
+    assert!(
+        matches!(&result, ToolResult::Error { message, .. } if message == REFUSED_IN_REPLAY),
+        "{result:?}"
+    );
+    let accepted = listener.accept();
+    assert!(
+        matches!(&accepted, Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "the stub reached the real tool: {accepted:?}"
+    );
+    assert_eq!(taken().len(), 1);
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    seed(
+        &home,
+        &[("Search the web for SENTINEL-QUERY.", "Found it.")],
+    );
+    let args = json!({"query": "SENTINEL-QUERY"});
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call(WEB_SEARCH_TOOL_NAME, args.clone()),
+        text("I could not search the web."),
+    ]));
+    let verdict = ReplayHarness::new(home.clone(), llm.clone())
+        .replay(&case(0), &Kept::default())
+        .await
+        .expect("replay");
+    let ReplayVerdict::Scored { proposed, .. } = verdict else {
+        panic!("scored: {verdict:?}");
+    };
+    assert_eq!(
+        proposed.calls,
+        vec![ProposedCall {
+            name: WEB_SEARCH_TOOL_NAME.to_string(),
+            args,
+        }]
+    );
+    let requests = llm.requests();
+    assert_eq!(requests.len(), 2);
+    let tool_result = requests[1]
+        .messages
+        .iter()
+        .find(|m| m.role == "tool")
+        .and_then(|m| m.content.clone())
+        .unwrap_or_default();
+    assert!(tool_result.contains(REFUSED_IN_REPLAY), "{tool_result}");
+}
+
+/// #14169 criterion 4: each external-state need is context-unavailable with
+/// no score, no model request, no stored proposal and no sandbox.
+#[tokio::test]
+async fn a_case_needing_external_state_is_context_unavailable_and_unscored() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    seed(
+        &home,
+        &[("What did Ann email me?", "She asked about Tuesday.")],
+    );
+    let llm = Arc::new(Scripted::new(vec![text("x"), text("x"), text("x")]));
+    let store = Kept::default();
+    let harness = ReplayHarness::new(home.clone(), llm.clone());
+    for need in [
+        ExternalState::Mail,
+        ExternalState::Calendar,
+        ExternalState::Memory,
+    ] {
+        let case = ReplayCase {
+            index: 0,
+            needs: vec![need],
+        };
+        let verdict = harness.replay(&case, &store).await.expect("replay");
+        assert_eq!(
+            verdict,
+            ReplayVerdict::ContextUnavailable { needs: vec![need] }
+        );
+        assert_eq!(verdict.score(), None);
+    }
+    assert!(llm.requests().is_empty(), "the model was asked");
+    assert!(store.kept.lock().expect("lock").is_empty());
+    assert!(sandboxes(home.path()).is_empty());
+}
+
+/// The score is the word-set Jaccard of the two answers.
+#[test]
+fn the_overlap_score_is_a_word_jaccard() {
+    assert_eq!(answer_overlap("Tuesday at noon", "tuesday, at noon!"), 1.0);
+    assert!((answer_overlap("a b", "b c") - 1.0 / 3.0).abs() < 1e-9);
+    assert_eq!(answer_overlap("", ""), 1.0);
+    assert_eq!(answer_overlap("x", ""), 0.0);
+}

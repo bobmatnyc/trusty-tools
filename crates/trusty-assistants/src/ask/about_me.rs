@@ -602,7 +602,7 @@ impl super::AskEngine {
         // #12832: `save_markdown` writes into this ask's own file store.
         // #13633: trusty-search held to the pin the set was spawned with.
         let pin = mcp.search_pin().map(str::to_string);
-        build_registry_with(
+        let mut tools = build_registry_with(
             &self.home,
             mcp,
             binding,
@@ -610,6 +610,9 @@ impl super::AskEngine {
             &self.file_session(),
             true,
             pin,
-        )
+        );
+        // #14169: an offline replay refuses every tool; outside one, no change.
+        super::replay::stub_if_replaying(&mut tools);
+        tools
     }
 }

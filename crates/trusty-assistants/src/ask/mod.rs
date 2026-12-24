@@ -61,6 +61,8 @@
 //!   title read, and the writing answer check: source path, no invented
 //!   path, no "handed off" without a done record (#12832).
 //! - `request_usage` — the per-request usage log, `TA_ASK_USAGE_LOG` (#12518).
+//! - `replay` — [`replay::ReplayHarness`], an offline, side-effect-free
+//!   replay of one recorded ask in a sandbox inside the home (#14169).
 //! - `save_markdown` — [`SaveMarkdownTool`], the one write: markdown into the
 //!   thread's own file store (#12832); #12795: into a project category, or a
 //!   kept revision restored, only after the owner's yes.
@@ -133,6 +135,8 @@ pub mod propose_handoff;
 pub mod recall;
 // #12453: concept groups for paraphrase recall.
 pub mod recall_concepts;
+// #14169: offline replay of a recorded ask, for shadowing.
+pub mod replay;
 // #12453: goals, commitments and open delegations on every ask.
 pub mod state_block;
 // #12453 M42: trusty-memory reads held to the own palace.
