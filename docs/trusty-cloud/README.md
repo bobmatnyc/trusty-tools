@@ -1,17 +1,25 @@
 # trusty-cloud: design
 
-trusty-cloud is a harness that runs `tcode` (trusty-code) coding tasks on
-Bedrock models, mainly `us.amazon.ergo-1.0`. The goal is coding tasks at 30% of
-the cost of Claude. No run has measured that ratio yet. trusty-cloud is a name
-for the harness. No crate or repository carries it.
+trusty-cloud is a harness that runs coding sessions on a remote node. The
+engine is `tcode` (trusty-code) on Bedrock models, mainly `us.amazon.ergo-1.0`.
+Claude Code is allowed as a second engine (see below). The goal is coding tasks
+at 30% of the cost of Claude. No run has measured that ratio yet. trusty-cloud
+is a name for the harness. No crate or repository carries it.
 
 Issues: #14138 (micro coder under a PM), #14139 (model-call events and run
 result file), #14140 (VM run and remote driver).
 
 ## Status
 
-No live model run has happened on this path. The text below is the current
-design. Decision records are in [`decisions/`](decisions/).
+One live model run has happened, on the Linux build machine. It ended at a PM
+turn limit (#14192), so task completion on the node is not proven. Its
+inference cost was 0.4775 USD (signer log). Its host cost is unknown. The run
+tooling is on an unmerged branch
+([#14167](https://github.com/bobmatnyc/trusty-tools/pull/14167)).
+
+The text below is the current design. Session templates, the Claude Code engine
+and the host cost split are not built or tested. Decision records are in
+[`decisions/`](decisions/).
 
 ## Shape
 
@@ -27,7 +35,33 @@ design. Decision records are in [`decisions/`](decisions/).
 - **Run directory.** Run records and Terraform state live in a per-run directory
   outside the node.
 
+## Session templates
+
+A cloud session starts from a session template, generic or customised.
+Customisation happens locally, before commissioning.
+
+Proposed: a template is a local directory (`template.toml`, optional
+`CLAUDE.md` and `agents/`) that `start` resolves, copies to the node's home and
+records in the run directory.
+[Record](decisions/2026-12-24-session-templates.md).
+Follow-up: [#14197](https://github.com/bobmatnyc/trusty-tools/issues/14197).
+
+## Engines
+
+Claude Code sessions are allowed as well as `tcode` sessions, if the user's
+existing authentication can be used. Bedrock or an API key may go through the
+signer, billed to the key owner and not resold. A subscription sign-in may not
+be stored or carried by it.
+
+Proposed: Bedrock first. This needs new signer routes and prices. Anthropic's
+self-hosted environments are an alternative to compare before building; we have
+not evaluated them.
+[Record](decisions/2026-12-24-claude-code-second-engine.md).
+Follow-up: [#14199](https://github.com/bobmatnyc/trusty-tools/issues/14199).
+
 ## Agents and models
+
+These apply to the `tcode` engine.
 
 A normal PM delegates to a micro coder through `delegate_to_agent`, in the same
 session and process. The coder has one sandboxed `bash`. Events, cancel and
@@ -38,8 +72,7 @@ The micro sandbox needs Linux Landlock ABI 3 (kernel 6.2 or later) on the host
 and refuses otherwise. It limits writes only. The shell reads what its user
 reads and has the network, so the coder's user must reach no secret.
 
-Delegation to a micro coder does not exist yet (#14138). Ergo has no recorded
-live run in micro mode.
+Delegation to a micro coder is not on the main branch yet (#14138).
 
 ## Credentials and spend
 
@@ -90,12 +123,18 @@ outcome and cost. An unmeasured value is the string `unknown`, never 0.
 The format reference is `docs/reference/tc-run-result-format.md`, which lands
 with #14139.
 
+Host cost and inference cost are always shown apart, with an all-in total.
+Proposed: each figure is marked `measured`, `estimated` or `unknown`, and a
+total with an unknown part is shown as a lower bound.
+[Record](decisions/2026-12-24-host-cost-apart-from-inference.md).
+Follow-up: [#14198](https://github.com/bobmatnyc/trusty-tools/issues/14198).
+
 Compute prices are public list prices, not measured run costs:
 
 | Item | USD per hour |
 |---|---|
 | `m7i.large` | 0.1008 |
-| `m7i.2xlarge`, the later cloud VM | about 0.40 (estimate) |
+| `m7i.2xlarge`, the later cloud VM | 0.4032 |
 
 The worst case for one proof run on EC2 was put at 3.06 USD on `m7i.large`
 (estimate: 3.00 model cap plus 0.06 compute). The figure does not cover
@@ -118,6 +157,13 @@ Simulated responses do not count as acceptance. The proof passes when:
 
 ## Open
 
+- **Templates.** Whether they reach the micro coder, and whether teams commit
+  them. [Questions](decisions/2026-12-24-session-templates.md#open-questions).
+- **Cost.** What counts as measured, the build machine's local cost, the scope
+  of the cap, and EKS shared cost.
+  [Questions](decisions/2026-12-24-host-cost-apart-from-inference.md#open-questions).
+- **Claude Code terms.** Copying the user's own long-lived token is not settled
+  and is treated as not allowed until Anthropic answers.
 - **EKS on demand.** One Job per session, records outside the container, workers
   scale to zero, idle node time measured.
 - **File-only workspaces.** A worker holds only the files it edits.
