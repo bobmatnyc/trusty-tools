@@ -29,8 +29,11 @@ case "$p" in
   *labels=status:merged*) f=merged-$n ;;
   *state=all*) f=changed-$n ;;
   */comments*) f=${p%%/comments*}; f=comments-${f##*/} ;;
+  */events*) f=${p%%/events*}; f=events-${f##*/} ;;
   *) f=issue-${p##*/} ;;
 esac
+r=${p#repos/*/}; r=${r%%/*}
+if [ -f "@/$r.$f" ]; then exec /bin/cat "@/$r.$f"; fi
 if [ -f "@/$f.err" ]; then /bin/cat "@/$f.err" >&2; exit 1; fi
 if [ -f "@/$f" ]; then exec /bin/cat "@/$f"; fi
 echo 'gh: Not Found (HTTP 404)' >&2
@@ -62,6 +65,7 @@ impl World {
         exec_stub::write_executable(&w.gh().join("gh"), stub).unwrap();
         w.merged(&[]);
         w.changed(&[]);
+        w.reopened(7, &[]);
         w
     }
 
@@ -102,6 +106,10 @@ impl World {
         let text = format!("HTTP/2.0 200 OK\r\nServer: x\r\n{link}\r\n{body}");
         std::fs::write(self.gh().join(file), text).unwrap();
     }
+    /// [`World::reply`] for the repository `example-org/<repo>` alone.
+    pub fn only(&self, repo: &str, file: &str, body: &str) {
+        self.reply(&format!("{repo}.{file}"), body, false);
+    }
     pub fn fail(&self, file: &str, stderr: &str) {
         std::fs::write(self.gh().join(format!("{file}.err")), stderr).unwrap();
     }
@@ -116,6 +124,17 @@ impl World {
     }
     pub fn comments(&self, n: u64, rows: &[Value]) {
         self.reply(&format!("comments-{n}"), &json!(rows).to_string(), false);
+    }
+
+    /// Issue `n` was reopened at each of `times`; the stub has no other events.
+    pub fn reopened(&self, n: u64, times: &[i64]) {
+        let mut rows = vec![json!({"event": "closed", "created_at": at(T0)})];
+        rows.extend(
+            times
+                .iter()
+                .map(|t| json!({"event": "reopened", "created_at": at(*t)})),
+        );
+        self.reply(&format!("events-{n}"), &json!(rows).to_string(), false);
     }
 
     /// Runs the shipped verb at `now`: its output and exit code.
@@ -223,7 +242,7 @@ pub fn at(t: i64) -> String {
 }
 
 pub const BODY: &str = "Text.\n\nAcceptance criteria:\n\n\
-    1. The planted issue is caught by the job.\n2. A second run adds nothing.\n\nFooter.";
+    1. The planted issue is caught by the job.\n2. A second run adds nothing.\n\nRefs #1.";
 
 /// An open `status:merged` issue.
 pub fn issue(n: u64) -> Value {

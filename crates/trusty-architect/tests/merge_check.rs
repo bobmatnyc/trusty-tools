@@ -11,7 +11,7 @@ use trusty_architect::FakeClock;
 use trusty_architect::sched::Registry;
 
 const KEY: &str = "example-org/example-repo#7";
-const GOOD: &str = "Closing.\n\n- AC1: caught, see #12\n- AC2: second run clean, run 991";
+const GOOD: &str = "Closing.\n\n- AC1: pass, see #12\n- AC2: pass, run 991";
 
 /// Issue 7 planted and tracked at `T0`, then closed a day later with `comments`.
 fn closed_world(body: Option<&str>, comments: &[serde_json::Value]) -> World {
@@ -96,20 +96,127 @@ fn reopened_issue_reuses_its_key() {
     );
 }
 
+/// An archive line for a task of issue 7 that a person closed at `T0 - DAY`.
+fn hand_closed(w: &World, file: &str) {
+    let line = json!({"archived_at": at(T0 - DAY), "closed_at": at(T0 - DAY), "kind": "task",
+        "cv": 0, "item": {"id": "zz-T01", "title": format!("verify {KEY}"), "status": "done"}});
+    std::fs::write(w.il().join(file), format!("{line}\n")).unwrap();
+}
+
 #[test]
 fn key_only_in_an_archive_is_not_added_again_and_is_named_once() {
     for file in ["archive.jsonl", "archive-202310.jsonl"] {
         let w = World::new("on");
-        let line = json!({"archived_at": "2023-10-01T00:00Z", "kind": "task", "cv": 0,
-            "item": {"id": "zz-T01", "title": format!("verify {KEY}"), "status": "done"}});
-        std::fs::write(w.il().join(file), format!("{line}\n")).unwrap();
+        hand_closed(&w, file);
         w.merged(&[issue(7)]);
         w.run(T0, 0);
+        let calls = w.calls().len();
         w.run(T0 + DAY, 0);
+        assert_eq!(w.calls().len() - calls, 2, "it is not read alone each day");
         assert_eq!(w.tasks().len(), 0, "{file}");
         assert_eq!(w.alerts().len(), 1, "{file}");
-        assert!(w.list().contains("reopened"), "{file}: {}", w.list());
+        assert!(w.list().contains("closed by hand"), "{file}: {}", w.list());
     }
+}
+
+#[test]
+fn an_issue_reopened_after_a_hand_closed_task_gets_a_live_task() {
+    // Reopened before the task closed is not after it.
+    let w = World::new("on");
+    hand_closed(&w, "archive.jsonl");
+    w.reopened(7, &[T0 - 2 * DAY]);
+    w.merged(&[issue(7)]);
+    w.run(T0, 0);
+    assert_eq!(w.tasks().len(), 0);
+    // Reopened since: also when it lost the label or is closed again already.
+    let mut unlabelled = issue(7);
+    unlabelled["labels"] = json!([]);
+    for row in [unlabelled, closed(7, T0 + DAY)] {
+        let w = World::new("on");
+        hand_closed(&w, "archive.jsonl");
+        w.reopened(7, &[T0 - 2 * DAY, T0]);
+        w.changed(&[row]);
+        w.run(T0 + DAY, 0);
+        assert_eq!(w.tasks().len(), 1);
+    }
+}
+
+/// Issue 7 closed with evidence and its task cleared at `T0 + DAY`.
+fn cleared_world() -> World {
+    let w = closed_world(None, &[comment(T0 + DAY, GOOD)]);
+    w.run(T0 + DAY, 0);
+    assert_eq!(w.tasks().len(), 0);
+    w
+}
+
+#[test]
+fn a_reopened_issue_has_one_live_task_again_and_goes_overdue() {
+    let mut unlabelled = issue(7);
+    unlabelled["labels"] = json!([]);
+    for label in [true, false] {
+        let w = cleared_world();
+        if label {
+            w.merged(&[issue(7)]);
+        }
+        w.changed(&[unlabelled.clone()]);
+        w.run(T0 + 2 * DAY, 0);
+        w.changed(&[]);
+        w.run(T0 + 3 * DAY, 0);
+        let tasks = w.tasks();
+        assert_eq!(tasks.len(), 1, "one task and no duplicate");
+        assert_eq!(tasks[0]["title"], format!("verify {KEY}"));
+        let alerts = w.alerts().len();
+        w.run(T0 + 9 * DAY, 0);
+        assert_eq!(w.alerts().len(), alerts + 1);
+        assert!(w.list().contains("overdue"), "{}", w.list());
+    }
+}
+
+#[test]
+fn a_reopened_issue_closed_again_clears_on_new_evidence_only() {
+    // Closed, reopened and closed again within the hour before the second close.
+    let (first, again) = (T0 + DAY, T0 + DAY + 1800);
+    let old = comment(first, GOOD);
+    for (new, left) in [
+        (vec![], 1),
+        (vec![comment(again, "closing again")], 1),
+        (vec![comment(again, GOOD)], 0),
+    ] {
+        let w = cleared_world();
+        w.reopened(7, &[first + 600]);
+        w.changed(&[closed(7, again)]);
+        w.reply("issue-7", &closed(7, again).to_string(), false);
+        let mut rows = vec![old.clone()];
+        rows.extend(new);
+        w.comments(7, &rows);
+        w.run(T0 + 2 * DAY, 0);
+        w.changed(&[]);
+        w.run(T0 + 3 * DAY, 0);
+        assert_eq!(w.tasks().len(), left, "{rows:?}");
+        let open = w.list().contains("closed without evidence");
+        assert_eq!(open, left == 1, "{}", w.list());
+    }
+}
+
+#[test]
+fn an_issue_reopened_between_two_runs_clears_on_new_evidence_only() {
+    // The task was live all the time; both closes fall between two runs.
+    let w = closed_world(None, &[comment(T0 + DAY - 900, GOOD)]);
+    w.reopened(7, &[T0 + DAY - 600]);
+    w.run(T0 + DAY, 0);
+    assert_eq!(w.tasks().len(), 1);
+    // Over one page of events: the last reopening is not known.
+    let w = closed_world(None, &[comment(T0 + DAY, GOOD)]);
+    w.reply("events-7", "[]", true);
+    w.run(T0 + DAY, 0);
+    assert_eq!(w.tasks().len(), 1);
+}
+
+#[test]
+fn a_cleared_issue_that_is_only_edited_stays_cleared() {
+    let w = cleared_world();
+    w.run(T0 + 2 * DAY, 0);
+    assert_eq!((w.tasks().len(), w.alerts().len()), (0, 1));
 }
 
 // Done means 3.
@@ -123,7 +230,13 @@ fn the_job_makes_no_github_write() {
     w.merged(&[]);
     w.run(T0 + 2 * DAY, 0);
     let calls = w.calls();
-    for want in ["labels=status:merged", "state=all", "/comments", "issues/8"] {
+    for want in [
+        "labels=status:merged",
+        "state=all",
+        "/comments",
+        "/events",
+        "issues/8",
+    ] {
         assert!(calls.iter().any(|c| c.contains(want)), "{want}: {calls:?}");
     }
     for c in &calls {
@@ -142,15 +255,65 @@ fn the_job_makes_no_github_write() {
 fn closed_without_evidence_for_each_criterion_keeps_its_task() {
     let cases = [
         ("no comment row", "All good, merged as #12."),
-        ("one of two", "- AC1: see #12"),
-        ("no reference", "- AC1: works\n- AC2: works"),
-        ("failed check", "- AC1: see #12\n- AC2: failed in run 991"),
-        ("narrowed", "- AC1: see #12\n- AC2: only on macOS, run 991"),
-        ("range label", "- AC1-2: see #12"),
-        ("quoted reply", "> - AC1: see #12\n> - AC2: run 991"),
-        ("unticked", "- [ ] AC1: see #12\n- [ ] AC2: run 991"),
-        ("in a code fence", "```\nAC1: see #12\nAC2: run 991\n```"),
-        ("plain list", "1. merged #12\n2. released in run 991"),
+        ("one of two", "- AC1: pass, #12"),
+        ("no reference", "- AC1: pass\n- AC2: pass"),
+        ("no verdict", "- AC1: see #12\n- AC2: run 991"),
+        ("moved", "- AC1: pass, #12\n- AC2: moved to #14200"),
+        ("a no", "- AC1: pass, #12\n- AC2: No, failed in run 991"),
+        ("broken", "- AC1: pass, #12\n- AC2: still broken, see #12"),
+        (
+            "pass is not first",
+            "- AC1: pass, #12\n- AC2: did not pass, #12",
+        ),
+        (
+            "a longer word",
+            "- AC1: pass, #12\n- AC2: passing soon, #12",
+        ),
+        (
+            "on a condition",
+            "- AC1: pass, #12\n- AC2: pass once #14200 lands",
+        ),
+        (
+            "narrowed",
+            "- AC1: pass, #12\n- AC2: pass on macOS, run 991",
+        ),
+        (
+            "told in prose",
+            "- AC1: pass, #12\n- AC2: pass. Moved to #14200",
+        ),
+        (
+            "link text",
+            "- AC1: pass, #12\n- AC2: pass, [still broken](https://x.example/1)",
+        ),
+        (
+            "wrapped doubt",
+            "- AC1: pass, #12\n- AC2: pass, run 991\n  but broken on Linux",
+        ),
+        (
+            "prose after",
+            "- AC1: pass, #12\n- AC2: pass, run 991\n\nStill broken on Linux.",
+        ),
+        (
+            "prose between",
+            "- AC1: pass, #12\n\nHm.\n\n- AC2: pass, run 991",
+        ),
+        (
+            "two rows for one",
+            "- AC1: pass, #12\n- AC2: moved to #13\n- AC2: pass, #12",
+        ),
+        ("range label", "- AC1-2: pass, #12"),
+        ("two labels", "- AC1, AC2: pass, #12"),
+        ("two in one row", "- AC1: pass, #12 AC2: pass, #12"),
+        ("one row, no split", "- AC1 and AC2: pass, #12"),
+        ("quoted reply", "> - AC1: pass, #12\n> - AC2: pass, run 991"),
+        ("unticked", "- [ ] AC1: pass, #12\n- [ ] AC2: pass, run 991"),
+        (
+            "in a code fence",
+            "```\nAC1: pass, #12\nAC2: pass, run 991\n```",
+        ),
+        ("plain list", "1. pass, #12\n2. pass, run 991"),
+        ("a bare number", "- AC1: pass, #12\n- AC2: pass, 1000000"),
+        ("a hex word", "- AC1: pass, #12\n- AC2: pass, defaced"),
     ];
     for (why, text) in cases {
         let w = closed_world(None, &[comment(T0 + DAY, text)]);
@@ -175,10 +338,12 @@ fn evidence_from_an_outsider_an_old_comment_or_a_later_failure_does_not_count() 
     outsider["author_association"] = json!("NONE");
     let old = comment(T0, GOOD);
     let later = comment(T0 + DAY + 60, "The live check failed on the Mac.");
+    let broken = comment(T0 + DAY + 60, "Still broken, see #12.");
     for rows in [
         vec![outsider],
         vec![old],
         vec![comment(T0 + DAY, GOOD), later],
+        vec![comment(T0 + DAY, GOOD), broken],
     ] {
         let w = closed_world(None, &rows);
         w.run(T0 + DAY, 0);
@@ -198,28 +363,224 @@ fn not_planned_close_keeps_its_task() {
 
 #[test]
 fn unreadable_criteria_keep_the_task_and_mark_it_for_a_person() {
+    let (a, b) = ("the first thing works well", "the second thing works well");
     let huge = format!("{BODY}{}", "x".repeat(70_000));
     let twice = format!("{BODY}\n\n{BODY}");
-    let split = "## Acceptance criteria\n- a thing works\n\nOn Linux too:\n- b thing works";
-    for body in ["No list here.", "", &huge, &twice, split] {
-        let w = closed_world(Some(body), &[comment(T0 + DAY, GOOD)]);
+    let head = "## Acceptance criteria\n";
+    // Every body states two criteria or more, or none that can be read.
+    let bodies = [
+        "No list here.".to_owned(),
+        String::new(),
+        huge,
+        twice,
+        format!("{head}- {a}\n\nOn Linux too:\n- {b}"),
+        format!("{head}- {a}\n\n### On Linux\n- {b}"),
+        format!("{head}- {a}\n\nOn Linux {b}."),
+        format!("Acceptance criteria:\n- {a}\n\n## On Linux\n- {b}"),
+        format!("{head}- {a}\n```text```\n- {b}"),
+        format!("{head}- {a}\n```\nx\n```\n- {b}"),
+        format!("{head}- {a}\n\n| {b} | x |"),
+        format!("{head}- {a}\n\n> - {b}"),
+        format!("{head}- {a}\n<li>{b}</li>"),
+        format!("{head}- {a}\n\u{2022} {b}"),
+        format!("{head}- {a}\nb) {b}"),
+        format!("{head}- {a}\nAC2: {b}"),
+        format!("{head}- {a}\n  - {b}"),
+        format!("{head}  - {a}\n  - {b}\n- {b} again"),
+        format!("{head}1. {a}\n3. {b}"),
+        format!("{head}- {a}\n* {b}"),
+        format!("{head}- AC2: {a}\n- AC1: {b}"),
+        format!("{head}{b}\n- {a}"),
+        format!("{head}- {a}\n<!-- - {b} -->"),
+        format!("## Acceptance criteria: {b}\n- {a}"),
+        format!("{head}- {a}\n\n## More acceptance criteria\n- {b}"),
+        format!("{head}- {a}\n- {a}"),
+    ];
+    // One row per criterion, for a list read short and for the whole one.
+    let one = "- AC1: pass, #12";
+    let two = format!("{one}\n- AC2: pass, run 991");
+    for body in bodies {
+        for proof in [one, &two] {
+            let w = closed_world(Some(&body), &[comment(T0 + DAY, proof)]);
+            w.run(T0 + DAY, 0);
+            assert_eq!(w.tasks().len(), 1, "{proof}\n---\n{body:.300}");
+            assert!(w.list().contains("needs a person"), "{}", w.list());
+        }
+    }
+}
+
+#[test]
+fn a_criterion_line_that_starts_with_an_issue_number_is_read_whole() {
+    let body = "## Acceptance criteria\n- the first thing works as in\n#12 on Linux\n\
+        - the second thing works well\n\n## Notes\n- a note";
+    for (proof, left) in [("- AC1: pass, #13", 1), (GOOD, 0)] {
+        let w = closed_world(Some(body), &[comment(T0 + DAY, proof)]);
         w.run(T0 + DAY, 0);
-        assert_eq!(w.tasks().len(), 1);
-        assert!(w.list().contains("needs a person"), "{}", w.list());
+        assert_eq!(w.tasks().len(), left, "{proof}");
+    }
+}
+
+#[test]
+fn a_criterion_too_short_to_match_goes_to_a_person() {
+    for short in ["PR", "It works", "pass", "tests pass now"] {
+        let body = format!("## Acceptance criteria\n- {short}\n");
+        for text in [
+            format!("- {short}: pass, #12"),
+            "- AC1: pass, #12".to_owned(),
+        ] {
+            let w = closed_world(Some(&body), &[comment(T0 + DAY, &text)]);
+            w.run(T0 + DAY, 0);
+            assert_eq!(w.tasks().len(), 1, "{short}: {text}");
+            assert!(w.list().contains("needs a person"), "{}", w.list());
+        }
+    }
+}
+
+#[test]
+fn one_row_cannot_prove_two_criteria() {
+    let (a, b) = (
+        "the first thing works well",
+        "the first thing works well: pass",
+    );
+    let body = format!("## Acceptance criteria\n- {a}\n- {b}");
+    for text in [
+        format!("- {b}, #12"),
+        format!("- {a}: pass, #12 {b}, #12"),
+        format!("> {a}\n> {b}\n\nPass, #12"),
+    ] {
+        let w = closed_world(Some(&body), &[comment(T0 + DAY, &text)]);
+        w.run(T0 + DAY, 0);
+        assert_eq!(w.tasks().len(), 1, "{text}");
+    }
+}
+
+#[test]
+fn over_100_closing_comments_go_to_a_person() {
+    let w = closed_world(None, &[]);
+    let mut rows = vec![comment(T0 + DAY, "note"); 99];
+    rows.push(comment(T0 + DAY, GOOD));
+    w.reply("comments-7", &json!(rows).to_string(), true);
+    w.run(T0 + DAY, 0);
+    assert_eq!(w.tasks().len(), 1);
+    assert!(
+        w.list().contains("over 100 closing comments"),
+        "{}",
+        w.list()
+    );
+    // Exactly one full page is read to its end.
+    let w = closed_world(None, &rows);
+    w.run(T0 + DAY, 0);
+    assert_eq!(w.tasks().len(), 0);
+}
+
+#[test]
+fn the_same_number_in_two_repositories_is_two_issues() {
+    let w = World::new("on");
+    std::fs::write(
+        w.root().join("local/architect.json"),
+        json!({"repos": {"a": {"slug": REPO}, "b": {"slug": "example-org/other"}}}).to_string(),
+    )
+    .unwrap();
+    // The stub answers both alike: issue 7 is merged and open in each.
+    w.merged(&[issue(7)]);
+    w.run(T0, 0);
+    let titles = |w: &World| {
+        let mut t: Vec<String> = w.tasks().iter().map(|t| t["title"].to_string()).collect();
+        t.sort();
+        t
+    };
+    let both = [
+        format!("\"verify {KEY}\""),
+        "\"verify example-org/other#7\"".to_owned(),
+    ];
+    assert_eq!(titles(&w), both);
+    // Closed with evidence in the first one only.
+    w.merged(&[]);
+    w.only("other", "changed-1", &json!([issue(7)]).to_string());
+    w.changed(&[closed(7, T0 + DAY)]);
+    w.comments(7, &[comment(T0 + DAY, GOOD)]);
+    w.run(T0 + DAY, 0);
+    assert_eq!(titles(&w), both[1..]);
+    w.only("other", "changed-1", "[]");
+    w.changed(&[]);
+    w.run(T0 + 2 * DAY, 0);
+    assert_eq!(titles(&w), both[1..], "the first one's task stays cleared");
+}
+
+/// `(body, closing comment)` of a real closed issue of this repository; one word of 13876 is changed.
+fn real(n: u64) -> (String, String) {
+    let dir = env!("CARGO_MANIFEST_DIR");
+    let path = format!("{dir}/tests/fixtures/merge_check/{n}.json");
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let s = |k: &str| v[k].as_str().unwrap().to_owned();
+    (s("body"), s("close"))
+}
+
+#[test]
+fn real_closing_comments_without_a_plain_pass_row_wait_for_a_person() {
+    // The criteria of all four are read whole; no comment has the rows.
+    for (n, open) in [
+        (13438, "criterion 1, 2, 3, 4, 5;"),
+        (13387, "criterion 1, 2, 3, 4;"),
+        (13768, "criterion 1, 2, 3, 4;"),
+        (13876, "criterion 1, 2, 3;"),
+    ] {
+        let (body, close) = real(n);
+        let w = closed_world(Some(&body), &[comment(T0 + DAY, &close)]);
+        w.run(T0 + DAY, 0);
+        assert_eq!(w.tasks().len(), 1, "{n}");
+        assert!(w.list().contains(open), "{n}: {}", w.list());
+    }
+}
+
+#[test]
+fn the_shape_of_the_real_comments_clears_with_a_pass_and_a_reference_each() {
+    for n in [13438, 13387, 13768, 13876] {
+        let (body, close) = real(n);
+        // The quoted criteria as the closer wrote them, each with a short answer.
+        let quotes: Vec<&str> = close.lines().filter(|l| l.starts_with("> ")).collect();
+        let answer = "Pass: [CI](https://example.com/runs/1), run 991.";
+        let mut text = "**Verified, closing as completed.** Change: PR #1.\n".to_owned();
+        for q in &quotes {
+            text += &format!("\n{q}\n\n{answer}\n");
+        }
+        text += "\n\u{1f916} Generated with a tool";
+        for (text, left) in [
+            (text.clone(), 0),
+            (text.replacen(answer, "Live: run 991.", 1), 1),
+        ] {
+            let w = closed_world(Some(&body), &[comment(T0 + DAY, &text)]);
+            w.run(T0 + DAY, 0);
+            assert_eq!(w.tasks().len(), left, "{n}: {}\n{text}", w.list());
+        }
     }
 }
 
 #[test]
 fn full_evidence_clears_the_task() {
-    let quoted = "Acceptance criteria:\n- The planted issue is caught by the job: PR 12\n\
-        - A second run adds **nothing**: 9 passed; 0 failed, https://example.com/run/1";
-    let numbered = "## Acceptance criteria\n1. caught in #12\n2. clean in run 991";
-    let table = "| AC1 | see #12 |\n| AC2 | run 991 |";
-    for text in [GOOD, quoted, numbered, table] {
-        let w = closed_world(None, &[comment(T0 + DAY, text)]);
+    let whole = "- The planted issue is caught by the job: pass, PR 12\n\
+        - [x] A second run adds **nothing** - **Pass** (commit 7180713a63, https://example.com/1)";
+    let quoted = "Done.\n\n> The planted issue is caught by the job.\n\nPass. PR 12\n\n\
+        > 2. A second run adds nothing.\n\nPassed: run 991";
+    let table = "| Criterion | Verdict | Evidence |\n|---|---|---|\n\
+        | AC1 | pass | #12 |\n| AC2 | pass | run 991 |";
+    let last = "- AC1: no, #11\n- AC2: pass, run 991";
+    for (rows, why) in [
+        (vec![GOOD], "labels"),
+        (vec![whole], "whole text"),
+        (vec![quoted], "quoted criteria"),
+        (vec![table], "table"),
+        (vec![last, "- AC1: pass, #12"], "the latest row decides"),
+    ] {
+        let rows: Vec<_> = (0..)
+            .zip(rows)
+            .map(|(i, t)| comment(T0 + DAY + i, t))
+            .collect();
+        let w = closed_world(None, &rows);
         w.run(T0 + DAY, 0);
-        assert_eq!(w.tasks().len(), 0, "{text}");
-        assert_eq!(w.alerts().len(), 1, "{text}");
+        assert_eq!(w.tasks().len(), 0, "{why}: {}", w.list());
+        assert_eq!(w.alerts().len(), 1, "{why}");
         let archive = std::fs::read_to_string(w.il().join("archive.jsonl")).unwrap();
         assert!(archive.contains(&format!("verify {KEY}")));
     }
@@ -334,7 +695,7 @@ fn assert_failed(w: &World, now: i64, why: &str) {
 
 #[test]
 fn github_read_errors_change_nothing_and_alert() {
-    for file in ["merged-1", "changed-1", "comments-7"] {
+    for file in ["merged-1", "changed-1", "comments-7", "events-7"] {
         let w = closed_world(None, &[comment(T0 + DAY, GOOD)]);
         w.merged(&[issue(9)]);
         w.fail(file, "gh: Server Error (HTTP 502)");
@@ -487,12 +848,13 @@ fn a_backfill_of_180_issues_stays_inside_the_request_bound() {
     for (n, row) in (1..=60).zip(&rows) {
         w.reply(&format!("issue-{n}"), &row.to_string(), false);
         w.comments(n, &[comment(T0 + DAY, GOOD)]);
+        w.reopened(n, &[]);
     }
     w.reply("merged-1", &json!(all[60..160]).to_string(), true);
     w.reply("merged-2", &json!(all[160..]).to_string(), false);
     w.changed(&rows);
     let (mut calls, mut left) = (w.calls().len(), Vec::new());
-    for d in 1..=4 {
+    for d in 1..=6 {
         w.run(T0 + d * DAY, 0);
         let now = w.calls().len();
         assert!(now - calls <= 43, "day {d}: {} requests", now - calls);
@@ -500,8 +862,8 @@ fn a_backfill_of_180_issues_stays_inside_the_request_bound() {
         left.push(w.tasks().len());
         w.changed(&[]);
     }
-    assert_eq!(left, [141, 121, 120, 120]);
+    assert_eq!(left, [161, 148, 135, 122, 120, 120]);
     // An unchanged backlog costs the three list requests and no more.
-    w.run(T0 + 5 * DAY, 0);
+    w.run(T0 + 7 * DAY, 0);
     assert_eq!(w.calls().len() - calls, 3);
 }
