@@ -193,7 +193,7 @@ pub(crate) fn set_or_update(
                     .map_or_else(Vec::new, py_list);
                 data = set(&data, "specs", PyValue::List(keep));
             }
-            data = normalize_specs(data, &ctx.tail_host);
+            data = normalize_specs(data, &ctx.tail_host)?;
             warn_level(ctx, &id, &data);
             data = stamp_task(ctx, cmd, &idv, data)?;
         }
@@ -298,7 +298,7 @@ pub(crate) fn create(
         check_task_progress(ctx, "create", &nv, &data)?;
         check_task_goal_projects(ctx, "create", &nv, &data)?;
         warn_no_task(ctx, "create", &nv, &data)?;
-        data = normalize_specs(normalize_subs(normalize_options(data)?)?, &ctx.tail_host);
+        data = normalize_specs(normalize_subs(normalize_options(data)?)?, &ctx.tail_host)?;
         warn_level(ctx, &n, &data);
         check_recommended(ctx, "create", &nv, &mut data)?;
         check_inline_command(ctx, "create", &nv, &data)?; // #12294 C3
@@ -473,7 +473,7 @@ pub(crate) fn batch(ctx: &Ctx, file: &str, stdin: &mut dyn Read) -> R<PyValue> {
             };
             let null = PyValue::Null;
             let id = get(op, "id").unwrap_or(&null).clone();
-            let data = normalize_specs(get(op, "data").unwrap_or(&null).clone(), &ctx.tail_host);
+            let data = normalize_specs(get(op, "data").unwrap_or(&null).clone(), &ctx.tail_host)?;
             let data = stamp_task(ctx, &kind, &id, data)?;
             *op = set(op, "data", data);
         }
