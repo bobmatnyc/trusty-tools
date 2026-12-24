@@ -15,7 +15,7 @@ trusty-summarizer gives agents a fast, low-inference outline, summary and keywor
 
 It is built for coding agents. The reader of its output is a model, not a person scrolling a page. If you run agents that keep running into long specs, reports and logs, this is aimed at you.
 
-An optional Claude Code hook steers an agent to the outline, find and read commands for long text documents and for PDF, Office, HTML and email files. The hook is opt-in: you register it yourself. trusty-mpm's health check reports whether trusty-summarizer is installed.
+An optional Claude Code hook steers an agent to the outline, find and read commands for PDF, Word (.docx), PowerPoint (.pptx), HTML and email (.eml) files, and for text and Markdown files of 15,000 tokens or more. It does not stop an agent reading Excel files or source code. The hook is opt-in, and neither `cargo install` nor the trusty-tools installer sets it up. It is a `python3` script at `crates/trusty-summarizer/hooks/route-documents`, so you need a source checkout, and you [register it yourself](https://github.com/bobmatnyc/trusty-tools/blob/main/crates/trusty-summarizer/README.md#read-hook-for-claude-code). trusty-mpm's health check reports whether trusty-summarizer is installed.
 
 ## What It Does
 
@@ -48,7 +48,7 @@ To install the command-line tool from crates.io:
 cargo install trusty-summarizer --locked
 ```
 
-That gives you the CLI alone, without the PDF and Office worker; the release archive or the trusty-tools installer provides the worker. Then:
+That gives you the CLI alone, without the converter worker, so it cannot convert PDF, Word, PowerPoint, HTML or email files. The release archive or the trusty-tools installer provides the worker. Then:
 
 ```sh
 trusty-summarizer --version
@@ -66,7 +66,7 @@ trusty-summarizer is a member of the set the trusty-tools installer manages.
 - Token counts are estimates.
 - Classification is off until you configure it.
 - Excel files are not supported yet.
-- The `cargo install` above does not include PDF and Office conversion; the release archives do.
+- The `cargo install` above does not include PDF, Word, PowerPoint, HTML or email conversion; the release archives do.
 - The measurements come from a small internal test. Treat them as a reason to try it on your own documents, not as a guarantee.
 
 ## What Is Coming

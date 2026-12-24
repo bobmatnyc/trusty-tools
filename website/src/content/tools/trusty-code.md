@@ -18,10 +18,10 @@ three directories, highest precedence first:
 2. `<project>/.claude/`, read only.
 3. `<project>/.open-mpm/`, a legacy input, read only.
 
-`tcode` writes its own configuration only under `.trusty-code/`, never into `.claude/`. Any of `tcode`'s own configuration writes aimed outside
-`.trusty-code/`, including one that escapes through a symlink, is refused. A directory that exists but
-cannot be read is skipped with a warning naming the path. `tcode paths show`
-reports which directory won for each entry, and `tcode paths import` copies an
+`tcode` writes its own configuration only under `.trusty-code/`, never into
+`.claude/`. It refuses such a write when the target is outside `.trusty-code/`,
+including through a symlink. A directory that exists but cannot be read is
+skipped with a warning naming the path. `tcode paths show` reports which directory won for each entry, and `tcode paths import` copies an
 existing `.claude/` catalog into `.trusty-code/`.
 
 ## Commands
@@ -38,13 +38,16 @@ existing `.claude/` catalog into `.trusty-code/`.
 
 ## Choosing the model per run
 
-`run-task` takes three overrides, each with an environment fallback:
+`run-task` takes per-run overrides. These three have an environment fallback:
 
 - `--pm-model <SLUG>` (`TCODE_PM_MODEL`) pins the top-level agent's model.
 - `--engineer-model <SLUG>` (`TCODE_ENGINEER_MODEL`) pins the delegated
   engineer's model.
 - `--max-turns <N>` (`TCODE_MAX_TURNS`) sets the top-level loop's turn cap.
   The built-in cap is 8, and `0` is rejected.
+
+`--pm-provider` and `--engineer-provider` name the provider for each of those
+two models.
 
 The default model is an OpenRouter slug served under zero data retention. If a
 model call fails because of the chosen model, `tcode` names the model and the
