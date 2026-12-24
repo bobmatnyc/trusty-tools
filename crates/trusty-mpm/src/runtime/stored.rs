@@ -6,9 +6,9 @@
 //! is stored as `"runtime":"tcode","runtime_micro":true`; every other runtime
 //! is stored as before, without the second key. An older `tm` (v2.0.0-rc.2)
 //! reads a micro session as plain `tcode`, and a rewrite of the store drops
-//! the key. With auto-resume on, it relaunches a finished micro session once,
-//! in normal mode, with the full tool set and no sandbox. Before a downgrade,
-//! turn auto-resume off or decommission the micro sessions.
+//! the key. With auto-resume on, it relaunches a finished micro session once
+//! per daemon start, in normal mode, with the full tool set and no sandbox.
+//! Before a downgrade, turn auto-resume off or decommission the micro sessions.
 //! Test: `the_stored_runtime_form_is_pinned_and_round_trips`.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
