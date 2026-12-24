@@ -17,6 +17,7 @@
 
 use super::super::super::qualifier;
 use crate::commands::pm_guard_bash::heredoc::{DataBody, HeredocBodies, blank_spans};
+use crate::commands::pm_guard_bash::heredoc_cut::cut_heredocs;
 use crate::commands::pm_guard_bash::heredoc_line::line_runs_a_shell;
 use crate::commands::pm_guard_bash::shell_lex::QuoteScan;
 use crate::commands::pm_guard_bash::substitutions::{
@@ -48,22 +49,24 @@ pub(super) fn runs_live_qualifier(command: &str) -> bool {
 /// Every text of `command` a shell runs, as the write readers find them;
 /// `None` when one cannot be read.
 ///
-/// What: a here-document body its own command does not hand to a shell is
-/// blanked first ([`body_is_run`]); the substitutions an unquoted one expands
-/// are read as texts.
+/// What: a here-document its own command does not hand to a shell is cut
+/// first ([`body_is_run`], [`cut_heredocs`]); the substitutions an unquoted
+/// one expands are read as texts, and so is the body a function or alias the
+/// command defines may hand to a shell.
+/// Test: `a_quoted_list_beside_a_closed_heredoc_is_data_13972`,
+/// `a_heredoc_a_defined_function_reads_is_judged_13972`.
 fn read_texts(command: &str) -> Option<Vec<String>> {
     let heredocs = HeredocBodies::scan(command);
     if heredocs.bodies().is_empty() {
         return write_texts(command);
     }
     let live = live_text(command)?;
-    let data: Vec<(usize, usize)> = heredocs
-        .bodies()
-        .iter()
-        .filter(|body| !body_is_run(command, &live, body))
-        .map(|body| framed(command, body))
-        .collect();
-    let mut texts = write_texts(&blank_spans(command, &data))?;
+    let run = |body: &&DataBody| body_is_run(command, &live, body);
+    let data: Vec<&DataBody> = heredocs.bodies().iter().filter(|b| !run(b)).collect();
+    let mut texts = write_texts(&cut_heredocs(command, data))?;
+    // The write readers lift a named shell's body, and not a function's.
+    let defined = heredocs.data().iter().filter(run);
+    texts.extend(defined.map(|b| command[b.span.0..b.span.1].to_owned()));
     for substitution in expanding_heredoc_substitutions(command, &heredocs) {
         texts.extend(write_texts(substitution.text())?);
     }
@@ -158,20 +161,22 @@ fn after_last_separator(shown: &str) -> usize {
         .map_or(0, |at| at + 1)
 }
 
-/// Whether `command` defines `word` as a function or an alias.
+/// Whether `command` defines `word` itself, not a longer name that holds it,
+/// as a function or an alias.
 fn is_defined(command: &str, word: &str) -> bool {
+    let in_name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.');
     let name = word
         .chars()
         .next()
         .is_some_and(|c| c == '_' || c.is_ascii_alphabetic());
-    name && [
-        format!("{word}()"),
-        format!("{word} ()"),
-        format!("function {word}"),
-        format!("alias {word}="),
-    ]
-    .iter()
-    .any(|form| command.contains(form.as_str()))
+    name && command.match_indices(word).any(|(at, _)| {
+        let (before, after) = (&command[..at], &command[at + word.len()..]);
+        !before.ends_with(in_name)
+            && (after.starts_with("()")
+                || after.starts_with(" ()")
+                || (before.ends_with("function ") && !after.starts_with(in_name))
+                || (before.ends_with("alias ") && after.starts_with('=')))
+    })
 }
 
 /// `line`'s `words`, each reading `\u{1}` for the [`OPERATORS`] the shell

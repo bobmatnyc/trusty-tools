@@ -40,7 +40,8 @@ use super::bash_tokens::{RedirectRole, redirect_role, tokenize};
 use super::continuation;
 use super::credential_print::heredoc_operators;
 use super::heredoc::scan_work::{Site, charge};
-use super::heredoc::{DataBody, HeredocBodies, blank_spans, split_heredoc_bodies};
+use super::heredoc::{DataBody, HeredocBodies, split_heredoc_bodies};
+use super::heredoc_cut::{cut_heredocs, past_lifted_body};
 use super::heredoc_line::line_runs_a_shell;
 use super::substitutions::{Substitution, expanding_heredoc_substitutions};
 use super::write_verbs;
@@ -198,6 +199,9 @@ fn targets_at<T>(
         let joined = writes.then(|| continuation::joined(raw)).flatten();
         let joined = joined.as_deref().map(str::trim);
         let segment = joined.unwrap_or(raw.trim());
+        // #13972: a shell's body is lifted, so its operator opens nothing.
+        let past = writes.then(|| past_lifted_body(segment, &heredocs));
+        let segment = past.as_deref().unwrap_or(segment);
         out.extend(per_segment(segment)?);
         match shell_lex::wrapped_command(segment) {
             shell_lex::WrappedCommand::Inner(mut inner) => {
@@ -270,10 +274,10 @@ fn segments_past_escapes(command: &str) -> Vec<&str> {
 /// a pipe (`cmd <<'EOF' | sed -n 1p`) sat in the `sed` segment, which then
 /// failed to tokenize and was refused as an unlexable verb.
 /// What: every body [`HeredocBodies::data`] lists, and its terminator line,
-/// is replaced by spaces, newlines and offsets kept
-/// ([`blank_spans`]). The terminator goes too: left in place it reads as one
-/// more operand of a later pipe stage (`cmd <<'EOF' | cp a X` read `EOF` as
-/// the destination). A shell-run body is shell source and stays. #13057: an
+/// is replaced by spaces, newlines and offsets kept, and its operator marked
+/// as read so no later scan finds it open (#13972, [`cut_heredocs`]). The
+/// terminator goes too: left in place it reads as one more operand of a later
+/// pipe stage (`cmd <<'EOF' | cp a X` read `EOF` as the destination). A shell-run body is shell source and stays. #13057: an
 /// unquoted-delimiter body goes too: [`targets_at`] reads its `$( … )` and
 /// backticks from the original text, and the rest of it is data, so `Bob's`
 /// there no longer opens a quote. #13057: so does a claimed body the scan
@@ -298,20 +302,14 @@ pub(super) fn blank_data_bodies<'a>(command: &'a str, heredocs: &HeredocBodies) 
                 .find(|(at, _)| (start..end).contains(at))
                 .is_some_and(|&(at, _)| !owner_runs_a_shell(&command[start..end], at - start))
     };
-    let mut spans: Vec<(usize, usize)> = data
+    let cut: Vec<&DataBody> = data
         .iter()
         .chain(heredocs.bodies().iter().filter(misread))
-        .map(|body| {
-            let (start, end) = body.span;
-            let line = command[end..].find('\n').map_or(command.len(), |n| end + n);
-            (start, line)
-        })
         .collect();
-    spans.sort_unstable();
-    if spans.is_empty() {
+    if cut.is_empty() {
         Cow::Borrowed(command)
     } else {
-        Cow::Owned(blank_spans(command, &spans))
+        Cow::Owned(cut_heredocs(command, cut))
     }
 }
 
