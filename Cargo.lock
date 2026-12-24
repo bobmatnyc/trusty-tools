@@ -12382,7 +12382,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-secrets"
-version = "0.9.4"
+version = "0.9.5"
 dependencies = [
  "core-foundation 0.10.1",
  "dirs 5.0.1",
