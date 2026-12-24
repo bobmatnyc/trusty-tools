@@ -70,14 +70,14 @@ This ADR does not fix the request and reply schemas, the order of the migration,
 
 - The workspace has a second durable event log. It has its own sequence numbers, retention and gap handling, and these need their own tests.
 - A reader that wants Architect events and bus events together must read two sources until a copy goes to the bus.
-- redb refuses to open a file that another process has open for writing. Every writer, including scripts and hooks, must therefore go through the socket. When the daemon is down, writes fail with an error; they are never written around it.
+- redb refuses to open a file that another process has open for writing. Every writer, including scripts and hooks, must therefore go through the socket. When the daemon is down, writes fail with an error; they are never written around it. During the migration, a rollback switch can return all writers to the files together, with the daemon stopped; the switch is gone in 1.0.0.
 - A redb file is binary, so it cannot be read or compared as text. After each commit the daemon writes the changed records to today's file layout. That copy is the rollback path. It is written after the commit, so a crash between the two leaves it one change behind until the daemon writes it again.
 - The one-transaction rule covers a record only once that record is in redb. While events are in redb and some records are still in files, a crash can separate a change from its event.
 - Two sets of method names exist. Architect 1.0 keeps both.
 
 **Dependencies**
 
-The crate gains two new dependencies, `redb` and `trusty-common`. There are no others. `trusty-common` comes in for its Unix-socket support only, which is its `uds` feature. The crate uses nothing else from it.
+The crate gains two new dependencies, `redb` and `trusty-common`. `trusty-common` comes in for its Unix-socket support only, which is its `uds` feature. The crate uses nothing else from it. That support runs on `tokio`. The crate names `tokio` as a direct dependency only if a build shows that it must, with the smallest feature set and for this socket only.
 
 - The crate must not depend on `trusty-mpm` or on any crate that reaches it (`crates/trusty-architect/tests/dependency_boundary.rs`). Neither dependency does, so that rule holds.
 - The crate also limits its dependencies to a short approved list (`crates/trusty-architect/Cargo.toml:198-204`), which until now excluded `trusty-common`. This ADR adds both to that list.
