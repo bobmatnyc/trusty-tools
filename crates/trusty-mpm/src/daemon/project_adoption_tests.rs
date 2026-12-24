@@ -472,7 +472,7 @@ async fn finish_registration_reports_a_refused_index_14185() {
     for (daemon, want) in [(refusing, Some("project_root_overlap")), (ensuring, None)] {
         let _socket = EnvVarGuard::set(
             trusty_common::search_rpc::TRUSTY_SEARCH_SOCKET_ENV,
-            &daemon.socket().to_string_lossy(),
+            daemon.socket(),
         );
         let error = finish_registration(&state, project.clone())
             .await

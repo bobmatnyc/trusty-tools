@@ -259,6 +259,7 @@ const NO_WAIT: Backoff = Backoff {
 /// cooldown is the one refusal that omits it.
 /// Test: this test.
 #[test]
+#[serial_test::parallel]
 fn only_a_retryable_refusal_is_retried_14185() {
     use axum::http::StatusCode;
     let yes = serde_json::json!({ "retryable": true });
