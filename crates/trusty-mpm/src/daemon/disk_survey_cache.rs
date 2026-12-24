@@ -64,9 +64,8 @@ impl DiskResources {
     /// the hermetic [`Default`].
     /// Test: `the_size_index_entry_cap_comes_from_the_disk_config`.
     pub(crate) fn configured() -> Self {
-        let max_entries = dirs::home_dir().map_or(DEFAULT_MAX_ENTRIES, |home| {
-            configured_max_entries(&home)
-        });
+        let max_entries =
+            dirs::home_dir().map_or(DEFAULT_MAX_ENTRIES, |home| configured_max_entries(&home));
         let policy = IndexPolicy {
             max_entries,
             ..IndexPolicy::default()

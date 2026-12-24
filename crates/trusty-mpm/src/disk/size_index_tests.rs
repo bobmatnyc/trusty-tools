@@ -904,8 +904,14 @@ fn a_walk_over_a_tree_larger_than_the_cap_leaves_the_index_at_the_cap() {
     let mut index = DirSizeIndex::with_policy(capped(8));
     for pass in 0..3 {
         let size = index.measure(root).expect("measure");
-        assert_eq!(size.bytes, exact, "pass {pass}: the cap must not cost bytes");
-        assert!(!size.truncated, "pass {pass}: an exact total is not truncated");
+        assert_eq!(
+            size.bytes, exact,
+            "pass {pass}: the cap must not cost bytes"
+        );
+        assert!(
+            !size.truncated,
+            "pass {pass}: an exact total is not truncated"
+        );
         assert!(
             index.nodes.len() <= 8,
             "pass {pass}: {} entries exceed the cap of 8",
