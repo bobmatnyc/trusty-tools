@@ -239,3 +239,19 @@ fn render_lines_cover_each_verb_shape() {
     );
     assert_eq!(lines(&parse(&["grep", "x"]), &json!({})), None);
 }
+
+/// #10193 critic: a cold blended typeahead reply prints a `partial:` line
+/// first. Pre-fix the text listed the hits as a full answer.
+#[test]
+fn typeahead_text_says_a_cold_blended_reply_is_partial() {
+    let body = json!({"hits": [{"label": "go", "path": "a.rs", "start_line": 1,
+        "source": "lexical", "score": 1.0}], "partial": true,
+        "partial_reason": "the vector lane missed its 600 ms deadline"});
+    let out = lines(&parse(&["typeahead", "g", "--mode", "blended"]), &body).expect("lines");
+    assert_eq!(out.len(), 2, "{out:?}");
+    assert!(
+        out[0].starts_with("partial") && out[0].contains("600 ms"),
+        "{out:?}"
+    );
+    assert_eq!(out[1], "go  a.rs:1  (lexical, 1.000)");
+}

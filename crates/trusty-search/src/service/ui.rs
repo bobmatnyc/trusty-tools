@@ -141,7 +141,7 @@ pub(crate) async fn chat_report(
             Ok(found) => found,
             Err(e) => {
                 tracing::warn!("chat: search for context failed: {e}");
-                (String::new(), Vec::new(), None)
+                (String::new(), Vec::new(), Some(e)) // #10193: no context is partial
             }
         };
 
