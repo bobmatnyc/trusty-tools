@@ -105,13 +105,17 @@ def _freshness(spec, calls, ctx):
 
 
 def _count_drop(spec, calls, ctx):
-    """Compare with the highest count of the last day; after a longer gap, the last one."""
+    """Compare with the highest count of the last day and the newest one before it.
+
+    The older point keeps a fall that happened while no tick ran visible for a day.
+    """
     now = ctx["now"]
     value = dig(calls[spec["calls"][0]]["data"], spec["field"])
     points = [p for p in ctx["series"].get(spec["id"], []) if p[0] <= now]
-    recent = [p for p in points if now - p[0] <= DAY_S]
-    reference = max(p[1] for p in recent or points[-1:]) if points else value
-    ctx["series"][spec["id"]] = (recent or points[-1:]) + [[now, value]]
+    older = [p for p in points if now - p[0] > DAY_S][-1:]
+    points = older + [p for p in points if now - p[0] <= DAY_S]
+    reference = max([p[1] for p in points] or [value])
+    ctx["series"][spec["id"]] = points + [[now, value]]
     if value == 0:
         return outcome("fail", "empty", "count is 0")
     fall = 100.0 * (reference - value) / reference if reference else 0.0

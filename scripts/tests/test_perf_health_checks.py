@@ -1,0 +1,387 @@
+"""Tests for scripts/perf_health_checks.py (#14231). Fakes only: no daemon is called.
+
+Each case drives ticks 15 minutes apart through the committed data file, with
+every call pointed at a canned reply, and compares the exact list of alerts.
+Run: python3 -m unittest discover -s scripts/tests -p 'test_perf_health_checks.py'
+"""
+
+import copy
+import json
+import os
+import shutil
+import socketserver
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(SCRIPTS))
+
+import perf_health_checks as engine  # noqa: E402
+
+rules, store = engine.rules, engine.store
+DATA = json.loads((SCRIPTS / "perf_health_data.json").read_text())
+START, TICK, GIB = 1_800_000_000, 900, 1 << 30
+EXPECT = {c["id"]: c["expect"] for c in DATA["checks"] if c["type"] == "query"}
+
+
+class Memory(socketserver.ThreadingUnixStreamServer):
+    """A fake memory daemon: `replies` maps a method to a result, None hangs."""
+    daemon_threads, block_on_close = True, False
+
+
+class Handler(socketserver.StreamRequestHandler):
+    def handle(self):
+        method = json.loads(self.rfile.readline())["method"]
+        self.server.seen.append(method)
+        result = self.server.replies[method]
+        if result is None:
+            time.sleep(3)
+        elif isinstance(result, bytes):
+            self.wfile.write(result)
+        else:
+            self.wfile.write(json.dumps({"id": 1, "result": result}).encode() + b"\n")
+
+
+def query_reply(path, content):
+    meta = {"bm25_lane_degraded": False, "vector_unavailable": False,
+            "results_may_be_stale": False, "embedder_error": None, "stale_index_root": False}
+    row = {"path": path, "content": content}
+    return {"results": [{"path": "other.rs", "content": "#76750"}, row], "meta": meta}
+
+
+class World(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="ph"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.state = self.root / "state"
+        self.server = Memory(str(self.root / "s"), Handler)
+        self.server.seen = []
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
+        self.now, self.load, self.count = START, [1.0, 1.0, 1.0], 0
+        self.data = copy.deepcopy(DATA)
+        self.replies = {
+            "search.exact": query_reply(EXPECT["search.exact"], ""),
+            "search.issue": query_reply("a.rs", "// #7675: x"),
+            "search.semantic": query_reply(EXPECT["search.semantic"], ""),
+            "search.status": {"chunk_count": 1000, "last_indexed": store.iso(START),
+                              "status": "ready", "watcher": {"degraded_reason": None}},
+            "git.main": START, "search.footprint": 20 * GIB, "memory.footprint": GIB}
+        self.server.replies = {
+            "memory.status": {"palace_count": 3},
+            "tools/call": {"metrics": {"total_drawers": 1000, "total_vectors": 2000}}}
+        for call in self.data["calls"]:
+            path = str(self.root / call["id"])
+            if call["kind"] == "rpc":
+                call["socket"] = str(self.root / "s")
+            elif call["kind"] == "footprint":
+                call["pid_argv"] = ["echo", '"PID" = 42;']
+                call["argv"] = ["sh", "-c", f"cat {path}"]
+            else:
+                call["argv"] = ["cat", path]
+        self.assertEqual(self.main("init"), 0)
+
+    def main(self, command, *more):
+        """A command other than tick, with its output dropped."""
+        out, sys.stdout = sys.stdout, open(os.devnull, "w")
+        try:
+            return engine.main([command, "--state-dir", str(self.state), *more])
+        finally:
+            sys.stdout.close()
+            sys.stdout = out
+
+    def call(self, name):
+        return next(c for c in self.data["calls"] if c["id"] == name)
+
+    def check(self, name):
+        return next(c for c in self.data["checks"] if c["id"] == name)
+
+    def write(self):
+        for name, reply in self.replies.items():
+            if name.endswith("footprint"):
+                reply = f"    phys_footprint: {reply} B\n    phys_footprint_peak: 1 B"
+            text = reply if isinstance(reply, str) else json.dumps(reply)
+            (self.root / name).write_text(text)
+        (self.root / "data.json").write_text(json.dumps(self.data))
+
+    def tick(self, times=1, step=TICK, seconds=120):
+        """Run ticks; the exit code of the last. New alerts are read by `due`."""
+        for _ in range(times):
+            self.write()
+            self.replies["search.status"] = dict(self.replies["search.status"])
+            code, self.line = engine.tick(self.root / "data.json", self.state, seconds,
+                                          now=self.now, load_fn=lambda: self.load)
+            self.now += step
+        return code
+
+    def due(self):
+        """The alerts written since the last call, as (check, kind, code)."""
+        path = self.state / store.ALERTS
+        rows = [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
+        fresh, self.count = rows[self.count:], len(rows)
+        return [(r["check"], r["kind"], r["code"]) for r in fresh]
+
+    def entry(self, name):
+        return json.loads((self.state / store.STATE).read_text())["checks"][name]
+
+    def assert_one_alert(self, check, code, good):
+        """Bad on the second failure only, silent while bad, one alert on recovery."""
+        self.assertEqual((self.tick(), self.due()), (10, []), self.line)
+        self.assertEqual((self.tick(), self.due()), (11, [(check, "bad", code)]), self.line)
+        self.assertEqual((self.tick(3), self.due()), (11, []), self.line)
+        good()
+        self.assertEqual((self.tick(), self.due()), (0, [(check, "recovered", "")]), self.line)
+        self.assertEqual((self.tick(2), self.due()), (0, []), self.line)
+
+
+class Checks(World):
+    """One cause gives one alert, and one more on recovery."""
+
+    def case(self, replies, name, value, check, code):
+        self.assertEqual((self.tick(4), self.due()), (0, []))
+        good = replies[name]
+        replies[name] = value
+        self.assert_one_alert(check, code, lambda: replies.update({name: good}))
+
+    def changed(self, name, **fields):
+        reply = copy.deepcopy(self.replies[name])
+        for path, value in fields.items():
+            reply["meta" if "meta" in reply else "watcher"][path] = value
+        return reply
+
+    def test_wrong_answer(self):
+        for name in EXPECT:
+            with self.subTest(name):
+                self.setUp()
+                self.case(self.replies, name, query_reply("no.rs", "#76751"), name, "wrong-answer")
+
+    def test_right_file_below_the_top_three(self):
+        reply = self.replies["search.exact"]
+        reply = dict(reply, results=[reply["results"][0]] * 3 + reply["results"])
+        self.case(self.replies, "search.exact", reply, "search.exact", "wrong-answer")
+
+    def test_empty(self):
+        reply = dict(self.replies["search.issue"], results=[])
+        self.case(self.replies, "search.issue", reply, "search.issue", "empty")
+
+    def test_degraded_flag_in_a_search_reply(self):
+        for flag in ("bm25_lane_degraded", "vector_unavailable", "results_may_be_stale",
+                     "embedder_error"):
+            with self.subTest(flag):
+                self.setUp()
+                self.case(self.replies, "search.exact", self.changed("search.exact", **{flag: True}),
+                          "search.flags", "degraded")
+
+    def test_degraded_reason_in_the_index_status(self):
+        self.case(self.replies, "search.status", self.changed("search.status", degraded_reason="x"),
+                  "search.flags", "degraded")
+
+    def test_malformed_replies(self):
+        for name, value in (("search.exact", "{"), ("search.exact", {"results": 3}),
+                            ("search.status", {"chunk_count": "9"}), ("search.issue", [])):
+            with self.subTest(name=name, value=value):
+                self.setUp()
+                self.case(self.replies, name, value, "search.reply", "malformed")
+
+    def test_malformed_memory_reply(self):
+        self.case(self.server.replies, "tools/call", {"metrics": {}}, "memory.reply", "malformed")
+        self.setUp()
+        self.case(self.server.replies, "memory.status", b"nope\n", "memory.reply", "malformed")
+
+    def test_search_program_fails(self):
+        call = self.call("search.status")
+        self.case(call, "argv", ["false"], "search.reply", "call-failed")
+        self.case(call, "argv", ["no-such-program-14231"], "search.reply", "unreachable")
+
+    def test_count_drops(self):
+        status = self.replies["search.status"]
+        self.case(self.replies, "search.status", dict(status, chunk_count=890),
+                  "search.chunks", "count-drop")
+        for field, check in (("total_drawers", "drawers"), ("total_vectors", "vectors")):
+            self.setUp()
+            metrics = dict(self.server.replies["tools/call"]["metrics"])
+            metrics[field] = int(metrics[field] * 0.97)
+            self.case(self.server.replies, "tools/call", {"metrics": metrics},
+                      "memory." + check, "count-drop")
+
+    def test_a_count_within_the_limit_is_silent(self):
+        self.tick()
+        self.replies["search.status"]["chunk_count"] = 901
+        self.server.replies["tools/call"]["metrics"].update(total_drawers=981, total_vectors=1961)
+        self.assertEqual((self.tick(3), self.due()), (0, []))
+
+    def test_a_count_drop_across_a_two_day_gap_is_seen(self):
+        self.tick()
+        self.now += 2 * 86400
+        self.replies["search.status"].update(chunk_count=500, last_indexed=store.iso(self.now))
+        self.tick(2)
+        self.assertEqual(self.due(), [("search.chunks", "bad", "count-drop")])
+
+    def test_freshness(self):
+        self.tick()
+        self.now += 2 * 86400
+        self.assertEqual((self.tick(2), self.due()), (0, []), "main has not moved")
+        self.replies["git.main"] = START + 60
+        self.assert_one_alert("search.freshness", "stale", lambda: self.replies[
+            "search.status"].update(last_indexed=store.iso(self.now)))
+        self.now += 2 * 86400
+        self.replies["git.main"] = "not a number"
+        self.tick(2)
+        self.assertEqual(self.due(), [("search.freshness", "bad", "stale")])
+
+    def test_footprint_limits(self):
+        for name, high, warn in (("search", 29, 25), ("memory", 4, 2.5)):
+            with self.subTest(name):
+                self.setUp()
+                self.replies[f"{name}.footprint"] = int(warn * GIB)
+                self.assertEqual((self.tick(3), self.due()), (10, []), "warn is recorded only")
+                self.replies[f"{name}.footprint"] = high * GIB
+                self.tick(2)
+                self.assertEqual(self.due(), [(f"{name}.footprint", "bad", "over-limit")])
+                self.replies[f"{name}.footprint"] = int(warn * GIB)
+                self.assertEqual((self.tick(), self.due()), (11, []), "warn does not clear bad")
+                self.replies[f"{name}.footprint"] = GIB
+                self.assertEqual((self.tick(), self.due()),
+                                 (0, [(f"{name}.footprint", "recovered", "")]))
+
+    def test_footprint_without_a_process(self):
+        self.case(self.call("memory.footprint"), "pid_argv", ["echo", "{}"],
+                  "memory.footprint", "unreachable")
+
+    def test_no_recall_is_sent_or_accepted(self):
+        self.tick()
+        self.assertEqual(set(self.server.seen), {"memory.status", "tools/call"})
+        self.call("memory.metrics")["params"] = {"name": "memory_recall", "arguments": {}}
+        with self.assertRaises(engine.RunError):
+            self.tick()
+
+
+class HungCalls(World):
+    """A hung call fails with a reason and holds up nothing else."""
+
+    def setUp(self):
+        super().setUp()
+        self.data["limits"]["call_timeout_s"] = 0.4
+
+    def test_a_hung_search_leaves_the_other_checks_running(self):
+        self.tick()
+        for name in EXPECT:  # `sh` starts a grandchild that holds the pipe
+            self.call(name)["argv"] = ["sh", "-c", "sleep 30; true"]
+        begun = time.monotonic()
+        self.tick(2)
+        self.assertLess(time.monotonic() - begun, 15)
+        self.assertEqual(self.due(), [("search.reply", "bad", "timeout")])
+        self.assertEqual(self.entry("search.exact")["result"], "blocked")
+        for name in ("memory.reply", "memory.drawers", "search.footprint"):
+            self.assertEqual((self.entry(name)["result"], self.entry(name)["last_run"]),
+                             ("ok", self.now - TICK))
+
+    def test_a_hung_memory_daemon(self):
+        self.tick()
+        self.server.replies["memory.status"] = None
+        self.tick(2)
+        self.assertEqual(self.due(), [("memory.reply", "bad", "timeout")])
+        self.assertEqual(self.entry("search.exact")["result"], "ok")
+
+    def test_the_command_ends_within_its_bound(self):
+        self.data["limits"]["call_timeout_s"] = 30
+        for call in self.data["calls"]:
+            if "argv" in call:
+                call["argv"] = ["sleep", "31.14231"]
+        self.write()
+        begun = time.monotonic()
+        run = subprocess.run([sys.executable, "-I", str(SCRIPTS / "perf_health_checks.py"), "tick",
+                              "--data", str(self.root / "data.json"), "--state-dir",
+                              str(self.state), "--max-seconds", "5"], capture_output=True, text=True)
+        self.assertLess(time.monotonic() - begun, 6)
+        self.assertEqual(run.returncode, 10, run.stdout + run.stderr)
+        self.assertRegex(run.stdout.splitlines()[-1], r"^perf-health warn: .*search.reply timeout")
+        left = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True).stdout
+        self.assertNotIn("sleep 31.14231", left)
+
+
+class AlertRule(World):
+    def fail(self, on=True):
+        self.replies["search.exact"] = query_reply("no.rs" if on else EXPECT["search.exact"], "")
+
+    def test_one_failure_is_recorded_and_not_alerted(self):
+        self.tick()
+        for _ in range(3):
+            self.fail()
+            self.assertEqual(self.tick(), 10)
+            self.fail(False)
+            self.assertEqual(self.tick(), 0)
+        self.assertEqual(self.due(), [])
+
+    def test_repeats_once_a_day_while_bad(self):
+        self.tick()
+        self.fail()
+        self.tick(2)
+        self.assertEqual(self.due(), [("search.exact", "bad", "wrong-answer")])
+        self.tick(23, step=3600)
+        self.assertEqual(self.due(), [])
+        self.tick(3, step=3600)
+        self.assertEqual(self.due(), [("search.exact", "repeat", "wrong-answer")])
+        self.tick(20, step=3600)
+        self.assertEqual(self.due(), [])
+
+    def test_known_failure_alerts_only_when_it_changes(self):
+        self.check("search.exact")["known_failure"] = {"code": "wrong-answer", "reason": "x"}
+        self.fail()
+        self.assertEqual((self.tick(4, step=40000), self.due()), (0, []))
+        self.assertTrue(self.entry("search.exact")["known_failure"])
+        self.replies["search.exact"]["results"] = []
+        self.assertEqual((self.tick(), self.due()), (10, []))
+        self.assertEqual((self.tick(), self.due()), (11, [("search.exact", "changed", "empty")]))
+        self.fail()
+        self.tick(2)
+        self.assertEqual(self.due(), [("search.exact", "changed", "wrong-answer")])
+        self.fail(False)
+        self.assertEqual((self.tick(2), self.due()), (0, [("search.exact", "changed", "")]))
+
+    def test_record_carries_since_load_and_reason(self):
+        self.tick()
+        self.fail()
+        self.load = [40.0, 30.0, 26.0]
+        self.tick(2)
+        row = json.loads((self.state / store.ALERTS).read_text())
+        self.assertEqual((row["since"], row["load"], row["failures"]),
+                         (store.iso(START + TICK), self.load, 2))
+        self.assertIn("not in the top 3", row["detail"])
+        self.assertTrue(all(e["load"] == self.load for e in json.loads(
+            (self.state / store.STATE).read_text())["checks"].values()))
+
+
+class Latency(World):
+    def slow(self, ticks):
+        """Grade ticks whose three queries each took 6 s."""
+        real = engine.calls_mod.run_calls
+
+        def run(*args):
+            out = real(*args)
+            for name in EXPECT:
+                out[name]["seconds"] = 6.0
+            return out
+        engine.calls_mod.run_calls = run
+        self.addCleanup(setattr, engine.calls_mod, "run_calls", real)
+        self.tick(ticks)
+
+    def test_slow_answers_alert_at_low_load(self):
+        self.slow(4)
+        self.assertEqual(self.due(), [])
+        self.slow(1)
+        self.assertEqual(self.due(), [("search.latency", "bad", "slow")])
+
+    def test_slow_answers_are_only_recorded_at_high_load(self):
+        self.load = [1.0, 1.0, 24.0]
+        self.slow(8)
+        self.assertEqual(self.due(), [])
+        self.assertEqual(self.entry("search.latency")["result"], "ungraded")
+        self.assertIn("6.00 s at L15 24.0", self.entry("search.latency")["detail"])
