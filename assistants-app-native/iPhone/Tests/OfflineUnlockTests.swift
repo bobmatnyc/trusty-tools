@@ -69,6 +69,7 @@ private final class ReachableMac: URLProtocol, @unchecked Sendable {
         XCTAssertEqual(ReachableMac.directoryRequests.withLock { $0 }, initialCount + 1)
         XCTAssertTrue(gate.store?.cache === cache)
         XCTAssertEqual(authCount, 1)
+        gate.store?.drafts[thread] = "Dictated, not sent"
         gate.lock()
         await gate.unlock()
         XCTAssertNil(gate.localCache)
@@ -77,6 +78,7 @@ private final class ReachableMac: URLProtocol, @unchecked Sendable {
         gate.enteredBackground()
         await gate.unlock()
         XCTAssertEqual(authCount, 2)
+        XCTAssertEqual(gate.store?.drafts[thread], "Dictated, not sent", "#13703: an app switch keeps unsent words")
     }
 
     func testCancelledAuthenticationStaysLocked() async throws {

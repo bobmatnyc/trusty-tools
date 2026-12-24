@@ -277,10 +277,10 @@ struct DesktopComposer: View {
             }
             return true
         }
-        .onChange(of: handsFree.wrappedValue) { _, on in if on { dictation.cancel() } }
+        .onChange(of: handsFree.wrappedValue) { _, on in if on { dictation.finishNow() } }
         .onChange(of: dictation.active) { _, active in dictationChanged(active) }
         .onExitCommand(perform: canCancelListening ? { _ = cancelListening() } : nil)
-        .onDisappear { dictation.cancel(); dictationChanged(false) }
+        .onDisappear { dictation.finishNow(); dictationChanged(false) }
     }
 
     private var voicePlaceholder: String {
@@ -297,7 +297,7 @@ struct DesktopComposer: View {
 
     private func cancelListening() -> Bool {
         guard canCancelListening else { return false }
-        if dictation.active { dictation.cancel() }
+        if dictation.active { dictation.finishNow() }
         else { cancelFromEditor.send() }
         return true
     }
@@ -334,15 +334,15 @@ struct DesktopComposer: View {
             if !handsFree.wrappedValue {
                 Button {
                     if !dictation.active { dictationChanged(true) }
-                    dictation.toggle(submit: sendVoice)
+                    dictation.toggle(keep: keepWords)
                     dictationChanged(dictation.active)
                 } label: {
                     Image(systemName: dictation.active ? "mic.fill" : "mic")
                         .foregroundStyle(dictation.active ? accent : Foundry.secondary)
                         .frame(width: 34, height: 36).contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                    .help(dictation.active ? "Finish and send voice message" : "Speak a message · Sends after a pause")
-                    .accessibilityLabel(dictation.active ? "Finish and send voice message" : "Speak a message · Sends after a pause")
+                    .help(dictation.active ? "Finish dictation" : "Dictate into the message box")
+                    .accessibilityLabel(dictation.active ? "Finish dictation" : "Dictate into the message box")
             }
             WakeDialogue(enabled: handsFree, muted: muted, wakeOnly: wakeOnly, acceptingMessage: $acceptingMessage, parkVoice: parkVoice, draft: $draft, available: voiceAvailable && importing == 0,
                          speaking: speaking, speech: speech, submit: sendVoice, report: report, microphone: dialogueMicrophone, cancelFromEditor: cancelFromEditor)
@@ -439,7 +439,11 @@ struct DesktopComposer: View {
 
     private func submit() {
         guard importing == 0 else { return }
-        dictation.cancel()
+        dictation.finishNow()
         send()
+    }
+
+    private func keepWords(_ words: String) {
+        draft = VoiceDelivery.appending(words, to: draft)
     }
 }

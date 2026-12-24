@@ -5,7 +5,7 @@ struct DesktopView: View {
     let openSettings: () -> Void
     @AppStorage("conversationTextStep") private var textStep = 0
     @State private var voiceMuted = false
-    @State private var queuedVoice: (key: ThreadKey, text: String, conversational: Bool)?
+    @State private var queuedVoice: (key: ThreadKey, text: String)?
     @State private var wakeOnly = false
     @State private var handsFree = false
     @State private var speech = ReplySpeech()
@@ -100,15 +100,15 @@ struct DesktopView: View {
         .sheet(isPresented: $showUsage) { DesktopUsage(api: store.api) }
         .onChange(of: handsFree) { _, enabled in
             wakeOnly = enabled
-            if !enabled { queuedVoice = nil; speech.stop() }
+            if !enabled { keepQueuedVoice(); speech.stop() }
         }
-        .onChange(of: store.selection) { _, _ in queuedVoice = nil }
+        .onChange(of: store.selection) { _, _ in keepQueuedVoice() }
         .onChange(of: store.busy) { _, busy in
             guard let queuedVoice, !busy.contains(queuedVoice.key) else { return }
             self.queuedVoice = nil
-            submitVoice(queuedVoice.text, in: queuedVoice.key, conversational: queuedVoice.conversational)
+            submitVoice(queuedVoice.text, in: queuedVoice.key)
         }
-        .onChange(of: voiceMuted) { _, muted in if muted { queuedVoice = nil } }
+        .onChange(of: voiceMuted) { _, muted in if muted { keepQueuedVoice() } }
         .tint(accent)
         .frame(minWidth: 770, minHeight: 570)
     }
@@ -146,21 +146,23 @@ struct DesktopView: View {
             && dictatingThread == nil
     }
 
-    private func submitVoice(_ text: String, in key: ThreadKey, conversational: Bool) {
-        func canSend() -> Bool {
-            guard store.selection == key, store.messages[key] != nil else { return false }
-            return conversational ? handsFree && !voiceMuted && !wakeOnly && voiceInputAvailable(key) : !handsFree
-        }
-        guard canSend() else { return }
-        if let id = store.currentTurn(in: key) ?? speech.activeID { speech.abandonProgress(id) }
-        if store.busy.contains(key) {
-            queuedVoice = (key, text, conversational)
+    private func keepQueuedVoice() {
+        if let queuedVoice { store.draftBox.append(queuedVoice.text, to: queuedVoice.key) }
+        queuedVoice = nil
+    }
+
+    /// Only the hands-free conversation reaches this; dictation fills the message box (#13703).
+    private func submitVoice(_ text: String, in key: ThreadKey) {
+        func interactive() -> Bool { handsFree && !voiceMuted && !wakeOnly && voiceInputAvailable(key) }
+        if interactive(), let id = store.currentTurn(in: key) ?? speech.activeID { speech.abandonProgress(id) }
+        if interactive(), store.busy.contains(key) {
+            keepQueuedVoice()
+            queuedVoice = (key, text)
             Task { await store.stop(key) }
         } else {
             Task {
-                guard canSend() else { return }
-                async let preparation: Void = conversational ? store.api.prepareVoice() : ()
-                await store.send(key, voiceText: text)
+                async let preparation: Void = interactive() ? store.api.prepareVoice() : ()
+                await VoiceDelivery.deliver(text, to: key, in: store, interactive: interactive)
                 await preparation
             }
         }
@@ -212,13 +214,13 @@ struct DesktopView: View {
                                 report: { store.errors[thread.key] = $0 },
                                 handsFree: $handsFree, muted: $voiceMuted, wakeOnly: $wakeOnly,
                                 parkVoice: {
-                                    queuedVoice = nil
+                                    keepQueuedVoice()
                                     speech.stop()
                                     if let id = store.currentTurn(in: thread.key) { speech.abandonProgress(id) }
                                 },
                                 voiceAvailable: voiceInputAvailable(thread.key), speaking: speech.activeID != nil,
                                 speech: speech,
-                                sendVoice: { submitVoice($0, in: thread.key, conversational: handsFree) },
+                                sendVoice: { submitVoice($0, in: thread.key) },
                                 dictationChanged: { active in
                                     if active {
                                         speech.stop()

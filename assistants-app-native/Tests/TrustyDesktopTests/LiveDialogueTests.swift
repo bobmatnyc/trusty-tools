@@ -333,13 +333,12 @@ import XCTest
         speaker.arguments = ["-a", device, "-r", "135", "Please update the draft"]
         try speaker.run()
         var peak: Float = 0
-        for _ in 0..<200 where sent.isEmpty {
-            XCTAssertEqual(model.draft, "Typed draft")
+        for _ in 0..<200 where model.draft == "Typed draft" {
             peak = max(peak, microphone.sample.rms)
             try await Task.sleep(for: .milliseconds(50))
         }
-        XCTAssertEqual(sent.map { $0.lowercased().filter { $0.isLetter } }, ["pleaseupdatethedraft"], "Peak RMS: "+String(peak))
-        XCTAssertEqual(microphone.editor?.string, "Typed draft")
+        XCTAssertEqual(model.draft.lowercased().filter { $0.isLetter }, "typeddraftpleaseupdatethedraft", "Peak RMS: "+String(peak))
+        XCTAssertTrue(sent.isEmpty)
         microphone.cancel()
     }
 

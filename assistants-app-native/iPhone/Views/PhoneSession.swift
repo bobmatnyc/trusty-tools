@@ -46,6 +46,8 @@ final class NativeSession: Sendable {
         #endif
     }
 
+    /// #13703: unsent words and files outlive the lock that a move to the background causes. Memory only.
+    private var draftBox = DraftBox()
     private var session: NativeSession?
     private(set) var opening = false
     var invitation: PairingInvitation?
@@ -86,7 +88,7 @@ final class NativeSession: Sendable {
                    (1...65535).contains(grant.port), grant.challenge.count == 64 {
                     let session = NativeSession(key: .simulator(key), base: URL(string: "http://127.0.0.1:\(grant.port)/api")!, challenge: grant.challenge)
                     self.session = session
-                    store = ChatStore(api: ChatAPI(session: session), cache: grant.identity.map { ConversationCache(identity: $0) })
+                    store = ChatStore(api: ChatAPI(session: session), cache: grant.identity.map { ConversationCache(identity: $0) }, draftBox: draftBox)
                     store?.warmAfterUnlock()
                     return
                 }
@@ -207,7 +209,7 @@ final class NativeSession: Sendable {
             session = connected
             let api = ChatAPI(session: connected)
             guard generation == attempt else { return }
-            store = ChatStore(api: api, cache: localCache)
+            store = ChatStore(api: api, cache: localCache, draftBox: draftBox)
             store?.warmAfterUnlock()
         } catch {
             if generation == attempt { session?.transport.invalidateAndCancel(); session = nil; issue = error.localizedDescription }
@@ -220,6 +222,7 @@ final class NativeSession: Sendable {
 
     func forget() {
         lock()
+        draftBox = DraftBox()
         do { try PairedMac.forget(); paired = nil }
         catch { issue = error.localizedDescription }
     }

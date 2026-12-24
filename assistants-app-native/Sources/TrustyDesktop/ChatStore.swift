@@ -27,7 +27,8 @@ final class ChatStore {
     let cache: ConversationCache?
     private var restored = false
     private var historyGeneration: [ThreadKey: Int] = [:]
-    init(api: ChatAPI, cache: ConversationCache? = nil) {
+    init(api: ChatAPI, cache: ConversationCache? = nil, draftBox: DraftBox? = nil) {
+        self.draftBox = draftBox ?? DraftBox()
         self.api = api
         self.cache = cache
     }
@@ -109,8 +110,15 @@ final class ChatStore {
     private(set) var streamingReplyText: [ThreadKey: String] = [:]
     private(set) var completedSpeechTurn: [ThreadKey: String] = [:]
     private(set) var latestCompletedTurn: [ThreadKey: String] = [:]
-    var drafts: [ThreadKey: String] = [:]
-    var attachments: [ThreadKey: [DraftAttachment]] = [:]
+    let draftBox: DraftBox
+    var drafts: [ThreadKey: String] {
+        get { draftBox.drafts }
+        set { draftBox.drafts = newValue }
+    }
+    var attachments: [ThreadKey: [DraftAttachment]] {
+        get { draftBox.attachments }
+        set { draftBox.attachments = newValue }
+    }
 
     func addAttachments(_ files: [DraftAttachment], to key: ThreadKey) {
         guard !files.isEmpty else { return }

@@ -17,6 +17,7 @@ targets:
       - Sources/TrustyDesktop/LocalIdentifiers.swift
       - Sources/TrustyDesktop/ChatStore.swift
       - Sources/TrustyDesktop/ReplyFeedback.swift
+      - Sources/TrustyDesktop/VoiceDelivery.swift
       - Sources/TrustyDesktop/RequestSigning.swift
       - Sources/TrustyDesktop/WorkspaceShell.swift
       - Sources/TrustyDesktop/WorkspaceAPI.swift

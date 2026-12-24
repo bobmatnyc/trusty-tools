@@ -1,0 +1,143 @@
+import AppKit
+import SwiftUI
+import XCTest
+@testable import TrustyDesktop
+
+/// Starts without permission prompts or a microphone; the words come from the test.
+@MainActor private final class SilentDictation: DesktopDictation {
+    override func toggle(keep: @escaping (String) -> Void) {
+        if active { finishManualInput() } else { beginMessage(keep: keep) }
+    }
+
+    var deliver: (@MainActor (String?, String?, Bool, String?) -> Void)?
+    override func listenForDialogue(_ update: @escaping @MainActor (String?, String?, Bool, String?) -> Void) async throws {
+        deliver = update
+    }
+}
+
+@MainActor @Observable private final class VoiceBox {
+    var text = "Typed"
+    var enabled = true
+    var muted = false
+    var standby = true
+    var green = false
+}
+
+private final class TurnTransport: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var turnStatus = 200
+    nonisolated(unsafe) static var turns = 0
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let path = request.url!.path
+        var code = 404, type = "application/json", text = "{}"
+        if path.hasSuffix("/chat/turn") {
+            Self.turns += 1
+            code = Self.turnStatus
+            text = code == 200 ? #"{"turn_id":"v","thread":{"id":"t","assistant":"izzie","name":"Test","project":"Inbox"}}"#
+                : #"{"error":"unavailable"}"#
+        } else if path.hasSuffix("/stream/v") {
+            code = 200
+            type = "text/event-stream"
+            text = "event: chunk\ndata: {\"text\":\"Hello\"}\n\nevent: done\ndata: {}\n\n"
+        }
+        let response = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": type])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(text.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+@MainActor final class VoiceDeliveryTests: XCTestCase {
+    /// Drives the mounted composer's own microphone button.
+    func testDictationFillsTheBoxAndNeverSendsHoweverItEnds() async throws {
+        let endings: [(String, (SilentDictation, NSWindow) -> Void)] = [
+            ("button", { mic, window in self.pressMicrophone(mic, in: window) }),
+            ("silence", { _, _ in }),
+            ("recognizer final", { mic, _ in mic.finishManualInput(); mic.receiveManual("two words", final: true) }),
+            ("view closed", { _, window in window.contentView = nil })
+        ]
+        for (name, end) in endings {
+            let box = VoiceBox()
+            let mic = SilentDictation()
+            let composer = DesktopComposer(draft: Binding(get: { box.text }, set: { box.text = $0 }), pointSize: 16,
+                action: .send(true), accent: .orange, send: { XCTFail(name + " pressed Send") }, stop: {},
+                sendVoice: { XCTFail(name + " sent " + $0) }, dictation: mic)
+            let host = NSHostingView(rootView: composer.frame(width: 700))
+            let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 700, height: 100),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            window.contentView = host
+            window.orderBack(nil)
+            defer { window.orderOut(nil) }
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(150))
+            pressMicrophone(mic, in: window)
+            XCTAssertTrue(mic.active, name)
+            mic.receiveManual("two words", final: false)
+            end(mic, window)
+            for _ in 0..<150 where mic.active { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertFalse(mic.active, name)
+            XCTAssertEqual(box.text, "Typed two words", name)
+        }
+    }
+
+    /// Leaving the conversation mid-utterance fills the box and sends nothing, whichever way it ends.
+    func testLeavingInteractiveModeMidUtteranceKeepsTheWordsUnsent() async throws {
+        let ways: [(String, (VoiceBox) -> Void)] = [
+            ("turned off", { $0.enabled = false }),
+            ("turned off while paused", { $0.muted = true; $0.enabled = false })
+        ]
+        for (name, leave) in ways {
+            let model = VoiceBox()
+            @Bindable var bindings = model
+            let mic = SilentDictation()
+            let control = WakeDialogue(enabled: $bindings.enabled, muted: $bindings.muted,
+                wakeOnly: $bindings.standby, acceptingMessage: $bindings.green, parkVoice: {},
+                draft: $bindings.text, available: true, speaking: false, speech: nil,
+                submit: { XCTFail(name + " sent " + $0) }, report: { XCTFail($0) }, microphone: mic)
+            let host = NSHostingView(rootView: control.environment(\.scenePhase, .active))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 60),
+                styleMask: [.borderless], backing: .buffered, defer: false)
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            for _ in 0..<100 where mic.deliver == nil { try await Task.sleep(for: .milliseconds(10)) }
+            try XCTUnwrap(mic.deliver)("Hey Trusty book a table", "Hey Trusty book a table", false, nil)
+            leave(model)
+            // Longer than the pause that ends a turn.
+            try await Task.sleep(for: .milliseconds(2200))
+            XCTAssertEqual(model.text, "Typed book a table", name)
+        }
+    }
+
+    private func pressMicrophone(_ mic: DesktopDictation, in window: NSWindow) {
+        guard let field = mic.editor?.enclosingScrollView else { return XCTFail("no editor") }
+        let rect = field.convert(field.bounds, to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(NSEvent.mouseEvent(with: type, location: NSPoint(x: rect.maxX + 25, y: rect.midY),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!)
+        }
+    }
+
+    func testOnlyInteractiveModeSendsAndAFailedSendKeepsTheWords() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [TurnTransport.self]
+        let session = NativeSession(port: 1, signer: .init(), challenge: "voice", process: Process(),
+                                    input: Pipe().fileHandleForWriting, configuration: configuration)
+        defer { session.close(); TurnTransport.turnStatus = 200 }
+        let key = ThreadKey(assistant: "izzie", thread: "t")
+        for (interactive, status, sends, draft) in [(false, 200, 0, "Typed spoken"), (true, 200, 1, "Typed"),
+                                                    (true, 500, 1, "Typed spoken")] {
+            TurnTransport.turns = 0
+            TurnTransport.turnStatus = status
+            let store = ChatStore(api: .init(session: session))
+            store.messages[key] = []
+            store.drafts[key] = "Typed"
+            await VoiceDelivery.deliver("spoken", to: key, in: store, interactive: { interactive })
+            XCTAssertEqual(TurnTransport.turns, sends)
+            XCTAssertEqual(store.drafts[key], draft)
+        }
+    }
+}

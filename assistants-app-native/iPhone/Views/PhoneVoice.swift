@@ -79,7 +79,10 @@ final class PhoneVoice {
     private(set) var lastUtteranceEnd: ContinuousClock.Instant?
     /// #13703: live dictated words for the composer; empty outside dictation.
     private(set) var partial = ""
+    /// A finished turn of the voice conversation; the only words that may send by themselves.
     @ObservationIgnored var onUtterance: ((String) -> Void)?
+    /// #13703: words that wait for Send: every dictation, and a conversation turn cut short.
+    @ObservationIgnored var onKeep: ((String) -> Void)?
     @ObservationIgnored var onSpeechEnding: (() -> Void)?
     @ObservationIgnored private var preparedAt: ContinuousClock.Instant?
     @ObservationIgnored var onPlaybackPause: ((Bool) -> Void)?
@@ -155,6 +158,7 @@ final class PhoneVoice {
         waiting = value
         guard engine.isRunning, !playback, !requesting else { return }
         if value {
+            keepWords()
             stopRecognition()
         } else if guardTask == nil {
             listen()
@@ -427,17 +431,19 @@ final class PhoneVoice {
     private func finishTurn() {
         let words = turn.words
         lastUtteranceEnd = input.reading.voiced
-        let continuous = mode == .awake || mode == .standby
+        guard mode == .awake || mode == .standby else { stop(); return }
         stopRecognition()
-        if continuous {
-            if !words.isEmpty {
-                waiting = true
-                onUtterance?(words)
-            } else { listen() }
-        } else {
-            stop()
-            if !words.isEmpty { onUtterance?(words) }
-        }
+        if !words.isEmpty {
+            waiting = true
+            onUtterance?(words)
+        } else { listen() }
+    }
+
+    private func keepWords() {
+        let words = turn.words
+        turn = PhoneVoiceTurn()
+        partial = ""
+        if !words.isEmpty { onKeep?(words) }
     }
 
     /// The voice processor monitors speech activity while its microphone output is muted.
@@ -499,6 +505,7 @@ final class PhoneVoice {
     }
 
     func stop() {
+        keepWords()
         let oldID = captureID
         captureID = UUID()
         startTask?.cancel()
@@ -535,5 +542,7 @@ extension PhoneVoice {
     }
 
     func simulateTurnEnd() { finishTurn() }
+
+    func simulateFailure() { fail("Voice paused for an audio interruption.") }
 }
 #endif

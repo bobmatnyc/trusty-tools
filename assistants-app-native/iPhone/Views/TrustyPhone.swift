@@ -167,14 +167,14 @@ struct PhoneChat: View {
     private func composer(_ thread: ThreadItem) -> some View {
         let key = thread.key
         let draft = Binding(get: { store.drafts[key, default: ""] }, set: { store.drafts[key] = $0; composerActivity += 1 })
-        let ready = !draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-            !store.busy.contains(key) && !importing.contains(key) && store.messages[key] != nil
         let objects = store.attachments[key] ?? []
         let voice = voiceChat.voice
         let capturing = voice.listening && (voice.mode == .awake || voice.mode == .dictation)
-        // #13703: live dictated words display after the draft; dictation never writes store.drafts.
+        // #13703: live dictated words display after the draft; they join the draft when dictation ends.
         let shown = Binding(get: { PhoneDictationLive.composerText(draft: draft.wrappedValue, partial: voice.partial) },
                             set: { if voice.partial.isEmpty { draft.wrappedValue = $0 } })
+        let ready = !shown.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            !store.busy.contains(key) && !importing.contains(key) && store.messages[key] != nil
         return VStack(alignment: .leading, spacing: 4) {
             if let issue = voice.issue {
                 Text(issue).font(.caption).foregroundStyle(Foundry.secondary).accessibilityLabel(issue)
@@ -315,7 +315,7 @@ struct PhoneChat: View {
             } label: {
                 Image(systemName: voice.mode == .dictation ? "mic.fill" : "mic").frame(width: 44, height: 44)
             }.disabled(!ready || voice.requesting)
-            .accessibilityLabel(voice.mode == .dictation ? "Send dictation" : "Dictate message")
+            .accessibilityLabel(voice.mode == .dictation ? "Finish dictation" : "Dictate message")
             .accessibilityIdentifier("voiceDictate")
         }
         Button {
