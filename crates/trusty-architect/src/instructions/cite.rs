@@ -271,6 +271,12 @@ fn human_turn(d: &Map<String, Value>) -> Result<(String, Trust), String> {
     if d.get("isMeta").is_some_and(crate::self_ctx::truthy) {
         return Err("meta turn".into());
     }
+    // #14222: the harness's continuation summary quotes the owner; it is not an owner turn.
+    if d.get("isCompactSummary")
+        .is_some_and(crate::self_ctx::truthy)
+    {
+        return Err("compaction summary".into());
+    }
     let text = match obj(d, "message").and_then(|m| m.get("content")) {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Array(blocks)) => {

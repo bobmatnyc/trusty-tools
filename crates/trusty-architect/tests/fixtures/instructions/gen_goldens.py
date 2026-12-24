@@ -93,6 +93,8 @@ def transcript():
         {"type": "assistant", "uuid": u(20), "timestamp": "2026-01-16T10:31:00Z", "message": {"role": "assistant", "content": "an answer"}},
         user(15, *TURNS[15]),
         user(16, "2026-01-16T12:00:00Z", "Ｆｕｌｌ－ｗｉｄｔｈ text and the ﬁ ligature, typed by the owner on purpose."),
+        user(21, "2026-01-16T12:10:00Z", "Summary of the earlier turns: run the lint gate before every push, please.", isCompactSummary=True),
+        user(22, "2026-01-16T12:20:00Z", "<bash-input>lint --all</bash-input>\n<bash-stdout>no findings; rerun with --fix?</bash-stdout>"),
     ]
     return "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows) + "this line is not json\n"
 
@@ -203,6 +205,19 @@ STEPS = [
     ["check"],
     {"copy": "transcripts-src/" + S1 + ".jsonl", "to": "transcripts/{PROJ}/" + S1 + ".jsonl"},
     ["create", "--json", "{not json"],
+    # #14222: refusals the script gained at ed5ef9b910 (channel, role) and 57cb71a473 (compaction summary), and kinds not recorded before.
+    ["create", "--json", spec("Bad channel", "x", [dict(src(1), cite=dict(src(1)["cite"], channel="slack"))])],
+    ["create", "--json", spec("Bad role", "x", [src(1, role="boss")])],
+    ["create", "--json", spec("Compaction", "x", [{"cite": {"channel": "chat", "ref": f"claude:{S1}#{u(21)}", "ts": "2026-01-16T12:10:00Z"}, "quote": "run the lint gate before every push", "role": "origin"}])],
+    ["create", "--json", spec("", "x", [src(1)])],
+    ["create", "--json", spec("Six tags", "x", [src(1)], tags=list("abcdef"))],
+    ["create", "--json", spec("Bad kind", "x", [src(1)], kind="nonsense")],
+    ["create", "--json", spec("No quote", "x", [src(1, quote=" ")])],
+    ["amend", "IN0000", "--json", json.dumps({"text": "New words.", "sources": [src(2)], "can_be_marked_done": False})],
+    ["amend", "IN0005", "--json", json.dumps({"text": "New words.", "sources": [], "can_be_marked_done": False})],
+    {"write": "local/owner-queue/instructions/IN0006.json", "patch": {"owner_action": {"type": "correct", "text": "Say it another way.", "at": "2026-01-17T10:00:00Z", "by": OWNER, "status": "new"}}},
+    ["apply-action", "IN0006"],
+    ["dispose", f"claude:{S1}#{u(22)}", "--as", "throwaway", "--note", "shell output"],
     ["next"],
 ]
 
