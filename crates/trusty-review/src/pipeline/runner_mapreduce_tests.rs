@@ -1793,6 +1793,10 @@ mod grade_floor;
 #[path = "runner_mapreduce_unread_reply_tests.rs"]
 mod unread_reply;
 
+// #14133: files past the call or character limit leave the review partial.
+#[path = "runner_mapreduce_over_limit_tests.rs"]
+mod over_limit;
+
 /// REGRESSION (#10762): the "assessed no files" abort partitions its findings.
 ///
 /// Why: this exit returns through `abort_dry`, which never attached the
