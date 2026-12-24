@@ -343,6 +343,7 @@ STUBEOF
 	# status writer and a stub, so a pre-change copy can be tested (R2B_SUT).
 	sut2="${R2B_SUT:-$HERE/$(basename "$SELF_PATH")}"
 	good_row='{"metrics":{"search:as-called":{"recall10":0.87,"degraded_share":0.0},"search:best-mode":{"recall10":0.70,"degraded_share":0.1}}}'
+	# shellcheck disable=SC2016 # expands in the stub
 	drift_stub() { # $1 file, $2 marker, $3 result row, $4 exit code: a fake drift run
 		printf '#!/bin/sh\necho ran >>"%s"\n[ "$1" != --results ] || echo '"'%s'"' >>"$2"\nexit %s\n' "$2" "$3" "$4" >"$1"
 		chmod +x "$1"
@@ -627,7 +628,7 @@ SAMPEOF
 	check "wt dirty: a dirty checkout in use is replaced" active_is b "$sha_b"
 	wt_run --dry-run-wt 2033-05-20
 	check "wt dirty: one alert is queued for three dirty days" \
-		test "$(jq -r .id "$bb/perf/timer-state/health/alerts-due.jsonl" 2>/dev/null)" = timer-dirty-checkout-1
+		test "$(jq -r '.check + " " + .change' "$bb/perf/timer-state/health/alerts-due.jsonl" 2>/dev/null)" = "dirty-checkout bad"
 	check "wt dirty: no dirty checkout is changed or removed" test "$(cat "$bb/wt/scripts/x")$(cat "$dirty2/scripts/x")" = minemine
 
 	# Fake drift script: records cwd, its own path and the --baseline argument.
@@ -672,7 +673,7 @@ PYSTUB
 		bb_setup "hc-$1"
 		mkdir -p "$bb/wt/scripts"
 		: >"$bb/wt/.git"
-		[ -z "$2" ] || printf 'import sys, time\nopen("%s/args", "w").write(" ".join(sys.argv[1:]))\n%s\n' "$bb" "$2" >"$bb/wt/scripts/perf_health_checks.py"
+		[ -z "$2" ] || printf 'import sys, time\nopen("%s/args", "a").write(" ".join(sys.argv[1:]) + "\\n")\nif sys.argv[1] == "init": sys.exit(0)\n%s\n' "$bb" "$2" >"$bb/wt/scripts/perf_health_checks.py"
 	}
 	hc_run() {
 		PERF_DIR="$bb/perf" PERF_WT="$bb/wt" PERF_REPO_ROOT="$bb" STATUS_WRITER="$bb/rec.sh" HEALTH_LIMIT_S=3 \
@@ -684,8 +685,14 @@ PYSTUB
 		check "health: exit ${c%%:*} is ${c#*:} with the last stdout line" \
 			grep -q -- "health-checks --verdict ${c#*:} --reason .*sum ${c%%:*} --job timer-health" "$bb/rec.txt"
 	done
-	check "health: called as tick --data FILE --state-dir DIR" \
-		test "$(cat "$bb/args")" = "tick --data $bb/wt/testdata/perf-health/checks.json --state-dir $bb/perf/timer-state/health"
+	hd="$bb/perf/timer-state/health"
+	tick_args="tick --data $bb/wt/scripts/perf_health_data.json --state-dir $hd"
+	check "health: new installation: init, then tick --data FILE --state-dir DIR" \
+		test "$(tr '\n' ';' <"$bb/args")" = "init --state-dir $hd;$tick_args;"
+	rm -rf "$bb/perf/timer-state" "$bb/args"
+	mkdir -p "$bb/perf/timer-state"
+	hc_run
+	check "health: a lost state file is not initialised again" test "$(cat "$bb/args")" = "$tick_args"
 	hc_setup missing ""
 	hc_run
 	check "health: a missing script is failed, not a skip" rec_has "health-checks --verdict failed --reason missing: "
@@ -782,22 +789,23 @@ INBOXEOF
 	}
 	# shellcheck disable=SC2329 # called through check()
 	calls_are() { [ "$(cat "$bb/calls" 2>/dev/null | wc -l | tr -d ' ')" = "$1" ]; }
+	calls() { sed 's/-[0-9]*\]$/-N]/' "$bb/calls" 2>/dev/null; } # ids end in a time
 
 	inbox_setup in-once ""
 	inbox_run
 	inbox_run
-	check "inbox: a missing health script is one blocker in two ticks" test "$(cat "$bb/calls" 2>/dev/null)" = \
-		"notify --kind blocker --session tm-performance-monitoring perf-monitoring bad: health checks did not run: the script is missing from the timer checkout [timer-health-run-1]"
+	check "inbox: a missing health script is one blocker in two ticks" test "$(calls)" = \
+		"notify --kind blocker --session tm-performance-monitoring perf-monitoring bad: health checks did not run: the script is missing from the timer checkout [timer-health-run-bad-N]"
 	printf 'import sys\nsys.exit(0)\n' >"$bb/wt/scripts/perf_health_checks.py"
 	inbox_run
 	inbox_run
-	check "inbox: the recovery is one fyi" test "$(tail -n +2 "$bb/calls")" = \
-		"notify --kind fyi --session tm-performance-monitoring perf-monitoring recovered: health checks run again [timer-health-run-2]"
-	echo '{"id":"hc-7","ts":"t","check":"search-exact","change":"bad","text":"two\nlines"}' >>"$bb/$due"
+	check "inbox: the recovery is one fyi" test "$(calls | tail -n +2)" = \
+		"notify --kind fyi --session tm-performance-monitoring perf-monitoring recovered: health checks run again [timer-health-run-recovered-N]"
+	printf '%s\n' '{"id":"hc-7","ts":"t","check":"search-exact","change":"bad","text":"two\nlines"}' >>"$bb/$due"
 	inbox_run
 	inbox_run
 	check "inbox: a line from the health checks is sent once, on one line" \
-		test "$(tail -n +3 "$bb/calls")" = "notify --kind blocker --session tm-performance-monitoring perf-monitoring bad: two lines [hc-7]"
+		test "$(calls | tail -n +3)" = "notify --kind blocker --session tm-performance-monitoring perf-monitoring bad: two lines [hc-N]"
 
 	inbox_setup in-retry ""
 	echo 2 >"$bb/inbox-rc"
@@ -838,6 +846,16 @@ INBOXEOF
 	check "alerts: overdue results queued bad and recovered" \
 		test "$(jq -r '"\(.check) \(.change)"' "$STATE/health/alerts-due.jsonl" | tr '\n' ';')" = \
 		"stale-health-checks bad;stale-health-checks recovered;stale-drift-daily bad;stale-drift-daily recovered;"
+
+	# Two writers append at once, after a line cut by a kill.
+	rm -f "$STATE/health/alerts-due.jsonl"
+	printf '{"id":"cut' >"$STATE/health/alerts-due.jsonl"
+	long="$(printf '%0900d' 0)"
+	(for i in 1 2 3 4 5 6 7 8 9 10; do alert_state "a$i" bad "$long"; done) &
+	for i in 1 2 3 4 5 6 7 8 9 10; do alert_state "b$i" bad "$long"; done
+	wait $!
+	check "alerts: two writers and a cut line leave 20 whole lines" test \
+		"$(jq -Rrs '[split("\n")[] | fromjson? | select(.text | length == 600) | .id] | unique | length' "$STATE/health/alerts-due.jsonl")" = 20
 
 	# PERF_REPO_ROOT wins over the walk up from the script (#12742): the
 	# state dir is created under it before the usage check rejects the mode.

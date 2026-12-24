@@ -15,24 +15,26 @@
 # Test: `perf_timer_selftest.sh`
 
 # alert_state CHECK bad|good TEXT: on a change of state only, append one line
-# to health/alerts-due.jsonl, the file the health checks use too.
-# timer-state/alert-<check> holds "<state> <n>"; n makes the id, so a kill
-# between the append and the state write repeats an id, which is sent once.
+# to health/alerts-due.jsonl, the file the health checks append to as well.
+# The state of CHECK is the last `timer-` line for it in that file, so the
+# append is the whole change and a kill cannot leave half of it. One printf,
+# one O_APPEND write: two writers cannot mix lines. A line cut by a kill is
+# closed first. No line is ever removed.
 alert_state() {
-	read -r a_old a_n 2>/dev/null <"$STATE/alert-$1" || { a_old=good; a_n=0; }
-	[ "$a_old" != "$2" ] || return 0
-	a_n=$((a_n + 1))
+	a_due="$STATE/health/alerts-due.jsonl"
 	a_change=bad
 	[ "$2" = bad ] || a_change=recovered
-	a_due="$STATE/health/alerts-due.jsonl"
 	mkdir -p "$STATE/health"
-	a_line="$(jq -cn --arg id "timer-$1-$a_n" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg check "$1" \
-		--arg change "$a_change" --arg text "$3" '{id: $id, ts: $ts, check: $check, change: $change, text: $text}')"
-	# A line cut by a kill is closed first, so it cannot swallow this one.
-	if [ -s "$a_due" ] && [ -n "$(tail -c 1 "$a_due")" ]; then echo >>"$a_due"; fi
-	if [ -n "$a_line" ] && printf '%s\n' "$a_line" >>"$a_due"; then
-		echo "$2 $a_n" >"$STATE/alert-$1.tmp" && mv -f "$STATE/alert-$1.tmp" "$STATE/alert-$1"
-	else
+	a_old="$(cat "$a_due" 2>/dev/null | jq -Rrs --arg c "$1" '[split("\n")[] | fromjson?
+		| select(type == "object" and .check == $c and (.id | tostring | startswith("timer-")))]
+		| last | .change // "recovered"')"
+	[ "$a_old" != "$a_change" ] || return 0
+	a_line="$(jq -cn --arg id "timer-$1-$a_change-$(date -u +%s)" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+		--arg check "$1" --arg change "$a_change" --arg text "$3" \
+		'{id: $id, ts: $ts, check: $check, change: $change, text: $text[:600]}')"
+	a_cut=""
+	if [ -s "$a_due" ] && [ -n "$(tail -c 1 "$a_due")" ]; then a_cut=$'\n'; fi
+	if [ -z "$a_old" ] || [ -z "$a_line" ] || ! printf '%s%s\n' "$a_cut" "$a_line" >>"$a_due"; then
 		log error "alert $1 $a_change not queued; retried at the next check"
 	fi
 }
@@ -91,6 +93,22 @@ check_stale() {
 	fi
 }
 
+# The engine alerts on a missing state file unless `init` ran. `init` runs once
+# per installation: HEALTH_SEEN, outside timer-state/, says it did. With that
+# file present a missing state file is a lost one, and the engine alerts. An
+# engine state without HEALTH_SEEN is an installation from before it.
+health_init() { # $1 script
+	[ ! -e "$HEALTH_SEEN" ] || return 0
+	if [ ! -e "$STATE/health/state.json" ]; then
+		i_out="$(bounded_run "$HEALTH_LIMIT_S" python3 -I "$1" init --state-dir "$STATE/health")" || {
+			log error "health init failed: $i_out"
+			return 0
+		}
+		log info "health checks: new installation; $i_out"
+	fi
+	date -u +%Y-%m-%dT%H:%M:%SZ >"$HEALTH_SEEN"
+}
+
 # Known-answer checks from the timer checkout; no load limit. PATH gets
 # R3_BIN_DIR for this command only, as in R2b.
 run_health() {
@@ -103,6 +121,7 @@ run_health() {
 		return 0
 	fi
 	mkdir -p "$STATE/health"
+	health_init "$h_script"
 	h_out="$(bounded_run "$HEALTH_LIMIT_S" env PATH="$R3_BIN_DIR:$PATH" python3 -I "$h_script" tick \
 		--data "$TIMER_CHECKOUT/$HEALTH_DATA" --state-dir "$STATE/health")"
 	h_rc=$?
