@@ -18,7 +18,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::{Basis, MessageFacts, Preview, Signal};
+use super::{Basis, MessageFacts, Preview, Shown, Signal};
 
 /// The largest decoded body read as a complete preview, in bytes.
 pub const PREVIEW_CAP: usize = 16 * 1024;
@@ -125,6 +125,17 @@ pub fn preview_digest(msg: &ProviderMessage) -> String {
     field(b'c', &[u8::from(msg.preview_complete)]);
     field(b'p', msg.preview.as_bytes());
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The sender (`From`) and `Subject` headers of `msg`, empty when absent.
+/// Test: `crate::ask::tests::gmail_archive_tests::the_proposal_and_touch_id_text_show_each_sender_and_subject`.
+// #13772: the owner sees these, so code reads them; the model never does.
+pub fn shown_of(msg: &ProviderMessage) -> Shown {
+    let header = |name| msg.header(name).unwrap_or_default().to_string();
+    Shown {
+        sender: header("From"),
+        subject: header("Subject"),
+    }
 }
 
 /// The bulk-mail header fields present on `msg`.

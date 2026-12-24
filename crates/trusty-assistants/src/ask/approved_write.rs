@@ -268,11 +268,13 @@ impl ApprovedWriteTool {
             self.home.id(),
             action.id
         );
+        // #13772: the senders and subjects come from the recorded check, read
+        // by code from each message; the model's own text names none of them.
         if self.name == super::gmail_archive::NAME {
             return ToolResult::ok(json!({
                 "status":"pending_approval", "id": action.id, "tool": self.name,
-                "approve": approve, "message_ids": action.args["message_ids"],
-                "note":"Manual review required. Nothing archived. Show the owner the selected senders and subjects for review. Do not claim the messages are safe to archive. Approval applies only to this exact selection."
+                "approve": approve, "messages": super::gmail_archive::proposal_messages(&action),
+                "note":"Manual review required. Nothing archived. Show the owner each message's sender and subject exactly as listed in `messages`; the Touch ID prompt and the review list the same. Do not claim the messages are safe to archive. Approval applies only to this exact selection."
             }).to_string());
         }
         ToolResult::ok(

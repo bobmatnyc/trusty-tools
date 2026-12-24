@@ -658,9 +658,7 @@ fn register_google_writes(
         return;
     };
     if owner && classes.explicitly_approved(gmail_archive::NAME) {
-        registry.register(Arc::new(gmail_archive::Archive(
-            super::gw_backend::AccountSource::for_home(home),
-        )));
+        registry.register(Arc::new(gmail_archive::Archive::live(home)));
     }
     register_google_creates(registry, home, &|name| classes.names_tool(name));
     if classes.names_tool(WORKSPACE_EDIT_TOOL_NAME) {

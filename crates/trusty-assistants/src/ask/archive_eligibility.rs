@@ -82,6 +82,17 @@ pub trait MessageFactsSource: Send + Sync {
 pub struct Evaluated {
     pub account: String,
     pub digest: String,
+    /// #13772: the sender and subject code read from the same message.
+    pub shown: Shown,
+}
+
+/// The sender and subject of one message as the provider sent them, read by
+/// code from its headers ([`provider_facts::shown_of`]), never from model
+/// text. An absent header is an empty string.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Shown {
+    pub sender: String,
+    pub subject: String,
 }
 
 /// What an eligible archive or label proposal was evaluated against: the
@@ -91,6 +102,10 @@ pub struct Evaluated {
 pub struct FactsCheck {
     pub account: String,
     pub digests: BTreeMap<String, String>,
+    /// #13772: each message's code-read sender and subject, shown to the
+    /// owner in the proposal, the review and the Touch ID text.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub shown: BTreeMap<String, Shown>,
 }
 
 /// The source the ask path uses today: no code builds message facts yet, so
@@ -259,13 +274,51 @@ pub(crate) fn message_ids(args: &Value) -> Vec<String> {
     ids
 }
 
-/// A manual review is distinct from automatic eligibility. Unknowns may
-/// reach the owner only with complete evidence and a fresh provider digest.
-/// Known action items and important messages still stay put.
-pub(super) fn manual_review(facts: &MessageFacts) -> bool {
-    facts.preview == Preview::Complete
-        && facts.action != Signal::Yes
-        && facts.important != Signal::Yes
+/// How a `gmail_archive` selection may treat one message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArchivePath {
+    /// [`Decision::ArchiveEligible`]: may share a proposal with others.
+    Eligible,
+    /// A complete preview with no known action or importance, but not
+    /// eligible: only a single-message manual review (#13772 Review path).
+    ManualReview,
+    /// Cut off, missing, important or action mail: never proposed.
+    Refused,
+}
+
+/// The [`ArchivePath`] of one message's code-built `facts`.
+/// Test: `crate::ask::tests::gmail_archive_tests::unknown_mail_is_a_single_message_review_only`.
+// #13772 (Architect ruling): unknown mail is manual review only, never automatic.
+pub fn archive_path(facts: &MessageFacts) -> ArchivePath {
+    match archive_eligibility(facts) {
+        Decision::ArchiveEligible => ArchivePath::Eligible,
+        Decision::Keep(_) => ArchivePath::Refused,
+        Decision::Review(_) if facts.preview != Preview::Complete => ArchivePath::Refused,
+        Decision::Review(_) => ArchivePath::ManualReview,
+    }
+}
+
+/// Why a `gmail_archive` selection of messages on `paths` is refused, or
+/// `None` when it may be proposed (at screen) or run (at recheck).
+///
+/// Why: #13772 — screen and recheck apply one rule, so a selection the
+/// owner approved cannot run under a looser one.
+/// What: any [`ArchivePath::Refused`] message refuses the whole selection;
+/// a [`ArchivePath::ManualReview`] message is allowed only alone; a
+/// selection of eligible messages passes.
+/// Test: `crate::ask::tests::gmail_archive_tests::unknown_mail_is_a_single_message_review_only`,
+/// `crate::ask::tests::gmail_archive_tests::cut_off_important_and_action_mail_is_refused_on_both_paths`.
+pub fn selection_refusal(paths: &[ArchivePath]) -> Option<&'static str> {
+    if paths.contains(&ArchivePath::Refused) {
+        return Some("it includes cut-off, important or action mail; keep it");
+    }
+    if paths.len() > 1 && paths.contains(&ArchivePath::ManualReview) {
+        return Some(
+            "mail whose action or importance is unknown is proposed one message at a time, \
+             as a manual review",
+        );
+    }
+    None
 }
 
 /// The decision for message `id` from `source`'s code-built facts, or
@@ -305,8 +358,11 @@ pub async fn screen_proposal(
 /// [`screen_proposal`], answering on a pass what the call was evaluated
 /// against: `Ok(None)` for a call that is not an archive or label call,
 /// `Ok(Some(check))` for an all-eligible one whose every message names its
-/// account and digest, `Ok(None)` too when the source names none.
-/// Test: `crate::ask::tests::provider_facts_tests::a_message_changed_after_approval_does_not_run`.
+/// account and digest, `Ok(None)` too when the source names none. #13772:
+/// a `gmail_archive` call passes only when every message has code facts
+/// with evidence and the selection passes [`selection_refusal`].
+/// Test: `crate::ask::tests::provider_facts_tests::a_message_changed_after_approval_does_not_run`,
+/// `crate::ask::tests::gmail_archive_tests::unknown_mail_is_a_single_message_review_only`.
 // #13772 fix round: the check is recorded with the proposal.
 pub async fn screen_call(
     tool: &str,
@@ -320,17 +376,19 @@ pub async fn screen_call(
         if !crate::ask::tools::gmail_archive::valid(args) {
             return Err("Invalid archive selection.".into());
         }
-        let mut checked = Vec::new();
+        let (mut checked, mut paths) = (Vec::new(), Vec::new());
         for id in message_ids(args) {
             let Some((facts, Some(evidence))) = source.facts_with_digest(&id).await else {
                 return Err(
                     "Could not verify every selected message. Nothing was proposed.".into(),
                 );
             };
-            if !manual_review(&facts) {
-                return Err("Selection includes important, actionable or incomplete mail. Keep it for review.".into());
-            }
+            paths.push(archive_path(&facts));
             checked.push((id, Some(evidence)));
+        }
+        // #13772 (Architect ruling): the same rule as `recheck_approved`.
+        if let Some(reason) = selection_refusal(&paths) {
+            return Err(format!("Nothing was proposed: the selection {reason}."));
         }
         return facts_check(checked)
             .map(Some)
@@ -372,16 +430,18 @@ pub async fn screen_call(
 /// digest, else `None` (an approved run is then refused).
 fn facts_check(evaluated: Vec<(String, Option<Evaluated>)>) -> Option<FactsCheck> {
     let mut account: Option<String> = None;
-    let mut digests = BTreeMap::new();
+    let (mut digests, mut shown) = (BTreeMap::new(), BTreeMap::new());
     for (id, e) in evaluated {
         let e = e?;
         if account.get_or_insert_with(|| e.account.clone()) != &e.account {
             return None;
         }
-        digests.insert(id, e.digest);
+        digests.insert(id.clone(), e.digest);
+        shown.insert(id, e.shown);
     }
     Some(FactsCheck {
         account: account?,
         digests,
+        shown,
     })
 }
