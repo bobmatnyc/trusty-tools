@@ -6,7 +6,7 @@ What: read-only snapshot merged from files the poller and the PMs already write;
 Sources (each reported in `sources` as ok | empty | missing):
   live      inbox/dashboard-live.json   per session state + idle_min
   feed      inbox/dashboard-feed.json   per session ctx_k, out_tokens_1h, agents_active
-  fleet     fleet_names                 session names when live and feed give none: tmux, else inbox/poll-state.json; session docs (#13273)
+  fleet     fleet_names                 session names when live and feed give none: every tmux server, plus inbox/poll-state.json when one cannot be read; session docs (#13273)
   sessions  the `sessions` store docs   goal, summary
   items     the `items` store docs      open items with blocks_session -> state stop
   messages  inbox/pm-messages.jsonl     PM -> Architect  (dir "in"), last WINDOW_S
@@ -68,7 +68,7 @@ from dashboard_agentmeta import worktree_meta
 from dashboard_former import current_sids, daemon_records, daemon_sessions_path, former_sessions, tag_agent_worktrees  # noqa: F401
 from dashboard_harness_base import (  # noqa: F401  (#10571: split out, re-exported)
     ACTIVITY_S, IDLE_PARK_MIN, SLOW_TOKENS_1H, TAIL_BYTES, TEXT_MAX, WINDOW_S, _SECRET, _iso, one_line, read_json, tail_json,
-    tail_lines, CACHE_TTL_S, HarnessCache, encode_cwd, file_loc, fold_worktree)
+    tail_lines, CACHE_TTL_S, HarnessCache, encode_cwd, file_loc, fold_worktree, is_alive)
 
 AGENT_OK_S, AGENT_SLOW_S, AGENT_MAX_S = 90, 300, 15 * 60
 READ_CAP = 2 * 1024 * 1024        # per-file bytes read in one call; a bigger backlog is skipped to the tail
@@ -412,13 +412,13 @@ def doc_diff(doc_id_, now=None):
 
 def fleet_names(session_docs, tmux, poll_state, now=None):
     """Why: nothing on a current install writes dashboard-live.json or dashboard-feed.json, so shown_names needs another source (#13273).
-    What: (names, ok). names = fleet_status's managed sessions minus the Architect; with tmux unknown (None) the `sessions` map of
-    poll-state.json (the poller's watched panes) stands in for the live file. ok is False when neither tmux nor poll-state could be read.
+    What: (names, ok). names = fleet_status's managed sessions minus the Architect; with tmux unknown (None) or partial the `sessions` map of
+    poll-state.json (the poller's watched panes) adds its names. ok is False when any tmux server could not be read.
     Test: tests/test_dashboard_worktrees.py"""
     polled = (poll_state or {}).get("sessions")
-    polled = polled if isinstance(polled, dict) else None
-    live = {n: {} for n in polled or {}} if tmux is None else None
-    return sorted(n for n in fleet_status(session_docs, None, tmux, live, now)["sessions"] if n != ARCHITECT), tmux is not None or polled is not None
+    ok = tmux is not None and not getattr(tmux, "partial", False)
+    known = set(tmux or ()) | (set(polled) if not ok and isinstance(polled, dict) else set())
+    return sorted(n for n in fleet_status(session_docs, None, known, None, now)["sessions"] if n != ARCHITECT), ok
 
 
 def shown_names(live, feed, fallback=()):
@@ -454,7 +454,7 @@ def build(inbox, projects_dir, session_docs, item_docs, now=None, project_cwds=N
     sources["events"] = "ok" if cwds else "missing"
     fb, fb_ok = fleet_names(session_docs, tmux, read_json(os.path.join(inbox, "poll-state.json")), now)
     names = shown_names(live, feed, fb)
-    if not live and not fsess:   # #13273: the names came from fleet_names; an unreadable source is reported, never an empty healthy fleet
+    if not live and not fsess:   # #13273: the names came from fleet_names; an unreadable tmux server is reported, never an empty healthy fleet
         sources["fleet"] = "ok" if fb_ok else "missing"
     placed = {s for ss in cwds.values() for s in ss}
     for d, ss in name_dirs(projects_dir, [n for n in names if n not in placed], cwds).items():   # no event for it: join by name
@@ -504,7 +504,7 @@ def build(inbox, projects_dir, session_docs, item_docs, now=None, project_cwds=N
         ags = [a for a in agents_all if agent_owner[id(a)] == n and a["state"] in ("ok", "slow")]   # the owner 2026-10-25: Live lists only active subagents
         ags.sort(key=lambda a: (AGENT_RANK[a["state"]], -a["tokens"]))
         sessions.append({"name": n, "goal": gid, "goal_title": gtitle, "state": map_state(raw, idle, fd.get("out_tokens_1h"), blocked, ags, messaged=msg_at.get(n, 0) >= now - ACTIVITY_S),
-                         "status": session_status(doc.get("state"), (n in tmux) if tmux is not None else n in (live or {}), raw, any(a["state"] in ("ok", "slow") for a in ags)),
+                         "status": session_status(doc.get("state"), is_alive(n, tmux, live), raw, any(a["state"] in ("ok", "slow") for a in ags)),
                          "raw_state": raw, "idle_min": idle, "ctx_k": fd.get("ctx_k"), "tokens_1h": fd.get("out_tokens_1h"),
                          "summary": one_line(doc.get("summary"), 200), "agents": ags, "tasks": session_tasks(n, item_docs, fac),
                          "worktrees": (worktrees or {}).get(n, []),

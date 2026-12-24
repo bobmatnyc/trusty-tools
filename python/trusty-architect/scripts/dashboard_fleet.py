@@ -23,7 +23,8 @@ import sys
 import time
 from datetime import datetime, timezone
 
-from dashboard_harness_base import ACTIVITY_S, IDLE_PARK_MIN, SLOW_TOKENS_1H, WINDOW_S, _iso, encode_cwd, fold_worktree, one_line, tail_json
+from dashboard_harness_base import (
+    ACTIVITY_S, IDLE_PARK_MIN, SLOW_TOKENS_1H, WINDOW_S, TmuxSessions, _iso, ask_tmux, encode_cwd, fold_worktree, is_alive, one_line, tail_json)
 
 
 def collect_messages(inbox, now):
@@ -100,14 +101,14 @@ POLLER = os.environ.get("ARCHITECT_POLL_SESSION") or f"{ARCHITECT}-poll"
 PAUSED_DOC = ("parked", "refreshing")   # doc states meaning "deliberately held, session alive"
 GONE_KEEP_S = 24 * 3600            # a session doc whose tmux session is gone stays listed (inactive) this long
 def tmux_sessions(run=subprocess.run):
-    """Set of live tmux session names (`tmux ls`), or None when tmux cannot be asked (no server counts as an empty set)."""
-    try:
-        r = run(["tmux", "list-sessions", "-F", "#{session_name}"], capture_output=True, text=True, timeout=3)
-    except (OSError, subprocess.SubprocessError):
+    """TmuxSessions: the live session names of every tmux server (ask_tmux), `partial` when one could not be read; None when none could.
+    A server that is gone counts as read and empty."""
+    texts = ask_tmux(["list-sessions", "-F", "#{session_name}"], run)
+    if all(t is None for t in texts):
         return None
-    if r.returncode != 0:
-        return set() if "no server running" in (r.stderr or "") else None
-    return {x.strip() for x in r.stdout.splitlines() if x.strip()}
+    out = TmuxSessions(x.strip() for t in texts for x in (t or "").splitlines() if x.strip())
+    out.partial = None in texts
+    return out
 
 
 def session_status(doc_state, alive, raw=None, agents_running=False):
@@ -133,7 +134,7 @@ def _iso_epoch(v):
 def fleet_status(session_docs, goal_docs, tmux, live, now=None):
     """{"sessions": {name: {status, alive, managed}}, "count", "inactive"}. Managed = a live `tm-*` tmux session (the poller excluded), plus a
     session doc with no live tmux session that changed within GONE_KEEP_S (a session that just ended stays visible as inactive, then retires).
-    With tmux unknown (None) a name counts as alive when the poller's live file reports it. goal_docs is unused and kept for callers.
+    With tmux unknown (None) or partial a name also counts as alive when the poller's live file reports it. goal_docs is unused and kept for callers.
     Test: scripts/test_dashboard_status.py"""
     now = time.time() if now is None else now
     live = live or {}
@@ -143,7 +144,7 @@ def fleet_status(session_docs, goal_docs, tmux, live, now=None):
     for n in sorted(names):
         if not n.startswith("tm-") or n == POLLER:
             continue
-        alive = (n in tmux) if tmux is not None else n in live
+        alive = is_alive(n, tmux, live)
         doc = docs.get(n) or {}
         st = session_status(doc.get("state"), alive, (live.get(n) or {}).get("state"))
         if alive or (n in docs and now - _iso_epoch(doc.get("updated")) <= GONE_KEEP_S):
@@ -174,17 +175,18 @@ def session_tasks(name, item_docs, factory):
 
 
 def pane_cwds(run=subprocess.run):
-    """{tmux session: pane_current_path} from one `list-panes -a`; the active pane of the active window wins, else the first pane.
-    {} when tmux cannot be asked. Read-only: list-panes changes nothing."""
-    fmt = "#{session_name}\t#{window_active}#{pane_active}\t#{pane_current_path}"
-    try:
-        r = run(["tmux", "list-panes", "-a", "-F", fmt], capture_output=True, text=True, errors="replace", timeout=3)
-    except (OSError, subprocess.SubprocessError):
-        return {}
-    if r.returncode != 0:
-        return {}
+    """{tmux session: pane_current_path} from `list-panes -a` on every tmux server (ask_tmux); the active pane of the active window wins, else
+    the first pane; a name on two servers keeps the first server's. {} when tmux cannot be asked. Read-only: list-panes changes nothing."""
+    out = {}
+    for text in ask_tmux(["list-panes", "-a", "-F", "#{session_name}\t#{window_active}#{pane_active}\t#{pane_current_path}"], run):
+        out = {**_active_paths(text or ""), **out}
+    return out
+
+
+def _active_paths(text):
+    """pane_cwds of one server's `list-panes` output."""
     out, active = {}, set()
-    for line in r.stdout.splitlines():
+    for line in text.splitlines():
         name, _, rest = line.partition("\t")
         flags, _, path = rest.partition("\t")
         if not name or not path:
