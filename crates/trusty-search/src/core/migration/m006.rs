@@ -13,17 +13,25 @@
 //! ids no current chunking produces. The plan ([`plan::M006Plan`]) is written
 //! to `_meta` before any delete. Phase B ([`prune`]) deletes in the order
 //! redb, memory, BM25, vectors, graph rebuild. The marker is removed last.
-//! Any failed delete, unreadable file or unknown embedder window is an `Err`:
+//! Any failed store read or write and an unknown embedder window is an `Err`:
 //! the runner keeps `schema_version` at 5, the marker stays, and the next
 //! start resumes from the plan. A second run plans nothing.
 //!
-//! What proves a row stale: the recorded file hash names the revision whose
-//! rows were indexed. A row is deleted only when the content re-chunked has
-//! that hash and the current rows that replace it are all stored. In any
-//! doubt the file keeps its rows and its hash is forgotten, so the next
-//! reindex re-chunks it whatever its content then is and replaces every row.
+//! What proves a row stale, one of two:
+//! - by hash: the recorded file hash is that of the content on disk, and the
+//!   current rows that replace the row are all stored.
+//! - by content (for files a rescan re-indexed without
+//!   recording a hash): every chunk the current chunker makes of the file on
+//!   disk is stored under its id with identical text. The file's hash is
+//!   deleted with the rows, so the next reindex reads the file again and a
+//!   revert is indexed.
+//!
+//! Otherwise (also for a file that is gone, cannot be read or cannot be
+//! chunked) the file keeps its rows, its hash is forgotten, so the next
+//! reindex re-chunks it whatever its content then is and replaces every row,
+//! and it is listed: the index status counts it as `m006_files_unproven`.
 //! Schema 6 therefore means: each file with overlapping rows was pruned here,
-//! or is marked so that the next reindex settles it.
+//! or is listed and marked so that the next reindex settles it.
 //!
 //! How window vectors survive: the pass embeds nothing and deletes only stale
 //! ids. A window id the current chunker produces is in the fresh set, so its
@@ -90,17 +98,19 @@ impl Migration for M006DropSupersededChunks {
 /// What a finished M006 pass did (#12402).
 ///
 /// What: `candidates` files had overlapping rows of one symbol; `files_planned`
-/// held stale rows (`rows_planned` in all); `files_skipped` were gone from
-/// disk; `files_unproven` (the skipped ones included) kept every row and lost
-/// their recorded hash; `files_pruned` had their stale rows deleted;
-/// `files_changed` were edited between plan and delete; `vectors_dropped`
-/// vectors left the store. All 0 when nothing was to do.
+/// held stale rows (`rows_planned` in all), `files_by_content` of them proven
+/// by their stored text; `files_skipped` were gone or could not be read;
+/// `files_unproven` (the skipped ones included) keep a row not proven stale,
+/// the count the index status reports; `files_pruned` had their stale rows
+/// deleted; `files_changed` no longer matched the plan at the delete;
+/// `vectors_dropped` vectors left the store. All 0 when nothing was to do.
 /// Test: `a_second_m006_run_is_a_no_op`.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct M006Report {
     pub candidates: usize,
     pub files_planned: usize,
     pub rows_planned: usize,
+    pub files_by_content: usize,
     pub files_skipped: usize,
     pub files_unproven: usize,
     pub files_pruned: usize,
@@ -152,6 +162,7 @@ impl M006DropSupersededChunks {
                 let report = M006Report {
                     files_planned: plan.files.len(),
                     rows_planned: plan.stale_count(),
+                    files_by_content: plan.by_content_count(),
                     ..M006Report::default()
                 };
                 (plan, report)
@@ -182,6 +193,9 @@ impl M006DropSupersededChunks {
         // #12402: the only step that records the pass as done; every earlier
         // failure returned above with the marker in place.
         plan::M006Plan::clear(&corpus).await?;
+        // Read back, so a resumed pass logs what the status reports.
+        let kept = index.indexer.read().await.m006_files_unproven().await;
+        report.files_unproven = kept.unwrap_or(report.files_unproven);
         tracing::info!(
             index_id = %index.id,
             files_pruned = report.files_pruned,
@@ -190,6 +204,7 @@ impl M006DropSupersededChunks {
             rows = report.rows_planned,
             vectors_dropped = report.vectors_dropped,
             files_unproven = report.files_unproven,
+            files_by_content = report.files_by_content,
             "M006: complete; no chunk was re-embedded"
         );
         Ok(report)
@@ -222,16 +237,24 @@ fn cancelled(index: &IndexHandle, phase: &'static str) -> anyhow::Error {
     })
 }
 
-/// The indexable text of `abs`, `Ok(None)` when the file is absent (#12402).
+/// The indexable text of `abs`, `None` when it cannot be read (#12402).
 ///
-/// What: only an affirmative "absent" is `None`; any other read or probe
-/// failure is an `Err`, so neither phase takes an unreadable file for a
-/// changed one.
-/// Test: `a_read_error_in_the_delete_phase_keeps_schema_5_and_the_marker`.
-async fn read_source(abs: &std::path::Path, office_cap: u64) -> Result<Option<String>> {
-    match crate::core::extract::read_content_with_cap(abs, office_cap).await {
-        Ok(text) => Ok(Some(text)),
-        Err(_) if matches!(tokio::fs::try_exists(abs).await, Ok(false)) => Ok(None),
-        Err(e) => anyhow::bail!("M006: could not read '{}' ({e})", abs.display()),
+/// What: a file that is gone or unreadable is no proof, so its rows are kept;
+/// the reason is logged. Never an `Err`: one unreadable file must not hold the
+/// index at schema 5.
+/// Test: `an_unreadable_file_is_kept_and_counted`,
+/// `a_file_absent_during_the_pass_loses_its_duplicate_when_it_returns`.
+async fn read_source(index: &IndexHandle, abs: &std::path::Path) -> Option<String> {
+    let cap = index.size_caps.office;
+    match crate::core::extract::read_content_with_cap(abs, cap).await {
+        Ok(text) => Some(text),
+        Err(_) if matches!(tokio::fs::try_exists(abs).await, Ok(false)) => {
+            tracing::info!(index_id = %index.id, path = %abs.display(), "M006: file is gone from disk; the reindex prune owns its rows");
+            None
+        }
+        Err(e) => {
+            tracing::warn!(index_id = %index.id, path = %abs.display(), "M006: could not read the file; its rows are kept ({e})");
+            None
+        }
     }
 }

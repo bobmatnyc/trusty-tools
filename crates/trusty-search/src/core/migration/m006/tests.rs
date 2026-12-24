@@ -839,6 +839,7 @@ async fn m006_plan_roundtrips_through_the_corpus_meta_table() {
             stale: vec!["src/a.rs::Function::a::1::9".into()],
             replaced_by: vec!["src/a.rs::Function::a::1::4".into()],
             recheck: true,
+            rows_digest: Some(hash_content("rows")),
         }],
     };
     plan.store(&fx.corpus).await.expect("store");
@@ -1440,4 +1441,50 @@ async fn a_rescan_of_a_kept_file_lowers_the_count() {
     let held = corpus.expect("corpus").list_chunk_ids().expect("ids");
     assert_eq!(held, expected, "the rescan replaced the file's rows");
     assert_eq!(kept_in_status(&served).await, 0);
+}
+
+/// A chunker failure on one file is no proof for that file only: it is kept
+/// and counted, and the other file of the same batch is still pruned.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_file_the_chunker_fails_on_is_kept_and_its_batch_is_pruned() {
+    let bad = "src/chunker_fails_12402.rs";
+    let (a, b) = (long_fn("first_long"), long_fn("second_long"));
+    let fx = fixture(
+        "chunker",
+        Some(WINDOW),
+        &[("src/a.rs", a.as_str()), (bad, b.as_str())],
+    );
+    let mut rows = Vec::new();
+    let mut parent = String::new();
+    for path in ["src/a.rs", bad] {
+        let (whole, windows) = outputs(&fx, path).await;
+        if path == "src/a.rs" {
+            parent = whole[0].id.clone();
+        }
+        rows.extend(whole);
+        rows.extend(windows);
+    }
+    seed(&fx, rows).await;
+    let mut expected = stored(&fx);
+    assert!(expected.remove(&parent), "precondition: the parent is held");
+
+    let seam = &super::scan::TEST_FAIL_M006_CHUNK;
+    seam.lock().expect("seam").push(bad.to_string());
+    migrate(&fx).await;
+    seam.lock().expect("seam").retain(|x| x != bad);
+
+    assert_eq!(stored(&fx), expected, "only the other file's parent goes");
+    assert_eq!(kept_in_status(&serve(fx)).await, 1);
+}
+
+/// A plan stored before the proof by content existed still loads, as a proof
+/// by hash.
+#[test]
+#[serial_test::parallel]
+fn a_plan_without_a_rows_digest_still_loads() {
+    let blob = r#"{"files":[{"path":"a.rs","content_hash":"h","stale":["s"],"replaced_by":["r"],"recheck":false}]}"#;
+    let plan: M006Plan = serde_json::from_str(blob).expect("parse");
+    assert_eq!(plan.files[0].rows_digest, None);
+    assert_eq!(plan.by_content_count(), 0);
 }

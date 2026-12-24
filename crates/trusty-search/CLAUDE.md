@@ -721,6 +721,12 @@ Per-index stats.
     holder}`: the migrations still to run, when the wait began, and the
     holder's label (`null` when it registered none). The daemon also logs
     the wait at INFO when it starts, every 60 s, and when the permit arrives.
+  - `m006_files_unproven` (#12402): how many files migration M006 kept
+    because their overlapping rows were not proven stale, and nothing has
+    re-indexed since. Such a file may still answer with a duplicate chunk. The
+    count is stored in the corpus, so a restart keeps it; a reindex, a watcher
+    rescan or a removal of the file lowers it. `null` when no corpus is
+    attached or the read failed (logged).
   - `stuck_mid_walk` (#5336): the per-index form of `/health`'s
     `indexes_stuck_mid_walk`. `true` when this index's walk started and nothing
     is driving it any more, so `status: "indexing"` and

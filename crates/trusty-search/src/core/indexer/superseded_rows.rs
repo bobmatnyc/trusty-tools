@@ -10,8 +10,11 @@
 //! What: [`CodeIndexer::write_path_splits`] and
 //! [`CodeIndexer::current_split_window`] tell M006 which chunkings this
 //! index's write paths produce. [`CodeIndexer::recorded_hash`] reads a file's
-//! indexed revision and [`CodeIndexer::forget_file_hashes`] drops it, so the
-//! next reindex re-chunks the file. [`CodeIndexer::drop_superseded_rows`]
+//! indexed revision and [`CodeIndexer::keep_unproven_files`] drops it, so the
+//! next reindex re-chunks the file, and lists the file for the status count,
+//! which [`CodeIndexer::m006_files_unproven`] reads and
+//! [`CodeIndexer::settle_unproven_files`] lowers after a watcher rescan.
+//! [`CodeIndexer::drop_superseded_rows`]
 //! deletes one file's superseded ids from redb, then the chunk map and BM25.
 //! [`CodeIndexer::drop_rows_absent_from_corpus`] drops, for one batch, the
 //! vectors (and any leftover map and BM25 entries) of the ids redb no longer
@@ -75,7 +78,7 @@ impl CodeIndexer {
     /// landed. `None` when there is no row, or when the in-process cache holds
     /// another hash: a rescan updates the cache alone, so the two disagree.
     /// A failed corpus read is an `Err`.
-    /// Test: `a_file_with_no_recorded_hash_keeps_every_row`.
+    /// Test: `a_rescanned_file_with_a_stale_hash_loses_its_duplicate`.
     pub(crate) async fn recorded_hash(&self, path: &str) -> Result<Option<String>> {
         let Some(corpus) = self.corpus.clone() else {
             return Ok(None);
@@ -89,17 +92,15 @@ impl CodeIndexer {
         Ok(durable.filter(|d| cached.is_none_or(|c| c == *d)))
     }
 
-    /// Forget the hashes of `paths`, so the next reindex re-chunks each file
-    /// whatever its content is, and replaces all its rows (#12402).
+    /// Keep `paths` as unproven: forget their hashes, so the next reindex
+    /// re-chunks each file whatever its content is and replaces all its rows,
+    /// and list them for the status count (#12402).
     ///
-    /// What: `forget_file_hash` for many files in one redb commit. A failed
-    /// delete is an `Err`.
+    /// What: `CorpusStore::keep_m006_files` after the cached hashes went;
+    /// `replace` starts the list anew. A failed write is an `Err`.
     /// Test: `a_file_kept_for_doubt_loses_its_duplicate_at_the_next_reindex`,
     /// `a_failed_hash_forget_keeps_schema_5`.
-    pub(crate) async fn forget_file_hashes(&self, paths: &[String]) -> Result<()> {
-        if paths.is_empty() {
-            return Ok(());
-        }
+    pub(crate) async fn keep_unproven_files(&self, paths: &[String], replace: bool) -> Result<()> {
         let _live_write = self.count_live_write(); // #12064
         let cache = hashes_for(&IndexId::new(self.index_id.as_str()));
         for path in paths {
@@ -116,9 +117,44 @@ impl CodeIndexer {
             return Ok(());
         };
         let paths = paths.to_vec();
-        tokio::task::spawn_blocking(move || corpus.delete_file_hash_entries(&paths))
+        tokio::task::spawn_blocking(move || corpus.keep_m006_files(&paths, replace))
             .await
-            .context("file-hash delete task panicked")?
+            .context("kept-file write task panicked")?
+    }
+
+    /// Take `paths` off the kept list after a write replaced their rows
+    /// without recording a hash (#12402).
+    ///
+    /// What: a failed write is logged only: the count then stays too high
+    /// until the next reindex, and no row is wrong.
+    /// Test: `a_rescan_of_a_kept_file_lowers_the_count`.
+    pub(crate) async fn settle_unproven_files(&self, paths: Vec<String>) {
+        let Some(corpus) = self.corpus.clone() else {
+            return;
+        };
+        let done = tokio::task::spawn_blocking(move || corpus.settle_m006_files(&paths)).await;
+        let failure = match done {
+            Ok(Ok(())) => return,
+            Ok(Err(e)) => format!("{e:#}"),
+            Err(e) => e.to_string(),
+        };
+        tracing::warn!(index_id = %self.index_id, "M006: could not lower the kept-file count ({failure})");
+    }
+
+    /// How many files M006 kept unproven, for the index status (#12402).
+    ///
+    /// What: `CorpusStore::count_m006_kept` on a blocking thread. `None` with
+    /// no corpus attached or when the read fails, which is logged.
+    /// Test: `the_kept_file_count_survives_a_restart_and_falls_at_a_reindex`.
+    pub(crate) async fn m006_files_unproven(&self) -> Option<usize> {
+        let corpus = self.corpus.clone()?;
+        let failure = match tokio::task::spawn_blocking(move || corpus.count_m006_kept()).await {
+            Ok(Ok(count)) => return Some(count),
+            Ok(Err(e)) => format!("{e:#}"),
+            Err(e) => e.to_string(),
+        };
+        tracing::warn!(index_id = %self.index_id, "M006: could not read the kept-file count ({failure})");
+        None
     }
 
     /// Delete one file's superseded ids from redb, then from the chunk map,
@@ -151,7 +187,7 @@ impl CodeIndexer {
             .context("stale row delete task panicked")??;
         if deleted {
             self.drop_ids_from_map_and_bm25(&file.stale).await;
-            if file.recheck {
+            if file.recheck || file.rows_digest.is_some() {
                 hashes_for(&IndexId::new(self.index_id.as_str())).remove(Path::new(&file.path));
             }
         }
