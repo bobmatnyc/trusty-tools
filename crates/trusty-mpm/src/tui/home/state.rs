@@ -321,6 +321,12 @@ pub fn handle_key(state: &mut HomeState, key: KeyEvent, now: Instant) -> Option<
                 state.view = View::Architect;
                 None
             }
+            // #11038
+            KeyCode::Char('s') => {
+                state.savings.open();
+                state.view = View::Savings;
+                None
+            }
             KeyCode::Enter => {
                 let id = state.selected_id();
                 if id == ServiceId::Mpm {
