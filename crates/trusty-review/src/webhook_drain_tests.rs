@@ -366,9 +366,7 @@ async fn drain_index_seen(
             if let Ok(mut slot) = sink.lock() {
                 *slot = Some(config.search_index.clone());
             }
-            let mut reviewed = ReviewResult::new("o", "r", 42, "PR #42", "");
-            reviewed.verdict = crate::models::Verdict::Approve;
-            reviewed
+            ReviewResult::new("o", "r", 42, "PR #42", "")
         },
     )
     .await;
@@ -463,7 +461,7 @@ fn retry_reason_covers_every_outcome() {
             false,
             Unknown,
             None,
-            true,
+            false,
         ),
         ("dry run, limit only", false, false, Partial, None, false),
         (

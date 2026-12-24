@@ -382,7 +382,8 @@ where
 /// What: with `posts` (this run was meant to post):
 ///
 /// - a posted review is accepted, whatever its `error`;
-/// - an UNKNOWN verdict is retried, since no usable review was produced;
+/// - an UNKNOWN verdict is retried only when it carries an `error`; without one
+///   the model itself answered UNKNOWN;
 /// - a review that was meant to post and carries an `error` is retried, which
 ///   covers a failed post and a duplicate skip;
 /// - anything else is accepted.
@@ -394,11 +395,10 @@ fn retry_reason(result: &ReviewResult, posts: bool) -> Option<String> {
     if result.posted {
         return None;
     }
-    if result.verdict == Verdict::Unknown {
-        let none = || "the review reached no verdict".to_string();
-        return Some(result.error.clone().unwrap_or_else(none));
-    }
-    result.error.clone().filter(|_| posts)
+    result
+        .error
+        .clone()
+        .filter(|_| posts || result.verdict == Verdict::Unknown)
 }
 
 /// The drain's view of this crate's pipeline.

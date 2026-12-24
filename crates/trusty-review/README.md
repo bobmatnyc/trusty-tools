@@ -412,7 +412,7 @@ pipeline (`POST /pr/github/webhook` does not exist).
 A delivery is done once its review was posted, or once a run that was never going
 to post (a dry run) reached a verdict, even when `error` names files that were not
 reviewed. It is retried, at most 5 attempts in all, when the verdict is UNKNOWN
-or when a review that was meant to be posted was not.
+and `error` is set, or when a review that was meant to be posted was not.
 
 ## MCP stdio service (Claude Code integration)
 
