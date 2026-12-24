@@ -671,3 +671,26 @@ fn the_first_render_records_the_startup_context() {
         101_986
     );
 }
+
+/// #11034 AC4: a session on a model with no certain price still shows its
+/// percent; the segment has no money figure that could read as zero.
+/// Test: itself.
+#[test]
+fn savings_segment_counts_a_row_with_an_unknown_cost() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let ledger = savings_log_in(dir.path());
+    append_row(
+        &ledger,
+        &serde_json::json!({
+            "ts": now_ts(), "session_id": "sess-1", "technique": TECHNIQUE_COMPRESS,
+            "tokens_saved": 12_000, "tokens_before": 60_000, "cost_saved_usd": 0.0,
+            "basis": "fixture", "model_source": "statusline",
+            "surface": "tm", "cost_unknown": true,
+        }),
+    )
+    .expect("append");
+    assert_eq!(
+        savings_segment_at(&ledger, "sess-1").as_deref(),
+        Some("\u{1f4b8}20%/20%")
+    );
+}

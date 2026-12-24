@@ -108,14 +108,6 @@ fn no_row_without_a_session_id() {
     assert!(!savings_log_in(dir.path()).exists());
 }
 
-/// Why: an unpriceable model must decline rather than substitute a guessed rate
-/// — the same rule the divert producer holds.
-/// Test: itself.
-#[test]
-fn no_row_when_the_session_model_cannot_be_priced() {
-    assert!(compress_row("sess-a", 400_000, 40_000, "rtk_binary", || None).is_none());
-}
-
 /// Why: proves the whole write path — one run, one row, folding back under the
 /// session it was keyed by.
 /// Test: itself.
@@ -407,5 +399,40 @@ fn a_compress_row_never_stores_a_path_or_pattern() {
     assert_eq!(names, ["ls", "grep", "ls", "grep"], "{text}");
     for name in &names {
         assert!(!name.contains('/') && !name.contains("secret"), "{name}");
+    }
+}
+
+/// #11034 AC1: every compress row names the surface that wrote it, a plain run
+/// and a chain step alike.
+/// Test: itself.
+#[test]
+fn every_compress_row_carries_the_tm_surface() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    crate::core::session_model::record_session_model(dir.path(), "sess-a", "claude-opus-4-5");
+    record_compress_with(
+        dir.path(),
+        "sess-a",
+        "cargo test",
+        400_000,
+        40_000,
+        "rtk_binary",
+        sonnet_price,
+    );
+    record_compress_step(
+        dir.path(),
+        "sess-a",
+        "git diff",
+        (400_000, 40_000),
+        "native_fallback",
+        ChainTag {
+            shape: "cd ; git diff",
+            steps: 2,
+        },
+    );
+    let text = std::fs::read_to_string(savings_log_in(dir.path())).expect("ledger");
+    assert_eq!(text.lines().count(), 2, "{text}");
+    for line in text.lines() {
+        let row: serde_json::Value = serde_json::from_str(line).expect("json");
+        assert_eq!(row["surface"], "tm", "{line}");
     }
 }

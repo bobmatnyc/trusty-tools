@@ -909,3 +909,82 @@ fn mean_percent_of_nothing_is_none() {
     assert_eq!(mean_percent(&[]), None);
     assert_eq!(mean_percent(&[20, 30]), Some(25));
 }
+
+/// A pre-#11034 row, with neither `surface` nor `cost_unknown`.
+const OLD_ROW: &str = r#"{"ts":"2026-12-01T00:00:00Z","session_id":"s","technique":"compress","tokens_saved":100,"tokens_before":400,"cost_saved_usd":0.001,"basis":"b","model_source":"statusline"}"#;
+
+/// A new row with a known cost.
+const PRICED_ROW: &str = r#"{"ts":"2026-12-25T00:00:00Z","session_id":"s","technique":"compress","tokens_saved":200,"tokens_before":400,"cost_saved_usd":0.002,"basis":"b","model_source":"statusline","surface":"tm"}"#;
+
+/// A new row whose model has no certain price.
+const UNPRICED_ROW: &str = r#"{"ts":"2026-12-25T00:00:01Z","session_id":"s","technique":"compress","tokens_saved":300,"tokens_before":400,"cost_saved_usd":0.0,"basis":"b","model_source":"statusline","surface":"tm","cost_unknown":true}"#;
+
+/// #11034 (AC3, AC4): one ledger holds old and new rows. The old row reads as
+/// before, the unpriced one adds its tokens and no money, and the rules that
+/// drop a broken row still drop it, marked or not.
+/// Test: itself.
+#[test]
+fn old_and_new_rows_fold_together_and_broken_rows_still_drop() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let alter = |from: &str, to: &str| {
+        let line = UNPRICED_ROW.replace(from, to);
+        assert_ne!(line, UNPRICED_ROW, "{from}");
+        line
+    };
+    let broken = [
+        OLD_ROW.replace("0.001", "0.0"),
+        OLD_ROW.replace("0.001", "-0.001"),
+        OLD_ROW.replace("0.001", "null"),
+        alter(r#""cost_saved_usd":0.0"#, r#""cost_saved_usd":-0.5"#),
+        alter(r#""cost_saved_usd":0.0"#, r#""cost_saved_usd":0.5"#),
+        alter(r#""cost_saved_usd":0.0"#, r#""cost_saved_usd":null"#),
+        alter(r#""tokens_saved":300"#, r#""tokens_saved":-300"#),
+    ];
+    let mut lines = vec![OLD_ROW, PRICED_ROW, UNPRICED_ROW];
+    lines.extend(broken.iter().map(String::as_str));
+    let ledger = ledger_with(&dir, &lines);
+
+    for total in [
+        fold_session(&ledger, "s"),
+        fold_session_per_call(&ledger, "s"),
+        fold_all(&ledger),
+        fold_sessions(&ledger)["s"],
+        try_fold_per_call(&ledger).expect("readable").total,
+    ] {
+        assert_eq!((total.rows, total.tokens_saved), (3, 600), "{total:?}");
+        assert_eq!(total.tokens_before, 1_200);
+        assert!((total.cost_saved_usd - 0.003).abs() < 1e-12, "{total:?}");
+    }
+    assert_eq!(session_row_percents(&ledger, "s"), vec![25, 50, 75]);
+}
+
+/// #11034 AC3: a ledger of old rows folds to exactly what it did before.
+/// Test: itself.
+#[test]
+fn a_ledger_of_old_rows_keeps_its_totals() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let ledger = ledger_with(&dir, &[OLD_ROW, OLD_ROW]);
+    let total = fold_session(&ledger, "s");
+    assert_eq!((total.rows, total.tokens_saved), (2, 200));
+    assert!((total.cost_saved_usd - 0.002).abs() < 1e-12);
+}
+
+/// #11034: an installed tm from before the change reads the same file. It must
+/// parse a new row, and must skip an unpriced one as it skips any zero cost.
+/// What: the row shape and skip rule of that version, over the new rows.
+/// Test: itself.
+#[test]
+fn an_older_tm_parses_new_rows_and_skips_the_unpriced_one() {
+    #[derive(serde::Deserialize)]
+    struct OlderRow {
+        tokens_saved: i64,
+        cost_saved_usd: f64,
+    }
+    let kept: Vec<i64> = [OLD_ROW, PRICED_ROW, UNPRICED_ROW]
+        .iter()
+        .map(|line| serde_json::from_str::<OlderRow>(line).expect("an older tm parses it"))
+        .filter(|row| row.cost_saved_usd.is_finite() && row.cost_saved_usd > 0.0)
+        .map(|row| row.tokens_saved)
+        .collect();
+    assert_eq!(kept, vec![100, 200]);
+}

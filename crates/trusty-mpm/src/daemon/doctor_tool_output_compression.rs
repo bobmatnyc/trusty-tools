@@ -260,6 +260,31 @@ mod tests {
         );
     }
 
+    /// #11034 AC4: an unpriced row counts, and the finding says its cost is
+    /// unknown.
+    #[test]
+    fn a_row_with_an_unknown_cost_is_counted_and_named() {
+        let dir = tempfile::tempdir().expect("temp root");
+        let ledger = savings_log_in(dir.path());
+        append_row(&ledger, &row(TECHNIQUE_COMPRESS, "2026-12-24T10:00:00Z")).expect("append");
+        let mut unpriced =
+            serde_json::to_value(row(TECHNIQUE_COMPRESS, "2026-12-24T11:00:00Z")).expect("json");
+        unpriced["cost_saved_usd"] = serde_json::json!(0.0);
+        unpriced["cost_unknown"] = serde_json::json!(true);
+        append_row(&ledger, &unpriced).expect("append");
+
+        let check = check_tool_output_compression(dir.path());
+
+        assert_eq!(check.status, CheckStatus::Ok);
+        for part in [
+            "2 compress/divert rows",
+            "2400 tokens",
+            "cost unknown for 1 row",
+        ] {
+            assert!(check.message.contains(part), "{part}: {}", check.message);
+        }
+    }
+
     /// An absent ledger is the ordinary state on a fresh install, and reads the
     /// same as an empty one rather than as an error.
     #[test]

@@ -39,7 +39,7 @@ use std::io::Write;
 /// `split_exit_sentinel` the consumer; this file is outside the binary, so the
 /// spelling is repeated here — the unit tests build theirs from the producer,
 /// which is what keeps the two from drifting apart unnoticed.
-const EXPECTED_CARGO_TEST_REWRITE: &str = "{ cargo test; printf '\\n__tm_compress_exit=%s__\\n' \"$?\"; } | tm compress --tool \"cargo test\"";
+const EXPECTED_CARGO_TEST_REWRITE: &str = "{ cargo test; printf '\\n__tm_compress_exit=%s__\\n' \"$?\"; } | tm compress --tool \"cargo test\" --agent=\"main\"";
 
 /// #8261: `cargo test` is a heavy build, so `tm hook` also leases it — the
 /// same `<hook binary> build-lease -- ` insertion `tm hook --pm-guard` emits,
@@ -476,4 +476,100 @@ fn a_compressed_chain_writes_a_row_and_the_footer_shows_a_number() {
         figure.starts_with(|c: char| c.is_ascii_digit()),
         "the footer must show a number, got {footer:?}"
     );
+}
+
+/// The `agent` value of the `compress` row a hook-rewritten call writes.
+///
+/// What: sends `payload` through the real `tm hook`, runs the rewritten command
+/// in a shell with the built `tm`, asserts the call's own exit status is 0, and
+/// reads the one row back. `Null` when the row carries no name.
+fn agent_on_the_row(payload: &serde_json::Value) -> serde_json::Value {
+    let stdout = run_hook_with_stdin("PreToolUse", &payload.to_string());
+    let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
+        .unwrap_or_else(|e| panic!("{payload} must be rewritten ({e}): {stdout:?}"));
+    let rewritten = parsed["hookSpecificOutput"]["updatedInput"]["command"]
+        .as_str()
+        .expect("a rewritten command")
+        .replace("tm compress", &format!("'{}' compress", common::tm_bin()));
+    let home = tempfile::tempdir().expect("scratch home");
+    let mut shell = std::process::Command::new("/bin/sh");
+    common::isolate_spawned_tm(&mut shell, home.path());
+    let out = shell
+        .args(["-c", &rewritten])
+        .current_dir(payload["cwd"].as_str().expect("cwd"))
+        .env(trusty_agents_common::compress::ENV_COMPRESS_NO_RTK, "1")
+        .env(
+            trusty_mpm::core::savings::CLAUDE_CODE_SESSION_ID_ENV,
+            "agent-11034",
+        )
+        .output()
+        .expect("run the rewrite");
+    assert_eq!(out.status.code(), Some(0), "{rewritten}: {out:?}");
+    let ledger = home.path().join(".trusty-mpm/usage/savings.jsonl");
+    let text = std::fs::read_to_string(&ledger).expect("a savings row");
+    let row: serde_json::Value =
+        serde_json::from_str(text.lines().next().expect("one row")).expect("json");
+    assert_eq!(row["technique"], "compress", "{text}");
+    row["agent"].clone()
+}
+
+/// #11034 AC5: a compress row names the subagent that made the call, or says
+/// `main` for the main session, in each of the three rewrite shapes. A subagent
+/// whose name is missing or odd writes no name, never `main`, and the call
+/// still succeeds.
+#[test]
+fn a_compress_row_names_its_subagent_or_the_main_session() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let root = root.path().canonicalize().expect("canonical temp dir");
+    let worktree = root.join(".claude/worktrees/agent-a");
+    let big: String = (0..400)
+        .map(|i| format!("line {i} hit some repeated text value\n"))
+        .collect();
+    std::fs::create_dir_all(&worktree).expect("mkdir");
+    for dir in [&root, &worktree] {
+        std::fs::write(dir.join("big.txt"), &big).expect("write");
+    }
+    let payload = |cwd: &std::path::Path, command: &str, extra: serde_json::Value| {
+        let mut payload = serde_json::json!({
+            "tool_name": "Bash",
+            "tool_input": { "command": command },
+            "cwd": cwd.display().to_string(),
+        });
+        for (key, value) in extra.as_object().expect("object") {
+            payload[key] = value.clone();
+        }
+        payload
+    };
+    let plain = "grep -n hit big.txt";
+    let chain = "grep -n hit big.txt && grep -c hit big.txt | head -5";
+    let sub = serde_json::json!({"agent_id": "a1", "agent_type": "rust-engineer"});
+    for (cwd, command) in [(&root, plain), (&root, chain), (&worktree, plain)] {
+        assert_eq!(
+            agent_on_the_row(&payload(cwd, command, sub.clone())),
+            "rust-engineer",
+            "{command} in {cwd:?}"
+        );
+    }
+    // The main session, also one started with `--agent` (a type and no id).
+    for extra in [
+        serde_json::json!({}),
+        serde_json::json!({"agent_type": "pm"}),
+    ] {
+        assert_eq!(agent_on_the_row(&payload(&root, plain, extra)), "main");
+    }
+    for name in [
+        serde_json::Value::Null,
+        serde_json::json!(7),
+        serde_json::json!("  "),
+        serde_json::json!("main"),
+        serde_json::json!("x\"; touch pwned; \""),
+        serde_json::json!("$(touch pwned)"),
+    ] {
+        let extra = serde_json::json!({"agent_id": "a1", "agent_type": name});
+        assert!(
+            agent_on_the_row(&payload(&root, plain, extra)).is_null(),
+            "{name} must read as unknown"
+        );
+    }
+    assert!(!root.join("pwned").exists(), "a name must never run");
 }

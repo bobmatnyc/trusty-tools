@@ -365,6 +365,7 @@ fn a_row_holds_only_numbers_and_opaque_ids() {
                 "model_source",
                 "read_id",
                 "session_id",
+                "surface", // #11034
                 "technique",
                 "tokens_before",
                 "tokens_saved",
@@ -466,4 +467,49 @@ fn record_once_skips_an_unreadable_ledger() {
         record_once(&ledger, &row).expect("io"),
         AppendOnce::LedgerUnreadable
     );
+}
+
+/// `row` as a line with its cost marked unknown (#11034).
+fn unpriced(row: &SummarizerRow) -> String {
+    let mut value = serde_json::to_value(row).expect("json");
+    value["cost_saved_usd"] = serde_json::json!(0.0);
+    value["cost_unknown"] = serde_json::json!(true);
+    value.to_string()
+}
+
+/// #11034 AC4: an unpriced summarizer row keeps its signed tokens; the money
+/// figure says it is incomplete, and never prints $0 when nothing was priced.
+#[test]
+fn unpriced_summarizer_rows_keep_tokens_and_never_read_as_zero_dollars() {
+    let gain = unpriced(&read("u-gain", "summary", 1_000, 200, DAY_2));
+    let loss = unpriced(&read("u-loss", "summary", 100, 300, DAY_2));
+    let cost = unpriced(&build("sha256-u", SESSION, 300, 100, 0.0));
+    let alone = fold_summarizer(&[gain.clone(), loss, cost].join("\n"), &window());
+    let t = &alone.total;
+    assert_eq!(
+        (t.gain_tokens, t.loss_tokens, t.build_tokens, t.net_tokens),
+        (800, 200, 400, 200)
+    );
+    assert_eq!(alone.skipped.total(), 0, "{:?}", alone.skipped);
+    let json = serde_json::to_value(&alone).expect("json");
+    assert_eq!(json["total"]["cost_unknown_rows"], 3, "{json}");
+    let shown = render_text(&alone);
+    assert!(shown.contains("cost unknown for 3 rows"), "{shown}");
+    assert!(!shown.contains('$'), "{shown}");
+
+    let mut lines = fixture_lines();
+    lines.push(gain);
+    let mixed = fold_summarizer(&lines.join("\n"), &window());
+    assert!(close(mixed.total.net_usd, 0.0006), "the priced rows only");
+    let shown = render_text(&mixed);
+    assert!(
+        shown.contains("net +1000 tok ($0.0006, incomplete: cost unknown for 1 row)"),
+        "{shown}"
+    );
+
+    // A marked row that still states an amount contradicts itself.
+    let broken = unpriced(&read("u-bad", "summary", 1_000, 200, DAY_2))
+        .replace("\"cost_saved_usd\":0.0", "\"cost_saved_usd\":0.5");
+    let report = fold_summarizer(&broken, &window());
+    assert_eq!((report.total.rows(), report.skipped.invalid), (0, 1));
 }

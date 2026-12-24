@@ -423,3 +423,32 @@ fn the_no_fold_note_names_neither_the_segment_nor_an_override() {
         "the line must still say what it declined to write: {logged}"
     );
 }
+
+/// #11034: the staged file crosses a process boundary, so the surface and the
+/// cost-unknown marker must survive the claim that re-serialises the row.
+/// Test: itself.
+#[test]
+fn a_staged_row_keeps_its_surface_and_cost_unknown_marker() {
+    let root = tempfile::tempdir().expect("temp root");
+    let compiled = root
+        .path()
+        .join("project/.trusty-mpm/sessions/m1/INSTRUCTIONS-COMPILED.md");
+    let ledger = root.path().join("ledger.jsonl");
+    stage_row(root.path(), &compiled, &staged_row("m1"));
+    let path = pending_row_path_in(root.path(), &compiled);
+    let mut staged: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("staged")).expect("json");
+    staged["surface"] = "tm".into();
+    staged["cost_unknown"] = true.into();
+    staged["cost_saved_usd"] = serde_json::json!(0.0);
+    std::fs::write(&path, staged.to_string()).expect("write");
+
+    assert!(emit_staged_row(&ledger, root.path(), &compiled, "c1"));
+
+    let line = std::fs::read_to_string(&ledger).expect("ledger");
+    let row: serde_json::Value = serde_json::from_str(line.trim()).expect("json");
+    assert_eq!(row["surface"], "tm", "{line}");
+    assert_eq!(row["cost_unknown"], true, "{line}");
+    let total = crate::core::savings::fold_session(&ledger, "c1");
+    assert_eq!((total.rows, total.tokens_saved), (1, 600));
+}

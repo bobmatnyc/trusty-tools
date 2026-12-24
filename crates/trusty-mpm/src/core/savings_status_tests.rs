@@ -409,3 +409,35 @@ fn compress_rows_per_day_counts_only_compress_rows() {
         ]
     );
 }
+
+/// #11034 (AC3, AC4): old rows report exactly as before; an unpriced row adds
+/// its tokens and is counted, and every key a present reader uses stays.
+#[test]
+fn an_unpriced_row_adds_its_tokens_and_is_counted_apart() {
+    let dir = tempfile::tempdir().expect("tmp");
+    fixture(dir.path());
+    let render = || {
+        render_text(&fold_status(
+            dir.path(),
+            GroupBy::Tool,
+            2,
+            day("2026-11-20"),
+        ))
+    };
+    assert!(!render().contains("cost unknown"), "{}", render());
+
+    let ledger = savings_log_in(dir.path());
+    let mut text = std::fs::read_to_string(&ledger).expect("read");
+    text.push_str("\n{\"ts\":\"2026-11-19T09:00:00Z\",\"session_id\":\"s1\",\"technique\":\"compress\",\"tokens_saved\":50,\"tokens_before\":60,\"cost_saved_usd\":0.0,\"basis\":\"x\",\"model_source\":\"statusline\",\"surface\":\"tm\",\"cost_unknown\":true,\"tool_type\":\"bash\",\"tool_name\":\"cargo\"}\n");
+    std::fs::write(&ledger, text).expect("write");
+
+    let report = fold_status(dir.path(), GroupBy::Tool, 2, day("2026-11-20"));
+    let json = serde_json::to_value(&report).expect("json");
+    let d = &json["days"][1];
+    assert_eq!(d["cost_unknown_rows"], 1, "{json}");
+    assert_eq!(json["days"][0]["cost_unknown_rows"], 0, "{json}");
+    assert_eq!(d["groups"]["bash"]["tokens_saved"], 800, "{json}");
+    assert_eq!(d["groups"]["bash"]["compress_rows"], 2, "{json}");
+    let shown = render();
+    assert!(shown.contains("cost unknown for 1 compress row"), "{shown}");
+}
