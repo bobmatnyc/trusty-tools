@@ -163,6 +163,12 @@ struct Scan {
 /// `a_nested_tmux_in_typed_keys_is_judged_on_the_default_server_too`,
 /// `a_tmux_assignment_inside_a_word_or_through_an_unread_name_denies`.
 pub(super) fn tmux_hits(command: &str) -> Vec<Hit> {
+    // Reads only `command`; the callers probe tmux after it.
+    crate::commands::pm_guard_text_clock::reading(|| read_hits(command))
+}
+
+/// The walk of [`tmux_hits`].
+fn read_hits(command: &str) -> Vec<Hit> {
     // #9001 critic r2: a here-document body that is stdin data is not shell.
     let command = &without_data_bodies(command);
     let mut scan = Scan {
@@ -260,6 +266,7 @@ fn shell(command: &str, depth: usize, out: &mut Scan) {
         let words = with_dynamics(&seg.text, argv);
         let texts: Vec<String> = words.iter().map(|w| w.text.clone()).collect();
         for (pos, base) in program_positions(&texts) {
+            crate::commands::pm_guard_work_budget::spend(64 * (texts.len() - pos));
             out.dynamic_env |= assigns_dynamic_name(&texts[pos..]);
             // #9001 critic r2: a program NAME the shell expands counts when its
             // segment reads as tmux or the text names tmux, whatever the

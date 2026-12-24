@@ -155,6 +155,7 @@ struct PhoneChat: View {
                             Task { await store.create(key.assistant, branch: (key.thread, turn)) }
                         }
                     }
+                    LiveActivityRow(store: store, key: key)
                     if let problem = store.errors[key] { warning(problem) { await store.load(key) } }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -400,7 +401,7 @@ struct PhoneMessage: View {
                 .accessibilityLabel((["You: " + message.text] + message.attachmentNames).joined(separator: ", "))
         } else {
             VStack(alignment: .leading, spacing: 10) {
-                if message.replyTurnID != nil { ReplyWork(message: message) }
+                if message.replyTurnID != nil, !streaming { ReplyWork(message: message) }
                 Group {
                     if !streaming, let rendered { Text(rendered) }
                     else { Text(verbatim: message.text) }

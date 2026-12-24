@@ -35,7 +35,7 @@ use trusty_mpm::core::savings_opportunity::{
 
 use trusty_mpm::core::savings_compress_outcome::take_outcome;
 
-use super::hook_bash_decision::{bash_skip_reason, compress_tool_arg};
+use super::hook_bash_decision::{bash_rewrite_enabled, bash_skip_reason, compress_tool_arg};
 use super::hook_chain_shape::{command_shape, dominant_step};
 use super::hook_rewrite::{effective_tool_name, hook_cwd};
 
@@ -109,7 +109,8 @@ pub(crate) fn observe_in(root: &Path, event: &str, payload: Option<&Value>, sess
 /// Test: `a_zero_saving_compress_row_reads_compressed_no_gain`.
 fn compressed_outcome(root: &Path, payload: &Value, session_id: &str) -> SkipReason {
     let cwd = hook_cwd(Some(payload));
-    let Some(tool) = compress_tool_arg(payload.get("tool_input"), cwd.as_deref()) else {
+    let on = bash_rewrite_enabled();
+    let Some(tool) = compress_tool_arg(payload.get("tool_input"), cwd.as_deref(), on) else {
         return SkipReason::Compressed;
     };
     match take_outcome(root, session_id, &tool) {
@@ -147,7 +148,11 @@ pub(crate) fn opportunity_row(
             };
             let bash = (tool == "Bash").then(|| {
                 let cwd = hook_cwd(Some(payload));
-                bash_skip_reason(payload.get("tool_input"), cwd.as_deref())
+                bash_skip_reason(
+                    payload.get("tool_input"),
+                    cwd.as_deref(),
+                    bash_rewrite_enabled(),
+                )
             });
             let result = payload.get("tool_response")?;
             (tool_type_of(tool), dispatch, result, bash)

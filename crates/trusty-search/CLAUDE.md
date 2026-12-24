@@ -829,7 +829,8 @@ Hybrid search (BM25 + vector + KG expansion + RRF fusion).
   - `meta.vector_unavailable` / `meta.vector_disabled_by_config` (#5068): `true`
     when no vector lane contributed to this result set — the results are
     lexical however conceptual the query was. The second field separates "off
-    for this index" from "not built yet". Counterparts to the existing
+    for this index" (`skip_vector` or `lexical_only`) from "not built yet", by
+    the same rule as the 503's `reason` (#13424). Counterparts to the existing
     `meta.bm25_lane_degraded`.
   - `meta.bm25_truncated` / `meta.bm25_docs_dropped` / `meta.bm25_corpus_cap`
     / `meta.bm25_truncation_unavailable_reason` (#9235): the
@@ -933,11 +934,12 @@ Hybrid search (BM25 + vector + KG expansion + RRF fusion).
   lexical rows under a `200` would answer a different question than the one
   asked, so this mirrors the `503 kg_unavailable` contract `get_call_chain`
   already uses for `skip_kg` indexes. `reason` is `skipped_by_config`
-  (`retryable: false` — the index was built with the vector component
-  disabled, which is the default for worktree indexes since #5060; change it
-  via `PATCH /indexes/{id}/config`) or `stage_not_ready` (`retryable: true` —
-  the embed pass has not finished). The body carries the `stages` snapshot so
-  the caller need not re-probe. An UNPINNED query is unaffected: it still
+  (`retryable: false` — the index is `skip_vector`, the default for worktree
+  indexes since #5060, changed via `PATCH /indexes/{id}/config
+  {"vector": true}`; or it is `lexical_only` (#13424), which only deleting and
+  re-registering the index without that flag undoes) or `stage_not_ready`
+  (`retryable: true` — the embed pass has not finished). The body carries the
+  `stages` snapshot so the caller need not re-probe. An UNPINNED query is unaffected: it still
   returns `200` and degrades to whatever lanes are ready, reporting that via
   the `meta` flags above.
 

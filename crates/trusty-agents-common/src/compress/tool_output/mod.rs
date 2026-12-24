@@ -1,6 +1,6 @@
 //! Per-tool output compression filters.
 //!
-//! Why: Verbose tool outputs (cargo test, git diff, git log, file reads) waste
+//! Why: Verbose tool outputs (cargo test, git diff, git log, listings) waste
 //! tokens when re-injected into LLM conversation history. Stripping noise
 //! preserves signal while shrinking context.
 //! What: `compress_tool_output(name, output)` dispatches to a filter based on
@@ -12,11 +12,12 @@
 //! Module layout (see #366 split):
 //! - `mod.rs` — classification, dispatch, and the native per-tool filters
 //! - `structured.rs` — JSON/YAML/TOML/CSV passthrough detection
-//! - `source_read.rs` — read-verb-on-a-source-file passthrough detection (#6986)
+//! - `source_read.rs` — file-read passthrough detection (#6986, #13817)
 //! - `strategy.rs` — generic `FilterLevel`/`Language`/`FilterStrategy`
 //! - `rtk.rs` — RTK subprocess delegation + async wrapper, plus
 //!   `CompressionPath` (issue #1956 stats-logging signal)
-//! - `tests.rs` — unit tests
+//! - `tests.rs` — unit tests; `rtk_unfiltered_tests.rs` — tools with no named
+//!   rtk filter (#13811); `file_read_raw_tests.rs` — file reads (#13817)
 //!
 //! Hoisted from `trusty-agents::compress::tool_output` into
 //! `trusty-agents-common` in issue #1959 so `trusty-mpm` can reach
@@ -31,6 +32,11 @@ mod source_read;
 mod strategy;
 mod structured;
 
+#[cfg(test)]
+mod file_read_raw_tests;
+// The shim is a `/bin/sh` script.
+#[cfg(all(test, unix))]
+mod rtk_unfiltered_tests;
 #[cfg(test)]
 mod tests;
 
@@ -47,6 +53,8 @@ pub use strategy::{
 };
 pub use structured::is_structured_format;
 
+use source_read::is_file_read;
+
 /// Minimum byte length below which compression is skipped.
 ///
 /// Why: Tiny outputs (status codes, short results) are already cheaper than
@@ -55,8 +63,6 @@ const SIZE_GATE_BYTES: usize = 80;
 
 /// Line count above which `git log` output is worth filtering.
 const GIT_LOG_LINE_GATE: usize = 30;
-/// Line count above which a file read is worth filtering.
-const FILE_READ_LINE_GATE: usize = 200;
 
 /// Which native filter [`compress_tool_output`] applies to a given tool name.
 ///
@@ -81,7 +87,8 @@ pub enum ToolFilter {
     GitDiff,
     /// `git log` — [`filter_git_log`], above [`GIT_LOG_LINE_GATE`] lines.
     GitLog,
-    /// File reads — [`filter_file_read`], above [`FILE_READ_LINE_GATE`] lines.
+    /// Never returned by [`classify_tool`] since #13817: a file read stays raw.
+    /// Kept because removing a public variant is a breaking change.
     FileRead,
     /// `grep`/`rg`/`find` match lists — [`filter_grep_output`].
     Grep,
@@ -95,11 +102,12 @@ pub enum ToolFilter {
 /// tool name". [`compress_tool_output`] dispatches on its result and
 /// [`has_filter_for`] tests it, so the coverage question has exactly one
 /// answer (#6566, and the common-entry-point rule).
-/// What: [`is_source_file_read`] runs FIRST and short-circuits to `None`
-/// (#6986 — see below). After it, substring match against the lowercased
+/// What: the file-read check (a read verb as the program, any path) runs FIRST
+/// and short-circuits to `None` (#6986, #13817 — see below). After it,
+/// substring match against the lowercased
 /// name, in the order the dispatch has always used — the `test`/`cargo`
 /// family first (with `check`/`clippy` inside it taking the cargo-check
-/// filter), then `diff`, `log`, `read`/`cat`. `grep`/`rg`/`find`/`ls` match
+/// filter), then `diff`, `log`. `grep`/`rg`/`find`/`ls` match
 /// on the FIRST whitespace token rather than a substring, because `rg` is a
 /// substring of unrelated names this sees (`cargo`, `git merge`) that must
 /// not misfire (#1957). `None` means no filter covers the name.
@@ -108,15 +116,16 @@ pub enum ToolFilter {
 /// `tm hook`'s rewrite passes the command's first two tokens as the tool
 /// name. `cat crates/x/src/tests.rs` therefore hit the `test` branch and
 /// `filter_test_runner` returned an empty string — the whole file, gone
-/// (#6986). Ordering the source-read check ahead of them is what keeps a
-/// file's own path from choosing the filter that destroys it.
+/// (#6986). Ordering the file-read check ahead of them is what keeps a
+/// file's own path from choosing the filter that destroys it. It covers every
+/// path, captured gate output (`cat /tmp/gate.txt`) included (#13817).
 /// Test: `classify_tool_routes_known_tool_families`,
 /// `classify_tool_returns_none_for_uncovered_tools`,
-/// `classify_tool_passes_through_source_reads`.
+/// `classify_tool_passes_through_source_reads`,
+/// `classify_tool_passes_through_every_file_read`.
 pub fn classify_tool(tool_name: &str) -> Option<ToolFilter> {
-    // #6986: a read verb on a source file is an agent reading code, not gate
-    // output — no filter here can shorten it without damaging it.
-    if is_source_file_read(tool_name) {
+    // #13817: a file the agent asked to read comes back raw, whatever its path.
+    if is_file_read(tool_name) {
         return None;
     }
     let n = tool_name.to_ascii_lowercase();
@@ -134,9 +143,8 @@ pub fn classify_tool(tool_name: &str) -> Option<ToolFilter> {
     if n.contains("log") {
         return Some(ToolFilter::GitLog);
     }
-    if n.contains("read") || n.contains("cat") {
-        return Some(ToolFilter::FileRead);
-    }
+    // #13817: no `read`/`cat` substring branch; it dropped blank, `#` and `//`
+    // lines without a notice, also for names like `locate`.
     // #1957: grep/rg/find emit a flat match-or-path list; ls emits a flat
     // directory listing. Matched on the first whitespace token (not
     // `.contains()`, unlike the branches above) — see this function's doc.
@@ -169,8 +177,10 @@ pub fn classify_tool(tool_name: &str) -> Option<ToolFilter> {
 /// promises a filter branch is reached, not that bytes will drop.
 /// Note the RTK path is out of scope: `compress_tool_output_async` prefers
 /// the external `rtk` binary when installed, which can shrink names this
-/// returns `false` for. A hook gating on this under-wraps in that setup,
-/// which is the safe direction — see #6566.
+/// returns `false` for (`git status`). A hook gating on this under-wraps in
+/// that setup, which is the safe direction — see #6566. With `rtk` installed a
+/// name this returns `true` for but rtk has no named filter for (`ls`,
+/// `cargo clippy`) passes through raw (#13811).
 /// Test: `has_filter_for_true_for_covered_tools`,
 /// `has_filter_for_false_for_uncovered_tools`,
 /// `has_filter_for_agrees_with_classify_tool`.
@@ -192,7 +202,7 @@ pub fn has_filter_for(tool_name: &str) -> bool {
 /// A filter that consumed every byte returns the ORIGINAL instead (#6986):
 /// emitting nothing loses the caller's output with no way to tell that from
 /// a command that genuinely printed nothing. This is a backstop, not the
-/// fix — [`classify_tool`] keeps source reads away from the filters in the
+/// fix — [`classify_tool`] keeps file reads away from the filters in the
 /// first place.
 /// Test: `compress_tool_output_dispatch_test` plus per-filter tests;
 /// `dispatch_never_returns_empty_for_non_empty_input`.
@@ -207,20 +217,14 @@ pub fn compress_tool_output(tool_name: &str, output: &str) -> String {
         return output.to_string();
     }
     let compressed = match classify_tool(tool_name) {
-        None => output.to_string(),
+        // #13817: `classify_tool` never returns `FileRead`; raw if it ever does.
+        None | Some(ToolFilter::FileRead) => output.to_string(),
         Some(ToolFilter::TestRunner) => filter_test_runner(output),
         Some(ToolFilter::CargoCheck) => filter_cargo_check(output),
         Some(ToolFilter::GitDiff) => filter_git_diff(output),
         Some(ToolFilter::GitLog) => {
             if output.lines().count() > GIT_LOG_LINE_GATE {
                 filter_git_log(output)
-            } else {
-                output.to_string()
-            }
-        }
-        Some(ToolFilter::FileRead) => {
-            if output.lines().count() > FILE_READ_LINE_GATE {
-                filter_file_read(output)
             } else {
                 output.to_string()
             }
@@ -461,8 +465,9 @@ fn is_commit_header(line: &str) -> bool {
 
 /// Strip blank and comment-only lines from large file reads.
 ///
-/// Why: When the model loads a 500-line file, blanks and bare comments are
-/// often non-essential.
+/// Why: A caller that wants only the code lines of a text can ask for them. No
+/// tool output reaches this since #13817: it also drops Markdown headings and
+/// says nothing about it. Kept because it is public API.
 /// What: Drops lines that are blank, or trim-start with `//` or `#`. If the
 /// result is < 20 lines (over-filtered, perhaps an all-comment file), returns
 /// the original to avoid hiding too much.

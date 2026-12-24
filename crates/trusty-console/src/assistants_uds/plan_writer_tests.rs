@@ -301,3 +301,23 @@ async fn the_tailnet_owner_still_needs_an_origin_to_ask() {
         "a write needs the console's own Origin header"
     );
 }
+
+/// #14069: an owner project write on the tailnet from another login, or with
+/// no configured owner, is `403` even with the listener's own `Origin`, and
+/// `ta` never runs.
+#[tokio::test]
+async fn a_project_write_without_the_owner_is_403_on_the_tailnet() {
+    let path = "/api/console/assistants/settings/projects";
+    let body = json!({"action": "create", "title": "Trusty"}).to_string();
+    for (login, owner) in [(OTHER, Some(OWNER)), (OWNER, None)] {
+        let case = Case::new();
+        let base = spawn_tailnet(case.state(owner), Whois(Some(login))).await;
+        let status = send(&base, "PATCH", path, Some(body.as_str()), true).await;
+        assert_eq!(status, 403, "PATCH as {login}, owner {owner:?}");
+        assert!(
+            case.verbs().is_empty(),
+            "a refused write ran ta: {:?}",
+            case.verbs()
+        );
+    }
+}

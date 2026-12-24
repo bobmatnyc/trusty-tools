@@ -129,7 +129,8 @@ impl<'a> ArchitectGate<'a> {
 
     /// The user config, from the reader the identity check uses (#8939 Q2).
     pub(crate) fn config(&self) -> MpmConfig {
-        (self.config)()
+        // #13887: a disk read, off the text clock.
+        crate::commands::pm_guard_text_clock::outside(|| (self.config)())
     }
 
     /// Record the env-file call the #8939 exemption let through.
@@ -162,7 +163,12 @@ impl<'a> ArchitectGate<'a> {
     pub(crate) fn identity(&self) -> Result<(), NotArchitect> {
         *self
             .verdict
-            .get_or_init(|| architect_main_thread(self.payload, &self.env, &*self.config))
+            // #13887: launch records, processes and config: off the text clock.
+            .get_or_init(|| {
+                crate::commands::pm_guard_text_clock::outside(|| {
+                    architect_main_thread(self.payload, &self.env, &*self.config)
+                })
+            })
     }
 }
 
@@ -233,6 +239,8 @@ pub(crate) fn evaluate_floors(
     probes: &Probes<'_>,
     bypassed: bool,
 ) -> Option<FloorDeny> {
+    // #13887: the rule's text work counts on the deadline's text clock.
+    let _text = crate::commands::pm_guard_text_clock::stretch();
     let tool_name = payload.get("tool_name").and_then(Value::as_str)?;
     let command = (tool_name == "Bash").then(|| {
         payload

@@ -19,15 +19,26 @@ struct WorkspaceSettings: View {
     @State private var showingDevices = false
     #endif
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        #if os(macOS)
+        ZStack {
+            profile.opacity(showingDevices ? 0 : 1).allowsHitTesting(!showingDevices).accessibilityHidden(showingDevices)
+            if showingDevices { PairedDevicesView(api: store.api) { showingDevices = false } }
+        }
+        #else
+        profile
+        #endif
+    }
+
+    private var profile: some View {
         VStack(spacing: 0) {
-            WorkspaceHeader(title: "Settings", close: { leave(locking: false) }) { EmptyView() }
+            WorkspaceHeader(title: "Account settings", close: { leave(locking: false) }) { EmptyView() }
             Divider()
             Form {
                 ProfileSettings(api: store.api, dirty: $dirtyProfile, busy: $profileBusy)
-                Section("Sign-ins") {
+                Section("Chat service") {
                     if let service {
-                        LabeledContent("Trusty service", value: "Connected")
+                        LabeledContent("Assistant directory", value: "Available")
                         if let label = service.label, !label.isEmpty {
                             LabeledContent("Service build", value: label)
                         }
@@ -37,6 +48,8 @@ struct WorkspaceSettings: View {
                     } else {
                         ProgressView("Checking connection…")
                     }
+                }
+                Section("Sign-ins") {
                     if let activeAssistant {
                         let options = Set(store.assistants + [activeAssistant]).sorted()
                         Picker("Assistant", selection: Binding(get: { activeAssistant }, set: { chosenAssistant = $0 })) {
@@ -44,18 +57,17 @@ struct WorkspaceSettings: View {
                         }
                         AssistantSignIns(api: store.api, assistant: activeAssistant).id(activeAssistant)
                     }
+                }
+                Section("Devices and security") {
                     #if os(macOS)
-                    Button("Paired devices…") { showingDevices = true }
+                    Button("Paired devices") { showingDevices = true }
                     #endif
                     if lock != nil {
                         Button("Lock session", systemImage: "lock") { leave(locking: true) }
                             .disabled(profileBusy)
                     }
                 }
-                Section("Keys") {
-                    Text("The connected service doesn’t provide access to Trusty Secrets.")
-                        .foregroundStyle(Foundry.secondary)
-                }
+
             }
             .formStyle(.grouped).scrollContentBackground(.hidden)
         }
@@ -71,15 +83,12 @@ struct WorkspaceSettings: View {
                 if !Task.isCancelled { problem = error.localizedDescription }
             }
         }
-        #if os(macOS)
-        .sheet(isPresented: $showingDevices) { PairedDevicesView(api: store.api) }
-        #endif
-        .confirmationDialog("Discard profile edits?", isPresented: $discard) {
+        .workspaceDecision("Discard profile edits?", active: discard) {
             Button("Discard", role: .destructive) {
                 close()
                 if lockAfterClosing { lock?() }
             }
-            Button("Keep editing", role: .cancel) {}
+            Button("Keep editing") { discard = false }
         }
     }
 
@@ -129,6 +138,13 @@ private struct ProfileSettings: View {
                         if dirty { confirmReload = true } else { revision += 1 }
                     }
                     if saved { Text("Saved").foregroundStyle(.secondary) }
+                }.buttonStyle(.borderless)
+                if confirmReload {
+                    Text("Discard edits and reload the profile?")
+                    HStack {
+                        Button("Keep editing") { confirmReload = false }
+                        Button("Discard and reload", role: .destructive) { confirmReload = false; revision += 1 }
+                    }.buttonStyle(.borderless)
                 }
             } else if problem == nil {
                 ProgressView("Loading profile…")
@@ -141,6 +157,7 @@ private struct ProfileSettings: View {
         .disabled(busy || loading)
         .task(id: revision) {
             loading = true
+            problem = nil
             defer { loading = false }
             do {
                 let result = try await api.readProfile()
@@ -148,10 +165,7 @@ private struct ProfileSettings: View {
                 replace(with: result)
             } catch { if !Task.isCancelled { problem = error.localizedDescription } }
         }
-        .confirmationDialog("Discard edits and reload the profile?", isPresented: $confirmReload) {
-            Button("Discard and reload", role: .destructive) { revision += 1 }
-            Button("Keep editing", role: .cancel) {}
-        }
+
     }
 
     private func replace(with result: TAProfile) {
@@ -173,7 +187,7 @@ private struct ProfileSettings: View {
     }
 }
 
-private struct AssistantSignIns: View {
+struct AssistantSignIns: View {
     let api: ChatAPI
     let assistant: String
     @State private var accounts: [TASignIns.Account]?
@@ -203,6 +217,7 @@ private struct AssistantSignIns: View {
         }
         .task(id: revision) {
             do {
+                problem = nil
                 let result = try await api.signIns(assistant)
                 try Task.checkCancellation()
                 accounts = result.accounts
@@ -259,9 +274,10 @@ struct AssistantProjectEditor: View {
                             if dirty { confirmReloadRoot = true }
                             else { Task { await loadRoot() } }
                         }
-                        .confirmationDialog("Discard the edited path and reload?", isPresented: $confirmReloadRoot) {
-                            Button("Discard and reload", role: .destructive) { Task { await loadRoot() } }
-                            Button("Keep editing", role: .cancel) {}
+                        if confirmReloadRoot {
+                            Text("Discard the edited path and reload?")
+                            Button("Discard and reload", role: .destructive) { confirmReloadRoot = false; Task { await loadRoot() } }
+                            Button("Keep editing") { confirmReloadRoot = false }
                         }
                     }
                 }
@@ -304,10 +320,9 @@ struct AssistantProjectEditor: View {
         #if os(macOS)
         .frame(minWidth: 480, minHeight: 440)
         #endif
-        .interactiveDismissDisabled(dirty || saving)
-        .confirmationDialog("Discard the edited folder path?", isPresented: $confirmClose) {
+        .workspaceDecision("Discard the edited folder path?", active: confirmClose) {
             Button("Discard", role: .destructive, action: close)
-            Button("Keep editing", role: .cancel) {}
+            Button("Keep editing") { confirmClose = false }
         }
         .task { await loadRoot() }
         .task(id: revision) { await loadIndexes() }

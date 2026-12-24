@@ -24,7 +24,8 @@ use futures_util::stream::{self, StreamExt};
 use tracing::{debug, warn};
 
 use crate::{
-    llm::{LlmProvider, LlmRequest},
+    config::ReviewerOutputCaps,
+    llm::{LlmProvider, LlmRequest, reasoning::ReasoningSetting},
     models::Verdict,
     pipeline::{
         letter_grade::grade_floor,  // #9310 ruling 50: a chunk's grade floor
@@ -68,8 +69,11 @@ pub struct MapContext<'a> {
     pub voice_config: &'a VoiceConfig,
     /// Whether coverage-gating prompt language is enabled.
     pub coverage_enabled: bool,
-    /// `[models.reviewer].max_tokens` when set (#13226).
-    pub reviewer_max_tokens: Option<u32>,
+    /// Configured reviewer output caps (#13226, #13849).
+    pub reviewer_caps: &'a ReviewerOutputCaps,
+    /// The reviewer's checked reasoning setting (#13849), sent on every
+    /// per-file call and on synthesis; `None` sends none.
+    pub reasoning: Option<ReasoningSetting>,
 }
 
 /// Review every `MapUnit` and return one `MapOutcome` per unit.
@@ -240,7 +244,7 @@ fn plan_unit(unit: &MapUnit, ctx: &MapContext<'_>, extra_sections: &str) -> MapT
                     hunk_oversized: true,
                 });
             }
-            let req = build_review_prompt_with_sections(
+            let mut req = build_review_prompt_with_sections(
                 ctx.prompts,
                 ctx.owner,
                 ctx.repo,
@@ -251,9 +255,10 @@ fn plan_unit(unit: &MapUnit, ctx: &MapContext<'_>, extra_sections: &str) -> MapT
                 ctx.reviewer_model,
                 ctx.voice_config,
                 ctx.coverage_enabled,
-                extra_sections,          // #9197
-                ctx.reviewer_max_tokens, // #13226
+                extra_sections,    // #9197
+                ctx.reviewer_caps, // #13226, #13849
             );
+            req.reasoning = ctx.reasoning; // #13849
             MapTask::Call {
                 file: unit.file.clone(),
                 req: Box::new(req),
@@ -319,11 +324,7 @@ async fn run_task(task: MapTask, llm: &Arc<dyn LlmProvider>) -> GradedChunk {
                 // Capture this chunk's token/cost telemetry so the reduce stage
                 // can sum it into the aggregate the shallow-review heuristic
                 // reads (#1885) — the unified path gets these off its single call.
-                tokens: TokenUsage {
-                    input_tokens: resp.input_tokens,
-                    output_tokens: resp.output_tokens,
-                    cost_usd: resp.cost_usd,
-                },
+                tokens: TokenUsage::of_response(&resp),
             };
             GradedChunk {
                 outcome,

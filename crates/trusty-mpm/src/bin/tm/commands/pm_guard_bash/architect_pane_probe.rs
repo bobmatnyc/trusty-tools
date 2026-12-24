@@ -122,14 +122,20 @@ impl LivePanes {
                 ));
             }
             // #12689: the bounded runner now takes the binary.
-            let bin = trusty_mpm::core::tmux::resolve_tmux_binary_or_bare();
-            trusty_mpm::core::tmux::run_tmux_argv_bounded(&bin, argv, budget)
+            // #13887: a process read, off the text clock.
+            crate::commands::pm_guard_text_clock::outside(|| {
+                let bin = trusty_mpm::core::tmux::resolve_tmux_binary_or_bare();
+                trusty_mpm::core::tmux::run_tmux_argv_bounded(&bin, argv, budget)
+            })
         })
     }
 
     fn lineage(&self) -> &Result<Vec<u32>, String> {
         self.lineage.get_or_init(|| match &self.root {
-            Some(root) => live_architect_lineage(root),
+            // #13887: launch records and processes, off the text clock.
+            Some(root) => {
+                crate::commands::pm_guard_text_clock::outside(|| live_architect_lineage(root))
+            }
             None => Err("no home directory".into()),
         })
     }
@@ -137,7 +143,10 @@ impl LivePanes {
     fn marks(&self) -> &Result<ArchitectMarks, String> {
         self.marks.get_or_init(|| {
             architect_marks(self.lineage(), || match &self.root {
-                Some(root) => recorded_session_names(root),
+                // #13887: a disk read, off the text clock.
+                Some(root) => {
+                    crate::commands::pm_guard_text_clock::outside(|| recorded_session_names(root))
+                }
                 None => Err("no home directory".into()),
             })
         })

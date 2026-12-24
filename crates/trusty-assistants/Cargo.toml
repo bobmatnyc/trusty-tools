@@ -17,6 +17,8 @@ include = [
     # #8787: `build.rs` `include!`s this, so a published crate without it
     # would not build at all.
     "build_git_paths.rs",
+    # #11733: `build.rs` `include!`s this too.
+    "build_provenance.rs",
     "Cargo.toml",
     "README.md",
     "LICENSE",
@@ -41,7 +43,7 @@ trusty-mcp = { workspace = true, features = ["config"] }  # JSON-RPC / MCP primi
 # #10662: `memory::embed` imports `embedder::retry_transient_init`, first in
 # trusty-common 0.67.5. The workspace entry admits `^0.67`, so this crate states
 # its own floor, as trusty-memory does. The dev-dependency below matches it.
-trusty-common = { path = "../trusty-common", version = "0.71.0", features = ["credentials", "stdio-mcp-client", "config-cli", "uds", "memory-rpc", "redb-open", "log-drain", "presence-local", "daemon-token"] }  # `redb-open` (#5063): named explicitly, because `memory::redb_recovery` uses it directly. `log-drain` (#6537): the `[log_drain]` config section `crate::log_drain` resolves. `config-cli` (#2405): the shared `config` credential verbs. `presence-local` (#13004): the Touch ID / password check `ta approve --yes` runs; it adds no crate on Linux. `daemon-token` (#13159): `console_token::load_from_path`, the owner-token file reader `ta tui` shares with trusty-console.
+trusty-common = { path = "../trusty-common", version = "0.71.3", features = ["credentials", "stdio-mcp-client", "config-cli", "uds", "memory-rpc", "redb-open", "log-drain", "presence-local", "daemon-token"] }  # `redb-open` (#5063): named explicitly, because `memory::redb_recovery` uses it directly. `log-drain` (#6537): the `[log_drain]` config section `crate::log_drain` resolves. `config-cli` (#2405): the shared `config` credential verbs. `presence-local` (#13004): the Touch ID / password check `ta approve --yes` runs; it adds no crate on Linux. `daemon-token` (#13159): `console_token::load_from_path`, the owner-token file reader `ta tui` shares with trusty-console.
 # Why (issue #226): trusty-agents only links `trusty_memory::MemoryMcpService` for
 #      in-process `rpc.discover` merging; it does not need the axum HTTP/SSE
 #      surface. Setting
@@ -98,6 +100,8 @@ fs4 = "1.0"
 regex = "1"
 dirs = "5"
 sha2 = "0.10"
+# #13772: decodes a Gmail message body for the code facts source.
+base64 = { workspace = true }
 # #13004: HMAC-SHA256 seal of the approval proof; the workspace pin trusty-mpm uses.
 hmac = { workspace = true }
 tempfile = "3"
@@ -169,11 +173,10 @@ path = "src/bin/tagent.rs"
 tokio = { version = "1", features = ["full", "test-util"] }
 serial_test = { workspace = true }
 # #11632: test-only since the HTTP API was cut. `axum` serves the throwaway
-# Slack/Telegram API stubs the channel adapter tests post to; `base64` and
-# `tokio-tungstenite` are read only by tests (`tests/slack_wss_crypto_provider.rs`
+# Slack/Telegram API stubs the channel adapter tests post to; `tokio-tungstenite`
+# is read only by tests (`tests/slack_wss_crypto_provider.rs`
 # drives the WSS handshake against `tls::install_crypto_provider`).
 axum = { workspace = true }
-base64 = "0.22"
 tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
 # #9123: the shared credential test sandbox. Dev-only because it mutates the
 # process environment; it must never reach a normal build.

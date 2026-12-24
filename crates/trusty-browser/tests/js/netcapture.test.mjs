@@ -516,12 +516,64 @@ test("an unexpected exception in a read op names worker_exception and its site, 
   const w = worker({reject:(target, method) => method === "Target.setAutoAttach" && !target.sessionId});
   const reply = await w.capture({});
   const text = JSON.stringify(reply);
+  // #14034: the reply names the exception's class as a token, never its message.
   assert.deepEqual(reply, {id:"c1", ok:false, error:"BrowserDisconnected", tab:7, reason:"worker_exception",
-    site:"netcapture.auto_attach"}, text);
+    site:"netcapture.auto_attach", exception:"error"}, text);
   assert.ok(!text.includes("secret.example.test") && !text.includes(CANARY), text);
   // Any other read op's unexpected exception names the op; Chrome's text, which can carry a URL, never goes out.
   const other = plain(w.cmds.failure({id:"r1", op:"page_read"}, new Error(`no frame at https://x.test/${CANARY}`)));
-  assert.deepEqual(other, {id:"r1", ok:false, error:"BrowserDisconnected", reason:"worker_exception", site:"page_read"});
+  assert.deepEqual(other, {id:"r1", ok:false, error:"BrowserDisconnected", reason:"worker_exception", site:"page_read",
+    exception:"error"});
+});
+
+// #14034: a worker_exception reply carries the exception class (a short token from a fixed list), never its
+//   message, stack or any page data. Failed before the fix: no `exception` field.
+test("a worker_exception reply names the exception class only", async () => {
+  const w = worker({invalid:(target, method) => method === "Target.setAutoAttach" && !target.sessionId});
+  const reply = await w.capture({});
+  assert.equal(reply.site, "netcapture.auto_attach", JSON.stringify(reply));
+  assert.equal(reply.exception, "type_error", JSON.stringify(reply));
+  const read = err => plain(w.cmds.failure({id:"r1", op:"page_read"}, err)).exception;
+  assert.equal(read(new RangeError(`at https://x.test/${CANARY}`)), "range_error");
+  // A thrown non-Error, or an error whose name is not a standard class, is "other".
+  assert.equal(read(`https://x.test/${CANARY}`), "other");
+  assert.equal(read(Object.assign(new Error("x"), {name:`https://x.test/${CANARY}`})), "other");
+});
+
+// #14034: a request url_filter rejects, or one over the entry cap, is stored as null; `until:"idle"` (the default)
+//   read `!e.done` on it and the capture failed as worker_exception at netcapture.record. Failed before the fix.
+test("an idle capture with a request the url_filter rejects reaches idle and ends ok", async () => {
+  const events = fire => {
+    fire({tabId:7}, "Network.requestWillBeSent", {requestId:"k1", timestamp:10, type:"XHR",
+      request:{url:"https://api.example.test/v1/plan", method:"GET", headers:{}}});
+    fire({tabId:7}, "Network.requestWillBeSent", {requestId:"f1", timestamp:10.1, type:"Image",
+      request:{url:"https://cdn.example.test/logo.png", method:"GET", headers:{}}});
+    fire({tabId:7}, "Network.loadingFinished", {requestId:"k1", timestamp:10.2, encodedDataLength:10});
+    fire({tabId:7}, "Network.loadingFinished", {requestId:"f1", timestamp:10.3, encodedDataLength:10});
+  };
+  const w = worker({events});
+  const started = Date.now();
+  const reply = await w.capture({until:"idle", url_filter:"/v1/", window_ms:5000});
+  assert.equal(reply.ok, true, JSON.stringify(reply));
+  assert.equal(reply.result.entries, 1);
+  assert.ok(Date.now() - started < 4000, "the capture ran to its window instead of ending at idle");
+  assert.deepEqual((await drain(w, reply.result)).map(e => e.url), ["https://api.example.test/v1/plan"]);
+});
+
+test("an idle capture past the entry cap reaches idle and ends ok", async () => {
+  const many = fire => {
+    for (let i = 0; i < 2001; i++) {
+      fire({tabId:7}, "Network.requestWillBeSent", {requestId:`m${i}`, timestamp:10, type:"XHR",
+        request:{url:`https://api.example.test/v1/m/${i}`, method:"GET", headers:{}}});
+      fire({tabId:7}, "Network.loadingFinished", {requestId:`m${i}`, timestamp:10.1, encodedDataLength:1});
+    }
+  };
+  const w = worker({events:many});
+  const reply = await w.capture({until:"idle", window_ms:5000});
+  assert.equal(reply.ok, true, JSON.stringify(reply));
+  assert.equal(reply.result.entries, 2000);
+  assert.equal(reply.result.truncated, true);
+  await w.ctx.TrustyNetCapture.cancelAll(); // frees the unfetched buffer and its timer
 });
 
 test("a teardown command Chrome throws on synchronously still ends the tab's turn and removes the listeners", async () => {

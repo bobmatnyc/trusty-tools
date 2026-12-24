@@ -109,6 +109,16 @@ pub(super) async fn run_mapreduce_branch(
         );
     }
 
+    // #13849: an invalid reasoning setting fails the review before any call.
+    let reasoning = match super::reasoning::map_reduce_reasoning(config, &input.reviewer_model) {
+        Ok(setting) => setting,
+        Err(e) => {
+            warn!("map-reduce branch: {e} — failing CLOSED to UNKNOWN (#13849)");
+            result.verdict = crate::models::Verdict::Unknown;
+            result.error = Some(e.to_string());
+            return abort_dry(result, config, input, deps, DedupClaim::Held).await;
+        }
+    };
     let ctx = MapContext {
         prompts: &run.prompts, // #9015
         owner: &result.owner,
@@ -119,7 +129,8 @@ pub(super) async fn run_mapreduce_branch(
         reviewer_model: &input.reviewer_model,
         voice_config: &run.voice_config,
         coverage_enabled: config.coverage.enabled,
-        reviewer_max_tokens: config.role_models.reviewer_max_tokens_configured, // #13226
+        reviewer_caps: &config.role_models.reviewer_output_caps, // #13226, #13849
+        reasoning,
     };
 
     info!(
@@ -216,7 +227,10 @@ pub(super) async fn run_mapreduce_branch(
     result.model = input.reviewer_model.clone();
     result.input_tokens = reduced.tokens.input_tokens;
     result.output_tokens = reduced.tokens.output_tokens;
-    result.cost_estimate_usd = reduced.tokens.cost_usd;
+    result.cache_read_input_tokens = reduced.tokens.cache_read_input_tokens;
+    result.cache_write_input_tokens = reduced.tokens.cache_write_input_tokens;
+    // #13849: one unpriced call makes the whole aggregate unpriced.
+    result.set_cost_estimate(reduced.tokens.cost_usd);
 
     // Narrative body: use the synthesis prose summary when available (#1663);
     // fall back to the deterministic stats string when synthesis is disabled.
@@ -600,7 +614,7 @@ fn apply_shallow_review_flag(result: &mut ReviewResult, filtered_byte_size: usiz
         verdict = %result.verdict,
         diff_len = filtered_byte_size,
         output_tokens = result.output_tokens,
-        cost_usd = result.cost_estimate_usd,
+        cost_usd = ?result.cost_estimate_usd,
         "flagged shallow clean review on map-reduce path — zero findings with \
          implausibly low aggregate token spend for this diff size (#1885); grade capped at B-"
     );
