@@ -1,0 +1,13 @@
+# Steps of fixtures/instructions/gen_goldens.py that tests/instructions_parity.rs does not compare with Python.
+unknown-channel: the refusal is newer than goldens.json
+unknown-role: the refusal is newer than goldens.json
+compaction-summary: the refusal is newer than goldens.json
+missing-title: the step is newer than goldens.json
+six-tags: the step is newer than goldens.json
+refused-kind: the step is newer than goldens.json
+blank-quote: the step is newer than goldens.json
+amend-ended-record: the step is newer than goldens.json
+amend-without-source: the step is newer than goldens.json
+correction-without-text: the step is newer than goldens.json
+dispose-shell-transcript: the step is newer than goldens.json
+missing-sources-text: goldens.json holds the old refusal text; the port is checked against a text copied from the script
