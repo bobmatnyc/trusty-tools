@@ -35,13 +35,23 @@ One tick every 15 minutes (`StartInterval 900`, `RunAtLoad false`). Every routin
 - **R2b**, once a day at any hour, behind the busy gate: `scripts/drift_test_mem_search.py --lanes search` against `testdata/drift/mem-search/baseline.json`. Read-only. Limit 900 s. `alert` when a search lane has recall@10 under 0.70 or more than 10% degraded answers; other findings are `warn`.
 - **R3**, 14 days after its last start, behind the busy gate: `scripts/drift_test_mem_search.py --dream`. It writes and then deletes `drift-*-test-*` palaces on the live trusty-memory daemon. Limit 3600 s. With no start stamp, R3 is due at the first idle tick.
 
-Before R2, once a day, the timer updates its checkout (limit 600 s): `git fetch`, a new sparse worktree of `origin/main` (root files, `scripts/`, `testdata/`) under `timer-checkouts/`, then one rename of the file `timer-checkouts/current`. An update killed at any moment leaves the old checkout or the new one in use. The next update removes a half-built one and clean old ones. A checkout with local changes gives `timer-checkout alert` and is never changed or removed; remove it with `git worktree remove` after a look at its changes. R2, R2b and R3 take their scripts and test data from the checkout in use, never from the main checkout. Without one they write `failed` and run nothing.
+Before R2, once a day, the timer updates its checkout (limit 600 s): `git fetch`, a new sparse worktree of `origin/main` (root files, `scripts/`, `testdata/`) under `timer-checkouts/`, then one rename of the file `timer-checkouts/current`. An update killed at any moment leaves the old checkout or the new one in use. The next update removes a half-built one and clean old ones. A checkout with local changes gives `timer-checkout alert` (`failed` when the update failed too, which does not count as a result) and is never changed or removed; remove it with `git worktree remove` after a look at its changes. R2, R2b and R3 take their scripts and test data from the checkout in use, never from the main checkout. Without one they write `failed` and run nothing.
 
 ## Overdue results and alerts
 
 `status.json` holds `stale-results`: `alert` when the newest result (`ok`, `warn` or `alert`) of `health-checks` or `proc-mem` is older than 60 minutes, or that of a daily run (`sampler-memory`, `sampler-search`, `drift-daily`, `timer-checkout`) older than 36 hours.
 
 One line goes to the Architect inbox per change of state (`trusty-architect-inbox notify`, kind `blocker` when something goes bad, `fyi` when it recovers), never per tick. Sources: the health checks, an overdue result, drift recall or degraded answers past the limit, a dirty checkout, and health checks that are missing or fail. All go through `timer-state/health/alerts-due.jsonl`. A failed send stays due for the next tick. After a kill between a send and its record, the next run looks for the alert's id in the inbox file and sends again only if it is not there. `alert-delivery` in `status.json` is `failed` when a send fails or the command or the inbox location is missing.
+
+## Health checks
+
+`scripts/perf_health_data.json` lists every call, check and limit, and what is not checked and why. The calls go to the daemon sockets. No trusty CLI is run, because the CLI starts a daemon that is down; a stopped daemon is reported as `unreachable`.
+
+- **The checks query one Search index (`trusty-tools-4e2cf878`) every 15 minutes, so that index never becomes idle.** Anything the daemon does for an idle index does not happen to this one, and its memory is part of every Search footprint recorded here.
+- Each degraded flag of Search is its own check (`search.flag.*`), so a lasting one does not hide a new one. `results_may_be_stale` is not checked: it is true after every pull until the next reindex or reconcile.
+- `search.freshness` compares the corpus file's time (`meta.last_indexed` of a query) with the newest commit of the main checkout that touches `crates/*/src/*.rs`. A file-watcher update moves that time, and so does a daemon start, so a stale index can look fresh for 24 h after a start.
+- `search.chunks` stays bad until the count is back within 10% of the count before the loss. After a deliberate removal, accept the new count between two ticks: delete `search.chunks` from `series` and from `checks` in `timer-state/health/state.json`.
+- The memory counts are recorded as `warn` and never send an alert.
 
 ## Busy gate (R2b and R3)
 
@@ -76,7 +86,8 @@ R3 also appends to `~/.trusty-tools/drift/mem-search/runs.jsonl`.
 ## Install and upgrade
 
 1. Create the timer worktree once, from the main checkout: `git worktree add --detach .trusty-mpm/perf/timer-checkout origin/main`.
-2. From a clean checkout at the commit to install (the main checkout or any worktree), run:
+2. Tell the timer where the Architect inbox is: write that directory's absolute path as the only line of `.trusty-mpm/perf/architect-inbox-dir` (not committed). Without it no alert can be delivered, so the installer refuses: it prints an error, exits 1 and changes nothing.
+3. From a clean checkout at the commit to install (the main checkout or any worktree), run:
 
    ```bash
    scripts/perf_timer_install.sh --plist-out "$TMPDIR/com.trusty.perf-monitoring.plist"
@@ -84,12 +95,11 @@ R3 also appends to `~/.trusty-tools/drift/mem-search/runs.jsonl`.
    ```
 
    The script copies the timer files from that commit into `<main checkout>/.trusty-mpm/perf/timer-bin` (a temp dir, then a rename; the old copy becomes `timer-bin.prev`), records the sha in `SOURCE_COMMIT`, and renders the plist (`__REPO__` = main checkout, `__BIN__` = install dir). `--repo` and `--dest` override both. It never runs `launchctl` and never writes `~/Library/LaunchAgents`; it prints those steps.
-3. Tell the timer where the Architect inbox is: write that directory's absolute path as the only line of `.trusty-mpm/perf/architect-inbox-dir` (not committed). Without it every tick writes `alert-delivery failed`.
 4. Optional: to delay the first R3 by 14 days, write `date +%s` to `.trusty-mpm/perf/timer-state/r3-last`.
 5. Operator: copy the rendered plist to `~/Library/LaunchAgents/` and run the printed `launchctl bootout` and `launchctl bootstrap gui/$(id -u) ...` commands.
 6. Verify: `launchctl print gui/$(id -u)/com.trusty.perf-monitoring` shows `run interval = 900`. After the first tick, `timer.log` holds an R1 line and `status.json` is updated.
 
-An upgrade is step 2 alone: the next tick runs the new copy. Re-bootstrap only when the plist changed.
+An upgrade is step 3 alone: the next tick runs the new copy. If the timer checkout has no health script yet, the first tick writes `health-checks skipped`, sends no alert and updates the checkout. A script still missing on the next tick is an alert. Re-bootstrap only when the plist changed.
 
 ## Rollback
 

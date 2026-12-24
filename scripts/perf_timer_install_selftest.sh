@@ -11,6 +11,7 @@
 #   dispatcher runs --dry-run-r3 against a temp PERF_DIR with a stub and a
 #   recording status writer; the rendered plist runs the install copy, sets
 #   PERF_REPO_ROOT and has no placeholder left (plutil -lint when present); a
+#   install without an inbox location is refused and changes nothing; a
 #   reinstall ignores an uncommitted edit and keeps the previous copy.
 #   Nothing is installed outside the temp dir and launchctl is never run.
 # Test: this IS the test. Run `./scripts/perf_timer_install_selftest.sh`.
@@ -49,6 +50,19 @@ gitq init -q "$src"
 gitq -C "$src" add -A
 gitq -C "$src" commit -q -m seed
 sha="$(git -C "$src" rev-parse HEAD)"
+
+# #14231: with no usable inbox location no alert can be sent, so nothing is installed.
+inbox_file="$main/.trusty-mpm/perf/architect-inbox-dir"
+mkdir -p "$(dirname "$inbox_file")" "$work/inbox"
+for bad in "" "$work/no-such-dir" relative; do
+	[ -z "$bad" ] || printf '%s\n' "$bad" >"$inbox_file"
+	out="$("$src/scripts/perf_timer_install.sh" --repo "$main" --dest "$dest" --plist-out "$work/out.plist" 2>&1)"
+	check "no inbox (${bad##*/}): exits 1" test "$?" -eq 1
+	check "no inbox (${bad##*/}): names the file to write" grep -qF "$inbox_file" <<<"$out"
+	check "no inbox (${bad##*/}): nothing is installed or rendered" test ! -e "$dest" -a ! -e "$work/out.plist"
+	rm -rf "$dest" "$work/out.plist"
+done
+printf '%s\n' "$work/inbox" >"$inbox_file"
 
 out="$("$src/scripts/perf_timer_install.sh" --repo "$main" --dest "$dest" --plist-out "$work/out.plist" 2>&1)"
 check "install: exits 0" test "$?" -eq 0
