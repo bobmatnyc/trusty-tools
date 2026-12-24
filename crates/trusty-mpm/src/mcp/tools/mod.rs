@@ -37,6 +37,8 @@ pub mod architect_dashboard;
 pub mod disk;
 pub mod project;
 pub mod proxy;
+// #11038: `savings_trend`, the console's compression savings per day.
+pub mod savings;
 // #7522: `secrets_get_ref`, a client of the trusty-secrets socket.
 pub mod secrets;
 pub mod session;
@@ -48,15 +50,15 @@ pub mod session_context;
 /// Why: tests, the daemon's startup log, and the loopback-`/rpc` audit all want
 /// the authoritative list without re-parsing the JSON schema. Keeping it exact
 /// resolves the #1221 review nit about ambiguous existing-vs-new counts.
-/// What: a static slice of the forty-two tool names — the nine core/bug tools,
+/// What: a static slice of the forty-three tool names — the nine core/bug tools,
 /// the thirteen session-lifecycle tools (#10991 adds `session_archive`), the
 /// five console-facing tools, the five
 /// project-registry + NL-resolver tools (#1519 WI-2, #1517 WI-5, #10988), the four
 /// session-manager proxy tools (#2550), the Disk survey (#6927), and
 /// `secrets_get_ref` (#7522), `ask_owner` (#9856), `sessions_chat` (#9979)
-/// `dbatg` (#9758) and `architect_dashboard` (#10063).
+/// `dbatg` (#9758), `architect_dashboard` (#10063) and `savings_trend` (#11038).
 /// Test: `catalog_names_match_constant`.
-pub const TOOL_CATALOG: [&str; 42] = [
+pub const TOOL_CATALOG: [&str; 43] = [
     // ── 9 pre-existing tools (core.rs) ───────────────────────────────────────
     "session_list",
     "session_status",
@@ -117,6 +119,8 @@ pub const TOOL_CATALOG: [&str; 42] = [
     "dbatg",
     // ── 1 dashboard tool (#10063, mirrors `mpm.architect.dashboard.*`) ──────
     "architect_dashboard",
+    // ── 1 savings tool (#11038) ─────────────────────────────────────────────
+    "savings_trend",
 ];
 
 /// Build the MCP tool descriptor list returned by `tools/list`.
@@ -150,6 +154,7 @@ pub fn tool_catalog() -> Vec<Value> {
     tools.extend(chat::chat_tools());
     tools.extend(dbatg::dbatg_tools());
     tools.extend(architect_dashboard::architect_dashboard_tools());
+    tools.extend(savings::savings_tools()); // #11038
     tools
 }
 

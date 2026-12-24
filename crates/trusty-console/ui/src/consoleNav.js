@@ -27,6 +27,9 @@ const CONFIG = 'config';
 /** #6929: the Disk view has no service of its own either — same arrangement. */
 const DISK = 'disk';
 
+/** #11038: the Savings view has no service row; `/?view=savings` opens it too. */
+const SAVINGS = 'savings';
+
 /** Every view the panel renders, keyed by the id `App.svelte` holds in state. */
 export const VIEW_LABELS = {
   [OVERVIEW]: 'Overview',
@@ -37,10 +40,20 @@ export const VIEW_LABELS = {
   sessions: 'MPM Sessions', // #6370: UI label only — the id stays 'sessions'
   console: 'Console', // #6908: the console's own details pane
   [DISK]: 'Disk', // #6929: projects and worktrees by size and staleness
+  [SAVINGS]: 'Savings', // #11038: tool-output compression, 14 days
   [CONFIG]: 'Config',
 };
 
 /** What the breadcrumb calls `view`; an unknown id reads as the Overview. */
 export function viewLabel(view) {
   return VIEW_LABELS[view] ?? VIEW_LABELS[OVERVIEW];
+}
+
+/**
+ * The view an address such as `/?view=savings` opens (#11038); the Overview
+ * for a missing or unknown one.
+ */
+export function viewFromSearch(search) {
+  const view = new URLSearchParams(search).get('view');
+  return view !== null && Object.hasOwn(VIEW_LABELS, view) ? view : OVERVIEW;
 }

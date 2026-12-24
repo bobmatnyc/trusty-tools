@@ -187,18 +187,24 @@ pub struct StatusReport {
 }
 
 /// A savings row read leniently: every field an old row may lack defaults.
+///
+/// #11038: the trend aggregate (`savings_trend`) reads rows through it too.
 #[derive(Debug, Deserialize)]
-struct LedgerRow {
+pub(crate) struct LedgerRow {
     #[serde(default)]
-    ts: String,
+    pub(crate) ts: String,
     #[serde(default)]
     session_id: String,
     #[serde(default)]
-    technique: String,
+    pub(crate) technique: String,
+    /// #11038: which product wrote the row; rows before #11034 have none.
     #[serde(default)]
-    tokens_saved: i64,
+    pub(crate) surface: Option<String>,
+    /// #11038: `None` when the row does not say, by absence or `null`.
     #[serde(default)]
-    tokens_before: u64,
+    tokens_saved: Option<i64>,
+    #[serde(default)]
+    pub(crate) tokens_before: u64,
     #[serde(default)]
     tool_type: Option<String>,
     /// #10973: the subagent's name, or `main`; set by `tm compress` since #11034.
@@ -206,6 +212,16 @@ struct LedgerRow {
     agent: Option<String>,
     #[serde(default)]
     cost_unknown: bool,
+}
+
+impl LedgerRow {
+    /// Tokens the row saved; `None` is unknown (#11038). A negative figure
+    /// counts as 0.
+    ///
+    /// Test: `unknown_savings_are_null_with_a_count`.
+    pub(crate) fn saved(&self) -> Option<u64> {
+        self.tokens_saved.map(|n| u64::try_from(n).unwrap_or(0))
+    }
 }
 
 /// The file's text, empty when it does not exist; any other failure goes to
@@ -222,7 +238,7 @@ fn read_ledger(path: &Path, errors: &mut Vec<String>) -> String {
 }
 
 /// The `days` newest UTC dates ending at `today`, newest first.
-fn window(today: NaiveDate, days: u32) -> Vec<String> {
+pub(crate) fn window(today: NaiveDate, days: u32) -> Vec<String> {
     (0..days.max(1))
         .filter_map(|i| today.checked_sub_days(chrono::Days::new(u64::from(i))))
         .map(|d| d.format("%Y-%m-%d").to_string())
@@ -352,8 +368,8 @@ pub fn fold_status(root: &Path, by: GroupBy, days: u32, today: NaiveDate) -> Sta
         }
         reports[i].cost_unknown_rows += u64::from(row.cost_unknown); // #11034
         let g = reports[i].groups.entry(ledger_group(by, &row)).or_default();
-        let saved = u64::try_from(row.tokens_saved).unwrap_or(0);
-        g.add_ledger(1, row.tokens_before, saved);
+        // #11038: a `null` figure no longer drops the whole row.
+        g.add_ledger(1, row.tokens_before, row.saved().unwrap_or(0));
         g.session_ids.insert(row.session_id.clone());
         compress_sessions[i].insert(row.session_id);
     }

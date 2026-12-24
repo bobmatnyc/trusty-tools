@@ -251,6 +251,11 @@ impl OrchestratorBackend for MockBackend {
         Ok(json!({ "reply": "ok", "turn": turn }))
     }
 
+    // #11038: echoed, so the dispatch test sees the parsed `days`.
+    async fn savings_trend(&self, days: u32) -> Result<Value, String> {
+        Ok(json!({ "days": days }))
+    }
+
     // ── #6927: the Disk dashboard's survey ───────────────────────────────────
     async fn disk_survey(
         &self,
