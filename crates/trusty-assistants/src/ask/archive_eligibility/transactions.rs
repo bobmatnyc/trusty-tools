@@ -74,6 +74,9 @@ const STEMS: &[&str] = &[
     "installment",
     "instalment",
     "donat",
+    "ereceipt",
+    "einvoic",
+    "ebill",
 ];
 
 /// Transaction words matched whole, with or without a plural `s`.
@@ -172,9 +175,9 @@ fn folded(text: &str) -> String {
     out
 }
 
-/// Whether `c` is a letter or digit.
+/// Whether `c` is a letter. A digit ends a word, so `usd40` names `usd` (#13772).
 fn wordy(c: Option<char>) -> bool {
-    c.is_some_and(char::is_alphanumeric)
+    c.is_some_and(char::is_alphabetic)
 }
 
 /// Whether `phrase`, or it with a plural `s`, stands in `text` as whole words.

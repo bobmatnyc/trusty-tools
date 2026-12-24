@@ -157,6 +157,29 @@ fn the_state_comes_from_listed_and_open_wording() {
             "Spending time outdoors. Parents welcome.",
             NotMentioned,
         ),
+        // A currency code written against a number.
+        ("Update", "Total: USD40.", Unclear),
+        ("Update", "Total: 40USD.", Unclear),
+        ("Update", "Total: usd40.", Unclear),
+        ("Update", "Total: EUR 40.", Unclear),
+        ("Update", "Total: 40EURs.", Unclear),
+        ("Update", "Total: GBP12.50.", Unclear),
+        // An electronic receipt, invoice or bill.
+        ("Update", "Your eReceipt is attached.", Unclear),
+        ("Update", "Your ERECEIPTS are attached.", Unclear),
+        ("Update", "Your eInvoice is attached.", Unclear),
+        ("Update", "Your einvoices are attached.", Unclear),
+        ("Update", "Your e-invoice is attached.", Unclear),
+        ("Update", "Your E-Invoices are attached.", Unclear),
+        ("Update", "Your eBill is attached.", Unclear),
+        ("Update", "Your eBills are attached.", Unclear),
+        ("Update", "eBilling is on.", Unclear),
+        // A digit ends any listed word, open wording included.
+        ("Update", "A 4card game.", Unclear),
+        ("Update", "USD40: 2pending.", Unresolved),
+        // Near words stay out of the lists.
+        ("Update", "Eurobeat: 40eurobeats on neurons.", NotMentioned),
+        ("Update", "Bluebills on 4feet of ice.", NotMentioned),
     ] {
         assert_eq!(state(&mail(subject, body)), want, "`{subject}` / `{body}`");
     }
@@ -259,6 +282,18 @@ async fn mail_with_a_transaction_word_stays_out_on_every_route() {
             "paid, unverified",
             "Payment received",
             "Payment received. It is still being verified.",
+            UNCLEAR_WHY,
+        ),
+        (
+            "code against a number",
+            "Update",
+            "Total: USD40.",
+            UNCLEAR_WHY,
+        ),
+        (
+            "electronic receipt",
+            "Update",
+            "Your eReceipt is attached.",
             UNCLEAR_WHY,
         ),
     ] {
