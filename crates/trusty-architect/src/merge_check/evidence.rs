@@ -10,8 +10,9 @@
 //! `>` quote of it on the line before. What follows must be a word of [`PASS`]
 //! and then references and [`LINK`] words, nothing more. From its first row to
 //! its end a comment may hold only rows, table rules and the attribution
-//! line; text before the first row is not read. A comment that breaks this
-//! proves nothing and withdraws what earlier ones proved.
+//! line. A comment that breaks this proves nothing. Text before the first row
+//! is not read: it may tell of a failure, so earlier comments then no longer
+//! count, and the comment's own rows must prove every criterion.
 //! Test: `full_evidence_clears_the_task`,
 //! `closed_without_evidence_for_each_criterion_keeps_its_task`,
 //! `unreadable_criteria_keep_the_task_and_mark_it_for_a_person`,
@@ -29,14 +30,13 @@ const PASS: [&str; 4] = ["pass", "passed", "met", "verified"];
 const LINK: [&str; 10] = [
     "see", "pr", "run", "id", "ci", "commit", "job", "at", "in", "and",
 ];
-/// How a line after the criteria list may start; any other text may be a criterion.
-const AFTER: [&str; 6] = [
-    "related",
-    "refs ",
-    "part of ",
-    "---",
+/// The labels a line after the criteria list may start with.
+const AFTER: [&str; 5] = [
+    "related:",
+    "refs:",
+    "follow-up:",
+    "follow-ups:",
     "\u{1f916}",
-    "follow-up",
 ];
 const SPLIT: &str = "the acceptance criteria list may not end where it seems to";
 
@@ -107,6 +107,24 @@ fn section(line: &str) -> Option<usize> {
     (bare.eq_ignore_ascii_case("acceptance criteria") && (level > 0 || label)).then_some(level)
 }
 
+/// True when `line` can only stand after the criteria list: a label of
+/// [`AFTER`], `Refs #1, #2`, `Part of #1` or a rule. Other text may be a criterion.
+///
+/// Test: `only_a_label_line_ends_the_criteria_list`.
+fn ends_list(line: &str) -> bool {
+    let low = line.to_lowercase();
+    let refs = ["refs ", "part of "]
+        .iter()
+        .find_map(|h| low.strip_prefix(h));
+    let issue = |t: &str| {
+        let n = t.trim_end_matches([',', '.']).strip_prefix('#');
+        n.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    AFTER.iter().any(|a| low.starts_with(a))
+        || refs.is_some_and(|r| r.split_whitespace().all(issue))
+        || (line.len() >= 3 && line.bytes().all(|b| b == b'-'))
+}
+
 /// True when a line without a marker can only go on with the item above it.
 fn wraps(line: &str) -> bool {
     let plain = |c: char| c.is_alphanumeric() || "`\"'([#*_".contains(c);
@@ -121,7 +139,7 @@ fn wraps(line: &str) -> bool {
 /// Why: a list read short would let an issue close on part of its criteria.
 /// What: every line from the heading or label to the end of its section must
 /// be known: an item of one flat list with one kind of marker, a wrapped line
-/// of an item, a line of [`AFTER`], or a heading that ends the section. No
+/// of an item, a line of [`ends_list`], or a heading that ends the section. No
 /// list, a second list, a fence, a table, a nested item, a gap in the numbers,
 /// an item under [`MIN_WORDS`] words or two equal items is an error.
 /// Test: `unreadable_criteria_keep_the_task_and_mark_it_for_a_person`,
@@ -157,8 +175,7 @@ pub(crate) fn criteria(body: &str) -> Result<Vec<String>, &'static str> {
             h if h <= level => break,
             _ => return Err(SPLIT),
         }
-        let low = line.to_lowercase();
-        if gap && !out.is_empty() && AFTER.iter().any(|a| low.starts_with(a)) {
+        if gap && !out.is_empty() && ends_list(line) {
             ended = true;
         } else if let Some((kind, number, _)) = marker(line) {
             let same = *form.get_or_insert((kind, indent)) == (kind, indent);
@@ -306,8 +323,16 @@ fn row(line: &str, criteria: &[String]) -> Vec<(usize, bool)> {
         .collect()
 }
 
+/// What one comment says.
+struct Said {
+    /// Its verdict on each criterion it names.
+    rows: Vec<Option<bool>>,
+    /// It holds text before its first row, which nothing read.
+    unread: bool,
+}
+
 /// What one comment says of each criterion; `None` when it proves nothing.
-fn verdicts(text: &str, criteria: &[String]) -> Option<Vec<Option<bool>>> {
+fn verdicts(text: &str, criteria: &[String]) -> Option<Said> {
     if text.len() > MAX_TEXT || text.contains("<!--") {
         return None;
     }
@@ -315,7 +340,7 @@ fn verdicts(text: &str, criteria: &[String]) -> Option<Vec<Option<bool>>> {
     // A second row for a criterion makes both worthless.
     let mut say = |i: usize, v: bool| said[i] = Some(v && said[i].is_none());
     let mut fence = Fence::default();
-    let (mut started, mut quoted) = (false, None);
+    let (mut started, mut unread, mut quoted) = (false, false, None);
     for raw in text.lines() {
         let line = raw.trim();
         let code = fence.holds(line) || raw.starts_with("    ") || raw.starts_with('\t');
@@ -326,6 +351,7 @@ fn verdicts(text: &str, criteria: &[String]) -> Option<Vec<Option<bool>>> {
             if started {
                 return None;
             }
+            unread = true;
             continue;
         }
         if let Some(q) = line.strip_prefix('>') {
@@ -338,6 +364,7 @@ fn verdicts(text: &str, criteria: &[String]) -> Option<Vec<Option<bool>>> {
                 return None;
             }
             started = started || quoted.is_some();
+            unread = unread || !started;
             continue;
         }
         if let Some(i) = quoted.take() {
@@ -346,8 +373,11 @@ fn verdicts(text: &str, criteria: &[String]) -> Option<Vec<Option<bool>>> {
         }
         let found = row(line, criteria);
         let rule = line.contains("--") && line.chars().all(|c| "|-: ".contains(c));
-        if found.is_empty() && started && !rule && !line.starts_with('\u{1f916}') {
-            return None;
+        if found.is_empty() && !rule && !line.starts_with('\u{1f916}') {
+            if started {
+                return None;
+            }
+            unread = true;
         }
         started = started || !found.is_empty();
         found.into_iter().for_each(|(i, v)| say(i, v));
@@ -355,25 +385,27 @@ fn verdicts(text: &str, criteria: &[String]) -> Option<Vec<Option<bool>>> {
     if let Some(i) = quoted {
         say(i, false);
     }
-    started.then_some(said)
+    started.then_some(Said { rows: said, unread })
 }
 
 /// The numbers (from 1) of the `criteria` that `comments`, oldest first, do not prove.
 ///
 /// Why: "closed" is not "checked"; see the module doc for the rule.
-/// What: the latest row of a criterion decides. A comment without readable
-/// rows withdraws what came before it: it may say that the check is void.
+/// What: the latest row of a criterion decides. A comment with any text that is
+/// not a row withdraws what came before it: it may say that the check is void.
 /// Test: `full_evidence_clears_the_task`,
-/// `evidence_from_an_outsider_an_old_comment_or_a_later_failure_does_not_count`.
+/// `evidence_from_an_outsider_an_old_comment_or_a_later_failure_does_not_count`,
+/// `a_later_comment_with_unread_text_withdraws_earlier_passes`.
 pub(crate) fn uncovered(criteria: &[String], comments: &[&str]) -> Vec<usize> {
     let mut covered = vec![false; criteria.len()];
     for text in comments {
-        match verdicts(text, criteria) {
-            Some(said) => {
-                let new = covered.iter_mut().zip(said);
-                new.for_each(|(c, v)| *c = v.unwrap_or(*c));
-            }
-            None => covered.fill(false),
+        let said = verdicts(text, criteria);
+        if said.as_ref().is_none_or(|s| s.unread) {
+            covered.fill(false);
+        }
+        if let Some(said) = said {
+            let new = covered.iter_mut().zip(said.rows);
+            new.for_each(|(c, v)| *c = v.unwrap_or(*c));
         }
     }
     let open = covered.iter().enumerate().filter(|(_, c)| !**c);

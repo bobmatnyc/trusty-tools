@@ -997,8 +997,9 @@ configured mode. Run `report` first: the first run lists the whole backlog.
   with the criterion's whole text, or follow a `>` quote of it. After the pass
   word (`pass`, `passed`, `met` or `verified`) only references may stand:
   `#12`, `PR 12`, `run 991`, a commit or an `https` link. Put limits and other
-  prose before the rows. Any other text in or after the rows, or a later
-  comment without rows, keeps the task, listed as "closed without evidence".
+  prose before the rows. Any other text in or after the rows keeps
+  the task, listed as "closed without evidence". A later comment with any other
+  text withdraws the passes of earlier comments, so it must carry every row.
 - **Criteria.** The issue body needs one flat `Acceptance criteria` list of
   items with four words or more. A list that may go on in another form (a
   subheading, a table, prose, a nested list) goes to a person.
