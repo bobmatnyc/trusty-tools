@@ -28,6 +28,7 @@ sys.path.insert(0, HERE)
 import dashboard_fleet as fl  # noqa: E402
 import dashboard_harness as dh  # noqa: E402
 import dashboard_harness_base as dh_base  # noqa: E402
+import dashboard_projects as dp  # noqa: E402
 import dashboard_store as ds  # noqa: E402
 from test_dashboard_store import serve  # noqa: E402
 
@@ -619,6 +620,53 @@ class TestEveryTmuxServer(unittest.TestCase):
         with mock.patch.dict(os.environ, {"TMUX_SOCKET": "/x/own.sock"}):
             names = fl.tmux_sessions()
         self.assertEqual((names, names.partial, self.asked()), ({"tm-own"}, False, {"own.sock"}))
+
+    def panes(self, server, *rows):
+        """`server` lists one Projects-view pane per (session, project directory)."""
+        self.put(f"{server}.list-panes", "".join(f"{n}\t@1\t%1\t{os.path.join(self.t, d)}\tclaude\t0\t1792576800\n" for n, d in rows))
+
+    def projects(self):
+        """({project: session names}, sources.fleet) of the Projects view over two registered checkouts, with its default panes source."""
+        for d in ("web", "api"):
+            os.makedirs(os.path.join(self.t, d), exist_ok=True)
+        view = dp.ProjectsView(lambda: [{"name": d, "path": os.path.join(self.t, d)} for d in ("web", "api")], dict, lifecycle=dict, arch_dir=self.t)
+        out = view.get({})
+        return {p["id"]: [s["name"] for s in p["sessions"]] for p in out["projects"]}, out.get("sources", {}).get("fleet")
+
+    def test_projects_view_lists_the_sessions_of_every_server(self):   # #13310, #14005
+        self.panes("default", ("tm-web", "web"), ("tm-both", "web"))
+        self.listen(WS)
+        self.panes(WS, ("tm-api", "api"), ("tm-both", "api"))
+        self.assertEqual(self.projects(), ({"web": ["tm-both", "tm-web"], "api": ["tm-api", "tm-both"]}, "ok"))
+        self.assertEqual(self.asked(), {"default", WS})
+
+    def test_projects_view_with_the_default_server_alone(self):
+        self.panes("default", ("tm-web", "web"))
+        self.assertEqual(self.projects(), ({"web": ["tm-web"], "api": []}, "ok"))
+        self.assertEqual(self.asked(), {"default"})
+
+    def test_projects_view_reports_an_unreadable_server_and_hides_no_other(self):
+        for bad, seen in ((WS, {"web": ["tm-web"], "api": []}), ("default", {"web": [], "api": ["tm-api"]})):
+            with self.subTest(unreadable=bad):
+                self.panes("default", ("tm-web", "web"))
+                if not os.path.exists(os.path.join(self.socks, WS)):
+                    self.listen(WS)
+                self.panes(WS, ("tm-api", "api"))
+                self.put(f"{bad}.error", "server exited unexpectedly\n")
+                self.assertEqual(self.projects(), (seen, "missing"))
+                os.remove(os.path.join(self.fake, f"{bad}.error"))
+
+    def test_projects_view_without_tmux_is_unread_and_without_a_server_is_empty(self):
+        self.assertEqual(self.projects(), ({"web": [], "api": []}, "ok"))   # tmux answers "no server running"
+        with mock.patch.dict(os.environ, {"PATH": self.fake}):   # no tmux on PATH
+            self.assertEqual(self.projects(), ({"web": [], "api": []}, "missing"))
+
+    def test_projects_view_asks_only_a_pinned_server(self):
+        self.panes("default", ("tm-web", "web"))
+        self.panes("own.sock", ("tm-own", "api"))
+        with mock.patch.dict(os.environ, {"TMUX_SOCKET": "/x/own.sock"}):
+            self.assertEqual(self.projects(), ({"web": [], "api": ["tm-own"]}, "ok"))
+        self.assertEqual(self.asked(), {"own.sock"})
 
     def test_a_partial_answer_keeps_the_live_file_s_word_for_the_unread_server(self):
         tmux = dh_base.TmuxSessions({"tm-pm"})

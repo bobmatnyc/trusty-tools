@@ -17,6 +17,7 @@ What: build() joins the tm registry, the server's doc allowlist, live tmux panes
   stack     [{kind, name, version}]  from manifests at the root (Cargo.toml, package.json, pyproject.toml, go.mod, ...);
   config    [{file, kind, bytes, fields, doc}]  which trusty-mpm / Claude files exist, with non-secret fields only;
   agents    [{file, name, description, model}]  from .claude/agents/*.md frontmatter.
+  sources   {fleet: ok | missing}  at the top: "missing" when some tmux server could not be read, so an absent session may still be live (#14005).
   watch     {state, label, request}, plus session_alias, path_exists, alias_mismatch per row and watch_list at the top:
             the Watch / Unwatch state (dashboard_watch.py, #10896), read fresh on every request.
   archived  [{id, label, owner, repo, state, archived_root, original_root, at}]  projects archived or decommissioned through
@@ -25,7 +26,7 @@ What: build() joins the tm registry, the server's doc allowlist, live tmux panes
 Safety: read-only; every file read is capped at READ_CAP bytes; ~/Documents, ~/Desktop and iCloud paths are never
 touched; a file named like a secret store is skipped; env values, tokens and other values are never returned, only
 names; a symlink leaving the root is ignored; results are cached (scan 120 s per root, whole answer 10 s).
-Test: scripts/test_dashboard_projects.py
+Test: scripts/test_dashboard_projects.py, tests/test_dashboard_worktrees.py
 """
 import json
 import os
@@ -37,6 +38,7 @@ import time
 
 import dashboard_toml
 import dashboard_watch as dw
+from dashboard_harness_base import ask_tmux
 
 READ_CAP = 65536
 MAX_AGENTS = 100
@@ -293,16 +295,20 @@ def _iso(epoch):
         return None
 
 
+class TmuxPanes(dict):
+    """tmux_panes result; `partial` is True when some tmux server could not be read, so a missing session may still be live (#14005)."""
+    partial = False
+
+
 def tmux_panes(run=subprocess.run):
-    """{tmux session: {"attached": bool, "panes": [{window, pane, path, command, activity}]}} from `tmux list-panes -a`;
-    {} when tmux is absent or has no server. activity = the pane's window last-activity time, ISO UTC."""
-    try:
-        r = run(["tmux", "list-panes", "-a", "-F", TMUX_FMT], capture_output=True, text=True, timeout=3)
-    except (OSError, subprocess.SubprocessError):
-        return {}
-    out = {}
-    if r.returncode == 0:
-        for line in r.stdout.splitlines():
+    """TmuxPanes {tmux session: {"attached": bool, "panes": [{window, pane, path, command, activity}]}} from `list-panes -a` on every tmux
+    server (ask_tmux, #13310); a name on two servers keeps the panes of both. Empty when no server runs; empty and `partial` when tmux
+    cannot be asked. activity = the pane's window last-activity time, ISO UTC."""
+    texts = ask_tmux(["list-panes", "-a", "-F", TMUX_FMT], run)
+    out = TmuxPanes()
+    out.partial = None in texts
+    for text in texts:
+        for line in (text or "").splitlines():
             f = line.split("\t")
             if len(f) != 7 or not f[0] or not f[3]:
                 continue
@@ -580,7 +586,9 @@ class ProjectsView:
                     err = str(e)
                 except Exception as e:   # noqa: BLE001 - a malformed registry is reported on the page, never a silent empty list
                     err = "%s: %s" % (type(e).__name__, e)
-                self._val = build(reg, self.allow(), self.panes(), sess_ids, self.scans, self.lifecycle())
+                panes = self.panes()
+                self._val = build(reg, self.allow(), panes, sess_ids, self.scans, self.lifecycle())
+                self._val["sources"] = {"fleet": "missing" if getattr(panes, "partial", False) else "ok"}   # as /api/harness reports it (#14005)
                 self._val["registry_error"] = err
                 self._at = self.clock()
             val = self._val
