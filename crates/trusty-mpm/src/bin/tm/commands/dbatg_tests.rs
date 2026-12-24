@@ -274,6 +274,56 @@ async fn dbatg_cli_show_warns_on_stderr_past_the_size_bar_only() {
     }
 }
 
+/// #12622 criterion 3: the CLI (daemon up and down) and the MCP tool give the
+/// same size-bar refusal, which names records of the store and leaves
+/// `state.json` as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn dbatg_cli_and_mcp_give_the_same_size_refusal() {
+    let (_dir, root) = project();
+    let own = Some("pm-a");
+    let mut ops = vec![serde_json::json!({"op": "add", "kind": "G", "title": "g"})];
+    ops.extend((0..60).map(|i| {
+        serde_json::json!({"op": "add", "kind": "D", "goal": "th-G01",
+            "title": format!("open {i} {}", "t".repeat(100))})
+    }));
+    let seed = Value::Array(ops.clone()).to_string();
+    let out = offline(&root, own, &["batch"], &seed).await;
+    assert_eq!(out.error, None);
+    let path = root.join(".trusty-mpm/dbatg/pm-a/state.json");
+    let before = std::fs::read(&path).expect("state");
+
+    let write = Value::Array(ops.split_off(41));
+    let stdin = write.to_string();
+    let (code, msg) = offline(&root, own, &["batch"], &stdin)
+        .await
+        .error
+        .expect("refused");
+    assert_eq!(code, 2, "{msg}");
+    assert!(
+        msg.contains("run close <id> on each, then repeat this write: th-D01 open ("),
+        "{msg}"
+    );
+    let params = serde_json::json!({"op": "batch", "request_id": "r1", "ops": write,
+        "store": {"project": root, "session": "pm-a"}});
+    let mcp = trusty_mpm::mcp::dbatg_dispatch::try_dispatch("dbatg", &params)
+        .await
+        .expect("routed")
+        .expect_err("refused");
+    assert_eq!(mcp, format!("dbatg: {msg} (exit 2)"));
+    let (socket, _stop) = daemon(&root).await;
+    let mut input = stdin.as_bytes();
+    let ctx = Ctx {
+        socket,
+        cwd: root.clone(),
+        own_session: own.map(str::to_owned),
+        registry: None,
+        stdin: &mut input,
+    };
+    let up = execute(args(&["batch"]), ctx).await.error;
+    assert_eq!(up, Some((2, msg)));
+    assert_eq!(std::fs::read(&path).expect("state"), before);
+}
+
 /// The fallback registry is this process's only for its own default socket.
 #[test]
 fn dbatg_cli_fallback_registry_is_the_daemons_or_none() {

@@ -612,12 +612,13 @@ fn ledger_writer_refuses_over_16kb_naming_largest_items() -> R {
         .run(wide_adds(30, 160))
         .err()
         .ok_or("16 KB write was accepted")?;
-    assert!(err.to_string().contains("largest"), "{err}");
-    // #12622: the refusal names the next step.
+    // #12622: nothing on disk can be closed, so the write itself must shrink.
+    let msg = err.to_string();
     assert!(
-        err.to_string().contains("close <id>") && err.to_string().contains("then prune"),
-        "{err}"
+        msg.contains("it is too large by itself") && msg.contains("shorten it or split it"),
+        "{msg}"
     );
+    assert_named_ids_are_real(&s, &msg);
     assert_eq!(exit(&err), 2);
     assert_eq!(s.files(), before);
     Ok(())
@@ -640,6 +641,27 @@ fn refused_session_write_over(
     tasks: Vec<Value>,
     answered: usize,
 ) -> Result<LedgerError, Box<dyn std::error::Error>> {
+    let s = store_of(items, tasks, answered)?;
+    let msg = refuse(&s, &wide_session())?;
+    assert_named_ids_are_real(&s, &msg);
+    Ok(LedgerError::Invalid(msg))
+}
+
+/// A `session` write of about 3 KB.
+fn wide_session() -> Value {
+    let refs: Vec<_> = (0..12)
+        .map(|i| json!({"key": format!("k{i}"), "value": "v".repeat(200)}))
+        .collect();
+    json!([{"op": "session", "next": "ship it", "refs": refs}])
+}
+
+/// A store holding `items` and `tasks`; items 1 to `answered` were answered
+/// at `NOW`, so only `prune --answered-hours 0` archives them.
+fn store_of(
+    items: Vec<Value>,
+    tasks: Vec<Value>,
+    answered: usize,
+) -> Result<Store, Box<dyn std::error::Error>> {
     let s = Store::new()?;
     let mut st = s.state();
     st["items"] = json!(items);
@@ -652,17 +674,209 @@ fn refused_session_write_over(
         ));
     }
     fs::write(&s.paths.log, log)?;
+    Ok(s)
+}
+
+/// Runs `ops`, which the size bar refuses with exit 2 and no file changed;
+/// returns the message.
+fn refuse(s: &Store, ops: &Value) -> Result<String, Box<dyn std::error::Error>> {
     let before = s.files();
-    let refs: Vec<_> = (0..12)
-        .map(|i| json!({"key": format!("k{i}"), "value": "v".repeat(200)}))
-        .collect();
     let err = s
-        .run(json!([{"op": "session", "next": "ship it", "refs": refs}]))
+        .run(ops.clone())
         .err()
         .ok_or("a write over the 16 KB bar was accepted")?;
     assert_eq!(exit(&err), 2, "{err}");
+    assert!(err.to_string().contains("16384 B bar"), "{err}");
     assert_eq!(s.files(), before);
-    Ok(err)
+    Ok(err.to_string())
+}
+
+/// Every record id in `msg`, in order.
+fn ids_in(msg: &str) -> Vec<String> {
+    msg.split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+        .filter(|w| w.starts_with("th-") && w.len() == 6)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Every id `msg` names is in `state.json`, or `msg` says it is not.
+fn assert_named_ids_are_real(s: &Store, msg: &str) {
+    let disk = [s.ids("goals"), s.ids("items"), s.ids("tasks")].concat();
+    for id in ids_in(msg) {
+        let marked = msg.contains(&format!("new record {id} "));
+        assert_eq!(
+            disk.contains(&id),
+            !marked,
+            "{id}: neither in the store nor named as new: {msg}"
+        );
+    }
+}
+
+/// Does what `msg` says, one step per write: the prune, or a close of each
+/// record it names.
+fn follow(s: &Store, msg: &str) -> R {
+    if msg.contains("run prune --answered-hours 0") {
+        s.ok(json!([{"op": "prune", "answered_hours": 0}]))?;
+        return Ok(());
+    }
+    assert!(msg.contains("run close <id> on each"), "no step in: {msg}");
+    let named = ids_in(msg);
+    assert!(!named.is_empty(), "no record named: {msg}");
+    for id in named {
+        s.ok(json!([{"op": "close", "id": id, "outcome": "merged"}]))?;
+    }
+    Ok(())
+}
+
+/// Refuses `ops`, follows the advice, and repeats `ops`, which must land.
+fn follow_then_repeat(s: &Store, ops: &Value) -> Result<String, Box<dyn std::error::Error>> {
+    let msg = refuse(s, ops)?;
+    assert_named_ids_are_real(s, &msg);
+    follow(s, &msg)?;
+    let again = s.run(ops.clone());
+    assert!(again.is_ok(), "followed {msg:?}, then: {again:?}");
+    Ok(msg)
+}
+
+/// #12622: `n` D records of about 700 B in `status`, from id `from`.
+fn mid_items(from: usize, n: usize, status: &str) -> Vec<Value> {
+    (from..from + n)
+        .map(|i| {
+            let mut v = big_item(i, status);
+            v["answer"] = json!("");
+            v["outcome"] = json!("");
+            v
+        })
+        .collect()
+}
+
+/// #12622 criterion 3: done records do not help, since the writer already
+/// left them out; the refusal names open records, and closing them does.
+#[test]
+fn ledger_writer_size_refusal_advice_works_past_done_records() -> R {
+    let mut items = mid_items(1, 20, "open");
+    items.extend(mid_items(0x40, 3, "done"));
+    let s = store_of(items, Vec::new(), 0)?;
+    let msg = follow_then_repeat(&s, &wide_adds(6, 100))?;
+    assert!(
+        msg.contains("prune alone cannot make this write fit"),
+        "{msg}"
+    );
+    assert!(!msg.contains("run prune"), "{msg}");
+    Ok(())
+}
+
+/// #12622 criterion 3: with only open records, those the refusal names free
+/// enough space, and none is an id of the refused write.
+#[test]
+fn ledger_writer_size_refusal_advice_works_on_open_records() -> R {
+    let s = store_of(mid_items(1, 21, "open"), Vec::new(), 0)?;
+    follow_then_repeat(&s, &wide_adds(6, 160))?;
+    Ok(())
+}
+
+/// #12622: over an already oversized store a growing write is refused, the
+/// closes it asks for (each shrinks the store) land, and it then lands too.
+#[test]
+fn ledger_writer_size_refusal_advice_works_over_an_oversized_store() -> R {
+    let items = (1..=16).map(|i| big_item(i, "open")).collect();
+    let s = store_of(items, Vec::new(), 0)?;
+    assert!(fs::metadata(&s.paths.state)?.len() > 16_384);
+    follow_then_repeat(&s, &wide_session())?;
+    Ok(())
+}
+
+/// #12622 criterion C: recently answered records that free enough are still
+/// named with the prune that archives them, and that prune is enough.
+#[test]
+fn ledger_writer_size_refusal_advice_works_when_prune_helps() -> R {
+    let mut items: Vec<Value> = (1..=5).map(|i| big_item(i, "answered")).collect();
+    items.extend(mid_items(6, 12, "open"));
+    let s = store_of(items, Vec::new(), 5)?;
+    let msg = follow_then_repeat(&s, &wide_adds(4, 100))?;
+    assert!(msg.contains("prunable now: 5 done or answered"), "{msg}");
+    Ok(())
+}
+
+/// #12622: when the answered records free too little, the refusal does not
+/// offer the prune; it names them with the open records to close as well.
+#[test]
+fn ledger_writer_size_refusal_advice_works_when_prune_frees_too_little() -> R {
+    let mut items = mid_items(1, 1, "answered");
+    items.extend(mid_items(2, 20, "open"));
+    let s = store_of(items, Vec::new(), 1)?;
+    let msg = follow_then_repeat(&s, &wide_adds(6, 160))?;
+    assert!(!msg.contains("run prune"), "{msg}");
+    assert!(msg.contains("th-D01 answered ("), "{msg}");
+    Ok(())
+}
+
+/// #12622: a record the write itself updates must stay in the store, or the
+/// repeated write fails on an unknown id; the refusal asks for others.
+#[test]
+fn ledger_writer_size_refusal_keeps_the_records_the_write_needs() -> R {
+    let mut items: Vec<Value> = vec![big_item(1, "answered")];
+    items.extend(mid_items(2, 19, "open"));
+    let s = store_of(items, Vec::new(), 1)?;
+    let mut ops = wide_adds(2, 160);
+    if let Some(a) = ops.as_array_mut() {
+        a.push(json!({"op": "update", "id": "th-D01", "title": "renamed"}));
+    }
+    let msg = follow_then_repeat(&s, &ops)?;
+    assert!(!ids_in(&msg).contains(&"th-D01".to_owned()), "{msg}");
+    Ok(())
+}
+
+/// #12622: one new record over the bar can never fit: the refusal says so,
+/// marks its id as not in the store, and offers no prune or close.
+#[test]
+fn ledger_writer_size_refusal_says_when_one_item_can_never_fit() -> R {
+    let mut items = mid_items(1, 2, "answered");
+    items.extend(mid_items(3, 3, "open"));
+    let s = store_of(items, Vec::new(), 2)?;
+    let ops = json!([{"op": "add", "kind": "T", "title": "t", "goal": "th-G01",
+        "to": "x".repeat(17_000)}]);
+    let msg = refuse(&s, &ops)?;
+    assert_named_ids_are_real(&s, &msg);
+    assert!(
+        msg.contains("no prune or close can make this write fit: it is too large by itself"),
+        "{msg}"
+    );
+    assert!(
+        msg.contains("shorten it; its largest part is new record th-T01 ("),
+        "{msg}"
+    );
+    assert!(msg.ends_with("not in the store"), "{msg}");
+    assert!(
+        !msg.contains("run prune") && !msg.contains("run close"),
+        "{msg}"
+    );
+    // The claim holds: with every record closed the same write is refused.
+    for i in 1..=5 {
+        let id = format!("th-D0{i}");
+        s.ok(json!([{"op": "close", "id": id, "outcome": "merged"}]))?;
+    }
+    refuse(&s, &ops)?;
+    Ok(())
+}
+
+/// #12622: when goals fill the store, which neither prune nor close removes,
+/// the refusal blames them and not a small write.
+#[test]
+fn ledger_writer_size_refusal_says_when_goals_fill_the_store() -> R {
+    let s = Store::new()?;
+    let goals = (0..40).map(
+        |_| json!({"op": "add", "kind": "G", "title": "g".repeat(120), "finish": "f".repeat(160)}),
+    );
+    s.ok(Value::Array(goals.collect()))?;
+    let msg = refuse(&s, &wide_adds(4, 160))?;
+    assert_named_ids_are_real(&s, &msg);
+    assert!(
+        msg.contains("the goals and the session record alone take ")
+            && !msg.contains("too large by itself"),
+        "{msg}"
+    );
+    Ok(())
 }
 
 /// #12622 criterion C: a size-bar refusal names the records `prune` can
@@ -677,7 +891,7 @@ fn ledger_writer_size_refusal_names_the_prunable_records() -> R {
         named.join(", ")
     );
     assert!(msg.contains(&want), "{msg}");
-    assert!(msg.contains("prune --answered-hours 0"), "{msg}");
+    assert!(msg.contains("run prune --answered-hours 0"), "{msg}");
     for open in 9..=16 {
         let id = format!("th-D{open:02x}");
         assert!(!msg.contains(&id), "{id} is open, not prunable: {msg}");
@@ -686,28 +900,26 @@ fn ledger_writer_size_refusal_names_the_prunable_records() -> R {
 }
 
 /// #12622 criterion C: with no done or answered record the refusal says
-/// prune frees nothing, and still names the next step.
+/// prune cannot help, and names the open records to close.
 #[test]
 fn ledger_writer_size_refusal_says_when_no_record_is_prunable() -> R {
     let msg = refused_session_write(0)?.to_string();
     assert!(
-        msg.contains("no record is done or answered, so prune frees nothing"),
+        msg.contains("prune alone cannot make this write fit"),
         "{msg}"
     );
     assert!(
-        msg.contains("finish an open record and run close <id>, then prune")
-            && msg.contains("largest: th-D"),
+        msg.contains("run close <id> on each, then repeat this write: th-D01 open ("),
         "{msg}"
     );
     assert!(!msg.contains("prunable now"), "{msg}");
     Ok(())
 }
 
-/// #12622 criterion C1: done items and done tasks on disk are what `prune`
-/// archives, though the writer's own prune already dropped them from the
-/// refused write; the refusal counts and names them.
+/// #12622 criterion 3: the writer's own prune already left the done items and
+/// tasks on disk out of the refused size, so the refusal does not offer them.
 #[test]
-fn ledger_writer_size_refusal_counts_the_done_records_on_disk() -> R {
+fn ledger_writer_size_refusal_does_not_offer_the_done_records() -> R {
     let mut items: Vec<Value> = (1..=16).map(|i| big_item(i, "open")).collect();
     items.extend(["th-D21", "th-D22"].map(|id| {
         json!({"id": id, "kind": "question", "status": "done", "goal": "th-G01",
@@ -718,10 +930,11 @@ fn ledger_writer_size_refusal_counts_the_done_records_on_disk() -> R {
             "outcome": "merged"})
     });
     let msg = refused_session_write_over(items, Vec::from(tasks), 0)?.to_string();
-    let want = "prunable now: 6 done or answered (th-D21 done, th-D22 done, \
-        th-T01 done, th-T02 done, th-T03 done, +1 more)";
-    assert!(msg.contains(want), "{msg}");
-    assert!(!msg.contains("prune frees nothing"), "{msg}");
+    assert!(!msg.contains("run prune"), "{msg}");
+    for done in ["th-D21", "th-D22", "th-T0"] {
+        assert!(!msg.contains(done), "{done} frees nothing more: {msg}");
+    }
+    assert!(msg.contains("run close <id> on each"), "{msg}");
     Ok(())
 }
 
