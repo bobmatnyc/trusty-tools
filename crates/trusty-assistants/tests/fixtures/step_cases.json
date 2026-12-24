@@ -1,0 +1,19 @@
+[
+ {"kind": "inference", "name": null, "key": "thinking", "label": "Thinking"},
+ {"kind": "tool", "name": "gmail_read", "key": "mail-read", "label": "Reading mail"},
+ {"kind": "tool", "name": "mcp__example__search_drive_files", "key": "doc-search", "label": "Searching documents"},
+ {"kind": "delegation", "name": null, "key": "delegate", "label": "Delegating work"},
+ {"kind": "handoff", "name": "private words", "key": "delegate", "label": "Delegating work"},
+ {"kind": "tool", "name": null, "key": "tool", "label": "Using a tool"},
+ {"kind": "tool", "name": "tool", "key": "tool", "label": "Using a tool"},
+ {"kind": "tool", "name": "list_open_orders", "key": "tool", "label": "List open orders"},
+ {"kind": "tool", "name": "mcp__shop__listOpenOrders", "key": "tool", "label": "List open orders"},
+ {"kind": "tool", "name": "/private/path", "key": "tool", "label": "Using a tool"},
+ {"kind": "tool", "name": "someone@example.com", "key": "tool", "label": "Using a tool"},
+ {"kind": "tool", "name": "host.example.com", "key": "tool", "label": "Using a tool"},
+ {"kind": "tool", "name": "read the plan for tomorrow", "key": "tool", "label": "Using a tool"},
+ {"kind": "tool", "name": "thread_1234567890", "key": "tool", "label": "Using a tool"},
+ {"kind": "tool", "name": "get_a1b2c3d4e5", "key": "tool", "label": "Using a tool"},
+ {"kind": "tool", "name": "abcdefghijklmnopqrstuvwx", "key": "tool", "label": "Using a tool"},
+ {"kind": "tool", "name": "list_orders\n", "key": "tool", "label": "Using a tool"}
+]

@@ -183,6 +183,16 @@ class StreamTests(ConsoleCase):
         self.assertEqual([n for n, _ in events if n not in ("keepalive",)], ["chunk", "done"])
         self.assertEqual(self.fake.headers_seen, [None])
 
+    def test_a_browser_stream_gets_the_steps_from_its_accept_header(self) -> None:
+        d = self.turn("uat", "a question from the page")
+        conn = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=WAIT)
+        self.addCleanup(conn.close)
+        # An EventSource sends this Accept and cannot send X-TA-Progress.
+        conn.request("GET", f"/api/assistants/uat/chat/stream/{d['turn_id']}", headers={"Accept": "text/event-stream"})
+        events = [(name, data) for _, name, data in read_events(conn.getresponse())]
+        self.assertEqual([name for name, _ in steps_of(events)], ["inference", "inference", "tool", "tool", "inference", "inference"])
+        self.assertEqual(self.fake.headers_seen, ["1"])
+
     def test_a_failed_ask_settles_the_open_step_before_the_failure(self) -> None:
         self.fake.steps = [MODEL_RUN]
         self.fake.final = {"status": 502, "body": {"error": "the assistant could not answer", "kind": "ask"}}

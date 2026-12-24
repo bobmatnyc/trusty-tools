@@ -1,3 +1,5 @@
+import CryptoKit
+import os
 import XCTest
 @testable import TrustyDesktop
 
@@ -14,69 +16,195 @@ final class TurnActivityTests: XCTestCase {
         send(&a, "keepalive", nil)
         XCTAssertEqual(a.status, "With the assistant")
         XCTAssertTrue(a.steps.isEmpty)
+        XCTAssertTrue(a.live.isEmpty, "no step and no clock before a real step event")
         send(&a, "inference", "running")
-        XCTAssertEqual(a.status, "Thinking…")
+        XCTAssertEqual(a.status, "Thinking")
         send(&a, "inference", "done")
         send(&a, "tool", "running", "gmail_search")
-        XCTAssertEqual(a.status, "Using Gmail")
+        XCTAssertEqual(a.status, "Searching mail")
         send(&a, "tool", "done", "gmail_search")
         send(&a, "tool", "failed", "/private/path")
         send(&a, "handoff", nil)
         send(&a, "chunk", nil)
         XCTAssertEqual(a.status, "Writing the reply")
-        XCTAssertEqual(a.steps.compactMap(\.activityDetail), ["Model call", "Gmail", "Tool call failed", "Handed off work"])
+        XCTAssertEqual(a.steps.compactMap(\.activityDetail),
+                       ["Thinking", "Searching mail", "Using a tool failed", "Delegating work"])
         XCTAssertNil(TurnStep(kind: "text", text: "private").activityDetail)
-        XCTAssertEqual(TurnStep(kind: "inference", ms: 62500).activityDetail, "Model call · 1m 2s")
+        XCTAssertEqual(TurnStep(kind: "inference", ms: 62500).activityDetail, "Thinking · 1m 2s")
     }
 
-    /// #14098: "Thinking…" starts at the model start, never at dispatch; a tool start
-    /// replaces it with the tool's label; the next model call brings it back; the
-    /// reply text clears it. Each live step carries its own start for the clock.
-    func testThinkingThenToolThenThinkingThenClear() {
+    /// #14098: steps keep their arrival order, their own start and their end, also when two run at once.
+    func testStepsKeepOrderStartAndEnd() {
         var a = TurnActivity()
         let t0 = ContinuousClock.now
-        send(&a, "progress", "dispatched", at: t0)
-        send(&a, "keepalive", nil, at: t0)
-        XCTAssertNil(a.live, "no Thinking and no clock before a real model start")
         send(&a, "inference", "running", at: t0 + .seconds(2))
-        XCTAssertEqual(a.live, LiveStep(kind: .thinking, label: "Thinking…", start: t0 + .seconds(2)))
         send(&a, "inference", "done", at: t0 + .seconds(3))
-        XCTAssertNil(a.live, "the clock stops with its step")
         send(&a, "tool", "running", "mcp__gworkspace__gmail_search", at: t0 + .seconds(4))
-        XCTAssertEqual(a.live, LiveStep(kind: .tool, label: "Using Gmail", start: t0 + .seconds(4)))
-        send(&a, "tool", "done", "mcp__gworkspace__gmail_search", at: t0 + .seconds(5))
-        send(&a, "inference", "running", at: t0 + .seconds(6))
-        XCTAssertEqual(a.live?.kind, .thinking)
-        XCTAssertEqual(a.live?.start, t0 + .seconds(6))
-        XCTAssertFalse(a.answering)
-        send(&a, "chunk", nil, text: "The answer", at: t0 + .seconds(7))
-        XCTAssertNil(a.live)
-        XCTAssertTrue(a.answering)
+        send(&a, "tool", "running", "web_search", at: t0 + .seconds(5))
+        send(&a, "tool", "done", "mcp__gworkspace__gmail_search", at: t0 + .seconds(6))
+        XCTAssertEqual(a.live.map(\.row.key), ["thinking", "mail-search", "web"])
+        XCTAssertEqual(a.live.map(\.state), [.done, .done, .running])
+        XCTAssertEqual(a.live.map(\.start), [2, 4, 5].map { t0 + .seconds($0) })
+        send(&a, "tool", "failed", "web_search")
+        XCTAssertEqual(a.live.last?.state, .failed)
+        XCTAssertEqual(a.live.last?.accessibilityLabel, "Searching the web failed")
     }
 
-    /// #14098: a failure or the end of the stream clears the live step.
-    func testFailureAndDoneClearTheLiveStep() {
-        for end in ["failure", "done"] {
+    /// #14098: the reply text, a failure or the end of the stream leaves no step running.
+    func testReplyFailureAndDoneSettleTheLiveStep() {
+        for (end, state) in [("failure", LiveStep.State.failed), ("done", .done), ("chunk", .done)] {
             var a = TurnActivity()
             send(&a, "tool", "running", "web_search")
-            XCTAssertNotNil(a.live)
+            XCTAssertEqual(a.live.map(\.state), [.running])
             send(&a, end, nil)
-            XCTAssertNil(a.live, end)
+            XCTAssertEqual(a.live.map(\.state), [state], end)
         }
     }
+}
 
-    /// #14098: the MCP prefix never reaches a label, and an unknown tool is "Tool call".
-    func testMCPPrefixIsStripped() {
-        XCTAssertEqual(TurnStep.bareToolName("mcp__gworkspace__gmail_search"), "gmail_search")
-        XCTAssertEqual(TurnStep.bareToolName("gmail_search"), "gmail_search")
-        XCTAssertEqual(TurnStep(kind: "tool", name: "mcp__slack__slack_search").activityTitle, "Slack")
-        XCTAssertEqual(TurnStep(kind: "tool", name: "mcp__x__unknown").activityTitle, "Tool call")
+/// #14098: the one table of words and icons.
+final class StepTableTests: XCTestCase {
+    private struct Case: Decodable { let kind: String; let name: String?; let key: String; let label: String }
+
+    func testTheSharedCasesGiveTheSharedWordsAndNoPrivateText() throws {
+        let file = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../../crates/trusty-assistants/tests/fixtures/step_cases.json").standardizedFileURL
+        let cases = try JSONDecoder().decode([Case].self, from: Data(contentsOf: file))
+        XCTAssertGreaterThan(cases.count, 10)
+        for c in cases {
+            let row = try XCTUnwrap(StepTable.row(kind: c.kind, name: c.name))
+            XCTAssertEqual(row.key, c.key, c.name ?? c.kind)
+            XCTAssertEqual(row.label, c.label, c.name ?? c.kind)
+        }
+        XCTAssertNil(StepTable.row(kind: "text", name: nil))
     }
 
-    /// #14098: the dots move one step per phase; under Reduce Motion the text stands still.
-    func testThinkingEllipsisMovesGentlyAndStandsStillUnderReduceMotion() {
-        XCTAssertEqual((0..<4).map { LiveStep.thinking(phase: $0, reduceMotion: false) },
-                       ["Thinking.", "Thinking..", "Thinking...", "Thinking."])
-        XCTAssertEqual(Set((0..<4).map { LiveStep.thinking(phase: $0, reduceMotion: true) }), ["Thinking…"])
+    func testEveryRowHasARealSymbolAndNoToolIsListedTwice() {
+        XCTAssertGreaterThan(StepTable.rows.count, 20)
+        for row in StepTable.rows {
+            XCTAssertNotNil(NSImage(systemSymbolName: row.symbol, accessibilityDescription: nil), row.symbol)
+        }
+        XCTAssertEqual(Set(StepTable.rows.map(\.key)).count, StepTable.rows.count)
+        let tools = StepTable.rows.flatMap(\.tools)
+        XCTAssertEqual(Set(tools).count, tools.count)
+        for key in ["send", "upload", "wait", "stop", "reply", "thinking", "delegate", "tool"] {
+            XCTAssertEqual(StepTable.row(key).key, key)
+        }
+    }
+}
+
+/// #14098: what the one line holds in each state of a turn.
+final class StepLineTests: XCTestCase {
+    private func activity(_ names: [String]) -> TurnActivity {
+        var a = TurnActivity()
+        for (i, name) in names.enumerated() {
+            a.receive("tool", .init(text: nil, error: nil, name: name, state: "running"))
+            if i < names.count - 1 { a.receive("tool", .init(text: nil, error: nil, name: name, state: "done")) }
+        }
+        return a
+    }
+
+    func testBeforeAnyStepTheLineShowsTheKnownState() {
+        let sending = StepLine(nil, status: "Sending", stopping: false)
+        XCTAssertEqual([sending.icon.key, sending.label], ["send", "Sending"])
+        XCTAssertEqual(StepLine(nil, status: "Uploading files", stopping: false).icon.key, "upload")
+        let waiting = StepLine(TurnActivity(), status: "With the assistant", stopping: false)
+        XCTAssertEqual([waiting.icon.key, waiting.label], ["wait", "With the assistant"])
+        XCTAssertTrue(waiting.earlier.isEmpty)
+        XCTAssertNil(waiting.step)
+    }
+
+    func testTheNewestStepIsNamedAndTheEarlierOnesStayInOrder() {
+        let line = StepLine(activity(["gmail_read", "search_docs", "web_search"]), status: "x", stopping: false)
+        XCTAssertEqual(line.earlier.map(\.row.key), ["mail-read", "doc-search"])
+        XCTAssertEqual(line.label, "Searching the web")
+        XCTAssertEqual(line.step?.state, .running)
+    }
+
+    func testFailureStopAndReplyChangeTheLine() {
+        var a = activity(["gmail_read"])
+        let stopping = StepLine(a, status: "x", stopping: true)
+        XCTAssertEqual([stopping.icon.key, stopping.label], ["stop", "Stopping"])
+        XCTAssertNil(stopping.step, "no clock while stopping")
+        a.receive("tool", .init(text: nil, error: nil, name: "gmail_read", state: "failed"))
+        XCTAssertEqual(StepLine(a, status: "x", stopping: false).label, "Reading mail failed")
+        a.receive("chunk", .init(text: "private words", error: nil, name: nil, state: nil))
+        let reply = StepLine(a, status: "x", stopping: false)
+        XCTAssertEqual([reply.icon.key, reply.label], ["reply", "Writing the reply"])
+        XCTAssertEqual(reply.earlier.map(\.row.key), ["mail-read"])
+    }
+}
+
+/// Serves one turn whose stream the test writes event by event.
+private final class SteppedTransport: URLProtocol, @unchecked Sendable {
+    static let stream = OSAllocatedUnfairLock<SteppedTransport?>(uncheckedState: nil)
+
+    static func write(_ event: String, _ data: String, end: Bool = false) {
+        guard let open = stream.withLock({ $0 }) else { return }
+        open.client?.urlProtocol(open, didLoad: Data("event: \(event)\ndata: \(data)\n\n".utf8))
+        if end { open.client?.urlProtocolDidFinishLoading(open) }
+    }
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let path = request.url!.path
+        let streaming = path.hasSuffix("/stream/turn_s"), turn = path.hasSuffix("/chat/turn")
+        let response = HTTPURLResponse(url: request.url!, statusCode: streaming || turn ? 200 : 404, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": streaming ? "text/event-stream" : "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if streaming { Self.stream.withLock { $0 = self }; return }
+        client?.urlProtocol(self, didLoad: Data((turn
+            ? #"{"turn_id":"turn_s","thread":{"id":"s","assistant":"demo","name":"Demo","project":"Inbox"}}"# : "{}").utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+/// #14098: the row's data through a whole turn of the store.
+@MainActor final class LiveTurnTests: XCTestCase {
+    private func until(_ what: String, _ done: () -> Bool) async throws {
+        for _ in 0..<500 {
+            if done() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("timed out: " + what)
+    }
+
+    func testTheRowFollowsTheTurnAndIsGoneAfterItEndsOrFails() async throws {
+        for end in ["done", "failure"] {
+            SteppedTransport.stream.withLock { $0 = nil }
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.protocolClasses = [SteppedTransport.self]
+            let session = NativeSession(port: 1, signer: .init(), challenge: "steps", process: Process(),
+                                        input: Pipe().fileHandleForWriting, configuration: configuration)
+            defer { session.close() }
+            let store = ChatStore(api: .init(session: session))
+            let key = ThreadKey(assistant: "demo", thread: "s")
+            store.messages[key] = []
+            store.drafts[key] = "A synthetic question"
+            let turn = Task { await store.send(key) }
+            try await until("stream open") { SteppedTransport.stream.withLock { $0 != nil } }
+            XCTAssertNotNil(store.started[key])
+            XCTAssertEqual(store.messages[key]?.last?.fromUser, true)
+            XCTAssertTrue(LiveActivityRow.atEnd(store.messages[key] ?? [], store: store, key: key), "under the prompt")
+
+            SteppedTransport.write("tool", #"{"state":"running","name":"gmail_read"}"#)
+            try await until("tool step") { store.turnActivity[key]?.live.map(\.row.key) == ["mail-read"] }
+            if end == "done" {
+                SteppedTransport.write("tool", #"{"state":"done","name":"gmail_read","ms":20}"#)
+                SteppedTransport.write("chunk", #"{"text":"Synthetic answer."}"#)
+                try await until("reply text") { store.messages[key]?.last?.fromUser == false }
+                XCTAssertFalse(LiveActivityRow.atEnd(store.messages[key] ?? [], store: store, key: key), "above the reply text")
+                XCTAssertNotNil(store.started[key], "the row stays while the turn runs")
+                SteppedTransport.write("done", "{}", end: true)
+            } else {
+                SteppedTransport.write("failure", #"{"error":"synthetic failure"}"#, end: true)
+            }
+            await turn.value
+            XCTAssertNil(store.started[key], end)
+            XCTAssertNil(store.turnActivity[key], end)
+            XCTAssertEqual(store.errors[key], end == "done" ? nil : "synthetic failure")
+            if end == "done" { XCTAssertEqual(store.messages[key]?.last?.steps.compactMap(\.activityDetail), ["Reading mail · <1s"]) }
+        }
     }
 }

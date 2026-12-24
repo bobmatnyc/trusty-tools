@@ -149,7 +149,7 @@ const out = {};
   // #13112: an owner message is matched by its bubble; its time sits under the bubble.
   const said = (n) => (n.children.find((c) => c.className === "bubble") || n).textContent;
   const after = (q) => { const k = thread().children; const i = k.findIndex((n) => /\bowner\b/.test(n.className) && said(n) === q);
-    return k.slice(i + 1).map((n) => ({ cls: n.className, text: n.textContent, own_text: n._text, role: n.attrs.role })); };
+    return k.slice(i + 1).filter((n) => !n.hidden).map((n) => ({ cls: n.className, text: n.textContent, own_text: n._text, role: n.attrs.role })); };
   const ask = async (q) => { byId.text.value = q; byId.compose.onsubmit({ preventDefault() {} }); await tick(); };
   turnFail = { status: 503, error: "assistant not running" };
   await ask("q503"); out.fail_send = after("q503");

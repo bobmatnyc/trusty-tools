@@ -142,7 +142,7 @@ TRANSCRIPT_STEPS = r"""
   const fold = find(reply, (x) => x.tagName === "details");
   out.fold = { summary: fold && fold.children[0].textContent, open: !!(fold && fold.open),
     steps: fold ? fold.children[1].children.map((li) => li.textContent) : [] };
-  out.reply_order = reply.children.map((c) => c.tagName === "details" ? "fold" : c.className);
+  out.reply_order = reply.children.filter((c) => !c.hidden).map((c) => c.tagName === "details" ? "fold" : c.className);
   out.result = find(reply, (x) => x.className === "bubble").textContent;
   out.files = all(reply, (x) => x.tagName === "a").map((a) => [a.textContent, a.href]);
   out.previews = all(reply, (x) => x.className === "fpreview").map((x) => x.textContent);

@@ -36,12 +36,13 @@ any ``viz``; the drafts are not stored with the turn
 #13419: a live ask sends one ``keepalive`` event ``{}`` per keepalive period
 while it runs, so a phone's connection is never quiet over 10 s; a client
 that leaves mid-ask stops the writes, and the ask still finishes and stores.
-#14098: a stream opened with ``X-TA-Progress: 1`` asks the console for its
+#14098: a stream opened with ``X-TA-Progress: 1``, or with the
+``Accept: text/event-stream`` every browser sends, asks the console for its
 step stream and sends each model step as one ``inference`` event and each
 tool step as one ``tool`` event (``live_steps``), as they happen; a quiet
 period still sends a ``keepalive``. Every step still open is settled before
 the reply's events (``done``) or the failure or stop (``failed``). A stream
-without the header asks the console exactly as before.
+with neither asks the console exactly as before.
 Test: ``test_live_steps.StreamTests``, ``test_keepalive.KeepaliveTests``, ``test_keepalive.DisconnectTests``, ``test_requests.RecordTests``, ``test_requests.LiveAnswerTests``, ``test_cancel.LiveCancelTests``, ``test_threads.StreamNameTests``, ``test_threads.LiveNameTests``, ``test_name_hidden.MockTableTests``, ``test_transcript.WorkRecordTests``,
 ``test_threads.SaveFailureTests.test_a_reply_that_cannot_be_saved_ends_in_a_failure_event``,
 ``test_write_tools.StreamOwnerTests``.
@@ -216,7 +217,9 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
     out = _Out(handler)
     # Only the requesting stream gets lifecycle metadata. A console ask
     # does not prove a model or tool ran.
-    progress = getattr(handler, "headers", {}).get("X-TA-Progress") == "1"
+    # #14098: a browser's EventSource cannot set a header, but it always accepts text/event-stream.
+    headers = getattr(handler, "headers", {})
+    progress = headers.get("X-TA-Progress") == "1" or "text/event-stream" in (headers.get("Accept") or "")
 
     period = getattr(handler.server, "keepalive_secs", KEEPALIVE_SECS)
     # #14098: the console's model and tool steps, only for a stream that asked.
