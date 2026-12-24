@@ -233,4 +233,60 @@ mod tests {
         assert_eq!(off, SandboxScope::Off);
         assert!(off.admits(&live));
     }
+
+    /// #13351: a link whose target does not exist (yet) names a place the check
+    /// cannot prove is inside the sandbox, so nothing through it is admitted.
+    ///
+    /// Red before the fix: `physical` read a dangling link as a missing plain
+    /// path and placed it, by name, inside the sandbox.
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_link_in_the_sandbox_is_never_admitted_13351() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let base = std::fs::canonicalize(tmp.path()).expect("canonical");
+        let (sbx, live) = (base.join("sbx"), base.join("live"));
+        let home = sbx.join("home");
+        std::fs::create_dir_all(home.join("real")).expect("mkdir");
+        std::fs::create_dir_all(&live).expect("mkdir");
+        for (target, name) in [
+            (live.join("missing"), "gone"),
+            (live.join("no/such/dir"), "deep"),
+            (home.join("gone"), "chain"),
+            (PathBuf::from("../../live/missing"), "relative"),
+            (home.join("loop-b"), "loop-a"),
+            (home.join("loop-a"), "loop-b"),
+            (home.join("absent"), "inner"),
+            (home.join("real"), "resolved"),
+        ] {
+            symlink(target, home.join(name)).expect("symlink");
+        }
+        let scope = SandboxScope::Root(sbx.clone());
+        let mut admitted = Vec::new();
+        for name in ["gone", "deep", "chain", "relative", "loop-a", "inner"] {
+            let link = home.join(name);
+            // The link, the link with a trailing `/`, and paths below it.
+            for path in [
+                link.clone(),
+                link.join(""),
+                link.join("settings.json"),
+                link.join("a/b"),
+            ] {
+                if scope.admits(&path) {
+                    admitted.push(path);
+                }
+            }
+        }
+        assert!(admitted.is_empty(), "admitted: {admitted:#?}");
+        // A sandbox root that is itself a dangling link admits nothing.
+        let root_link = base.join("root-link");
+        symlink(base.join("nowhere"), &root_link).expect("symlink");
+        assert!(!SandboxScope::Root(root_link.clone()).admits(&root_link.join("home")));
+        // Plain missing paths, a link that resolves inside, and a root not
+        // created yet are still admitted.
+        assert!(scope.admits(&home.join("new/dir/settings.json")));
+        assert!(scope.admits(&home.join("resolved/settings.json")));
+        let new_root = base.join("new-root");
+        assert!(SandboxScope::Root(new_root.clone()).admits(&new_root.join("home")));
+    }
 }

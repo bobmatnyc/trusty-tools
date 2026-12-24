@@ -269,6 +269,33 @@ mod tests {
         assert!(got.is_err(), "{got:?}");
     }
 
+    /// #13351: a `CLAUDE_CONFIG_DIR` that is a dangling link in the sandbox is
+    /// dropped, and a sandbox home that is one refuses; neither is a write base.
+    #[cfg(unix)]
+    #[test]
+    fn a_sandboxed_config_dir_is_never_a_dangling_link_13351() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let base = std::fs::canonicalize(tmp.path()).expect("canonical");
+        let (sbx, real_home) = (base.join("sbx"), base.join("real-home"));
+        let sbx_home = sbx.join("home");
+        for dir in [&sbx_home, &real_home] {
+            std::fs::create_dir_all(dir).expect("mkdir");
+        }
+        let link = sbx_home.join("cfg");
+        symlink(real_home.join("not-yet"), &link).expect("symlink");
+        let scope = SandboxScope::Root(sbx);
+        let got = config_dir_for_home_in(Some(&sbx_home), Some(&sbx_home), Some(link), &scope);
+        assert_eq!(got, Ok(None));
+        // `<sandbox>/home` itself dangling: no dir under it is a safe answer.
+        let other = base.join("other");
+        std::fs::create_dir_all(&other).expect("mkdir");
+        symlink(real_home.join("not-yet"), other.join("home")).expect("symlink");
+        let scope = SandboxScope::Root(other);
+        let got = config_dir_for_home_in(Some(&real_home), Some(&real_home), None, &scope);
+        assert!(got.is_err(), "{got:?}");
+    }
+
     /// #10025: a sandbox or test home never reads the ambient
     /// `CLAUDE_CONFIG_DIR`; the process home reads it, as the daemon does.
     #[test]
