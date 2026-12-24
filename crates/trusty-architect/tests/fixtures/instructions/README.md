@@ -21,13 +21,12 @@ owner `Pat`. The schema's descriptions get the same treatment.
 ## Awaiting a recording (#14222)
 
 `goldens.json` predates the script's `57cb71a473` and `ed5ef9b910`.
-`gen_goldens.py` already holds the added steps: an unknown channel, an
-unknown role, a compaction summary cited as a source, a missing title, six
-tags, a kind the schema refuses, a blank quote, `amend` on an ended record,
-`amend` with no source, `apply-action` on a correction with no text, and a
-shell transcript disposed. Run the command below once to record them. It
-also replaces the one refusal text `NO_SOURCES_RECORDED` in
-`tests/instructions_parity.rs` stands in for; delete that constant then.
+`gen_goldens.py` already holds the added steps.
+`../open_cases/14222-instructions.txt` lists them, and the one step whose
+recorded refusal text is out of date; `cargo test` prints each as
+`NOT RECORDED`. Run the command below once to record them, then delete the
+lines (a test fails until then) and `NO_SOURCES_RECORDED` in
+`tests/instructions_parity.rs`.
 
 ## Regenerate
 
