@@ -193,6 +193,8 @@ pub(super) async fn run_mapreduce_branch(
     // #13849: one unpriced call makes the whole aggregate unpriced.
     result.set_cost_estimate(reduced.tokens.cost_usd);
 
+    result.over_limit_files = over_limit_files.iter().cloned().collect(); // #14133
+
     // Pathological all-failed case: nothing was actually reviewed.  This is the
     // residual #1639 backstop — fail CLOSED to UNKNOWN rather than emit a green
     // check for a review that produced zero assessed chunks.
@@ -301,8 +303,9 @@ pub(super) async fn run_mapreduce_branch(
     // Honest partial-coverage labelling (analogous to the #1638 truncation
     // marker): when some files could not be reviewed the review is non-
     // authoritative.  Surface it in BOTH the posted body (a visible banner) and
-    // the internal `error` field so neither the PR author nor a log consumer
-    // mistakes a partial review for a complete one.
+    // the internal `error` field (files that failed) or `over_limit_files`, so
+    // neither the PR author nor a log consumer mistakes a partial review for a
+    // complete one.
     // #14133: code past a limit is changed code nobody read, unlike the other
     // skipped units (deleted, renamed, binary, summary-only).
     let is_partial_coverage = reduced.stats.is_partial() || !over_limit_files.is_empty();
@@ -312,7 +315,7 @@ pub(super) async fn run_mapreduce_branch(
             .files_failed
             .saturating_sub(reduced.stats.hunks_oversized)
             .saturating_sub(unread_replies); // #14133
-        // #14133: the body's lists are capped; `error` below names every file.
+        // #14133: the body's lists are capped; `error` and `over_limit_files` are not.
         let gaps = coverage_gaps(&unreviewed_files, &over_limit_files, GAP_LIST_CAP_CHARS);
         let notice = format!(
             "> **Coverage notice:** {} file(s) could not be reviewed \
@@ -324,22 +327,27 @@ pub(super) async fn run_mapreduce_branch(
             over_limit_files.len(),
         );
         result.review_body = format!("{notice}{}", result.review_body);
-        let gaps = coverage_gaps(&unreviewed_files, &over_limit_files, usize::MAX);
-        let partial = format!(
-            "map-reduce coverage partial: {} reviewed, {} skipped, {} failed \
-             ({} LLM error(s), {} over-cap hunk(s), {unread_replies} incomplete reply(ies)); \
-             {gaps}",
-            reduced.stats.files_reviewed,
-            reduced.stats.files_skipped,
-            reduced.stats.files_failed,
-            llm_errors,
-            reduced.stats.hunks_oversized,
-        );
-        // #14133: a gate's earlier note must not drop the file names.
-        result.error = Some(match result.error.take() {
-            Some(earlier) => format!("{earlier}; {partial}"),
-            None => partial,
-        });
+        // #14133: a limit alone is not an error. It is deterministic, so a failed
+        // run would only be retried, paid for again and stopped at the same place;
+        // `status` and `over_limit_files` report it.
+        if reduced.stats.is_partial() {
+            let gaps = coverage_gaps(&unreviewed_files, &over_limit_files, usize::MAX);
+            let partial = format!(
+                "map-reduce coverage partial: {} reviewed, {} skipped, {} failed \
+                 ({} LLM error(s), {} over-cap hunk(s), {unread_replies} incomplete reply(ies)); \
+                 {gaps}",
+                reduced.stats.files_reviewed,
+                reduced.stats.files_skipped,
+                reduced.stats.files_failed,
+                llm_errors,
+                reduced.stats.hunks_oversized,
+            );
+            // A gate's earlier note must not drop the file names.
+            result.error = Some(match result.error.take() {
+                Some(earlier) => format!("{earlier}; {partial}"),
+                None => partial,
+            });
+        }
     }
 
     // Degraded labelling (#590 parity with the unified path): when an operator

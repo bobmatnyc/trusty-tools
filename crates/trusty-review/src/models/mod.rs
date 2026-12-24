@@ -864,6 +864,17 @@ pub struct ReviewResult {
     /// `run_review_flags_shallow_clean_review_on_large_diff` (runner_tests.rs).
     #[serde(default, skip_serializing_if = "is_false")]
     pub shallow_clean_review: bool,
+    /// #14133: every file a map-reduce review left wholly or partly unread
+    /// because it was past the call or character limit, sorted.
+    ///
+    /// Why: such a review is `Degraded` but not failed, so `error` stays unset
+    /// and a caller that reads only the JSON needs the names here. Deleted,
+    /// renamed and binary files are never listed.
+    /// What: set by `runner_mapreduce`. Absent from the JSON when empty.
+    /// Test: `mapreduce_files_past_the_call_limit_make_the_review_partial`,
+    /// `mapreduce_deleted_and_binary_files_alone_are_not_a_gap`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub over_limit_files: Vec<String>,
     /// #11899: the repo-named review skills this review asked for — the
     /// loaded names with their sha256, and each skipped name with its reason.
     /// `None` (absent from the JSON) when the review asked for no skill.
@@ -907,7 +918,8 @@ pub struct ReviewResult {
 
     // ── Pipeline flags ────────────────────────────────────────────────────
     /// Run status — `Completed` (authoritative), `Skipped` (required context
-    /// dep down; no verdict), or `Degraded` (opted-in context-free, #590).
+    /// dep down; no verdict), or `Degraded` (opted-in context-free, #590; or
+    /// some changed code was not reviewed, #14133).
     #[serde(default)]
     pub status: ReviewStatus,
     /// `true` when `status == Skipped` because a REQUIRED context dependency
@@ -1013,7 +1025,8 @@ impl ReviewResult {
             inline_finding_indices: Vec::new(),
             suppressed_nits: 0,
             shallow_clean_review: false,
-            repo_skills: None, // #11899
+            over_limit_files: Vec::new(), // #14133
+            repo_skills: None,            // #11899
             model: String::new(),
             input_tokens: 0,
             output_tokens: 0,

@@ -493,9 +493,14 @@ Returns a `ReviewResult` JSON object with:
   code was past the per-review limit of 40 calls or 1,000,000 characters
   (`TRUSTY_REVIEW_MAP_MAX_CALLS`, `TRUSTY_REVIEW_MAP_TOTAL_CHAR_BUDGET`).
   Deleted files, pure renames and binary files are not a gap
-- `error` — for such a review, names every file not reviewed in full, and
-  separately every file past a limit. The coverage notice in `review_body` names
-  them too, up to 8,000 characters per list. `run` exits non-zero when it is set
+- `over_limit_files` — every file wholly or partly past one of those two limits;
+  omitted when empty. A review whose only gap is a limit is not a failed run: it
+  sets no `error`, and `run` exits 0
+- `error` — why the run failed; `run` exits non-zero when it is set. A map-reduce
+  review sets it when a per-file call failed, a reply could not be read or one
+  hunk was over the per-file limit, and names every such file. When no file was
+  reviewed it also names the files past a limit. The coverage notice in
+  `review_body` names both kinds, up to 8,000 characters per list
 - `input_tokens` / `output_tokens` — LLM token usage of the counted calls (see
   `cost_estimate_usd`)
 - `cache_read_input_tokens` / `cache_write_input_tokens` — Bedrock prompt-cache
