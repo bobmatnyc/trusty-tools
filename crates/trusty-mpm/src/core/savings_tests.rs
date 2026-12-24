@@ -980,20 +980,40 @@ fn a_ledger_of_old_rows_keeps_its_totals() {
 
 /// #11034: an installed tm from before the change reads the same file. It must
 /// parse a new row, and must skip an unpriced one as it skips any zero cost.
-/// What: the row shape and skip rule of that version, over the new rows.
+/// What: the producer writes one priced and one unpriced [`SavingsRow`]; the
+/// row shape and skip rule of that older version then read the ledger.
 /// Test: itself.
 #[test]
 fn an_older_tm_parses_new_rows_and_skips_the_unpriced_one() {
     #[derive(serde::Deserialize)]
     struct OlderRow {
-        tokens_saved: i64,
+        session_id: String,
         cost_saved_usd: f64,
     }
-    let kept: Vec<i64> = [OLD_ROW, PRICED_ROW, UNPRICED_ROW]
-        .iter()
+    let dir = tempfile::tempdir().expect("temp dir");
+    for (session, model) in [
+        ("priced", "claude-opus-4-5"),
+        ("unpriced", "claude-opus-5-7"),
+    ] {
+        crate::core::session_model::record_session_model(dir.path(), session, model);
+        crate::core::savings_divert::record_divert(dir.path(), session, 400_000, 4_000, 0.02);
+    }
+    let text = std::fs::read_to_string(savings_log_in(dir.path())).expect("ledger");
+    let written: Vec<bool> = text
+        .lines()
+        .map(|line| {
+            serde_json::from_str::<SavingsRow>(line)
+                .expect("a row")
+                .cost_unknown
+        })
+        .collect();
+    assert_eq!(written, vec![false, true], "{text}");
+
+    let kept: Vec<String> = text
+        .lines()
         .map(|line| serde_json::from_str::<OlderRow>(line).expect("an older tm parses it"))
         .filter(|row| row.cost_saved_usd.is_finite() && row.cost_saved_usd > 0.0)
-        .map(|row| row.tokens_saved)
+        .map(|row| row.session_id)
         .collect();
-    assert_eq!(kept, vec![100, 200]);
+    assert_eq!(kept, vec!["priced"], "{text}");
 }

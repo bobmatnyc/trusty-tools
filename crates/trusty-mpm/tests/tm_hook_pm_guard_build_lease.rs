@@ -120,7 +120,7 @@ fn a_subagent_heavy_build_is_rewritten_to_a_lease() {
         "the composition is kept: {command}"
     );
     assert!(
-        command.ends_with("} | tm compress --tool \"cargo test\" --agent=\"rust-engineer\""),
+        command.ends_with("} | tm compress --tool \"cargo test\""),
         "{command}"
     );
     // #8969: the relative `cd` is resolved against the payload's cwd.

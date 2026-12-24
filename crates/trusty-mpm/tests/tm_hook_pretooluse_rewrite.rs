@@ -38,8 +38,9 @@ use std::io::Write;
 /// else. `commands::compress::wrap_command_reporting_exit` is the producer and
 /// `split_exit_sentinel` the consumer; this file is outside the binary, so the
 /// spelling is repeated here — the unit tests build theirs from the producer,
-/// which is what keeps the two from drifting apart unnoticed.
-const EXPECTED_CARGO_TEST_REWRITE: &str = "{ cargo test; printf '\\n__tm_compress_exit=%s__\\n' \"$?\"; } | tm compress --tool \"cargo test\" --agent=\"main\"";
+/// which is what keeps the two from drifting apart unnoticed. It carries no
+/// `--agent`: no `tm` on this target's `PATH` is the hook's own binary (#11034).
+const EXPECTED_CARGO_TEST_REWRITE: &str = "{ cargo test; printf '\\n__tm_compress_exit=%s__\\n' \"$?\"; } | tm compress --tool \"cargo test\"";
 
 /// #8261: `cargo test` is a heavy build, so `tm hook` also leases it — the
 /// same `<hook binary> build-lease -- ` insertion `tm hook --pm-guard` emits,
@@ -73,7 +74,15 @@ fn run_hook_with_stdin(event: &str, stdin_json: &str) -> String {
 
 /// [`run_hook_with_stdin`], with [`BASH_REWRITE_ENV`] set or removed.
 fn run_hook_with_opt_in(event: &str, stdin_json: &str, opt_in: bool) -> String {
+    run_hook_on_path(event, stdin_json, opt_in, None)
+}
+
+/// [`run_hook_with_opt_in`], with the hook's `PATH` set to `path` when given.
+fn run_hook_on_path(event: &str, stdin_json: &str, opt_in: bool, path: Option<&str>) -> String {
     let mut command = common::tm_command();
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
     if opt_in {
         command.env(BASH_REWRITE_ENV, "1");
     } else {
@@ -322,12 +331,14 @@ fn hook_rewrites_using_stdin_hook_event_name_without_env_var() {
     );
 }
 
+/// The built binary's path: this file's one raw use of it, isolated by callers.
+fn built_tm() -> &'static str {
+    common::tm_bin()
+}
+
 /// `rewritten` with its `tm compress` stage pointed at the built binary.
 fn with_the_built_tm(rewritten: &str) -> String {
-    rewritten.replace(
-        "| tm compress",
-        &format!("| '{}' compress", common::tm_bin()),
-    )
+    rewritten.replace("| tm compress", &format!("| '{}' compress", built_tm()))
 }
 
 /// Run `script` under `/bin/sh` in `cwd` with the real `tm` on the filter
@@ -478,25 +489,26 @@ fn a_compressed_chain_writes_a_row_and_the_footer_shows_a_number() {
     );
 }
 
-/// The `agent` value of the `compress` row a hook-rewritten call writes.
-///
-/// What: sends `payload` through the real `tm hook`, runs the rewritten command
-/// in a shell with the built `tm`, asserts the call's own exit status is 0, and
-/// reads the one row back. `Null` when the row carries no name.
-fn agent_on_the_row(payload: &serde_json::Value) -> serde_json::Value {
-    let stdout = run_hook_with_stdin("PreToolUse", &payload.to_string());
+/// Send `payload` through the real `tm hook`, then run the rewritten command in
+/// a shell with `home` as its `$HOME`; both see `path` as their `PATH`.
+fn run_the_rewrite(
+    payload: &serde_json::Value,
+    path: &str,
+    home: &std::path::Path,
+) -> (String, std::process::Output) {
+    let stdout = run_hook_on_path("PreToolUse", &payload.to_string(), true, Some(path));
     let parsed: serde_json::Value = serde_json::from_str(stdout.trim())
         .unwrap_or_else(|e| panic!("{payload} must be rewritten ({e}): {stdout:?}"));
     let rewritten = parsed["hookSpecificOutput"]["updatedInput"]["command"]
         .as_str()
         .expect("a rewritten command")
-        .replace("tm compress", &format!("'{}' compress", common::tm_bin()));
-    let home = tempfile::tempdir().expect("scratch home");
+        .to_string();
     let mut shell = std::process::Command::new("/bin/sh");
-    common::isolate_spawned_tm(&mut shell, home.path());
+    common::isolate_spawned_tm(&mut shell, home);
     let out = shell
         .args(["-c", &rewritten])
         .current_dir(payload["cwd"].as_str().expect("cwd"))
+        .env("PATH", path)
         .env(trusty_agents_common::compress::ENV_COMPRESS_NO_RTK, "1")
         .env(
             trusty_mpm::core::savings::CLAUDE_CODE_SESSION_ID_ENV,
@@ -504,6 +516,21 @@ fn agent_on_the_row(payload: &serde_json::Value) -> serde_json::Value {
         )
         .output()
         .expect("run the rewrite");
+    (rewritten, out)
+}
+
+/// The `agent` value of the `compress` row a hook-rewritten call writes.
+///
+/// What: runs the rewrite with the built `tm` first on `PATH`, asserts the
+/// call's own exit status is 0, and reads the one row back. `Null` when the row
+/// carries no name.
+fn agent_on_the_row(payload: &serde_json::Value) -> serde_json::Value {
+    let bin_dir = std::path::Path::new(built_tm())
+        .parent()
+        .expect("the binary has a directory");
+    let path = format!("{}:/usr/bin:/bin", bin_dir.display());
+    let home = tempfile::tempdir().expect("scratch home");
+    let (rewritten, out) = run_the_rewrite(payload, &path, home.path());
     assert_eq!(out.status.code(), Some(0), "{rewritten}: {out:?}");
     let ledger = home.path().join(".trusty-mpm/usage/savings.jsonl");
     let text = std::fs::read_to_string(&ledger).expect("a savings row");
@@ -572,4 +599,58 @@ fn a_compress_row_names_its_subagent_or_the_main_session() {
         );
     }
     assert!(!root.join("pwned").exists(), "a name must never run");
+}
+
+/// #11034 review finding 1: the `tm` on `PATH` can be older than the hook and
+/// reject `--agent`. In each of the three rewrite shapes the call must still
+/// succeed and return its output.
+/// What: a stub `tm` that refuses `--agent` as an older one does, and otherwise
+/// passes its input through or runs the command after `--`.
+#[test]
+fn an_older_tm_on_path_never_costs_the_command_its_output() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let root = root.path().canonicalize().expect("canonical temp dir");
+    let worktree = root.join(".claude/worktrees/agent-a");
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&worktree).expect("mkdir");
+    std::fs::create_dir_all(&bin).expect("mkdir");
+    for dir in [&root, &worktree] {
+        std::fs::write(dir.join("big.txt"), "one hit\ntwo hit\n").expect("write");
+    }
+    // Keeps every write descriptor out of this process (ETXTBSY, #10248).
+    trusty_common::exec_stub::write_executable(
+        &bin.join("tm"),
+        r#"#!/bin/sh
+for arg; do
+  case "$arg" in
+    --) break ;;
+    --agent*) echo "error: unexpected argument '--agent' found" >&2; exit 2 ;;
+  esac
+done
+while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done
+[ "$#" -gt 0 ] || exec cat
+shift
+exec "$@"
+"#,
+    )
+    .expect("write the stub");
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+
+    let plain = "grep -n hit big.txt";
+    let chain = "grep -n hit big.txt && grep -c hit big.txt | head -5";
+    for (cwd, command) in [(&root, plain), (&root, chain), (&worktree, plain)] {
+        let payload = serde_json::json!({
+            "tool_name": "Bash",
+            "tool_input": { "command": command },
+            "cwd": cwd.display().to_string(),
+            "agent_id": "a1",
+            "agent_type": "rust-engineer",
+        });
+        let home = tempfile::tempdir().expect("scratch home");
+        let (rewritten, out) = run_the_rewrite(&payload, &path, home.path());
+        assert!(rewritten.contains("tm compress --tool"), "{rewritten}");
+        assert_eq!(out.status.code(), Some(0), "{rewritten}: {out:?}");
+        let shown = String::from_utf8_lossy(&out.stdout);
+        assert!(shown.contains("2:two hit"), "{rewritten}: {out:?}");
+    }
 }
