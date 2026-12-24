@@ -10,8 +10,10 @@
 //! cover the parent" rule.
 //! What: [`candidate_files`] reads chunk ids only. [`resolve_pipelines`] names
 //! the chunkings this index's write paths produce. [`build_plan`] reads each
-//! candidate from disk, re-chunks it, and plans the stored ids no current
-//! chunking produces. Nothing here writes.
+//! candidate from disk, re-chunks the ones whose content is the indexed
+//! revision, and plans the stored ids no current chunking produces. A file
+//! whose rows cannot be proven stale is not planned; its recorded hash is
+//! forgotten, the one write here, so the next reindex re-chunks it.
 //! Test: `candidate_files_selects_overlapping_spans_of_one_symbol`,
 //! `m006_drops_the_stale_parent_and_keeps_the_windows`,
 //! `m006_keeps_a_stale_row_with_no_stored_current_sibling`,
@@ -23,12 +25,13 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 
 use super::plan::{M006Plan, PlanFile};
-use super::{content_hash, M006Report, BATCH_SIZE};
+use super::{M006Report, BATCH_SIZE};
 use crate::core::chunk_id::{self, ChunkIdShape};
 use crate::core::chunker::RawChunk;
 use crate::core::corpus::CorpusStore;
 use crate::core::indexer::CodeIndexer;
 use crate::core::registry::IndexHandle;
+use crate::service::reindex::hash::hash_content;
 
 /// Candidate files mapped to every chunk id stored for them (#12402).
 ///
@@ -154,12 +157,20 @@ pub(super) async fn resolve_pipelines(index: &IndexHandle, switch: bool) -> Resu
 /// What: lists the corpus ids, selects [`candidate_files`], resolves the
 /// pipelines only when there is a candidate, then per batch of
 /// [`BATCH_SIZE`] files reads each through the extractor, re-chunks it, and
-/// plans the stale rows [`stale_ids`] names, decided per row. A file gone
-/// from disk is skipped (the reindex prune owns it); any other read failure
-/// is an `Err`. Polls the #3049 cancel flag at each batch.
+/// plans the stale rows [`stale_ids`] names, decided per row. Only a file
+/// whose content has the recorded hash is planned: any other content says
+/// nothing about the stored rows. A file gone from disk is skipped (the
+/// reindex prune owns it); any other read failure is an `Err`. The hash of
+/// every candidate that keeps a row it may not need is forgotten before this
+/// returns, so before the plan is stored: a stop in between re-plans, and
+/// the file, now without a hash, is kept again. Polls the #3049 cancel flag
+/// at each batch.
 /// Test: `m006_drops_the_stale_parent_and_keeps_the_windows`,
 /// `m006_drops_an_old_line_span_after_a_shift`,
-/// `m006_drops_a_stale_row_when_another_current_chunk_is_unstored`.
+/// `m006_drops_a_stale_row_when_another_current_chunk_is_unstored`,
+/// `an_unindexed_edit_costs_no_window_of_the_indexed_revision`,
+/// `a_file_kept_for_doubt_loses_its_duplicate_at_the_next_reindex`,
+/// `a_file_absent_during_the_pass_loses_its_duplicate_when_it_returns`.
 pub(super) async fn build_plan(
     index: &IndexHandle,
     corpus: &Arc<CorpusStore>,
@@ -177,6 +188,7 @@ pub(super) async fn build_plan(
         ..M006Report::default()
     };
     let mut plan = M006Plan::default();
+    let mut unproven: Vec<String> = Vec::new();
     if candidates.is_empty() {
         return Ok((plan, report));
     }
@@ -192,76 +204,80 @@ pub(super) async fn build_plan(
         let reads = futures::future::join_all(batch.iter().map(|(file, _)| {
             let abs = roots.resolve_absolute(file);
             async move {
-                let content = crate::core::extract::read_content_with_cap(&abs, office_cap).await;
+                let content = super::read_source(&abs, office_cap).await;
                 (abs, content)
             }
         }))
         .await;
-        let mut readable: Vec<(String, String)> = Vec::with_capacity(batch.len());
+        let indexer = index.indexer.read().await;
+        let mut proven: Vec<(String, String)> = Vec::with_capacity(batch.len());
+        let mut hashes: HashMap<String, String> = HashMap::new();
         for ((file, _), (abs, content)) in batch.iter().zip(reads) {
-            let err = match content {
-                Ok(text) => {
-                    readable.push((file.clone(), text));
-                    continue;
-                }
-                Err(e) => e,
-            };
-            // Only an affirmative "absent" skips; a probe error is unreadable.
-            if matches!(tokio::fs::try_exists(&abs).await, Ok(false)) {
+            let Some(text) = content.context("nothing was deleted")? else {
                 report.files_skipped += 1;
-                tracing::info!(index_id = %index.id, path = %abs.display(), "M006: file is gone from disk; the reindex prune owns its rows ({err})");
-                continue;
-            }
-            anyhow::bail!(
-                "M006: could not read '{}' to re-chunk it ({err}); nothing was deleted",
-                abs.display()
-            );
-        }
-        let hashes: HashMap<String, [u8; 32]> = readable
-            .iter()
-            .map(|(f, text)| (f.clone(), content_hash(text)))
-            .collect();
-        let outputs = {
-            let indexer = index.indexer.read().await;
-            current_outputs(&indexer, readable, pipelines).await?
-        };
-        for (file, stored) in batch {
-            let (Some(hash), Some(fresh)) = (hashes.get(file), outputs.get(file)) else {
+                unproven.push(file.clone());
+                tracing::info!(index_id = %index.id, path = %abs.display(), "M006: file is gone from disk; the reindex prune owns its rows");
                 continue;
             };
-            let stale = stale_ids(stored, fresh);
-            if !stale.is_empty() {
+            let hash = hash_content(&text);
+            if indexer.recorded_hash(file).await?.as_ref() == Some(&hash) {
+                hashes.insert(file.clone(), hash);
+                proven.push((file.clone(), text));
+            } else {
+                unproven.push(file.clone());
+            }
+        }
+        let outputs = current_outputs(&indexer, proven, pipelines).await?;
+        drop(indexer);
+        for (file, stored) in batch {
+            let (Some(hash), Some(fresh)) = (hashes.remove(file), outputs.get(file)) else {
+                continue;
+            };
+            let found = stale_ids(stored, fresh);
+            if !found.stale.is_empty() {
                 plan.files.push(PlanFile {
                     path: file.clone(),
-                    content_hash: *hash,
-                    stale,
+                    content_hash: hash,
+                    stale: found.stale,
+                    replaced_by: found.replaced_by,
+                    recheck: found.unreplaced,
                 });
+            } else if found.unreplaced {
+                unproven.push(file.clone());
             }
         }
         if (n + 1).is_multiple_of(16) {
             tracing::info!(index_id = %index.id, files_done = (n + 1) * BATCH_SIZE, files = candidates.len(), planned = plan.stale_count(), "M006: planning");
         }
     }
+    if !unproven.is_empty() {
+        let indexer = index.indexer.read().await;
+        indexer
+            .forget_file_hashes(&unproven)
+            .await
+            .context("M006: could not mark the kept files for re-chunking")?;
+        tracing::info!(index_id = %index.id, files = unproven.len(), "M006: kept every row of files whose rows are not proven stale; the next reindex re-chunks them");
+    }
+    report.files_unproven = unproven.len();
     report.files_planned = plan.files.len();
     report.rows_planned = plan.stale_count();
     Ok((plan, report))
 }
 
-/// Each file's fresh id set: the union over every pipeline in `pipelines`
-/// (#12402).
+/// Each file's fresh id sets, one per pipeline in `pipelines` (#12402).
 ///
 /// What: `parse_files_only` (tombstone and sops handling included), then,
 /// for `windowed`, `split_for_embed` over the same chunks. Every input file
-/// gets an entry, so a file that parses to nothing has an empty set. A split
+/// gets an entry, so a file that parses to nothing has empty sets. A split
 /// that reports no window after [`resolve_pipelines`] found one is an `Err`.
 async fn current_outputs(
     indexer: &CodeIndexer,
     files: Vec<(String, String)>,
     pipelines: Pipelines,
-) -> Result<HashMap<String, HashSet<String>>> {
-    let mut out: HashMap<String, HashSet<String>> = files
+) -> Result<HashMap<String, Vec<HashSet<String>>>> {
+    let mut out: HashMap<String, Vec<HashSet<String>>> = files
         .iter()
-        .map(|(path, _)| (path.clone(), HashSet::new()))
+        .map(|(path, _)| (path.clone(), Vec::new()))
         .collect();
     let parsed = indexer.parse_files_only(files).await?;
     if pipelines.unsplit {
@@ -279,13 +295,27 @@ async fn current_outputs(
     Ok(out)
 }
 
-/// Add each chunk's id to its file's set in `out`.
-fn push_ids(out: &mut HashMap<String, HashSet<String>>, chunks: &[RawChunk]) {
+/// Add one more set to each file in `out`, holding its ids in `chunks`.
+fn push_ids(out: &mut HashMap<String, Vec<HashSet<String>>>, chunks: &[RawChunk]) {
+    for sets in out.values_mut() {
+        sets.push(HashSet::new());
+    }
     for chunk in chunks {
-        if let Some(set) = out.get_mut(&chunk.file) {
+        if let Some(set) = out.get_mut(&chunk.file).and_then(|sets| sets.last_mut()) {
             set.insert(chunk.id.clone());
         }
     }
+}
+
+/// What [`stale_ids`] found in one file's stored ids.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct StaleRows {
+    /// The ids to delete.
+    pub stale: Vec<String>,
+    /// The stored current ids that replace them.
+    pub replaced_by: Vec<String>,
+    /// Some stored id is neither current nor replaced, and is kept.
+    pub unreplaced: bool,
 }
 
 /// The stored ids to delete, decided per row (#12402).
@@ -293,34 +323,56 @@ fn push_ids(out: &mut HashMap<String, HashSet<String>>, chunks: &[RawChunk]) {
 /// Why: a file-level rule ("delete only when a whole current chunking is
 /// stored") kept every stale row of a file once any one current chunk was
 /// unstored: a chunk-cap drop, a pre-#10481 long function, an edit not yet
-/// reindexed. A per-row rule deletes a row only where a current row already
-/// replaces it, so no line loses its last row.
-/// What: a stored id is stale when it is not in `fresh` AND some stored id
-/// that IS in `fresh`, of the same `(file, type, name)`, has a span that
-/// overlaps its span. Every other stored id is kept: a fresh id, an
-/// unparseable or positional id, and a stale row with no stored fresh
-/// sibling.
+/// reindexed. A per-row rule deletes a row only where current rows already
+/// replace it in full.
+/// What: `fresh` holds one id set per chunking a write path produces. A
+/// stored id in none of them is stale when, in one of those sets, some id of
+/// the same `(file, type, name)` overlaps its span and every id that does is
+/// stored. Every other stored id is kept: a fresh id, an unparseable or
+/// positional id, and a row whose replacement is missing or incomplete.
 /// Test: `stale_ids_deletes_only_rows_a_stored_current_sibling_replaces`,
-/// `m006_keeps_a_stale_row_with_no_stored_current_sibling`.
-pub(super) fn stale_ids(stored: &[String], fresh: &HashSet<String>) -> Vec<String> {
-    let mut siblings: HashMap<(String, String, String), Vec<(usize, usize)>> = HashMap::new();
-    for id in stored.iter().filter(|id| fresh.contains(id.as_str())) {
-        if let Some((key, span)) = named_span(id) {
-            siblings.entry(key).or_default().push(span);
+/// `m006_keeps_a_stale_row_with_no_stored_current_sibling`,
+/// `a_stale_parent_stays_until_every_window_that_replaces_it_is_stored`.
+pub(super) fn stale_ids(stored: &[String], fresh: &[HashSet<String>]) -> StaleRows {
+    let held: HashSet<&str> = stored.iter().map(String::as_str).collect();
+    let mut by_symbol: Vec<HashMap<_, Vec<((usize, usize), &String)>>> = Vec::new();
+    for set in fresh {
+        let mut symbols: HashMap<_, Vec<_>> = HashMap::new();
+        for id in set {
+            if let Some((key, span)) = named_span(id) {
+                symbols.entry(key).or_default().push((span, id));
+            }
+        }
+        by_symbol.push(symbols);
+    }
+    let mut out = StaleRows::default();
+    let mut replaced_by: HashSet<&String> = HashSet::new();
+    for id in stored {
+        if fresh.iter().any(|set| set.contains(id)) {
+            continue;
+        }
+        let replacement = named_span(id).and_then(|(key, (start, end))| {
+            by_symbol.iter().find_map(|symbols| {
+                let over: Vec<&String> = symbols
+                    .get(&key)?
+                    .iter()
+                    .filter(|((s, e), _)| *s <= end && start <= *e)
+                    .map(|(_, id)| *id)
+                    .collect();
+                let whole = !over.is_empty() && over.iter().all(|id| held.contains(id.as_str()));
+                whole.then_some(over)
+            })
+        });
+        match replacement {
+            Some(over) => {
+                out.stale.push(id.clone());
+                replaced_by.extend(over);
+            }
+            None => out.unreplaced = true,
         }
     }
-    stored
-        .iter()
-        .filter(|id| !fresh.contains(id.as_str()))
-        .filter(|id| {
-            named_span(id).is_some_and(|(key, (start, end))| {
-                siblings
-                    .get(&key)
-                    .is_some_and(|spans| spans.iter().any(|&(s, e)| s <= end && start <= e))
-            })
-        })
-        .cloned()
-        .collect()
+    out.replaced_by = replaced_by.into_iter().cloned().collect();
+    out
 }
 
 /// `((file, type, name), (start, end))` of a named chunk id.

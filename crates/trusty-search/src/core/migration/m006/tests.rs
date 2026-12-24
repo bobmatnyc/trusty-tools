@@ -50,9 +50,9 @@ fn shifted_fn(blank: usize) -> String {
 
 /// A deterministic vector for `text`, so a kept vector is recognisable.
 fn seed_vector(text: &str) -> Vec<f32> {
-    let h = content_hash(text);
+    let h = crate::service::reindex::hash::hash_content(text);
     (0..DIM)
-        .map(|i| f32::from(h[i % 32]) / 255.0 + 0.01)
+        .map(|i| f32::from(h.as_bytes()[i % 64]) / 255.0 + 0.01)
         .collect()
 }
 
@@ -267,12 +267,15 @@ fn stale_ids_deletes_only_rows_a_stored_current_sibling_replaces() {
         "a.rs:1:200".into(),
         "not an id".into(),
     ];
+    let found = stale_ids(&stored, &[fresh]);
+    assert_eq!(found.stale, vec!["a.rs::Function::f::84::114".to_string()]);
     assert_eq!(
-        stale_ids(&stored, &fresh),
-        vec!["a.rs::Function::f::84::114".to_string()]
+        found.replaced_by,
+        vec!["a.rs::Function::f::84::107".to_string()]
     );
+    assert!(found.unreplaced, "the kept stale rows are reported");
     assert!(
-        stale_ids(&stored, &HashSet::new()).is_empty(),
+        stale_ids(&stored, &[HashSet::new()]).stale.is_empty(),
         "no fresh row, no delete"
     );
 }
@@ -820,8 +823,10 @@ async fn m006_plan_roundtrips_through_the_corpus_meta_table() {
     let plan = M006Plan {
         files: vec![PlanFile {
             path: "src/a.rs".into(),
-            content_hash: content_hash("fn a() {}"),
+            content_hash: crate::service::reindex::hash::hash_content("fn a() {}"),
             stale: vec!["src/a.rs::Function::a::1::9".into()],
+            replaced_by: vec!["src/a.rs::Function::a::1::4".into()],
+            recheck: true,
         }],
     };
     plan.store(&fx.corpus).await.expect("store");

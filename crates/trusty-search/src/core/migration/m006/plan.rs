@@ -25,10 +25,16 @@ use crate::core::corpus::CorpusStore;
 pub(crate) struct PlanFile {
     /// The stored (root-relative) path, as in each chunk's `file` field.
     pub path: String,
-    /// SHA-256 of the content the stale set was computed from.
-    pub content_hash: [u8; 32],
+    /// The recorded hash of the indexed revision, which the content the stale
+    /// set was computed from matched.
+    pub content_hash: String,
     /// Stored ids the current chunker no longer produces for that content.
     pub stale: Vec<String>,
+    /// The stored current ids that cover `stale`; all must still be stored.
+    pub replaced_by: Vec<String>,
+    /// The file keeps another row the current chunker does not produce, so its
+    /// hash is forgotten with the delete and the next reindex re-chunks it.
+    pub recheck: bool,
 }
 
 /// Everything M006 deletes, captured before the first delete (#12402).
