@@ -14,13 +14,14 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
+use super::mcp_startup_tests::{counting_server, servers_toml, spawn_count};
 use super::replay_local_tests::harness;
 use super::{Scripted, instance, text, tool_call};
 use crate::ask::replay::{
     ExternalState, ProposalStore, ProposedActions, ProposedCall, REFUSED_IN_REPLAY, ReplayCase,
     ReplayVerdict, SANDBOX_MARKER, answer_overlap, stubbed_for_test,
 };
-use crate::ask::{AskOrigin, TurnLog, TurnRecord, WEB_SEARCH_TOOL_NAME};
+use crate::ask::{AskEngine, AskOrigin, SharedMcp, TurnLog, TurnRecord, WEB_SEARCH_TOOL_NAME};
 use crate::assistants::AssistantHome;
 
 /// A store that keeps each proposal and, when given an adapter, how many
@@ -390,6 +391,42 @@ async fn a_replay_spawns_no_mcp_server_from_the_home_config() {
         "{verdict:?}"
     );
     assert!(!spawned.exists(), "an MCP server was spawned");
+}
+
+/// #14169 with #14134: an engine holding the replay's preloaded empty set
+/// starts no server on its first or second ask, though its `servers.toml`
+/// names a working one, and has no unconnected server a later ask would
+/// retry. An engine with an unloaded set starts that same server.
+#[tokio::test]
+async fn a_second_ask_on_the_preloaded_empty_set_starts_no_server() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let log = tmp.path().join("trusty-memory.spawns");
+    let server = counting_server(&log, "memory_recall", 0);
+    let toml = servers_toml(tmp.path(), &[("trusty-memory", server)]);
+    let shared = SharedMcp::loaded_empty();
+    let llm = Arc::new(Scripted::new(vec![text("one"), text("two")]));
+    let engine = AskEngine::new(home.clone(), llm.clone())
+        .with_mcp_config(&toml)
+        .with_shared_mcp(shared.clone());
+
+    for question in ["first", "second"] {
+        engine.ask(question).await.expect("the ask answers");
+        assert_eq!(
+            spawn_count(&log),
+            0,
+            "the {question} ask started an MCP server"
+        );
+    }
+    assert_eq!(llm.requests().len(), 2, "one model request per ask");
+    let set = shared.cell().get().expect("still loaded").current();
+    assert!(set.unconnected().is_empty(), "{:?}", set.unconnected());
+
+    AskEngine::new(home, llm)
+        .with_mcp_config(&toml)
+        .start_mcp()
+        .await;
+    assert_eq!(spawn_count(&log), 1, "the server in the file can start");
 }
 
 /// #14169 fix 3: the sandbox holds only the allow list; an unlisted file or
