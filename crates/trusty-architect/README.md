@@ -63,7 +63,9 @@ uses made-up ledgers only. It needs `python3`, `ARCHITECT_SCRIPTS` (a
 `scripts/` directory with `datg.py` and `ilio.py`) for `il_parity`, and
 `TRUSTY_ARCHITECT_DATG_PY` (a `datg.py` with the act-gap rule) for
 `ledger_fresh`. `dashboard_two_writers` and `ledger_factory_store` use the
-bundled scripts unless `ARCHITECT_SCRIPTS` is set.
+bundled scripts unless `ARCHITECT_SCRIPTS` is set. So does
+`ledger_lock_exclusion`, but its gate run needs a `datg.py` with `park-archive`,
+which the bundled one lacks.
 
 ## What it provides
 
