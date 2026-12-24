@@ -11,8 +11,9 @@
 //! quotes), drops comments and here-document bodies, follows `cd`, skips
 //! leading `NAME=value` assignments and wrapper words, and reads each `git`
 //! call's `-C` options and `worktree` verb. A call whose path depends on the
-//! shell (`$VAR`, `~`, an unbalanced quote, an unknown directory) is an error,
-//! never a guess. Pure: no filesystem, no git. Whether a call did anything is
+//! shell (`$VAR`, `$(cmd)`, a backtick, `~`) is reported unresolved, and one the
+//! parser cannot read (an unbalanced quote, no hook `cwd`) is an error; neither
+//! is ever a guess. Pure: no filesystem, no git. Whether a call did anything is
 //! decided later, on disk and through `git worktree list`
 //! ([`super::command_ingest`]).
 //! Test: `core::worktree_ledger::bash_worktree::tests`.
@@ -36,13 +37,13 @@ pub enum WorktreeOp {
 pub struct ParsedCommand {
     /// The `git worktree` calls, in command order.
     pub ops: Vec<WorktreeOp>,
-    /// Calls that name `git worktree` but could not be resolved, and may have
-    /// made a tree no record names.
+    /// Calls that may name `git worktree` but could not be read: an unbalanced
+    /// quote, or a relative `add` path in a payload with no absolute `cwd`.
     pub errors: Vec<String>,
-    /// `git worktree remove` calls whose path could not be resolved (#12664).
-    /// They made no tree, and the next reconcile records the removal, so a
-    /// later clean record clears them.
-    pub unresolved_removals: Vec<String>,
+    /// `git worktree add` / `remove` calls whose path only the shell knows
+    /// (#12664, #13740). Skipped, not a recorder failure: `tm worktrees`
+    /// records what they did.
+    pub unresolved: Vec<String>,
 }
 
 /// Words that run the next word as the command (`env FOO=1 git …`).
@@ -66,8 +67,9 @@ const ADD_VALUE_OPTS: &[&str] = &["-b", "-B", "--reason"];
 /// The `git worktree` calls `command` runs, with each path made absolute.
 ///
 /// Why: see the module doc.
-/// What: `cwd` is the hook's working directory; a relative path with no
-/// absolute `cwd` is an error. Each `Add` / `Remove` carries the path resolved
+/// What: `cwd` is the hook's working directory; a relative `add` path with no
+/// absolute `cwd` is an error. A path the shell would expand is `unresolved`.
+/// Each `Add` / `Remove` carries the path resolved
 /// against the directory the shell was in (after `cd` and `-C`), then — when a
 /// relative `cd` moved it — the same path resolved against the unmoved `cwd`,
 /// because the hook may report `cwd` before or after the `cd` took effect.
@@ -75,15 +77,17 @@ const ADD_VALUE_OPTS: &[&str] = &["-b", "-B", "--reason"];
 /// Test: `real_worktree_calls_resolve_to_absolute_paths`,
 /// `mentions_of_the_words_are_not_calls`,
 /// `a_relative_cd_adds_the_unmoved_cwd_as_a_second_candidate`,
-/// `unresolvable_calls_are_reported_not_guessed`.
+/// `unresolvable_calls_are_reported_not_guessed`,
+/// `every_shell_dependent_add_path_is_unresolved_13740`.
 pub fn parse_worktree_command(command: &str, cwd: Option<&Path>) -> ParsedCommand {
     let mut parsed = ParsedCommand::default();
     let base = cwd.filter(|c| c.is_absolute()).map(normalize);
     let mut shell = Dirs {
         dir: base.clone(),
         alt: None,
+        cwd_known: base.is_some(),
     };
-    for segment in segments(command) {
+    for segment in split_segments(command, true) {
         let Some(words) = shlex::split(&segment) else {
             if segment.contains("worktree") {
                 parsed.errors.push(format!(
@@ -119,6 +123,8 @@ pub fn parse_worktree_command(command: &str, cwd: Option<&Path>) -> ParsedComman
 struct Dirs {
     dir: Option<PathBuf>,
     alt: Option<PathBuf>,
+    /// The hook payload named an absolute `cwd`.
+    cwd_known: bool,
 }
 
 /// Builds the op for a verb that takes a path.
@@ -160,6 +166,13 @@ fn git_call(parsed: &mut ParsedCommand, args: &[String], shell: &Dirs) {
         _ => return,
     };
     let Some(path) = first_positional(rest, value_opts) else {
+        // #13740: an unquoted substitution before the path (`-b $(cmd) ../wt`)
+        // ends the segment there, so the path is never seen.
+        if verb == Some("add") && rest.last().is_some_and(|w| w.ends_with(['$', '`'])) {
+            parsed.unresolved.push(
+                "cannot find the `git worktree add` path after a command substitution".to_string(),
+            );
+        }
         return;
     };
     let mut candidates: Vec<PathBuf> = [dir, alt]
@@ -172,10 +185,10 @@ fn git_call(parsed: &mut ParsedCommand, args: &[String], shell: &Dirs) {
             "cannot resolve `git worktree {}` path `{path}` without running a shell",
             verb.unwrap_or_default()
         );
-        // #12664: an unresolved remove made no tree; only an add can leave one
-        // that no record names.
-        if verb == Some("remove") {
-            parsed.unresolved_removals.push(error);
+        // #12664, #13740: a path only the shell knows is skipped. An `add` that
+        // failed to resolve because the payload had no `cwd` is a real failure.
+        if verb == Some("remove") || shell.cwd_known || needs_shell(path) {
+            parsed.unresolved.push(error);
         } else {
             parsed.errors.push(error);
         }
@@ -220,10 +233,15 @@ fn is_assignment(word: &str) -> bool {
     })
 }
 
+/// `true` when only the shell can say what `word` expands to.
+fn needs_shell(word: &str) -> bool {
+    word.starts_with('~') || word.contains(['$', '`'])
+}
+
 /// `word` resolved against `dir`; `None` when the shell would expand it or
 /// `dir` is unknown.
 fn join(dir: Option<&Path>, word: &str) -> Option<PathBuf> {
-    if word.is_empty() || word == "-" || word.starts_with('~') || word.contains(['$', '`']) {
+    if word.is_empty() || word == "-" || needs_shell(word) {
         return None;
     }
     let path = Path::new(word);
@@ -264,11 +282,19 @@ fn is_separator(c: char) -> bool {
 /// `shlex` then refuses.
 // #9167: shared with the daemon's `tmux send-keys` recogniser.
 pub(crate) fn segments(command: &str) -> Vec<String> {
+    split_segments(command, false)
+}
+
+/// [`segments`]; with `mark_backtick`, a segment cut by an opening backtick
+/// keeps that backtick, as one cut by `$(` keeps its `$`.
+///
+/// Why: #13740 — without it, ``add wt-`cmd` `` reads as the literal path `wt-`.
+fn split_segments(command: &str, mark_backtick: bool) -> Vec<String> {
     let chars: Vec<char> = command.chars().collect();
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut heredocs: Vec<(String, bool)> = Vec::new();
-    let (mut single, mut double) = (false, false);
+    let (mut single, mut double, mut backtick) = (false, false, false);
     let mut i = 0;
     while let Some(&c) = chars.get(i) {
         i += 1;
@@ -323,6 +349,13 @@ pub(crate) fn segments(command: &str) -> Vec<String> {
                     heredocs.push((delimiter, strip_tabs));
                 }
                 i = next;
+            }
+            '`' => {
+                backtick = !backtick;
+                if backtick && mark_backtick {
+                    cur.push(c);
+                }
+                flush(&mut out, &mut cur);
             }
             c if is_separator(c) => flush(&mut out, &mut cur),
             c => cur.push(c),

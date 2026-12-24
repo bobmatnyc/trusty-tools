@@ -600,16 +600,62 @@ pub fn validate_and_repair_with_exe(
     hook_exe: Option<&Path>,
 ) -> RepairOutcome {
     // #9846: the user tier `tm doctor` reads — `CLAUDE_CONFIG_DIR` when set.
-    let config_dir = crate::core::session_record::claude_config_dir_override();
-    repair_with(
+    let home = dirs::home_dir();
+    let ambient = crate::core::session_record::claude_config_dir_override();
+    // #13351: `tm validate --repair` in a sandbox stays inside it.
+    let scope = crate::core::launch_home::sandbox_scope();
+    repair_scoped(
         fw,
         workspace,
         repo_url,
         hook_exe,
-        dirs::home_dir().as_deref(),
-        config_dir.as_deref(),
-        false,
+        home.as_deref(),
+        ambient,
+        &scope,
     )
+}
+
+/// [`validate_and_repair_with_exe`] with the home, `CLAUDE_CONFIG_DIR` and the
+/// sandbox scope passed in (#13351).
+///
+/// Why: `tm validate --repair` passed the caller's raw `CLAUDE_CONFIG_DIR`, so
+/// in a sandbox it read and rewrote the operator's live config dir.
+/// What: the user tier from
+/// [`crate::core::session_launch::config_dir_for_home_in`] under `scope`, then
+/// [`repair_with`]. An unknown sandbox dir repairs nothing: the outcome holds
+/// the validation report and the refusal as `repair_error`.
+/// Test: `a_sandboxed_repair_leaves_the_live_config_dir_byte_identical_13351`.
+pub(crate) fn repair_scoped(
+    fw: &FrameworkPaths,
+    workspace: &Path,
+    repo_url: Option<&str>,
+    hook_exe: Option<&Path>,
+    home: Option<&Path>,
+    ambient: Option<std::path::PathBuf>,
+    scope: &crate::core::launch_home::SandboxScope,
+) -> RepairOutcome {
+    match crate::core::session_launch::config_dir_for_home_in(home, home, ambient, scope) {
+        Ok(config_dir) => repair_with(
+            fw,
+            workspace,
+            repo_url,
+            hook_exe,
+            home,
+            config_dir.as_deref(),
+            false,
+        ),
+        // #13351: fail closed; no prep runs, so nothing is written.
+        Err(why) => {
+            let before = validate_workspace(fw);
+            RepairOutcome {
+                after: before.clone(),
+                before,
+                attempted: false,
+                repaired: false,
+                repair_error: Some(why),
+            }
+        }
+    }
 }
 
 /// The shared body of the `validate_and_repair*` entry points.
