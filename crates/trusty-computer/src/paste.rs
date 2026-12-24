@@ -25,6 +25,13 @@
 //! `clipboard_restore_failed`. A prior clipboard that cannot be read, is over
 //! [`MAX_BYTES`], is not UTF-8 or is empty refuses the paste before anything
 //! is written. The audit records byte counts, never text.
+//! #14056: before the clipboard is touched, `Inner::paste_route` reads the
+//! window list once: the granted window must be its app's front window, and
+//! an app that is not frontmost takes plain text through the driver's AX
+//! insert (`crate::paste_confirm`, no clipboard, no focus change) and refuses
+//! RTF ([`RTF_NOT_FRONTMOST`]). Every paste is ok only when its text is seen
+//! in the window afterwards; else it answers `paste_unconfirmed`, the prior
+//! clipboard restored.
 //! Limits: the key goes to the element with focus inside the granted window,
 //! whichever it is; an app that reads the clipboard after the settle pastes
 //! the restored prior content instead.
@@ -39,7 +46,9 @@ use crate::clipboard::MAX_BYTES;
 use crate::journal::Outcome;
 use crate::launcher::Launcher;
 use crate::manifest::LeaseScope;
+use crate::paste_confirm;
 use crate::policy::{PolicyError, Scope};
+use crate::window_order::WindowRecord;
 
 /// Paste text into the focused element of the granted window.
 pub const PASTE_TOOL: &str = "paste_text";
@@ -67,6 +76,8 @@ pub const TEXT_TYPES: [&str; 8] = [
 ];
 /// The code of a paste whose granted window is not its app's front window.
 pub const NOT_FRONT: &str = "paste_window_not_front";
+/// The code of an RTF paste into an app that is not frontmost (#14056).
+pub const RTF_NOT_FRONTMOST: &str = "paste_rtf_app_not_frontmost";
 /// RTF control words that embed, link or run other content: fields
 /// (`HYPERLINK`, `INCLUDEPICTURE`, `INCLUDETEXT`, DDE), OLE objects and their
 /// data, and form-field data. A paste carrying one is refused (#13165).
@@ -196,13 +207,31 @@ fn failed(code: &str, detail: &str) -> Value {
     json!({"ok": false, "code": code, "error": detail})
 }
 
+/// The app's front normal window (layer 0), and whether the app is frontmost.
+fn front_of(windows: &[WindowRecord], pid: u32) -> (Option<u64>, bool) {
+    let app_front = windows
+        .iter()
+        .find(|w| w.pid == pid && w.layer == 0)
+        .map(|w| w.window_id);
+    let frontmost = windows.iter().find(|w| w.layer == 0).map(|w| w.pid) == Some(pid);
+    (app_front, frontmost)
+}
+
+fn not_front(window: u64, front: Option<u64>) -> Value {
+    let detail =
+        format!("window {window} is not the app's front window ({front:?}); focus it first");
+    failed(NOT_FRONT, &detail)
+}
+
 impl<L: Launcher> Inner<L> {
     /// Run a checked [`PASTE_TOOL`] call; the reply, its outcome and its audit fields.
     ///
     /// Postcondition: once the prior clipboard was read, the clipboard holds
     /// it again, or the reply is `clipboard_restore_failed` and the clipboard
-    /// was cleared (`clipboard_cleared` says whether that worked).
+    /// was cleared (`clipboard_cleared` says whether that worked). #14056: `ok`
+    /// is true only when the pasted text was seen in the window afterwards.
     /// Test: `plain_paste_sends_cmd_v_and_restores_the_prior_clipboard`,
+    /// `unconfirmed_paste_is_not_ok`, `background_plain_paste_uses_the_ax_text_route`,
     /// `rtf_paste_restores_a_rich_prior_clipboard`,
     /// `paste_restores_the_clipboard_when_the_key_fails`,
     /// `paste_restores_the_clipboard_when_the_write_fails`,
@@ -222,6 +251,40 @@ impl<L: Launcher> Inner<L> {
         let mut audit = Map::new();
         audit.insert("paste_format".into(), json!(format));
         audit.insert("clipboard_bytes".into(), json!(text.len()));
+        // #14056: route, refusals and the pre-paste read-back come before any clipboard use.
+        let frontmost = match self.paste_route(scope, format) {
+            Ok(f) => f,
+            Err(reply) => return (reply, Outcome::Known, audit),
+        };
+        let route = if frontmost { "cmd_v" } else { "ax_text" };
+        audit.insert("paste_route".into(), json!(route));
+        let Some(probe) = paste_confirm::probe(text, format) else {
+            let detail = "the text shows no non-blank line a read-back could find";
+            return (
+                failed(paste_confirm::UNVERIFIABLE, detail),
+                Outcome::Known,
+                audit,
+            );
+        };
+        let before = match self.paste_sightings(scope, &probe) {
+            Ok(b) => b,
+            Err(e) => {
+                let detail = format!("the window could not be read before the paste: {e}");
+                return (
+                    failed(paste_confirm::UNVERIFIABLE, &detail),
+                    Outcome::Known,
+                    audit,
+                );
+            }
+        };
+        if !frontmost {
+            // #14056: a background app takes the AX insert; the clipboard is never used.
+            let (reply, outcome) = self.paste_ax(scope, text, &probe, before);
+            if let Some(c) = reply.get("confirmation") {
+                audit.insert("confirmed".into(), c["confirmed"].clone());
+            }
+            return (reply, outcome, audit);
+        }
         // #13165: only a clipboard of plain text and RTF comes back whole.
         let types = match pb.types() {
             Ok(t) => t,
@@ -263,7 +326,7 @@ impl<L: Launcher> Inner<L> {
         };
         let (mut reply, outcome) = match pb.write(text) {
             Err(e) => (failed("clipboard_error", &e), Outcome::Known),
-            Ok(()) => self.paste_key(scope),
+            Ok(()) => self.paste_key(scope, &probe, before),
         };
         if let Some(c) = reply.get("confirmation") {
             audit.insert("confirmed".into(), c["confirmed"].clone());
@@ -281,39 +344,70 @@ impl<L: Launcher> Inner<L> {
         (reply, outcome, audit)
     }
 
-    /// Send `cmd+v` to the granted window, confirm by read-back, let the app read.
+    /// The route of a paste: `true` sends `cmd+v`, `false` the AX insert (#14056).
+    ///
+    /// Why: cua-driver posts the key to a background pid, where TextEdit drops it.
+    /// What: one window-list read; refuses [`NOT_FRONT`] unless the granted
+    /// window is the app's front normal window, a failed read, and an RTF
+    /// paste into an app whose window is not the frontmost one
+    /// ([`RTF_NOT_FRONTMOST`]): the AX insert carries plain text only, and
+    /// fronting the app would take the user's focus.
+    /// Test: `background_rtf_paste_is_refused_before_the_clipboard`,
+    /// `paste_into_a_window_that_is_not_front_is_refused_and_restored`.
+    fn paste_route(&self, scope: LeaseScope, format: &str) -> Result<bool, Value> {
+        let windows = self
+            .windows
+            .on_screen()
+            .map_err(|e| failed(crate::window_order::UNAVAILABLE, &e))?;
+        let (front, frontmost) = front_of(&windows, scope.pid);
+        if front != Some(scope.window_id) {
+            return Err(not_front(scope.window_id, front));
+        }
+        if !frontmost && format == "rtf" {
+            let detail = "the app is not frontmost and an RTF paste needs cmd+v in the front app; \
+                          bring the window to front first, or paste plain text";
+            return Err(failed(RTF_NOT_FRONTMOST, detail));
+        }
+        Ok(frontmost)
+    }
+
+    /// Send `cmd+v` to the granted window, confirm by text read-back, let the app read.
     ///
     /// Why: the key goes to the app's key window, which may not be the granted one.
     /// What: refuses [`NOT_FRONT`] unless the app's frontmost normal window
     /// (layer 0) in the window server's list is the granted window, read just
-    /// before the key; a failed list read refuses too.
-    /// Test: `paste_into_a_window_that_is_not_front_is_refused_and_restored`.
-    fn paste_key(&mut self, scope: LeaseScope) -> (Value, Outcome) {
+    /// before the key; a failed list read refuses too. #14056: a key whose
+    /// text is not seen in the window afterwards answers `paste_unconfirmed`.
+    /// Test: `paste_into_a_window_that_is_not_front_is_refused_and_restored`,
+    /// `unconfirmed_paste_is_not_ok`.
+    fn paste_key(
+        &mut self,
+        scope: LeaseScope,
+        probe: &str,
+        before: (usize, usize),
+    ) -> (Value, Outcome) {
         let windows = match self.windows.on_screen() {
             Ok(w) => w,
             Err(e) => return (failed(crate::window_order::UNAVAILABLE, &e), Outcome::Known),
         };
-        let front = windows
-            .iter()
-            .find(|w| w.pid == scope.pid && w.layer == 0)
-            .map(|w| w.window_id);
+        let (front, _) = front_of(&windows, scope.pid);
         if front != Some(scope.window_id) {
-            let detail = format!(
-                "window {} is not the app's front window ({front:?}); focus it first",
-                scope.window_id
-            );
-            return (failed(NOT_FRONT, &detail), Outcome::Known);
+            return (not_front(scope.window_id, front), Outcome::Known);
         }
         let (mut reply, outcome) = self.drive("press_key", &driver_args(scope), scope);
         if reply["ok"] != json!(true) {
             return (reply, outcome);
         }
-        let confirmation = self.confirm(Some((scope.pid, scope.window_id)), &reply["result"]);
+        let confirmation = self.paste_observed(scope, probe, before, &reply["result"]);
+        std::thread::sleep(RESTORE_SETTLE);
         if confirmation["confirmed"] != json!(true) {
-            reply["hint"] = json!(crate::broker_call::UNCONFIRMED_HINT);
+            // #14056: "Pressed v" and a changed window are no proof the text arrived.
+            return (
+                paste_confirm::unconfirmed(&reply, confirmation, scope.window_id),
+                outcome,
+            );
         }
         reply["confirmation"] = confirmation;
-        std::thread::sleep(RESTORE_SETTLE);
         (reply, outcome)
     }
 }

@@ -69,6 +69,7 @@ pub mod mcp;
 pub mod menu;
 pub mod operator_cli;
 pub mod paste;
+pub mod paste_confirm;
 pub mod peer;
 pub mod permissions;
 pub mod pointer;

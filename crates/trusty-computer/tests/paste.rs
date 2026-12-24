@@ -2,6 +2,9 @@
 //! the grant flag, the `cmd+v` key sent to the granted window, the prior
 //! clipboard restored on success and on every failure, and the action count.
 //!
+//! #14056: a paste is ok only when its text is seen in the window afterwards;
+//! a background app takes plain text through the AX insert and refuses RTF.
+//!
 //! Every case runs over the real sockets on the fake daemon and a fake
 //! pasteboard (`common::rig`); nothing touches the user's clipboard.
 
@@ -56,6 +59,26 @@ fn front(rig: &Rig) {
     rig.windows.set(Ok(vec![win(WINDOW, pid())]));
 }
 
+/// #14056: the granted window holds an empty focused text area; a `cmd+v` inserts `pasted`.
+fn lands(rig: &Rig, pasted: &str) {
+    rig.daemon(|d| d.text_area("", Some(pasted)));
+}
+
+/// #14056: another app's window is frontmost; the granted window is its app's front one.
+fn background(rig: &Rig) {
+    rig.windows
+        .set(Ok(vec![win(7, pid() + 1), win(WINDOW, pid())]));
+}
+
+/// The arguments of every call to `tool` the daemon received.
+fn calls_to(rig: &Rig, tool: &str) -> Vec<Value> {
+    rig.daemon(|d| d.calls())
+        .into_iter()
+        .filter(|(name, _)| name == tool)
+        .map(|(_, args)| args)
+        .collect()
+}
+
 /// The `press_key` arguments the daemon received.
 fn keys_sent(rig: &Rig) -> Vec<Value> {
     rig.daemon(|d| d.calls())
@@ -77,10 +100,11 @@ fn done_line(rig: &Rig) -> Value {
 fn plain_paste_sends_cmd_v_and_restores_the_prior_clipboard() {
     let mut rig = rig();
     rig.snap("s1");
-    rig.daemon(|d| d.set_effect("confirmed"));
+    lands(&rig, "hello pasted");
     let reply = paste(&mut rig, "p1", text("hello pasted"));
     assert_eq!(reply["ok"], true, "{reply}");
     assert_eq!(reply["confirmation"]["confirmed"], true, "{reply}");
+    assert_eq!(reply["confirmation"]["method"], "text_readback", "{reply}");
     // The text was on the clipboard for the key, then the prior copy came back.
     assert_eq!(rig.pasteboard.written(), ["hello pasted", PRIOR]);
     assert_eq!(rig.pasteboard.get(), PRIOR.as_bytes());
@@ -93,6 +117,7 @@ fn plain_paste_sends_cmd_v_and_restores_the_prior_clipboard() {
     let line = done_line(&rig);
     assert_eq!(line["clipboard_restored"], true, "{line}");
     assert_eq!(line["paste_format"], "plain");
+    assert_eq!(line["paste_route"], "cmd_v", "{line}");
     let audit = std::fs::read_to_string(rig.audit_path()).expect("audit");
     assert!(
         !audit.contains("hello pasted") && !audit.contains(PRIOR),
@@ -109,6 +134,8 @@ fn rtf_paste_restores_a_rich_prior_clipboard() {
     // RTF with its plain-text twin, as a rich copy holds it, is restorable.
     rig.pasteboard
         .set_types(&["public.rtf", "NSRTFPboardType", "public.utf8-plain-text"]);
+    // #14056: the app shows the RTF's text, and the read-back looks for it.
+    lands(&rig, "bold text");
     let reply = paste(
         &mut rig,
         "p1",
@@ -124,8 +151,8 @@ fn rtf_paste_restores_a_rich_prior_clipboard() {
 fn paste_restores_the_clipboard_when_the_key_fails() {
     let mut rig = rig();
     rig.snap("s1");
-    let session = rig.inner().supervisor.session().to_owned();
-    rig.daemon(|d| d.end_session(&session));
+    // #14056: the pre-paste read-back revives an ended session, so the key itself meets it.
+    rig.daemon(|d| d.end_session_at("press_key"));
     let reply = paste(&mut rig, "p1", text("secret-ish"));
     assert_eq!(reply["code"], "outcome_unknown", "{reply}");
     assert_eq!(rig.pasteboard.written(), ["secret-ish", PRIOR]);
@@ -150,6 +177,7 @@ fn failed_restore_clears_the_clipboard() {
     let mut rig = rig();
     // Use 3, the restore, fails; the fallback clear (use 4) works.
     rig.pasteboard.fail_use.store(3, Ordering::SeqCst);
+    lands(&rig, "grant secret");
     let reply = paste(&mut rig, "p1", text("grant secret"));
     assert_eq!(reply["code"], "clipboard_restore_failed", "{reply}");
     assert_eq!(reply["cleared"], true, "{reply}");
@@ -217,7 +245,8 @@ fn paste_into_a_window_that_is_not_front_is_refused_and_restored() {
     let reply = paste(&mut rig, "p1", text("for window 1"));
     assert_eq!(reply["code"], NOT_FRONT, "{reply}");
     assert!(keys_sent(&rig).is_empty(), "no key into another window");
-    assert_eq!(rig.pasteboard.written(), ["for window 1", PRIOR]);
+    // #14056: the window check runs before the clipboard is touched.
+    assert_eq!(rig.pasteboard.uses.load(Ordering::SeqCst), 0);
     assert_eq!(rig.pasteboard.get(), PRIOR.as_bytes());
 
     // The granted window off screen, or an unreadable list: refused as well.
@@ -229,10 +258,11 @@ fn paste_into_a_window_that_is_not_front_is_refused_and_restored() {
     assert!(keys_sent(&rig).is_empty());
     assert_eq!(rig.pasteboard.get(), PRIOR.as_bytes());
 
-    // Another app's window in front does not take the key; the app's own front window does.
-    rig.windows
-        .set(Ok(vec![win(7, pid() + 1), win(WINDOW, pid())]));
+    // Another app's window in front does not refuse the paste: #14056 sends the AX insert.
+    background(&rig);
+    rig.daemon(|d| d.text_area("", None));
     assert_eq!(paste(&mut rig, "p4", text("x"))["ok"], true);
+    assert!(keys_sent(&rig).is_empty());
 }
 
 /// A change to the rig before the call.
@@ -369,6 +399,7 @@ fn paste_args_are_checked_before_the_clipboard_is_touched() {
     assert_eq!(rig.pasteboard.uses.load(Ordering::SeqCst), 0);
     assert!(keys_sent(&rig).is_empty());
     // Text that only names a word (an escaped backslash) and a picture still paste.
+    lands(&rig, r"see \field");
     let fine = paste(
         &mut rig,
         "ok1",
@@ -376,6 +407,7 @@ fn paste_args_are_checked_before_the_clipboard_is_touched() {
     );
     assert_eq!(fine["ok"], true, "{fine}");
     // TextEdit's own RTF (no shape, field or object words) pastes.
+    lands(&rig, "hello bold");
     let textedit = paste(&mut rig, "ok2", rtf(TEXTEDIT_RTF));
     assert_eq!(textedit["ok"], true, "{textedit}");
 
@@ -398,6 +430,7 @@ fn paste_counts_as_an_action() {
     let mut rig = Rig::with_cap(&[GRANT_FLAG], WINDOW, Some(1));
     rig.pasteboard.set(PRIOR.as_bytes());
     front(&rig);
+    lands(&rig, "one");
     assert_eq!(paste(&mut rig, "p1", text("one"))["ok"], true);
     assert_eq!(
         rig.inner()
@@ -415,4 +448,98 @@ fn paste_counts_as_an_action() {
         "untouched"
     );
     assert_eq!(keys_sent(&rig).len(), 1);
+}
+
+#[test]
+fn unconfirmed_paste_is_not_ok() {
+    // #14056: "Pressed v" with nothing changed, and a window that changed
+    // without the text (the field took other input), are both no proof.
+    let cases: [(&str, Option<&str>); 2] = [("unchanged", None), ("changed", Some("other"))];
+    for (case, pasted) in cases {
+        let mut rig = rig();
+        if let Some(pasted) = pasted {
+            lands(&rig, pasted);
+        }
+        rig.snap("s1");
+        let reply = paste(&mut rig, "p1", text("hello pasted"));
+        assert_ne!(reply["ok"], true, "{case}: {reply}");
+        assert_eq!(reply["code"], "paste_unconfirmed", "{case}: {reply}");
+        assert_eq!(reply["confirmation"]["confirmed"], false, "{case}: {reply}");
+        // The key ran, and the prior clipboard still came back.
+        assert_eq!(keys_sent(&rig).len(), 1, "{case}");
+        assert_eq!(rig.pasteboard.written(), ["hello pasted", PRIOR], "{case}");
+        assert_eq!(rig.pasteboard.get(), PRIOR.as_bytes(), "{case}");
+        let line = done_line(&rig);
+        assert_eq!(line["ok"], false, "{case}: {line}");
+        assert_eq!(line["clipboard_restored"], true, "{case}: {line}");
+    }
+}
+
+#[test]
+fn background_plain_paste_uses_the_ax_text_route() {
+    let mut rig = rig();
+    background(&rig);
+    rig.daemon(|d| d.text_area("", None));
+    let reply = paste(&mut rig, "p1", text("hello pasted"));
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["confirmation"]["confirmed"], true, "{reply}");
+    let typed = calls_to(&rig, "type_text");
+    assert_eq!(typed.len(), 1, "{typed:?}");
+    assert_eq!(typed[0]["text"], "hello pasted");
+    assert_eq!(typed[0]["pid"], json!(pid()));
+    assert_eq!(typed[0]["window_id"], json!(WINDOW));
+    assert_eq!(typed[0]["delivery_mode"], "background");
+    assert!(typed[0].get("element_token").is_none(), "{typed:?}");
+    assert!(keys_sent(&rig).is_empty(), "no key to a background app");
+    assert_eq!(
+        rig.pasteboard.uses.load(Ordering::SeqCst),
+        0,
+        "clipboard unused"
+    );
+    assert_eq!(
+        rig.daemon(|d| d.text_area_value()).as_deref(),
+        Some("hello pasted")
+    );
+    assert_eq!(done_line(&rig)["paste_route"], "ax_text");
+
+    // A target without an AX text element: the insert does not land, so the paste fails.
+    let mut rig = Rig::with(&[GRANT_FLAG], WINDOW);
+    rig.pasteboard.set(PRIOR.as_bytes());
+    background(&rig);
+    let reply = paste(&mut rig, "p1", text("hello pasted"));
+    assert_eq!(reply["code"], "paste_unconfirmed", "{reply}");
+    assert_eq!(rig.pasteboard.uses.load(Ordering::SeqCst), 0);
+    assert_eq!(rig.pasteboard.get(), PRIOR.as_bytes());
+}
+
+#[test]
+fn background_rtf_paste_is_refused_before_the_clipboard() {
+    let mut rig = rig();
+    background(&rig);
+    lands(&rig, "bold text");
+    let reply = paste(
+        &mut rig,
+        "p1",
+        json!({"pid": pid(), "window_id": WINDOW, "text": RTF, "format": "rtf"}),
+    );
+    assert_eq!(reply["code"], "paste_rtf_app_not_frontmost", "{reply}");
+    assert_eq!(
+        rig.pasteboard.uses.load(Ordering::SeqCst),
+        0,
+        "clipboard untouched"
+    );
+    assert_eq!(rig.pasteboard.get(), PRIOR.as_bytes());
+    let calls = rig.daemon(|d| d.calls());
+    assert!(
+        calls
+            .iter()
+            .all(|(name, _)| name != "press_key" && name != "type_text"),
+        "{calls:?}"
+    );
+    assert!(
+        calls
+            .iter()
+            .all(|(_, a)| a.get("delivery_mode") != Some(&json!("foreground"))),
+        "no focus steal: {calls:?}"
+    );
 }
