@@ -197,7 +197,7 @@ class StreamTests(ConsoleCase):
         self.fake.steps = [MODEL_RUN]
         self.fake.final = {"status": 502, "body": {"error": "the assistant could not answer", "kind": "ask"}}
         events = self.events(progress=True)
-        self.assertEqual(steps_of(events), [("inference", {"state": "running"}), ("inference", {"state": "failed"})])
+        self.assertEqual(steps_of(events), [("inference", {"state": "running"}), ("inference", {"state": "ended"})])
         names = [name for name, _ in events]
         self.assertLess(max(i for i, n in enumerate(names) if n == "inference"), names.index("failure"))
 
@@ -205,7 +205,7 @@ class StreamTests(ConsoleCase):
         self.fake.steps = [MODEL_RUN, MODEL_DONE, TOOL_RUN]
         self.fake.final = None  # the console connection ends mid-step
         events = self.events(progress=True)
-        self.assertEqual(steps_of(events)[-1], ("tool", {"state": "failed", "name": "gmail_search"}))
+        self.assertEqual(steps_of(events)[-1], ("tool", {"state": "ended", "name": "gmail_search"}))
         self.assertIn("failure", [name for name, _ in events])
 
     def test_a_stopped_turn_settles_the_open_tool_step_before_its_interrupted_settle(self) -> None:
@@ -223,11 +223,11 @@ class StreamTests(ConsoleCase):
         conn.request("GET", f"/api/assistants/uat/chat/stream/{turn_id}", headers={"X-TA-Progress": "1"})
         events = [(name, data) for _, name, data in read_events(conn.getresponse(), stop_on_tool)]
         self.assertEqual(cancelled[0][0], 200, cancelled)
-        failed = ("tool", {"state": "failed", "name": "gmail_search"})
-        self.assertEqual(steps_of(events)[-1], failed)
+        ended = ("tool", {"state": "ended", "name": "gmail_search"})
+        self.assertEqual(steps_of(events)[-1], ended)
         names = [name for name, _ in events]
         self.assertNotIn("failure", names)
-        self.assertLess(events.index(failed), names.index("done"))
+        self.assertLess(events.index(ended), names.index("done"))
         self.assertEqual(self.saved_state(tid, turn_id), "interrupted")
 
     def saved_state(self, tid: str, turn_id: str) -> str:

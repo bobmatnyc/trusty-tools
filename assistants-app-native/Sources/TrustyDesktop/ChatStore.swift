@@ -409,7 +409,11 @@ final class ChatStore {
                 }
                 pending = ""
             }
-            defer { flushTask?.cancel(); flush() }
+            defer {
+                flushTask?.cancel(); flush()
+                observed.end() // #14098: a lost stream leaves no step out of the summary
+                if let i = messages[key]?.lastIndex(where: { $0.id == turn }) { messages[key]?[i].steps = observed.steps }
+            }
             try await api.stream(receipt) { kind, event in
                 let (count, shown) = (observed.steps.count, (observed.live, observed.answering))
                 observed.receive(kind, event)

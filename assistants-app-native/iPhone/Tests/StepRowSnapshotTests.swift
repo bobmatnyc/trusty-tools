@@ -26,6 +26,7 @@ import XCTest
         ("thinking", line(["think"])),
         ("few", line(["think", "gmail_search", "gmail_read"])),
         ("many", line(many)),
+        ("calendar", line(["think", "own_calendar"])),
         ("unknown", line(["think", "list_open_orders"])),
         ("failed", line(["think", "gmail_read"], last: "failed")),
     ]

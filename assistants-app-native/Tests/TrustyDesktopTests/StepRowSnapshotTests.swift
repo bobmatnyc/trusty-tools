@@ -28,11 +28,21 @@ import XCTest
             ("thinking", StepLine(activity(["think"]), status: "", stopping: false)),
             ("few", StepLine(activity(["think", "gmail_search", "gmail_read", "get_weather", "search_docs"]), status: "", stopping: false)),
             ("many", StepLine(activity(many), status: "", stopping: false)),
+            ("calendar", StepLine(activity(["think", "own_calendar"]), status: "", stopping: false)),
             ("unknown", StepLine(activity(["think", "list_open_orders"]), status: "", stopping: false)),
             ("failed", StepLine(activity(["think", "gmail_read"], last: "failed"), status: "", stopping: false)),
             ("stopping", StepLine(activity(["think", "gmail_read"]), status: "", stopping: true)),
             ("reply", StepLine(reply, status: "", stopping: false)),
         ]
+    }
+
+    /// Two tools open at once, one of them failed, then a stop with a third still open.
+    private static var finished: Message {
+        var a = activity(["gmail_read", "own_calendar"])
+        a.receive("tool", .init(text: nil, error: nil, name: "host.example.com", state: "running"))
+        a.receive("tool", .init(text: nil, error: nil, name: "own_calendar", state: "failed"))
+        a.end()
+        return Message(id: "t", fromUser: false, text: "", workedMS: 21_000, steps: a.steps)
     }
 
     private func image(_ view: some View, width: CGFloat) throws -> NSImage {
@@ -63,6 +73,7 @@ import XCTest
                         StepLineView(line: line)
                     }
                 }
+                ReplyWork(message: Self.finished, expanded: true)
             }
             .padding(24).frame(width: 760).foregroundStyle(Foundry.text).background(Foundry.canvas).environment(\.colorScheme, scheme)
             let tiff = try XCTUnwrap(image(page, width: 760).tiffRepresentation)

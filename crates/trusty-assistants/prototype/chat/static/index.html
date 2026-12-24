@@ -1230,24 +1230,28 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
  {"key": "stop", "label": "Stopping", "symbol": "stop.circle", "lucide": "circle-stop", "tools": []},
  {"key": "reply", "label": "Writing the reply", "symbol": "square.and.pencil", "lucide": "square-pen", "tools": []},
  {"key": "thinking", "label": "Thinking", "symbol": "brain", "lucide": "brain", "tools": []},
- {"key": "delegate", "label": "Delegating work", "symbol": "person.2", "lucide": "users", "tools": ["delegate_to_agent", "propose_handoff"]},
- {"key": "mail-read", "label": "Reading mail", "symbol": "envelope.open", "lucide": "mail-open", "tools": ["gmail", "gmail_read", "get_gmail_message_content"]},
- {"key": "mail-search", "label": "Searching mail", "symbol": "envelope", "lucide": "mail", "tools": ["gmail_search", "gmail_list_messages", "search_gmail_messages", "search_email"]},
- {"key": "mail-draft", "label": "Drafting mail", "symbol": "pencil.line", "lucide": "pen-line", "tools": ["gmail_draft", "create_draft", "compose_email"]},
- {"key": "mail-send", "label": "Sending mail", "symbol": "paperplane", "lucide": "send", "tools": ["gmail_send", "gmail_send_draft", "send_draft", "send_mail", "send_email"]},
- {"key": "slack-read", "label": "Reading Slack", "symbol": "bubble.left.and.bubble.right", "lucide": "messages-square", "tools": ["slack", "slack_read_thread", "slack_read_channel", "slack_list_channels"]},
+ {"key": "delegate", "label": "Delegating work", "symbol": "person.2", "lucide": "users", "tools": ["delegate_to_agent"]},
+ {"key": "handoff", "label": "Proposing a handoff", "symbol": "person.2", "lucide": "users", "tools": ["propose_handoff"]},
+ {"key": "mail-read", "label": "Reading mail", "symbol": "envelope.open", "lucide": "mail-open", "tools": ["gmail_read", "get_gmail_message_content"]},
+ {"key": "mail-search", "label": "Searching mail", "symbol": "envelope", "lucide": "mail", "tools": ["gmail_search", "gmail_list_messages", "search_gmail_messages", "search_email", "meeting_invite_find"]},
+ {"key": "mail-draft", "label": "Drafting mail", "symbol": "pencil.line", "lucide": "pen-line", "tools": ["gmail_draft", "create_draft"]},
+ {"key": "mail-work", "label": "Working on mail", "symbol": "envelope", "lucide": "mail", "tools": ["gmail", "compose_email", "send_email", "send_mail", "gmail_send", "gmail_send_draft", "send_draft"]},
+ {"key": "slack-read", "label": "Reading Slack", "symbol": "bubble.left.and.bubble.right", "lucide": "messages-square", "tools": ["slack_read_thread", "slack_read_channel", "slack_list_channels"]},
  {"key": "slack-search", "label": "Searching Slack", "symbol": "bubble.left.and.bubble.right", "lucide": "messages-square", "tools": ["slack_search", "slack_search_messages", "slack_search_channels"]},
- {"key": "calendar", "label": "Checking the calendar", "symbol": "calendar", "lucide": "calendar", "tools": ["calendar", "calendar_list_events", "get_events", "list_events", "own_calendar", "calendar_availability", "calendar_conflicts", "schedule_agenda", "meeting_invite_find"]},
- {"key": "memory-search", "label": "Searching memory", "symbol": "archivebox", "lucide": "archive", "tools": ["memory_recall", "memory_recall_all", "memory_recall_deep", "memory_list", "memory_search", "search_memory", "recall_memories", "kg_query", "okg_search"]},
+ {"key": "calendar", "label": "Checking the calendar", "symbol": "calendar", "lucide": "calendar", "tools": ["calendar_list_events", "get_events", "list_events", "calendar_availability", "calendar_conflicts", "schedule_agenda"]},
+ {"key": "calendar-use", "label": "Using the calendar", "symbol": "calendar", "lucide": "calendar", "tools": ["calendar", "own_calendar"]},
+ {"key": "memory", "label": "Checking memory", "symbol": "archivebox", "lucide": "archive", "tools": ["memory_recall", "memory_recall_all", "memory_recall_deep", "memory_list", "memory_search", "search_memory", "recall_memories", "kg_query"]},
  {"key": "memory-save", "label": "Saving to memory", "symbol": "bookmark", "lucide": "bookmark", "tools": ["memory_remember", "memory_note", "memory_write", "memory_store", "store_memory", "create_memory", "kg_assert"]},
  {"key": "web", "label": "Searching the web", "symbol": "globe", "lucide": "globe", "tools": ["web_search"]},
- {"key": "doc-search", "label": "Searching documents", "symbol": "doc.text.magnifyingglass", "lucide": "file-search", "tools": ["search_docs", "search_documents", "search_drive_files", "list_drive_contents"]},
+ {"key": "doc-search", "label": "Searching documents", "symbol": "doc.text.magnifyingglass", "lucide": "file-search", "tools": ["search_docs", "search_documents", "search_drive_files", "okg_search"]},
  {"key": "doc-read", "label": "Reading a document", "symbol": "doc.text", "lucide": "file-text", "tools": ["document_read", "document_text", "get_document", "get_document_structure", "read_doc", "read_file", "read_saved_markdown", "get_drive_file_content"]},
- {"key": "doc-write", "label": "Writing a document", "symbol": "doc.badge.plus", "lucide": "file-plus", "tools": ["create_document", "write_file", "save_markdown", "workspace_edit"]},
+ {"key": "doc-write", "label": "Writing a document", "symbol": "doc.badge.plus", "lucide": "file-plus", "tools": ["create_document", "write_file", "save_markdown"]},
+ {"key": "doc-work", "label": "Working on a document", "symbol": "doc.text", "lucide": "file-text", "tools": ["workspace_edit"]},
  {"key": "sheet", "label": "Reading a sheet", "symbol": "tablecells", "lucide": "table", "tools": ["read_sheet", "read_values", "get_spreadsheet"]},
  {"key": "train", "label": "Checking trains", "symbol": "tram", "lucide": "train-front", "tools": ["get_train_schedule", "get_train_alerts"]},
  {"key": "weather", "label": "Checking the weather", "symbol": "cloud.sun", "lucide": "cloud-sun", "tools": ["get_weather"]},
- {"key": "tasks", "label": "Checking tasks", "symbol": "checklist", "lucide": "list-checks", "tools": ["task_list", "task_lists", "list_tasks", "own_tasks"]},
+ {"key": "tasks", "label": "Checking tasks", "symbol": "checklist", "lucide": "list-checks", "tools": ["task_list", "task_lists", "list_tasks"]},
+ {"key": "tasks-use", "label": "Using tasks", "symbol": "checklist", "lucide": "list-checks", "tools": ["own_tasks"]},
  {"key": "tool", "label": "Using a tool", "symbol": "wrench.and.screwdriver", "lucide": "wrench", "tools": []}
 ];
   // step-table:end
@@ -1322,22 +1326,26 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       now.dataset.state = shown.state; now.replaceChildren(...draw(shown), label);
       trail.scrollLeft = trail.scrollWidth; // the latest icons stay in view
     }
-    const settle = (to) => steps.forEach((s) => { if (s.state === "running") s.state = to; });
+    // `s.line` rewrites the step's line in the turn's fold; it runs at every end of the step.
+    const set = (s, to, ms) => { s.state = to; s.ms = ms; if (s.line) s.line(); };
+    const settle = (to) => steps.forEach((s) => { if (s.state === "running") set(s, to); });
     paint();
     if (thread) { thread.append(row); scrollEnd(thread); }
     return {
       moveInto(ev) { ev.replaceChildren(row, ...ev.children); paint(); },
+      // Answers the step the event started or ended, or null.
       step(kind, d) {
-        if (!d || typeof d !== "object") return;
+        if (!d || typeof d !== "object") return null;
         const to = d.state || (kind === "delegation" || kind === "handoff" ? "done" : "");
-        if (!["running", "done", "failed"].includes(to)) return;
-        const open = to === "running" ? null : steps.find((s) => s.state === "running" && s.kind === kind && (!d.name || s.name === d.name));
-        if (open) open.state = to; else steps.push({ kind, name: d.name, words: stepWordsFor(kind, d.name), state: to });
+        if (!["running", "done", "failed", "ended"].includes(to)) return null; // ended: no result is known
+        let open = to === "running" ? null : steps.find((s) => s.state === "running" && s.kind === kind && (!d.name || s.name === d.name));
+        if (open) set(open, to, d.ms); else steps.push(open = { kind, name: d.name, words: stepWordsFor(kind, d.name), state: to, ms: d.ms });
         state = ""; paint();
+        return open;
       },
       // Only a wait leaves an open step running: the reply ends it as done, a stop or a lost stream as ended, not failed.
       show(key) { if (key !== "wait") settle(key === "reply" ? "done" : "ended"); if (state !== key) { state = key; paint(); } },
-      end() { ended = true; row.hidden = true; row.remove(); },
+      end() { settle("ended"); ended = true; row.hidden = true; row.remove(); },
     };
   }
 
@@ -1399,15 +1407,22 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     t.summary.dataset.activity = counts.join(" \u00b7 ");
     t.summary.setAttribute("aria-label", t.summary.textContent + " \u00b7 " + t.summary.dataset.activity);
   }
-  // #12453: a step's own name when the stream or the saved turn gives one; a delegation or handoff
-  // names its target ("Delegated to qa · check the build"). A nameless tool step stays "Tool step N".
-  function stepLabel(st, index) {
-    const name = typeof st.name === "string" ? st.name : typeof st.tool === "string" ? st.tool : "";
-    if (st.kind === "delegation" || st.kind === "handoff") {
-      const target = st.agent || st.target || st.assignee;
-      return "Delegated" + (target ? " to " + target : "") + (name || st.text ? " · " + (name || st.text) : "");
-    }
-    return name || "Tool step " + index;
+  // #14098: a step in the fold is the live row's words and the step's state; a tool's raw name never shows.
+  // A delegation or handoff also names its target ("Delegating work · done · to qa · check the build", #12453).
+  function stepText(st, state) {
+    const handed = st.kind === "delegation" || st.kind === "handoff", target = st.agent || st.target || st.assignee;
+    return stepWordsFor(st.kind, st.name || st.tool).label + " · " + state + (state === "running" ? " (content hidden)" : "") +
+      (typeof st.ms === "number" ? " · " + took(st.ms) : "") +
+      (handed && target ? " · to " + target : "") + (handed && st.text ? " · " + st.text : "");
+  }
+  // `s` is the live row's step, so an end always rewrites the line of the step it ended.
+  function foldStep(t, s, d) {
+    if (!s || s.line) return;
+    if (s.kind === "tool") t.tools += 1; else t.delegations += 1;
+    activityCounts(t); // #12453: the fold shows from the first step
+    const li = addStep(t, "");
+    s.line = () => { li.textContent = stepText({ ...d, kind: s.kind, ms: s.ms }, s.state); };
+    s.line();
   }
   function settleFold(t, ms) {
     if (!t.tools && !t.delegations) { t.fold.remove(); return; }
@@ -1828,11 +1843,11 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // #12615: a saved turn's work steps and produced files into its fold.
   function addWork(a, turn) {
     (Array.isArray(turn.work) ? turn.work : []).forEach((st) => {
-      if (st.kind === "tool") {
-        a.tools += 1;
-        addStep(a, stepLabel(st, a.tools) + " · " + (st.state || "done") + (typeof st.ms === "number" ? " · " + took(st.ms) : ""));
-      } else if (st.kind === "delegation" || st.kind === "handoff") { a.delegations += 1; addStep(a, stepLabel(st, 0)); } // #12453
-      else if (st.text) addStep(a, String(st.text));
+      if (st.kind === "tool" || st.kind === "delegation" || st.kind === "handoff") {
+        if (st.kind === "tool") a.tools += 1; else a.delegations += 1; // #12453
+        const state = st.failed === true ? "failed" : st.state || "done";
+        addStep(a, stepText(st, state === "done" || state === "failed" ? state : "ended")); // #14098: none runs in a saved turn
+      } else if (st.text) addStep(a, String(st.text));
     });
     (Array.isArray(turn.files) ? turn.files : []).forEach((f) => addFile(a, f));
   }
@@ -2590,7 +2605,6 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const { ev, bubble } = turnView;
     steps.moveInto(ev); steps.show("wait"); // #14098: the server took the turn
     if (owner().threadId === turnThread) owner().bubbles.set(turnId, bubble); // #12453: for a request it may raise
-    let marker = null, toolStart = 0, toolLabel = "";
     let failed = false, opened = false, noted = false;
     const es = new EventSource(route(turnOwner.get(turnId), "/api/chat/stream/" + encodeURIComponent(turnId)));
     const act = (state, detail) => setActivity(turnOwner.get(turnId), state, detail);
@@ -2625,31 +2639,26 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     // #14098: a model call is a step of the live row only; the saved turn's fold lists tools and delegations.
     es.addEventListener("inference", (e) => { try { steps.step("inference", JSON.parse(e.data)); } catch (err) { /* ignore */ } });
     es.addEventListener("tool", (e) => {
-      const step = JSON.parse(e.data), st = step.state;
-      steps.step("tool", step);
+      const step = JSON.parse(e.data), shown = steps.step("tool", step);
       // #12615: the text so far was work, not the result; it moves into the fold with the step.
-      if (st === "running") {
+      if (step.state === "running") {
         const said = segment.map((n) => n.textContent).join("");
         if (said.trim()) addStep(turnView, said);
         segment.length = 0; bubble.replaceChildren(); prose = null;
-        turnView.tools += 1; toolStart = Date.now(); activityCounts(turnView); // #12453: the fold shows from the first step
-        toolLabel = stepLabel(step, turnView.tools); // #12453: the tool's name when the event carries one
-        marker = addStep(turnView, toolLabel + " \u00b7 running (content hidden)");
         act("working", "working · tool step (content hidden)");
-      } else if (marker) { marker.textContent = toolLabel + " \u00b7 done \u00b7 " + took(Date.now() - toolStart); marker = null; }
+      }
+      foldStep(turnView, shown, step); // #14098: one line per step
       scrollEnd(owner().thread);
     });
     // #12453: a delegation or handoff is one step in the fold and one in its count.
-    const delegated = (e) => {
+    const delegated = (kind) => (e) => {
       let d = null;
       try { d = JSON.parse(e.data); } catch (err) { return; }
-      steps.step("delegation", d);
-      turnView.delegations += 1; activityCounts(turnView);
-      addStep(turnView, stepLabel({ ...d, kind: "delegation" }, 0));
+      foldStep(turnView, steps.step(kind, d), d);
       scrollEnd(owner().thread);
     };
-    es.addEventListener("delegation", delegated);
-    es.addEventListener("handoff", delegated);
+    es.addEventListener("delegation", delegated("delegation"));
+    es.addEventListener("handoff", delegated("handoff"));
     es.addEventListener("no_write_tools", () => noWriteNote(ev)); // #13193: sent only for owner false
     es.addEventListener("drafts", (e) => { // #13525: display only; the drafts never go back to the server
       let d = null;

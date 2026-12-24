@@ -15,5 +15,11 @@
  {"kind": "tool", "name": "thread_1234567890", "key": "tool", "label": "Using a tool"},
  {"kind": "tool", "name": "get_a1b2c3d4e5", "key": "tool", "label": "Using a tool"},
  {"kind": "tool", "name": "abcdefghijklmnopqrstuvwx", "key": "tool", "label": "Using a tool"},
- {"kind": "tool", "name": "list_orders\n", "key": "tool", "label": "Using a tool"}
+ {"kind": "tool", "name": "list_orders\n", "key": "tool", "label": "Using a tool"},
+ {"kind": "tool", "name": "own_calendar", "key": "calendar-use", "label": "Using the calendar"},
+ {"kind": "tool", "name": "own_tasks", "key": "tasks-use", "label": "Using tasks"},
+ {"kind": "tool", "name": "workspace_edit", "key": "doc-work", "label": "Working on a document"},
+ {"kind": "tool", "name": "propose_handoff", "key": "handoff", "label": "Proposing a handoff"},
+ {"kind": "tool", "name": "send_email", "key": "mail-work", "label": "Working on mail"},
+ {"kind": "tool", "name": "compose_email", "key": "mail-work", "label": "Working on mail"}
 ]

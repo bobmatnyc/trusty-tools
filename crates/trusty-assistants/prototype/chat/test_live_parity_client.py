@@ -63,7 +63,7 @@ STEPS = r"""
   const es4 = sources[sources.length - 1], fold4 = fold(evs().pop());
   fire(es4, "tool", { state: "running", name: "search_docs" });
   out.named_running = stepsOf(fold4);
-  fire(es4, "tool", { state: "done" });
+  fire(es4, "tool", { state: "done", ms: 2000 });
   const fireIf = (es, k, d) => { if (es.l[k]) fire(es, k, d); }; // an unheard event is dropped, as in a browser
   fireIf(es4, "delegation", { agent: "research", text: "find the plan" });
   fireIf(es4, "handoff", { target: "qa" });
@@ -71,7 +71,8 @@ STEPS = r"""
   out.live_steps = { steps: stepsOf(fold4), activity: fold4.children[0].dataset.activity };
   const SAVED = { id: "thr_saved", assistant: "uat", name: "Saved", project: "notes", project_source: "root", parent: null, updated: 9,
     turns: [{ turn_id: "turn_s", text: "saved question", at: 1764864000, attachments: [], reply: "Done.", viz: null, state: "done",
-      work: [{ kind: "tool", name: "read_file", ms: 1000 }, { kind: "tool", ms: 1000 }, { kind: "delegation", agent: "qa", text: "check it" }, { kind: "handoff" }],
+      work: [{ kind: "tool", name: "read_file", ms: 1000 }, { kind: "tool", ms: 1000 }, { kind: "delegation", agent: "qa", text: "check it" }, { kind: "handoff" },
+        { kind: "tool", name: "host.example.com", failed: true }, { kind: "tool", name: "gmail_read", state: "running" }],
       result: "Done.", worked_ms: 3000, files: [] }] };
   const LIST = { threads: [{ id: "thr_saved", assistant: "uat", name: "Saved", project: "notes", parent: null, updated: 9, turn_count: 1 }], assistants: ["uat"] };
   global.fetch = async (url, opts) => {
@@ -149,15 +150,18 @@ class LiveParityClientTests(unittest.TestCase):
         self.assertRegex(a["label"], r"^Worked for \d+s · 2 tool calls$")
 
     def test_tool_steps_carry_their_names_and_delegations_are_steps(self) -> None:
-        self.assertEqual(self.got["named_running"], ["search_docs \u00b7 running (content hidden)"])
+        self.assertEqual(self.got["named_running"], ["Searching documents \u00b7 running (content hidden)"])
         live = self.got["live_steps"]
         self.assertEqual(len(live["steps"]), 3, live)
-        self.assertRegex(live["steps"][0], r"^search_docs \u00b7 done \u00b7 \d+s$")
-        self.assertEqual(live["steps"][1:], ["Delegated to research \u00b7 find the plan", "Delegated to qa"])
+        self.assertEqual(live["steps"], ["Searching documents \u00b7 done \u00b7 2s",
+                                         "Delegating work \u00b7 done \u00b7 to research \u00b7 find the plan",
+                                         "Delegating work \u00b7 done \u00b7 to qa"])
         self.assertEqual(live["activity"], "1 tool call \u00b7 2 delegations")
         self.assertEqual(self.got["saved_steps"], {
-            "steps": ["read_file \u00b7 done \u00b7 1s", "Tool step 2 \u00b7 done \u00b7 1s", "Delegated to qa \u00b7 check it", "Delegated"],
-            "activity": "2 tool calls \u00b7 2 delegations"})
+            "steps": ["Reading a document \u00b7 done \u00b7 1s", "Using a tool \u00b7 done \u00b7 1s",
+                      "Delegating work \u00b7 done \u00b7 to qa \u00b7 check it", "Delegating work \u00b7 done",
+                      "Using a tool \u00b7 failed", "Reading mail \u00b7 ended"],
+            "activity": "4 tool calls \u00b7 2 delegations"})
 
     def test_the_owner_message_says_when_it_was_submitted(self) -> None:
         sub = self.got["submitted"]

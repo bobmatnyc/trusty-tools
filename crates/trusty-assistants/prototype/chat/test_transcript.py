@@ -192,7 +192,7 @@ class TranscriptClientTests(unittest.TestCase):
         self.assertFalse(fold["open"])
         self.assertEqual(len(fold["steps"]), 2)
         self.assertEqual(fold["steps"][0], "Let me look.")
-        self.assertRegex(fold["steps"][1], r"^Tool step 1 · done")
+        self.assertRegex(fold["steps"][1], r"^Using a tool · done")
 
     def test_the_result_is_short_prose_led_by_the_produced_files(self) -> None:
         self.assertEqual(self.got["reply_order"], ["fold", "files", "bubble", "extra", "actions"])  # #12453: actions below
@@ -217,7 +217,7 @@ class TranscriptClientTests(unittest.TestCase):
         s = self.got["saved"]
         self.assertEqual(s["summary"], "Worked for 1m 05s")
         self.assertEqual(s["steps"][0], "Step one. ")
-        self.assertRegex(s["steps"][1], r"^Tool step 1 · done")
+        self.assertRegex(s["steps"][1], r"^Using a tool · done")
         self.assertEqual((s["result"], s["files"]), ("Done.", ["notes.txt"]))
 
 

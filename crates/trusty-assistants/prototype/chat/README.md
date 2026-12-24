@@ -156,7 +156,9 @@ Four actions sit inside the same chat screen:
   Words and icons come from `STEP_TABLE`, the same table as the native apps'
   `StepTable.swift` (`test_step_row.py` compares them); an unknown tool gets a
   neutral icon and its name as words. The line goes when the turn ends; the
-  "Worked for" fold stays.
+  "Worked for" fold stays and lists each tool step in the same words with its
+  own end: `done`, `failed`, or `ended` when the turn stopped or the stream was
+  lost before the step reported one.
 - **Stop (#12984).** While a turn of the assistant on screen runs, a Stop
   button sits above the composer; it is hidden otherwise. Stop closes the
   page's stream, posts `<prefix>/chat/cancel/<turn id>` and then shows the
@@ -1012,7 +1014,7 @@ and roots attached through the shared attach path, and the 5 MB refusal.
 | `GET /api/build` | `{"build": "<12 hex>"}`, the build id fixed at start (`build_id.py`); `GET /` carries it in `<meta id="ta-build">` |
 | `GET /api/assistants` | `{"mode", "backend", "default", "assistants": [{"id", "name", "instructions", "state", "answering"}]}`; `502` when the console list fails |
 | `POST /api/chat/turn` `{"text": "...", "thread_id"?, "kind"?}` | `{"turn_id": "turn_...", "attachments", "thread"}`; no `thread_id` starts a thread; an unknown one is 404. `kind` may be `"digest"` only (any other value is 400, no console call); the console ask then carries `kind: "digest"` (#13525) |
-| `GET /api/chat/stream/<turn_id>` | Server-Sent Events. Mock: `chunk` `{"text"}`, `tool` `{"state": "running"\|"done"}`, then `done`. Live: one `chunk` or one `failure` `{"error"}`, then `done`; before them, for `Accept: text/event-stream` or `X-TA-Progress: 1`, `progress`, `inference` and `tool` `{"state", "name"?, "ms"?}` (#14098). Mock: one `file` `{"name", "size", "kind", "url", "preview"?}` after a tool step that produced a file. Either mode: at most one `viz` after the text, before `done`, and one `thread` `{"id", "name", "project", "project_source"}` when the reply named the thread. One read per turn; a second read answers 410. |
+| `GET /api/chat/stream/<turn_id>` | Server-Sent Events. Mock: `chunk` `{"text"}`, `tool` `{"state": "running"\|"done"}`, then `done`. Live: one `chunk` or one `failure` `{"error"}`, then `done`; before them, for `Accept: text/event-stream` or `X-TA-Progress: 1`, `progress`, `inference` and `tool` `{"state", "name"?, "ms"?}` with state `running`, `done`, `failed` or `ended` (#14098). Mock: one `file` `{"name", "size", "kind", "url", "preview"?}` after a tool step that produced a file. Either mode: at most one `viz` after the text, before `done`, and one `thread` `{"id", "name", "project", "project_source"}` when the reply named the thread. One read per turn; a second read answers 410. |
 | `GET /api/chat/history` | `{"mode": "mock"\|"console", "backend", "turns": [{"at", "question", "answer", "viz", "turn_id"}]}`; `502` with `{"error"}` when the console fails |
 | `POST /api/chat/attach?name=<file>` (raw body, 5 MB cap; header `X-Doc-Root: <root id>` for a picked file) | `{"id", "name", "size", "root"?}`; pass the ids as `"attachments"` on the next turn |
 | `GET /api/threads?assistant=<id>` | `{"threads": [summary], "assistants", "projects": [entry]}`, every registered assistant's threads (or one's), newest first, no turns; each summary carries `turn_count` and `waiting` (open requests); `projects` has one `{"name", "title", "path"}` per document root and per project the threads use |

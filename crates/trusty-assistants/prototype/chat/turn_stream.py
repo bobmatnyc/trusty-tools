@@ -250,11 +250,11 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
             thread_key=assistant.thread_of(turn_id), thread=assistant.thread_of(turn_id), **extra, **step_args),
             steps, show)
     except Cancelled:  # #12453 I7: the console connection was closed by the turn's cancel
-        settle("failed")  # #14098: a stopped turn leaves no step running
+        settle("ended")  # #14098: a stopped turn leaves no step running; the step itself did not report a failure
         # #12453 I7: a failed `interrupted` save is sent as a failure event, never dropped.
         _settle(out, *_try_store(assistant, turn_id, "", None, state="interrupted", **work.record()))
     except BackendError as e:
-        settle("failed")  # #14098: a failed or lost console ask leaves no step running
+        settle("ended")  # #14098: a failed or lost console ask leaves no step running
         _, lost = _try_store(assistant, turn_id, "", None, state="failed", error=str(e), **work.record())
         # #12453 Part F: a failed `failed` save rides on the one failure event; stderr alone hides it.
         out._send_event("failure", {"error": f"{e}; {lost}" if lost else str(e)})

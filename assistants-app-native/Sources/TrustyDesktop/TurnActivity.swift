@@ -15,7 +15,8 @@ extension TurnStep {
 
     var activityDetail: String? {
         guard let row else { return nil }
-        return row.label + (failed == true ? " failed" : "") + (ms.map { " · " + Self.duration($0) } ?? "")
+        let end = failed == true || state == "failed" ? " failed" : [nil, "done"].contains(state) ? "" : " ended"
+        return row.label + end + (ms.map { " · " + Self.duration($0) } ?? "")
     }
 
     static func duration(_ milliseconds: Int) -> String {
@@ -27,7 +28,8 @@ extension TurnStep {
 
 /// One step of the running turn, as the live row shows it (#14098).
 struct LiveStep: Equatable, Identifiable {
-    enum State: Equatable { case running, done, failed }
+    /// `ended`: the turn stopped or the stream was lost, so the step's own result is not known.
+    enum State: String { case running, done, failed, ended }
     let id: Int
     let kind: String
     let name: String?
@@ -35,12 +37,13 @@ struct LiveStep: Equatable, Identifiable {
     /// The step's own start, so the row's clock runs only while a real step does.
     let start: ContinuousClock.Instant
     var state: State
+    var agent: String?
+    var ms: Int?
 
     var accessibilityLabel: String {
         switch state {
-        case .running: row.label + ", running"
-        case .done: row.label + ", done"
         case .failed: row.label + " failed"
+        default: row.label + ", " + state.rawValue
         }
     }
 }
@@ -51,10 +54,15 @@ struct LiveStep: Equatable, Identifiable {
 /// Test: `TurnActivityTests`.
 struct TurnActivity {
     var status = "Sending"
-    /// Finished steps, kept with the reply.
-    var steps: [TurnStep] = []
     /// Every step so far, the newest last.
     private(set) var live: [LiveStep] = []
+    /// The steps that are over, in start order, kept with the reply.
+    var steps: [TurnStep] {
+        live.filter { $0.state != .running }.map {
+            TurnStep(kind: $0.kind, name: $0.name, agent: $0.agent, ms: $0.ms,
+                     failed: $0.state == .failed ? true : nil, state: $0.state == .ended ? "ended" : nil)
+        }
+    }
     /// Reply text is arriving and no newer step has started.
     private(set) var answering = false
 
@@ -74,28 +82,28 @@ struct TurnActivity {
                 answering = true
                 settle(.done)
             }
-        case "failure": settle(.failed)
-        case "done": settle(.done)
+        case "failure", "done": end()
         default:
             guard let row = StepTable.row(kind: kind, name: event.name) else { return }
             if event.state == "running" {
                 status = row.label
                 answering = false
-                live.append(LiveStep(id: live.count, kind: kind, name: event.name, row: row, start: now, state: .running))
-            } else if event.state == "done" || event.state == "failed" ||
-                        (event.state == nil && (kind == "delegation" || kind == "handoff")) {
-                let failed = event.state == "failed"
-                steps.append(TurnStep(kind: kind, name: event.name, agent: event.agent, ms: event.ms, failed: failed ? true : nil))
-                status = failed ? row.label + " failed" : "Waiting for a reply"
+                live.append(LiveStep(id: live.count, kind: kind, name: event.name, row: row, start: now, state: .running, agent: event.agent))
+            } else if let state = LiveStep.State(rawValue: event.state ?? (kind == "delegation" || kind == "handoff" ? "done" : "")) {
+                status = state == .failed ? row.label + " failed" : "Waiting for a reply"
                 if let i = live.firstIndex(where: { $0.state == .running && $0.kind == kind && (event.name == nil || $0.name == event.name) }) {
-                    live[i].state = failed ? .failed : .done
+                    live[i].state = state
+                    live[i].ms = event.ms
                 } else {
                     answering = false
-                    live.append(LiveStep(id: live.count, kind: kind, name: event.name, row: row, start: now, state: failed ? .failed : .done))
+                    live.append(LiveStep(id: live.count, kind: kind, name: event.name, row: row, start: now, state: state, agent: event.agent, ms: event.ms))
                 }
             }
         }
     }
+
+    /// The turn is over: a step still open has no known result.
+    mutating func end() { settle(.ended) }
 
     private mutating func settle(_ state: LiveStep.State) {
         for i in live.indices where live[i].state == .running { live[i].state = state }
@@ -112,10 +120,10 @@ struct StepLine: Equatable {
     /// The newest step; `nil` when the line ends in a state of the turn.
     var step: LiveStep?
 
-    /// `status` is the store's word for the turn before any step event.
-    init(_ activity: TurnActivity?, status: String, stopping: Bool) {
-        let live = activity?.live ?? []
-        if stopping || activity?.answering == true {
+    /// `status` is the store's words for the turn before any step event.
+    init(_ activity: TurnActivity, status: String, stopping: Bool) {
+        let live = activity.live
+        if stopping || activity.answering {
             earlier = live
             icon = StepTable.row(stopping ? "stop" : "reply")
             label = icon.label
@@ -125,11 +133,17 @@ struct StepLine: Equatable {
             icon = newest.row
             label = newest.row.label + (newest.state == .failed ? " failed" : "")
         } else {
-            let upload = StepTable.row("upload")
-            icon = status == upload.label ? upload : StepTable.row(activity == nil ? "send" : "wait")
+            icon = StepTable.row("wait")
             label = status
         }
     }
+
+    /// The newest part's VoiceOver label; `uncounted` is how many earlier steps the row draws neither as icons nor as "+N".
+    func spoken(uncounted: Int = 0) -> String {
+        (step?.accessibilityLabel ?? label) + (uncounted > 0 ? ", " + Self.earlier(uncounted) : "")
+    }
+
+    static func earlier(_ count: Int) -> String { "\(count) earlier \(count == 1 ? "step" : "steps")" }
 }
 
 /// A step's SF Symbol: one weight and one rendering mode for every step.
@@ -167,7 +181,7 @@ struct StepLineView: View {
         return HStack(spacing: 10) {
             if hidden > 0, counted {
                 Text("+\(hidden)").monospacedDigit().fixedSize()
-                    .accessibilityLabel("\(hidden) earlier \(hidden == 1 ? "step" : "steps")")
+                    .accessibilityLabel(StepLine.earlier(hidden))
             }
             ForEach(line.earlier.suffix(shown)) { step in
                 HStack(spacing: 2) {
@@ -184,7 +198,7 @@ struct StepLineView: View {
             }
             .foregroundStyle(Foundry.text)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(line.step?.accessibilityLabel ?? line.label)
+            .accessibilityLabel(line.spoken(uncounted: counted ? 0 : hidden))
             if clock, let step = line.step, step.state == .running {
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
                     let s = Int(step.start.duration(to: .now).components.seconds)
@@ -198,21 +212,21 @@ struct StepLineView: View {
 /// The transcript's live row for the turn in progress (#14098).
 ///
 /// Why: the status was only in a tooltip, so the transcript showed nothing before the answer.
-/// What: shown from the send to the end of the turn, under the prompt and above the reply
-/// text. After the turn, `ReplyWork` takes its place on the reply.
+/// What: shown from the server's receipt, which puts the prompt in the transcript, to the end of
+/// the turn. Before it the last message is an older one, so the composer alone shows the send. After the turn, `ReplyWork` takes its place on the reply.
 /// Test: `StepLineTests`, `StepRowSnapshotTests`.
 struct LiveActivityRow: View {
     let store: ChatStore
     let key: ThreadKey
 
-    /// Under the last message, until a streaming reply carries the row above its text.
+    /// Under the last message once that is the turn's own prompt, until a streaming reply carries the row above its text.
     static func atEnd(_ messages: [Message], store: ChatStore, key: ThreadKey) -> Bool {
-        !(messages.last.map { store.isStreaming($0, in: key) } ?? false)
+        store.turnActivity[key] != nil && !(messages.last.map { store.isStreaming($0, in: key) } ?? false)
     }
 
     var body: some View {
-        if store.started[key] != nil {
-            StepLineView(line: StepLine(store.turnActivity[key], status: store.activity[key] ?? "Sending",
+        if let activity = store.turnActivity[key] {
+            StepLineView(line: StepLine(activity, status: store.activity[key] ?? activity.status,
                                         stopping: store.stopping.contains(key)))
         }
     }
@@ -221,7 +235,7 @@ struct LiveActivityRow: View {
 /// A finished reply's steps: one line that opens into the list.
 struct ReplyWork: View {
     let message: Message
-    @State private var expanded = false
+    @State var expanded = false
 
     var body: some View {
         let steps = message.steps.filter { $0.row != nil }

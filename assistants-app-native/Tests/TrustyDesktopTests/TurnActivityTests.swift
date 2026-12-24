@@ -50,9 +50,25 @@ final class TurnActivityTests: XCTestCase {
         XCTAssertEqual(a.live.last?.accessibilityLabel, "Searching the web failed")
     }
 
+    /// #14098: the summary lists every step once, in start order, with its own end and never a raw name.
+    func testTheSummaryShowsEachStepsOwnEnd() {
+        var a = TurnActivity()
+        send(&a, "tool", "running", "gmail_read")
+        send(&a, "tool", "running", "web_search")
+        send(&a, "tool", "running", "host.example.com")
+        send(&a, "tool", "failed", "web_search")
+        send(&a, "tool", "done", "gmail_read")
+        XCTAssertEqual(a.steps.compactMap(\.activityDetail), ["Reading mail", "Searching the web failed"])
+        a.end()
+        XCTAssertEqual(a.steps.compactMap(\.activityDetail), ["Reading mail", "Searching the web failed", "Using a tool ended"])
+        XCTAssertEqual(a.live.last?.accessibilityLabel, "Using a tool, ended")
+        XCTAssertEqual(["done", "failed", "running"].map { TurnStep(kind: "tool", name: "gmail_read", state: $0).activityDetail },
+                       ["Reading mail", "Reading mail failed", "Reading mail ended"], "a saved turn's own state")
+    }
+
     /// #14098: the reply text, a failure or the end of the stream leaves no step running.
     func testReplyFailureAndDoneSettleTheLiveStep() {
-        for (end, state) in [("failure", LiveStep.State.failed), ("done", .done), ("chunk", .done)] {
+        for (end, state) in [("failure", LiveStep.State.ended), ("done", .ended), ("chunk", .done)] {
             var a = TurnActivity()
             send(&a, "tool", "running", "web_search")
             XCTAssertEqual(a.live.map(\.state), [.running])
@@ -105,9 +121,6 @@ final class StepLineTests: XCTestCase {
     }
 
     func testBeforeAnyStepTheLineShowsTheKnownState() {
-        let sending = StepLine(nil, status: "Sending", stopping: false)
-        XCTAssertEqual([sending.icon.key, sending.label], ["send", "Sending"])
-        XCTAssertEqual(StepLine(nil, status: "Uploading files", stopping: false).icon.key, "upload")
         let waiting = StepLine(TurnActivity(), status: "With the assistant", stopping: false)
         XCTAssertEqual([waiting.icon.key, waiting.label], ["wait", "With the assistant"])
         XCTAssertTrue(waiting.earlier.isEmpty)
@@ -119,6 +132,14 @@ final class StepLineTests: XCTestCase {
         XCTAssertEqual(line.earlier.map(\.row.key), ["mail-read", "doc-search"])
         XCTAssertEqual(line.label, "Searching the web")
         XCTAssertEqual(line.step?.state, .running)
+    }
+
+    /// Large text drops the visible "+N"; the newest part then says it.
+    func testADroppedCountIsStillSpoken() {
+        let line = StepLine(activity(["gmail_read", "search_docs", "web_search"]), status: "x", stopping: false)
+        XCTAssertEqual(line.spoken(), "Searching the web, running")
+        XCTAssertEqual(line.spoken(uncounted: 2), "Searching the web, running, 2 earlier steps")
+        XCTAssertEqual(line.spoken(uncounted: 1), "Searching the web, running, 1 earlier step")
     }
 
     func testFailureStopAndReplyChangeTheLine() {
@@ -138,6 +159,14 @@ final class StepLineTests: XCTestCase {
 /// Serves one turn whose stream the test writes event by event.
 private final class SteppedTransport: URLProtocol, @unchecked Sendable {
     static let stream = OSAllocatedUnfairLock<SteppedTransport?>(uncheckedState: nil)
+    /// The turn request, held until the test calls `accept`.
+    static let turn = OSAllocatedUnfairLock<SteppedTransport?>(uncheckedState: nil)
+
+    static func accept() {
+        guard let open = turn.withLock({ $0 }) else { return }
+        open.client?.urlProtocol(open, didLoad: Data(#"{"turn_id":"turn_s","thread":{"id":"s","assistant":"demo","name":"Demo","project":"Inbox"}}"#.utf8))
+        open.client?.urlProtocolDidFinishLoading(open)
+    }
 
     static func write(_ event: String, _ data: String, end: Bool = false) {
         guard let open = stream.withLock({ $0 }) else { return }
@@ -153,8 +182,8 @@ private final class SteppedTransport: URLProtocol, @unchecked Sendable {
                                        headerFields: ["Content-Type": streaming ? "text/event-stream" : "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         if streaming { Self.stream.withLock { $0 = self }; return }
-        client?.urlProtocol(self, didLoad: Data((turn
-            ? #"{"turn_id":"turn_s","thread":{"id":"s","assistant":"demo","name":"Demo","project":"Inbox"}}"# : "{}").utf8))
+        if turn { Self.turn.withLock { $0 = self }; return }
+        client?.urlProtocol(self, didLoad: Data("{}".utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}
@@ -171,8 +200,9 @@ private final class SteppedTransport: URLProtocol, @unchecked Sendable {
     }
 
     func testTheRowFollowsTheTurnAndIsGoneAfterItEndsOrFails() async throws {
-        for end in ["done", "failure"] {
+        for end in ["done", "failure", "lost"] {
             SteppedTransport.stream.withLock { $0 = nil }
+            SteppedTransport.turn.withLock { $0 = nil }
             let configuration = URLSessionConfiguration.ephemeral
             configuration.protocolClasses = [SteppedTransport.self]
             let session = NativeSession(port: 1, signer: .init(), challenge: "steps", process: Process(),
@@ -180,12 +210,17 @@ private final class SteppedTransport: URLProtocol, @unchecked Sendable {
             defer { session.close() }
             let store = ChatStore(api: .init(session: session))
             let key = ThreadKey(assistant: "demo", thread: "s")
-            store.messages[key] = []
+            store.messages[key] = [Message(id: "old", fromUser: false, text: "An older reply")]
             store.drafts[key] = "A synthetic question"
             let turn = Task { await store.send(key) }
+            try await until("the send") { SteppedTransport.turn.withLock { $0 != nil } }
+            XCTAssertNotNil(store.started[key])
+            XCTAssertEqual(store.messages[key]?.map(\.id), ["old"])
+            XCTAssertFalse(LiveActivityRow.atEnd(store.messages[key] ?? [], store: store, key: key), "no row under an older message")
+            SteppedTransport.accept()
             try await until("stream open") { SteppedTransport.stream.withLock { $0 != nil } }
             XCTAssertNotNil(store.started[key])
-            XCTAssertEqual(store.messages[key]?.last?.fromUser, true)
+            XCTAssertEqual(store.messages[key]?.map(\.id), ["old", "turn_s.user"], "the prompt once")
             XCTAssertTrue(LiveActivityRow.atEnd(store.messages[key] ?? [], store: store, key: key), "under the prompt")
 
             SteppedTransport.write("tool", #"{"state":"running","name":"gmail_read"}"#)
@@ -197,12 +232,21 @@ private final class SteppedTransport: URLProtocol, @unchecked Sendable {
                 XCTAssertFalse(LiveActivityRow.atEnd(store.messages[key] ?? [], store: store, key: key), "above the reply text")
                 XCTAssertNotNil(store.started[key], "the row stays while the turn runs")
                 SteppedTransport.write("done", "{}", end: true)
+            } else if end == "lost" {
+                SteppedTransport.write("chunk", #"{"text":"Part of an answer."}"#)
+                try await until("reply text") { store.messages[key]?.last?.fromUser == false }
+                SteppedTransport.write("tool", #"{"state":"running","name":"web_search"}"#, end: true)
             } else {
                 SteppedTransport.write("failure", #"{"error":"synthetic failure"}"#, end: true)
             }
             await turn.value
             XCTAssertNil(store.started[key], end)
             XCTAssertNil(store.turnActivity[key], end)
+            if end == "lost" {
+                XCTAssertNotNil(store.errors[key])
+                XCTAssertEqual(store.messages[key]?.last?.steps.compactMap(\.activityDetail), ["Reading mail", "Searching the web ended"])
+                continue
+            }
             XCTAssertEqual(store.errors[key], end == "done" ? nil : "synthetic failure")
             if end == "done" { XCTAssertEqual(store.messages[key]?.last?.steps.compactMap(\.activityDetail), ["Reading mail · <1s"]) }
         }

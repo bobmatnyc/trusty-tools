@@ -7,7 +7,8 @@ What: ``TableTests`` compares the page's ``STEP_TABLE`` with the native apps'
 (``tests/fixtures/step_cases.json``) through the page's lookup under Node.
 ``RowClientTests`` runs the page script against the stand-in DOM of
 ``test_live_parity_client`` and fires stream events: order, many steps, an
-unknown tool, a failure, a stop, a lost stream and no events. ``RowBrowserTests``
+unknown tool, a failure, a stop, a lost stream and no events; it then reads each
+turn's "Worked for" fold after the turn. ``RowBrowserTests``
 sends one message in headless Chrome at 390 px against a fake console that
 holds the turn open after 31 steps, and measures the row.
 Skipped where Node, Chrome or the native sources are absent.
@@ -82,6 +83,7 @@ STEPS = r"""
   const rows = () => all(thread(), (x) => x.className === "step-row");
   const look = () => rows().map((r) => ({ trail: r.children[0].children.map((s) => s.attrs["aria-label"]),
     now: r.children[1].textContent, state: r.children[1].dataset.state, live: r.attrs["aria-live"] || null }));
+  const folds = () => all(thread(), (x) => x.tagName === "details").map((f) => f.children[1].children.map((li) => li.textContent));
   const send = async (s) => { byId.text.value = s; byId.compose.onsubmit({ preventDefault() {} }); };
   const last = () => sources[sources.length - 1];
   const realFetch = global.fetch;
@@ -114,6 +116,28 @@ STEPS = r"""
   fire(es, "done", {}); await tick();
   out.done = look();
 
+  // The fold after the turn: two tools open at once, a failed one, and names that are never shown.
+  await send("fold"); await tick();
+  fire(last(), "tool", { state: "running", name: "gmail_read" });
+  fire(last(), "tool", { state: "running", name: "web_search" });
+  fire(last(), "tool", { state: "done", name: "gmail_read", ms: 4000 });
+  out.one_open = folds().pop();
+  fire(last(), "tool", { state: "failed", name: "web_search", ms: 7000 });
+  for (const name of ["host.example.com", "thread_1234567890"]) {
+    fire(last(), "tool", { state: "running", name }); fire(last(), "tool", { state: "done", name });
+  }
+  fire(last(), "delegation", { state: "running", agent: "qa", text: "check it" });
+  fire(last(), "delegation", { state: "failed", agent: "qa", text: "check it" });
+  fire(last(), "chunk", { text: "Answer." }); fire(last(), "done", {}); await tick();
+  out.fold = folds().pop();
+
+  // The server ends a lost console ask's open step as ended, then sends the failure.
+  await send("console lost"); await tick();
+  fire(last(), "tool", { state: "running", name: "gmail_read" });
+  fire(last(), "tool", { state: "ended", name: "gmail_read" });
+  fire(last(), "failure", { error: "synthetic" }); fire(last(), "done", {}); await tick();
+  out.console_lost_fold = folds().pop();
+
   // Many steps stay in one row.
   await send("second"); await tick();
   for (let i = 0; i < 30; i++) { fire(last(), "tool", { state: "running", name: "web_search" }); fire(last(), "tool", { state: "done", name: "web_search" }); }
@@ -138,6 +162,7 @@ STEPS = r"""
     global.fetch = saved("interrupted");
     await new Promise((r) => setTimeout(r, 1200));
     out[how + "_end"] = look();
+    out[how + "_fold"] = folds().pop();
     global.fetch = realFetch;
   }
 
@@ -190,6 +215,14 @@ class RowClientTests(unittest.TestCase):
         self.assertEqual(self.one("lost")["now"], "Checking the saved reply")
         for key in ("done", "failed", "stop_end", "lost_end", "refused"):
             self.assertEqual(self.got[key], [], key)
+
+    def test_the_fold_after_the_turn_shows_each_steps_own_end_in_the_rows_words(self) -> None:
+        self.assertEqual(self.got["one_open"], ["Reading mail \u00b7 done \u00b7 4s", "Searching the web \u00b7 running (content hidden)"])
+        self.assertEqual(self.got["fold"], [
+            "Reading mail \u00b7 done \u00b7 4s", "Searching the web \u00b7 failed \u00b7 7s", "Using a tool \u00b7 done",
+            "Using a tool \u00b7 done", "Delegating work \u00b7 failed \u00b7 to qa \u00b7 check it"])
+        for key in ("stop_fold", "lost_fold", "console_lost_fold"):
+            self.assertEqual(self.got[key], ["Reading mail \u00b7 ended"], key)
 
     def test_no_private_text_reaches_a_row(self) -> None:
         self.assertNotIn("SECRET", json.dumps(self.got))
