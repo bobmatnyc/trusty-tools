@@ -4,12 +4,14 @@
 //! format is fixed in `docs/reference/tc-run-result-format.md`; this type is
 //! its machine-checked copy, so a renamed or dropped field fails a test rather
 //! than a page.
-//! What: [`RunResult`] and its parts. Every struct refuses unknown keys and
-//! requires every key, because the format never leaves a key out: a value that
-//! is not measured is the string `"unknown"` ([`Figure`]). The driver (#14140)
-//! is the only writer of the file; `tcode` supplies the model and turn figures
-//! through its transcript and the `LlmRequested`/`LlmResponded` events.
-//! [`RunResult::from_json`] also checks `schema_version`. The driver's
+//! What: [`RunResult`](crate::run_result::RunResult) and its parts. Every
+//! struct refuses unknown keys and requires every key, because the format never
+//! leaves a key out: a value that is not measured is the string `"unknown"`
+//! ([`Figure`](crate::run_result::Figure)). The driver (#14140) is the only
+//! writer of the file; `tcode` supplies the model and turn figures through its
+//! transcript and the `LlmRequested`/`LlmResponded` events.
+//! [`RunResult::from_json`](crate::run_result::RunResult::from_json) also
+//! checks `schema_version`. The driver's
 //! idempotent `--finalize <run-dir>` step lands in #14140.
 //! Test: `run_result::tests::the_reference_example_parses`,
 //! `run_result::tests::a_renamed_field_is_refused`,
