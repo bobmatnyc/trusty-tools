@@ -198,11 +198,11 @@ for it. A green push run is therefore no proof that the workspace tests pass: a
 release commit needs a dispatched run
 ([release-workflow.md, step 4a](release-workflow.md#release-steps)).
 
-🟡 **The nightly run writes the caches the PR legs restore.** `test-shard` on
-`main` is the only writer of the `test` cargo cache, so it is refreshed nightly
-or by a dispatch on `main`. After a `Cargo.lock` or stable-toolchain change, or
-an eviction, PR legs compile the difference until then. A dispatch on `main`
-refreshes it at once.
+🟡 **The nightly run writes the caches the PR legs restore.** Two jobs write the
+`test` cargo cache, both only on `main`: `test-shard` in `ci.yml`, nightly or on
+a dispatch, and `ignored-tests` in `pre-publish.yml`, on a dispatch. After a
+`Cargo.lock` or stable-toolchain change, or an eviction, PR legs compile the
+difference until then. A dispatch on `main` refreshes it at once.
 
 🔴 **Those shards run `cargo nextest`, which gives every test its own PROCESS,
 so `#[serial_test::serial]` serializes nothing there (#4162).** The `$HOME`

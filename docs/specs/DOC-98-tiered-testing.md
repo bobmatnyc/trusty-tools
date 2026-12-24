@@ -17,6 +17,8 @@
 | 2 | a combined merge row, on the combined commit | the changed crates and all their transitive dependents | crates outside that set |
 | 3 | nightly on `main`, and before every release | the full workspace, in a fresh full run (a restored Cargo cache is allowed) | nothing |
 
+The shards and doctests exclude `trusty-code-gui`, because it needs WebKit2GTK on Linux. Its clippy and tests run in the separate job `trusty-code-gui clippy` of the same run, with a plain `cargo test`.
+
 Every tier also requires:
 
 - `fmt`;
@@ -57,7 +59,10 @@ The selector reads the changed paths and the repository. It does not see:
 
 These stay part of the equality test in item 2.
 
-A `trusty-search` pass is never reused across a source change in another crate, even when the selector does not list `trusty-search`. Its test `no_tcp_search_client_9214` scans the sources of all crates. The selector does not cover that scan; the nightly does.
+The passes of two crates have a stricter rule, because their tests scan the real tree. The selector does not cover these scans; the nightly does. The rule holds even when the selector does not list the crate.
+
+- A `trusty-search` pass is never reused across a source change in another crate. Its test `no_tcp_search_client_9214` scans the sources of all crates.
+- A `trusty-sld-lint` pass is never reused across a source change in another crate or a change under `docs/specs/`. Its tests `lints_real_tree_clean_default_mode` and `gap_report_runs_on_real_tree` scan both.
 
 [Section 4.1](#41-closed-selector-gaps) lists the selector gaps that are closed, and what remains.
 
@@ -70,7 +75,11 @@ A `trusty-search` pass is never reused across a source change in another crate, 
 | `schedule` (08:17 UTC) | full workspace shards, doctests, `trusty-common` lanes | red: a skip is not allowed |
 | `workflow_dispatch` | the same as `schedule` | red: a skip is not allowed |
 
-`fmt`, `clippy` and the MSRV check run on all four rows. On a docs-only change their Cargo steps are skipped. `schedule` and `workflow_dispatch` run every job in full.
+`fmt`, `clippy` and the MSRV check run on all four rows. On a docs-only change their Cargo steps are skipped. `schedule` and `workflow_dispatch` run in full, with these exceptions:
+
+- The affected-crate legs do not run. The full shards replace them.
+- The job `Per-PR changelog fragment` does nothing on `schedule` and on a dispatch on `main`, because it compares a branch with `main`. On a dispatch on another ref whose commit `main` already contains, it skips only the two gates that need a diff.
+- The red-main notifier does not run on a dispatch.
 
 The nightly and dispatched runs may restore the Cargo cache. Such a run counts as the fresh full run of tier 3, because it reuses build output and no test result.
 
@@ -98,7 +107,7 @@ A PR that changes only documents runs no crate tests in GitHub CI. `ci.yml` clas
 
 ## 5. Accepted limit
 
-A push to `main` runs no full tests. A break between two merged PRs is found up to 24 hours later, by the nightly at 08:17 UTC.
+A push to `main` runs no full tests. A break between two merged PRs is found up to 24 hours later, by the nightly at 08:17 UTC. A nightly that never starts raises no alarm.
 
 ## 6. Release
 

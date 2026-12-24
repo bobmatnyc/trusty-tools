@@ -131,7 +131,9 @@ The SMALL/LARGE classification above is the current release gate.
    # Afterwards: git push origin --delete ci-full/<crate>-<version>
    ```
 
-   No run listed means the branch moved before the dispatch; use the second form.
+   A new run can take some seconds to appear, so if none is listed, look again
+   first. Still none means the branch moved before the dispatch; use the second
+   form.
    A squash merge makes a new commit, so a run on the release branch does not
    cover the merge commit.
 4b. Run `scripts/preflight-publish.sh --check-only <crate-name>` — MANDATORY,
