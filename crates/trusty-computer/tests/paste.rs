@@ -15,6 +15,7 @@ use std::sync::atomic::Ordering;
 use common::rig::{Rig, WINDOW, consent, grant_req, pid};
 use serde_json::{Value, json};
 use trusty_computer::paste::{GRANT_FLAG, NOT_FRONT, PASTE_TOOL};
+use trusty_computer::paste_confirm::rtf_text;
 use trusty_computer::window_order::WindowRecord;
 
 const PRIOR: &str = "the user's own copy";
@@ -399,7 +400,8 @@ fn paste_args_are_checked_before_the_clipboard_is_touched() {
     assert_eq!(rig.pasteboard.uses.load(Ordering::SeqCst), 0);
     assert!(keys_sent(&rig).is_empty());
     // Text that only names a word (an escaped backslash) and a picture still paste.
-    lands(&rig, r"see \field");
+    // The document text keeps the space before the picture group.
+    lands(&rig, r"see \field ");
     let fine = paste(
         &mut rig,
         "ok1",
@@ -452,22 +454,28 @@ fn paste_counts_as_an_action() {
 
 #[test]
 fn unconfirmed_paste_is_not_ok() {
-    // #14056: "Pressed v" with nothing changed, and a window that changed
-    // without the text (the field took other input), are both no proof.
-    let cases: [(&str, Option<&str>); 2] = [("unchanged", None), ("changed", Some("other"))];
-    for (case, pasted) in cases {
+    // #14056: "Pressed v" with nothing changed, a window that changed without
+    // the text (the field took other input), a short text found inside other
+    // input, and a cut-off paste are all no proof.
+    let cases: [(&str, &str, Option<&str>); 4] = [
+        ("unchanged", "hello pasted", None),
+        ("changed", "hello pasted", Some("other")),
+        ("short", "o", Some("other")),
+        ("truncated", "hello pasted", Some("hello")),
+    ];
+    for (case, pasted_text, inserted) in cases {
         let mut rig = rig();
-        if let Some(pasted) = pasted {
-            lands(&rig, pasted);
+        if let Some(inserted) = inserted {
+            lands(&rig, inserted);
         }
         rig.snap("s1");
-        let reply = paste(&mut rig, "p1", text("hello pasted"));
+        let reply = paste(&mut rig, "p1", text(pasted_text));
         assert_ne!(reply["ok"], true, "{case}: {reply}");
         assert_eq!(reply["code"], "paste_unconfirmed", "{case}: {reply}");
         assert_eq!(reply["confirmation"]["confirmed"], false, "{case}: {reply}");
         // The key ran, and the prior clipboard still came back.
         assert_eq!(keys_sent(&rig).len(), 1, "{case}");
-        assert_eq!(rig.pasteboard.written(), ["hello pasted", PRIOR], "{case}");
+        assert_eq!(rig.pasteboard.written(), [pasted_text, PRIOR], "{case}");
         assert_eq!(rig.pasteboard.get(), PRIOR.as_bytes(), "{case}");
         let line = done_line(&rig);
         assert_eq!(line["ok"], false, "{case}: {line}");
@@ -542,4 +550,78 @@ fn background_rtf_paste_is_refused_before_the_clipboard() {
             .all(|(_, a)| a.get("delivery_mode") != Some(&json!("foreground"))),
         "no focus steal: {calls:?}"
     );
+}
+
+#[test]
+fn paste_refuses_a_window_read_without_elements() {
+    // #14056: a failed read, and a read with no structured element list, prove
+    // nothing; the paste is refused before the clipboard or the app is touched.
+    let cases: [(&str, Setup); 2] = [
+        (
+            "failed",
+            Box::new(|r: &Rig| r.daemon(|d| d.break_readback())),
+        ),
+        (
+            "text only",
+            Box::new(|r: &Rig| r.daemon(|d| d.set_snapshot_mode("text_only"))),
+        ),
+    ];
+    for (case, setup) in cases {
+        let mut rig = rig();
+        setup(&rig);
+        let reply = paste(&mut rig, "p1", text("hello pasted"));
+        assert_ne!(reply["ok"], true, "{case}: {reply}");
+        assert_eq!(reply["code"], "paste_unverifiable", "{case}: {reply}");
+        assert_eq!(rig.pasteboard.uses.load(Ordering::SeqCst), 0, "{case}");
+        assert_eq!(rig.pasteboard.get(), PRIOR.as_bytes(), "{case}");
+        assert!(keys_sent(&rig).is_empty(), "{case}");
+        assert!(calls_to(&rig, "type_text").is_empty(), "{case}");
+    }
+}
+
+#[test]
+fn paste_refuses_an_app_that_lost_the_front() {
+    // #14056: frontmost at the route read, behind another app just before the key.
+    let mut rig = rig();
+    lands(&rig, "hello pasted");
+    rig.windows.queue(Ok(vec![win(WINDOW, pid())]));
+    background(&rig);
+    let reply = paste(&mut rig, "p1", text("hello pasted"));
+    assert_ne!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["code"], "paste_app_not_frontmost", "{reply}");
+    assert!(keys_sent(&rig).is_empty(), "no key to a background app");
+    assert_eq!(rig.pasteboard.written(), ["hello pasted", PRIOR]);
+    assert_eq!(rig.pasteboard.get(), PRIOR.as_bytes());
+    assert_eq!(done_line(&rig)["clipboard_restored"], true);
+}
+
+#[test]
+fn rtf_text_reads_what_textedit_writes() {
+    let cases = [
+        // TextEdit's own RTF: tables skipped, control words dropped.
+        (TEXTEDIT_RTF, "hello bold"),
+        (RTF, "bold text"),
+        // A backslash before a line break is a paragraph break.
+        ("{\\rtf1 one\\\ntwo\\\r\nthree}", "one\ntwo\nthree"),
+        ("{\\rtf1 a\\par b\\tab c}", "a\nb\tc"),
+        // `\'hh` is Windows-1252, not Latin-1.
+        (
+            "{\\rtf1 \\'93q\\'94 \\'80 \\'e9}",
+            "\u{201c}q\u{201d} \u{20ac} \u{e9}",
+        ),
+        // `\u` with the default one fallback character, and with `\uc0` none.
+        ("{\\rtf1 caf\\u233?s}", "caf\u{e9}s"),
+        ("{\\rtf1\\uc0 caf\\u233 x}", "caf\u{e9}x"),
+        ("{\\rtf1\\uc2 \\u233\\'3f\\'3fx}", "\u{e9}x"),
+        // `\ucN` is scoped to its group.
+        ("{\\rtf1 {\\uc0 \\u233 a}\\u233?b}", "\u{e9}a\u{e9}b"),
+        // A surrogate pair is one character.
+        ("{\\rtf1\\uc0 \\u-10179\\u-8704 !}", "\u{1f600}!"),
+        ("{\\rtf1 \\u-10179?\\u-8704?}", "\u{1f600}"),
+        // Escapes, and a `\*` destination.
+        ("{\\rtf1 a\\\\b\\{c\\} {\\*\\generator x;}d}", "a\\b{c} d"),
+    ];
+    for (rtf, shown) in cases {
+        assert_eq!(rtf_text(rtf), shown, "{rtf:?}");
+    }
 }

@@ -859,7 +859,7 @@
  },
  {
   "name": "computer_clipboard_paste",
-  "description": "Paste plain or RTF text into the focused element of the granted window (cmd+v), when the grant names clipboard_paste. The previous clipboard is restored after the paste, also when it fails; refused above 102400 bytes, or when the previous clipboard is not text. Counted.",
+  "description": "Paste plain or RTF text into the focused element of the granted window, when the grant names clipboard_paste. In the frontmost app: cmd+v, with the previous clipboard restored after the paste, also when it fails; refused when the previous clipboard is not text. In an app that is not frontmost: plain text is inserted through Accessibility without taking focus or using the clipboard, and RTF is refused paste_rtf_app_not_frontmost. ok only when the whole text is read back in one element of the window; else paste_unconfirmed, or paste_unverifiable when the window cannot be read. Refused above 102400 bytes. Counted.",
   "inputSchema": {
    "type": "object",
    "properties": {
