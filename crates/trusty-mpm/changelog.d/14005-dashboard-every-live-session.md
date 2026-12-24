@@ -13,3 +13,4 @@ Fixed
 - Architect poller: the daily check is `unknown`, not `ok` or `failed`, when the directory of a live session could not be read. A session without its directory is not judged by its name alone ([#14005](https://github.com/bobmatnyc/trusty-tools/issues/14005))
 - Architect dashboard, Treemap and Graph: a goal's title, rank and status come from the Architect's Intent Ledger. Without a readable ledger a goal is shown by its id alone ([#14005](https://github.com/bobmatnyc/trusty-tools/issues/14005))
 - Architect dashboard, Goals section: the "parked" chip and style follow the Architect's Intent Ledger, not the dashboard's own record ([#14005](https://github.com/bobmatnyc/trusty-tools/issues/14005))
+- Architect poller and `GET /api/il`: a `state.json` that is not a regular file, such as a named pipe, is an unreadable ledger and is never opened ([#14005](https://github.com/bobmatnyc/trusty-tools/issues/14005))

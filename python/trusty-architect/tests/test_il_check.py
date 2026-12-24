@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 
 import pytest
 
@@ -290,6 +291,23 @@ def test_an_unreadable_architect_ledger_fails_the_goals_check_and_none_does_not(
     put(os.path.join(root, "local", "il"), "tm-architect", "dbatg", "{cut")
     go(root, NOON + DAY)
     assert problems(root, NOON + DAY) == [("goals", "tm-architect")]
+
+
+@pytest.mark.parametrize("project, session, check", [("alpha", "tm-alpha", "ledgers"), (os.path.join("architect", "local", "il"), "tm-architect", "goals")])
+def test_a_named_pipe_in_a_ledger_s_place_is_a_finding_and_blocks_nothing(root, tmp_path, project, session, check):
+    put(tmp_path / project, session, "dbatg")
+    pipe = tmp_path / project / ".trusty-mpm" / "dbatg" / session / "state.json"
+    pipe.unlink()
+    os.mkfifo(pipe)
+    run = threading.Thread(target=go, args=(root,), daemon=True)
+    run.start()
+    run.join(20)
+    blocked = run.is_alive()
+    while run.is_alive():                                                    # end its open(), so that a failing test leaves no thread behind
+        os.close(os.open(pipe, os.O_RDWR | os.O_NONBLOCK))
+        run.join(0.1)
+    assert not blocked
+    assert problems(root) == [(check, session)]
 
 
 GOOD = {"schema": 1, "at": "2026-10-21T12:00:00Z", "result": "ok", "error": "", "sessions": 0, "findings": [], "findings_total": 0}

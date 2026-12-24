@@ -161,6 +161,8 @@ def shown_goals(view):
 def main_ledger(view):
     """The Architect's ledger file behind shown_goals(), parsed anew; None when there is none or it cannot be parsed."""
     path = next((r["state_path"] for r in view["sessions"] if r["architect"] and r.get("main")), "")
+    if not os.path.isfile(path):   # a named pipe would block here
+        return None
     try:
         with open(path, encoding="utf-8") as f:
             return json.load(f)

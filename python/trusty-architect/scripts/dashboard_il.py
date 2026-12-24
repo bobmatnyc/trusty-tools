@@ -187,6 +187,8 @@ def load_one(meta, now):
     try:
         if os.path.getsize(path) > MAX_STATE:
             return _row(meta, "state.json too large")
+        if not os.path.isfile(path):   # #14005: opening a named pipe would block the poller for good
+            return _row(meta, "state.json unreadable: not a regular file")
         with open(path, encoding="utf-8") as f:
             st = json.load(f)
     except FileNotFoundError:
