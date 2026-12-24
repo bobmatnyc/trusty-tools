@@ -51,9 +51,19 @@ recorded from: `source` (an Architect freeze, checked by
 
 The `il-cron` and `il-archive` goldens stay at the freeze: the port keeps
 the freeze's behaviour where the bundled copy removed it, and each other
-difference is a departure below. Goldens outside the sweep that carry no
-source record: `build/cancel/cases.json`, `chat/goldens.json`,
-`dashboard/*`, `instructions/goldens.json`, `transcript/goldens.json`.
+difference is a departure below. A golden that carries no source record has a
+row in `tests/fixtures/sources.json`: its Python commit, or `unknown`.
+
+### Parity gate
+
+Some parity tests run a real Python and skip without it. With
+`ARCHITECT_PARITY_GATE=1` a skip fails and names what is missing, and each test
+prints `PARITY GATE <test> <writer>: <n> cases compared`; zero fails. The gate
+uses made-up ledgers only. It needs `python3`, `ARCHITECT_SCRIPTS` (a
+`scripts/` directory with `datg.py` and `ilio.py`) for `il_parity`, and
+`TRUSTY_ARCHITECT_DATG_PY` (a `datg.py` with the act-gap rule) for
+`ledger_fresh`. `dashboard_two_writers` and `ledger_factory_store` use the
+bundled scripts unless `ARCHITECT_SCRIPTS` is set.
 
 ## What it provides
 
