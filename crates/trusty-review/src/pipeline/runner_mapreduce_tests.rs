@@ -1766,13 +1766,32 @@ async fn mapreduce_summary_never_contains_model_prose() {
     assert_eq!(result.findings.len(), 1, "{result:?}");
     assert_eq!(result.withheld_findings.len(), 1, "{result:?}");
     assert_template_body(&result);
-    for absent in ["repeated call", "src/file0.rs", "repeats the same call"] {
+    for absent in ["repeated call", "repeats the same call"] {
         assert!(
             !result.review_body.contains(absent),
             "{absent}: {}",
             result.review_body
         );
     }
+    // #14133: the harness names the file whose one hunk is over the per-file
+    // cap. The line is compared whole, so no model text can be in it.
+    let (notices, rest): (Vec<&str>, Vec<&str>) = result
+        .review_body
+        .lines()
+        .partition(|l| l.contains("Coverage notice"));
+    assert_eq!(
+        notices,
+        [
+            "> **Coverage notice:** 1 file(s) could not be reviewed (0 LLM error(s), \
+             1 over-cap hunk(s), 0 incomplete reply(ies)), 0 file(s) past a review limit \
+             — this review is partial; not reviewed in full: `src/file0.rs`"
+        ]
+    );
+    assert!(
+        rest.iter().all(|l| !l.contains("src/file0.rs")),
+        "{}",
+        result.review_body
+    );
 }
 
 /// #9310 item 1.1, map-reduce with synthesis not answering (the mechanical
