@@ -22,7 +22,8 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use serde_json::Value;
 
-use crate::disk::size_index::DirSizeIndex;
+use crate::core::trusty_tools_config::TrustyToolsConfig;
+use crate::disk::size_index::{DEFAULT_MAX_ENTRIES, DirSizeIndex, IndexPolicy};
 
 /// How old a served cached pass may get before a call starts a refresh.
 ///
@@ -53,6 +54,55 @@ pub(crate) struct DiskResources {
     /// ledger is the per-project worktree disk record.
     pub(crate) worktree_ingest:
         std::sync::Arc<crate::daemon::services::worktree_ledger_ingest::IngestTracker>,
+}
+
+impl DiskResources {
+    /// [`Default`], with the index's entry cap read from the operator's
+    /// config (#13915).
+    ///
+    /// Why: the daemon's index must run under the configured cap; tests keep
+    /// the hermetic [`Default`].
+    /// Test: `the_size_index_entry_cap_comes_from_the_disk_config`.
+    pub(crate) fn configured() -> Self {
+        let max_entries = dirs::home_dir().map_or(DEFAULT_MAX_ENTRIES, |home| {
+            configured_max_entries(&home)
+        });
+        let policy = IndexPolicy {
+            max_entries,
+            ..IndexPolicy::default()
+        };
+        Self {
+            index: std::sync::Arc::new(Mutex::new(DirSizeIndex::with_policy(policy))),
+            ..Self::default()
+        }
+    }
+}
+
+/// The size index's entry cap from `disk.size_index_max_entries` under `home`.
+///
+/// Why (#13915): the cap is the index's only memory bound that holds for any
+/// fleet size, so a config that cannot be read must not lift it.
+/// What: the configured value; an absent file, section or key is
+/// [`DEFAULT_MAX_ENTRIES`]; a read or parse error is the default plus a
+/// `warn!`.
+/// Test: `the_size_index_entry_cap_comes_from_the_disk_config`,
+/// `an_unreadable_config_keeps_the_default_entry_cap`.
+pub(crate) fn configured_max_entries(home: &std::path::Path) -> usize {
+    let path = trusty_common::crate_config::crate_config_path_at(
+        &crate::core::config_base::config_base_under(home),
+        crate::core::trusty_tools_config::CRATE_NAME,
+    );
+    match trusty_common::crate_config::load_at::<TrustyToolsConfig>(&path) {
+        Ok(config) => config
+            .and_then(|c| c.disk)
+            .and_then(|d| d.size_index_max_entries)
+            .unwrap_or(DEFAULT_MAX_ENTRIES),
+        Err(e) => {
+            // #13915: an unreadable config keeps the default cap, never none.
+            tracing::warn!(path = %path.display(), "disk size index: config unreadable ({e}); using the default entry cap");
+            DEFAULT_MAX_ENTRIES
+        }
+    }
 }
 
 impl Default for DiskResources {

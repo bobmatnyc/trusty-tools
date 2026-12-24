@@ -71,6 +71,10 @@
 //!   subtrees, not with the directory count. A directory a re-read no longer
 //!   lists is pruned with its whole subtree at once, so deleted trees never
 //!   linger even when every walk is truncated.
+//! - [`IndexPolicy::max_entries`] caps the cached directory nodes outright
+//!   (#13915). A refresh that leaves more than the cap evicts its own most
+//!   recently visited nodes until the index fits; an evicted directory is
+//!   re-read on the next refresh, so totals stay exact and only reuse is lost.
 //!
 //! # Known duplication, for whoever touches either walker next
 //!
@@ -135,6 +139,19 @@ pub const DEFAULT_WALK_BUDGET: Duration = Duration::from_secs(30);
 /// subtree small.
 pub const DEFAULT_SEAL_MAX_DIRS: usize = 512;
 
+/// Most directory nodes one index keeps cached between refreshes.
+///
+/// Why (#13915): sealing slows the index's growth but does not stop it — it
+/// still grows with the number of sealed subtrees, about 11.5 MB per 100k
+/// directories on the 1M-directory record. A fixed cap is the only bound that
+/// holds for any fleet size.
+/// What: 200,000 nodes. At the ~508 B one node cost before names-only
+/// children, that is under ~100 MB, a hard ceiling; the daemon reads its own
+/// value from `disk.size_index_max_entries`. A fleet that needs more than the
+/// cap still gets exact totals, at the cost of re-reading the evicted part.
+/// Test: `a_walk_over_a_tree_larger_than_the_cap_leaves_the_index_at_the_cap`.
+pub const DEFAULT_MAX_ENTRIES: usize = 200_000;
+
 /// Directories opened between two clock reads during a refresh.
 const BUDGET_CHECK_INTERVAL: usize = 256;
 
@@ -183,6 +200,9 @@ pub struct IndexPolicy {
     /// Seal a complete subtree of at most this many directories into one node;
     /// `0` keeps one node per directory. See [`DEFAULT_SEAL_MAX_DIRS`].
     pub seal_max_dirs: usize,
+    /// Most directory nodes kept after a refresh; `0` caches none. See
+    /// [`DEFAULT_MAX_ENTRIES`].
+    pub max_entries: usize,
 }
 
 impl Default for IndexPolicy {
@@ -194,6 +214,7 @@ impl Default for IndexPolicy {
             walk_budget: DEFAULT_WALK_BUDGET,
             forbidden_roots: default_forbidden_roots(),
             seal_max_dirs: DEFAULT_SEAL_MAX_DIRS,
+            max_entries: DEFAULT_MAX_ENTRIES,
         }
     }
 }
@@ -665,8 +686,10 @@ impl DirSizeIndex {
         // so there is no whole-map sweep here: it cost O(every node) per root
         // and never ran at all on a truncated walk, which on a large fleet is
         // every walk.
+        let bytes = self.fold_and_seal(&visited, root);
+        self.trim_to_cap(&visited);
         RootRecord {
-            bytes: self.fold_and_seal(&visited, root),
+            bytes,
             measured_at: SystemTime::now(),
             read_at: Instant::now(),
             truncated,
@@ -810,6 +833,34 @@ impl DirSizeIndex {
         for name in children {
             self.prune_subtree(&dir.join(&*name));
         }
+    }
+
+    /// Evict this refresh's nodes, last visited first, until the index holds
+    /// at most [`IndexPolicy::max_entries`] nodes.
+    ///
+    /// Why: the cap must hold after every walk, whatever the tree's size, and
+    /// eviction must leave no orphan a later prune could not reach.
+    /// What: `visited` is DFS pre-order, so every node's descendants come after
+    /// it; evicting from the tail removes a suffix, and the nodes kept are a
+    /// prefix whose parents are kept too. [`prune_subtree`](Self::prune_subtree)
+    /// also takes any cached child the walk did not reach. An evicted directory
+    /// has no node, so the next refresh re-reads it: the total stays exact.
+    /// The index was at or under the cap before this refresh, so evicting this
+    /// refresh's nodes is always enough.
+    /// Test: `a_walk_over_a_tree_larger_than_the_cap_leaves_the_index_at_the_cap`,
+    /// `a_capped_index_keeps_no_entry_its_parent_does_not_link`.
+    // #13915: a configured entry cap, so the index is bounded for any fleet.
+    fn trim_to_cap(&mut self, visited: &[Arc<Path>]) {
+        for dir in visited.iter().rev() {
+            if self.nodes.len() <= self.policy.max_entries {
+                break;
+            }
+            self.prune_subtree(dir);
+        }
+        debug_assert!(
+            self.nodes.len() <= self.policy.max_entries,
+            "the entry cap must hold after a refresh"
+        );
     }
 
     /// `reached` plus every child `dir`'s cached node links that `reached`

@@ -1,0 +1,2 @@
+Performance
+- The daemon's disk-size index now has a fixed entry cap, `disk.size_index_max_entries` in `~/.trusty-tools/trusty-mpm/config.yaml`, default 200,000. After each refresh the index holds at most that many directory entries. A fleet larger than the cap still gets exact byte totals; the directories past the cap are re-read on each refresh instead of being reused from the index. An unreadable config keeps the default cap.

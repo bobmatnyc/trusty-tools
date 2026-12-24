@@ -306,6 +306,7 @@ pub struct TrustyToolsConfig {
 ///     - ~/work/hotstats
 ///     - "**/scratch-*"
 ///   max_usage_pct: 90
+///   size_index_max_entries: 200000
 /// ```
 ///
 /// Test: `disk_config_yaml_round_trip`, `disk_keep_list_defaults_to_empty`,
@@ -333,6 +334,17 @@ pub struct DiskConfig {
     /// remove until the Architect sets this to `true`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ledger_reclaim_remove: bool,
+
+    /// Most directory entries the daemon's disk-size index keeps (#13915).
+    ///
+    /// Why: without a cap the index grows with the fleet's directory count.
+    /// What: `None` → [`DEFAULT_MAX_ENTRIES`](crate::disk::size_index::DEFAULT_MAX_ENTRIES)
+    /// (200,000). Read once at daemon start; past the cap totals stay exact
+    /// and the evicted directories are re-read on each refresh.
+    /// Test: `the_size_index_entry_cap_comes_from_the_disk_config`,
+    /// `an_unreadable_config_keeps_the_default_entry_cap`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_index_max_entries: Option<usize>,
 }
 
 /// The `daemon:` section of `~/.trusty-tools/trusty-mpm/config.yaml` (#1836).
