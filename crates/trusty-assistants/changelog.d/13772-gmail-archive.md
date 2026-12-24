@@ -1,0 +1,6 @@
+Added
+
+- `gmail_archive` proposes archiving Gmail messages in the assistant's bound account; it removes only `INBOX`, never deletes, and runs only after the owner's Touch ID approval with a fresh re-read of each message ([#13772](https://github.com/bobmatnyc/trusty-tools/issues/13772)).
+- The proposal, the `ta approve` review and the Touch ID text name each message by its sender and subject, read by code from the message; a stored sender or subject unlike the mailbox runs nothing.
+- Mail whose action or importance is unknown is proposed one message at a time, as a manual review; cut-off, important and action mail is refused, both when proposed and before the approved run.
+- When Gmail accepts the archive but a message does not read back as archived, the answer and the recorded outcome name the verified and the unverified message ids.
