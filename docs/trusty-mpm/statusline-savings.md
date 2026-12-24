@@ -375,7 +375,7 @@ under whatever framework root your `--root` flag, `TRUSTY_MPM_ROOT`, or
 count, and `cost_saved_usd` is a 0 that states nothing. A `compress` row also
 carries `agent`, the subagent that made the call or `main` for the main session.
 A row without `agent` reads as unknown, for example after a `tm compress` typed
-by hand.
+by hand, or when the `tm` on `PATH` is not the binary the hook runs.
 
 `model_source` names where the model the row was priced at came from. For a
 `divert` or a `compress` row — both resolve the price the same way — it is one
@@ -395,9 +395,13 @@ grep '"session_id":"trusty-tools-ec"' ~/.trusty-mpm/usage/savings.jsonl
 jq -s 'group_by(.technique)
        | map({technique: .[0].technique,
               tokens: (map(.tokens_saved) | add),
-              usd: (map(.cost_saved_usd) | add)})' \
+              usd: (map(.cost_saved_usd) | add),
+              cost_unknown_rows: (map(select(.cost_unknown)) | length)})' \
    ~/.trusty-mpm/usage/savings.jsonl
 ```
+
+With `cost_unknown_rows` above 0, `usd` covers only the priced rows and is
+incomplete.
 
 There is no rollup file and no second writer. The total is folded at read time,
 every time, straight from the rows — so what the status bar shows and what `jq`
