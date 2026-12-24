@@ -118,11 +118,15 @@ impl Unmodeled {
                 "cd" | "pushd" | "popd" => self.dir_changed = true,
                 // #13941: a handler runs before each command or at each signal.
                 "trap" => {
+                    // #13972: `trap - NAME` resets the trap; it has no body.
+                    let first = rest.iter().find(|w| *w != "--");
+                    let reset = first.is_some_and(|w| w == "-");
                     let mut operands = rest.iter().filter(|w| !w.starts_with('-'));
                     if let Some(body) = operands.next() {
                         self.note_body(body);
                         // #13972: a handler body that may change directory.
-                        self.handler_unseen |= handler && !unseen::handler_body_is_clear(body);
+                        self.handler_unseen |=
+                            handler && !reset && !unseen::handler_body_is_clear(body);
                     }
                 }
                 // #13941: an alias body runs at each use of its name; a body may
@@ -491,4 +495,5 @@ pub(super) fn line_marks(line: &str, words: &[String]) -> Option<Vec<String>> {
 // #13972: whether unseen code may move where a relative write lands.
 #[path = "unseen_dir.rs"]
 mod unseen;
-pub(crate) use unseen::{names_read_past, unseen_order};
+pub(super) use unseen::{live_lines, marks_of};
+pub(crate) use unseen::{names_read_past, runs_unseen_text, unseen_order};

@@ -763,7 +763,7 @@ fn the_refusal_after_a_source_names_the_way_round_13972() {
     for part in [
         "`build.log` starts in the working directory",
         "code the guard does not read (a sourced file,",
-        "Run the write in its own command",
+        "Use a literal absolute path, or run the write in its own command",
     ] {
         assert!(reason.contains(part), "no {part:?} in: {reason}");
     }
@@ -793,9 +793,130 @@ fn a_handler_body_holds_only_allowlisted_commands_13972() {
         "case x in x) A=2 ;& y) B=3 ;; esac",
         "case x in x) \"esac\"; repeat 1 $a$b / ;; esac",
         "case x in x) A=1 ;;",
+        // The rows the sourced-body tests held for this allowlist.
+        "A=`true`",
+        "A=$((1))",
+        "export A=$B[1]",
+        "export A=<(true)",
+        "\"A\"=1",
+        "export -f f",
+        "typeset -i A=1",
+        "export A=1 | true",
+        "echo x <<E",
+        "x=1 case y in y) A=1 ;; esac",
+        "if true; then A=1; fi",
+        "{ A=1; }",
+        "case x in x) A=2 ;;& y) B=3 ;; esac",
+        "case x in x) A=2 ;| y) B=3 ;; esac",
     ]
     .into_iter()
     .filter(|body| !refused_13972(&fx, &command(body)))
     .collect();
     assert!(allowed.is_empty(), "allowed after bodies {allowed:#?}");
+}
+
+/// Ruling D-13972i (option a): a qualifier shape in quoted text or in a
+/// here-document no shell reads is data, so the relative write after it
+/// keeps its verdict.
+#[test]
+fn quoted_qualifier_text_is_not_unseen_code_13972() {
+    all_allowed(
+        &fixture(),
+        &[
+            "python3 -c \"print(json.load(open('file.json')))\"; echo x >> notes.md",
+            "jq -r '\"\\(.merge_sha[0:9]) \\(.name)\"' a.json; echo x >> notes.md",
+            "grep -nE '\\b(clos(e|es|ed))\\b' a.txt > hits.txt",
+            "python3 - <<'E'\nprint(pre+(line[0]))\nE\necho x >> notes.md",
+            "bash x.sh \"$(date)\" 2>&1 | tail -1; python3 - <<'E'\ny(e:1)\nE\necho x >> notes.md",
+            "cat > a.md <<E\nsee f(e.g. this)\nE\necho x >> notes.md",
+            "find . \\( -name '*.state*' \\) -print > hits.txt",
+            "ls # it's f(e.g. this)\necho x >> notes.md",
+            "zsh -c \"grep -E 'x(e|es)' a.txt > hits.txt\"",
+        ],
+    );
+}
+
+/// Ruling D-13972i: an unquoted qualifier may move the shell into a protected
+/// directory, so the relative write is refused. Quoted text inside the
+/// unquoted list is code too: zsh 5.9 runs it.
+#[test]
+fn an_unquoted_qualifier_before_a_protected_write_is_refused_13972() {
+    let fx = fixture();
+    let rows = [
+        "print *(e:'cd @A':); tee config.toml",
+        "print *(\"e:cd @A:\"); tee config.toml",
+        "print *(N\"(\"e:'cd @A':); tee config.toml",
+        "echo 'a (b)'; print *(+f); tee zzz.txt",
+        "# it's\nprint *(e:'cd @A':)\n# it's\ntee zzz.txt",
+        "tee zzz.txt; print *(e:'cd @A':)",
+    ];
+    let allowed: Vec<&str> = rows
+        .into_iter()
+        .filter(|c| !refused_13972(&fx, c))
+        .collect();
+    assert!(allowed.is_empty(), "allowed: {allowed:#?}");
+}
+
+/// Ruling D-13972i: text a shell runs is no plain data. The guard reads these
+/// bodies for writes, so an unquoted qualifier in one counts.
+#[test]
+fn a_qualifier_in_text_a_shell_runs_is_unseen_code_13972() {
+    let fx = fixture();
+    let rows = [
+        "zsh -c 'print *(e:\"cd @A\":); tee config.toml'",
+        "sh -c 'print *(e:\"cd @A\":); tee config.toml'",
+        "eval 'print *(e:\"cd @A\":)'; tee config.toml",
+        "env zsh -c 'print *(+f); tee zzz.txt'",
+        "echo \"$(print *(e:'cd @A':); tee config.toml)\"",
+        "zsh <<'E'\nprint *(e:'cd @A':)\ntee config.toml\nE",
+        "cat <<E\n$(print *(e:'cd @A':); tee config.toml)\nE",
+    ];
+    let allowed: Vec<&str> = rows
+        .into_iter()
+        .filter(|c| !refused_13972(&fx, c))
+        .collect();
+    assert!(allowed.is_empty(), "allowed: {allowed:#?}");
+}
+
+/// Ruling D-13972i: resetting or ignoring a trap runs nothing. A body beside
+/// the reset still counts.
+#[test]
+fn a_reset_or_ignored_trap_is_not_unseen_code_13972() {
+    let fx = fixture();
+    all_allowed(
+        &fx,
+        &[
+            "trap - EXIT; tee zzz.txt",
+            "trap -- - EXIT INT; tee zzz.txt",
+            "trap 'echo hi' EXIT; trap - EXIT; tee zzz.txt",
+            "trap '' INT; tee zzz.txt",
+        ],
+    );
+    for command in [
+        "trap 'cd @A' DEBUG; trap - EXIT; tee zzz.txt",
+        "trap -- 'cd @A' DEBUG; tee zzz.txt",
+    ] {
+        assert!(refused_13972(&fx, command), "allowed: {command}");
+    }
+}
+
+/// Ruling D-13972i: a line of a quoted message that ends in `).` sources no
+/// file. A live `x).` after such a message still does.
+#[test]
+fn a_quoted_message_line_sources_no_file_13972() {
+    let fx = fixture();
+    all_allowed(
+        &fx,
+        &[
+            "x.sh send \"it works (see above).\nNext line.\"\necho x >> notes.md",
+            "x.sh send \"First line\nit works (see above).\nLast.\"; echo x >> notes.md",
+            "x.sh send 'First\nit works (a; b).\nLast.'; echo x >> notes.md",
+        ],
+    );
+    for command in [
+        "x.sh send \"First\n(a).\nLast\"\ncase x in\nx). ./x.sh;;\nesac\ntee zzz.txt",
+        "# it's\ncase x in\nx). ./x.sh;;\nesac\n# it's\ntee zzz.txt",
+    ] {
+        assert!(refused_13972(&fx, command), "allowed: {command}");
+    }
 }

@@ -199,6 +199,10 @@ impl Assigned {
             inners.extend(inner.map(|inner| (inner, scope)));
         }
         let inners_only: Vec<&String> = inners.iter().map(|(inner, _)| inner).collect();
+        // #13972: the quotes of the whole text, so a message line is text.
+        let live = (!self.base_mode)
+            .then(|| unmodeled::live_lines(&text))
+            .flatten();
         for line in text.lines() {
             let words = line_words(line);
             spend(words.len() * inners_only.len());
@@ -215,7 +219,7 @@ impl Assigned {
             // #12322: `read`, `for` and the other assigning builtins.
             self.add_line_sources(&words);
             // #13887: `unset`, `local`, arrays, loops and the like.
-            let marks = unmodeled::line_marks(line, &words);
+            let marks = unmodeled::marks_of(live.as_deref(), &text, line, &words);
             self.unmodeled.note(&words, marks.as_deref());
         }
         // #13020: the command-position reading takes its sources from the
@@ -701,7 +705,7 @@ fn is_shell_name(s: &str) -> bool {
 // #13887: shell forms that change a value the readers do not follow.
 #[path = "assigned_unmodeled.rs"]
 mod unmodeled;
-pub(crate) use unmodeled::{names_read_past, unseen_order};
+pub(crate) use unmodeled::{names_read_past, runs_unseen_text, unseen_order};
 
 // #13941: zsh glob-qualifier code in the raw command text.
 #[path = "assigned_qualifier.rs"]

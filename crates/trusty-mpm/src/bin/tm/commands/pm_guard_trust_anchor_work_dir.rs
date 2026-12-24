@@ -427,8 +427,8 @@ fn unseen_cwd_reason(target: &str) -> String {
     format!(
         "Trust-anchor write denied (#13972): `{target}` starts in the working directory, and \
          code the guard does not read (a sourced file, a trap or alias body, `eval`, or zsh \
-         glob-qualifier code) may change that directory first. Run the write in its own command, or \
-         retry with the absolute path. {}",
+         glob-qualifier code) may change that directory first. Use a literal absolute path, or run \
+         the write in its own command, which keeps no variable that code set. {}",
         super::REMEDY
     )
 }

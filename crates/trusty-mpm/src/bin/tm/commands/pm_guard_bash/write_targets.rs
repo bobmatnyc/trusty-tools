@@ -105,7 +105,7 @@ pub(crate) fn shell_segments_map<T>(
     command: &str,
     per_segment: &dyn Fn(&str) -> Result<Vec<T>, UnplaceableWrite>,
 ) -> Result<Vec<T>, UnplaceableWrite> {
-    targets_at(command, 0, per_segment, false, &mut HashSet::new())
+    targets_at(command, 0, per_segment, false, &mut Walk::default())
 }
 
 /// [`shell_segments_map`] for a reader of WRITES (#12419): each
@@ -122,25 +122,43 @@ pub(crate) fn write_segments_map<T>(
     command: &str,
     per_segment: &dyn Fn(&str) -> Result<Vec<T>, UnplaceableWrite>,
 ) -> Result<Vec<T>, UnplaceableWrite> {
-    targets_at(command, 0, per_segment, true, &mut HashSet::new())
+    targets_at(command, 0, per_segment, true, &mut Walk::default())
+}
+
+/// Every text [`write_segments_map`] reads as a command: `command`, each
+/// wrapper's string and each lifted body (#13972). `None` when it refuses.
+/// Test: `a_qualifier_in_text_a_shell_runs_is_unseen_code_13972`.
+pub(super) fn write_texts(command: &str) -> Option<Vec<String>> {
+    let mut walk = Walk::default();
+    let read = targets_at::<()>(command, 0, &|_| Ok(Vec::new()), true, &mut walk);
+    read.ok().map(|_| walk.texts)
+}
+
+/// What one top-level [`targets_at`] call has read.
+#[derive(Default)]
+struct Walk {
+    /// Every body text walked; a repeat is skipped, as a text yields the same
+    /// results at any depth.
+    judged: HashSet<String>,
+    /// #13972: every text read, in order.
+    texts: Vec<String>,
 }
 
 /// [`shell_segments_map`] at one nesting depth: the outer text's segments,
 /// each wrapper's inner command, then each lifted body. `writes` selects
-/// [`write_segments_map`]'s reading. `judged` holds every body text already
-/// walked in this top-level call; a repeat is skipped, as a text yields the
-/// same results at any depth.
+/// [`write_segments_map`]'s reading; `walk` is shared by the whole call.
 fn targets_at<T>(
     command: &str,
     depth: usize,
     per_segment: &dyn Fn(&str) -> Result<Vec<T>, UnplaceableWrite>,
     writes: bool,
-    judged: &mut HashSet<String>,
+    walk: &mut Walk,
 ) -> Result<Vec<T>, UnplaceableWrite> {
     charge(Site::JudgedBody, 1);
     if depth > MAX_SUBSTITUTION_DEPTH {
         return Err(TOO_DEEP);
     }
+    walk.texts.push(command.to_owned());
     let heredocs = HeredocBodies::scan(command);
     // #12419: here-document prose is blanked before quotes are read;
     // offsets are kept, so the original's scan still frames the shell bodies.
@@ -187,7 +205,7 @@ fn targets_at<T>(
                 if writes && inner.trim_start().starts_with('-') {
                     inner.insert_str(0, "env ");
                 }
-                out.extend(targets_at(&inner, depth + 1, per_segment, writes, judged)?);
+                out.extend(targets_at(&inner, depth + 1, per_segment, writes, walk)?);
             }
             shell_lex::WrappedCommand::Unlexable => return Err(UNLEXABLE_WRAPPER),
             shell_lex::WrappedCommand::None => {}
@@ -196,10 +214,10 @@ fn targets_at<T>(
     for body in bodies {
         // #12431: a shell-run body's `$( )` is reached both by lifting the
         // body and by the expanded route; judge each text once per call.
-        if !judged.insert(body.clone()) {
+        if !walk.judged.insert(body.clone()) {
             continue;
         }
-        out.extend(targets_at(&body, depth + 1, per_segment, writes, judged)?);
+        out.extend(targets_at(&body, depth + 1, per_segment, writes, walk)?);
     }
     Ok(out)
 }

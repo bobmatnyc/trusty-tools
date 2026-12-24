@@ -14,21 +14,29 @@
 //! [`handler_body_is_clear`] accepts it: every command in it is on an
 //! allowlist ([`Grammar`]). A wrapper directory the guard reads in full
 //! (`env -C DIR`) keeps the #12419 placement for its own program's writes
-//! only (#13972 fix round).
+//! only (#13972 fix round). Ruling D-13972i (option a): a glob qualifier
+//! counts only where the shell reads it as code (`live_text.rs`), and
+//! resetting a trap (`trap - NAME`) is no unseen code.
 //! Test: `pm_guard_trust_anchor_unseen_dir_tests.rs`.
 
-use super::super::{Assigned, is_shell_name, qualifier};
+use super::super::{Assigned, is_shell_name};
 use crate::commands::pm_guard_bash::heredoc::HeredocBodies;
 use crate::commands::pm_guard_bash::shell_lex::QuoteScan;
 use crate::commands::pm_guard_bash::write_targets::blank_data_bodies;
 use crate::commands::pm_guard_bash::{split_heredoc_bodies, tokenize};
+
+// #13972: the text the shell reads as code.
+#[path = "live_text.rs"]
+mod live;
+use live::runs_live_qualifier;
 
 /// Whether `command` runs code the guard does not read, and if so whether the
 /// command's order can be trusted; `None` when it runs none.
 ///
 /// What: `Some` when `command`, wrapped strings included, holds a `.`,
 /// `source` or `eval` in command position, a trap or alias body that
-/// [`handler_body_is_clear`] refuses, or qualifier text. `Some(false)` when
+/// [`handler_body_is_clear`] refuses, or a live glob qualifier
+/// ([`runs_live_qualifier`]). `Some(false)` when
 /// the unseen code may run before a write written ahead of it: in a loop, a
 /// `repeat` or a function body, or as glob-qualifier code (#13972, Architect
 /// ruling 12-22 04:19Z).
@@ -38,19 +46,32 @@ use crate::commands::pm_guard_bash::{split_heredoc_bodies, tokenize};
 /// `a_write_before_unseen_code_keeps_its_verdict_13972`,
 /// `a_write_before_unseen_code_in_a_loop_is_refused_13972`.
 pub(crate) fn unseen_order(command: &str) -> Option<bool> {
-    let qualifier = qualifier::runs_qualifier_code(command);
+    if runs_live_qualifier(command) {
+        return Some(false);
+    }
+    unseen_text_order(command)
+}
+
+/// Whether one segment runs unseen code other than a glob qualifier, which
+/// [`unseen_order`] reads from the whole command and never orders (#13972).
+pub(crate) fn runs_unseen_text(segment: &str) -> bool {
+    unseen_text_order(segment).is_some()
+}
+
+/// [`unseen_order`] without the glob-qualifier reading.
+fn unseen_text_order(command: &str) -> Option<bool> {
     // #13972 fix round 2: the body framing the write readers use, so a
     // `cat` body after `$D …` on its operator line is data here too.
     let text = blank_data_bodies(command, &HeredocBodies::scan(command));
-    if !qualifier && !may_hold_unseen(&text) {
+    if !may_hold_unseen(&text) {
         return None;
     }
     let mut assigned = Assigned::default();
     assigned.scan(&text, 0);
     let notes = &assigned.unmodeled;
     // #13972: AC6 counts an `eval` as unseen code.
-    let unseen = qualifier || notes.handler_unseen || notes.eval || notes.source_runs;
-    unseen.then_some(!qualifier && !notes.in_loop)
+    let unseen = notes.handler_unseen || notes.eval || notes.source_runs;
+    unseen.then_some(!notes.in_loop)
 }
 
 /// Whether every name `command` assigns keeps the values the guard reads past
@@ -65,7 +86,7 @@ pub(crate) fn unseen_order(command: &str) -> Option<bool> {
 /// not clear, and glob-qualifier code each give `false`.
 /// Test: `a_resolved_variable_after_a_read_eval_is_judged_by_its_values_13972`.
 pub(crate) fn names_read_past(command: &str) -> bool {
-    if qualifier::runs_qualifier_code(command) || !single_quoted_evals(command) {
+    if runs_live_qualifier(command) || !single_quoted_evals(command) {
         return false;
     }
     let mut assigned = Assigned::default();
@@ -124,7 +145,7 @@ fn may_hold_unseen(command: &str) -> bool {
 /// `a_cd_after_an_echo_in_a_handler_refuses_a_relative_write_13972`,
 /// `a_handler_body_holds_only_allowlisted_commands_13972`.
 pub(super) fn handler_body_is_clear(body: &str) -> bool {
-    if qualifier::runs_qualifier_code(body) || body.contains('\\') || body.contains("<<") {
+    if runs_live_qualifier(body) || body.contains('\\') || body.contains("<<") {
         return false;
     }
     let mut grammar = Grammar::default();
@@ -332,6 +353,25 @@ fn plain_text(text: &str) -> bool {
         }
     }
     true
+}
+
+/// `text` as [`marks_of`] reads it, when it holds a `)` and its quotes can be
+/// read (#13972).
+pub(crate) fn live_lines(text: &str) -> Option<String> {
+    text.contains(')').then(|| live::live_text(text)).flatten()
+}
+
+/// The marks of `line`'s `words`: read in `live`, the [`live_lines`] of the
+/// `text` around `line`, else from the line alone.
+/// Test: `a_quoted_message_line_sources_no_file_13972`.
+pub(crate) fn marks_of(
+    live: Option<&str>,
+    text: &str,
+    line: &str,
+    words: &[String],
+) -> Option<Vec<String>> {
+    live.and_then(|live| live::marks_in(live, text, line, words))
+        .or_else(|| super::line_marks(line, words))
 }
 
 /// `line`'s words, unquoted, beside the same words with each quote and each

@@ -222,7 +222,7 @@ fn segment_anchor_writes(segment: &str) -> Result<Vec<AnchorWrite>, UnplaceableW
     out.extend(writes);
     // #13972: where unseen code runs; `with_unseen` puts the mark here. The
     // segment's own writes open before its code runs.
-    if assigned::unseen_order(segment).is_some() {
+    if assigned::runs_unseen_text(segment) {
         out.push(AnchorWrite::Unseen);
     }
     Ok(out)
