@@ -169,14 +169,16 @@ def pane_cwds(run=subprocess.run):
     """{tmux session: pane_current_path} from `list-panes -a` on every tmux server (ask_tmux); the active pane of the active window wins, else
     the first pane; a name on two servers keeps the first server's. {} when tmux cannot be asked. Read-only: list-panes changes nothing."""
     out = {}
-    for paths in server_cwds(run):
+    for paths in server_cwds(run)[0]:
         out = {**paths, **out}
     return out
 
 
 def server_cwds(run=subprocess.run):
-    """pane_cwds of each tmux server on its own, so one name on two servers keeps both directories (#14005)."""
-    return [_active_paths(t or "") for t in ask_tmux(["list-panes", "-a", "-F", "#{session_name}\t#{window_active}#{pane_active}\t#{pane_current_path}"], run)]
+    """([pane_cwds of each tmux server on its own], whether every server's answer was read), so one name on two servers keeps both
+    directories (#14005). An answer with a row without a tab was not read."""
+    texts = ask_tmux(["list-panes", "-a", "-F", "#{session_name}\t#{window_active}#{pane_active}\t#{pane_current_path}"], run)
+    return [_active_paths(t or "") for t in texts], all(t is not None and all("\t" in line for line in t.splitlines()) for t in texts)
 
 
 def _active_paths(text):

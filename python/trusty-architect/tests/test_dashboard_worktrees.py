@@ -520,6 +520,7 @@ class TestShownNamesFallback(unittest.TestCase):
 
 FAKE_TMUX = """#!/bin/sh
 server=default
+[ "$1" = -u ] && shift
 case "$1" in -L|-S) server=$(basename "$2"); shift 2 ;; esac
 echo "$server $1" >> "$FAKE_TMUX/asked"
 [ -e "$FAKE_TMUX/$server.stuck" ] && exec sleep 30

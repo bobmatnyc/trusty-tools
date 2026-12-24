@@ -311,6 +311,7 @@ def tmux_panes(run=subprocess.run):
         for line in (text or "").splitlines():
             f = line.split("\t")
             if len(f) != 7 or not f[0] or not f[3]:
+                out.partial = out.partial or len(f) != 7   # the row was not read
                 continue
             e = out.setdefault(f[0], {"attached": False, "panes": []})
             e["attached"] = e["attached"] or f[5] not in ("0", "")

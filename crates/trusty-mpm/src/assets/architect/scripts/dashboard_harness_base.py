@@ -55,8 +55,9 @@ def ask_tmux(args, run):
     """Why: a PM may run on the default tmux server or on a `tm-ws-*` workspace server (#13273).
     What: one entry per server, the default first: its stdout, "" when the server is gone, None when it could not be read. The servers are
     those of fleet_poll_io.list_panes: TMUX_SOCKET pins one, else the default and every workspace server. They are asked at the same time
-    under one deadline of TMUX_TIMEOUT_S, so stuck servers do not add up. Read-only: callers pass list-* commands.
-    Test: tests/test_dashboard_worktrees.py::TestEveryTmuxServer"""
+    under one deadline of TMUX_TIMEOUT_S, so stuck servers do not add up. Read-only: callers pass list-* commands. `-u`: without a UTF-8
+    locale (a LaunchAgent has none) tmux prints `_` for every tab, so a caller that splits at tabs also counts a row without one as unread.
+    Test: tests/test_dashboard_worktrees.py::TestEveryTmuxServer, tests/test_tmux_without_locale.py"""
     deadline = time.monotonic() + TMUX_TIMEOUT_S
     pinned = os.environ.get("TMUX_SOCKET", "")
     unread, servers = [], [["-S", pinned]] if pinned else [[]]
@@ -68,7 +69,7 @@ def ask_tmux(args, run):
 
     def ask(where):
         try:
-            r = run(["tmux", *where, *args], capture_output=True, text=True, errors="replace", timeout=max(0.1, deadline - time.monotonic()))
+            r = run(["tmux", "-u", *where, *args], capture_output=True, text=True, errors="replace", timeout=max(0.1, deadline - time.monotonic()))
         except (OSError, subprocess.SubprocessError):
             return None
         if r.returncode != 0:
@@ -107,7 +108,7 @@ def tmux_sessions(run=subprocess.run):
         panes = ask_tmux(["list-panes", "-a", "-F", "#{session_name}\t#{pane_current_command}"], run)
         rows = [line.partition("\t") for t in panes for line in (t or "").splitlines()]
         out.update(n for n, _, cmd in rows if n in created and is_agent_pane(n, cmd))
-        texts = texts + panes
+        texts = texts + panes + [None for _, tab, _ in rows if not tab]
     out.partial, out.created = None in texts, created
     return out
 
