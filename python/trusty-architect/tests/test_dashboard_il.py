@@ -218,6 +218,35 @@ class TestDbatgStore(Fixture):
         self.projects["gamma-proj"] = self.c
         self.assertIn("unreadable", self.rows()["gamma-proj"]["error"])
 
+    def test_a_uuid_folder_and_the_old_single_file_are_marked_unnamed(self):
+        put(self.b, dbatg_state("bu"), "0a1b2c3d-1111-4222-8333-0123456789ab", "dbatg")
+        rows = self.rows()
+        self.assertEqual({n: r["unnamed"] for n, r in rows.items()},
+                         {"tm-architect": True, "tm-alpha": True, "tm-beta": False, "0a1b2c3d-1111-4222-8333-0123456789ab": True})
+        self.assertIsNone(rows["0a1b2c3d-1111-4222-8333-0123456789ab"]["error"])
+
+    def test_the_architect_s_main_ledger_is_its_own_name_s_readable_or_not(self):
+        def main():
+            return [(r["session"], bool(r["error"]), r["absent"]) for r in self.agg()["sessions"] if r["main"]]
+        put(self.arch, dbatg_state("ax"), "tm-arch-two", "dbatg")
+        self.assertEqual(main(), [("tm-architect", False, False)])
+        os.remove(os.path.join(self.arch, ".trusty-mpm", "datg", "state.json"))
+        self.assertEqual(main(), [("tm-arch-two", False, False)])           # its own is gone: the readable one
+        put(self.arch, "{cut", "tm-architect", "dbatg")
+        self.assertEqual(main(), [("tm-architect", True, False)])           # damaged: never replaced by another
+
+    def test_an_architect_without_any_ledger_store_is_absent_and_a_lost_file_is_not(self):
+        path = os.path.join(self.arch, ".trusty-mpm", "datg", "state.json")
+        os.remove(path)
+        row = self.agg()["sessions"][0]
+        self.assertEqual((row["architect"], row["main"], row["absent"], row["error"]), (True, True, False, "state.json missing"))
+        os.rmdir(os.path.dirname(path))
+        self.assertTrue(self.agg()["sessions"][0]["absent"])
+
+    def test_a_goal_carries_its_maps_field(self):
+        put(self.b, dbatg_state("bn", goals=[dict(goal("bn", 1), maps=" G0b ")]), "tm-beta", "dbatg")
+        self.assertEqual(self.rows()["tm-beta"]["goals"][0]["maps"], "G0b")
+
     def test_the_other_readers_of_discover_still_get_datg_alone(self):
         put(self.b, dbatg_state("bn"), "tm-beta", "dbatg")
         self.assertEqual({m["store"] for m in dil.discover(self.projects, self.sched, self.arch)}, {"datg"})

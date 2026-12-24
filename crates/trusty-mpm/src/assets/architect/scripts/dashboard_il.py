@@ -8,7 +8,7 @@ known project roots (legacy `.trusty-mpm/datg/state.json` and per-PM `.trusty-mp
 A session with several ledgers: the one count_first() names fills the row, and `other_ledgers` lists the rest as
 {store, state_path, written_at, error}. A missing or corrupt state.json becomes a row with `error` set; nothing here raises on bad data and
 nothing is ever written (files are opened for reading only). Served by dashboard-serve.py as GET /api/il (architect
-mode only). Output: {generated_at, totals, sessions: [{session, code, architect, project, state_path, store, schema, other_ledgers, error, v,
+mode only). Output: {generated_at, totals, sessions: [{session, code, architect, project, state_path, store, schema, other_ledgers, error, unnamed, absent, main, v,
 written_at, written_epoch, age_s, stale, task, next, goals, items, tasks, counts}]}. Every item and task carries
 `session`. Only open/answered items and open/running tasks are listed; done work lives in the ledger archive.
 `daily_check` is il_check.read(): the poller's daily check of the live sessions' ledgers, with its age and status (#14005).
@@ -27,6 +27,7 @@ MAX_STATE = 2 << 20          # a state.json past 2 MB is an error row (datg refu
 SESSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 DEFAULT_ARCHITECT_SESSION = "tm-architect"
 STORES = ("datg", "dbatg")   # #14005: the directories under .trusty-mpm/ that hold ledgers: datg.py's and `tm dbatg`'s
+UUID_RE = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.I)   # #14005: a ledger folder named by a Claude session id, not by a tmux session
 SCHEMA = 1                   # the newest state.json schema this reader knows; `tm dbatg` writes the field, datg.py does not (absent = 1)
 ANSWER_MAX = 300
 
@@ -97,13 +98,13 @@ def discover(projects, schedule_path, architect_il, stores=("datg",)):
     sched = _read_schedule(schedule_path)
     out, seen = [], set()
 
-    def add(session, code, project, path, architect=False, store="datg", legacy=False):
+    def add(session, code, project, path, architect=False, store="datg", legacy=False, absent=False):
         key = os.path.realpath(path)
         if key in seen:
             return
         seen.add(key)
         out.append({"session": session, "code": code, "architect": architect, "project": project, "state_path": path,
-                    "store": store, "legacy": legacy})
+                    "store": store, "legacy": legacy, "absent": absent, "named": architect and session == arch_name})
 
     arch_real = os.path.realpath(architect_il) if architect_il else ""
     arch_name = next((e["name"] for e in sched if os.path.realpath(e["project"]) == arch_real), architect_session())
@@ -113,7 +114,8 @@ def discover(projects, schedule_path, architect_il, stores=("datg",)):
             for sub, p, store in files:
                 add(arch_name if sub is None else sub, "", architect_il, p, True, store, sub is None)
         else:
-            add(arch_name, "", architect_il, os.path.join(architect_il, ".trusty-mpm", "datg", "state.json"), architect=True)
+            base = os.path.join(architect_il, ".trusty-mpm", "datg")
+            add(arch_name, "", architect_il, os.path.join(base, "state.json"), architect=True, absent=not os.path.isdir(base))
     for e in sched:
         if os.path.realpath(e["project"]) == arch_real:
             continue
@@ -172,6 +174,8 @@ def _s(v, n=None):
 def _row(meta, error=None):
     return {"session": meta["session"], "code": meta["code"], "architect": meta["architect"], "project": meta["project"],
             "state_path": meta["state_path"], "store": meta["store"], "schema": None, "other_ledgers": [], "error": error,
+            # #14005. unnamed: the file does not say whose it is. absent: this Architect has no ledger store at all. main: the ledger the Goals section shows.
+            "unnamed": meta["legacy"] or bool(UUID_RE.match(meta["session"] or "")), "absent": meta["absent"], "main": False,
             "v": None, "written_at": "", "written_epoch": None, "age_s": None, "stale": False, "task": "", "next": "", "goals": [], "items": [], "tasks": [],
             "counts": {"goals": 0, "items_open": 0, "items_answered": 0, "tasks_open": 0, "tasks_running": 0}}
 
@@ -214,7 +218,7 @@ def load_one(meta, now):
         if isinstance(g, dict):
             row["goals"].append({"id": _s(g.get("id")), "rank": g.get("rank") if isinstance(g.get("rank"), int) else None,
                                  "title": _s(g.get("title")), "finish": _s(g.get("finish")), "status": _s(g.get("status")),
-                                 "session": name})
+                                 "maps": _s(g.get("maps")).strip(), "session": name})
     row["goals"].sort(key=lambda g: (g["rank"] is None, g["rank"] or 0, g["id"]))
     for it in st["items"]:
         if isinstance(it, dict) and it.get("status") in ("open", "answered"):
@@ -237,7 +241,12 @@ def load_one(meta, now):
 def aggregate(projects, schedule_path, architect_il, now=None):
     """The consolidated view: Architect first, then sessions by name. Read-only."""
     now = time.time() if now is None else now
-    rows = [load_session(m, others, now) for m, others in one_per_session(discover(projects, schedule_path, architect_il, STORES))]
+    metas = one_per_session(discover(projects, schedule_path, architect_il, STORES))
+    rows = [load_session(m, others, now) for m, others in metas]
+    # #14005: the Architect's own ledger is the one with its session's name, readable or not; without one, the newest readable.
+    arch = [(m["named"], not r["error"], r["written_epoch"] or 0, r) for (m, _), r in zip(metas, rows) if r["architect"]]
+    if arch:
+        max(arch, key=lambda a: a[:3])[3]["main"] = True
     rows.sort(key=lambda r: (not r["architect"], r["session"].lower()))
     totals = {"sessions": len(rows), "errors": sum(1 for r in rows if r["error"]), "items_open": 0, "items_answered": 0,
               "tasks_open": 0, "tasks_running": 0}

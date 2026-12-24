@@ -1,4 +1,4 @@
-"""#14005: il_check.py, the poller's daily check that every live session has a readable Intent Ledger.
+"""#14005: il_check.py, the poller's daily check: every live session has a readable Intent Ledger, and the shown goals equal it.
 
 Every test builds its own Architect directory and gives the clock and the tmux answer; none reaches a real tmux server,
 home folder or ledger.
@@ -6,6 +6,7 @@ home folder or ledger.
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 
 import pytest
@@ -153,6 +154,118 @@ def test_a_result_that_cannot_be_saved_keeps_the_old_one_and_is_tried_again(root
     assert go(root, NOON + DAY + 60)["result"] == "ok"
 
 
+def fleet(*sessions, created=NOON - DAY):
+    """A tmux whose sessions are (name, directory) pairs, all running claude; `created` is when they started."""
+    def run(argv, **kw):
+        rows = [f"{n}\t11\t{d}\n" if "path" in argv[-1] else f"{n}\tclaude\n" for n, d in sessions] if "list-panes" in argv else [f"{created} {n}\n" for n, _ in sessions]
+        return subprocess.CompletedProcess(argv, 0, "".join(rows), "")
+    return run
+
+
+def problems(root, now=NOON):
+    return [(f["check"], f["session"]) for f in shown(root, now)["findings"]]
+
+
+def test_a_check_that_is_not_ok_is_repeated_the_same_day_after_an_hour(root, tmp_path):
+    def unread(argv, **kw):
+        raise FileNotFoundError("tmux")
+    assert go(root, run=unread)["result"] == "unknown"                      # a short tmux fault
+    assert go(root, NOON + ic.RETRY_S - 1) is None
+    assert go(root, NOON + ic.RETRY_S)["result"] == "ok"
+    assert go(root, NOON + 3 * ic.RETRY_S) is None                          # ok is final for the day
+    (tmp_path / "alpha" / ".trusty-mpm" / "datg" / "tm-beta" / "state.json").write_text("{cut")
+    assert go(root, NOON + DAY)["result"] == "failed"
+    put(tmp_path / "alpha", "tm-beta", "datg")
+    assert go(root, NOON + DAY + ic.RETRY_S)["result"] == "ok"
+
+
+def test_a_new_session_has_a_grace_time_and_is_judged_after_it(root, tmp_path):
+    live = fleet(("tm-alpha", tmp_path / "alpha"), ("tm-new", tmp_path / "alpha"), created=NOON - 60)
+    go(root, run=live)
+    got = shown(root)
+    assert (got["status"], got["findings"], got["pending"]) == ("ok", [], ["tm-new"])
+    assert ic.GRACE_S < ic.RETRY_S
+    go(root, NOON + ic.RETRY_S, live)                                        # not left for the next day
+    assert (shown(root, NOON + ic.RETRY_S)["status"], problems(root, NOON + ic.RETRY_S)) == ("failed", [("ledgers", "tm-new")])
+
+
+def test_a_new_session_with_a_damaged_ledger_gets_no_grace(root, tmp_path):
+    put(tmp_path / "alpha", "tm-new", "dbatg", "{cut")
+    go(root, run=fleet(("tm-new", tmp_path / "alpha"), created=NOON - 60))
+    assert (shown(root)["status"], problems(root)) == ("failed", [("ledgers", "tm-new")])
+
+
+UUID = "0a1b2c3d-1111-4222-8333-0123456789ab"
+
+
+@pytest.mark.parametrize("folder, store, text, want", [
+    (UUID, "dbatg", None, []), ("", "datg", None, []),
+    (UUID, "dbatg", "{cut", ["unreadable"]), ("", "datg", "{cut", ["unreadable"]),
+    ("tm-somebody-else", "dbatg", None, ["no ledger"])])
+def test_a_uuid_folder_or_an_old_single_file_is_not_no_ledger(root, tmp_path, folder, store, text, want):
+    gamma = tmp_path / "gamma"
+    put(gamma, folder, store, text)
+    (tmp_path / "architect" / "local" / "projects" / "roots.json").write_text(json.dumps({"gamma": str(gamma)}))
+    go(root, run=fleet(("tm-gamma-1", gamma / "src")))
+    got = [f["problem"] for f in shown(root)["findings"]]
+    assert len(got) == len(want) and all(w in g for w, g in zip(want, got)), got
+
+
+def test_one_session_name_in_two_projects_is_judged_in_each(root, tmp_path):
+    beta = tmp_path / "beta"
+    put(beta, "tm-alpha", "dbatg", "{cut")
+    (tmp_path / "architect" / "local" / "projects" / "roots.json").write_text(json.dumps({"alpha": str(tmp_path / "alpha"), "beta": str(beta)}))
+    go(root, run=fleet(("tm-alpha", tmp_path / "alpha")))
+    assert shown(root)["status"] == "ok"                                     # beta's damaged ledger is not this session's
+    go(root, NOON + DAY, fleet(("tm-alpha", beta)))
+    assert problems(root, NOON + DAY) == [("ledgers", "tm-alpha")]           # and alpha's good one does not hide it
+    shutil.rmtree(beta / ".trusty-mpm")
+    go(root, NOON + 2 * DAY, fleet(("tm-alpha", beta)))
+    assert "no ledger" in shown(root, NOON + 2 * DAY)["findings"][0]["problem"]
+
+
+def test_one_name_on_two_tmux_servers_keeps_both_projects(monkeypatch, tmp_path):
+    monkeypatch.delenv("TMUX_SOCKET")
+    monkeypatch.setattr(base.fleet_poll_io, "socket_dir", lambda: "/nonexistent")
+    monkeypatch.setattr(base.fleet_poll_io, "workspace_servers", lambda d, unread: ["tm-ws-a"])
+    live, all_read = ic.live_sessions(NOON, lambda argv, **kw: fleet(("tm-x", "/work/b" if "-L" in argv else "/work/a"))(argv))
+    assert (live, all_read) == ({"tm-x": {"young": False, "cwds": ["/work/a", "/work/b"]}}, True)
+
+
+def architect_ledger(root, *goals, **kw):
+    put(os.path.join(root, "local", "il"), "tm-architect", "dbatg", json.dumps(dict(LEDGER, goals=list(goals), **kw)))
+
+
+GOAL = {"id": "al-G01", "rank": 1, "title": "ship", "finish": "it is out", "status": "active", "maps": ""}
+
+
+def test_the_shown_goals_are_compared_with_the_ledger_file(root):
+    architect_ledger(root, GOAL, dict(GOAL, id="al-G02", rank=2, status="done"))
+    go(root)
+    assert (shown(root)["status"], problems(root)) == ("ok", [])
+    architect_ledger(root, GOAL, dict(GOAL, id="al-G02", rank="2"))          # a rank the page cannot show
+    go(root, NOON + DAY)
+    got = shown(root, NOON + DAY)
+    assert (got["status"], [(f["check"], f["problem"]) for f in got["findings"]]) == ("failed", [("goals", "goal al-G02 is not shown as the ledger has it")])
+
+
+def test_shown_goals_that_differ_from_the_ledger_file_are_found(root, monkeypatch):
+    architect_ledger(root, GOAL)
+    real = ic.shown_goals
+    for change, want in ((lambda g: [dict(g[0], rank=7)], ["al-G01"]), (lambda g: [], ["al-G01"]), (lambda g: g + [dict(g[0], id="al-G09")], ["al-G09"])):
+        monkeypatch.setattr(ic, "shown_goals", lambda view, change=change: dict(real(view), goals=change(real(view)["goals"])))
+        doc = ic.run_checks(root, NOON, tmux("tm-alpha"))
+        assert [f["problem"].split()[1] for f in doc["findings"]] == want
+
+
+def test_an_unreadable_architect_ledger_fails_the_goals_check_and_none_does_not(root):
+    go(root)
+    assert shown(root)["status"] == "ok"                                     # no Architect ledger: an empty Goals section is right
+    put(os.path.join(root, "local", "il"), "tm-architect", "dbatg", "{cut")
+    go(root, NOON + DAY)
+    assert problems(root, NOON + DAY) == [("goals", "tm-architect")]
+
+
 GOOD = {"schema": 1, "at": "2026-10-21T12:00:00Z", "result": "ok", "error": "", "sessions": 0, "findings": [], "findings_total": 0}
 
 
@@ -188,7 +301,7 @@ def test_the_poller_runs_the_check_even_when_its_cycle_fails(fp, root, monkeypat
     def bad_cycle(state, dry_run):
         raise fp.TmuxError("list-panes")
     monkeypatch.setattr(fp, "cycle", bad_cycle)
-    monkeypatch.setattr(fp.il_check, "live_sessions", lambda now, run=None: (["tm-alpha"], True))
+    monkeypatch.setattr(fp.il_check, "live_sessions", lambda now, run=None: ({"tm-alpha": {}}, True))
     assert fp.main(["--once", "--interval", "60"]) == 0
     with open(path(root)) as f:
         assert json.load(f)["result"] == "ok"

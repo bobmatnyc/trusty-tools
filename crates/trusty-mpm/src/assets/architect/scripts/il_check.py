@@ -1,11 +1,12 @@
-"""il_check.py: the daily check that every live session has a readable Intent Ledger (#14005).
+"""il_check.py: the daily check that every live session has a readable Intent Ledger and that the shown goals equal it (#14005).
 
 Why: the Intent Ledger is the authoritative store and the dashboard only reflects it. A session whose ledger is missing or
 damaged, or a check that no longer runs, must show on the dashboard and never read as fine.
 What: fleet-poll.py calls step() after every cycle. On the first call of a UTC day it runs CHECKS and writes the outcome to
-local/il-check.json, atomically: {schema, at, result, error, sessions, findings, findings_total}. result is ok, failed (a
-finding, or the check itself raised) or unknown (a tmux server could not be read). The day is read back from that file, so a
-restarted poller neither repeats nor skips it. dashboard_il.aggregate() serves read() as `daily_check` in GET /api/il, whose
+local/il-check.json, atomically: {schema, at, result, error, sessions, pending, findings, findings_total}. result is ok, failed (a
+finding, or the check itself raised) or unknown (a tmux server could not be read). A result that is not ok, or that left a session
+younger than GRACE_S without a ledger (`pending`), is run again after RETRY_S on the same day. The day is read back from that file,
+so a restarted poller neither repeats nor skips it. dashboard_il.aggregate() serves read() as `daily_check` in GET /api/il, whose
 status is that result, or missed (older than LATE_S), never (no file), or failed for a file that cannot be used.
 Read-only toward every ledger and every tmux server. IL_CHECK=off switches the run off (the tests); the result then ages.
 Test: tests/test_il_check.py, tests/test_dashboard_il.py
@@ -23,6 +24,8 @@ if HERE not in sys.path:   # fleet-poll.py loads this file by path
 RESULT_FILE = "il-check.json"
 RESULTS = ("ok", "failed", "unknown")
 SCHEMA = 1
+RETRY_S = 3600                     # a result that is not final is run again on the same day after this long
+GRACE_S = 1800                     # a session this young may still lack its ledger; below RETRY_S, so the next run judges it
 MARGIN_S = 2 * 3600                # a run is due at the first cycle of a UTC day: room for a long cycle or a restart
 LATE_S = 24 * 3600 + MARGIN_S      # an older result is `missed`
 AHEAD_S = 300                      # a result stamped further ahead than this is not believed
@@ -59,7 +62,7 @@ def _load(path, now):
 def read(path, now):
     """The `daily_check` object of GET /api/il; never raises. `status` is what to show; `result` is the last recorded one.
     Test: test_a_result_older_than_a_day_and_the_margin_is_missed, test_a_corrupt_result_reads_as_failed_and_is_run_again"""
-    out = {"status": "never", "result": None, "at": "", "age_s": None, "late_after_s": LATE_S, "sessions": None,
+    out = {"status": "never", "result": None, "at": "", "age_s": None, "late_after_s": LATE_S, "sessions": None, "pending": [],
            "findings": [], "findings_total": 0, "error": ""}
     try:
         doc, at = _load(path, now)
@@ -70,43 +73,121 @@ def read(path, now):
     age = max(0, int(now - at))
     total = doc.get("findings_total")
     return dict(out, status="missed" if age > LATE_S else doc["result"], result=doc["result"], at=doc["at"], age_s=age,
-                sessions=doc.get("sessions"), findings=doc["findings"],
+                sessions=doc.get("sessions"), findings=doc["findings"], pending=doc.get("pending") or [],
                 findings_total=total if isinstance(total, int) else len(doc["findings"]), error=str(doc.get("error") or ""))
 
 
 def due(path, now):
-    """True unless a usable result of this UTC day exists."""
+    """True unless a usable result of this UTC day exists that is final (ok, nothing pending) or younger than RETRY_S."""
     try:
-        return _utc(_load(path, now)[1]).date() != _utc(now).date()
+        doc, at = _load(path, now)
+        final = doc["result"] == "ok" and not doc.get("pending")
+        return _utc(at).date() != _utc(now).date() or (not final and now - at >= RETRY_S)
     except (OSError, ValueError, RecursionError):
         return True
 
 
 def live_sessions(now, run=None):
-    """(live session names, whether every tmux server was read), both by dashboard_fleet's rules (#13273): the live `tm-*`
-    sessions, the Architect's included and its poller's not."""
+    """({name: {"young": bool, "cwds": [directory per tmux server]}}, whether every tmux server was read), by dashboard_fleet's
+    rules: every live agent session (is_agent_pane), the Architect's included and its poller's not."""
     import dashboard_fleet
-    tmux = dashboard_fleet.tmux_sessions(run) if run else dashboard_fleet.tmux_sessions()
+    kw = {"run": run} if run else {}
+    tmux = dashboard_fleet.tmux_sessions(**kw)
     fleet = dashboard_fleet.fleet_status((), (), tmux, None, now)["sessions"]
-    return sorted(n for n, s in fleet.items() if s["alive"]), tmux is not None and not tmux.partial
+    names = sorted(n for n, s in fleet.items() if s["alive"])
+    servers = dashboard_fleet.server_cwds(**kw) if names else []
+    live = {n: {"young": now - tmux.created.get(n, 0) < GRACE_S, "cwds": [c[n] for c in servers if n in c]} for n in names}
+    return live, tmux is not None and not tmux.partial
 
 
-def check_ledgers(live, view):
-    """A finding for each live session with no row in the GET /api/il view, and for each of its rows that has an `error`."""
-    rows = {}
-    for r in view["sessions"]:
-        rows.setdefault(r["session"], []).append(r)
+def _home(cwd, roots):
+    """The deepest of `roots` (real paths) that holds `cwd`; None when none does."""
+    real = os.path.realpath(cwd)
+    held = [r for r in roots if real == r or real.startswith(r.rstrip(os.sep) + os.sep)]
+    return max(held, key=len) if held else None
+
+
+def session_ledgers(name, cwds, view):
+    """[(project or None, [rows])]: the view's rows that are session `name`'s ledger, per known project it runs in (#14005).
+
+    In a known project only that project's row of the name counts, so one name in two projects stays two sessions. Without such a row the
+    project's unnamed ledgers count (a folder named by a uuid, datg's old single file): a readable one, else all. A session
+    in no known project is matched by name alone. The Architect's ledger lies outside its project, so its row counts by name.
+    Test: tests/test_il_check.py::test_a_uuid_folder_or_an_old_single_file_is_not_no_ledger"""
+    named = [r for r in view["sessions"] if r["session"] == name]
+    own = [r for r in named if r["architect"]]
+    project = {id(r): os.path.realpath(r["project"]) for r in view["sessions"]}
+    roots = {os.path.realpath(r) for r in view.get("roots", ())} | set(project.values())
+    homes = sorted({h for h in (_home(c, roots) for c in cwds) if h})
+    if own or not homes:
+        return [(None, own or named)]
     out = []
-    for name in live:
-        if name not in rows:
-            out.append({"session": name, "problem": "no ledger found in the projects the dashboard knows"})
-        out += [{"session": name, "problem": r["error"]} for r in rows.get(name, ()) if r["error"]]
+    for home in homes:
+        rows = [r for r in named if project[id(r)] == home]
+        spare = [r for r in view["sessions"] if r["unnamed"] and project[id(r)] == home]
+        out.append((home, rows or [r for r in spare if not r["error"]][:1] or spare))
     return out
 
 
-# Each check is f(live session names, GET /api/il view) -> [{session, problem}].
-# SECOND CHECK GOES HERE (#14005): the shown goals equal the ledger's. Its rule is not decided, so there is none yet.
-CHECKS = (("ledgers", check_ledgers),)
+def check_ledgers(live, view):
+    """A finding for each live session without a ledger (`missing`), and for each of its ledgers that has an `error`."""
+    out = []
+    for name, info in live.items():
+        for _, rows in session_ledgers(name, info.get("cwds", ()), view):
+            if not rows:
+                out.append({"session": name, "problem": "no ledger found in its project, or in any project the dashboard knows", "missing": True})
+            out += [{"session": name, "problem": r["error"], "missing": r["error"] == "state.json missing"} for r in rows if r["error"]]
+    return out
+
+
+SHOWN = ("id", "rank", "title", "finish", "status")   # what the Goals section takes from the ledger
+
+
+def shown_goals(view):
+    """{"state", "goals"}: the Goals section's ledger values for a GET /api/il reply, as goalView() in templates/dashboard/index.html
+    computes them. state: ok; none (no Architect ledger: the section is empty); unreadable (the section says so).
+    Test: tests/test_dashboard_goal_ledger.py, one set of cases for both"""
+    rows = [r for r in view["sessions"] if r["architect"]] if isinstance(view, dict) and isinstance(view.get("sessions"), list) else None
+    row = next((r for r in rows or () if r.get("main")), rows[0] if rows else None)
+    if rows is not None and (row is None or row.get("absent")):
+        return {"state": "none", "goals": []}
+    if row is None or row["error"]:
+        return {"state": "unreadable", "goals": []}
+    return {"state": "ok", "goals": [{k: g[k] for k in SHOWN} for g in row["goals"]]}
+
+
+def main_ledger(view):
+    """The Architect's ledger file behind shown_goals(), parsed anew; None when there is none or it cannot be parsed."""
+    path = next((r["state_path"] for r in view["sessions"] if r["architect"] and r.get("main")), "")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def check_goals(live, view):
+    """A finding when the Goals section cannot be shown, and for each goal it shows with other values than the ledger file has (#14005)."""
+    import dashboard_il
+    shown = shown_goals(view)
+    who = next((r["session"] for r in view["sessions"] if r["architect"] and r.get("main")), dashboard_il.architect_session())
+    if shown["state"] == "none":
+        return []
+    ledger = view.get("ledger")
+    if shown["state"] != "ok" or not isinstance(ledger, dict) or not isinstance(ledger.get("goals"), list):
+        return [{"session": who, "problem": "the Goals section has no readable ledger to show"}]
+    want = [{k: "" if g.get(k) is None and k != "rank" else g.get(k) for k in SHOWN} if isinstance(g, dict) else {"id": "(not a goal)"} for g in ledger["goals"]]
+    left, out = list(shown["goals"]), []
+    for g in want:
+        if g in left:
+            left.remove(g)
+        else:
+            out.append(g["id"])
+    return [{"session": who, "problem": f"goal {i} is not shown as the ledger has it"} for i in out + [g["id"] for g in left if g["id"] not in out]]
+
+
+# Each check is f(live_sessions()'s dict, GET /api/il view) -> [{session, problem}], with `missing` for a session that has no ledger yet.
+CHECKS = (("ledgers", check_ledgers), ("goals", check_goals))
 
 
 def run_checks(root, now, run=None):
@@ -115,17 +196,23 @@ def run_checks(root, now, run=None):
     import dashboard_il
     live, all_read = live_sessions(now, run)
     local = os.path.join(root, "local")
-    view = dashboard_il.aggregate(dashboard_docs.load_projects(root), os.path.join(local, "il-schedule.json"),
-                                  os.path.join(local, "il"), now)
+    projects = dashboard_docs.load_projects(root)
+    for _ in range(3):   # a ledger written between the two reads is no difference: read both again
+        view = dashboard_il.aggregate(projects, os.path.join(local, "il-schedule.json"), os.path.join(local, "il"), now)
+        view.update(roots=list(projects.values()), ledger=main_ledger(view))
+        if not check_goals(live, view):
+            break
     findings = [dict(f, check=name) for name, check in CHECKS for f in check(live, view)]
+    pending = sorted({f["session"] for f in findings if f.get("missing") and live[f["session"]].get("young")})
+    findings = [{k: v for k, v in f.items() if k != "missing"} for f in findings if not (f.get("missing") and f["session"] in pending)]
     # An unread server may hold sessions nobody looked at, so its run is never ok; what was found is still listed.
     result = "unknown" if not all_read else "failed" if findings else "ok"
-    return _doc(now, result, "" if all_read else "a tmux server could not be read", len(live), findings)
+    return _doc(now, result, "" if all_read else "a tmux server could not be read", len(live), findings, pending)
 
 
-def _doc(now, result, error, sessions, findings):
+def _doc(now, result, error, sessions, findings, pending=()):
     return {"schema": SCHEMA, "at": _utc(now).strftime(TIME), "result": result, "error": error, "sessions": sessions,
-            "findings": findings[:MAX_FINDINGS], "findings_total": len(findings)}
+            "pending": list(pending)[:MAX_FINDINGS], "findings": findings[:MAX_FINDINGS], "findings_total": len(findings)}
 
 
 def _write(path, doc):

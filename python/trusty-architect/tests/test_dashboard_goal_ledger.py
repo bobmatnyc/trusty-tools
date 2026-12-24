@@ -1,0 +1,203 @@
+"""#14005: the Goals section shows the Architect's Intent Ledger; the dashboard's own records only add sessions, brief and kind.
+
+goalView() (the page, run under node) and il_check.shown_goals() (the daily check) are one rule in two languages. Both run every case of
+fixtures/dashboard/goal_ledger_cases.json; the case names start with the letter of the rule they prove. The page tests take the
+functions out of the shipped index.html and skip without node.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+
+import pytest
+
+import il_check
+from test_dashboard_live_progress import fn_src
+from test_dashboard_progress import FAKE, PAGES
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+with open(os.path.join(HERE, "fixtures", "dashboard", "goal_ledger_cases.json"), encoding="utf-8") as _f:
+    CASES = json.load(_f)
+with open(PAGES[0], encoding="utf-8") as _f:
+    SRC = _f.read()
+needs_node = pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+each_case = pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
+
+
+def region(name):
+    return re.search(r"/\* BEGIN %s \*/(.*?)/\* END %s \*/" % (name, name), SRC, re.S).group(1)
+
+
+def const(name):
+    """A one-line `const name = …;` of the page."""
+    return re.search(r"^  const %s = .*$" % name, SRC, re.M).group(0)
+
+
+def node(js):
+    r = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def page(body, view=None, records=()):
+    """`body` after the page's own goal functions, with `goals` the store's docs and `ledger` the last GET /api/il answer."""
+    names = ("allGoalsEff", "goalsNow", "kindOf", "effRank", "goalsOf", "parkedGoals", "byRank", "paintLedgerLine", "renderBareGoal", "goalRows")
+    return node("\n".join([
+        FAKE, "N.prototype.replaceChildren = function (...cs) { this.children = cs; this._t = ''; };",
+        "const SESSION = false; let ledgerSeen = null; const optimisticRank = new Map(), optimisticKind = new Map(), optimisticGoalPark = new Map(), refRows = new Map();",
+        "let goals = %s, ledger = { state: 'ok', view: %s, error: '' };" % (json.dumps(list(records)), json.dumps(view)),
+        *[region(n) for n in ("park", "goalPark", "goalDone", "goalLedger", "factory")], *[fn_src(SRC, n) for n in names],
+        *[const(n) for n in ("ledgerGoals", "setAside", "shownRank", "goalJumpText", "sessionGoals")], body]))
+
+
+def test_every_rule_has_a_case():
+    assert {c["name"][0] for c in CASES if c["name"][1] == "_"} == set("abcdefgijk")   # h is a change over time: its own test
+
+
+@each_case
+def test_the_daily_check_reads_the_ledger_by_the_rules(case):
+    got = il_check.shown_goals(case["view"])
+    assert (got["state"], [[g[k] for k in il_check.SHOWN] for g in got["goals"]]) == (case["want"]["state"], case["want"]["shown"])
+
+
+@needs_node
+@each_case
+def test_the_page_maps_the_goals_by_the_rules(case):
+    got = node(region("goalLedger") + "console.log(JSON.stringify(goalView(%s, %s)));" % (json.dumps(case["view"]), json.dumps(case["records"])))
+    want = case["want"]
+    assert (got["state"], [[g[k] for k in il_check.SHOWN] for g in got["goals"]]) == (want["state"], want["shown"])
+    assert {g["id"]: g["record"] for g in got["goals"] if g["record"]} == want["record"]
+    assert {g["id"]: g["clash"] for g in got["goals"] if g["clash"]} == want["clash"]
+    assert {a["id"]: a["by"] for a in got["apart"]} == want["apart"]
+
+
+def case(name):
+    c = next(c for c in CASES if c["name"].startswith(name))
+    return c["view"], c["records"]
+
+
+@needs_node
+def test_a_shown_goal_has_the_ledger_s_values_and_the_record_s_sessions_brief_and_kind():
+    got = page("console.log(JSON.stringify(allGoalsEff()));", *case("a_"))
+    assert len(got) == 1
+    assert {k: got[0][k] for k in ("id", "ledger", "rank", "title", "finish_line", "status", "sessions", "brief", "kind")} == {
+        "id": "G05", "ledger": "ab-G05", "rank": 2, "title": "ledger ab-G05", "finish_line": "done when shipped", "status": "active",
+        "sessions": ["tm-one"], "brief": "alpha/docs/notes/x.md", "kind": "standing"}
+
+
+@needs_node
+def test_a_clash_shows_both_goals_marked_and_with_no_field_of_the_record():
+    got = page("""const rows = goalRows(allGoalsEff(), "directed");
+        console.log(JSON.stringify([allGoalsEff().map((g) => [g.id, g.clash, g.sessions || null, g.brief || null, g.kind || null]), rows.map((r) => r.textContent)]));
+        function bindOpen() {} function idTitle(id, t) { return el("span", "", id + " " + t); } function addKV(kv, k, v) { kv.append(k + ": " + txt(v)); }""", *case("d_"))
+    assert got[0] == [["ab-G05", "G05", None, None, None], ["ab-G06", "G05", None, None, None]]
+    assert all("clash: another goal also points to G05" in t for t in got[1])
+
+
+@needs_node
+def test_done_and_active_are_the_ledger_s_in_the_list_and_at_the_session():
+    body = """const ids = (l) => l.map((g) => g.id), s = { id: "S01", name: "tm-one" };
+        console.log(JSON.stringify([ids(goalsOf("standing")), ids(allGoalsEff().filter(goalIsDone)), sessionGoals(s).map(goalJumpText), ids(goalsServing(s, allGoalsEff()))]));"""
+    assert page(body, *case("g_done")) == [[], ["G05"], ["G05 · ledger ab-G05 (complete)"], []]
+    assert page(body, *case("g_active")) == [["G05", "G06"], [], ["G05 · ledger ab-G05", "G06 · ledger ab-G06"], ["G05", "G06"]]
+
+
+@needs_node
+def test_h_a_rank_the_ledger_gets_later_is_shown_without_a_reload():
+    view, records = case("a_")
+    later = json.loads(json.dumps(view))
+    later["sessions"][0]["goals"][0]["rank"] = 4
+    body = """const rank = () => goalsOf("standing").map((g) => g.rank), out = [rank()];
+        optimisticRank.set("G05", 1); out.push(rank());                      // what the move buttons leave behind
+        ledger = { state: "ok", view: %s, error: "" }; out.push(rank());     // what window.onLedgers does with the next answer
+        console.log(JSON.stringify(out));""" % json.dumps(later)
+    assert page(body, view, records) == [[2], [2], [4]]
+
+
+def test_h_the_page_hands_every_ledger_answer_to_the_goals_section():
+    block = SRC[SRC.index("BEGIN ilLedgers"):SRC.index("END ilLedgers")]
+    assert 'hand(data, "")' in block and "setInterval(poll, 30000)" in block
+    assert "window.onLedgers = (view, error) => { ledger = {" in SRC
+
+
+@needs_node
+def test_a_park_asked_for_on_the_page_moves_no_goal_until_the_ledger_has_it():
+    view, records = case("a_")
+    records = [dict(records[0], parked={"until": None, "at": "2026-01-01T00:00:00Z", "by": "x", "choice": "owner"})]
+    body = "console.log(JSON.stringify([goalsOf('standing').length, parkedGoals().length]));"
+    assert page(body, view, records) == [1, 0]
+    view = json.loads(json.dumps(view))
+    view["sessions"][0]["goals"][0]["status"] = "parked"
+    assert page(body, view, [dict(records[0], parked=None)]) == [0, 1]
+
+
+@needs_node
+def test_a_goal_without_a_record_gets_no_controls_and_is_not_offered_to_them():
+    got = page("console.log(JSON.stringify([allGoalsEff().map((g) => [g.id, g.bare]), goalsOf('standing').concat(goalsOf('directed')).map((g) => g.id)]));", *case("i_a_goal"))
+    assert got == [[["G05", False], ["ab-G07", True]], ["G05"]]
+    assert "button" not in fn_src(SRC, "renderBareGoal")
+
+
+@needs_node
+@pytest.mark.parametrize("name, has, bad", [
+    ("f_a_missing", "not readable (state.json missing)", True), ("f_no_answer", "not readable", True),
+    ("j_", "No Architect ledger here. The goals of each session are in the ledger section.", False),
+    ("k_", "No Architect ledger here. The goals of each session are in the ledger section.", False)])
+def test_without_a_ledger_one_line_says_so_and_no_old_goal_is_shown(name, has, bad):
+    got = page("""const p = new N("p"); p.classList = { toggle(c, on) { p.mark = on; } };
+        const $ = () => p;
+        paintLedgerLine(goalsNow());
+        console.log(JSON.stringify([p.hidden, p.mark, p.textContent, p.find((n) => n.tagName === "a").map((a) => a.href), allGoalsEff(), goalsNow().apart]));""", *case(name))
+    assert has in got[2]
+    assert (got[0], got[1], got[3], got[4], got[5]) == (False, bad, [] if bad else ["#view/sessions/ledgers"], [], [])
+
+
+def test_the_page_never_falls_back_to_its_own_goal_records():
+    body = fn_src(SRC, "renderGoals")
+    assert 'off = !!lg && lg.state !== "ok"' in body and "paintLedgerLine(lg)" in body
+    for i in ("goals-ledger", "goals-check", "list-gn", "n-gn", "sub-gn", "il-check"):
+        assert SRC.count('id="%s"' % i) == 1, i
+
+
+@needs_node
+@pytest.mark.parametrize("check, bad, has", [
+    ({"status": "ok", "result": "ok", "age_s": 7200, "sessions": 5}, False, ["ok, 2 h ago, 5 live sessions"]),
+    ({"status": "ok", "result": "ok", "age_s": 60, "sessions": 1, "pending": ["tm-new"]}, False, ["1 live session.", "New, not judged yet: tm-new."]),
+    ({"status": "failed", "result": "failed", "age_s": 60, "sessions": 2, "findings": [{"session": "tm-a", "problem": "no ledger"}], "findings_total": 3}, True,
+     ["failed, 1 min ago", "3 findings.", "tm-a: no ledger", "and 2 more"]),
+    ({"status": "failed", "age_s": None, "error": "il-check.json is unusable: ValueError"}, True, ["failed", "unusable"]),
+    ({"status": "unknown", "result": "unknown", "age_s": 60, "error": "a tmux server could not be read"}, True, ["unknown", "a tmux server could not be read."]),
+    ({"status": "missed", "result": "ok", "age_s": 30 * 3600}, True, ["missed. The last run was 30 h ago (ok)."]),
+    ({"status": "never", "age_s": None}, True, ["never run."]),
+    (None, True, ["does not report it"])])
+def test_the_page_shows_the_daily_check_with_age_and_findings(check, bad, has):
+    got = node(region("dailyCheck") + "console.log(JSON.stringify(dailyCheckView(%s)));" % json.dumps(check))
+    text = "\n".join([got["line"], *got["items"]])
+    assert got["bad"] is bad
+    assert not [h for h in has if h not in text], text
+
+
+def test_the_daily_check_is_painted_from_the_answer_and_an_answer_that_fails_is_not_ok():
+    block = SRC[SRC.index("BEGIN ilLedgers"):SRC.index("END ilLedgers")]
+    assert "check(dailyCheckView(data.daily_check))" in block
+    assert "x.onerror = x.ontimeout = function () { fail(" in block and "else fail(x.status)" in block
+    assert re.search(r"check\(\{ bad: true, line: \"Daily ledger check: not known", block)
+
+
+@needs_node
+def test_one_session_name_in_two_projects_is_two_ledger_rows():
+    block = SRC[SRC.index("BEGIN ilLedgers"):SRC.index("END ilLedgers")]
+    fns = block[block.index("  function el("):block.index("  function paint(force)")]
+    counts = {k: 0 for k in ("goals", "items_open", "items_answered", "tasks_open", "tasks_running")}
+    rows = [{"session": "tm-x", "project": p, "state_path": p, "error": None, "goals": [], "items": [], "tasks": [], "counts": counts, "age_s": 5}
+            for p in ("/work/alpha", "/work/beta")]
+    got = node(FAKE.replace("function el(", "function fakeEl(") + "const document = { createElement: (t) => new N(t), createTextNode: (t) => Object.assign(new N('#text'), { _t: t }) };"
+               "const open = { 's:/work/alpha:tm-x': true };" + fns +
+               "console.log(JSON.stringify(%s.map((s) => { const d = build(s, true); return [d.open, d.children[0].textContent]; })));" % json.dumps(rows))
+    assert [(o, "alpha" in t, "beta" in t) for o, t in got] == [(True, True, False), (False, False, True)]
+
+
+def test_the_projects_view_says_when_a_tmux_server_could_not_be_read():
+    assert 'data.sources.fleet === "missing"' in SRC
+    assert '(unread ? "A tmux server could not be read, so a live session may be missing here. " : "")' in SRC
