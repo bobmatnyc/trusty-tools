@@ -252,11 +252,10 @@ struct WakeDialogue: View {
 
     private func cancelListening() {
         guard enabled, !muted, !speaking, speech?.activeID == nil else { return }
-        segments = []
-        voiceTurn.hypothesis = WakeUtterance()
+        // #13703: Escape stops listening; the words stay in the box, unsent.
+        keepHeldWords()
+        reset()
         muted = true
-        pendingWakeMessage = nil
-        reset(keep: false)
     }
 
     private func listenNow() {
@@ -321,9 +320,10 @@ struct WakeDialogue: View {
         pendingWakeMessage = nil
     }
 
-    /// Ends the current utterance. Words that were not sent go into the box, except possible speaker echo.
+    /// Ends the current utterance. Words that were not sent go into the box.
+    /// #13703: playback changes `speech.generation`, which drops later results, so `message` predates any echo.
     private func reset(keep: Bool = true) {
-        if keep, !speaking, speech?.activeID == nil, !message.isEmpty {
+        if keep, !message.isEmpty {
             draft = VoiceDelivery.appending(message, to: draft)
         }
         timeout?.cancel()

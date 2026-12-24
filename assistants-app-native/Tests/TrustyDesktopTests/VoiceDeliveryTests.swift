@@ -23,6 +23,22 @@ import XCTest
     var green = false
 }
 
+/// Shows one thread's composer while the gate is open, as `SessionView` does.
+private struct GatedComposer: View {
+    let gate: SessionGate
+    let key: ThreadKey
+    let mic: DesktopDictation
+    var body: some View {
+        if let store = gate.store {
+            DesktopComposer(draft: Binding(get: { store.drafts[key, default: ""] }, set: { store.drafts[key] = $0 }),
+                            pointSize: 16, action: .send(true), accent: .orange, send: { XCTFail("sent") }, stop: {},
+                            dictation: mic).frame(width: 700)
+        } else {
+            Text("Locked")
+        }
+    }
+}
+
 private final class TurnTransport: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var turnStatus = 200
     nonisolated(unsafe) static var turns = 0
@@ -108,6 +124,81 @@ private final class TurnTransport: URLProtocol, @unchecked Sendable {
             // Longer than the pause that ends a turn.
             try await Task.sleep(for: .milliseconds(2200))
             XCTAssertEqual(model.text, "Typed book a table", name)
+        }
+    }
+
+    func testWordsHeardBeforeAReplyPlaysGoInTheBoxAndItsEchoDoesNot() async throws {
+        let model = VoiceBox()
+        @Bindable var bindings = model
+        let mic = SilentDictation()
+        let speech = ReplySpeech()
+        let control = WakeDialogue(enabled: $bindings.enabled, muted: $bindings.muted,
+            wakeOnly: $bindings.standby, acceptingMessage: $bindings.green, parkVoice: {},
+            draft: $bindings.text, available: true, speaking: false, speech: speech,
+            submit: { XCTFail("sent " + $0) }, report: { XCTFail($0) }, microphone: mic)
+        let host = NSHostingView(rootView: control.environment(\.scenePhase, .active))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 60),
+            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        for _ in 0..<100 where mic.deliver == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let heard = try XCTUnwrap(mic.deliver)
+        heard("Hey Trusty book a table", "Hey Trusty book a table", false, nil)
+        speech.toggle("r", text: "The train leaves at six") { _, _ in try await Task.sleep(for: .seconds(10)) }
+        heard("the train leaves at six", nil, true, nil)
+        for _ in 0..<100 where model.text == "Typed" { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(speech.activeID, "r")
+        XCTAssertEqual(model.text, "Typed book a table")
+        speech.stop()
+        heard("leaves at six", nil, true, nil)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(model.text, "Typed book a table")
+    }
+
+    func testLockKeepsUnsentWordsAndFilesForTheSameEnrollmentOnly() async throws {
+        func fixtureSession() -> NativeSession {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.protocolClasses = [TurnTransport.self]
+            return NativeSession(port: 1, signer: .init(), challenge: "lock", process: Process(),
+                                 input: Pipe().fileHandleForWriting, configuration: configuration)
+        }
+        let one = ThreadKey(assistant: "sample", thread: "one")
+        let two = ThreadKey(assistant: "sample", thread: "two")
+        let gate = SessionGate()
+        defer { gate.lock() }
+        gate.start(fixtureSession(), owner: "sample-key")
+        let first = try XCTUnwrap(gate.store)
+        first.drafts = [one: "Typed", two: "Other words"]
+        first.attachments[two] = [DraftAttachment(name: "notes.txt", data: Data([1]))]
+        let mic = SilentDictation()
+        let host = NSHostingView(rootView: GatedComposer(gate: gate, key: one, mic: mic))
+        let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 700, height: 100),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(150))
+        pressMicrophone(mic, in: window)
+        XCTAssertTrue(mic.active)
+        mic.receiveManual("two words", final: false)
+
+        gate.lock()
+        XCTAssertNil(gate.store)
+        for _ in 0..<150 where mic.active { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertFalse(mic.active, "the lock ends dictation")
+
+        gate.start(fixtureSession(), owner: "sample-key")
+        let second = try XCTUnwrap(gate.store)
+        XCTAssertFalse(second === first)
+        XCTAssertEqual(second.drafts, [one: "Typed two words", two: "Other words"])
+        XCTAssertEqual(second.attachments[two]?.map(\.name), ["notes.txt"])
+
+        for owner in ["other-key", nil] as [String?] {
+            gate.lock()
+            gate.start(fixtureSession(), owner: owner)
+            XCTAssertEqual(gate.store?.drafts, [:])
+            XCTAssertEqual(gate.store?.attachments.count, 0)
         }
     }
 

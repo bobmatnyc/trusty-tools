@@ -18,6 +18,16 @@ private final class RefusingTransport: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
+/// A live conversation without a microphone; the words come from the test.
+@MainActor private final class SilentConversation: DesktopDictation {
+    var sessions = 0
+    var deliver: (@MainActor (String?, String?, Bool, String?) -> Void)?
+    override func listenForDialogue(_ update: @escaping @MainActor (String?, String?, Bool, String?) -> Void) async throws {
+        sessions += 1
+        deliver = update
+    }
+}
+
 /// Drives the real `DesktopView` with synthetic threads (#12453).
 @MainActor final class ComposerEditorTests: XCTestCase {
     private let one = ThreadKey(assistant: "sample", thread: "one")
@@ -51,12 +61,13 @@ private final class RefusingTransport: URLProtocol, @unchecked Sendable {
         session.close()
     }
 
-    private func mount(_ appearance: NSAppearance.Name = .aqua, size: CGSize = CGSize(width: 960, height: 650)) async throws {
+    private func mount(_ appearance: NSAppearance.Name = .aqua, size: CGSize = CGSize(width: 960, height: 650),
+                       chat: DesktopView? = nil) async throws {
         window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -12000, y: -12000), size: size),
                           styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: appearance)
-        window.contentView = NSHostingView(rootView: DesktopView(store: store, openSettings: {}))
+        window.contentView = NSHostingView(rootView: (chat ?? DesktopView(store: store, openSettings: {})).environment(\.scenePhase, .active))
         window.orderBack(nil)
         try await settle()
     }
@@ -187,6 +198,23 @@ private final class RefusingTransport: URLProtocol, @unchecked Sendable {
         try await settle()
         XCTAssertEqual(try editor.string, "Keep these words")
         XCTAssertEqual(try editor.selectedRange(), NSRange(location: 5, length: 5))
+    }
+
+    /// #13703: an utterance that waits for a reply to stop is not lost when Settings, Assets or a lock closes the chat.
+    func testClosingTheChatPutsAQueuedUtteranceInItsOwnThreadsBox() async throws {
+        store.drafts[one] = "Typed"
+        store.busy = [one]
+        let mic = SilentConversation()
+        try await mount(chat: DesktopView(store: store, openSettings: {}, makeDialogueMicrophone: { mic }, handsFree: true))
+        for _ in 0..<100 where mic.deliver == nil { try await Task.sleep(for: .milliseconds(20)) }
+        try XCTUnwrap(mic.deliver)("Hey Trusty book a table", "Hey Trusty book a table", false, nil)
+        for _ in 0..<200 where mic.sessions < 2 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(mic.sessions, 2, "the utterance ended and a new one is awaited")
+        XCTAssertEqual(store.drafts[one], "Typed", "the utterance is queued, not in the box yet")
+        window.contentView = nil
+        for _ in 0..<100 where store.drafts[one] == "Typed" { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(store.drafts[one], "Typed book a table")
+        XCTAssertNil(store.drafts[two])
     }
 
     /// Writes images only when `TRUSTY_SNAPSHOT_DIR` names a folder.

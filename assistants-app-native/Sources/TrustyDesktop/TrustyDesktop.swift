@@ -3,11 +3,13 @@ import SwiftUI
 struct DesktopView: View {
     @Bindable var store: ChatStore
     let openSettings: () -> Void
+    /// Each thread's composer owns one; tests supply a silent one.
+    var makeDialogueMicrophone: @MainActor () -> DesktopDictation = { DesktopDictation() }
     @AppStorage("conversationTextStep") private var textStep = 0
     @State private var voiceMuted = false
     @State private var queuedVoice: (key: ThreadKey, text: String)?
     @State private var wakeOnly = false
-    @State private var handsFree = false
+    @State var handsFree = false
     @State private var speech = ReplySpeech()
     @State private var dictatingThread: ThreadKey?
     @State private var editorOpen = false
@@ -111,6 +113,7 @@ struct DesktopView: View {
             submitVoice(queuedVoice.text, in: queuedVoice.key)
         }
         .onChange(of: voiceMuted) { _, muted in if muted { keepQueuedVoice() } }
+        .onDisappear { keepQueuedVoice() } // #13703: Settings, Assets and a lock close this view.
         .tint(accent)
         .frame(minWidth: 770, minHeight: 570)
     }
@@ -239,7 +242,8 @@ struct DesktopView: View {
                                         dictatingThread = nil
                                     }
                                 },
-                                selection: store.draftBox.selection(thread.key), expanded: $editorOpen)
+                                selection: store.draftBox.selection(thread.key), expanded: $editorOpen,
+                                dialogueMicrophone: makeDialogueMicrophone())
                 .id(thread.key)
                 .modifier(DesktopChatColumn(fills: editorOpen)).padding(.bottom, editorOpen ? 0 : 24)
             }.background(Foundry.canvas)

@@ -78,6 +78,22 @@ final class SessionGate {
     var error: String?
     private var context: LAContext?
     private var session: NativeSession?
+    /// #13703: unsent words and files outlive a lock. Memory only.
+    private(set) var draftBox = DraftBox()
+    /// The enrolled public key that `draftBox` belongs to.
+    private var draftOwner: String?
+
+    /// Why: a lock drops the store, but the same enrollment must find its unsent words again (#13703).
+    /// What: starts a store on the held drafts. Another enrollment, or an unknown one, gets an empty box.
+    /// Test: `testLockKeepsUnsentWordsAndFilesForTheSameEnrollmentOnly`.
+    func start(_ session: NativeSession, owner: String?) {
+        if owner == nil || draftOwner != owner {
+            draftBox = DraftBox()
+            draftOwner = owner
+        }
+        self.session = session
+        store = ChatStore(api: ChatAPI(session: session), cache: owner.map { ConversationCache(identity: $0) }, draftBox: draftBox)
+    }
 
     func unlock() async {
         guard !busy, store == nil else { return }
@@ -102,11 +118,10 @@ final class SessionGate {
             guard context === auth else { return }
             let session = try NativeSession.open(context: auth)
             guard context === auth else { session.close(); return }
-            self.session = session
             let enrollment = Bundle.main.url(forResource: "enrollment", withExtension: "json")
                 .flatMap { try? Data(contentsOf: $0) }
                 .flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }
-            store = ChatStore(api: ChatAPI(session: session), cache: enrollment?["publicKey"].map { ConversationCache(identity: $0) })
+            start(session, owner: enrollment?["publicKey"])
         } catch {
             if context === auth { self.error = error.localizedDescription }
         }
@@ -131,11 +146,13 @@ struct SessionView: View {
     private var relaunchBlocker: String? {
         if editingCanvas { return "Close the canvas editor before relaunching." }
         if gate.busy { return "Finish unlocking before relaunching." }
-        if let store = gate.store {
-            if store.creating || !store.busy.isEmpty { return "Wait for active requests to finish before relaunching." }
-            if store.drafts.values.contains(where: { !$0.isEmpty }) || store.attachments.values.contains(where: { !$0.isEmpty }) {
-                return "Send or clear your drafts before relaunching."
-            }
+        if let store = gate.store, store.creating || !store.busy.isEmpty {
+            return "Wait for active requests to finish before relaunching."
+        }
+        // #13703: drafts held behind a lock are also lost by a relaunch.
+        if gate.draftBox.drafts.values.contains(where: { !$0.isEmpty })
+            || gate.draftBox.attachments.values.contains(where: { !$0.isEmpty }) {
+            return "Send or clear your drafts before relaunching."
         }
         return nil
     }

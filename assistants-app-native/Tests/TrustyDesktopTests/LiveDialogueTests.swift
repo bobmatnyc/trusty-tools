@@ -136,7 +136,9 @@ import XCTest
         cancel.send()
         XCTAssertTrue(model.muted)
         XCTAssertNil(mic.deliver)
-        XCTAssertEqual(model.draft, "Existing words")
+        // Long enough for the change to muted to run, which must not add the words again.
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(model.draft, "Existing words add this")
     }
 
     func testResumeMidMessageSubmitsBothHalvesWithoutAnotherWakeWord() async throws {

@@ -2,9 +2,9 @@ import SwiftUI
 
 /// Unsent text and files, by thread.
 ///
-/// Why: the phone drops its `ChatStore` when it locks in the background; unsent words must outlive that.
+/// Why: the phone and the Mac drop their `ChatStore` when they lock; unsent words must outlive that.
 /// What: one in-memory box that a new store can take over. Nothing here is written to disk.
-/// Test: `testDraftsOutliveTheirStore`.
+/// Test: `testDraftsOutliveTheirStore`, `testLockKeepsUnsentWordsAndFilesForTheSameEnrollmentOnly`.
 @MainActor @Observable
 final class DraftBox {
     var drafts: [ThreadKey: String] = [:]
