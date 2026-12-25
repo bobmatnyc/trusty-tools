@@ -118,6 +118,34 @@ fn the_line_stands_above_everything_else() {
     assert_eq!(room_below(None), INJECTION_BYTE_CAP);
 }
 
+/// A very long line leaves room for the memories, and the limit holds.
+#[test]
+fn a_very_long_note_never_empties_the_block() {
+    let one_token = format!("1 shown of 1 that holds {}.", "aB".repeat(4000));
+    let line_of = |n: usize| format!("No memory in this store holds {}. ", "aB".repeat(n / 2));
+    // Two bytes for each character, so the cut meets no boundary by luck.
+    let accents = "\u{e9}".repeat(6000);
+    for note in [
+        one_token,
+        line_of(1024).repeat(8),
+        line_of(128).repeat(8),
+        accents,
+    ] {
+        let search = noted(&note);
+        let rows = [drawer("closes #5290 today", 0.5, &["#5290"])];
+        let line = search_line(&search, HeldBack::default());
+        let block = compose_within(room_below(line.as_deref()), None, &rows, 0, &[], None);
+        assert!(block.contains("closes #5290 today"), "{block}");
+        let held = HeldBack {
+            by_filter: 0,
+            by_size: 1,
+        };
+        let body = with_line(search_line(&search, held).as_deref(), &block);
+        assert!(body.len() <= INJECTION_BYTE_CAP, "{}", body.len());
+        assert!(body.contains("1 of them cut here"), "{body}");
+    }
+}
+
 #[test]
 fn the_floor_keeps_an_exact_match() {
     let rows = vec![

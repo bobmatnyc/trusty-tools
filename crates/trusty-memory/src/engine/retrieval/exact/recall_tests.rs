@@ -6,7 +6,7 @@
 use uuid::Uuid;
 
 use super::number::TRACKER_WORDS;
-use super::report::TextSearchState;
+use super::report::{TextSearchReason, TextSearchState};
 use super::scan::MatchedIn;
 use super::support::{Bed, FAR, counts, ids};
 use crate::engine::palace::Drawer;
@@ -214,4 +214,22 @@ async fn n9_a_replaced_holder_is_counted_and_left_out() {
     request.include_superseded = true;
     let got = ids(&bed.run(&request, Default::default()).await);
     assert_eq!(got[..2], [live, old], "after the live holder");
+}
+
+/// A pasted token of 8 KB costs neither the number beside it nor the note.
+#[tokio::test]
+async fn a_very_long_token_leaves_the_number_beside_it_found() {
+    let mut bed = Bed::new(&format!("#5290 {}", "aB".repeat(4000))).await;
+    let holder = bed.add("closes #5290", FAR).await;
+    let got = bed.ask().await;
+    assert_eq!(ids(&got)[0], holder);
+    let report = got.text_search.as_ref().expect("a report");
+    assert_eq!(report.state, TextSearchState::Partial);
+    assert_eq!(report.reasons, [TextSearchReason::LiteralSkipped]);
+    let note = &report.note;
+    assert!(
+        note.starts_with("1 shown of 1 that holds #5290. Not looked up: aBaB"),
+        "{note}"
+    );
+    assert!(note.len() < 200, "{}", note.len());
 }

@@ -202,6 +202,41 @@ fn a_supplied_entry_can_hold_several_literals() {
     assert_eq!(q.skipped, ["#5298", "#5299"]);
 }
 
+/// A pasted token of 8 KB is not looked up: it is named, shortened, and takes
+/// no place from the number beside it.
+#[test]
+fn a_very_long_token_is_skipped_and_named_in_short() {
+    let long = "aB".repeat(4000);
+    let prompt = format!("{long} and #5290 again");
+    // The hook reads the literals first and supplies them; both ways agree.
+    for q in [
+        Question::parse(&prompt),
+        Question::with_supplied("what about them", &literal_texts(&prompt)),
+        Question::with_supplied("what about them", &[long.clone(), "#5290".into()]),
+    ] {
+        let shown: Vec<_> = q.literals.iter().map(|l| l.shown.as_str()).collect();
+        assert_eq!(shown, ["#5290"]);
+        let [skipped] = q.skipped.as_slice() else {
+            panic!("one skipped token expected: {}", q.skipped.len());
+        };
+        assert!(skipped.starts_with("aBaB") && skipped.ends_with('\u{2026}'));
+        assert!(skipped.len() < 64, "{skipped}");
+    }
+    let words = Question::with_supplied("", &["two words ".repeat(900)]);
+    assert!(
+        words.skipped[0].len() < 64,
+        "an unusable entry is short too"
+    );
+
+    // The limit is 128 bytes.
+    for (len, looked_up) in [(128, 1), (129, 0)] {
+        let name = format!("aB{}", "c".repeat(len - 2));
+        let q = Question::parse(&format!("where is {name} used"));
+        assert_eq!(q.literals.len(), looked_up, "{len}");
+        assert_eq!(q.skipped.len(), 1 - looked_up, "{len}");
+    }
+}
+
 #[test]
 fn overlapping_literals_are_all_found() {
     let q = Question::parse("`tools` tools/bm25.rs bm25.rs");
