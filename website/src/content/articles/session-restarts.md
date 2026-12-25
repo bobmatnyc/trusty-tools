@@ -4,7 +4,7 @@ slug: session-restarts
 summary: "How a session reload works: what is saved first, what a clear wipes, what the session reads to resume, and the one command coming to do it all."
 kind: how-to
 status: ready
-author: Bob
+author: bobmatnyc
 ---
 
 A long session gets slower and vaguer as its context fills. The fix is a reload: save what the session knows, clear the conversation, and resume from the saved record. You can run a reload yourself, and the Architect can send one to a session it watches.

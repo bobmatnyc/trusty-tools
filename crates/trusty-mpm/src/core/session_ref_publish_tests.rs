@@ -380,8 +380,8 @@ fn ref_components_are_sanitized_and_rejected() {
         Some("octocat")
     );
     assert_eq!(
-        sanitize_ref_component("Robert (Masa) Matsuoka").as_deref(),
-        Some("RobertMasaMatsuoka"),
+        sanitize_ref_component("Example (Test) Developer").as_deref(),
+        Some("ExampleTestDeveloper"),
     );
     assert_eq!(
         sanitize_ref_component("tmux-window-230").as_deref(),
