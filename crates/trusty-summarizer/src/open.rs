@@ -39,6 +39,7 @@ use crate::error::{Error, Result};
 use crate::followup::{FollowUp, FollowUpOptions, follow_up};
 use crate::pipeline::{Summarizer, outline_of, settings_fingerprint};
 use crate::record::{ErrorInfo, FileRecord, OutlineEntry};
+use crate::savings::BuildRow;
 use crate::text::{LineIndex, Span};
 use crate::tokens::estimate_tokens;
 
@@ -193,6 +194,22 @@ impl Reader {
         opts: &OpenOptions,
         queue_build: &dyn Fn(&Path) -> io::Result<()>,
     ) -> Result<ReadResult> {
+        self.open_measured(path, opts, queue_build).map(|(r, _)| r)
+    }
+
+    /// [`Reader::open`], plus the model usage when this call built the
+    /// summary, for the savings rows (#13629); `None` on a cache hit.
+    ///
+    /// Errors: those of [`Reader::open`].
+    /// Test: `a_large_read_records_one_read_row_and_one_build_row`,
+    /// `a_cache_hit_records_no_second_build_row`.
+    pub fn open_measured(
+        &self,
+        path: &Path,
+        opts: &OpenOptions,
+        queue_build: &dyn Fn(&Path) -> io::Result<()>,
+    ) -> Result<(ReadResult, Option<BuildRow>)> {
+        let mut built_row = None;
         let start = Instant::now();
         let config = &self.config;
         // #13630: `follow_up` reads the same converted text, so the load is shared.
@@ -262,6 +279,7 @@ impl Reader {
                 let built = self.build(&real);
                 let failure = match built {
                     Ok(FileRecord::Ok(r)) => {
+                        built_row = BuildRow::new(&r); // #13629
                         result.form = Form::Summary;
                         result.summary = Some(r.summary);
                         result.outline = Some(r.outline);
@@ -287,7 +305,7 @@ impl Reader {
             }
         }
         result.elapsed_ms = start.elapsed().as_millis() as u64;
-        Ok(result)
+        Ok((result, built_row))
     }
 
     /// The second evidence lookup for `question` in `path`, avoiding the
@@ -466,6 +484,8 @@ pub fn check_roots(path: &Path, roots: &[PathBuf]) -> Result<PathBuf> {
 /// Why: the build must outlive a chat turn's call and never block it.
 /// What: the child gets the same `--config` and roots, no stdin and no
 /// stdout; stderr is dropped too. Its own `open` clears the queued marker.
+/// `--build-only` (#13629): no agent receives its answer, so it records the
+/// build and no read.
 pub fn spawn_background_build(
     config: Option<&Path>,
     roots: &[PathBuf],
@@ -476,7 +496,7 @@ pub fn spawn_background_build(
     if let Some(c) = config {
         cmd.arg("--config").arg(c);
     }
-    cmd.arg("open");
+    cmd.args(["open", "--build-only"]);
     for r in roots {
         cmd.arg("--root").arg(r);
     }

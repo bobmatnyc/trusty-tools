@@ -23,6 +23,7 @@ use clap::{Parser, Subcommand};
 use trusty_summarizer::cache::Cache;
 use trusty_summarizer::find::{FindOptions, find};
 use trusty_summarizer::output::{RenderOptions, render as render_record};
+use trusty_summarizer::savings::{self, Rows};
 use trusty_summarizer::server::client::{self, WarmError};
 use trusty_summarizer::server::{RuntimeDir, daemon};
 use trusty_summarizer::trial::{self, Category, MissEntry};
@@ -66,8 +67,19 @@ enum Command {
         /// one background build (for a chat turn).
         #[arg(long)]
         cached_only: bool,
+        // #13629: a background build is no agent's read.
+        /// The answer goes to no reader: record the summary build only.
+        #[arg(long, hide = true)]
+        build_only: bool,
         /// The document.
         file: PathBuf,
+    },
+    // #13629: the detached recorder `open` starts; see `savings`.
+    /// Hand one `open` call's savings rows (JSON) to `tm savings record`.
+    #[command(name = savings::RECORD_COMMAND, hide = true)]
+    RecordSavings {
+        /// The rows.
+        rows: String,
     },
     /// Summarize files and directories (recursive); one JSON line per file.
     Summarize {
@@ -248,6 +260,11 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
+    // #13629: before the config, which the recorder does not use.
+    if let Command::RecordSavings { rows } = &cli.command {
+        serde_json::from_str::<Rows>(rows)?.record();
+        return Ok(ExitCode::SUCCESS);
+    }
     let mut config = match Config::load(cli.config.as_deref()) {
         Ok((config, _source)) => config,
         // A miss is still worth recording under a broken config.
@@ -258,6 +275,7 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
         Err(e) => return Err(e.into()),
     };
     match cli.command {
+        Command::RecordSavings { .. } => Ok(ExitCode::SUCCESS),
         Command::Summarize {
             paths,
             no_references,
@@ -435,6 +453,7 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
         Command::Open {
             roots,
             cached_only,
+            build_only,
             file,
         } => {
             use trusty_summarizer::open::{OpenOptions, Reader, spawn_background_build};
@@ -447,24 +466,34 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 spawn_background_build(cli.config.as_deref(), &opts.roots, real)
             };
             let mut entry = UsageEntry::new("open", &cwd, &file);
-            let (line, code) = match reader.open(&file, &opts, &queue) {
-                Ok(r) => {
+            let (line, code, measured) = match reader.open_measured(&file, &opts, &queue) {
+                Ok((r, build)) => {
                     entry.hash = r.hash.clone();
                     entry.format = r.format.clone();
                     entry.tokens_est = r.tokens_est;
-                    (serde_json::to_value(&r)?, ExitCode::SUCCESS)
+                    (
+                        serde_json::to_value(&r)?,
+                        ExitCode::SUCCESS,
+                        Some((r, build)),
+                    )
                 }
                 Err(e) => {
                     entry.outcome = e.kind().to_string();
                     let error = trusty_summarizer::record::ErrorInfo::from(&e);
                     let v = serde_json::json!({"path": file.display().to_string(), "error": error});
-                    (v, ExitCode::from(2))
+                    (v, ExitCode::from(2), None)
                 }
             };
             usage::record(&[entry]);
             let mut out = io::stdout().lock();
             let text = line.to_string() + "\n";
-            match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+            let written = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+            // #13629: after the answer is out; it never waits and never fails.
+            if let Some((result, build)) = measured {
+                let received = written.is_ok() && !build_only;
+                savings::emit_open(build, received.then_some((&result, text.as_str())));
+            }
+            match written {
                 Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(e.into()),
                 _ => Ok(code),
             }

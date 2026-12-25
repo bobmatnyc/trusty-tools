@@ -225,6 +225,26 @@ same. A usage-log write that fails prints
 `trusty-summarizer: warning: usage not recorded: ...` on stderr and does not
 change the command's output or exit status: a broken log never stops a read.
 
+### Savings rows
+
+`open` reports what it saved to `tm savings record` (trusty-mpm), when an
+executable `tm` is on `PATH` and `CLAUDE_CODE_SESSION_ID` names the calling
+session (#13629). Without either, it records nothing and works the same.
+
+- One `read` row per answer: the document's estimated tokens against the
+  tokens returned. Full text counts as zero saved; every other form counts
+  the whole printed JSON. A refused or failed read records nothing.
+- One `build` row when the call made a summary: the model's own token counts
+  and cost. A cache hit sends none. A build whose tokens or cost the endpoint
+  does not report is not sent.
+- The rows hold numbers, the session id, a random read id and the document's
+  content hash; never a path, title or text.
+- `open` answers first, then starts a detached recorder and exits without
+  waiting. The recorder kills a `tm` that runs longer than 5 seconds. Each
+  row `tm` did not take is one line (`ts`, `row`, `reason`, `tool_version`)
+  in `savings-failures.jsonl` beside the usage log.
+- `read`, `find` and `summarize` record nothing.
+
 ### Read hook for Claude Code
 
 `hooks/route-documents` (in this crate's directory) is a `PreToolUse` hook for the `Read` tool. It
