@@ -29,7 +29,7 @@ const NWS_ALERTS_URL: &str = "https://api.weather.gov/alerts/active";
 const NWS_USER_AGENT: &str = "trusty-agents-izzie (https://github.com/bobmatnyc/trusty-tools)";
 
 /// Default location when the caller supplies neither a place nor coordinates:
-/// Masa's home base per the `izzie-weather` skill.
+/// the owner's home base per the `izzie-weather` skill.
 const DEFAULT_PLACE: &str = "Hastings-on-Hudson, NY";
 const DEFAULT_LAT: f64 = 41.0053;
 const DEFAULT_LON: f64 = -73.8779;

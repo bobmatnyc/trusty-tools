@@ -95,7 +95,7 @@ struct PairedDevicesView: View {
                         ForEach(devices) { device in
                             row(device) {
                                 if let workspace = device.workspace {
-                                    Toggle("Workspace files", isOn: Binding(
+                                    Toggle("Read and edit workspace files", isOn: Binding(
                                         get: { workspace },
                                         set: { enabled in
                                             operate { _ = try await api.pairingRequest("workspace", id: device.id, enabled: enabled) }

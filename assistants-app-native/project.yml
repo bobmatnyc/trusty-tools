@@ -12,6 +12,7 @@ targets:
       - Sources/TrustyDesktop/TranscriptScroll.swift
       - Sources/TrustyDesktop/Foundry.swift
       - Sources/TrustyDesktop/TurnActivity.swift
+      - Sources/TrustyDesktop/StepTable.swift
       - Sources/TrustyDesktop/ChatAPI.swift
       - Sources/TrustyDesktop/ConversationCache.swift
       - Sources/TrustyDesktop/LocalIdentifiers.swift

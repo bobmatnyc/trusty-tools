@@ -149,13 +149,14 @@ struct PhoneChat: View {
                         ConversationLoadingView(directory: false)
                     }
                     ForEach(messages) { message in
+                        if store.isStreaming(message, in: key) { LiveActivityRow(store: store, key: key) } // #14098: above the reply text
                         PhoneMessage(store: store, threadKey: key, message: message, streaming: store.isStreaming(message, in: key), canBranch: !store.busy.contains(key) && !store.creating) {
                             guard let turn = message.replyTurnID else { return }
                             editing = false
                             Task { await store.create(key.assistant, branch: (key.thread, turn)) }
                         }
                     }
-                    LiveActivityRow(store: store, key: key)
+                    if LiveActivityRow.atEnd(messages, store: store, key: key) { LiveActivityRow(store: store, key: key) }
                     if let problem = store.errors[key] { warning(problem) { await store.load(key) } }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }

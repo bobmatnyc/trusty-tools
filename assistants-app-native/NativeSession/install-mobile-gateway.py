@@ -23,6 +23,9 @@ AGENT = Path.home() / "Library/LaunchAgents" / (LABEL + ".plist")
 PORT = 47620
 PROXY = f"http://127.0.0.1:{PORT}"
 PYTHON = "/opt/homebrew/bin/python3"
+# Every module mobile_gateway.py imports from this folder; test_install_modules.py checks the list.
+MODULES = ("access_log.py", "gateway.py", "marin_speech.py", "mobile_gateway.py", "mobile_sessions.py",
+           "phone_reads.py")
 
 
 def run(*args):
@@ -42,8 +45,7 @@ def main():
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     RUNTIME.mkdir(mode=0o700, exist_ok=True)
     resources = ROOT / "Trusty Assistants.app/Contents/Resources"
-    files = {name: ROOT / "NativeSession" / name for name in
-             ("gateway.py", "marin_speech.py", "mobile_gateway.py", "mobile_sessions.py")}
+    files = {name: ROOT / "NativeSession" / name for name in MODULES}
     files.update({"approve.swift": ROOT / "iPhone/Tools/approve.swift",
                   "enrollment.json": resources / "enrollment.json"})
     with tempfile.TemporaryDirectory(dir=STATE) as tmp:

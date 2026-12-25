@@ -36,6 +36,12 @@ pub enum AskError {
     #[error("the question is empty")]
     EmptyQuestion,
 
+    /// #14330: an attached file was refused; the model was not asked. The
+    /// message is fixed text plus the cut file name, never a path, so the
+    /// console may show it.
+    #[error("{0}")]
+    Attachment(String),
+
     /// `instructions.md` is missing, unreadable, too large, not UTF-8 or
     /// empty. The ask never runs without instructions.
     #[error("cannot read the instance's instructions: {0}")]

@@ -1,0 +1,61 @@
+"""The installer stages every module the phone gateway imports (#14306).
+
+What: loads install-mobile-gateway.py as a module, which only defines its
+constants and functions; ``main`` performs a real install and is never called.
+Run: ``python3 -B -m unittest -v test_install_modules`` from this directory.
+"""
+
+import ast
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = Path(__file__).resolve().parent
+PROBE = """
+import json, sys
+import mobile_gateway
+print(json.dumps({name: module.__file__ for name, module in sys.modules.items() if name in sys.argv[1:]}))
+"""
+
+
+def staged():
+    spec = importlib.util.spec_from_file_location("install_mobile_gateway", HERE / "install-mobile-gateway.py")
+    installer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(installer)
+    return installer.MODULES
+
+
+class StagedModules(unittest.TestCase):
+    def test_the_staged_list_alone_imports_the_gateway(self):
+        modules = staged()
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp).resolve()
+            for name in modules:
+                shutil.copyfile(HERE / name, folder / name)
+            # -c puts the working folder first on sys.path; installed packages follow, this folder does not.
+            packages = os.pathsep.join(p for p in sys.path if p and Path(p).resolve() != HERE)
+            result = subprocess.run([sys.executable, "-B", "-c", PROBE, *(Path(name).stem for name in modules)],
+                                    cwd=folder, env={**os.environ, "HOME": temp, "PYTHONPATH": packages},
+                                    capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), {Path(name).stem: str(folder / name) for name in modules})
+
+    def test_every_local_import_is_staged_even_inside_a_function(self):
+        modules = staged()
+        for name in modules:
+            for node in ast.walk(ast.parse((HERE / name).read_text())):
+                found = ([alias.name for alias in node.names] if isinstance(node, ast.Import)
+                         else [node.module] if isinstance(node, ast.ImportFrom) and node.module else [])
+                for module in found:
+                    if (HERE / f"{module}.py").is_file():
+                        self.assertIn(f"{module}.py", modules, f"{name} imports {module}")
+
+
+if __name__ == "__main__":
+    unittest.main()

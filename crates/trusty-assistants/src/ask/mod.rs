@@ -80,10 +80,18 @@ pub mod archive_eligibility;
 // #13783: one agenda over calendar, due tasks and plan runs; reads only.
 pub mod agenda;
 pub mod agenda_tool;
+// #14036: the agenda's time zone and the source it came from.
+pub mod agenda_zone;
 // #12841: no unbacked "I created" and no link into the OKG's `sources/`.
 pub mod artifact_claims;
 // #12453 M48: timing spans for cold-start measurement.
 pub mod ask_timing;
+// #14330: the files on a chat message: checks, and the request that carries them.
+pub mod attachments_input;
+mod attachments_llm;
+mod attachments_notes;
+mod attachments_writes;
+mod file_claims;
 // #13773: deterministic free slots with buffers; reads only.
 pub mod availability;
 // #13773: the free-slot read as a tool, registered with no `[grants]` row.
@@ -186,6 +194,8 @@ pub mod tools;
 pub mod turn_log;
 // #12832: split out to keep this file under the SLOC cap.
 mod turn_settle;
+// #14330: split out to keep this file under the SLOC cap.
+mod turn_scope;
 pub mod workspace_edit;
 // #12921: `own_tasks` and `own_calendar` only where the instance grants them.
 pub mod write_grants;
@@ -237,6 +247,8 @@ pub use tools::{
     serves_read_only_tools,
 };
 pub use turn_log::{LoadedLog, Recovery, TURN_LOG_FILE, TurnLog, TurnRecord, replay_window};
+use turn_scope::project_root_of;
+pub(crate) use turn_scope::turn_for;
 use turn_settle::{assistant_rounds, final_message};
 // #13178: `ask_log_line` moved beside `timeout_log_line` for the SLOC cap.
 pub use turn_settle::{ask_log_line, timeout_log_line};
@@ -301,6 +313,8 @@ pub struct AskEngine {
     open_turns: threads::OpenTurns,
     /// #12832 Dc4: the UI thread whose file store `save_markdown` writes to.
     files_session: Option<FilesSession>,
+    /// #14330: the uploads of `files_session` this ask carries.
+    attachments: Vec<attachments_input::AttachmentName>,
     /// #12453: the entry point the ask came through; `None` is no owner
     /// channel, so its turns can neither propose nor grant.
     origin: Option<AskOrigin>,
@@ -328,6 +342,7 @@ impl AskEngine {
             reply_feedback: Vec::new(),
             open_turns: threads::OpenTurns::Refuse,
             files_session: None,
+            attachments: Vec::new(),
             origin: None,
             client_surface: None,
             account_binding: None,
@@ -547,7 +562,9 @@ impl AskEngine {
         check_thread_key(self.thread_key.as_deref(), self.thread.is_some())?;
         // #13350: an owner's `decline <key>` reply is recorded; no model runs.
         if let Some(r) = crate::handoff::decline_reply(&self.home, self.origin, question).await {
-            return r.map(|answer| (answer, Vec::new(), Vec::new()));
+            // #14330: no model ran, so no attached file was read.
+            let files = !self.attachments.is_empty();
+            return r.map(|answer| (attachments_input::unread(answer, files), vec![], vec![]));
         }
         let instructions = self
             .home
@@ -559,6 +576,8 @@ impl AskEngine {
             .map(|c| c.ask)
             .unwrap_or_default()
             .resolve_for(&self.home.config_path(), self.kind)?;
+        // #14330: every attached file is checked before anything else runs.
+        let attached = self.load_attachments(&limits.model).await?;
         // #12453: one line per ask naming the model; never the question.
         tracing::info!("{}", ask_log_line(self.home.id(), self.kind, &limits.model));
         // #12453 M48: every timing phase is measured from the line above.
@@ -587,6 +606,8 @@ impl AskEngine {
         // #11650: `load` moves a corrupt last line aside (and warns) instead of
         // refusing every later ask; mid-file corruption is still an error.
         let mut turns = log.load()?.turns;
+        // #14330: the files earlier turns had; without them the ask still runs.
+        attachments_notes::fill(&log, &mut turns);
         // #12453: a keyed ask replays and recalls only its own thread's turns.
         if let Some(key) = self.thread_key.as_deref() {
             turns.retain(|t| t.thread_key.as_deref() == Some(key));
@@ -650,6 +671,7 @@ impl AskEngine {
             limits,
             cancel,
             &clock,
+            attached.as_ref(),
         );
         let (answer, turn) = owner_turns::in_turn(ask_turn, run).await?;
         // #13419: the settle chain, moved out for the SLOC cap; each is a step.
@@ -658,8 +680,12 @@ impl AskEngine {
         let (answer, slack) = self
             .settle_plain(&answer, &turn, question, state, &instructions, pending_turn)
             .await?;
+        // #14330: last, so an answer made without the model says so.
+        let answer = attachments_input::settled(answer, attached.as_deref());
+        let answer = attachments_writes::with_notice(answer, attached.as_deref());
         // #13309: a turn whose call failed or whose reply was qualified is not logged.
-        let logged = self.log_plain_turn(&log, question, &answer, asked_at, &turn, slack);
+        let notes = attached.map_or_else(Vec::new, |a| a.notes.clone());
+        let logged = self.log_plain_turn(&log, question, &answer, asked_at, &turn, slack, notes);
         step_timing::timed("log_plain_turn", logged).await?;
         // #13525: after every settle step, so the drafts are the reply's own text.
         Ok(turn_settle::answered(answer, &turn.calls))
@@ -697,6 +723,7 @@ impl AskEngine {
         limits: AskLimits,
         cancel: Arc<AtomicBool>,
         clock: &Arc<ask_timing::AskClock>,
+        attached: Option<&Arc<attachments_input::Attached>>,
     ) -> Result<(String, live_state::Turn), AskError> {
         // #12453: the home, not only its OKG, so `propose_handoff` is bound to it.
         // #12655: the set is loaded once per engine group, never per ask.
@@ -720,6 +747,8 @@ impl AskEngine {
         let slack_offered = store_claims::slack_offered(&tools.registry);
         // #13322: fenced outside the call log, so recorded call text stays raw.
         let registry = tool_fence::fenced(live_state::logged_into(tools.registry, calls.clone()));
+        // #14330: outermost, so a withheld write is no call of the turn.
+        let registry = attachments_writes::withheld(registry, &self.home, attached);
         // See #12453: `/code` and `/code-status` answer without the model.
         if let Some(done) =
             code_command::turn(self, question, &registry, &calls, slack_offered).await
@@ -729,6 +758,8 @@ impl AskEngine {
         let mut transcript = turn_log::replay(&system, window, question);
         // #12453 M1.4: a `lemonade/` model answers through its own address.
         let llm = self.llm_for(&limits)?;
+        // #14330: the files go on the request only, never into the transcript.
+        let llm = attachments_llm::wrap(llm, attached, question);
         // One ledger per assistant. A window key is the chat UI's thread ID.
         let thread = match &self.thread {
             Some(t) => threads::thread_id(t.origin, &t.key),
@@ -765,6 +796,7 @@ impl AskEngine {
                         engine_read: Some(tool.clone()),
                         calls: calls.snapshot(),
                         slack_offered,
+                        file: None,
                     };
                     return Ok((live_state::failed_reply(&tool), turn));
                 }
@@ -828,12 +860,13 @@ impl AskEngine {
         let summary = output.summary.is_some();
         let content = final_message(&transcript, text_mark, &output.content, summary);
         let answer = self
-            .checked_answer(content.trim(), question, window, &lookup, &calls)
+            .checked_answer(content.trim(), question, window, &lookup, &calls, attached)
             .await?;
         let turn = live_state::Turn {
             engine_read,
             calls,
             slack_offered,
+            file: attached.and_then(|a| a.read()),
         };
         Ok((answer, turn))
     }
@@ -843,50 +876,4 @@ impl AskEngine {
         let config = read_home_config(&self.home).map_err(AskError::Config)?;
         Ok(project_root_of(&self.home, config.as_ref()))
     }
-}
-
-/// The chat turn an ask's tools run in (#12453).
-///
-/// What: a plain ask is [`owner_turns::plain_thread_id`] of its window key
-/// with `question` as the owner's current message, which `ask-turns.jsonl`
-/// holds only after the answer. A thread ask is its `thr_<16 hex>` id with no
-/// extra message: the open turn is already in the thread file. The only maker
-/// of an engine turn, the one kind the gate accepts. An `origin` that is not
-/// an owner channel ([`AskOrigin::is_owner_channel`]) marks the turn
-/// [`owner_turns::AskTurn::off_owner_channel`], which the gate refuses.
-/// Test: `approval::tests::the_engine_turn_reaches_a_tool_and_falls_back_outside_it`,
-/// `approval::tests::a_turn_off_the_owner_channel_can_neither_propose_nor_grant`.
-pub(crate) fn turn_for(
-    instance: &crate::assistants::AssistantInstanceId,
-    thread: Option<&ThreadRef>,
-    key: Option<&str>,
-    question: &str,
-    origin: Option<AskOrigin>,
-) -> owner_turns::AskTurn {
-    let turn = match thread {
-        Some(t) => owner_turns::AskTurn::engine(threads::thread_id(t.origin, &t.key), None),
-        None => owner_turns::AskTurn::engine(
-            owner_turns::plain_thread_id(instance, key),
-            Some(question.to_string()),
-        ),
-    };
-    // #12453 control 5: kept for the audit line only.
-    let turn = turn.with_origin(origin);
-    // #12453: an ask from the MCP surface, a non-owner console ask or an older client is not the owner's.
-    if AskOrigin::is_owner_channel(origin) {
-        turn
-    } else {
-        turn.off_owner_channel()
-    }
-}
-
-/// The project root for MCP resolution: `config.toml`'s `project_dir`, else
-/// the home itself.
-fn project_root_of(
-    home: &AssistantHome,
-    config: Option<&crate::assistants::AssistantHomeConfig>,
-) -> PathBuf {
-    config
-        .and_then(|c| c.project_dir.clone())
-        .unwrap_or_else(|| home.path().to_path_buf())
 }

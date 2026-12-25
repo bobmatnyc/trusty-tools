@@ -25,6 +25,20 @@ From the project directory, run the following after building the enrolled Mac ap
 
 The installer registers the mobile gateway as a per-user LaunchAgent. Tailscale Funnel on port 8443 forwards to the mobile gateway on loopback port 47620. The regular TA chat backend stays on its existing route. To disable public mobile access, run `tailscale funnel --https=8443 off` on the Mac. The enrollment database lives under `~/Library/Application Support/Trusty Mobile Gateway`.
 
+The gateway adds the owner token from `owner-token` in that folder to each signed phone write it forwards to the chat service. Without a usable token file (owned by you, mode 0600, not a symlink) it answers 503 and forwards nothing.
+
+A paired device can read three settings in its signed session. It cannot change them; changes are made on the Mac.
+
+| Request | Fields in the answer |
+| --- | --- |
+| `POST /api/usage` with the body `{"zone": "<IANA time zone>"}` | `zone`, `assistants`, `missing`, `excluded`, `unmetered`, `rows` (`day`, `assistant`, `thread`, `title`, `requests`, `tokens`, `nanos`, `unpriced`) |
+| `GET /api/console/assistants/settings/profile` | `name`, `email`, `timezone`, `location`, `preferred_model`, `created_at` |
+| `GET /api/console/assistants/{id}/sign-ins` | `instance`, `accounts` (`provider`, `identity`, `state`, `cause`) |
+
+These paths are exact, and every other method and configuration path is refused. A request must use the gateway's own address and carry no `Origin`. A failed read answers `{"error", "kind"}` with fixed text: 503 `unavailable`, or 404 `not_found` when the setting does not exist. The rules are in `NativeSession/phone_reads.py`.
+
+It writes one redacted line per request to `~/Library/Logs/Trusty Mobile Gateway/access.jsonl`. Client addresses are shortened to their /24 (IPv4) or /48 (IPv6) network. `NativeSession/mobile_gateway.py log --since 24h` prints the entries as a table.
+
 ## Local simulator pairing
 
 Open `Trusty.xcodeproj` in Xcode, select the **Trusty** scheme and an iPhone simulator, and run. The app reads its default assistant and threads from the local TA chat service. The Mac prototype must already be enrolled for Touch ID and the service must be listening on 127.0.0.1:47617.
@@ -39,7 +53,7 @@ Approve the Touch ID prompt on the Mac. Leave the pairing command running during
 
 The iPhone holds the session private key in memory. The Mac signs a grant for its public key after Touch ID. The verifier then checks the signature on each chat request. The pairing helper exchanges public data through the simulator app container.
 
-The growing composer keeps a draft per thread. Send changes the composer arrow to a stop square. The surrounding clock sweeps once per minute and shows elapsed time. The status beside it follows the submit receipt, stream connection, and any progress or tool events the server provides. Reply chunks appear as they arrive. The console ask currently supplies its final answer in one chunk. Text in the transcript is selectable.
+The growing composer keeps a draft per thread. Send changes the composer arrow to a stop square. The surrounding clock sweeps once per minute and shows elapsed time. One line under the prompt shows the turn's steps, from the server's model and tool events only; the words and icons are in `StepTable.swift`. It goes when the turn ends, and the reply keeps its "Worked for" list. Reply chunks appear as they arrive. The console ask currently supplies its final answer in one chunk. Text in the transcript is selectable.
 
 To regenerate the Xcode project after changing its structure, run `xcodegen generate` from the project directory.
 

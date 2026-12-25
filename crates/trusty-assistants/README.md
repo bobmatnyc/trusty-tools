@@ -199,6 +199,11 @@ another daemon holds is retried until that daemon exits. While the Runner waits
 to retry an instance, `ta ask` can still start that instance's own daemon on
 demand, which then holds the socket until it exits idle.
 
+A reinstall of this file or of the plan runner's (`ta plan install-agent`)
+keeps the environment variables you added to it and prints their names. An
+existing file it cannot read or parse, or a symbolic link, stops the install
+and is left as it is.
+
 An instance whose serve ends within 60 s of its bind keeps backing off; only a
 serve that lasted 60 s resets the delay. A stop does not wait for an MCP start.
 launchd discards the Runner's stderr, so a startup failure or a panic is also

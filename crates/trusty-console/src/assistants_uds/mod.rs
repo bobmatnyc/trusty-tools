@@ -28,6 +28,8 @@
 //! (the routes through the real router).
 
 pub mod ask;
+// #14330: the ask route's body checks, split out for the SLOC cap.
+mod ask_body;
 // #14098: the opt-in live step stream of the ask route.
 pub mod ask_progress;
 pub mod ask_route;
@@ -50,13 +52,16 @@ pub mod scheduled;
 // #13414: the startup report on the ask-socket directory.
 pub(crate) mod socket_dir_report;
 pub mod turns;
-// #13133: the same-origin guard and the plan-write owner guard.
+// #13133, #14320: the same-origin guard and the owner guards.
 pub(crate) mod write_guard;
 
 #[cfg(all(test, unix))]
 mod ask_progress_tests;
 #[cfg(test)]
 mod ask_tests;
+// #14320: the owner rule on every configuration and history route.
+#[cfg(all(test, unix))]
+mod config_access_tests;
 #[cfg(all(test, unix))]
 mod gate_tests;
 #[cfg(all(test, unix))]
@@ -119,6 +124,22 @@ pub const FILES_PROTOCOL_VERSION: u32 = 4;
 /// Test: `tests::the_mirrored_constants_match_the_source`,
 /// `ask_tests::an_owner_request_is_sent_at_protocol_5`.
 pub const OWNER_PROTOCOL_VERSION: u32 = 5;
+
+/// The version a request naming files is sent at
+/// (`ask/daemon/mod.rs` `ATTACHMENTS_PROTOCOL_VERSION`, #14330). A daemon
+/// without them refuses it instead of answering as if there were no files.
+/// Test: `tests::the_attachment_contract_matches_the_source`.
+pub const ATTACHMENTS_PROTOCOL_VERSION: u32 = 7;
+
+/// [`ATTACHMENTS_PROTOCOL_VERSION`] with files, else no floor.
+/// Test: `ask_forwards_attachments_at_protocol_7` (`tests/assistants_ask.rs`).
+pub fn attachments_protocol(attachments: &[String]) -> u32 {
+    if attachments.is_empty() {
+        MIN_PROTOCOL_VERSION
+    } else {
+        ATTACHMENTS_PROTOCOL_VERSION
+    }
+}
 
 /// The version the console sends a request at: [`FILES_PROTOCOL_VERSION`]
 /// with a files session, else [`request_protocol`] of no kind.
@@ -354,6 +375,13 @@ pub struct AskRequest {
     /// `ask_progress_tests::the_exchange_hands_step_lines_to_the_sink_then_reads_the_reply`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<bool>,
+    /// #14330: the message's files, as upload names in the uploads directory
+    /// of `files_session`, already checked by the route. Empty is omitted
+    /// from the wire, so every other ask keeps its bytes.
+    /// Test: `tests::the_attachment_contract_matches_the_source`,
+    /// `tests::a_request_without_a_usage_log_keeps_the_old_wire_shape`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<String>,
 }
 
 /// The daemon's one reply on a connection.
@@ -438,6 +466,9 @@ pub enum ReplyErrorKind {
     ProtocolMismatch,
     /// The request was not a valid [`AskRequest`].
     BadRequest,
+    /// #14330: an attached file was refused; the message is fixed text naming
+    /// the file, and the route returns it.
+    Attachment,
     /// The ask itself failed.
     Ask,
 }
