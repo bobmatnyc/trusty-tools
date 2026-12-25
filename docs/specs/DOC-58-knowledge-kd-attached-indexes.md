@@ -9,7 +9,7 @@ spec_refs:
 
 **Status:** Draft
 **Subsystem:** trusty-agents — agent configuration model (Knowledge section, DOC-57 §4); `tools.search_indexes` config surface; trusty-search — index attachment
-**Owner:** Engineering (trusty-agents) / Bob Matsuoka
+**Owner:** Engineering (trusty-agents) / owner
 **Last-updated:** 2026-09-11
 **Spec ID:** `SPEC-KDIDX-01~draft` … `SPEC-KDIDX-06~draft` (DOC-58)
 **Epic:** #4007 (Two-tier knowledge architecture: curated OKG stores vs arbitrary attached search indexes)

@@ -1478,7 +1478,7 @@ fn dotted_capitalised_filenames_are_not_flagged() {
             "Agents.app.bak-20260729-000028.zip",
         ),
         ("milestone label", "Milestone-1.3.5-Release-Candidate"),
-        ("person-dated note", "Bob.Matsuoka-20260804-notes.md"),
+        ("person-dated note", "Example.Developer-20260804-notes.md"),
         // Underscore is an identifier delimiter too (#4739): these were false
         // positives on origin/main for the same reason, one delimiter over.
         ("snake_case capitalised", "Trusty_Agents_20260804"),

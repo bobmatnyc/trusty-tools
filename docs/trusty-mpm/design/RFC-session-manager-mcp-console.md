@@ -5,7 +5,7 @@
 **Accepted:** 2026-06-15 (all open questions resolved by owner sign-off — see §6)  
 **Issues:** [#1221] (MCP service), [#1222] (console front door), [#1220] (config convention)  
 **Related:** [#1104] (console architecture), [#1206] (24/7 supervisor), [#1218], [#1219]  
-**Author:** Bob Matsuoka
+**Author:** bobmatnyc
 
 ---
 
