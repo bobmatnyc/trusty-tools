@@ -6,6 +6,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [0.71.5] — 2026-12-25
+
+### Fixed
+
+- Claude cost estimates use the published price of each model version instead of one old price per family. `inference::pricing` returns `None` for a Claude version that is not listed, and for Haiku 5.5, whose price depends on the prompt size of each request. New: `inference::pricing_for_prompt` prices one request of known prompt size, and `inference::cache_write_1h_rate` gives the 1-hour cache-write price (refs [#13818](https://github.com/bobmatnyc/trusty-tools/issues/13818))
+
+### Changed
+
+- `.env.local`, in a project and in `$HOME`, no longer sets a fixed list of variables: those that configure other programs (`GIT_*`, `LD_*`, `DYLD_*`, `PATH`, `HOME`, `SHELL`, `EDITOR`, `PAGER`, and `GH_FORCE_TTY`, the terminal setting of gh), and those that name a program, a library or the folder our tools read such a choice from (`*_BIN`, `*_CMD`, `*_PYTHON`, `CARGO_*`, `PYTHON*`, `UV_*`, `TRUSTY_DATA_DIR`, `TRUSTY_MPM_ROOT`, `CLAUDE_CONFIG_DIR`, `AWS_CONFIG_FILE`, `GH_CONFIG_DIR`, `GH_PATH`, `CLOUDSDK_CONFIG` and `CLOUDSDK_PYTHON_ARGS` among them); `is_child_setting` in `credentials/dotenv.rs` holds the whole list
+- keys, tokens, model names, proxies and every other setting load as before, `GH_TOKEN`, `GH_HOST` and `GH_REPO` included; a skipped variable now belongs in the shell or the service definition
+- a skipped name is logged as a warning, without its value, when the program has started its log before it reads the file; a program that reads the file earlier skips the name without a message
+- git calls ignore a bare repository that is found only by its directory
+
 ## [0.71.3] — 2026-12-22
 
 ### Added

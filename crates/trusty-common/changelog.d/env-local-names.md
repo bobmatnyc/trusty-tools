@@ -1,5 +1,0 @@
-Changed
-
-- `.env.local`, in a project and in `$HOME`, no longer sets a fixed list of variables: those that configure other programs (`GIT_*`, `LD_*`, `DYLD_*`, `PATH`, `HOME`, `SHELL`, `EDITOR`, `PAGER`, and `GH_FORCE_TTY`, the terminal setting of gh), and those that name a program, a library or the folder our tools read such a choice from (`*_BIN`, `*_CMD`, `*_PYTHON`, `CARGO_*`, `PYTHON*`, `UV_*`, `TRUSTY_DATA_DIR`, `TRUSTY_MPM_ROOT`, `CLAUDE_CONFIG_DIR`, `AWS_CONFIG_FILE`, `GH_CONFIG_DIR`, `GH_PATH`, `CLOUDSDK_CONFIG` and `CLOUDSDK_PYTHON_ARGS` among them); `is_child_setting` in `credentials/dotenv.rs` holds the whole list
-- keys, tokens, model names, proxies and every other setting load as before, `GH_TOKEN`, `GH_HOST` and `GH_REPO` included; a skipped variable now belongs in the shell or the service definition
-- a skipped name is logged as a warning, without its value, when the program has started its log before it reads the file; a program that reads the file earlier skips the name without a message

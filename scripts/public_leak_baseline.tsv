@@ -3,7 +3,7 @@
 # ARCH_ID rows for tests/fixtures/ledger_steps_dash/{gen.py,golden.json} and tests/ledger_dash_cycle.rs
 # (trusty-architect, #12301): the ar-T24 and ar-T99 ids are synthetic test task ids. The pinned
 # task regex needs the ar- prefix, and that prefixed path is the behaviour under test.
-# HOSTNAME rows raised for 2.0.2 in trusty-common changelog.d/env-local-names.md, src/credentials/dotenv.rs
+# HOSTNAME rows raised for 2.0.2 in trusty-common CHANGELOG.md, src/credentials/dotenv.rs
 # and trusty-mpm src/core/old_layout.rs: each new hit is the file name `.env.local` in prose, not a host.
 # EMAIL rows raised for 2.0.2 in trusty-mpm pm_guard_bash/tmux_kill_server_tests.rs and
 # pm_guard_min/rules_tests.rs: each new hit is the git@github.com SSH remote form, not an address.
@@ -267,12 +267,11 @@ crates/trusty-code/src/tui_client/splash.rs	OPERATOR_PATH	1
 crates/trusty-code/src/workstreams/store.rs	RULING_DATED	1
 crates/trusty-common/CHANGELOG.md	BRIEF_PATH	3
 crates/trusty-common/CHANGELOG.md	EMAIL	3
-crates/trusty-common/CHANGELOG.md	HOSTNAME	11
+crates/trusty-common/CHANGELOG.md	HOSTNAME	12
 crates/trusty-common/CHANGELOG.md	OPERATOR_PATH	1
 crates/trusty-common/CHANGELOG.md	RULING_DATED	3
 crates/trusty-common/Cargo.toml	HOSTNAME	5
 crates/trusty-common/Cargo.toml	RULING_DATED	1
-crates/trusty-common/changelog.d/env-local-names.md	HOSTNAME	1
 crates/trusty-common/contracts.json	BRIEF_PATH	1
 crates/trusty-common/src/bin_resolve.rs	OPERATOR_PATH	7
 crates/trusty-common/src/catchup/git.rs	EMAIL	1

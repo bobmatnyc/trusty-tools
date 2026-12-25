@@ -6,6 +6,46 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [2.0.2] — 2026-12-25
+
+### Fixed
+
+- Commands that start a session judge the folder a path ends in: an empty path means the current folder, `absent/../folder` means `folder`, and a symlink that leads nowhere is refused
+- A tmux session starts in a folder whose name contains `#` or ends in `;` as it is written; tmux changed such a name before
+- `tm session start` without `--account` no longer fails at the account check in a bare repository; the check still runs
+- the merged-worktree clean-up deletes the landed branch of the last worktree of a bare repository; it kept that branch before
+- the merged-worktree clean-up never deletes the default branch of a bare repository (the branch its `HEAD` names), and keeps every branch when it cannot read that `HEAD`
+- New savings ledger rows use the published input price of the session's exact Claude version. A session on an unlisted Claude version, or on Haiku 5.5 (priced by prompt size), logs a warning and writes no row instead of a row at an old price. Rows already in the ledger are not rewritten (refs [#13818](https://github.com/bobmatnyc/trusty-tools/issues/13818))
+- `tm issue audit` and the issue rows of `tm doctor` never start a pager for the output of gh
+
+### Changed
+
+- git calls ignore a bare repository that is found only by its directory; this needs git 2.38 or later, and tm says so once per command or daemon start when git is older
+- a worktree is kept when git answers with an error, and a repository without a `.git` entry never reads as "no repository" before a removal
+
+### Removed
+
+- support for the old `<project>/.base` layout has ended: tm no longer lists its worktrees or sweeps them up, and `tm doctor` in the project prints the steps to convert it; decommissioning a session in such a worktree, by hand or by the idle clean-up if that is on, still removes the worktree after the usual checks
+
+### Security
+
+- `tm session start`, `tm launch` and `tm connect` refuse a folder inside a checkout that has the layout of a bare git repository, `.base` included, and name the project folder to start in. Before, git could run a program named in the settings of such a folder, under your user account, when a session started there. To update, run `cargo install trusty-mpm --version 2.0.2 --locked`, then restart the `tm` background service, because it can also start sessions
+- pm-guard's trust-anchor, PM Bash, delete and main-checkout git rules judge
+  the commands inside a body that starts with no separator before it:
+  `repeat 2 { … }`, `function f { … }`, `for x (a b) { … }`,
+  `if [[ … ]] { … }`, `{ … } always { … }`, their forms with no brace, and the
+  action of a `trap`. Before, a trust-anchor write was allowed in a body the
+  guard did not read, such as `function f { … }` or `repeat 2 { … }`. A
+  command that the PM Bash, delete or main-checkout git rules refuse when it is
+  written plainly is now refused inside such a body too: 2.0.0 allowed
+  `function f { make all; }`, and 2.0.2 refuses it. For git, 2.0.0 already
+  refused this in function bodies. The trust-anchor rule now also
+  judges the commands in a body whose form the guard does not recognise
+  (#14108). pm-guard reads more shell body forms than before; some gaps remain
+  (#14112).
+- The guard reads brace characters in command arguments more strictly (#14108).
+- pm-guard and the egress guard read redirections, comments, coprocesses, handlers and patterns in a command more strictly. pm-guard asks about every checkout a command moves or commits to.
+
 ## [2.0.0] — 2026-12-22
 
 ### Added
@@ -367,7 +407,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The guard reads the `op` subcommand by position and ignores the words after `--`, which belong to `op run`'s child. `op run --no-masking -- cat read -o FILE` is now refused, and `op run -- npm run inject` and `op item list --vault inject` are allowed. An `op run` whose own words include one known only at run time (`op run $F -- cmd`) is read as unmasked, so it is refused when its output reaches the tool output.
 - An `op read`, `op document get` or `op inject` out-file flag (`-o`, `--out-file`) counts as a file write only when it appears once, the word before it is not a bare dash flag that could take it as its value, and its path is not empty and does not start with `-`. `op read --account -o REF`, `op read REF --out-file F --out-file=` and `op read REF -o ''` are now refused; `op read REF -o FILE` is still allowed. The same rule applies to `gcloud secrets … access --out-file`.
 - A comment in the seeded Architect `dashboard_page.py` was reworded ("each op" is now "each operation"), so the pm-guard no longer refuses the script on the new `op inject` word trigger.
-- The Architect dashboard's Projects view groups projects by GitHub owner without regard to letter case, so `Travel-BTA` and `travel-bta` show as one owner group named with the first spelling seen. An owner filter link now reads `owner:<lowercased owner>`, and an older mixed-case link still selects the same group (Refs #11966).
+- The Architect dashboard's Projects view groups projects by GitHub owner without regard to letter case, so `Example-Org` and `example-org` show as one owner group named with the first spelling seen. An owner filter link now reads `owner:<lowercased owner>`, and an older mixed-case link still selects the same group (Refs #11966).
 - `tm hook --pm-guard` no longer reads a redirect as one of a credential CLI's subcommand words. A here-document (`<<EOF`, `<< EOF`, `<<-EOF`, `<<'EOF'`, `<<"EOF"`), a here-string (`<<<`), an fd-variable redirect (`{fd}>/dev/null`, `{fd}<&0`, `{fd}<<<`) and the digit-fd forms of the unquoted ones (`3<<EOF`, `0<<<word`) now stay out of the command's words. `op <<EOF $SUB`, `op {fd}>/dev/null $SUB`, `gh auth <<EOF $SUB` and `op {fd}>/dev/null item get ITEM` are now refused like the same commands without the redirect. The same reads stay allowed when the output is captured or sent to a file.
 - A here-document operator with no delimiter word, and an fd-numbered redirect the guard cannot place (`3<&` at the end of a command), now refuse instead of being read as an argument.
 - A quoted here-doc with an fd prefix (`3<<'EOF'`, `{fd}<<"EOF"`) is refused, whatever comes before the prefix.
