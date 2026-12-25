@@ -384,7 +384,10 @@ pub(crate) async fn global_search_report(
     // #10195: the targets, captured for the one `info` line below.
     let targets = active_ids.clone();
     // #10534: every routed index records the read for the retention clock.
+    // #14094 C1: and stays in flight until the fan-out returns.
+    let mut _in_flight = Vec::with_capacity(targets.len());
     for id in &targets {
+        _in_flight.push(state.query_activity.begin(id));
         super::query_stamp::record_query_stamp(state, id).await;
     }
     let deadline_at = tokio::time::Instant::now() + per_index_deadline;

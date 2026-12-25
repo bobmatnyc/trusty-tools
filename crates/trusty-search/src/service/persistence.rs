@@ -373,6 +373,30 @@ pub struct PersistedIndex {
     /// Test: `restore_carries_serve_only_onto_the_handle`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub serve_only: bool,
+
+    /// #14094: `true` holds the index resident with no time limit.
+    ///
+    /// Why: the durable class of #14094 C1 (#14094): an
+    /// explicit per-index config pin. Query-idle and budget-sweep eviction
+    /// never park it; its bytes still count against the resident budget, and a
+    /// load that would land over the budget is still refused.
+    /// What: operator-set in `indexes.toml` (`resident_pin = true`); read from
+    /// the file on every idle/budget tick. `#[serde(default)]` loads legacy
+    /// files as `false`.
+    /// Test: `a_config_pinned_index_is_never_idle_evicted_but_is_charged`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resident_pin: bool,
+
+    /// #14094: the durable chunk count the index was last charged for.
+    ///
+    /// Why: admission must estimate a cold load with the same formula the
+    /// load is charged with, across restarts; the on-disk store size is not
+    /// that formula and under-counts a dense corpus.
+    /// What: written by the idle/budget tick when a resident charge changes.
+    /// `None` until the index is first charged.
+    /// Test: `pre_load_estimate_uses_the_persisted_chunk_count`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resident_chunks: Option<u64>,
 }
 
 /// Why: serde's `default` attribute needs a free function (closures aren't
@@ -481,6 +505,8 @@ impl Default for PersistedIndex {
             indexed_head_sha: None,
             deferred_embed_pending: false,
             serve_only: false,
+            resident_pin: false,
+            resident_chunks: None,
         }
     }
 }
@@ -506,7 +532,8 @@ impl PersistedIndex {
 
 // Issue #993: LRU timestamp helpers live in `persistence_timestamps`; re-exported here.
 pub use super::persistence_timestamps::{
-    read_last_queried_unix, update_last_indexed_unix, update_last_queried_unix, warmboot_sort_key,
+    read_last_queried_unix, update_last_indexed_unix, update_last_queried_unix,
+    update_resident_chunks, warmboot_sort_key,
 };
 
 /// TOML wrapper so the file uses `[[index]]` array-of-tables syntax —

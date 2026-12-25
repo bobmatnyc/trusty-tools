@@ -100,6 +100,7 @@ use super::progress::ReindexProgress;
 use super::semaphore::{
     acquire_index_teardown_read, background_reindex_semaphore, index_semaphore,
 };
+use super::unload_hold::{hold_index, HoldReason, UnloadHold};
 use crate::core::indexer::IndexDeleted;
 use crate::core::registry::{IndexHandle, IndexId};
 
@@ -202,18 +203,26 @@ pub(crate) fn job_handles_for(id: &IndexId) -> Vec<Arc<IndexHandle>> {
 /// index, a completed pass, or its task dropped at any await, even before
 /// the first poll. Each must settle the job exactly once.
 /// What: on drop, removes the job's `seq` from the heap if it is still there,
-/// then its [`live_jobs`] entry, then its [`QUEUE_DEPTH`] count. Removing the
+/// then its [`live_jobs`] entry, then its [`UnloadHold`] (#14094: a live job
+/// keeps its index resident), then its [`QUEUE_DEPTH`] count. Removing the
 /// heap entry is the wake: every waiter re-reads [`best_pending_seq`] each
 /// [`POLL_INTERVAL`], so the next job claims on its next tick.
 /// Test: `a_job_dropped_before_its_turn_does_not_strand_the_next_job`,
 /// `a_job_dropped_at_any_point_leaves_the_heap`,
-/// `every_job_exit_drops_its_live_entry`.
-pub(crate) struct LiveJob(u64);
+/// `every_job_exit_drops_its_live_entry`,
+/// `a_queued_embed_job_blocks_query_idle_eviction`,
+/// `protection_ends_when_a_pass_panics`.
+pub(crate) struct LiveJob {
+    seq: u64,
+    // #14094: `Some` until `Drop`, which releases it before the depth count,
+    // so a drained queue holds no index.
+    hold: Option<UnloadHold>,
+}
 
 impl LiveJob {
     /// The job's heap sequence number.
     pub(crate) fn seq(&self) -> u64 {
-        self.0
+        self.seq
     }
 }
 
@@ -224,11 +233,13 @@ impl Drop for LiveJob {
         queue_heap()
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .retain(|j| j.seq != self.0);
+            .retain(|j| j.seq != self.seq);
         live_jobs()
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .remove(&self.0);
+            .remove(&self.seq);
+        // #14094: the job is settled; its index may be unloaded again.
+        drop(self.hold.take());
         let remaining = QUEUE_DEPTH.fetch_sub(1, Ordering::AcqRel) - 1;
         note_if_drained(remaining);
     }
@@ -344,6 +355,8 @@ pub(crate) fn push_job(
     chunk_count: usize,
 ) -> LiveJob {
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    // #14094: taken before the job is visible anywhere, released on any exit.
+    let hold = hold_index(&handle.id, HoldReason::Embedding);
     live_jobs()
         .lock()
         .expect("defer-embed live-job lock poisoned")
@@ -370,7 +383,10 @@ pub(crate) fn push_job(
         plan.0,
         plan.1
     );
-    LiveJob(seq)
+    LiveJob {
+        seq,
+        hold: Some(hold),
+    }
 }
 
 /// Render the heap's current ascending-size order for logging, truncated to

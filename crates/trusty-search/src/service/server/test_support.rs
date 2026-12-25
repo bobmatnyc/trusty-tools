@@ -157,3 +157,37 @@ pub(super) async fn relocate_answer(
         Err(refusal) => refusal,
     }
 }
+
+/// Park the index once no live job holds it.
+///
+/// Why (#14094): a park is refused while a reindex or embed pass is live, and
+/// a search can start one (the watcher resume reconciles). The callers
+/// test what a park does, so an answer given while held is asked again.
+pub(super) async fn park_when_unheld(
+    state: &super::state::SearchAppState,
+    entry: crate::service::persistence::PersistedIndex,
+) -> bool {
+    let id = crate::core::registry::IndexId::new(entry.id.clone());
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        while crate::service::reindex::unload_hold(&id).is_some() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "a job held '{}' for 20 s",
+                id.0
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let parked = crate::service::lazy_loader::cold_park_index(
+            &id,
+            &state.registry,
+            &state.cold_store,
+            entry.clone(),
+            || false,
+        )
+        .await;
+        if parked || crate::service::reindex::unload_hold(&id).is_none() {
+            return parked;
+        }
+    }
+}

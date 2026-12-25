@@ -493,7 +493,9 @@ an inline status tag. Source paths are cited where known.
 **FR-MEM-4 — Idle chunk-map eviction** ✅
 - *Vision:* A quiet daemon should shrink to its durable baseline.
 - *Current:* `TRUSTY_CHUNKS_IDLE_EVICT_SECS` (300 s) evicts the in-memory
-  `RawChunk` map for durably-backed indexes; readers rehydrate from redb;
+  `RawChunk` map for durably-backed indexes only when
+  `TRUSTY_QUERY_IDLE_EVICT_SECS=0`; otherwise the query-idle window (12 h)
+  unloads the whole index (#14094). Readers rehydrate from redb;
   BM25 + symbol graph stay hot.
 - *Gap:* None material.
 

@@ -265,6 +265,43 @@ async fn running_reindex_blocks_an_active_set_grace_park() {
     clear_env();
 }
 
+/// #14094: a non-member past its grace period stays while an embed job is
+/// queued for it, and parks once the job has ended.
+/// Fails before the fix: the grace park read `reindex_progress` alone.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_queued_embed_job_blocks_an_active_set_grace_park() {
+    clear_env();
+    let t0 = Instant::now();
+    let entries = vec![
+        entry("grace-emb-member", Some(1)),
+        entry("grace-emb-busy", Some(1)),
+    ];
+    let _tmp = isolate_and_seed_toml(&entries);
+    let state = Arc::new(resident_state(&entries));
+    idle_for(&state, "grace-emb-busy", GRACE * 2).await;
+    observe(&state, set_of(&["grace-emb-member"]), t0);
+    let handle = state
+        .registry
+        .get(&IndexId::new("grace-emb-busy"))
+        .expect("resident");
+    let job = crate::service::reindex::push_job(handle, Arc::new(ReindexProgress::new()), 1);
+
+    run_residency_sweep_tick_at(&state, t0 + GRACE * 2, NOW_UNIX, |_| {}).await;
+    assert!(
+        resident(&state, "grace-emb-busy"),
+        "a queued embed job blocks the grace park"
+    );
+
+    drop(job);
+    run_residency_sweep_tick_at(&state, t0 + GRACE * 2, NOW_UNIX, |_| {}).await;
+    assert!(
+        !resident(&state, "grace-emb-busy"),
+        "the grace park runs once the job has ended"
+    );
+    clear_env();
+}
+
 /// The empty set is "no evictions" (design section 3), like stale and absent.
 #[test]
 #[serial_test::parallel]

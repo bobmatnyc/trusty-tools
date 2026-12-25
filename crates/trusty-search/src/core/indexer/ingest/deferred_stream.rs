@@ -6,7 +6,7 @@
 //! What: [`run_deferred_embed`] loads, embeds and commits one wave at a time,
 //! so each wave is in the store before the next starts, and writes the vector
 //! snapshot on a chunk/time cadence and on every exit. A checkpoint that still
-//! fails after [`CHECKPOINT_ATTEMPTS`] fails the pass.
+//! fails after [`CHECKPOINT_ATTEMPTS`], or is refused, fails the pass (#14094).
 //! Test: `a_finished_wave_is_searchable_and_on_disk_before_the_next_wave_starts`,
 //! `a_failed_checkpoint_fails_the_pass_instead_of_settling_ready`.
 
@@ -104,13 +104,16 @@ impl Cadence {
 /// snapshot that fails [`CHECKPOINT_ATTEMPTS`] times is the pass's error, and
 /// on an error exit it is attached to the first error. That final snapshot
 /// first compacts a churned graph, as the forced persist it replaced did
-/// (#9450). `embedded` and `rejected` sum the waves; `total` is the corpus size.
+/// (#9450). A pass that commits nothing still writes it when an earlier pass
+/// left its vectors unsaved (#14094). `embedded` and `rejected` sum the waves;
+/// `total` is the corpus size.
 /// Test: `a_finished_wave_is_searchable_and_on_disk_before_the_next_wave_starts`,
 /// `a_failed_checkpoint_fails_the_pass_instead_of_settling_ready`,
 /// `a_paused_pass_owes_work_and_a_resumed_one_embeds_only_the_gap`,
 /// `a_stalled_wave_commits_the_waves_before_it`,
 /// `a_tripped_coreml_batch_size_holds_for_the_rest_of_the_pass`,
-/// `a_finished_pass_compacts_a_churned_graph`.
+/// `a_finished_pass_compacts_a_churned_graph`,
+/// `a_resume_never_settles_vectors_that_were_not_saved`.
 pub(crate) async fn run_deferred_embed<F, Fut, G>(
     access: F,
     progress_tx: Option<&tokio::sync::mpsc::UnboundedSender<(usize, u64)>>,
@@ -140,6 +143,11 @@ where
             committed_any = true;
             let n = {
                 let indexer = access().await;
+                // #14094: set first, so a commit that fails half-way still owes a save.
+                indexer
+                    .persist_state
+                    .embed_unsaved
+                    .store(true, Ordering::Release);
                 let wave_out = indexer.commit_deferred_embed(plan, run).await?;
                 out.embedded += wave_out.embedded;
                 out.rejected.extend(wave_out.rejected);
@@ -160,7 +168,8 @@ where
     if let Some(state) = &state {
         state.finish();
     }
-    if !committed_any {
+    // #14094: an earlier pass may have committed vectors it could not save.
+    if !committed_any && !access().await.embed_unsaved() {
         return ended.map(|()| out);
     }
     // #10294: every exit after a commit makes the committed waves durable.
@@ -178,8 +187,9 @@ where
 /// embedding past one reported vectors durable that were not (#10294).
 /// What: resolves the store and target under a short guard, then saves with
 /// no guard held, so a long save does not block a queued writer (#8600).
-/// Nothing to save (no store, a quarantined index, no resolvable path) is
-/// `Ok`. Each attempt that fails waits 250 ms × attempt before the next.
+/// Nothing to save (no store, no resolvable path) is `Ok`; a refused write is
+/// an `Err` (#14094). An `Ok` clears `embed_unsaved`. Each attempt that fails
+/// waits 250 ms × attempt before the next.
 /// `compact` first runs the `IfDue` compaction the incremental persist runs
 /// outside a reindex, or starts it for when writes go quiet (#9450).
 /// Test: `a_failed_checkpoint_fails_the_pass_instead_of_settling_ready`,
@@ -190,15 +200,17 @@ where
     Fut: Future<Output = G>,
     G: Deref<Target = CodeIndexer>,
 {
-    let (store, path, quiet) = {
+    let (store, path, quiet, persist_state) = {
         let indexer = access().await;
+        let persist_state = Arc::clone(&indexer.persist_state);
         let Some((store, path)) = indexer.vector_checkpoint_target()? else {
+            persist_state.embed_unsaved.store(false, Ordering::Release);
             return Ok(());
         };
         let reindexing = indexer.is_reindex_staging();
         let quiet = (compact && !reindexing)
             .then(|| (indexer.index_id.clone(), indexer.reindex_staging_probe()));
-        (store, path, quiet)
+        (store, path, quiet, persist_state)
     };
     if let Some((index_id, probe)) = quiet {
         compact_if_due(&store, index_id, probe).await;
@@ -206,7 +218,10 @@ where
     let mut attempt = 1;
     loop {
         match store.save_to(&path).await {
-            Ok(()) => return Ok(()),
+            Ok(()) => {
+                persist_state.embed_unsaved.store(false, Ordering::Release);
+                return Ok(());
+            }
             Err(e) if attempt >= CHECKPOINT_ATTEMPTS => {
                 return Err(e).with_context(|| {
                     format!(
@@ -256,19 +271,34 @@ async fn compact_if_due(
 }
 
 impl CodeIndexer {
+    /// Whether an embed pass committed vectors no checkpoint has saved (#14094).
+    ///
+    /// Test: `a_resume_never_settles_vectors_that_were_not_saved`.
+    pub(crate) fn embed_unsaved(&self) -> bool {
+        self.persist_state.embed_unsaved.load(Ordering::Acquire)
+    }
+
     /// The store and path an embed-pass checkpoint writes (#10294).
     ///
     /// Why/What: the target the background persist picks
     /// (`checkpoint_hnsw_target_checked`), staging during a reindex. `None`
-    /// with no store, a quarantined index, or no resolvable path; `Err` when
-    /// the path is refused.
-    /// Test: `a_failed_checkpoint_fails_the_pass_instead_of_settling_ready`.
+    /// with no store or no resolvable path; `Err` when the path is refused, or
+    /// when this indexer refuses the write: deleted, quarantined, or its corpus
+    /// was detached by a park (#14094).
+    /// Test: `a_failed_checkpoint_fails_the_pass_instead_of_settling_ready`,
+    /// `a_refused_checkpoint_fails_the_pass_and_keeps_the_marker`.
     fn vector_checkpoint_target(&self) -> Result<Option<(Arc<dyn VectorStore>, PathBuf)>> {
         let Some(store) = self.store.clone() else {
             return Ok(None);
         };
         if self.refuse_durable_write("deferred_embed_checkpoint", &self.index_id) {
-            return Ok(None);
+            // #14094: these vectors are lost with this indexer, so a refusal is
+            // not "nothing to save"; reading it as that settled the stage Ready.
+            anyhow::bail!(
+                "the embedded vectors of '{}' were not saved: this indexer refuses durable \
+                 writes (the index was deleted, quarantined or unloaded) (#14094)",
+                self.index_id
+            );
         }
         let reindexing = self.persist_state.reindexing.load(Ordering::Acquire);
         let target = checkpoint_hnsw_target_checked(

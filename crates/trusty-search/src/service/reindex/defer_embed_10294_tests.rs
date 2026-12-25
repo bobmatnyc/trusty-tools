@@ -21,7 +21,7 @@ use crate::core::store::{UsearchStore, VectorHit, VectorStore};
 use crate::service::reindex::ReindexProgress;
 use crate::service::storage_layout::{StorageLayout, HNSW_FILE};
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -94,10 +94,12 @@ impl Embedder for ParkingEmbedder {
     }
 }
 
-/// A `UsearchStore` whose snapshot save always fails, counting the attempts.
+/// A `UsearchStore` whose snapshot save fails until `healed` is set, counting
+/// the attempts.
 struct FailingSaveStore {
     inner: UsearchStore,
     saves: Arc<AtomicUsize>,
+    healed: Arc<AtomicBool>,
 }
 
 /// The error a [`FailingSaveStore`] save returns.
@@ -126,8 +128,11 @@ impl VectorStore for FailingSaveStore {
     async fn contains_many(&self, ids: &[String]) -> Vec<bool> {
         self.inner.contains_many(ids).await
     }
-    async fn save_to(&self, _path: &Path) -> anyhow::Result<()> {
+    async fn save_to(&self, path: &Path) -> anyhow::Result<()> {
         self.saves.fetch_add(1, Ordering::SeqCst);
+        if self.healed.load(Ordering::SeqCst) {
+            return self.inner.save_to(path).await;
+        }
         anyhow::bail!(SAVE_FAILURE_TEXT)
     }
 }
@@ -413,6 +418,7 @@ async fn a_failed_checkpoint_fails_the_pass_instead_of_settling_ready() {
     let store: Arc<dyn VectorStore> = Arc::new(FailingSaveStore {
         inner: UsearchStore::new(DIM).expect("usearch"),
         saves: Arc::clone(&saves),
+        healed: Arc::default(),
     });
     let handle = handle_with(id, tmp.path(), embedder, store, n).await;
 
@@ -613,3 +619,8 @@ async fn a_finished_pass_compacts_a_churned_graph() {
     );
     assert_eq!(store.len().await.expect("len"), 144, "no vector lost");
 }
+
+// #14094: a pass whose vectors were not saved never reports Ready. A child
+// module, so it shares this file's private fixtures.
+#[path = "defer_embed_14094_tests.rs"]
+mod refused_save_14094;

@@ -13,7 +13,9 @@
 //! `InProgress` and queues the existing deferred-embed pass through
 //! `reindex::spawn_deferred_embed_pass`. That pass embeds only the chunks the
 //! store lacks, so no new embed loop exists here. A gap of zero is a no-op, or
-//! settles a `Failed` stage `Ready` once the #4707 honesty gate agrees.
+//! settles a `Failed` stage `Ready` once the #4707 honesty gate agrees. A
+//! `Failed` stage whose vectors were embedded but never saved is not settled:
+//! a pass is queued to save them (#14094).
 //! Chunks whose embedding the store durably refused (#8884) are not a gap.
 //! `service::embed_retry` calls the same function on a backoff.
 //! Test: `service::embed_missing::tests` (this module's `embed_missing_tests.rs`).
@@ -89,7 +91,8 @@ pub enum ResumeRefusal {
 /// What: refuses a `skip_vector`, `lexical_only`, serve-only or embedder-less
 /// handle. Returns `AlreadyRunning` for an `InProgress` stage. Otherwise
 /// measures coverage by id. Zero owed chunks is `Noop`, or `Settled` for a
-/// `Failed` stage over a non-empty, healthy store. For owed chunks, `dry_run`
+/// `Failed` stage over a non-empty, healthy store. Vectors a failed checkpoint
+/// left unsaved are owed too (#14094). For owed work, `dry_run`
 /// stops at `WouldQueue`; a live call probes the embedder (a down embedder
 /// leaves the stage untouched), sets the stage `InProgress`, persists the
 /// pending marker so a restart re-arms the pass, and queues it.
@@ -102,7 +105,8 @@ pub enum ResumeRefusal {
 /// `a_skipped_stage_set_during_the_window_is_not_overwritten`,
 /// `a_second_call_while_in_progress_reports_already_running`,
 /// `a_held_index_is_refused_as_busy`, `a_skipped_stage_is_not_applicable`,
-/// `a_refused_chunk_is_not_a_gap_to_an_embed_missing_resume`.
+/// `a_refused_chunk_is_not_a_gap_to_an_embed_missing_resume`,
+/// `a_resume_never_settles_vectors_that_were_not_saved`.
 pub async fn resume_semantic(
     handle: &Arc<IndexHandle>,
     dry_run: bool,
@@ -132,6 +136,11 @@ pub async fn resume_semantic(
         }
         _ => {}
     }
+    // #14094: no unload between the measurement and the queued pass.
+    let _hold = crate::service::reindex::hold_index(
+        &handle.id,
+        crate::service::reindex::HoldReason::Embedding,
+    );
     let embedder = handle.indexer.read().await.embedder_arc();
     let Some(embedder) = embedder else {
         return Err(ResumeRefusal::NotApplicable(
@@ -189,7 +198,10 @@ pub async fn resume_semantic(
         rejected,
         semantic,
     };
-    if owed == 0 {
+    // #14094: every vector is in memory, but the failed pass did not save them.
+    // Settling here would report `Ready` over vectors a restart loses.
+    let unsaved = semantic == StageStatus::Failed && handle.indexer.read().await.embed_unsaved();
+    if owed == 0 && !unsaved {
         return Ok(settle_when_covered(handle, dry_run, chunks, rejected, semantic).await);
     }
     if dry_run {
@@ -220,8 +232,9 @@ pub async fn resume_semantic(
         };
     }
     tracing::warn!(
-        "embed_missing[{}]: {owed} of {chunks} chunks have no vector — embedding only those \
-         (#10551)",
+        unsaved,
+        "embed_missing[{}]: {owed} of {chunks} chunks have no vector — embedding only those, \
+         then saving the vectors (#10551)",
         handle.id.0,
     );
     // The pass clears the marker when it settles; a restart before then re-arms it.

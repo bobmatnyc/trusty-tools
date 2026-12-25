@@ -67,7 +67,8 @@ use crate::service::reindex::ReindexStatus;
 /// Test: `sweep_never_parks_index_with_running_reindex` (the early read),
 /// `sweep_aborts_park_when_a_reindex_starts_inside_the_park_window` (the late
 /// read).
-fn reindex_running(state: &SearchAppState, id: &IndexId) -> bool {
+// #14094: shared with the idle/budget eviction's never-evict rule.
+pub(super) fn reindex_running(state: &SearchAppState, id: &IndexId) -> bool {
     state
         .reindex_progress
         .get(id)
@@ -166,7 +167,8 @@ async fn run_residency_sweep_tick_at(
     to_park.extend(crate::service::lazy_loader::ids_to_park(rest, cap, &pinned));
     // #9027: a warm-all pin keeps the index resident for its window, even past
     // the cap; the warm's own RSS ceiling bounds what that can cost.
-    to_park.retain(|entry| !state.warm.is_pinned(&entry.id));
+    // #14094: a config pin (`resident_pin`) is durable; the cap never parks it.
+    to_park.retain(|entry| !state.warm.is_pinned(&entry.id) && !entry.resident_pin);
     if to_park.is_empty() {
         return;
     }
@@ -220,8 +222,9 @@ async fn run_residency_sweep_tick_at(
 
 /// Is `entry` a non-member that has idled past the active-set grace period?
 ///
-/// Why (#10533): design section 3, ACTIVE to PARKED. A warm pin or a
-/// `Running` reindex keeps it out of the grace list up front, so the cap stage
+/// Why (#10533): design section 3, ACTIVE to PARKED. A warm pin, a config
+/// pin (`resident_pin`, #14094) or a `Running` reindex keeps it out of the
+/// grace list up front, so the cap stage
 /// still counts it as resident.
 /// What: `false` whenever `pinned` is empty (untrusted set). The last
 /// activity is the latest of the persisted recency key (last query or
@@ -230,6 +233,7 @@ async fn run_residency_sweep_tick_at(
 /// ingest advances. An indexer whose lock is held counts as active.
 /// Test: `non_member_parks_only_after_the_grace_period_with_no_query`,
 /// `running_reindex_blocks_an_active_set_grace_park`,
+/// `a_queued_embed_job_blocks_an_active_set_grace_park`,
 /// `a_search_without_a_stamp_write_keeps_a_non_member_within_grace`,
 /// `grep_and_list_chunks_keep_a_non_member_resident_within_grace`,
 /// `a_recent_reindex_counts_as_activity_for_the_grace_period`.
@@ -244,7 +248,12 @@ fn grace_candidate(
         return false;
     }
     let id = IndexId::new(entry.id.clone());
-    if state.warm.is_pinned(&entry.id) || reindex_running(state, &id) {
+    // #14094: nor does a config pin ever grace-park.
+    if state.warm.is_pinned(&entry.id) || entry.resident_pin || reindex_running(state, &id) {
+        return false;
+    }
+    // #14094: nor does an index a live embed job, reindex or restore holds.
+    if crate::service::reindex::unload_hold(&id).is_some() {
         return false;
     }
     // #10533: the stamp is written at most once per 60 s, and grep, chunk

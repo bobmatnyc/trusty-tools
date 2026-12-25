@@ -721,6 +721,8 @@ pub(crate) async fn search_report(
     // #10195: a search the deadline drops logs its index, query and stage.
     let cancel_guard = super::search_log::CancelGuard::new(id, &query.text, started);
     let index_id = IndexId::new(id.to_string());
+    // #14094 C1: an index a query is using is never evicted.
+    let _in_flight = state.query_activity.begin(&index_id);
     query_timings::mark(QueryPhase::Resolve);
     // Issue #993: hot registry first, then the cold-store lazy load. #5349 moved
     // that flow into `index_resolve` so the write endpoints drive the identical

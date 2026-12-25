@@ -17,7 +17,6 @@ use super::state::SearchAppState;
 use crate::core::corpus::CorpusStore;
 use crate::core::registry::{IndexHandle, IndexId, IndexRegistry};
 use crate::core::Embedder;
-use crate::service::lazy_loader::cold_park_index;
 use crate::service::persistence::PersistedIndex;
 use crate::service::reindex::{spawn_reindex_awaitable, ReindexProgress, ReindexStatus};
 
@@ -70,8 +69,7 @@ async fn hits(state: &Arc<SearchAppState>, name: &str) -> usize {
 }
 
 async fn park(state: &Arc<SearchAppState>, entry: PersistedIndex) -> bool {
-    let id = IndexId::new(entry.id.clone());
-    cold_park_index(&id, &state.registry, &state.cold_store, entry, || false).await
+    super::test_support::park_when_unheld(state, entry).await
 }
 
 /// After a staged-swap force reindex, a park closes the corpus even while
