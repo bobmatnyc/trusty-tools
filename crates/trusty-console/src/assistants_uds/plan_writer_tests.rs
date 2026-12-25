@@ -159,13 +159,18 @@ pub(super) async fn spawn_tailnet(state: AppState, whois: Whois) -> String {
     format!("http://{addr}")
 }
 
-/// The four plan writes: method, path, body.
-fn writes() -> [(&'static str, String, Option<String>); 4] {
+/// The five plan writes: method, path, body.
+fn writes() -> [(&'static str, String, Option<String>); 5] {
     let create = json!({"instruction": "x", "tz": "UTC", "rule": {"kind": "hourly"}});
     [
         ("POST", PLANS.to_owned(), Some(create.to_string())),
         ("POST", format!("{PLANS}/{PLAN_ID}/pause"), None),
         ("POST", format!("{PLANS}/{PLAN_ID}/resume"), None),
+        (
+            "POST",
+            format!("{PLANS}/{PLAN_ID}/edit"),
+            Some(json!({"selection": ["INBOX"]}).to_string()),
+        ),
         ("DELETE", format!("{PLANS}/{PLAN_ID}"), None),
     ]
 }
@@ -200,7 +205,7 @@ async fn the_tailnet_owner_creates_updates_and_deletes_without_an_origin() {
             );
         }
         let verbs = case.verbs();
-        for verb in ["add", "pause", "resume", "delete"] {
+        for verb in ["add", "pause", "resume", "edit", "delete"] {
             assert!(verbs.iter().any(|v| v == verb), "no `{verb}` in {verbs:?}");
         }
     }

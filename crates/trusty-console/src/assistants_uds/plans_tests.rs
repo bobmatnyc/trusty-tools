@@ -7,7 +7,8 @@ use std::path::Path;
 
 use super::InstanceId;
 use super::plans_cli::{
-    CreateBody, LABEL_REASON, add_args, cli_message, resolve_ta, valid_origin_thread, valid_plan_id,
+    CreateBody, EditBody, LABEL_REASON, add_args, cli_message, edit_args, resolve_ta,
+    valid_origin_thread, valid_plan_id,
 };
 
 fn executable(path: &Path) {
@@ -196,6 +197,37 @@ fn a_check_body_maps_to_the_check_flags_or_is_refused() {
         add_args(&id, &split.expect("body")),
         Err(LABEL_REASON.to_owned())
     );
+}
+
+// #12800: an edit takes the rule and the labels; the account is no field of it.
+#[test]
+fn an_edit_body_maps_to_ta_plan_edit_arguments() {
+    let parse = |raw: &str| serde_json::from_str::<EditBody>(raw);
+    for (raw, want) in [
+        (
+            r#"{"rule":{"kind":"every","secs":3600},"selection":["News","INBOX"]}"#,
+            vec!["--every", "1h", "--select", "News,INBOX"],
+        ),
+        (
+            r#"{"rule":{"kind":"daily","at":"08:00"}}"#,
+            vec!["--daily", "08:00"],
+        ),
+        (r#"{"selection":[]}"#, vec!["--select", ""]),
+        ("{}", vec![]),
+    ] {
+        let got = edit_args(&parse(raw).expect(raw)).expect(raw);
+        let want: Vec<OsString> = want.into_iter().map(OsString::from).collect();
+        assert_eq!(got, want, "{raw}");
+    }
+    for bad in [
+        r#"{"account":"home","selection":["INBOX"]}"#,
+        r#"{"check":{"source":"email","account":"home"}}"#,
+        r#"{"instruction":"send it on"}"#,
+    ] {
+        assert!(parse(bad).is_err(), "{bad}");
+    }
+    let split = parse(r#"{"selection":["INBOX,News"]}"#).expect("body");
+    assert_eq!(edit_args(&split), Err(LABEL_REASON.to_owned()));
 }
 
 #[test]

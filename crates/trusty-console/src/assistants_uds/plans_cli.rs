@@ -77,6 +77,37 @@ pub struct CheckBody {
     pub selection: Vec<String>,
 }
 
+/// The body of `POST …/plans/{plan_id}/edit` (#12800): what `ta plan edit`
+/// changes, the rule and a check's labels. No other field is taken, so the
+/// account of a check cannot be changed here.
+/// Test: `plans_tests::an_edit_body_maps_to_ta_plan_edit_arguments`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EditBody {
+    #[serde(default)]
+    pub rule: Option<RuleBody>,
+    #[serde(default)]
+    pub selection: Option<Vec<String>>,
+}
+
+/// The words `ta plan edit <plan_id>` gets for `body`. An empty body gives
+/// none, and `ta` refuses it.
+///
+/// # Errors
+///
+/// As [`rule_args`] and [`select_text`].
+/// Test: `plans_tests::an_edit_body_maps_to_ta_plan_edit_arguments`.
+pub fn edit_args(body: &EditBody) -> Result<Vec<OsString>, String> {
+    let mut args = match &body.rule {
+        Some(rule) => rule_args(rule)?,
+        None => Vec::new(),
+    };
+    if let Some(labels) = &body.selection {
+        args.extend(["--select".into(), select_text(labels)?]);
+    }
+    Ok(args.into_iter().map(OsString::from).collect())
+}
+
 /// A present field's value.
 ///
 /// Why: serde reads `"check": null` as no check, and a plan without one runs
@@ -184,6 +215,26 @@ fn every_text(secs: u64) -> Option<String> {
     }
 }
 
+/// The rule flag and its values.
+///
+/// # Errors
+///
+/// A message when `rule.secs` is not a whole number of minutes.
+fn rule_args(rule: &RuleBody) -> Result<Vec<String>, String> {
+    Ok(match rule {
+        RuleBody::Once { at } => vec!["--once".into(), at.clone()],
+        RuleBody::Every { secs } => {
+            let text = every_text(*secs)
+                .ok_or_else(|| format!("rule.secs {secs} is not a whole number of minutes"))?;
+            vec!["--every".into(), text]
+        }
+        RuleBody::Hourly => vec!["--hourly".into()],
+        RuleBody::Daily { at } => vec!["--daily".into(), at.clone()],
+        RuleBody::Weekly { weekday, at } => vec!["--weekly".into(), weekday.clone(), at.clone()],
+        RuleBody::Monthly { day, at } => vec!["--monthly".into(), day.to_string(), at.clone()],
+    })
+}
+
 /// The `ta plan add … --json` arguments for `body`, one list item per word.
 ///
 /// # Errors
@@ -205,22 +256,7 @@ pub fn add_args(id: &InstanceId, body: &CreateBody) -> Result<Vec<OsString>, Str
     if let Some(title) = &body.title {
         args.extend(["--title".into(), title.clone()]);
     }
-    match &body.rule {
-        RuleBody::Once { at } => args.extend(["--once".into(), at.clone()]),
-        RuleBody::Every { secs } => {
-            let text = every_text(*secs)
-                .ok_or_else(|| format!("rule.secs {secs} is not a whole number of minutes"))?;
-            args.extend(["--every".into(), text]);
-        }
-        RuleBody::Hourly => args.push("--hourly".into()),
-        RuleBody::Daily { at } => args.extend(["--daily".into(), at.clone()]),
-        RuleBody::Weekly { weekday, at } => {
-            args.extend(["--weekly".into(), weekday.clone(), at.clone()]);
-        }
-        RuleBody::Monthly { day, at } => {
-            args.extend(["--monthly".into(), day.to_string(), at.clone()]);
-        }
-    }
+    args.extend(rule_args(&body.rule)?);
     if let Some(tz) = &body.tz {
         args.extend(["--tz".into(), tz.clone()]);
     }

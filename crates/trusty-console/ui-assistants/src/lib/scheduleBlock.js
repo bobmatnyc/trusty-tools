@@ -389,7 +389,7 @@ export function findElsewhere(plans, plan, zone) {
 }
 
 /** `iso` as `YYYY-MM-DD HH:MM` in zone `tz`; in UTC, marked so, when the zone is unknown. Null for no time. */
-function runTime(iso, tz) {
+export function runTime(iso, tz) {
   const d = typeof iso === 'string' ? new Date(iso) : null;
   if (!d || Number.isNaN(d.getTime())) return null;
   try {

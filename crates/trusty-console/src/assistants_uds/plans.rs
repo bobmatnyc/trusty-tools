@@ -4,7 +4,7 @@
 //! list, add, pause, resume and delete an assistant's plans. `ta` owns the
 //! plan store, so every route runs a `ta plan` verb as a subprocess.
 //! What: `GET` lists, `POST` creates, `DELETE …/{plan_id}` deletes, and
-//! `POST …/{plan_id}/pause|resume` change one plan. Each validates the
+//! `POST …/{plan_id}/pause|resume|edit` change one plan. Each validates the
 //! instance id and refuses an id `ta list` does not name, as `/turns` does.
 //! A verb on one plan first checks, through `ta plan list`, that the plan
 //! belongs to this assistant. `ask_route::router` mounts them behind the
@@ -23,11 +23,13 @@ use serde_json::{Value, json};
 use tracing::{info, warn};
 
 use super::InstanceId;
-use super::plans_cli::{CreateBody, TaFailure, add_args, resolve_ta, run_ta, valid_plan_id};
+use super::plans_cli::{
+    CreateBody, EditBody, TaFailure, add_args, edit_args, resolve_ta, run_ta, valid_plan_id,
+};
 use super::routes::{blocking, error, instances_or_500, unknown_instance};
 use crate::server::AppState;
 
-/// Largest create body read; past it the request is `413`.
+/// Largest create or edit body read; past it the request is `413`.
 pub const MAX_PLAN_BODY_BYTES: usize = 64 * 1024;
 
 /// The instance and the assistants root, once the id is valid and listed.
@@ -159,7 +161,7 @@ pub async fn delete_handler(
     State(state): State<AppState>,
     AxumPath((raw_id, plan_id)): AxumPath<(String, String)>,
 ) -> Response {
-    change(&state, &raw_id, &plan_id, "delete").await
+    change(&state, &raw_id, &plan_id, "delete", &[]).await
 }
 
 /// `POST /api/console/assistants/{id}/plans/{plan_id}/pause`.
@@ -168,7 +170,7 @@ pub async fn pause_handler(
     State(state): State<AppState>,
     AxumPath((raw_id, plan_id)): AxumPath<(String, String)>,
 ) -> Response {
-    change(&state, &raw_id, &plan_id, "pause").await
+    change(&state, &raw_id, &plan_id, "pause", &[]).await
 }
 
 /// `POST /api/console/assistants/{id}/plans/{plan_id}/resume`.
@@ -177,22 +179,57 @@ pub async fn resume_handler(
     State(state): State<AppState>,
     AxumPath((raw_id, plan_id)): AxumPath<(String, String)>,
 ) -> Response {
-    change(&state, &raw_id, &plan_id, "resume").await
+    change(&state, &raw_id, &plan_id, "resume", &[]).await
 }
 
-/// Run `ta plan <verb> <plan_id> --json` on a plan of this assistant.
+/// `POST /api/console/assistants/{id}/plans/{plan_id}/edit` (#12800).
+///
+/// What: the body is an [`EditBody`]; `ta` judges the values and keeps the
+/// plan's id. A field it does not know, the account among them, is `400`
+/// before `ta` runs.
+/// Test: `an_edit_runs_ta_plan_edit_and_never_changes_the_account`.
+pub async fn edit_handler(
+    State(state): State<AppState>,
+    AxumPath((raw_id, plan_id)): AxumPath<(String, String)>,
+    body: Bytes,
+) -> Response {
+    let parsed: EditBody = match serde_json::from_slice(&body) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "the body must be {{\"rule\"?: {{\"kind\", …}}, \"selection\"?: [label, …]}}; \
+                     nothing else can be changed, and another account needs a new check: {e}"
+                ),
+            );
+        }
+    };
+    match edit_args(&parsed) {
+        Ok(args) => change(&state, &raw_id, &plan_id, "edit", &args).await,
+        Err(reason) => error(StatusCode::BAD_REQUEST, reason),
+    }
+}
+
+/// Run `ta plan <verb> <plan_id> <extra> --json` on a plan of this assistant.
 ///
 /// What: the plan id is checked before it becomes an argument (`400`), and
 /// a plan `ta plan list --assistant <id>` does not list is `404`, so one
 /// assistant's route never changes another's plan. `200 {"plan":{…}}`.
 /// Test: `delete_pause_and_resume_run_their_verb_on_this_assistants_plan`,
 /// `a_plan_of_another_assistant_is_404_and_unchanged`.
-async fn change(state: &AppState, raw_id: &str, plan_id: &str, verb: &'static str) -> Response {
+async fn change(
+    state: &AppState,
+    raw_id: &str,
+    plan_id: &str,
+    verb: &'static str,
+    extra: &[OsString],
+) -> Response {
     let (id, root) = match listed_instance(state, raw_id).await {
         Ok(found) => found,
         Err(resp) => return resp,
     };
-    let response = change_listed(state, &id, &root, plan_id, verb).await;
+    let response = change_listed(state, &id, &root, plan_id, verb, extra).await;
     log_write(&id, verb, Some(plan_id), &response);
     response
 }
@@ -203,6 +240,7 @@ async fn change_listed(
     root: &std::path::Path,
     plan_id: &str,
     verb: &'static str,
+    extra: &[OsString],
 ) -> Response {
     if !valid_plan_id(plan_id) {
         return error(
@@ -227,10 +265,9 @@ async fn change_listed(
             format!("assistant `{}` has no plan `{plan_id}`", id.as_str()),
         );
     }
-    let args: Vec<OsString> = ["plan", verb, plan_id, "--json"]
-        .into_iter()
-        .map(OsString::from)
-        .collect();
+    let mut args: Vec<OsString> = ["plan", verb, plan_id].map(OsString::from).to_vec();
+    args.extend_from_slice(extra);
+    args.push("--json".into());
     match ta(state, id, root, verb, &args).await {
         Ok(plan) => Json(json!({ "plan": plan })).into_response(),
         Err(resp) => resp,

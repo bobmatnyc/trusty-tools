@@ -119,10 +119,18 @@ export function defaultHandlers(plans = initialPlans()) {
         rule: body.rule,
         tz: body.tz,
         cadence: cadenceOf(body.rule),
+        check: body.check ?? null,
         next_run_local: '2027-02-01T09:00:00+00:00',
       });
       (plans[id] ??= []).push(plan);
       return [201, { plan }];
+    },
+    'plan-edit': ({ id, pid, body }) => {
+      const plan = find(id, pid);
+      if (!plan) return missing(id, pid);
+      if (body.rule) Object.assign(plan, { rule: body.rule, cadence: cadenceOf(body.rule) });
+      if (body.selection) plan.check.selection = body.selection;
+      return [200, { plan }];
     },
     'plan-delete': ({ id, pid }) => {
       const plan = find(id, pid);
@@ -164,7 +172,7 @@ export const DAILY_BLOCK = {
   title: 'Morning mail',
 };
 
-const ROUTE = /^\/api\/console\/assistants(?:\/([^/]+)\/(turns|ask|plans)(?:\/([^/]+)(?:\/(pause|resume))?)?)?$/;
+const ROUTE = /^\/api\/console\/assistants(?:\/([^/]+)\/(turns|ask|plans)(?:\/([^/]+)(?:\/(pause|resume|edit))?)?)?$/;
 
 function route(url, method) {
   const path = new URL(url, 'http://console.invalid').pathname;

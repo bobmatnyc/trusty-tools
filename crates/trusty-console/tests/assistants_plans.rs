@@ -319,6 +319,37 @@ async fn a_check_is_created_through_ta_or_refused_with_its_reason() {
     assert!(case.calls().is_empty(), "nothing reached ta");
 }
 
+/// #12800: an edit keeps to `ta plan edit` on a listed plan; an account, or a
+/// plan of another assistant, changes nothing.
+#[tokio::test]
+async fn an_edit_runs_ta_plan_edit_and_never_changes_the_account() {
+    let id = "a1b2c3d4e5f6";
+    let uri = format!("{PLANS}/{id}/edit");
+    let listed = json!({"plans": [plan(id)]});
+    let case = Case::new(&["izzie"], &respond(&listed, &plan(id)));
+    let body = json!({"rule": {"kind": "every", "secs": 1800}, "selection": ["News"]}).to_string();
+    let (status, got) = call(case.state(), "POST", &uri, Some(&body), Some(SELF)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got, json!({ "plan": plan(id) }));
+    let edit = [
+        "plan", "edit", id, "--every", "30m", "--select", "News", "--json",
+    ];
+    assert_eq!(case.calls().last().expect("a call"), &edit);
+
+    let case = Case::new(&["izzie"], &respond(&listed, &plan(id)));
+    let account = json!({"account": "home", "selection": ["News"]}).to_string();
+    let (status, got) = call(case.state(), "POST", &uri, Some(&account), Some(SELF)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{got}");
+    let why = got["error"].as_str().expect("error");
+    assert!(why.contains("another account needs a new check"), "{why}");
+    assert!(case.calls().is_empty(), "nothing reached ta");
+
+    let other = format!("{PLANS}/ffffffffffff/edit");
+    let (status, got) = call(case.state(), "POST", &other, Some(&body), Some(SELF)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{got}");
+    assert!(case.calls().iter().all(|c| c[1] == "list"));
+}
+
 /// Criterion 2: no zone in the body sends no `--tz`; `ta`'s missing-zone
 /// refusal comes back as a `400` with its message.
 #[tokio::test]
@@ -513,6 +544,7 @@ async fn plan_writes_need_the_consoles_origin() {
             ("DELETE", format!("{PLANS}/a1b2c3d4e5f6"), None),
             ("POST", format!("{PLANS}/a1b2c3d4e5f6/pause"), None),
             ("POST", format!("{PLANS}/a1b2c3d4e5f6/resume"), None),
+            ("POST", format!("{PLANS}/a1b2c3d4e5f6/edit"), Some("{}")),
         ] {
             let (status, _) = call(case.state(), method, &uri, body, origin).await;
             assert_eq!(
@@ -553,6 +585,7 @@ async fn ungated_listener_cannot_reach_the_plan_routes() {
         ("DELETE", format!("{PLANS}/a1b2c3d4e5f6")),
         ("POST", format!("{PLANS}/a1b2c3d4e5f6/pause")),
         ("POST", format!("{PLANS}/a1b2c3d4e5f6/resume")),
+        ("POST", format!("{PLANS}/a1b2c3d4e5f6/edit")),
     ] {
         let status = client
             .request(method.parse().expect("method"), format!("{base}{path}"))

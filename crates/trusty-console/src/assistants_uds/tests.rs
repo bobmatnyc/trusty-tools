@@ -940,6 +940,12 @@ fn the_plan_contract_matches_the_source() {
         &format!("\"{}\"", plans_cli::LABEL_REASON),
     );
     declares(PLAN_CLI, "\"pause\" | \"resume\" | \"delete\" =>");
+    declares(PLAN_CLI, "\"edit\" =>");
+    // #12800: `PlanCheck.svelte` shows no failure for this reason.
+    declares(
+        "trusty-console/ui-assistants/src/PlanCheck.svelte",
+        check_runs::CANCELLED,
+    );
     // #13112: `valid_origin_thread` mirrors `origin_thread_from`.
     declares(PLAN_CLI, "let safe = (1..=64).contains(&raw.len())");
     declares(

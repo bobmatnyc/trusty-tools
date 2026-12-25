@@ -5,7 +5,7 @@
  * page must show those texts, never anything it sent itself.
  * What: `createApi(fetchImpl)` returns `list()`, `turns(id, limit)`,
  * `ask(id, question)` and, for #12866, `plans(id)`, `createPlan(id, body)`,
- * `deletePlan`, `pausePlan` and `resumePlan(id, planId)`. Every call is a
+ * `deletePlan`, `pausePlan` and `resumePlan(id, planId)`, and `editPlan(id, planId, body)` (#12800). Every call is a
  * same-origin `fetch` with the default credentials mode; `ask` and
  * `createPlan` are JSON `POST`s, whose `Origin` the browser adds.
  * `turns` sends the page's read header (#14320). A non-2xx answer throws `AssistantsApiError` with the status and the body's
@@ -100,6 +100,8 @@ export function createApi(fetchImpl = (...args) => fetch(...args)) {
     createPlan: (id, body) => postJson(plansUrl(id), body),
     deletePlan: (id, planId) => send(planUrl(id, planId), { method: 'DELETE' }),
     pausePlan: (id, planId) => send(planActionUrl(id, planId, 'pause'), { method: 'POST' }),
+    // #12800: `body` is {rule?, selection?}; the route takes nothing else.
+    editPlan: (id, planId, body) => postJson(planActionUrl(id, planId, 'edit'), body),
     resumePlan: (id, planId) => send(planActionUrl(id, planId, 'resume'), { method: 'POST' }),
   };
 }

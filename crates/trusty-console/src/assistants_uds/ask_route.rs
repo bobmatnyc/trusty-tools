@@ -68,7 +68,7 @@ pub const MAX_ASK_BODY_BYTES: usize = 4 * MAX_QUESTION_BYTES;
 /// with [`require_gated_listener`] as a route layer over all of them. The
 /// `turns` and `handoffs` GETs also carry [`require_owner_access`] (#14320). The ask
 /// POST also carries [`require_same_origin`]; the #12865 plan writes (create,
-/// delete, pause, resume) carry [`require_plan_writer`] instead (#13133),
+/// delete, pause, resume; #12800: edit) carry [`require_plan_writer`] instead (#13133),
 /// built from `self_origins` and `owner_login`. The ask and the create carry a body
 /// limit.
 /// Test: `ungated_listener_cannot_reach_assistants` (`tests/assistants_ask.rs`),
@@ -123,6 +123,13 @@ pub(crate) fn router(
         .route(
             "/api/console/assistants/{id}/plans/{plan_id}/resume",
             post(plans::resume_handler).route_layer(plan_write()),
+        )
+        // #12800: a plan's rule and a check's labels, in place.
+        .route(
+            "/api/console/assistants/{id}/plans/{plan_id}/edit",
+            post(plans::edit_handler)
+                .layer(DefaultBodyLimit::max(plans::MAX_PLAN_BODY_BYTES))
+                .route_layer(plan_write()),
         )
         .route_layer(from_fn(require_gated_listener))
 }
