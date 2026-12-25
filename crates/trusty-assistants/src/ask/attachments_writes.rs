@@ -27,11 +27,11 @@ use serde_json::Value;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use super::about_me::is_write_class;
-use super::approved_write::google::class_key;
-use super::approved_write::{WriteClass, class_now_for, is_gated_write};
 use super::attachments_input::Attached;
 use super::memory_write::MEMORY_FORGET_TOOL_NAME;
 use super::save_markdown::{SAVE_MARKDOWN_TOOL_NAME, gated};
+use super::tools::approved_write::google::class_key;
+use super::tools::approved_write::{WriteClass, class_now_for, is_gated_write};
 use super::writing::with_note;
 use crate::assistants::AssistantHome;
 
