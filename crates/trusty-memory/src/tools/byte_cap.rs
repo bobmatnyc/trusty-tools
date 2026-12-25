@@ -38,6 +38,7 @@ use serde_json::Value;
 // build under `mcp-schema`, because `tool_definitions_with` reads them.
 #[cfg(feature = "server")]
 use {
+    super::recall_exact::{follow_the_cap, is_exact_row},
     super::recall_projection::FIRST_FILTERABLE_LAYER,
     anyhow::{Result, anyhow},
     serde::Serialize,
@@ -312,19 +313,29 @@ impl Fold<'_> {
 
     /// Build the response that keeps every protected entry plus the first
     /// `keep` droppable ones, in their original order.
+    ///
+    /// #14232: rows with an `exact_match` count as the first droppable ones, so
+    /// the others are dropped before them, and `text_search` is counted again.
+    /// Test: `the_size_cap_drops_rows_without_an_exact_match_first`.
     fn candidate(&self, keep: usize, fit: Fit) -> Value {
         let mut map = self.base.clone();
-        let mut rank = 0usize;
+        let droppable = self.items.iter().filter(|i| !is_protected(self.spec, i));
+        let exact = droppable.filter(|i| is_exact_row(i)).count();
+        let (mut exact_rank, mut rank) = (0usize, exact);
         let mut kept: Vec<Value> = Vec::with_capacity(self.items.len());
         for item in &self.items {
             if is_protected(self.spec, item) {
                 kept.push(item.clone());
                 continue;
             }
-            if rank < keep {
+            let rank = match is_exact_row(item) {
+                true => &mut exact_rank,
+                false => &mut rank,
+            };
+            if *rank < keep {
                 kept.push(item.clone());
             }
-            rank += 1;
+            *rank += 1;
         }
         let returned = kept.len();
         let withheld = self.items.len() - returned;
@@ -343,7 +354,11 @@ impl Fold<'_> {
             map.insert("max_bytes_clamped".into(), Value::Bool(true));
             map.insert("max_bytes".into(), Value::from(self.bounds.ceiling));
         }
-        Value::Object(map)
+        let mut out = Value::Object(map);
+        if withheld > 0 {
+            follow_the_cap(&mut out);
+        }
+        out
     }
 
     /// The noun for a count, so the notice never reads "1 hits".

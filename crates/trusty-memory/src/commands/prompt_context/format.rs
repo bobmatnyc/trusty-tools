@@ -7,8 +7,9 @@
 //! Test: `compose_injection_truncates_at_cap`,
 //! `compose_injection_empty_inputs_yields_empty`.
 
+use super::DRAWER_PREVIEW_CHARS;
 use super::filter::{RawTriple, RecalledDrawer};
-use super::{DRAWER_PREVIEW_CHARS, INJECTION_BYTE_CAP};
+use crate::engine::retrieval::locate;
 
 /// Most tags rendered on one drawer's injected preview.
 ///
@@ -16,7 +17,7 @@ use super::{DRAWER_PREVIEW_CHARS, INJECTION_BYTE_CAP};
 /// 17,176-firing corpus the `_(tags: …)_` suffix is **53.0% of every byte the
 /// hook injects** (24.9 MB of 47.0 MB) — the label outweighs the content it
 /// labels on 82.3% of drawers, at a mean 333 bytes of tags against 220 bytes of
-/// preview. [`INJECTION_BYTE_CAP`] does not fix that; it just means the noise
+/// preview. [`super::INJECTION_BYTE_CAP`] does not fix that; it just means the noise
 /// evicts real drawers instead of growing the block.
 /// What: `4`. The rule is that a label must never outweigh its payload, so the
 /// cap is the largest one whose *worst observed* tag block stays clear of
@@ -89,7 +90,7 @@ pub(super) const KG_SECTION_BYTE_CAP: usize = 256;
 /// where each piece came from so it can weigh them appropriately.
 /// What: appends sections in priority order (workspace facts → drawers →
 /// KG triples), each separated by a blank line. Truncates at
-/// [`INJECTION_BYTE_CAP`] bytes with a `…` marker. `withheld` is how many
+/// [`super::INJECTION_BYTE_CAP`] bytes with a `…` marker. `withheld` is how many
 /// drawers the relevance floor dropped (#5037); it is announced by
 /// [`withheld_notice`] only as a suffix to a drawer section that has something
 /// in it.
@@ -131,7 +132,25 @@ fn tier_s_bullets(global_facts: Option<&str>) -> std::collections::HashSet<&str>
         .collect()
 }
 
+#[cfg(test)]
 pub(super) fn compose_injection(
+    global_facts: Option<&str>,
+    drawers: &[RecalledDrawer],
+    withheld: usize,
+    triples: &[RawTriple],
+    palace_slug: Option<&str>,
+) -> String {
+    let cap = super::INJECTION_BYTE_CAP;
+    compose_within(cap, global_facts, drawers, withheld, triples, palace_slug)
+}
+
+/// Compose the injection in at most `cap` bytes.
+///
+/// Why (#14232): the line about the memory search stands above the block and
+/// uses part of the limit.
+/// Test: the `compose_injection_*` tests; `the_line_stands_above_everything_else`.
+pub(super) fn compose_within(
+    cap: usize,
     global_facts: Option<&str>,
     drawers: &[RecalledDrawer],
     withheld: usize,
@@ -152,12 +171,7 @@ pub(super) fn compose_injection(
             section.push_str("## Relevant memories\n");
         }
         for d in drawers {
-            section.push_str("- ");
-            section.push_str(&drawer_preview(&d.content));
-            // #5038: the tag list used to render whole and unfiltered here.
-            if let Some(tags) = render_tags(&d.tags) {
-                section.push_str(&tags);
-            }
+            section.push_str(&drawer_bullet(d));
             section.push('\n');
         }
         if withheld > 0 {
@@ -192,12 +206,12 @@ pub(super) fn compose_injection(
             push_section(&mut out, section.trim_end());
         }
     }
-    if out.len() > INJECTION_BYTE_CAP {
+    if out.len() > cap {
         // Reserve 3 bytes for the `…` marker (UTF-8). Walk back to a char
         // boundary so the truncated string stays valid UTF-8.
         const ELLIPSIS: char = '…';
         let ellipsis_len = ELLIPSIS.len_utf8();
-        let mut cut = INJECTION_BYTE_CAP.saturating_sub(ellipsis_len);
+        let mut cut = cap.saturating_sub(ellipsis_len);
         while cut > 0 && !out.is_char_boundary(cut) {
             cut -= 1;
         }
@@ -310,6 +324,65 @@ pub(super) fn push_section(out: &mut String, section: &str) {
         out.push('\n');
     }
     out.push_str(section);
+}
+
+/// The one line a recalled drawer gets.
+pub(super) fn drawer_bullet(d: &RecalledDrawer) -> String {
+    let mut line = format!("- {}", preview_with_matches(&d.content, &d.exact));
+    // #5038: the tag list used to render whole and unfiltered here.
+    if let Some(tags) = render_tags(&d.tags) {
+        line.push_str(&tags);
+    }
+    line
+}
+
+/// [`drawer_preview`], cut around an exact match when the usual one hides it.
+///
+/// Why (#14232): the number asked for can stand anywhere in a long memory. A
+/// preview without it looks like a wrong hit.
+/// What: the usual preview when it shows every literal of `exact`. Otherwise
+/// as many characters around the first match, with `…` at a cut end. A literal
+/// that is still not visible, for one because it is in a tag, is named after
+/// the preview.
+/// Test: `a_preview_is_cut_around_the_match`,
+/// `a_match_that_is_not_in_the_text_is_named`.
+pub(super) fn preview_with_matches(content: &str, exact: &[String]) -> String {
+    let usual = drawer_preview(content);
+    let hidden = |text: &str| -> Vec<&str> {
+        let unseen = exact.iter().filter(|l| locate(text, l).is_none());
+        unseen.map(String::as_str).collect()
+    };
+    if hidden(&usual).is_empty() {
+        return usual;
+    }
+    let text = content.split_whitespace().collect::<Vec<_>>().join(" ");
+    let first = exact.iter().filter_map(|l| locate(&text, l));
+    let mut preview = match first.min_by_key(|at| at.start) {
+        Some(at) => around(&text, at),
+        None => usual,
+    };
+    let named: Vec<String> = hidden(&preview).iter().map(|l| format!("`{l}`")).collect();
+    if !named.is_empty() {
+        preview.push_str(&format!("  _(holds {})_", named.join(", ")));
+    }
+    preview
+}
+
+/// [`DRAWER_PREVIEW_CHARS`] characters of `text` with the bytes `at` inside.
+fn around(text: &str, at: std::ops::Range<usize>) -> String {
+    let total = text.chars().count();
+    if total <= DRAWER_PREVIEW_CHARS {
+        return text.to_string();
+    }
+    let keep = DRAWER_PREVIEW_CHARS.saturating_sub(2); // a `…` at each end
+    let before = text[..at.start].chars().count();
+    let width = text[at].chars().count();
+    let lead = keep.saturating_sub(width) / 2;
+    let start = before.saturating_sub(lead).min(total.saturating_sub(keep));
+    let kept: String = text.chars().skip(start).take(keep).collect();
+    let head = if start > 0 { "…" } else { "" };
+    let tail = if start + keep < total { "…" } else { "" };
+    format!("{head}{kept}{tail}")
 }
 
 /// Collapse a drawer's content to a single-line preview capped at
