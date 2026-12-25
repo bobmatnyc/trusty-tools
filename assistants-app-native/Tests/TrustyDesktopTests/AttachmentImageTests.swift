@@ -200,8 +200,13 @@ final class AttachmentImageTests: XCTestCase {
 
     func testADamagedImageIsRefusedByNameAndNeverSentAsItIs() throws {
         let good = try file(canvas(800, 600), .jpeg)
-        let samples = [("broken.jpg", Data("not an image".utf8)), ("cut.jpg", good.prefix(good.count / 3)),
+        var samples = [("broken.jpg", Data("not an image".utf8)), ("cut.jpg", good.prefix(good.count / 3)),
                        ("header.png", Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + Data(repeating: 1, count: 40))]
+        for (name, type) in [("cut.png", UTType.png), ("cut.tiff", .tiff), ("cut.heic", .heic)] {
+            let whole = try file(canvas(800, 600), type)
+            XCTAssertNoThrow(try RawAttachment(name: name, data: whole).prepared(), name)
+            samples.append((name, whole.prefix(whole.count * 2 / 3)))
+        }
         for (name, data) in samples {
             let issue = problem { _ = try RawAttachment(name: name, data: Data(data)).prepared() }
             XCTAssertEqual(issue?.reason, .unreadable, name)
@@ -223,10 +228,15 @@ final class AttachmentImageTests: XCTestCase {
             crc ^= 0xFFFF_FFFF
             data.replaceSubrange(29..<33, with: [24, 16, 8, 0].map { UInt8(crc >> UInt32($0) & 255) })
             let issue = problem { _ = try RawAttachment(name: "bomb.png", data: data).prepared() }
-            XCTAssertNotNil(issue, "\(side)")
-            // ImageIO itself may refuse to read the larger header.
-            if side == 9_000 { XCTAssertEqual(issue?.reason, .tooLarge) }
+            XCTAssertNotNil(issue, "\(side)") // ImageIO itself finds this header implausible
         }
+    }
+
+    func testAPictureOver64MegapixelsIsRefused() throws {
+        let gray = try XCTUnwrap(CGContext(data: nil, width: 9_000, height: 9_000, bitsPerComponent: 8, bytesPerRow: 0,
+                                           space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)?.makeImage())
+        let data = try file(gray, .png)
+        XCTAssertEqual(problem { _ = try RawAttachment(name: "huge.png", data: data).prepared() }?.reason, .tooLarge)
     }
 
     func testInputBytesAreLimitedBeforeDecoding() throws {

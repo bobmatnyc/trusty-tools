@@ -100,6 +100,47 @@ enum AttachmentImage {
         return text.range(of: #"data:\s*(image|img|application/octet-stream|;)"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
+    /// Whether the file ends before its picture does. ImageIO draws the missing part grey and calls it complete.
+    static func isCutOff(_ data: Data, _ type: UTType) -> Bool {
+        data.withUnsafeBytes { bytes in
+            let count = bytes.count
+            func number(_ at: Int, _ length: Int) -> Int { bytes[at..<at + length].reduce(0) { $0 << 8 | Int($1) } }
+            switch type {
+            case .jpeg:
+                var at = 2
+                while at + 4 <= count, bytes[at] == 0xFF {
+                    let mark = bytes[at + 1]
+                    if mark == 0xFF { at += 1; continue }
+                    if mark == 0x01 || (0xD0...0xD7).contains(mark) { at += 2; continue }
+                    // The end mark cannot occur inside picture data; an embedded preview's lies before it.
+                    if mark == 0xDA { return !(at..<count - 1).contains { bytes[$0] == 0xFF && bytes[$0 + 1] == 0xD9 } }
+                    at += 2 + number(at + 2, 2)
+                }
+                return at + 4 > count
+            case .png:
+                var at = 8
+                while at + 12 <= count {
+                    if number(at + 4, 4) == 0x4945_4E44 { return false } // IEND
+                    at += 12 + number(at, 4)
+                }
+                return true
+            case .webP: return count < 12 || (0..<4).reduce(8) { $0 + Int(bytes[4 + $1]) << (8 * $1) } > count
+            case .heic, .heif:
+                var at = 0
+                while at + 16 <= count {
+                    let size = number(at, 4)
+                    let length = size == 1 ? number(at + 8, 7) << 8 | Int(bytes[at + 15]) : size
+                    guard length >= 8 else { return false } // 0: to the end of the file
+                    let kind = number(at + 4, 4)
+                    if length > count - at { return [0x6674_7970, 0x6D65_7461, 0x6D64_6174].contains(kind) } // ftyp, meta, mdat
+                    at += length
+                }
+                return false
+            default: return false
+            }
+        }
+    }
+
     private static func animated(_ source: CGImageSource, _ type: UTType, _ header: [CFString: Any]) -> Bool {
         // A HEIC may hold several still pictures; its thumbnail and depth image are not counted.
         CGImageSourceGetCount(source) > 1 && ([.gif, .png, .webP].contains(type) || type.identifier == "public.heics"
@@ -113,7 +154,7 @@ enum AttachmentImage {
         // Without the hint a camera RAW can pass for a TIFF that holds only its small preview.
         if let raw { options[kCGImageSourceTypeIdentifierHint] = raw.identifier }
         guard let source = CGImageSourceCreateWithData(data as CFData, options as CFDictionary), let type = type(of: source),
-              CGImageSourceGetCount(source) > 0 else { throw AttachmentProblem(reason: .unreadable) }
+              CGImageSourceGetCount(source) > 0, !isCutOff(data, type) else { throw AttachmentProblem(reason: .unreadable) }
         let index = CGImageSourceGetPrimaryImageIndex(source)
         guard let header = CGImageSourceCopyPropertiesAtIndex(source, index, uncached) as? [CFString: Any],
               let width = (header[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
@@ -155,9 +196,7 @@ enum AttachmentImage {
                                         kCGImageSourceCreateThumbnailWithTransform: true, // upright
                                         kCGImageSourceShouldCache: false,
                                         kCGImageSourceThumbnailMaxPixelSize: side]
-        // A cut-off file can still give a half-grey picture; its status says so.
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary),
-              CGImageSourceGetStatusAtIndex(source, index) == .statusComplete else { throw AttachmentProblem(reason: .unreadable) }
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary) else { throw AttachmentProblem(reason: .unreadable) }
         return image
     }
 
