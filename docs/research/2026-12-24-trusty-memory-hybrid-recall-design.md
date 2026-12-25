@@ -35,7 +35,7 @@
 |---|---|---|---|
 | 1 | Which method fixes the bug? | A. Exact lookup. B. Text index. C. Both. | **A.** The text index is built and measured, but stays off. |
 | 2 | May the fix ship before the text index results? | A. Yes, once you see exact lookup against today's search. B. No, wait for all results. | **A.** The fix does not need the index. You see that comparison afterwards. |
-| 3 | When is exact lookup turned on? | A. In the release that carries it, if it passes the limits and you agree. B. Ship it off. | **A.** |
+| 3 | When is exact lookup turned on? | A. In 2.1, if it passes the limits and you agree. B. Ship it off. | **A.** |
 | 4 | When is the text index turned on? | A. Only if it clearly adds to exact lookup, and you say so. B. If it beats today's search. C. Never. | **A.** |
 | 5 | What if part of a search fails? | A. Answer, and say what is missing. B. Refuse to answer. | **A.** |
 | 6 | What do we test on? | A. Public text from this project. B. A copy of real memories. | **A.** Private memories stay out of the test. |
