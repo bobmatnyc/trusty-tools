@@ -9,6 +9,7 @@ on:
   pull_request:
     paths:
       - "crates/trusty-assistants/prototype/chat/**"
+      - "crates/trusty-assistants/assets/architect/**"  # #14124: its rules are pinned by test_architect_chat
       - "crates/trusty-assistants/tests/fixtures/chat_contract.json"
       - "crates/trusty-assistants/tests/fixtures/name_lines.json"
       - "crates/trusty-assistants/tests/tui_contract.rs"

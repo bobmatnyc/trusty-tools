@@ -1156,7 +1156,7 @@ session through the advisory MCP inbox. The assistant checks the exact
 session, reads status, sends only the current question with an opaque thread
 reference, then waits for a reply. No pane input, model handoff, digest,
 attachments, delegated approvals or history replay. A pending reply can be
-checked with `/reply` in the original thread. Stopping the wait does not
+checked with `/reply`, `/check` or `any reply?` in the original thread. Stopping the wait does not
 withdraw a delivered message. Delivery receipts are saved in that thread.
 Only local same-origin or authenticated owner requests can start a relay.
 Architect is reached only through this relay (#14124). Without
@@ -1165,3 +1165,8 @@ configured"; it never asks the model. `/code` and `/code-status`, a request
 form answer and the documents page are refused too. The assistant stays in
 the picker.
 The bridge itself does not call a model or bill an additional TA inference.
+It therefore follows only the rules of the packaged profile
+(`assets/architect`) that need no model, and never sends the profile text. A
+reply is shown with its source and date and never runs anything. `PROFILE_RULES`
+in `test_architect_chat.py` lists every profile sentence with the test that
+pins it, and fails when the profile text changes.

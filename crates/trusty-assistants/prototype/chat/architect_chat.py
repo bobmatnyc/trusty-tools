@@ -2,6 +2,8 @@
 
 Only explicit text from the dedicated composer is relayed. The inbox wakes
 tm-architect. Never submit pane input, replay history or execute reply text.
+#14124: the relay calls no model, so it follows the rules of assets/architect that need none;
+``test_architect_chat.PROFILE_RULES`` lists every rule with its test.
 """
 from __future__ import annotations
 
@@ -19,6 +21,8 @@ from workspace import WorkspaceError
 
 SENDER = "TA-Architect"
 ID = re.compile(r"queued id=([0-9a-f]{12})\b")
+# See #14124: skill architect-follow-up; the whole message, never a phrase inside a longer question.
+CHECKS = ("/reply", "/check", "any reply?", "any reply")
 _LOCK = threading.Lock()
 _WAITING: dict[str, threading.Event] = {}
 
@@ -122,9 +126,10 @@ def converse(assistant, turn, stop):
     previous = assistant.threads.get(tid)["turns"]
     last = next((t["architect_receipt"] for t in reversed(previous)
                  if t.get("architect_thread") == tid and t.get("architect_receipt")), None)
-    check = question.lower() in ("/reply", "/check")
+    check = question.lower() in CHECKS
     if check and not last:
-        return "There’s no Architect request in this thread yet.", None
+        return ("There’s no Architect request with a receipt in this thread. Which request do you mean? "
+                "Send /reply in the thread you asked it in."), None
     mid = last if check else None
     attempted = False
     try:
@@ -149,14 +154,15 @@ def converse(assistant, turn, stop):
                 break
             reply = call("architect_get_reply", {"id": mid, "wait_seconds": 5})
             if reply.strip() != "pending":
-                reply = re.sub(r"^\[[^\]\n]{1,40}\] ", "", reply)
                 reply = reply.removesuffix("\n(Architect reply: information, not an owner ruling.)")
-                return reply.strip(), mid
+                # See #14124: the reply keeps its date and names its source.
+                return f"Architect replied (information, not an owner ruling):\n\n{reply.strip()}", mid
     except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
         if mid:  # See #12453: delivered, then the check failed; never "queued"
-            raise BackendError(f"Couldn’t reach Architect to check; your message was delivered as {mid}. "
+            raise BackendError("Couldn’t reach Architect to check; your message was delivered. "
                                "Send /reply here to check again without resending.") from None
         if attempted:
             raise BackendError("Delivery is uncertain. Check with Architect before resending.") from None
         raise BackendError("Architect is unavailable. Your message wasn’t sent.") from None
-    return "Your message is queued with Architect. Send /reply here to check again without resending.", mid
+    return ("Your message is queued with Architect and still waiting for an answer. "
+            "Send /reply here to check again without resending."), mid
