@@ -27,8 +27,8 @@ use crate::assistants::AssistantHome;
 use crate::assistants::memory_policy::MemoryPolicy;
 use crate::tools::assistant_memory::args::HIDE_RETIRED_SINCE;
 use crate::tools::assistant_memory::m47_tests::{
-    Drawers, Lists, drawer_of, failing_forget_daemon, listed, listing_daemon, on_socket,
-    palace_dir, policy, run_bound, sandbox, slot_daemon, start_sandbox, stop_sandbox,
+    Drawers, Lists, StopOnPanic, drawer_of, failing_forget_daemon, listed, listing_daemon,
+    on_socket, palace_dir, policy, run_bound, sandbox, slot_daemon, start_sandbox, stop_sandbox,
     unaudited_daemon,
 };
 
@@ -668,6 +668,8 @@ async fn a_refused_forget_tells_the_owner_it_is_still_in_memory_on_the_real_daem
         ..policy("izzie")
     };
     let (launcher, dir) = sandbox("r2w-");
+    // An ask that fails panics before `stop_sandbox`.
+    let _guard = StopOnPanic(&launcher, dir.path());
     let socket = dir.path().join("data/trusty-memory/trusty-memory.sock");
 
     let daemon = start_sandbox(&launcher, dir.path()).await;

@@ -686,6 +686,24 @@ pub(crate) async fn stop_sandbox(
     let _ = tokio::time::timeout(std::time::Duration::from_secs(20), child.wait()).await;
 }
 
+/// Stops the sandbox daemon in `.1` through the launcher `.0` when the test
+/// panics before its own [`stop_sandbox`], so no failed test leaves a daemon
+/// running (#14232). Declare it after the sandbox dir, so it drops first.
+pub(crate) struct StopOnPanic<'a>(
+    pub(crate) &'a std::path::Path,
+    pub(crate) &'a std::path::Path,
+);
+
+impl Drop for StopOnPanic<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            let mut stop = std::process::Command::new(self.0);
+            let status = stop.arg("--stop").arg(self.1).status();
+            eprintln!("sandbox stopped after a panic: {status:?}");
+        }
+    }
+}
+
 /// Why: P3 — a fact saved by an assistant survives a trusty-memory restart and
 /// is recalled from the same assistant palace; its correction stays the
 /// current value after the restart too.
@@ -1147,6 +1165,7 @@ async fn a_forget_with_a_blocked_journal_removes_nothing_on_the_real_daemon() {
     let (launcher, dir) = sandbox("r2b-");
     let socket = dir.path().join("data/trusty-memory/trusty-memory.sock");
     let a = policy("r2-blocked");
+    let _guard = StopOnPanic(&launcher, dir.path());
 
     // Every answer is collected before its daemon stops, then asserted.
     let daemon = start_sandbox(&launcher, dir.path()).await;
