@@ -100,10 +100,13 @@ async fn assert_gone(fx: &Fx, file: &str, when: &str) {
     );
 }
 
+/// Stored rows, each a file and its chunk id or hash.
+type Rows = Vec<(String, String)>;
+
 /// Every durable `(file, chunk id)` row and `(file, hash)` row, sorted.
-fn stored(fx: &Fx) -> (Vec<(String, String)>, Vec<(String, String)>) {
+fn stored(fx: &Fx) -> (Rows, Rows) {
     let chunks = fx.corpus.load_all_chunks().expect("chunk rows");
-    let mut rows: Vec<(String, String)> = chunks.into_iter().map(|c| (c.file, c.id)).collect();
+    let mut rows: Rows = chunks.into_iter().map(|c| (c.file, c.id)).collect();
     rows.sort();
     (rows, fx.saved())
 }
