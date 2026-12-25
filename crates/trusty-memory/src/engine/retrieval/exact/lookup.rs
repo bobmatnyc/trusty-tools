@@ -59,6 +59,17 @@ pub(super) struct Budgets {
     pub(super) supersession: Duration,
 }
 
+impl Budgets {
+    /// The limits outside the tests of this crate.
+    /// Test: `the_production_limits_are_those_of_the_design`.
+    pub(super) const fn production() -> Self {
+        Self {
+            scan: SCAN_BUDGET,
+            supersession: SUPERSESSION_BUDGET,
+        }
+    }
+}
+
 impl Default for Budgets {
     fn default() -> Self {
         // #14232: a slow test host must not decide a report. The tests of the
@@ -70,10 +81,7 @@ impl Default for Budgets {
                 supersession: ample,
             };
         }
-        Self {
-            scan: SCAN_BUDGET,
-            supersession: SUPERSESSION_BUDGET,
-        }
+        Self::production()
     }
 }
 
