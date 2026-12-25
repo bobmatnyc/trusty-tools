@@ -490,6 +490,44 @@ async fn a_micro_request_starts_a_new_session_beside_any_live_session() {
     }
 }
 
+/// #13832: a micro run that finished leaves its record `Active`, with the cause
+/// `Completed`, until the reaper's next pass. A request that arrives then, with
+/// no runtime or for `tcode-micro`, gets its own new session, and the finished
+/// run is left as it was.
+/// Test: itself.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_request_beside_a_finished_micro_run_starts_a_new_session() {
+    let completed = Some(crate::session_manager::StopCause::Completed);
+    for site in [Site::OnMain, Site::Worktree, Site::LocalOnly] {
+        for (requested, runtime) in [
+            (None, RuntimeKind::ClaudeCode),
+            (Some("tcode-micro"), RuntimeKind::TcodeMicro),
+        ] {
+            let case = format!("{site:?} {requested:?}");
+            let fx = Fixture::new(site).await;
+            let mut finished = fx.live_session(RuntimeKind::TcodeMicro).await;
+            finished.stop_cause = completed;
+            let mgr = fx.state.session_manager().await;
+            let seeded = mgr.store.write().await.upsert(finished.clone()).await;
+            seeded.expect("seed the finish");
+
+            let got = fx
+                .spawn(requested, false, matches!(site, Site::Worktree))
+                .await
+                .unwrap_or_else(|e| panic!("{case}: {e}"));
+
+            assert_ne!(got.id, finished.id, "{case}: the task was dropped");
+            assert_eq!(got.runtime, runtime, "{case}");
+            assert!(got.task.starts_with(NEW_TASK), "{case}: {}", got.task);
+            assert_eq!(fx.records().await.len(), 2, "{case}: one new session");
+            fx.assert_running(&finished.id, OLD_TASK).await;
+            let after = mgr.get(&finished.id).await.expect("record");
+            assert_eq!(after.stop_cause, completed, "{case}");
+        }
+    }
+}
+
 /// #13775: MCP `session_new` always sends `force_new: false`. A micro request
 /// through it, from a project with a live Claude Code PM session, starts a new
 /// micro session.
