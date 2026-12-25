@@ -26,6 +26,7 @@ pub(crate) mod deferred_stream;
 pub(crate) mod embed;
 // #8976: what one `index_file` write did, so zero chunks never read as success.
 pub(crate) mod outcome;
+pub(crate) mod pending_hashes;
 // #8884: refused embeddings survive a restart so restore does not re-demote.
 pub(crate) mod refusals;
 // #8959: replacing a file's prior chunks — fail-closed delete, per-path lock.
@@ -686,7 +687,8 @@ impl CodeIndexer {
     /// What: parse → batch embed → commit → rebuild symbol graph once.
     /// Returns the total number of chunks added across the batch.
     pub async fn index_files_batch(&self, files: &[(String, String)]) -> Result<usize> {
-        self.index_files_batch_inner(files, false).await
+        let done = self.index_files_batch_inner(files, false, &[]).await?;
+        Ok(done.0)
     }
 
     /// Bulk-index variant that skips the trailing symbol graph rebuild.
@@ -696,7 +698,8 @@ impl CodeIndexer {
     /// entire corpus. The reindex orchestrator now calls this per batch and
     /// rebuilds the graph **once** at the very end.
     pub async fn index_files_batch_no_rebuild(&self, files: &[(String, String)]) -> Result<usize> {
-        self.index_files_batch_inner(files, true).await
+        let done = self.index_files_batch_inner(files, true, &[]).await?;
+        Ok(done.0)
     }
 
     /// Public hook for the bulk reindex orchestrator: rebuild the symbol graph
