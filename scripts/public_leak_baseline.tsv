@@ -427,7 +427,6 @@ crates/trusty-memory/src/engine/filter/secret/paths_urls_9748_tests.rs	OPERATOR_
 crates/trusty-memory/src/engine/filter/secret/shapes.rs	RULING_DATED	1
 crates/trusty-memory/src/engine/filter_tests.rs	EMAIL	12
 crates/trusty-memory/src/engine/filter_tests.rs	HOSTNAME	5
-crates/trusty-memory/src/engine/filter_tests.rs	OPERATOR_PATH	2
 crates/trusty-memory/src/engine/filter_tests.rs	RULING_DATED	2
 crates/trusty-memory/src/engine/filter_tests.rs	SLACK_ID	8
 crates/trusty-memory/src/engine/maintenance_log.rs	RULING_DATED	1
