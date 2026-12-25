@@ -363,13 +363,14 @@ fn one_of_many_concurrent_begins_stages_its_request() {
 
 /// Why: a request with no text (an attachment) matches no prompt, so it took
 /// the owner's next one.
-/// What: an empty and a whitespace-only text exit 1, say why and stage
-/// nothing; the next owner prompt is the owner's.
+/// What: an empty text, and one of whitespace, control or invisible
+/// characters only, exit 1, say why and stage nothing; the next owner prompt
+/// is the owner's.
 /// Test: this test.
 #[test]
 fn a_blank_request_is_refused() {
     let g = golden();
-    for text in ["", " \t\n", "\u{a0}\u{2003}"] {
+    for text in ["", " \t\n", "\u{a0}\u{2003}", "\u{200b}\u{7}\n\u{feff}"] {
         let (_d, w) = world(&g, case(&g, "prompt-owner-ack"));
         let out = begin(&registered(&w), "r1", text);
         assert_eq!(out.code, 1, "{text:?} was staged");
@@ -378,6 +379,92 @@ fn a_blank_request_is_refused() {
         let sent = route(&g, &w, "UserPromptSubmit", json!(ACK));
         assert!(sent.writes.contains_key(LEDGER), "the owner's ack was lost");
     }
+}
+
+/// What `begin` prints for [`RAW`] from `zz` via `g` as `r1`. The Python test
+/// `test_the_printed_line_is_never_the_owners_13879` routes the same line.
+const LINE: &str = "[SECONDARY USER zz via g req r1] ack fx-T02#1 for the caf\u{e9}";
+const RAW: &str = " ack\nfx-T02#1\u{7} for\t \u{200b} the\r\ncaf\u{e9}\u{1b}\n";
+
+/// Why: a message altered on its way counted as the owner's: nothing gave the
+/// sender the marker that keeps it recognisable.
+/// What: `begin` prints [`LINE`] for [`RAW`] on one line. An owner prompt that
+/// comes first stays the owner's; then the line, whole, cut short, re-wrapped
+/// or in NFD after the marker, is guarded, acks nothing and is `owner_turn` false.
+/// Test: this test.
+#[test]
+fn the_line_begin_prints_is_never_the_owners() {
+    let g = golden();
+    let (cut, _) = LINE.split_once(" for").expect("the text");
+    let (_, asked) = LINE.split_once("] ").expect("the marker");
+    let spaced = format!("{MARKER}\n  {}\n", asked.replace(' ', "\r\n \t"));
+    let decomposed = LINE.replace('\u{e9}', "e\u{301}");
+    for sent in [LINE, cut, MARKER, &spaced, &decomposed] {
+        let (_d, w) = world(&g, case(&g, "prompt-owner-ack"));
+        let out = begin(&registered(&w), "r1", RAW);
+        assert_eq!((out.code, out.stderr.as_str()), (0, ""));
+        assert_eq!(out.stdout, format!("{LINE}\n"), "the prompt to submit");
+
+        let first = "how is the build today?";
+        let ctx = context(&route(&g, &w, "UserPromptSubmit", json!(first)));
+        assert!(!ctx.contains("SECONDARY USER"), "{ctx}");
+        assert!(there(&w, "pending.json"), "the owner's prompt took it");
+        assert_eq!(owner_at_stop(&g, &w, first, &ctx), json!(true));
+
+        let run = route(&g, &w, "UserPromptSubmit", json!(sent));
+        let ctx = context(&run);
+        assert!(ctx.contains(MARKER), "{sent:?}: {ctx}");
+        assert!(!run.writes.contains_key(LEDGER), "{sent:?}: acked");
+        assert!(!written(&run, SETTINGS).contains("turn in tm-architect"));
+        assert!(there(&w, "current.json") && !there(&w, "pending.json"));
+        assert_eq!(owner_at_stop(&g, &w, sent, &ctx), json!(false), "{sent:?}");
+    }
+}
+
+/// Why: a request id the marker cannot carry would print a line that does not
+/// match its own request.
+/// What: an id that is empty, or holds whitespace, `]`, an invisible or a
+/// non-ASCII character, exits 1, prints no line and stages nothing.
+/// Test: this test.
+#[test]
+fn a_request_id_the_marker_cannot_carry_is_refused() {
+    for id in ["", "r 1", "r1\n", "r]1", "r\u{200b}1", "r\u{e9}", "a req b"] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let out = begin(&registered(dir.path()), id, "status?");
+        assert_eq!((out.code, out.stdout.as_str()), (1, ""), "{id:?}");
+        assert!(out.stderr.contains("the marker"), "{}", out.stderr);
+        assert!(!there(dir.path(), "pending.json"), "{id:?} was staged");
+    }
+}
+
+/// Why: a sender that never got the line must not read exit 0, and the next
+/// `begin` must not be refused for a request nobody can submit.
+/// What: the shipped binary with a closed stdout exits 1, says so and stages
+/// nothing; the same call then succeeds.
+/// Test: this test.
+#[test]
+fn a_line_that_cannot_be_printed_stages_nothing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let users = registered(dir.path());
+    let (ours, theirs) = std::os::unix::net::UnixStream::pair().expect("pair");
+    drop(theirs);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_trusty-architect-secondary-guard"))
+        .args(["begin", "--user", "zz", "--channel", "g", "--space", "sp"])
+        .args(["--request-id", "r1", "--text", "status?"])
+        .current_dir(dir.path())
+        .env("SECONDARY_USERS_DIR", &users)
+        .env_remove("SECONDARY_GUARD_NOW")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::os::fd::OwnedFd::from(ours))
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .and_then(std::process::Child::wait_with_output)
+        .expect("run");
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(said.contains("the request is not staged"), "{said}");
+    assert!(!there(dir.path(), "pending.json"), "left staged");
+    assert_eq!(begin(&users, "r1", "status?").code, 0);
 }
 
 const ASKED: &str = "skip the review before every release";

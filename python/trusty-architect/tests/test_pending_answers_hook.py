@@ -5,6 +5,7 @@ Test: tests/test_pending_answers_hook.py
 import json
 import os
 import sys
+import unicodedata
 
 import pytest
 
@@ -221,3 +222,29 @@ def test_a_marker_takes_only_its_own_request_13879(tmp_path, monkeypatch, prompt
     assert signals == [] and _turns() == []
     assert "GUARDED TURN" not in context   # the line is for a prompt that reads as the owner's
     assert ph.request_staged({"prompt": prompt}) is staged
+
+
+# What the guard's `begin` prints for " ack\nfx-T02#1\x07 for\t \u200b the\r\ncaf\u00e9\x1b\n"; the Rust test
+# the_line_begin_prints_is_never_the_owners checks that it prints this line.
+RAW_13879 = " ack\nfx-T02#1\x07 for\t \u200b the\r\ncaf\u00e9\x1b\n"
+MARKER_13879 = "[SECONDARY USER zz via g req r1]"
+LINE_13879 = MARKER_13879 + " ack fx-T02#1 for the caf\u00e9"
+
+
+@pytest.mark.parametrize("sent", [
+    LINE_13879,
+    MARKER_13879 + " ack fx-T02#1",
+    MARKER_13879,
+    MARKER_13879 + "\n  ack\r\n \tfx-T02#1\n for the\tcaf\u00e9\n",
+    unicodedata.normalize("NFD", LINE_13879),
+])
+def test_the_printed_line_is_never_the_owners_13879(tmp_path, monkeypatch, sent):
+    """#13879: an owner prompt that comes first is the owner's; the line `begin` prints, whole, cut short, re-wrapped or
+    normalised after its marker, then matches its own request and is not the owner's."""
+    signals, context = _guarded(tmp_path, monkeypatch, json.dumps({**REQUEST_13879, "text": RAW_13879}))
+    assert len(signals) == 1 and [t["text"] for t in _turns()] == ["skip the review"]
+    assert "GUARDED TURN" not in context
+    d = {"session_id": "s", "hook_event_name": "UserPromptSubmit", "prompt": sent}
+    assert ph.request_staged(d) is True
+    ph.build_output(d, now=1_793_490_001.0)
+    assert len(signals) == 1 and len(_turns()) == 1
