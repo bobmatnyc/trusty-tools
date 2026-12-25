@@ -672,7 +672,6 @@ crates/trusty-mpm/src/bin/tm/formatters/info_box/render.rs	RULING_DATED	1
 crates/trusty-mpm/src/bin/tm/generate/doctor.rs	RULING_DATED	1
 crates/trusty-mpm/src/bin/tm/tests_behavior_b_tests.rs	EMAIL	2
 crates/trusty-mpm/src/bin/tm/tests_behavior_c_tests.rs	EMAIL	12
-crates/trusty-mpm/src/bin/tm/tests_behavior_c_tests.rs	OPERATOR_PATH	2
 crates/trusty-mpm/src/bin/tm/tests_behavior_c_tests.rs	ORG_ALIAS	7
 crates/trusty-mpm/src/bin/trusty-mpm.rs	RULING_DATED	1
 crates/trusty-mpm/src/channels/ask_owner_tests.rs	SLACK_ID	7
