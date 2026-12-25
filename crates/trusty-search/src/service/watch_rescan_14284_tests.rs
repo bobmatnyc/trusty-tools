@@ -430,3 +430,178 @@ async fn an_untracked_file_outside_the_walk_is_kept() {
         assert!(fx.durable_text(file).contains("kept"), "{file} was removed");
     }
 }
+
+/// Run the watch loop's `Removed` step for `file` and require the rescan it
+/// must arm when the removal fails.
+async fn assert_failed_delete_arms_a_rescan(fx: &Fx, file: &str) {
+    // The armed timer fires as soon as the test waits for it.
+    tokio::time::pause();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<WatchEvent>();
+    let gate = RescanGate::new(tx);
+    crate::service::index_admission::apply_removed(
+        &fx.id,
+        &fx.root.join(file),
+        &WatchedRoot::from_pair(&fx.root, &fx.root),
+        &fx.indexer,
+        &fx.tracker,
+        &gate,
+    )
+    .await;
+    let armed = tokio::time::timeout(Duration::from_secs(60), rx.recv()).await;
+    tokio::time::resume();
+    assert_eq!(armed.ok().flatten(), Some(WatchEvent::Rescan), "no retry");
+}
+
+/// Why: a live delete redb refuses was only logged, so the file stayed until
+/// some later rescan. Red before the fix round.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_live_delete_whose_purge_fails_is_retried_by_a_rescan() {
+    use crate::core::indexer::TEST_FAIL_CHUNK_DELETE;
+    let fx = two_files().await;
+    std::fs::remove_file(fx.root.join("a.rs")).expect("delete a.rs");
+    TEST_FAIL_CHUNK_DELETE
+        .lock()
+        .expect("seam")
+        .push(fx.id.0.clone());
+    let before = stored(&fx);
+    assert_failed_delete_arms_a_rescan(&fx, "a.rs").await;
+    assert_eq!(stored(&fx), before, "a refused delete changed rows");
+
+    TEST_FAIL_CHUNK_DELETE
+        .lock()
+        .expect("seam")
+        .retain(|id| *id != fx.id.0);
+    let pass = fx.rescan().await.expect("the armed pass");
+    assert_eq!(pass.files_removed, 1, "{pass:?}");
+    assert_gone(&fx, "a.rs", "after the armed pass").await;
+}
+
+/// Why: an untracked file's delete reads the store first, and a failed read
+/// was only logged. Red before the fix round.
+/// What: a chunk row of the file that cannot be decoded fails the read.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_live_delete_whose_store_read_fails_is_retried_by_a_rescan() {
+    let mut fx = two_files().await;
+    fx.restart().await;
+    crate::core::corpus::test_support::write_unloadable_chunk_row(&fx.corpus, "a.rs:9:9")
+        .expect("bad row");
+    std::fs::remove_file(fx.root.join("a.rs")).expect("delete a.rs");
+    assert_failed_delete_arms_a_rescan(&fx, "a.rs").await;
+    assert!(!fx.durable_text("a.rs").is_empty(), "rows left unread");
+}
+
+/// Why: each failed pass started one more timer, and each timer's pass started
+/// the next, so an unplugged root gained one endless chain per OS rescan. Red
+/// before the fix round: three timers fire.
+/// What: the loop's own steps for three failed passes, on a paused clock.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn repeated_failed_rescans_leave_exactly_one_retry_timer() {
+    let fx = two_files().await;
+    std::fs::rename(&fx.root, fx.root.with_file_name("unmounted")).expect("unmount");
+    let pass = fx.rescan().await.expect("pass");
+    tokio::time::pause();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<WatchEvent>();
+    let gate = RescanGate::new(tx);
+    for failures in 0..3 {
+        gate.disarm();
+        let RescanFollowUp::Retry { attempt } = rescan_follow_up(Ok(&pass), failures) else {
+            panic!("an absent root must be retried: {pass:?}");
+        };
+        gate.arm_retry(attempt);
+    }
+    assert!(!gate.request(), "a deferred event must join the timer");
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    let mut fired = 0;
+    while rx.try_recv().is_ok() {
+        fired += 1;
+    }
+    assert_eq!(fired, 1, "retry timers left by three failed passes");
+}
+
+/// Why: a delete of a file the index does not hold changes nothing, but it
+/// counted as a live write, and that stops a running incremental reindex.
+/// Red before the fix round.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_live_delete_of_an_unknown_file_does_not_stop_a_reindex() {
+    let mut fx = two_files().await;
+    fx.restart().await;
+    let before = fx.indexer.read().await.live_writes_finished();
+    remove_live(&fx, &fx.root.join("target/never_indexed.rs")).await;
+    let idx = fx.indexer.read().await;
+    assert_eq!(idx.live_writes_finished(), before, "counted as a write");
+    let staging = fx.root.with_file_name("staging.redb");
+    crate::service::index_identity::mark_before_swap(&idx, &staging, before, false)
+        .expect("the running reindex goes on to its swap");
+}
+
+/// Why: a stat under a parent that is now a regular file fails with
+/// `NotADirectory`, and no file can exist there, so it is a deletion (owner
+/// ruling). Red before the fix round: kept and retried for good.
+/// What: once through the rescan, once through the live step.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_folder_replaced_by_a_file_proves_its_files_deleted() {
+    for live in [false, true] {
+        let fx = two_files().await;
+        let dir = fx.root.join("src");
+        std::fs::create_dir(&dir).expect("mkdir");
+        fx.write("src/x.rs", "fn x() {}\n");
+        fx.rescan().await.expect("second pass");
+        std::fs::remove_dir_all(&dir).expect("remove src");
+        std::fs::write(&dir, "a file now\n").expect("write src");
+        if live {
+            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel::<WatchEvent>();
+            crate::service::index_admission::apply_removed(
+                &fx.id,
+                &dir.join("x.rs"),
+                &WatchedRoot::from_pair(&fx.root, &fx.root),
+                &fx.indexer,
+                &fx.tracker,
+                &RescanGate::new(tx),
+            )
+            .await;
+        } else {
+            let pass = fx.rescan().await.expect("pass");
+            assert_eq!(pass.files_removed, 1, "{pass:?}");
+            assert!(pass.is_complete(), "{pass:?}");
+        }
+        assert_gone(&fx, "src/x.rs", &format!("live={live}")).await;
+        assert!(fx.durable_text("a.rs").contains("{ 1 }"), "a.rs stays");
+    }
+}
+
+/// Why: the accepted behaviour (owner ruling). A client can push content for a
+/// path with no file on disk; nothing tells it from an offline delete, so the
+/// first pass after a restart removes it, as a reindex does. The generation
+/// tells the client. Green before the fix round.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_pushed_file_with_no_file_on_disk_is_removed_after_a_restart() {
+    const PUSHED: &str = "pushed/note.rs";
+    let mut fx = two_files().await;
+    fx.indexer
+        .read()
+        .await
+        .index_file(PUSHED, "fn pushed() {}\n")
+        .await
+        .expect("push");
+    assert!(fx.durable_text(PUSHED).contains("pushed"), "precondition");
+    let before = crate::service::index_identity::current(&fx.id.0).expect("identity");
+
+    fx.restart().await;
+    let pass = fx.rescan().await.expect("pass after the restart");
+    assert_eq!(pass.files_removed, 1, "{pass:?}");
+    assert_gone(&fx, PUSHED, "after the restart").await;
+    let after = crate::service::index_identity::current(&fx.id.0).expect("identity");
+    assert_ne!(after, before, "the generation did not change");
+}

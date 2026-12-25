@@ -126,6 +126,8 @@ mod path_filter_search;
 mod persist_compact_9450;
 mod persist_root_8438;
 mod persistence_and_search;
+// #14284: a removal takes the entity row in the chunks' transaction.
+mod purge_one_txn_14284;
 mod ranking_and_modes;
 // #13406: the semantic stage ranks on vector similarity alone.
 mod semantic_vector_only_13406;
