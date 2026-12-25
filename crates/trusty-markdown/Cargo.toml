@@ -1,0 +1,60 @@
+[package]
+name = "trusty-markdown"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage = "https://trustytools.dev"
+readme = "README.md"
+description = "Converts local documents (PDF, DOCX, PPTX, HTML, CSV) to Markdown: a library, a CLI and an MCP stdio server."
+keywords = ["markdown", "document-conversion", "pdf", "mcp", "cli"]
+categories = ["command-line-utilities", "text-processing"]
+# #13968: published to crates.io. The converter worker that links Xberg is a
+# separate process (`workers/summarizer-convert`) and is never linked here.
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "trusty-markdown"
+path = "src/bin/trusty-markdown.rs"
+
+[dependencies]
+clap.workspace = true
+csv.workspace = true
+# Shift_JIS (CP932) and UTF-16 decoding for text and CSV input; the release
+# the lockfile already carries.
+encoding_rs = "0.8"
+# `F_GETPATH` and `O_NONBLOCK`: the MCP read is checked on the opened handle.
+libc.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+# The `mcp` subcommand's stdio loop; `rt-multi-thread` runs each conversion
+# on a blocking thread.
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+# JSON-RPC envelopes and the stdio dispatch loop. #13964: no default
+# features, so the daemon-bridge HTTP client (reqwest) stays out; a path
+# dependency, because a `workspace = true` entry cannot turn defaults off.
+trusty-mcp = { path = "../trusty-mcp", version = "0.2.6", default-features = false }
+# The converter worker host (`WorkerConverter`) and its wire format. The
+# worker that links Xberg is a separate process; this crate never links it.
+# #13964: no default features, so neither fastembed (ONNX Runtime) nor ureq
+# is linked; conversion needs neither.
+trusty-summarizer = { path = "../trusty-summarizer", version = "0.3", default-features = false }
+
+[package.metadata.docs.rs]
+# Why: the default build is the documented surface; `worker-tests` only
+#      compiles tests that need a built converter worker, so it stays off.
+all-features = false
+
+[features]
+# #13950 review: compiles the tests that drive the real converter worker
+# (built in `workers/summarizer-convert`); they need TRUSTY_SUMMARIZER_CONVERT
+# and fail without it. Off by default, because this workspace does not build
+# the worker.
+worker-tests = []
+
+[dev-dependencies]
+tempfile.workspace = true

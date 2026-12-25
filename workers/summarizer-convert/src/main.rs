@@ -10,7 +10,9 @@
 //! with OCR off, no cache, no image extraction and no file or URL inputs,
 //! and returns plain text. A PDF's detected tables follow their page's text
 //! as `[table ...]` blocks (`tables`). An empty text is returned as such; the host turns
-//! it into a `no_text_extracted` record.
+//! it into a `no_text_extracted` record. #13950: a request with
+//! `output: markdown` gets Xberg's Markdown renderer instead, answered with
+//! status `markdown` and no `[table ...]` blocks (Markdown renders tables).
 //! Test: `workers/summarizer-convert/tests/worker.rs`
 
 mod tables;
@@ -18,7 +20,7 @@ mod tables;
 use std::io::{self, BufRead, BufWriter, Read, Write};
 use std::process::ExitCode;
 
-use trusty_summarizer::worker::proto::{Hello, Request, Response, WORKER_BIN};
+use trusty_summarizer::worker::proto::{Hello, OutputKind, Request, Response, WORKER_BIN};
 use xberg::core::config::{ExtractInput, ExtractionConfig, OutputFormat};
 use xberg::{ImageExtractionConfig, XbergError};
 
@@ -91,20 +93,38 @@ fn convert(
         );
     };
     let input = ExtractInput::from_bytes(bytes, *mime, Some(format!("input.{ext}")));
+    let markdown = req.output == OutputKind::Markdown;
     // Spec PR #2: a PDF's page markers place its tables; see `tables`.
-    let pdf_cfg;
-    let cfg = if *ext == "pdf" {
-        pdf_cfg = ExtractionConfig {
+    // #13950: Markdown renders tables itself, so it takes neither.
+    let own_cfg;
+    let cfg = if markdown {
+        own_cfg = ExtractionConfig {
+            output_format: OutputFormat::Markdown,
+            // Image references (`![alt](target)`), never image bytes.
+            images: Some(ImageExtractionConfig {
+                extract_images: false,
+                inject_placeholders: true,
+                ..ImageExtractionConfig::default()
+            }),
+            ..cfg.clone()
+        };
+        &own_cfg
+    } else if *ext == "pdf" {
+        own_cfg = ExtractionConfig {
             pages: Some(tables::page_markers()),
             ..cfg.clone()
         };
-        &pdf_cfg
+        &own_cfg
     } else {
         cfg
     };
     match rt.block_on(xberg::extract(input, cfg)) {
         Err(e) => fail(error_kind(&e), e.to_string()),
         Ok(result) => match result.results.into_iter().next() {
+            Some(doc) if markdown => Response::Markdown {
+                id,
+                text: doc.content,
+            },
             Some(doc) => Response::Ok {
                 id,
                 text: tables::assemble(ext, doc.content, &doc.tables),
