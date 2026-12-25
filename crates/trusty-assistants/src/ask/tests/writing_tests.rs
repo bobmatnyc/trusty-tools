@@ -826,6 +826,15 @@ async fn a_titled_request_returns_the_editor_link() {
     assert_found(TITLED).await;
 }
 
+/// #13415 criterion 1: a word before the noun gets the same lookup, found
+/// and not found.
+#[tokio::test]
+async fn a_saved_draft_request_gets_the_by_title_lookup() {
+    let question = "find my saved draft titled \"Noon Lantern\"";
+    assert_found(question).await;
+    assert_not_found(question).await;
+}
+
 /// #12832 item 11, phrasing A, not found (Codex UAT at 351e7a0d39).
 #[tokio::test]
 async fn a_by_title_request_for_a_missing_title_says_not_found() {

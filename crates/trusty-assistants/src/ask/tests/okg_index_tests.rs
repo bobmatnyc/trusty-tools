@@ -24,8 +24,10 @@ use crate::ask::live_state::{BUILTIN_SERVER, ToolCallRecord};
 use crate::ask::okg_index::seam::{self, Backend};
 use crate::ask::okg_index::{NOT_SEARCHED, OkgIndex, TOP_K};
 use crate::ask::okg_search::{OKG_SEARCH_TOOL_NAME, OkgSearchTool};
+use crate::ask::read_saved::{READ_SAVED_MARKDOWN_TOOL_NAME, ReadSavedMarkdownTool};
 use crate::ask::writing::{self, NOT_SEARCHED_NOTE};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
+use crate::attachments::AttachmentStore;
 use crate::uds_mock::RpcError;
 
 /// A document the index holds.
@@ -281,6 +283,160 @@ async fn a_hit_from_another_folder_is_dropped() {
     let a_id = OkgIndex::for_home(&a).index_id().to_string();
     let calls = calls.lock().unwrap();
     assert!(calls.iter().all(|c| c.ends_with(&a_id)), "{calls:?}");
+}
+
+/// #13415: the wider phrasing stays inside `a`'s own OKG: a draft with the
+/// asked title in `b`'s folder is never named, even when the index leaks it.
+#[tokio::test]
+async fn a_saved_draft_lookup_never_names_another_assistants_document() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, b, _) = two_homes(&tmp);
+    std::fs::write(b.okg_dir().join("notes/secret.md"), LANTERN).unwrap();
+    let (answer, calls) = leaky_daemon(&a, &b);
+    seam::bind(&a.okg_dir(), Backend::Custom(answer));
+
+    let question = "find my saved draft titled \"Noon Lantern\"";
+    let (titled, _) = before_model(&a, question).await;
+    assert_eq!(titled, None);
+    let (out, _) = after_model(&a, question, "I cannot open that.", &[]).await;
+    assert!(
+        out.contains("The title \"Noon Lantern\" was not found"),
+        "{out}"
+    );
+    assert!(!out.contains("secret.md"), "{out}");
+    assert!(!out.contains("/docs?file="), "{out}");
+    let a_id = OkgIndex::for_home(&a).index_id().to_string();
+    let calls = calls.lock().unwrap();
+    assert!(calls.iter().all(|c| c.ends_with(&a_id)), "{calls:?}");
+}
+
+/// #13415: a request to write a document keeps the model's answer; no
+/// not-found reply takes its place.
+#[tokio::test]
+async fn a_request_to_write_a_new_article_keeps_the_model_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = indexed_home(&tmp);
+    let reply = "An opening line: the orchard went dark before the bells rang.";
+    for question in [
+        "Help me write my new article titled \"Dusk Orchard\".",
+        "Help me write my saved article titled \"Dusk Orchard\".",
+        "Give me ideas for my next article titled \"Dusk Orchard\".",
+    ] {
+        let (out, _) = after_model(&home, question, reply, &[]).await;
+        assert!(out.contains(reply), "{question}: {out}");
+        assert!(!out.contains("was not found"), "{question}: {out}");
+    }
+}
+
+/// #13415: a question about a document outside the OKG keeps the model's
+/// answer, which other tools can have found.
+#[tokio::test]
+async fn a_document_outside_the_okg_keeps_the_model_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = indexed_home(&tmp);
+    let reply = "It sets the travel budget at 4,000 for the quarter.";
+    for question in [
+        "What does the Google doc titled \"Q3 Budget\" say?",
+        "What does the attached file named \"report.md\" say?",
+        "What does our shared document titled \"Q3 Budget\" say?",
+        "What does my latest article titled \"Q3 Budget\" say?",
+        "What does the Guardian article titled \"Q3 Budget\" say?",
+    ] {
+        let (out, _) = after_model(&home, question, reply, &[]).await;
+        assert!(out.contains(reply), "{question}: {out}");
+        assert!(!out.contains("was not found"), "{question}: {out}");
+    }
+}
+
+/// The file session [`saved_read`] reads from.
+const FILES: &str = "thr_00000000000000b3";
+
+/// A home with two saved files outside its OKG.
+fn home_with_saved_files(tmp: &tempfile::TempDir) -> AssistantHome {
+    let home = indexed_home(tmp);
+    let store = AttachmentStore::for_home(&home);
+    for (title, content) in [
+        ("noon-lantern-article", "# The Keeper\n\nThe lamp is lit.\n"),
+        ("dusk-orchard", "# Dusk Orchard\n\nThe ladders stood.\n"),
+    ] {
+        store.save_markdown(FILES, Some(title), content).unwrap();
+    }
+    home
+}
+
+/// What the real `read_saved_markdown` records for `args`.
+async fn saved_read(home: &AssistantHome, args: Value) -> ToolCallRecord {
+    let result = ReadSavedMarkdownTool::new(home, FILES).execute(args).await;
+    ToolCallRecord {
+        name: READ_SAVED_MARKDOWN_TOOL_NAME.into(),
+        server: BUILTIN_SERVER.into(),
+        ok: matches!(result, ToolResult::Success { .. }),
+        text: result.content().to_string(),
+    }
+}
+
+/// #13415: an answer from a saved file outside the OKG, read this turn, is
+/// kept: asked for by file name or by heading, with `saved` and without.
+#[tokio::test]
+async fn an_answer_from_a_saved_file_read_this_turn_is_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = home_with_saved_files(&tmp);
+    let read = saved_read(&home, json!({ "name": "noon-lantern-article.md" })).await;
+    assert!(read.ok, "{}", read.text);
+    let reply = "It says that the lamp is lit.";
+    for question in [
+        "What does the saved file named \"noon-lantern-article.md\" say?",
+        "What does the file named \"noon-lantern-article.md\" say?",
+        "What does my saved article titled \"The Keeper\" say?",
+    ] {
+        let (out, _) = after_model(&home, question, reply, std::slice::from_ref(&read)).await;
+        assert_eq!(out, reply, "{question}");
+    }
+}
+
+/// #13415: with no read of the asked file this turn, the not-found reply
+/// still replaces an invented answer: no call, an unknown name (a success
+/// that lists the names), a refused path, a failed read, another file.
+#[tokio::test]
+async fn a_failed_or_other_saved_file_read_keeps_no_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = home_with_saved_files(&tmp);
+    let unknown = saved_read(&home, json!({ "name": "noon-lantern.md" })).await;
+    assert!(
+        unknown.ok && unknown.text.contains("noon-lantern-article.md"),
+        "{}",
+        unknown.text
+    );
+    let path = saved_read(&home, json!({ "name": "../noon-lantern-article.md" })).await;
+    assert!(!path.ok, "{}", path.text);
+    let other = saved_read(&home, json!({ "name": "dusk-orchard.md" })).await;
+    assert!(other.ok, "{}", other.text);
+    let mut failed = saved_read(&home, json!({ "name": "noon-lantern-article.md" })).await;
+    failed.ok = false;
+    let invented = "It says that the harbor froze.";
+    for calls in [vec![], vec![unknown], vec![path], vec![other], vec![failed]] {
+        for question in [
+            "What does the saved file named \"noon-lantern-article.md\" say?",
+            "What does the file named \"noon-lantern-article.md\" say?",
+        ] {
+            let (out, _) = after_model(&home, question, invented, &calls).await;
+            assert!(!out.contains(invented), "{question} {calls:?}: {out}");
+            assert!(out.contains("was not found in my OKG"), "{calls:?}: {out}");
+        }
+    }
+}
+
+/// #13415: a revise request keeps the model's answer with a modifier word
+/// too; the wider phrasing does not turn it into a lookup.
+#[tokio::test]
+async fn a_revise_request_for_a_saved_draft_is_no_lookup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = indexed_home(&tmp);
+    let question = "Revise my saved draft titled \"Dusk Orchard\" to be shorter.";
+    let revision = "The orchard went dark, and the ladders stood empty.";
+    let (out, _) = after_model(&home, question, revision, &[]).await;
+    assert!(out.contains(revision), "{out}");
+    assert!(!out.contains("was not found"), "{out}");
 }
 
 /// #13620 cross-assistant: an index registered under `a`'s id but rooted at
