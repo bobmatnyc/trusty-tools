@@ -129,6 +129,7 @@ fn agreed_root(home: &std::path::Path) -> Result<std::path::PathBuf> {
 /// the variables kept from it are printed by name only.
 /// Test: `install_agent_writes_the_plist_under_home_only` (`tests/plan_runner.rs`),
 /// `kept_names_are_printed_and_values_are_not` (`tests/plan_runner.rs`),
+/// `a_kept_credential_is_warned_about_by_name` (`tests/plan_runner.rs`),
 /// `runner_install_agent_keeps_added_variables` (`tests/runner.rs`),
 /// `runner_install_agent_writes_only_its_plist` (`tests/runner.rs`),
 /// `install_agent_load_dry_run_prints_the_steps_and_runs_nothing`
@@ -179,6 +180,10 @@ pub(crate) fn install_agent_unit(flags: &Flags, unit: Unit) -> Result<()> {
     // writes before it loads.
     // #13389: an existing plist that cannot be carried over stops here.
     let prepared = prepare_unit(&spec, unit)?;
+    // #8236: names only, on stderr, in a dry run too.
+    for warning in prepared.credential_warnings() {
+        eprintln!("{warning}");
+    }
     let current = LoadStamp::of(prepared.body(), &spec.ta)
         .with_context(|| format!("read {}", spec.ta.display()))?;
     let stamp = stamp_path(&spec.home, &unit.label());

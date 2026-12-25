@@ -8,5 +8,7 @@ Fixed
   An existing file that cannot be read or parsed, whose environment block is
   not names with strings, or that is a symbolic link stops the install before
   anything is written or loaded, with a message that names the file. A replaced
-  file keeps its permissions
+  file keeps its permissions, less write access for group and others. A kept
+  variable whose name says it is a credential gets a warning that names it and
+  `tm doctor --fix-launchd-secrets`
   ([#13389](https://github.com/bobmatnyc/trusty-tools/issues/13389)).

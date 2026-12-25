@@ -7,8 +7,9 @@
 //! variables the installer does not own ([`OWNED_ENV`]) and the file's mode.
 //! The reader accepts the whole XML property list or refuses it, so a file it
 //! does not understand is never replaced. A kept value is carried as the raw
-//! XML text of its element and written back unchanged. No error text and no
-//! printable type here holds a value: a variable can be a secret.
+//! XML text of its element and written back unchanged, so the reader refuses
+//! inside a key or a string whatever macOS's own reader refuses there. No
+//! error text and no printable type here holds a value: it can be a secret.
 //! `trusty_common::launchd_secrets` also reads this block, but trims values
 //! and passes over malformed XML, so it cannot serve here.
 //! Test: `super::tests::agent_env_tests` — the whole module.
@@ -68,7 +69,7 @@ pub(crate) struct KeptVar {
 /// What an install takes over from the file it replaces.
 pub(crate) struct Existing {
     pub(crate) kept: Vec<KeptVar>,
-    /// The file's permission bits.
+    /// The file's permission bits, without write for group and others.
     pub(crate) mode: u32,
 }
 
@@ -110,13 +111,15 @@ pub(crate) fn read_existing(path: &Path) -> Result<Option<Existing>, InstallErro
     if !meta.is_file() {
         return Err(refuse("is not a regular file".to_string()));
     }
+    // The mode is kept except write for group and others: a job file others
+    // can edit lets them run code as this user.
     // O_NOFOLLOW: a link put there since the check above is not followed.
     let mut file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW)
         .open(path)
         .map_err(unreadable)?;
-    let mode = file.metadata().map_err(unreadable)?.permissions().mode() & 0o777;
+    let mode = file.metadata().map_err(unreadable)?.permissions().mode() & 0o755;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).map_err(unreadable)?;
     if trusty_common::launchd_secrets::is_binary_plist(&bytes) {
@@ -273,7 +276,8 @@ impl<'a> Reader<'a> {
     }
 
     /// The raw text up to `</name>`; the opening tag is already read.
-    /// Comments and CDATA sections belong to the text, elements do not.
+    /// A CDATA section belongs to the text. A comment is refused: macOS
+    /// rejects a plist with one inside a key or a string.
     fn text(&mut self, name: &str) -> Parsed<&'a str> {
         let start = self.rest;
         loop {
@@ -283,10 +287,10 @@ impl<'a> Reader<'a> {
                 .ok_or_else(|| format!("a <{name}> is not closed"))?;
             let len = start.len() - self.rest.len() + at;
             self.rest = &self.rest[at..];
-            if let Some(after) = self.rest.strip_prefix("<!--") {
-                self.rest = after;
-                self.until("-->", "a comment")?;
-            } else if let Some(after) = self.rest.strip_prefix("<![CDATA[") {
+            if self.rest.starts_with("<!--") {
+                return Err(format!("a comment is inside a <{name}>"));
+            }
+            if let Some(after) = self.rest.strip_prefix("<![CDATA[") {
                 self.rest = after;
                 self.until("]]>", "a CDATA section")?;
             } else if self.tag()? == Tag::Close(name) {
@@ -375,7 +379,7 @@ pub(crate) fn shown(name: &str) -> String {
 }
 
 /// The text of `raw` XML character data: entities resolved, CDATA sections
-/// unwrapped, comments dropped. An unknown entity is an error.
+/// unwrapped. An unknown entity, or any other markup, is an error.
 /// Test: `super::tests::agent_env_tests::values_survive_byte_for_byte`,
 /// `super::tests::agent_env_tests::an_owned_key_written_with_an_entity_is_still_owned`.
 fn unescape(raw: &str) -> Parsed<String> {
@@ -387,11 +391,11 @@ fn unescape(raw: &str) -> Parsed<String> {
         if let Some(after) = reader.rest.strip_prefix("<![CDATA[") {
             reader.rest = after;
             out.push_str(reader.until("]]>", "a CDATA section")?);
-        } else if let Some(after) = reader.rest.strip_prefix("<!--") {
-            reader.rest = after;
-            reader.until("-->", "a comment")?;
         } else {
-            reader.rest = &reader.rest[1..];
+            let Some(after) = reader.rest.strip_prefix('&') else {
+                return Err("there is markup inside a key or a value".to_string());
+            };
+            reader.rest = after;
             let entity = reader.until(";", "an entity")?;
             out.push(entity_char(entity).ok_or_else(|| "an entity is not valid".to_string())?);
         }
@@ -400,7 +404,12 @@ fn unescape(raw: &str) -> Parsed<String> {
     Ok(out)
 }
 
+/// The most digits macOS reads in a character reference, decimal or hex
+/// (`plutil -lint`): one more, even a leading zero, and it rejects the file.
+const MAX_REFERENCE_DIGITS: usize = 8;
+
 /// The character `&{entity};` stands for.
+/// Test: `super::tests::agent_env_tests::a_file_that_cannot_be_carried_over_stops_the_install`.
 fn entity_char(entity: &str) -> Option<char> {
     match entity {
         "lt" => return Some('<'),
@@ -416,7 +425,7 @@ fn entity_char(entity: &str) -> Option<char> {
         None => (number, 10),
     };
     // `from_str_radix` alone would accept a leading `+`.
-    if !digits.chars().all(|c| c.is_digit(radix)) {
+    if digits.len() > MAX_REFERENCE_DIGITS || !digits.chars().all(|c| c.is_digit(radix)) {
         return None;
     }
     let code = u32::from_str_radix(digits, radix).ok()?;

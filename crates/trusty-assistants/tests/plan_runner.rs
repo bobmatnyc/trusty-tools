@@ -415,3 +415,42 @@ fn a_malformed_plist_stops_before_any_load_step() {
     assert!(!stderr.contains("launchctl"), "{stderr}");
     assert!(!stderr.contains("hunter2"), "{stderr}");
 }
+
+/// #13389, #8236: a kept variable named like a credential stays, with one
+/// warning that shows its name and not its value; other names get none.
+#[test]
+fn a_kept_credential_is_warned_about_by_name() {
+    let home = home();
+    let bins = tempfile::tempdir().expect("bins");
+    let path = stub_path(&bins.path().join("bin"));
+    let plist = home
+        .path()
+        .join("Library/LaunchAgents/com.trusty.assistants.plan.plist");
+    std::fs::create_dir_all(plist.parent().expect("dir")).expect("mkdir");
+    let added = "<key>DEMO_API_KEY</key><string>hunter2</string>";
+    let plain = "<key>TA_ASK_USAGE_LOG</key><string>hunter2</string>";
+    let old = format!(
+        "<plist version=\"1.0\"><dict><key>EnvironmentVariables</key><dict>{added}{plain}</dict></dict></plist>"
+    );
+    std::fs::write(&plist, old).expect("plist");
+    for extra in [&["--dry-run"][..], &[][..]] {
+        let out = common::ta(&home)
+            .args(["plan", "install-agent"])
+            .args(extra)
+            .env("PATH", &path)
+            .output()
+            .expect("install");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{stderr}");
+        let warnings: Vec<&str> = stderr
+            .lines()
+            .filter(|line| line.contains("tm doctor --fix-launchd-secrets"))
+            .collect();
+        assert_eq!(warnings.len(), 1, "{stderr}");
+        assert!(warnings[0].contains("DEMO_API_KEY"), "{stderr}");
+        assert!(!stderr.contains("hunter2"), "{stderr}");
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("hunter2"));
+        let body = std::fs::read_to_string(&plist).expect("read");
+        assert!(body.contains(added), "{body}");
+    }
+}

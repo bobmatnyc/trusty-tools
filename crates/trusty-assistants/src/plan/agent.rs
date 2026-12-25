@@ -24,6 +24,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use trusty_common::launchd_labels::{canonical_label, sub_label};
+use trusty_common::launchd_secrets::is_credential_env_key;
 
 pub use super::agent_env::InstallError;
 use super::agent_env::{Existing, KeptVar, kept_xml, read_existing, shown};
@@ -369,7 +370,8 @@ pub(crate) struct PreparedPlist {
     path: PathBuf,
     body: String,
     kept: Vec<KeptVar>,
-    /// The replaced file's permission bits; `None` when there is no file.
+    /// The mode to write, from the replaced file (see [`Existing`]); `None`
+    /// when there is no file.
     mode: Option<u32>,
 }
 
@@ -419,10 +421,31 @@ impl PreparedPlist {
         })
     }
 
+    /// One warning, without the value, per kept variable whose name says it
+    /// is a credential.
+    /// Why: #8236 — a launch agent file is no place for a secret. The value
+    /// is still kept: dropping it could stop the job, and the repair removes
+    /// it only after storing a copy.
+    /// Test: `a_kept_credential_is_warned_about_by_name` (`tests/plan_runner.rs`).
+    pub(crate) fn credential_warnings(&self) -> Vec<String> {
+        self.kept
+            .iter()
+            .filter(|var| is_credential_env_key(&var.name))
+            .map(|var| {
+                format!(
+                    "warning: {} looks like a credential, and a launch agent file is not a safe \
+                     place for one; it was kept. To move it out: tm doctor --fix-launchd-secrets",
+                    shown(&var.name)
+                )
+            })
+            .collect()
+    }
+
     /// Write the body through a temp file and a rename, creating the
-    /// directory. The replaced file's mode is kept, so a private file with a
-    /// secret in it does not become readable to others.
-    /// Test: `super::tests::agent_env_tests::the_mode_is_kept_and_no_temp_file_is_left`.
+    /// directory. The replaced file's mode is kept, less write for group and
+    /// others, so a private file with a secret in it stays private.
+    /// Test: `super::tests::agent_env_tests::a_kept_mode_is_never_writable_for_group_or_others`,
+    /// `super::tests::agent_env_tests::the_mode_is_kept_and_no_temp_file_is_left`.
     pub(crate) fn write(&self) -> std::io::Result<()> {
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;

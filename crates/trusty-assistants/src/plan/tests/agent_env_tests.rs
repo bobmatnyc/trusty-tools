@@ -116,29 +116,56 @@ fn an_owned_key_written_with_an_entity_is_still_owned() {
     assert!(!body.contains("/old"), "{body}");
 }
 
+/// Names and values, as raw XML text, that must be copied unchanged.
+const RAW_VALUES: [(&str, &str); 10] = [
+    (
+        "XML",
+        "a &amp;&amp; b &lt;c&gt; &quot;d&quot; &apos;e&apos;",
+    ),
+    ("SPACES", "  two  inside, two around  "),
+    ("UNICODE", "caf\u{e9} \u{65e5}\u{672c} \u{1f511}"),
+    ("EMPTY", ""),
+    ("REFERENCES", "&#233;&#x1F511;&#10;"),
+    // The longest references macOS reads.
+    ("LONG_REFERENCES", "&#00000233;&#x0001F511;"),
+    ("CDATA", "<![CDATA[</string> & <b>]]>"),
+    ("LINES", "one\n\ttwo\n"),
+    ("NAME &amp; MORE", "x"),
+    ("N&#65;ME<![CDATA[<&]]>", "x"),
+];
+
+/// A plist with [`RAW_VALUES`], a `<string/>` and a comment between elements.
+fn raw_values_plist() -> String {
+    let env: String = RAW_VALUES.iter().map(|(n, v)| var(n, v)).collect();
+    plist(&(env + "\t\t<!-- c -->\n\t\t<key>SHORT</key><!-- c -->\n\t\t<string/>\n"))
+}
+
 #[test]
 fn values_survive_byte_for_byte() {
     let home = tempfile::tempdir().expect("home");
-    let values = [
-        (
-            "XML",
-            "a &amp;&amp; b &lt;c&gt; &quot;d&quot; &apos;e&apos;",
-        ),
-        ("SPACES", "  two  inside, two around  "),
-        ("UNICODE", "caf\u{e9} \u{65e5}\u{672c} \u{1f511}"),
-        ("EMPTY", ""),
-        ("REFERENCES", "&#233;&#x1F511;&#10;"),
-        ("CDATA", "<![CDATA[</string> & <b>]]>"),
-        ("LINES", "one\n\ttwo\n"),
-        ("NAME &amp; MORE", "x"),
-    ];
-    let env: String = values.iter().map(|(n, v)| var(n, v)).collect();
-    let old = plist(&(env + "\t\t<key>SHORT</key>\n\t\t<string/>\n"));
+    let old = raw_values_plist();
     let body = reinstall(&spec(home.path()), Unit::Plan, &old);
-    for (name, value) in values {
+    for (name, value) in RAW_VALUES {
         assert_has(&body, name, value);
     }
     assert_has(&body, "SHORT", "");
+}
+
+/// macOS's own reader accepts what a reinstall writes.
+#[cfg(target_os = "macos")]
+#[test]
+fn plutil_accepts_the_written_file() {
+    for unit in BOTH {
+        let home = tempfile::tempdir().expect("home");
+        let spec = spec(home.path());
+        reinstall(&spec, unit, &raw_values_plist());
+        let out = std::process::Command::new("/usr/bin/plutil")
+            .arg("-lint")
+            .arg(spec.plist_path_of(unit))
+            .output()
+            .expect("plutil");
+        assert!(out.status.success(), "{out:?}");
+    }
 }
 
 #[test]
@@ -202,6 +229,48 @@ fn a_file_that_cannot_be_carried_over_stops_the_install() {
             "element in a value",
             value("<string><b>hunter2</b></string>").into(),
         ),
+        // Refused by macOS inside a key or a string, so never copied.
+        (
+            "comment in a value",
+            value("<string>a<!-- c -->hunter2</string>").into(),
+        ),
+        (
+            "comment ending a value",
+            value("<string>hunter2<!-- c --></string>").into(),
+        ),
+        (
+            "comment in a key",
+            plist(&var("SEC<!-- c -->RET", "hunter2")).into(),
+        ),
+        (
+            "nine hex digits",
+            value("<string>&#x000000041;</string>").into(),
+        ),
+        (
+            "nine decimal digits",
+            value("<string>&#000000065;</string>").into(),
+        ),
+        (
+            "long reference in a key",
+            plist(&var("&#x000000041;", "x")).into(),
+        ),
+        ("upper-case X", value("<string>&#X41;</string>").into()),
+        ("surrogate", value("<string>&#xD800;</string>").into()),
+        (
+            "beyond Unicode",
+            value("<string>&#x110000;</string>").into(),
+        ),
+        // Stricter than macOS, which reads these; XML does not allow them.
+        (
+            "control character",
+            value("<string>a\u{1}b</string>").into(),
+        ),
+        ("noncharacter", value("<string>a\u{fffe}b</string>").into()),
+        ("reference to NUL", value("<string>&#0;</string>").into()),
+        (
+            "reference with no digits",
+            value("<string>&#;</string>").into(),
+        ),
         ("key with no value", value("").into()),
         // Well formed, but not a dict of distinct names and strings.
         (
@@ -260,6 +329,25 @@ fn a_symlink_is_refused_and_left_alone() {
     assert!(err.to_string().contains("is a symbolic link"), "{err}");
     assert_eq!(std::fs::read_link(&path).expect("still a link"), target);
     assert_eq!(std::fs::read_to_string(&target).expect("target"), old);
+}
+
+#[test]
+fn a_kept_mode_is_never_writable_for_group_or_others() {
+    for (old, new) in [
+        (0o666, 0o644),
+        (0o664, 0o644),
+        (0o622, 0o600),
+        (0o644, 0o644),
+        (0o640, 0o640),
+    ] {
+        let home = tempfile::tempdir().expect("home");
+        let spec = spec(home.path());
+        let path = existing(&spec, Unit::Plan, plist(&var("EXTRA", "x")));
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(old)).expect("chmod");
+        install_unit(&spec, Unit::Plan).expect("reinstall");
+        let mode = std::fs::metadata(&path).expect("meta").permissions().mode() & 0o777;
+        assert_eq!(mode, new, "{old:o} became {mode:o}");
+    }
 }
 
 #[test]
