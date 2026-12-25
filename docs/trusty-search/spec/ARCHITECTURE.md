@@ -206,7 +206,9 @@ Three storage substrates, all local and embedded:
   `hnsw.usearch` + the redb corpus) survive restarts; `restore_indexes` reloads
   them on startup (`src/service/persistence.rs`, `persistence_loader.rs`). ✅
 - **Idle eviction.** The in-memory `RawChunk` map for durably-backed indexes is
-  evicted after `TRUSTY_CHUNKS_IDLE_EVICT_SECS` (300 s default); readers
+  evicted after `TRUSTY_CHUNKS_IDLE_EVICT_SECS` (300 s default) only when
+  `TRUSTY_QUERY_IDLE_EVICT_SECS=0`; otherwise it stays until the query-idle
+  window (12 h default) unloads the index (#14094). After an eviction, readers
   rehydrate from redb; BM25 + symbol graph stay hot. ✅
 
 ### Schema migrations
