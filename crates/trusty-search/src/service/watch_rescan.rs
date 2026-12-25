@@ -168,6 +168,13 @@ pub enum RescanError {
         /// Index whose handle could not be resolved.
         index_id: String,
     },
+    /// #14284: a reindex or an embed pass holds the index's permit. The pass
+    /// did nothing and stays owed; the watch loop re-arms it.
+    #[error("index '{index_id}': another task holds the index, so the rescan waits for a retry")]
+    Busy {
+        /// Index whose permit is taken.
+        index_id: String,
+    },
     /// #9059: an exclude glob does not parse, so the pass walks nothing. The
     /// watch loop re-arms it like any failed pass, so the first retry after a
     /// PATCH fixes the globs reconciles what changed during the hold.
@@ -258,7 +265,11 @@ pub async fn reconcile_after_rescan(
 /// as op `rescan-reconcile`, nothing is read, written or swept, and the pass
 /// returns `Ok` with zero stats, so [`rescan_follow_up`] answers `InSync` and
 /// no retry is armed. A retry would only be refused again.
-/// Test: `rescan_without_a_registered_handle_schedules_a_retry`,
+/// #14284: holds the index's mutual-exclusion permit for the whole pass; when
+/// another task has it, returns [`RescanError::Busy`] with nothing changed.
+/// Test: `a_rescan_yields_to_a_running_reindex_and_stays_owed`,
+/// `a_reindex_waits_for_a_running_rescan`,
+/// `rescan_without_a_registered_handle_schedules_a_retry`,
 /// `a_rescan_from_a_watch_with_a_stale_root_table_keeps_the_new_roots_keys`,
 /// `a_rescan_of_a_quarantined_index_writes_nothing_and_arms_no_retry`.
 pub(crate) async fn reconcile_registered(
@@ -281,6 +292,15 @@ pub(crate) async fn reconcile_registered(
     if refused {
         return Ok(RescanStats::default());
     }
+    // #14284: a pass beside a reindex writes during its carryover copy, which
+    // stops the reindex. Tried, never awaited, so the watch loop keeps applying
+    // live edits. Before the teardown guard, the order a reindex takes them in.
+    let Ok(_permit) = crate::service::reindex::index_semaphore(index_id).try_acquire_owned() else {
+        return Err(RescanError::Busy {
+            index_id: index_id.to_string(),
+        });
+    };
+    let _holder = crate::service::reindex::mark_index_permit_holder(index_id, "rescan");
     let policy = match registry {
         Some(registry) => match registry.get(index_id) {
             Some(handle) => Some(handle),
@@ -494,6 +514,28 @@ pub(crate) async fn reconcile_with_policy(
     }
 
     Ok(stats)
+}
+
+/// Whether the index stores any chunk or content hash (#14284).
+///
+/// Why: with none there is no offline delete for a start rescan to apply, and
+/// on a new index that rescan would do the first reindex's work beside it.
+/// What: a failed read answers `true`, so the rescan still runs.
+/// Test: `a_watch_start_on_an_index_with_no_stored_rows_asks_for_no_rescan`,
+/// `a_watch_start_applies_an_offline_delete_on_every_backend`.
+pub(crate) async fn holds_rows(indexer: &Arc<RwLock<CodeIndexer>>) -> bool {
+    let idx = indexer.read().await;
+    let chunked = idx.indexed_file_set().await;
+    let corpus = idx.corpus_store();
+    drop(idx);
+    if !chunked.is_ok_and(|files| files.is_empty()) {
+        return true;
+    }
+    let Some(corpus) = corpus else {
+        return false;
+    };
+    let hashes = tokio::task::spawn_blocking(move || corpus.load_file_hashes()).await;
+    !matches!(hashes, Ok(Ok(rows)) if rows.is_empty())
 }
 
 /// Track the chunk ids of unchanged files the tracker does not hold (#14269).

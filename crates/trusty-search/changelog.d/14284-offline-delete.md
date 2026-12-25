@@ -1,7 +1,8 @@
 Fixed
 
 - A file deleted while the daemon was down leaves the index after the restart.
-  Every watcher start now runs one rescan, on every platform, and the rescan
+  On every platform, a watcher start on an index that already holds files now
+  runs one rescan; while a reindex runs, the rescan waits for it. The rescan
   removes each stored file that is proven deleted: its chunks, vectors, content
   hash, entities and graph nodes. A delete seen while the daemon runs also
   removes a file this process had not tracked yet, and a delete that fails is

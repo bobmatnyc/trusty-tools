@@ -393,9 +393,9 @@ async fn is_indexed(indexer: &Arc<RwLock<CodeIndexer>>, rel: &str) -> bool {
 /// sends one rescan and nothing here changes a top-level entry, so no later
 /// rescan follows. Only then is `src/late.rs` written, re-saved once per
 /// debounce window; it is indexed only if the watcher delivers its event.
-/// #14284: the watch loop asks for the start rescan itself on a backend whose
-/// watch sends none, so the wait holds on every host. `saved_indexed` false
-/// requires instead that `src/late.rs`, re-saved for [`SILENCE`], is not indexed.
+/// #13721: a single recursive watch sends no start rescan, so nothing indexes
+/// `src/early.rs` and its wait is skipped. `saved_indexed` false requires
+/// instead that `src/late.rs`, re-saved for [`SILENCE`], is not indexed.
 async fn assert_a_save_after_start_is_indexed(root: &Path, name: &str, saved_indexed: bool) {
     fs::create_dir_all(root.join("src")).expect("src");
     fs::write(root.join("src").join("early.rs"), "fn early() {}\n").expect("early");
@@ -411,19 +411,21 @@ async fn assert_a_save_after_start_is_indexed(root: &Path, name: &str, saved_ind
         )
     });
 
-    let reconciled = {
-        let indexer = Arc::clone(&indexer);
-        await_watch_condition_within(
-            START_RESCAN_BUDGET,
-            |_| {},
-            move || {
-                let indexer = Arc::clone(&indexer);
-                async move { is_indexed(&indexer, "src/early.rs").await }
-            },
-        )
-        .await
-    };
-    assert!(reconciled, "the start reconcile did not finish for {name}");
+    if splits() {
+        let reconciled = {
+            let indexer = Arc::clone(&indexer);
+            await_watch_condition_within(
+                START_RESCAN_BUDGET,
+                |_| {},
+                move || {
+                    let indexer = Arc::clone(&indexer);
+                    async move { is_indexed(&indexer, "src/early.rs").await }
+                },
+            )
+            .await
+        };
+        assert!(reconciled, "the start reconcile did not finish for {name}");
+    }
 
     let file = root.join("src").join("late.rs");
     let budget = if saved_indexed { WATCH_BUDGET } else { SILENCE };

@@ -27,7 +27,7 @@ use tokio::task::JoinHandle;
 use crate::core::file_events::FileEventKind;
 use crate::service::indexed_files::IndexedFiles;
 use crate::service::walker::{rel_path_is_credential, should_skip_path_with_caps};
-use crate::service::watch_rescan::RescanFollowUp;
+use crate::service::watch_rescan::{RescanError, RescanFollowUp};
 // #7434: which root a watch covers, and its slot in the index's root table.
 use crate::service::watch_roots::WatchedRoot;
 use crate::service::watcher::{host_watch_mode, start_sends_rescan, FileWatcher, WatchEvent};
@@ -166,7 +166,8 @@ pub fn spawn_watch_loop(
 /// — every root of the index — because its deletion sweep walks the shared
 /// `IndexedFiles`, and a pass that knew only this root would evict every other
 /// root's files. `registry`, when present, is the live #7379 policy lookup.
-/// #14284: every start queues one rescan, whatever the OS watch asks for.
+/// #14284: every start on an index with stored rows queues one rescan,
+/// whatever the OS watch asks for.
 /// Test: `every_index_root_is_watched`,
 /// `a_watch_start_applies_an_offline_delete_on_every_backend`,
 /// `a_stuck_root_start_does_not_block_the_other_roots`,
@@ -184,7 +185,7 @@ pub(crate) fn spawn_watch_loop_for_root(
     let (tx, mut rx) = mpsc::unbounded_channel::<WatchEvent>();
     // #9339: `FileWatcher::start` is bounded per root path (`start_bounded`).
     let root_path = watched.raw().to_path_buf();
-    // #14284: every start owes one rescan, which applies what changed while
+    // #14284: a start owes one rescan, which applies what changed while
     // nothing watched. The OS watch asks for it only on some hosts and roots.
     let start_rescan = (!start_sends_rescan(&root_path)).then(|| tx.clone());
     let watcher = FileWatcher::start(root_path.clone(), tx.clone())?;
@@ -195,10 +196,6 @@ pub(crate) fn spawn_watch_loop_for_root(
     // #14284: made only once the watch runs, because a dropped gate hands a
     // retry to the index's other loops. Events sent so far wait in `rx`.
     let rescan_gate = crate::service::watch_rescan::RescanGate::for_index(tx, &indexed_files);
-    if let Some(tx) = start_rescan {
-        // The receiver is `rx` above, so this send cannot fail.
-        let _ = tx.send(WatchEvent::Rescan);
-    }
 
     // Canonicalize the root exactly as the reindex walker does (issue #402).
     // `std::fs::canonicalize` resolves symlinks so that the macOS `/var` →
@@ -215,6 +212,14 @@ pub(crate) fn spawn_watch_loop_for_root(
     let index_label = index_id.to_string();
 
     let join = tokio::spawn(async move {
+        if let Some(tx) = start_rescan {
+            // #14284: an index with no stored rows has nothing to reconcile.
+            let owed = crate::service::watch_rescan::holds_rows(&indexer).await;
+            if owed {
+                // The receiver is `rx`, held by this task: this cannot fail.
+                let _ = tx.send(WatchEvent::Rescan);
+            }
+        }
         // Consecutive failed reconciles, driving the retry backoff. Reset to 0
         // by the first pass that actually succeeds.
         let mut rescan_failures: u32 = 0;
@@ -293,6 +298,10 @@ pub(crate) fn spawn_watch_loop_for_root(
                                 "watched tree is NOT fully reconciled after a dropped-event \
                                  rescan — some files could not be read or removed; will retry",
                             );
+                        }
+                        // #14284: not a failure; the retry is armed above.
+                        Err(busy @ RescanError::Busy { .. }) => {
+                            tracing::info!(attempt = retry_attempt, "rescan deferred: {busy}");
                         }
                         Err(err) => {
                             tracing::error!(
