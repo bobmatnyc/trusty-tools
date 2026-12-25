@@ -316,6 +316,32 @@ async fn a_forced_reindex_beside_a_never_indexed_unreadable_folder_completes() {
     assert_eq!(files(&index).await, vec!["alphazero.rs", "betazulu.rs"]);
 }
 
+/// Why: a folder that can be entered but not listed (mode 0o100, or a macOS
+/// privacy denial) lets the stat of a stored file succeed, so the settings check
+/// could not answer; the file was kept without a report and the run was stamped.
+/// A forced run is refused on the same folder.
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_folder_that_cannot_be_listed_withholds_the_stamps() {
+    if is_root() {
+        return;
+    }
+    let (index, nested) = seeded_with_subfolder("ts-13873-unlistable").await;
+    let before = rows(&index).await;
+    mode(&nested, 0o100);
+    let stat = std::fs::metadata(nested.join("betazulu.rs"));
+    assert!(stat.is_ok(), "setup: the stored file answers a stat");
+
+    reindex_withholding(&index, "nested").await;
+    assert_eq!(rows(&index).await, before, "#13873: stored rows changed");
+    let forced = index.reindex(true).await;
+    mode(&nested, 0o755);
+    assert_eq!(forced, ReindexStatus::Failed);
+    assert_eq!(rows(&index).await, before, "#13873: stored rows changed");
+}
+
 /// Why: excluding a folder is the way out the refusal names, so stored files
 /// the settings exclude neither block a forced run nor outlive a normal one.
 /// Test: this test.
