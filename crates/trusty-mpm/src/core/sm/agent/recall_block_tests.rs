@@ -112,3 +112,81 @@ async fn a_failed_recall_is_one_line_only_with_the_switch_on() {
         assert_eq!(prompt.contains("Relevant memory:"), on, "{prompt}");
     }
 }
+
+/// Names the root the child below builds its daemon state over.
+const CHILD_ROOT_ENV: &str = "TM_14232_SM_ROOT";
+/// The block the child expects: `line` or `nothing`.
+const CHILD_WANT_ENV: &str = "TM_14232_WANT";
+
+/// Why: a palace that did not open when the daemon started was silence for the
+/// whole life of the daemon, and read as "nothing is remembered".
+/// What: the switch is read from the environment, so each case is a process of
+/// its own. One line with the switch on and a palace that cannot open; nothing
+/// with it off, and nothing when the palace opened and holds nothing.
+/// Test: itself.
+#[test]
+fn a_palace_that_did_not_open_is_one_line_only_with_the_switch_on() {
+    use trusty_memory::engine::retrieval::EXACT_LOOKUP_ENV;
+    for (broken, switch, want) in [
+        (true, "on", "line"),
+        (true, "off", "nothing"),
+        (false, "on", "nothing"),
+    ] {
+        let dir = TempDir::new().expect("tempdir");
+        if broken {
+            std::fs::create_dir_all(dir.path().join("sm")).expect("the data root");
+            // The palace folder cannot be made where a file stands.
+            std::fs::write(dir.path().join("sm/palace"), "a file").expect("a file");
+        }
+        let out = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "core::sm::agent::recall_block::recall_block_tests::the_daemon_agent_child",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env(CHILD_ROOT_ENV, dir.path())
+            .env(CHILD_WANT_ENV, want)
+            .env(EXACT_LOOKUP_ENV, switch)
+            .output()
+            .expect("run the child");
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && said.contains("1 passed"),
+            "broken {broken}, switch {switch}: {said}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+/// Child half of `a_palace_that_did_not_open_is_one_line_only_with_the_switch_on`.
+///
+/// What: returns at once unless `CHILD_ROOT_ENV` names a root. Otherwise builds
+/// the agent as the daemon does, and checks its memory block for one question.
+/// Test: run by `a_palace_that_did_not_open_is_one_line_only_with_the_switch_on`.
+#[tokio::test]
+#[ignore = "child process of a_palace_that_did_not_open_is_one_line_only_with_the_switch_on"]
+async fn the_daemon_agent_child() {
+    let Some(root) = std::env::var_os(CHILD_ROOT_ENV) else {
+        return;
+    };
+    seed_shared_embedder_with_mock();
+    let state = crate::daemon::state::DaemonState::with_root(root.into());
+    let agent = state.session_manager_agent();
+    let got = block(&agent, "what about the login rework").await;
+    let line = std::env::var(CHILD_WANT_ENV).as_deref() == Ok("line");
+    assert_eq!(got.as_deref() == Some(NOT_ANSWERED), line, "{got:?}");
+    assert!(line || got.is_none_or(|b| !b.contains(NOT_ANSWERED)));
+}
+
+/// Memory that is not configured is no failure, whatever the switch says.
+#[tokio::test]
+async fn an_agent_without_a_memory_says_nothing() {
+    let dir = TempDir::new().expect("tempdir");
+    let resolver = Arc::new(MockResolver::with_provider(MockChatProvider::new(
+        "ok", 0.0,
+    )));
+    let config = SessionManagerConfig::default();
+    let agent = SessionManagerAgent::with_runtime(config, resolver, dir.path(), None);
+    assert_eq!(block(&agent, "what closed #5290?").await, None);
+}
