@@ -1,9 +1,12 @@
 """Exercise signed speech and deterministic provider transitions without a credential."""
 import base64
 from contextlib import closing
+import io
+import itertools
 import json
 import socket
 import threading
+import time
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -85,6 +88,100 @@ class PreparedVoiceTests(unittest.TestCase):
             prepared.prepare()
             prepared.expire(used)
             self.assertIs(prepared.take()[0], second)
+
+
+class EndLog(unittest.TestCase):
+    """One stderr line per request that ends without complete audio, and never its text."""
+
+    SECRET = "Private words cost $5."
+    AUDIO = {"audio": "AAA="}
+
+    def serve(self, *frames, text=SECRET, client=None, deliver=True, close_worker=True, clock=None):
+        """Run `serve` against a scripted worker; returns (log lines, handler)."""
+        ours, theirs = socket.socketpair()
+        relay, peer = socket.socketpair()
+        handler = MagicMock()
+        handler.connection, handler.may_deliver.return_value = ours, deliver
+        handler.wfile = client or io.BytesIO()
+        for frame in frames:
+            peer.sendall(marin_speech.line(frame))
+        if close_worker:
+            peer.shutdown(socket.SHUT_WR)
+        if client == "gone":
+            handler.wfile = io.BytesIO()
+            theirs.shutdown(socket.SHUT_WR)
+        handler.server.prepared_voice.take.return_value = (relay, MagicMock())
+        errors = io.StringIO()
+        with ours, theirs, relay, peer, patch("sys.stderr", errors), \
+                patch("marin_speech.time.monotonic", side_effect=clock or time.monotonic):
+            marin_speech.serve(handler, json.dumps({"text": text}).encode())
+        self.assertNotIn("Private", errors.getvalue())
+        return errors.getvalue().splitlines(), handler
+
+    def assertEnded(self, lines, reason, status, frames=0):
+        self.assertEqual(len(lines), 1, lines)
+        self.assertRegex(lines[0], rf"^speech ended: reason={reason} status={status} ms=\d+ "
+                                   rf"characters=\d+ frames={frames} audio_bytes={frames * 2}$")
+
+    def test_complete_audio_writes_no_line(self):
+        self.assertEqual(self.serve(self.AUDIO, {"done": True})[0], [])
+
+    def test_refused_by_comparison(self):
+        lines, _ = self.serve({"error": self.SECRET, "reason": "refused"})
+        self.assertEnded(lines, "refused", 503)
+        self.assertIn(f"characters={len(self.SECRET)} ", lines[0])
+
+    def test_refused_after_audio_started_keeps_status_200(self):
+        self.assertEnded(self.serve(self.AUDIO, {"error": "x", "reason": "refused"})[0], "refused", 200, frames=1)
+
+    def test_worker_failure_and_unknown_reason(self):
+        self.assertEnded(self.serve()[0], "worker_failed", 503)
+        self.assertEnded(self.serve({"error": "x", "reason": self.SECRET})[0], "worker_failed", 503)
+
+    def test_timeouts(self):
+        self.assertEnded(self.serve({"error": "x", "reason": "timed_out"})[0], "timed_out", 503)
+        clock = itertools.chain([0, 0], itertools.repeat(46))
+        self.assertEnded(self.serve(close_worker=False, clock=clock)[0], "timed_out", 503)
+
+    def test_client_close_is_not_a_server_fault(self):
+        lines, handler = self.serve(client="gone", close_worker=False)
+        self.assertEnded(lines, "client_closed", "-")
+        handler.send_response.assert_not_called()
+        broken = MagicMock()
+        broken.write.side_effect = BrokenPipeError
+        self.assertEnded(self.serve(self.AUDIO, client=broken)[0], "client_closed", "-")
+
+    def test_ended_session_and_empty_text_are_other(self):
+        self.assertEnded(self.serve(client="gone", close_worker=False, deliver=False)[0], "other", "-")
+        self.assertEnded(self.serve(text=" ")[0], "other", 400)
+
+    def test_worker_names_the_reason_without_the_text(self):
+        for error, reason in [(marin_speech.SpeechRefused(self.SECRET), "refused"),
+                              (TimeoutError(self.SECRET), "timed_out"), (ValueError(self.SECRET), "worker_failed")]:
+            ours, theirs = socket.socketpair()
+            # Without the peer watcher: its real os._exit would end the test run.
+            with ours, patch("marin_speech.provider_connection"), patch("marin_speech.threading.Thread"), \
+                    patch("marin_speech.render", side_effect=error):
+                ours.sendall(marin_speech.line({"text": self.SECRET}))
+                marin_speech.worker(theirs.detach())
+                with ours.makefile("rb") as reader:
+                    self.assertEqual(json.loads(reader.readline()),
+                                     {"error": marin_speech.UNAVAILABLE, "reason": reason})
+
+    def test_worker_reports_a_real_comparison_failure_as_refused(self):
+        ws = MagicMock()
+        ws.recv.side_effect = [json.dumps(event) for event in [
+            {"type": "response.output_audio.delta", "delta": "AAA="},
+            {"type": "response.done", "response": {"status": "completed", "output": [
+                {"content": [{"type": "audio", "transcript": "Other words."}]}]}}] * 2]
+        ours, theirs = socket.socketpair()
+        with ours, patch("marin_speech.provider_connection") as connect, patch("marin_speech.threading.Thread"):
+            connect.return_value.__enter__.return_value = ws
+            ours.sendall(marin_speech.line({"text": "Private words."}))
+            marin_speech.worker(theirs.detach())
+            with ours.makefile("rb") as reader:
+                self.assertEqual(json.loads(reader.readline()),
+                                 {"error": marin_speech.UNAVAILABLE, "reason": "refused"})
 
 
 class SpeechRoute(unittest.TestCase):
