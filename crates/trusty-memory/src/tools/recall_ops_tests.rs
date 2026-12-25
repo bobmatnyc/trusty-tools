@@ -142,3 +142,87 @@ fn a_hit_with_no_provenance_is_dropped_not_labelled_the_target() {
         "{out:#}"
     );
 }
+
+/// `#5290` with every count at `n`; `None` is a scan that did not finish.
+fn counted(n: Option<usize>) -> crate::engine::retrieval::LiteralCount {
+    let mut count = crate::engine::retrieval::LiteralCount::default();
+    count.literal = "#5290".into();
+    (count.found, count.superseded, count.plain) = (n, n, n);
+    count
+}
+
+/// Section 7 "Failures" of the hybrid recall design (#14232): each one reaches
+/// the answer with its state, its code and a note, and the other hits stay.
+#[test]
+fn every_failure_reaches_the_answer_and_keeps_the_hits() {
+    use crate::engine::retrieval::{TextSearchReason as R, TextSearchReport};
+    for (reason, state) in [
+        (R::DrawersUnreadable, "partial"),
+        (R::RoomsUnreadable, "partial"),
+        (R::SimilarityLookupFailed, "partial"),
+        (R::SupersessionLookupFailed, "partial"),
+        (R::SupersessionLookupTimedOut, "partial"),
+        (R::IndexIncomplete, "partial"),
+        (R::ScanTimedOut, "failed"),
+        (R::ScanFailed, "failed"),
+        (R::ScopeUnresolved, "failed"),
+    ] {
+        let results = vec![hit("a project fact", &[], 0.9, 2)];
+        let fold = RulingsFold::unfolded(&results);
+        let mut report = TextSearchReport::default();
+        report.exact.push(counted(None));
+        report.add_reason(reason);
+        let (out, _) = RecallCut::new(5, None, false, false)
+            .with_exact(ExactContext::of_report(report))
+            .rank_and_serialize(
+                "p",
+                "p",
+                "#5290",
+                results,
+                fold,
+                SupersessionLookup::default(),
+            );
+        assert_eq!(result_ids(&out).len(), 1, "{reason:?}: {out:#}");
+        let search = &out["text_search"];
+        assert_eq!(search["state"], state, "{reason:?}");
+        assert_eq!(search["reasons"], json!([reason]));
+        assert!(search["exact"][0]["found"].is_null(), "never a zero");
+        let note = search["note"].as_str().expect("note");
+        assert!(!note.starts_with("No memory"), "{reason:?}: {note}");
+    }
+}
+
+/// The tools' own supersession lookup can fail when the engine's did not, and
+/// a rulings palace can be missing: both are said.
+#[test]
+fn a_failed_lookup_and_a_missing_rulings_palace_make_the_report_partial() {
+    use crate::engine::retrieval::{TextSearchReason as R, TextSearchReport};
+    let search = |unverified: bool, exact_unsure: bool| {
+        let mut report = TextSearchReport::default();
+        report.exact.push(counted(Some(0)));
+        let fold = RulingsFold {
+            exact_unsure,
+            ..RulingsFold::default()
+        };
+        let lookup = SupersessionLookup {
+            unverified,
+            ..SupersessionLookup::default()
+        };
+        let cut = RecallCut::new(5, None, false, false);
+        let cut = cut.with_exact(ExactContext::of_report(report));
+        let (out, _) = cut.rank_and_serialize("p", "p", "#5290", Vec::new(), fold, lookup);
+        out["text_search"].clone()
+    };
+    let lookup = search(true, false);
+    assert_eq!(lookup["reasons"], json!([R::SupersessionLookupFailed]));
+    let rulings = search(false, true);
+    assert_eq!(rulings["reasons"], json!([R::PalaceNotSearched]));
+    for out in [lookup, rulings] {
+        assert_eq!(out["state"], "partial");
+        assert_eq!(
+            out["note"],
+            "No match found, but some memories could not be checked."
+        );
+    }
+    assert_eq!(search(false, false)["state"], "ok");
+}

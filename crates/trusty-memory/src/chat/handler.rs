@@ -30,6 +30,7 @@
 
 use crate::AppState;
 use crate::engine::PalaceRegistry;
+use crate::service::core_recall::RankedRecall;
 use crate::service::{MemoryService, ServiceError, load_user_config};
 use crate::tools::recall_open::{PalaceOpening, open_for_recall};
 use serde_json::{Value, json};
@@ -57,13 +58,18 @@ pub(crate) async fn recall_context(state: &AppState, palace_id: &str, message: &
     let ranked = MemoryService::new(state.clone())
         .recall_ranked_checked(palace_id, message, 5, false)
         .await;
-    let ranked = match ranked {
-        Ok(ranked) => ranked,
+    match ranked {
+        Ok(ranked) => context_lines(&ranked),
         Err(e) => {
             let opening = matches!(e, ServiceError::PalaceOpening(_));
-            return recall_unavailable(palace_id, opening, &e);
+            recall_unavailable(palace_id, opening, &e)
         }
-    };
+    }
+}
+
+/// The context lines of a finished recall, and the note under them (#14232).
+/// Test: `every_failure_reaches_the_chat_tool_and_the_context`.
+pub(super) fn context_lines(ranked: &RankedRecall) -> String {
     let mut context = String::new();
     for r in ranked.hits.iter().map(|h| &h.result).take(5) {
         context.push_str(&format!("- (L{}) {}\n", r.layer, r.drawer.content()));

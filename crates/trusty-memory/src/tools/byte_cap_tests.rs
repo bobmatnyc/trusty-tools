@@ -445,3 +445,57 @@ fn a_measurement_failure_returns_an_error_not_an_unmeasured_body() {
     assert!(msg.contains("measurement failed"), "{msg}");
     assert!(msg.contains("unmeasured"), "{msg}");
 }
+
+/// Section 3.2 of the hybrid recall design (#14232): the size cap drops hits
+/// without an exact match first, and `shown` and `note` follow what is left.
+#[test]
+fn the_size_cap_drops_rows_without_an_exact_match_first() {
+    let mut rows: Vec<Value> = (0..10).map(|n| hit(n, 2)).collect();
+    for (at, palace) in [(8, "p"), (9, "p"), (7, "rulings-a")] {
+        rows[at]["exact_match"] = json!([{ "literal": "#5290", "matched_in": "content" }]);
+        rows[at]["palace_id"] = json!(palace);
+    }
+    let body = json!({
+        "resolved_palace": "p",
+        "results": rows,
+        "text_search": {
+            "state": "ok",
+            "exact": [{ "literal": "#5290", "found": 2, "shown": 2 }],
+            "note": "2 shown of 2 that hold #5290. More.",
+        },
+    });
+    let capped = |max_bytes: usize| {
+        let mut out = body.clone();
+        apply(
+            "memory_recall",
+            &json!({ "max_bytes": max_bytes }),
+            &mut out,
+        )
+        .expect("apply");
+        out
+    };
+    let kept = |out: &Value| -> Vec<Value> {
+        let rows = out["results"].as_array().expect("results").iter();
+        rows.map(|r| r["drawer_id"].clone()).collect()
+    };
+    let id = |n: usize| hit(n, 2)["drawer_id"].clone();
+
+    let out = capped(5_200);
+    let rows = kept(&out);
+    assert!(rows.len() < 10, "the cap must bite: {}", rows.len());
+    for n in [7, 8, 9] {
+        assert!(rows.contains(&id(n)), "row {n} is exact: {rows:?}");
+    }
+    assert_eq!(out["text_search"]["note"], body["text_search"]["note"]);
+
+    let out = capped(1);
+    assert_eq!(kept(&out), [id(7)], "an exact match is the last one kept");
+    assert_eq!(
+        out["text_search"]["exact"][0]["shown"], 0,
+        "a ruling of another store"
+    );
+    assert_eq!(
+        out["text_search"]["note"],
+        "0 shown of 2 that hold #5290. More."
+    );
+}

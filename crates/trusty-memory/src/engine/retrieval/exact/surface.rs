@@ -81,6 +81,15 @@ impl ExactContext {
         (found.ranked, context)
     }
 
+    /// A context without a match, for a test of how a surface shows `report`.
+    #[cfg(test)]
+    pub(crate) fn of_report(report: TextSearchReport) -> Self {
+        Self {
+            report: Some(report),
+            ..Self::default()
+        }
+    }
+
     /// Whether exact lookup ran for this recall.
     pub(crate) fn is_on(&self) -> bool {
         self.report.is_some()

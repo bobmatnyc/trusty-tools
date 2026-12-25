@@ -15,7 +15,7 @@ use crate::engine::dream::PersistedDreamStats;
 use crate::engine::palace::{PalaceId, RoomType};
 use crate::engine::store::kg::Triple;
 use crate::kg_write::CachePolicy;
-use crate::service::core_recall::RankedHit;
+use crate::service::core_recall::{RankedHit, RankedRecall};
 use crate::service::helpers::{collect_palace_stats, list_palaces_blocking};
 use crate::service::recall_stream::RecallAllScope;
 use crate::service::{
@@ -343,17 +343,7 @@ async fn execute_recall(state: &AppState, palace_id: &str, query: &str, top_k: u
         .recall_ranked_checked(palace_id, query, top_k, false)
         .await;
     match ranked {
-        Ok(ranked) => {
-            let rows: Vec<Value> = ranked.hits.iter().map(recall_row).collect();
-            let mut out = json!({ "results": rows });
-            if let Some(report) = &ranked.text_search {
-                out["text_search"] = json!(report);
-            }
-            if ranked.supersession_unverified {
-                out["supersession_unverified"] = json!(true);
-            }
-            out
-        }
+        Ok(ranked) => recall_answer(&ranked),
         // #11255: a palace still opening is retryable; the caller can branch on
         // `kind` / `retryable` instead of reading it as "no memories".
         Err(ServiceError::PalaceOpening(opening)) => {
@@ -363,6 +353,20 @@ async fn execute_recall(state: &AppState, palace_id: &str, query: &str, top_k: u
         }
         Err(e) => json!({ "error": format!("recall {palace_id}: {e}") }),
     }
+}
+
+/// The `recall_memories` answer for a finished recall.
+/// Test: `every_failure_reaches_the_chat_tool_and_the_context`.
+pub(super) fn recall_answer(ranked: &RankedRecall) -> Value {
+    let rows: Vec<Value> = ranked.hits.iter().map(recall_row).collect();
+    let mut out = json!({ "results": rows });
+    if let Some(report) = &ranked.text_search {
+        out["text_search"] = json!(report);
+    }
+    if ranked.supersession_unverified {
+        out["supersession_unverified"] = json!(true);
+    }
+    out
 }
 
 fn recall_row(hit: &RankedHit) -> Value {
