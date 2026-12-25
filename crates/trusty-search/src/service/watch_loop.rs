@@ -603,7 +603,17 @@ pub async fn handle_modified_in_root(
         // #9230: fail-closed and stamped, so an edit whose new content commits
         // no chunks still moves `reindexed_unix`. A refused delete keeps the
         // ids and their entry, and this edit is retried on the next event.
-        match idx.remove_chunk_ids_committed(&stale_ids).await {
+        // #14269: the hash goes first, or an exit before `index_file` below
+        // leaves it over no rows and the next rescan skips the file.
+        let removed = match crate::service::reindex::hash::forget_file_hash(
+            index_id, &idx, &path_str,
+        )
+        .await
+        {
+            Ok(()) => idx.remove_chunk_ids_committed(&stale_ids).await,
+            Err(err) => Err(err),
+        };
+        match removed {
             Ok(true) => {
                 idx.rebuild_symbol_graph_now().await;
                 idx.record_incremental_commit(&path_str).await;
@@ -701,7 +711,8 @@ pub async fn handle_modified_in_root(
 /// `partial_commit_at_cap_then_delete_leaves_no_orphan_chunks` in
 /// `tests/watcher_chunk_cap_orphans_100.rs` covers the case where the entry it
 /// looks up was written by `handle_modified`'s error arm; the #9230 stamp by
-/// `watcher_delete_stamps_only_when_committed`.
+/// `watcher_delete_stamps_only_when_committed`; the #14269 hash removal by
+/// `a_watcher_delete_of_a_skipped_file_takes_its_chunks_and_its_hash`.
 ///
 /// Public for that integration test on the same terms as `handle_modified`.
 #[doc(hidden)]
@@ -752,7 +763,14 @@ pub async fn handle_removed_in_root(
     let idx = indexer.read().await;
     // #9230: fail-closed, so a delete whose rows left redb stamps the corpus;
     // a refused one keeps the ids in memory and re-tracks them for a retry.
-    match idx.remove_chunk_ids_committed(&ids).await {
+    // #14269: the hash goes before the rows, or the same content restored later
+    // is hash-skipped by a rescan and never indexed.
+    let removed =
+        match crate::service::reindex::hash::forget_file_hash(index_id, &idx, &rel_key).await {
+            Ok(()) => idx.remove_chunk_ids_committed(&ids).await,
+            Err(err) => Err(err),
+        };
+    match removed {
         Ok(committed) => {
             idx.rebuild_symbol_graph_now().await;
             if committed {

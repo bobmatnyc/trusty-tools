@@ -13,7 +13,7 @@ use super::*;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::core::corpus::CorpusStore;
+use crate::core::corpus::{CorpusStore, TEST_FAIL_HASH_SAVE};
 use crate::core::indexer::TEST_FAIL_BATCH_COMMIT;
 use crate::service::reindex::hash::{hash_content, hashes_for};
 
@@ -284,4 +284,28 @@ async fn a_watcher_delete_of_a_skipped_file_takes_its_chunks_and_its_hash() {
     let restored = fx.rescan().await.expect("pass over the restored file");
     assert_eq!(restored.files_reindexed, 1, "{restored:?}");
     assert!(fx.durable_text("a.rs").contains("{ 1 }"));
+}
+
+/// Why: AC 3. A hash save that fails after the batch committed costs one more
+/// index of the file; it never leaves a hash.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_failed_hash_save_leaves_no_hash_and_the_next_pass_indexes_again() {
+    let fx = Fx::new().await;
+    fx.write("a.rs", A);
+    let at = fx.corpus.path().to_path_buf();
+    TEST_FAIL_HASH_SAVE.lock().expect("seam").push(at.clone());
+    let pass = fx.rescan().await;
+    TEST_FAIL_HASH_SAVE
+        .lock()
+        .expect("seam")
+        .retain(|p| *p != at);
+    pass.expect("the batch itself landed");
+    assert!(fx.durable_text("a.rs").contains("{ 1 }"), "precondition");
+    assert_eq!(fx.saved(), Vec::new(), "a failed save left a hash");
+
+    let retry = fx.rescan().await.expect("next pass");
+    assert_eq!(retry.files_reindexed, 1, "{retry:?}");
+    assert_eq!(fx.saved(), vec![row("a.rs", A)]);
 }

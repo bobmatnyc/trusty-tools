@@ -686,7 +686,7 @@ impl CodeIndexer {
     /// What: parse → batch embed → commit → rebuild symbol graph once.
     /// Returns the total number of chunks added across the batch.
     pub async fn index_files_batch(&self, files: &[(String, String)]) -> Result<usize> {
-        self.index_files_batch_inner(files, false).await
+        self.index_files_batch_inner(files, false, &[]).await
     }
 
     /// Bulk-index variant that skips the trailing symbol graph rebuild.
@@ -696,7 +696,7 @@ impl CodeIndexer {
     /// entire corpus. The reindex orchestrator now calls this per batch and
     /// rebuilds the graph **once** at the very end.
     pub async fn index_files_batch_no_rebuild(&self, files: &[(String, String)]) -> Result<usize> {
-        self.index_files_batch_inner(files, true).await
+        self.index_files_batch_inner(files, true, &[]).await
     }
 
     /// Public hook for the bulk reindex orchestrator: rebuild the symbol graph
