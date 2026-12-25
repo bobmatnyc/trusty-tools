@@ -21,7 +21,7 @@
 use crate::engine::palace::{Drawer, RoomType};
 use crate::engine::retrieval::{
     CrossPalaceRecall, ExactContext, ExactPalaces, PalaceHandle, RecallResult, RecallScope,
-    SurfaceQuery, recall_window, recall_window_cold,
+    SurfaceQuery, exact_lookup_configured, recall_window, recall_window_cold,
 };
 use crate::{AppState, DaemonReadiness};
 use anyhow::{Context, Result, anyhow};
@@ -523,7 +523,7 @@ pub(crate) async fn handle_memory_recall_all(state: &AppState, args: Value) -> R
     // handles are open; the merged list is demoted once, below. #9299: in
     // either scope, so the resident default demotes as `scope: "all"` does.
     // #14232: the exact matches are kept beside the edges, for the same cut.
-    let found = AcrossSearch::default();
+    let found = AcrossSearch::for_query(query, exact_lookup_configured());
     let everywhere = RecallScope::All;
     let search = SurfaceQuery {
         query,
@@ -537,6 +537,7 @@ pub(crate) async fn handle_memory_recall_all(state: &AppState, args: Value) -> R
         recall_all_scoped(state, scope, "memory_recall_all", window, |handles| {
             let found = found.clone();
             async move {
+                found.expect(&handles, search.query);
                 let (hits, palaces) = recall_all_without_embedder(state, &handles, &search).await;
                 found.note(&handles, &hits, palaces).await;
                 Ok(CrossPalaceRecall {

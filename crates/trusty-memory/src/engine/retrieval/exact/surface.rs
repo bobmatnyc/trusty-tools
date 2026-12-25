@@ -18,6 +18,7 @@ use uuid::Uuid;
 use super::lookup::{Budgets, ExactWindow, Lookup, Replaced, look_up, look_up_cold};
 use super::palaces::PALACES_AT_ONCE;
 use super::place::ExactMatches;
+use super::question::Question;
 use super::recall::ExactMatch;
 use super::report::{TextSearchReason, TextSearchReport};
 use crate::engine::embed::Embedder;
@@ -242,9 +243,19 @@ pub(crate) struct ExactPalaces {
     reports: Vec<(String, TextSearchReport)>,
     not_searched: Vec<String>,
     owners: HashMap<Uuid, String>,
+    /// The question, once exact lookup is known to be on.
+    asked: Option<Question>,
 }
 
 impl ExactPalaces {
+    /// Exact lookup is on for `query`, so the answer owes a report.
+    ///
+    /// Why (#14232): when every palace fails or the time is up, no palace is
+    /// left to say that its switch was on.
+    pub(crate) fn owe_report(&mut self, query: &str) {
+        self.asked.get_or_insert_with(|| Question::parse(query));
+    }
+
     /// Add one palace's context.
     pub(crate) fn add(&mut self, palace: &str, context: ExactContext) {
         for holder in &context.matches.holders {
@@ -266,22 +277,29 @@ impl ExactPalaces {
         self.reports.extend(other.reports);
         self.not_searched.extend(other.not_searched);
         self.owners.extend(other.owners);
+        self.asked = self.asked.take().or(other.asked);
     }
 
     /// One context over every palace.
     ///
     /// What: `failed` names palaces that gave no answer, and `others` says
-    /// that more palaces were left out; each makes the state `Partial`. Off
-    /// when exact lookup is off for every palace.
-    /// Test: `a_palace_not_searched_makes_the_sum_partial`.
+    /// that more palaces were left out; each makes the state `Partial`. When
+    /// no palace was searched, the state is `Failed` if a report is owed.
+    /// Otherwise exact lookup is off everywhere, and so is the context.
+    /// Test: `a_palace_not_searched_makes_the_sum_partial`,
+    /// `a_recall_all_whose_every_palace_fails_reports_a_failed_search`.
     pub(crate) fn finish(mut self, failed: &[String], others: bool) -> ExactContext {
-        if self.reports.is_empty() {
-            return ExactContext::default();
-        }
         for palace in failed {
             if !self.not_searched.contains(palace) {
                 self.not_searched.push(palace.clone());
             }
+        }
+        if self.reports.is_empty() {
+            let owed = self.asked.take();
+            return ExactContext {
+                report: owed.map(|q| TextSearchReport::of_no_palace(&q, self.not_searched)),
+                ..ExactContext::default()
+            };
         }
         let mut report = TextSearchReport::merged(self.reports, self.not_searched);
         if others {

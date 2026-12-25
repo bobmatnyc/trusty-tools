@@ -271,6 +271,31 @@ pub(crate) struct RankedAcross {
 }
 
 impl AcrossSearch {
+    /// The search for `query`, before any palace is known.
+    ///
+    /// What: `configured` is [`exact_lookup_configured`]: with the switch on,
+    /// an answer without a searched palace still owes a report (#14232).
+    /// Test: `a_recall_that_searched_no_palace_says_so_with_the_switch_on`.
+    ///
+    /// [`exact_lookup_configured`]: crate::engine::retrieval::exact_lookup_configured
+    pub(crate) fn for_query(query: &str, configured: bool) -> Self {
+        let search = Self::default();
+        if configured {
+            search.found.lock().1.owe_report(query);
+        }
+        search
+    }
+
+    /// Note, before the search of `handles` starts, that one of them has exact
+    /// lookup on: the search can fail or run out of time.
+    pub(crate) fn expect(&self, handles: &[Arc<PalaceHandle>], query: &str) -> bool {
+        let on = handles.iter().any(|h| h.exact_lookup_enabled());
+        if on {
+            self.found.lock().1.owe_report(query);
+        }
+        on
+    }
+
     /// Search one batch of palaces.
     pub(crate) async fn batch(
         &self,
@@ -280,7 +305,7 @@ impl AcrossSearch {
     ) -> Result<CrossPalaceRecall> {
         let mut palaces = ExactPalaces::default();
         // #9299: both variants name the palaces whose recall failed.
-        let recall = if handles.iter().any(|h| h.exact_lookup_enabled()) {
+        let recall = if self.expect(handles, q.query) {
             let (recall, found) = recall_windows_across(handles, embedder, q).await;
             palaces = found;
             recall

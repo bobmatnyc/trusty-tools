@@ -15,8 +15,10 @@ use uuid::Uuid;
 
 use super::lookup::{Budgets, Replaced};
 use super::place::ExactMatches;
+use super::question::Question;
 use super::recall::{RecallHit, RecallRequest, log_state, window};
 use super::report::TextSearchReport;
+use super::switch::exact_lookup_configured;
 use crate::engine::EngineError;
 use crate::engine::embed::Embedder;
 use crate::engine::retrieval::embedder::shared_embedder;
@@ -33,7 +35,8 @@ pub(super) const PALACES_AT_ONCE: usize = 4;
 pub struct CheckedPalaces {
     /// Best first, each with the id of the palace it came from.
     pub hits: Vec<(String, RecallHit)>,
-    /// `None` when exact lookup is off for every palace.
+    /// `None` when exact lookup is off for every palace. When it is on and no
+    /// palace could be searched, the state is `Failed`.
     pub text_search: Option<TextSearchReport>,
     /// Palaces whose recall failed; their hits are absent.
     pub failed: Vec<String>,
@@ -99,8 +102,23 @@ pub(super) async fn recall_all(
     replaced: Replaced,
     budgets: Budgets,
 ) -> CheckedPalaces {
+    // #14232: without a palace to ask, the setting of the process counts.
+    let on = request.exact.unwrap_or_else(|| {
+        exact_lookup_configured() || handles.iter().any(|h| h.exact_lookup_enabled())
+    });
+    let unsearched = |palaces: Vec<String>| {
+        let supplied = request.literals.as_deref();
+        let question = match supplied {
+            Some(supplied) => Question::with_supplied(&request.query, supplied),
+            None => Question::parse(&request.query),
+        };
+        on.then(|| TextSearchReport::of_no_palace(&question, palaces))
+    };
     if handles.is_empty() || request.top_k == 0 {
-        return CheckedPalaces::default();
+        return CheckedPalaces {
+            text_search: unsearched(Vec::new()),
+            ..CheckedPalaces::default()
+        };
     }
     let mut runs = Vec::with_capacity(handles.len());
     for handle in handles {
@@ -160,11 +178,13 @@ pub(super) async fn recall_all(
     ranked.sort_by(rank_order);
     let placed = matches.place(ranked, request.min_score, request.top_k);
     let shown: Vec<Uuid> = placed.iter().map(|r| r.drawer.id).collect();
-    let text_search = (!reports.is_empty()).then(|| {
+    let text_search = if reports.is_empty() {
+        unsearched(not_searched)
+    } else {
         let mut report = TextSearchReport::merged(reports, not_searched);
         report.count_shown(shown);
-        report
-    });
+        Some(report)
+    };
     // A placed holder that no list ranked is named by the palace that holds it.
     let palace_of = |id: &Uuid| {
         let ranked = best.get(id).map(|(palace, _)| palace);

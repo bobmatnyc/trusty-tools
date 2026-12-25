@@ -18,7 +18,7 @@
 
 use crate::engine::retrieval::{
     ExactMatch, RecallResult, RecallScope, SurfaceQuery, TextSearchReason, TextSearchReport,
-    TextSearchState, recall_window, shared_embedder,
+    TextSearchState, exact_lookup_configured, recall_window, shared_embedder,
 };
 use serde_json::{Value, json};
 
@@ -222,7 +222,7 @@ impl MemoryService {
         let window = ranking_window(top_k, None);
         // #9421: per-batch edge reads, as in `memory_recall_all`. #9299: the
         // batches come from either scope; both demote the merged list below.
-        let found = AcrossSearch::default();
+        let found = AcrossSearch::for_query(query, exact_lookup_configured());
         let everywhere = RecallScope::All;
         let search = SurfaceQuery {
             query,

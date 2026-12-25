@@ -12,6 +12,8 @@ use std::collections::HashSet;
 use serde::Serialize;
 use uuid::Uuid;
 
+use super::question::Question;
+
 /// Whether the text search checked everything it should have.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -285,6 +287,27 @@ impl TextSearchReport {
         }
         sum.write_note();
         sum
+    }
+
+    /// The report of a cross-palace recall of `question` that searched no
+    /// palace; `not_searched` names those that are known.
+    ///
+    /// Why (#14232): an empty answer without a report reads as "no memory
+    /// holds it".
+    /// What: `Failed`, for the one reason, and no count is known.
+    /// Test: `no_palace_searched_is_a_failed_report`.
+    pub(super) fn of_no_palace(question: &Question, not_searched: Vec<String>) -> Self {
+        let mut report = Self::merged(Vec::new(), not_searched);
+        report.exact = (question.literals.iter())
+            .map(|l| LiteralCount {
+                literal: l.shown.clone(),
+                ..LiteralCount::default()
+            })
+            .collect();
+        report.skipped = question.skipped.clone();
+        report.state = TextSearchState::Failed;
+        report.add_reason(TextSearchReason::PalaceNotSearched);
+        report
     }
 
     /// Add one palace's count of a literal; `complete` is false when that
