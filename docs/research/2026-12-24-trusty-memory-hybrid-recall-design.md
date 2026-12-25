@@ -474,7 +474,7 @@ That is 420 questions. A seeded script draws Q1 to Q9 and Q12 without looking at
 
 H has no pass limit of its own. Its figures against V answer the owner's question and are shown in full.
 
-These limits are choices, not measurements. The basis for time: an EVO recall takes about 15 ms and one question embedding about 17 ms (E9). The scan runs beside the embedding.
+These limits are choices, not measurements. The basis for time: a recall on the build host takes about 15 ms and one question embedding about 17 ms (E9). The scan runs beside the embedding.
 
 ---
 
@@ -482,9 +482,9 @@ These limits are choices, not measurements. The basis for time: an EVO recall ta
 
 **Reuse of `recall_eval.rs`.** Its loader, rank helper and fingerprint check move to `tests/recall_support`. Its 32 questions run unchanged in every arm. The new questions go in a separate file, and `baseline.json` does not change. After approval, cases N1 to N9 and I1 to I8 join the pre-publish gate.
 
-**Model.** The live daemon should run all-MiniLM-L6-v2 in 32-bit. That is inferred from an unset variable (E2). Read it from the daemon's log or health output before the run. EVO is Linux and CPU: quality compares through the fingerprint, and speed compares EVO to EVO only.
+**Model.** The live daemon should run all-MiniLM-L6-v2 in 32-bit. That is inferred from an unset variable (E2). Read it from the daemon's log or health output before the run. The build host is Linux and CPU: quality compares through the fingerprint, and speed compares only runs on that host.
 
-**Where.** EVO, from a committed clean worktree, through `mpm-utils/scripts/evo`, toolchain `+1.99.0`. It showed load 7.6, 32 cores and 38 GB available on 2026-12-24, so the run needs a quiet window. The live daemon is not used.
+**Where.** The build host, from a committed clean worktree, toolchain `+1.99.0`. It showed load 7.6, 32 cores and 38 GB available on 2026-12-24, so the run needs a quiet window. The live daemon is not used.
 
 | Part | Estimate | Basis |
 |---|---|---|

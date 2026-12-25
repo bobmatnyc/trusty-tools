@@ -184,10 +184,10 @@ A's exact vector rank was not measured. It needs either the model run offline or
 
 - `crates/trusty-memory/tests/recall_eval.rs` with `testdata/recall_eval/`: 52 drawers, 32 queries, 12 supersession groups, real model checked against a fingerprint. Baseline: 27 of 32 correct at first place, and no superseded drawer above its replacement. Verified.
 - It runs with the text index off. Only one query contains a number, and none tests a miss outside the candidate list. Verified. **It could not have caught this.**
-- It runs in the pre-publish workflow (`.github/workflows/pre-publish.yml:637`) and in the weekly EVO run (`scripts/perf_weekly_memory.sh`). Verified.
+- It runs in the pre-publish workflow (`.github/workflows/pre-publish.yml:637`) and in the weekly run on the build host (`scripts/perf_weekly_memory.sh`). Verified.
 - `tests/recall_short_id_tokens.rs` covers "ruling e1" with set similarities. Its `at_cosine` helper can place a drawer at any similarity. Verified.
 - `tests/http_recall_bm25_fusion.rs` checks the bonus only. Verified.
-- EVO baseline, 2026-10-17: recall 14.6 ms p50 and 16.4 ms p95 at 20,000 drawers; 19.5 ms to embed one chunk; 16.6 ms to embed one query. `docs/trusty-memory/perf/2026-10-17-0.36.0-evo.json`. Verified. Other jobs overlapped those runs. At 20,000 drawers, about 40,000 rows if each splits in two, search uses the graph path, unlike the checked palace.
+- Build host baseline, 2026-10-17: recall 14.6 ms p50 and 16.4 ms p95 at 20,000 drawers; 19.5 ms to embed one chunk; 16.6 ms to embed one query. `docs/trusty-memory/perf/2026-10-17-0.36.0-evo.json`. Verified. Other jobs overlapped those runs. At 20,000 drawers, about 40,000 rows if each splits in two, search uses the graph path, unlike the checked palace.
 
 ## 10. Compatibility and release
 
