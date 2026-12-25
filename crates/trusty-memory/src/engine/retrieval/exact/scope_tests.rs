@@ -5,10 +5,12 @@
 use chrono::{Duration, Utc};
 use uuid::Uuid;
 
+use super::report::TextSearchState;
 use super::support::{Bed, FAR, counts, ids};
 use crate::engine::palace::{Drawer, RoomType};
 use crate::engine::retrieval::tests::wing_with_room;
 use crate::engine::room_identity::room_to_uuid;
+use crate::engine::store::kg_store::ROOMS;
 
 /// S1: a holder in another room is neither returned nor counted.
 #[tokio::test]
@@ -81,4 +83,31 @@ async fn s3_an_expired_holder_is_not_counted() {
     assert!(!ids(&got).contains(&gone));
     assert_eq!(counts(&got).0, Some(0));
     assert_eq!(counts(&got).2, Some(0));
+}
+
+/// A room row that cannot be decoded may belong to the wing asked for, so a
+/// wing search must not say that nothing holds the number.
+#[tokio::test]
+async fn an_undecodable_room_row_makes_a_wing_search_incomplete() {
+    let mut bed = Bed::new("#5290").await;
+    let (garden, room) = wing_with_room(&bed.handle, "garden", "Planning");
+    let holder = bed.add_drawer(Drawer::new(room, "closes #5290"), FAR).await;
+    let db = bed.handle.kg.store().db_for_test();
+    let write = db.begin_write().expect("begin");
+    {
+        let mut rooms = write.open_table(ROOMS).expect("rooms");
+        let garbage: &[u8] = &[0xff];
+        rooms
+            .insert(room.as_bytes().as_slice(), garbage)
+            .expect("insert");
+    }
+    write.commit().expect("commit");
+
+    let got = bed
+        .run(&bed.request().in_wing(garden), Default::default())
+        .await;
+    assert!(!ids(&got).contains(&holder), "the scope stays closed");
+    let report = got.text_search.expect("a report");
+    assert_ne!(report.state, TextSearchState::Ok, "{report:?}");
+    assert!(!report.note.contains("in this wing"), "{}", report.note);
 }
