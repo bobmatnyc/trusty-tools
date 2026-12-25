@@ -25,23 +25,33 @@ struct RawAttachment: Sendable {
         self.type = type
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let info = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]) else {
+            throw AttachmentProblem(reason: .unavailable, name: self.name)
+        }
         guard info.isRegularFile == true else { throw ChatError("Choose a file to attach.") }
         let image = Self.picture(self.name, type) || AttachmentImage.type(of: url) != nil
         let limit = image ? AttachmentImage.inputBytes : DraftAttachment.maxBytes
         guard (info.fileSize ?? 0) <= limit else { throw Self.oversize(self.name, image: image) }
-        let file = try FileHandle(forReadingFrom: url)
-        defer { try? file.close() }
-        data = try file.read(upToCount: limit + 1) ?? Data()
+        do {
+            let file = try FileHandle(forReadingFrom: url)
+            defer { try? file.close() }
+            data = try file.read(upToCount: limit + 1) ?? Data()
+        } catch { throw AttachmentProblem(reason: .unavailable, name: self.name) }
         guard data.count <= limit else { throw Self.oversize(self.name, image: image) }
     }
 
     func prepared() throws -> DraftAttachment {
         guard !data.isEmpty else { throw ChatError((name.isEmpty ? "This file" : "“" + name + "”") + " is empty. Choose another file.") }
-        if Self.picture(name, type) || AttachmentImage.type(of: data) != nil {
+        // The bytes come first: a photo named .svg is still a photo.
+        let photo = AttachmentImage.type(of: data) != nil || AttachmentImage.hasPictureSignature(data)
+        if !photo, Self.drawing(name, type) || data.prefix(1024).range(of: Data("<svg".utf8)) != nil {
+            guard !AttachmentImage.svgCarriesPicture(data) else { throw AttachmentProblem(reason: .embedded, name: name) }
+        } else if photo || Self.picture(name, type) {
             do {
-                let image = try AttachmentImage.converted(data, limit: imageLimit)
-                return DraftAttachment(name: Self.renamed(name, to: image.type), data: image.data, type: image.type)
+                let image = try AttachmentImage.converted(data, limit: imageLimit,
+                                                          raw: Self.types(name, type).first { $0.conforms(to: .rawImage) })
+                return DraftAttachment(name: Self.renamed(name, to: image.type), data: image.data, type: image.type,
+                                       firstFrameOnly: image.firstFrameOnly)
             } catch var problem as AttachmentProblem {
                 problem.name = name
                 throw problem
@@ -52,9 +62,18 @@ struct RawAttachment: Sendable {
     }
 
     /// Whether the name or the given type promises an image, so a damaged one is refused and not sent as it is.
-    /// An SVG is text to the server and has no camera data; it stays a file.
+    /// An SVG is text to the server; `prepared()` looks into it instead.
     private static func picture(_ name: String, _ type: UTType?) -> Bool {
-        [type, UTType(filenameExtension: (name as NSString).pathExtension)].contains { $0?.conforms(to: .image) == true && $0 != UTType.svg }
+        types(name, type).contains { $0.conforms(to: .image) && $0 != .svg }
+            || AttachmentImage.suffixes.contains((name as NSString).pathExtension.lowercased())
+    }
+
+    private static func drawing(_ name: String, _ type: UTType?) -> Bool {
+        ["svg", "svgz"].contains((name as NSString).pathExtension.lowercased()) || (name.isEmpty && type == .svg)
+    }
+
+    private static func types(_ name: String, _ type: UTType?) -> [UTType] {
+        [type, UTType(filenameExtension: (name as NSString).pathExtension)].compactMap { $0 }
     }
 
     private static func named(_ name: String, _ type: UTType?) -> String {
@@ -115,7 +134,7 @@ final class AttachmentImports {
     /// Holds a place for each file that is still to be delivered. `fulfil` or `remove` must follow for each.
     func reserve(_ count: Int, add: @escaping @MainActor (DraftAttachment) -> Void,
                  report: @escaping @MainActor (String) -> Void) -> [UUID] {
-        let new = (1...max(1, count)).map { Item(place: count > 1 ? "Image \($0) of \(count)" : nil, add: add, report: report) }
+        let new = (1...max(1, count)).map { Item(place: count > 1 ? "\($0) of \(count)" : nil, add: add, report: report) }
         items.append(contentsOf: new)
         return new.map(\.id)
     }
@@ -162,10 +181,7 @@ final class AttachmentImports {
             items.removeAll { $0.id == item.id }
             switch result {
             case .success(let file): item.add(file)
-            case .failure(var problem as AttachmentProblem):
-                problem.place = item.place
-                failures.append(problem.localizedDescription)
-            case .failure(let error): failures.append(error.localizedDescription)
+            case .failure(let error): failures.append(AttachmentProblem.text(for: error, place: item.place))
             }
             finish(item)
             next()

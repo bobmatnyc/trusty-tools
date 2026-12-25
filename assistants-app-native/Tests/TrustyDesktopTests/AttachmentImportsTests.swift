@@ -83,6 +83,14 @@ import XCTest
         XCTAssertTrue(reports.first?.hasPrefix("Image 2 of 3 can’t be read") == true, reports.first ?? "")
     }
 
+    func testSystemErrorTextIsNeverShown() async throws {
+        let imports = AttachmentImports()
+        let system = NSError(domain: NSCocoaErrorDomain, code: 256, userInfo: [NSLocalizedDescriptionKey: "raw system text"])
+        start(imports, [{ throw system }, { throw ChatError("Our own words.") }])
+        try await settle { !imports.busy }
+        XCTAssertEqual(reports, ["File 1 of 2 can’t be opened. Check that it is still there, then attach it again.\nOur own words."])
+    }
+
     func testAPromisedFileHoldsItsPlace() async throws {
         let imports = AttachmentImports()
         let places = imports.reserve(1, add: { self.added.append($0.name) }, report: { self.reports.append($0) })

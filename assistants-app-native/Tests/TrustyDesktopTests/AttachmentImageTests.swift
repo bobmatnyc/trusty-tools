@@ -85,7 +85,7 @@ final class AttachmentImageTests: XCTestCase {
         XCTAssertLessThanOrEqual(max(pixels.width, pixels.height), 8_000, line: line)
         XCTAssertLessThanOrEqual(pixels.width * pixels.height, 2_576 * 1_932, line: line)
         XCTAssertTrue(item.name.hasSuffix(suffix), item.name, line: line)
-        XCTAssertTrue(item.data.starts(with: suffix == ".png" ? [0x89, 0x50, 0x4E, 0x47] : [0xFF, 0xD8, 0xFF]), line: line)
+        XCTAssertTrue(item.data.starts(with: suffix.hasSuffix(".png") ? [0x89, 0x50, 0x4E, 0x47] : [0xFF, 0xD8, 0xFF]), line: line)
         let values = try header(item.data)
         XCTAssertNil(values[kCGImagePropertyGPSDictionary], line: line)
         XCTAssertFalse(AttachmentImage.carriesSourceData(values), line: line)
@@ -236,7 +236,92 @@ final class AttachmentImageTests: XCTestCase {
 
     func testAnImageInDisguiseIsConverted() throws {
         let source = try file(canvas(64, 48), .jpeg, metadata: true)
-        try assertSendable(try RawAttachment(name: "notes.txt", data: source).prepared(), "notes.jpg")
+        for name in ["notes.txt", "notes.svg"] {
+            try assertSendable(try RawAttachment(name: name, data: source).prepared(), "notes.jpg")
+        }
+    }
+
+    private func frames(_ count: Int, _ type: UTType, _ properties: [CFString: Any] = [:]) throws -> Data {
+        let output = NSMutableData()
+        guard let target = CGImageDestinationCreateWithData(output, type.identifier as CFString, count, nil) else {
+            throw XCTSkip("this machine has no encoder for " + type.identifier)
+        }
+        for i in 0..<count { CGImageDestinationAddImage(target, try canvas(40, 40) { context in
+            context.setFillColor(red: 1, green: Double(i) / 4, blue: 0, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
+        }, properties as CFDictionary) }
+        guard CGImageDestinationFinalize(target) else { throw XCTSkip("this machine cannot encode " + type.identifier) }
+        return output as Data
+    }
+
+    func testAnAnimationSaysThatOnlyItsFirstPictureIsSent() throws {
+        let delays: [CFString: Any] = [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.2],
+                                       kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGDelayTime: 0.2]]
+        for (type, name) in [(UTType.gif, "moving.gif"), (.png, "moving.png")] {
+            let item = try RawAttachment(name: name, data: frames(3, type, delays)).prepared()
+            try assertSendable(item, "moving.png")
+            XCTAssertTrue(item.firstFrameOnly, name)
+            XCTAssertTrue(AttachmentAnimationNote.shows(for: [DraftAttachment(name: "a", data: Data([1])), item]))
+            let still = try RawAttachment(name: name, data: frames(1, type)).prepared()
+            XCTAssertFalse(still.firstFrameOnly, name)
+            XCTAssertFalse(AttachmentAnimationNote.shows(for: [still]))
+        }
+    }
+
+    func testAMovingHEICSSaysSo() throws {
+        let type = try XCTUnwrap(UTType("public.heics"))
+        XCTAssertTrue(try RawAttachment(name: "moving.heics", data: frames(3, type)).prepared().firstFrameOnly)
+    }
+
+    func testAHEICWithAThumbnailIsAStillPicture() throws {
+        let source = try frames(1, .heic, [kCGImageDestinationEmbedThumbnail: true])
+        XCTAssertFalse(try RawAttachment(name: "still.heic", data: source).prepared().firstFrameOnly)
+    }
+
+    /// Under a known suffix, and without any name, a picture nobody can read is refused, not sent.
+    func testUnusualPictureFormatsAreNeverSentAsTheyAre() throws {
+        let filler = Data(repeating: 1, count: 80)
+        let samples: [(String, Data)] = [
+            ("cr3", Data([0, 0, 0, 0x18]) + Data("ftypcrx ".utf8)), ("rw2", Data([0x49, 0x49, 0x55, 0])), ("orf", Data("IIRO".utf8)),
+            ("raf", Data("FUJIFILMCCD-RAW ".utf8)), ("jp2", Data([0, 0, 0, 0x0C, 0x6A, 0x50, 0x20, 0x20])), ("psd", Data("8BPS".utf8)),
+            ("jxl", Data([0xFF, 0x0A])), ("heic", Data([0, 0, 0, 0x18]) + Data("ftypabcd".utf8) + Data([0, 0, 0, 0]) + Data("mif1".utf8))]
+        for (suffix, mark) in samples {
+            for name in ["sample." + suffix, "", "sample.bin"] {
+                XCTAssertNotNil(problem { _ = try RawAttachment(name: name, data: mark + filler).prepared() }, suffix + " as " + name)
+            }
+            XCTAssertNotNil(problem { _ = try RawAttachment(name: "sample." + suffix, data: Data("no mark".utf8)).prepared() }, suffix)
+        }
+        let video = Data([0, 0, 0, 0x18]) + Data("ftypmp42".utf8) + Data([0, 0, 0, 0]) + Data("mp42isom".utf8)
+        XCTAssertEqual(try RawAttachment(name: "clip.mp4", data: video).prepared().data, video)
+    }
+
+    func testAJPEG2000WithMetadataIsConvertedOrRefused() throws {
+        let output = NSMutableData()
+        guard let target = CGImageDestinationCreateWithData(output, "public.jpeg-2000" as CFString, 1, nil) else {
+            throw XCTSkip("this machine has no JPEG 2000 encoder")
+        }
+        CGImageDestinationAddImage(target, try canvas(64, 48), camera as CFDictionary)
+        guard CGImageDestinationFinalize(target) else { throw XCTSkip("not encoded") }
+        let item = try RawAttachment(name: "photo.jp2", data: output as Data).prepared()
+        try assertSendable(item, "photo.png")
+    }
+
+    func testAnSVGWithAPictureInsideIsRefused() throws {
+        func svg(_ link: String) -> Data { Data("<svg xmlns=\"http://www.w3.org/2000/svg\"><image href=\"\(link)\"/></svg>".utf8) }
+        for link in ["data:image/jpeg;base64,AAAA", "DATA:Image/png;base64,AAAA", "data:;base64,AAAA"] {
+            for name in ["plan.svg", "", "plan.txt"] {
+                XCTAssertEqual(problem { _ = try RawAttachment(name: name, data: svg(link)).prepared() }?.reason, .embedded, link + " as " + name)
+            }
+        }
+        XCTAssertEqual(problem { _ = try RawAttachment(name: "plan.svgz", data: Data([0x1F, 0x8B, 8, 0])).prepared() }?.reason, .embedded)
+        let plain = svg("#shape")
+        XCTAssertEqual(try RawAttachment(name: "plan.svg", data: plain).prepared().data, plain)
+    }
+
+    func testAMissingFileIsToldInPlainWords() {
+        let url = FileManager.default.temporaryDirectory.appending(path: "sample-missing.jpg")
+        let issue = problem { _ = try RawAttachment(file: url) }
+        XCTAssertEqual(issue?.localizedDescription, "“sample-missing.jpg” can’t be opened. Check that it is still there, then attach it again.")
     }
 
     func testOtherFilesAreUntouchedAndKeepTheirLimit() throws {

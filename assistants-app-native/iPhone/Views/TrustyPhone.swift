@@ -216,6 +216,7 @@ struct PhoneChat: View {
                         ForEach(imports.items) { item in AttachmentPendingChip { imports.remove(item.id) } }
                     }
                 }.scrollIndicators(.hidden)
+                AttachmentAnimationNote(items: objects)
                 Text(imports.busy ? "Preparing attachments. You can send when they are ready." : draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                      ? "Add a message. Files are saved with this conversation."
                      : "Files stay in this conversation. The assistant receives your text.")
@@ -308,7 +309,7 @@ struct PhoneChat: View {
             do {
                 let urls = try result.get()
                 importObjects(urls.map { url in { try await PhoneAttachmentImport.load(url) } }, key: key)
-            } catch { store.errors[key] = error.localizedDescription }
+            } catch { store.errors[key] = AttachmentProblem.text(for: error) }
         }
         .padding(editorOpen ? EdgeInsets(top: 4, leading: 6, bottom: 6, trailing: 6) : EdgeInsets(top: 8, leading: 0, bottom: 5, trailing: 0))
         .frame(maxHeight: editorOpen ? .infinity : nil)

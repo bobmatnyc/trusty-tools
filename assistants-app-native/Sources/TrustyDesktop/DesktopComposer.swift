@@ -87,6 +87,7 @@ struct DesktopComposer: View {
                         ForEach(imports.items) { item in AttachmentPendingChip { imports.remove(item.id) } }
                     }
                 }.scrollIndicators(.never).padding(.horizontal, 12).padding(.top, 8)
+                AttachmentAnimationNote(items: attachments).padding(.horizontal, 18).padding(.top, 3)
                 Text(imports.busy ? "Preparing attachments. You can send when they are ready." : draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                      ? "Add a message. Files stay in this conversation."
                      : "Files stay in this conversation. The assistant receives your text.")
@@ -113,7 +114,7 @@ struct DesktopComposer: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: messageActive)
         .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             do { importItems(try result.get().map(DesktopAttachmentSource.file)) }
-            catch { if (error as NSError).code != NSUserCancelledError { report(error.localizedDescription) } }
+            catch { if (error as NSError).code != NSUserCancelledError { report(AttachmentProblem.text(for: error)) } }
         }
         .onDrop(of: [.fileURL, .image, .pdf, .archive, .movie, .audio], isTargeted: nil) { providers in
             guard !providers.isEmpty else { return false }
@@ -250,7 +251,7 @@ struct DesktopComposer: View {
         let directory = FileManager.default.temporaryDirectory.appending(path: "TrustyDrop-" + UUID().uuidString)
         do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700]) }
-        catch { report(error.localizedDescription); return false }
+        catch { report(AttachmentProblem.text(for: error)); return false }
         let add: @MainActor (DraftAttachment) -> Void = { addAttachments([$0]) }
         let fail: @MainActor (String) -> Void = { report($0) }
         var places = imports.reserve(expected, add: add, report: fail)

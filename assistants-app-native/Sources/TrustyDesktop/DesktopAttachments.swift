@@ -132,7 +132,7 @@ struct DesktopAttachmentChip: View {
                     do {
                         let url = try await Task.detached { try DesktopAttachmentExport.file(for: item) }.value
                         DesktopAttachmentExport.copy(item, file: url, to: .general)
-                    } catch { report(error.localizedDescription) }
+                    } catch { report("Couldn’t copy the attachment. Try again.") }
                 }
             }
             Button("Remove", systemImage: "xmark", action: remove)

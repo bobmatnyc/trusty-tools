@@ -57,7 +57,7 @@ struct MediaSharePane: View {
                     throw ChatError(store.errors[key] ?? "Couldn’t attach the file.")
                 }
                 openChat(key)
-            } catch { issue = error.localizedDescription }
+            } catch { issue = AttachmentProblem.text(for: error) }
         }
     }
 }

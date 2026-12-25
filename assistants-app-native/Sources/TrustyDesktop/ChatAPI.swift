@@ -36,12 +36,15 @@ struct DraftAttachment: Identifiable, Sendable {
     let name: String
     let data: Data
     let type: UTType?
+    /// #14350: the file was an animation; the composer says that one picture of it is sent.
+    let firstFrameOnly: Bool
     var uploaded: UploadedAttachment?
 
-    init(name: String, data: Data, type: UTType? = nil) {
+    init(name: String, data: Data, type: UTType? = nil, firstFrameOnly: Bool = false) {
         self.name = name
         self.data = data
         self.type = type
+        self.firstFrameOnly = firstFrameOnly
     }
 
     var filenameSegment: String {

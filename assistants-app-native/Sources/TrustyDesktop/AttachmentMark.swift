@@ -52,6 +52,16 @@ extension DraftAttachment {
     }
 }
 
+/// Said once in the composer while an attached file was an animation (#14350).
+struct AttachmentAnimationNote: View {
+    static let text = "Only the first picture of the animation is sent."
+    let items: [DraftAttachment]
+    static func shows(for items: [DraftAttachment]) -> Bool { items.contains(where: \.firstFrameOnly) }
+    var body: some View {
+        if Self.shows(for: items) { Text(Self.text).font(.caption).foregroundStyle(Foundry.secondary) }
+    }
+}
+
 /// The files of a sent message as type marks, new or reloaded.
 struct AttachmentMarks: View {
     let names: [String]
