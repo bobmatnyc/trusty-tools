@@ -53,10 +53,16 @@ def run_container(words):
     name = words[words.index("--name") + 1]
     forwarder = name.endswith("-fwd")
     argv = [sys.executable, "-c", FORWARDER] if forwarder else json.loads(os.environ["FAKE_EVO_SERVE"])
+    # Docker's daemon knows a container before it runs, so a SIGTERM to this ssh waits until the container is listed.
+    ended = []
+    signal.signal(signal.SIGTERM, lambda *_: ended.append(1))
     child = subprocess.Popen(argv, start_new_session=True)
     note_pid(child.pid)
     with node() as state:
         state["late" if (ROOT / "late").exists() and not forwarder else "containers"][name] = child.pid
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    if ended:
+        os.kill(os.getpid(), signal.SIGTERM)
     code = child.wait()
     with node() as state:
         state["containers"].pop(name, None)
