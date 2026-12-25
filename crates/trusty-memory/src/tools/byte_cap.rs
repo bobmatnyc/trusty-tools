@@ -38,7 +38,7 @@ use serde_json::Value;
 // build under `mcp-schema`, because `tool_definitions_with` reads them.
 #[cfg(feature = "server")]
 use {
-    super::recall_exact::{follow_the_cap, is_exact_row},
+    super::recall_exact::{follow_the_cap, rank_for_the_cap},
     super::recall_projection::FIRST_FILTERABLE_LAYER,
     anyhow::{Result, anyhow},
     serde::Serialize,
@@ -283,6 +283,9 @@ struct Fold<'a> {
     items: Vec<Value>,
     /// How many entries the fold may never drop (L0/L1 on a recall).
     protected: usize,
+    /// Per entry, how many droppable ones are kept before it; `None` when it
+    /// is protected.
+    ranks: Vec<Option<usize>>,
     bounds: Bounds,
 }
 
@@ -314,29 +317,17 @@ impl Fold<'_> {
     /// Build the response that keeps every protected entry plus the first
     /// `keep` droppable ones, in their original order.
     ///
-    /// #14232: rows with an `exact_match` count as the first droppable ones, so
-    /// the others are dropped before them, and `text_search` is counted again.
-    /// Test: `the_size_cap_drops_rows_without_an_exact_match_first`.
+    /// #14232: "first" is by [`rank_for_the_cap`], so hits without an exact
+    /// match are dropped before the others, and `text_search` is counted again.
+    /// Test: `the_size_cap_drops_rows_without_an_exact_match_first`,
+    /// `the_size_cap_keeps_the_first_row_of_each_literal`.
     fn candidate(&self, keep: usize, fit: Fit) -> Value {
         let mut map = self.base.clone();
-        let droppable = self.items.iter().filter(|i| !is_protected(self.spec, i));
-        let exact = droppable.filter(|i| is_exact_row(i)).count();
-        let (mut exact_rank, mut rank) = (0usize, exact);
-        let mut kept: Vec<Value> = Vec::with_capacity(self.items.len());
-        for item in &self.items {
-            if is_protected(self.spec, item) {
-                kept.push(item.clone());
-                continue;
-            }
-            let rank = match is_exact_row(item) {
-                true => &mut exact_rank,
-                false => &mut rank,
-            };
-            if *rank < keep {
-                kept.push(item.clone());
-            }
-            *rank += 1;
-        }
+        let rows = self.items.iter().zip(&self.ranks);
+        let kept: Vec<Value> = rows
+            .filter(|(_, rank)| rank.is_none_or(|rank| rank < keep))
+            .map(|(item, _)| item.clone())
+            .collect();
         let returned = kept.len();
         let withheld = self.items.len() - returned;
         map.insert(self.spec.items_key.to_string(), Value::Array(kept));
@@ -380,8 +371,8 @@ impl Fold<'_> {
         match (fit, withheld) {
             (Fit::Oversized, 0) => format!(
                 "This response exceeds the {ceiling}-byte ceiling on its own: its {returned} \
-                 {returned_noun} cannot be folded smaller without answering an empty result, \
-                 so they are returned whole; {hint}.",
+                 {returned_noun} cannot be folded smaller without answering an empty result \
+                 or losing an exact match, so they are returned whole; {hint}.",
                 returned_noun = self.noun(returned),
             ),
             (Fit::Oversized, _) => format!(
@@ -427,12 +418,14 @@ pub(super) fn apply(tool: &str, args: &Value, resp: &mut Value) -> Result<()> {
     };
     let items = items.clone();
     let protected = items.iter().filter(|i| is_protected(spec, i)).count();
+    let (ranks, firsts) = rank_for_the_cap(&items, |i| is_protected(spec, i));
 
     let fold = Fold {
         spec,
         base: base.clone(),
         items,
         protected,
+        ranks,
         bounds,
     };
     let droppable = fold.droppable();
@@ -452,8 +445,9 @@ pub(super) fn apply(tool: &str, args: &Value, resp: &mut Value) -> Result<()> {
     }
 
     // Never fold a non-empty result set to an empty one. With protected
-    // entries present they are the floor; without them, one entry is.
-    let min_keep = usize::from(fold.protected == 0);
+    // entries present they are the floor; without them, one entry is. #14232:
+    // the first row of each literal is never dropped, whatever its size.
+    let min_keep = usize::from(fold.protected == 0).max(firsts);
     // Longest prefix that fits. Monotone in `keep`, so a binary search costs
     // log2(n) measurements instead of one per dropped entry. `best` stays
     // `None` until a probe actually fits — seeding it would ship an unverified

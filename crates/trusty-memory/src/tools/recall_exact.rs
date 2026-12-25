@@ -185,11 +185,41 @@ pub(crate) fn annotate_exact(out: &mut Value, matches: impl Fn(Uuid) -> Vec<Exac
     }
 }
 
-/// Whether a response row holds a literal of the question.
-pub(crate) fn is_exact_row(row: &Value) -> bool {
-    row.get("exact_match")
-        .and_then(Value::as_array)
-        .is_some_and(|m| !m.is_empty())
+/// In which order the size cap keeps the `rows` that are not `protected`.
+///
+/// Why (#14232): section 3.4 of the design holds in the answer the caller
+/// gets, so the cap cuts by the same order: one row for each literal, then the
+/// other exact matches, then the rest.
+/// What: per row its place in that order, `None` for a protected one, and how
+/// many rows are the first of a literal. A protected row serves no literal: it
+/// may be a ruling of another store.
+/// Test: `the_size_cap_keeps_the_first_row_of_each_literal`,
+/// `the_size_cap_drops_rows_without_an_exact_match_first`.
+pub(crate) fn rank_for_the_cap(
+    rows: &[Value],
+    protected: impl Fn(&Value) -> bool,
+) -> (Vec<Option<usize>>, usize) {
+    let mut served: HashSet<&str> = HashSet::new();
+    let mut classes: [Vec<usize>; 3] = Default::default();
+    for (at, row) in rows.iter().enumerate() {
+        if protected(row) {
+            continue;
+        }
+        let held = row.get("exact_match").and_then(Value::as_array);
+        let mut class = 2;
+        for literal in held.into_iter().flatten() {
+            let first = literal["literal"]
+                .as_str()
+                .is_some_and(|l| served.insert(l));
+            class = class.min(if first { 0 } else { 1 });
+        }
+        classes[class].push(at);
+    }
+    let mut ranks = vec![None; rows.len()];
+    for (rank, at) in classes.iter().flatten().enumerate() {
+        ranks[*at] = Some(rank);
+    }
+    (ranks, classes[0].len())
 }
 
 /// Count `shown` again after the size cap dropped rows of `out`.
