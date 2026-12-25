@@ -21,9 +21,9 @@ use trusty_common::uds::{UdsSecurityError, bind_singleton_hardened, peer_uid};
 use super::backlog::{accept_queued, admit_queued, drain_backlog};
 use super::turn_timing::{TurnOutcome, TurnTiming};
 use super::{
-    AskDaemonError, AskReply, AskRequest, FILES_PROTOCOL_VERSION, MAX_LINE_BYTES,
-    MIN_PROTOCOL_VERSION, OWNER_PROTOCOL_VERSION, OwnedSocketPath, ReplyErrorKind, ReplyOutcome,
-    activity,
+    ATTACHMENTS_PROTOCOL_VERSION, AskDaemonError, AskReply, AskRequest, FILES_PROTOCOL_VERSION,
+    MAX_LINE_BYTES, MIN_PROTOCOL_VERSION, OWNER_PROTOCOL_VERSION, OwnedSocketPath, ReplyErrorKind,
+    ReplyOutcome, activity,
 };
 use crate::ask::ask_timing::recording_first_model_event;
 use crate::ask::{AskEngine, AskError, AskOutcome, ReplyDraft, SharedMcp, step_timing};
@@ -472,7 +472,11 @@ async fn turn(
         Err(e) => {
             shared.count(|c| c.failed += 1);
             let outcome = ReplyOutcome::Error {
-                kind: ReplyErrorKind::Ask,
+                // #14330: a refused file is named to the owner.
+                kind: match &e {
+                    AskError::Attachment(_) => ReplyErrorKind::Attachment,
+                    _ => ReplyErrorKind::Ask,
+                },
                 message: e.to_string(),
             };
             (outcome, Vec::new(), Vec::new(), TurnOutcome::Error)
@@ -499,18 +503,23 @@ fn parse_request(line: &str) -> Result<AskRequest, (ReplyErrorKind, String)> {
     // #12453: version 1 (no kind), 2 (kind) and 3 (thread, M23) are accepted;
     // #12832 Dc4: 4 (files_session) too; #12975: 5 (owner_channel).
     let spoken = u64::from(MIN_PROTOCOL_VERSION)..=u64::from(OWNER_PROTOCOL_VERSION);
-    if !theirs.is_some_and(|v| spoken.contains(&v)) {
+    // #14330: 7 (attachments); 6 is the status request, answered before this.
+    let files = u64::from(ATTACHMENTS_PROTOCOL_VERSION);
+    if !theirs.is_some_and(|v| spoken.contains(&v) || v == files) {
         let theirs = theirs.map_or_else(|| "none".to_string(), |v| v.to_string());
         return Err((
             ReplyErrorKind::ProtocolMismatch,
             format!(
                 "the client speaks protocol {theirs}, this daemon speaks \
-                 {MIN_PROTOCOL_VERSION} to {OWNER_PROTOCOL_VERSION}"
+                 {MIN_PROTOCOL_VERSION} to {OWNER_PROTOCOL_VERSION} and \
+                 {ATTACHMENTS_PROTOCOL_VERSION}"
             ),
         ));
     }
     let request: AskRequest =
         serde_json::from_value(value).map_err(|e| bad(format!("not an ask request: {e}")))?;
+    // #14330: files on a request that cannot carry them are refused here.
+    request.check_attachments().map_err(bad)?;
     Ok(request)
 }
 
@@ -543,6 +552,8 @@ async fn run_ask(
         .with_thread(request.thread)
         // #12832 Dc4: the UI thread's own file store, validated at the parse.
         .with_files_session(request.files_session)
+        // #14330: base names only; the engine reads and checks the files.
+        .with_attachments(request.attachments)
         .with_thread_key(request.thread_key)
         .with_feedback(request.reply_feedback)
         // #12453: the request's origin decides whether its turn is the owner's.

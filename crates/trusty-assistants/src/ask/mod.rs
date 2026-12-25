@@ -84,6 +84,9 @@ pub mod agenda_tool;
 pub mod artifact_claims;
 // #12453 M48: timing spans for cold-start measurement.
 pub mod ask_timing;
+// #14330: the files on a chat message: checks, and the request that carries them.
+pub mod attachments_input;
+mod attachments_llm;
 // #13773: deterministic free slots with buffers; reads only.
 pub mod availability;
 // #13773: the free-slot read as a tool, registered with no `[grants]` row.
@@ -305,6 +308,8 @@ pub struct AskEngine {
     open_turns: threads::OpenTurns,
     /// #12832 Dc4: the UI thread whose file store `save_markdown` writes to.
     files_session: Option<FilesSession>,
+    /// #14330: the uploads of `files_session` this ask carries.
+    attachments: Vec<attachments_input::AttachmentName>,
     /// #12453: the entry point the ask came through; `None` is no owner
     /// channel, so its turns can neither propose nor grant.
     origin: Option<AskOrigin>,
@@ -332,6 +337,7 @@ impl AskEngine {
             reply_feedback: Vec::new(),
             open_turns: threads::OpenTurns::Refuse,
             files_session: None,
+            attachments: Vec::new(),
             origin: None,
             client_surface: None,
             account_binding: None,
@@ -546,7 +552,9 @@ impl AskEngine {
         check_thread_key(self.thread_key.as_deref(), self.thread.is_some())?;
         // #13350: an owner's `decline <key>` reply is recorded; no model runs.
         if let Some(r) = crate::handoff::decline_reply(&self.home, self.origin, question).await {
-            return r.map(|answer| (answer, Vec::new(), Vec::new()));
+            // #14330: no model ran, so no attached file was read.
+            let files = !self.attachments.is_empty();
+            return r.map(|answer| (attachments_input::unread(answer, files), vec![], vec![]));
         }
         let instructions = self
             .home
@@ -558,6 +566,8 @@ impl AskEngine {
             .map(|c| c.ask)
             .unwrap_or_default()
             .resolve_for(&self.home.config_path(), self.kind)?;
+        // #14330: every attached file is checked before anything else runs.
+        let attached = self.load_attachments(&limits.model).await?;
         // #12453: one line per ask naming the model; never the question.
         tracing::info!("{}", ask_log_line(self.home.id(), self.kind, &limits.model));
         // #12453 M48: every timing phase is measured from the line above.
@@ -649,6 +659,7 @@ impl AskEngine {
             limits,
             cancel,
             &clock,
+            attached.as_ref(),
         );
         let (answer, turn) = owner_turns::in_turn(ask_turn, run).await?;
         // #13419: the settle chain, moved out for the SLOC cap; each is a step.
@@ -657,8 +668,11 @@ impl AskEngine {
         let (answer, slack) = self
             .settle_plain(&answer, &turn, question, state, &instructions, pending_turn)
             .await?;
+        // #14330: last, so an answer made without the model says so.
+        let answer = attachments_input::settled(answer, attached.as_deref());
         // #13309: a turn whose call failed or whose reply was qualified is not logged.
-        let logged = self.log_plain_turn(&log, question, &answer, asked_at, &turn, slack);
+        let notes = attached.map_or_else(Vec::new, |a| a.notes.clone());
+        let logged = self.log_plain_turn(&log, question, &answer, asked_at, &turn, slack, notes);
         step_timing::timed("log_plain_turn", logged).await?;
         // #13525: after every settle step, so the drafts are the reply's own text.
         Ok(turn_settle::answered(answer, &turn.calls))
@@ -696,6 +710,7 @@ impl AskEngine {
         limits: AskLimits,
         cancel: Arc<AtomicBool>,
         clock: &Arc<ask_timing::AskClock>,
+        attached: Option<&Arc<attachments_input::Attached>>,
     ) -> Result<(String, live_state::Turn), AskError> {
         // #12453: the home, not only its OKG, so `propose_handoff` is bound to it.
         // #12655: the set is loaded once per engine group, never per ask.
@@ -728,6 +743,8 @@ impl AskEngine {
         let mut transcript = turn_log::replay(&system, window, question);
         // #12453 M1.4: a `lemonade/` model answers through its own address.
         let llm = self.llm_for(&limits)?;
+        // #14330: the files go on the request only, never into the transcript.
+        let llm = attachments_llm::wrap(llm, attached, question);
         // One ledger per assistant. A window key is the chat UI's thread ID.
         let thread = match &self.thread {
             Some(t) => threads::thread_id(t.origin, &t.key),

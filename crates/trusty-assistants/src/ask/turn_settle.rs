@@ -24,6 +24,7 @@ use std::sync::atomic::AtomicBool;
 use trusty_code::agent_loop::Transcript;
 
 use super::ask_timing::{self, AskClock};
+use super::attachments_input::AttachmentNote;
 use super::live_state::ToolCallRecord;
 use super::prompt::profile_time_line;
 use super::{
@@ -237,7 +238,16 @@ impl AskEngine {
         // #12453: the open turn is already in the thread file.
         let ask_turn = turn_for(self.home.id(), Some(thread), None, &text, self.origin);
         let pending_turn = ask_turn.clone();
-        let run = self.run_turns(&system, window, &text, project_root, limits, cancel, clock);
+        let run = self.run_turns(
+            &system,
+            window,
+            &text,
+            project_root,
+            limits,
+            cancel,
+            clock,
+            None,
+        );
         let settled = match owner_turns::in_turn(ask_turn, run).await {
             Ok((answer, turn)) => {
                 // #12830: as in a plain ask. #13419: each settle step is timed.
@@ -398,6 +408,8 @@ impl AskEngine {
     /// `super::tests::turn_left_out_tests::a_successful_call_and_an_unqualified_answer_is_logged`,
     /// `super::tests::turn_left_out_tests::a_failed_turn_at_an_open_proposal_is_still_logged`,
     /// `super::tests::turn_left_out_tests::a_failure_recovered_by_the_same_tool_is_logged`.
+    /// #14330: `notes` name the turn's attached files, never their content.
+    #[allow(clippy::too_many_arguments)] // #14330: the notes.
     pub(super) async fn log_plain_turn(
         &self,
         log: &TurnLog,
@@ -406,6 +418,7 @@ impl AskEngine {
         asked_at: String,
         turn: &live_state::Turn,
         slack: bool,
+        notes: Vec<AttachmentNote>,
     ) -> Result<(), AskError> {
         // #13309: a failed or Slack-qualified turn is never replayed or recalled.
         if left_out(turn, slack) && !self.action_open_at(question).await {
@@ -420,6 +433,7 @@ impl AskEngine {
         let record = TurnRecord::now(owner_turns::owner_part(question), answer)
             .with_asked_at(asked_at)
             .with_thread_key(self.thread_key.clone())
+            .with_attachments(notes)
             // #13138: the origin the daemon parsed from the request, never client text.
             .with_origin(self.origin);
         log.append(&record)
