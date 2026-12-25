@@ -317,6 +317,9 @@ class Gateway(BaseHTTPRequestHandler):
             body = self.rfile.read(length)
             status = self.authenticate(body)
             if status != 200:
+                # #14217: with a well-formed nonce, a returned 401 means the session is not valid.
+                if speech and status == 401 and re.fullmatch(r"[0-9A-Fa-f-]{36}", self.headers.get("X-TA-Nonce", "")):
+                    marin_speech.log_end("session_ended", 401)
                 return self.send_error(status)
         except (TypeError, ValueError, InvalidSignature):
             return self.send_error(401)

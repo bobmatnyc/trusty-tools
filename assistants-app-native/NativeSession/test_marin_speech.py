@@ -5,6 +5,7 @@ import io
 import itertools
 import json
 import socket
+import sqlite3
 import threading
 import time
 import unittest
@@ -101,7 +102,7 @@ class EndLog(unittest.TestCase):
         ours, theirs = socket.socketpair()
         relay, peer = socket.socketpair()
         handler = MagicMock()
-        handler.connection, handler.may_deliver.return_value = ours, deliver
+        handler.connection, handler.may_deliver.side_effect = ours, itertools.repeat(deliver)
         handler.wfile = client or io.BytesIO()
         for frame in frames:
             peer.sendall(marin_speech.line(frame))
@@ -150,6 +151,15 @@ class EndLog(unittest.TestCase):
         broken = MagicMock()
         broken.write.side_effect = BrokenPipeError
         self.assertEnded(self.serve(self.AUDIO, client=broken)[0], "client_closed", "-")
+
+    def test_failing_session_check_after_client_close_logs_other(self):
+        with patch.object(marin_speech, "log_end", wraps=marin_speech.log_end) as log:
+            lines, handler = self.serve(client="gone", close_worker=False,
+                                        deliver=sqlite3.OperationalError("store detail 7f3a"))
+        handler.may_deliver.assert_called_once()
+        log.assert_called_once()
+        self.assertEnded(lines, "other", "-")
+        self.assertNotIn("7f3a", lines[0])
 
     def test_ended_session_and_empty_text_are_other(self):
         self.assertEnded(self.serve(client="gone", close_worker=False, deliver=False)[0], "other", "-")

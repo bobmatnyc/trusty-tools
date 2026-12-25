@@ -287,7 +287,10 @@ def serve(handler, body):
                 if handler.connection in readable:
                     # EOF (or unexpected pipelined input) ends this speech request.
                     # A revoked session is shut down here too, and that is not the client.
-                    reason = "client_closed" if handler.may_deliver() else "other"
+                    try:
+                        reason = "client_closed" if handler.may_deliver() else "other"
+                    except Exception:  # noqa: BLE001 - #14217: this check only picks the log code
+                        reason = "other"
                     return
                 if writable:
                     pending = pending[relay.send(pending):]

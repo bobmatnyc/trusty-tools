@@ -259,6 +259,18 @@ class SpeechEndTest(GatewayCase):
             self.assertEqual(self.speech_log(401),
                              "speech ended: reason=session_ended status=401 ms=0 characters=0 frames=0 audio_bytes=0\n")
 
+    def test_expired_session_speech_logs_one_line_and_other_routes_none(self) -> None:
+        handle = self.pair()
+        wall, awake = self.gateway.sessions.sessions[handle]["signed_in_at"]
+        self.gateway.sessions.clock = lambda: (wall + 12 * 3600, awake + 12 * 3600)
+        with mock.patch("sys.stderr", io.StringIO()) as errors:
+            self.assertEqual(self.signed(handle, "GET", "/api/threads", b"")[0], 401)
+            self.assertEqual(errors.getvalue(), "")
+            body = json.dumps({"text": ANSWER}).encode()
+            self.assertEqual(self.signed(handle, "POST", "/api/speech", body)[0], 401)
+        self.assertEqual(errors.getvalue(),
+                         "speech ended: reason=session_ended status=401 ms=0 characters=0 frames=0 audio_bytes=0\n")
+
 
 class ModeTest(GatewayCase):
     def test_c_file_0600_and_dir_0700(self) -> None:

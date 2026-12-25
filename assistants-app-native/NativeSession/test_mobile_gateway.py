@@ -396,6 +396,19 @@ class SignInCap(GatewayHarness):
         self.assertEqual(self.threads(renewed), 401)
         self.assertEqual(self.renew(renewed)[0], 401)
 
+    def test_expired_session_speech_logs_one_line_and_other_routes_none(self):
+        session, path, text = self.unlock(), "/api/speech", {"text": "Private words."}
+        body = json.dumps(text).encode()
+        self.clock.advance(SIGN_IN_CAP)
+        with patch("sys.stderr", io.StringIO()) as errors:
+            self.assertEqual(self.threads(session), 401)
+            malformed = dict(self.headers(session, path, "POST", body), **{"X-TA-Nonce": "bad"})
+            self.assertEqual(self.request("POST", path, text, malformed)[0], 401)
+            self.assertEqual(errors.getvalue(), "")
+            self.assertEqual(self.request("POST", path, text, self.headers(session, path, "POST", body))[0], 401)
+        self.assertEqual(errors.getvalue(),
+                         "speech ended: reason=session_ended status=401 ms=0 characters=0 frames=0 audio_bytes=0\n")
+
     def test_wall_clock_set_back_still_trips_cap(self):
         session = self.unlock()
         self.clock.awake += SIGN_IN_CAP - 1
