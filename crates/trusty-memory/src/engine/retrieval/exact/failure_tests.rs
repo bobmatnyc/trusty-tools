@@ -72,6 +72,15 @@ async fn a_scan_past_its_limit_is_a_failure_and_not_a_zero() {
     assert_eq!(ids(&got), ids(&bed.ask_vector_only().await));
 }
 
+/// The limits of the design, section 3.1 and 3.2. Tests run with ample ones,
+/// so no other test sees a wrong value here.
+#[test]
+fn the_production_limits_are_those_of_the_design() {
+    let limits = Budgets::production();
+    assert_eq!(limits.scan, Duration::from_millis(500));
+    assert_eq!(limits.supersession, Duration::from_millis(200));
+}
+
 /// A held drawer lock cannot hold the scan past its limit.
 #[test]
 fn a_locked_drawer_table_is_a_timeout() {
