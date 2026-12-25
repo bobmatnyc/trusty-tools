@@ -182,6 +182,8 @@ pub use search::timings::{QueryPhase, SearchTimings};
 pub use search::SearchOutcome;
 pub use typeahead::{TypeaheadHit, TypeaheadMode, TypeaheadResponse};
 pub(crate) use types::ChunkSnapshot;
+// #14269: the rescan's hashes that wait for a vector snapshot.
+pub(crate) use ingest::pending_hashes::PendingHashes;
 pub use types::{CodeChunk, CommitTimings, ParsedBatch, SearchMode, SearchQuery, SearchStage};
 
 /// Record "now" on an index's idle clock ([`CodeIndexer::touch_activity`]).

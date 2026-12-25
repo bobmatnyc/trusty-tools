@@ -604,7 +604,9 @@ pub async fn handle_modified_in_root(
         // no chunks still moves `reindexed_unix`. A refused delete keeps the
         // ids and their entry, and this edit is retried on the next event.
         // #14269: the hash goes first, or an exit before `index_file` below
-        // leaves it over no rows and the next rescan skips the file.
+        // leaves it over no rows and the next rescan skips the file. Under the
+        // path lock, released before `index_file` takes it.
+        let path_lock = idx.lock_path_for_write(&path_str).await;
         let removed = match crate::service::reindex::hash::forget_file_hash(
             index_id, &idx, &path_str,
         )
@@ -613,6 +615,7 @@ pub async fn handle_modified_in_root(
             Ok(()) => idx.remove_chunk_ids_committed(&stale_ids).await,
             Err(err) => Err(err),
         };
+        drop(path_lock);
         match removed {
             Ok(true) => {
                 idx.rebuild_symbol_graph_now().await;
@@ -764,12 +767,15 @@ pub async fn handle_removed_in_root(
     // #9230: fail-closed, so a delete whose rows left redb stamps the corpus;
     // a refused one keeps the ids in memory and re-tracks them for a retry.
     // #14269: the hash goes before the rows, or the same content restored later
-    // is hash-skipped by a rescan and never indexed.
+    // is hash-skipped by a rescan and never indexed. Under the path lock, so a
+    // write of the same file never stores its hash between the two steps.
+    let path_lock = idx.lock_path_for_write(&rel_key).await;
     let removed =
         match crate::service::reindex::hash::forget_file_hash(index_id, &idx, &rel_key).await {
             Ok(()) => idx.remove_chunk_ids_committed(&ids).await,
             Err(err) => Err(err),
         };
+    drop(path_lock);
     match removed {
         Ok(committed) => {
             idx.rebuild_symbol_graph_now().await;

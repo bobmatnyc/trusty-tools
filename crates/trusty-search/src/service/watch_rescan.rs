@@ -45,7 +45,7 @@
 //! [`reconcile_after_rescan`]: crate::service::watch_rescan::reconcile_after_rescan
 //! [`WalkOptions::default`]: crate::service::walker::WalkOptions::default
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -54,6 +54,7 @@ use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::RwLock;
 
+use crate::core::indexer::PendingHashes;
 use crate::core::registry::IndexId;
 use crate::core::CodeIndexer;
 use crate::service::indexed_files::IndexedFiles;
@@ -338,12 +339,10 @@ pub(crate) async fn reconcile_with_policy(
     // #14269: files the hash skip keeps, tracked below when they are not yet.
     let mut unchanged: Vec<PathBuf> = Vec::new();
 
-    // #6570: the same per-index content-hash cache the reindex pipeline skips
-    // unchanged files with. Warmed from the durable corpus, so the FIRST
-    // overflow after a daemon restart is already cheap, not only the second.
-    let hashes = crate::service::reindex::hash::hashes_for(index_id);
-    warm_hashes_from_corpus(indexer, &hashes).await;
-
+    // #6570: unchanged files are skipped by their stored content hash.
+    let hashes = stored_hashes(index_id, indexer).await;
+    // #14269: hashes that wait for the snapshot holding their files' vectors.
+    let mut pending = PendingHashes::new();
     // #3049: the reconcile is a writer, so it takes this index's teardown-lock
     // read side for the whole pass, exactly as `handle_modified` does.
     let _teardown_guard = crate::service::reindex::acquire_index_teardown_read(index_id).await;
@@ -424,28 +423,35 @@ pub(crate) async fn reconcile_with_policy(
             files: payload.len(),
             source,
         };
-        let (added, committed) = {
-            let idx = indexer.read().await;
-            // #14269: forgets each file's hash before a row changes and stores
-            // the new one, in memory and in redb, only over landed rows.
-            let added = idx
-                .index_files_batch_with_hashes(&payload, &fingerprints)
-                .await
-                .map_err(index_err)?;
-            // #12315: the ids the batch committed (windows), not the parse.
-            let mut committed = Vec::with_capacity(recorded.len());
-            for (key, rel) in recorded {
-                committed.push((key, idx.file_chunk_ids(&rel).await.map_err(index_err)?));
+        // #14269: forgets each file's hash before a row changes. Hashes that
+        // need no vector snapshot are stored here; the rest come back.
+        let batch = indexer
+            .read()
+            .await
+            .index_files_batch_with_hashes(&payload, &fingerprints)
+            .await;
+        let (added, claims) = match batch {
+            Ok(done) => done,
+            Err(source) => {
+                // The batches before this one landed; the retry skips them.
+                pending.settle(indexer, true).await;
+                return Err(index_err(source));
             }
-            (added, committed)
         };
-
+        // #12315: the ids the batch committed (windows), not the parse.
+        let mut committed = Vec::with_capacity(recorded.len());
+        for (key, rel) in recorded {
+            let ids = indexer.read().await.file_chunk_ids(&rel).await;
+            committed.push((key, ids.map_err(index_err)?));
+        }
+        pending.add(indexer, claims, added).await;
         stats.files_reindexed += payload.len();
         stats.chunks_indexed += added;
         for (key, ids) in committed {
             indexed_files.record(key, ids).await;
         }
     }
+    pending.settle(indexer, true).await;
     if let Err(err) = track_unchanged(indexer, indexed_files, unchanged).await {
         stats.files_failed += 1;
         tracing::warn!(index_id = %index_id, "rescan reconcile: could not track the unchanged files; will retry (#14269): {err:#}");
@@ -520,42 +526,40 @@ async fn track_unchanged(
     Ok(())
 }
 
-/// Fill the content-hash cache from the index's durable corpus (#6570).
+/// The stored content hashes this pass skips unchanged files with (#6570).
 ///
-/// Why: the in-process cache is per-daemon-lifetime, and `spawn_reindex` is the
-/// only thing that warms it today. A daemon that warm-booted an index and then
-/// took an FSEvents overflow before any reindex ran would see an empty cache and
-/// re-parse the whole tree — the exact cost this skip exists to remove, paid on
-/// the first overflow after every restart.
-///
-/// What: adds each stored hash whose file the cache does not hold; a cached
-/// entry is never overwritten. #14269: it also runs over a cache that is not
-/// empty, because one single-file write before the first pass after a boot
-/// used to hide every stored hash. An index with no durable corpus (tests) and
-/// an unreadable hash table both add nothing, which costs a full pass and is
-/// correct — the cache is an optimisation whose miss penalty is the old
-/// behaviour.
-///
+/// Why: re-reading the whole tree after every overflow is the cost the skip
+/// removes. #14269: the hashes come from redb and stay in this pass. The
+/// in-process cache belongs to the reindex: one that resumes fills it from
+/// staging only, and a live hash added there would make it skip a file whose
+/// chunks staging lacks. A cached hash can also outlive a failed save.
+/// What: every stored `(file, hash)` row. An unreadable table answers none,
+/// which costs a full pass. An index with no corpus has only the cache.
 /// Test: `rescan_reconcile_warms_the_hash_cache_from_the_corpus`,
-/// `a_single_file_write_before_the_first_rescan_keeps_the_stored_hashes_in_use`.
-async fn warm_hashes_from_corpus(
+/// `a_single_file_write_before_the_first_rescan_keeps_the_stored_hashes_in_use`,
+/// `a_rescan_adds_nothing_to_a_resumed_reindexs_hash_cache`.
+async fn stored_hashes(
+    index_id: &IndexId,
     indexer: &Arc<RwLock<CodeIndexer>>,
-    hashes: &dashmap::DashMap<PathBuf, String>,
-) {
+) -> HashMap<PathBuf, String> {
     let Some(corpus) = indexer.read().await.corpus_store() else {
-        return;
+        return crate::service::reindex::hash::hashes_for(index_id)
+            .iter()
+            .map(|entry| (entry.key().clone(), entry.value().clone()))
+            .collect();
     };
     match tokio::task::spawn_blocking(move || corpus.load_file_hashes()).await {
-        Ok(Ok(entries)) => {
-            for (path, hash) in entries {
-                hashes.entry(PathBuf::from(path)).or_insert(hash);
-            }
-        }
+        Ok(Ok(entries)) => entries
+            .into_iter()
+            .map(|(path, hash)| (PathBuf::from(path), hash))
+            .collect(),
         Ok(Err(err)) => {
-            tracing::debug!(%err, "rescan reconcile: no persisted file hashes to warm from");
+            tracing::warn!(index_id = %index_id, "rescan reconcile: stored file hashes are unreadable; every file is indexed again: {err:#}");
+            HashMap::new()
         }
         Err(err) => {
-            tracing::debug!(%err, "rescan reconcile: file-hash warm task did not complete");
+            tracing::warn!(index_id = %index_id, %err, "rescan reconcile: file-hash load task did not complete");
+            HashMap::new()
         }
     }
 }

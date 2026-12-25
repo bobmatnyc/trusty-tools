@@ -8,6 +8,7 @@
 
 use anyhow::{Context, Result};
 use redb::ReadableTable;
+use sha2::{Digest, Sha256};
 
 use super::store_impl::CorpusStore;
 use super::tables::{CHUNKS_TABLE, FILE_HASHES_TABLE};
@@ -24,12 +25,31 @@ pub(crate) static TEST_FAIL_HASH_SAVE: std::sync::Mutex<Vec<std::path::PathBuf>>
 pub(crate) struct HashClaim {
     pub(crate) file: String,
     pub(crate) hash: String,
-    /// Every chunk of the file; empty for content that yields none.
-    pub(crate) chunks: Vec<RawChunk>,
+    /// The id and row digest of every chunk; empty for content that yields none.
+    pub(crate) rows: Vec<(String, [u8; 32])>,
+}
+
+impl HashClaim {
+    /// Claim `hash` for `file` over `chunks`.
+    ///
+    /// What: keeps a digest per row, not the row, because a rescan holds its
+    /// claims until the next vector snapshot.
+    /// Test: `a_claim_is_stored_only_over_its_own_rows`.
+    pub(crate) fn new(file: String, hash: String, chunks: &[RawChunk]) -> Result<Self> {
+        let rows = chunks
+            .iter()
+            .map(|chunk| {
+                let row = serde_json::to_vec(chunk)
+                    .with_context(|| format!("serialize chunk {}", chunk.id))?;
+                Ok((chunk.id.clone(), Sha256::digest(&row).into()))
+            })
+            .collect::<Result<_>>()?;
+        Ok(Self { file, hash, rows })
+    }
 }
 
 impl CorpusStore {
-    /// Store the hash of each claim whose chunks redb holds, byte for byte.
+    /// Store the hash of each claim whose chunks redb holds, by row digest.
     ///
     /// Why: a refused batch write is reported as success (#13896), the chunk
     /// cap drops chunks, and a delete can run after the batch commit. Asking
@@ -52,13 +72,11 @@ impl CorpusStore {
                 .context("open file_hashes table for hash claim")?;
             for claim in claims {
                 let mut held = true;
-                for chunk in &claim.chunks {
-                    let want = serde_json::to_vec(chunk)
-                        .with_context(|| format!("serialize chunk {}", chunk.id))?;
+                for (id, want) in &claim.rows {
                     let row = chunks
-                        .get(chunk.id.as_str())
-                        .with_context(|| format!("read chunk {}", chunk.id))?;
-                    if row.is_none_or(|r| r.value() != want.as_slice()) {
+                        .get(id.as_str())
+                        .with_context(|| format!("read chunk {id}"))?;
+                    if row.is_none_or(|r| <[u8; 32]>::from(Sha256::digest(r.value())) != *want) {
                         held = false;
                         break;
                     }
@@ -107,11 +125,7 @@ mod tests {
     }
 
     fn claim(file: &str, chunks: Vec<RawChunk>) -> HashClaim {
-        HashClaim {
-            file: file.to_string(),
-            hash: format!("hash-of-{file}"),
-            chunks,
-        }
+        HashClaim::new(file.to_string(), format!("hash-of-{file}"), &chunks).expect("claim")
     }
 
     /// Why: AC 3. A missing row and a row another write changed under the same

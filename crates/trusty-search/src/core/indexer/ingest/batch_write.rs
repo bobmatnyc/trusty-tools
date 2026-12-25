@@ -32,15 +32,18 @@ impl CodeIndexer {
     /// Why: the watcher's rescan kept its hashes in memory only, so every
     /// restart embedded the whole tree again.
     /// What: `hashes` holds `(file, hash of its content)` for `files`. Each is
-    /// forgotten before the batch changes a row and stored after its commit,
-    /// under the files' write locks.
+    /// forgotten before the batch changes a row, under the files' write locks.
+    /// With no vector to lose it is stored right after the commit.
     /// Test: `a_restart_after_a_rescan_reindexes_no_unchanged_file`,
     /// `a_failed_batch_leaves_no_stored_hash_across_a_restart`.
+    /// Returns the committed chunk count and the claims whose hashes must wait
+    /// for a vector snapshot; hand those to
+    /// [`super::pending_hashes::PendingHashes`].
     pub(crate) async fn index_files_batch_with_hashes(
         &self,
         files: &[(String, String)],
         hashes: &[(String, String)],
-    ) -> Result<usize> {
+    ) -> Result<(usize, Vec<HashClaim>)> {
         self.index_files_batch_inner(files, true, hashes).await
     }
 
@@ -59,17 +62,18 @@ impl CodeIndexer {
         files: &[(String, String)],
         defer_graph_rebuild: bool,
         hashes: &[(String, String)],
-    ) -> Result<usize> {
+    ) -> Result<(usize, Vec<HashClaim>)> {
         if files.is_empty() {
-            return Ok(0);
+            return Ok((0, Vec::new()));
         }
         // #10738: the watcher rescan commits here; in a staged swap's detach
         // window the batch would land in memory only and answer `Ok`, so the
         // rescan recorded fingerprints for content live never got. The
         // reindex's own batches call `commit_parsed_batch` on staging directly.
         let _live_write = self.admit_live_write()?; // #12064: seen by the carryover check
-                                                    // #14269: a vector-off index never embeds, as `index_file` (#3048). The
-                                                    // commit then drops any older vector a re-committed chunk id still has.
+
+        // #14269: a vector-off index never embeds, as `index_file` (#3048). The
+        // commit then drops any older vector a re-committed chunk id still has.
         let parsed = if self.skip_vector {
             self.parse_files_only(files.to_vec()).await?
         } else {
@@ -87,7 +91,8 @@ impl CodeIndexer {
             let rows = hashes.iter().map(|(file, _)| file.clone()).collect();
             hash::forget_file_hash_batch(&index_id, self, rows).await?;
         }
-        let (claims, unsettled) = hash_claims(files, hashes, &parsed);
+        let (claims, unsettled) = hash_claims(files, hashes, &parsed)?;
+        let wait_for_snapshot = !claims.is_empty() && self.vectors_need_a_snapshot().await;
         // #12315: drop each file's rows from an earlier chunking first.
         let superseded = self.batch_superseded_ids(&parsed).await?;
         // #8959: durable stale mark before the delete mutates the corpus.
@@ -112,61 +117,18 @@ impl CodeIndexer {
         if (timings.chunks > 0 || !superseded.is_empty()) && !timings.corpus_write_failed {
             self.record_incremental_commit("index_files_batch").await;
         }
-        self.save_claimed_hashes(&index_id, claims).await;
-        // Cached for this process only, as before #14269: the next boot parses
-        // the file again.
-        let cached = hash::hashes_for(&index_id);
-        for (file, hash) in unsettled {
-            cached.insert(file.into(), hash);
-        }
-        Ok(timings.chunks)
-    }
-
-    /// Store each claim's hash in redb, then in the in-process cache (#14269).
-    ///
-    /// Why: a hash that is not stored costs one more embed; a hash over rows
-    /// redb does not hold hides the file. So every doubt withholds it.
-    /// What: redb stores a hash only over the claimed rows (#13896: a refused
-    /// batch write answers `Ok`), and only a stored hash is cached. A failed
-    /// save is logged and caches none. With no corpus the cache is the only
-    /// record and takes every hash.
-    /// Test: `a_batch_write_redb_refused_keeps_no_hash`,
-    /// `a_failed_hash_save_leaves_no_hash_and_the_next_pass_indexes_again`.
-    async fn save_claimed_hashes(&self, index_id: &IndexId, claims: Vec<HashClaim>) {
-        if claims.is_empty() {
-            return;
-        }
-        let keys: Vec<(String, String)> = claims
-            .iter()
-            .map(|c| (c.file.clone(), c.hash.clone()))
-            .collect();
-        let stored = match self.corpus.clone() {
-            None => vec![true; keys.len()],
-            Some(corpus) => {
-                let save = move || corpus.upsert_claimed_file_hashes(&claims);
-                match tokio::task::spawn_blocking(save).await {
-                    Ok(Ok(stored)) => stored,
-                    Ok(Err(err)) => {
-                        tracing::warn!(index_id = %index_id, "batch file hashes not stored; the files are indexed again (#14269): {err:#}");
-                        return;
-                    }
-                    Err(err) => {
-                        tracing::warn!(index_id = %index_id, %err, "batch file-hash task did not complete (#14269)");
-                        return;
-                    }
-                }
-            }
-        };
-        let withheld = stored.iter().filter(|held| !**held).count();
-        if withheld > 0 {
-            tracing::warn!(index_id = %index_id, withheld, "redb does not hold every chunk of these files; their hashes are not stored (#14269)");
-        }
-        let cached = hash::hashes_for(index_id);
-        for ((file, hash), held) in keys.into_iter().zip(stored) {
-            if held {
+        if self.corpus.is_none() {
+            // The cache is the only record of an index with no corpus.
+            let cached = hash::hashes_for(&index_id);
+            for (file, hash) in unsettled {
                 cached.insert(file.into(), hash);
             }
         }
+        if wait_for_snapshot {
+            return Ok((timings.chunks, claims));
+        }
+        self.save_claimed_hashes(claims).await;
+        Ok((timings.chunks, Vec::new()))
     }
 
     /// Ids each parsed file holds that its new chunks do not reuse.
@@ -200,6 +162,9 @@ impl CodeIndexer {
     }
 }
 
+/// The claims, then the `(file, hash)` pairs redb must not store (#14269).
+type SplitHashes = (Vec<HashClaim>, Vec<(String, String)>);
+
 /// Pair each hash with the chunks its file parsed into (#14269).
 ///
 /// What: `(claims, unsettled)`. A non-empty file that yields no chunk is not
@@ -208,10 +173,10 @@ fn hash_claims(
     files: &[(String, String)],
     hashes: &[(String, String)],
     parsed: &ParsedBatch,
-) -> (Vec<HashClaim>, Vec<(String, String)>) {
+) -> Result<SplitHashes> {
     let (mut claims, mut unsettled) = (Vec::new(), Vec::new());
     if hashes.is_empty() {
-        return (claims, unsettled);
+        return Ok((claims, unsettled));
     }
     let mut by_file: HashMap<&str, Vec<_>> = HashMap::new();
     for chunk in &parsed.chunks {
@@ -231,14 +196,10 @@ fn hash_claims(
                 IndexFileOutcome::classify(file, content, 0).zero_chunks_is_final()
             });
         if settled {
-            claims.push(HashClaim {
-                file: file.clone(),
-                hash: hash.clone(),
-                chunks,
-            });
+            claims.push(HashClaim::new(file.clone(), hash.clone(), &chunks)?);
         } else {
             unsettled.push((file.clone(), hash.clone()));
         }
     }
-    (claims, unsettled)
+    Ok((claims, unsettled))
 }
