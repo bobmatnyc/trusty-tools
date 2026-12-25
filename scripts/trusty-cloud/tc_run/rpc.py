@@ -55,6 +55,7 @@ class RpcPipe:
         self._lock = threading.Lock()
         self._wlock = threading.Lock()
         self.closed = False
+        self.garbled = False
         self._reader = threading.Thread(target=self._read_loop, name="rpc-reader", daemon=True)
         self._reader.start()
 
@@ -119,6 +120,10 @@ class RpcPipe:
             self.proc.kill()
         self._reader.join(limit_s)
 
+    def ended(self) -> bool:
+        """Whether every line the child wrote was read."""
+        return not self._reader.is_alive()
+
     def _read_loop(self) -> None:
         try:
             rc = self._read()
@@ -151,7 +156,8 @@ class RpcPipe:
             try:
                 msg = json.loads(line)
             except json.JSONDecodeError:
-                continue  # not JSON-RPC; tcode logs only to stderr
+                self.garbled = True             # #14192: tcode logs only to stderr, so this may have been an event
+                continue
             if "id" in msg and msg.get("id") is not None and ("result" in msg or "error" in msg):
                 with self._lock:
                     box = self._waiting.pop(msg["id"], None)

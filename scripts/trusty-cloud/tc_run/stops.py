@@ -112,10 +112,15 @@ def settle(agent: "Agent", cleanup: str, detail: str | None) -> None:
         if cleanup == "unproven":                       # metrics.json schema 1: the teardown check failed
             agent.state["node_status"] = "failed"
             agent.state["teardown"] = {"result": "failed", "leftover": None, "at": now_iso()}
-        problem = agent.write_metrics()
-        if problem:
-            agent.stop_errors.append(f"write metrics.json failed: {problem}"[:400])
-            agent.attempt("set the old metrics.json aside", lambda: set_metrics_aside(agent.rd))
+        write_figures(agent)
+
+
+def write_figures(agent: "Agent") -> None:
+    """Write both metrics files; when that fails, the old ones must not stand."""
+    problem = agent.write_metrics()
+    if problem:
+        agent.stop_errors.append(f"write metrics.json failed: {problem}"[:400])
+        agent.attempt("set the old metrics.json aside", lambda: set_metrics_aside(agent.rd))
 
 
 def cancel_session(agent: "Agent") -> str | None:

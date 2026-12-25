@@ -25,6 +25,10 @@ of this page into that type. A renamed, added or dropped key fails it.
 - Writes: at run start; after each step and task, and at least every 5 min; a
   final write before teardown; one more after the teardown check. That last
   write changes only `teardown`, `run.node.status`, `cost` and `updated_at`.
+- When the driver was killed, the file keeps its last write, which can say `done`
+  and show partial totals. The next `tc-run` verb on the run corrects it. So a
+  reader trusts the figures only when `records.state` in the run's `run.json` is
+  `complete`; `tc-run status <run-id>` checks it (#14192).
 
 ## The unknown rule
 

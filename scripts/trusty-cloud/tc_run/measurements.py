@@ -9,7 +9,7 @@ per phase (start: run start to checkout done; model: the sum of task
 durations; test: the separate test step), and the tree ids (pinned, checked
 out, patched, tested). #14140: `upstream` (bedrock, fake, none) names a
 rehearsal as a fake, and `cleanup` says whether the containers are proven
-gone (clean, leftovers, unproven). A value not measured is `"unknown"`.
+gone (clean, leftovers, unproven). #14192: `records` says whether the figures are proven complete. A value not measured is `"unknown"`.
 `validate` refuses `null`, `""` and a wrong key set.
 Test: `tests.test_metrics.MeasurementsTest`,
 `tests.test_flow.FlowTest.test_full_rehearsal_flow`.
@@ -20,13 +20,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from .metrics import UNKNOWN, _walk, calls_known, fig, total
+from .metrics import UNKNOWN, _walk, calls_known, fig, records_state, total
 from .rundir import ms_between, now_iso
 
 SCHEMA_VERSION = 1
 KEYS = {
     "schema_version", "updated_at", "run_id", "container", "model_calls", "model_latency",
-    "phases_ms", "tree", "test_step", "upstream", "cleanup",
+    "phases_ms", "tree", "test_step", "upstream", "cleanup", "records",
 }
 
 
@@ -88,6 +88,7 @@ def build(state: dict[str, Any], events: list[dict[str, Any]], updated_at: str |
             "patched": fig(coded), "tested": fig(tested),
             "tested_matches_patched": UNKNOWN if not (tested and coded) else tested == coded,
         },
+        "records": records_state(state),
         "upstream": fig(state.get("upstream")),
         "cleanup": {k: fig((state.get("cleanup") or {}).get(k)) for k in ("result", "by", "detail", "at")},
         "test_step": {"where": fig(tr.get("where")), "command": fig(tr.get("command")),

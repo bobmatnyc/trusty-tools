@@ -47,7 +47,7 @@ same function itself when the tunnel ssh or the forwarder exits, when the signer
 deadline, dies, or its log cannot be read, at the run deadline (also during boot), when boot fails, when the agent
 gets SIGTERM, SIGINT or SIGHUP (`stop.by` is `signal`), when no reply to `task.run` comes
 within 60 s (`stop.by` is `no-reply`), on the first task and on a follow-up, and when events can no longer be read or
-recorded, e.g. on a full disk (`stop.by` is `events`; calls and totals are then `unknown`).
+recorded, e.g. on a full disk (`stop.by` is `events`).
 `teardown` and `cleanup` of a live run go through it too (`stop.by` is `operator`). With no live agent, `stop`, `teardown`
 and `cleanup` share `ops.end_without_agent`: end the run's own tunnel and wait for its end, remove, list, record the stop.
 
@@ -62,12 +62,15 @@ old `metrics.json` or `measurements.json` that cannot be replaced is renamed `*.
 first one's record. Each stop has its own test in
 `tests/test_stops.py`, `tests/test_stop_paths.py`, `tests/test_live_fixes.py`, `tests/test_flow.py`, `tests/test_no_reply.py` or `tests/test_event_loss.py`. After a stop, `finalize` tests the saved patch.
 
-When the agent died before it could record the run's end (a disk that stayed full, a kill), the next `status`, `watch`,
-`stop`, `finalize`, `teardown` or `cleanup <run-id>` marks the run incomplete (`tc_run/records.py`): the running task becomes
-`failed`, `events_lost` in `run.json` says why, and calls, latency, tokens and cost are `unknown`. Every one of these verbs
-prints `records incomplete: <why>` on stderr for such a run, and `status` also prints `records=incomplete: <why>`. If the mark
-cannot be saved, the verb says so and exits 1. The agent is taken for dead only when its pid is gone or the lock it holds
-on the run directory is free, so a busy or hung agent is left alone.
+A run's records count as incomplete until the agent has proven them complete (#14192). `run.json` `records.state` starts as
+`open`; only the agent's last save writes `complete`, after tcode's pipe has ended, every line of it was read, every
+event is on disk with no gap in `seq`, and each task's own end came. Otherwise it writes `incomplete` and `why`. When the
+agent ended without that save (a full disk, a kill), the next verb on the run, whichever it is, marks it incomplete
+(`tc_run/records.py`) and ends its tunnel; a running task becomes `failed`. Calls, latency, tokens and cost of an
+incomplete run are `unknown`. Every verb prints `records incomplete: <why>` on stderr for it. `status` prints
+`records=open|complete|incomplete: <why>`, or `unproven` for a run of an older tc-run. An incomplete run is no failure of
+the verb: exit 1 means that the verb failed or that the mark could not be saved. The agent is taken for dead only when its
+pid is gone or the lock it holds on the run directory is free, so a busy or hung agent is left alone.
 
 `--pm-max-turns` (#14192, default 1000) is sent as `max_turns` on every `task.run` and kept in `run.json` as
 `pm_max_turns`. The default is meant never to be reached: the budget or the deadline ends the run first. It covers

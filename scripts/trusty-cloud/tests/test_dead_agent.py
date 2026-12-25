@@ -72,13 +72,14 @@ class DeadAgentCase(test_flow.FlowTest):
         self.disk(full=True)
         self.wait_for(lambda: not pid_alive(pid), "the agent's end", limit=60)
         state = self.state()
-        self.assertEqual((state["tasks"][-1]["status"], state.get("events_lost")), ("running", None))
+        self.assertEqual((state["tasks"][-1]["status"], state["records"]["state"]), ("running", "open"))
 
     def assert_incomplete_on_disk(self):
         state, doc, extra = self.state(), self.doc(), self.doc("measurements.json")
         self.assertEqual((state["tasks"][-1]["status"], doc["calls"], extra["model_latency"]["sum_ms"]),
                          ("failed", "unknown", "unknown"))
-        self.assertTrue(state["events_lost"])
+        self.assertEqual(state["records"]["state"], "incomplete")
+        self.assertTrue(state["records"]["why"])
         self.assertEqual(metrics.validate(doc), [])
         self.assertEqual(doc["run"]["work_status"], "failed")
         self.assertEqual(doc["calls"], "unknown")
@@ -172,7 +173,9 @@ class LiveAgentTest(DeadAgentCase):
         self.start()
         self.wait_for(lambda: self.state()["tasks"][-1]["status"] == "done", "the task's end")
         self.disk(full=True)
-        self.assertIn("save run.json failed", self.tc("stop", self.run_id).stderr)
+        proc = self.tc("stop", self.run_id, check=False)
+        self.assertEqual(proc.returncode, 1, "#14192: a verb that could not save the run's end has failed")
+        self.assertIn("save run.json failed", proc.stderr)
 
     def test_a_healthy_running_task_is_left_unchanged(self):
         for task in ("first", "follow-up"):
@@ -187,11 +190,11 @@ class LiveAgentTest(DeadAgentCase):
                 self.assertEqual((self.run_dir() / "run.json").read_bytes(), before)
                 os.kill(pid, signal.SIGCONT)
                 self.assertEqual(self.status()["run.work_status"], "running")
-                self.assertNotIn("records", self.status())
+                self.assertEqual(self.status()["records"], "open")
                 self.assertIn("still running", self.tc("finalize", self.run_id, check=False).stderr)
                 state, seen = self.state(), len(self.events())
-                self.assertEqual((state["tasks"][-1]["status"], state.get("events_lost"), state.get("stop")),
-                                 ("running", None, None))
+                self.assertEqual((state["tasks"][-1]["status"], state["records"]["state"], state.get("stop")),
+                                 ("running", "open", None))
                 self.wait_for(lambda: len(self.events()) > seen, "the run to go on")
                 self.tc("teardown", self.run_id)
 
@@ -203,7 +206,7 @@ class LiveAgentTest(DeadAgentCase):
         self.wait_for(lambda: not pid_alive(self.state()["agent_pid"]), "the agent's end")
         late = self.state()
         early = json.loads(json.dumps(late))
-        early["tasks"][-1]["status"] = "running"
+        early["tasks"][-1]["status"], early["records"] = "running", {"format": 2, "state": "open"}
         real, reads = RunDir.load, []
 
         def load(rd):
@@ -223,7 +226,7 @@ class LiveAgentTest(DeadAgentCase):
                 self.tc(verb, self.run_id)
                 state = self.state()
                 self.assertEqual((state["stop"]["by"], state["tasks"][-1]["status"]), ("operator", "cancelled"))
-                self.assertIsNone(state.get("events_lost"))
+                self.assertEqual(state["records"]["state"], "complete")
                 self.assertEqual(self.doc()["teardown"], {"result": "clean", "leftover": []})
                 self.assertFalse(pid_alive(state["local_serve_pid"]))
 

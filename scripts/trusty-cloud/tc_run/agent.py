@@ -76,7 +76,9 @@ class Agent:
         self.replay: list[dict[str, Any]] = []
         events = run_dir.read_events()
         self.events_thread = threading.Thread(target=self.event_loop, name="events", daemon=True)
-        self.max_seq = max((int(e["seq"]) for e in events), default=-1)
+        self.max_seq = max((int(e["seq"]) for e in events), default=0)       # tcode's first `seq` is 1
+        self.lost: str | None = None            # why `records` can no longer become `complete`
+        self.drained = False                    # every event of the pipe is recorded
 
     # -- processes: the gate keeps them ----------------------------------------
     @property
@@ -100,8 +102,8 @@ class Agent:
     def work(self, target: Callable[..., None], *args: Any) -> None:
         """Run `target` on a thread that `finish` waits for."""
         thread = threading.Thread(target=target, args=args, daemon=True)
-        self.workers = [t for t in self.workers if t.is_alive()] + [thread]
         thread.start()
+        self.workers.append(thread)
 
     # -- state ---------------------------------------------------------------
     def save(self) -> None:
@@ -157,17 +159,19 @@ class Agent:
         """The event thread: record events until the agent stops; an error ends the run, not just the thread."""
         try:
             self.record_events()
+            self.drained = True
         except Exception as exc:  # noqa: BLE001 - #14192: a run nobody records may still be paid for
             self.lose_events(exc)
 
     def lose_events(self, exc: Exception) -> None:
-        """#14192: events can no longer be read or recorded: end the run, and mark its totals as not known.
+        """#14192: events can no longer be read or recorded: end the run, and mark its records incomplete.
 
         The last task is failed even when it had ended: what came after its last recorded event is not known.
         Test: `tests.test_event_loss`.
         """
         problem = f"events can no longer be recorded ({type(exc).__name__}: {exc}), so the run was ended"
-        late, self.state["events_lost"] = self.ending, problem      # no lock: a slow step may hold it, and calls go on
+        late, self.lost = self.ending, problem          # no lock: a slow step may hold it, and calls go on
+        self.state["records"] = {"format": records.FORMAT, "state": "incomplete", "why": problem}
         if late:                                # the stop goes on without them; it may have written its files already
             with self.lock:
                 self.stop_errors.append(problem[:400])
@@ -194,15 +198,20 @@ class Agent:
     def apply_event(self, env: dict[str, Any]) -> None:
         """Append one envelope by rising seq; close a task on `session_done`."""
         with self.lock:
-            seq = int(env.get("seq", -1))
+            seq = int(env["seq"])
             if seq <= self.max_seq:
                 return
+            if seq != self.max_seq + 1:         # #14192: tcode's are gap-free; it skips events for a slow reader
+                self.lost = self.lost or f"the events between seq {self.max_seq} and {seq} never came"
             self.max_seq = seq
             with open(self.rd.events, "a") as handle:
                 handle.write(json.dumps(env, sort_keys=True) + "\n")
             if env.get("kind") != "session_done":
                 return
             status = (env.get("event") or {}).get("status", "failed")
+            ended = next((t for t in self.state["tasks"] if not (t.get("done_seq") or t.get("refused"))), None)
+            if ended is not None:               # tcode runs one task at a time
+                ended["done_seq"] = seq
             for task in self.state["tasks"]:
                 if task["status"] == "running":
                     task["status"] = metrics.SESSION_TO_WORK.get(status, "failed")
@@ -325,7 +334,7 @@ class Agent:
             try:
                 self.save()
             except OSError:                     # #14192: nothing was sent, so nothing runs
-                task.update(status="failed", ended=now_iso())
+                task.update(status="failed", ended=now_iso(), refused=True)
                 raise
         try:
             result = self.pipe.call("task.run", self.task_params(text), timeout=self.task_reply_limit_s)
@@ -337,6 +346,8 @@ class Agent:
             with self.lock:
                 task.update(status="failed", ended=now_iso())
                 task.pop("ended_as", None)      # the node may have finished it, then died before its reply
+                if exc.code is not None:        # a JSON-RPC error: tcode never started it
+                    task["refused"] = True
                 self.attempt("save run.json", self.save)
             self.write_metrics()                # the stop may have written its own before this
             raise
@@ -427,13 +438,34 @@ class Agent:
         self.events_q.put(None)
         self.attached.set()
         limit = time.monotonic() + 2 * FINISH_WAIT_S        # a client whose request ended the run gets its answer
-        for thread in [self.events_thread, *self.workers]:
+        self.events_thread.join(2 * FINISH_WAIT_S)          # first: it starts a worker at each task's end
+        workers = list(self.workers)                        # a later one is a client, and `ending` refuses it
+        for thread in workers:
             thread.join(max(0.0, limit - time.monotonic()))
-        busy = any(t.is_alive() for t in self.workers)
+        busy = any(t.is_alive() for t in workers)
         proved = (self.state.get("cleanup") or {}).get("result") != "unproven"      # else the node does not answer
         if proved and (busy or self.gate.killed or not self.booted):
             self.attempt("remove the containers again", lambda: stops.settle(self, *stops.remove_all(self)))
-        self.attempt("save run.json at the agent's end", self.save)
+        self.seal(busy)
+
+    def seal(self, busy: bool) -> None:
+        """#14192: the only place that says `complete`. When this save fails, the disk still says `open`, which reads
+        as incomplete once the agent is gone.
+
+        Test: `tests.test_record_seal`.
+        """
+        why = self.lost
+        if self.pipe is not None and (not self.pipe.ended() or self.pipe.garbled):
+            why = why or "not every line the node sent was read"
+        if busy or not self.drained:
+            why = why or "a thread that records was still busy when the agent ended"
+        if not all(t.get("done_seq") or t.get("refused") for t in self.state["tasks"]):
+            why = why or "a task's own end never came"
+        with self.lock:
+            self.state["records"] = {"format": records.FORMAT, "state": "incomplete" if why else "complete",
+                                     **({"why": why} if why else {})}
+            stops.write_figures(self)
+            self.attempt("save run.json at the agent's end", self.save)
 
     def sample_loop(self) -> None:
         while not self.stop.wait(SAMPLE_EVERY_S):
@@ -476,7 +508,7 @@ class Agent:
 
     def main(self) -> int:
         """Run until a stop, holding the run directory's lock, which tells other verbs this agent lives."""
-        lock = records.hold(self.rd)
+        lock = records.hold(self.rd, None)
         try:
             return self._main()
         finally:

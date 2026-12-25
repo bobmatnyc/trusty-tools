@@ -147,6 +147,19 @@ def _open(transcript: dict[str, Any] | None, state: dict[str, Any]) -> bool:
     return _stale(record, state) or record.get("tokens_unknown") is True or bool(record.get("uncertain_calls"))
 
 
+def incomplete(state: dict[str, Any]) -> str | None:
+    """#14192: why the run's records are incomplete, on one line, else `None`. `events_lost`: written by older code."""
+    rec = state.get("records") or {}
+    why = rec.get("why") if rec.get("state") == "incomplete" else state.get("events_lost")
+    return " ".join(str(why).split()) if why else None
+
+
+def records_state(state: dict[str, Any]) -> str:
+    """#14192: `open` (the agent has not proven them yet), `complete`, `incomplete: <why>`, or `unproven`."""
+    why = incomplete(state)
+    return f"incomplete: {why}" if why else (state.get("records") or {}).get("state") or "unproven (older tc-run)"
+
+
 def calls_known(state: dict[str, Any], events: list[dict[str, Any]]) -> bool:
     """#14192: a session that was never attached sent no event, so its calls are not known; nor are they once
     events were lost: a list of the recorded ones (kept in events.jsonl) would read as complete.
@@ -154,7 +167,7 @@ def calls_known(state: dict[str, Any], events: list[dict[str, Any]]) -> bool:
     Test: `tests.test_no_reply.OtherReplyFailureTest.test_a_refused_first_reply_or_attach_ends_the_run_with_unknown_calls`,
     `tests.test_event_loss`.
     """
-    return bool(state.get("session_id") and events) and not state.get("events_lost")
+    return bool(state.get("session_id") and events) and not incomplete(state)
 
 
 def build(state: dict[str, Any], events: list[dict[str, Any]],
@@ -170,7 +183,7 @@ def build(state: dict[str, Any], events: list[dict[str, Any]],
     pm_use, pm_model, pm_usd = _usage(pm_turns)
     coder_use, coder_model, coder_usd = _usage(coder_turns)
     measured = [pm_usd, coder_usd]
-    lost = bool(state.get("events_lost"))       # #14192: the saved transcript may miss the last turns
+    lost = bool(incomplete(state))       # #14192: the saved transcript may miss the last turns
     if lost or _open(transcript, state):
         # #14139: a cut-off or failed call has no turn, so neither role's sums are its totals;
         # a stale copy also lacks the later tasks' turns, so the turn count is open too.

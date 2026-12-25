@@ -40,7 +40,7 @@ import uuid
 from pathlib import Path
 
 LOCK = threading.Lock()
-STATE = {"seq": -1, "ring": [], "attached": False, "status": "created", "run": None,
+STATE = {"seq": 0, "ring": [], "attached": False, "status": "created", "run": None,
          "inbox": [], "cancel": False, "turns": [], "session_id": None, "project": None, "steered": []}
 
 

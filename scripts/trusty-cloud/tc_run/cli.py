@@ -176,6 +176,7 @@ def new_state(args: argparse.Namespace, run_id: str) -> dict[str, Any]:
         "times": {"started": now_iso(), "checkout_done": None, "ended": None},
         "tasks": [], "node_status": "provisioning", "node_error": None, "stats": {"samples": 0},
         "patch": None, "test_run": None, "teardown": None, "finalized_at": None, "agent_pid": None,
+        "records": {"format": records.FORMAT, "state": "open"},     # #14192: only the agent's last save says complete
     }
     node = make_node(state, RunDir(Path("/nonexistent")))  # AwsNode raises here
     state.update(node_provider=node.provider, node_instance_type=node.instance_type, node_region=node.region)
@@ -276,7 +277,8 @@ def check_tcode(state: dict[str, Any], rd: RunDir) -> str | None:
 
 
 def cmd_start(args: argparse.Namespace) -> int:
-    run_id, rd, state = register(args)
+    args.run_id, rd, state = register(args)
+    run_id = args.run_id
     refused = check_tcode(state, rd)
     if refused:
         print(run_id)
@@ -309,21 +311,18 @@ def _line(env: dict[str, Any]) -> str:
 
 def cmd_watch(args: argparse.Namespace) -> int:
     rd = _existing(args.run_id)
-    seq, marked = args.after_seq, True
+    seq = args.after_seq
     while True:
         for env in rd.read_events(seq):
             print(json.dumps(env, sort_keys=True) if args.json else _line(env), flush=True)
             seq = int(env["seq"])
-        state, saved = records.load(rd)         # #14192: a dead agent's running task is marked here
-        marked = marked and saved
+        state, _ = records.load(rd)             # #14192: a dead agent's running task is marked here
         if not args.follow:
-            records.note(state)
-            return 0 if marked else 1
+            return 0
         tasks = state.get("tasks") or []
         done = tasks and not any(t["status"] == "running" for t in tasks)
         if (done or not pid_alive(state.get("agent_pid"))) and not rd.read_events(seq):
-            records.note(state)
-            return 0 if marked else 1
+            return 0
         time.sleep(0.5)
 
 
@@ -383,30 +382,29 @@ def cmd_cancel(args: argparse.Namespace) -> int:
 
 def cmd_stop(args: argparse.Namespace) -> int:
     """End the run and wait for its agent's end. With no live agent, remove what carries the run's name in-process."""
-    rd, marked, record = _existing(args.run_id), True, None
+    rd, record = _existing(args.run_id), None
     if ctl.reachable(rd.ctl_sock):
         record = _ask(rd, "stop")["result"]
         for error in record.get("errors") or []:            # e.g. the agent could not save run.json
             print(f"tc-run: {error}", file=sys.stderr)
     ended = _wait_agent_gone(rd)
-    if record:
-        record = rd.load().get("stop") or record            # the agent's last word on the cleanup
-    else:
-        state, marked = records.load(rd)
-        records.note(state)                                 # before the saves: either may fail
-        if not state.get("stop"):
+    state, _ = records.load(rd)
+    if not state.get("stop"):
+        if record:                                          # #14192: only the agent's answer has it
+            state["stop"] = record
+            ops.record_cleanup(state, record["cleanup"], "stop")
+        else:
             node = make_node(state, rd)
             cleanup, _, _, _ = ops.end_without_agent(state, node, "stop", node.remove, node.leftovers)
             state["node_status"] = "decommissioning" if cleanup != "unproven" else "failed"
             if cleanup == "unproven":                       # #14140: as end_run, metrics.json schema 1
                 state["teardown"] = {"result": "failed", "leftover": None, "at": state["stop"]["at"]}
-            rd.save(state)
-            metrics.write(rd, state, rd.read_events(), ops.load_transcript(rd))
-            marked = True
-        record = state["stop"]
+        rd.save(state)
+        metrics.write(rd, state, rd.read_events(), ops.load_transcript(rd))
+    record = state["stop"]
     print(f"stopped:{record['by']} patch_saved:{json.dumps(bool(record.get('patch_saved')))} "
           f"cleanup:{record.get('cleanup')}")
-    return 0 if marked and ended else 1
+    return 0 if ended else 1
 
 
 def cmd_follow_up(args: argparse.Namespace) -> int:
@@ -420,12 +418,10 @@ def cmd_finalize(args: argparse.Namespace) -> int:
     rd = _existing(args.run_id)
     if not rd.load().get("stop") and ctl.reachable(rd.ctl_sock):
         print(_ask(rd, "finalize")["message"])
-        records.note(rd.load())
         return 0
     if not _wait_agent_gone(rd):                            # #14192: it still writes run.json
         return 1
     state, _ = records.load(rd)
-    records.note(state)
     msg = ops.finalize(state, rd, make_node(state, rd), None)
     rd.save(state)
     print(msg)
@@ -434,12 +430,10 @@ def cmd_finalize(args: argparse.Namespace) -> int:
 
 def cmd_status(args: argparse.Namespace) -> int:
     rd = _existing(args.run_id)
-    state, marked = records.load(rd)
+    state, _ = records.load(rd)
     doc = metrics.build(state, rd.read_events(), ops.load_transcript(rd))
     print(f"run.work_status={doc['run']['work_status']}")
-    if records.why_incomplete(state):
-        print(f"records=incomplete: {records.why_incomplete(state)}")
-    records.note(state)
+    print(f"records={metrics.records_state(state)}")
     ended_as = (state.get("tasks") or [{}])[-1].get("ended_as")
     if ended_as not in (None, "finished"):                      # #14192: e.g. turn_cap_exceeded, not just "failed"
         print(f"task.ended_as={ended_as}")
@@ -452,7 +446,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         print(f"stop.reason={state['stop']['reason']}")
     print(f"upstream={state.get('upstream') or 'unknown'}{' (rehearsal: never acceptance)' if doc['run']['accepted'] is False and state.get('upstream') == 'fake' else ''}")
     print(f"cleanup={(state.get('cleanup') or {}).get('result') or 'unknown'}")
-    return 0 if marked else 1
+    return 0
 
 
 def _wait_agent_gone(rd: RunDir) -> bool:
@@ -472,7 +466,6 @@ def cmd_teardown(args: argparse.Namespace) -> int:
         ctl.request(rd.ctl_sock, "shutdown")
     _wait_agent_gone(rd)
     state, _ = records.load(rd)
-    records.note(state)
     msg = ops.teardown(state, rd, make_node(state, rd))
     rd.save(state)
     print(f"teardown:{msg}")
@@ -512,7 +505,6 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
             for rd in runs:
                 state, _ = records.load(rd)
                 if (state.get("cleanup") or {}).get("result") == "unproven" and state.get("node") == "evo":
-                    records.note(state)
                     ops.cleanup(state, rd, make_node(state, rd), state["run_id"])
                     rd.save(state)
     else:
@@ -520,7 +512,6 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
         if rd.exists():
             _end_live(rd)
             state, _ = records.load(rd)
-            records.note(state)
             result, removed, left, detail = ops.cleanup(state, rd, make_node(state, rd), args.run_id)
             rd.save(state)
         else:
@@ -549,10 +540,16 @@ def main(argv: list[str] | None = None) -> int:
 
         return agent.run(args.run_dir)
     try:
-        return VERBS[args.verb](args)
+        code = VERBS[args.verb](args)
     except NotImplementedError as exc:
         print(f"tc-run: {exc}", file=sys.stderr)
         return 2
     except (UsageError, NodeError, OSError, ValueError) as exc:
+        print(f"tc-run: {exc}", file=sys.stderr)
+        code = 1
+    try:                                                        # #14192: every verb, so a new one cannot forget it
+        rd = RunDir.for_id(args.run_id) if getattr(args, "run_id", None) else None
+        return max(code, records.report(rd) if rd and rd.exists() else 0)
+    except (OSError, ValueError) as exc:
         print(f"tc-run: {exc}", file=sys.stderr)
         return 1
