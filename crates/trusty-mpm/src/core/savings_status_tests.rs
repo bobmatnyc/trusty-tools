@@ -192,7 +192,7 @@ fn read_by(agent: &str) -> String {
         .replace('}', &format!(r#","agent":"{agent}"}}"#))
 }
 
-/// #10973: no ledger row names a subagent, so a named group's savings are
+/// #10973: here no ledger row names a subagent, so a named group's savings are
 /// unknown, never 0. `unknown` holds the whole figure, is there even when every
 /// row has a name, and the text says that it cannot be assigned.
 #[test]
