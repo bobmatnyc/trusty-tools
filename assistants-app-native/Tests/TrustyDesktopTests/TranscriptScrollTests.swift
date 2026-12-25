@@ -23,6 +23,15 @@ import XCTest
         XCTAssertEqual(ChatColumn(referenceWidth: 720, minimumInset: 16).contentWidth(in: 1080), 900)
     }
 
+    /// #14098: a send resumes following even after a scroll up; the turn's end does not.
+    func testASendResumesFollowingAndTheTurnEndDoesNot() {
+        let t0 = ContinuousClock.now
+        XCTAssertTrue(TranscriptFollow.resumesOnSend(from: nil, to: t0))
+        XCTAssertTrue(TranscriptFollow.resumesOnSend(from: t0, to: t0 + .seconds(1)))
+        XCTAssertFalse(TranscriptFollow.resumesOnSend(from: t0, to: nil))
+        XCTAssertFalse(TranscriptFollow.resumesOnSend(from: t0, to: t0))
+    }
+
     func testGrowthAndResizeOnlyFollowWhilePinned() {
         var state = TranscriptFollow()
         func update(_ top: CGFloat, _ height: CGFloat, _ viewport: CGFloat = 300) -> Bool {

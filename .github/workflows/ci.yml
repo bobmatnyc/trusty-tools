@@ -307,6 +307,11 @@ jobs:
       - name: Crate-relevance selftest (#7063)
         run: bash scripts/ci-crate-relevance-selftest.sh
 
+      # #14240: the comparison gate runs outside CI, so the trigger check that
+      # decides whether it is owed is fixture-tested here.
+      - name: Parity-gate trigger selftest (#14240)
+        run: bash scripts/parity_gate_applies_selftest.sh
+
       # #8716: the rustdoc-links job's scope decision and the gate's own
       # fail-closed arms. Neither needs a doc build; the gate's selftest scores
       # captured cargo streams. It ran in no workflow before this step.
