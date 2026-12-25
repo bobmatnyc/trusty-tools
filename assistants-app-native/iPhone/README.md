@@ -41,7 +41,7 @@ Approve the Touch ID prompt on the Mac. Leave the pairing command running during
 
 The iPhone holds the session private key in memory. The Mac signs a grant for its public key after Touch ID. The verifier then checks the signature on each chat request. The pairing helper exchanges public data through the simulator app container.
 
-The growing composer keeps a draft per thread. Send changes the composer arrow to a stop square. The surrounding clock sweeps once per minute and shows elapsed time. The status beside it follows the submit receipt, stream connection, and any progress or tool events the server provides. Reply chunks appear as they arrive. The console ask currently supplies its final answer in one chunk. Text in the transcript is selectable.
+The growing composer keeps a draft per thread. Send changes the composer arrow to a stop square. The surrounding clock sweeps once per minute and shows elapsed time. One line under the prompt shows the turn's steps, from the server's model and tool events only; the words and icons are in `StepTable.swift`. It goes when the turn ends, and the reply keeps its "Worked for" list. Reply chunks appear as they arrive. The console ask currently supplies its final answer in one chunk. Text in the transcript is selectable.
 
 To regenerate the Xcode project after changing its structure, run `xcodegen generate` from the project directory.
 

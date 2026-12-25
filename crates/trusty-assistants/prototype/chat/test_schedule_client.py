@@ -23,6 +23,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from test_stream_reader import STREAM_STUB
+
 PAGE = Path(__file__).resolve().parent / "static" / "index.html"
 
 BLOCK = {"instruction": "Summarize my unread email", "rule": {"kind": "daily", "at": "08:00"}, "title": "Morning mail"}
@@ -68,11 +70,7 @@ global.document = { getElementById: (id) => (byId[id] = byId[id] || node("div"))
 global.window = global;
 document.body = node("body");
 global.isSecureContext = true;
-const sources = [];
-global.EventSource = function (url) { this.l = {}; sources.push(this); };
-EventSource.prototype.addEventListener = function (k, f) { this.l[k] = f; };
-EventSource.prototype.close = function () {};
-const SAVED = { id: "thr_" + "1".repeat(16), assistant: "uat", name: "Saved", name_source: "model", project: "p", updated: 1,
+""" + STREAM_STUB + r"""const SAVED = { id: "thr_" + "1".repeat(16), assistant: "uat", name: "Saved", name_source: "model", project: "p", updated: 1,
   origin: ORIGIN, turns: CASES.map((c, i) => Object.assign({ turn_id: "h" + i, at: "09:00", text: "q", attachments: [], reply: c.reply, state: "done" }, c.extra || {})),
   scheduled: JSON.parse(process.argv[9] || "[]") };
 const posts = [];
@@ -116,15 +114,15 @@ const out = { history: [], posts };
     byId.text.value = "go"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
     const es = sources[sources.length - 1];
     if (EVENTS.length) {
-      for (const [k, d] of EVENTS) es.l[k]({ data: JSON.stringify(d) });
+      for (const [k, d] of EVENTS) await fire(es, k, d);
       await tick(); await tick();
     } else if (process.argv[8] === "lost") {
       // See #13125: the stream ends without its reply; follow() re-reads the thread, which saved it.
       SAVED.turns.push({ turn_id: "T1", at: "09:01", text: "go", attachments: [], reply: LIVE, state: "done" });
-      es.onerror(); await tick(); await tick(); await tick();
+      await es.drop(); await tick(); await tick(); await tick();
     } else {
-      es.l.chunk({ data: JSON.stringify({ text: LIVE }) });
-      es.l.done({ data: "{}" }); await tick(); await tick();
+      await fire(es, "chunk", { text: LIVE });
+      await fire(es, "done", {}); await tick(); await tick();
     }
     out.live = card(replies()[n0]);
     out.liveText = find(replies()[n0], "bubble").textContent; // #13175: the reply text as drawn

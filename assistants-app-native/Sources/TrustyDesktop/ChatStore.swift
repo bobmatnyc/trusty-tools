@@ -362,7 +362,7 @@ final class ChatStore {
                     uploaded.append(previous)
                     continue
                 }
-                activity[key] = "Uploading " + file.name
+                activity[key] = StepTable.row("upload").label // #14098: never the file name
                 let item = try await api.upload(file, to: key)
                 uploaded.append(item)
                 if let i = attachments[key]?.firstIndex(where: { $0.id == file.id }) {
@@ -425,19 +425,18 @@ final class ChatStore {
                 }
                 pending = ""
             }
-            defer { flushTask?.cancel(); flush() }
+            defer {
+                flushTask?.cancel(); flush()
+                observed.end() // #14098: a lost stream leaves no step out of the summary
+                if let i = messages[key]?.lastIndex(where: { $0.id == turn }) { messages[key]?[i].steps = observed.steps }
+            }
             try await api.stream(receipt) { kind, event in
-                let count = observed.timeline.count
-                let shown = (observed.live, observed.answering)
+                let (count, shown) = (observed.steps.count, (observed.live, observed.answering))
                 observed.receive(kind, event)
                 if self.activity[key] != observed.status { self.activity[key] = observed.status }
-                // #14098: a step start or end changes the live row even with no timeline line.
                 if shown != (observed.live, observed.answering) { self.turnActivity[key] = observed }
-                if count != observed.timeline.count {
-                    self.turnActivity[key] = observed
-                    if let i = messages[key]?.lastIndex(where: { $0.id == turn }) {
-                        messages[key]?[i].steps = observed.steps
-                    }
+                if count != observed.steps.count, let i = messages[key]?.lastIndex(where: { $0.id == turn }) {
+                    messages[key]?[i].steps = observed.steps
                 }
                 if kind == "progress", event.state == "reply_received" {
                     self.streamingReplyText[key] = turn

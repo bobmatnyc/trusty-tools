@@ -333,7 +333,8 @@ private struct Transcript: View {
             LazyVStack(alignment: .leading, spacing: 24) {
                 ForEach(messages) { message in
                     VStack(alignment: message.fromUser ? .trailing : .leading, spacing: 6) {
-                        if message.replyTurnID != nil, !store.isStreaming(message, in: key) { ReplyWork(message: message) }
+                        if store.isStreaming(message, in: key) { LiveActivityRow(store: store, key: key) } // #14098: above the reply text
+                        else if message.replyTurnID != nil { ReplyWork(message: message) }
                         Group {
                             if message.fromUser {
                                 Text(verbatim: message.text)
@@ -391,7 +392,7 @@ private struct Transcript: View {
                     .contentShape(Rectangle())
                     .id(message.id)
                 }
-                LiveActivityRow(store: store, key: key)
+                if LiveActivityRow.atEnd(messages, store: store, key: key) { LiveActivityRow(store: store, key: key) }
             }.modifier(DesktopChatColumn()).padding(.vertical, 32)
         }
         .onChange(of: messages.last?.text) { _, _ in

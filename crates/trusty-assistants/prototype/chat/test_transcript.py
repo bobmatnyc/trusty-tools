@@ -124,13 +124,13 @@ TRANSCRIPT_STEPS = r"""
   await (async () => { const f = new File(["png"], "shot.png"); byId.file.files = [f]; byId.file.onchange(); })(); await tick();
   byId.text.value = "make the plan"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
   const es2 = sources[sources.length - 1];
-  fire(es2, "chunk", { text: "Let me look." });
-  fire(es2, "tool", { state: "running" });
-  fire(es2, "tool", { state: "done" });
-  fire(es2, "file", { name: "weekly-plan.md", size: 40, kind: "text", url: "/api/assistants/uat/threads/thr_x/files/weekly-plan.md", preview: "# Weekly plan\n- Tuesday" });
-  fire(es2, "file", { name: "board.png", size: 83, kind: "image", url: "/api/assistants/uat/threads/thr_x/files/board.png" });
-  fire(es2, "chunk", { text: "The plan is ready." });
-  fire(es2, "done", {});
+  await fire(es2, "chunk", { text: "Let me look." });
+  await fire(es2, "tool", { state: "running" });
+  await fire(es2, "tool", { state: "done" });
+  await fire(es2, "file", { name: "weekly-plan.md", size: 40, kind: "text", url: "/api/assistants/uat/threads/thr_x/files/weekly-plan.md", preview: "# Weekly plan\n- Tuesday" });
+  await fire(es2, "file", { name: "board.png", size: 83, kind: "image", url: "/api/assistants/uat/threads/thr_x/files/board.png" });
+  await fire(es2, "chunk", { text: "The plan is ready." });
+  await fire(es2, "done", {});
   await tick();
   const thread = byId.events.children.find((t) => t.dataset.assistant === "uat");
   const evs = thread.children.filter((n) => /\bev\b/.test(n.className));
@@ -142,7 +142,7 @@ TRANSCRIPT_STEPS = r"""
   const fold = find(reply, (x) => x.tagName === "details");
   out.fold = { summary: fold && fold.children[0].textContent, open: !!(fold && fold.open),
     steps: fold ? fold.children[1].children.map((li) => li.textContent) : [] };
-  out.reply_order = reply.children.map((c) => c.tagName === "details" ? "fold" : c.className);
+  out.reply_order = reply.children.filter((c) => !c.hidden).map((c) => c.tagName === "details" ? "fold" : c.className);
   out.result = find(reply, (x) => x.className === "bubble").textContent;
   out.files = all(reply, (x) => x.tagName === "a").map((a) => [a.textContent, a.href]);
   out.previews = all(reply, (x) => x.className === "fpreview").map((x) => x.textContent);
@@ -192,7 +192,7 @@ class TranscriptClientTests(unittest.TestCase):
         self.assertFalse(fold["open"])
         self.assertEqual(len(fold["steps"]), 2)
         self.assertEqual(fold["steps"][0], "Let me look.")
-        self.assertRegex(fold["steps"][1], r"^Tool step 1 · done")
+        self.assertRegex(fold["steps"][1], r"^Using a tool · done")
 
     def test_the_result_is_short_prose_led_by_the_produced_files(self) -> None:
         self.assertEqual(self.got["reply_order"], ["fold", "files", "bubble", "extra", "actions"])  # #12453: actions below
@@ -217,7 +217,7 @@ class TranscriptClientTests(unittest.TestCase):
         s = self.got["saved"]
         self.assertEqual(s["summary"], "Worked for 1m 05s")
         self.assertEqual(s["steps"][0], "Step one. ")
-        self.assertRegex(s["steps"][1], r"^Tool step 1 · done")
+        self.assertRegex(s["steps"][1], r"^Using a tool · done")
         self.assertEqual((s["result"], s["files"]), ("Done.", ["notes.txt"]))
 
 

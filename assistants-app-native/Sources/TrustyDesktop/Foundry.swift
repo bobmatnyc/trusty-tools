@@ -57,20 +57,6 @@ enum Foundry {
     }
 }
 
-
-struct ReplyWork: View {
-    let message: Message
-
-    var body: some View {
-        let details = message.steps.compactMap(\.activityDetail)
-        if !details.isEmpty {
-            let elapsed = message.workedMS.map { "Worked for " + TurnStep.duration($0) }
-            let count = String(details.count) + (details.count == 1 ? " step" : " steps")
-            ActivityRow(title: [elapsed, count].compactMap { $0 }.joined(separator: " · "), details: details)
-        }
-    }
-}
-
 struct ConversationLoadingView: View {
     let directory: Bool
 

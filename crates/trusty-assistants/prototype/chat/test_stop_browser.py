@@ -377,7 +377,7 @@ const out = {};
   new Function(code)();
   for (let i = 0; i < 20 && !sources.some((s) => /stream\/T1$/.test(s.url)); i++) await tick();
   out.resumed = { stop_hidden: $("stop-btn").hidden, send: $("send").disabled };
-  sources.find((s) => /stream\/T1$/.test(s.url)).onerror();
+  await sources.find((s) => /stream\/T1$/.test(s.url)).drop();
   await tick();
   $("stop-btn").onclick(); $("stop-btn").onclick(); await tick();
   out.first_tick_reads = reads.length - 1;
