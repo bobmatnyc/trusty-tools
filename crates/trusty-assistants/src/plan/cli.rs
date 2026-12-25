@@ -21,7 +21,7 @@ use super::rule::{
     Rule, parse_clock, parse_every, parse_month_day, parse_once, parse_weekday, parse_zone,
     resolve_zone,
 };
-use super::store::{NewPlan, Plan, PlanStore};
+use super::store::{NewPlan, Plan, PlanState, PlanStore};
 use crate::assistants::AssistantHome;
 
 /// The one-line usage a refused command line prints after its reason.
@@ -56,7 +56,8 @@ a repeated time runs at its first occurrence. --title defaults to the\n\
 instruction's first line. With --json each verb prints one JSON object.\n\
 After downtime a recurring plan runs once for the whole gap and counts the\n\
 slots it stood in for as misses; with --monitor the gap is skipped instead.\n\
-A --once plan more than 24 h overdue is marked missed and not run.\n\
+A --once plan more than 24 h overdue is marked missed and not run; resuming\n\
+one that late does the same, and an earlier resume runs it at the next tick.\n\
 --origin-thread records the chat thread that asked for the plan: 1 to 64 of\n\
 A-Z a-z 0-9 _ -. `plan list --json` shows it as origin_thread.\n\
 A repeat from the same thread returns the existing plan.\n\
@@ -318,7 +319,15 @@ pub async fn run(words: &[String]) -> Result<()> {
         "list" => list(&flags, json).await?,
         "pause" | "resume" | "delete" => {
             let plan = change(verb, &flags).await?;
-            print_one(&plan, json, &format!("{verb}d"))
+            // #14119: a `once` plan past its grace is missed, not resumed.
+            let what = match (verb.as_str(), plan.state) {
+                ("resume", PlanState::Missed) => {
+                    "not resumed, its run time passed more than 24 h ago; recorded as missed"
+                        .to_string()
+                }
+                _ => format!("{verb}d"),
+            };
+            print_one(&plan, json, &what)
         }
         // #12836: the runner verbs.
         "tick" => super::cli_run::tick(&flags, json).await?,
