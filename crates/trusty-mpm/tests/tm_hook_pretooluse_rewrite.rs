@@ -553,7 +553,7 @@ fn agent_on_the_row_with(
         String::from_utf8_lossy(&out.stdout).contains("hit some"),
         "{rewritten}: {out:?}"
     );
-    let ledger = home.path().join(".trusty-mpm/usage/savings.jsonl");
+    let ledger = home.path().join(".trusty-mpm/usage/savings.jsonl"); // path-literal: allow (fixture: the ledger in the scratch home)
     let text = std::fs::read_to_string(&ledger).expect("a savings row");
     let row: serde_json::Value =
         serde_json::from_str(text.lines().next().expect("one row")).expect("json");
