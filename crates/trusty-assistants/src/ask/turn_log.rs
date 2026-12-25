@@ -420,10 +420,10 @@ pub(crate) fn replay(
         return Transcript::seed(system, question);
     };
     let mut transcript = Transcript::seed(system, &replayed_question(first));
-    transcript.push_assistant(Some(replayed_answer(first)), &[]);
+    transcript.push_assistant(Some(spoken(first)), &[]);
     for turn in rest {
         transcript.push_user(&replayed_question(turn));
-        transcript.push_assistant(Some(replayed_answer(turn)), &[]);
+        transcript.push_assistant(Some(spoken(turn)), &[]);
     }
     transcript.push_user(question);
     transcript
@@ -453,6 +453,12 @@ fn replayed_answer(turn: &TurnRecord) -> String {
         Some((body, _)) => body.trim_end().to_string(),
         None => turn.answer.clone(),
     }
+}
+
+/// #14330: [`replayed_answer`] without the engine's file line, which the
+/// model must not read as its own. A rating is matched on the shown answer.
+fn spoken(turn: &TurnRecord) -> String {
+    super::file_claims::without_line(&replayed_answer(turn))
 }
 
 // Beside `apply_reply_feedback` for the `ask/mod.rs` SLOC cap.

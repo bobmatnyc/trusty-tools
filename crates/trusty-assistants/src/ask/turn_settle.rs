@@ -30,9 +30,9 @@ use super::prompt::profile_time_line;
 use super::{
     AskEngine, AskError, AskLimits, AskOutcome, FilesSession, SAVE_MARKDOWN_TOOL_NAME, ThreadRef,
     ThreadStore, TurnLog, TurnRecord, approval, artifact_claims, attachments_notes, cited_sources,
-    coverage_totals, live_state, memory_forget, owner_turns, relayed_status, replay_window,
-    reply_drafts, save_markdown, source_labels, source_lookup, step_timing, store_claims, threads,
-    turn_for, writing, writing_flow,
+    coverage_totals, file_claims, live_state, memory_forget, owner_turns, relayed_status,
+    replay_window, reply_drafts, save_markdown, source_labels, source_lookup, step_timing,
+    store_claims, threads, turn_for, writing, writing_flow,
 };
 use crate::assistants::AssistantHome;
 
@@ -421,7 +421,7 @@ impl AskEngine {
     /// `super::tests::turn_left_out_tests::a_successful_call_and_an_unqualified_answer_is_logged`,
     /// `super::tests::turn_left_out_tests::a_failed_turn_at_an_open_proposal_is_still_logged`,
     /// `super::tests::turn_left_out_tests::a_failure_recovered_by_the_same_tool_is_logged`.
-    /// #14330: `notes` name the turn's attached files, never their content.
+    /// #14330: an answer kept as the file's is logged. `notes` name the turn's attached files, never their content.
     #[allow(clippy::too_many_arguments)] // #14330: the notes.
     pub(super) async fn log_plain_turn(
         &self,
@@ -434,7 +434,9 @@ impl AskEngine {
         notes: Vec<AttachmentNote>,
     ) -> Result<(), AskError> {
         // #13309: a failed or Slack-qualified turn is never replayed or recalled.
-        if left_out(turn, slack) && !self.action_open_at(question).await {
+        // #14330: an answer kept as the file's is not built on the failed call.
+        let from_file = turn.file.is_some() && file_claims::has_line(answer);
+        if left_out(turn, slack) && !from_file && !self.action_open_at(question).await {
             tracing::info!(
                 instance = %self.home.id(),
                 calls = turn.calls.len(),

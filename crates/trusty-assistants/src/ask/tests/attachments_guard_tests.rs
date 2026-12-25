@@ -4,16 +4,19 @@
 
 use std::sync::Arc;
 
+use serde_json::json;
+
 use super::attachments_input_tests::{SESSION, png, upload};
-use super::{Scripted, empty_servers, instance, text};
+use super::{Scripted, empty_servers, instance, text, tool_call};
 use crate::ask::attachments_input::ATTACHED_FILES;
 use crate::ask::count_claims::NO_TOOL_RESULT;
 use crate::ask::coverage_totals::REMOVED;
+use crate::ask::file_claims::{FROM_FILE, FROM_FILES};
 use crate::ask::live_state::{FileRead, ToolCallRecord, Turn, UNVERIFIED, guard_answer};
 use crate::ask::slack_read::{SEARCH_MESSAGES, SLACK_SERVER};
 use crate::ask::source_labels::{Knowledge, check, conversation_note};
 use crate::ask::store_claims::{NO_SLACK_CALL, NOT_SAVED, qualified_with_state};
-use crate::ask::{AskEngine, AskOrigin, FilesSession, TurnLog};
+use crate::ask::{AskEngine, AskOrigin, FilesSession, OKG_SEARCH_TOOL_NAME, TurnLog};
 use crate::assistants::AssistantHome;
 
 const LIST_TASKS: &str = "mcp__gworkspace__list_tasks";
@@ -21,6 +24,11 @@ const ROWS_Q: &str = "How many rows are in this file?";
 const ROWS_A: &str = "I found 12 rows.";
 const LOG_Q: &str = "What went wrong here?";
 const LOG_A: &str = "The Slack connector failed.";
+
+/// `reply` as the owner sees it when it can only come from the one file.
+fn with_line(reply: &str) -> String {
+    format!("{reply}\n\n{FROM_FILE}")
+}
 
 /// One owner ask of `question` with the upload `file`, if any, whose model
 /// replies `reply` with no tool call; the answer.
@@ -62,7 +70,12 @@ async fn an_answer_read_from_a_file_is_kept_for_that_turn_only() {
         let tmp = tempfile::tempdir().unwrap();
         let home = instance(&tmp);
         let kept = ask(&tmp, &home, question, reply, Some(file)).await;
-        assert_eq!(kept, reply, "{file:?}");
+        // The log names Slack, so the line follows; the row count names nothing.
+        let want = match reply {
+            LOG_A => with_line(reply),
+            _ => reply.to_string(),
+        };
+        assert_eq!(kept, want, "{file:?}");
         assert_eq!(TurnLog::for_home(&home).read().unwrap().len(), 1);
         assert_eq!(ask(&tmp, &home, question, reply, None).await, without);
     }
@@ -121,6 +134,7 @@ fn call(name: &str, server: &str, ok: bool, text: &str) -> ToolCallRecord {
 fn picture() -> FileRead {
     FileRead {
         image: true,
+        files: 1,
         ..FileRead::default()
     }
 }
@@ -129,67 +143,161 @@ fn text_file(text: &str) -> FileRead {
     FileRead {
         text: text.into(),
         image: false,
+        files: 1,
     }
 }
 
-/// Why: with a picture attached, a made-up Slack result or task count passed.
-/// A log backs a Slack failure only while no Slack tool was called.
+/// Why: a correct answer about a file was replaced when it named a live
+/// source, and the turn left out of the log. Without a file it still is.
 #[tokio::test]
-async fn a_picture_backs_no_claim_about_a_live_source() {
-    let slack = format!("mcp__{SLACK_SERVER}__{SEARCH_MESSAGES}");
-    let failed = [call(&slack, SLACK_SERVER, false, "error")];
-    let log = text_file("slack: connector failed");
-    let slack_q = "What is new in Slack?";
-    for (question, reply, calls, file, want) in [
+async fn a_correct_answer_about_a_file_is_kept_with_the_line() {
+    let image = png();
+    for (reply, file, without) in [
         (
-            slack_q,
-            "Slack returned 5 messages.",
-            &[][..],
-            picture(),
-            NO_SLACK_CALL,
+            "The web server returned 500 errors after the deploy.",
+            ("a.log", b"500 500".as_slice()),
+            NO_TOOL_RESULT,
         ),
         (
-            slack_q,
-            "Slack returned 5 messages.",
+            "I found 12 rows. The columns are name and email.",
+            ("a.csv", b"name,email".as_slice()),
+            NO_TOOL_RESULT,
+        ),
+        (
+            "I found 3 tasks.",
+            ("a.txt", b"a b c".as_slice()),
+            NO_TOOL_RESULT,
+        ),
+        (
+            "The email addresses do not match.",
+            ("a.txt", b"a b".as_slice()),
+            NO_TOOL_RESULT,
+        ),
+        (
+            "It says the Slack connector failed.",
+            ("a.png", image.as_slice()),
+            NO_SLACK_CALL,
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = instance(&tmp);
+        let kept = ask(&tmp, &home, LOG_Q, reply, Some(file)).await;
+        assert_eq!(kept, with_line(reply));
+        assert_eq!(TurnLog::for_home(&home).read().unwrap().len(), 1, "{reply}");
+        assert_eq!(ask(&tmp, &home, LOG_Q, reply, None).await, without);
+    }
+}
+
+/// Why: a Slack result can be a picture's only while no Slack tool was called.
+#[test]
+fn a_slack_claim_with_a_file_stands_only_without_a_slack_call() {
+    let reply = "Slack returned 5 messages.";
+    let failed = [call(
+        &format!("mcp__{SLACK_SERVER}__{SEARCH_MESSAGES}"),
+        SLACK_SERVER,
+        false,
+        "error",
+    )];
+    let two = FileRead {
+        files: 2,
+        ..picture()
+    };
+    let already = with_line(reply);
+    for (said, calls, file, want, slack) in [
+        (reply, &[][..], picture(), with_line(reply), false),
+        (
+            reply,
+            &[][..],
+            two,
+            format!("{reply}\n\n{FROM_FILES}"),
+            false,
+        ),
+        (already.as_str(), &[][..], picture(), already.clone(), false),
+        (
+            reply,
             &failed[..],
             picture(),
-            NO_SLACK_CALL,
+            NO_SLACK_CALL.to_string(),
+            true,
         ),
         (
-            LOG_Q,
-            "Slack returned 5 messages.",
-            &[][..],
-            log.clone(),
-            NO_SLACK_CALL,
+            LOG_A,
+            &failed[..],
+            text_file("slack: failed"),
+            NO_SLACK_CALL.to_string(),
+            true,
         ),
-        (LOG_Q, LOG_A, &[][..], picture(), NO_SLACK_CALL),
-        (LOG_Q, LOG_A, &failed[..], log.clone(), NO_SLACK_CALL),
-        (LOG_Q, LOG_A, &[][..], log, LOG_A),
-        (
-            "How many tasks are open?",
-            ROWS_A,
-            &[][..],
-            picture(),
-            NO_TOOL_RESULT,
-        ),
-        (
-            LOG_Q,
-            "I found 3 tasks.",
-            &[][..],
-            picture(),
-            NO_TOOL_RESULT,
-        ),
-        (ROWS_Q, ROWS_A, &[][..], picture(), ROWS_A),
     ] {
-        let (answer, _) = qualified_with_state(reply, question, "", calls, true, Some(&file));
-        assert_eq!(answer, want, "{question} {reply} {file:?} {calls:?}");
+        let question = "What is new in Slack?";
+        let got = qualified_with_state(said, question, "", calls, true, Some(&file));
+        assert_eq!(got, (want.into(), slack), "{said} {calls:?}");
     }
+}
+
+/// Why: a failed calendar says nothing about a web server in a log. A count
+/// that names neither the file nor a source may be the failed tool's.
+#[test]
+fn only_a_tool_of_the_named_source_decides() {
+    let calendar = [call(
+        "mcp__gworkspace__manage_events",
+        "gworkspace",
+        false,
+        "error",
+    )];
+    let tasks = [call(LIST_TASKS, "gworkspace", false, "error")];
+    let web = "The web server returned 500 errors.";
+    let events = "The calendar returned 4 events.";
+    let named = "The file has 12 rows left.";
+    let replaced = || NO_TOOL_RESULT.to_string();
+    for (reply, calls, want) in [
+        (web, &calendar[..], with_line(web)),
+        (LOG_A, &calendar[..], with_line(LOG_A)),
+        (events, &calendar[..], replaced()),
+        ("I found 3 tasks.", &tasks[..], replaced()),
+        (ROWS_A, &calendar[..], replaced()),
+        (named, &calendar[..], named.to_string()),
+        (ROWS_A, &[][..], ROWS_A.to_string()),
+    ] {
+        let file = picture();
+        let (answer, _) = qualified_with_state(reply, LOG_Q, "", calls, true, Some(&file));
+        assert_eq!(answer, want, "{calls:?}");
+    }
+}
+
+/// Why: the follow-up needs the turn, so one kept as the file's is logged even
+/// when another tool failed; the line is the engine's, so the model never reads
+/// it as its own words.
+#[tokio::test]
+async fn a_kept_turn_is_logged_and_replayed_without_the_line() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
-    let image = png();
-    let file = Some(("a.png", image.as_slice()));
-    let answer = ask(&tmp, &home, slack_q, "Slack returned 5 messages.", file).await;
-    assert_eq!(answer, NO_SLACK_CALL);
+    let reply = "The web server returned 500 errors.";
+    let name = upload(&home, "a.log", b"500 500");
+    let failing = tool_call(OKG_SEARCH_TOOL_NAME, json!({ "query": "" }));
+    let answer = AskEngine::new(
+        home.clone(),
+        Arc::new(Scripted::new(vec![failing, text(reply)])),
+    )
+    .with_mcp_config(empty_servers(&tmp))
+    .with_origin(Some(AskOrigin::Cli))
+    .with_files_session(Some(FilesSession::parse(SESSION).unwrap()))
+    .with_attachments(vec![name])
+    .ask(LOG_Q)
+    .await
+    .unwrap();
+    assert_eq!(answer, with_line(reply));
+    assert_eq!(TurnLog::for_home(&home).read().unwrap()[0].answer, answer);
+
+    let llm = Arc::new(Scripted::new(vec![text("Yes.")]));
+    AskEngine::new(home.clone(), llm.clone())
+        .with_mcp_config(empty_servers(&tmp))
+        .ask("And now?")
+        .await
+        .unwrap();
+    let request = &llm.requests()[0];
+    let earlier = request.messages[1].content.as_deref().unwrap();
+    assert!(earlier.contains("[earlier file: a.log"), "{earlier}");
+    assert_eq!(request.messages[2].content.as_deref(), Some(reply));
 }
 
 /// Why: a turn with a file skipped the task id check. An id is marked unless

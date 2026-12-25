@@ -197,6 +197,7 @@ impl Attached {
         self.was_read().then(|| FileRead {
             text: self.text.clone(),
             image: !self.images.is_empty(),
+            files: self.notes.len(),
         })
     }
 

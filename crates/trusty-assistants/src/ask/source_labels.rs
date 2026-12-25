@@ -117,11 +117,20 @@ const LIVE_WORDS: &[&str] = &[
     "calendar", "gmail", "mail", "email", "inbox", "task", "tasks", "drive", "slack", "web",
 ];
 
-/// Whether `text` names a [`LIVE_WORDS`] source, one plural `s` allowed (#14330).
+/// The [`LIVE_WORDS`] sources `text` names, one plural `s` allowed (#14330).
+pub(super) fn live_sources(text: &str) -> Vec<&'static str> {
+    let words = normalize(text);
+    let names = |w: &str, live: &str| w == live || w.strip_suffix('s') == Some(live);
+    LIVE_WORDS
+        .iter()
+        .copied()
+        .filter(|live| words.split(' ').any(|w| names(w, live)))
+        .collect()
+}
+
+/// Whether `text` names a [`LIVE_WORDS`] source (#14330).
 pub(super) fn names_live_source(text: &str) -> bool {
-    normalize(text).split(' ').any(|w| {
-        LIVE_WORDS.contains(&w) || w.strip_suffix('s').is_some_and(|w| LIVE_WORDS.contains(&w))
-    })
+    !live_sources(text).is_empty()
 }
 
 /// Words that do not identify a source: articles, file kinds, places in a file.

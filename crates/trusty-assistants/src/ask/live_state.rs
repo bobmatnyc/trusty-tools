@@ -118,6 +118,8 @@ pub struct FileRead {
     pub text: String,
     /// Whether an image was sent: what it shows cannot be compared.
     pub image: bool,
+    /// How many files were sent.
+    pub files: usize,
 }
 
 /// What one ask turn read, for [`guard_answer`].

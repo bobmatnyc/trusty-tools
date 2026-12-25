@@ -89,6 +89,7 @@ pub mod attachments_input;
 mod attachments_llm;
 mod attachments_notes;
 mod attachments_writes;
+mod file_claims;
 // #13773: deterministic free slots with buffers; reads only.
 pub mod availability;
 // #13773: the free-slot read as a tool, registered with no `[grants]` row.
