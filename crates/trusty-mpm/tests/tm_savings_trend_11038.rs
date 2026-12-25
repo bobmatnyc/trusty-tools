@@ -92,7 +92,7 @@ fn the_tool_and_the_cli_agree_also_after_a_repair() {
         .tempdir_in("/tmp")
         .expect("scratch home");
     let home = std::fs::canonicalize(dir.path()).expect("canonical home");
-    let ledger = home.join(".trusty-mpm/usage/savings.jsonl");
+    let ledger = home.join(".trusty-mpm/usage/savings.jsonl"); // path-literal: allow (fixture: the ledger in the scratch home)
     // Yesterday, so a run across midnight UTC keeps the row in the window.
     let day = (chrono::Utc::now() - chrono::Duration::days(1)).format("%Y-%m-%d");
     let row = |before: u64, saved: u64| {
@@ -114,7 +114,7 @@ fn the_tool_and_the_cli_agree_also_after_a_repair() {
     assert_eq!(trend_totals(&socket), [2, 1100, 750]);
     assert_eq!(cli_totals(&home), [2, 1100, 750]);
 
-    let root = home.join(".trusty-mpm");
+    let root = home.join(".trusty-mpm"); // path-literal: allow (fixture: the root in the scratch home)
     let root = root.to_str().expect("utf8 root");
     tm(
         &home,
