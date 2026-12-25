@@ -134,7 +134,7 @@ impl WorkDirs {
             shown: !moved && !unknown && cwd.is_some(),
             unseen,
             programs_placed,
-            none_for_unseen: unseen && !moved && !wrapped,
+            none_for_unseen: unseen && !moved && !wrapped && cwd.is_some(),
         }
     }
 

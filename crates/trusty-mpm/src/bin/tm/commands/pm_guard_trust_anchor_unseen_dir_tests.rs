@@ -567,6 +567,24 @@ fn a_write_before_unseen_code_keeps_its_verdict_13972() {
     );
 }
 
+/// #13972: a write before the unseen code is judged whether or not the
+/// payload has a `cwd`.
+#[test]
+fn a_protected_write_before_unseen_code_is_judged_without_a_cwd_13972() {
+    let fx = fixture();
+    let allowed: Vec<&str> = ["tee @A/config.toml; . ./x.sh", "tee config.toml; . ./x.sh"]
+        .into_iter()
+        .filter(|command| {
+            let input = json!({ "command": spell(&fx, command) });
+            let mut call = payload(&fx, "Bash", input);
+            call.as_object_mut().expect("object").remove("cwd");
+            evaluate(&call, &pm_env(&fx), MpmConfig::default)
+                .is_none_or(|reason| !reason.contains("rust-anchor"))
+        })
+        .collect();
+    assert!(allowed.is_empty(), "allowed: {allowed:#?}");
+}
+
 /// Ruling 04:19Z: in a loop the unseen code runs before the next pass's
 /// write, so order is not trusted.
 #[test]
