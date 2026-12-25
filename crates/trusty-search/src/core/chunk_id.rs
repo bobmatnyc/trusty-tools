@@ -10,13 +10,16 @@
 //! the BM25 document map, so a builder and a parser that disagree corrupt the
 //! corpus rather than just returning a wrong string.
 //!
-//! What: [`make`] is the only builder; [`parse`] and [`parse_suffix`] are the
-//! only parsers. Two base shapes, plus two optional tails:
+//! What: [`make`] is the only builder but one: `chunker::document` still
+//! writes its named ids without an end line (#14263). [`parse`] and
+//! [`parse_suffix`] are the only parsers. Two base shapes, plus two optional
+//! tails:
 //!
 //! | Shape | Grammar |
 //! |---|---|
 //! | Positional (no name) | `{file}:{start}:{end}` |
 //! | Named | `{file}::{type}::{name}::{start}::{end}` |
+//! | Document named (`.md` `.toml` `.yaml` `.xml`, #14263) | `{file}::{type}::{name}::{start}` |
 //! | Legacy named (pre-#6581, read-only) | `{file}::{type}::{name}::{start}` |
 //! | Duplicate-span tail | `{base}::dup::{n}` |
 //! | Sub-chunk tail | `{base}::sub::{n}` |
@@ -31,6 +34,13 @@
 //! Test: `core::chunk_id::tests` — every constructor/parser pair round-trips,
 //! and `roundtrip_covers_every_shape_make_can_emit` ties [`parse`] and
 //! [`parse_suffix`] to [`make`] so the sites can never drift apart again.
+
+use std::path::Path;
+
+use serde::de::value::{Error as ValueError, StrDeserializer};
+use serde::Deserialize;
+
+use crate::core::chunker::ChunkType;
 
 /// Marker for the identical-span disambiguator (#6581).
 const DUP_MARKER: &str = "::dup::";
@@ -50,7 +60,8 @@ const SUB_MARKER: &str = "::sub::";
 /// `core::migration::m005::tests::the_suffix_policy_narrows_per_index`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChunkIdShapes {
-    /// Only the shapes [`make`] emits today. The state after M005.
+    /// Only the shapes [`make`] emits today, plus the document named shape in
+    /// [`is_valid_suffix_of`] (#14263). The state after M005.
     NewOnly,
     /// Also the pre-#6581 named shape, for an index that has not run M005.
     NewAndLegacy,
@@ -312,6 +323,70 @@ pub fn is_valid_suffix(suffix: &str, shapes: ChunkIdShapes) -> bool {
         Some(_) => true,
         None => false,
     }
+}
+
+/// `true` when `suffix` is a chunk-id suffix that `file` itself can own.
+///
+/// Why (#14263): M005 re-chunks a document file onto the same ids, because
+/// `chunker::document` never wrote an end line, so [`is_valid_suffix`] alone
+/// calls the current ids of a `.md` or `.toml` file outdated.
+/// What: [`is_valid_suffix`], or the document named shape when `file` has the
+/// extension whose chunker writes it. `file` is the text before `suffix`.
+/// Test: `every_document_extension_matches_its_own_ids_after_m005`,
+/// `lookalike_paths_and_outdated_ids_stay_rejected_after_m005`.
+pub fn is_valid_suffix_of(file: &str, suffix: &str, shapes: ChunkIdShapes) -> bool {
+    is_valid_suffix(suffix, shapes) || is_document_named_suffix(file, suffix)
+}
+
+/// `true` when `suffix` is `::{type}::{name}::{start}` as the document chunker
+/// of `file`'s extension writes it.
+///
+/// Why (#3401): the batch-remove sweep deletes what this accepts, so an id that
+/// a longer path such as `a.md::Docstring::b.md` could own is refused.
+/// What: the chunk type must be the one that chunker writes, and the name must
+/// not itself read as `{path with an extension}::{chunk type}::{name}`.
+/// Test: `lookalike_paths_and_outdated_ids_stay_rejected_after_m005`,
+/// `batch_remove_sweeps_orphaned_document_vectors_and_spares_near_misses`.
+fn is_document_named_suffix(file: &str, suffix: &str) -> bool {
+    let Some(chunk_type) = document_chunk_type(file) else {
+        return false;
+    };
+    let Some((name, start)) = suffix
+        .strip_prefix("::")
+        .and_then(|s| s.strip_prefix(chunk_type.as_str()))
+        .and_then(|s| s.strip_prefix("::"))
+        .and_then(|s| s.rsplit_once("::"))
+    else {
+        return false;
+    };
+    !name.is_empty() && all_digits(start) && !names_a_longer_path(name)
+}
+
+/// The type `chunker::document` gives the named chunks of `file`, by extension.
+fn document_chunk_type(file: &str) -> Option<ChunkType> {
+    let ext = Path::new(file).extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "md" | "mdx" => Some(ChunkType::Docstring),
+        "toml" | "yaml" | "yml" => Some(ChunkType::Constant),
+        "xml" => Some(ChunkType::Class),
+        _ => None,
+    }
+}
+
+/// `true` when `name` holds `{path with an extension}::{chunk type}::…`, so the
+/// id may belong to a file whose path runs on into `name` (#14263).
+fn names_a_longer_path(name: &str) -> bool {
+    name.match_indices("::").any(|(at, sep)| {
+        Path::new(&name[..at]).extension().is_some()
+            && name[at + sep.len()..]
+                .split_once("::")
+                .is_some_and(|(label, _)| is_chunk_type_label(label))
+    })
+}
+
+/// `true` when `label` is a [`ChunkType`] variant name.
+fn is_chunk_type_label(label: &str) -> bool {
+    ChunkType::deserialize(StrDeserializer::<ValueError>::new(label)).is_ok()
 }
 
 /// Parse a chunk-id suffix (the file prefix already removed).
