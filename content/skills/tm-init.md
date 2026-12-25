@@ -166,8 +166,8 @@ newest-first work-context digest for the current project instead;
   per PR or ordinary batch. See `tm-workflow`, `references/test-scope.md`." For
   a project without versions, the line names when its regression runs; ask the
   owner. For a patch release of one package with no high-risk change (security,
-  persisted state, process lifecycle, release tooling, a public interface),
-  complete green CI at the exact release commit counts as the full run. A patch
+  persisted state, process lifecycle, release tooling, a user interface, HTTP
+  route or tool schema), complete green CI at the exact release commit counts as the full run. A patch
   release that has such a change is treated as a large release and needs the
   full run; a project may define more cases as large. One question is open, so
   ask the owner: whether an internal test build (such as an internal iOS build)
