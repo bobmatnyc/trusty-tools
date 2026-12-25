@@ -24,8 +24,10 @@ use crate::ask::live_state::{BUILTIN_SERVER, ToolCallRecord};
 use crate::ask::okg_index::seam::{self, Backend};
 use crate::ask::okg_index::{NOT_SEARCHED, OkgIndex, TOP_K};
 use crate::ask::okg_search::{OKG_SEARCH_TOOL_NAME, OkgSearchTool};
+use crate::ask::read_saved::{READ_SAVED_MARKDOWN_TOOL_NAME, ReadSavedMarkdownTool};
 use crate::ask::writing::{self, NOT_SEARCHED_NOTE};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
+use crate::attachments::AttachmentStore;
 use crate::uds_mock::RpcError;
 
 /// A document the index holds.
@@ -343,6 +345,84 @@ async fn a_document_outside_the_okg_keeps_the_model_answer() {
         let (out, _) = after_model(&home, question, reply, &[]).await;
         assert!(out.contains(reply), "{question}: {out}");
         assert!(!out.contains("was not found"), "{question}: {out}");
+    }
+}
+
+/// The file session [`saved_read`] reads from.
+const FILES: &str = "thr_00000000000000b3";
+
+/// A home with two saved files outside its OKG.
+fn home_with_saved_files(tmp: &tempfile::TempDir) -> AssistantHome {
+    let home = indexed_home(tmp);
+    let store = AttachmentStore::for_home(&home);
+    for (title, content) in [
+        ("noon-lantern-article", "# The Keeper\n\nThe lamp is lit.\n"),
+        ("dusk-orchard", "# Dusk Orchard\n\nThe ladders stood.\n"),
+    ] {
+        store.save_markdown(FILES, Some(title), content).unwrap();
+    }
+    home
+}
+
+/// What the real `read_saved_markdown` records for `args`.
+async fn saved_read(home: &AssistantHome, args: Value) -> ToolCallRecord {
+    let result = ReadSavedMarkdownTool::new(home, FILES).execute(args).await;
+    ToolCallRecord {
+        name: READ_SAVED_MARKDOWN_TOOL_NAME.into(),
+        server: BUILTIN_SERVER.into(),
+        ok: matches!(result, ToolResult::Success { .. }),
+        text: result.content().to_string(),
+    }
+}
+
+/// #13415: an answer from a saved file outside the OKG, read this turn, is
+/// kept: asked for by file name or by heading, with `saved` and without.
+#[tokio::test]
+async fn an_answer_from_a_saved_file_read_this_turn_is_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = home_with_saved_files(&tmp);
+    let read = saved_read(&home, json!({ "name": "noon-lantern-article.md" })).await;
+    assert!(read.ok, "{}", read.text);
+    let reply = "It says that the lamp is lit.";
+    for question in [
+        "What does the saved file named \"noon-lantern-article.md\" say?",
+        "What does the file named \"noon-lantern-article.md\" say?",
+        "What does my saved article titled \"The Keeper\" say?",
+    ] {
+        let (out, _) = after_model(&home, question, reply, std::slice::from_ref(&read)).await;
+        assert_eq!(out, reply, "{question}");
+    }
+}
+
+/// #13415: with no read of the asked file this turn, the not-found reply
+/// still replaces an invented answer: no call, an unknown name (a success
+/// that lists the names), a refused path, a failed read, another file.
+#[tokio::test]
+async fn a_failed_or_other_saved_file_read_keeps_no_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = home_with_saved_files(&tmp);
+    let unknown = saved_read(&home, json!({ "name": "noon-lantern.md" })).await;
+    assert!(
+        unknown.ok && unknown.text.contains("noon-lantern-article.md"),
+        "{}",
+        unknown.text
+    );
+    let path = saved_read(&home, json!({ "name": "../noon-lantern-article.md" })).await;
+    assert!(!path.ok, "{}", path.text);
+    let other = saved_read(&home, json!({ "name": "dusk-orchard.md" })).await;
+    assert!(other.ok, "{}", other.text);
+    let mut failed = saved_read(&home, json!({ "name": "noon-lantern-article.md" })).await;
+    failed.ok = false;
+    let invented = "It says that the harbor froze.";
+    for calls in [vec![], vec![unknown], vec![path], vec![other], vec![failed]] {
+        for question in [
+            "What does the saved file named \"noon-lantern-article.md\" say?",
+            "What does the file named \"noon-lantern-article.md\" say?",
+        ] {
+            let (out, _) = after_model(&home, question, invented, &calls).await;
+            assert!(!out.contains(invented), "{question} {calls:?}: {out}");
+            assert!(out.contains("was not found in my OKG"), "{calls:?}: {out}");
+        }
     }
 }
 

@@ -20,7 +20,8 @@
 //!   document's source file and editor link appended when the answer lacks
 //!   them; the link is never added twice. A by-title lookup request
 //!   ([`lookup_title`]; a build or revise request is none) whose title no
-//!   document has gets `titled_reply` in place of the answer; one whose
+//!   document has gets `titled_reply` in place of the answer, unless this
+//!   turn read a saved file of that title (#13415: `read_saved_file`); one whose
 //!   document the answer names by neither source path nor editor link gets
 //!   it too; any other keeps the answer, with what it lacks appended as
 //!   above. When no
@@ -53,6 +54,7 @@ use super::live_state::ToolCallRecord;
 use super::okg_docs::{self, Document};
 use super::okg_index::{OkgIndex, Refused};
 use super::okg_search::{CLOSEST_TITLES, FEWER_TERMS, NO_MATCHES, OKG_SEARCH_TOOL_NAME};
+use super::read_saved::READ_SAVED_MARKDOWN_TOOL_NAME;
 use super::save_markdown::SAVE_MARKDOWN_TOOL_NAME;
 use super::save_markdown::gated::already_saved;
 use super::source_lookup;
@@ -339,6 +341,8 @@ pub async fn settle(
         None => okg_docs::named_title(question, &docs),
     };
     match (asked.as_deref(), named) {
+        // #13415: a saved file is outside the OKG; its answer stays.
+        (Some(asked), None) if read_saved_file(asked, calls) => {}
         (Some(asked), None) => out = titled_reply(asked, &docs, &out),
         (Some(asked), Some((doc, _)))
             if !names(&out, &doc.source)
@@ -367,6 +371,33 @@ pub async fn settle(
         }
     }
     handoff_claims::guard(&out, calls, home)
+}
+
+/// Whether this turn read a saved file titled `asked`.
+///
+/// Why: #13415 — a file `save_markdown` kept is not in the OKG, and a correct
+/// answer from it became "not found". The title must fit: the engine itself
+/// reads an article the author edited (`read_saved::reread_edited_article`),
+/// and that read must not let an invented draft of another title stand.
+/// What: a successful `read_saved_markdown` result starting `` Saved file ` ``
+/// (its list of names and its errors start otherwise) whose file name or
+/// first `# ` heading holds the words of `asked` in a row.
+/// Test: `super::tests::okg_index_tests::an_answer_from_a_saved_file_read_this_turn_is_kept`,
+/// `super::tests::okg_index_tests::a_failed_or_other_saved_file_read_keeps_no_answer`.
+fn read_saved_file(asked: &str, calls: &[ToolCallRecord]) -> bool {
+    let words = |s: &str| format!(" {} ", okg_docs::normalize(s));
+    let want = words(asked);
+    calls
+        .iter()
+        .filter(|c| c.ok && c.name == READ_SAVED_MARKDOWN_TOOL_NAME)
+        .filter_map(|c| c.text.strip_prefix("Saved file `"))
+        .any(|read| {
+            let name = read.split('`').next();
+            let heading = read.lines().find_map(|l| l.strip_prefix("# "));
+            name.into_iter()
+                .chain(heading)
+                .any(|title| words(title).contains(&want))
+        })
 }
 
 /// [`settle`] after a refused search: no title step runs.
@@ -421,7 +452,8 @@ fn lookup_title(question: &str) -> Option<String> {
 ///
 /// Why: #12832 item 11 — the model's generic no-access reply never stands
 /// for a lookup naming a draft by title.
-/// What: [`settle`] calls it when no document has the title `asked`, or
+/// What: [`settle`] calls it when no document has the title `asked` and no
+/// saved file of that title was read this turn ([`read_saved_file`]), or
 /// when the answer names the document by neither source path nor editor
 /// link. The document titled `asked` ([`okg_docs::title_match`]) gets its
 /// source file and editor link; else the title was not found, with up to
