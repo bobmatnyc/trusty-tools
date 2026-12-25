@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 import architect_chat
 import console_backend
+import owner_requests
 import owner_route
 import thread_names
 import server
@@ -120,3 +121,86 @@ class ArchitectTests(ChatCase):
                 self.stream("architect", turn["turn_id"])
             self.assertEqual(relay.call_count, 2)
             self.srv.backend.ask.assert_not_called()
+
+    def refused(self, status, body, *needles):
+        # See #14124: a 409 naming the reason and the way in, with no turn stored and no model ask.
+        self.assertEqual(status, 409, body)
+        for needle in (*needles, "Architect chat"):
+            self.assertIn(needle, body["error"])
+        self.assertNotIn("marker question", body["error"])
+        self.srv.backend.ask.assert_not_called()
+
+    def test_code_commands_are_refused_before_a_turn(self):
+        # See #14124.
+        with patch.object(architect_chat, "relay") as relay:
+            for text in ("/code marker question", "/code-status key1", "  /code\tmarker question", "/code"):
+                with self.subTest(text=text):
+                    status, body = self.call(TURN, {"text": text})
+                    self.refused(status, body, "/code-status")
+            relay.assert_not_called()
+        self.assertEqual(self.listed("architect"), {})
+
+    def test_an_unconfigured_relay_refuses_and_never_asks_the_model(self):
+        # See #14124: fail closed; the assistant stays in the picker.
+        self.srv.backend.ask.return_value = console_backend.Answer("from the model", owner=False)
+        for value in (None, ""):
+            with self.subTest(value=value), patch.dict(os.environ):
+                os.environ.pop("TA_ARCHITECT_ROOT")
+                if value is not None:
+                    os.environ["TA_ARCHITECT_ROOT"] = value
+                for text in ("marker question", "/reply", "/code marker question"):
+                    status, body = self.call(TURN, {"text": text})
+                    self.refused(status, body, "relay not configured")
+                self.assertIn("architect", [a["id"] for a in self.call("/api/assistants")[1]["assistants"]])
+                turn = self.turn("izzie", "hello")
+                self.assertIn(("chunk", {"text": "from the model"}), self.stream("izzie", turn["turn_id"]))
+                self.srv.backend.ask.reset_mock()
+        self.assertEqual(self.listed("architect"), {})
+
+    def test_a_stored_turn_without_its_kind_or_relay_never_asks_the_model(self):
+        # See #14124: a turn stored before the fix, or a relay switched off before the stream.
+        self.srv.backend.ask.return_value = console_backend.Answer("from the model", owner=False)
+        assistant = self.srv.assistant("architect")
+        for name, kind, root in (("turn_lost", None, "/test/architect"), ("turn_off", "architect-direct", "")):
+            with self.subTest(name=name), patch.dict(os.environ, TA_ARCHITECT_ROOT=root), \
+                    patch("architect_chat.subprocess.run") as run:
+                tid = assistant.threads.create()["id"]
+                assistant.threads.add_turn(tid, name, "marker question", [])
+                assistant.new_turn("marker question", [], name, thread_id=tid, kind=kind)
+                events = self.stream("architect", name)
+                self.assertEqual([e[0] for e in events], ["failure", "done"])
+                self.assertIn("Architect chat", events[0][1]["error"])
+                run.assert_not_called()
+                self.srv.backend.ask.assert_not_called()
+
+    def test_a_request_form_answer_is_refused_and_changes_nothing(self):
+        # See #14124: only an older, non-relay reply can have left an open request.
+        text = """```ta-request
+{"id": "pick", "question": "Which?", "fields": [{"name": "f", "label": "F", "kind": "text", "required": true}]}
+```"""
+        extra = owner_requests.finished(text)
+        self.assertIn("request", extra)
+        for aid, want in (("architect", 409), ("izzie", 200)):
+            with self.subTest(aid=aid):
+                threads = self.srv.assistant(aid).threads
+                tid = threads.create()["id"]
+                threads.add_turn(tid, "turn_old", "older turn", [])
+                threads.finish_turn(tid, "turn_old", text, None, **extra)
+                status, body = self.call(f"/api/assistants/{aid}/threads/{tid}/turns/turn_old/request/answer",
+                                         {"id": "pick", "values": {"f": "marker question"}})
+                self.assertEqual(status, want, body)
+                if aid == "architect":
+                    self.refused(status, body, "direct messages")
+                    self.assertEqual(threads.request_of(tid, "turn_old")["status"], "open")
+                    self.assertEqual(len(threads.get(tid)["turns"]), 1)
+
+    def test_the_docs_page_cannot_ask_architect(self):
+        # See #14124: /api/docs/ask calls the console without a chat turn.
+        (self.doc / "plan.md").write_text("# Plan\n\nFirst.\n")
+        self.srv.doc_roots = server.doc_routes.DocRoots([self.doc])
+        self.srv.backend.ask.return_value = console_backend.Answer("from the model", owner=False)
+        ask = {"root": "0", "path": "plan.md", "scope": "document", "prompt": "marker question"}
+        status, body = self.call("/api/docs/ask", {**ask, "assistant": "architect"})
+        self.refused(status, body, "direct messages")
+        status, body = self.call("/api/docs/ask", {**ask, "assistant": "izzie"})
+        self.assertEqual((status, body.get("after")), (200, "from the model"), body)

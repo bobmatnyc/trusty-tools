@@ -539,6 +539,31 @@ mod mcp_serve_tests {
         );
     }
 
+    /// Why: #14124 — a decision aimed at `architect` is refused with the relay
+    /// refusal, not the launcher's failure, and nothing is written.
+    #[tokio::test]
+    async fn post_decision_refuses_the_relay_only_instance_and_writes_nothing() {
+        let root = root_with_izzie();
+        let home = root.path().join("architect");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("instructions.md"), "You relay.\n").unwrap();
+        let before = tree(root.path());
+        let launcher = crate::ask::daemon::DaemonLauncher::program("/nonexistent/ta");
+        for instance in ["architect", " architect "] {
+            let args = json!({"origin": "architect", "instance": instance, "key": "k1", "decision": "Ship it."});
+            let err = post_decision_in(Some(root.path()), args, &launcher)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("reached only through the Architect relay"),
+                "{err}"
+            );
+            assert!(!err.contains("Ship it."), "{err}");
+        }
+        assert_eq!(tree(root.path()), before, "a refused post wrote nothing");
+    }
+
     /// Why: JSON-RPC requires unknown methods to return a `-32601` error rather
     /// than being silently dropped — clients depend on the error to detect an
     /// unsupported capability.
