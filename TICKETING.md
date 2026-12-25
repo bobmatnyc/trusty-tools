@@ -86,7 +86,7 @@ Live titles, as of generation:
   `Backlog · memory (triaged)`, `Backlog · mpm/core`, `Backlog · search`,
   `Backlog · tc-services`.
 - Version milestones: `trusty-mpm 2.0.0`,
-  `trusty-mpm 2.1.0 · cleanup`, `trusty-mpm 2.2.0`, `trusty-mpm 2.3.0`,
+  `trusty-mpm 2.2.0`, `trusty-mpm 2.3.0`,
   `trusty-mpm 2.4.0`.
 - Epic milestones: `Issue management` (#94) — issue-management work and its
   follow-ups; `Instructional content` (#95).

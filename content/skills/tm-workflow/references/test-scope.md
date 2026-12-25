@@ -15,8 +15,9 @@ high-risk contracts, not simply for an engineer-to-QA handoff.
 - **Developing** is the inner loop: the targeted test that proves the change,
   re-run as you edit. Nothing wider is owed while the code is still moving.
 - **Merging** defaults to whole affected test files. Every test
-  file the diff touched runs in full — including the cases you did not edit, and
-  any normally-skipped test that lives in one of those files. A change to a
+  file the diff touched runs in full, including the cases you did not edit. A
+  normally-skipped test is not owed merely because it lives in one of those
+  files; "Ignored tests on a high-risk change" below says which must run. A change to a
   public interface or to shared test infrastructure alters what a dependent
   package's test files mean, so those files count as changed even though the
   diff never opened them.

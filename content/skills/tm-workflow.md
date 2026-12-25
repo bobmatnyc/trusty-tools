@@ -377,7 +377,8 @@ settles. A remote run never repeats a test or check that CI runs. It holds only
 what CI does not run, for example:
 
 - a comparison gate between two implementations, always first;
-- ignored or live tests that the members change;
+- the ignored tests that check the changed behaviour of a high-risk member, and
+  the live tests that the members change;
 - another platform or runtime version;
 - the named new tests on their failing commit.
 

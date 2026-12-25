@@ -43,9 +43,10 @@ build):
   The full `ci.yml` run ([step 4a](#release-steps)) at the exact candidate commit
   is additional and does not replace it. That CI run is nextest over the
   workspace, plus the doc tests.
-- The release gate also adds what the full `ci.yml` run leaves out:
-  - the live tests, and before a LARGE release the full set of ignored tests
+- A LARGE release also adds what the full `ci.yml` run leaves out:
+  - the full set of ignored tests
     ([ignored tests](test-ladder-baseline.md#ignored-tests));
+  - the live tests;
   - the minimum-toolchain (MSRV) check of `trusty-code-gui`, which the CI job
     excludes; its tests run in their own CI job;
   - the `python/trusty-architect` suite on Python 3.14, the version its users
@@ -89,7 +90,7 @@ set is in the SMALL row.
 | Release scale | Gate set |
 |---|---|
 | **SMALL**: a patch bump of ONE crate, where every change since its last tag is test ladder rung 1-4, and no other published crate changes version | Rung 4 on the crate: `fmt --check`, `check`, `clippy --all-targets -D warnings`, `test -p <crate> --no-fail-fast`, and `test --no-fail-fast` for each direct dependent. Green PR CI. Release notes that list the crate's ignored tests that did not run. The cargo-publish preflight (semver, dry run, parity). Post-publish `cargo install --locked`, then one live check against the installed binary. |
-| **LARGE**: a minor or major bump; a multi-crate wave; any rung-5/6 change since the last tag (security, process lifecycle, persistence, release tooling, MCP/HTTP/UI surface); or the trusty-mpm/tm binary itself | Everything in SMALL, plus: the full set of ignored tests on the release commit (in place of the not-run list), a bare `cargo test --workspace --no-fail-fast` publish gate, the additions listed under "Release lane" above, a code-critic round on the release diff, a pre-publish CI run on the exact tag SHA (additional to the bare workspace run, never instead of it), and live checks for every rung-5/6 issue in the release before the tag is announced. |
+| **LARGE**: a minor or major bump; a multi-crate wave; any rung-5/6 change since the last tag (security, process lifecycle, persistence, release tooling, MCP/HTTP/UI surface); or the trusty-mpm/tm binary itself | Everything in SMALL, plus: the full set of ignored tests on the release commit (the release notes still list any paid test that did not run), a bare `cargo test --workspace --no-fail-fast` publish gate, the additions listed under "Release lane" above, a code-critic round on the release diff, a pre-publish CI run on the exact tag SHA (additional to the bare workspace run, never instead of it), and live checks for every rung-5/6 issue in the release before the tag is announced. |
 
 The SMALL/LARGE classification above is the current release gate.
 

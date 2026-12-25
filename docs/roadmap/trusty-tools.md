@@ -39,13 +39,13 @@ features.
 The standing rule for trusty-mpm minor numbers: even releases carry features,
 odd releases carry bug fixes. It governs the minor number only; patch numbers
 follow `TICKETING.md`. trusty-mpm 1.8.0 shipped on 2026-10-10 and 2.0.0 on
-2026-12-22; 2.2.0 is the next release. The releases come in this order.
+2026-12-22; 2.2.0 is the next minor release. The releases come in this order.
 
 | # | Release | What it delivers |
 |---|---|---|
 | 1 | trusty-mpm 1.8.0 (shipped 2026-10-10) | The base before the architect: content fully extracted, Unix sockets everywhere except the console, worktrees, a smaller starting context, and a pm-guard with only the checks it needs |
 | 2 | trusty-secrets 0.1.0 (shipped 2026-10-06) | Secrets as a standalone, public crate with its own releases; trusty-mpm and the console use it |
-| 3 | trusty-mpm 1.9.0 | Every event captured on one event bus, in the internal `trusty-events` crate, run as its own supervised daemon over a Unix socket; the console reads from it |
+| 3 | trusty-mpm 1.9.0 (shipped 2026-10-26) | Every event captured on one event bus, in the internal `trusty-events` crate, run as its own supervised daemon over a Unix socket; the console reads from it |
 | 4 | trusty-mpm 2.0.0 (shipped 2026-12-22) | The architect |
 | 5 | trusty-mpm 2.2.0 | Correct savings figures: compression counts, one savings ledger, a savings trend and Claude prices; every live session on the dashboard; the work already merged for 2.1.0 |
 | 6 | trusty-mpm 2.3.0 | Bug fixes |
@@ -78,7 +78,7 @@ socket ([ADR-0065](../adr/0065-trusty-events-process-placement.md)). The
 console reads from it. `trusty-events` is internal and not published to
 crates.io (#10130), so `tctl install` and `tctl
 upgrade` skip it; it is built from a checkout. It makes no stability promise
-to outside users, and no other crate links it.
+to outside users, and no other crate links it. Shipped on 2026-10-26.
 
 **4. trusty-mpm 2.0.0 — the architect.** Shipped on 2026-12-22. See
 "What 2.0.0 brings" below.
@@ -150,7 +150,7 @@ so the same question never reaches you twice.
 
 ## How we get there
 
-trusty-mpm 2.0.0 shipped on 2026-12-22. The next trusty-mpm release is 2.2.0;
+trusty-mpm 2.0.0 shipped on 2026-12-22. The next trusty-mpm minor release is 2.2.0;
 the number 2.1.0 is skipped. The order of the releases is in the "Release plan"
 section above.
 
@@ -217,7 +217,6 @@ Other open milestones:
 - [2.0.1](https://github.com/bobmatnyc/trusty-tools/milestone/155) · TBD · 17 of 18 items done
 - [1.11.2](https://github.com/bobmatnyc/trusty-tools/milestone/166) · TBD · 1 of 1 items done
 - [1.13.1 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/170) · TBD · 25 of 25 items done
-- [2.1.0 · cleanup](https://github.com/bobmatnyc/trusty-tools/milestone/187) · TBD · 8 of 8 items done
 
 ### trusty-secrets
 
@@ -251,7 +250,7 @@ Open milestones:
 
 Open milestones:
 
-- [Trusty Assistants — December 2026 MVP](https://github.com/bobmatnyc/trusty-tools/milestone/182) · 2026-12-31 · 154 of 298 items done
+- [Trusty Assistants — December 2026 MVP](https://github.com/bobmatnyc/trusty-tools/milestone/182) · 2026-12-31 · 155 of 298 items done
 - [Trusty Assistants — January 2027](https://github.com/bobmatnyc/trusty-tools/milestone/191) · 2027-01-31 · 0 of 2 items done
 
 ### trusty-code
@@ -320,7 +319,7 @@ Open milestones:
 Open milestones:
 
 - [0.56.0 · feature](https://github.com/bobmatnyc/trusty-tools/milestone/134) · 2026-10-15 · 3 of 3 items done
-- [Backlog · search](https://github.com/bobmatnyc/trusty-tools/milestone/58) · Backlog · 203 of 236 items done
+- [Backlog · search](https://github.com/bobmatnyc/trusty-tools/milestone/58) · Backlog · 203 of 237 items done
 - [0.57.0 · feature](https://github.com/bobmatnyc/trusty-tools/milestone/136) · TBD · 2 of 2 items done
 - [0.57.1 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/141) · TBD · 8 of 8 items done
 - [0.57.3 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/142) · TBD · 7 of 7 items done
