@@ -205,7 +205,7 @@ console page's `GET`, on which the browser sends none, needs the header
 histories on loopback and to the owner on the tailnet listener only.
 
 The memory browser is read only and shows the assistant's own palace, at most
-200 drawers, without retired drawers and without the `prompts` room:
+200 drawers, without retired drawers and without the `prompts` room or any captured prompt:
 
 | Answer | Meaning |
 |---|---|

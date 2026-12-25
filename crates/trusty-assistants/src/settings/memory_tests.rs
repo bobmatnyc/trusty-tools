@@ -22,8 +22,11 @@ const PROMPT: &str = "SECRET-PROMPT text";
 const REPLY_BYTES: usize = 48 * 1024;
 const LONG: Duration = Duration::from_secs(20);
 
-/// Id, room and text of one stored drawer.
+/// Id, room and text of one stored drawer; [`TAGGED`] is a room whose drawers
+/// carry the captured-prompt tag.
 type Stored = (String, &'static str, String);
+
+const TAGGED: &str = "tagged";
 
 fn fact() -> Stored {
     (FACT_ID.into(), "general", FACT.into())
@@ -57,7 +60,8 @@ async fn daemon(stored: Vec<Stored>, mode: Mode) -> MockMemoryDaemon {
         Box::pin(async move {
             let mut stored = stored.lock().map_err(|_| RpcError::internal("poisoned"))?;
             let view = |d: &Stored| {
-                json!({"drawer_id": d.0, "content": d.2, "tags": ["t"],
+                let tag = if d.1 == TAGGED { "prompt-capture" } else { "t" };
+                json!({"drawer_id": d.0, "content": d.2, "tags": ["session:x", tag],
                        "created_at": "2026-12-01T10:00:00+00:00", "drawer_type": "fact",
                        "fact_key": null, "expires_at": null})
             };
@@ -225,6 +229,20 @@ async fn a_prompts_drawer_reads_as_an_absent_one() {
     assert_eq!(prompt.to_string(), absent.to_string());
 }
 
+#[tokio::test]
+async fn a_captured_prompt_outside_the_prompts_room_is_not_shown() {
+    let tagged = (prompt_id(0), TAGGED, PROMPT.to_owned());
+    let daemon = daemon(vec![tagged, fact()], Mode::Normal).await;
+    let read = get_of(&daemon, &prompt_id(0)).await;
+    let absent = get_of(&daemon, &prompt_id(1)).await.expect_err("absent");
+    let list = list_of(&daemon).await.expect("a list");
+    // Both reads are named, so one failure shows which of them is open.
+    let read = read.map_err(|e| (e.kind(), e.to_string()));
+    let hidden = Err((Some("not_found"), absent.to_string()));
+    assert_eq!((read, previews(&list)), (hidden, vec![FACT]));
+    assert_eq!(list["state"], "ok", "{list}");
+}
+
 /// Every failure of either verb has its own kind, is never a list, and says
 /// nothing the daemon sent.
 #[tokio::test]
@@ -295,6 +313,24 @@ fn homes(palace: &str) -> (tempfile::TempDir, Vec<PathBuf>, AssistantHome) {
     (tmp, vec![dir], a)
 }
 
+/// [`homes`] with `config` as the `config.toml` of `home-b`, which keeps its
+/// agent config only when `agent` is set.
+fn homes_beside(
+    palace: &str,
+    config: &str,
+    agent: bool,
+) -> (tempfile::TempDir, Vec<PathBuf>, AssistantHome) {
+    let (tmp, dirs, a) = homes(palace);
+    let root = a.path().parent().expect("root");
+    let b = AssistantHome::under(root, AssistantInstanceId::new("home-b").expect("id"));
+    assert!(b.instructions_path().is_file(), "`ta list` shows home-b");
+    std::fs::write(b.config_path(), config).expect("write config");
+    if !agent {
+        std::fs::remove_file(dirs[0].join("home-b.toml")).expect("remove agent config");
+    }
+    (tmp, dirs, a)
+}
+
 /// Every path under `dir`, sorted.
 fn tree(dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
@@ -334,6 +370,71 @@ fn another_assistants_palace_is_refused() {
     let (_tmp, dirs, home) = homes(&crate::assistants::derived_palace("home-b"));
     let err = own_palace(&dirs, &home).expect_err("refused");
     assert_eq!(err.kind(), Some("palace_refused"), "{err}");
+}
+
+#[test]
+fn a_palace_bound_to_a_home_without_an_agent_config_is_refused() {
+    if !in_isolated_child(
+        "settings::memory::tests::a_palace_bound_to_a_home_without_an_agent_config_is_refused",
+        &[PALACE],
+    ) {
+        return;
+    }
+    let config = format!("[memory]\npalace = \"{PALACE}\"\n");
+    let (_tmp, dirs, home) = homes_beside(PALACE, &config, false);
+    let err = own_palace(&dirs, &home).expect_err("refused");
+    assert_eq!(err.to_string(), refusal(NOT_OWN));
+}
+
+#[test]
+fn an_alias_bound_to_a_home_without_an_agent_config_is_refused() {
+    if !in_isolated_child(
+        "settings::memory::tests::an_alias_bound_to_a_home_without_an_agent_config_is_refused",
+        &[PALACE],
+    ) {
+        return;
+    }
+    let registry = default_palace_registry_dir().expect("registry");
+    PalaceAliasStore::register_alias(&registry, "other-name", PALACE).expect("alias");
+    for (own, other) in [(PALACE, "other-name"), ("other-name", PALACE)] {
+        let config = format!("[memory]\npalace = \"{other}\"\n");
+        let (_tmp, dirs, home) = homes_beside(own, &config, false);
+        let err = own_palace(&dirs, &home).expect_err(own);
+        assert_eq!(err.to_string(), refusal(NOT_OWN), "{own}");
+    }
+}
+
+#[test]
+fn another_homes_unreadable_binding_is_refused() {
+    if !in_isolated_child(
+        "settings::memory::tests::another_homes_unreadable_binding_is_refused",
+        &[PALACE],
+    ) {
+        return;
+    }
+    for agent in [false, true] {
+        let (_tmp, dirs, home) = homes_beside(PALACE, "[memory\npalace = ", agent);
+        let err = own_palace(&dirs, &home).expect_err("refused");
+        assert_eq!(err.to_string(), refusal(UNREADABLE), "agent: {agent}");
+    }
+}
+
+/// The positive control of the three refusals above.
+#[test]
+fn the_own_palace_is_served_beside_a_home_without_a_palace() {
+    if !in_isolated_child(
+        "settings::memory::tests::the_own_palace_is_served_beside_a_home_without_a_palace",
+        &[PALACE],
+    ) {
+        return;
+    }
+    let (_tmp, dirs, home) = homes_beside(PALACE, "id = \"home-b\"\n", false);
+    assert_eq!(own_palace(&dirs, &home).expect("accepted"), PALACE);
+}
+
+/// What the owner reads for a palace refused because of `reason`.
+fn refusal(reason: &'static str) -> String {
+    SettingsError::PalaceRefused(reason).to_string()
 }
 
 #[test]

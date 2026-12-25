@@ -192,6 +192,71 @@ pub(crate) fn is_supervisor_palace(names: &[&str]) -> anyhow::Result<bool> {
     Ok(false)
 }
 
+/// Whether any of `names` is, or is an alias of, a palace of an assistant
+/// other than the one of `home`.
+///
+/// Why: #14068 — `ta list` shows every home folder with instructions, and
+/// [`ensure_unshared`] sees only the assistants with an agent config.
+/// What: checks the homes [`super::list_instances`] and
+/// [`super::discover_instances`] name. A palace of theirs is the one
+/// [`own_palace_for`] gives, any `[[stores]] palace`, the `[memory] palace`,
+/// or, with no `[[stores]] palace`, the derived name. Reads only. A home
+/// folder without an agent config is no error; a binding or alias file that
+/// exists and cannot be read is one.
+/// Test: `crate::settings::memory::tests::a_palace_bound_to_a_home_without_an_agent_config_is_refused`,
+/// `crate::settings::memory::tests::an_alias_bound_to_a_home_without_an_agent_config_is_refused`,
+/// `crate::settings::memory::tests::another_homes_unreadable_binding_is_refused`,
+/// `crate::settings::memory::tests::the_own_palace_is_served_beside_a_home_without_a_palace`.
+pub(crate) fn is_bound_elsewhere(
+    dirs: &[PathBuf],
+    home: &AssistantHome,
+    names: &[&str],
+) -> anyhow::Result<bool> {
+    let registry = palace_registry()?;
+    let root = home
+        .path()
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("the assistant home has no root directory"))?;
+    let mut others = super::list_instances(root)?;
+    others.extend(super::discover_instances(dirs));
+    others.sort();
+    others.dedup();
+    for id in others.into_iter().filter(|id| id != home.id()) {
+        let stores = crate::stores::binding::load_stores_strict(dirs, id.as_str())
+            .map_err(anyhow::Error::msg)?
+            .unwrap_or_default();
+        let bound: Vec<&str> = stores
+            .bindings
+            .iter()
+            .filter_map(|b| b.palace.as_deref())
+            .collect();
+        let derived = bound.is_empty().then(|| derived_namespace(id.as_str()));
+        let other = AssistantHome::under(root, id);
+        // The strict read: an unparsable file may hold a claim.
+        let config = super::project::read_home_config(&other)?
+            .unwrap_or_default()
+            .memory;
+        let (used, _) = own_palace_for(&other, stores.primary(), &config)?;
+        let claims = bound
+            .into_iter()
+            .chain([used.as_str()])
+            .chain(config.palace.as_deref())
+            .chain(derived.as_deref())
+            .map(str::trim)
+            .filter(|claim| !claim.is_empty());
+        for claim in claims {
+            let reached = reached_palace(&registry, claim)?;
+            if names
+                .iter()
+                .any(|n| same_palace(n, claim) || same_palace(n, &reached))
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Refuse `namespace` when another discovered instance also claims it; else
 /// the id of the palace it reaches.
 ///
