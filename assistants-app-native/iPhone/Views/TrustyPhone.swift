@@ -29,7 +29,7 @@ struct PhoneChat: View {
     @State private var composerActivity = 0
     @AppStorage("deviceBedrockTextOnly") private var deviceBedrockTextOnly = false
     @State private var voiceChat = PhoneVoiceChat()
-    @State private var importing: Set<ThreadKey> = []
+    @State private var imports = AttachmentImports()
     @State private var pickerKey: ThreadKey?
     @State private var pickingFiles = false
     @State private var width: CGFloat = 0
@@ -101,8 +101,8 @@ struct PhoneChat: View {
         VStack(spacing: 0) { if let thread { chatColumn(phoneInset: 14, fills: editorOpen) { composer(thread) } } }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .onDisappear { voiceChat.disconnect() }
-        .onChange(of: store.selection) { voiceChat.disconnect(); editorOpen = false }
+        .onDisappear { voiceChat.disconnect(); imports.cancelAll() }
+        .onChange(of: store.selection) { voiceChat.disconnect(); imports.cancelAll(); editorOpen = false }
         .onChange(of: editing) { if editing { composerActivity += 1 } }
         .task { await store.loadDirectory() }
         .task(id: store.busy) { await store.monitorRequests() }
@@ -199,13 +199,13 @@ struct PhoneChat: View {
         let shown = Binding(get: { PhoneDictationLive.composerText(draft: draft.wrappedValue, partial: voice.partial) },
                             set: { if voice.partial.isEmpty { draft.wrappedValue = $0 } })
         let ready = !shown.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-            !store.busy.contains(key) && !importing.contains(key) && store.messages[key] != nil
+            !store.busy.contains(key) && !imports.busy && store.messages[key] != nil
         return VStack(alignment: .leading, spacing: 4) {
             if editorOpen { ComposerHeader(title: "Message \(thread.assistant)") { setEditor(false) }.padding(.leading, 8) }
             if let issue = voice.issue {
                 Text(issue).font(.caption).foregroundStyle(Foundry.secondary).accessibilityLabel(issue)
             }
-            if !objects.isEmpty {
+            if !objects.isEmpty || imports.busy {
                 ScrollView(.horizontal) {
                     HStack {
                         ForEach(objects) { object in
@@ -213,9 +213,10 @@ struct PhoneChat: View {
                                 store.attachments[key]?.removeAll { $0.id == object.id }
                             }
                         }
+                        ForEach(imports.items) { item in AttachmentPendingChip { imports.remove(item.id) } }
                     }
                 }.scrollIndicators(.hidden)
-                Text(draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                Text(imports.busy ? "Preparing attachments. You can send when they are ready." : draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                      ? "Add a message. Files are saved with this conversation."
                      : "Files stay in this conversation. The assistant receives your text.")
                     .font(.caption).foregroundStyle(Foundry.secondary)
@@ -226,7 +227,7 @@ struct PhoneChat: View {
                     pickingFiles = true
                 } label: {
                     Image(systemName: "paperclip").font(.system(size: 19, weight: .medium)).foregroundStyle(Foundry.text).frame(width: 36, height: 44)
-                }.accessibilityLabel("Attach files").disabled(importing.contains(key))
+                }.accessibilityLabel("Attach files")
                 PhoneDraftEditor(text: shown, editing: $editing, readOnly: !PhoneDictationLive.composerEditable(partial: voice.partial),
                                  selection: store.draftBox.selection(key), fills: editorOpen,
                                  tapped: { setEditor(true) }, escape: { setEditor(false) }) { receive($0, key: key) }
@@ -306,9 +307,7 @@ struct PhoneChat: View {
             pickerKey = nil
             do {
                 let urls = try result.get()
-                importObjects(count: urls.count, key: key) {
-                    try await Task.detached { try urls.map { try PhoneAttachmentImport.read($0) } }.value
-                }
+                importObjects(urls.map { url in { try await PhoneAttachmentImport.load(url) } }, key: key)
             } catch { store.errors[key] = error.localizedDescription }
         }
         .padding(editorOpen ? EdgeInsets(top: 4, leading: 6, bottom: 6, trailing: 6) : EdgeInsets(top: 8, leading: 0, bottom: 5, trailing: 0))
@@ -322,7 +321,7 @@ struct PhoneChat: View {
     @ViewBuilder
     private func voiceButtons(_ key: ThreadKey) -> some View {
         let voice = voiceChat.voice
-        let ready = !store.busy.contains(key) && !importing.contains(key)
+        let ready = !store.busy.contains(key) && !imports.busy
         if voiceChat.dialogue {
             Button {
                 voiceChat.stopReading()
@@ -370,26 +369,15 @@ struct PhoneChat: View {
     }
 
     private func receive(_ providers: [NSItemProvider], key: ThreadKey) {
-        importObjects(count: providers.count, key: key) {
-            var objects: [DraftAttachment] = []
-            for provider in providers { objects.append(try await PhoneAttachmentImport.load(provider)) }
-            return objects
-        }
+        importObjects(providers.map { provider in { try await PhoneAttachmentImport.load(provider) } }, key: key)
     }
 
-    private func importObjects(count: Int, key: ThreadKey,
-                               load: @escaping @MainActor () async throws -> [DraftAttachment]) {
-        guard count > 0, !importing.contains(key) else { return }
-        guard count + (store.attachments[key]?.count ?? 0) <= DraftAttachment.maxCount else {
+    private func importObjects(_ loads: [AttachmentImports.Load], key: ThreadKey) {
+        guard loads.count + imports.items.count + (store.attachments[key]?.count ?? 0) <= DraftAttachment.maxCount else {
             store.errors[key] = "Attach up to five files per message."
             return
         }
-        importing.insert(key)
-        Task {
-            defer { importing.remove(key) }
-            do { store.addAttachments(try await load(), to: key) }
-            catch { store.errors[key] = error.localizedDescription }
-        }
+        imports.start(loads, add: { store.addAttachments([$0], to: key) }, report: { store.errors[key] = $0 })
     }
 
     private func warning(_ problem: String, retry: @escaping () async -> Void) -> some View {

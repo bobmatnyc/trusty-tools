@@ -8,7 +8,6 @@ enum DesktopAttachmentSource: Sendable {
     case content(Data, UTType, String?)
 
     static let supportedTypes: [NSPasteboard.PasteboardType] = [.fileURL, .png, .tiff, .init(UTType.jpeg.identifier), .init(UTType.heic.identifier), .init(UTType.pdf.identifier)]
-    static let byteLimit = DraftAttachment.maxBytes
 
     // Called only for an explicit paste or drop. Prefer Finder's URL over its text or icon representations.
     @MainActor static func items(from board: NSPasteboard) -> [Self] {
@@ -29,15 +28,15 @@ enum DesktopAttachmentSource: Sendable {
         if !fileURL {
             let name = provider.suggestedName
             // File representations can be promised. Read within the callback while the temporary URL is valid.
-            return try await withCheckedThrowingContinuation { continuation in
+            let raw: RawAttachment = try await withCheckedThrowingContinuation { continuation in
                 provider.loadFileRepresentation(forTypeIdentifier: format.identifier) { url, error in
-                    do {
+                    continuation.resume(with: Result {
                         guard let url else { throw error ?? ChatError("This dropped item could not be read.") }
-                        let file = try Self.file(url).load()
-                        continuation.resume(returning: try Self.content(file.data, format, name ?? file.name).load())
-                    } catch { continuation.resume(throwing: error) }
+                        return try RawAttachment(file: url, name: name, type: format)
+                    })
                 }
             }
+            return try await AttachmentWork.shared.prepare { raw }
         }
         let data: Data = try await withCheckedThrowingContinuation { continuation in
             provider.loadDataRepresentation(forTypeIdentifier: format.identifier) { data, error in
@@ -48,49 +47,22 @@ enum DesktopAttachmentSource: Sendable {
         guard let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL else {
             throw ChatError("This dropped file has no local URL.")
         }
-        return try await Task.detached { try Self.file(url).load() }.value
+        return try await AttachmentWork.shared.prepare { try RawAttachment(file: url) }
     }
 
-    func load() throws -> DraftAttachment {
+    /// The item's own bytes; `prepared()` converts an image (#14350).
+    func raw() throws -> RawAttachment {
         switch self {
-        case .file(let url):
-            let access = url.startAccessingSecurityScopedResource()
-            defer { if access { url.stopAccessingSecurityScopedResource() } }
-            let info = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-            guard info.isRegularFile == true else { throw ChatError("Choose a file to attach.") }
-            guard (info.fileSize ?? 0) <= Self.byteLimit else { throw Self.sizeError(url.lastPathComponent) }
-            let handle = try FileHandle(forReadingFrom: url)
-            defer { try? handle.close() }
-            let data = try handle.read(upToCount: Self.byteLimit + 1) ?? Data()
-            guard data.count <= Self.byteLimit else { throw Self.sizeError(url.lastPathComponent) }
-            return DraftAttachment(name: url.lastPathComponent, data: data)
-        case .content(let data, let format, let originalName):
-            if format == .tiff {
-                // Screenshot clipboard TIFF often expands to many times the size of the original PNG.
-                guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-                      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-                      let width = properties[kCGImagePropertyPixelWidth] as? Double,
-                      let height = properties[kCGImagePropertyPixelHeight] as? Double,
-                      width * height <= 64_000_000 else { throw ChatError("This clipboard image is too large or unreadable.") }
-                let output = NSMutableData()
-                guard let dest = CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil)
-                else { throw ChatError("Couldn’t convert the clipboard image.") }
-                CGImageDestinationAddImageFromSource(dest, source, 0, nil)
-                guard CGImageDestinationFinalize(dest) else { throw ChatError("Couldn’t convert the clipboard image.") }
-                let name = originalName.map { ($0 as NSString).deletingPathExtension + ".png" }
-                return try Self.content(output as Data, .png, name).load()
-            }
-            let fallback = format.conforms(to: .image) ? "Screenshot" : "Attachment"
-            var name = originalName.flatMap { $0.isEmpty ? nil : ($0 as NSString).lastPathComponent } ?? fallback
-            if (name as NSString).pathExtension.isEmpty, let ext = format.preferredFilenameExtension { name += "." + ext }
-            guard data.count <= Self.byteLimit else { throw Self.sizeError(name) }
-            return DraftAttachment(name: name, data: data)
+        case .file(let url): return try RawAttachment(file: url)
+        case .content(let data, let format, let original):
+            let name = original.map { ($0 as NSString).lastPathComponent } ?? ""
+            // A clipboard TIFF of a screenshot is many times the size of its PNG.
+            return RawAttachment(name: name.isEmpty ? (format.conforms(to: .image) ? "Screenshot" : "Attachment") : name, data: data,
+                                 type: format, imageLimit: format == .tiff ? AttachmentImage.clipboardBytes : AttachmentImage.inputBytes)
         }
     }
 
-    private static func sizeError(_ name: String) -> ChatError {
-        ChatError("“" + name + "” exceeds the 5 MB attachment limit.")
-    }
+    func load() throws -> DraftAttachment { try raw().prepared() }
 }
 
 private extension DraftAttachment {

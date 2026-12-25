@@ -58,7 +58,7 @@ struct DesktopComposer: View {
     var selection: Binding<NSRange?> = .constant(nil)
     /// True while the larger centred editor is open; `ComposerStage` places it.
     var expanded: Binding<Bool> = .constant(false)
-    @State private var importing = 0
+    @State private var imports = AttachmentImports()
     @State private var choosingFiles = false
     @State var dictation = DesktopDictation()
     @State var dialogueMicrophone = DesktopDictation()
@@ -77,16 +77,17 @@ struct DesktopComposer: View {
                 ComposerHeader(title: placeholder.replacingOccurrences(of: "…", with: ""), close: closeEditor)
                     .padding(.leading, 18).padding(.trailing, 6).padding(.top, 4)
             }
-            if !attachments.isEmpty {
+            if !attachments.isEmpty || imports.busy {
                 ScrollView(.horizontal) {
                     HStack(spacing: 6) {
                         ForEach(attachments) { item in
                             DesktopAttachmentChip(item: item, remove: { removeAttachment(item.id) }, report: report)
                                 .frame(maxWidth: 200)
                         }
+                        ForEach(imports.items) { item in AttachmentPendingChip { imports.remove(item.id) } }
                     }
                 }.scrollIndicators(.never).padding(.horizontal, 12).padding(.top, 8)
-                Text(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                Text(imports.busy ? "Preparing attachments. You can send when they are ready." : draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                      ? "Add a message. Files stay in this conversation."
                      : "Files stay in this conversation. The assistant receives your text.")
                     .font(.caption).foregroundStyle(Foundry.secondary).padding(.horizontal, 18).padding(.top, 3)
@@ -116,17 +117,13 @@ struct DesktopComposer: View {
         }
         .onDrop(of: [.fileURL, .image, .pdf, .archive, .movie, .audio], isTargeted: nil) { providers in
             guard !providers.isEmpty else { return false }
-            importBatch(providers.count) {
-                var items = [DraftAttachment]()
-                for provider in providers { items.append(try await DesktopAttachmentSource.loadDrop(provider)) }
-                return items
-            }
+            importBatch(providers.map { provider in { try await DesktopAttachmentSource.loadDrop(provider) } })
             return true
         }
         .onChange(of: handsFree.wrappedValue) { _, on in if on { dictation.finishNow() } }
         .onChange(of: dictation.active) { _, active in dictationChanged(active) }
         .onExitCommand(perform: canCancelListening || expanded.wrappedValue ? { _ = escape() } : nil)
-        .onDisappear { dictation.finishNow(); dictationChanged(false) }
+        .onDisappear { dictation.finishNow(); dictationChanged(false); imports.cancelAll() }
     }
 
     private var voicePlaceholder: String {
@@ -224,7 +221,7 @@ struct DesktopComposer: View {
                 .help(dictation.active ? "Finish dictation" : "Dictate into the message box")
                 .accessibilityLabel(dictation.active ? "Finish dictation" : "Dictate into the message box")
         }
-        WakeDialogue(enabled: handsFree, muted: muted, wakeOnly: wakeOnly, acceptingMessage: $acceptingMessage, parkVoice: parkVoice, draft: $draft, available: voiceAvailable && importing == 0,
+        WakeDialogue(enabled: handsFree, muted: muted, wakeOnly: wakeOnly, acceptingMessage: $acceptingMessage, parkVoice: parkVoice, draft: $draft, available: voiceAvailable && !imports.busy,
                      speaking: speaking, speech: speech, submit: sendVoice, report: report, microphone: dialogueMicrophone, cancelFromEditor: cancelFromEditor)
         if case .stop(let enabled) = action, let replyStarted {
             ReplyClock(start: replyStarted, status: replyStatus, canStop: enabled,
@@ -243,17 +240,20 @@ struct DesktopComposer: View {
                 }
             }.buttonStyle(.plain)
                 .accessibilityLabel(speaking ? "Stop speaking" : action.label).help(speaking ? "Stop speaking" : (action.label == "Send" ? "Send message (Return)" : "Stop reply"))
-                .disabled(!action.isEnabled || (importing > 0 && action == .send(true)))
+                .disabled(!action.isEnabled || (imports.busy && action == .send(true)))
         }
     }
 
     private func importPromises(_ receivers: [NSFilePromiseReceiver]) -> Bool {
         let expected = receivers.reduce(0) { $0 + max(1, $1.fileTypes.count) }
-        guard reserve(expected) else { return false }
+        guard hasRoom(expected) else { return false }
         let directory = FileManager.default.temporaryDirectory.appending(path: "TrustyDrop-" + UUID().uuidString)
         do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700]) }
-        catch { importing -= expected; report(error.localizedDescription); return false }
+        catch { report(error.localizedDescription); return false }
+        let add: @MainActor (DraftAttachment) -> Void = { addAttachments([$0]) }
+        let fail: @MainActor (String) -> Void = { report($0) }
+        var places = imports.reserve(expected, add: add, report: fail)
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
         var remaining = expected
@@ -261,14 +261,13 @@ struct DesktopComposer: View {
             receiver.receivePromisedFiles(atDestination: directory, options: [:], operationQueue: queue) { url, error in
                 let result = Result {
                     if let error { throw error }
-                    return try DesktopAttachmentSource.file(url).load()
+                    return try RawAttachment(file: url)
                 }
                 Task { @MainActor in
-                    if remaining > 0 { remaining -= 1; importing -= 1 }
-                    switch result {
-                    case .success(let file): addAttachments([file])
-                    case .failure(let issue): report(issue.localizedDescription)
+                    if !places.isEmpty {
+                        imports.fulfil(places.removeFirst()) { try await AttachmentWork.shared.prepare { try result.get() } }
                     }
+                    if remaining > 0 { remaining -= 1 }
                     if remaining == 0 {
                         Task.detached { try? FileManager.default.removeItem(at: directory) }
                     }
@@ -278,37 +277,31 @@ struct DesktopComposer: View {
         // Older drag sources can promise several files with the same type. After acceptance AppKit
         // exposes their actual filenames. Callback deliveries above resume on the main actor after this.
         let actual = receivers.reduce(0) { $0 + max(1, $1.fileNames.count) }
-        importing += actual - expected
+        if actual > expected { places += imports.reserve(actual - expected, add: add, report: fail) }
+        while places.count > actual { imports.remove(places.removeLast()) }
         remaining = actual
         return true
     }
 
     private func importItems(_ sources: [DesktopAttachmentSource]) {
-        importBatch(sources.count) {
-            try await Task.detached { try sources.map { try $0.load() } }.value
-        }
+        importBatch(sources.map { source in { try await AttachmentWork.shared.prepare { try source.raw() } } })
     }
 
-    private func reserve(_ count: Int) -> Bool {
-        guard attachments.count + importing + count <= DraftAttachment.maxCount else {
+    private func hasRoom(_ count: Int) -> Bool {
+        guard attachments.count + imports.items.count + count <= DraftAttachment.maxCount else {
             report("A message can include up to five attachments.")
             return false
         }
-        importing += count
         return true
     }
 
-    private func importBatch(_ count: Int, read: @escaping () async throws -> [DraftAttachment]) {
-        guard reserve(count) else { return }
-        Task {
-            defer { importing -= count }
-            do { addAttachments(try await read()) }
-            catch { report(error.localizedDescription) }
-        }
+    private func importBatch(_ loads: [AttachmentImports.Load]) {
+        guard hasRoom(loads.count) else { return }
+        imports.start(loads, add: { addAttachments([$0]) }, report: { report($0) })
     }
 
     private func submit() {
-        guard importing == 0 else { return }
+        guard !imports.busy else { return }
         // #13703: the last dictated words go with the message.
         dictation.finish {
             guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }

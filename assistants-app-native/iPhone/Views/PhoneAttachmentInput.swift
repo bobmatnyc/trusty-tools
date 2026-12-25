@@ -114,48 +114,36 @@ struct PhoneDraftEditor: UIViewRepresentable {
 enum PhoneAttachmentImport {
     static func supports(_ provider: NSItemProvider) -> Bool { provider.attachmentType != nil }
 
+    /// The provider's file exists only inside its callback, so it is read there and converted afterwards.
     @MainActor static func load(_ provider: NSItemProvider) async throws -> DraftAttachment {
         guard let type = provider.attachmentType else { throw ChatError("Unsupported clipboard item.") }
         let suggested = provider.suggestedName
-        return try await withCheckedThrowingContinuation { continuation in
+        let raw: RawAttachment = try await withCheckedThrowingContinuation { continuation in
             if type == .fileURL {
                 provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, error in
-                    do {
+                    continuation.resume(with: Result {
                         if let error { throw error }
                         guard let data, let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL else {
                             throw ChatError("Couldn’t open the dropped file.")
                         }
-                        continuation.resume(returning: try read(url))
-                    } catch { continuation.resume(throwing: error) }
+                        return try RawAttachment(file: url)
+                    })
                 }
             } else {
                 provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, error in
-                    do {
+                    continuation.resume(with: Result {
                         if let error { throw error }
                         guard let url else { throw ChatError("Couldn’t read the attachment.") }
-                        var name = suggested ?? (type.conforms(to: .image) ? "Image" : "Attachment")
-                        if URL(fileURLWithPath: name).pathExtension.isEmpty, let ext = type.preferredFilenameExtension {
-                            name += "." + ext
-                        }
-                        continuation.resume(returning: try read(url, name: name))
-                    } catch { continuation.resume(throwing: error) }
+                        return try RawAttachment(file: url, name: suggested ?? (type.conforms(to: .image) ? "Image" : "Attachment"), type: type)
+                    })
                 }
             }
         }
+        return try await AttachmentWork.shared.prepare { raw }
     }
 
-    static func read(_ url: URL, name: String? = nil) throws -> DraftAttachment {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let info = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-        guard info.isRegularFile == true else { throw ChatError("Choose a file to attach.") }
-        let limit = DraftAttachment.maxBytes
-        guard let size = info.fileSize, size <= limit else { throw ChatError("Each attachment must be 5 MB or smaller.") }
-        let file = try FileHandle(forReadingFrom: url)
-        defer { try? file.close() }
-        let data = try file.read(upToCount: limit + 1) ?? Data()
-        guard !data.isEmpty && data.count <= limit else { throw ChatError("Choose a nonempty file up to 5 MB.") }
-        return DraftAttachment(name: name ?? url.lastPathComponent, data: data)
+    static func load(_ url: URL) async throws -> DraftAttachment {
+        try await AttachmentWork.shared.prepare { try RawAttachment(file: url) }
     }
 }
 
