@@ -10,7 +10,7 @@ high-risk contracts, not simply for an engineer-to-QA handoff.
 |---|---|
 | Developing | tests covering the new or changed code only |
 | Merging | the full test files that changed |
-| Publishing | the full corpus, ignored tests included, on the exact release candidate commit |
+| Publishing | the full corpus, on the exact release candidate commit |
 
 - **Developing** is the inner loop: the targeted test that proves the change,
   re-run as you edit. Nothing wider is owed while the code is still moving.
@@ -66,8 +66,12 @@ every project (#14240):
    complete green CI at the exact release commit counts as that run; no separate full regression is
    needed (#14240, 2026-12-25). A patch release that has such a change is
    treated as a large release and needs the full run. A project may define more
-   cases as large. The full set of ignored tests runs on the release commit
-   before every release, also where CI counts as the regression run. An internal
+   cases as large. A large release also runs the full set of ignored tests on
+   that commit. For a patch release of one package with no high-risk change, they
+   need not run; the release notes list that package's ignored tests as not run.
+   The full set means every ignored test that checks something. Helpers,
+   measurements and demos are not part of it. Each paid test is either run or
+   listed as not run, and its cost goes to the owner first. An internal
    test build (a build for internal testers only) is not a publish and needs no
    regression run (#14240, 2026-12-25).
 3. **No shared regression run on a single PR or an ordinary batch.** A PR still

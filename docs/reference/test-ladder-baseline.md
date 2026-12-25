@@ -260,7 +260,7 @@ full corpus. This is what each stage is in this workspace.
 |---|---|---|
 | Developing | the changed code's own tests | `cargo test -p <crate> <test-or-module> -- --exact --nocapture` |
 | Merging | every crate whose test files the diff changed | `cargo test -p <crate>` for each, alongside the `fmt`/`check`/`clippy` gates the rung calls for |
-| Publishing | the workspace | `cargo test --workspace` && `cargo clippy --workspace --all-targets -- -D warnings`, plus the full set of ignored tests, `cargo audit` and the publish preflight scripts |
+| Publishing | the workspace | `cargo test --workspace` && `cargo clippy --workspace --all-targets -- -D warnings`, plus `cargo audit`, the publish preflight scripts and, for a LARGE release, the full set of [ignored tests](#ignored-tests) |
 
 **Why merging is `-p <crate>` and not a per-file run.** Cargo has no "run this
 file" unit. A `#[cfg(test)] mod tests` compiles into its crate's test binary, and
@@ -306,8 +306,16 @@ stage.
   does not count.
 - The reviewer names those tests, or states that there are none.
 - The PR lists the ignored tests that did not run.
-- The full set of ignored tests runs on the release commit, before the release
-  (#14240, 2026-12-25).
+- The full set of ignored tests runs on the release commit before a LARGE
+  release only (#14240, 2026-12-25). For a SMALL release (one crate, patch),
+  complete green CI on that commit is the regression run. The ignored tests need
+  not run; the release notes list that crate's ignored tests as not run.
+- The full set means every ignored test that checks something. Helpers,
+  measurements and demos are not part of it. Each paid test is either run or
+  listed as not run, and its cost goes to the owner first.
+
+The last two points are the Architect's reading of the owner's answers, not the
+owner's words.
 
 What rung 5 defers to publishing is the workspace run, the full set of ignored
 tests, `cargo audit`, and `scripts/check-publish-ready.sh` /
