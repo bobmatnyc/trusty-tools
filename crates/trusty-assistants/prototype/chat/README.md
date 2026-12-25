@@ -147,7 +147,8 @@ Four actions sit inside the same chat screen:
   (`drawer_routes.scheduled_turns`): after the thread's own turns it shows
   each finished scheduled run (`origin: "scheduled"`) whose `plan` was made by
   this thread's card (`origin_thread`), labelled "Sent by scheduled task ·
-  <run time>". Nothing is written to the thread store. A console error shows
+  <run time>", or "Routine check · <name> · <run time>" for a routine check,
+  "Routine check failed" when it failed (#12800). Nothing is written to the thread store. A console error shows
   no scheduled runs and no error. A plan made before the link, or anywhere
   else, shows nowhere new.
 - **Turn activity.** While a turn is in flight the tools row shows its state,

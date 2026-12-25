@@ -10,13 +10,37 @@
 
 use tracing::warn;
 
+use super::config::AskKind;
+use super::{AskOrigin, Origin};
 use crate::assistants::AssistantHome;
 use crate::channels::accounts::ConfigAccountBinding;
+use crate::plan::check_account::allowed;
 
-/// The passage for `home`; empty when it names no email account.
+/// Whether a turn may propose a routine check.
 ///
-/// What: only the accounts a check of this home could read are named, the main
-/// account alone when there is one (`plan::check_account`). Unreadable
+/// Why: a scheduled turn, an event turn and a code-made digest or brief also
+/// read text of other people, and nobody asked for a check there.
+/// What: a plain ask from the terminal or a chat, in no thread or in the
+/// owner's own or a branched one; everything else, unknown origins included,
+/// is no.
+/// Test: `tests::only_a_turn_a_person_asked_for_offers_a_check`.
+pub(super) fn may_propose(
+    origin: Option<AskOrigin>,
+    thread: Option<Origin>,
+    kind: AskKind,
+) -> bool {
+    kind == AskKind::Ask
+        && matches!(
+            origin,
+            Some(AskOrigin::Cli | AskOrigin::Chat | AskOrigin::ChatOwner)
+        )
+        && matches!(thread, None | Some(Origin::Owner | Origin::Branch))
+}
+
+/// The passage for `home`; empty when no account of it may be checked.
+///
+/// What: only the accounts [`allowed`] accepts are named, so the main account
+/// alone when there is one, and never another assistant's. Unreadable
 /// settings give no passage, so no account is guessed.
 /// Test: `tests::the_passage_names_only_an_account_a_check_may_read`.
 pub(super) fn check_passage(home: &AssistantHome) -> String {
@@ -34,7 +58,7 @@ pub(super) fn check_passage(home: &AssistantHome) -> String {
     let names: Vec<String> = accounts
         .iter()
         .map(|a| a.trim())
-        .filter(|a| !a.is_empty())
+        .filter(|a| allowed(home, a).is_ok())
         .map(|a| serde_json::Value::from(a).to_string())
         .collect();
     let Some(first) = names.first() else {
@@ -59,16 +83,25 @@ pub(super) fn check_passage(home: &AssistantHome) -> String {
 #[cfg(test)]
 mod tests {
     use super::check_passage;
+    use crate::ask::config::AskKind;
+    use crate::ask::{AskOrigin, Origin};
     use crate::assistants::{AssistantHome, AssistantInstanceId};
 
-    /// #12800: the main account hides the list, as the store's rule does; no
-    /// account and unreadable settings offer no check.
+    /// #12800: the main account hides the list, as the store's rule does; the
+    /// main account of another home is never named; no account and unreadable
+    /// settings offer no check.
     #[test]
     fn the_passage_names_only_an_account_a_check_may_read() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let id = AssistantInstanceId::new("demo-a").expect("id");
         let home = AssistantHome::under(tmp.path().join("trusty-agents"), id);
         home.ensure().expect("ensure");
+        let id = AssistantInstanceId::new("demo-b").expect("id");
+        let other = AssistantHome::under(tmp.path().join("trusty-agents"), id);
+        other.ensure().expect("ensure");
+        std::fs::write(other.instructions_path(), "You help.\n").expect("instructions");
+        let config = "id = \"demo-b\"\n[gworkspace]\naccount = \"theirs\"\n";
+        std::fs::write(other.config_path(), config).expect("config");
         for (config, named, hidden) in [
             (
                 "id = \"demo-a\"\n[gworkspace]\naccount = \"work\"\naccounts = [\"other\"]\n",
@@ -76,9 +109,9 @@ mod tests {
                 Some("other"),
             ),
             (
-                "id = \"demo-a\"\n[gworkspace]\naccounts = [\"one\", \"two\"]\n",
+                "id = \"demo-a\"\n[gworkspace]\naccounts = [\"one\", \"theirs\", \"two\"]\n",
                 Some("one of: \"one\", \"two\"."),
-                None,
+                Some("theirs"),
             ),
             ("id = \"demo-a\"\n", None, None),
             ("not toml [", None, None),
@@ -99,20 +132,43 @@ mod tests {
         }
     }
 
-    /// The passage is in the prompt of an owner's turn, after the block it extends.
+    /// #12800: a person's ask gets the passage, after the block it extends. An
+    /// event, a scheduled run, a digest and an unknown origin do not.
     #[test]
-    fn the_prompt_of_a_home_with_an_account_offers_a_check() {
+    fn only_a_turn_a_person_asked_for_offers_a_check() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let id = AssistantInstanceId::new("demo-a").expect("id");
         let home = AssistantHome::under(tmp.path().join("trusty-agents"), id);
         home.ensure().expect("ensure");
         let config = "id = \"demo-a\"\n[gworkspace]\naccount = \"work\"\n";
         std::fs::write(home.config_path(), config).expect("config");
-        let prompt = crate::ask::prompt::prompt_offering(&home, "Help.", |_| true);
-        let block = prompt.find("info string is `schedule`").expect("block");
-        let check = prompt
-            .find("\"account\": \"work\"")
-            .expect("the check part");
-        assert!(block < check, "{prompt}");
+        let prompt = |origin, thread, kind| {
+            crate::ask::prompt::turn_prompt_for(&home, "Help.", origin, thread, kind, &[])
+        };
+        let part = "\"account\": \"work\"";
+        for (origin, thread) in [
+            (AskOrigin::Cli, None),
+            (AskOrigin::Chat, Some(Origin::Owner)),
+            (AskOrigin::ChatOwner, Some(Origin::Branch)),
+        ] {
+            let text = prompt(Some(origin), thread, AskKind::Ask);
+            let block = text.find("info string is `schedule`").expect("block");
+            let check = text.find(part).expect("the check part");
+            assert!(block < check, "{text}");
+        }
+        for (origin, thread, kind) in [
+            (Some(AskOrigin::Plan), Some(Origin::Task), AskKind::Ask),
+            (Some(AskOrigin::Event), Some(Origin::Event), AskKind::Ask),
+            (Some(AskOrigin::HandoffFinished), None, AskKind::Ask),
+            (Some(AskOrigin::Check), None, AskKind::Ask),
+            (Some(AskOrigin::Cli), Some(Origin::Event), AskKind::Ask),
+            (Some(AskOrigin::Cli), Some(Origin::Task), AskKind::Ask),
+            (Some(AskOrigin::ChatOwner), None, AskKind::Digest),
+            (Some(AskOrigin::Unknown), None, AskKind::Ask),
+            (None, None, AskKind::Ask),
+        ] {
+            let text = prompt(origin, thread, kind);
+            assert!(!text.contains(part), "{origin:?} {thread:?} {kind:?}");
+        }
     }
 }

@@ -235,7 +235,7 @@ def scheduled_turns(backend: Optional[ConsoleBackend], aid: str, tid: str) -> li
     What: mock mode is empty. One plan read (``plans_state``) gives the ids of the
     plans whose ``origin_thread`` is ``tid``; with any, one console turns read keeps
     the turns with ``origin`` ``scheduled`` whose ``plan`` is one of them, as
-    ``{at, answer, plan}``. Any console failure is an empty list (fail closed, no
+    ``{at, answer, plan}``, plus ``check`` for a routine check (#12800). Any console failure is an empty list (fail closed, no
     error). Nothing is written to the thread store.
     Test: ``test_scheduled_thread.ScheduledTurnsTests``.
     """
@@ -247,7 +247,7 @@ def scheduled_turns(backend: Optional[ConsoleBackend], aid: str, tid: str) -> li
         turns = backend.turns(limit=SCHEDULED_TURNS, instance=aid) if mine else []
     except (BackendError, OSError, ValueError):
         return []
-    return [{"at": t["at"], "answer": t["answer"], "plan": t["plan"]} for t in turns
+    return [{"at": t["at"], "answer": t["answer"], "plan": t["plan"], **({"check": t["check"]} if "check" in t else {})} for t in turns
             if t.get("origin") == "scheduled" and t.get("plan") in mine]
 
 

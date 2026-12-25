@@ -1923,12 +1923,15 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   }
   // See #13112: a finished run of a plan this thread's card made, as the server read it from the console
   // (thread_routes.py). Shown with its label and run time, never stored, never a card, a branch or a clip.
+  // #12800: a routine check says so, by name, and says when it failed; as App.svelte does.
+  const scheduledLabel = (s) => (isObj(s.check)
+    ? (s.check.failed === true ? "Routine check failed · " : "Routine check · ") + String(s.check.title) : "Sent by scheduled task");
   function renderScheduled(aid, s) {
     if (!isObj(s) || typeof s.at !== "string" || typeof s.answer !== "string") return;
     const v = view(aid);
     daySep(v.thread, s.at);
     const { ev, bubble } = addEvent(v.thread, "assistant scheduled", v.info ? v.info.name : aid, "", s.at);
-    const label = el("div", "sched-sent"); label.textContent = "Sent by scheduled task · " + clock(s.at);
+    const label = el("div", "sched-sent"); label.textContent = scheduledLabel(s) + " · " + clock(s.at);
     ev.replaceChildren(label, bubble, ev.extra, ev.actions);
     renderReply(bubble, s.answer);
     addCopyButton(aid, ev, bubble);

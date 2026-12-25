@@ -300,6 +300,16 @@ class ScheduleCardPageTests(unittest.TestCase):
         self.assertEqual(got["history"][2], {"card": False, "note": None})  # a scheduled run never proposes a plan
         self.assertEqual(got["posts"], [])
 
+    # See #12800: a routine check's result and failure are named as such; an ordinary run keeps its label.
+    def test_a_routine_check_run_is_labelled_as_a_check(self) -> None:
+        at = "2027-01-05T08:00:00Z"
+        runs = [{"at": at, "answer": "2 new", "plan": "p1", "check": {"title": "New post", "failed": False}},
+                {"at": at, "answer": "This check failed: x", "plan": "p1", "check": {"title": "New post", "failed": True}},
+                {"at": at, "answer": "report", "plan": "p2"}]
+        labels = [label for label, _ in run([], scheduled=runs)["order"]]
+        self.assertEqual([label.rsplit(" · ", 1)[0] for label in labels],
+                         ["Routine check · New post", "Routine check failed · New post", "Sent by scheduled task"])
+
     def test_a_multi_day_or_broken_block_shows_a_note_and_no_card(self) -> None:
         multi = answer({"instruction": "Check mail every weekday", "rule": {"kind": "daily", "at": "08:00"}})
         got = run([{"reply": multi}, {"reply": answer('{"instruction": ')}])

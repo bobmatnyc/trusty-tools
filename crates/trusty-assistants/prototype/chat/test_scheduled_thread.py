@@ -76,6 +76,11 @@ class ScheduledTurnsTests(unittest.TestCase):
         self.assertEqual(got, [{"at": "2027-01-05T08:00:00+00:00", "answer": "mine", "plan": "a1"}])
         self.assertEqual(self.console.calls, ["plans", "turns"])
 
+    def test_a_routine_check_keeps_its_name_and_failure(self) -> None:  # #12800
+        check = {"title": "New post", "failed": True}
+        self.console.turn_list = [{**run("a1", "This check failed: x"), "check": check}]
+        self.assertEqual(drawer_routes.scheduled_turns(self.console, "uat", TID)[0]["check"], check)
+
     def test_another_threads_plan_shows_only_there(self) -> None:
         got = drawer_routes.scheduled_turns(self.console, "uat", OTHER)
         self.assertEqual([t["answer"] for t in got], ["another thread's"])
