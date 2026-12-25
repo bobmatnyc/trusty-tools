@@ -2099,7 +2099,7 @@ async fn prompt_context_logs_recall_query_shape() {
         "<task-notification>\n\
          <task-id>a23c46a0439fa7881</task-id>\n\
          <tool-use-id>toolu_01PvoC76SpHX65DVbJi7sPes</tool-use-id>\n\
-         <output-file>/private/tmp/claude-502/-Users-masa-projects/tasks/a23.output</output-file>\n\
+         <output-file>/private/tmp/claude-502/-work-example-projects/tasks/a23.output</output-file>\n\
          <status>completed</status>\n\
          <summary>Agent \"rust integration\" finished</summary>\n\
          <result>{long_result}</result>\n\
