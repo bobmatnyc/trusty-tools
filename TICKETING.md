@@ -85,7 +85,7 @@ Live titles, as of generation:
   `Backlog · embedderd`, `Backlog · installer`, `Backlog · mcp`,
   `Backlog · memory (triaged)`, `Backlog · mpm/core`, `Backlog · search`,
   `Backlog · tc-services`.
-- Version milestones: `trusty-mpm 2.0.0`, `trusty-mpm 2.1.0`,
+- Version milestones: `trusty-mpm 2.0.0`,
   `trusty-mpm 2.1.0 · cleanup`, `trusty-mpm 2.2.0`, `trusty-mpm 2.3.0`,
   `trusty-mpm 2.4.0`.
 - Epic milestones: `Issue management` (#94) — issue-management work and its
@@ -122,7 +122,7 @@ milestone, so a workstream parked there evicts the real slot.
 
 ## Release milestones (odd = bugfix, even = feature)
 
-**trusty-mpm minor versions:** odd minors carry bug fixes and even minors carry features. 2.1.0 and 2.3.0 are bug-fix releases; 2.2.0 (compression) and 2.4.0 are feature releases. The rule covers the minor versions of trusty-mpm only: it does not govern patch numbers or the release lines of other crates. The patch-number rules below stay as they are.
+**trusty-mpm minor versions:** odd minors carry bug fixes and even minors carry features. 2.3.0 is a bug-fix release; 2.2.0 (compression) and 2.4.0 are feature releases. The number 2.1.0 is skipped. The rule covers the minor versions of trusty-mpm only: it does not govern patch numbers or the release lines of other crates. The patch-number rules below stay as they are.
 
 Each crate maintains two types of patch-release milestones (owner convention 2026-09-24):
 
