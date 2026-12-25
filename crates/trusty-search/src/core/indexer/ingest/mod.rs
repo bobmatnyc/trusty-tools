@@ -310,7 +310,10 @@ impl CodeIndexer {
 
         let bm25_text = Self::bm25_doc_text(&chunk);
         let _fence = self.rehydrate_write_fence().await; // #10209
-        self.bm25.write().await.upsert_document(&id, &bm25_text);
+                                                         // #14194: Tantivy learns of a chunk from redb only.
+        if self.lexical.is_none() {
+            self.bm25.write().await.upsert_document(&id, &bm25_text);
+        }
 
         self.chunks.write().await.insert(id, chunk);
         Ok(())

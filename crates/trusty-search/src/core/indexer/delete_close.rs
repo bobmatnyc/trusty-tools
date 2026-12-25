@@ -70,6 +70,9 @@ impl CodeIndexer {
     /// Test: `delete_releases_the_corpus_and_vector_files_while_a_clone_survives`.
     pub(crate) fn detach_for_delete(&mut self) -> DetachedFiles {
         self.deleted = true;
+        if let Some(lane) = &self.lexical {
+            lane.discard(); // #14194
+        }
         DetachedFiles {
             corpus: self.corpus.take(),
             store: self.store.clone(),
@@ -87,6 +90,7 @@ impl CodeIndexer {
     pub(crate) fn reattach_after_abandoned_delete(&mut self, corpus: Option<Arc<CorpusStore>>) {
         self.corpus = corpus;
         self.deleted = false;
+        self.attach_lexical(); // #14194
     }
 
     /// Whether a delete has started closing this indexer's files. #8664: read

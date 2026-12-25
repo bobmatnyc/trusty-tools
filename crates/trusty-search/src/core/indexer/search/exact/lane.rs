@@ -47,6 +47,9 @@ impl CodeIndexer {
         if terms.is_empty() {
             return None;
         }
+        if let Some(lane) = &self.lexical {
+            return Self::lexical_containing_all(lane, &lit.text).await; // #14194
+        }
         // #10193: the query's short rehydrate wait; a cold index scans instead.
         if !self.await_corpus_for_query().await {
             return None;
