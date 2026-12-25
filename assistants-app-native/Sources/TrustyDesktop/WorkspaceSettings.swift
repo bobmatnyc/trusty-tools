@@ -45,7 +45,7 @@ struct WorkspaceSettings: View {
     @State private var chosenAssistant: String?
     private var activeAssistant: String? {
         #if os(macOS)
-        // #14212: an assistant without a thread has no selection, but the gear names it.
+        // #14212: an assistant without a thread has no selection but is still the active one.
         chosenAssistant ?? store.activeAssistant ?? service?.default
         #else
         chosenAssistant ?? store.selection?.assistant ?? service?.default
@@ -73,7 +73,7 @@ struct WorkspaceSettings: View {
             WorkspaceHeader(title: "Account settings", close: { leave(locking: false) }) { EmptyView() }
             Divider()
             Form {
-                ProfileSettings(api: store.api, dirty: $dirtyProfile, busy: $profileBusy)
+                ProfileSettings(api: store.api, dirty: $dirtyProfile, busy: $profileBusy) { store.userName = $0 }
                 #if os(macOS)
                 Section {
                     Button("Usage costs") { showingUsage = true }
@@ -154,6 +154,7 @@ private struct ProfileSettings: View {
     let api: ChatAPI
     @Binding var dirty: Bool
     @Binding var busy: Bool
+    let named: (String) -> Void
     @State private var original: TAProfile?
     @State private var fields: [TAProfile.Field: String] = [:]
     @State private var problem: String?
@@ -216,6 +217,7 @@ private struct ProfileSettings: View {
 
     private func replace(with result: TAProfile) {
         original = result
+        named(result.name)
         fields = result.fields
         dirty = false
         problem = nil

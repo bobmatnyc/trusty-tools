@@ -70,8 +70,7 @@ struct DesktopView: View {
                 .help("New thread").disabled(store.creating || store.activeAssistant == nil)
             }
             ToolbarItem(placement: .primaryAction) {
-                SettingsGear(avatar: AssistantAvatar(name: store.activeAssistant, loaded: store.loaded,
-                                                     failed: store.directoryError != nil), open: openSettings)
+                SettingsGear(avatar: store.userAvatar, open: openSettings)
             }
             ToolbarItem(placement: .navigation) {
                 Button {
@@ -86,6 +85,7 @@ struct DesktopView: View {
                 .keyboardShortcut("s", modifiers: [.control, .command])
             }
         }
+        .task(id: store.directoryError == nil) { await store.loadUserName() } // runs again after a reconnect
         .focusedSceneValue(\.openTrustySettings, openSettings)
         .onChange(of: handsFree) { _, enabled in
             wakeOnly = enabled

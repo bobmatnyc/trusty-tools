@@ -146,6 +146,8 @@ final class ChatStore {
     var busy: Set<ThreadKey> = []
     var errors: [ThreadKey: String] = [:]
     var directoryError: String?
+    /// From the last profile the service returned; the Mac toolbar shows its initials (#14212).
+    var userName: String?
     var creating = false
     var loaded = false
 

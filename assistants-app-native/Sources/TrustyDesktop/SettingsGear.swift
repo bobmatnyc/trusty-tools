@@ -1,47 +1,37 @@
 #if os(macOS)
 import SwiftUI
 
-/// What the avatar beside the gear shows. The service has no assistant pictures, so a
-/// known assistant shows initials; every other state has its own symbol and spoken label.
-enum AssistantAvatar: Equatable {
-    case assistant(String), loading, failed, unselected
+/// The signed-in user beside the gear. Without a known name it is a neutral person symbol.
+struct UserAvatar: Equatable {
+    let name: String
 
-    init(name: String?, loaded: Bool, failed: Bool) {
-        if let name { self = .assistant(name) }
-        else if failed { self = .failed }
-        else { self = loaded ? .unselected : .loading }
-    }
+    init(name: String?) { self.name = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    /// "izzie" is I and "cto-assistant" is CA. Empty when the name has no letter or digit.
+    /// "River M. Stone" is RS and "lee" is L. Empty when the name is unknown.
     var initials: String {
-        guard case .assistant(let name) = self else { return "" }
-        let words = name.split { !$0.isLetter && !$0.isNumber }
-        return String(words.prefix(2).compactMap(\.first)).uppercased()
+        let words = name.split(whereSeparator: \.isWhitespace)
+        let ends = words.count > 1 ? [words[0], words[words.count - 1]] : Array(words)
+        return String(ends.compactMap(\.first)).uppercased()
     }
 
-    /// Shown when there are no initials.
-    var symbol: String {
-        switch self {
-        case .assistant: "person.fill"
-        case .loading: "ellipsis"
-        case .failed: "exclamationmark"
-        case .unselected: "person.slash"
-        }
-    }
+    var label: String { name.isEmpty ? "Account" : "Signed in as " + name }
+}
 
-    var label: String {
-        switch self {
-        case .assistant(let name): "Assistant: " + name
-        case .loading: "Loading assistants"
-        case .failed: "Couldn’t load assistants"
-        case .unselected: "No assistant selected"
-        }
+extension ChatStore {
+    /// A lock discards the store, so the name never outlives its session.
+    var userAvatar: UserAvatar { UserAvatar(name: directoryError == nil ? userName : nil) }
+
+    /// Asks for the profile only while the name is unknown; the account page reports later changes.
+    func loadUserName() async {
+        guard userName == nil, directoryError == nil, let profile = try? await api.readProfile(),
+              !Task.isCancelled else { return }
+        userName = profile.name
     }
 }
 
-/// #14212: the avatar shows whose settings open; the gear is the one button that opens them.
+/// #14212: the avatar only shows who is signed in; the gear is the one button that opens settings.
 struct SettingsGear: View {
-    let avatar: AssistantAvatar
+    let avatar: UserAvatar
     let open: () -> Void
 
     var body: some View {
@@ -49,7 +39,7 @@ struct SettingsGear: View {
             ZStack {
                 Circle().fill(Foundry.accent)
                 if avatar.initials.isEmpty {
-                    Image(systemName: avatar.symbol).font(.system(size: 12, weight: .semibold))
+                    Image(systemName: "person.fill").font(.system(size: 12, weight: .semibold))
                 } else {
                     Text(avatar.initials).font(.system(size: 11, weight: .semibold)).lineLimit(1)
                 }

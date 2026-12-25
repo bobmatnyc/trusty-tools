@@ -10,12 +10,43 @@ private final class SilentTransport: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
-/// #14212: every Mac setting is behind the one gear beside the assistant's avatar.
+/// Serves the profile, or refuses it when no name is set, and counts the signed requests.
+private final class ProfileTransport: URLProtocol, @unchecked Sendable {
+    final class Server: @unchecked Sendable {
+        private let lock = NSLock()
+        private var name: String?
+        private var count = 0
+        var requests: Int { lock.withLock { count } }
+        func reset(name: String?) { lock.withLock { self.name = name; count = 0 } }
+        func answer() -> String? { lock.withLock { count += 1; return name } }
+    }
+    static let server = Server()
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        guard let url = request.url, url.path == "/api/console/assistants/settings/profile",
+              request.value(forHTTPHeaderField: "X-TA-Signature") != nil, let name = Self.server.answer(),
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(#"{"name":"\#(name)","created_at":"2026-01-01"}"#.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+/// #14212: every Mac setting is behind the one gear beside the user's avatar.
 @MainActor final class SettingsGearTests: XCTestCase {
     /// One row per way into a setting: the code that opens it and every file that may hold it.
     /// These read the sources, so they show that an entry exists once, not that a click works.
     private static let entries: [(setting: String, code: String, files: [String])] = [
         ("gear", "SettingsGear(avatar:", ["TrustyDesktop.swift"]),
+        ("the gear is the only button", "Button(action: open)", ["SettingsGear.swift"]),
+        ("avatar loads the name", "store.loadUserName()", ["TrustyDesktop.swift"]),
+        ("selected assistant in the toolbar", "Text(store.activeAssistant ?? \"Choose assistant\")", ["TrustyDesktop.swift"]),
         ("gear opens settings", "open: openSettings)", ["TrustyDesktop.swift"]),
         ("⌘, opens the same place", ".focusedSceneValue(\\.openTrustySettings, openSettings)", ["TrustyDesktop.swift"]),
         ("account page", "showAccount = true", ["AssetsWorkspace.swift"]),
@@ -56,34 +87,55 @@ private final class SilentTransport: URLProtocol, @unchecked Sendable {
         XCTAssertEqual(AssistantSection.available, [.instructions, .channels, .connectors, .hooks, .skills, .memory])
     }
 
-    func testAvatarFollowsTheAssistantAndNamesEveryState() {
-        let session = Self.session()
+    func testUserInitialsAndLabels() {
+        for (name, initials, label) in [("River M. Stone", "RS", "Signed in as River M. Stone"),
+                                        (" lee ", "L", "Signed in as lee"), ("  ", "", "Account")] {
+            XCTAssertEqual(UserAvatar(name: name).initials, initials)
+            XCTAssertEqual(UserAvatar(name: name).label, label)
+        }
+        XCTAssertEqual(UserAvatar(name: nil), UserAvatar(name: ""))
+    }
+
+    func testUserNameLoadsOnceAndIgnoresTheAssistant() async {
+        let session = Self.session(ProfileTransport.self)
         defer { session.close() }
         let store = ChatStore(api: .init(session: session))
-        func avatar() -> AssistantAvatar {
-            AssistantAvatar(name: store.activeAssistant, loaded: store.loaded, failed: store.directoryError != nil)
-        }
-        XCTAssertEqual(avatar(), .loading)
-        store.loaded = true
-        XCTAssertEqual(avatar(), .unselected)
-        store.directoryError = "offline"
-        XCTAssertEqual(avatar(), .failed)
-        // Cached assistants stay usable while a refresh fails.
         store.assistants = ["izzie", "cto-assistant"]
         store.chooseAssistant("izzie")
-        XCTAssertEqual(avatar(), .assistant("izzie"))
-        XCTAssertEqual(avatar().initials, "I")
+        ProfileTransport.server.reset(name: nil)
+        await store.loadUserName()
+        XCTAssertEqual(store.userAvatar.label, "Account", "a refused profile")
+        ProfileTransport.server.reset(name: "River Stone")
+        store.directoryError = "offline"
+        await store.loadUserName()
+        XCTAssertEqual(ProfileTransport.server.requests, 0, "offline")
+        store.directoryError = nil
+        await store.loadUserName()
+        XCTAssertEqual(store.userAvatar.initials, "RS")
         store.chooseAssistant("cto-assistant")
-        XCTAssertEqual(avatar().initials, "CA")
-        XCTAssertEqual(avatar().label, "Assistant: cto-assistant")
+        await store.loadUserName()
+        XCTAssertEqual(store.userAvatar.initials, "RS")
+        XCTAssertEqual(ProfileTransport.server.requests, 1)
+        store.directoryError = "offline"
+        XCTAssertEqual(store.userAvatar.label, "Account")
+        store.directoryError = nil
+        store.userName = "Ada Lark" // what the account page reports after a save
+        XCTAssertEqual(store.userAvatar.initials, "AL")
+        XCTAssertEqual(ChatStore(api: .init(session: session)).userAvatar.label, "Account", "after a lock")
+    }
 
-        let states: [AssistantAvatar] = [.assistant("--"), .loading, .failed, .unselected]
-        XCTAssertEqual(Set(states.map(\.label)).count, states.count)
-        XCTAssertEqual(Set(states.map(\.symbol)).count, states.count)
-        for state in states {
-            XCTAssertEqual(state.initials, "")
-            XCTAssertNotNil(NSImage(systemSymbolName: state.symbol, accessibilityDescription: nil), state.symbol)
+    func testAccountPageGivesTheProfileNameToTheAvatar() async throws {
+        _ = NSApplication.shared
+        let session = Self.session(ProfileTransport.self)
+        defer { session.close() }
+        ProfileTransport.server.reset(name: "River Stone")
+        let store = ChatStore(api: .init(session: session))
+        store.userName = "Old Name"
+        try await render(WorkspaceSettings(store: store, close: {}), size: CGSize(width: 770, height: 570),
+                         name: "account-profile") {
+            for _ in 0..<100 where store.userName == "Old Name" { try await Task.sleep(for: .milliseconds(20)) }
         }
+        XCTAssertEqual(store.userAvatar.initials, "RS")
     }
 
     func testScopeAndTextSizeLabels() {
@@ -100,7 +152,7 @@ private final class SilentTransport: URLProtocol, @unchecked Sendable {
         let store = ChatStore(api: .init(session: session))
         store.assistants = ["izzie", "cto-assistant"]
         store.chooseAssistant("izzie")
-        let states: [AssistantAvatar] = [.assistant("izzie"), .assistant("cto-assistant"), .loading, .failed, .unselected]
+        let states = [UserAvatar(name: "River Stone"), UserAvatar(name: "lee"), UserAvatar(name: nil)]
         for state in states {
             let size = NSHostingView(rootView: SettingsGear(avatar: state, open: {})).fittingSize
             XCTAssertEqual(size, CGSize(width: 62, height: 28), state.label)
@@ -109,21 +161,22 @@ private final class SilentTransport: URLProtocol, @unchecked Sendable {
         for scheme in [ColorScheme.light, .dark] {
             let suffix = scheme == .light ? "light" : "dark"
             try await render(gears.background(Foundry.canvas).environment(\.colorScheme, scheme),
-                             size: CGSize(width: 100, height: 230), name: "gear-" + suffix)
+                             size: CGSize(width: 100, height: 140), name: "gear-" + suffix)
             try await render(WorkspaceSettings(store: store, close: {}).environment(\.colorScheme, scheme),
                              size: CGSize(width: 770, height: 570), name: "account-" + suffix)
         }
     }
 
-    private static func session() -> NativeSession {
+    private static func session(_ transport: URLProtocol.Type = SilentTransport.self) -> NativeSession {
         let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [SilentTransport.self]
+        config.protocolClasses = [transport]
         return NativeSession(port: 1, signer: .init(), challenge: "preview", process: Process(),
                              input: Pipe().fileHandleForWriting, configuration: config)
     }
 
     /// Writes `<name>.png` into the folder `TA_GEAR_PREVIEW` names, when it is set.
-    private func render(_ view: some View, size: CGSize, name: String) async throws {
+    private func render(_ view: some View, size: CGSize, name: String,
+                        until ready: () async throws -> Void = {}) async throws {
         let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
         let window = NSWindow(contentRect: CGRect(origin: .zero, size: size),
                               styleMask: [.borderless], backing: .buffered, defer: false)
@@ -133,6 +186,7 @@ private final class SilentTransport: URLProtocol, @unchecked Sendable {
         window.orderBack(nil)
         defer { window.orderOut(nil); window.contentView = nil }
         try await Task.sleep(for: .milliseconds(180))
+        try await ready()
         host.layoutSubtreeIfNeeded()
         XCTAssertEqual(host.bounds.size, size)
         XCTAssertLessThanOrEqual(host.fittingSize.width, size.width)
