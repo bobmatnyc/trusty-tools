@@ -340,7 +340,7 @@ pub(crate) async fn reconcile_with_policy(
     // has not populated it yet, so the FIRST overflow after a daemon restart is
     // already cheap rather than only the second.
     let hashes = crate::service::reindex::hash::hashes_for(index_id);
-    warm_hashes_from_corpus(indexer, &hashes).await;
+    warm_hashes_from_corpus(index_id, indexer, &hashes).await;
 
     // #3049: the reconcile is a writer, so it takes this index's teardown-lock
     // read side for the whole pass, exactly as `handle_modified` does.
@@ -444,18 +444,25 @@ pub(crate) async fn reconcile_with_policy(
             for (key, rel) in recorded {
                 committed.push((key, idx.file_chunk_ids(&rel).await.map_err(index_err)?));
             }
+            // #6570: recorded only after the batch committed, so a failed batch
+            // cannot leave a hash claiming content the index does not hold.
+            // #13888: and before `idx` is released, so a rollback that discards
+            // the batch runs later and clears these hashes too.
+            for (key, fingerprint) in fingerprints {
+                hashes.insert(key, fingerprint);
+            }
             (added, committed)
         };
+        #[cfg(test)]
+        {
+            use crate::service::reindex::detach_hook;
+            detach_hook::at(&index_id.0, detach_hook::Window::RescanCommit).await;
+        }
 
         stats.files_reindexed += payload.len();
         stats.chunks_indexed += added;
         for (key, ids) in committed {
             indexed_files.record(key, ids).await;
-        }
-        // #6570: recorded only after the batch committed, so a failed batch
-        // cannot leave a hash claiming content the index does not hold.
-        for (key, fingerprint) in fingerprints {
-            hashes.insert(key, fingerprint);
         }
     }
 
@@ -513,28 +520,39 @@ pub(crate) async fn reconcile_with_policy(
 /// and is correct — the cache is an optimisation whose miss penalty is the old
 /// behaviour.
 ///
-/// Test: `rescan_reconcile_warms_the_hash_cache_from_the_corpus`.
+/// Test: `rescan_reconcile_warms_the_hash_cache_from_the_corpus`,
+/// `a_rollback_while_a_rescan_warms_the_cache_leaves_no_stale_hash`.
 async fn warm_hashes_from_corpus(
+    index_id: &IndexId,
     indexer: &Arc<RwLock<CodeIndexer>>,
     hashes: &dashmap::DashMap<PathBuf, String>,
 ) {
     if !hashes.is_empty() {
         return;
     }
-    let Some(corpus) = indexer.read().await.corpus_store() else {
+    // #13888: held until the hashes are in the cache, so a rollback cannot
+    // discard this corpus between the load and the inserts.
+    let idx = indexer.read().await;
+    let Some(corpus) = idx.corpus_store() else {
         return;
     };
-    match tokio::task::spawn_blocking(move || corpus.load_file_hashes()).await {
+    let loaded = tokio::task::spawn_blocking(move || corpus.load_file_hashes()).await;
+    #[cfg(test)]
+    {
+        use crate::service::reindex::detach_hook;
+        detach_hook::at(&index_id.0, detach_hook::Window::RescanWarm).await;
+    }
+    match loaded {
         Ok(Ok(entries)) => {
             for (path, hash) in entries {
                 hashes.insert(PathBuf::from(path), hash);
             }
         }
         Ok(Err(err)) => {
-            tracing::debug!(%err, "rescan reconcile: no persisted file hashes to warm from");
+            tracing::debug!(index_id = %index_id, %err, "rescan reconcile: no persisted file hashes to warm from");
         }
         Err(err) => {
-            tracing::debug!(%err, "rescan reconcile: file-hash warm task did not complete");
+            tracing::debug!(index_id = %index_id, %err, "rescan reconcile: file-hash warm task did not complete");
         }
     }
 }
