@@ -413,9 +413,7 @@ struct PhoneMessage: View {
     var body: some View {
         if message.fromUser {
             VStack(alignment: .trailing, spacing: 4) {
-                ForEach(Array(message.attachmentNames.enumerated()), id: \.offset) { _, name in
-                    Label(name, systemImage: "paperclip").font(.caption)
-                }
+                AttachmentMarks(names: message.attachmentNames)
                 Text(message.text).textSelection(.enabled).font(.body).lineSpacing(2)
             }
                 .padding(.horizontal, 16).padding(.vertical, 12)
@@ -424,7 +422,7 @@ struct PhoneMessage: View {
                 .contextMenu { if let time = message.submissionLabel { Text(time) } }
                 .accessibilityHint(message.submissionLabel ?? "")
                 .padding(.leading, 30).frame(maxWidth: .infinity, alignment: .trailing)
-                .accessibilityLabel((["You: " + message.text] + message.attachmentNames).joined(separator: ", "))
+                .accessibilityLabel((["You: " + message.text] + message.attachmentNames.map { AttachmentKind.label(name: $0) }).joined(separator: ", "))
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 if message.replyTurnID != nil, !streaming { ReplyWork(message: message) }

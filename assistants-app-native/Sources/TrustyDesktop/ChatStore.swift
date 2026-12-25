@@ -130,13 +130,7 @@ final class ChatStore {
             return
         }
         if let invalid = files.first(where: { $0.data.isEmpty || $0.data.count > DraftAttachment.maxBytes }) {
-            errors[key] = invalid.name + " must be nonempty and no larger than 5 MB."
-            return
-        }
-        if let invalid = files.first(where: { $0.name.isEmpty || $0.name.utf8.count > 255 ||
-            $0.name.contains("/") || $0.name.contains("\\") ||
-            $0.name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) }) {
-            errors[key] = "Choose a shorter filename without path separators or control characters for " + invalid.name
+            errors[key] = invalid.label + " must be nonempty and no larger than 5 MB."
             return
         }
         attachments[key, default: []].append(contentsOf: files)

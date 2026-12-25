@@ -5,15 +5,7 @@ import ImageIO
 private let trustyAttachmentType = UTType(exportedAs: LocalIdentifiers.app("attachment"), conformingTo: .data)
 
 private extension NSItemProvider {
-    var attachmentType: UTType? {
-        let types = registeredTypeIdentifiers.compactMap { UTType($0) }
-        if registeredTypeIdentifiers.contains(trustyAttachmentType.identifier) { return trustyAttachmentType }
-        if types.contains(.fileURL) { return .fileURL }
-        return types.first { type in
-            type.conforms(to: .data) && (!type.conforms(to: .text) || suggestedName != nil) && !type.conforms(to: .url)
-                && type.preferredFilenameExtension != nil
-        }
-    }
+    var attachmentType: String? { PhoneAttachmentImport.identifier(in: registeredTypeIdentifiers, named: suggestedName != nil) }
 }
 
 struct PhoneDraftEditor: UIViewRepresentable {
@@ -41,7 +33,8 @@ struct PhoneDraftEditor: UIViewRepresentable {
         @objc private func escapePressed() { escape?() }
         override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
             if action == #selector(paste(_:)), UIPasteboard.general.hasImages || UIPasteboard.general.hasURLs ||
-                UIPasteboard.general.contains(pasteboardTypes: [trustyAttachmentType.identifier, UTType.pdf.identifier]) {
+                UIPasteboard.general.contains(pasteboardTypes: [trustyAttachmentType.identifier, UTType.pdf.identifier]) ||
+                PhoneAttachmentImport.identifier(in: UIPasteboard.general.types, named: false) != nil {
                 return true
             }
             return super.canPerformAction(action, withSender: sender)
@@ -112,15 +105,28 @@ struct PhoneDraftEditor: UIViewRepresentable {
 }
 
 enum PhoneAttachmentImport {
+    /// The type to load from an item, or nil for words and links, which go into the text.
+    /// #14329: a type without a known extension is used when the item offers nothing better.
+    static func identifier(in types: [String], named: Bool) -> String? {
+        for own in [trustyAttachmentType.identifier, UTType.fileURL.identifier] where types.contains(own) { return own }
+        let known = types.compactMap { UTType($0) }
+        if let type = known.first(where: { type in
+            type.conforms(to: .data) && (!type.conforms(to: .text) || named) && !type.conforms(to: .url)
+                && type.preferredFilenameExtension != nil
+        }) { return type.identifier }
+        guard !known.contains(where: { $0.conforms(to: .text) || $0.conforms(to: .url) }) else { return nil }
+        return types.first { UTType($0)?.conforms(to: .data) ?? true }
+    }
+
     static func supports(_ provider: NSItemProvider) -> Bool { provider.attachmentType != nil }
 
     /// The provider's file exists only inside its callback, so it is read there and converted afterwards.
     @MainActor static func load(_ provider: NSItemProvider) async throws -> DraftAttachment {
         guard let type = provider.attachmentType else { throw ChatError("Unsupported clipboard item.") }
-        let suggested = provider.suggestedName
+        let suggested = provider.suggestedName ?? ""
         let raw: RawAttachment = try await withCheckedThrowingContinuation { continuation in
-            if type == .fileURL {
-                provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, error in
+            if type == UTType.fileURL.identifier {
+                provider.loadDataRepresentation(forTypeIdentifier: type) { data, error in
                     continuation.resume(with: Result {
                         if let error { throw error }
                         guard let data, let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL else {
@@ -130,11 +136,11 @@ enum PhoneAttachmentImport {
                     })
                 }
             } else {
-                provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, error in
+                provider.loadFileRepresentation(forTypeIdentifier: type) { url, error in
                     continuation.resume(with: Result {
                         if let error { throw error }
                         guard let url else { throw ChatError("Couldn’t read the attachment.") }
-                        return try RawAttachment(file: url, name: suggested ?? (type.conforms(to: .image) ? "Image" : "Attachment"), type: type)
+                        return try RawAttachment(file: url, name: suggested, type: UTType(type))
                     })
                 }
             }
@@ -153,26 +159,25 @@ struct PhoneAttachmentPreview: View {
     @State private var thumbnail: CGImage?
     var body: some View {
         HStack(spacing: 6) {
+            Group {
             if let thumbnail {
                 Image(decorative: thumbnail, scale: 1).resizable().scaledToFill()
                     .frame(width: 38, height: 38).clipped()
-            } else { Image(systemName: "doc").frame(width: 30) }
-            Text(attachment.name).font(.caption).lineLimit(1).truncationMode(.middle)
-            Button(action: remove) { Image(systemName: "xmark.circle.fill") }
-                .accessibilityLabel("Remove " + attachment.name)
+            } else { Label(attachment.kind.rawValue, systemImage: attachment.kind.symbol).font(.caption).frame(height: 38) }
+            }.accessibilityElement(children: .ignore).accessibilityLabel(attachment.label)
+            Button(action: remove) { Image(systemName: "xmark.circle.fill").frame(width: 32, height: 38).contentShape(.rect) }
+                .accessibilityLabel("Remove " + attachment.label)
         }.padding(6).frame(maxWidth: 195)
         .background(Foundry.raised, in: RoundedRectangle(cornerRadius: 9))
         .contextMenu {
             Button("Copy attachment", systemImage: "doc.on.doc") {
-                let ext = URL(fileURLWithPath: attachment.name).pathExtension
-                let type = UTType(filenameExtension: ext) ?? .data
-                let provider = NSItemProvider(item: attachment.data as NSData, typeIdentifier: type.identifier)
+                let provider = NSItemProvider(item: attachment.data as NSData, typeIdentifier: attachment.contentType.identifier)
                 let bytes = attachment.data
                 provider.registerDataRepresentation(forTypeIdentifier: trustyAttachmentType.identifier, visibility: .ownProcess) { finish in
                     finish(bytes, nil)
                     return nil
                 }
-                provider.suggestedName = attachment.name
+                provider.suggestedName = attachment.uploadName
                 UIPasteboard.general.itemProviders = [provider]
             }
         }

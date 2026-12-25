@@ -15,6 +15,7 @@ targets:
       - Sources/TrustyDesktop/StepTable.swift
       - Sources/TrustyDesktop/ChatAPI.swift
       - Sources/TrustyDesktop/AttachmentImage.swift
+      - Sources/TrustyDesktop/AttachmentMark.swift
       - Sources/TrustyDesktop/AttachmentImports.swift
       - Sources/TrustyDesktop/ConversationCache.swift
       - Sources/TrustyDesktop/LocalIdentifiers.swift
@@ -81,6 +82,7 @@ targets:
       - iPhone/Tests
       - Tests/TrustyDesktopTests/AttachmentImageTests.swift
       - Tests/TrustyDesktopTests/AttachmentImportsTests.swift
+      - Tests/TrustyDesktopTests/AttachmentMarkTests.swift
     dependencies:
       - target: Trusty
     configFiles:

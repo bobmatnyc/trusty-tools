@@ -13,6 +13,8 @@ The paired device can reconnect over cellular or Wi-Fi while the Mac is awake, o
 
 A chosen, pasted or dropped image is made smaller on the device, saved as a JPEG or PNG, and sent without its location, time and camera data. HEIC is converted. The original file is not changed. The message box shows progress and Send waits; the X cancels an item, and so does leaving the conversation. An image that cannot be read, is over 50 MB or is over 64 megapixels is not attached, and a message says why. Other files are sent as they are, up to 5 MB.
 
+A file needs no name. The message box and the sent message show a preview or the kind of file, never its name; VoiceOver reads the name, or the kind, such as “Image attachment”.
+
 ### Voice in the chat composer
 
 Tap the message box to open a larger editor in the centre of the screen. Tap the close button or outside it to return; the text and files stay.

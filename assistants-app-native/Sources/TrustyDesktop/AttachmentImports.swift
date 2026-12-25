@@ -41,14 +41,14 @@ struct RawAttachment: Sendable {
         if Self.picture(name, type) || AttachmentImage.type(of: data) != nil {
             do {
                 let image = try AttachmentImage.converted(data, limit: imageLimit)
-                return DraftAttachment(name: Self.renamed(name, to: image.type), data: image.data)
+                return DraftAttachment(name: Self.renamed(name, to: image.type), data: image.data, type: image.type)
             } catch var problem as AttachmentProblem {
                 problem.name = name
                 throw problem
             }
         }
         guard data.count <= DraftAttachment.maxBytes else { throw Self.oversize(name, image: false) }
-        return DraftAttachment(name: name, data: data)
+        return DraftAttachment(name: name, data: data, type: type)
     }
 
     /// Whether the name or the given type promises an image, so a damaged one is refused and not sent as it is.

@@ -382,10 +382,7 @@ private struct Transcript: View {
                             Text(problem).font(.caption).foregroundStyle(Foundry.secondary)
                         }
                         if message.fromUser {
-                            ForEach(Array(message.attachmentNames.enumerated()), id: \.offset) { _, name in
-                                Label(name, systemImage: "paperclip")
-                                    .font(.caption).foregroundStyle(Foundry.secondary).textSelection(.enabled)
-                            }
+                            AttachmentMarks(names: message.attachmentNames)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: message.fromUser ? .trailing : .leading)

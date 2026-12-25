@@ -32,7 +32,7 @@ enum DesktopAttachmentSource: Sendable {
                 provider.loadFileRepresentation(forTypeIdentifier: format.identifier) { url, error in
                     continuation.resume(with: Result {
                         guard let url else { throw error ?? ChatError("This dropped item could not be read.") }
-                        return try RawAttachment(file: url, name: name, type: format)
+                        return try RawAttachment(file: url, name: name ?? "", type: format)
                     })
                 }
             }
@@ -57,8 +57,8 @@ enum DesktopAttachmentSource: Sendable {
         case .content(let data, let format, let original):
             let name = original.map { ($0 as NSString).lastPathComponent } ?? ""
             // A clipboard TIFF of a screenshot is many times the size of its PNG.
-            return RawAttachment(name: name.isEmpty ? (format.conforms(to: .image) ? "Screenshot" : "Attachment") : name, data: data,
-                                 type: format, imageLimit: format == .tiff ? AttachmentImage.clipboardBytes : AttachmentImage.inputBytes)
+            return RawAttachment(name: name, data: data, type: format,
+                                 imageLimit: format == .tiff ? AttachmentImage.clipboardBytes : AttachmentImage.inputBytes)
         }
     }
 
@@ -66,10 +66,6 @@ enum DesktopAttachmentSource: Sendable {
 }
 
 private extension DraftAttachment {
-    var contentType: UTType {
-        UTType(filenameExtension: (name as NSString).pathExtension) ?? .data
-    }
-
     func thumbnail() -> CGImage? {
         guard contentType.conforms(to: .image) || contentType == .pdf,
               let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
@@ -88,9 +84,7 @@ enum DesktopAttachmentExport {
             .appending(path: item.id.uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                attributes: [.posixPermissions: 0o700])
-        let name = (item.name as NSString).lastPathComponent
-        guard !name.isEmpty, name != ".", name != ".." else { throw ChatError("Invalid attachment filename.") }
-        let url = directory.appendingPathComponent(name)
+        let url = directory.appendingPathComponent(item.uploadName)
         try item.data.write(to: url, options: .atomic)
         return url
     }
@@ -118,19 +112,20 @@ struct DesktopAttachmentChip: View {
                 if let preview {
                     Image(decorative: preview, scale: 2).resizable().scaledToFill()
                 } else {
-                    Image(systemName: item.contentType.conforms(to: .image) ? "photo" : "doc")
+                    Image(systemName: item.kind.symbol)
                         .foregroundStyle(Foundry.secondary)
                 }
             }.frame(width: 34, height: 34).clipShape(.rect(cornerRadius: 5))
+                .accessibilityElement(children: .ignore).accessibilityLabel(item.label)
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.name).font(.caption.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                Text(item.kind.rawValue).font(.caption.weight(.medium)).accessibilityHidden(true)
                 Text(item.data.count.formatted(.byteCount(style: .file))).font(.caption2).foregroundStyle(Foundry.secondary)
             }
             Button(action: remove) { Image(systemName: "xmark.circle.fill").foregroundStyle(Foundry.secondary) }
-                .buttonStyle(.plain).accessibilityLabel("Remove " + item.name).help("Remove attachment")
+                .buttonStyle(.plain).accessibilityLabel("Remove " + item.label).help("Remove attachment")
         }
         .padding(5).background(Foundry.canvas, in: .rect(cornerRadius: 9)).contentShape(.rect)
-        .help(item.name)
+        .help(item.kind.rawValue)
         .contextMenu {
             Button("Copy Attachment", systemImage: "doc.on.doc") {
                 Task {
@@ -144,7 +139,7 @@ struct DesktopAttachmentChip: View {
         }
         .onDrag {
             let provider = NSItemProvider()
-            provider.suggestedName = item.name
+            provider.suggestedName = item.uploadName
             provider.registerDataRepresentation(for: .fileURL, visibility: .all) { completion in
                 do { completion(try DesktopAttachmentExport.file(for: item).dataRepresentation, nil) }
                 catch { completion(nil, error) }
