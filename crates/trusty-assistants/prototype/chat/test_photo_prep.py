@@ -36,15 +36,18 @@ except ImportError:
     sync_playwright = None
 
 PLACE = "GPS-51.5000N-0.1200W"  # stands for the location in every sample
+# A lossless WebP of 4 x 4 pixels, red then blue: a canvas cannot make an animation.
+MOVING_WEBP = "UklGRoQAAABXRUJQVlA4WAoAAAACAAAAAwAAAwAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAAJWUDhMDwAAAC8DwAAABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAAMAAAMAAGQAAABWUDhMDwAAAC8DwAAABxDR//4HIqL/AQA="
 
 RULES = HARNESS[: HARNESS.index("const uploads = [];")] + r"""
 const PLACE = "__PLACE__";
 const uploads = [], posts = [];
-let made = 0, hold = null;
+let made = 0, hold = null, down = false;
 global.fetch = async (url, opts) => {
   const m = /assistants\/(\w+)\/chat\/attach\?name=([^&]+)$/.exec(url);
   let body = { mode: "console", backend: "fixture", default: "uat",
     assistants: ["uat", "two"].map((id) => ({ id, name: id, instructions: "", answering: 0 })) };
+  if (m && down) throw new TypeError("ENGINE TEXT");
   if (m) {
     if (hold) await hold;
     const name = decodeURIComponent(m[2]);
@@ -70,14 +73,20 @@ const pick = (...files) => { sent = files[0]; $("file").files = files; $("file")
 // One attach: what was uploaded, decoded, encoded and refused because of it.
 async function run(content, name, type = "", setup = {}) {
   const was = { size: photo.size, decode: photo.decode, outBytes: photo.outBytes };
-  Object.assign(photo, setup, { encodes: [], decodes: 0, fills: 0, type: undefined });
-  const u = uploads.length, n = notes().length;
+  Object.assign(photo, setup, { encodes: [], draws: [], decodes: 0, fills: 0, type: undefined });
+  const u = uploads.length, n = notes().length, k = remarks().length;
   pick(new File([content], name, { type })); await tick();
-  const r = { uploaded: uploads.slice(u), notes: notes().slice(n), decodes: photo.decodes, decodedAs: photo.type, encodes: photo.encodes, fills: photo.fills, send: $("send").disabled };
+  const r = { uploaded: uploads.slice(u), notes: notes().slice(n), remarks: remarks().slice(k), draws: photo.draws, decodes: photo.decodes, decodedAs: photo.type, encodes: photo.encodes, fills: photo.fills, send: $("send").disabled };
   Object.assign(photo, was);
   return r;
 }
-const never = () => new Promise(() => {});
+const gif = (...pictures) => Buffer.concat([Buffer.from("GIF89a"), Buffer.from([1, 0, 1, 0, 0x80, 0, 0, 255, 0, 0, 0, 0, 255]),
+  Buffer.from([0x21, 0xfe, PLACE.length]), Buffer.from(PLACE), Buffer.from([0]),
+  ...pictures.map((c) => Buffer.from([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44 + 8 * c, 1, 0])), Buffer.from([0x3b])]);
+const webp = (flags) => Buffer.concat([Buffer.from("RIFF"), Buffer.from([22, 0, 0, 0]), Buffer.from("WEBPVP8X"), Buffer.from([10, 0, 0, 0, flags, 0, 0, 0, 39, 0, 0, 29, 0, 0])]);
+const apng = (frames) => { const b = png(40, 30); return Buffer.concat([b.subarray(0, 33), u32(8), Buffer.from("acTL"), u32(frames), u32(0), u32(0), b.subarray(33)]); };
+const avif = (brand) => Buffer.concat([box("ftyp", Buffer.from(brand), u32(0), Buffer.from("mif1")), heic(40, 30).subarray(24)]);
+const remarks = () => $("events").children.flatMap((t) => t.children).filter((c) => /\bnote\b/.test(c.className)).map((c) => c.textContent);
 const broken = async () => { throw new Error("EncodingError"); };
 const out = {};
 (async () => {
@@ -107,6 +116,31 @@ const out = {};
   out.text = await run("plain text II* BM", "n.txt", "text/plain", {});
   out.svg = await run("<svg/>", "d.svg", "image/svg+xml", {});
   out.big_text = await run(Buffer.alloc(5 * 1024 * 1024 + 1, 97), "big.txt", "text/plain", {});
+  out.gif_moving = await run(gif(0, 1), "a.gif", "image/gif"); out.gif_still = await run(gif(0), "a.gif", "image/gif");
+  out.webp_moving = await run(webp(2), "a.webp", "image/webp"); out.webp_still = await run(webp(0), "a.webp", "image/webp");
+  out.png_moving = await run(apng(2), "a.png", "image/png"); out.png_still = await run(png(40, 30), "a.png", "image/png");
+  out.avif_moving = await run(avif("avis"), "a.avif", "image/avif"); out.avif_still = await run(avif("avif"), "a.avif", "image/avif");
+  out.cut_gif = await run(gif(0, 1).subarray(0, -5), "cut.gif", "image/gif");
+  out.cut_heic = await run(heic(40, 30).subarray(0, -5), "cut.heic", "image/heic");
+  out.cut_avif = await run(avif("avif").subarray(0, -5), "cut.avif", "image/avif");
+  out.no_data_heic = await run(heic(40, 30).subarray(0, -(PLACE.length + 8)), "none.heic", "image/heic");
+  const raws = { cr3: box("ftyp", Buffer.from("crx "), u32(1), Buffer.from("crx isom")), rw2: Buffer.from("IIU\0\x18\0\0\0"), orf: Buffer.from("IIRO\x08\0\0\0"),
+    raf: Buffer.from("FUJIFILMCCD-RAW 0201\0\0"), jp2: Buffer.concat([u32(12), Buffer.from("jP  \r\n"), Buffer.from([0x87, 10])]),
+    j2k: Buffer.from([0xff, 0x4f, 0xff, 0x51]), psd: Buffer.from("8BPS\0\x01\0\0") };
+  for (const [ext, head] of Object.entries(raws)) out["raw_" + ext] = await run(Buffer.concat([head, Buffer.from(PLACE)]), "untyped", "");
+  for (const ext of ["cr2", "cr3", "nef", "arw", "rw2", "orf", "raf", "jp2", "j2k", "jpe", "psd", "svgz"]) out["name_" + ext] = await run(PLACE, "x." + ext, "");
+  out.jpe = await run(jpeg(640, 480, exif), "p.jpe", "");
+  const inner = '<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/jpeg;base64,/9j/4AAQ"/></svg>';
+  out.svg_picture = await run(inner, "d.svg", "image/svg+xml");
+  out.svg_untyped = await run('<?xml version="1.0"?>\n' + inner, "drawing", "");
+  out.svg_utf16 = await run(Buffer.from("\ufeff" + inner, "utf16le"), "w.svg", "");
+  out.xml = await run('<?xml version="1.0"?><a>data:image/png</a>', "a.xml", "text/xml");
+  out.words = await run("The JXL format is new", "a.new", "");
+  out.pdf = await run(Buffer.from("%PDF-1.7\n\x00\x01"), "a.pdf", "application/pdf");
+  photo.broken = true; out.engine = await run(jpeg(640, 480), "e.jpg", "image/jpeg"); photo.broken = false;
+  down = true; out.offline = await run("text", "o.txt", "text/plain"); down = false;
+  const unread = new File(["t"], "gone.txt"); unread.slice = () => ({ arrayBuffer: async () => { throw new Error("ENGINE TEXT"); } });
+  const n0 = notes().length; pick(unread); await tick(); out.unread = notes().slice(n0);
   const dt = (f) => ({ types: ["Files"], files: [f], dropEffect: "none" }), at = uploads.length;
   $("compose").l.drop({ preventDefault() {}, dataTransfer: dt(new File([jpeg(640, 480, exif)], "drop.jpg")) }); await tick();
   $("text").l.paste({ preventDefault() {}, clipboardData: dt(new File([png(640, 480, PLACE)], "paste.png")) }); await tick();
@@ -178,6 +212,8 @@ class PhotoRulesTests(unittest.TestCase):
                 up = self.sent(key)
                 self.assertEqual((up["name"], up["type"], self.got[key]["decodes"]), (name, kind, 1))
                 self.assertNotIn(PLACE, up["text"])
+                _type, _quality, w, h = self.got[key]["encodes"][-1]
+                self.assertEqual(self.got[key]["draws"], [[0, 0, w, h]], "the whole picture is drawn once")
         self.assertEqual(self.got["other_ways"], [["drop.jpg", False], ["paste.png", False]])
         self.assertEqual(self.got["mislabelled"]["decodedAs"], "image/jpeg", "the browser is told the type by content")
 
@@ -205,6 +241,45 @@ class PhotoRulesTests(unittest.TestCase):
             self.refused(key, name, "is damaged or not an image this browser can read; save it as a JPEG or PNG")
             self.assertEqual(self.got[key]["decodes"], decodes, key)
 
+    def moving(self, kind: str, name: str) -> None:
+        for state, remarks in (("moving", [f"a.{kind} is an animation; only its first picture is sent."]), ("still", [])):
+            key = f"{kind}_{state}"
+            self.assertEqual((self.sent(key)["name"], self.got[key]["remarks"]), (name, remarks), key)
+
+    def test_a_gif_with_a_second_picture_is_attached_with_one_note(self) -> None:
+        self.moving("gif", "a.png")
+
+    def test_a_webp_with_the_animation_bit_is_attached_with_one_note(self) -> None:
+        self.moving("webp", "a.png")
+
+    def test_a_png_with_an_animation_chunk_is_attached_with_one_note(self) -> None:
+        self.moving("png", "a.png")
+
+    def test_an_avif_sequence_is_attached_with_one_note(self) -> None:
+        self.moving("avif", "a.png")
+
+    def test_a_cut_off_gif_heic_or_avif_is_refused_before_it_is_decoded(self) -> None:
+        for key, name in (("cut_gif", "cut.gif"), ("cut_heic", "cut.heic"), ("cut_avif", "cut.avif"), ("no_data_heic", "none.heic")):
+            self.refused(key, name, "is damaged or not an image this browser can read")
+            self.assertEqual(self.got[key]["decodes"], 0, key)
+
+    def test_camera_raw_and_other_pictures_are_refused_by_content_or_name(self) -> None:
+        keys = [k for k in self.got if k.startswith(("raw_", "name_"))]
+        self.assertEqual(len(keys), 19)
+        for key in keys:
+            self.refused(key, "untyped" if key.startswith("raw_") else "x." + key[5:], "is damaged or not an image this browser can read")
+        self.assertEqual(self.sent("jpe")["name"], "p.jpg")
+
+    def test_an_svg_with_a_picture_inside_is_refused(self) -> None:
+        for key, name in (("svg_picture", "d.svg"), ("svg_untyped", "drawing"), ("svg_utf16", "w.svg")):
+            self.refused(key, name, "is an SVG with a picture inside", "save it as a JPEG or PNG")
+
+    def test_a_failure_note_carries_no_browser_error_text(self) -> None:
+        self.refused("engine", "e.jpg", "could not be converted in this browser; save it as a JPEG or PNG")
+        self.refused("offline", "o.txt", "upload failed: the server did not answer; try again")
+        self.assertEqual(self.got["unread"], ["attach failed: gone.txt could not be read; choose it again"])
+        self.assertNotIn("ENGINE TEXT", json.dumps(self.got))
+
     def test_size_and_dimensions_are_checked_before_anything_is_decoded(self) -> None:
         for key, name, why in (("bomb", "bomb.png", "over 64 megapixels"), ("heic_huge", "IMG_3.HEIC", "over 64 megapixels"),
                                ("over_input", "vast.jpg", "over 50 MB")):
@@ -212,7 +287,7 @@ class PhotoRulesTests(unittest.TestCase):
             self.assertEqual(self.got[key]["decodes"], 0, key)
 
     def test_a_file_that_is_no_image_is_uploaded_as_it_is_up_to_5_mb(self) -> None:
-        for key, name in (("text", "n.txt"), ("svg", "d.svg")):
+        for key, name in (("text", "n.txt"), ("svg", "d.svg"), ("xml", "a.xml"), ("words", "a.new"), ("pdf", "a.pdf")):
             up = self.sent(key)
             self.assertEqual((up["name"], up["same"], self.got[key]["decodes"]), (name, True, 0))
         self.refused("big_text", "big.txt", "is over 5 MB")
@@ -234,7 +309,7 @@ class PhotoRulesTests(unittest.TestCase):
 
 
 # Draws each sample in the browser, attaches it through the page's file input, and records the uploaded bytes.
-PROBE = PROBE_HEAD + r"""
+PROBE = (PROBE_HEAD + r"""
 const PLACE = "__PLACE__";
 const bytes = async (blob) => new Uint8Array(await blob.arrayBuffer());
 const u16 = (v) => [v >> 8 & 255, v & 255], u32 = (v) => [...u16(v >>> 16), ...u16(v)];
@@ -242,6 +317,8 @@ const chars = (s) => [...s].map((c) => c.charCodeAt(0));
 function draw(w, h, paint) { const c = document.createElement("canvas"); c.width = w; c.height = h; paint(c.getContext("2d"), w, h); return c; }
 const blobOf = (c, type, q) => new Promise((r) => c.toBlob(r, type, q));
 const halves = (x, w, h) => { x.fillStyle = "#ff0000"; x.fillRect(0, 0, w / 2, h); x.fillStyle = "#0000ff"; x.fillRect(w / 2, 0, w / 2, h); };
+const quarters = (x, w, h) => [["#ff0000", 0, 0], ["#0000ff", 1, 0], ["#00ff00", 0, 1], ["#ffffff", 1, 1]].forEach(([c, i, j]) => {
+  x.fillStyle = c; x.fillRect(i * w / 2, j * h / 2, w / 2, h / 2); });
 const noise = (alpha) => (x, w, h) => {
   const d = x.createImageData(w, h), a = new Uint32Array(d.data.buffer); let s = 12345;
   for (let i = 0; i < a.length; i += 1) { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; a[i] = alpha ? s : s | 0xff000000; }
@@ -270,7 +347,7 @@ async function attach(key, blob, name) {
   const w = W(), fetched = w.fetch, box = $("file"), dt = new w.DataTransfer();
   upload = null;
   w.fetch = (url, o) => { if (/chat\/attach\?/.test(url)) upload = { name: decodeURIComponent(url.split("name=")[1]), body: o.body }; return fetched.call(w, url, o); };
-  const notes = () => [...D().querySelectorAll(".ev.fail")].map((e) => e.textContent), before = notes().length;
+  const notes = () => [...D().querySelectorAll(".ev.fail, .ev.note")].map((e) => e.textContent), before = notes().length;
   let last = performance.now(), gap = 0;
   const beat = setInterval(() => { const now = performance.now(); gap = Math.max(gap, now - last); last = now; }, 10), start = last;
   dt.items.add(new w.File([blob], name, { type: blob.type })); box.files = dt.files;
@@ -284,6 +361,7 @@ async function attach(key, blob, name) {
     if (img) {
       const x = draw(img.width, img.height, (c) => c.drawImage(img, 0, 0)).getContext("2d"), at = (px, py) => [...x.getImageData(px, py, 1, 1).data];
       r.top = at(img.width >> 1, img.height >> 3); r.bottom = at(img.width >> 1, img.height - 1 - (img.height >> 3)); r.corner = at(2, 2);
+      r.quarters = [[1, 1], [3, 1], [1, 3], [3, 3]].map(([i, j]) => at(img.width * i >> 2, img.height * j >> 2).slice(0, 3).map((v) => v > 127 ? 1 : 0).join(""));
     }
   }
   out[key] = r;
@@ -291,6 +369,11 @@ async function attach(key, blob, name) {
 addEventListener("load", () => finish(async () => {
   await ready();
   await attach("rotated", await withExif(await blobOf(draw(400, 300, halves), "image/jpeg", 0.9), 6), "turned.jpg");
+  for (const o of [2, 3, 6, 8]) await attach("turn" + o, await withExif(await blobOf(draw(400, 300, quarters), "image/jpeg", 0.9), o), "t.jpg");
+  const gif = (...colours) => new Blob([new Uint8Array([...chars("GIF89a"), 1, 0, 1, 0, 0x80, 0, 0, 255, 0, 0, 0, 0, 255,
+    ...colours.flatMap((c) => [0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44 + 8 * c, 1, 0]), 0x3b])], { type: "image/gif" });
+  await attach("gif_moving", gif(0, 1), "a.gif"); await attach("gif_still", gif(0), "a.gif");
+  await attach("webp_moving", new Blob([Uint8Array.from(atob("__WEBP__"), (c) => c.charCodeAt(0))], { type: "image/webp" }), "a.webp");
   await attach("big_jpeg", await withExif(await blobOf(draw(4032, 3024, noise(false)), "image/jpeg", 0.9), 1), "big.jpg");
   await attach("mp24", await withExif(await blobOf(draw(5712, 4284, halves), "image/jpeg", 0.8), 6), "p24.jpg");
   const shape = (x, w, h) => { x.fillStyle = "#00ff00"; x.fillRect(w / 4, 0, w / 2, h); };
@@ -302,7 +385,7 @@ addEventListener("load", () => finish(async () => {
   await attach("heic", new Blob([new Uint8Array([...ftyp, ...box("meta", u32(0), box("iprp", box("ipco", size))), ...box("mdat", chars(PLACE))])], { type: "image/heic" }), "IMG_1.HEIC");
   await attach("text", new Blob(["plain words"], { type: "text/plain" }), "n.txt");
 }));
-</script></body></html>"""
+</script></body></html>""").replace("__PLACE__", PLACE).replace("__WEBP__", MOVING_WEBP)
 
 
 class PhotoBytes:
@@ -332,6 +415,22 @@ class PhotoBytes:
             top, bottom = self.got[key]["top"], self.got[key]["bottom"]
             self.assertTrue(top[0] > 200 and top[2] < 60 and bottom[2] > 200 and bottom[0] < 60, (key, top, bottom))
 
+    def test_mirrored_and_turned_photos_arrive_as_they_are_meant_to_be_seen(self: Any) -> None:
+        red, blue, green, white = "100", "001", "010", "111"  # stored: red, blue over green, white
+        for key, want in (("turn2", [blue, red, white, green]), ("turn3", [white, green, blue, red]),
+                          ("turn6", [green, red, white, blue]), ("turn8", [blue, white, red, green])):
+            self.picture(key, "image/jpeg")
+            self.assertEqual(self.got[key]["quarters"], want, key)
+
+    def test_an_animation_arrives_as_its_first_picture_with_one_note(self: Any) -> None:
+        self.assertNotIn("error", self.got)
+        for key, name, first in (("gif_moving", "a.gif", [255, 0, 0, 255]), ("webp_moving", "a.webp", [255, 0, 0, 255])):
+            r = self.got[key]
+            self.assertEqual(r["notes"], [f"{name} is an animation; only its first picture is sent."])
+            self.assertEqual((ask_attachments.classify(r["name"], base64.b64decode(r["data"])), r["name"]), ("image/png", "a.png"))
+            self.assertEqual(r["top"], first, key)
+        self.picture("gif_still", "image/png")
+
     def test_a_photo_over_the_limits_arrives_within_them(self: Any) -> None:
         self.assertGreater(self.got["big_jpeg"]["input"], 5 * 1024 * 1024)
         self.picture("big_jpeg", "image/jpeg")
@@ -356,7 +455,7 @@ class PhotoBytes:
 class ChromePhotoTests(PhotoBytes, unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.got, _ = run_probe(PROBE.replace("__PLACE__", PLACE), live=False)
+        cls.got, _ = run_probe(PROBE, live=False)
 
 
 @unittest.skipUnless(sync_playwright, "Playwright unavailable")
@@ -368,7 +467,7 @@ class WebKitPhotoTests(PhotoBytes, unittest.TestCase):
                 raise unittest.SkipTest("Browser unavailable")
             srv = server.make_server(port=0, delay=0.0, run_dir=Path(d) / "run")
             srv.RequestHandlerClass = ProbeHandler
-            ProbeHandler.probe, ProbeHandler.console, ProbeHandler.record = PROBE.replace("__PLACE__", PLACE), None, {}
+            ProbeHandler.probe, ProbeHandler.console, ProbeHandler.record = PROBE, None, {}
             ProbeHandler.got = threading.Event()
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             browser = pw.webkit.launch()

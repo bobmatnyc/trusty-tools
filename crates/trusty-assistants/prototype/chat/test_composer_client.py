@@ -26,9 +26,9 @@ from test_stream_reader import STREAM_STUB
 PAGE = Path(__file__).resolve().parent / "static" / "index.html"
 
 # #14350: a stand-in for the browser's picture decoder and canvas. Image takes its size from ``photo.size`` and its
-# decode result from ``photo.decode``; canvas records each draw and encode, and its output says only its type.
+# decode result from ``photo.decode``; canvas records each draw and encode. A canvas nobody drew on gives no blob.
 PHOTO_STUB = r"""
-const photo = { size: [40, 30], decode: async () => {}, outBytes: () => 9, decodes: 0, encodes: [], fills: 0, blobs: new Map() };
+const photo = { size: [40, 30], decode: async () => {}, outBytes: () => 9, decodes: 0, draws: [], encodes: [], fills: 0, blobs: new Map() };
 const makeUrl = URL.createObjectURL;
 URL.createObjectURL = (b) => { const u = makeUrl.call(URL, b); photo.blobs.set(u, b); return u; };
 global.Image = class {
@@ -37,10 +37,11 @@ global.Image = class {
   get naturalHeight() { return photo.size[1]; }
 };
 function canvasNode(t) {
-  t.getContext = () => ({ drawImage() {}, fillRect() { photo.fills += 1; } });
+  t.getContext = () => ({ drawImage(img, ...at) { t.drawn = img instanceof Image; photo.draws.push(at); }, fillRect() { photo.fills += 1; } });
   t.toBlob = (done, type, quality) => {
+    if (photo.broken) throw new TypeError("ENGINE TEXT");
     photo.encodes.push([type, quality === undefined ? null : quality, t.width, t.height]);
-    done(new Blob([Buffer.alloc(photo.outBytes(type, quality))], { type }));
+    done(!t.drawn ? null : new Blob([Buffer.alloc(photo.outBytes(type, quality))], { type }));
   };
   return t;
 }

@@ -180,6 +180,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 #pending:empty { display: none; }
 /* issue 12453: a failed ask is a line in the transcript under the owner's message, in the reading type. */
 .ev.fail { margin: 0 0 40px; color: var(--trusty-danger); font-size: 15px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* issue 14350: what was left out of an attached file; a remark, not a failure. */
+.ev.note { margin: 0 0 40px; color: var(--trusty-text-muted); font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
 /* Composer (issues 12594, 12453): a pill the width of the text column, lifted off the bottom edge.
    The attach "+" and the round send button sit inside it; the field grows to 8 lines, then scrolls. */
 :root { --compose-line: 20px; --compose-icon: 36px; }
@@ -2100,7 +2102,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   const PHOTO_IN_BYTES = 50 * 1024 * 1024, PHOTO_IN_PIXELS = 64e6; // before decoding: 64 MP is 256 MB of pixels
   const PHOTO_OUT_BYTES = 3750000, PHOTO_OUT_SIDE = 8000; // ask_attachments.py MAX_IMAGE_BYTES, MAX_IMAGE_SIDE
   const PHOTO_OUT_PIXELS = 2576 * 1932; // a 4:3 photo at 2576 a side; by area, so a tall screenshot stays readable
-  const IMAGE_EXT = /[.](a?png|jpe?g|jfif|webp|hei[cf]|hif|avif|gif|bmp|tiff?|dng|jxl)$/i;
+  const IMAGE_EXT = new RegExp("[.](a?png|jp[eg]|jpeg|jfif|webp|hei[cf]s?|hif|avifs?|gif|bmp|dib|tiff?|jxl|jxr|wdp|ico|cur|icns|tga|exr"
+    + "|jp2|jpf|jpx|jpm|j2[ckp]|jpc|ps[db]|svgz|dng|cr[23w]|crw|nef|nrw|arw|sr[f2w]|raf|rw[2l]|orf|pef|3fr|fff|iiq|erf|mrw|x3f|kdc|dcr)$", "i");
   const RESAVE = "save it as a JPEG or PNG in a photo app and attach that file";
   const refusal = (why) => Object.assign(new Error(why), { refusal: why });
   // p, or a rejection as soon as the signal aborts: a decode cannot be stopped, only left behind.
@@ -2110,31 +2113,52 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     p.then(ok, no);
   });
   const ascii = (b, i, n) => String.fromCharCode(...b.subarray(i, i + n));
-  // What the first bytes say; "other" is an image, by content, type or name, that the page does not convert.
-  // "" is not an image (SVG is text) and is uploaded as it is.
+  function brandsOf(b) { // of an ISO media file (HEIC, AVIF, CR3, video): the major brand and the compatible ones
+    const brands = [ascii(b, 8, 4)], end = Math.min(b.length, new DataView(b.buffer).getUint32(0));
+    for (let i = 16; i + 4 <= end; i += 4) brands.push(ascii(b, i, 4));
+    return brands;
+  }
+  // What the first bytes say; "other" is an image, by content, type or name, that the page does not convert
+  // (camera RAW, TIFF, JPEG 2000, Photoshop). "svg" is text, checked by svgSafe. "" is not an image and is
+  // uploaded as it is.
   function imageKind(b, f) {
     if (b[0] === 0x89 && ascii(b, 1, 3) === "PNG") return "png";
     if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "jpeg";
     if (ascii(b, 0, 4) === "RIFF" && ascii(b, 8, 4) === "WEBP") return "webp";
     if (ascii(b, 0, 4) === "GIF8") return "gif";
     if (ascii(b, 4, 4) === "ftyp") {
-      const brands = [ascii(b, 8, 4)], end = Math.min(b.length, new DataView(b.buffer).getUint32(0));
-      for (let i = 16; i + 4 <= end; i += 4) brands.push(ascii(b, i, 4));
+      const brands = brandsOf(b);
+      if (brands[0] === "crx ") return "other";
       if (brands.some((x) => /^avi[fs]$/.test(x))) return "avif";
       if (brands.some((x) => /^(he[iv][cxms]|mif[12]|msf1)$/.test(x))) return "heic";
     }
-    const two = ascii(b, 0, 2), tiff = (two === "II" && b[2] === 42 && b[3] === 0) || (two === "MM" && b[2] === 0 && b[3] === 42);
+    const two = ascii(b, 0, 2), tiff = (two === "II" || two === "MM") && b.subarray(2, 8).includes(0); // and the RAW formats built on it
     const bmp = two === "BM" && b.length > 9 && !b[6] && !b[7] && !b[8] && !b[9];
-    if (tiff || bmp || ascii(b, 4, 4) === "JXL " || (b[0] === 0xff && b[1] === 0x0a)) return "other";
+    if (tiff || bmp || (b[0] === 0 && /^(JXL |jP {2})$/.test(ascii(b, 4, 4))) || (b[0] === 0xff && (b[1] === 0x0a || b[1] === 0x4f))
+      || /^(8BPS|FOVb|FUJI)/.test(ascii(b, 0, 4)) && b.some((x) => x < 9)) return "other";
     const type = String(f.type || "");
-    return (/^image[/]/i.test(type) && !/^image[/]svg/i.test(type)) || IMAGE_EXT.test(f.name) ? "other" : "";
+    if (IMAGE_EXT.test(f.name) || (b[0] === 0x1f && b[1] === 0x8b && /^image[/]/i.test(type))) return "other"; // a packed SVG cannot be checked
+    if (/^image[/]svg/i.test(type) || /[.]svg$/i.test(f.name) || /^\W*<(!--|[?]xml|!doctype svg|(\w+:)?svg)\b/i.test(ascii(b, 0, b.length))) return "svg";
+    return /^image[/]/i.test(type) ? "other" : "";
   }
-  // [width, height] from the header, read before anything is decoded; null for a file that is damaged or cut short.
-  // A browser draws a cut-off JPEG or PNG with a blank part, so the end is looked for too.
+  // An SVG, or other XML, goes up as text; one that embeds a picture would carry that picture's metadata along.
+  function svgSafe(b) {
+    const text = new TextDecoder("latin1").decode(b).replace(/\0/g, ""); // the NULs of UTF-16
+    return !(/<(\w+:)?svg\b/i.test(text) && /data:\s*(image|application)[/]/i.test(text));
+  }
+  // The end of a GIF's data sub-blocks that start at i: a length byte each, 0 for the last.
+  function gifBlocks(b, i) { while (b[i]) i += b[i] + 1; return i + 1; }
+  // [width, height, animated] from the file's structure, read before anything is decoded; null for a file that is
+  // damaged or cut short, since a browser may draw that with a blank part.
   function photoSize(kind, b) {
     const d = new DataView(b.buffer), n = b.length;
     if (kind === "png") {
-      for (let i = 8; i + 12 <= n; i += 12 + d.getUint32(i)) if (ascii(b, i + 4, 4) === "IEND") return [d.getUint32(16), d.getUint32(20)];
+      let animated = false;
+      for (let i = 8; i + 12 <= n; i += 12 + d.getUint32(i)) {
+        const name = ascii(b, i + 4, 4);
+        if (name === "acTL") animated = d.getUint32(i + 8) > 1;
+        if (name === "IEND") return [d.getUint32(16), d.getUint32(20), animated];
+      }
       return null;
     }
     if (kind === "jpeg") {
@@ -2152,20 +2176,34 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       }
       return null;
     }
-    if (kind === "gif") return n < 10 ? null : [d.getUint16(6, true), d.getUint16(8, true)];
+    if (kind === "gif") {
+      const colours = (flags) => flags & 0x80 ? 3 * 2 ** ((flags & 7) + 1) : 0;
+      let pictures = 0;
+      for (let i = 13 + colours(b[10]); i < n;) {
+        if (b[i] === 0x3b) return pictures ? [d.getUint16(6, true), d.getUint16(8, true), pictures > 1] : null;
+        if (b[i] === 0x21) { i = gifBlocks(b, i + 2); continue; }
+        if (b[i] !== 0x2c) return null;
+        pictures += 1; i = gifBlocks(b, i + 11 + colours(b[i + 9]));
+      }
+      return null;
+    }
     if (kind === "webp") {
       if (n < 30 || d.getUint32(4, true) + 8 > n) return null;
       const form = ascii(b, 12, 4), bits = d.getUint32(21, true);
-      if (form === "VP8X") return [1 + (d.getUint32(24, true) & 0xffffff), 1 + (d.getUint32(26, true) >>> 8)];
+      if (form === "VP8X") return [1 + (d.getUint32(24, true) & 0xffffff), 1 + (d.getUint32(26, true) >>> 8), (b[20] & 2) !== 0];
       if (form === "VP8L") return [1 + (bits & 0x3fff), 1 + ((bits >>> 14) & 0x3fff)];
       return form === "VP8 " ? [d.getUint16(26, true) & 0x3fff, d.getUint16(28, true) & 0x3fff] : null;
     }
     // HEIC and AVIF: the largest "ispe" (image size) box inside the top-level "meta" box; tiles have their own.
-    let best = null;
+    // The picture data is in "mdat"; no box may run over the end. Bytes after it that are no box are let be.
+    let best = null, data = false;
     for (let i = 0; i + 16 <= n;) {
       const word = d.getUint32(i), len = word === 1 ? d.getUint32(i + 8) * 2 ** 32 + d.getUint32(i + 12) : word || n - i;
-      if (len < 8) break;
-      if (ascii(b, i + 4, 4) === "meta") {
+      const name = ascii(b, i + 4, 4);
+      if (len < 8 || !/^[\w ]{4}$/.test(name)) break;
+      if (i + len > n) return null;
+      if (name === "mdat") data = true;
+      if (name === "meta") {
         for (let j = i + 8, end = Math.min(n, i + len) - 16; j <= end; j += 1) {
           if (b[j] !== 0x69 || ascii(b, j, 4) !== "ispe") continue;
           const w = d.getUint32(j + 8), h = d.getUint32(j + 12);
@@ -2174,7 +2212,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       }
       i += len;
     }
-    return best;
+    return best && data ? [...best, brandsOf(b).some((x) => /^(avis|msf1|hev[cxms])$/.test(x))] : null;
   }
   function checkPixels(size) {
     if (!size || !(size[0] * size[1] > 0)) throw refusal("is damaged or not an image this browser can read; " + RESAVE);
@@ -2183,10 +2221,12 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   const encode = (canvas, type, quality) => new Promise((ok, no) => canvas.toBlob(
     (blob) => { if (blob && blob.type === type) ok(blob); else no(new Error("no " + type + " encoder")); }, type, quality));
   // The File to upload for the image f: within the server's limits, upright, pixels only. Rejects with a `refusal`.
+  // Of an animation the canvas holds the first picture; `animated` on the File says that the rest is left out.
   async function preparePhoto(f, kind, signal) {
     if (f.size > PHOTO_IN_BYTES) throw refusal("is over 50 MB; make it smaller in a photo app and attach that file");
     if (kind === "other") throw refusal("is damaged or not an image this browser can read; " + RESAVE);
-    checkPixels(photoSize(kind, new Uint8Array(await orAbort(signal, f.arrayBuffer()))));
+    const header = photoSize(kind, new Uint8Array(await orAbort(signal, f.arrayBuffer())));
+    checkPixels(header);
     const img = new Image(), canvas = document.createElement("canvas");
     const url = URL.createObjectURL(f.slice(0, f.size, "image/" + kind)); // the type by content, not the file's own
     try {
@@ -2213,7 +2253,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
         const blob = await orAbort(signal, encode(canvas, type, quality));
         if (blob.size > PHOTO_OUT_BYTES) continue;
         const name = f.name.replace(IMAGE_EXT, "") + (type === "image/png" ? ".png" : ".jpg");
-        return new File([blob], name, { type });
+        return Object.assign(new File([blob], name, { type }), { animated: !!header[2] });
       }
       throw refusal("is still over 3.75 MB after it was made smaller; crop it and attach that file");
     } finally { // iPhone Safari frees canvas and picture memory late unless both are emptied
@@ -2250,18 +2290,30 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       if (!f.slice) throw refusal("is over 5 MB"); // a listed document over the limit: a name and a size, no content
       kind = imageKind(new Uint8Array(await orAbort(signal, f.slice(0, 256).arrayBuffer())), f);
       let out = f;
-      if (kind) { out = await preparePhoto(f, kind, signal); if (f.docRoot !== undefined) out.docRoot = f.docRoot; }
+      if (kind && kind !== "svg") { out = await preparePhoto(f, kind, signal); if (f.docRoot !== undefined) out.docRoot = f.docRoot; }
       else if (f.size > MAX_ATTACH) throw refusal("is over 5 MB");
+      else if (kind && !svgSafe(new Uint8Array(await orAbort(signal, f.arrayBuffer())))) {
+        throw refusal("is an SVG with a picture inside, whose location and other metadata cannot be removed here; " + RESAVE);
+      }
       const att = await api(aid, "/api/chat/attach?name=" + encodeURIComponent(out.name), null, out, signal)
-        .catch((e) => { throw new Error("upload failed: " + e.message); });
+        .catch((e) => { throw Object.assign(e, { upload: true }); });
       if (signal.aborted) return;
       v.pending.push(att);
       say("attached " + out.name + " to " + aid + " (sent with your next message)", aid);
+      if (out.animated) {
+        const note = el("div", "ev note");
+        note.setAttribute("role", "status"); note.textContent = f.name + " is an animation; only its first picture is sent.";
+        v.thread.append(note); scrollEnd(v.thread);
+      }
     } catch (e) {
       if (signal.aborted) return;
       if (e.refusal) attachFail("attach refused: " + f.name + " " + e.refusal, aid);
-      else attachFail("attach failed: " + f.name + " " + (/^upload failed/.test(e.message) ? e.message
-        : kind ? "could not be converted in this browser (" + e.message + "); " + RESAVE : "could not be read: " + e.message), aid);
+      else { // the browser's own error text goes to the console; the server's, "<status> <reason>", is written for the user
+        console.warn("attach:", e);
+        const why = !e.upload ? (kind && kind !== "svg" ? "could not be converted in this browser; " + RESAVE : "could not be read; choose it again")
+          : "upload failed: " + (/^\d{3} /.test(e.message) ? e.message : "the server did not answer; try again");
+        attachFail("attach failed: " + f.name + " " + why, aid);
+      }
     } finally {
       v.jobs = v.jobs.filter((j) => j !== job);
       if (aid === current) { renderPending(); refreshHeader(); }

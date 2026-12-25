@@ -68,10 +68,13 @@ Four actions sit inside the same chat screen:
   drawn upright at up to 5 megapixels and encoded anew before the upload, so its
   location and other source metadata stay on the device. A JPEG or HEIC becomes a
   JPEG; any other image becomes a PNG, or a JPEG on white when the PNG is over
-  3.75 MB. The content decides the type, not the name. Send waits; the "x" on
+  3.75 MB. Of an animated GIF, WebP, PNG or AVIF only the first picture is sent,
+  and a note under the thread says so. The content decides the type, not the name. Send waits; the "x" on
   the chip or leaving the thread cancels. An image is refused, never sent as it
-  is, when it is over 50 MB or 64 megapixels, damaged, still too large, or HEIC
-  in a browser that cannot read it. The file input has no `accept`, since a list
+  is, when it is over 50 MB or 64 megapixels, damaged, still too large, HEIC in a
+  browser that cannot read it, camera RAW, TIFF, JPEG 2000 or Photoshop. An SVG
+  goes up as text, or is refused when it embeds a picture. A browser with strict
+  fingerprint protection may alter the converted pixels; the page cannot tell. The file input has no `accept`, since a list
   of image types would hide text files. iPhone Safari is likely to hand over a
   library photo as JPEG and a file from Files unchanged, HEIC included (read in
   WebKit's source, not tested on an iPhone). An image from the document folders
