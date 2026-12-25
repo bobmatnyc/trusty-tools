@@ -158,7 +158,8 @@ struct AskLog {
 /// `POST /api/console/assistants/{id}/ask` — one question to a running instance.
 ///
 /// What: `{"question":"…", "thread_id"?:"thr_…", "thread_key"?:"…",
-/// "client_surface"?:"…", "kind"?:"digest"}` in (#13525: `digest` alone is
+/// "client_surface"?:"…", "kind"?:"digest", "attachments"?:["att_…"]}` in
+/// (#14330: upload names of `thread_id`) (#13525: `digest` alone is
 /// accepted and forwarded); `200 {"instance","answer","files"}` out,
 /// `files` naming what the ask saved into that thread's store (#12832 Dc4).
 /// `thread_key` (#12453) names the window
@@ -343,6 +344,8 @@ async fn ask(
         reply_feedback: parsed.reply_feedback,
         // #13525: checked by `parse_question`; only `digest` gets this far.
         kind: parsed.kind.as_ref().map(|_| super::AskKind::Digest),
+        // #14330: checked by `parse_question`; the daemon checks them again.
+        attachments: parsed.attachments,
         identity,
         limits: state.assistants_ask_limits,
     };
@@ -360,8 +363,9 @@ async fn ask(
 
 /// Map an [`AskFailure`] to a status, a log outcome and a body naming no path.
 ///
-/// What: no daemon → `503` with the [`super::daemon_hint`]; a timeout → `504`; every
-/// other failure → `502` with its `kind`. Never `200` (#11748 item 8).
+/// What: no daemon → `503` with the [`super::daemon_hint`]; a timeout → `504`;
+/// #14330: a refused file → `422` with the daemon's own reason; every other
+/// failure → `502` with its `kind`. Never `200` (#11748 item 8).
 /// Test: the `ask_*` cases in `tests/assistants_ask.rs`.
 pub(super) fn failure_response(
     id: &InstanceId,
@@ -420,9 +424,20 @@ pub(super) fn failure_response(
             "protocol_mismatch",
             "the assistant speaks another protocol version",
         ),
+        // #14330: the one daemon message shown: fixed text naming the file.
+        AskFailure::Daemon {
+            kind: ReplyErrorKind::Attachment,
+            message,
+        } => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "attachment",
+            message.as_str(),
+        ),
         AskFailure::Daemon { kind, .. } => {
             let kind = match kind {
                 ReplyErrorKind::Ask => "ask",
+                // Matched above.
+                ReplyErrorKind::Attachment => "attachment",
                 ReplyErrorKind::BadRequest => "bad_request",
                 ReplyErrorKind::ProtocolMismatch => "protocol_mismatch",
             };

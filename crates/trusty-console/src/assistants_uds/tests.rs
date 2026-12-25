@@ -223,7 +223,9 @@ fn the_wire_structs_match_the_source() {
             // #14098: the step lines, asked only with `X-TA-Progress: 1`.
             "progress: Option<bool>",
             // Reply ratings: digests and helpfulness only, omitted when empty.
-            "reply_feedback: Vec<(String, bool)>"
+            "reply_feedback: Vec<(String, bool)>",
+            // #14330: upload names, sent at protocol 7, omitted when empty.
+            "attachments: Vec<AttachmentName>"
         ]
     );
     // #12453: `kind` is omitted when `None`, so a plain ask keeps its bytes.
@@ -318,6 +320,8 @@ fn the_wire_structs_match_the_source() {
         "#[serde(rename_all = \"snake_case\")]\npub enum ReplyErrorKind {",
         "    ProtocolMismatch,\n",
         "    BadRequest,\n",
+        // #14330: a refused file, shown to the owner.
+        "    Attachment,\n",
         "    Ask,\n}",
         "data_dir.join(format!(\"trusty-agents-{id}.sock\"))",
     ] {
@@ -327,6 +331,52 @@ fn the_wire_structs_match_the_source() {
             path.display()
         );
     }
+}
+
+/// #14330: the version, the count and the name rule of attached files, and
+/// that a request without files keeps its bytes, are the daemon's own.
+#[test]
+fn the_attachment_contract_matches_the_source() {
+    const INPUT: &str = "trusty-assistants/src/ask/attachments_input.rs";
+    declares(
+        DAEMON,
+        &format!("pub const ATTACHMENTS_PROTOCOL_VERSION: u32 = {ATTACHMENTS_PROTOCOL_VERSION};"),
+    );
+    declares(
+        DAEMON,
+        "#[serde(default, skip_serializing_if = \"Vec::is_empty\")]\n    pub attachments: Vec<AttachmentName>,",
+    );
+    declares(
+        INPUT,
+        &format!(
+            "pub const MAX_ATTACHMENTS_PER_ASK: usize = {};",
+            ask_body::MAX_ATTACHMENTS_PER_ASK
+        ),
+    );
+    for rule in [
+        "raw.strip_prefix(\"att_\").and_then(|r| r.split_once('-'))",
+        "if hex.len() == 16",
+        "hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))",
+        "(1..=100).contains(&name.len())",
+        "b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b' ' | b'-')",
+    ] {
+        declares(INPUT, rule);
+    }
+    assert_eq!(attachments_protocol(&[]), MIN_PROTOCOL_VERSION);
+}
+
+/// #14330: a line noting attached files is a good line, not a skipped one.
+#[test]
+fn a_line_with_attachments_is_kept_not_skipped() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let path = tmp.path().join(TURN_LOG_FILE);
+    let line = json!({
+        "v": 1, "at": "2026-12-01T00:00:00Z", "question": "q", "answer": "a",
+        "attachments": [{ "name": "a.txt", "media_type": "text/plain", "bytes": 3 }]
+    });
+    std::fs::write(&path, format!("{line}\n")).expect("write");
+    let tail = read_tail(&path, 10).expect("read");
+    assert_eq!((tail.turns.len(), tail.skipped), (1, 0));
 }
 
 #[test]
@@ -343,7 +393,9 @@ fn the_turn_record_fields_match_the_source() {
             "answer: String",
             "thread_key: Option<String>",
             "turn_id: Option<String>",
-            "origin: Option<AskOrigin>"
+            "origin: Option<AskOrigin>",
+            // #14330: name, type and size of each file; never its content.
+            "attachments: Vec<AttachmentNote>"
         ]
     );
     // See #12453 R2: a line without `turn_id` keeps its old bytes, both ways.
@@ -413,6 +465,7 @@ fn the_wire_shapes_are_pinned() {
         origin: None,
         owner_channel: None,
         progress: None,
+        attachments: Vec::new(),
     };
     assert_eq!(
         serde_json::to_value(&req).expect("ser"),
@@ -491,6 +544,7 @@ fn the_wire_shapes_are_pinned() {
     for (kind, text) in [
         (ReplyErrorKind::BadRequest, "bad_request"),
         (ReplyErrorKind::Ask, "ask"),
+        (ReplyErrorKind::Attachment, "attachment"),
     ] {
         assert_eq!(serde_json::to_value(kind).expect("ser"), json!(text));
     }
@@ -515,6 +569,7 @@ fn a_request_without_a_usage_log_keeps_the_old_wire_shape() {
         origin: None,
         owner_channel: None,
         progress: None,
+        attachments: Vec::new(),
     };
     let line = serde_json::to_string(&req).expect("ser");
     assert_eq!(line, r#"{"protocol":1,"question":"q"}"#);
@@ -550,6 +605,7 @@ fn a_files_session_goes_at_version_4_and_a_bad_one_is_refused() {
         origin: None,
         owner_channel: None,
         progress: None,
+        attachments: Vec::new(),
     };
     let wire = json!({"protocol": 4, "question": "q", "files_session": "thr_0123456789abcdef"});
     assert_eq!(serde_json::to_value(&req).expect("ser"), wire);

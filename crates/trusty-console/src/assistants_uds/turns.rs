@@ -65,6 +65,11 @@ struct TurnRecord {
     #[serde(default)]
     #[allow(dead_code)]
     origin: Option<String>,
+    /// #14330: a note of each file the question had; absent on a line
+    /// without files. Accepted so the line is not skipped; not served.
+    #[serde(default)]
+    #[allow(dead_code)]
+    attachments: Vec<serde_json::Value>,
 }
 
 /// One turn as the console serves it.
@@ -136,7 +141,7 @@ pub fn read_tail(path: &Path, limit: usize) -> std::io::Result<TurnTail> {
 /// first, partial line is dropped uncounted and `truncated` is set. Each
 /// `\n`-separated line must parse as a version-1 record with `v`, `at`,
 /// `question` and `answer`, and optionally `asked_at`, `thread_key`,
-/// `turn_id` (#12453 R2) and `origin` (#13138), and no
+/// `turn_id` (#12453 R2), `origin` (#13138) and `attachments` (#14330), and no
 /// other field; anything else adds one to `skipped`. The
 /// read takes no lock, so a line `ta` is appending at that moment can be
 /// counted once as skipped. Memory is bounded by `window + 1` bytes.

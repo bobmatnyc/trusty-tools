@@ -36,6 +36,31 @@ pub(super) struct AskBody {
     /// #13525: `"digest"` or absent; any other value is refused, never forwarded.
     #[serde(default)]
     pub(super) kind: Option<String>,
+    /// #14330: the message's files, as upload names in the thread's store.
+    #[serde(default)]
+    pub(super) attachments: Vec<String>,
+}
+
+/// Most files one ask names; a mirror of trusty-assistants'
+/// `ask/attachments_input.rs` `MAX_ATTACHMENTS_PER_ASK`.
+/// Test: `assistants_uds::tests::the_attachment_contract_matches_the_source`.
+pub(crate) const MAX_ATTACHMENTS_PER_ASK: usize = 5;
+
+/// Whether `name` is `att_`, 16 lower-case hex digits, `-` and 1 to 100 of
+/// `[A-Za-z0-9._ -]`: trusty-assistants' `AttachmentName::parse`. It holds no
+/// separator, so it names no other directory.
+/// Test: `ask_with_bad_attachments_is_400_and_never_dials` (`tests/assistants_ask.rs`),
+/// `assistants_uds::tests::the_attachment_contract_matches_the_source`.
+fn valid_attachment(name: &str) -> bool {
+    let shaped = name.strip_prefix("att_").and_then(|r| r.split_once('-'));
+    shaped.is_some_and(|(hex, name)| {
+        hex.len() == 16
+            && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            && (1..=100).contains(&name.len())
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b' ' | b'-'))
+    })
 }
 
 /// Longest `client_surface` accepted; the longest known value is 6 bytes.
@@ -109,6 +134,7 @@ pub(super) async fn read_body(body: Body) -> Result<Bytes, Refusal> {
 /// `ask_with_a_bad_thread_id_is_400_before_the_daemon`,
 /// `ask_with_a_bad_thread_key_is_400`,
 /// `ask_with_a_bad_client_surface_is_400_and_never_dials`,
+/// `ask_with_bad_attachments_is_400_and_never_dials`,
 /// `ask_forwards_kind_digest_and_refuses_any_other_kind` (`tests/assistants_ask.rs`).
 pub(super) fn parse_question(
     body: Result<Bytes, Refusal>,
@@ -194,6 +220,22 @@ pub(super) fn parse_question(
             StatusCode::BAD_REQUEST,
             "bad_kind",
             "kind must be \"digest\" or absent".into(),
+        ));
+    }
+    // #14330: files need the thread that holds them and a plain ask.
+    if !parsed.attachments.is_empty()
+        && (files_session.is_none()
+            || parsed.kind.is_some()
+            || parsed.attachments.len() > MAX_ATTACHMENTS_PER_ASK
+            || !parsed.attachments.iter().all(|n| valid_attachment(n)))
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "bad_attachments",
+            format!(
+                "attachments must be at most {MAX_ATTACHMENTS_PER_ASK} upload names of thread_id, \
+                 on an ask without kind"
+            ),
         ));
     }
     Ok((parsed, files_session))
