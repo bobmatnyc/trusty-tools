@@ -23,7 +23,7 @@ use clap::{Parser, Subcommand};
 use trusty_summarizer::cache::Cache;
 use trusty_summarizer::find::{FindOptions, find};
 use trusty_summarizer::output::{RenderOptions, render as render_record};
-use trusty_summarizer::savings::{self, Rows};
+use trusty_summarizer::savings::{self, Printed, ReadRow, Rows};
 use trusty_summarizer::server::client::{self, WarmError};
 use trusty_summarizer::server::{RuntimeDir, daemon};
 use trusty_summarizer::trial::{self, Category, MissEntry};
@@ -74,8 +74,8 @@ enum Command {
         /// The document.
         file: PathBuf,
     },
-    // #13629: the detached recorder `open` starts; see `savings`.
-    /// Hand one `open` call's savings rows (JSON) to `tm savings record`.
+    // #13629: the detached recorder a call starts; see `savings`.
+    /// Hand one call's savings rows (JSON) to `tm savings record`.
     #[command(name = savings::RECORD_COMMAND, hide = true)]
     RecordSavings {
         /// The rows.
@@ -310,31 +310,34 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
             config.resolve_paths(&cwd)?;
             config.validate()?;
             let mut out = BufWriter::new(io::stdout().lock());
+            let mut printed = Printed::default();
             let mut sink = |record: trusty_summarizer::FileRecord| {
                 usage::record(&[UsageEntry::for_record(&cwd, &record)]);
-                out.write_all(render_record(&record, &render)?.as_bytes())?;
-                out.write_all(b"\n")?;
+                let line = render_record(&record, &render)? + "\n";
+                // #13629: before the write, so a cut answer still counts.
+                printed.add(&record, &line);
+                out.write_all(line.as_bytes())?;
                 out.flush()
             };
-            let stats = if no_warm || !config.warm.enabled {
+            let stats: Result<_, Box<dyn std::error::Error>> = if no_warm || !config.warm.enabled {
                 let converters = Converters::standard(&config);
                 let summarizer =
                     Summarizer::new(config, &BackendRegistry::with_builtins(), converters)?;
                 match summarizer.summarize_batch(&paths, sink) {
-                    Ok(stats) => stats,
-                    Err(e) if e.kind() == io::ErrorKind::BrokenPipe => {
-                        return Ok(ExitCode::SUCCESS);
-                    }
-                    Err(e) => return Err(e.into()),
+                    Ok(stats) => Ok(Some(stats)),
+                    Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(None),
+                    Err(e) => Err(e.into()),
                 }
             } else {
                 match client::summarize(&RuntimeDir::locate(), &config, &cwd, &paths, &mut sink) {
-                    Ok(stats) => stats,
-                    Err(WarmError::Sink(e)) if e.kind() == io::ErrorKind::BrokenPipe => {
-                        return Ok(ExitCode::SUCCESS);
-                    }
-                    Err(e) => return Err(e.into()),
+                    Ok(stats) => Ok(Some(stats)),
+                    Err(WarmError::Sink(e)) if e.kind() == io::ErrorKind::BrokenPipe => Ok(None),
+                    Err(e) => Err(e.into()),
                 }
+            };
+            savings::emit(None, printed.row()); // #13629
+            let Some(stats) = stats? else {
+                return Ok(ExitCode::SUCCESS);
             };
             eprintln!(
                 "trusty-summarizer: {} files, {} errors, {} from cache",
@@ -400,13 +403,9 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
             };
             let result = find(&text, &query, opts);
             entry.hits = Some(result.total);
+            let version = entry.hash.clone();
             usage::record(&[entry]);
-            let mut out = io::stdout().lock();
-            let line = serde_json::to_string(&result)? + "\n";
-            match out.write_all(line.as_bytes()).and_then(|()| out.flush()) {
-                Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(e.into()),
-                _ => Ok(ExitCode::SUCCESS),
-            }
+            serve(&(serde_json::to_string(&result)? + "\n"), version)
         }
         Command::Size { files } => {
             let cache = if config.cache.enabled {
@@ -490,8 +489,8 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
             let written = out.write_all(text.as_bytes()).and_then(|()| out.flush());
             // #13629: after the answer is out; it never waits and never fails.
             if let Some((result, build)) = measured {
-                let received = written.is_ok() && !build_only;
-                savings::emit_open(build, received.then_some((&result, text.as_str())));
+                let read = ReadRow::open(&result, &text, written.is_ok());
+                savings::emit(build, read.filter(|_| !build_only));
             }
             match written {
                 Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(e.into()),
@@ -563,11 +562,7 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 .to_string()
                     + "\n"
             };
-            let mut out = io::stdout().lock();
-            match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
-                Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(e.into()),
-                _ => Ok(ExitCode::SUCCESS),
-            }
+            serve(&text, None)
         }
         Command::Usage { since } => {
             let log = usage::usage_log_path()?;
@@ -578,11 +573,7 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
             v["exists"] = trusty_summarizer::logfile::exists(&log).into();
             v["since"] = since.into();
             let text = v.to_string() + "\n";
-            let mut out = io::stdout().lock();
-            match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
-                Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(e.into()),
-                _ => Ok(ExitCode::SUCCESS),
-            }
+            serve(&text, None)
         }
         Command::Read { lines, file } => {
             let mut entry = UsageEntry::new("read", &std::env::current_dir()?, &file);
@@ -601,14 +592,25 @@ fn run(cli: Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 Err(_) if entry.outcome == "ok" => entry.outcome = "invalid_range".to_string(),
                 Err(_) => {}
             }
+            let version = entry.hash.clone();
             usage::record(&[entry]);
             let (slice, _) = slice?;
-            let mut out = io::stdout().lock();
-            match out.write_all(slice.as_bytes()).and_then(|()| out.flush()) {
-                Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(e.into()),
-                _ => Ok(ExitCode::SUCCESS),
-            }
+            serve(&slice, version)
         }
+    }
+}
+
+/// Prints `text`; a closed pipe is success. With the `version` of the
+/// document it is a passage of, then records what it cost (#13629).
+fn serve(text: &str, version: Option<String>) -> Result<ExitCode, Box<dyn std::error::Error>> {
+    let mut out = io::stdout().lock();
+    let written = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+    if let Some(version) = version {
+        savings::emit(None, Some(ReadRow::passage(version, text)));
+    }
+    match written {
+        Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(e.into()),
+        _ => Ok(ExitCode::SUCCESS),
     }
 }
 
