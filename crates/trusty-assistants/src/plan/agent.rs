@@ -14,8 +14,9 @@
 //! the installer's `TRUSTY_MPM_SOCKET`, when set, is written too; the tc
 //! socket has no variable of its own and follows the data directory and
 //! `HOME`. [`install`] writes
-//! the plist under `<home>/Library/LaunchAgents/` and nothing else; loading
-//! it is `super::load` (#13141), run by `install-agent --load`.
+//! the plist under `<home>/Library/LaunchAgents/` and nothing else, and keeps
+//! the variables of the file it replaces that it does not own (#13389,
+//! `super::agent_env`); loading it is `super::load` (#13141), run by `install-agent --load`.
 //! Test: `super::tests::agent_tests` — the whole module;
 //! `tests/plan_cli.rs` (`install_agent_writes_the_plist_under_home_only`).
 
@@ -24,11 +25,14 @@ use std::path::{Path, PathBuf};
 
 use trusty_common::launchd_labels::{canonical_label, sub_label};
 
+pub use super::agent_env::InstallError;
+use super::agent_env::{Existing, KeptVar, kept_xml, read_existing, shown};
+
 /// The console binary the `ta` beside it is preferred to.
 const CONSOLE_BIN: &str = "trusty-console";
 
 /// The ask data directory variable the ask daemons share (their sockets).
-const DATA_DIR_ENV: &str = "TRUSTY_DATA_DIR_OVERRIDE";
+pub(crate) const DATA_DIR_ENV: &str = "TRUSTY_DATA_DIR_OVERRIDE";
 
 /// The agent's launchd label: the `plan` sub-unit of trusty-assistants.
 /// Test: `super::tests::agent_tests::the_label_is_the_assistants_plan_sub_unit`.
@@ -281,6 +285,12 @@ pub fn render_plist(spec: &AgentSpec) -> String {
 /// each instance's existing log, so launchd discards its stdout and stderr.
 /// Test: `super::tests::agent_tests::runner_plist_restarts_on_failed_exit`.
 pub fn render_unit_plist(spec: &AgentSpec, unit: Unit) -> String {
+    render_with(spec, unit, "")
+}
+
+/// [`render_unit_plist`] with the `kept` environment lines after the
+/// installer's own. A key written here belongs in `agent_env::OWNED_ENV`.
+fn render_with(spec: &AgentSpec, unit: Unit, kept: &str) -> String {
     let s = |p: &Path| xml(&p.to_string_lossy());
     let ta_dir = spec.ta.parent().map(s).unwrap_or_default();
     let mut env = format!(
@@ -303,6 +313,8 @@ pub fn render_unit_plist(spec: &AgentSpec, unit: Unit) -> String {
             s(socket)
         ));
     }
+    // #13389: the variables the installer does not own.
+    env.push_str(kept);
     let logs = match unit {
         Unit::Plan => {
             let log = s(&spec.log_path());
@@ -348,27 +360,134 @@ pub fn render_unit_plist(spec: &AgentSpec, unit: Unit) -> String {
     )
 }
 
+/// `unit`'s plist, ready to write over the file it was checked against.
+///
+/// Why: #13389 — an install must read the old file before it writes or
+/// loads anything, and the load stamp must be of the body that is written.
+/// What: made by [`prepare_unit`]. Not `Debug`: the body can hold a secret.
+pub(crate) struct PreparedPlist {
+    path: PathBuf,
+    body: String,
+    kept: Vec<KeptVar>,
+    /// The replaced file's permission bits; `None` when there is no file.
+    mode: Option<u32>,
+}
+
+/// Read `unit`'s existing plist and render its replacement; writes nothing.
+///
+/// What: the body carries every variable of the old file that the installer
+/// does not own. An old file that cannot be read, parsed or carried over is
+/// an error naming the file.
+/// Test: `super::tests::agent_env_tests::a_reinstall_keeps_an_added_variable`,
+/// `super::tests::agent_env_tests::a_file_that_cannot_be_carried_over_stops_the_install`.
+pub(crate) fn prepare_unit(spec: &AgentSpec, unit: Unit) -> Result<PreparedPlist, InstallError> {
+    let path = spec.plist_path_of(unit);
+    let (kept, mode) = match read_existing(&path)? {
+        Some(Existing { kept, mode }) => (kept, Some(mode)),
+        None => (Vec::new(), None),
+    };
+    Ok(PreparedPlist {
+        body: render_with(spec, unit, &kept_xml(&kept, true)),
+        path,
+        kept,
+        mode,
+    })
+}
+
+impl PreparedPlist {
+    /// The body [`Self::write`] writes. It can hold a secret: do not print it.
+    pub(crate) fn body(&self) -> &str {
+        &self.body
+    }
+
+    /// The plist for a dry run: each kept value is a placeholder.
+    /// Test: `kept_names_are_printed_and_values_are_not` (`tests/plan_runner.rs`).
+    pub(crate) fn printable(&self, spec: &AgentSpec, unit: Unit) -> String {
+        render_with(spec, unit, &kept_xml(&self.kept, false))
+    }
+
+    /// The line that names the kept variables, without their values; `None`
+    /// when there are none.
+    /// Test: `kept_names_are_printed_and_values_are_not` (`tests/plan_runner.rs`).
+    pub(crate) fn kept_line(&self) -> Option<String> {
+        let names: Vec<String> = self.kept.iter().map(|var| shown(&var.name)).collect();
+        (!names.is_empty()).then(|| {
+            format!(
+                "kept environment variables from the existing file: {}",
+                names.join(", ")
+            )
+        })
+    }
+
+    /// Write the body through a temp file and a rename, creating the
+    /// directory. The replaced file's mode is kept, so a private file with a
+    /// secret in it does not become readable to others.
+    /// Test: `super::tests::agent_env_tests::the_mode_is_kept_and_no_temp_file_is_left`.
+    pub(crate) fn write(&self) -> std::io::Result<()> {
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = self.path.with_extension("plist.tmp");
+        // A leftover is removed, not opened: it could be a link elsewhere.
+        match std::fs::remove_file(&tmp) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        let written = self
+            .write_new(&tmp)
+            .and_then(|()| std::fs::rename(&tmp, &self.path));
+        if written.is_err() {
+            // The body can hold a secret; the first error is the one to report.
+            let _ = std::fs::remove_file(&tmp);
+        }
+        written
+    }
+
+    /// Create `tmp` with the body and the replaced file's mode.
+    fn write_new(&self, tmp: &Path) -> std::io::Result<()> {
+        use std::io::Write as _;
+        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(self.mode.unwrap_or(0o666))
+            .open(tmp)?;
+        if let Some(mode) = self.mode {
+            // The umask may have taken bits the old file had.
+            file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        }
+        file.write_all(self.body.as_bytes())
+    }
+}
+
 /// Write the plist (through a temp file and a rename) and create the log
 /// directory. Loads nothing.
 /// Test: `super::tests::agent_tests::install_writes_only_under_the_home`.
-pub fn install(spec: &AgentSpec) -> std::io::Result<PathBuf> {
+pub fn install(spec: &AgentSpec) -> Result<PathBuf, InstallError> {
     install_unit(spec, Unit::Plan)
 }
 
 /// [`install`] for `unit`; the Runner creates no log directory (#12951).
-/// Test: `super::tests::agent_tests::runner_plist_restarts_on_failed_exit`.
-pub fn install_unit(spec: &AgentSpec, unit: Unit) -> std::io::Result<PathBuf> {
-    let path = spec.plist_path_of(unit);
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
+/// #13389: variables the installer does not own stay, and an existing file
+/// that cannot be carried over is left as it is.
+/// Test: `super::tests::agent_tests::runner_plist_restarts_on_failed_exit`,
+/// `super::tests::agent_env_tests::a_reinstall_keeps_an_added_variable`.
+pub fn install_unit(spec: &AgentSpec, unit: Unit) -> Result<PathBuf, InstallError> {
+    install_prepared(spec, unit, &prepare_unit(spec, unit)?)
+}
+
+/// Write `prepared`, [`prepare_unit`]'s result for the same `spec` and `unit`.
+/// Test: `super::tests::agent_tests::install_writes_only_under_the_home`.
+pub(crate) fn install_prepared(
+    spec: &AgentSpec,
+    unit: Unit,
+    prepared: &PreparedPlist,
+) -> Result<PathBuf, InstallError> {
     if unit == Unit::Plan
         && let Some(dir) = spec.log_path().parent()
     {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("plist.tmp");
-    std::fs::write(&tmp, render_unit_plist(spec, unit))?;
-    std::fs::rename(&tmp, &path)?;
-    Ok(path)
+    prepared.write()?;
+    Ok(prepared.path.clone())
 }

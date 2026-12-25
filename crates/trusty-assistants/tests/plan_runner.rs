@@ -346,3 +346,72 @@ fn install_agent_takes_the_live_ask_agents_root() {
     );
     assert!(body.contains(&want), "{body}");
 }
+
+/// #13389: a reinstall names the variables it keeps and never prints a value,
+/// in a dry run or a real one.
+#[test]
+fn kept_names_are_printed_and_values_are_not() {
+    let home = home();
+    let bins = tempfile::tempdir().expect("bins");
+    let path = stub_path(&bins.path().join("bin"));
+    let install = |extra: &[&str]| {
+        common::ta(&home)
+            .args(["plan", "install-agent"])
+            .args(extra)
+            .env("PATH", &path)
+            .output()
+            .expect("install")
+    };
+    assert_eq!(install(&[]).status.code(), Some(0));
+    let plist = home
+        .path()
+        .join("Library/LaunchAgents/com.trusty.assistants.plan.plist");
+    let fresh = std::fs::read_to_string(&plist).expect("plist");
+    let block = "<key>EnvironmentVariables</key>\n  <dict>\n";
+    let added = "<key>EXTRA_ONE</key><string>hunter2</string>\n<key>EXTRA_TWO</key><string>hunter2</string>\n";
+    let edited = fresh.replacen(block, &format!("{block}{added}"), 1);
+    assert_ne!(edited, fresh);
+    std::fs::write(&plist, &edited).expect("edit");
+
+    let named = "kept environment variables from the existing file: EXTRA_ONE, EXTRA_TWO";
+    for extra in [&["--dry-run"][..], &[][..]] {
+        let out = install(extra);
+        let printed = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.status.code(), Some(0), "{printed}");
+        assert!(printed.contains(named), "{printed}");
+        assert!(!printed.contains("hunter2"), "{printed}");
+        let body = std::fs::read_to_string(&plist).expect("plist");
+        assert_eq!(body.matches("hunter2").count(), 2, "{body}");
+    }
+}
+
+/// #13389: an existing plist that cannot be parsed fails before any launchctl
+/// step. `--dry-run` keeps the test from ever reaching launchctl.
+#[test]
+fn a_malformed_plist_stops_before_any_load_step() {
+    let home = home();
+    let bins = tempfile::tempdir().expect("bins");
+    let path = stub_path(&bins.path().join("bin"));
+    let plist = home
+        .path()
+        .join("Library/LaunchAgents/com.trusty.assistants.plan.plist");
+    std::fs::create_dir_all(plist.parent().expect("dir")).expect("mkdir");
+    std::fs::write(&plist, "<plist>hunter2").expect("plist");
+    let out = common::ta(&home)
+        .args(["plan", "install-agent", "--dry-run", "--load"])
+        .env("PATH", &path)
+        .output()
+        .expect("install");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(&plist.display().to_string()) && stderr.contains("cannot be parsed"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("launchctl"), "{stderr}");
+    assert!(!stderr.contains("hunter2"), "{stderr}");
+}
