@@ -24,7 +24,7 @@ use std::sync::atomic::AtomicBool;
 use trusty_code::agent_loop::Transcript;
 
 use super::ask_timing::{self, AskClock};
-use super::attachments_input::AttachmentNote;
+use super::attachments_input::{Attached, AttachmentNote};
 use super::live_state::ToolCallRecord;
 use super::prompt::profile_time_line;
 use super::{
@@ -64,13 +64,16 @@ pub(crate) fn settle_turn_saves(
     slack_offered: bool,
 ) -> String {
     // #13309: a thread turn's prompt carries no state block.
-    settled_saves(answer, question, "", home, calls, slack_offered).0
+    // #14330: nor files.
+    settled_saves(answer, question, "", home, calls, slack_offered, false).0
 }
 
 /// [`settle_turn_saves`], and whether the claim guard found an unbacked
 /// Slack claim and gave the answer a no-Slack line ([`store_claims::qualified`], #13309).
 /// #13309: `state` is the saved-state block the turn's prompt carried ("" for
 /// none); a count it states needs no tool ([`store_claims::qualified_with_state`]).
+/// #14330: `file_read` is [`live_state::Turn::file_read`]; only the two read
+/// claims take it as a source.
 /// Test: `super::tests::turn_left_out_tests::a_failed_call_or_a_slack_qualified_answer_is_not_logged`,
 /// `super::tests::turn_left_out_tests::a_replaced_slack_claim_is_not_logged_and_says_why`,
 /// `super::tests::unbacked_claim_cases_tests::a_count_the_state_block_states_passes_with_no_call`.
@@ -81,6 +84,7 @@ pub(crate) fn settled_saves(
     home: &AssistantHome,
     calls: &[ToolCallRecord],
     slack_offered: bool,
+    file_read: bool,
 ) -> (String, bool) {
     let answer = if calls.iter().any(|c| c.name == SAVE_MARKDOWN_TOOL_NAME) {
         let answer = save_markdown::settle_files(answer, calls);
@@ -90,8 +94,14 @@ pub(crate) fn settled_saves(
         artifact_claims::checked(answer, home, calls).into_owned()
     };
     // #13178: last, so a claim the checks above kept still needs a write.
-    let (answer, slack) =
-        store_claims::qualified_with_state(&answer, question, state, calls, slack_offered);
+    let (answer, slack) = store_claims::qualified_with_state(
+        &answer,
+        question,
+        state,
+        calls,
+        slack_offered,
+        file_read,
+    );
     (answer.into_owned(), slack)
 }
 
@@ -318,8 +328,10 @@ impl AskEngine {
         instructions: &str,
         pending_turn: owner_turns::AskTurn,
     ) -> Result<(String, bool), AskError> {
-        let answer = step_timing::sync("guard_answer", || {
-            live_state::guard_answer(answer, turn, question, instructions)
+        // #14330: an id or title the answer took from a file is no live-state claim.
+        let answer = step_timing::sync("guard_answer", || match turn.file_read {
+            true => answer.to_string(),
+            false => live_state::guard_answer(answer, turn, question, instructions),
         });
         let settle = writing::settle(&answer, question, &turn.calls, &self.home);
         let answer = step_timing::timed("writing_settle", settle).await;
@@ -331,6 +343,7 @@ impl AskEngine {
                 &self.home,
                 &turn.calls,
                 turn.slack_offered,
+                turn.file_read,
             )
         });
         let session = self.file_session();
@@ -346,6 +359,8 @@ impl AskEngine {
     /// in order; [`AskError::EmptyAnswer`] when nothing is left before the
     /// source-lookup settle. #13419: moved out of `mod.rs` for the SLOC cap,
     /// unchanged but for each check being a [`step_timing`] step.
+    /// #14330: the source checks read a delivered text file as they read a
+    /// tool result; a total read from an image cannot be checked and is kept.
     /// Test: `super::tests::step_timing_tests::a_slow_thread_ask_with_a_save_logs_its_slowest_step_once`.
     pub(super) async fn checked_answer(
         &self,
@@ -354,17 +369,23 @@ impl AskEngine {
         window: &[TurnRecord],
         lookup: &source_lookup::Lookup,
         calls: &[ToolCallRecord],
+        attached: Option<&Arc<Attached>>,
     ) -> Result<String, AskError> {
+        // #14330: evidence for these checks only; never a call of the turn.
+        let mut read = calls.to_vec();
+        read.extend(attached.and_then(|a| a.evidence()));
+        let image_read = attached.is_some_and(|a| a.was_read() && !a.images.is_empty());
         // #12831: a cited file this ask could not read is not a source.
         let answer = step_timing::sync("cited_sources", || {
-            cited_sources::checked(content, &self.home, question, calls)
+            cited_sources::checked(content, &self.home, question, &read)
         });
         // #12860: a source label naming no document is credited to the conversation.
-        let labels = source_labels::checked(&answer, &self.home, question, window, calls);
+        let labels = source_labels::checked(&answer, &self.home, question, window, &read);
         let answer = step_timing::timed("source_labels", labels).await;
         // #12881: a coverage total no source read states is dropped.
-        let answer = step_timing::sync("coverage_totals", || {
-            coverage_totals::checked(&answer, calls)
+        let answer = step_timing::sync("coverage_totals", || match image_read {
+            true => answer,
+            false => coverage_totals::checked(&answer, &read),
         });
         // #12881: a relayed task's status is the source's, never the model's words.
         let answer =

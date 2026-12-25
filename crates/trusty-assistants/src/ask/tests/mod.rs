@@ -15,6 +15,7 @@ mod artifact_claims_tests;
 pub(crate) mod ask_timing_tests;
 // #14330: attached files: the checks, and whole asks that carry them.
 mod attachments_engine_tests;
+mod attachments_guard_tests;
 pub(crate) mod attachments_input_tests;
 mod attachments_notes_tests;
 // #12869: a catch-up search keeps files holding fewer of its terms.

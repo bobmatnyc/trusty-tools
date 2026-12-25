@@ -120,6 +120,10 @@ pub struct Turn {
     /// Whether the turn's registry offered a `slack-mcp` tool (#13526): with
     /// none offered and none called, the no-Slack line is not shown.
     pub slack_offered: bool,
+    /// #14330: whether the model was sent this turn's attached files. They
+    /// are a source for what the answer read, for this turn only, and never
+    /// for a write, a send or a save.
+    pub file_read: bool,
 }
 
 /// The server half of a registered tool name.

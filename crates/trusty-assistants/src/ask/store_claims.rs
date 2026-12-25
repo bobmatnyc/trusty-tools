@@ -614,7 +614,7 @@ pub(crate) fn qualified<'a>(
     calls: &[ToolCallRecord],
     slack_offered: bool,
 ) -> (Cow<'a, str>, bool) {
-    qualified_with_state(answer, question, "", calls, slack_offered)
+    qualified_with_state(answer, question, "", calls, slack_offered, false)
 }
 
 /// [`qualified`] for a turn whose system prompt carried the saved-state
@@ -623,28 +623,35 @@ pub(crate) fn qualified<'a>(
 /// Why: #13309 — "You have 3 commitments remaining" restates the state
 /// block, so no tool call has to back it.
 /// What: [`qualified`]'s checks, with `state` passed to the match and count
-/// check.
-/// Test: `super::tests::unbacked_claim_cases_tests::a_count_the_state_block_states_passes_with_no_call`.
+/// check. #14330: with `file_read`, the Slack check and the match and count
+/// check pass, since the answer may state what the turn's files say; every
+/// check of a save, a store or an acknowledgement stays.
+/// Test: `super::tests::unbacked_claim_cases_tests::a_count_the_state_block_states_passes_with_no_call`,
+/// `super::tests::attachments_guard_tests::a_file_backs_no_claim_of_a_write`.
 pub(crate) fn qualified_with_state<'a>(
     answer: &'a str,
     question: &str,
     state: &str,
     calls: &[ToolCallRecord],
     slack_offered: bool,
+    file_read: bool,
 ) -> (Cow<'a, str>, bool) {
     // #13237: the checks and the line go before a closing thread-name line.
     // #13197: `split_name` keeps a nameless answer byte for byte; trim here.
     let kept = super::writing::split_name(answer).0.trim_end();
     let own = own_words(answer);
     // #13309: the Slack check runs before either early return can skip it.
-    let unbacked = unbacked_slack_result(answer, &own, question, calls, slack_offered);
+    // #14330: a file sent this turn may be what the answer read it from.
+    let unbacked = (!file_read)
+        .then(|| unbacked_slack_result(answer, &own, question, calls, slack_offered))
+        .flatten();
     // #13309: a Slack claim with no Slack call behind it is replaced whole.
     if unbacked == Some(NO_SLACK_CALL) {
         return (Cow::Borrowed(NO_SLACK_CALL), true);
     }
     // #13309: so is a match or count no tool result backs, whatever it names.
     // #13309: a count the turn's state block states is no lookup.
-    if count_claims::unbacked(&own, &own_words(kept), question, state, calls) {
+    if !file_read && count_claims::unbacked(&own, &own_words(kept), question, state, calls) {
         return (Cow::Borrowed(count_claims::NO_TOOL_RESULT), true);
     }
     // #13309: a search count keeps its text; only the very line it would add is not repeated.

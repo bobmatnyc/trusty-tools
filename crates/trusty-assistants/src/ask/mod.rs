@@ -784,6 +784,7 @@ impl AskEngine {
                         engine_read: Some(tool.clone()),
                         calls: calls.snapshot(),
                         slack_offered,
+                        file_read: false,
                     };
                     return Ok((live_state::failed_reply(&tool), turn));
                 }
@@ -847,12 +848,13 @@ impl AskEngine {
         let summary = output.summary.is_some();
         let content = final_message(&transcript, text_mark, &output.content, summary);
         let answer = self
-            .checked_answer(content.trim(), question, window, &lookup, &calls)
+            .checked_answer(content.trim(), question, window, &lookup, &calls, attached)
             .await?;
         let turn = live_state::Turn {
             engine_read,
             calls,
             slack_offered,
+            file_read: attached.is_some_and(|a| a.was_read()),
         };
         Ok((answer, turn))
     }

@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use trusty_common::chat_attachments::{ImageContent, MAX_TOTAL_BYTES, decode_image};
 
 use super::lemonade::is_lemonade;
+use super::live_state::ToolCallRecord;
 use super::{AskEngine, AskError};
 use crate::untrusted::ATTACHMENT_FENCE;
 
@@ -175,6 +176,26 @@ pub(crate) struct Attached {
     pub(super) notes: Vec<AttachmentNote>,
     /// Set once a request carrying the content is handed to the model.
     pub(super) delivered: AtomicBool,
+}
+
+impl Attached {
+    /// Whether a request carrying the files was handed to the model.
+    pub(super) fn was_read(&self) -> bool {
+        self.delivered.load(Ordering::SeqCst)
+    }
+
+    /// The delivered text files as one more read, for the checks that compare
+    /// an answer with what its turn read; `None` when nothing was delivered.
+    /// Never a tool call of the turn: no write, send or approval check sees it.
+    /// Test: `super::tests::attachments_guard_tests::a_path_and_a_total_in_a_text_file_are_kept`.
+    pub(super) fn evidence(&self) -> Option<ToolCallRecord> {
+        self.was_read().then(|| ToolCallRecord {
+            name: "attached_files".to_string(),
+            server: super::live_state::BUILTIN_SERVER.to_string(),
+            ok: true,
+            text: self.block.clone(),
+        })
+    }
 }
 
 /// What a file's bytes are.
@@ -404,7 +425,7 @@ pub(crate) const NOT_READ: &str = "The attached files were not read for this ans
 /// read the files.
 /// Test: `super::tests::attachments_engine_tests::an_answer_made_without_the_model_says_the_files_were_not_read`.
 pub(super) fn settled(answer: String, attached: Option<&Attached>) -> String {
-    let dropped = attached.is_some_and(|a| !a.delivered.load(Ordering::SeqCst));
+    let dropped = attached.is_some_and(|a| !a.was_read());
     unread(answer, dropped)
 }
 
