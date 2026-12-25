@@ -53,6 +53,8 @@ pub mod palace_deletions;
 pub mod palace_reclaim;
 // #9140: the apply/purge half of `palace reclaim` (ruling f0).
 pub mod palace_reclaim_apply;
+// #14285: export, removal and outcome of one reclaimed drawer.
+pub(crate) mod palace_reclaim_drawers;
 pub(crate) mod palace_reclaim_trash;
 pub mod port;
 pub mod prompt_context;

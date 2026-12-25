@@ -39,6 +39,7 @@ trusty-memory	transport::methods::health_tests::health_endpoint_includes_resourc
 trusty-memory	transport::methods::health_tests::health_endpoint_round_trip_on_fresh_install_is_ok	loads the default ONNX embedder; fresh-install path a published daemon runs at first start
 trusty-memory	transport::methods::health_tests::health_endpoint_round_trip_with_palace_is_ok	loads the default ONNX embedder; palace-backed round trip
 trusty-memory	recall_eval_holds_the_recorded_baseline	the real all-MiniLM-L6-v2 model; the #9281 recall release gate, temp palace, no daemon
+trusty-memory	recall_eval_holds_the_recorded_baseline_with_exact_lookup_on	the real all-MiniLM-L6-v2 model; the #9281 baseline holds with exact lookup on (#14232), temp palace, no daemon
 trusty-memory	recall_eval_goes_red_with_demotion_or_retirement_off	the real all-MiniLM-L6-v2 model; proves the #9281 gate goes red on a revert, temp palace, no daemon
 trusty-memory	engine::retrieval::tests::cold_restart_recalls_beyond_l1_snapshot	the real ONNX embedder in its own process (the shared embedder is process-global)
 trusty-memory	engine::retrieval::tests::recall_ranks_by_similarity_over_importance	the real ONNX embedder in its own process (the shared embedder is process-global)

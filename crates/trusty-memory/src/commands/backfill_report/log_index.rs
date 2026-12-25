@@ -63,7 +63,7 @@ const TRUNCATION_MARKER: char = '…';
 /// them. Requiring a substantial prefix makes a false attribution require two
 /// drawers that agree on their first 60 characters — at which point the human
 /// reading the report sees two near-identical excerpts and can tell.
-const MIN_PARTIAL_CHARS: usize = 60;
+pub(crate) const MIN_PARTIAL_CHARS: usize = 60;
 
 /// What a scan actually read, so the report can state its own coverage.
 ///
@@ -173,7 +173,11 @@ impl InjectionIndex {
     /// twice in one injection must add one, not two.
     /// What: collects this entry's distinct preview bodies, then increments each
     /// once. Also advances the palace total and the observed time window.
-    /// Test: `bullets_are_counted_once_per_entry`.
+    /// #14232: a bullet cut around an exact match does not show the usual
+    /// preview, so the hook logs that preview beside the injection. It counts
+    /// like a complete bullet, and a cut tail of the same drawer adds nothing.
+    /// Test: `bullets_are_counted_once_per_entry`,
+    /// `a_preview_cut_around_a_match_is_counted_once`.
     fn ingest_entry(&mut self, entry: &PromptLogEntry) {
         self.stats.injections_counted += 1;
         *self.totals.entry(entry.palace.clone()).or_default() += 1;
@@ -181,7 +185,13 @@ impl InjectionIndex {
         self.stats.earliest = Some(self.stats.earliest.map_or(ts, |e| e.min(ts)));
         self.stats.latest = Some(self.stats.latest.map_or(ts, |l| l.max(ts)));
 
-        let (exact, partial) = parse_drawer_bullets(&entry.injection);
+        let (mut exact, mut partial) = parse_drawer_bullets(&entry.injection);
+        for preview in &entry.recut_previews {
+            partial.retain(|tail| !preview.starts_with(tail.trim_end_matches(TRUNCATION_MARKER)));
+            if !exact.contains(preview) {
+                exact.push(preview.clone());
+            }
+        }
         for body in exact {
             *self.exact.entry((entry.palace.clone(), body)).or_default() += 1;
         }

@@ -12,6 +12,7 @@
 //! Test: `l1_live_tests`.
 
 use super::handle::PalaceHandle;
+use super::layers::{dedup_extend, rescore_l1_by_similarity};
 use super::open_sweep::{OPEN_WRITE_BUDGET, run_open_write};
 use super::scope::RecallScope;
 use super::types::{L1_CAP, RecallResult};
@@ -19,7 +20,7 @@ use crate::engine::palace::{Drawer, PalaceId};
 use crate::engine::store::kg::KnowledgeGraph;
 use crate::engine::store::l1_cache::L1Cache;
 use anyhow::Result;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
@@ -60,6 +61,36 @@ pub(crate) fn retrieve_l0_l1_scoped(
     };
     // #9389: write-only rooms are left out of L1 whatever the scope.
     super::layers::l0_l1_admitted(handle, &super::scope::RoomGate::new(allowed, &handle.kg))
+}
+
+/// L0 + L1 merged with a query lane's hits, best score first, uncut.
+///
+/// Why: `recall_scoped`, `recall_deep_scoped` and the exact lookup (#14232)
+/// rank the same merged list.
+/// Test: `recall_ranks_by_similarity_over_importance`,
+/// `a_wing_scoped_recall_drops_another_wings_l1_drawer`.
+pub(super) fn merge_lane(
+    handle: &PalaceHandle,
+    scope: &RecallScope,
+    lane: Vec<RecallResult>,
+) -> Vec<RecallResult> {
+    // #9719: L1 follows the wing scope the lane applies.
+    let mut combined = retrieve_l0_l1_scoped(handle, scope);
+
+    // Patch L1 entries: replace importance-only scores with similarity scores
+    // where available; apply the penalty coefficient elsewhere (issue #633).
+    let sim_scores: HashMap<Uuid, f32> = lane.iter().map(|r| (r.drawer.id, r.score)).collect();
+    rescore_l1_by_similarity(&mut combined, &sim_scores);
+    dedup_extend(&mut combined, lane);
+
+    // Re-rank the full merged list by score descending so relevance (not
+    // layer number or raw importance) determines which results surface first.
+    combined.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    combined
 }
 
 /// Whether open must gap-fill the drawer table from the L1 snapshot.
