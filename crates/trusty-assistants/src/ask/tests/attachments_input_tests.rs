@@ -20,7 +20,9 @@ pub(crate) const SESSION: &str = "thr_00000000000000aa";
 const CLAUDE: &str = "bedrock/us.anthropic.claude-sonnet-4-6";
 
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAE0lEQVR4nGM8ISfHAANMcBZeDgA0dgEMydTl/QAAAABJRU5ErkJggg==";
-const JPEG: &str = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDACgcHiMeGSgjISMtKygwPGRBPDc3PHtYXUlkkYCZlo+AjIqgtObDoKrarYqMyP/L2u71////m8H////6/+b9//j/2wBDASstLTw1PHZBQXb4pYyl+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj/wAARCAAEAAQDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAT/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAwX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCYASg//9k=";
+const JPEG: &str = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABsSFBcUERsXFhceHBsgKEIrKCUlKFE6PTBCYFVlZF9VXVtqeJmBanGQc1tdhbWGkJ6jq62rZ4C8ybqmx5moq6T/2wBDARweHigjKE4rK06kbl1upKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKT/wAARCAAEAAQDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAL/xAAWEAEBAQAAAAAAAAAAAAAAAAAAARH/xAAUAQEAAAAAAAAAAAAAAAAAAAAE/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AqTAADX//2Q==";
+/// The same picture as [`JPEG`], progressive.
+const JPEG_PROGRESSIVE: &str = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABsSFBcUERsXFhceHBsgKEIrKCUlKFE6PTBCYFVlZF9VXVtqeJmBanGQc1tdhbWGkJ6jq62rZ4C8ybqmx5moq6T/2wBDARweHigjKE4rK06kbl1upKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKT/wgARCAAEAAQDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAH/xAAVAQEBAAAAAAAAAAAAAAAAAAADBP/aAAwDAQACEAMQAAABonb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAEFAn//xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oACAEDAQE/AX//xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oACAECAQE/AX//xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAY/An//xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAE/IX//2gAMAwEAAgADAAAAEA//xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oACAEDAQE/EH//xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oACAECAQE/EH//xAAWEAEBAQAAAAAAAAAAAAAAAAABABH/2gAIAQEAAT8QDL//2Q==";
 const WEBP: &str = "UklGRh4AAABXRUJQVlA4TBEAAAAvA8AAAAdQjyLXo/+BiOh/AAA=";
 
 fn bytes(base64: &str) -> Vec<u8> {
@@ -32,6 +34,27 @@ fn bytes(base64: &str) -> Vec<u8> {
 /// A valid 4x4 PNG.
 pub(crate) fn png() -> Vec<u8> {
     bytes(PNG)
+}
+
+/// A progressive JPEG laid out as a phone photo is: an EXIF segment holding a
+/// thumbnail JPEG, 80 kB of metadata and fill bytes, all before the frame header.
+fn phone_photo() -> Vec<u8> {
+    fn segment(marker: u8, body: &[u8]) -> Vec<u8> {
+        let length = u16::try_from(body.len() + 2).expect("one segment");
+        [&[0xff, marker][..], &length.to_be_bytes()[..], body].concat()
+    }
+    let picture = bytes(JPEG_PROGRESSIVE);
+    let exif = segment(0xe1, &[&b"Exif\0\0"[..], &bytes(JPEG)].concat());
+    let metadata = segment(0xe2, &[b'm'; 40_000]);
+    [
+        &picture[..2],
+        &exif,
+        &metadata,
+        &metadata,
+        &[0xff, 0xff, 0xff][..],
+        &picture[2..],
+    ]
+    .concat()
 }
 
 /// Store `data` as an upload of [`SESSION`] named `name`; its wire name.
@@ -92,6 +115,7 @@ fn each_type_is_accepted_or_refused_by_its_bytes() {
         ("shot.png", png()),
         ("photo.JPG", bytes(JPEG)),
         ("photo.jpeg", bytes(JPEG)),
+        ("phone.jpg", phone_photo()),
         ("pic.webp", bytes(WEBP)),
         ("file", png()),
         ("file", b"plain text".to_vec()),
