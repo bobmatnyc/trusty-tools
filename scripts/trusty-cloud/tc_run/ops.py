@@ -27,56 +27,58 @@ import signal
 import subprocess
 import sys
 import tarfile
-from typing import Any
+import time
+from typing import Any, Callable
 
 from . import metrics
+from .gate import GRACE_S, Gate
 from .nodes import CHECKOUT_SCRIPT, PATCH_SCRIPT, TREE_SCRIPT, Node, NodeError, not_this_runs_tunnel
 from .rpc import RpcError, RpcPipe
 from .rundir import RunDir, dump_json, now_iso, pid_alive, remaining_s, write_atomic  # noqa: F401 - re-export
 
 
-def _git(*args: str, cwd: str | None = None, timeout: float = 600) -> bytes:
-    proc = subprocess.run(["git", *args], cwd=cwd, capture_output=True, timeout=timeout)
+def _git(gate: Gate, *args: str, timeout: float = 600) -> bytes:
+    proc = gate.run(["git", *args], b"", timeout)
     if proc.returncode != 0:
         raise NodeError(f"git {args[0]} failed: {proc.stderr.decode(errors='replace').strip()[-300:]}")
     return proc.stdout
 
 
-def prepare_source(state: dict[str, Any], run_dir: RunDir) -> str:
+def prepare_source(state: dict[str, Any], run_dir: RunDir, gate: Gate | None = None) -> str:
     """The local git dir to archive from; sets `state['sha']` to the full SHA."""
+    gate = gate or Gate()
     repo = state["repo"]
     if os.path.isdir(repo):
         src = repo
     else:
         src = str(run_dir.path / "src.git")
         if not os.path.isdir(src):
-            _git("clone", "--bare", "--quiet", repo, src, timeout=1800)
+            _git(gate, "clone", "--bare", "--quiet", repo, src, timeout=1800)
     state["source_dir"] = src
-    state["sha"] = _git("-C", src, "rev-parse", "--verify", f"{state['sha']}^{{commit}}").decode().strip()
-    state["base_tree"] = _git("-C", src, "rev-parse", f"{state['sha']}^{{tree}}").decode().strip()
+    state["sha"] = _git(gate, "-C", src, "rev-parse", "--verify", f"{state['sha']}^{{commit}}").decode().strip()
+    state["base_tree"] = _git(gate, "-C", src, "rev-parse", f"{state['sha']}^{{tree}}").decode().strip()
     return src
 
 
-def base_diff(src: str, sha: str) -> bytes:
+def base_diff(src: str, sha: str, gate: Gate) -> bytes:
     """A binary diff from the empty tree to `sha`, immune to the user's diff config."""
-    empty = subprocess.run(["git", "-C", src, "hash-object", "-t", "tree", "--stdin"], input=b"",
-                           capture_output=True, check=True).stdout.decode().strip()
-    return _git("-C", src, "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false",
+    empty = _git(gate, "-C", src, "hash-object", "-t", "tree", "--stdin").decode().strip()
+    return _git(gate, "-C", src, "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false",
                 "-c", "core.quotePath=true", "diff", "--binary", "--no-color", "--no-ext-diff",
                 "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", empty, sha)
 
 
 def checkout(state: dict[str, Any], run_dir: RunDir, node: Node) -> None:
     """Put the pinned SHA's files in the coding container's work dir."""
-    src = state.get("source_dir") or prepare_source(state, run_dir)
-    out = node.shell(CHECKOUT_SCRIPT, stdin=base_diff(src, state["sha"])).decode().strip().splitlines()
+    src = state.get("source_dir") or prepare_source(state, run_dir, node.gate)
+    out = node.shell(CHECKOUT_SCRIPT, stdin=base_diff(src, state["sha"], node.gate)).decode().strip().splitlines()
     state["checkout_tree"] = out[-1].strip() if out else None
     state["times"]["checkout_done"] = now_iso()
 
 
-def _test_input(state: dict[str, Any], patch: bytes) -> bytes:
+def _test_input(state: dict[str, Any], patch: bytes, gate: Gate) -> bytes:
     """A tar of `src/` (the pinned SHA) plus `patch.diff`."""
-    raw = _git("-C", state["source_dir"], "archive", "--format=tar", "--prefix=src/", state["sha"])
+    raw = _git(gate, "-C", state["source_dir"], "archive", "--format=tar", "--prefix=src/", state["sha"])
     buf = io.BytesIO(raw)
     with tarfile.open(fileobj=buf, mode="a") as tar:
         info = tarfile.TarInfo("patch.diff")
@@ -99,9 +101,9 @@ def run_test_step(state: dict[str, Any], run_dir: RunDir, node: Node, patch: byt
     started = now_iso()
     where = f"container {state['test_image']}" if state.get("test_image") else f"{node.kind} scratch checkout"
     if not state.get("source_dir"):
-        prepare_source(state, run_dir)
+        prepare_source(state, run_dir, node.gate)
     try:
-        proc = node.run_test(_test_input(state, patch), state["test"], timeout=state.get("test_timeout_s", 1800))
+        proc = node.run_test(_test_input(state, patch, node.gate), state["test"], timeout=state.get("test_timeout_s", 1800))
         log = proc.stdout.decode(errors="replace") + proc.stderr.decode(errors="replace")
     except (subprocess.TimeoutExpired, NodeError, OSError) as exc:
         log = f"tc-run: test step failed to run: {exc}\n"
@@ -189,31 +191,42 @@ def finalize(state: dict[str, Any], run_dir: RunDir, node: Node, pipe: RpcPipe |
 def teardown(state: dict[str, Any], run_dir: RunDir, node: Node) -> str:
     """Remove the container, then check for anything left with the run label."""
     previous = state.get("teardown") or {}
-    end_tunnel(state)
-    try:
-        node.remove()
-        node.clear_link()
-        left = node.leftovers()
-        result = "clean" if not left else "leftovers"
-    except (NodeError, subprocess.TimeoutExpired, OSError) as exc:
-        left, result = None, "failed"
-        state["teardown_error"] = str(exc)
-    record_cleanup(state, "unproven" if result == "failed" else result, "teardown", state.get("teardown_error"))
+    result, _, left, detail = end_without_agent(state, node, "teardown", node.remove, node.leftovers)
+    if result == "unproven":
+        result, state["teardown_error"] = "failed", detail
     if previous.get("result") == "clean" and result == "clean" and run_dir.metrics.exists():
         return "clean (already torn down; nothing written)"
     state["teardown"] = {"result": result, "leftover": left, "at": now_iso()}
     state["node_status"] = "decommissioned" if result == "clean" else "failed"
     state["compute_usd"] = node.compute_usd()
-    state["times"]["ended"] = state["times"].get("ended") or now_iso()
     metrics.write(run_dir, state, run_dir.read_events(), load_transcript(run_dir))
     return result if not left else f"{result}: {', '.join(left)}"
+
+
+def end_without_agent(state: dict[str, Any], node: Node, by: str, remove: Callable[[], Any],
+                      listing: Callable[[], list[str]]) -> tuple[str, Any, list[str] | None, str | None]:
+    """#14192: the one stop of a run whose agent is gone (`stop`, `teardown`, `cleanup`), in the agent's own order:
+    cut the link, remove, list what is left, record. A stop already on record stays. Returns `removal`'s answer.
+
+    Test: `tests.test_stop_paths.KillTest.test_after_a_kill_the_next_verb_ends_the_tunnel_and_removes_the_rest`.
+    """
+    end_tunnel(state)
+    result, removed, left, detail = removal(lambda: (remove(), node.clear_link())[0], listing)
+    record_cleanup(state, result, by, detail)
+    at = now_iso()
+    state["times"]["ended"] = state["times"].get("ended") or at
+    if not state.get("stop"):
+        state["stop"] = {"by": "operator", "reason": f"tc-run {by.removeprefix('tc-run ')} (no agent)", "at": at,
+                         "cancel": None, "patch_saved": False, "cleanup": result}
+    return result, removed, left, detail
 
 
 def end_tunnel(state: dict[str, Any]) -> None:
     """Why: with the agent gone, its recorded `tunnel_pid` may now be another process (#14140).
     What: SIGTERM the pid only when `ps` shows an ssh whose command forwards this run's
     `<evo_dir>/signer.sock`; otherwise leave it running and say why on stderr. A pid that exits before the
-    signal has already ended, so the caller's stop or teardown goes on.
+    signal has already ended, so the caller's stop or teardown goes on. #14192: waits for its end; SIGKILL after
+    `GRACE_S`.
     Test: `tests.test_live_fixes.UnreachableEvoTests.test_no_agent_stop_leaves_a_foreign_process_on_the_recorded_tunnel_pid_running`,
     `tests.test_live_fixes.UnreachableEvoTests.test_no_agent_stop_ends_this_runs_own_tunnel`,
     `tests.test_live_fixes.UnreachableEvoTests.test_no_agent_stop_records_the_stop_when_the_tunnel_pid_exits_before_the_signal`,
@@ -226,10 +239,17 @@ def end_tunnel(state: dict[str, Any]) -> None:
     if why:
         print(f"tc-run: tunnel pid {tunnel} left running: {why}", file=sys.stderr, flush=True)
         return
-    try:
-        os.kill(tunnel, signal.SIGTERM)
-    except ProcessLookupError:
-        pass                                    # #14140: it exited after the `ps` check
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.kill(tunnel, sig)
+        except ProcessLookupError:
+            return                              # #14140: it exited after the `ps` check
+        limit = time.monotonic() + GRACE_S
+        while time.monotonic() < limit:
+            if not pid_alive(tunnel) or not_this_runs_tunnel(tunnel, state.get("evo_dir")):
+                return
+            time.sleep(0.05)
+    print(f"tc-run: tunnel pid {tunnel} is still running after SIGKILL", file=sys.stderr, flush=True)
 
 
 def record_cleanup(state: dict[str, Any], result: str, by: str, detail: str | None = None) -> None:
@@ -243,13 +263,21 @@ def prove_removed(node: Node, log: Any) -> tuple[str, list[str] | None, str | No
     Returns (result, leftover, detail): `clean` / `leftovers` when the label check answered, `unproven` with the
     error when a node command failed or timed out (an unreachable node), so the caller still records the stop.
     """
+    result, _, left, detail = removal(node.remove, node.leftovers)
+    if result == "unproven":
+        log(f"cleanup unproven: {detail}")
+    return result, left, detail
+
+
+def removal(remove: Callable[[], Any], listing: Callable[[], list[str]]
+            ) -> tuple[str, Any, list[str] | None, str | None]:
+    """Remove, then list: (clean | leftovers | unproven, what `remove` returned, left, detail)."""
     try:
-        node.remove()
-        left = node.leftovers()
+        removed = remove()
+        left = listing()
     except (NodeError, subprocess.TimeoutExpired, OSError) as exc:
-        log(f"cleanup unproven: {exc}")
-        return "unproven", None, f"{type(exc).__name__}: {exc}"[:400]
-    return ("clean" if not left else "leftovers"), left, ", ".join(left) or None
+        return "unproven", None, None, f"{type(exc).__name__}: {exc}"[:400]
+    return ("clean" if not left else "leftovers"), removed, left, ", ".join(left) or None
 
 
 def cleanup(state: dict[str, Any] | None, run_dir: RunDir | None, node: Node,
@@ -259,22 +287,18 @@ def cleanup(state: dict[str, Any] | None, run_dir: RunDir | None, node: Node,
     With a run dir, records the result in `state` and rewrites metrics.json; returns (result, removed, left,
     detail).
     """
-    if state is not None:
-        end_tunnel(state)                       # #14192: no model call while the containers go
-    try:
-        removed = node.remove_labelled(run_id)
-        if state is not None:
-            node.clear_link()
-        left = node.labelled(run_id)
-        result, detail = ("clean" if not left else "leftovers"), ", ".join(left) or None
-    except (NodeError, subprocess.TimeoutExpired, OSError) as exc:
-        removed, left, result, detail = [], None, "unproven", f"{type(exc).__name__}: {exc}"[:400]
-    if state is not None and run_dir is not None:
-        record_cleanup(state, result, "tc-run cleanup", detail)
-        if result != "unproven":
-            state["teardown"] = {"result": result, "leftover": left, "at": now_iso()}
-            state["node_status"] = "decommissioned" if result == "clean" else "failed"
-        state["times"]["ended"] = state["times"].get("ended") or now_iso()
-        metrics.write(run_dir, state, run_dir.read_events(), load_transcript(run_dir))
-    return result, removed, left, detail
+    def remove() -> list[str]:
+        return node.remove_labelled(run_id)
 
+    def listing() -> list[str]:
+        return node.labelled(run_id)
+
+    if state is None or run_dir is None:
+        result, removed, left, detail = removal(remove, listing)
+        return result, removed or [], left, detail
+    result, removed, left, detail = end_without_agent(state, node, "tc-run cleanup", remove, listing)
+    if result != "unproven":
+        state["teardown"] = {"result": result, "leftover": left, "at": now_iso()}
+        state["node_status"] = "decommissioned" if result == "clean" else "failed"
+    metrics.write(run_dir, state, run_dir.read_events(), load_transcript(run_dir))
+    return result, removed or [], left, detail

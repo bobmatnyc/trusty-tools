@@ -182,19 +182,31 @@ class NoReplyTest(NoReplyCase):
         self.start(FAKE_TCODE_NO_REPLY="[2]", FAKE_TCODE_LATE_REPLY="ping")
         node = self.agent.node                                    # a node that outlives the stop
         remove, node.remove, node.end_serve = node.remove, lambda: None, lambda: None
+        finish, seen = self.agent.finish, []
+
+        def late_reply_then_finish():
+            """After the stop is recorded, before the agent closes the pipe: the last moment a reply can come."""
+            try:
+                record = self.state()
+                self.agent.pipe.call("ping", {}, timeout=WAIT_S)  # its answer comes after the late reply
+                with self.assertRaisesRegex(RpcError, "no further task starts"):
+                    self.agent.start_task("again")
+                seen.append((record, self.state()))
+            finally:
+                finish()
+
+        self.agent.finish = late_reply_then_finish
         self.agent.task_reply_limit_s = SHORT_LIMIT_S
         self.assertIs(self.follow_up()["ok"], False)
         self.thread.join(WAIT_S)
-        record = self.state()
+        ((record, after),) = seen
         self.assertEqual((record.get("stop") or {}).get("by"), "no-reply")
-        self.agent.pipe.call("ping", {}, timeout=WAIT_S)          # its answer comes after the late reply
-        with self.assertRaisesRegex(RpcError, "no further task starts"):
-            self.agent.start_task("again")
-        self.assertEqual(self.state(), record)
+        self.assertEqual(after, record)
         self.assertEqual(self.task_runs(), 2)
+        self.assertEqual([t["status"] for t in self.state()["tasks"]], ["done", "failed"])
+        self.assertFalse(pid_alive(record["local_serve_pid"]), "the agent's end closes the pipe, and tcode ends")
         del node.end_serve
         remove()
-        self.wait_for(lambda: not pid_alive(record["local_serve_pid"]), "the serve process's end")
 
     def test_a_serve_process_that_ignores_sigterm_is_killed(self):
         self.start(FAKE_TCODE_NO_REPLY="[2]", FAKE_TCODE_IGNORE_TERM="1")

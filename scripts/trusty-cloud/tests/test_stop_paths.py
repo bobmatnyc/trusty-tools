@@ -1,0 +1,345 @@
+"""A stop leaves nothing behind, whatever moment it comes at (#14192).
+
+Why: the paid run's link, containers and files must go on every exit path, not only on those someone thought of.
+What: the real agent (in this process, or as the real `tc-run start`) over `tests/fake_evo.py`, a node that keeps
+what it was given. A stop at each side of each node command of boot; a slow worker that holds the agent's lock; the
+deadline during boot; signals and kills; a removal that fails.
+Test: this file.
+"""
+# #14192: stop paths.
+
+import contextlib
+import io
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE))
+
+from pinned import pin_known_hosts  # noqa: E402
+from tc_run import cli, ctl  # noqa: E402
+from tc_run.agent import Agent  # noqa: E402
+from tc_run.rundir import RunDir, pid_alive  # noqa: E402
+from test_stops import StopCase, git  # noqa: E402
+
+WAIT_S = 40.0
+TC_RUN = HERE.parent / "tc-run"
+
+
+def setUpModule():
+    unittest.addModuleCleanup(pin_known_hosts())
+
+
+def wait_until(predicate, limit=WAIT_S):
+    end = time.monotonic() + limit
+    while not predicate() and time.monotonic() < end:
+        time.sleep(0.02)
+    return bool(predicate())
+
+
+class NodeCase(unittest.TestCase):
+    """A run over the fake node."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="tcp", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.repo, self.runs, bin_dir = self.tmp / "repo", self.tmp / "runs", self.tmp / "bin"
+        self.repo.mkdir()
+        bin_dir.mkdir()
+        git("init", "-q", cwd=self.repo)
+        git("-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "base",
+            "--allow-empty", cwd=self.repo)
+        (bin_dir / "ssh").write_text(f'#!/bin/sh\nexec "{sys.executable}" -I "{HERE / "fake_evo.py"}" "$@"\n')
+        (bin_dir / "ssh").chmod(0o755)
+        (self.tmp / "signer.jsonl").write_text(json.dumps({"event": "start", "upstream_fake": True}) + "\n")
+        env = mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}", "TC_RUNS_DIR": str(self.runs)})
+        env.start()
+        self.addCleanup(env.stop)
+        self.new_node()
+
+    def new_node(self, **fake):
+        """A fresh, empty node; `fake` are `fake_tcode.py`'s knobs."""
+        self.evo = Path(tempfile.mkdtemp(prefix="evo", dir=self.tmp))
+        self.addCleanup(self.end_processes, self.evo)
+        knobs = [f"{k}={v}" for k, v in {"FAKE_TCODE_PROJECT": self.evo, "FAKE_TCODE_SLICES": 100000, **fake}.items()]
+        os.environ.update(FAKE_EVO=str(self.evo), FAKE_EVO_SERVE=json.dumps(
+            ["/usr/bin/env", *knobs, sys.executable, str(HERE / "fake_tcode.py")]))
+
+    def end_processes(self, evo):
+        for pid in self.pids(evo):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+
+    def pids(self, evo=None):
+        path = (evo or self.evo) / "pids"
+        return [p for p in map(int, path.read_text().split()) if pid_alive(p)] if path.exists() else []
+
+    def start_args(self, *extra):
+        return ["start", "--node", "evo", "--image", "img:1", "--repo", str(self.repo), "--sha", "HEAD", "--task", "t",
+                "--test", "true", "--model", "fake-upstream", "--signer-url", "http://127.0.0.1:8711",
+                "--fwd-image", "fwd:1", "--signer-log", str(self.tmp / "signer.jsonl"), *extra]
+
+    def launch(self, *extra):
+        """The agent, on a thread of this process."""
+        self.runs.mkdir(exist_ok=True)
+        for path in self.runs.iterdir():                # an ended run of this test must not hold the signer
+            shutil.rmtree(path)
+        _, self.rd, _ = cli.register(cli._parser().parse_args(self.start_args(*extra)))
+        self.agent = Agent(self.rd)
+        self.agent.log = lambda msg: None
+        self.thread = threading.Thread(target=self.quiet_main, daemon=True)
+        self.thread.start()
+
+    def quiet_main(self):
+        self.agent.main()
+
+    def node_state(self):
+        path = self.evo / "state.json"
+        return json.loads(path.read_text()) if path.exists() else {"containers": {}, "late": {}, "dirs": []}
+
+    def verb(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(list(args))
+        return code, out.getvalue(), err.getvalue()
+
+    def assert_nothing_left(self):
+        wait_until(lambda: not self.pids(), 5)
+        steps = (self.evo / "steps").read_text()
+        self.assertEqual(self.pids(), [], f"a process still lives; the node was asked:\n{steps}")
+        node = self.node_state()
+        self.assertEqual((node["containers"], node["late"], node["dirs"]), ({}, {}, []), steps)
+
+    def ask_stop(self, answers):
+        with contextlib.suppress(OSError):
+            answers.append(ctl.request(self.rd.ctl_sock, "stop", timeout=WAIT_S).get("result"))
+
+    def stop_at(self, step, side, stops=1):
+        """`stops` stops while the node command `step` is held; the command may go on once they are answered."""
+        (self.evo / "hold").write_text(f"{step} {side}")
+        self.launch()
+        self.assertTrue(wait_until((self.evo / "held").exists), f"step {step} was not reached")
+        answers = []
+        askers = [threading.Thread(target=self.ask_stop, args=(answers,), daemon=True) for _ in range(stops)]
+        for asker in askers:
+            asker.start()
+        wait_until(lambda: len(answers) == stops, 8)
+        (self.evo / "go").touch()
+        for asker in askers:
+            asker.join(WAIT_S)
+        self.thread.join(WAIT_S)
+        self.assertFalse(self.thread.is_alive(), "the agent must end")
+        return answers
+
+
+class BootStopTest(NodeCase):
+    STEPS = ("printf", "install", "cat", "rm -f", "tunnel", "for i in", " run -i ", "-fwd", " exec ")
+
+    def test_a_stop_at_every_boot_step_leaves_nothing(self):
+        for step, name in enumerate(self.STEPS, 1):
+            for side in ("before", "after"):
+                if side == "after" and name in (" run -i ", "-fwd"):
+                    continue                            # `after` is that container's end
+                with self.subTest(step=name, side=side):
+                    self.new_node()
+                    self.stop_at(step, side)
+                    steps = (self.evo / "steps").read_text().splitlines()
+                    # The tunnel and the sidecar run beside the next command, so their order can differ by one.
+                    self.assertTrue(any(name in line for line in steps[max(0, step - 2):step + 1]), steps)
+                    self.assert_nothing_left()
+                    state = self.rd.load()
+                    self.assertEqual((state["stop"]["by"], state["cleanup"]["result"], state["node_status"]),
+                                     ("operator", "clean", "decommissioning"))
+
+    def test_a_container_that_appears_after_the_stops_listing_is_removed(self):
+        (self.evo / "late").touch()
+        self.stop_at(9, "before")
+        self.assert_nothing_left()
+        self.assertEqual(self.rd.load()["cleanup"]["result"], "clean")
+
+    def test_two_stops_at_once_give_one_record(self):
+        first, second = self.stop_at(9, "before", stops=2)
+        self.assertEqual(first, second)
+        self.assert_nothing_left()
+
+    def test_the_deadline_ends_a_boot_whose_node_does_not_answer(self):
+        self.new_node(FAKE_TCODE_MUTE="ping")
+        self.launch("--deadline-min", "0.05")
+        self.assertTrue(wait_until(lambda: self.agent.state.get("stop"), 15), "3 s of deadline, and boot goes on")
+        self.assertEqual(self.agent.state["stop"]["by"], "deadline")
+        self.thread.join(WAIT_S)
+        self.assertFalse(self.thread.is_alive(), "the agent must end")
+        self.assert_nothing_left()
+
+    def test_a_removal_that_fails_is_recorded_and_cleanup_finishes_it(self):
+        (self.evo / "stuck").touch()
+        self.launch()
+        self.assertTrue(wait_until(lambda: self.agent.state.get("session_id")))
+        self.ask_stop([])
+        self.thread.join(WAIT_S)
+        state = self.rd.load()
+        self.assertEqual(state["cleanup"]["result"], "leftovers")
+        self.assertIn(f"{state['container']}-fwd", state["cleanup"]["detail"])
+        code, out, _ = self.verb("cleanup", state["run_id"])
+        self.assertEqual((code, "cleanup:leftovers" in out), (1, True), out)
+        (self.evo / "stuck").unlink()
+        code, out, _ = self.verb("cleanup", state["run_id"])
+        self.assertEqual((code, "cleanup:clean" in out), (0, True), out)
+        self.assert_nothing_left()
+
+
+class KillTest(NodeCase):
+    """The real `tc-run start`, whose agent is another process."""
+
+    def start(self, *extra):
+        proc = subprocess.run([str(TC_RUN), *self.start_args(*extra)], capture_output=True, text=True, timeout=WAIT_S)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.rd = RunDir(self.runs / proc.stdout.strip())
+        self.state = self.rd.load()
+        self.addCleanup(lambda: pid_alive(self.state["agent_pid"]) and os.kill(self.state["agent_pid"], signal.SIGKILL))
+
+    def gone(self, pid):
+        self.assertTrue(wait_until(lambda: not pid_alive(pid)), f"pid {pid} still lives")
+
+    def test_a_signal_to_the_agent_ends_the_run(self):
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            with self.subTest(sig=sig.name):
+                shutil.rmtree(self.runs, True)
+                self.new_node()
+                self.start()
+                os.kill(self.state["agent_pid"], sig)
+                self.gone(self.state["agent_pid"])
+                self.assert_nothing_left()
+                state = self.rd.load()
+                self.assertEqual((state["stop"]["by"], state["cleanup"]["result"]), ("signal", "clean"))
+                self.assertIn(sig.name, state["stop"]["reason"])
+
+    def test_after_a_kill_the_next_verb_ends_the_tunnel_and_removes_the_rest(self):
+        for verb in ("stop", "teardown", "cleanup"):
+            with self.subTest(verb=verb):
+                shutil.rmtree(self.runs, True)
+                self.new_node()
+                self.start()
+                os.kill(self.state["agent_pid"], signal.SIGKILL)
+                self.gone(self.state["agent_pid"])
+                fwd = f"{self.state['container']}-fwd"
+                self.assertTrue(wait_until(lambda: list(self.node_state()["containers"]) == [fwd]),
+                                "tcode ends with its pipe; the sidecar stays")
+                self.assertTrue(pid_alive(self.state["tunnel_pid"]), "nothing could end the tunnel")
+                code, out, err = self.verb(verb, self.state["run_id"])
+                self.assertFalse(pid_alive(self.state["tunnel_pid"]), "the verb returned before the tunnel's end")
+                self.assertEqual(code, 0, out + err)
+                self.assert_nothing_left()
+                state = self.rd.load()
+                self.assertEqual((state["stop"]["by"], state["cleanup"]["result"]), ("operator", "clean"))
+
+    def test_a_tunnel_that_ignores_sigterm_is_killed_by_the_next_verb(self):
+        self.start()
+        os.kill(self.state["agent_pid"], signal.SIGKILL)
+        self.gone(self.state["agent_pid"])
+        os.kill(self.state["tunnel_pid"], signal.SIGSTOP)       # a stopped process does not act on SIGTERM
+        with mock.patch("tc_run.gate.GRACE_S", 0.5):
+            self.verb("stop", self.state["run_id"])
+        self.assertFalse(pid_alive(self.state["tunnel_pid"]))
+
+    def test_stop_waits_for_the_agents_end(self):
+        self.start()
+        code, out, err = self.verb("stop", self.state["run_id"])
+        self.assertEqual((code, pid_alive(self.state["agent_pid"])), (0, False), out + err)
+        self.assertIn("cleanup:clean", out)
+        self.assert_nothing_left()
+
+
+class LockHeldTest(StopCase):
+    """A stop cuts the link at once, also while a worker holds the agent's lock in a slow node command."""
+
+    def check(self, fire, by):
+        shutil.rmtree(self.tmp)
+        self.tmp.mkdir()
+        agent = self.agent(self.signer_in_process())
+        for task in agent.state["tasks"]:
+            task["status"] = "done"
+        git("add", "-A", cwd=agent.node.workdir)
+        agent.state["test"], agent.state["repo"] = "sleep 20", agent.node.workdir
+        started, real = threading.Event(), agent.node.run_test
+
+        def run_test(*args, **kwargs):
+            started.set()
+            return real(*args, **kwargs)
+
+        agent.node.run_test = run_test
+        answers = []
+
+        def finalize():
+            try:
+                answers.append(agent.handle({"op": "finalize"}))
+            except Exception as exc:  # noqa: BLE001 - the test reads it
+                answers.append(exc)
+
+        worker = threading.Thread(target=finalize, daemon=True)
+        worker.start()
+        self.assertTrue(started.wait(WAIT_S), answers)
+        begun = time.monotonic()
+        threading.Thread(target=fire, args=(agent,), daemon=True).start()
+        self.assertTrue(wait_until(lambda: agent.tunnel.poll() is not None, 3), "the link is up during the finalize")
+        self.assertLess(time.monotonic() - begun, 2.0)
+        self.assertTrue(wait_until(lambda: agent.state.get("stop"), 10), "the stop waits for the test")
+        worker.join(WAIT_S)
+        self.assertEqual(agent.state["stop"]["by"], by)
+        self.assertEqual((agent.state["test_run"], agent.state["finalized_at"]), (None, None), "a cut test is no result")
+        self.assertNotEqual(getattr(answers[0], "get", lambda _: None)("ok"), True)
+
+    def test_every_stop_cause_cuts_the_link_while_a_finalize_runs(self):
+        def signer_stop(_):
+            with open(self.signer_log, "a", encoding="utf-8") as log:
+                log.write('{"event": "stop", "reason": "deadline"}\n')
+
+        for by, fire in (("operator", lambda a: a.handle({"op": "stop"})), ("signer", signer_stop),
+                         ("deadline", lambda a: a.enforce_deadline()), ("node", lambda a: a.on_eof(3)),
+                         ("forwarder", lambda a: a.forwarder.kill()),
+                         ("events", lambda a: a.lose_events(ValueError("x")))):
+            with self.subTest(by=by):
+                self.check(fire, by)
+
+
+class SourceTest(unittest.TestCase):
+    def test_only_the_gate_starts_processes_for_a_run(self):
+        """A process started elsewhere could outlive a stop. The exceptions run before the agent, or only read."""
+        allowed = {"gate.py": None, "cli.py": 1, "guard.py": 2, "local_node.py": 1, "nodes.py": 1}
+        for path in sorted((HERE.parent / "tc_run").glob("*.py")):
+            count = len(re.findall(r"subprocess\.(?:Popen|run|call|check_output)\(|os\.(?:system|fork|posix_spawn)",
+                                   path.read_text()))
+            with self.subTest(file=path.name):
+                if allowed.get(path.name, 0) is not None:
+                    self.assertEqual(count, allowed.get(path.name, 0))
+
+
+class LocalLinkTest(NodeCase):
+    def test_start_refuses_a_link_model_on_the_local_node_and_leaves_no_run(self):
+        for model, fake in (("live", False), ("fake-upstream", True)):
+            with self.subTest(model=model):
+                log = self.tmp / f"{model}.jsonl"
+                log.write_text(json.dumps({"event": "start", "upstream_fake": fake}) + "\n")
+                with mock.patch.object(cli.subprocess, "Popen", side_effect=AssertionError("an agent was started")):
+                    code, _, err = self.verb("start", "--node", "local", "--repo", str(self.repo), "--sha", "HEAD",
+                                             "--task", "t", "--test", "true", "--model", model, "--signer-url",
+                                             "http://127.0.0.1:8711", "--signer-log", str(log))
+                self.assertEqual(code, 1)
+                self.assertIn("--node local", err)
+                self.assertEqual(list(self.runs.glob("*")), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

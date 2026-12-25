@@ -45,6 +45,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from . import gate
 from .guard import NO_CREDENTIAL_ENV
 from .rundir import RunDir, remaining_s
 
@@ -185,6 +186,7 @@ class Node:
         self.run_dir = run_dir
         self.run_id = state["run_id"]
         self.container = f"tc-{self.run_id}"
+        self.gate = gate.Gate()                 # #14192: every process of this run on the node starts through it
 
     @property
     def workdir(self) -> str:
@@ -221,21 +223,14 @@ class Node:
         argv = self.serve_argv()
         self.log_start(argv)
         err = open(self.run_dir.node_stderr, "ab")  # noqa: SIM115 - the child owns it
-        return subprocess.Popen(
-            argv,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=err,
-            env=self.serve_env(),
-            cwd=self.serve_cwd(),
-            start_new_session=True,
-        )
+        return gate.start(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err,
+                          env=self.serve_env(), cwd=self.serve_cwd())
 
     def run(self, argv: list[str], stdin: bytes | None = None, timeout: float = 600,
             env: dict[str, str] | None = None, check: bool = True) -> subprocess.CompletedProcess[bytes]:
         """Run one node command to completion."""
         full_env = None if env is None else {**os.environ, **env}
-        proc = subprocess.run(argv, input=stdin, capture_output=True, timeout=timeout, env=full_env)
+        proc = self.gate.run(argv, stdin, timeout, full_env)
         if check and proc.returncode != 0:
             tail = proc.stderr.decode(errors="replace")[-400:].strip()
             raise NodeError(f"{argv[0]} exited {proc.returncode}: {tail}")
@@ -377,8 +372,7 @@ class EvoNode(Node):
 
     def spawn_tunnel(self) -> subprocess.Popen[bytes]:
         err = open(self.run_dir.path / "tunnel.log", "ab")  # noqa: SIM115 - the child owns it
-        return subprocess.Popen(self.tunnel_argv(), stdin=subprocess.DEVNULL, stdout=err, stderr=err,
-                                start_new_session=True)
+        return gate.start(self.tunnel_argv(), stdin=subprocess.DEVNULL, stdout=err, stderr=err)
 
     def wait_socket(self, tunnel: subprocess.Popen[bytes], limit_s: float = 15.0) -> None:
         """Wait until sshd on the node has bound the socket; fail if ssh exits first."""
@@ -403,8 +397,7 @@ class EvoNode(Node):
         argv = self.forwarder_argv()
         self.log_start(argv)
         err = open(self.run_dir.path / "forwarder.stderr", "ab")  # noqa: SIM115 - the child owns it
-        return subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=err, start_new_session=True)
+        return gate.start(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err)
 
     def clear_link(self) -> None:
         if not self.state.get("evo_dir"):

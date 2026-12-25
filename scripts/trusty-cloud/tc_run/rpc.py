@@ -110,6 +110,15 @@ class RpcPipe:
                 except OSError:
                     pass
 
+    def end(self, limit_s: float) -> None:
+        """#14192: close the pipe, wait for the child and for the last line it wrote; kill it after `limit_s`."""
+        threading.Thread(target=self.close, daemon=True).start()        # a write that hangs holds the pipe's lock
+        try:
+            self.proc.wait(timeout=limit_s)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+        self._reader.join(limit_s)
+
     def _read_loop(self) -> None:
         try:
             rc = self._read()

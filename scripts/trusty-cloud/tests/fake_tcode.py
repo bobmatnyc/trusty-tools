@@ -21,7 +21,8 @@ FAKE_TCODE_NO_REPLY (#14192: a JSON list of the `task.run` numbers, from
 1, that start their run but get no reply), FAKE_TCODE_LATE_REPLY (the method whose next request releases such a reply,
 followed by a `finished` `session_done`), FAKE_TCODE_IGNORE_TERM (set: SIGTERM does nothing), FAKE_TCODE_REFUSE (a
 method answered with a JSON-RPC error), FAKE_TCODE_BAD_LINE (a JSON line that is no JSON-RPC message, written on
-`session.send`). The
+`session.send`), FAKE_TCODE_PROJECT (where the edit goes when the node's path does not exist here), FAKE_TCODE_MUTE
+(a method that gets no answer and does nothing). The
 request log's `ping` line also holds the serve env's `TCODE_MOCK_LLM`, `HOME`
 and every `AWS_*` name and value, for the mock-run env tests.
 Test: used by `tests.test_flow`.
@@ -179,7 +180,7 @@ def handle(method, params):
             if STATE["run"] is not None:
                 raise ValueError("a run is already executing")
             STATE["session_id"] = STATE["session_id"] or str(uuid.uuid4())
-            STATE["project"] = params["project"]
+            STATE["project"] = os.environ.get("FAKE_TCODE_PROJECT", params["project"])
             STATE["status"] = "running"
             STATE["run"] = threading.Thread(target=run_script, args=(params,), daemon=True)
             STATE["run"].start()
@@ -239,6 +240,8 @@ def main():
         if not line.strip():
             continue
         req = json.loads(line)
+        if req["method"] == os.environ.get("FAKE_TCODE_MUTE"):
+            continue
         try:
             release_late_reply(req["method"])
             result = handle(req["method"], req.get("params") or {})

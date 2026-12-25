@@ -111,6 +111,9 @@ class FakePipe:
     def close(self):
         self.closed = True
 
+    def end(self, _limit_s):
+        self.close()
+
 
 class StopCase(unittest.TestCase):
     def setUp(self):
@@ -353,7 +356,8 @@ class StopControlTests(StopCase):
         src = "".join((HERE.parent / "tc_run" / f).read_text() for f in ("agent.py", "stops.py"))
         named = set(re.findall(r'(?:auto_stop|end_run|end_failed)\((?:self, )?"([a-z-]+)"', src))
         self.assertEqual(named | {"tunnel", "forwarder"},          # these two are `on_child_exit`'s `name`
-                         {"operator", "tunnel", "forwarder", "signer", "deadline", "node", "boot", "no-reply", "events"})
+                         {"operator", "tunnel", "forwarder", "signer", "deadline", "node", "boot", "no-reply", "events",
+                          "signal"})
 
     def test_cut_first_on_tc_run_stop(self):
         self.check_cut("operator", lambda a: (a.handle({"op": "stop"}), a.stop.set()), "tc-run stop")

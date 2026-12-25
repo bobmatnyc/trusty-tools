@@ -5,8 +5,9 @@ noticing first: the tunnel ssh exits, the forwarder sidecar exits (tunnel
 down, or a silent call cut by its idle timeout), the signer stops or refuses
 on budget, the run deadline, or `tc-run stop`.
 What: `end_run(agent, by, reason)` runs once per run (a second stop waits for
-the first and returns its record): cuts the model link (the tunnel and forwarder
-ssh the agent started), so no paid call can start during the slow steps, whatever the cause;
+the first and returns its record): closes the gate (`gate.Gate.close`) before it waits for any lock, which ends the
+tunnel and forwarder ssh and every worker's node command, so no paid call can start during the slow steps and no
+process can start after them, whatever the cause;
 then `session.cancel` (short timeout), ends a local serve process, saves `patch.diff` and the patched tree id from the coding
 container, removes the coding, forwarder and test containers and checks the
 run label is gone, clears the link's socket path, and
@@ -50,29 +51,30 @@ def end_run(agent: "Agent", by: str, reason: str, on_cut: Callable[[], None] | N
 
     `on_cut` runs right after the model link is cut (`Agent.end_failed` records its task there).
     """
+    with agent.gate.lock:                       # a worker the cut makes fail must not become the cause
+        agent.cause = agent.cause or (by, reason, on_cut)
+        agent.ending = agent.expect_exit = True
+    # #14192: first for every cause, and before any lock: until the link is down, a slow step leaves time for a paid
+    # call. The gate also frees `agent.lock`, which a worker's node command may hold.
+    agent.attempt("cut the model link", agent.gate.close)
     with agent.end_lock:                        # #14192: a stop during a stop must not rewrite its reason
-        return agent.state.get("stop") or _end_run(agent, by, reason, on_cut)
+        return agent.state.get("stop") or _end_run(agent, *agent.cause)
 
 
 def _end_run(agent: "Agent", by: str, reason: str, on_cut: Callable[[], None] | None) -> dict[str, Any]:
     with agent.lock:
-        agent.ending = True
-        agent.expect_exit = True
         running = [t for t in agent.state["tasks"] if t["status"] == "running"]
-    # #14192: first for every cause; until the link is down, any slow step leaves time for a paid call.
-    agent.attempt("cut the model link", lambda: agent.end_link(remote=False))
     agent.log(f"stop by {by}: {reason}")
     if on_cut is not None:
         agent.attempt("record the failure", on_cut)
     cancelled = agent.attempt("cancel the session", lambda: cancel_session(agent))
     agent.attempt("end the local serve process", agent.node.end_serve)
     patch_saved = agent.attempt("save the patch", lambda: save_patch(agent), False)
-    cleanup, _, detail = agent.attempt("remove the containers", lambda: prove_removed(agent.node, agent.log),
-                                       ("unproven", None, "the removal failed; see stop.errors"))
-    # An unreachable node is not asked again.
-    agent.attempt("end the model link", lambda: agent.end_link(remote=cleanup != "unproven"))
+    cleanup, detail = remove_all(agent)
     record = {"by": by, "reason": reason, "at": now_iso(), "cancel": cancelled, "patch_saved": patch_saved,
-              "cleanup": cleanup, "errors": agent.stop_errors}
+              "errors": agent.stop_errors}
+    if not agent.booted:
+        agent.gate.end("serve")                 # #14192: boot may be waiting for an answer that will not come
     with agent.lock:
         task_status = "cancelled" if by == "operator" else "failed"
         for task in running:
@@ -87,17 +89,33 @@ def _end_run(agent: "Agent", by: str, reason: str, on_cut: Callable[[], None] | 
             agent.state["node_status"] = "failed"
             agent.state["node_error"] = f"stopped by {by}: {reason}"
         agent.state["times"]["ended"] = agent.state["times"].get("ended") or record["at"]
+        agent.state["stop"] = record
+        settle(agent, cleanup, detail)
+        agent.attempt("save run.json", agent.save)
+    return record
+
+
+def remove_all(agent: "Agent") -> tuple[str, str | None]:
+    """Remove the containers, prove it with a listing, clear the link: (result, detail)."""
+    cleanup, _, detail = agent.attempt("remove the containers", lambda: prove_removed(agent.node, agent.log),
+                                       ("unproven", None, "the removal failed; see stop.errors"))
+    # An unreachable node is not asked again.
+    agent.attempt("end the model link", lambda: agent.end_link(remote=cleanup != "unproven"))
+    return cleanup, detail
+
+
+def settle(agent: "Agent", cleanup: str, detail: str | None) -> None:
+    """Record what the last listing proved, and write the metrics."""
+    with agent.lock:
+        agent.state["stop"]["cleanup"] = cleanup
         record_cleanup(agent.state, cleanup, "stop", detail)
         if cleanup == "unproven":                       # metrics.json schema 1: the teardown check failed
             agent.state["node_status"] = "failed"
-            agent.state["teardown"] = {"result": "failed", "leftover": None, "at": record["at"]}
-        agent.state["stop"] = record
+            agent.state["teardown"] = {"result": "failed", "leftover": None, "at": now_iso()}
         problem = agent.write_metrics()
         if problem:
             agent.stop_errors.append(f"write metrics.json failed: {problem}"[:400])
             agent.attempt("set the old metrics.json aside", lambda: set_metrics_aside(agent.rd))
-        agent.attempt("save run.json", agent.save)
-    return record
 
 
 def cancel_session(agent: "Agent") -> str | None:

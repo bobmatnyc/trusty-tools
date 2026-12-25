@@ -19,7 +19,7 @@ tc-run watch <run-id> [--after-seq N] [--follow] [--json]
 tc-run send <run-id> ("<text>" | --text-file <path>)       # session.send; prints queued:true|false
              [--after-event KIND[:TOOL] [--wait-s 300]]  # first wait for that event, e.g. tool_started:bash
 tc-run cancel <run-id>               # session.cancel only; prints status:cancelled; a follow-up may follow
-tc-run stop <run-id>                 # ends the run; prints stopped:<by> patch_saved:true|false
+tc-run stop <run-id>                 # ends the run and waits for its agent; prints stopped:<by> patch_saved:true|false cleanup:<result>
 tc-run follow-up <run-id> ("<text>" | --text-file <path>)  # task.run with the same session_id
 tc-run finalize <run-id>             # patch.diff, separate test step, metrics.json; idempotent
 tc-run status <run-id>               # run.work_status, node.status, cost.known_usd, stop.by/reason
@@ -44,15 +44,23 @@ never acceptance: `metrics.json` `run.accepted` is `false`, and `run.json`/`meas
 `stop` runs `tc_run/stops.py` `end_run`: end the tunnel and forwarder ssh, so no paid model call can start
 during the slower steps, then `session.cancel`, save `patch.diff`, remove the coding, forwarder and test containers, clear the run's socket path, record `stop` in `run.json`. The driver runs the
 same function itself when the tunnel ssh or the forwarder exits, when the signer stops, refuses on budget or
-deadline, dies, or its log cannot be read, at the run deadline, when boot fails, when no reply to `task.run` comes
+deadline, dies, or its log cannot be read, at the run deadline (also during boot), when boot fails, when the agent
+gets SIGTERM, SIGINT or SIGHUP (`stop.by` is `signal`), when no reply to `task.run` comes
 within 60 s (`stop.by` is `no-reply`), on the first task and on a follow-up, and when events can no longer be read or
 recorded, e.g. on a full disk (`stop.by` is `events`; calls and totals are then `unknown`).
 `teardown` and `cleanup` of a live run go through it too (`stop.by` is `operator`). With no live agent, `stop`, `teardown`
-and `cleanup` end the run's own tunnel before they remove anything.
+and `cleanup` share `ops.end_without_agent`: end the run's own tunnel and wait for its end, remove, list, record the stop.
+
+Every process of a run starts through one gate (`tc_run/gate.py`). A stop closes it first: the tunnel and the forwarder
+end, a node command that boot, checkout or `finalize` has open is killed, and nothing new can start. A `finalize` cut
+this way records no test result. When a command was cut, or boot had not ended, the agent removes and lists the
+containers a second time before it exits. `stop` exits 1 when the agent has not ended after 30 s. After a SIGKILL of
+the agent nothing runs its stop: the tunnel, the sidecar and the node directory stay until the next `stop`,
+`teardown` or `cleanup <run-id>`; until then the sidecar's own `timeout` and the signer's deadline and budget limit them.
 A failure during a stop (e.g. a full disk) is listed in `run.json` `stop.errors` and never prevents the removal; an
 old `metrics.json` or `measurements.json` that cannot be replaced is renamed `*.stale.json`. A second stop during a stop returns the
 first one's record. Each stop has its own test in
-`tests/test_stops.py`, `tests/test_live_fixes.py`, `tests/test_flow.py`, `tests/test_no_reply.py` or `tests/test_event_loss.py`. After a stop, `finalize` tests the saved patch.
+`tests/test_stops.py`, `tests/test_stop_paths.py`, `tests/test_live_fixes.py`, `tests/test_flow.py`, `tests/test_no_reply.py` or `tests/test_event_loss.py`. After a stop, `finalize` tests the saved patch.
 
 When the agent died before it could record the run's end (a disk that stayed full, a kill), the next `status`, `watch`,
 `stop`, `finalize`, `teardown` or `cleanup <run-id>` marks the run incomplete (`tc_run/records.py`): the running task becomes
@@ -70,7 +78,8 @@ for it, e.g. `task.ended_as=turn_cap_exceeded`.
 `--node aws` exits 2 with "not implemented"; it is the seam for Terraform
 plan/apply/destroy. `--node local` runs `$TC_RUN_LOCAL_SERVE` (a JSON argv, e.g.
 `["/abs/path/to/tcode", "serve", "--stdio"]`) on the Mac with no container; the tests use it with
-`tests/fake_tcode.py`.
+`tests/fake_tcode.py`. It has no signer link that a stop could cut, so `start` refuses it with `--model live` or
+`fake-upstream`.
 
 Mock runs (#14140), local and on the remote node:
 
@@ -263,6 +272,7 @@ python3 -I -m unittest discover -s scripts/trusty-cloud/signer/tests -v
 ```
 
 No docker, ssh or tcode build is needed. `tests/test_stops.py` proves each stop control offline;
+`tests/test_stop_paths.py` a stop at every boot step, the kills and signals (through `tests/fake_evo.py`);
 `tests/test_live_fixes.py` proves the fake-upstream refusals, the container deadline (`start.sh` with a
 stand-in `timeout`), the unproven-cleanup stop and `tc-run cleanup` (through `tests/fake_ssh.py`), and that
 no node argv, env, log or run file holds the credential.

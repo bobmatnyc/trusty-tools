@@ -6,15 +6,14 @@ What: `Agent.main` listens on `ctl.sock`, starts the node, waits for
 `ping`, checks the repo out, runs the first `task.run` (micro coder, PM and
 coder model pinned) and `session.attach`es. Every `session.event`
 notification is appended to `events.jsonl` once, by rising `seq`. A thread
-samples the container every 5 s. The main loop rewrites `metrics.json`
-every 5 min and enforces the deadline: `driver_lead_s` before `deadline_s`
+samples the container every 5 s; another enforces the deadline, also during boot: `driver_lead_s` before `deadline_s`
 it cancels the session, saves the patch and removes the container; the
-container's own `timeout` (start.sh) ends it at `deadline_s` regardless. If the pipe drops without a shutdown,
-`node_status` becomes `failed` with the reason.
+container's own `timeout` (start.sh) ends it at `deadline_s` regardless. The main loop rewrites `metrics.json`
+every 5 min. If the pipe drops without a shutdown, `node_status` becomes `failed` with the reason.
 Live on the node it also opens the signer link first (the Studio-side `ssh -R`
 tunnel, which it starts and watches by pid) and starts the forwarder sidecar
-once the coding container answers. Every stop, automatic or `tc-run stop`,
-goes through `stops.end_run`; #14192: so does a `task.run` whose reply does not
+once the coding container answers. Every process starts through the node's `gate.Gate`. Every stop, automatic or
+`tc-run stop`, goes through `stops.end_run`, then `finish` on the main thread; #14192: so does a signal to the agent, a `task.run` whose reply does not
 come within `TASK_REPLY_LIMIT_S`, and an error on the thread that reads or
 records events (`lose_events`).
 Stdio is the transport here, so the live stream is `session.attach`'s
@@ -22,7 +21,7 @@ notifications, not the socket-only `session.events`; resume-by-seq is
 served from `events.jsonl` by `tc-run watch`.
 Test: `tests.test_flow.FlowTest.test_full_rehearsal_flow`,
 `tests.test_flow.FlowTest.test_pipe_drop_marks_node_failed`, `tests.test_stops`,
-`tests.test_no_reply`, `tests.test_event_loss`.
+`tests.test_no_reply`, `tests.test_event_loss`, `tests.test_stop_paths`.
 """
 # #14140: background run agent.
 
@@ -31,6 +30,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import signal
 import socket
 import subprocess
 import threading
@@ -39,6 +39,7 @@ import traceback
 from typing import Any, Callable
 
 from . import ctl, metrics, ops, records, stops
+from .gate import LINKS, Gate, RunEnding
 from .nodes import NodeError, driver_lead_s, make_node
 from .rpc import NoReply, RpcError, RpcPipe
 from .rundir import RunDir, now_iso
@@ -46,6 +47,7 @@ from .rundir import RunDir, now_iso
 SAMPLE_EVERY_S = 5.0
 METRICS_EVERY_S = 300.0
 TASK_REPLY_LIMIT_S = 60.0
+FINISH_WAIT_S = 5.0          # per wait in `finish`; all of them stay below the 30 s a verb waits for the agent
 
 
 class Agent:
@@ -58,30 +60,53 @@ class Agent:
         self.lock = threading.RLock()
         self.pipe: RpcPipe | None = None
         self.expect_exit = False
-        self.ending = False                     # set once by stops.end_run
+        self.ending = False                     # set first by stops.end_run
+        self.cause: Any = None                  # the first `end_run`'s (by, reason, on_cut)
+        self.booted = False
         self.end_lock = threading.RLock()       # held by stops.end_run; never taken while holding `self.lock`
         self.stop_errors: list[str] = []        # what failed during the stop; `state["stop"]["errors"]`
-        self.unsaved = False                    # the last `run.json` save failed
-        self.conns: list[threading.Thread] = []
+        self.workers: list[threading.Thread] = []       # threads that may use the node; `finish` waits for them
         self.task_reply_limit_s = TASK_REPLY_LIMIT_S
-        self.tunnel: Any = None                 # the Studio-side ssh -R, started here and watched by pid
-        self.forwarder: Any = None              # the ssh that holds the forwarder sidecar's docker run
         self.forwarder_start: dict[str, Any] = {}
         self.stop = threading.Event()
         # Events reach a queue, so the pipe reader never waits on `self.lock`;
         # the worker starts after the attach replay, so seq order holds.
-        self.events_q: queue.Queue[dict[str, Any]] = queue.Queue()
+        self.events_q: queue.Queue[dict[str, Any] | None] = queue.Queue()
         self.attached = threading.Event()
         self.replay: list[dict[str, Any]] = []
         events = run_dir.read_events()
+        self.events_thread = threading.Thread(target=self.event_loop, name="events", daemon=True)
         self.max_seq = max((int(e["seq"]) for e in events), default=-1)
+
+    # -- processes: the gate keeps them ----------------------------------------
+    @property
+    def gate(self) -> Gate:
+        return self.node.gate
+
+    @property
+    def tunnel(self) -> Any:
+        """The Studio-side ssh -R, started here and watched by pid."""
+        return self.gate.procs.get("tunnel")
+
+    @tunnel.setter
+    def tunnel(self, proc: Any) -> None:
+        self.gate.procs["tunnel"] = proc
+
+    @property
+    def forwarder(self) -> Any:
+        """The ssh that holds the forwarder sidecar's docker run."""
+        return self.gate.procs.get("forwarder")
+
+    def work(self, target: Callable[..., None], *args: Any) -> None:
+        """Run `target` on a thread that `finish` waits for."""
+        thread = threading.Thread(target=target, args=args, daemon=True)
+        self.workers = [t for t in self.workers if t.is_alive()] + [thread]
+        thread.start()
 
     # -- state ---------------------------------------------------------------
     def save(self) -> None:
         with self.lock:
-            self.unsaved = True
             self.rd.save(self.state)
-            self.unsaved = False
 
     def log(self, msg: str) -> None:
         try:
@@ -142,33 +167,29 @@ class Agent:
         Test: `tests.test_event_loss`.
         """
         problem = f"events can no longer be recorded ({type(exc).__name__}: {exc}), so the run was ended"
-        with self.lock:
-            self.state["events_lost"] = problem
-            if self.ending:                     # the stop goes on without them; it may have written its files already
+        late, self.state["events_lost"] = self.ending, problem      # no lock: a slow step may hold it, and calls go on
+        if late:                                # the stop goes on without them; it may have written its files already
+            with self.lock:
                 self.stop_errors.append(problem[:400])
                 self.log(problem)
                 self.write_metrics()
                 self.attempt("save run.json", self.save)
-                return
-            task = self.state["tasks"][-1] if self.state["tasks"] else {}
-        self.end_failed("events", problem, task)
+            return
+        self.end_failed("events", problem, self.state["tasks"][-1] if self.state["tasks"] else {})
         self.stop.set()
 
     def record_events(self) -> None:
-        """Apply the attach replay and the queued live events in seq order."""
-        while not self.attached.wait(1.0):
-            if self.stop.is_set():
-                return
-        first = list(self.replay)
+        """Apply the attach replay and the queued live events in seq order, until `finish` queues `None`."""
+        self.attached.wait()
+        first: list[Any] = list(self.replay)
         while not self.events_q.empty():
             first.append(self.events_q.get_nowait())
-        for env in sorted(first, key=lambda e: int(e.get("seq", -1))):
+        for env in sorted((e for e in first if e is not None), key=lambda e: int(e.get("seq", -1))):
             self.apply_event(env)
-        while not self.stop.is_set():
-            try:
-                self.apply_event(self.events_q.get(timeout=1.0))
-            except queue.Empty:
-                continue
+        while None not in first:
+            first = [self.events_q.get()]
+            if first[0] is not None:
+                self.apply_event(first[0])
 
     def apply_event(self, env: dict[str, Any]) -> None:
         """Append one envelope by rising seq; close a task on `session_done`."""
@@ -188,7 +209,7 @@ class Agent:
                     task["ended_as"] = status                # #14192: tcode's own word for the cause
                     task["ended"] = env.get("at") or now_iso()
             self.save()
-        threading.Thread(target=self._after_task, daemon=True).start()
+        self.work(self._after_task)
 
     def _after_task(self) -> None:
         self.write_metrics(ops.fetch_transcript(self.pipe, self.state, self.rd))
@@ -224,7 +245,7 @@ class Agent:
     def open_link(self) -> None:
         """Clear this run's stale socket, start the tunnel, wait for the bind, watch the tunnel by pid."""
         self.node.prepare_link()
-        self.tunnel = self.node.spawn_tunnel()
+        self.gate.spawn("tunnel", self.node.spawn_tunnel)
         with self.lock:
             self.state["tunnel_pid"] = self.tunnel.pid
             self.save()
@@ -233,7 +254,7 @@ class Agent:
 
     def start_forwarder(self) -> None:
         """The sidecar joins the coding container's network namespace, so the container must be up."""
-        self.forwarder = self.node.spawn_forwarder()
+        self.gate.spawn("forwarder", self.node.spawn_forwarder)
         first = stops.wait_line(self.forwarder, 120)
         if not first or first.get("event") != "start":
             raise NodeError(f"the forwarder sidecar did not start: {first}")
@@ -246,35 +267,28 @@ class Agent:
 
         `remote=False` (the node did not answer) skips the socket-path removal; `tc-run cleanup` does it later.
         """
-        live = [p for p in (self.forwarder, self.tunnel) if p is not None and p.poll() is None]
-        for proc in live:                       # both at once, so one that hangs does not hold the other open
-            proc.terminate()
-        limit = time.monotonic() + 10
-        for proc in live:
-            try:
-                proc.wait(timeout=max(0.0, limit - time.monotonic()))
-            except subprocess.TimeoutExpired:
-                self.log(f"pid {proc.pid} ignored SIGTERM for 10 s; killing it")
-                proc.kill()
+        self.gate.end(*LINKS)
         if remote and self.node.has_link():
             try:
                 self.node.clear_link()
-            except (NodeError, OSError, subprocess.TimeoutExpired) as exc:
+            except (NodeError, OSError, subprocess.TimeoutExpired, RunEnding) as exc:
                 self.log(f"socket path not cleared: {exc}")
 
     def boot(self) -> None:
         """Start the node, check out, run the first task, attach."""
         with self.lock:
-            ops.prepare_source(self.state, self.rd)
+            ops.prepare_source(self.state, self.rd, self.gate)
             self.save()
         if self.node.has_link():
             self.open_link()
-        proc = self.node.spawn_serve()
+        proc = self.gate.spawn("serve", self.node.spawn_serve)
         self.pipe = RpcPipe(proc, self.on_event, self.on_eof, self.lose_events)
         self.pipe.call("ping", {}, timeout=300)
         if self.node.has_link():
             self.start_forwarder()
         with self.lock:
+            if self.ending:                     # #14192: the stop has recorded, or will record, the node's status
+                raise RunEnding("the run is ending")
             self.state["node_status"] = "active"
             self.save()
         with self.lock:
@@ -358,7 +372,8 @@ class Agent:
                 self.save()
             return {"ok": True, "message": msg}
         if op == "shutdown":
-            self.shutdown()
+            stops.end_run(self, "operator", "tc-run teardown")      # #14192: a run already ended keeps its record
+            self.stop.set()
             return {"ok": True}
         if op == "stop":
             return {"ok": True, "result": stops.end_run(self, "operator", "tc-run stop")}
@@ -380,7 +395,7 @@ class Agent:
             try:
                 req = json.loads(ctl.read_line(conn) or b"{}")
                 answer = self.handle(req)
-            except (RpcError, NodeError, KeyError, ValueError, OSError) as exc:
+            except (RpcError, NodeError, KeyError, ValueError, OSError, RunEnding) as exc:
                 answer = {"ok": False, "error": str(exc)}
             try:
                 conn.sendall(json.dumps(answer).encode() + b"\n")
@@ -395,29 +410,30 @@ class Agent:
                 conn, _ = sock.accept()
             except OSError:
                 return
-            thread = threading.Thread(target=self.serve_conn, args=(conn,), daemon=True)
-            self.conns = [t for t in self.conns if t.is_alive()] + [thread]
-            thread.start()
+            self.work(self.serve_conn, conn)
 
     # -- lifecycle -----------------------------------------------------------
-    def shutdown(self) -> None:
-        """End the run as every stop does, close the pipe (the `--rm` container exits at stdin EOF) and stop."""
-        self.expect_exit = True
-        stops.end_run(self, "operator", "tc-run teardown")      # #14192: a run already ended keeps its record
-        self.end_link()
+    def finish(self) -> None:
+        """#14192: the agent's last steps, on the main thread, after the stop and boot have ended.
+
+        End tcode's pipe, record what it still sent, wait for the workers. The stop listed the containers while a
+        command it cut, or a worker, may still have been making one: then remove and list again.
+        Test: `tests.test_stop_paths.BootStopTest`.
+        """
+        self.gate.close()                       # closed already; from here this thread may use the node
         if self.pipe is not None:
-            self.pipe.close()
-            try:
-                self.pipe.proc.wait(timeout=30)
-            except Exception:  # noqa: BLE001 - kill whatever is left
-                self.pipe.proc.kill()
-        try:
-            with self.lock:
-                self.state["node_status"] = "decommissioning"
-                self.state["agent_pid"] = None
-                self.save()
-        finally:
-            self.stop.set()
+            self.pipe.end(FINISH_WAIT_S)
+        self.gate.end("serve")
+        self.events_q.put(None)
+        self.attached.set()
+        limit = time.monotonic() + 2 * FINISH_WAIT_S        # a client whose request ended the run gets its answer
+        for thread in [self.events_thread, *self.workers]:
+            thread.join(max(0.0, limit - time.monotonic()))
+        busy = any(t.is_alive() for t in self.workers)
+        proved = (self.state.get("cleanup") or {}).get("result") != "unproven"      # else the node does not answer
+        if proved and (busy or self.gate.killed or not self.booted):
+            self.attempt("remove the containers again", lambda: stops.settle(self, *stops.remove_all(self)))
+        self.attempt("save run.json at the agent's end", self.save)
 
     def sample_loop(self) -> None:
         while not self.stop.wait(SAMPLE_EVERY_S):
@@ -425,6 +441,8 @@ class Agent:
                 continue
             try:
                 sample = self.node.sample()
+            except RunEnding:
+                return
             except (NodeError, OSError) as exc:
                 self.log(f"sample failed: {exc}")
                 continue
@@ -440,6 +458,18 @@ class Agent:
                     if src in sample:
                         stats[dst] = max(sample[src], stats.get(dst) or 0)
                 self.save()
+
+    def watch_deadline(self) -> None:
+        """#14140: before the container's own limit. #14192: a thread, so boot is under the deadline too."""
+        while not self.stop.wait(0.5):
+            if ops.remaining_s(self.state) <= max(1, driver_lead_s(self.state)):
+                self.enforce_deadline()
+                return
+
+    def on_signal(self, number: int, _frame: Any) -> None:
+        """On a thread: the interrupted code may hold a lock the stop needs."""
+        name = signal.Signals(number).name
+        threading.Thread(target=lambda: self.auto_stop("signal", f"the agent got {name}"), daemon=True).start()
 
     def enforce_deadline(self) -> None:
         self.auto_stop("deadline", f"deadline of {self.state['deadline_s']} s reached")
@@ -460,26 +490,22 @@ class Agent:
             self.state["compute_usd"] = self.node.compute_usd()
             self.save()
         threading.Thread(target=self.serve_ctl, args=(sock,), daemon=True).start()
-        threading.Thread(target=self.sample_loop, daemon=True).start()
-        threading.Thread(target=self.event_loop, daemon=True).start()
+        self.work(self.sample_loop)
+        self.events_thread.start()
+        threading.Thread(target=self.watch_deadline, daemon=True).start()
         self.watch_signer()
         try:
             self.boot()
+            self.booted = True
         except Exception as exc:  # noqa: BLE001 - every boot failure is recorded, and the run is ended
             self.log(traceback.format_exc())
             self.auto_stop("boot", f"boot: {exc}")      # a run already ended keeps its first stop record
         last_write = time.monotonic()
         while not self.stop.wait(1.0):
-            if ops.remaining_s(self.state) <= max(1, driver_lead_s(self.state)):  # #14140: before the container
-                self.enforce_deadline()
-                break
             if time.monotonic() - last_write >= METRICS_EVERY_S and not self.state.get("finalized_at"):
                 self.write_metrics()
                 last_write = time.monotonic()
-        for conn in self.conns:                 # the client whose request ended the run still gets its answer
-            conn.join(5)
-        if self.unsaved:
-            self.attempt("save run.json at the agent's end", self.save)
+        self.finish()
         sock.close()
         if self.rd.ctl_sock.exists():
             self.rd.ctl_sock.unlink()
@@ -488,4 +514,7 @@ class Agent:
 
 def run(run_dir: str) -> int:
     """Entry point of `tc-run _agent <run-dir>`."""
-    return Agent(RunDir(run_dir)).main()
+    agent = Agent(RunDir(run_dir))
+    for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(number, agent.on_signal)
+    return agent.main()

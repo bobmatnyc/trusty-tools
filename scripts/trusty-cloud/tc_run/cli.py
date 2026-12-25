@@ -246,6 +246,8 @@ def register(args: argparse.Namespace) -> tuple[str, RunDir, dict[str, Any]]:
     What: claim a run dir, build and save `run.json`; a refusal removes the dir it made.
     Test: `tests.test_concurrent.ConcurrentRunsTest`.
     """
+    if args.node == "local" and args.model in LINK_MODELS:      # #14192: no link there that a stop could cut
+        raise UsageError(f"--node local runs mock models only; --model {args.model} needs --node evo")
     run_id, rd = claim_run_dir()
     try:
         state = new_state(args, run_id)
@@ -380,41 +382,31 @@ def cmd_cancel(args: argparse.Namespace) -> int:
 
 
 def cmd_stop(args: argparse.Namespace) -> int:
-    """End the run. With no live agent, remove what carries the run's name in-process."""
-    rd, marked = _existing(args.run_id), True
+    """End the run and wait for its agent's end. With no live agent, remove what carries the run's name in-process."""
+    rd, marked, record = _existing(args.run_id), True, None
     if ctl.reachable(rd.ctl_sock):
         record = _ask(rd, "stop")["result"]
         for error in record.get("errors") or []:            # e.g. the agent could not save run.json
             print(f"tc-run: {error}", file=sys.stderr)
-        state = rd.load()
+    ended = _wait_agent_gone(rd)
+    if record:
+        record = rd.load().get("stop") or record            # the agent's last word on the cleanup
     else:
         state, marked = records.load(rd)
-        record = state.get("stop")
-        if not record:
+        records.note(state)                                 # before the saves: either may fail
+        if not state.get("stop"):
             node = make_node(state, rd)
-            ops.end_tunnel(state)                                   # #14140: the tunnel this run's agent started
-            cleanup, _, detail = ops.prove_removed(node, lambda m: print(f"tc-run: {m}", file=sys.stderr))
-            if cleanup != "unproven":
-                try:
-                    node.clear_link()
-                except (NodeError, OSError, subprocess.TimeoutExpired) as exc:
-                    print(f"tc-run: socket path not cleared: {exc}", file=sys.stderr)
-            record = {"by": "operator", "reason": "tc-run stop (no agent)", "at": now_iso(), "cancel": None,
-                      "patch_saved": False, "cleanup": cleanup}
-            ops.record_cleanup(state, cleanup, "stop", detail)
-            state["stop"] = record
+            cleanup, _, _, _ = ops.end_without_agent(state, node, "stop", node.remove, node.leftovers)
             state["node_status"] = "decommissioning" if cleanup != "unproven" else "failed"
-            state["times"]["ended"] = state["times"].get("ended") or record["at"]
             if cleanup == "unproven":                       # #14140: as end_run, metrics.json schema 1
-                state["teardown"] = {"result": "failed", "leftover": None, "at": record["at"]}
-            records.note(state)                             # before the saves: either may fail
+                state["teardown"] = {"result": "failed", "leftover": None, "at": state["stop"]["at"]}
             rd.save(state)
             metrics.write(rd, state, rd.read_events(), ops.load_transcript(rd))
             marked = True
-        else:
-            records.note(state)
-    print(f"stopped:{record['by']} patch_saved:{json.dumps(bool(record.get('patch_saved')))}")
-    return 0 if marked else 1
+        record = state["stop"]
+    print(f"stopped:{record['by']} patch_saved:{json.dumps(bool(record.get('patch_saved')))} "
+          f"cleanup:{record.get('cleanup')}")
+    return 0 if marked and ended else 1
 
 
 def cmd_follow_up(args: argparse.Namespace) -> int:
@@ -426,10 +418,12 @@ def cmd_follow_up(args: argparse.Namespace) -> int:
 
 def cmd_finalize(args: argparse.Namespace) -> int:
     rd = _existing(args.run_id)
-    if ctl.reachable(rd.ctl_sock):
+    if not rd.load().get("stop") and ctl.reachable(rd.ctl_sock):
         print(_ask(rd, "finalize")["message"])
         records.note(rd.load())
         return 0
+    if not _wait_agent_gone(rd):                            # #14192: it still writes run.json
+        return 1
     state, _ = records.load(rd)
     records.note(state)
     msg = ops.finalize(state, rd, make_node(state, rd), None)
@@ -461,11 +455,15 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0 if marked else 1
 
 
-def _wait_agent_gone(rd: RunDir) -> None:
-    """Up to 30 s for an agent that was told to end."""
+def _wait_agent_gone(rd: RunDir) -> bool:
+    """Up to 30 s for an agent that is ending; whether it is gone."""
     limit = time.monotonic() + 30
-    while not records.agent_gone(rd, rd.load()) and time.monotonic() < limit:
+    while not records.agent_gone(rd, rd.load()):
+        if time.monotonic() >= limit:
+            print("tc-run: the run's agent has not ended after 30 s", file=sys.stderr)
+            return False
         time.sleep(0.2)
+    return True
 
 
 def cmd_teardown(args: argparse.Namespace) -> int:
@@ -489,7 +487,7 @@ def _end_live(rd: RunDir) -> None:
     try:
         if ctl.reachable(rd.ctl_sock):
             _ask(rd, "stop")
-            _wait_agent_gone(rd)
+        _wait_agent_gone(rd)
     except (UsageError, OSError, ValueError) as exc:
         print(f"tc-run: {rd.path.name}: the agent did not stop: {exc}", file=sys.stderr)
 

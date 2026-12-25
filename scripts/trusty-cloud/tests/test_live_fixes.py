@@ -525,6 +525,7 @@ class HostKeyTests(unittest.TestCase):
             seen.append(list(argv))
             proc = mock.MagicMock()
             proc.poll.return_value = None
+            proc.communicate.return_value, proc.returncode = (b"/home/agent", b""), 0      # #14192: `gate.run` uses Popen
             return proc
 
         return seen, mock.patch.object(nodes.subprocess, "run", run), mock.patch.object(nodes.subprocess, "Popen", popen)
