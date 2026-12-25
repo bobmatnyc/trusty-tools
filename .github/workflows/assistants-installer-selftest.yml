@@ -25,6 +25,14 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      # /bin/bash is the 3.2 the installer targets.
+      # /bin/bash is the 3.2 the installer targets. Its `set -u` with an EXIT
+      # trap exits 0 on an unbound variable, so the final line must be there too.
       - name: Installer selftest (#13356)
-        run: /bin/bash scripts/install_trusty_assistants_signed_selftest.sh
+        run: |
+          set -eo pipefail
+          log="$RUNNER_TEMP/installer-selftest.log"
+          /bin/bash scripts/install_trusty_assistants_signed_selftest.sh 2>&1 | tee "$log"
+          if [ "$(tail -n 1 "$log")" != "install_trusty_assistants_signed_selftest: all cases passed" ]; then
+            echo "::error::the selftest ended without its final 'all cases passed' line"
+            exit 1
+          fi
