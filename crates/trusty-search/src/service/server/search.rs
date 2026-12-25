@@ -725,6 +725,7 @@ pub(crate) async fn search_report(
     // Issue #993: hot registry first, then the cold-store lazy load. #5349 moved
     // that flow into `index_resolve` so the write endpoints drive the identical
     // load instead of 503-ing against the same daemon state.
+    state.cold_store.note_first_query(&index_id, started); // #14256
     let handle = super::index_resolve::resolve_or_load_index(state, &index_id)
         .await
         .map_err(|(status, body)| (status, body.0))?;
@@ -988,6 +989,7 @@ pub(crate) async fn search_report(
         .is_some(),
         exact_match,
     };
+    super::search_log::log_first_complete(state, id, n, meta.is_complete());
     let mut body = serde_json::json!({
         "results": results,
         "intent": intent_label,

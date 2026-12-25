@@ -51,7 +51,8 @@ pub use residency::{
     resolve_max_resident_indexes_for, warmboot_cap_for, ResidentCapSource, ResidentIndexCap,
 };
 pub use store::{
-    select_fresh_warmboot_entries, select_warmboot_entries, ColdIndexStore, RestoreInFlight,
+    select_fresh_warmboot_entries, select_warmboot_entries, ColdIndexStore, ColdReason,
+    RestoreInFlight,
 };
 
 // #6957: the residency-sweep ticker parks through the hook-taking inner form so
@@ -296,6 +297,24 @@ mod tests {
             "a mismatched (stale) token must never remove the CURRENT entry \
              — it belongs to a different writer"
         );
+    }
+
+    /// #14256: naming a park rule never hides a timeout from the recovery pass.
+    /// Test: this test.
+    #[test]
+    fn set_park_reason_never_relabels_a_timeout() {
+        use crate::service::warm_boot::BoundedRestoreOutcome;
+        let store = ColdIndexStore::new();
+        let id = IndexId::new("slow".to_string());
+        store.park_if_parkable(
+            mk_entry("slow", None, None),
+            BoundedRestoreOutcome::TimedOut,
+        );
+
+        store.set_park_reason(&id, ColdReason::ResidentCap);
+
+        assert_eq!(store.park_reason(&id), Some(ColdReason::TimedOut));
+        assert_eq!(store.timed_out_len(), 1);
     }
 
     /// Why: `entry_token` returning `None` (nothing was cold at snapshot
