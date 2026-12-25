@@ -170,7 +170,8 @@ pub fn spawn_watch_loop(
 /// Test: `every_index_root_is_watched`,
 /// `a_watch_start_applies_an_offline_delete_on_every_backend`,
 /// `a_stuck_root_start_does_not_block_the_other_roots`,
-/// `rescan_covers_every_root`.
+/// `rescan_covers_every_root`,
+/// `a_failed_root_start_leaves_no_rescan_outstanding`.
 pub(crate) fn spawn_watch_loop_for_root(
     watched: WatchedRoot,
     table: Vec<WatchedRoot>,
@@ -181,18 +182,19 @@ pub(crate) fn spawn_watch_loop_for_root(
     registry: Option<crate::core::registry::IndexRegistry>,
 ) -> Result<WatcherTask> {
     let (tx, mut rx) = mpsc::unbounded_channel::<WatchEvent>();
-    // Retained so a failed dropped-event reconcile — and an undecidable live
-    // admission — can re-arm on this loop's own channel. The gate is what keeps
-    // the two callers to one outstanding timer (#7396), and #14284 the loops of
-    // one index to one between them. See `watch_rescan::RescanGate`.
-    let rescan_gate =
-        crate::service::watch_rescan::RescanGate::for_index(tx.clone(), &indexed_files);
     // #9339: `FileWatcher::start` is bounded per root path (`start_bounded`).
     let root_path = watched.raw().to_path_buf();
     // #14284: every start owes one rescan, which applies what changed while
     // nothing watched. The OS watch asks for it only on some hosts and roots.
     let start_rescan = (!start_sends_rescan(&root_path)).then(|| tx.clone());
-    let watcher = FileWatcher::start(root_path.clone(), tx)?;
+    let watcher = FileWatcher::start(root_path.clone(), tx.clone())?;
+    // Retained so a failed dropped-event reconcile — and an undecidable live
+    // admission — can re-arm on this loop's own channel. The gate is what keeps
+    // the two callers to one outstanding timer (#7396), and #14284 the loops of
+    // one index to one between them. See `watch_rescan::RescanGate`.
+    // #14284: made only once the watch runs, because a dropped gate hands a
+    // retry to the index's other loops. Events sent so far wait in `rx`.
+    let rescan_gate = crate::service::watch_rescan::RescanGate::for_index(tx, &indexed_files);
     if let Some(tx) = start_rescan {
         // The receiver is `rx` above, so this send cannot fail.
         let _ = tx.send(WatchEvent::Rescan);

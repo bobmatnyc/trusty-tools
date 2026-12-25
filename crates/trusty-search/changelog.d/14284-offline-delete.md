@@ -12,10 +12,12 @@ Fixed
   is retried, with one retry timer per index and at most 5 minutes between
   tries (Refs #14284).
 - Behaviour change: content pushed through `index_file` for a path with no file
-  on disk is removed by the first rescan after a restart, and the index
-  generation is raised. This affects outside clients that push content without
-  a file, on an index with a file watcher. A reindex already removed such
-  content (Refs #14284).
+  on disk is removed at the next rescan, and the index generation is raised. A
+  rescan runs after a restart, after an idle index wakes, after the system
+  loses file events, and on macOS after a top-level folder is added, removed or
+  renamed. This affects outside clients that push content without a file, on an
+  index with a file watcher. A reindex already removed such content
+  (Refs #14284).
 - Known limit: a volume that is mounted inside a healthy index root and is not
   mounted when a rescan runs looks like a deleted folder, so its files leave
   the index. They are indexed again by the first rescan after it is mounted,
