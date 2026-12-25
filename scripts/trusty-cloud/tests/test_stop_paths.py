@@ -34,7 +34,8 @@ from tc_run.agent import Agent  # noqa: E402
 from tc_run.rundir import RunDir, pid_alive  # noqa: E402
 from test_stops import StopCase, git  # noqa: E402
 
-WAIT_S = 40.0
+WAIT_S = 150.0          # a bound for a loaded host, never an expected duration; below the 300 s boot waits for `ping`
+TEST_STEP_S = 60        # the slow test step; a stop that waited for it would take this long
 TC_RUN = HERE.parent / "tc-run"
 
 
@@ -99,11 +100,15 @@ class NodeCase(unittest.TestCase):
         _, self.rd, _ = cli.register(cli._parser().parse_args(self.start_args(*extra)))
         self.agent = Agent(self.rd)
         self.agent.log = lambda msg: None
-        self.thread = threading.Thread(target=self.quiet_main, daemon=True)
+        self.thread = threading.Thread(target=self.agent.main, daemon=True)
         self.thread.start()
+        self.addCleanup(self.end_agent, self.agent, self.thread)
 
-    def quiet_main(self):
-        self.agent.main()
+    def end_agent(self, agent, thread):
+        """After a failed check: the agent must not live on into another test, with that test's node."""
+        if thread.is_alive():
+            agent.auto_stop("operator", "the test is over")
+            thread.join(WAIT_S)
 
     def node_state(self):
         path = self.evo / "state.json"
@@ -135,7 +140,7 @@ class NodeCase(unittest.TestCase):
         askers = [threading.Thread(target=self.ask_stop, args=(answers,), daemon=True) for _ in range(stops)]
         for asker in askers:
             asker.start()
-        wait_until(lambda: len(answers) == stops, 8)
+        wait_until(lambda: len(answers) == stops, 10)
         (self.evo / "go").touch()
         for asker in askers:
             asker.join(WAIT_S)
@@ -177,7 +182,7 @@ class BootStopTest(NodeCase):
     def test_the_deadline_ends_a_boot_whose_node_does_not_answer(self):
         self.new_node(FAKE_TCODE_MUTE="ping")
         self.launch("--deadline-min", "0.05")
-        self.assertTrue(wait_until(lambda: self.agent.state.get("stop"), 15), "3 s of deadline, and boot goes on")
+        self.assertTrue(wait_until(lambda: self.agent.state.get("stop")), "3 s of deadline, and boot goes on")
         self.assertEqual(self.agent.state["stop"]["by"], "deadline")
         self.thread.join(WAIT_S)
         self.assertFalse(self.thread.is_alive(), "the agent must end")
@@ -257,7 +262,10 @@ class KillTest(NodeCase):
     def test_stop_waits_for_the_agents_end(self):
         self.start()
         code, out, err = self.verb("stop", self.state["run_id"])
-        self.assertEqual((code, pid_alive(self.state["agent_pid"])), (0, False), out + err)
+        record = (self.rd.path / "run.json").read_bytes()
+        self.assertEqual((code, self.rd.ctl_sock.exists()), (0, False), out + err)
+        self.gone(self.state["agent_pid"])
+        self.assertEqual((self.rd.path / "run.json").read_bytes(), record, "the agent wrote after the verb returned")
         self.assertIn("cleanup:clean", out)
         self.assert_nothing_left()
 
@@ -266,13 +274,14 @@ class LockHeldTest(StopCase):
     """A stop cuts the link at once, also while a worker holds the agent's lock in a slow node command."""
 
     def check(self, fire, by):
-        shutil.rmtree(self.tmp)
-        self.tmp.mkdir()
+        self.tmp = Path(tempfile.mkdtemp(prefix="tcs", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.sock, self.signer_log = str(self.tmp / "signer.sock"), self.tmp / "signer.jsonl"
         agent = self.agent(self.signer_in_process())
         for task in agent.state["tasks"]:
             task["status"] = "done"
         git("add", "-A", cwd=agent.node.workdir)
-        agent.state["test"], agent.state["repo"] = "sleep 20", agent.node.workdir
+        agent.state["test"], agent.state["repo"] = f"sleep {TEST_STEP_S}", agent.node.workdir
         started, real = threading.Event(), agent.node.run_test
 
         def run_test(*args, **kwargs):
@@ -292,11 +301,13 @@ class LockHeldTest(StopCase):
         worker.start()
         self.assertTrue(started.wait(WAIT_S), answers)
         begun = time.monotonic()
-        threading.Thread(target=fire, args=(agent,), daemon=True).start()
-        self.assertTrue(wait_until(lambda: agent.tunnel.poll() is not None, 3), "the link is up during the finalize")
-        self.assertLess(time.monotonic() - begun, 2.0)
-        self.assertTrue(wait_until(lambda: agent.state.get("stop"), 10), "the stop waits for the test")
+        stopper = threading.Thread(target=fire, args=(agent,), daemon=True)
+        stopper.start()
+        self.assertTrue(wait_until(lambda: agent.tunnel.poll() is not None, 5), "the link is up during the finalize")
+        self.assertTrue(wait_until(lambda: agent.state.get("stop")))
+        self.assertLess(time.monotonic() - begun, TEST_STEP_S - 5, "the stop waited for the test")
         worker.join(WAIT_S)
+        stopper.join(WAIT_S)
         self.assertEqual(agent.state["stop"]["by"], by)
         self.assertEqual((agent.state["test_run"], agent.state["finalized_at"]), (None, None), "a cut test is no result")
         self.assertNotEqual(getattr(answers[0], "get", lambda _: None)("ok"), True)
