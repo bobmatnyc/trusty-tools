@@ -154,7 +154,7 @@ fn the_mirrored_constants_match_the_source() {
         OWNER_TURNS,
         &format!(
             "pub const MAX_THREAD_KEY_LEN: usize = {};",
-            ask_route::MAX_THREAD_KEY_LEN
+            ask_body::MAX_THREAD_KEY_LEN
         ),
     );
     declares(
