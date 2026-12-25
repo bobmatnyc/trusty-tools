@@ -187,6 +187,11 @@ async fn run_residency_sweep_tick_at(
             continue;
         }
 
+        let reason = if grace_ids.contains(&id.0) {
+            ColdReason::ActiveSetGrace
+        } else {
+            ColdReason::ResidentCap
+        };
         // #6957: the same read, re-run inside the park immediately before the
         // registry detach — after `persist_before_park`'s disk write, which is
         // the window the early check above cannot cover.
@@ -195,17 +200,12 @@ async fn run_residency_sweep_tick_at(
             &state.registry,
             &state.cold_store,
             entry,
+            reason,
             || reindex_running(state, &id),
             || hook(&id),
         )
         .await
         {
-            let reason = if grace_ids.contains(&id.0) {
-                ColdReason::ActiveSetGrace
-            } else {
-                ColdReason::ResidentCap
-            };
-            state.cold_store.set_park_reason(&id, reason);
             // See the function doc: stop the watcher so the next reload's
             // wake-up path re-establishes it (and reconciles) against the
             // FRESH indexer instance instead of leaving a stale one pinned.

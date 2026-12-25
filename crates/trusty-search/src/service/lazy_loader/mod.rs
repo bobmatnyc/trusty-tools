@@ -299,24 +299,6 @@ mod tests {
         );
     }
 
-    /// #14256: naming a park rule never hides a timeout from the recovery pass.
-    /// Test: this test.
-    #[test]
-    fn set_park_reason_never_relabels_a_timeout() {
-        use crate::service::warm_boot::BoundedRestoreOutcome;
-        let store = ColdIndexStore::new();
-        let id = IndexId::new("slow".to_string());
-        store.park_if_parkable(
-            mk_entry("slow", None, None),
-            BoundedRestoreOutcome::TimedOut,
-        );
-
-        store.set_park_reason(&id, ColdReason::ResidentCap);
-
-        assert_eq!(store.park_reason(&id), Some(ColdReason::TimedOut));
-        assert_eq!(store.timed_out_len(), 1);
-    }
-
     /// Why: `entry_token` returning `None` (nothing was cold at snapshot
     /// time) combined with nothing having changed since must be a safe,
     /// ordinary no-op — not an error, not a panic.

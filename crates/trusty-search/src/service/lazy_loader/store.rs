@@ -125,9 +125,8 @@ mod age_gate_8275_tests;
 /// recovery pass drains; [`Self::ProbeSkipped`] waits for its volume. Every
 /// other reason is policy: loading on first query is the correct, complete
 /// behaviour. #14256: the policy reasons name which rule parked the index, for
-/// the status refusal. The two failure reasons are assigned by the store
-/// itself, and a caller can only refine [`Self::Deferred`]
-/// ([`ColdIndexStore::set_park_reason`]).
+/// the refusals. Each reason is recorded in the same insert as the entry, so no
+/// reader sees an entry under another rule's reason.
 /// Test: `cold_store_timed_out_cohort_excludes_deferred_entries`,
 /// `a_boot_parked_index_status_names_the_boot_rule_and_says_retry`,
 /// `a_cap_parked_index_status_names_the_resident_cap_and_says_retry`.
@@ -336,20 +335,6 @@ impl ColdIndexStore {
         self.register_with_reason(stale, ColdReason::BootStale);
     }
 
-    /// Name the rule behind a deliberate park (#14256).
-    ///
-    /// What: refines a [`ColdReason::Deferred`] entry only, so a timeout or a
-    /// probe skip keeps its own reason; no-op when `id` is not parked.
-    /// Test: `a_cap_parked_index_status_names_the_resident_cap_and_says_retry`,
-    /// `set_park_reason_never_relabels_a_timeout`.
-    pub fn set_park_reason(&self, id: &IndexId, reason: ColdReason) {
-        if let Some(mut entry) = self.entries.get_mut(id) {
-            if entry.reason == ColdReason::Deferred {
-                entry.reason = reason;
-            }
-        }
-    }
-
     /// Why `id` is parked; `None` when it is not (#14256).
     pub fn park_reason(&self, id: &IndexId) -> Option<ColdReason> {
         self.entries.get(id).map(|kv| kv.value().reason)
@@ -372,10 +357,11 @@ impl ColdIndexStore {
 
     /// Insert entries under an explicit reason (#4250).
     ///
-    /// Why: private so each public entry point hard-codes its own reason.
+    /// Why: module-private so each public entry point hard-codes its own reason;
+    /// #14256: `cold_park_index_inner` passes the rule its caller parks under.
     /// What: as `register_cold_entries`, stamping `reason` on each insertion.
     /// Test: `cold_store_timed_out_cohort_excludes_deferred_entries`.
-    fn register_with_reason(
+    pub(super) fn register_with_reason(
         &self,
         entries: Vec<PersistedIndex>,
         reason: ColdReason,
