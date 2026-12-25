@@ -1,7 +1,7 @@
 """A stand-in for `ssh` to a node that really holds things: containers, the run directory, the tunnel (#14192).
 
 Why: a stop must leave nothing behind whatever moment it comes at, so the fake must be able to leave something.
-What: `$FAKE_EVO` is a directory. `state.json` lists the containers (with the pid of their process) and the node
+What: `$FAKE_NODE` is a directory. `state.json` lists the containers (with the pid of their process) and the node
 directories; `pids` gets a line (pid, time) per process, `steps` a line per command. A `docker run` lives until its process
 ends or `rm -f` kills it; killing the ssh alone does not end it, as on a real node. `hold` ("before <text>" or
 "after <text>") blocks the first command that holds the text there, after making `held`, until `go` exists. With `late`, the coding
@@ -23,7 +23,7 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(os.environ["FAKE_EVO"])
+ROOT = Path(os.environ["FAKE_NODE"])
 FORWARDER = "import time; print('{\"event\": \"start\", \"port\": 1}', flush=True); time.sleep(600)"
 
 
@@ -54,7 +54,7 @@ def hold(text, side):
 def run_container(words):
     name = words[words.index("--name") + 1]
     forwarder = name.endswith("-fwd")
-    argv = [sys.executable, "-c", FORWARDER] if forwarder else json.loads(os.environ["FAKE_EVO_SERVE"])
+    argv = [sys.executable, "-c", FORWARDER] if forwarder else json.loads(os.environ["FAKE_NODE_SERVE"])
     # Docker's daemon knows a container before it runs: no command sees a running one that is not listed (the lock),
     # and a SIGTERM to this ssh waits until it is.
     ended = []

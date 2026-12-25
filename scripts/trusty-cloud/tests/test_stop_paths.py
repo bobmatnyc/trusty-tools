@@ -87,7 +87,7 @@ class NodeCase(unittest.TestCase):
         self.evo = Path(tempfile.mkdtemp(prefix="evo", dir=self.tmp))
         self.addCleanup(self.end_processes, self.evo)
         knobs = [f"{k}={v}" for k, v in {"FAKE_TCODE_PROJECT": self.evo, "FAKE_TCODE_SLICES": 100000, **fake}.items()]
-        os.environ.update(FAKE_EVO=str(self.evo), FAKE_EVO_SERVE=json.dumps(
+        os.environ.update(FAKE_NODE=str(self.evo), FAKE_NODE_SERVE=json.dumps(
             ["/usr/bin/env", *knobs, sys.executable, str(HERE / "fake_tcode.py")]))
 
     def end_processes(self, evo):
@@ -452,7 +452,7 @@ class NotGoneTest(RealAgentCase):
                 self.assertNotIn(":clean", out)
                 self.assertRegex(out, "unproven: .*agent")
                 self.assertEqual(after, before, "a living agent writes run.json too")
-                os.environ.update(TC_RUNS_DIR=str(self.runs), FAKE_EVO=str(self.evo))
+                os.environ.update(TC_RUNS_DIR=str(self.runs), FAKE_NODE=str(self.evo))
                 code, out, err = self.verb("teardown", self.state["run_id"])
                 self.assertEqual((code, "teardown:clean" in out), (0, True), out + err)
                 self.gone(self.state["agent_pid"])
