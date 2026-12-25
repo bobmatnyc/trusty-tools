@@ -376,7 +376,9 @@ count, and `cost_saved_usd` is a 0 that states nothing. A `compress` row also
 carries `agent`, the subagent that made the call or `main` for the main session.
 A row without `agent` reads as unknown, for example after a `tm compress` typed
 by hand. It never counts as the main session. The hook calls its own `tm` by its
-full path, so the order of `PATH` does not matter.
+full path, so the order of `PATH` does not matter. A hook binary whose file name
+is not `tm`, such as a renamed copy, is the exception: the command keeps a bare
+`tm` from `PATH` and the caller is unknown.
 
 `model_source` names where the model the row was priced at came from. For a
 `divert` or a `compress` row — both resolve the price the same way — it is one
