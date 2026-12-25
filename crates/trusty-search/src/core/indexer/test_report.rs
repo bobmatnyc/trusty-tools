@@ -140,7 +140,7 @@ impl CodeIndexer {
     /// is cut, so a file below a run of reports can still reach the page.
     /// Test: `only_conceptual_all_halves_a_report`,
     /// `a_source_below_a_page_of_reports_reaches_the_page`.
-    pub(super) fn document_multiplier(
+    pub(crate) fn document_multiplier(
         &self,
         stored: &str,
         intent: &QueryIntent,

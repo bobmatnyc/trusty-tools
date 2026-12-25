@@ -417,7 +417,7 @@ async fn an_undated_file_in_a_report_folder_keeps_its_rank() {
 async fn the_rule_applies_to_every_stage_but_semantic() {
     let idx = index_with(&[REPORT]).await;
     for stage in [SearchStage::Lexical, SearchStage::Graph] {
-        let page = page(&idx, 10, SearchMode::All, Some(stage.clone())).await;
+        let page = page(&idx, 10, SearchMode::All, Some(stage)).await;
         assert_eq!(page[0].0, SOURCE, "{stage:?}: {page:?}");
     }
     let page = page(&idx, 10, SearchMode::All, Some(SearchStage::Semantic)).await;

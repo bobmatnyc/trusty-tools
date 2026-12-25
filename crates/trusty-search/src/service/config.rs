@@ -347,8 +347,17 @@ fn parse_user_config(
 /// callers that build the struct.
 /// Test: covered by the unit tests in this module.
 pub fn load_user_config() -> Result<LoadedUserConfig, UserConfigError> {
-    let (cfg, dirs) = match dirs::home_dir() {
-        Some(home) => read_user_config(&home.join(".trusty-search").join("config.toml"))?,
+    let path = dirs::home_dir().map(|home| home.join(".trusty-search").join("config.toml"));
+    load_and_install(path.as_deref())
+}
+
+/// [`load_user_config`] for a given file; `None` when there is no home.
+///
+/// Why: takes the path so a test can drive the install without moving `HOME`.
+/// Test: `loading_a_config_installs_its_test_report_dirs`.
+fn load_and_install(path: Option<&Path>) -> Result<LoadedUserConfig, UserConfigError> {
+    let (cfg, dirs) = match path {
+        Some(path) => read_user_config(path)?,
         None => Default::default(),
     };
     // #12809: one list for every index and every search route.
@@ -405,6 +414,42 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let missing = read_user_config(&dir.path().join("config.toml"));
         assert_eq!(missing.expect("no file").1, ReportDirs::default());
+    }
+
+    /// #12809: the loaded list is the one ranking uses. `serial`, because the
+    /// list is process-wide; every test that ranks a report is `parallel`.
+    #[test]
+    #[serial_test::serial]
+    fn loading_a_config_installs_its_test_report_dirs() {
+        use crate::core::classifier::QueryIntent;
+        use crate::core::indexer::{CodeIndexer, SearchMode};
+
+        /// Puts the default list back when the test ends, also on a panic.
+        struct RestoreDefault;
+        impl Drop for RestoreDefault {
+            fn drop(&mut self) {
+                test_report::install_dirs(ReportDirs::default());
+            }
+        }
+        let _restore = RestoreDefault;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let idx = CodeIndexer::new("config-12809", "/tmp/config-12809");
+        // The factors of a report in a default folder and in `perf-runs`.
+        let factors_after = |src: &str| {
+            std::fs::write(&path, src).expect("write config");
+            load_and_install(Some(&path)).expect("valid config");
+            ["test-reports", "perf-runs"].map(|folder| {
+                let file = format!("{folder}/run-2026-05-22.md");
+                idx.document_multiplier(&file, &QueryIntent::Conceptual, SearchMode::All)
+            })
+        };
+        let own = "[search]\ntest_report_dirs = [\"perf-runs\"]\n";
+        assert_eq!(factors_after(own), [1.0, 0.5], "own list");
+        assert_eq!(factors_after("[search]\n"), [0.5, 1.0], "no key");
+        let off = "[search]\ntest_report_dirs = []\n";
+        assert_eq!(factors_after(off), [1.0, 1.0], "switched off");
     }
 
     /// #12809: every invalid value refuses the start, names the key and never

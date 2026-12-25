@@ -464,6 +464,8 @@ report takes a 0.5 score factor before the page is cut. A file is a test report
 when a folder on its path (below the index root) is in `test_report_dirs`, its
 file name holds a `YYYY-MM-DD` date, and its extension is `.md`, `.mdx`,
 `.rst`, `.adoc` or `.txt`. `mode: "text"` and semantic search do not apply it.
+A named `mode: "code"` takes the rule too for now, because it still runs as
+`all` for conceptual queries (#14332).
 
 ```toml
 # ~/.trusty-search/config.toml — read at daemon start, applies to every index
