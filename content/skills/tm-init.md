@@ -172,7 +172,7 @@ newest-first work-context digest for the current project instead;
   full run; a project may define more cases as large. A large release also
   runs the full set of ignored tests on that commit. A one-package patch release
   with no high-risk change need not run them; its release notes list that
-  package's ignored tests as not run. An internal test build
+  package's ignored tests that did not run. An internal test build
   (for internal testers only) is not a publish and needs no regression run.
 - ✅ project registration under `.trusty-mpm/` (via `tm project init`)
 - ❌ never `.claude/agents/`, `.claude/skills/`, `.claude/settings.json`,

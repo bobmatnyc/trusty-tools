@@ -68,7 +68,7 @@ every project (#14240):
    treated as a large release and needs the full run. A project may define more
    cases as large. A large release also runs the full set of ignored tests on
    that commit. For a patch release of one package with no high-risk change, they
-   need not run; the release notes list that package's ignored tests as not run.
+   need not run; the release notes list that package's ignored tests that did not run.
    The full set means every ignored test that checks something. Helpers,
    measurements and demos are not part of it. Each paid test is either run or
    listed as not run, and its cost goes to the owner first. An internal

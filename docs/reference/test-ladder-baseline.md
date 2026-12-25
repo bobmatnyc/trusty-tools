@@ -309,7 +309,7 @@ stage.
 - The full set of ignored tests runs on the release commit before a LARGE
   release only (#14240, 2026-12-25). For a SMALL release (one crate, patch),
   complete green CI on that commit is the regression run. The ignored tests need
-  not run; the release notes list that crate's ignored tests as not run.
+  not run; the release notes list that crate's ignored tests that did not run.
 - The full set means every ignored test that checks something. Helpers,
   measurements and demos are not part of it. Each paid test is either run or
   listed as not run, and its cost goes to the owner first.

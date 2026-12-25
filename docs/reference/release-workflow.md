@@ -81,13 +81,14 @@ release that matches the LARGE row is LARGE, because the larger class wins. For
 a SMALL release, complete green CI at the exact release commit, the full
 `ci.yml` run of [step 4a](#release-steps), counts as the regression run (#14240,
 2026-12-25). No separate full regression run is required. The ignored tests need
-not run; the release notes list that crate's ignored tests as not run. This is
+not run; the release notes list only that crate's ignored tests that did not run,
+and a test that `pre-publish.yml` runs counts as run. This is
 the Architect's reading of the owner's answers, not the owner's words. The gate
 set is in the SMALL row.
 
 | Release scale | Gate set |
 |---|---|
-| **SMALL**: a patch bump of ONE crate, where every change since its last tag is test ladder rung 1-4, and no other published crate changes version | Rung 4 on the crate: `fmt --check`, `check`, `clippy --all-targets -D warnings`, `test -p <crate> --no-fail-fast`, and `test --no-fail-fast` for each direct dependent. Green PR CI. Release notes that list the crate's ignored tests as not run. The cargo-publish preflight (semver, dry run, parity). Post-publish `cargo install --locked`, then one live check against the installed binary. |
+| **SMALL**: a patch bump of ONE crate, where every change since its last tag is test ladder rung 1-4, and no other published crate changes version | Rung 4 on the crate: `fmt --check`, `check`, `clippy --all-targets -D warnings`, `test -p <crate> --no-fail-fast`, and `test --no-fail-fast` for each direct dependent. Green PR CI. Release notes that list the crate's ignored tests that did not run. The cargo-publish preflight (semver, dry run, parity). Post-publish `cargo install --locked`, then one live check against the installed binary. |
 | **LARGE**: a minor or major bump; a multi-crate wave; any rung-5/6 change since the last tag (security, process lifecycle, persistence, release tooling, MCP/HTTP/UI surface); or the trusty-mpm/tm binary itself | Everything in SMALL, plus: the full set of ignored tests on the release commit (in place of the not-run list), a bare `cargo test --workspace --no-fail-fast` publish gate, the additions listed under "Release lane" above, a code-critic round on the release diff, a pre-publish CI run on the exact tag SHA (additional to the bare workspace run, never instead of it), and live checks for every rung-5/6 issue in the release before the tag is announced. |
 
 The SMALL/LARGE classification above is the current release gate.
