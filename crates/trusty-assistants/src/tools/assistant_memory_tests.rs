@@ -70,8 +70,9 @@ pub(crate) async fn listing_daemon(drawers: Drawers, lists: Lists) -> uds_mock::
 }
 
 /// [`slot_daemon`], except that a forget which removes a drawer then answers
-/// `-32008`, as trusty-memory does when it cannot write the removal's audit
-/// record (#13235): the drawer is gone and the call is an error.
+/// `-32008`, as a trusty-memory from before #14232 does when it cannot write
+/// the removal's audit record (#13235): the drawer is gone and the call is an
+/// error.
 pub(crate) async fn unaudited_daemon(drawers: Drawers) -> uds_mock::MockMemoryDaemon {
     slot_mock(drawers, Forget::Unaudited, Lists::default()).await
 }
@@ -341,8 +342,8 @@ async fn a_foreign_drawer_in_replaces_is_an_error_naming_both_stored() {
     );
 }
 
-/// Why: #13235 — trusty-memory answers `-32008` when it removed a drawer but
-/// could not write its audit record. A correction whose earlier drawer came
+/// Why: #13235 — a trusty-memory from before #14232 answers `-32008` when it
+/// removed a drawer but could not write its audit record. A correction whose earlier drawer came
 /// back so must not say "both are stored": the earlier drawer is gone. It is
 /// still an error, naming the lost audit.
 #[tokio::test]
@@ -1070,23 +1071,23 @@ async fn an_assistant_forget_is_journalled_with_its_caller_on_the_real_daemon() 
     );
 }
 
-/// Why: #12453 R2 — trusty-memory answers `-32008` when it removed a drawer
-/// but could not write its deletion record (#13235); the assistant must not
-/// read that as "done", nor as a failure that removed nothing.
+/// Why: #14232 — trusty-memory writes a drawer's deletion record before it
+/// removes the drawer, so a record it cannot write removes nothing. The
+/// assistant must read that as a plain failure: not as "done", and not as the
+/// removed-without-a-record outcome (`-32008`, #13235).
 /// What: a directory where the palace's journal file belongs makes the append
 /// fail; the forget runs through [`run_in_policy`], which classifies the
-/// answer. The result is an error that leads with [`UNAUDITED_REMOVAL`], not
-/// the plain-failure lead, and the drawer is gone while a second drawer is
-/// still listed. The directory is removed afterwards so the sandbox can be
-/// deleted.
+/// answer. The result is a plain-failure error that says nothing was removed
+/// and names the drawer; both drawers are still listed. With the directory
+/// gone, the same forget removes that drawer and leaves one deletion record.
 /// Test: itself.
 #[tokio::test]
 #[ignore = "needs a trusty-memory binary, looked up in order: TA_M47_TRUSTY_MEMORY_BIN, \
             $CARGO_TARGET_DIR/debug/trusty-memory (else the workspace target/debug), then PATH \
             outside shims dirs; run cargo test -p trusty-assistants --lib -- --ignored \
-            a_forget_with_a_blocked_journal_is_not_confirmed_on_the_real_daemon; the test \
+            a_forget_with_a_blocked_journal_removes_nothing_on_the_real_daemon; the test \
             starts and stops the daemon only via scripts/sandbox_memory_daemon.sh"]
-async fn a_forget_with_a_blocked_journal_is_not_confirmed_on_the_real_daemon() {
+async fn a_forget_with_a_blocked_journal_removes_nothing_on_the_real_daemon() {
     let (launcher, dir) = sandbox("r2b-");
     let socket = dir.path().join("data/trusty-memory/trusty-memory.sock");
     let a = policy("r2-blocked");
@@ -1111,18 +1112,16 @@ async fn a_forget_with_a_blocked_journal_is_not_confirmed_on_the_real_daemon() {
     let palace_found = palace_json.is_file();
     let journal = palace_dir(dir.path(), &a.namespace).join("maintenance_deletions.jsonl");
     let blocked = std::fs::create_dir_all(&journal);
-    let forgot = run_in_policy(
-        &socket,
-        &a,
-        "memory_forget",
-        json!({ "drawer_id": drawer }),
-        Replaces::Now,
-    )
-    .await;
+    let forget = || {
+        let args = json!({ "drawer_id": drawer });
+        run_in_policy(&socket, &a, "memory_forget", args, Replaces::Now)
+    };
+    let refused = forget().await;
     let list = on_socket(&socket, &a, "memory_list", json!({})).await;
+    let unblocked = std::fs::remove_dir(&journal);
+    let retried = forget().await;
+    let list_after = on_socket(&socket, &a, "memory_list", json!({})).await;
     stop_sandbox(&launcher, dir.path(), daemon).await;
-    // Restore the path, so the sandbox dir can be removed.
-    let _ = std::fs::remove_dir(&journal);
 
     assert!(
         !drawer.is_empty() && !kept_id.is_empty(),
@@ -1130,28 +1129,46 @@ async fn a_forget_with_a_blocked_journal_is_not_confirmed_on_the_real_daemon() {
     );
     assert!(palace_found, "no palace at {}", palace_json.display());
     assert!(blocked.is_ok(), "could not block the journal: {blocked:?}");
-    let text = forgot.content();
+    let text = refused.content();
+    assert!(refused.is_error(), "a refused forget read as done: {text}");
     assert!(
-        forgot.is_error(),
-        "an unaudited removal read as done: {text}"
+        !text.starts_with(UNAUDITED_REMOVAL),
+        "read as a removal without a record: {text}"
     );
     assert!(
-        text.starts_with(UNAUDITED_REMOVAL),
-        "not the unaudited-removal outcome: {text}"
+        text.starts_with("Durable memory operation failed"),
+        "not the plain-failure outcome: {text}"
     );
     assert!(
-        !text.starts_with("Durable memory operation failed"),
-        "read as a plain failure: {text}"
+        text.contains("nothing was removed"),
+        "the error does not say that nothing was removed: {text}"
     );
     assert!(text.contains(&drawer), "the error names no drawer: {text}");
     assert!(list.is_ok(), "the list failed: {list:?}");
+    for id in [&drawer, &kept_id] {
+        assert!(lists(&list, id), "{id} is no longer listed: {list:?}");
+    }
+
     assert!(
-        lists(&list, &kept_id),
-        "the drawer that was not forgotten is not listed: {list:?}"
+        unblocked.is_ok(),
+        "could not free the journal: {unblocked:?}"
+    );
+    let text = retried.content();
+    assert!(!retried.is_error(), "the retried forget failed: {text}");
+    assert!(
+        !lists(&list_after, &drawer),
+        "the retry did not remove the drawer: {list_after:?}"
     );
     assert!(
-        !lists(&list, &drawer),
-        "the drawer was not removed: {list:?}"
+        lists(&list_after, &kept_id),
+        "the other drawer went too: {list_after:?}"
+    );
+    let records = journal_records(dir.path(), &a.namespace, &drawer);
+    assert_eq!(records.len(), 1, "one record for the drawer: {records:?}");
+    assert_eq!(records[0]["reason"], "user_forget", "{records:?}");
+    assert!(
+        journal_records(dir.path(), &a.namespace, &kept_id).is_empty(),
+        "a record names the drawer that was not forgotten"
     );
 }
 
