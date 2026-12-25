@@ -1156,7 +1156,9 @@ session through the advisory MCP inbox. The assistant checks the exact
 session, reads status, sends only the current question with an opaque thread
 reference, then waits for a reply. No pane input, model handoff, digest,
 attachments, delegated approvals or history replay. A pending reply can be
-checked with `/reply`, `/check` or `any reply?` in the original thread. Stopping the wait does not
+checked with `/reply`, `/check` or `any reply?` in the original thread. The answer
+quotes the request it is about, and names a later message of the thread that has
+no confirmed delivery; nothing is sent again. Stopping the wait does not
 withdraw a delivered message. Delivery receipts are saved in that thread.
 Only local same-origin or authenticated owner requests can start a relay.
 Architect is reached only through this relay (#14124). Without

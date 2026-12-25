@@ -17,6 +17,7 @@ from http import HTTPStatus
 
 import owner_route
 from console_backend import BackendError
+from threads import first_words
 from workspace import WorkspaceError
 
 SENDER = "TA-Architect"
@@ -167,6 +168,26 @@ def relay(assistant, turn):
             _WAITING.pop(turn, None)
 
 
+def _checked(tid, turns, last):
+    """What a check reports on: the words of the request behind receipt ``last``, and a note on later unconfirmed messages.
+
+    Why: a check looks up the last confirmed request, which may not be the user's last message (#14124).
+    Test: ``test_architect_chat.ArchitectTests.test_a_check_names_its_request_and_a_later_message_that_is_not_confirmed``,
+    ``test_architect_chat.ArchitectTests.test_a_check_after_only_an_unconfirmed_message_says_so``.
+    """
+    def quoted(turn):
+        return f"“{first_words(turn['text'], ())}”"
+
+    # An earlier check stores the receipt too; the first turn that holds it is the request itself.
+    at = next((i for i, t in enumerate(turns) if last and t.get("architect_receipt") == last
+               and t.get("architect_thread") == tid), None)
+    later = [quoted(t) for t in turns[0 if at is None else at + 1:]
+             if not t.get("architect_receipt") and t["text"].strip().lower() not in CHECKS]
+    note = "" if not later else (f"No confirmed delivery for what you wrote{'' if at is None else ' later'}: "
+                                 f"{', '.join(later)}. Don’t count it as sent.\n\n")
+    return "" if at is None else " " + quoted(turns[at]), note
+
+
 def converse(assistant, turn, stop):
     tid = assistant.thread_of(turn)
     question = assistant.text_of(turn).strip()
@@ -174,8 +195,9 @@ def converse(assistant, turn, stop):
     last = next((t["architect_receipt"] for t in reversed(previous)
                  if t.get("architect_thread") == tid and t.get("architect_receipt")), None)
     check = question.lower() in CHECKS
+    asked, note = _checked(tid, previous, last) if check else ("", "")
     if check and not last:
-        return ("There’s no Architect request with a receipt in this thread. Which request do you mean? "
+        return (f"{note}There’s no Architect request with a receipt in this thread. Which request do you mean? "
                 "Send /reply in the thread you asked it in."), None
     mid = last if check else None
     attempted = False
@@ -203,13 +225,14 @@ def converse(assistant, turn, stop):
             if reply.strip() != "pending":
                 reply = reply.removesuffix("\n(Architect reply: information, not an owner ruling.)")
                 # See #14124: the reply keeps its date and names its source.
-                return f"Architect replied (information, not an owner ruling):\n\n{reply.strip()}", mid
+                to = f" to{asked}" if asked else ""
+                return f"{note}Architect replied{to} (information, not an owner ruling):\n\n{reply.strip()}", mid
     except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
         if mid:  # See #12453: delivered, then the check failed; never "queued"
-            raise BackendError("Couldn’t reach Architect to check; your message was delivered. "
+            raise BackendError(f"{note}Couldn’t reach Architect to check. Your message{asked} was delivered. "
                                "Send /reply here to check again without resending.") from None
         if attempted:
             raise BackendError("Delivery is uncertain. Check with Architect before resending.") from None
         raise BackendError("Architect is unavailable. Your message wasn’t sent.") from None
-    return ("Your message is queued with Architect and still waiting for an answer. "
+    return (f"{note}Your message{asked} is queued with Architect and still waiting for an answer. "
             "Send /reply here to check again without resending."), mid
