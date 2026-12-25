@@ -133,6 +133,49 @@ fn replaced_holders_come_after_the_live_ones_when_asked_for() {
     assert_eq!(placed(&m, ordinary(2), 4), [11, 12, 1, 2]);
 }
 
+/// Section 3.2 in a longer question: replaced holders come after the live ones,
+/// and take only held places the live ones left.
+#[test]
+fn a_longer_question_returns_replaced_holders_after_the_live_ones() {
+    let old = |id: u128, score: f32, literals: &[usize]| {
+        let mut holder = holder(id, score, literals);
+        holder.replaced = true;
+        holder
+    };
+    let place = |holders: Vec<ScoredHolder>, literals: usize, ranked, include, top_k| {
+        let mut m = matches(holders, &vec![false; literals], false);
+        m.include_replaced = include;
+        placed(&m, ranked, top_k)
+    };
+    // The only holder was replaced and is out of the vector window.
+    let only = || vec![old(12, 0.9, &[0])];
+    assert_eq!(place(only(), 1, ordinary(9), true, 5), [1, 2, 3, 4, 12]);
+    assert_eq!(place(only(), 1, ordinary(9), false, 5), [1, 2, 3, 4, 5]);
+
+    let both = || vec![old(12, 0.9, &[0]), holder(11, 0.3, &[0])];
+    assert_eq!(place(both(), 1, ordinary(9), true, 5), [1, 2, 3, 11, 12]);
+    // The vector search ranked the replaced one first.
+    let mut ranked = vec![hit(12, 0.95)];
+    ranked.extend(ordinary(9));
+    assert_eq!(place(both(), 1, ranked, true, 5), [1, 2, 3, 11, 12]);
+
+    // Three places are held in five.
+    let many = (12..20).map(|id| old(id, 0.9 - id as f32 * 0.01, &[0]));
+    let got = place(many.collect(), 1, ordinary(9), true, 5);
+    assert_eq!(got, [1, 2, 12, 13, 14]);
+    let mut live: Vec<_> = (11..15).map(|id| holder(id, 0.3, &[0])).collect();
+    live.push(old(30, 0.9, &[0]));
+    assert_eq!(place(live, 1, ordinary(9), true, 5), [1, 2, 11, 12, 13]);
+
+    // A literal without any row comes before a second row of another.
+    let two = vec![
+        holder(11, 0.3, &[0]),
+        old(12, 0.9, &[0]),
+        old(13, 0.1, &[1]),
+    ];
+    assert_eq!(place(two, 2, ordinary(9), true, 4), [1, 2, 11, 13]);
+}
+
 #[test]
 fn palaces_share_one_set_of_places() {
     let first = matches(vec![holder(11, 0.3, &[0])], &[false], false);

@@ -62,6 +62,33 @@ async fn shown_is_counted_over_the_rows_of_the_answer() {
     assert_eq!(out["text_search"]["exact"][0]["shown"], 3);
 }
 
+/// Section 3.2: also when the number stands inside a longer question.
+#[tokio::test]
+async fn a_replaced_holder_is_returned_on_request_in_a_longer_question() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let state = state_with(&tmp, &[PALACE], &[]).await;
+    let query = "what did the garden team decide in #5290";
+    seed(&state, PALACE, query).await;
+    let text = "the old plan of the garden team was written down in #5290";
+    let old = far(&state, PALACE, query, text, &[]).await;
+    let text = "the garden team wrote a new plan for the whole season";
+    let new = remember(&state, PALACE, text, &[], None).await;
+    supersede(&state, PALACE, old, new).await;
+    for asked in [true, false] {
+        let args = json!({ "palace": PALACE, "query": query, "include_superseded": asked });
+        let out = recall_envelope(&state, args).await;
+        let at = rank_of(rows(&out), old);
+        assert_eq!(at.is_some(), asked, "{out:#}");
+        if let Some(at) = at {
+            assert_eq!(rows(&out)[at]["superseded_by"], json!(new.to_string()));
+        }
+        assert_eq!(
+            out["text_search"]["note"],
+            "The only memory that holds #5290 was replaced."
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_number_no_memory_holds_is_said_and_only_then() {
     let tmp = tempfile::tempdir().expect("tempdir");
