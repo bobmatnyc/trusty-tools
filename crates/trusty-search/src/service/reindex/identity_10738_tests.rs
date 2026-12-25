@@ -10,7 +10,7 @@ use crate::core::indexer::CodeIndexer;
 use crate::core::registry::{IndexHandle, IndexId};
 use crate::service::index_identity::{self, IndexIdentity};
 
-async fn reindex(handle: &Arc<IndexHandle>, force: bool) {
+pub(super) async fn reindex(handle: &Arc<IndexHandle>, force: bool) {
     spawn_reindex_awaitable(handle.clone(), Arc::new(ReindexProgress::new()), force)
         .await
         .expect("reindex task must not panic");
@@ -157,7 +157,10 @@ pub(super) async fn resolve(
 }
 
 /// A put through the real put core; returns the generation its reply carries.
-async fn put_generation(state: &Arc<crate::service::server::SearchAppState>, id: &str) -> u64 {
+pub(super) async fn put_generation(
+    state: &Arc<crate::service::server::SearchAppState>,
+    id: &str,
+) -> u64 {
     let reply = crate::service::server::index_file_report(
         state,
         id,
@@ -261,9 +264,16 @@ pub(super) fn walkable_index(id: &str, root: &std::path::Path) -> Arc<IndexHandl
 }
 
 /// [`walkable_index`] before it is shared, so a test can register it.
-fn walkable_handle(id: &str, root: &std::path::Path) -> IndexHandle {
-    let embedder: Arc<dyn crate::core::embed::Embedder> =
-        Arc::new(crate::core::embed::MockEmbedder::new(8));
+pub(super) fn walkable_handle(id: &str, root: &std::path::Path) -> IndexHandle {
+    walkable_handle_with(id, root, Arc::new(crate::core::embed::MockEmbedder::new(8)))
+}
+
+/// [`walkable_handle`] over a caller-supplied 8-dimension embedder.
+pub(super) fn walkable_handle_with(
+    id: &str,
+    root: &std::path::Path,
+    embedder: Arc<dyn crate::core::embed::Embedder>,
+) -> IndexHandle {
     let store: Arc<dyn crate::core::store::VectorStore> =
         Arc::new(crate::core::store::UsearchStore::new(8).expect("usearch"));
     let colocated = root.join(crate::service::colocated_storage::COLOCATED_DIR_NAME);
@@ -469,7 +479,7 @@ async fn try_put(
 }
 
 /// Whether the attached corpus holds `path`.
-async fn corpus_holds(handle: &Arc<IndexHandle>, path: &str) -> bool {
+pub(super) async fn corpus_holds(handle: &Arc<IndexHandle>, path: &str) -> bool {
     let corpus = handle
         .indexer
         .read()
@@ -877,10 +887,10 @@ async fn a_rescan_batch_during_the_abort_detach_window_is_refused_or_lands_in_li
 }
 
 /// A registered, walkable index whose staged run was dropped mid-batch.
-struct DroppedRun {
+pub(super) struct DroppedRun {
     _dir: tempfile::TempDir,
-    root: std::path::PathBuf,
-    handle: Arc<IndexHandle>,
+    pub(super) root: std::path::PathBuf,
+    pub(super) handle: Arc<IndexHandle>,
     state: Arc<crate::service::server::SearchAppState>,
     live: std::path::PathBuf,
     staging_probe: crate::core::store::ReindexProbe,
@@ -894,7 +904,10 @@ struct DroppedRun {
 /// Why: the dropped-run cases share this setup and differ only in what they
 /// arrange just before the drop.
 /// Test: used by the dropped-run cases below.
-async fn drop_a_staged_run<T>(id: &str, before_drop: impl FnOnce() -> T) -> (DroppedRun, T) {
+pub(super) async fn drop_a_staged_run<T>(
+    id: &str,
+    before_drop: impl FnOnce() -> T,
+) -> (DroppedRun, T) {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path().to_path_buf();
     std::fs::write(
@@ -956,7 +969,7 @@ async fn drop_a_staged_run<T>(id: &str, before_drop: impl FnOnce() -> T) -> (Dro
 
 /// Wait until the dropped run's rollback has returned and released the
 /// index permit it held.
-async fn rollback_settled(permits: &Arc<tokio::sync::Semaphore>) {
+pub(super) async fn rollback_settled(permits: &Arc<tokio::sync::Semaphore>) {
     let _permit = tokio::time::timeout(std::time::Duration::from_secs(60), permits.acquire())
         .await
         .expect("the rollback returns")
