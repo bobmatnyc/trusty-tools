@@ -334,7 +334,8 @@ final class PhoneVoice {
             // #14218: only a pause lets a result start again instead of replacing the text.
             let paused = heardAt.map { $0.duration(to: .now) >= PhoneVoiceTurn.pause } ?? false
             heardAt = .now
-            if turn.observe(text, waiting: mode == .standby, final: final, span: span, paused: paused), mode == .standby {
+            if turn.observe(text, waiting: mode == .standby, final: final, span: span, paused: paused,
+                            reported: requestBegan.duration(to: .now) / .seconds(1)), mode == .standby {
                 mode = .awake
             }
             if turn.words != old { changedAt = .now }

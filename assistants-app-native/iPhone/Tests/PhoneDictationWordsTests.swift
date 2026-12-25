@@ -171,4 +171,65 @@ import XCTest
         XCTAssertEqual(sent, ["Meet at 5:30."])
         voice.stop()
     }
+
+    func testARespelledFinalResultAfterThePauseIsSentOnce() {
+        let voice = PhoneVoice()
+        var sent: [String] = []
+        voice.onUtterance = { sent.append($0) }
+        voice.simulateRecognition(["meet at five thirty"], mode: .awake)
+        voice.simulateSilence(seconds: 1.4)
+        XCTAssertTrue(voice.awaitsLastResult)
+        voice.simulateLastResult("Meet at 5:30.")
+        XCTAssertEqual(sent, ["Meet at 5:30."])
+        voice.stop()
+    }
+
+    func testARespelledFinalResultReplacesTheDictatedWords() async {
+        for (old, last) in [("meet at five thirty", "Meet at 5:30."), ("twenty", "20.")] {
+            for end in ["tap", "Send", "recognizer"] {
+                let voice = PhoneVoice()
+                var kept: [String] = []
+                voice.onKeep = { kept.append($0) }
+                voice.simulateRecognition([old], mode: .dictation)
+                voice.simulateSilence(seconds: 1.4)
+                var sending: Task<Void, Never>?
+                if end == "tap" { voice.dictate() }
+                if end == "Send" { // `PhoneVoiceChat.send` waits in this call.
+                    sending = Task { await voice.endDictation() }
+                    for _ in 0..<1000 where !voice.awaitsLastResult { await Task.yield() }
+                }
+                XCTAssertEqual(voice.awaitsLastResult, end != "recognizer", end)
+                voice.simulateLastResult(last)
+                await sending?.value
+                voice.stop()
+                XCTAssertEqual(kept, [last], end)
+            }
+        }
+    }
+
+    func testAFinalResultWithTimesAddsOnlyLaterWords() {
+        for (span, last, expected) in [(4.0...5.0, garage, "\(table) \(garage)"), (0.5...1.5, "Book a table for 2.", "Book a table for 2.")] {
+            let voice = PhoneVoice()
+            voice.simulateRecognition([], mode: .dictation)
+            voice.simulateSilence(seconds: 2)
+            voice.simulateRecognition([table], mode: .dictation) // Reported at 2 s.
+            voice.simulateSilence(seconds: 3)
+            voice.simulateLastResult(last, span: span)
+            XCTAssertEqual(voice.partial, expected)
+            voice.stop()
+        }
+    }
+
+    func testARespelledFinalResultKeepsTheEarlierPieces() {
+        for last in ["Meet at 5:30.", "Book a table for two. Meet at 5:30."] {
+            let voice = PhoneVoice()
+            voice.simulateRecognition(["Book a table for two."], mode: .dictation)
+            voice.simulateSilence(seconds: 1)
+            voice.simulateRecognition(["meet at five thirty"], mode: .dictation)
+            voice.simulateSilence(seconds: 1)
+            voice.simulateLastResult(last)
+            XCTAssertEqual(voice.partial, "Book a table for two. Meet at 5:30.")
+            voice.stop()
+        }
+    }
 }

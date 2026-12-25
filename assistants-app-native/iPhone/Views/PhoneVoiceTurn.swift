@@ -22,9 +22,9 @@ struct PhoneVoiceTurn {
     private var pendingHey: ContinuousClock.Instant?
 
     /// `span` is the audio the text covers, in seconds of its request; nil when the recognizer gave no times.
-    /// `paused`: at least `pause` passed since the last result.
+    /// `paused`: at least `pause` passed since the last result. `reported`: when this one came, on the clock of `span`.
     mutating func observe(_ text: String, waiting: Bool, final: Bool, span: ClosedRange<Double>? = nil,
-                          paused: Bool = false) -> Bool {
+                          paused: Bool = false, reported: Double = 0) -> Bool {
         let now = ContinuousClock.now
         let continuesAddress = waiting && pendingHey.map { $0.duration(to: now) < .seconds(2) } == true
         let hypothesis = (continuesAddress || carriedHey) ? "Hey " + text : text
@@ -47,7 +47,7 @@ struct PhoneVoiceTurn {
         }
         let clean = remainder.trimmingCharacters(in: .whitespacesAndNewlines)
         if !clean.isEmpty {
-            merge(PhoneHeard(text: clean, span: span), paused: paused, final: final)
+            merge(PhoneHeard(text: clean, span: span, reported: reported), paused: paused, final: final)
         }
         if final {
             closeRequest()
@@ -69,27 +69,35 @@ struct PhoneVoiceTurn {
 
     /// Why: #14218: a result may extend or correct the text, repeat all of it, or start again after a pause.
     /// What: without a pause it replaces the text; after one the text stays unless the result contains it.
+    /// A last result comes after a pause as a rule and respells its words, so it always replaces them,
+    /// unless its audio starts after they were reported.
     /// Test: `PhoneDictationWordsTests`.
     private mutating func merge(_ next: PhoneHeard, paused: Bool, final: Bool) {
         let paused = paused || rested
         rested = false
         guard !current.text.isEmpty else { current = next; return }
         let extends = next.extends(current)
+        let onlyNew = final && next.span.map { $0.lowerBound > current.reported } == true
         // The result holds the earlier pieces too: this one replaces them all.
         for index in pieces.indices {
-            let joined = PhoneHeard(text: (pieces[index...].map(\.text) + [current.text]).joined(separator: " "))
-            if next.begins(before: pieces[index]) ?? !extends, next.extends(joined) {
+            let earlier = PhoneHeard(text: pieces[index...].map(\.text).joined(separator: " "))
+            let joined = PhoneHeard(text: earlier.text + " " + current.text)
+            // The current words may be respelled in a last result; the earlier ones then show that it holds all.
+            let respelled = final && next.extends(earlier) && next.words.count > earlier.words.count
+                && !current.extends(earlier)
+            if !onlyNew, next.begins(before: pieces[index]) ?? !extends, next.extends(joined) || respelled {
                 pieces.removeSubrange(index...)
                 current = next
                 return
             }
         }
         // A last result that only repeats an earlier piece adds nothing.
-        if final, !extends, pieces.contains(where: {
+        if final, !onlyNew, !extends, pieces.contains(where: {
             next.extends($0) && $0.words.count == next.words.count && next.begins(before: $0) != false
         }) { return }
         rested = paused && next.words.count <= current.words.count
-        if !next.replaces(current, extends: extends, paused: paused) {
+        let replaces = final ? !onlyNew : next.replaces(current, extends: extends, paused: paused)
+        if !replaces {
             pieces.append(current)
             rested = false
         }
@@ -110,6 +118,8 @@ struct PhoneVoiceTurn {
 struct PhoneHeard {
     var text = ""
     var span: ClosedRange<Double>?
+    /// When the result came, in seconds of its request.
+    var reported = 0.0
 
     var words: [String] {
         text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
