@@ -187,6 +187,18 @@ import XCTest
         XCTAssertEqual(Set(pictures).count, 4)
     }
 
+    /// The question was open again after a cut reply, and then another device closed it.
+    func testAClosedQuestionKeepsNoOutdatedNote() {
+        for note in [ChatStore.answerCut, ChatStore.answerLost, "Not sent: TA refused the request."] {
+            XCTAssertEqual(OwnerRequestBlock.current(note, .open), note)
+            XCTAssertNil(OwnerRequestBlock.current(note, .answered), note)
+            XCTAssertNil(OwnerRequestBlock.current(note, .dismissed), note)
+        }
+        for status in [OwnerRequest.Status.answered, .dismissed] {
+            XCTAssertEqual(OwnerRequestBlock.current(ChatStore.decidedElsewhere, status), ChatStore.decidedElsewhere)
+        }
+    }
+
     /// A link written in the question is drawn in full, as its own characters.
     func testTheQuestionIsPlainText() throws {
         func height(_ question: String) -> CGFloat {

@@ -54,7 +54,8 @@ private struct RequestCard<Content: View>: View {
 ///
 /// What: every string of the assistant is set verbatim: no Markdown, no links. The owner's input stays when
 /// the server refuses it. Only Send answer and Dismiss contact the server. Dismiss closes the question for good and,
-/// as on the web page, asks nothing first; it stands alone at the far end of the last row, away from every choice.
+/// as on the web page, asks nothing first. So it stands away from every choice: extra space above the buttons, and
+/// Dismiss at the far end of their row or, where the row is too wide for the text size, last on a line of its own.
 /// Test: `OwnerRequestTests`.
 struct OwnerRequestBlock: View {
     let request: OwnerRequest
@@ -71,13 +72,11 @@ struct OwnerRequestBlock: View {
             case .open:
                 ForEach(request.fields, id: \.name) { field($0) }
                 problem
-                HStack(spacing: 12) {
-                    Button("Send answer") { act { await $0.answerRequest(turn, in: $1, with: answers) } }
-                        .buttonStyle(.borderedProminent)
-                    Spacer(minLength: 24)
-                    Button("Dismiss") { act { await $0.dismissRequest(turn, in: $1) } }
-                        .buttonStyle(.bordered)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 0) { sendButton; Spacer(minLength: 24); dismissButton }
+                    VStack(alignment: .leading, spacing: 24) { sendButton; dismissButton }
                 }
+                .padding(.top, 12)
                 #if os(iOS)
                 .controlSize(.large)
                 #endif
@@ -98,8 +97,24 @@ struct OwnerRequestBlock: View {
         }
     }
 
+    private var sendButton: some View {
+        Button("Send answer") { act { await $0.answerRequest(turn, in: $1, with: answers) } }
+            .buttonStyle(.borderedProminent)
+    }
+
+    private var dismissButton: some View {
+        Button("Dismiss") { act { await $0.dismissRequest(turn, in: $1) } }
+            .buttonStyle(.bordered)
+            .accessibilityHint("Closes the question for good.")
+    }
+
+    /// The note that still holds: once the question is closed, an earlier "open again" or "not sent" is out of date.
+    static func current(_ note: String?, _ status: OwnerRequest.Status) -> String? {
+        status == .open || note == ChatStore.decidedElsewhere ? note : nil
+    }
+
     @ViewBuilder private var problem: some View {
-        if let note { Text(verbatim: note).font(.callout).foregroundStyle(Foundry.accent) }
+        if let note = Self.current(note, request.status) { Text(verbatim: note).font(.callout).foregroundStyle(Foundry.accent) }
     }
 
     private var unread: Bool {

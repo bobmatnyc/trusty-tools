@@ -24,6 +24,11 @@ extension ChatStore {
     /// The server's 409 for a question that is no longer open ("request is answered, not open").
     private static func wasDecided(_ reason: String) -> Bool { reason.hasSuffix(", not open") }
 
+    /// Neither the receipt nor the stored state could be read.
+    private static func unconfirmed(_ reason: String) -> String {
+        "Not confirmed: " + reason + " Reload the conversation to see where it stands."
+    }
+
     func request(_ turn: String, in key: ThreadKey) -> OwnerRequest? {
         messages[key]?.first { $0.replyTurnID == turn }?.request
     }
@@ -51,7 +56,7 @@ extension ChatStore {
             if Self.wasDecided(reason) { return Self.decidedElsewhere }
             // The server may have taken the answer, and only its receipt got lost.
             guard self.request(turn, in: key)?.status == .open else { return nil }
-            return known ? "Not sent: " + reason : "Not confirmed: " + reason + " Reload the conversation to see where it stands."
+            return known ? "Not sent: " + reason : Self.unconfirmed(reason)
         }
         guard latestCompletedTurn[key] != posted else { return nil }
         // The assistant reads an answer only when its turn streams, so a turn that never opened is
@@ -70,9 +75,11 @@ extension ChatStore {
             setRequest(saved ?? request.settled(.dismissed), of: turn, in: key)
             return nil
         } catch {
-            await syncRequests(key)
-            if Self.wasDecided(error.localizedDescription) { return Self.decidedElsewhere }
-            return self.request(turn, in: key)?.status == .open ? "Not dismissed: " + error.localizedDescription : nil
+            let reason = error.localizedDescription
+            let known = await syncRequests(key)
+            if Self.wasDecided(reason) { return Self.decidedElsewhere }
+            guard self.request(turn, in: key)?.status == .open else { return nil }
+            return known ? "Not dismissed: " + reason : Self.unconfirmed(reason)
         }
     }
 }
