@@ -28,8 +28,9 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 export GIT_AUTHOR_NAME=selftest GIT_AUTHOR_EMAIL=selftest@example.com
 export GIT_COMMITTER_NAME=selftest GIT_COMMITTER_EMAIL=selftest@example.com
 
-cd "$WORK" || exit 1
+mkdir "$WORK/repo" && cd "$WORK/repo" || exit 1
 git init -q . || exit 1
+git config core.precomposeunicode false
 mkdir -p crates/trusty-architect
 echo moved >crates/trusty-architect/moved.rs
 git add -A && git commit -qm base || exit 1
@@ -93,6 +94,44 @@ check "rename out of the crate" YES 1 "$BASE" HEAD
 git checkout -q --detach "$BASE" || exit 1
 git rm -q crates/trusty-architect/moved.rs && git commit -qm delete || exit 1
 check "delete from the crate" YES 1 "$BASE" HEAD
+
+# change_name PATH: like change, through the index only, so that the name may
+# hold bytes the file system refuses.
+change_name() {
+  git checkout -qf --detach "$BASE" || exit 1
+  git update-index --add --cacheinfo "100644,$BLOB,$1" &&
+    git commit -qm odd-name || exit 1
+}
+BLOB="$(git rev-parse "$BASE:crates/trusty-architect/moved.rs")"
+SCRIPTS=python/trusty-architect/scripts
+
+for path in \
+  $SCRIPTS/$'a\nb.py' \
+  $SCRIPTS/$'\nb.py' \
+  $SCRIPTS/$'a.py\n' \
+  $'x\n'$SCRIPTS/a.py \
+  crates/trusty-architect/$'a\nb.rs' \
+  $SCRIPTS/$'a\xff.py' \
+  crates/trusty-architect/$'a\xff.rs'; do
+  change_name "$path"
+  check "$(printf '%q' "$path")" YES 1 "$BASE" HEAD
+done
+change_name docs/$'a\xff.md'
+check "invalid UTF-8 outside the trigger" NO 0 "$BASE" HEAD
+
+# The merge base: a change on the base side only, since the branch point.
+change crates/trusty-architect/base_only.rs
+SIDE="$(git rev-parse HEAD)"
+change docs/head_only.md
+check "changed on the base side only" NO 0 "$SIDE" HEAD
+
+# A failing tool, on a range that otherwise answers NO.
+mkdir "$WORK/no-grep" "$WORK/no-git"
+printf '#!/bin/sh\nexit 2\n' >"$WORK/no-grep/grep"
+printf '#!/bin/sh\nprintf "docs/a.md\\000"\nexit 128\n' >"$WORK/no-git/git"
+chmod +x "$WORK/no-grep/grep" "$WORK/no-git/git"
+PATH="$WORK/no-grep:$PATH" check "failing grep" YES 1 "$BASE" HEAD
+PATH="$WORK/no-git:$PATH" check "failing git behind the pipe" YES 1 "$BASE" HEAD
 
 check "empty range" YES 1 "$BASE" "$BASE"
 check "unreadable base ref" YES 1 no-such-ref HEAD

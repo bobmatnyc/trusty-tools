@@ -11,7 +11,8 @@
 #   paths count.
 # Usage: bash scripts/parity_gate_applies.sh <base> <head>
 # Exit: 0 and "NO: ..." when the gate does not apply; 1 and "YES ..." when it
-#   applies. Wrong arguments, an unreadable file list and an empty one are YES.
+#   applies. Wrong arguments, an unreadable file list, an empty one and a path
+#   with a newline in its name are YES.
 # Test: scripts/parity_gate_applies_selftest.sh
 # Portability: bash 3.2 (macOS) and bash 5 (Linux).
 
@@ -19,6 +20,8 @@
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 
 set -uo pipefail
+# Paths are bytes: a name that is not valid UTF-8 must still match.
+export LC_ALL=C
 
 if [ "$#" -ne 2 ] || [ -z "$1" ] || [ -z "$2" ]; then
   echo "YES: usage: parity_gate_applies.sh <base> <head>"
@@ -26,13 +29,15 @@ if [ "$#" -ne 2 ] || [ -z "$1" ] || [ -z "$2" ]; then
 fi
 
 # -z keeps git from quoting unusual paths, which would hide them from the match.
-files=$(git diff --name-only --no-renames --no-relative -z "$1...$2" -- | tr '\0' '\n') || {
+# A newline inside a name becomes byte 002, so one path stays one line.
+files=$(git diff --name-only --no-renames --no-relative -z "$1...$2" -- | tr '\n\0' '\002\n') || {
   echo "YES: file list not readable"
   exit 1
 }
 [ -n "$files" ] || { echo "YES: empty file list"; exit 1; }
 
-hit=$(printf '%s\n' "$files" | grep -E '^crates/trusty-architect/|^python/trusty-architect/scripts/.*\.py$')
+odd=$'\002'
+hit=$(printf '%s\n' "$files" | grep -a -E "^crates/trusty-architect/|^python/trusty-architect/scripts/.*\.py\$|$odd")
 rc=$?
 [ "$rc" -le 1 ] || { echo "YES: file list not matched (grep exit $rc)"; exit 1; }
 

@@ -55,10 +55,14 @@ every project (#14240):
 2. **The full regression runs before a version is published.** It runs on the
    exact release candidate commit. Publishing needs passing regression evidence
    at that commit. A changed commit needs a new run. For a patch release of one
-   package, complete green CI at the exact release commit counts as that run; no
-   separate full regression is needed (#14240, 2026-12-25). One
-   question is open; ask the owner, do not assume an answer: whether an internal
-   test build, such as an internal iOS build, counts as publishing.
+   package with no high-risk change (security, persisted state, process
+   lifecycle, release tooling, a public interface), complete green CI at the
+   exact release commit counts as that run; no separate full regression is
+   needed (#14240, 2026-12-25). A patch release that has such a change is
+   treated as a large release and needs the full run. A project may define more
+   cases as large. One question is open; ask the owner, do not assume an
+   answer: whether an internal test build, such as an internal iOS build, counts
+   as publishing.
 3. **No shared regression run on a single PR or an ordinary batch.** A PR still
    runs its own tests at the merging scope above.
 
