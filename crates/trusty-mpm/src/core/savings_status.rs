@@ -82,7 +82,7 @@ impl GroupStats {
     ///
     /// #10973: the ledger counts text before compression and the hook counts it
     /// after, so compressed can exceed seen; that is no share. Nor is there one
-    /// per subagent, where the ledger rows have no names and the seen rows do.
+    /// per subagent, where a seen row can have a name its ledger row lacks.
     /// Test: `a_share_above_100_percent_is_unknown`.
     pub(crate) fn settle(&mut self, by: GroupBy) {
         self.tokens_seen = to_tokens(self.bytes_seen);
@@ -201,7 +201,7 @@ struct LedgerRow {
     tokens_before: u64,
     #[serde(default)]
     tool_type: Option<String>,
-    /// #10973: the subagent's name; no writer sets it yet.
+    /// #10973: the subagent's name, or `main`; set by `tm compress` since #11034.
     #[serde(default)]
     agent: Option<String>,
     #[serde(default)]
@@ -250,7 +250,8 @@ fn ledger_group(by: GroupBy, row: &LedgerRow) -> String {
             .tool_type
             .clone()
             .unwrap_or_else(|| UNATTRIBUTED.to_string()),
-        // #10973: `tm compress` runs in the call's shell and learns no name.
+        // #11034: the hook hands `tm compress` the name; an older row, or a
+        // call the hook did not name, has none.
         GroupBy::Subagent => row
             .agent
             .clone()
