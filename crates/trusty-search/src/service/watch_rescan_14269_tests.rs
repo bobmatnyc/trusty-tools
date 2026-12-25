@@ -309,3 +309,75 @@ async fn a_failed_hash_save_leaves_no_hash_and_the_next_pass_indexes_again() {
     assert_eq!(retry.files_reindexed, 1, "{retry:?}");
     assert_eq!(fx.saved(), vec![row("a.rs", A)]);
 }
+
+/// Why: a reindex that resumes fills the hash cache from its staging corpus
+/// only. A rescan before the staging swap must not add the live hash of a file
+/// staging lacks, or the reindex skips it and promotes a corpus without it.
+/// What: the cache holds the staged file; the live corpus holds that file, an
+/// unchanged one and one the rescan indexes. Red before the fix: the rescan
+/// copied every live hash into the cache.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_rescan_adds_nothing_to_a_resumed_reindexs_hash_cache() {
+    let fx = Fx::new().await;
+    fx.write("a.rs", A);
+    fx.write("b.rs", B);
+    fx.rescan().await.expect("first pass");
+    let cache = hashes_for(&fx.id);
+    cache.clear();
+    cache.insert(PathBuf::from("a.rs"), hash_content(A));
+
+    fx.write("c.rs", "fn gamma() -> u8 { 3 }\n");
+    let pass = fx.rescan().await.expect("rescan before the swap");
+    assert_eq!(pass.files_unchanged, 2, "{pass:?}");
+    assert_eq!(pass.files_reindexed, 1, "{pass:?}");
+    let cached: Vec<PathBuf> = cache.iter().map(|e| e.key().clone()).collect();
+    assert_eq!(
+        cached,
+        vec![PathBuf::from("a.rs")],
+        "the reindex skips these"
+    );
+}
+
+/// Why: a watcher delete forgets the hash, then removes the rows. A write of
+/// the same file between the two stored its hash over rows the delete then
+/// took, and every later pass skipped the file.
+/// What: holds the file's write lock, as `index_file` does for its whole
+/// write, and requires the delete to change nothing until it is released.
+/// Red before the fix: the delete took no path lock.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_watcher_delete_waits_for_another_writer_of_the_same_file() {
+    let fx = Fx::new().await;
+    fx.write("a.rs", A);
+    fx.rescan().await.expect("first pass");
+    let path = fx.root.join("a.rs");
+    let idx = fx.indexer.read().await;
+    let held = idx.lock_path_for_write("a.rs").await;
+    let mut delete = Box::pin(crate::service::watch_loop::handle_removed(
+        &path,
+        &fx.id,
+        &fx.root,
+        &fx.root,
+        &fx.indexer,
+        &fx.tracker,
+    ));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), &mut delete)
+            .await
+            .is_err(),
+        "the delete finished while another writer held the file"
+    );
+    assert_eq!(
+        fx.saved(),
+        vec![row("a.rs", A)],
+        "the hash left under the lock"
+    );
+    assert!(fx.durable_text("a.rs").contains("{ 1 }"));
+    drop(held);
+    delete.await;
+    assert_eq!(fx.saved(), Vec::new());
+    assert_eq!(fx.durable_text("a.rs"), "");
+}
