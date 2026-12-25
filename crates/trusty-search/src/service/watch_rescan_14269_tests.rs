@@ -17,24 +17,24 @@ use crate::core::corpus::{CorpusStore, TEST_FAIL_HASH_SAVE};
 use crate::core::indexer::TEST_FAIL_BATCH_COMMIT;
 use crate::service::reindex::hash::{hash_content, hashes_for};
 
-const A: &str = "fn alpha() -> u8 { 1 }\n";
+pub(super) const A: &str = "fn alpha() -> u8 { 1 }\n";
 /// Same span and name as [`A`], so the chunk id is reused and a failed write
 /// leaves the old row under the new content's id.
-const A_EDITED: &str = "fn alpha() -> u8 { 2 }\n";
-const B: &str = "fn beta() -> u8 { 1 }\n";
+pub(super) const A_EDITED: &str = "fn alpha() -> u8 { 2 }\n";
+pub(super) const B: &str = "fn beta() -> u8 { 1 }\n";
 
 /// One index over a tree, its corpus outside the walked tree.
-struct Fx {
+pub(super) struct Fx {
     _dir: tempfile::TempDir,
-    root: PathBuf,
-    id: IndexId,
-    indexer: Arc<RwLock<CodeIndexer>>,
+    pub(super) root: PathBuf,
+    pub(super) id: IndexId,
+    pub(super) indexer: Arc<RwLock<CodeIndexer>>,
     tracker: IndexedFiles,
-    corpus: Arc<CorpusStore>,
+    pub(super) corpus: Arc<CorpusStore>,
 }
 
 impl Fx {
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         let base = std::fs::canonicalize(dir.path()).expect("canonicalize");
         let root = base.join("tree");
@@ -52,11 +52,11 @@ impl Fx {
         }
     }
 
-    fn write(&self, name: &str, content: &str) {
+    pub(super) fn write(&self, name: &str, content: &str) {
         std::fs::write(self.root.join(name), content).expect("write source");
     }
 
-    async fn rescan(&self) -> Result<RescanStats, RescanError> {
+    pub(super) async fn rescan(&self) -> Result<RescanStats, RescanError> {
         reconcile_after_rescan(
             &self.id,
             &self.root,
@@ -79,7 +79,7 @@ impl Fx {
     }
 
     /// The stored `(file, hash)` rows, sorted.
-    fn saved(&self) -> Vec<(String, String)> {
+    pub(super) fn saved(&self) -> Vec<(String, String)> {
         let mut rows = self.corpus.load_file_hashes().expect("hash rows");
         rows.sort();
         rows
@@ -96,7 +96,7 @@ impl Fx {
     }
 }
 
-fn row(file: &str, content: &str) -> (String, String) {
+pub(super) fn row(file: &str, content: &str) -> (String, String) {
     (file.to_string(), hash_content(content))
 }
 
