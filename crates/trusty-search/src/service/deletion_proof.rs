@@ -9,6 +9,7 @@
 //! both look like a deletion.
 //! Test: `crate::service::watch_rescan_tests::watch_rescan_14284_tests`.
 
+use std::fs::Metadata;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
@@ -67,15 +68,18 @@ pub(crate) fn for_event(watched: &WatchedRoot, path: &Path) -> Presence {
 /// Whether `abs`, a path under `root`, is deleted.
 ///
 /// What: `Deleted` needs all of these, in this order: the stat answers
-/// `NotFound`; `root` lists at least one entry; the nearest existing folder
-/// above `abs`, `root` at the highest, can be listed; and `root` still lists
-/// an entry. The root is read on both sides of the walk, so a volume that
-/// goes or comes in between is not taken for a deletion. An empty root may be
-/// a bare mount point; [`NOT_CONTENT`] entries do not count. Every other failure is `Unproven`. Listing matters on
-/// macOS, where a privacy denial refuses the listing only.
+/// `NotFound` or `NotADirectory`; `root` lists at least one entry; the nearest
+/// existing path above `abs`, `root` at the highest, is a folder that can be
+/// listed or a regular file, which holds nothing (owner ruling); and `root`
+/// still lists an entry. The root is read on both sides of the walk, so a
+/// volume that goes or comes in between is not taken for a deletion. An empty
+/// root may be a bare mount point; [`NOT_CONTENT`] entries do not count. Every
+/// other failure is `Unproven`. Listing matters on macOS, where a privacy
+/// denial refuses the listing only.
 /// Test: `an_absent_root_removes_nothing_and_is_retried`,
 /// `an_unreadable_parent_folder_removes_nothing_and_is_retried`,
 /// `a_stat_error_other_than_not_found_removes_nothing_and_is_retried`,
+/// `a_folder_replaced_by_a_file_proves_its_files_deleted`,
 /// `an_offline_delete_of_a_folder_is_swept_and_raises_the_generation`.
 fn presence(root: &Path, abs: &Path) -> Presence {
     let climbs = abs.components().any(|c| c == Component::ParentDir);
@@ -87,28 +91,31 @@ fn presence(root: &Path, abs: &Path) -> Presence {
     }
     let judged = root_has_entries(root)
         .and_then(|()| nearest_existing(root, abs))
-        .and_then(|nearest| {
+        .and_then(|(nearest, meta)| {
             if nearest == abs {
                 return Ok(Presence::OnDisk);
             }
-            listable(nearest)?;
+            if !meta.is_file() {
+                listable(nearest)?;
+            }
             root_has_entries(root)?;
             Ok(Presence::Deleted)
         });
     judged.unwrap_or_else(|err| Presence::Unproven(err.to_string()))
 }
 
-/// The deepest of `abs` and its parents, down to `root`, that exists.
-fn nearest_existing<'a>(root: &Path, abs: &'a Path) -> io::Result<&'a Path> {
+/// The deepest of `abs` and its parents, up to `root`, that exists.
+fn nearest_existing<'a>(root: &Path, abs: &'a Path) -> io::Result<(&'a Path, Metadata)> {
+    use io::ErrorKind::{NotADirectory, NotFound};
     for path in abs.ancestors().take_while(|p| p.starts_with(root)) {
         match std::fs::symlink_metadata(path) {
-            Ok(_) => return Ok(path),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Ok(meta) => return Ok((path, meta)),
+            Err(err) if matches!(err.kind(), NotFound | NotADirectory) => {}
             Err(err) => return Err(named(path, &err)),
         }
     }
     Err(io::Error::new(
-        io::ErrorKind::NotFound,
+        NotFound,
         format!("index root {} is absent", root.display()),
     ))
 }

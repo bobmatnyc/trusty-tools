@@ -91,7 +91,7 @@ impl PathWriteLocks {
     async fn lock_stripe(&self, stripe: usize) -> PathWriteGuard<'_> {
         PathWriteGuard {
             _stripe: self.stripes[stripe].lock().await,
-            released: &self.released,
+            released: Some(&self.released),
         }
     }
 }
@@ -105,15 +105,28 @@ impl PathWriteLocks {
 /// Test: `a_write_and_a_delete_in_the_carryover_window_stop_the_run`.
 pub(crate) struct PathWriteGuard<'a> {
     _stripe: tokio::sync::MutexGuard<'a, ()>,
-    released: &'a std::sync::atomic::AtomicU64,
+    /// `None` once the holder said it wrote nothing (#14284).
+    released: Option<&'a std::sync::atomic::AtomicU64>,
+}
+
+impl PathWriteGuard<'_> {
+    /// Release the stripe without counting a write (#14284).
+    ///
+    /// Why: a delete of a file the index does not hold takes the lock to look,
+    /// changes nothing, and must not stop a running incremental reindex.
+    /// Test: `a_live_delete_of_an_unknown_file_does_not_stop_a_reindex`.
+    pub(crate) fn release_unwritten(mut self) {
+        self.released = None;
+    }
 }
 
 impl Drop for PathWriteGuard<'_> {
     fn drop(&mut self) {
         // #10738: counted while the stripe is still held, before the caller's
         // indexer guard can drop, so a swap under the write lock sees it.
-        self.released
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if let Some(released) = self.released {
+            released.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
     }
 }
 
@@ -277,6 +290,7 @@ impl CodeIndexer {
     /// `a_prune_fault_inside_the_delete_txn_keeps_rows_and_hash_11087`.
     pub(crate) async fn remove_file_rows_and_hash(
         &self,
+        index_id: &crate::core::registry::IndexId,
         file_path: &str,
         ids: &[String],
     ) -> Result<()> {
@@ -290,7 +304,7 @@ impl CodeIndexer {
         }
         if let Some(corpus) = self.corpus.clone() {
             // #11087: the forget seam fails the one transaction after its
-            // removes and before its commit, as `try_delete_file_rows_from_redb`.
+            // removes and before its commit (#9236).
             #[cfg(test)]
             let fail_in_txn = crate::service::reindex::hash::TEST_FAIL_FORGET_HASH
                 .lock()
@@ -311,8 +325,7 @@ impl CodeIndexer {
         }
         self.drop_chunk_ids_from_memory(ids).await;
         self.entities.write().await.remove(file_path);
-        let id = crate::core::registry::IndexId::new(self.index_id.as_str());
-        crate::service::reindex::hash::hashes_for(&id).remove(std::path::Path::new(file_path));
+        crate::service::reindex::hash::hashes_for(index_id).remove(std::path::Path::new(file_path));
         Ok(())
     }
 
@@ -339,44 +352,5 @@ impl CodeIndexer {
             .await
             .map_err(|e| anyhow::anyhow!("redb chunk delete task failed: {e}"))?
             .map_err(|e| e.context("redb chunk delete"))
-    }
-
-    /// Delete a file's chunk `ids` and its file-hash row in one redb commit.
-    ///
-    /// What: `CorpusStore::delete_file_rows` on a blocking worker. Runs with
-    /// empty `ids` too, so the hash row still goes. No corpus wired is `Ok`.
-    /// The #8959 chunk-delete seam refuses before redb; the #9236 forget seam
-    /// fails inside the transaction, before its commit.
-    pub(crate) async fn try_delete_file_rows_from_redb(
-        &self,
-        ids: &[String],
-        file: &str,
-    ) -> Result<()> {
-        #[cfg(test)]
-        if TEST_FAIL_CHUNK_DELETE
-            .lock()
-            .is_ok_and(|f| f.contains(&self.index_id))
-        {
-            anyhow::bail!("injected redb chunk delete failure (#8959 test seam)");
-        }
-        let Some(corpus) = self.corpus.clone() else {
-            return Ok(());
-        };
-        #[cfg(test)]
-        let fail_in_txn = crate::service::reindex::hash::TEST_FAIL_FORGET_HASH
-            .lock()
-            .is_ok_and(|f| f.contains(&self.index_id));
-        let (ids, file) = (ids.to_vec(), file.to_string());
-        // #11096: chunks and hash leave in one transaction, or neither does.
-        tokio::task::spawn_blocking(move || {
-            #[cfg(test)]
-            if fail_in_txn {
-                return corpus.delete_file_rows_failing_before_commit(&ids, &file);
-            }
-            corpus.delete_file_rows(&ids, &file)
-        })
-        .await
-        .map_err(|e| anyhow::anyhow!("redb file rows delete task failed: {e}"))?
-        .map_err(|e| e.context("redb file rows delete"))
     }
 }

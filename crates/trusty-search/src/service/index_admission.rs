@@ -514,7 +514,7 @@ pub(crate) fn defer_to_rescan(
         path = %path.display(),
         reason,
         armed,
-        "live admission could not be decided — index left untouched, deferring to a rescan",
+        "live change could not be applied — index left untouched, deferring to a rescan",
     );
 }
 
@@ -596,14 +596,7 @@ pub(crate) async fn apply_modified(
                 defer_to_rescan(index_id, path, &reason, rescan);
                 return;
             }
-            crate::service::watch_loop::handle_removed_in_root(
-                path,
-                index_id,
-                watched,
-                indexer,
-                indexed_files,
-            )
-            .await;
+            remove_or_defer(index_id, path, watched, indexer, indexed_files, rescan).await;
         }
         Admission::Undetermined => {
             // #9059: name the hold, not a resolution failure, when that is why.
@@ -615,6 +608,34 @@ pub(crate) async fn apply_modified(
             };
             defer_to_rescan(index_id, path, &reason, rescan);
         }
+    }
+}
+
+/// Remove one file from the index; a removal that fails arms a rescan (#14284).
+///
+/// Why: no second event follows a delete, so a failure that was only logged
+/// left the file answering searches until some later rescan.
+/// Test: `a_live_delete_whose_purge_fails_is_retried_by_a_rescan`,
+/// `a_live_delete_whose_store_read_fails_is_retried_by_a_rescan`.
+async fn remove_or_defer(
+    index_id: &crate::core::registry::IndexId,
+    path: &Path,
+    watched: &crate::service::watch_roots::WatchedRoot,
+    indexer: &std::sync::Arc<tokio::sync::RwLock<crate::core::CodeIndexer>>,
+    indexed_files: &crate::service::IndexedFiles,
+    rescan: Option<&RescanGate>,
+) {
+    let failed = crate::service::watch_loop::handle_removed_in_root(
+        path,
+        index_id,
+        watched,
+        indexer,
+        indexed_files,
+    )
+    .await;
+    if let Some(err) = failed {
+        let reason = format!("its chunks could not be removed: {err:#}");
+        defer_to_rescan(index_id, path, &reason, rescan);
     }
 }
 
@@ -635,12 +656,13 @@ pub(crate) async fn apply_removed(
 ) {
     match for_event(watched, path) {
         Presence::Deleted => {
-            crate::service::watch_loop::handle_removed_in_root(
-                path,
+            remove_or_defer(
                 index_id,
+                path,
                 watched,
                 indexer,
                 indexed_files,
+                Some(rescan),
             )
             .await;
         }

@@ -183,9 +183,10 @@ pub(crate) fn spawn_watch_loop_for_root(
     let (tx, mut rx) = mpsc::unbounded_channel::<WatchEvent>();
     // Retained so a failed dropped-event reconcile — and an undecidable live
     // admission — can re-arm on this loop's own channel. The gate is what keeps
-    // the two callers to one outstanding timer (#7396). See
-    // `watch_rescan::RescanGate`.
-    let rescan_gate = crate::service::watch_rescan::RescanGate::new(tx.clone());
+    // the two callers to one outstanding timer (#7396), and #14284 the loops of
+    // one index to one between them. See `watch_rescan::RescanGate`.
+    let rescan_gate =
+        crate::service::watch_rescan::RescanGate::for_index(tx.clone(), &indexed_files);
     // #9339: `FileWatcher::start` is bounded per root path (`start_bounded`).
     let root_path = watched.raw().to_path_buf();
     // #14284: every start owes one rescan, which applies what changed while
@@ -749,7 +750,8 @@ pub async fn handle_removed(
 ) {
     // #7434: see `handle_modified`'s wrapper.
     let watched = WatchedRoot::from_pair(canonical_root, raw_root);
-    handle_removed_in_root(path, index_id, &watched, indexer, indexed_files).await;
+    // A failure is logged there, and only a watch loop can arm a retry.
+    let _ = handle_removed_in_root(path, index_id, &watched, indexer, indexed_files).await;
 }
 
 /// [`handle_removed`] for one root of a multi-root index (#7434).
@@ -759,7 +761,12 @@ pub async fn handle_removed(
 /// answering) or hits a same-named primary-root file.
 /// What: the pre-#7434 body keyed by `watched.corpus_path(path)`; the #9230
 /// fail-closed delete and its stamp apply unchanged to every root's key.
-/// Test: `a_failed_delete_under_an_additional_root_withholds_its_stamp`.
+/// #14284: `Some` is a store read or a delete that failed. Nothing was removed,
+/// and the caller arms the rescan that tries again.
+/// Test: `a_failed_delete_under_an_additional_root_withholds_its_stamp`,
+/// `a_live_delete_whose_purge_fails_is_retried_by_a_rescan`,
+/// `a_live_delete_whose_store_read_fails_is_retried_by_a_rescan`,
+/// `a_live_delete_of_an_unknown_file_does_not_stop_a_reindex`.
 #[doc(hidden)]
 pub async fn handle_removed_in_root(
     path: &Path,
@@ -767,7 +774,7 @@ pub async fn handle_removed_in_root(
     watched: &WatchedRoot,
     indexer: &Arc<RwLock<CodeIndexer>>,
     indexed_files: &IndexedFiles,
-) {
+) -> Option<anyhow::Error> {
     // Compute the same relative key that handle_modified stored so the
     // lookup succeeds even when notify delivers a different symlink form
     // for the delete event (e.g. /var vs /private/var on macOS).
@@ -780,7 +787,7 @@ pub async fn handle_removed_in_root(
         && crate::service::deletion_proof::for_event(watched, path)
             != crate::service::deletion_proof::Presence::Deleted
     {
-        return;
+        return None;
     }
     // #3049: the removal mutates the corpus — same guard as `handle_modified`.
     let _teardown_guard = crate::service::reindex::acquire_index_teardown_read(index_id).await;
@@ -789,20 +796,25 @@ pub async fn handle_removed_in_root(
     // hash over rows this delete then takes.
     let path_lock = idx.lock_path_for_write(&rel_key).await;
     if tracked.is_none() {
-        // #14284: most deletes are of files the index never held; this range
-        // read answers for them without a write.
+        // #14284: most deletes are of files the index never held. Read under
+        // the lock, so another writer of the file is seen; nothing is written,
+        // so it must not count as a live write and stop a running reindex.
         match idx.chunk_ids_by_file([rel_key.clone()].into()).await {
-            Ok(held) if held.values().all(Vec::is_empty) => return,
+            Ok(held) if held.values().all(Vec::is_empty) => {
+                path_lock.release_unwritten();
+                return None;
+            }
             Ok(_) => {}
             Err(err) => {
-                tracing::warn!(?err, file = %rel_key, "watcher delete: stored chunks unreadable; kept until the next rescan (#14284)");
-                return;
+                path_lock.release_unwritten();
+                tracing::warn!(?err, file = %rel_key, "watcher delete: stored chunks unreadable (#14284)");
+                return Some(err);
             }
         }
     }
     // #9230: fail-closed, so a delete whose rows left redb stamps the corpus;
     // a refused one keeps the ids in memory and re-tracks them for a retry.
-    // #14284: chunks, hash and entities leave in one transaction.
+    // #14284: chunk, hash and entity rows leave redb in one transaction.
     let purged = idx.purge_file_committed(index_id, &rel_key).await;
     drop(path_lock);
     match purged {
@@ -813,11 +825,13 @@ pub async fn handle_removed_in_root(
             if committed {
                 idx.record_incremental_commit(&rel_key).await;
             }
+            None
         }
         Err(err) => {
             tracing::warn!(?err, file = %rel_key, "watcher delete failed; kept for retry (#9230)");
             drop(idx);
             indexed_files.record(key, tracked.unwrap_or_default()).await;
+            Some(err)
         }
     }
 }

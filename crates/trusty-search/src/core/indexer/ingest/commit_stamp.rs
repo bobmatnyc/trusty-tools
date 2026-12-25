@@ -130,36 +130,27 @@ impl CodeIndexer {
         Ok((ids.len(), !ids.is_empty()))
     }
 
-    /// Remove `rel`'s chunk `ids` and its content hash as one durable commit.
+    /// Remove `rel`'s chunk `ids`, entity list and content hash as one durable
+    /// commit.
     ///
     /// Why (#11096): a file's chunks and its hash must leave together. Chunks
     /// gone with the hash kept make the next reindex skip the file, so it is
     /// lost; a hash gone with the chunks kept leaves orphaned search hits.
-    /// What: one redb write transaction deletes the chunk rows and the hash
-    /// row. Only after it commits do the ids leave memory, the hash leave the
-    /// in-process cache and the entity list go. A failed transaction is an
+    /// #14284: the entity row left in a second transaction, and an exit between
+    /// the two kept it for good.
+    /// What: [`Self::remove_file_rows_and_hash`], under the name
+    /// `scripts/check_teardown_guard.sh` tracks. A failed transaction is an
     /// `Err` with every store unchanged. The caller holds the graph guard.
     /// Test: `remove_file_fault_in_the_hash_delete_keeps_chunks_and_hash_11096`,
-    /// `remove_file_drops_chunk_rows_and_hash_row_together_11096`.
+    /// `remove_file_drops_chunk_rows_and_hash_row_together_11096`,
+    /// `a_kill_after_the_first_delete_commit_leaves_no_entity_row`.
     pub(crate) async fn remove_file_and_hash(
         &self,
         index_id: &IndexId,
         rel: &str,
         ids: &[String],
     ) -> Result<()> {
-        {
-            // #10209: a rehydrate that read these rows must not publish them
-            // back after they leave, as in `remove_superseded_chunks`.
-            let _fence = self.rehydrate_write_fence().await;
-            // #11096: one transaction for the chunk rows and the hash row.
-            self.try_delete_file_rows_from_redb(ids, rel).await?;
-            if !ids.is_empty() {
-                self.drop_chunk_ids_from_memory(ids).await;
-            }
-        }
-        crate::service::reindex::hash::hashes_for(index_id).remove(std::path::Path::new(rel));
-        self.remove_file_entities(rel).await;
-        Ok(())
+        self.remove_file_rows_and_hash(index_id, rel, ids).await
     }
 
     /// Drop chunk `ids` from every store; `Ok(true)` when they left redb (#9230).

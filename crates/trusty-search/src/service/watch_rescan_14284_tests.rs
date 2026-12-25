@@ -605,3 +605,37 @@ async fn a_pushed_file_with_no_file_on_disk_is_removed_after_a_restart() {
     let after = crate::service::index_identity::current(&fx.id.0).expect("identity");
     assert_ne!(after, before, "the generation did not change");
 }
+
+/// Why: the loops of a two-root index each had a timer. One is enough, because
+/// every pass covers every root, and it must outlive the loop that armed it.
+/// What: two gates on one index; both arm, the first loop stops, and the one
+/// retry reaches the second. Added with the fix: it calls `for_index`.
+/// Test: this test.
+#[tokio::test(start_paused = true)]
+#[serial_test::parallel]
+async fn one_retry_timer_serves_every_root_watch_of_an_index() {
+    let files = IndexedFiles::new();
+    let (tx_a, rx_a) = tokio::sync::mpsc::unbounded_channel::<WatchEvent>();
+    let (tx_b, mut rx_b) = tokio::sync::mpsc::unbounded_channel::<WatchEvent>();
+    let a = RescanGate::for_index(tx_a, &files);
+    let b = RescanGate::for_index(tx_b, &files.clone());
+    b.arm_retry(1);
+    a.arm_retry(1);
+    assert!(!b.request(), "the other loop's timer covers this one");
+    drop((a, rx_a));
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert_eq!(rx_b.try_recv().ok(), Some(WatchEvent::Rescan));
+    assert!(rx_b.try_recv().is_err(), "a second timer fired");
+
+    assert!(!b.request(), "the queued rescan is still outstanding");
+    b.disarm();
+    assert!(b.request(), "a new cause arms again");
+
+    let (tx_c, rx_c) = tokio::sync::mpsc::unbounded_channel::<WatchEvent>();
+    let c = RescanGate::for_index(tx_c, &files);
+    c.disarm();
+    drop((c, rx_c));
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    let handed = rx_b.try_recv().ok();
+    assert_eq!(handed, Some(WatchEvent::Rescan), "a loop stopped mid-pass");
+}
