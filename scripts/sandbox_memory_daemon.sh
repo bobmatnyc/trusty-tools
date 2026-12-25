@@ -84,7 +84,7 @@ case "${BASH_SOURCE[0]}" in */*) SIP_DIR="${BASH_SOURCE[0]%/*}" ;; *) SIP_DIR=. 
 . "$SIP_DIR/lib/sandbox_install_paths.sh"
 
 # Passed through from the caller only when exported — never a credential.
-KNOBS="RUST_LOG TRUSTY_MEMORY_RULINGS_PALACES"
+KNOBS="RUST_LOG TRUSTY_MEMORY_RULINGS_PALACES TRUSTY_MEMORY_EXACT_LOOKUP"
 # The sbin dirs hold `sysctl`; without it the daemon misreads RAM and picks
 # the Degraded tier. Neither holds a credential.
 SANDBOX_PATH="/usr/bin:/bin:/usr/sbin:/sbin"
