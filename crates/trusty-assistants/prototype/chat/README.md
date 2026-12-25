@@ -1163,7 +1163,15 @@ without `--assistants-dir` refuses files. The ask daemon checks each file
 again; what it alone finds, such as a damaged image, ends the turn as failed
 with the reason. A daemon or console that predates files refuses the ask, and
 the turn fails. A later turn gets one line for each earlier file (name, type,
-size), never its content.
+size), never its content; the assistant keeps those notes in
+`stores/ask-turn-files.jsonl`, and a lost file costs only that line. A chat
+server that stops during an ask leaves its copies; the next start, or the
+next turn with files, removes the ones over an hour old.
+
+A turn with files changes nothing without your approval step: the assistant
+saves, corrects or forgets no memory, saves no file, and makes no task,
+calendar event, draft or document. The reply then ends with one line that
+says so; send the request again without files.
 
 ## Usage costs
 

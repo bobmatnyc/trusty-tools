@@ -73,6 +73,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import app_dirs
+import ask_attachments
 import build_id
 import design_assets
 import device_turn
@@ -500,6 +501,7 @@ def build(argv: Optional[list[str]] = None) -> tuple[ChatServer, Optional[Path]]
         allow_origins=tuple(args.allow_origin),
         label=args.label,
     )
+    ask_attachments.sweep(args.assistants_dir)  # #14330: copies an earlier run left
     srv.assistants_dir, srv.doc_roots = args.assistants_dir, doc_routes.configure(parser, args.doc_root)
     srv.default_projects = thread_routes.configure(parser, args.default_project)  # #12617
     srv.owner_route = owner_route.configure(parser, args)  # #13070: owner asks to the tailnet console

@@ -22,6 +22,7 @@ import os
 import re
 import secrets
 import sys
+import time
 import tomllib
 from http import HTTPStatus
 from pathlib import Path
@@ -33,6 +34,9 @@ from threads import ThreadError
 from workspace import WorkspaceError
 
 UPLOADS_DIR = "uploads"
+# A copy older than this belongs to no running ask: an ask ends within 180 s (console_backend.ASK_TIMEOUT).
+STALE_SECS = 3600.0
+_STAGED_NAME = re.compile(r"att_[0-9a-f]{16}-.+|\.[0-9a-f]{16}\.tmp", re.S)  # the only names ``staged`` writes
 # Model limits: 3.75 MB and 8,000 pixels a side.
 # https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Message.html
 MAX_IMAGE_BYTES = 3_750_000
@@ -159,18 +163,41 @@ def check(server: Any, assistant: Any, body: dict[str, Any], text: str, atts: li
             raise _refuse(name, "the image is over the limit of 8,000 pixels a side or 24 megapixels")
 
 
+def sweep(assistants_dir: Optional[Path]) -> None:
+    """Remove the copies a stopped or crashed chat server left in any thread's uploads directory.
+
+    Why: ``staged`` removes its copies when the ask ends; a server that dies in between cannot.
+    What: a regular file with a name ``staged`` writes and no change for ``STALE_SECS``. A younger file can
+    belong to a running ask, of this server or another one, and stays. No symlink is followed. The
+    directory stays, since a turn may be about to write there. An error leaves the file for the next sweep.
+    Test: ``test_ask_attachments.SweepTests``.
+    """
+    if assistants_dir is None:
+        return
+    cutoff = time.time() - STALE_SECS
+    for uploads in Path(assistants_dir).glob(f"*/attachments/*/{UPLOADS_DIR}"):
+        if any(p.is_symlink() for p in (uploads, *uploads.parents[:3])):
+            continue
+        with contextlib.suppress(OSError), os.scandir(uploads) as entries:
+            for entry in entries:
+                if _STAGED_NAME.fullmatch(entry.name) and entry.is_file(follow_symlinks=False) \
+                        and entry.stat(follow_symlinks=False).st_mtime < cutoff:
+                    os.unlink(entry.path)
+
+
 @contextlib.contextmanager
 def staged(server: Any, assistant: Any, tid: Optional[str], atts: list[dict[str, Any]]) -> Iterator[list[str]]:
     """The turn's files where the ask daemon reads them, for the length of the ask; their names.
 
     Why: the ask carries names only; the daemon reads the thread's own directory and nothing else.
     What: each file is written to a temporary name and renamed, mode 0600, and removed at the end,
-    whatever the ask did. ``BackendError`` when a copy fails, so the turn fails and no ask runs.
+    whatever the ask did; ``sweep`` first removes what an earlier server left. ``BackendError`` when a copy fails, so the turn fails and no ask runs.
     Test: ``test_ask_attachments.LiveTurnTests``.
     """
     if not atts:
         yield []
         return
+    sweep(server.assistants_dir)
     made: list[Path] = []
     try:
         try:

@@ -13,12 +13,14 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import shutil
 import struct
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.parse
 from pathlib import Path
@@ -29,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ask_attachments  # noqa: E402
 import console_backend  # noqa: E402
 import device_prompt  # noqa: E402
+import server  # noqa: E402
 import test_live  # noqa: E402
 import thread_names  # noqa: E402
 from test_threads import ChatCase  # noqa: E402
@@ -247,6 +250,46 @@ class LiveTurnTests(LiveCase):
         self.assertTrue(any(e == "failure" and "handed" in data["error"] for e, data in events), events)
         self.assertEqual(len(self.asks()), 1, "only the first turn asked")
         self.assertEqual(list(away.iterdir()), [])
+
+
+class SweepTests(LiveCase):
+    def test_old_copies_go_and_the_files_of_a_running_ask_stay(self) -> None:
+        old = time.time() - ask_attachments.STALE_SECS - 60
+        left, plain = f"att_{'0' * 16}-left.txt", "owner.txt"
+        running, partial = f"att_{'1' * 16}-running.txt", f".{'2' * 16}.tmp"
+        uploads = self.uploads("thr_00000000000000aa")
+        uploads.mkdir(parents=True)
+        away = self.homes / "away.txt"
+        away.write_text("keep")
+        link = uploads / f"att_{'3' * 16}-link.txt"
+        for name in (left, plain, running, partial):
+            (uploads / name).write_text("x")
+        link.symlink_to(away)
+        for name in (left, plain, partial):
+            os.utime(uploads / name, (old, old))
+        os.utime(link, (old, old), follow_symlinks=False)
+        linked = uploads.parent.with_name("thr_00000000000000bb")
+        linked.symlink_to(self.homes / "elsewhere")
+        (self.homes / "elsewhere" / "uploads").mkdir(parents=True)
+        outside = self.homes / "elsewhere" / "uploads" / left
+        outside.write_text("x")
+        os.utime(outside, (old, old))
+        _, d = self.post([self.put("a.txt", b"hi")])  # any turn with files sweeps
+        self.assertEqual(self.stream("uat", d["turn_id"])[-1][0], "done")
+        self.assertEqual(sorted(p.name for p in uploads.iterdir()), sorted([plain, running, link.name]))
+        self.assertTrue(away.exists() and outside.exists())
+
+    def test_a_start_removes_what_an_earlier_run_left(self) -> None:
+        left = self.uploads("thr_00000000000000aa") / f"att_{'0' * 16}-left.txt"
+        left.parent.mkdir(parents=True)
+        left.write_text("x")
+        os.utime(left, (0, 0))
+        srv, _ = server.build(["--port", "0", "--run-dir", str(self.homes / "run"),
+                               "--assistants-dir", str(self.homes)])
+        self.addCleanup(srv.server_close)
+        self.assertFalse(left.exists())
+        ask_attachments.sweep(None)  # no assistants dir, or none there: nothing to do
+        ask_attachments.sweep(self.homes / "absent")
 
 
 class DeviceReplayTests(unittest.TestCase):
