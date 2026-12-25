@@ -141,7 +141,8 @@ def report(rd: RunDir, verb: str) -> int:
     if signer:
         print(f"signer={signer}")
         if signer != "ended" and state.get("cleanup"):
-            print("fully_decommissioned=no: the signer is not proven ended")
+            print("fully_decommissioned=no: the signer is not proven ended "
+                  "(a spent budget signs nothing, but lives until its deadline)")
     if why and saved and not (rd.path / "metrics.json").exists() and agent_gone(rd, state):
         saved = _save(rd, state)                # the verb's own mark could not replace the figures
     return 0 if saved else 1

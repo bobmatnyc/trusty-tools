@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from . import ctl, guard, metrics, ops, records
-from .nodes import EvoNode, LINK_MODELS, NodeError, host_key_opts, last_start, make_node, node_host
+from .nodes import EvoNode, LINK_MODELS, NodeError, host_key_opts, last_start, make_node, node_host, signer_state
 from .rundir import RunDir, new_run_id, now_iso, pid_alive, runs_root
 
 TC_RUN = Path(__file__).resolve().parent.parent / "tc-run"
@@ -199,7 +199,8 @@ def check_signer_upstream(path: str, fake: bool) -> dict[str, Any]:
 
 
 def check_signer_free(state: dict[str, Any]) -> None:
-    """#14140: one signer (one spend ledger, one port) per run; refuse a signer another live run uses."""
+    """#14140: one signer (one spend ledger, one port) per run; refuse a signer another live run uses.
+    #14192: a paid run also needs the signer of every other run proven ended."""
     if state["model"] not in LINK_MODELS:
         return
     for path in sorted(runs_root().glob("*/run.json")):
@@ -208,7 +209,7 @@ def check_signer_free(state: dict[str, Any]) -> None:
         try:
             other = json.loads(path.read_text())
         except (OSError, ValueError):
-            continue
+            other = {"model": "live"}                           # its signer's state is unknown
         live = not other.get("stop") and not other.get("teardown") and \
             (other.get("agent_pid") is None or pid_alive(other.get("agent_pid")))
         if live and other.get("model") in LINK_MODELS and (
@@ -216,6 +217,10 @@ def check_signer_free(state: dict[str, Any]) -> None:
                 or other.get("signer_port") == state["signer_port"]):
             raise UsageError(f"the signer (log {state['signer_log']}, port {state['signer_port']}) is in use by run "
                              f"{other.get('run_id')}: start one signer per run, each with its own --log and --port 0")
+        old = signer_state(other) if state["model"] == "live" else None
+        if old not in (None, "ended"):
+            raise UsageError(f"no paid start: the signer of the earlier run {path.parent.name} is {old}; "
+                             f"check it with: tc-run status {path.parent.name}")
 
 
 def claim_run_dir() -> tuple[str, RunDir]:

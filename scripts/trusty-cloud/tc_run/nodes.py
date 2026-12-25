@@ -524,8 +524,8 @@ def not_this_runs_tunnel(pid: int, evo_dir: str | None) -> str | None:
     return None
 
 
-def last_start(path: str) -> dict[str, Any] | None:
-    """The last `start` line of a signer's log."""
+def last_start(path: str, before: str = "Z") -> dict[str, Any] | None:
+    """The last `start` line of a signer's log, not later than `before` (ISO, UTC, milliseconds)."""
     start = None
     with open(path, encoding="utf-8") as f:
         for line in f:
@@ -533,7 +533,7 @@ def last_start(path: str) -> dict[str, Any] | None:
                 rec = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if isinstance(rec, dict) and rec.get("event") == "start":
+            if isinstance(rec, dict) and rec.get("event") == "start" and rec.get("time", "") <= before:
                 start = rec
     return start
 
@@ -547,7 +547,8 @@ def signer_state(state: dict[str, Any]) -> str | None:
     if state.get("model") not in LINK_MODELS:
         return None
     try:
-        start = last_start(state["signer_log"]) or {}
+        until = (state.get("stop") or {}).get("at") or "Z"          # a later signer is another run's
+        start = last_start(state["signer_log"], until) or {}
         rows = _ps("-ax", "-o", "pid=,command=").stdout.splitlines()
         commands = {int(pid): cmd for pid, cmd in (row.split(None, 1) for row in rows)}
         if os.getpid() not in commands:
