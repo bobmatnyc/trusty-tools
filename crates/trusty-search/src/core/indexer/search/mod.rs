@@ -44,7 +44,7 @@ use crate::core::classifier::{QueryClassifier, QueryIntent};
 use crate::core::git::{normalize_path, resolve_branch_files};
 use crate::core::search::rrf::{rrf_fuse, RRF_K};
 
-use super::archive::{self, MarkerCache};
+use super::archive::MarkerCache;
 use super::docs_penalty;
 use super::idle_evict::query_rehydrate_waited_ms;
 use super::{
@@ -638,7 +638,8 @@ impl CodeIndexer {
         let mut markers = MarkerCache::new();
         for chunk in results.iter_mut() {
             let (archive_mult, archive_reason_opt) =
-                archive::classify(&self.root_path, &chunk.file, &chunk.content, &mut markers);
+                // #12809: a test report takes the stronger factor, not both.
+                self.archive_multiplier(chunk, intent, mode, &mut markers);
             let (docs_mult, docs_reason_opt) = docs_penalty::doc_score_penalty(&chunk.file, mode);
             if archive_reason_opt.is_some() {
                 chunk.score *= archive_mult;
@@ -750,8 +751,8 @@ impl CodeIndexer {
                 // Issue #72: apply the mode-aware doc/source penalty BEFORE
                 // top_k truncation.
                 if let Some(r) = raw {
-                    let (docs_mult, _) = docs_penalty::doc_score_penalty(&r.file, effective_mode);
-                    multiplier *= docs_mult;
+                    // #12809: includes the test-report factor.
+                    multiplier *= self.document_multiplier(&r.file, intent, effective_mode);
                 }
                 // Issues #117 / #122: Definition-intent structural/function boost.
                 if !struct_boost_tokens.is_empty() {

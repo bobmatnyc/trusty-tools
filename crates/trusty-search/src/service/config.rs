@@ -13,7 +13,8 @@
 //!
 //! `[search]` (#9258) sets the lexical-lane defaults; a per-query value wins.
 //! A malformed or out-of-range `[search]` value is a startup error, never a
-//! fallback to defaults.
+//! fallback to defaults. `[search].test_report_dirs` (#12809) follows the same
+//! rule; [`load_user_config`] hands it to `core::indexer::test_report`.
 //!
 //! Test: `parses_local_model_section`,
 //! `search_section_sets_the_lexical_lane_defaults`,
@@ -24,6 +25,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use trusty_common::LocalModelConfig;
 
+use crate::core::indexer::test_report::{self, ReportDirs};
 use crate::core::indexer::{
     check_lexical_limit, LexicalLaneDefaults, LexicalLimitError, ORIGIN_CONFIG,
 };
@@ -156,6 +158,7 @@ pub enum SearchConfigError {
 
 const SETTING_SECTION: &str = "daemon config [search]";
 const SETTING_RIPGREP: &str = "daemon config [search].ripgrep_fallback";
+const SETTING_REPORT_DIRS: &str = "daemon config [search].test_report_dirs";
 
 fn wrong_type(
     setting: &'static str,
@@ -202,6 +205,45 @@ fn search_defaults(doc: &toml::Table) -> Result<LexicalLaneDefaults, SearchConfi
     Ok(out)
 }
 
+/// Read `[search].test_report_dirs` from a parsed document (#12809).
+///
+/// Why: a bad list must stop startup; falling back would silently change the
+/// ranking the operator configured.
+/// What: absent section or key → [`ReportDirs::default`]. A given array
+/// replaces the default; `[]` switches the rule off. Everything else is a
+/// [`SearchConfigError::WrongType`] that names the key, never the value.
+/// Test: `test_report_dirs_default_replace_and_switch_off`,
+/// `an_invalid_test_report_dirs_refuses_to_start`.
+fn report_dirs(doc: &toml::Table) -> Result<ReportDirs, SearchConfigError> {
+    const EXPECTED: &str = "a list of folder names";
+    let Some(section) = doc.get("search") else {
+        return Ok(ReportDirs::default());
+    };
+    let table = section
+        .as_table()
+        .ok_or_else(|| wrong_type(SETTING_SECTION, "a table", section))?;
+    let Some(value) = table.get("test_report_dirs") else {
+        return Ok(ReportDirs::default());
+    };
+    let names = value
+        .as_array()
+        .ok_or_else(|| wrong_type(SETTING_REPORT_DIRS, EXPECTED, value))?
+        .iter()
+        .map(|entry| {
+            entry.as_str().ok_or(SearchConfigError::WrongType {
+                setting: SETTING_REPORT_DIRS,
+                expected: EXPECTED,
+                found: "array with an entry that is not a string",
+            })
+        })
+        .collect::<Result<Vec<&str>, _>>()?;
+    ReportDirs::checked(&names).ok_or(SearchConfigError::WrongType {
+        setting: SETTING_REPORT_DIRS,
+        expected: EXPECTED,
+        found: "array with an entry that is empty, `.`, `..` or contains `/`, `\\` or `*`",
+    })
+}
+
 /// Whether some line of `raw` opens or assigns the top-level `search` key.
 ///
 /// Why: on a TOML syntax error the document cannot be read, so this textual
@@ -231,7 +273,10 @@ fn declares_search(raw: &str) -> bool {
 /// survive that fallback.
 /// Test: `a_malformed_search_setting_refuses_to_start`,
 /// `a_bad_other_section_keeps_the_search_settings`.
-fn parse_user_config(raw: &str, path: &Path) -> Result<LoadedUserConfig, UserConfigError> {
+fn parse_user_config(
+    raw: &str,
+    path: &Path,
+) -> Result<(LoadedUserConfig, ReportDirs), UserConfigError> {
     let refuse = |problem: SearchConfigError| UserConfigError {
         path: path.to_path_buf(),
         problem,
@@ -245,18 +290,20 @@ fn parse_user_config(raw: &str, path: &Path) -> Result<LoadedUserConfig, UserCon
         }
         Err(e) => {
             tracing::warn!("could not parse {}: {e}; using defaults", path.display());
-            return Ok(LoadedUserConfig::default());
+            return Ok(Default::default());
         }
     };
     let lexical_defaults = search_defaults(&doc).map_err(refuse)?;
+    let dirs = report_dirs(&doc).map_err(refuse)?;
     let parsed: UserConfigFile = match toml::Value::Table(doc).try_into::<UserConfigFile>() {
         Ok(v) => v,
         Err(e) => {
             tracing::warn!("could not parse {}: {e}; using defaults", path.display());
-            return Ok(LoadedUserConfig {
+            let cfg = LoadedUserConfig {
                 lexical_defaults,
                 ..LoadedUserConfig::default()
-            });
+            };
+            return Ok((cfg, dirs));
         }
     };
     let env_key =
@@ -271,7 +318,7 @@ fn parse_user_config(raw: &str, path: &Path) -> Result<LoadedUserConfig, UserCon
     } else {
         parsed.openrouter.model
     };
-    Ok(LoadedUserConfig {
+    let cfg = LoadedUserConfig {
         openrouter_api_key,
         openrouter_model,
         local_model: LocalModelConfig {
@@ -280,7 +327,8 @@ fn parse_user_config(raw: &str, path: &Path) -> Result<LoadedUserConfig, UserCon
             model: parsed.local_model.model,
         },
         lexical_defaults,
-    })
+    };
+    Ok((cfg, dirs))
 }
 
 /// Load `~/.trusty-search/config.toml`, applying defaults when sections /
@@ -293,21 +341,31 @@ fn parse_user_config(raw: &str, path: &Path) -> Result<LoadedUserConfig, UserCon
 /// What: reads the file if present and hands it to [`parse_user_config`]. A
 /// read error, or a parse error outside `[search]`, logs a warning and keeps
 /// defaults. A bad `[search]` is an error the caller must refuse to start on
-/// (#9258). `OPENROUTER_API_KEY` env var wins over the TOML value.
+/// (#9258). `OPENROUTER_API_KEY` env var wins over the TOML value. On success
+/// it also installs `[search].test_report_dirs` process-wide (#12809):
+/// [`LoadedUserConfig`] cannot carry it, because a new public field would break
+/// callers that build the struct.
 /// Test: covered by the unit tests in this module.
 pub fn load_user_config() -> Result<LoadedUserConfig, UserConfigError> {
-    let Some(home) = dirs::home_dir() else {
-        return Ok(LoadedUserConfig::default());
+    let (cfg, dirs) = match dirs::home_dir() {
+        Some(home) => read_user_config(&home.join(".trusty-search").join("config.toml"))?,
+        None => Default::default(),
     };
-    let path = home.join(".trusty-search").join("config.toml");
+    // #12809: one list for every index and every search route.
+    test_report::install_dirs(dirs);
+    Ok(cfg)
+}
+
+/// Read and parse the config file at `path`; defaults when it is missing.
+fn read_user_config(path: &Path) -> Result<(LoadedUserConfig, ReportDirs), UserConfigError> {
     if !path.exists() {
-        return Ok(LoadedUserConfig::default());
+        return Ok(Default::default());
     }
-    match std::fs::read_to_string(&path) {
-        Ok(raw) => parse_user_config(&raw, &path),
+    match std::fs::read_to_string(path) {
+        Ok(raw) => parse_user_config(&raw, path),
         Err(e) => {
             tracing::warn!("could not read {}: {e}; using defaults", path.display());
-            Ok(LoadedUserConfig::default())
+            Ok(Default::default())
         }
     }
 }
@@ -317,8 +375,64 @@ mod tests {
     use super::*;
     use crate::core::indexer::MAX_LEXICAL_LIMIT;
 
-    fn parse(src: &str) -> Result<LoadedUserConfig, UserConfigError> {
+    fn parse_all(src: &str) -> Result<(LoadedUserConfig, ReportDirs), UserConfigError> {
         parse_user_config(src, Path::new("/home/u/.trusty-search/config.toml"))
+    }
+
+    fn parse(src: &str) -> Result<LoadedUserConfig, UserConfigError> {
+        parse_all(src).map(|(cfg, _)| cfg)
+    }
+
+    /// #12809: absent → default, a given list replaces it, `[]` is empty, and
+    /// a bad other section does not lose the list.
+    #[test]
+    fn test_report_dirs_default_replace_and_switch_off() {
+        let dirs = |src: &str| parse_all(src).expect("valid config").1;
+        let own = ReportDirs::checked(&["perf-runs"]).expect("valid name");
+        let off = ReportDirs::checked(&[]).expect("empty list");
+        assert_ne!(ReportDirs::default(), own);
+        assert_ne!(ReportDirs::default(), off);
+        for src in ["", "[search]\n", "[search]\nlexical_limit = 5\n"] {
+            assert_eq!(dirs(src), ReportDirs::default(), "{src:?}");
+        }
+        let set = "[search]\ntest_report_dirs = [\"perf-runs\"]\n";
+        assert_eq!(dirs(set), own);
+        assert_eq!(
+            dirs(&format!("{set}[local_model]\nenabled = \"yes\"\n")),
+            own
+        );
+        assert_eq!(dirs("[search]\ntest_report_dirs = []\n"), off);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let missing = read_user_config(&dir.path().join("config.toml"));
+        assert_eq!(missing.expect("no file").1, ReportDirs::default());
+    }
+
+    /// #12809: every invalid value refuses the start, names the key and never
+    /// echoes the value.
+    #[test]
+    fn an_invalid_test_report_dirs_refuses_to_start() {
+        let cases = [
+            "\"zzz\"",
+            "5",
+            "true",
+            "[\"zzz\", 5]",
+            "[[\"zzz\"]]",
+            "[\"\"]",
+            "[\"  \"]",
+            "[\"zzz\", \"zzz/b\"]",
+            "['zzz\\b']",
+            "[\"zzz*\"]",
+            "[\".\"]",
+            "[\"..\"]",
+        ];
+        for value in cases {
+            let src = format!("[search]\ntest_report_dirs = {value}\n");
+            let msg = parse_all(&src).expect_err(value).to_string();
+            assert!(msg.contains("[search].test_report_dirs"), "{value}: {msg}");
+            assert!(!msg.contains("zzz"), "the value is never echoed: {msg}");
+        }
+        let broken = parse_all("[search]\ntest_report_dirs = [\n");
+        assert!(broken.is_err(), "unreadable [search] refuses the start");
     }
 
     #[test]
