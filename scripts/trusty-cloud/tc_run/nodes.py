@@ -258,6 +258,9 @@ class Node:
         """One resource sample of the coding container, or `None` if not measured."""
         return None
 
+    def end_serve(self) -> None:
+        """#14192: end tcode while the work directory stays; a container node cannot, so there it does nothing."""
+
     def remove(self) -> None:
         """Stop and remove the coding container (and a test container)."""
 

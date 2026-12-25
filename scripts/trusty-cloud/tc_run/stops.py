@@ -4,12 +4,17 @@ Why: a paid run must end the moment any stop fires, without the operator
 noticing first: the tunnel ssh exits, the forwarder sidecar exits (tunnel
 down, or a silent call cut by its idle timeout), the signer stops or refuses
 on budget, the run deadline, or `tc-run stop`.
-What: `end_run(agent, by, reason)` runs once per run: `session.cancel`
+What: `end_run(agent, by, reason)` runs once per run (a second stop waits for
+the first and returns its record): `session.cancel`
 (short timeout), saves `patch.diff` and the patched tree id from the coding
 container, removes the coding, forwarder and test containers and checks the
 run label is gone, ends the tunnel ssh by the pid the agent started, and
 records `state["stop"]`, `node_status`, `node_error`, `cleanup` and each
-running task's status. #14140: when the node does not answer (a node command
+running task's status. #14192: each step runs whatever failed before it (a
+full disk, any error); failures go to `stop.errors`. For a missing
+`task.run` reply the model link is cut before the cancel, and a local serve
+process is ended before the patch is saved, so no new paid call can start
+during the slow steps. #14140: when the node does not answer (a node command
 fails or times out) the stop is still recorded and metrics written, with
 `cleanup: unproven`; `tc-run cleanup` proves it later. `watch_process`
 runs `on_exit` when a child the agent started exits. `SignerWatch` tails the
@@ -31,37 +36,40 @@ from . import nodes
 from .nodes import PATCH_SCRIPT, TREE_SCRIPT, NodeError
 from .ops import prove_removed, record_cleanup, save_mock_requests
 from .rpc import RpcError
-from .rundir import now_iso, pid_alive
+from .rundir import now_iso, pid_alive, write_atomic
 
 if TYPE_CHECKING:
     from .agent import Agent
 
 CANCEL_TIMEOUT_S = 20.0
 SIGNER_POLL_S = 0.5
+CUT_FIRST = {"no-reply"}                       # #14192: what runs is unknown, and may be paid for
 SIGNER_STOP_REFUSALS = {"budget_exhausted", "deadline_passed"}
 
 
 def end_run(agent: "Agent", by: str, reason: str) -> dict[str, Any]:
-    """Stop the run now; idempotent. `by` is operator|tunnel|forwarder|signer|deadline."""
+    """Stop the run now; idempotent. `by`: operator|tunnel|forwarder|signer|deadline|node|boot|no-reply."""
+    with agent.end_lock:                        # #14192: a stop during a stop must not rewrite its reason
+        return agent.state.get("stop") or _end_run(agent, by, reason)
+
+
+def _end_run(agent: "Agent", by: str, reason: str) -> dict[str, Any]:
     with agent.lock:
-        if agent.state.get("stop"):
-            return agent.state["stop"]
         agent.ending = True
         agent.expect_exit = True
     agent.log(f"stop by {by}: {reason}")
-    cancelled = None
-    sid = agent.state.get("session_id")
-    if agent.pipe is not None and not agent.pipe.closed and sid:
-        try:
-            cancelled = (agent.pipe.call("session.cancel", {"session_id": sid}, timeout=CANCEL_TIMEOUT_S)
-                         or {}).get("status")
-        except RpcError as exc:
-            agent.log(f"cancel failed: {exc}")
-    patch_saved = save_patch(agent)
-    cleanup, _, detail = prove_removed(agent.node, agent.log)
-    agent.end_link(remote=cleanup != "unproven")      # an unreachable node is not asked again
+    if by in CUT_FIRST:
+        agent.attempt("cut the model link", lambda: agent.end_link(remote=False))
+    cancelled = agent.attempt("cancel the session", lambda: cancel_session(agent))
+    if by in CUT_FIRST:
+        agent.attempt("end the local serve process", agent.node.end_serve)
+    patch_saved = agent.attempt("save the patch", lambda: save_patch(agent), False)
+    cleanup, _, detail = agent.attempt("remove the containers", lambda: prove_removed(agent.node, agent.log),
+                                       ("unproven", None, "the removal failed; see stop.errors"))
+    # An unreachable node is not asked again.
+    agent.attempt("end the model link", lambda: agent.end_link(remote=cleanup != "unproven"))
     record = {"by": by, "reason": reason, "at": now_iso(), "cancel": cancelled, "patch_saved": patch_saved,
-              "cleanup": cleanup}
+              "cleanup": cleanup, "errors": agent.stop_errors}
     with agent.lock:
         task_status = "cancelled" if by == "operator" else "failed"
         for task in agent.state["tasks"]:
@@ -78,9 +86,30 @@ def end_run(agent: "Agent", by: str, reason: str) -> dict[str, Any]:
             agent.state["node_status"] = "failed"
             agent.state["teardown"] = {"result": "failed", "leftover": None, "at": record["at"]}
         agent.state["stop"] = record
-        agent.save()
-    agent.write_metrics()
+        problem = agent.write_metrics()
+        if problem:
+            agent.stop_errors.append(f"write metrics.json failed: {problem}"[:400])
+            agent.attempt("set the old metrics.json aside", lambda: set_metrics_aside(agent))
+        agent.attempt("save run.json", agent.save)
     return record
+
+
+def cancel_session(agent: "Agent") -> str | None:
+    """The session's status after `session.cancel`; `None` with no session or no answer."""
+    sid = agent.state.get("session_id")
+    if agent.pipe is None or agent.pipe.closed or not sid:
+        return None
+    try:
+        return (agent.pipe.call("session.cancel", {"session_id": sid}, timeout=CANCEL_TIMEOUT_S) or {}).get("status")
+    except RpcError as exc:
+        agent.log(f"cancel failed: {exc}")
+        return None
+
+
+def set_metrics_aside(agent: "Agent") -> None:
+    """#14192: an old metrics.json can say `done`; a rename keeps its figures and needs no disk space."""
+    if agent.rd.metrics.exists():
+        os.replace(agent.rd.metrics, agent.rd.path / "metrics.stale.json")
 
 
 def save_patch(agent: "Agent") -> bool:
@@ -91,7 +120,7 @@ def save_patch(agent: "Agent") -> bool:
     except (NodeError, subprocess.TimeoutExpired, OSError) as exc:
         agent.log(f"patch not saved: {exc}")
         return False
-    agent.rd.patch.write_bytes(patch)
+    write_atomic(agent.rd.patch, patch)
     with agent.lock:
         agent.state["patch"] = {"tree": tree, "bytes": len(patch)}
     save_mock_requests(agent.state, agent.rd, agent.node)  # #14140: before the container goes

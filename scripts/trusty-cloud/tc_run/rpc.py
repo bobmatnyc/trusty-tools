@@ -7,8 +7,9 @@ request at a time, so a call that blocks (`session.cancel` waits for the
 run to stop) holds the line until it answers.
 What: `RpcPipe` writes requests with rising ids, matches responses by id,
 and hands every notification to `on_notify` on the reader thread. At EOF
-every waiting call fails and `on_eof` runs once.
-Test: `tests.test_flow.FlowTest.test_full_rehearsal_flow` (through the agent).
+every waiting call fails and `on_eof` runs once. #14192: a call's timeout
+covers the write too, as a node that stops reading blocks it.
+Test: `tests.test_flow.FlowTest.test_full_rehearsal_flow` (through the agent), `tests.test_no_reply`.
 """
 # #14140: JSON-RPC pipe to the node.
 
@@ -28,6 +29,10 @@ class RpcError(Exception):
         super().__init__(message)
         self.code = code
         self.data = data
+
+
+class NoReply(RpcError):
+    """#14192: nothing came back and the pipe is not known to be closed; the node may be acting on the request."""
 
 
 class RpcPipe:
@@ -51,7 +56,7 @@ class RpcPipe:
         self._reader.start()
 
     def call(self, method: str, params: dict[str, Any], timeout: float = 60.0) -> Any:
-        """Send one request and wait for its answer; raise `RpcError` on an error."""
+        """Send one request and wait for its answer; raise `RpcError` on an error, `NoReply` when none came."""
         box: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=1)
         with self._lock:
             if self.closed:
@@ -60,28 +65,38 @@ class RpcPipe:
             self._next_id += 1
             self._waiting[req_id] = box
         line = json.dumps({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
-        # The write lock is separate, so a blocked write never stops the reader.
-        with self._wlock:
-            try:
-                assert self.proc.stdin is not None
-                self.proc.stdin.write(line.encode() + b"\n")
-                self.proc.stdin.flush()
-            except (BrokenPipeError, OSError, ValueError) as exc:
-                with self._lock:
-                    self._waiting.pop(req_id, None)
-                raise RpcError(f"{method}: write failed: {exc}") from exc
+        threading.Thread(target=self._write, args=(req_id, line), name="rpc-writer", daemon=True).start()
         try:
             answer = box.get(timeout=timeout)
         except queue.Empty as exc:
             with self._lock:
                 self._waiting.pop(req_id, None)
-            raise RpcError(f"{method}: no answer within {timeout:.0f}s") from exc
+            raise NoReply(f"{method}: no reply came within {timeout:g} s") from exc
+        if "unsent" in answer:
+            raise NoReply(f"{method}: no reply can come, the request was not sent: {answer['unsent']}")
         if "error" in answer:
             err = answer["error"] or {}
             raise RpcError(
                 f"{method}: {err.get('message', err)}", err.get("code"), err.get("data")
             )
         return answer.get("result")
+
+    def _write(self, req_id: int, line: str) -> None:
+        """Write one request, unless its caller gave up while an earlier write held the pipe."""
+        # The write lock is separate, so a blocked write never stops the reader.
+        with self._wlock:
+            with self._lock:
+                if req_id not in self._waiting:
+                    return
+            try:
+                assert self.proc.stdin is not None
+                self.proc.stdin.write(line.encode() + b"\n")
+                self.proc.stdin.flush()
+            except (OSError, ValueError) as exc:
+                with self._lock:
+                    box = self._waiting.pop(req_id, None)
+                if box is not None:
+                    box.put({"unsent": str(exc)})
 
     def close(self) -> None:
         """Close the child's stdin; `tcode serve --stdio` stops at EOF."""

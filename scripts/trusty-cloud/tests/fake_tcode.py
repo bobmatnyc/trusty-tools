@@ -16,7 +16,11 @@ FAKE_TCODE_DIE_AFTER_S (exit 3 that long after the first `task.run`: a dropped p
 (one JSON line per model call, as tcode's mock writes it; steers taken are
 user messages of later PM calls), FAKE_TCODE_VERSION (what `--version` prints;
 default: this checkout's HEAD, so the driver's build check passes),
-FAKE_TCODE_BASH_S (how long the coder's bash runs after `tool_started`). The
+FAKE_TCODE_BASH_S (how long the coder's bash runs after `tool_started`),
+FAKE_TCODE_NO_REPLY (#14192: a JSON list of the `task.run` numbers, from
+1, that start their run but get no reply), FAKE_TCODE_LATE_REPLY (the method whose next request releases such a reply,
+followed by a `finished` `session_done`), FAKE_TCODE_IGNORE_TERM (set: SIGTERM does nothing), FAKE_TCODE_REFUSE (a
+method answered with a JSON-RPC error). The
 request log's `ping` line also holds the serve env's `TCODE_MOCK_LLM`, `HOME`
 and every `AWS_*` name and value, for the mock-run env tests.
 Test: used by `tests.test_flow`.
@@ -26,6 +30,7 @@ Test: used by `tests.test_flow`.
 import datetime
 import json
 import os
+import signal
 import sys
 import threading
 import time
@@ -137,6 +142,13 @@ def die_later():
     threading.Thread(target=_die, daemon=True).start()
 
 
+def release_late_reply(method):
+    """#14192: send a withheld `task.run` reply, and an end that claims success, before `method`'s own answer."""
+    if method == os.environ.get("FAKE_TCODE_LATE_REPLY") and STATE.get("withheld"):
+        write(STATE.pop("withheld"))
+        emit({"type": "session_done", "status": "finished"})
+
+
 def session():
     return {"id": STATE["session_id"], "task": "t", "agent": "pm", "project": "work",
             "status": STATE["status"], "created_at": now()}
@@ -155,6 +167,8 @@ def handle(method, params):
                     "mock_llm": os.environ.get("TCODE_MOCK_LLM"), "home": os.environ.get("HOME"),
                     "cwd": os.getcwd(), "aws": seen, "names": sorted(os.environ)}}) + "\n")
         return {"pong": True}
+    if method == os.environ.get("FAKE_TCODE_REFUSE"):
+        raise ValueError(f"{method} refused")
     if method == "task.run":
         if params.get("coder_mode") != "micro" or not params.get("project"):
             raise ValueError("coder_mode micro needs a project")
@@ -169,6 +183,7 @@ def handle(method, params):
             STATE["run"] = threading.Thread(target=run_script, args=(params,), daemon=True)
             STATE["run"].start()
         die_later()
+        STATE["runs"] = STATE.get("runs", 0) + 1
         return {"session_id": STATE["session_id"], "status": "running", "mode": "daily-driver",
                 "coder_mode": "micro", "binding": {"state": "bound", "root": params["project"]},
                 "result": {"status": "pending"}}
@@ -215,13 +230,20 @@ def main():
     if "--version" in sys.argv[1:]:
         version()
         return
+    if os.environ.get("FAKE_TCODE_IGNORE_TERM"):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
     for line in sys.stdin:
         if not line.strip():
             continue
         req = json.loads(line)
         try:
+            release_late_reply(req["method"])
             result = handle(req["method"], req.get("params") or {})
-            write({"jsonrpc": "2.0", "id": req["id"], "result": result})
+            answer = {"jsonrpc": "2.0", "id": req["id"], "result": result}
+            if req["method"] == "task.run" and STATE["runs"] in json.loads(os.environ.get("FAKE_TCODE_NO_REPLY", "[]")):
+                STATE["withheld"] = answer
+                continue
+            write(answer)
         except (ValueError, KeyError) as exc:
             write({"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32003, "message": str(exc)}})
 

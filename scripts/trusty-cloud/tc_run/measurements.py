@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .metrics import UNKNOWN, _walk, fig, total
+from .metrics import UNKNOWN, _walk, calls_known, fig, total
 from .rundir import ms_between, now_iso
 
 SCHEMA_VERSION = 1
@@ -58,7 +58,7 @@ def build(state: dict[str, Any], events: list[dict[str, Any]], updated_at: str |
     patch = state.get("patch") or {}
     tasks = state.get("tasks") or []
     times = state["times"]
-    known = bool(state.get("session_id"))
+    known = calls_known(state, events)
     calls = _calls(events) if known else []
     tested, coded = tr.get("tested_tree"), patch.get("tree")
     return {

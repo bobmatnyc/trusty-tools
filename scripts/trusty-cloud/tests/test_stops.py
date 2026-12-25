@@ -38,6 +38,7 @@ import tc_signer  # noqa: E402
 from tc_run import cli, nodes  # noqa: E402
 from tc_run.agent import Agent  # noqa: E402
 from tc_run.local_node import LocalNode  # noqa: E402
+from tc_run.rpc import NoReply, RpcError  # noqa: E402
 from tc_run.rundir import RunDir  # noqa: E402
 from test_tc_signer import ERGO, FakeBedrock, SilentSocket, body, cred_json, utcnow  # noqa: E402
 
@@ -258,6 +259,39 @@ class StopControlTests(StopCase):
         rec = self.assert_ended(agent, "forwarder", upstream_calls=0)
         self.assertIn("code 5 (idle timeout", rec["stop"]["reason"])
         self.assertEqual(silent.accepted, 1, "no further connection reaches the dead tunnel")
+
+    def test_a_missing_reply_cuts_the_model_link_before_the_slow_steps(self):
+        """#14192: no paid call can start during the cancel or the patch; the cut is not a stop of its own."""
+        agent = self.agent(self.signer_in_process())
+        self.assertEqual(self.post()[0], 200)
+        agent.state["tasks"].clear()
+        real_call, real_shell, seen = agent.pipe.call, agent.node.shell, []
+
+        def reaches_upstream():
+            try:
+                return self.post()[0]
+            except (OSError, http.client.HTTPException):
+                return None
+
+        def call(method, params, timeout=60.0):
+            if method == "session.cancel":
+                seen.append(("cancel", agent.tunnel.poll() is None, reaches_upstream()))
+            if method == "task.run":
+                raise NoReply("task.run: no reply came within 60 s")
+            return real_call(method, params, timeout)
+
+        def shell(script, *args, **kwargs):
+            seen.append(("patch", agent.tunnel.poll() is None, reaches_upstream()))
+            return real_shell(script, *args, **kwargs)
+
+        agent.pipe.call, agent.node.shell = call, shell
+        with self.assertRaises(RpcError):
+            agent.start_task("more")
+        agent.stop.set()                                # serve_conn sets it after the answer
+        self.assertEqual({s[0] for s in seen}, {"cancel", "patch"})
+        self.assertEqual({s[1:] for s in seen}, {(False, None)}, "the link must be down in every slow step")
+        rec = self.assert_ended(agent, "no-reply", upstream_calls=1)
+        self.assertEqual(rec["stop"]["errors"], [])
 
     def test_tc_run_stop_ends_the_run(self):
         agent = self.agent(self.signer_in_process())

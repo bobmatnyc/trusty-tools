@@ -147,12 +147,20 @@ def _open(transcript: dict[str, Any] | None, state: dict[str, Any]) -> bool:
     return _stale(record, state) or record.get("tokens_unknown") is True or bool(record.get("uncertain_calls"))
 
 
+def calls_known(state: dict[str, Any], events: list[dict[str, Any]]) -> bool:
+    """#14192: a session that was never attached sent no event, so its calls are not known.
+
+    Test: `tests.test_no_reply.OtherReplyFailureTest.test_a_refused_first_reply_or_attach_ends_the_run_with_unknown_calls`.
+    """
+    return bool(state.get("session_id") and events)
+
+
 def build(state: dict[str, Any], events: list[dict[str, Any]],
           transcript: dict[str, Any] | None, updated_at: str | None = None) -> dict[str, Any]:
     """The full `metrics.json` document."""
     times = state["times"]
     calls: Any = ([_call(e) for e in events if e.get("kind") == "llm_responded"]
-                  if state.get("session_id") else UNKNOWN)
+                  if calls_known(state, events) else UNKNOWN)
     first = next((e["at"] for e in events if e.get("kind") == "llm_responded"), None)
     turns = (transcript or {}).get("turns") if transcript else None
     pm_turns = None if turns is None else [t for t in turns if t.get("role") == "pm"]

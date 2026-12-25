@@ -16,11 +16,14 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from .guard import local_mock_env
 from .nodes import TEST_SCRIPT, Node, NodeError
 from .rundir import pid_alive
+
+SERVE_GRACE_S = 10.0
 
 
 class LocalNode(Node):
@@ -30,6 +33,7 @@ class LocalNode(Node):
     provider = "local"
     instance_type = "process"
     region = "local"
+    serve: subprocess.Popen[bytes] | None = None    # set when this process started it
 
     @property
     def workdir(self) -> str:
@@ -73,7 +77,28 @@ class LocalNode(Node):
         Path(self.workdir).mkdir(parents=True, exist_ok=True)
         proc = super().spawn_serve()
         self.state["local_serve_pid"] = proc.pid
+        self.serve = proc
         return proc
+
+    def serve_alive(self) -> bool:
+        """Our own child by its Popen, so an exited one counts as gone before it is reaped; else by pid."""
+        return self.serve.poll() is None if self.serve else pid_alive(self.state.get("local_serve_pid"))
+
+    def end_serve(self) -> None:
+        """#14192: SIGTERM, then SIGKILL after `SERVE_GRACE_S`: a tcode stuck in a request does not see SIGTERM.
+
+        Test: `tests.test_no_reply.NoReplyTest.test_a_serve_process_that_ignores_sigterm_is_killed`.
+        """
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            if not self.serve_alive():
+                return
+            try:
+                os.killpg(self.state["local_serve_pid"], sig)
+            except (ProcessLookupError, PermissionError):
+                pass                            # it exited just now; macOS says EPERM for a zombie's group
+            limit = time.monotonic() + SERVE_GRACE_S
+            while self.serve_alive() and time.monotonic() < limit:
+                time.sleep(0.05)
 
     def exec_argv(self, script: str) -> list[str]:
         return ["sh", "-c", script]
@@ -82,16 +107,13 @@ class LocalNode(Node):
         return ["sh", "-c", TEST_SCRIPT], {}
 
     def remove(self) -> None:
-        pid = self.state.get("local_serve_pid")
-        if pid_alive(pid):
-            os.killpg(pid, signal.SIGTERM)
+        self.end_serve()
         home = self.state.get("local_home")
         if home and os.path.basename(home).startswith("tc-mock-home-"):
             shutil.rmtree(home, ignore_errors=True)
 
     def leftovers(self) -> list[str]:
-        pid = self.state.get("local_serve_pid")
-        return [f"process {pid}"] if pid_alive(pid) else []
+        return [f"process {self.state['local_serve_pid']}"] if self.serve_alive() else []
 
     def compute_usd(self) -> float | None:
         return 0.0

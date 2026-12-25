@@ -44,8 +44,13 @@ never acceptance: `metrics.json` `run.accepted` is `false`, and `run.json`/`meas
 `stop` runs `tc_run/stops.py` `end_run`: `session.cancel`, save `patch.diff`, remove the coding, forwarder and
 test containers, end the tunnel, clear the run's socket path, record `stop` in `run.json`. The driver runs the
 same function itself when the tunnel ssh or the forwarder exits, when the signer stops, refuses on budget or
-deadline, or dies, at the run deadline, and when boot fails. Each stop has its own test in `tests/test_stops.py`
-and `tests/test_live_fixes.py`. After a stop, `finalize` tests the saved patch.
+deadline, or dies, at the run deadline, when boot fails, and when no reply to `task.run` comes
+within 60 s (`stop.by` is `no-reply`), on the first task and on a follow-up. In that last case the driver cuts the
+model link before the cancel and the patch, so no new paid call can start.
+A failure during a stop (e.g. a full disk) is listed in `run.json` `stop.errors` and never prevents the removal; an
+old `metrics.json` that cannot be replaced is renamed `metrics.stale.json`. A second stop during a stop returns the
+first one's record. Each stop has its own test in
+`tests/test_stops.py`, `tests/test_live_fixes.py`, `tests/test_flow.py` or `tests/test_no_reply.py`. After a stop, `finalize` tests the saved patch.
 
 `--pm-max-turns` (#14192, default 1000) is sent as `max_turns` on every `task.run` and kept in `run.json` as
 `pm_max_turns`. The default is meant never to be reached: the budget or the deadline ends the run first. It covers
