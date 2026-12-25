@@ -384,3 +384,193 @@ async fn a_forced_reindex_over_an_unlisted_corpus_is_refused_beside_an_unreadabl
     let reason = report(&index).await;
     assert!(reason.contains("nothing was replaced"), "{reason}");
 }
+
+/// Run the prune alone, as if the walk had delivered `walked`; answers how
+/// many files it counted as failed.
+async fn prune_failures(index: &Index, walked: &[PathBuf]) -> usize {
+    let hashes = Arc::new(dashmap::DashMap::new());
+    super::prune::prune_deleted_files_from_staging(
+        &index.handle,
+        walked,
+        &index.root,
+        &hashes,
+        &index.handle.id,
+    )
+    .await
+    .failed
+}
+
+/// Why: Architect ruling. Refusing would switch vector search off after every
+/// model change until every placeholder is downloaded, so a forced run goes on
+/// and names each stored file it leaves out, with the way back.
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_forced_reindex_names_the_evicted_cloud_file_it_leaves_out() {
+    let index = Index::seeded("ts-13873-cloud-force").await;
+    // Evicted too, but never in the index, so it is not named.
+    write(&index.root, "never.rs", "nevergamma");
+    let _never = crate::core::cloud_file::mark_dataless_for_test(&index.root.join("never.rs"));
+    let evicted = index.root.join("betazulu.rs");
+    let _mark = crate::core::cloud_file::mark_dataless_for_test(&evicted);
+
+    let status = index.reindex(true).await;
+    let reason = report(&index).await;
+    assert_eq!(status, ReindexStatus::Complete, "{reason}");
+    assert_eq!(files(&index).await, vec!["alphazero.rs"]);
+    for part in ["betazulu.rs", "only in the cloud", "Download"] {
+        assert!(reason.contains(part), "{part}: {reason}");
+    }
+    assert!(!reason.contains("never.rs"), "never indexed: {reason}");
+    let diag = index.handle.walk_diagnostics.read().await.clone();
+    assert!(!diag.walk_refused, "{diag:?}");
+}
+
+/// Why: the cloud exception covers placeholders only; another stored file the
+/// run cannot see still refuses it.
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_forced_reindex_with_an_evicted_and_an_unreadable_file_is_refused() {
+    if is_root() {
+        return;
+    }
+    let id = "ts-13873-cloud-locked";
+    let (index, nested) = seeded_with_subfolder(id).await;
+    write(&index.root, "evicted.rs", "evictedgamma");
+    assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
+    let before = index.stored().await;
+    let evicted = index.root.join("evicted.rs");
+    let _mark = crate::core::cloud_file::mark_dataless_for_test(&evicted);
+    mode(&nested, 0o000);
+
+    let status = index.reindex(true).await;
+    mode(&nested, 0o755);
+    assert_eq!(index.stored().await, before, "#13873: replaced");
+    index.assert_refused(id, status).await;
+    let reason = report(&index).await;
+    assert!(reason.contains("nested"), "names the folder: {reason}");
+}
+
+/// Why: an evicted file is a normal state of a cloud folder, so it keeps its
+/// chunks and does not withhold the stamps for ever.
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn an_incremental_reindex_keeps_an_evicted_cloud_file_and_stamps() {
+    let index = Index::seeded("ts-13873-cloud").await;
+    let before = rows(&index).await;
+    let evicted = index.root.join("betazulu.rs");
+    let _mark = crate::core::cloud_file::mark_dataless_for_test(&evicted);
+    *index.handle.last_indexed_at.write().await = None;
+
+    assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
+    assert_eq!(rows(&index).await, before);
+    let stamp = index.handle.last_indexed_at.read().await.clone();
+    assert!(stamp.is_some(), "{}", report(&index).await);
+}
+
+/// Why: a root absent during the walk and back before the check looks healthy,
+/// but the forced run would still lose what the walk missed.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_forced_check_refuses_files_missed_while_the_primary_root_was_absent() {
+    let (_dir, extra) = extra_root();
+    let index = seeded_with_extra_root("ts-13873-back", &extra).await;
+    let aside = index.root.with_extension("aside13873");
+    std::fs::rename(&index.root, &aside).expect("unmount");
+    let walk = crate::service::index_admission::walk(&index.handle);
+    std::fs::rename(&aside, &index.root).expect("remount");
+    assert_eq!(walk.files, vec![extra.join("extra.rs")], "setup");
+
+    let verdict = super::zero_walk::check_forced_walk(&index.handle, &walk).await;
+    let reason = verdict.expect_err("#13873: primary.rs would be lost");
+    assert!(reason.contains("primary.rs"), "{reason}");
+}
+
+/// Why: a file on disk that the settings admit and the walk did not deliver
+/// was missed, so the run must not claim to be current.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_prune_counts_an_admitted_file_the_walk_missed() {
+    let index = Index::seeded("ts-13873-missed").await;
+    let before = rows(&index).await;
+    let walked = [index.root.join("alphazero.rs")];
+    assert_eq!(prune_failures(&index, &walked).await, 1);
+    assert_eq!(rows(&index).await, before);
+    let reason = report(&index).await;
+    assert!(reason.contains("betazulu.rs"), "names the file: {reason}");
+}
+
+/// Why: a prune that cannot list the stored files proves nothing current, so
+/// it must withhold the stamps.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_prune_that_cannot_list_the_stored_files_counts_a_failure() {
+    let index = Index::seeded("ts-13873-list").await;
+    let corpus = index.handle.indexer.read().await.corpus_store();
+    let corpus = corpus.expect("a corpus is attached");
+    crate::core::corpus::test_support::break_chunks_table(&corpus).expect("break the table");
+    assert_eq!(prune_failures(&index, &[]).await, 1);
+}
+
+/// Why: a stored key can be a second name of a file the walk delivers (a link
+/// that is no longer followed, a case-only rename). Nothing is lost with it, so
+/// it blocks neither a forced run nor the stamps.
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_second_name_of_a_walked_file_blocks_nothing() {
+    let index = Index::configured("ts-13873-alias", |handle, _| handle.follow_links = false);
+    write(&index.root, "alphazero.rs", "alphazero");
+    std::os::unix::fs::symlink(index.root.join("alphazero.rs"), index.root.join("alias.rs"))
+        .expect("symlink");
+    assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
+    push(&index, "alias.rs").await;
+    *index.handle.last_indexed_at.write().await = None;
+
+    assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
+    let stamp = index.handle.last_indexed_at.read().await.clone();
+    assert!(stamp.is_some(), "{}", report(&index).await);
+    let status = index.reindex(true).await;
+    assert_eq!(status, ReindexStatus::Complete, "{}", report(&index).await);
+    assert_eq!(files(&index).await, vec!["alphazero.rs"]);
+}
+
+/// Why: opening a file the walk did not deliver can block for ever, here on a
+/// FIFO with no writer, or make a cloud provider download it.
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn an_incremental_reindex_never_opens_an_unwalked_file() {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::OpenOptionsExt;
+    let index = Index::seeded("ts-13873-fifo").await;
+    push(&index, "pipe.rs").await;
+    let fifo = index.root.join("pipe.rs");
+    let c_path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).expect("no NUL");
+    // SAFETY: NUL-terminated path in a private temp dir; creates the node.
+    let rc = unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) };
+    assert_eq!(rc, 0, "mkfifo: {}", std::io::Error::last_os_error());
+
+    let bound = std::time::Duration::from_secs(20);
+    let run = tokio::time::timeout(bound, index.reindex(false)).await;
+    // Release a reader blocked in open, so a red run still ends; never blocks.
+    let _ = std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(&fifo);
+    assert_eq!(
+        run.expect("the run opened the FIFO"),
+        ReindexStatus::Complete
+    );
+    assert_eq!(files(&index).await, vec!["alphazero.rs", "betazulu.rs"]);
+}
