@@ -521,7 +521,7 @@ async fn turns_serves_a_check_failure_once_and_nothing_new_never() {
     let dir = tempfile::tempdir().expect("tempdir");
     instance(dir.path(), "izzie");
     let home = dir.path().join("izzie");
-    let path = format!("cannot read {}/config.toml", home.display());
+    let path = format!("cannot read {}/config.toml or /srv/other/x", home.display());
     let lines = [
         created("c1", "New post", true),
         created("p1", "Plain", false),
@@ -552,7 +552,7 @@ async fn turns_serves_a_check_failure_once_and_nothing_new_never() {
     };
     let (hang, hidden) = (
         failed("no answer in 30 s"),
-        failed("cannot read <assistant home>/config.toml"),
+        failed("cannot read <assistant home>/config.toml or <path>"),
     );
     assert_eq!(
         shown,

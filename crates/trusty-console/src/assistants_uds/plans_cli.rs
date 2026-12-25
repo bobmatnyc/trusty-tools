@@ -358,6 +358,71 @@ pub fn cli_message(stderr: &str, root: &Path) -> String {
     }
 }
 
+/// `text` with `root` as `<assistants root>` and every other absolute path as
+/// `<path>` (#12800).
+///
+/// Why: a stored error may name a file of this host, and no body names a path.
+/// What: a path starts with `/x`, `~/` or `file:///` at the start of a word or
+/// after a quote, bracket, `=` or `:`; it ends at white space, or at the
+/// closing quote when quoted, so a quoted path may hold spaces. A URL and
+/// `a/b` stay.
+/// Test: `plans_tests::a_stored_error_names_no_path`.
+pub fn hide_paths(text: &str, root: &Path) -> String {
+    let root = root.display().to_string();
+    let text = match root.is_empty() {
+        true => text.to_owned(),
+        false => text.replace(&root, "<assistants root>"),
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut before = ' ';
+    let mut rest = text.as_str();
+    while let Some(c) = rest.chars().next() {
+        let bare = rest.strip_prefix('/').is_some_and(|r| {
+            r.starts_with(|n: char| n.is_alphanumeric() || matches!(n, '.' | '_'))
+        });
+        let starts = bare || rest.starts_with("~/") || rest.starts_with("file:///");
+        if starts && (before.is_whitespace() || "'\"`([{<=:,".contains(before)) {
+            let quote = matches!(before, '\'' | '"' | '`').then_some(before);
+            let end = quote
+                .and_then(|q| rest.find(q))
+                .or_else(|| rest.find(|n: char| n.is_whitespace() || "'\"`)]}>,;".contains(n)))
+                .unwrap_or(rest.len());
+            let path = &rest[..end];
+            out.push_str("<path>");
+            // Punctuation after a bare path belongs to the sentence.
+            out.push_str(&path[path.trim_end_matches([':', '.']).len()..]);
+            rest = &rest[end..];
+            before = '>';
+            continue;
+        }
+        out.push(c);
+        before = c;
+        rest = &rest[c.len_utf8()..];
+    }
+    out
+}
+
+/// [`hide_paths`] on every `last_error` in `value`, a plan or a list of them.
+/// Test: `the_plan_list_names_no_local_path` (`tests/assistants_plans.rs`).
+pub fn hide_error_paths(value: &mut serde_json::Value, root: &Path) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            for (key, field) in fields {
+                match field {
+                    serde_json::Value::String(why) if key == "last_error" => {
+                        *why = hide_paths(why, root);
+                    }
+                    other => hide_error_paths(other, root),
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            items.iter_mut().for_each(|i| hide_error_paths(i, root));
+        }
+        _ => {}
+    }
+}
+
 /// A thread id `ta plan add --origin-thread` accepts: 1 to 64 of
 /// `[A-Za-z0-9_-]` (`trusty-assistants/src/plan/cli.rs` `origin_thread_from`).
 /// Test: `plans_tests::origin_thread_passes_only_when_present_and_valid`.

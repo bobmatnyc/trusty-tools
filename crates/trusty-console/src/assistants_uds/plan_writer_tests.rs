@@ -232,7 +232,7 @@ async fn the_owner_login_alone_admits_tailnet_plan_writes() {
 
 /// Criterion 2: another login, or no configured owner, is `403` on every
 /// write even with the listener's own `Origin`, and `ta` writes nothing.
-/// Reads are unchanged (criterion 4).
+/// #12800: the plan list takes the same owner rule.
 #[tokio::test]
 async fn another_tailnet_login_is_403_and_writes_nothing() {
     for (login, owner) in [(OTHER, Some(OWNER)), (OWNER, None)] {
@@ -243,7 +243,7 @@ async fn another_tailnet_login_is_403_and_writes_nothing() {
             assert_eq!(status, 403, "{method} {path} as {login}, owner {owner:?}");
         }
         assert!(!case.wrote(), "a refused write ran ta: {:?}", case.verbs());
-        assert_eq!(send(&base, "GET", PLANS, None, false).await, 200);
+        assert_eq!(send(&base, "GET", PLANS, None, true).await, 403);
     }
 }
 

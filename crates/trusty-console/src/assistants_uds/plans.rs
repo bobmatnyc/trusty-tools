@@ -24,7 +24,8 @@ use tracing::{info, warn};
 
 use super::InstanceId;
 use super::plans_cli::{
-    CreateBody, EditBody, TaFailure, add_args, edit_args, resolve_ta, run_ta, valid_plan_id,
+    CreateBody, EditBody, TaFailure, add_args, edit_args, hide_error_paths, resolve_ta, run_ta,
+    valid_plan_id,
 };
 use super::routes::{blocking, error, instances_or_500, unknown_instance};
 use crate::server::AppState;
@@ -55,7 +56,8 @@ pub(super) async fn listed_instance(
     Ok((id, root))
 }
 
-/// Run one `ta` verb for `id`; the JSON object or the mapped error response.
+/// Run one `ta` verb for `id`; the JSON object, its stored errors with no
+/// local path (#12800), or the mapped error response.
 async fn ta(
     state: &AppState,
     id: &InstanceId,
@@ -64,9 +66,11 @@ async fn ta(
     args: &[OsString],
 ) -> Result<Value, Response> {
     let bin = state.assistants_ta_bin();
-    run_ta(bin.as_deref(), root, args)
+    let mut answer = run_ta(bin.as_deref(), root, args)
         .await
-        .map_err(|failure| failure_response(id, verb, failure))
+        .map_err(|failure| failure_response(id, verb, failure))?;
+    hide_error_paths(&mut answer, root);
+    Ok(answer)
 }
 
 /// The arguments of `ta plan list --assistant <id> --json`.
@@ -94,6 +98,7 @@ fn plans_of(id: &InstanceId, listed: &Value) -> Result<Vec<Value>, Response> {
 /// (id, title, next_run, next_run_local, cadence, tz, state, …), by next run.
 /// Errors as [`failure_response`]; `400`/`404` for a bad or unlisted id.
 /// Test: `plans_lists_what_ta_prints_for_this_assistant`,
+/// `the_plan_list_names_no_local_path`,
 /// `plans_with_no_ta_binary_is_503_naming_no_path`.
 pub async fn list_handler(
     State(state): State<AppState>,

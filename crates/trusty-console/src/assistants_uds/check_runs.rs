@@ -22,6 +22,7 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 use tracing::warn;
 
+use super::plans_cli::hide_paths;
 use super::scheduled::{SCHEDULED_ORIGIN, Scheduled, canonical, plan_id_of};
 use super::turns::{CheckRun, STORES_DIR, Turn, read_window};
 
@@ -116,6 +117,7 @@ impl CheckRuns {
                 for path in &hidden {
                     turn.answer = turn.answer.replace(path, "<assistant home>");
                 }
+                turn.answer = hide_paths(&turn.answer, Path::new(""));
                 out.total += 1;
                 runs.failures.push_back(turn);
                 if runs.failures.len() > limit {

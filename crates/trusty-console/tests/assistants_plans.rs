@@ -172,7 +172,7 @@ fn refuse(message: &str) -> String {
 async fn plans_lists_what_ta_prints_for_this_assistant() {
     let listed = json!({ "plans": [plan("a1b2c3d4e5f6")] });
     let case = Case::new(&["izzie"], &respond(&listed, &json!({})));
-    let (status, body) = call(case.state(), "GET", PLANS, None, None).await;
+    let (status, body) = call(case.state(), "GET", PLANS, None, Some(SELF)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, listed);
     let p = &body["plans"][0];
@@ -183,6 +183,30 @@ async fn plans_lists_what_ta_prints_for_this_assistant() {
         case.calls(),
         vec![vec!["plan", "list", "--assistant", "izzie", "--json"]]
     );
+}
+
+/// #12800: the errors in the list name no path of this host, in the list and
+/// in the answer of a write.
+#[tokio::test]
+async fn the_plan_list_names_no_local_path() {
+    let case = Case::new(&["izzie"], "");
+    let root = case.root.display().to_string();
+    let mut held = plan("a1b2c3d4e5f6");
+    let why = format!("cannot read {root}/izzie/config.toml: see /srv/private/log.txt");
+    held["last_error"] = json!(why);
+    held["check_state"] = json!({"last_result": "failed", "last_error": why});
+    let respond = respond(&json!({ "plans": [held.clone()] }), &held);
+    std::fs::write(case.root.join(".fake-ta/respond.sh"), respond).expect("write");
+
+    let want = "cannot read <assistants root>/izzie/config.toml: see <path>";
+    let (status, body) = call(case.state(), "GET", PLANS, None, Some(SELF)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["plans"][0]["last_error"], want);
+    assert_eq!(body["plans"][0]["check_state"]["last_error"], want);
+    let uri = format!("{PLANS}/a1b2c3d4e5f6/pause");
+    let (status, body) = call(case.state(), "POST", &uri, None, Some(SELF)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["plan"]["check_state"]["last_error"], want);
 }
 
 /// Criterion 1: an argument list, never a shell — shell syntax in the
@@ -414,7 +438,7 @@ async fn plans_for_an_unknown_id_is_404_before_ta_runs() {
         "GET",
         "/api/console/assistants/nobody/plans",
         None,
-        None,
+        Some(SELF),
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
@@ -424,7 +448,7 @@ async fn plans_for_an_unknown_id_is_404_before_ta_runs() {
         "GET",
         "/api/console/assistants/..%2Fx/plans",
         None,
-        None,
+        Some(SELF),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -459,12 +483,12 @@ async fn a_store_failure_is_502_and_hides_stderr() {
         &["izzie"],
         "printf 'Error: plan store: cannot lock /tmp/secret-home/stores/plans.jsonl\\n' >&2\nexit 1\n",
     );
-    let (status, body) = call(case.state(), "GET", PLANS, None, None).await;
+    let (status, body) = call(case.state(), "GET", PLANS, None, Some(SELF)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
     assert_eq!(body["kind"], "ta_failed");
     assert!(!body.to_string().contains("secret-home"), "{body}");
     let case = Case::new(&["izzie"], "printf 'not json'\n");
-    let (status, body) = call(case.state(), "GET", PLANS, None, None).await;
+    let (status, body) = call(case.state(), "GET", PLANS, None, Some(SELF)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
     assert_eq!(body["kind"], "bad_output");
 }

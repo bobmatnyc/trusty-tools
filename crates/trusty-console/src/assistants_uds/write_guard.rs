@@ -9,7 +9,7 @@
 //! What: [`require_same_origin`] guards the ask POST; [`require_plan_writer`]
 //! guards plan create, delete, pause and resume, and the configuration writes;
 //! [`require_owner_access`] guards every configuration route, reads included,
-//! and the turn and handoff histories.
+//! the turn and handoff histories, and the plan list (#12800).
 //! Both take their decision from [`owner_rule`].
 //! Test: `tests/assistants_ask.rs`, `tests/assistants_plans.rs`,
 //! `plan_writer_tests.rs`, `config_access_tests.rs`.
@@ -152,9 +152,9 @@ fn is_page_read(req: &Request) -> bool {
 /// ([`is_page_read`]). A present `Origin` always decides, and the header never
 /// counts on the tailnet. A refusal is one fixed `403` before the handler
 /// runs, so it says nothing about the instance and `ta` never starts. It is a
-/// layer over the whole configuration router and on the `turns` and `handoffs`
-/// routes; a write also passes [`require_plan_writer`], which takes no page
-/// header.
+/// layer over the whole configuration router and on the `turns`, `handoffs`
+/// and plan-list routes; a write also passes [`require_plan_writer`], which
+/// takes no page header.
 /// Test: `config_access_tests.rs`.
 pub(super) async fn require_owner_access(
     State(guard): State<PlanWriteGuard>,

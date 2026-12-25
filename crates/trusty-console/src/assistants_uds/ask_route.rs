@@ -66,9 +66,9 @@ pub const MAX_ASK_BODY_BYTES: usize = 4 * MAX_QUESTION_BYTES;
 /// public address) would otherwise answer.
 /// What: the GETs (#12453 adds `handoffs`, #12865 `plans`) and the writes,
 /// with [`require_gated_listener`] as a route layer over all of them. The
-/// `turns` and `handoffs` GETs also carry [`require_owner_access`] (#14320). The ask
-/// POST also carries [`require_same_origin`]; the #12865 plan writes (create,
-/// delete, pause, resume; #12800: edit) carry [`require_plan_writer`] instead (#13133),
+/// `turns`, `handoffs` (#14320) and `plans` (#12800) GETs also carry
+/// [`require_owner_access`]. The ask POST also carries
+/// [`require_same_origin`]; the #12865 plan writes (create, delete, pause, resume; #12800: edit) carry [`require_plan_writer`] instead (#13133),
 /// built from `self_origins` and `owner_login`. The ask and the create carry a body
 /// limit.
 /// Test: `ungated_listener_cannot_reach_assistants` (`tests/assistants_ask.rs`),
@@ -84,7 +84,8 @@ pub(crate) fn router(
         owner_login,
     };
     let plan_write = || from_fn_with_state(plan_guard.clone(), require_plan_writer);
-    // #14320: the histories take the owner rule of the configuration reads.
+    // #14320: the histories, and the plan list (#12800), take the owner rule of
+    // the configuration reads.
     let owner_read = || from_fn_with_state(plan_guard.clone(), require_owner_access);
     Router::new()
         .route("/api/console/assistants", get(list_handler))
@@ -106,7 +107,8 @@ pub(crate) fn router(
         // #12865: the plan routes. #13133: the writes take the plan-write guard.
         .route(
             "/api/console/assistants/{id}/plans",
-            get(plans::list_handler).merge(
+            // #12800: answers only the owner, by the same rule as the histories.
+            get(plans::list_handler).route_layer(owner_read()).merge(
                 post(plans::create_handler)
                     .layer(DefaultBodyLimit::max(plans::MAX_PLAN_BODY_BYTES))
                     .route_layer(plan_write()),

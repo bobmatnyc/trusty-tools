@@ -7,7 +7,7 @@ use std::path::Path;
 
 use super::InstanceId;
 use super::plans_cli::{
-    CreateBody, EditBody, LABEL_REASON, add_args, cli_message, edit_args, resolve_ta,
+    CreateBody, EditBody, LABEL_REASON, add_args, cli_message, edit_args, hide_paths, resolve_ta,
     valid_origin_thread, valid_plan_id,
 };
 
@@ -254,6 +254,37 @@ fn the_cli_message_drops_usage_and_paths() {
             .count(),
         500
     );
+}
+
+// #12800: a stored error names no file of this host; a URL and a label stay.
+#[test]
+fn a_stored_error_names_no_path() {
+    let root = Path::new("/srv/sandbox/assistants");
+    for (text, want) in [
+        (
+            "cannot read /srv/x/config.toml: denied",
+            "cannot read <path>: denied",
+        ),
+        (
+            "at /srv/sandbox/assistants/a/stores",
+            "at <assistants root>/a/stores",
+        ),
+        (
+            "open \"/srv/My Files/x.toml\" failed",
+            "open \"<path>\" failed",
+        ),
+        ("see `~/.cfg/x`.", "see `<path>`."),
+        ("(/tmp/a.sock) file:///tmp/b", "(<path>) <path>"),
+        ("log=/var/log/x, cwd:/opt/é", "log=<path>, cwd:<path>"),
+        (
+            "no answer from https://example.com/a in 30 s",
+            "no answer from https://example.com/a in 30 s",
+        ),
+        ("label News/Daily and 1 / 2", "label News/Daily and 1 / 2"),
+        ("", ""),
+    ] {
+        assert_eq!(hide_paths(text, root), want, "{text}");
+    }
 }
 
 #[test]
