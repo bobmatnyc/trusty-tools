@@ -80,5 +80,6 @@ pub mod server;
 
 #[cfg(feature = "api")]
 pub use api::{
-    BackendId, OwnerName, RepoName, SecretKey, SecretRef, SecretValue, SecretsError, VaultName,
+    BackendId, OwnerName, RepoName, SecretKey, SecretRef, SecretValue, SecretsError, SiteOrigin,
+    VaultName,
 };

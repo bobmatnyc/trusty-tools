@@ -186,8 +186,16 @@ impl ToolExecutor for LoggedTool {
         });
         // #13419: each call is one timed step of the ask.
         let step = format!("tool:{}", self.name);
+        // #14098: and one live tool step: its safe name and ms, never args or result.
+        let live = super::daemon::activity::open(
+            super::daemon::activity::StepKind::Tool,
+            Some(&self.name),
+        );
         let (result, account) = super::step_timing::timed(&step, call).await;
         let ok = matches!(result, ToolResult::Success { .. });
+        if let Some(live) = live {
+            live.finish(ok);
+        }
         let line = tool_call_log_line(&self.name, &self.server, ok, account.as_deref());
         tracing::info!("{line}");
         self.calls.push(ToolCallRecord {

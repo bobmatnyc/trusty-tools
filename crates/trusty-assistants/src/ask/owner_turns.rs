@@ -25,6 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use super::error::AskError;
 use super::threads::{Origin, THREADS_DIR};
 use super::turn_log::TurnLog;
 use crate::assistants::AssistantInstanceId;
@@ -330,6 +331,21 @@ pub fn valid_thread_key(key: &str) -> bool {
         && key
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// Refuse a window-thread key that is malformed or sent with a thread.
+/// Test: `super::approval::tests::a_window_thread_key_is_validated`.
+pub(super) fn check_thread_key(key: Option<&str>, threaded: bool) -> Result<(), AskError> {
+    match key {
+        None => Ok(()),
+        Some(_) if threaded => Err(AskError::InvalidThreadKey(
+            "a thread ask takes no window-thread key".into(),
+        )),
+        Some(k) if valid_thread_key(k) => Ok(()),
+        Some(_) => Err(AskError::InvalidThreadKey(format!(
+            "it must be 1 to {MAX_THREAD_KEY_LEN} ASCII letters, digits, `_` or `-`"
+        ))),
+    }
 }
 
 /// The plain-ask thread of `instance`: `ask_thread_id(instance)`, or that

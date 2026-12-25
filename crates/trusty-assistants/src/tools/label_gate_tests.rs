@@ -63,3 +63,77 @@ async fn a_direct_label_call_on_an_important_fyi_does_not_run() {
     assert_eq!(body["messages"][0]["id"], "fyi-1", "{body}");
     assert_eq!(body["messages"][0]["decision"], "review", "{body}");
 }
+
+/// A counting stand-in for any gworkspace mail tool, by name.
+struct FakeMailTool(&'static str, Arc<AtomicUsize>);
+
+#[async_trait]
+impl ToolExecutor for FakeMailTool {
+    fn name(&self) -> &str {
+        self.0
+    }
+
+    fn schema(&self) -> Value {
+        json!({ "type": "function", "function": { "name": self.0,
+                "parameters": { "type": "object", "properties": {} } } })
+    }
+
+    async fn execute(&self, _args: Value) -> ToolResult {
+        self.1.fetch_add(1, Ordering::SeqCst);
+        ToolResult::ok("ran")
+    }
+}
+
+/// #13772 criterion: with only `modify_gmail_messages` allowlisted, plain
+/// and MCP-prefixed, no delete, trash or send runs: a label call is refused
+/// by the screen and every other mail tool by the allowlist.
+#[tokio::test]
+async fn an_allowlisted_label_tool_reaches_no_delete_trash_or_send() {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let label = [
+        "modify_gmail_messages",
+        "mcp__gworkspace__modify_gmail_messages",
+    ];
+    let others = [
+        "compose_email",
+        "mcp__gworkspace__compose_email",
+        "delete_gmail_message",
+        "mcp__gworkspace__trash_gmail_message",
+    ];
+    let mut registry = ToolRegistry::new();
+    for name in label.into_iter().chain(others) {
+        registry.register(Arc::new(FakeMailTool(name, Arc::clone(&runs))));
+    }
+    let allowed: Vec<String> = label.iter().map(|n| n.to_string()).collect();
+    for name in label {
+        for (args, why) in [
+            (json!({"add_label_ids": ["TRASH"]}), "never deletes mail"),
+            (json!({"add_label_ids": ["SPAM"]}), "never deletes mail"),
+            (json!({"action": "delete"}), "never deletes mail"),
+            (
+                json!({"remove_label_ids": ["INBOX"], "add_label_ids": ["Label_1"]}),
+                "may only remove INBOX",
+            ),
+            (json!({"action": "send"}), "not_proposed"),
+        ] {
+            let mut args = args;
+            args["message_ids"] = json!(["a1"]);
+            let out = registry.dispatch_gated(name, args, Some(&allowed)).await;
+            assert!(
+                out.is_error() && out.content().contains(why),
+                "{name}: not refused with `{why}`: {}",
+                out.content()
+            );
+        }
+    }
+    for name in others {
+        let args = json!({"to": "a@example.com", "message_ids": ["a1"]});
+        let out = registry.dispatch_gated(name, args, Some(&allowed)).await;
+        assert!(
+            out.is_error() && out.content().contains("is not permitted"),
+            "{name}: {}",
+            out.content()
+        );
+    }
+    assert_eq!(runs.load(Ordering::SeqCst), 0, "a mail tool ran");
+}

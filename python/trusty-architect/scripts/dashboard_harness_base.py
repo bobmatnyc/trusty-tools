@@ -4,15 +4,30 @@ dashboard_harness.py, #10571; bodies moved verbatim).
 Why: dashboard_harness.py and dashboard_fleet.py both read transcripts and inbox files through the same bounded
 helpers; one module keeps them in one place and keeps both files under the 500-SLOC cap.
 What: WINDOW_S, ACTIVITY_S, IDLE_PARK_MIN, SLOW_TOKENS_1H, TEXT_MAX, TAIL_BYTES; _iso, one_line, tail_lines,
-tail_json and read_json; encode_cwd and fold_worktree (moved here for #12663); CACHE_TTL_S and HarnessCache (moved here for #10698). dashboard_harness.py re-exports every name.
-Test: tests/test_dashboard_harness.py, tests/test_dashboard_concurrency.py
+tail_json and read_json; file_loc (moved here for #13273); encode_cwd and fold_worktree (moved here for #12663); CACHE_TTL_S and HarnessCache (moved here for #10698); is_agent_pane and tmux_sessions (#14005: which sessions are an agent's); ask_tmux, TmuxSessions and is_alive (#13273: every tmux server, found as fleet_poll_io.list_panes finds them). dashboard_harness.py re-exports the names it uses.
+Test: tests/test_dashboard_harness.py, tests/test_dashboard_concurrency.py, tests/test_dashboard_worktrees.py
 """
+import importlib.util
 import json
 import os
 import re
+import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+
+
+def _load_poller_module(name):
+    # By path, as dashboard_pane_tail.py loads fleet-poll.py: a copy of our own, so bind() below never steers a loaded poller.
+    spec = importlib.util.spec_from_file_location(name + "_for_dashboard", os.path.join(os.path.dirname(os.path.abspath(__file__)), name + ".py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+fleet_poll_io = _load_poller_module("fleet_poll_io")
+fleet_poll_io.bind(_load_poller_module("fleet_poll_cfg"))   # workspace_servers reads WORKSPACE_PREFIX from it
 
 _SECRET = re.compile(r"(?i)(secret|token|password|passwd|api[_-]?key|bearer)\s*[:=]\s*\S+")
 WINDOW_S = 30 * 60
@@ -22,6 +37,87 @@ SLOW_TOKENS_1H = 20000
 TEXT_MAX = 160
 TAIL_BYTES = 256 * 1024
 CACHE_TTL_S = 15.0   # was 4.0: each rebuild walks the transcript trees and holds the GIL (50-64% CPU with Live open); the page polls every 15 s
+TMUX_TIMEOUT_S = 3.0   # one ask_tmux, however many servers it asks
+TMUX_GONE = ("no server running", "No such file or directory")   # tmux's stderr when no server is behind the socket
+
+
+class TmuxSessions(set):
+    """Live tmux session names; `partial` is True when some server could not be read, so a missing name may still be live (#13273).
+    `created` maps a name to its session's creation time, 0 when tmux gave none (#14005)."""
+    partial = False
+
+    def __init__(self, names=()):
+        super().__init__(names)
+        self.created = {}
+
+
+def ask_tmux(args, run):
+    """Why: a PM may run on the default tmux server or on a `tm-ws-*` workspace server (#13273).
+    What: one entry per server, the default first: its stdout, "" when the server is gone, None when it could not be read. The servers are
+    those of fleet_poll_io.list_panes: TMUX_SOCKET pins one, else the default and every workspace server. They are asked at the same time
+    under one deadline of TMUX_TIMEOUT_S, so stuck servers do not add up. Read-only: callers pass list-* commands. `-u`: without a UTF-8
+    locale (a LaunchAgent has none) tmux prints `_` for every tab, so a caller that splits at tabs also counts a row without one as unread.
+    Test: tests/test_dashboard_worktrees.py::TestEveryTmuxServer, tests/test_tmux_without_locale.py"""
+    deadline = time.monotonic() + TMUX_TIMEOUT_S
+    pinned = os.environ.get("TMUX_SOCKET", "")
+    unread, servers = [], [["-S", pinned]] if pinned else [[]]
+    if not pinned:
+        try:
+            servers += [["-L", n] for n in fleet_poll_io.workspace_servers(fleet_poll_io.socket_dir(), unread)]
+        except OSError as e:
+            unread.append(str(e))   # the socket directory itself cannot be listed
+
+    def ask(where):
+        try:
+            r = run(["tmux", "-u", *where, *args], capture_output=True, text=True, errors="replace", timeout=max(0.1, deadline - time.monotonic()))
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if r.returncode != 0:
+            return "" if any(g in (r.stderr or "") for g in TMUX_GONE) else None
+        return r.stdout
+    with ThreadPoolExecutor(len(servers)) as pool:
+        return list(pool.map(ask, servers)) + [None] * len(unread)
+
+
+# #14005: the programs whose pane is an agent's: tm's own names and any `claude*` (as is_claude_command in the tm daemon), codex, tcode,
+# and a bare version number, the process name Claude Code's native build gives itself.
+AGENT_COMMAND = re.compile(r"claude|^(tm|trusty-mpm|tcode|codex)$|^\d+\.\d+\.\d+", re.I)
+
+
+def is_agent_pane(session, command):
+    """The rule for a live agent session (#14005): a tmux session is one when tm made it (its name starts with `tm-`), or when one of its
+    panes runs an agent program (AGENT_COMMAND) in the foreground. A pane at a plain shell, an editor or any other program is none.
+    Test: tests/test_dashboard_agent_sessions.py"""
+    return session.startswith("tm-") or bool(AGENT_COMMAND.search((command or "").strip()))
+
+
+def tmux_sessions(run=subprocess.run):
+    """TmuxSessions: the live agent sessions (is_agent_pane) of every tmux server (ask_tmux), `partial` when one could not be read, `created`
+    their creation times; None when no server could be read. A server that is gone counts as read and empty.
+    The panes are listed only when a name without `tm-` is there to decide."""
+    texts = ask_tmux(["list-sessions", "-F", "#{session_created} #{session_name}"], run)
+    if all(t is None for t in texts):
+        return None
+    created = {}
+    for line in "\n".join(t or "" for t in texts).splitlines():
+        at, name = re.match(r"(?:(\d{9,}) )?(.*)", line.strip()).groups()
+        if name:   # one name on two servers: the newer session's time
+            created[name] = max(created.get(name, 0), int(at or 0))
+    out = TmuxSessions(n for n in created if is_agent_pane(n, ""))
+    if len(out) < len(created):
+        panes = ask_tmux(["list-panes", "-a", "-F", "#{session_name}\t#{pane_current_command}"], run)
+        rows = [line.partition("\t") for t in panes for line in (t or "").splitlines()]
+        out.update(n for n, _, cmd in rows if n in created and is_agent_pane(n, cmd))
+        texts = texts + panes + [None for _, tab, _ in rows if not tab]
+    out.partial, out.created = None in texts, created
+    return out
+
+
+def is_alive(name, tmux, live):
+    """True when tmux lists `name`; where tmux is unknown (None) or partial, also when the poller's live file reports it."""
+    return name in (tmux or ()) or ((tmux is None or getattr(tmux, "partial", False)) and name in (live or {}))
+
+
 def encode_cwd(cwd):
     """Claude's transcript directory name for a cwd (every non-alphanumeric byte becomes "-")."""
     return re.sub(r"[^A-Za-z0-9-]", "-", cwd or "")
@@ -81,6 +177,38 @@ def read_json(path):
         return r if isinstance(r, dict) else None
     except (OSError, ValueError):
         return None
+
+
+_loc_cache = {}   # path -> ((mtime_ns, size), loc)
+
+
+def file_loc(path):
+    """Physical line count of the file's current contents (blank and comment lines included), cached by mtime+size.
+    Empty file -> 0; missing, unreadable or binary (NUL byte) -> None (the UI shows an em dash, never a fake 0)."""
+    try:
+        st = os.stat(path)
+        if not os.path.isfile(path):
+            return None
+        key = (st.st_mtime_ns, st.st_size)
+        hit = _loc_cache.get(path)
+        if hit and hit[0] == key:
+            return hit[1]
+        n, last = 0, b"\n"
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                if b"\0" in chunk:
+                    n = None
+                    break
+                n += chunk.count(b"\n")
+                last = chunk[-1:]
+        if n is not None and last != b"\n":
+            n += 1
+    except OSError:
+        return None
+    if len(_loc_cache) > 4096:
+        _loc_cache.clear()
+    _loc_cache[path] = (key, n)
+    return n
 
 
 class HarnessCache:

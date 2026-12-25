@@ -382,7 +382,7 @@ jobs:
 
       # #8378 (owner ruling 2026-09-27, until PHASE_3): an instruction-content
       # edit is Cargo-inert, so neither the affected-crates job (on the PR) nor
-      # the test shards (on the push to main) run the tests that read the
+      # the test shards (nightly and on a dispatch only) run the tests that read the
       # bundled assets. They run here instead, for that diff class
       # (`asset_content`, set by the relevance step) on BOTH events: exactly
       # the rows of scripts/asset-content-tests.tsv, one `cargo test` per

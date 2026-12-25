@@ -6,7 +6,7 @@ replies, and (mock mode only) a marker while a tool call runs. The marker
 never shows the tool's name, arguments or result.
 
 The assistant on screen heads the page: the topmost bar, full width, shows
-its icon and name in its colour, with a centered dropdown. Open it to choose another assistant or see which ones have new replies (#12453, MB183c). Each assistant keeps its own instructions label, state, history,
+its icon on a badge in its colour and its name, with a centered dropdown. Open it to choose another assistant or see which ones have new replies (#12453, MB183c). Each assistant keeps its own instructions label, state, history,
 clips, files and briefs: the server keys all of it by assistant id
 (`assistants.py`), and every per-assistant route sits under
 `/api/assistants/<id>/`. A reply that arrives after the owner switched
@@ -355,9 +355,11 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   choice replaces it. The thread records how its project was chosen
   (`root`, `assistant-default`, `unsorted`, `manual`).
 - Threads view (#12616): the menu button at the top left covers the whole
-  screen with every assistant's threads (a filter narrows it to one), in two
-  views of one newest-first list: Projects (each project, then its threads)
-  and Threads (each parent, its children nested). Back returns to the open
+  screen with the active assistant's threads (choosing another assistant
+  there switches to it), in two views of one list: Projects (each project,
+  then its threads) and Threads (each parent, its children nested). "Sort by"
+  orders it by Date (newest first, the default), Name or Project; the choice
+  is kept in `sessionStorage` for this tab. Back returns to the open
   thread. Selecting a thread opens its transcript from its file, not from the
   console. "New thread" starts an empty thread with no project question;
   "Branch from here" on any message (the owner's message, or an assistant
@@ -406,21 +408,21 @@ console. A run dir that overlaps a `--doc-root` is refused at start.
   right-aligned bubble with thumbnails of its image attachments above it.
   The header shows the thread title and, beneath it, "host • project".
 - Assistant bar (#12453, MB183c): bar 1, about 44 px high and the full
-  window width, is filled with the selected assistant's colour and shows its
-  icon, name and chevron centered at every width. Open the menu to see
+  window width, has the page's background and shows the selected assistant's
+  icon on a badge in its colour, its name and a chevron, centered at every
+  width. Open the menu to see
   all assistants. A checkmark indicates the current assistant. Use Up,
   Down, Home or End to move focus, Enter or Space to choose, and Escape
   to cancel. A dot indicates activity. The menu identifies answering
-  assistants and new replies. A switch recolours the bar and the
-  thread header's 3 px top line in 200 ms,
-  with no transition under reduced motion. The look of an assistant comes
+  assistants and new replies. A switch recolours the badge; the thread
+  header's 1 px top line stays neutral. The look of an assistant comes
   from `"look": {"icon": ..., "color": "#rrggbb"}` on its `/api/assistants`
   entry when present: an icon of 1-2 letters or one emoji, set as text only,
   and a colour matching `^#[0-9a-fA-F]{6}$`. Anything else falls back to the
   default: the first letter of its name, upper case, and one of 8 palette
-  colours picked by a hash of its id. Text and icons on the colour are black
+  colours picked by a hash of its id. The icon on the badge is black
   or white, whichever has the higher WCAG contrast. An unlisted assistant
-  gets a neutral bar showing a question mark and its id. The menu
+  gets a neutral badge with a question mark, beside its id. The menu
   remains available without a checkmark.
 - Reading layout (#12453): bar 2 is the thread header, one line (menu, back
   to the threads screen, title, then New chat and More). More
@@ -886,6 +888,9 @@ waiting badges per thread and per project.
 transcript reopened after a restart of the server and of a fake console,
 and, under Node, the menu, both views, the filter, opening a thread, "New
 thread" and "branch from here".
+`test_thread_list_browser.py` checks, in WebKit through Playwright, the
+project order by shown title and the texts for a list that is loading,
+failed, out of date or empty.
 `test_transcript.py` checks the recorded work steps and result, the produced
 text and image files and their routes (escapes, symlinks and other
 assistants refused), the attachment route after a restart, and, under Node,
@@ -958,8 +963,9 @@ preview or `copy_text` holds tool content.
 
 `test_assistant_bar.py` checks, under Node, the default letter icon and
 palette colour per id, the `look` contract with a hostile icon and colour,
-the black-or-white ink rule against 13 colours, the menu semantics and the
-neutral bar 1 for an assistant missing from the list; it composites each
+the black-or-white ink rule against 13 colours, the menu semantics, the
+neutral badge of an assistant missing from the list and that such an
+assistant's threads stay out of the thread list; it composites each
 bar and menu item's background over 12 colours and checks every glyph at
 4.5:1. In headless Chrome at 2560, 1728, 1440, 820, 768, 390 and 320 px, with a
 stand-in `fetch` of five assistants and IBM Plex Sans inlined in the frame,

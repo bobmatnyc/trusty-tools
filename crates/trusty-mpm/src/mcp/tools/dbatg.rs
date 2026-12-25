@@ -5,7 +5,8 @@
 //! What: [`dbatg_tools`] returns one descriptor; `op` picks the
 //! `mpm.dbatg.*` method and the other arguments are that method's request.
 //! Test: `super::tests::catalog_names_match_constant`,
-//! `crate::mcp::dbatg_dispatch::tests::dbatg_tool_writes_and_reads_a_store`.
+//! `crate::mcp::dbatg_dispatch::tests::dbatg_tool_writes_and_reads_a_store`,
+//! `crate::mcp::dbatg_dispatch::tests::dbatg_tool_show_carries_size_warnings`.
 
 use serde_json::{Value, json};
 
@@ -34,7 +35,9 @@ pub(super) fn dbatg_tools() -> Vec<Value> {
          to, outcome, status, note}, `close` {id, outcome}, `session` {task, next, waiting_on, \
          owed, agents, crons, refs, boundary, ctx_use}, `prune` {dry_run, answered_hours, \
          require_outcome}. Returns `init` {store, v}, `batch` {v, events [{id, ev, note}], \
-         archived [ids], warnings}, `show` {text}. Errors end with the CLI exit code: 1 conflict \
+         archived [ids], warnings}, `show` {text, warnings [strings]: empty, or one line once \
+         state.json is past 8 KB, naming its size and `prune`}. Errors end with the CLI exit \
+         code: 1 conflict \
          (`if_v`, tamper), 2 refused input (limits, secret-shaped values, unknown ids), 3 store \
          unavailable. Never put a secret value in a field.",
         json!({

@@ -10,7 +10,9 @@
 //! has a time limit and a response-size limit. A process that crashes, times
 //! out or exceeds the size limit is killed and dropped; the file gets an
 //! [`Error::Worker`] naming the failure, and the next file starts a fresh
-//! process. A healthy process goes back to the pool.
+//! process. A healthy process goes back to the pool. #13950: when this
+//! process itself is killed, none of that runs; the worker then ends itself
+//! ([`crate::worker::watch`]).
 //! Test: `workers/summarizer-convert/tests/worker.rs`
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -25,7 +27,8 @@ use crate::config::ConvertConfig;
 use crate::convert::{ConvertInput, Converter, Converters};
 use crate::error::{Error, Result, WorkerFailure};
 use crate::worker::proto::{
-    BUILD_NAME, CONVERTER_NAME, HOST_CONVERTER_NAME, Hello, Request, Response, WORKER_BIN, build_of,
+    BUILD_NAME, CONVERTER_NAME, HOST_CONVERTER_NAME, HOST_MARKDOWN_CONVERTER_NAME, Hello,
+    OutputKind, Request, Response, WORKER_BIN, build_of,
 };
 
 /// The formats the worker converts.
@@ -49,7 +52,7 @@ const STDERR_TAIL: usize = 2048;
 /// directory holding the running executable, then that directory's parent
 /// when it is cargo's `deps` directory (a test binary), then each `PATH`
 /// entry. A named path (the first two) must exist; otherwise the error lists
-/// every place looked.
+/// every place looked and the install command ([`WORKER_INSTALL`]).
 /// Test: `workers/summarizer-convert/tests/worker.rs` (missing_worker_is_an_error_record,
 /// worker_is_found_beside_the_executable)
 pub fn locate_worker(configured: Option<&Path>) -> std::result::Result<PathBuf, String> {
@@ -96,16 +99,35 @@ pub fn locate_worker_from(
         dirs.insert(0, dir);
     }
     if let Some(path) = std::env::var_os("PATH") {
-        dirs.extend(std::env::split_paths(&path));
+        // #13967: an installed binary's own dir is usually on PATH too; look
+        // (and report) each directory once.
+        for dir in std::env::split_paths(&path) {
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
     }
     if let Some(found) = dirs.iter().map(|d| d.join(&file)).find(|p| p.is_file()) {
         return Ok(found);
     }
+    Err(not_found(&file, &dirs))
+}
+
+/// The command that installs the worker from crates.io (#13967).
+pub const WORKER_INSTALL: &str = "cargo install --locked trusty-summarizer-convert";
+
+/// Why (#13967): a `cargo install`ed library or CLI with no worker must say
+/// how to get one, not only where it looked.
+/// What: the not-found message, naming every directory searched and
+/// [`WORKER_INSTALL`].
+/// Test: `not_found_names_the_install_command`; trusty-markdown
+/// `tests/cli.rs` (no_worker_anywhere_names_the_install_command)
+fn not_found(file: &str, dirs: &[PathBuf]) -> String {
     let looked: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
-    Err(format!(
-        "`{file}` not found beside the executable or on PATH (looked in {}); set convert.worker or {WORKER_ENV}",
+    format!(
+        "`{file}` not found beside the executable or on PATH (looked in {}); install it with `{WORKER_INSTALL}`, or set convert.worker or {WORKER_ENV}",
         looked.join(", ")
-    ))
+    )
 }
 
 /// What a caller does when no worker can serve a document (#12470): the
@@ -137,6 +159,7 @@ pub fn probe(config: &ConvertConfig) -> Result<PathBuf> {
         &program,
         Duration::from_millis(config.start_timeout_ms),
         config.max_output_bytes,
+        OutputKind::Plain,
     )?;
     Ok(program)
 }
@@ -151,6 +174,7 @@ pub struct WorkerConverter {
     pool: Mutex<Pool>,
     freed: Condvar,
     next_id: AtomicU64,
+    output: OutputKind,
 }
 
 #[derive(Default)]
@@ -173,12 +197,25 @@ impl WorkerConverter {
     /// missing worker is not an error here: each file then gets a
     /// `worker_missing` record, so text files in the batch still work.
     pub fn new(config: &ConvertConfig) -> Self {
+        Self::with_output(config, OutputKind::Plain)
+    }
+
+    /// Why (#13950): `trusty-markdown` reuses this pool and its limits for
+    /// Markdown; the summarizer keeps [`WorkerConverter::new`] (plain).
+    /// What: [`WorkerConverter::new`] whose requests ask for `output`. A
+    /// worker whose hello does not list `output` is refused at start (#13965),
+    /// and one that answers another kind fails the file; either way it is a
+    /// protocol error, so plain text is never passed off as Markdown.
+    /// Test: `workers/summarizer-convert/tests/markdown.rs`,
+    /// `tests/worker_protocol.rs`
+    pub fn with_output(config: &ConvertConfig, output: OutputKind) -> Self {
         WorkerConverter {
             program: locate_worker(config.worker.as_deref()),
             limits: config.clone(),
             pool: Mutex::new(Pool::default()),
             freed: Condvar::new(),
             next_id: AtomicU64::new(0),
+            output,
         }
     }
 
@@ -215,6 +252,7 @@ impl WorkerConverter {
                     program,
                     Duration::from_millis(self.limits.start_timeout_ms),
                     self.limits.max_output_bytes,
+                    self.output,
                 );
                 if started.is_err() {
                     self.release(None);
@@ -239,7 +277,10 @@ impl WorkerConverter {
 
 impl Converter for WorkerConverter {
     fn name(&self) -> &str {
-        HOST_CONVERTER_NAME
+        match self.output {
+            OutputKind::Plain => HOST_CONVERTER_NAME,
+            OutputKind::Markdown => HOST_MARKDOWN_CONVERTER_NAME,
+        }
     }
 
     fn caches_text(&self) -> bool {
@@ -252,6 +293,7 @@ impl Converter for WorkerConverter {
             id: self.next_id.fetch_add(1, Ordering::Relaxed),
             format: input.format.to_string(),
             len: input.bytes.len() as u64,
+            output: self.output,
         };
         let outcome = process.request(&request, input.bytes, self.timeout());
         let healthy = !matches!(outcome, Err(Error::Worker { .. }));
@@ -264,7 +306,7 @@ impl Converter for WorkerConverter {
         let text = strip_style_labels(&outcome?);
         if text.trim().is_empty() {
             return Err(Error::NoText {
-                converter: HOST_CONVERTER_NAME.into(),
+                converter: self.name().into(),
             });
         }
         Ok(text)
@@ -321,8 +363,14 @@ struct Process {
 }
 
 impl Process {
-    /// Starts the worker and checks its hello line.
-    fn start(program: &Path, timeout: Duration, max_line: u64) -> Result<Process> {
+    /// Starts the worker and checks its hello line: this build and protocol,
+    /// and (#13965) `want` among the outputs it serves.
+    fn start(
+        program: &Path,
+        timeout: Duration,
+        max_line: u64,
+        want: OutputKind,
+    ) -> Result<Process> {
         let fail = |failure, message: String| Error::Worker { failure, message };
         let mut child = Command::new(program)
             .stdin(Stdio::piped())
@@ -388,10 +436,19 @@ impl Process {
                 return Err(e);
             }
         };
-        match serde_json::from_slice::<Hello>(&hello) {
-            Ok(h) if h == Hello::current() => Ok(process),
+        let refusal = match serde_json::from_slice::<Hello>(&hello) {
+            Ok(h) if h.same_build() && h.serves(want) => return Ok(process),
+            // #13965: a 0.2.2 worker would answer a Markdown request with
+            // plain text; refuse it before any document is sent.
+            Ok(h) if h.same_build() => format!(
+                "{} reports converter `{}` protocol {} serving {:?}, not the {want:?} output asked for; \
+                 a worker older than this host (trusty-summarizer 0.2.2 or earlier) serves plain text only",
+                program.display(),
+                h.converter,
+                h.protocol,
+                h.outputs
+            ),
             other => {
-                process.kill();
                 let got = match other {
                     Ok(h) => format!(
                         "converter `{}` protocol {} ({})",
@@ -401,15 +458,14 @@ impl Process {
                     ),
                     Err(e) => format!("an unreadable hello ({e})"),
                 };
-                Err(fail(
-                    WorkerFailure::Protocol,
-                    format!(
-                        "{} reports {got}; this host is the {BUILD_NAME} and expects converter `{CONVERTER_NAME}`",
-                        program.display()
-                    ),
-                ))
+                format!(
+                    "{} reports {got}; this host is the {BUILD_NAME} and expects converter `{CONVERTER_NAME}`",
+                    program.display()
+                )
             }
-        }
+        };
+        process.kill();
+        Err(fail(WorkerFailure::Protocol, refusal))
     }
 
     /// Sends one document and waits for its answer.
@@ -469,9 +525,20 @@ impl Process {
                 ),
             });
         }
-        match response {
-            Response::Ok { text, .. } => Ok(text),
-            Response::Error { kind, message, .. } => Err(Error::Conversion {
+        match (response, req.output) {
+            (Response::Ok { text, .. }, OutputKind::Plain)
+            | (Response::Markdown { text, .. }, OutputKind::Markdown) => Ok(text),
+            // #13950: a worker that predates Markdown answers `ok`. #13965:
+            // the hello check refuses one that says so; this catches one that
+            // lists Markdown and still answers plain.
+            (Response::Ok { .. } | Response::Markdown { .. }, want) => Err(Error::Worker {
+                failure: WorkerFailure::Protocol,
+                message: format!(
+                    "the worker did not answer the {want:?} output asked for; \
+                     a worker older than this host answers every request as plain text"
+                ),
+            }),
+            (Response::Error { kind, message, .. }, _) => Err(Error::Conversion {
                 converter: CONVERTER_NAME.into(),
                 message: format!("{kind}: {message}"),
             }),
@@ -583,5 +650,15 @@ mod tests {
             "Harbor Lights Survey\nBody text.\nkeep (style_name: open\n"
         );
         assert_eq!(strip_style_labels("plain\n"), "plain\n");
+    }
+
+    #[test]
+    fn not_found_names_the_install_command() {
+        let m = not_found(WORKER_BIN, &[PathBuf::from("/a"), PathBuf::from("/b")]);
+        assert!(m.contains("(looked in /a, /b)"), "{m}");
+        assert!(
+            m.contains("`cargo install --locked trusty-summarizer-convert`"),
+            "{m}"
+        );
     }
 }

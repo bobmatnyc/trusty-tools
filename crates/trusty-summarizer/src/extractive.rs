@@ -15,7 +15,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::backend::{InferenceBackend, InferenceRequest, InferenceResponse, Usage};
-use crate::embed::{Embedder, LocalEmbedder, ModelSpec, centroid, dot};
+use crate::embed::{Embedder, centroid, dot};
+#[cfg(feature = "embed")]
+use crate::embed::{LocalEmbedder, ModelSpec};
 use crate::error::{Error, Result};
 use crate::segment::{heading_text, truncate_chars};
 
@@ -79,6 +81,7 @@ impl ExtractiveBackend {
     /// The embedding backend from `[backends.extractive]`: `max_sentences`,
     /// plus `model` and `cache_dir` for the local model (shared with the
     /// `local` classifier when they match, so it loads once).
+    #[cfg(feature = "embed")]
     pub fn embedding_from_options(options: &toml::Table) -> Result<Self> {
         Self::build("extractive", options, true)
     }
@@ -106,6 +109,7 @@ impl ExtractiveBackend {
                 }
             }
         }
+        #[cfg(feature = "embed")]
         if embedding {
             let spec = ModelSpec::from_options(&format!("backends.{name}"), options)?;
             b.ranking = Ranking::Embedding(LocalEmbedder::shared(spec));

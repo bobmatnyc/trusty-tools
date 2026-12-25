@@ -317,3 +317,88 @@ async fn transport_error_display_and_debug_never_contain_the_bot_token() {
         "Debug leaked the request URL: {debug}"
     );
 }
+
+#[tokio::test]
+async fn voice_round_trip_stays_on_the_bound_bot() {
+    let server = MockServer::start().await;
+    let bot = client_for(&server).await;
+    Mock::given(method("POST"))
+        .and(path(method_path("getFile")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok":true,"result":{"file_path":"voice/file_1.oga","file_size":8}
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/file/bot{TEST_TOKEN}/voice/file_1.oga")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"OggStest".to_vec()))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(method_path("sendVoice")))
+        .and(wiremock::matchers::body_string_contains("OggStest"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok":true,"result":{"message_id":4}
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let note = bot.voice_note("test-id").await.unwrap();
+    assert_eq!(note, b"OggStest");
+    assert_eq!(
+        bot.send_voice_note(42, note).await.unwrap()["result"]["message_id"],
+        4
+    );
+}
+
+#[tokio::test]
+async fn voice_refuses_unrelated_files() {
+    let server = MockServer::start().await;
+    let bot = client_for(&server).await;
+    Mock::given(method("POST"))
+        .and(path(method_path("getFile")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok":true,"result":{"file_path":"documents/file_1.pdf"}
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    assert!(bot.voice_note("test-id").await.is_err());
+    assert!(bot
+        .send_voice_note(42, b"not sound".to_vec())
+        .await
+        .is_err());
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+}
+
+#[test]
+fn dedicated_bot_uses_explicit_token() {
+    assert!(BaseClient::dedicated_bot(TEST_TOKEN.into())
+        .unwrap()
+        .has_token());
+}
+
+#[tokio::test]
+async fn polling_conflict_preserves_status() {
+    for status in [409, 200] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path(method_path("getUpdates")))
+            .respond_with(
+                ResponseTemplate::new(status).set_body_json(serde_json::json!({
+                    "ok": false, "error_code": 409, "description": "Conflict"
+                })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = client_for(&server).await;
+        let error = client
+            .call_method("getUpdates", &serde_json::json!({}))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, TelegramError::UnexpectedStatus(409)));
+    }
+}

@@ -103,24 +103,19 @@ fn secret_shape(s: &str) -> Option<String> {
 /// The repo slug, the gh child environment and the project mark.
 type Resolved = (String, Vec<(String, String)>, String);
 
-/// The repo, the gh child environment and the project mark from the config.
-fn resolve(
+/// The environment of a gh child for `repo`: no token variable, and the repo
+/// owner's `gh_config_dir` when it is a directory.
+///
+/// Test: `shipped_gh_session_track_strips_tokens_from_gh`.
+pub(crate) fn gh_env(
     config: &Config,
-    repo_arg: Option<String>,
+    repo: &str,
     environ: &[(String, String)],
-) -> Result<Resolved, String> {
+) -> Result<Vec<(String, String)>, String> {
     let home = environ
         .iter()
         .find(|(k, _)| k == "HOME")
         .map(|(_, v)| v.as_str());
-    let repo = match repo_arg {
-        Some(r) => r,
-        None => config
-            .repos
-            .first()
-            .map(|(_, r)| r.slug.clone())
-            .ok_or_else(|| format!("no --repo given and {} has no repos entry", config.path))?,
-    };
     let (_, owners) = repo_maps(config, home).map_err(|e| e.0)?;
     let owner = repo.split('/').next().unwrap_or("").to_lowercase();
     let mut env: Vec<(String, String)> = environ
@@ -136,6 +131,24 @@ fn resolve(
         env.retain(|(k, _)| k != "GH_CONFIG_DIR");
         env.push(("GH_CONFIG_DIR".into(), dir));
     }
+    Ok(env)
+}
+
+/// The repo, the gh child environment and the project mark from the config.
+fn resolve(
+    config: &Config,
+    repo_arg: Option<String>,
+    environ: &[(String, String)],
+) -> Result<Resolved, String> {
+    let repo = match repo_arg {
+        Some(r) => r,
+        None => config
+            .repos
+            .first()
+            .map(|(_, r)| r.slug.clone())
+            .ok_or_else(|| format!("no --repo given and {} has no repos entry", config.path))?,
+    };
+    let env = gh_env(config, &repo, environ)?;
     let mark = config
         .repos
         .iter()

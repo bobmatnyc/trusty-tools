@@ -56,6 +56,8 @@ mod store_claims_tests;
 mod mcp_scope_tests;
 // #12655: MCP startup before the first model request.
 mod mcp_startup_tests;
+// #14134: a server that did not connect is retried on a later ask.
+mod mcp_retry_tests;
 // #12981: the `metro-north` read-only MCP server, exactly two tools.
 mod metro_north_scope_tests;
 mod recall_tests;
@@ -95,6 +97,10 @@ mod archive_proposal_gate_tests;
 mod archive_facts_source_tests;
 // #13772: the provider facts source, bound to account and preview.
 mod provider_facts_tests;
+// #13772: unresolved transactions, and delete, trash and send, are refused.
+mod archive_transaction_tests;
+// #13772: the `gmail_archive` review rule, its owner-facing text and its run.
+mod gmail_archive_tests;
 // #12453: `service_directory`, its health states and what it never prints.
 mod service_directory_tests;
 // #12453 M66: the shared instruction rules, once and first, in every prompt.

@@ -36,7 +36,13 @@ any ``viz``; the drafts are not stored with the turn
 #13419: a live ask sends one ``keepalive`` event ``{}`` per keepalive period
 while it runs, so a phone's connection is never quiet over 10 s; a client
 that leaves mid-ask stops the writes, and the ask still finishes and stores.
-Test: ``test_keepalive.KeepaliveTests``, ``test_keepalive.DisconnectTests``, ``test_requests.RecordTests``, ``test_requests.LiveAnswerTests``, ``test_cancel.LiveCancelTests``, ``test_threads.StreamNameTests``, ``test_threads.LiveNameTests``, ``test_name_hidden.MockTableTests``, ``test_transcript.WorkRecordTests``,
+#14098: a stream opened with ``X-TA-Progress: 1`` asks the console for its
+step stream and sends each model step as one ``inference`` event and each
+tool step as one ``tool`` event (``live_steps``), as they happen; a quiet
+period still sends a ``keepalive``. Every step still open is settled before
+the reply's events (``done``) or the failure or stop (``failed``). A stream
+without the header asks the console exactly as before.
+Test: ``test_live_steps.StreamTests``, ``test_keepalive.KeepaliveTests``, ``test_keepalive.DisconnectTests``, ``test_requests.RecordTests``, ``test_requests.LiveAnswerTests``, ``test_cancel.LiveCancelTests``, ``test_threads.StreamNameTests``, ``test_threads.LiveNameTests``, ``test_name_hidden.MockTableTests``, ``test_transcript.WorkRecordTests``,
 ``test_threads.SaveFailureTests.test_a_reply_that_cannot_be_saved_ends_in_a_failure_event``,
 ``test_write_tools.StreamOwnerTests``.
 
@@ -45,11 +51,13 @@ All custom prototype code will be ported to Tauri and Rust.
 
 from __future__ import annotations
 
+import queue
 import sys
 import threading
 import time
 from typing import Any, Callable, Optional
 
+import live_steps
 import mock_stream
 import owner_requests
 import pending_action
@@ -57,7 +65,7 @@ import thread_names
 import turn_files
 import viz
 from console_backend import BackendError, Cancelled, ConsoleBackend
-from threads import ThreadError
+from threads import ThreadError, reply_key
 
 KEEPALIVE_SECS = 5.0  # #13419 AC1: under half the 10 s longest gap a phone may see while an ask runs
 
@@ -129,11 +137,18 @@ class _Out:
             self.gone = True
 
 
-def _ask_with_keepalive(out: _Out, period: float, ask: Callable[[], Any]) -> Any:
+_END = object()  # #14098: the worker's last item on the step queue
+
+
+def _ask_with_keepalive(out: _Out, period: float, ask: Callable[[], Any],
+                        steps: Optional["queue.Queue[Any]"] = None,
+                        on_step: Callable[[Any], None] = lambda _item: None) -> Any:
     """#13419 AC1: ``ask()`` on a worker thread; one ``keepalive`` event ``{}`` per ``period`` while it runs.
 
     Answers ``ask``'s result, or raises its exception, on the calling thread.
     Returns only once the ask has ended, so the caller stores after it.
+    #14098: with ``steps``, each item the ask puts there goes to ``on_step`` on this thread, in order,
+    and a ``keepalive`` goes out only after a ``period`` with none; every write stays on this thread.
     """
     result: dict[str, Any] = {}
     finished = threading.Event()
@@ -145,10 +160,23 @@ def _ask_with_keepalive(out: _Out, period: float, ask: Callable[[], Any]) -> Any
             result["error"] = e
         finally:
             finished.set()
+            if steps is not None:
+                steps.put(_END)
 
     threading.Thread(target=run, name="ta-chat-ask", daemon=True).start()
-    while not finished.wait(period):
-        out._send_event("keepalive", {})
+    if steps is None:
+        while not finished.wait(period):
+            out._send_event("keepalive", {})
+    else:
+        while True:
+            try:
+                item = steps.get(timeout=period)
+            except queue.Empty:
+                out._send_event("keepalive", {})
+                continue
+            if item is _END:
+                break
+            on_step(item)
     if "error" in result:
         raise result["error"]
     return result["reply"]
@@ -191,26 +219,45 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
     progress = getattr(handler, "headers", {}).get("X-TA-Progress") == "1"
 
     period = getattr(handler.server, "keepalive_secs", KEEPALIVE_SECS)
+    # #14098: the console's model and tool steps, only for a stream that asked.
+    steps, live = (queue.Queue(), live_steps.LiveSteps()) if progress else (None, None)
+    step_args = {"on_activity": steps.put} if steps is not None else {}
+
+    def show(activity: Any) -> None:
+        for event, data in live.receive(activity):
+            out._send_event(event, data)
+
+    def settle(state: str) -> None:
+        for event, data in (live.settle(state) if live else ()):
+            out._send_event(event, data)
+
     try:
         # #12617: the naming request rides on the question; no second model call.
         # #12453: the window's thread id rides as thread_key, so the console keeps one ask thread per window.
         # #13525: a digest turn names its kind; an ordinary ask passes none, as before.
         kind = assistant.kind_of(turn_id)
         extra = {"kind": kind} if kind is not None else {}
+        tid = assistant.thread_of(turn_id)
+        if tid and kind is None and (ratings := assistant.threads.ratings(tid)):
+            extra["reply_feedback"] = ratings
         if progress:
             out._send_event("progress", {"state": "dispatched"})
         reply = _ask_with_keepalive(out, period, lambda: backend.ask(
             thread_names.ask_text(assistant.text_of(turn_id)), instance=assistant.id, key=turn_id,
-            thread_key=assistant.thread_of(turn_id), thread=assistant.thread_of(turn_id), **extra))
+            thread_key=assistant.thread_of(turn_id), thread=assistant.thread_of(turn_id), **extra, **step_args),
+            steps, show)
     except Cancelled:  # #12453 I7: the console connection was closed by the turn's cancel
+        settle("failed")  # #14098: a stopped turn leaves no step running
         # #12453 I7: a failed `interrupted` save is sent as a failure event, never dropped.
         _settle(out, *_try_store(assistant, turn_id, "", None, state="interrupted", **work.record()))
     except BackendError as e:
+        settle("failed")  # #14098: a failed or lost console ask leaves no step running
         _, lost = _try_store(assistant, turn_id, "", None, state="failed", error=str(e), **work.record())
         # #12453 Part F: a failed `failed` save rides on the one failure event; stderr alone hides it.
         out._send_event("failure", {"error": f"{e}; {lost}" if lost else str(e)})
     else:
         # #12617: the name line is never shown. #12453: a Pending action block is left as stored.
+        settle("done")  # #14098: the answer ends any step the console left open
         if progress:
             out._send_event("progress", {"state": "reply_received"})
         text, found, name = pending_action.process(reply)
@@ -219,7 +266,9 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
         # #12832 Dc4: the files the ask saved for this thread join the turn.
         work.files.extend(turn_files.ask_saved(handler.server.assistants_dir, assistant, assistant.thread_of(turn_id), reply.files))
         # #12453 Part F: a closing ta-request fence is recorded on the turn; the text is stored as is.
-        renamed, lost = _try_store(assistant, turn_id, text, name, viz=found, **owner_requests.finished(text),
+        renamed, lost = _try_store(assistant, turn_id, text, name, viz=found,
+                                   reply_key=reply_key(assistant.text_of(turn_id), thread_names.split_name(reply)[0]),
+                                   **owner_requests.finished(text),
                                    **work.record())  # before any reply byte
         if progress and not lost and assistant.thread_of(turn_id) is not None:
             out._send_event("progress", {"state": "saved"})

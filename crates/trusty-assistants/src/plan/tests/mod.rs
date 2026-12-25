@@ -14,6 +14,8 @@ mod cli_tests;
 mod late_reply_tests;
 // #13141: loading the agent, against a fake launchctl.
 mod load_tests;
+// #14119: a plan resumed after its slot passed.
+mod resume_tests;
 mod rule_tests;
 mod run_tests;
 mod store_tests;
