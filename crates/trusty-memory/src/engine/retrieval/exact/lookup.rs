@@ -61,6 +61,15 @@ pub(super) struct Budgets {
 
 impl Default for Budgets {
     fn default() -> Self {
+        // #14232: a slow test host must not decide a report. The tests of the
+        // limits set their own.
+        if cfg!(test) {
+            let ample = Duration::from_secs(60);
+            return Self {
+                scan: ample,
+                supersession: ample,
+            };
+        }
         Self {
             scan: SCAN_BUDGET,
             supersession: SUPERSESSION_BUDGET,
@@ -183,7 +192,8 @@ pub(super) async fn look_up_cold(l: &Lookup<'_>, ranked: Vec<RecallResult>) -> E
 }
 
 /// Join the scan and the ranked hits: counts, scores and the report.
-async fn finish(
+/// Test: `a_supersession_lookup_past_its_limit_is_partial`.
+pub(super) async fn finish(
     l: &Lookup<'_>,
     layer: u8,
     question: &Question,

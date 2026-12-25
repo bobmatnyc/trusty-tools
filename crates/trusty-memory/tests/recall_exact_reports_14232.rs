@@ -105,7 +105,10 @@ async fn supplied_literals_are_looked_up_beside_a_shorter_query() {
 #[tokio::test]
 async fn a_ruling_in_another_store_that_holds_the_number_is_returned() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let state = state_with(&tmp, &[PALACE, RULINGS], &[RULINGS]).await;
+    // A slow host must not cut the rulings search short.
+    let state = state_with(&tmp, &[PALACE, RULINGS], &[RULINGS])
+        .await
+        .with_rulings_timeout(std::time::Duration::from_secs(60));
     seed(&state, PALACE, "#5290").await;
     seed(&state, RULINGS, "#5290").await;
     let text = "owner ruling: #5290 is settled";

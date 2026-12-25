@@ -26,7 +26,7 @@ pub(super) const FAR: f32 = 0.05;
 pub(super) struct Bed {
     pub(super) handle: PalaceHandle,
     pub(super) query: String,
-    vector: Vec<f32>,
+    pub(super) vector: Vec<f32>,
     seed: u64,
     _dir: TempDir,
 }

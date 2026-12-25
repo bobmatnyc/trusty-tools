@@ -5,16 +5,19 @@ use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
-use super::lookup::{Budgets, ExactWindow, HolderFacts, Replaced, common_literals, settle};
+use super::lookup::{
+    Budgets, ExactWindow, HolderFacts, Lookup, Replaced, Similarity, common_literals, finish,
+    settle,
+};
 use super::question::Question;
 use super::recall::CheckedRecall;
 use super::report::{TextSearchReason, TextSearchReport, TextSearchState};
-use super::scan::{Holder, MatchedIn, Scan, scan_blocking};
+use super::scan::{Holder, MatchedIn, Scan, run_scan, scan_blocking};
 use super::support::{Bed, FAR, counts, ids};
 use crate::engine::decay::DecayConfig;
 use crate::engine::palace::Drawer;
 use crate::engine::retrieval::recall_log_tests::Capture;
-use crate::engine::retrieval::scope::RoomGate;
+use crate::engine::retrieval::scope::{RecallScope, RoomGate};
 use crate::engine::retrieval::superseded_edges::ResolvedEdges;
 use crate::engine::store::embedder_identity::{EmbedderIdentity, IdentityCheck};
 
@@ -143,22 +146,45 @@ async fn a_holder_without_a_vector_is_returned_and_the_state_is_ok() {
     assert!((got.hits[0].result.score - 0.45).abs() < 1e-5);
 }
 
+/// The lookup cannot finish: its read of the graph store is blocked until the
+/// answer is there. The scan reads that store too, so it runs before.
 #[tokio::test]
+#[allow(clippy::await_holding_lock)] // holding the store lock is the point
 async fn a_supersession_lookup_past_its_limit_is_partial() {
     let mut bed = Bed::new("#5290").await;
     let holder = bed.add("closes #5290", FAR).await;
     let budgets = Budgets {
-        supersession: Duration::ZERO,
+        supersession: Duration::from_millis(1),
         ..Budgets::default()
     };
-    let got = bed.run(&bed.request(), budgets).await;
-    assert_eq!(ids(&got)[0], holder);
+    let question = Question::parse(&bed.query);
+    let scope = RecallScope::All;
+    let scan = run_scan(&bed.handle, &scope, &question.literals, budgets.scan).await;
+    let lookup = Lookup {
+        handle: &bed.handle,
+        query: &bed.query,
+        literals: None,
+        scope: &scope,
+        top_k: 10,
+        deep: false,
+        replaced: Replaced::LeaveOut,
+        budgets,
+        #[cfg(feature = "server")]
+        pooled: None,
+    };
+    let known = Similarity::Of(Some(&bed.vector));
+
+    let store = bed.handle.kg.store();
+    let held = store.hold_reads_for_test();
+    let got = finish(&lookup, 2, &question, scan, known, vec![]).await;
+    drop(held);
+
+    assert_eq!(got.ranked.len(), 1);
+    assert_eq!(got.ranked[0].drawer.id, holder);
+    assert_eq!(got.report.state, TextSearchState::Partial);
     assert_eq!(
-        state(&got),
-        (
-            TextSearchState::Partial,
-            vec![TextSearchReason::SupersessionLookupTimedOut]
-        )
+        got.report.reasons,
+        [TextSearchReason::SupersessionLookupTimedOut]
     );
 }
 
