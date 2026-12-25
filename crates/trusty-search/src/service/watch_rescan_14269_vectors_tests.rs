@@ -109,7 +109,9 @@ async fn a_rescan_of_a_skip_vector_index_calls_no_embedder_and_leaves_no_stale_v
         ..Default::default()
     };
     let hits = idx.search(&query).await.expect("search");
-    assert!(hits.iter().any(|h| h.file == "c.rs"), "no keyword hit");
+    // A hit names its file by absolute path (#402).
+    let files: Vec<&str> = hits.iter().map(|h| h.file.as_str()).collect();
+    assert!(files.iter().any(|f| f.ends_with("/c.rs")), "{files:?}");
 }
 
 /// Why: the control. An index with vectors embeds a re-indexed file as before.

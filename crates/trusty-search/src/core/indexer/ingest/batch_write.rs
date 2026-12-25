@@ -52,7 +52,8 @@ impl CodeIndexer {
     /// failed redb delete fails the batch with the old ids still held.
     /// Test: `a_batch_write_after_an_unsplit_commit_leaves_only_the_windows`,
     /// `a_line_shift_through_the_batch_writer_leaves_no_old_span_id`,
-    /// `a_chunk_the_tokenizer_cannot_split_keeps_its_parent_id`.
+    /// `a_chunk_the_tokenizer_cannot_split_keeps_its_parent_id`,
+    /// `a_rescan_of_a_skip_vector_index_calls_no_embedder_and_leaves_no_stale_vector`.
     pub(super) async fn index_files_batch_inner(
         &self,
         files: &[(String, String)],
@@ -67,7 +68,13 @@ impl CodeIndexer {
         // rescan recorded fingerprints for content live never got. The
         // reindex's own batches call `commit_parsed_batch` on staging directly.
         let _live_write = self.admit_live_write()?; // #12064: seen by the carryover check
-        let parsed = self.parse_and_embed_files(files.to_vec()).await?;
+                                                    // #14269: a vector-off index never embeds, as `index_file` (#3048). The
+                                                    // commit then drops any older vector a re-committed chunk id still has.
+        let parsed = if self.skip_vector {
+            self.parse_files_only(files.to_vec()).await?
+        } else {
+            self.parse_and_embed_files(files.to_vec()).await?
+        };
         // #14269: taken after the slow embed. No other write of these files
         // lands between the hash forget, the commit and the hash save.
         let _path_locks = self

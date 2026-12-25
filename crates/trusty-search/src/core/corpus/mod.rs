@@ -60,10 +60,10 @@ mod types;
 
 // #7923: single-transaction path rewrite types used by M002/M004.
 pub(crate) use self::batch_remove_ops::SelectedRows;
+pub use self::corpus_ops::{PathRewrite, PathRewriteOutcome};
 pub(crate) use self::hash_claim::HashClaim;
 #[cfg(test)]
 pub(crate) use self::hash_claim::TEST_FAIL_HASH_SAVE;
-pub use self::corpus_ops::{PathRewrite, PathRewriteOutcome};
 pub use self::open_failure::CorpusOpenFailure;
 pub(crate) use self::open_guard::{open_refused, open_serialized};
 pub(crate) use self::reindex_stamp::read_reindexed_unix_at;
