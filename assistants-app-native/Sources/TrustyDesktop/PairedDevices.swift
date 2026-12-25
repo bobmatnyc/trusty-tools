@@ -57,7 +57,10 @@ struct PairedDevicesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("Paired Devices").font(.title2.bold())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Paired Devices").font(.title2.bold())
+                    Text(SettingScope.thisMac.label).font(.callout).foregroundStyle(Foundry.secondary)
+                }
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
             }

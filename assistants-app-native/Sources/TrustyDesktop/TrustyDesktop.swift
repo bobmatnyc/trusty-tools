@@ -12,7 +12,6 @@ struct DesktopView: View {
     @State private var dictatingThread: ThreadKey?
     @AppStorage("desktop.sidebarVisible") private var sidebarVisible = true
     @AppStorage("desktop.threadOrder") private var order = ThreadOrder.modified
-    @State private var showUsage = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let sidebarWidth: CGFloat = 265
     private let accent = Foundry.accent
@@ -65,23 +64,14 @@ struct DesktopView: View {
                 .help("Switch assistant")
             }
             ToolbarItem {
-                Button { showUsage = true } label: { Image(systemName: "dollarsign.circle") }
-                    .help("Usage costs").accessibilityLabel("Usage costs")
-            }
-            ToolbarItem {
                 Button {
                     if let id = store.activeAssistant { Task { await store.create(id) } }
                 } label: { Label("New thread", systemImage: "square.and.pencil") }
                 .help("New thread").disabled(store.creating || store.activeAssistant == nil)
             }
             ToolbarItem(placement: .primaryAction) {
-                Button(action: openSettings) {
-                    Image(systemName: "gearshape").font(.system(size: 16, weight: .medium))
-                        .frame(width: 28, height: 28).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Settings").accessibilityIdentifier("desktop.settings")
-                .help("Settings (⌘,)")
+                SettingsGear(avatar: AssistantAvatar(name: store.activeAssistant, loaded: store.loaded,
+                                                     failed: store.directoryError != nil), open: openSettings)
             }
             ToolbarItem(placement: .navigation) {
                 Button {
@@ -96,8 +86,7 @@ struct DesktopView: View {
                 .keyboardShortcut("s", modifiers: [.control, .command])
             }
         }
-        .focusedSceneValue(\.openTrustySettings, showUsage ? nil : openSettings)
-        .sheet(isPresented: $showUsage) { DesktopUsage(api: store.api) }
+        .focusedSceneValue(\.openTrustySettings, openSettings)
         .onChange(of: handsFree) { _, enabled in
             wakeOnly = enabled
             if !enabled { queuedVoice = nil; speech.stop() }
