@@ -448,7 +448,7 @@ are optimised separately from CPU and GPU tiers:
 |------------|------------|----------|----------|
 | Definition | 0.3        | 0.7      | false    |
 | Usage      | 0.5        | 0.5      | **true** |
-| Conceptual | 0.8        | 0.2      | false    |
+| Conceptual | 0.7        | 0.3      | false    |
 | BugDebt    | 0.1        | 0.9      | false    |
 | Keyword    | 0.6        | 0.4      | false    |
 | Unknown    | 0.6        | 0.4      | false    |
@@ -456,6 +456,25 @@ are optimised separately from CPU and GPU tiers:
 The classifier is a sub-ms regex over the query text. KG expansion is gated
 to `Usage` intent only — caller/callee chains are scored at 70% of the
 trigger chunk's RRF score.
+
+### Dated test reports count half
+
+For a conceptual query, at the default mode or `mode: "all"`, a dated test
+report takes a 0.5 score factor before the page is cut. A file is a test report
+when a folder on its path (below the index root) is in `test_report_dirs`, its
+file name holds a `YYYY-MM-DD` date, and its extension is `.md`, `.mdx`,
+`.rst`, `.adoc` or `.txt`. `mode: "text"` and semantic search do not apply it.
+
+```toml
+# ~/.trusty-search/config.toml — read at daemon start, applies to every index
+[search]
+test_report_dirs = ["regression-testing", "test-reports", "test-results"]  # default
+# test_report_dirs = []                                                    # off
+```
+
+Your list replaces the default. Names match whole folder names, ignoring case
+and treating `_` as `-`. An invalid entry (empty, `.`, `..`, or one with `/`,
+`\` or `*`) stops the daemon from starting.
 
 ## Opt-in index allowlist (default-deny)
 

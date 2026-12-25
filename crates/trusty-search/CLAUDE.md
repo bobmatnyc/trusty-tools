@@ -55,13 +55,19 @@ Machine-wide service (single install, one daemon per machine)
 |-------------|----------------|-------------|--------------|
 | Definition  | 0.3            | 0.7         | false        |
 | Usage       | 0.5            | 0.5         | true         |
-| Conceptual  | 0.8            | 0.2         | false        |
+| Conceptual  | 0.7            | 0.3         | false        |
 | BugDebt     | 0.1            | 0.9         | false        |
 | Keyword     | 0.6            | 0.4         | false        |
 | Unknown     | 0.6            | 0.4         | false        |
 
 `Keyword` (#9027) is a single bare word such as `authentication`. It keeps
 `Unknown`'s routing in every lane; only the reported label differs.
+
+**Dated test reports (#12809).** For a Conceptual query with effective mode
+`All`, a chunk of a test report takes a 0.5 factor before the `top_k` cut
+(`core/indexer/test_report.rs`). A test report has a folder named in
+`[search].test_report_dirs`, a `YYYY-MM-DD` date in its file name, and a prose
+extension. The archive factor does not multiply on top: the stronger one counts.
 
 ### CodeChunk
 
@@ -798,6 +804,13 @@ Hybrid search (BM25 + vector + KG expansion + RRF fusion).
     above `10000`, or a file that declares `[search]` but is not valid TOML)
     stops `trusty-search start`; the error names the key, never the value.
     `POST /search` carries both fields too.
+  - `[search].test_report_dirs` (#12809) has no per-query field. It is the list
+    of folder names whose dated prose files count half for conceptual queries,
+    for every index of the daemon, read at start. Default
+    `["regression-testing", "test-reports", "test-results"]`; a given list
+    replaces it and `[]` switches the rule off. A value that is not a list of
+    strings, or an entry that is empty, `.`, `..` or contains `/`, `\` or `*`,
+    stops `trusty-search start` in the same way.
 - **Response 200**:
   ```json
   {

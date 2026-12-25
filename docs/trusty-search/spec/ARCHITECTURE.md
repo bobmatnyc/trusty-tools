@@ -236,6 +236,7 @@ Every hybrid search runs the same five-step pipeline (`src/core/indexer/search.r
    + MMR rerank         mmr_rerank() cosine-diversity                       (src/core/mmr.rs)
    + branch boost       branch_files / branch → ×branch_boost (default 1.5) (#122)
    + docs penalty       down-rank .md/changelog on code intent             (#72/#77)
+   + test reports       Conceptual + mode All: dated report ×0.5, `[search].test_report_dirs` (#12809)
    → return CodeChunk[] with per-result match_reason ("hybrid","hybrid+kg","bm25","vector","fallback:ripgrep")
 ```
 
@@ -245,7 +246,7 @@ Every hybrid search runs the same five-step pipeline (`src/core/indexer/search.r
 |---|---|---|---|
 | Definition | 0.3 | 0.7 | false |
 | Usage | 0.5 | 0.5 | **true** |
-| Conceptual | 0.8 | 0.2 | false |
+| Conceptual | 0.7 | 0.3 | false |
 | BugDebt | 0.1 | 0.9 | false |
 | Unknown | 0.6 | 0.4 | false |
 
@@ -377,7 +378,7 @@ Single crate; three module trees (`core`, `service`, `mcp`) plus `commands`,
 | `src/config.rs`, `src/detect.rs`, `src/doctor.rs` | User config, project auto-detection, diagnostics. |
 | **`src/core/`** | Search engine internals (no I/O server code). |
 | `core/chunker/` | tree-sitter AST chunker (`mod.rs`), `classify.rs`, `inherits.rs`, `walk.rs`. |
-| `core/indexer/` | `CodeIndexer` orchestrator: `mod.rs`, `ingest.rs`, `persist.rs`, `files.rs`, `search.rs`, `docs_penalty.rs`, `archive.rs`, `migrations.rs`, `tests.rs`. |
+| `core/indexer/` | `CodeIndexer` orchestrator: `mod.rs`, `ingest.rs`, `persist.rs`, `files.rs`, `search.rs`, `docs_penalty.rs`, `test_report.rs`, `archive.rs`, `migrations.rs`, `tests.rs`. |
 | `core/search/rrf.rs` | Reciprocal Rank Fusion (k = 60). |
 | `core/search/hierarchy.rs` | `IndexHierarchy` — parent/child maps from root_path prefix containment; sub-index lane-weight boost + post-RRF dedup (#404 MVP). |
 | `core/classifier.rs` | `QueryClassifier` / `QueryIntent` + lane weights. |
