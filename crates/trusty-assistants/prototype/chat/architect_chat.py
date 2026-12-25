@@ -39,27 +39,47 @@ NO_CODE = ("Architect does not take /code or /code-status, so nothing was sent. 
 NO_APPROVALS = ("The Architect chat does not relay approvals or rejections, so nothing was sent. "
                 "Please record your decision in the Architect dashboard. To ask about a decision, write a question.")
 # See #14124: skill architect-decisions. Only a message that is nothing but a verdict matches; every other text is relayed.
-_ID = r"#?(?:[a-z]{1,8}-?)?\d{1,6}"
-_TARGET = (rf"(?:it|this|that|them|these|both|all|everything|(?:(?:the|this|that) )?(?:decision|request|proposal|plan|change)"
-           rf"(?: {_ID})?|{_ID}(?:(?:, and |, | and ){_ID})*)")
-_NOT, _WHO = r"(?:(?:not|do not|don't) )?", r"(?:(?:i|we) )?"
+# A decision id is D and two base-34 characters (no l, no o), with or without a session prefix; then plain numbered ids.
+# Atomic groups: "d12" fits both id forms, so a list of ids would otherwise be retried 2**n ways.
+_ID = r"(?>#?(?:(?:[a-z0-9]{1,16}-){0,3}d[0-9a-km-np-z]{2}|(?:[a-z]{1,8}-?)?\d{1,6})(?![\w-]))"
+_ITEM = rf"(?>(?:(?:the|this|that) )?(?:decision|request|proposal|plan|change|pr|pull request)s?(?: {_ID})?|{_ID})"
+_WORD, _AND, _IS = r"(?:it|this|that|them|these|both|all|everything)", r"(?:, and |, | and )", r"(?:'s| is| are|:| -)?"
+_NOT, _HAVE = r"(?:(?:not|do not|don't) )?", r"(?:i|we)(?:'ve| have)? "
 _VERB, _PAST = r"(?:approve|reject|deny|decline|allow)", r"(?:approved|rejected|denied|declined|allowed)"
-APPROVAL = re.compile(
+# The items after a verb stop before one that has its own verdict: "approve D12 and D13 is rejected".
+_OBJECT = rf"(?:{_ITEM}(?:{_AND}{_ITEM}(?!{_IS} {_NOT}(?:{_VERB}|{_PAST})\b))*|{_WORD})"
+_SUBJECT = rf"(?:{_ITEM}(?:{_AND}{_ITEM})*|{_WORD})"
+_JOIN = r"(?:[,.;!] (?:and |but )?| and | but )"
+VERDICT = re.compile(
     r"(?:(?:yes|yep|no|ok|okay|please)[,.!:;]? )*(?:"
-    rf"{_WHO}{_NOT}{_VERB}(?: {_TARGET})?|{_NOT}{_PAST}(?: {_TARGET})?"
-    rf"|{_TARGET}(?:'s| is| are|:| -|,)? {_NOT}(?:{_VERB}|{_PAST})"
-    rf"|(?:permission|access|approval) (?:is )?{_NOT}(?:granted|denied)(?: (?:for|to) {_TARGET})?"
-    r")(?:,? (?:please|now|thanks|thank you))?")
+    rf"(?:(?:i|we) )?{_NOT}{_VERB}(?: {_OBJECT})?|(?:{_NOT}|{_HAVE}){_PAST}(?: {_OBJECT})?"
+    rf"|(?!did (?:not )?{_VERB}\b){_SUBJECT}(?:{_IS}|,) {_NOT}(?:{_VERB}|{_PAST})"
+    rf"|(?:permission|access|approval) (?:is )?{_NOT}(?:granted|denied)(?: (?:for|to) {_OBJECT})?"
+    rf")(?:,? (?:please|now|thanks|thank you))?(?={_JOIN}|$)")
+JOIN = re.compile(_JOIN)
+
+
+def _verdicts(text):
+    """Whether ``text`` is one verdict, or several joined. Each one is matched once and never retried, so it stays linear."""
+    text = " ".join(text.casefold().replace("’", "'").split()).rstrip(".! ")
+    at = 0
+    while found := VERDICT.match(text, at):
+        if found.end() == len(text):
+            return True
+        at = JOIN.match(text, found.end()).end()
+    return False
 
 
 def is_approval(text):
-    """Whether the message is nothing but a verdict. A permission request that is no bare verdict is not.
+    """Whether the message is nothing but a verdict, or several. A permission request that is no bare verdict is not.
 
     Test: ``test_architect_chat.ArchitectTests.test_an_approval_is_refused_before_a_turn``,
+    ``test_architect_chat.ArchitectTests.test_a_verdict_on_any_decision_id_is_an_approval``,
+    ``test_architect_chat.ArchitectTests.test_the_verdict_match_is_fast_on_hostile_text``,
     ``test_architect_chat.ArchitectTests.test_a_permission_request_that_is_no_bare_verdict_is_relayed``,
     ``test_architect_chat.ArchitectTests.test_a_question_about_a_decision_is_still_relayed``.
     """
-    return bool(APPROVAL.fullmatch(" ".join(text.casefold().replace("’", "'").split()).rstrip(".! ")))
+    return _verdicts(text) or (bool(text.strip()) and all(_verdicts(line) for line in text.splitlines() if line.strip()))
 
 
 def configured(aid):

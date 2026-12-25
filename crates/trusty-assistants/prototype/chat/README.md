@@ -1176,3 +1176,8 @@ D12") is refused before anything is sent or stored, and the user is sent to
 the Architect dashboard (`architect_chat.is_approval`). Every other text is
 relayed: a question ("why was D12 rejected?"), a permission request, and a
 verdict in other words ("go ahead") or with a reason.
+A decision id is `D` and two characters out of the digits and the letters
+without `l` and `o`, in any letter case, with or without a session prefix
+(`Dzz`, `xy-D0z`); `D12`, `#12` and `PR #12` count too, and so do several
+verdicts in one message. A word of that shape reads as an id, so "Dan
+approved" is refused.
