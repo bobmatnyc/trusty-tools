@@ -37,15 +37,16 @@ grep -h "fn " src/*.rs | sort | uniq -c | sort -rn | head -10
 
 ### Phase 2: Safe Refactoring
 1. Create a git branch: `git checkout -b refactor/<feature-name>`
-2. Confirm the tests that cover the code are green before touching anything
+2. Confirm the tests of the affected packages are green before touching anything
 3. Apply one refactoring at a time; run tests after each
 4. Commit atomically with descriptive messages
 5. Maximum 200 lines changed per commit
 
 ### Phase 3: Validation
 ```bash
-# After each change, run the tests that cover the changed code
-cargo test -p <crate>   # or the scoped form of: pytest, npm test, mix test
+# After each change, run the tests of the changed package
+cargo test -p <crate> --no-fail-fast   # or the scoped form of: pytest, npm test, mix test
+# Before you hand off, run every test that the project's test ladder requires, dependents included
 
 # Verify no regressions
 git diff --stat

@@ -365,7 +365,10 @@ in the same rollup.
 behaviour against each other. Where the batch touches either one, that gate runs
 first in the remote run, before the combined CI run starts. A red result stops
 the batch: start no CI run and report to the Architect. A run that compared
-nothing is not green.
+nothing is not green. This holds for every new rollup head, also after a dropped
+member or a merge of main: run the gate on the new head before you push it. The
+comparison gate is the one exception to the rule below that a remote run repeats
+nothing from CI.
 
 One CI wait per head. Confirm every required context by
 name from `scripts/required-checks.sh` (8 on main, including "CI gate"); a
