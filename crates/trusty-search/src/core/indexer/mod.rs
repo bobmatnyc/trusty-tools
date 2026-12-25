@@ -146,6 +146,9 @@ pub(crate) use batch_remove::{BatchRemoveCounts, BatchRemoveError};
 // #8959: the failed-redb-delete fault seam for `tests::file_lifecycle_8959`.
 #[cfg(test)]
 pub(crate) use ingest::supersede::TEST_FAIL_CHUNK_DELETE;
+// #14269: the failed-batch-commit seam for `watch_rescan_14269_tests`.
+#[cfg(test)]
+pub(crate) use ingest::batch_write::TEST_FAIL_BATCH_COMMIT;
 // #9230: a real redb chunk-write failure for `service::reindex::hash_withhold_tests`.
 #[cfg(test)]
 pub(crate) use tests::incremental_stamp_9230::break_chunk_writes;
