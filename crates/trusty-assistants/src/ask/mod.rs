@@ -788,7 +788,7 @@ impl AskEngine {
                         engine_read: Some(tool.clone()),
                         calls: calls.snapshot(),
                         slack_offered,
-                        file_read: false,
+                        file: None,
                     };
                     return Ok((live_state::failed_reply(&tool), turn));
                 }
@@ -858,7 +858,7 @@ impl AskEngine {
             engine_read,
             calls,
             slack_offered,
-            file_read: attached.is_some_and(|a| a.was_read()),
+            file: attached.and_then(|a| a.read()),
         };
         Ok((answer, turn))
     }

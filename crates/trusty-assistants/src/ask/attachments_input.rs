@@ -25,13 +25,16 @@ use serde::{Deserialize, Serialize};
 use trusty_common::chat_attachments::{ImageContent, MAX_TOTAL_BYTES, decode_image};
 
 use super::lemonade::is_lemonade;
-use super::live_state::ToolCallRecord;
+use super::live_state::{FileRead, ToolCallRecord};
 use super::{AskEngine, AskError};
 use crate::untrusted::ATTACHMENT_FENCE;
 
 /// The directory inside a thread's attachment session that holds one turn's
 /// uploads while its ask runs.
 pub const UPLOADS_DIR: &str = "uploads";
+
+/// The record name of [`Attached::evidence`]; no tool has it.
+pub(super) const ATTACHED_FILES: &str = "attached_files";
 
 /// Most files one ask carries.
 pub const MAX_ATTACHMENTS_PER_ASK: usize = 5;
@@ -172,6 +175,8 @@ pub(crate) struct Attached {
     /// The text added after the question: the file list, the data rule and
     /// each text file inside [`ATTACHMENT_FENCE`].
     pub(super) block: String,
+    /// The text files alone, without the engine's own words.
+    pub(super) text: String,
     /// One note a file, in request order.
     pub(super) notes: Vec<AttachmentNote>,
     /// Set once a request carrying the content is handed to the model.
@@ -187,13 +192,21 @@ impl Attached {
         self.delivered.load(Ordering::SeqCst)
     }
 
+    /// The files the model was sent, for [`super::live_state::Turn::file`].
+    pub(super) fn read(&self) -> Option<FileRead> {
+        self.was_read().then(|| FileRead {
+            text: self.text.clone(),
+            image: !self.images.is_empty(),
+        })
+    }
+
     /// The delivered text files as one more read, for the checks that compare
     /// an answer with what its turn read; `None` when nothing was delivered.
     /// Never a tool call of the turn: no write, send or approval check sees it.
     /// Test: `super::tests::attachments_guard_tests::a_path_and_a_total_in_a_text_file_are_kept`.
     pub(super) fn evidence(&self) -> Option<ToolCallRecord> {
         self.was_read().then(|| ToolCallRecord {
-            name: "attached_files".to_string(),
+            name: ATTACHED_FILES.to_string(),
             server: super::live_state::BUILTIN_SERVER.to_string(),
             ok: true,
             text: self.block.clone(),
@@ -325,6 +338,7 @@ pub(super) fn load(
     let mut attached = Attached {
         images: Vec::new(),
         block: String::new(),
+        text: String::new(),
         notes: Vec::new(),
         delivered: AtomicBool::new(false),
         withheld: AtomicBool::new(false),
@@ -364,6 +378,8 @@ pub(super) fn load(
                 }
                 let text = std::str::from_utf8(&data)
                     .map_err(|_| refuse(&shown, "the file is not UTF-8 text"))?;
+                attached.text.push_str(text);
+                attached.text.push('\n');
                 texts.push_str("\n\n");
                 texts.push_str(&ATTACHMENT_FENCE.wrap_exact(&format!("File: {shown}\n\n{text}")));
                 "text/plain"

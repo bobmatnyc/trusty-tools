@@ -28,7 +28,7 @@ pub(super) async fn turn(
         engine_read: None,
         calls: calls.snapshot(),
         slack_offered,
-        file_read: false, // #14330: no model ran.
+        file: None, // #14330: no model ran.
     };
     Some((reply, turn))
 }

@@ -136,6 +136,7 @@ fn no_content() -> Arc<Attached> {
     Arc::new(Attached {
         images: Vec::new(),
         block: String::new(),
+        text: String::new(),
         notes: Vec::new(),
         delivered: AtomicBool::new(true),
         withheld: AtomicBool::new(false),
