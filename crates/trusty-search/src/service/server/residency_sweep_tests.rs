@@ -217,6 +217,64 @@ async fn a_cap_parked_index_status_names_the_resident_cap_and_says_retry() {
     assert!(message.contains("retry"), "must say to retry: {message}");
 }
 
+/// #14256: the park reason is set from the moment the cold entry is visible,
+/// not once the corpus has closed.
+///
+/// Why: a close can wait 3 s for the last holder of the corpus, and a status
+/// read meanwhile named the default rule.
+/// What: holds the corpus open so the park waits in its close, reads the
+/// reason at registration and the status refusal during the close, then
+/// releases the corpus.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::serial]
+async fn the_park_reason_is_named_while_the_corpus_is_still_closing() {
+    clear_env();
+    let entries = vec![entry("cold", Some(100)), entry("hot", Some(200))];
+    let _tmp = isolate_and_seed_toml(&entries);
+    unsafe { std::env::set_var("TRUSTY_MAX_RESIDENT_INDEXES", "1") };
+    let state = Arc::new(SearchAppState::new(IndexRegistry::new()));
+    for e in &entries {
+        state.registry.register(bare_handle(&e.id));
+    }
+    let corpus = tempfile::tempdir().expect("corpus dir");
+    let held = Arc::new(
+        crate::core::corpus::CorpusStore::open(&corpus.path().join("index.redb"))
+            .expect("open the corpus"),
+    );
+    let cold = IndexId::new("cold".to_string());
+    let handle = state.registry.get(&cold).expect("resident");
+    handle
+        .indexer
+        .write()
+        .await
+        .swap_corpus_store(Arc::clone(&held));
+
+    let at_entry = std::sync::Mutex::new(None);
+    let sweep = run_residency_sweep_tick_inner(&state, |id| {
+        *at_entry.lock().unwrap_or_else(|e| e.into_inner()) = state.cold_store.park_reason(id);
+    });
+    let status_read = async {
+        while state.registry.get(&cold).is_some() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        let refusal = crate::service::server::status::index_status_report(&state, "cold").await;
+        drop(held);
+        refusal
+    };
+    let both = async { tokio::join!(sweep, status_read) };
+    let finished = tokio::time::timeout(std::time::Duration::from_secs(30), both).await;
+    clear_env();
+
+    let ((), refusal) = finished.expect("the sweep must park 'cold'");
+    let (_, body) = refusal.expect_err("a parked index is refused");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(message.contains("TRUSTY_MAX_RESIDENT_INDEXES"), "{message}");
+    let at_entry = *at_entry.lock().unwrap_or_else(|e| e.into_inner());
+    assert_eq!(at_entry, Some(ColdReason::ResidentCap));
+    assert!(state.cold_store.contains(&cold), "the park succeeded");
+}
+
 /// An index with a `Running` reindex must never be cold-parked, even if it
 /// is the coldest candidate by recency — parking it would detach the
 /// registry entry the in-flight reindex task is still mutating.

@@ -69,6 +69,13 @@ async fn probe_skipped_index_waits_for_its_volume_then_loads() {
             body.0
         );
         assert_eq!(body["retryable"], true, "attempt {attempt}");
+        // #14256: the message blames the volume, not a load that is not running.
+        let message = body["message"].as_str().unwrap_or_default();
+        assert!(
+            message.contains("volume still does not answer"),
+            "{message}"
+        );
+        assert!(message.contains("Retry after"), "{message}");
         assert!(
             started.elapsed() < Duration::from_secs(3),
             "attempt {attempt}: the re-probe is bounded by the probe deadline"
