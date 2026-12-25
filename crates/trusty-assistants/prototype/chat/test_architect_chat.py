@@ -11,7 +11,9 @@ import owner_requests
 import owner_route
 import thread_names
 import server
+import turn_post
 from test_threads import ChatCase
+from workspace import WorkspaceError
 
 # See #12453: a reserved non-local origin. start() sets it on the built server, bypassing the
 # --allow-origin parser on purpose; the parser's own tests live in test_assistants.AllowOriginTests.
@@ -140,6 +142,23 @@ class ArchitectTests(ChatCase):
                     self.refused(status, body, "/code-status")
             relay.assert_not_called()
         self.assertEqual(self.listed("architect"), {})
+
+    def test_post_turn_itself_sends_every_turn_to_the_relay(self):
+        # See #14124: without check_turn in front, a coding command or an unset relay is no way to the model.
+        assistant = self.srv.assistant("architect")
+        self.srv.backend.ask.return_value = console_backend.Answer("from the model", owner=False)
+        for root in ("/test/architect", ""):
+            for text in ("/code fix a test", "/code-status key1", "hello"):
+                with self.subTest(root=root, text=text), patch.dict(os.environ, TA_ARCHITECT_ROOT=root), \
+                        patch.object(architect_chat, "relay", return_value=("from the relay", None)) as relay:
+                    try:
+                        turn = turn_post.post_turn(self.srv, assistant, {"text": text})["turn_id"]
+                    except WorkspaceError as e:
+                        self.fail(f"post_turn did not mark the turn as a relay turn: {e}")
+                    self.assertEqual(assistant.kind_of(turn), architect_chat.KIND)
+                    self.assertIn(("chunk", {"text": "from the relay"}), self.stream("architect", turn))
+                    relay.assert_called_once()
+                    self.srv.backend.ask.assert_not_called()
 
     def test_an_unconfigured_relay_refuses_and_never_asks_the_model(self):
         # See #14124: fail closed; the assistant stays in the picker.
