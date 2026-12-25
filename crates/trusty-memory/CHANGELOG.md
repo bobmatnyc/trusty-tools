@@ -6,7 +6,56 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.2.0] — 2026-12-27
+
+### Breaking
+
+- This minor release breaks the public API of 1.1.3. The project's internal numbering policy allows that (docs/reference/semver-gate.md). The changes that can affect your code are listed here (Refs #14232).
+- `HealthResponse` has two new public fields, `embedder` and `text_index`. A struct literal that names every field, or a pattern without `..`, no longer compiles.
+- `PromptLogEntry` has a new public field, `recut_previews`. A struct literal that names every field, or a pattern without `..`, no longer compiles.
+- `ErrorKind` has a new variant, `UnauditedRemoval`. An exhaustive `match` on `ErrorKind` must handle it.
+- The chat tool `recall_memories` returns an object with `results` instead of a bare list.
+
+### Added
+
+- `memory_list` takes an optional boolean `hide_retired` (default `false`). When `true`, the list leaves out every drawer a later write to its Tier C slot retired (the drawer carries a `superseded-by` marker), applies the filter before `limit`, and the reply carries `hide_retired: true`. A daemon without the argument ignores it and omits that field, so the echo tells a caller the filter ran. Without the argument the list is unchanged and still shows retired drawers, which stay stored and readable by id (Refs #13432).
+- The daemon socket serves `memory.drawer_get {palace_id, drawer_id}`, which reads one drawer by id from the palace's durable store, so a drawer past `memory_list`'s page limit is still found. It answers `{palace_id, drawer_id, found, drawer}`: `found: false` means the palace opened and holds no such drawer, for example after a forget. An unparsable id (`-32602`), an absent palace (`-32004`) and any failure to read the palace or the row are errors, never `found: false`. It is not an MCP tool, so `tools/list` is unchanged (Refs #13438).
+- Every `memory_recall` and `memory_recall_deep` hit now carries `palace_id`, the palace that holds the drawer: the searched palace for its own hits, and the rulings palace for a ruling folded in from `TRUSTY_MEMORY_RULINGS_PALACES`. The field is on every row, superseded rows and `max_bytes`-truncated responses included, and uses the same name as `memory_recall_all` rows. A hit whose source palace cannot be established is left out of the response and logged, never labelled with the searched palace (Refs #13536).
+- `memory_recall` and `memory_recall_deep` responses now carry `resolved_palace`, the canonical id of the palace searched after alias resolution. It is the `palace_id` the searched palace's own hits carry. `palace` still echoes the name the caller sent (Refs #13550).
+- `load-dynamic` feature: the binary dlopen()s ONNX Runtime from `ORT_DYLIB_PATH` instead of linking the prebuilt archive (glibc 2.38+). Release builds it as the `x86_64-linux-al2023` and `aarch64-linux-al2023` assets, which run on glibc 2.34. The default build is unchanged (#13712).
+  - The `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` release assets are unchanged: they bundle ONNX Runtime and need no `ORT_DYLIB_PATH`.
+- `engine::retrieval::exact_lookup_configured` says whether `TRUSTY_MEMORY_EXACT_LOOKUP` turns exact lookup on in this process, so a program that opens a palace itself decides as the daemon does (Refs #14232).
+- `memory.health` reports `embedder`, the model and precision that are loaded (`null` while none is), and `text_index`, whose state is `off`. Reading them loads no model. `trusty-memory doctor` has a "recall state" row with both, taken from the running daemon, and warns when an open palace has memories that could not be read (Refs #14232).
+- The memory engine can look up an exact issue number (`#5290`, `PR 5290`) or name (`fuse_bm25_into_recall`, `x86-64`) in every live memory of a palace, so the memory that holds it reaches the answer even when the vector search misses it. It is off by default. Set `TRUSTY_MEMORY_EXACT_LOOKUP=1` for the daemon, call `PalaceHandle::set_exact_lookup` for one opened palace, or set `RecallRequest::exact` for one call. The new functions `recall_with_report` and `recall_with_report_across_palaces` also say how many memories hold each term and whether anything could not be checked. With the switch off, recall is unchanged (Refs #14232).
+- With exact lookup on, `memory_recall`, `memory_recall_deep`, `memory_recall_all`, the chat and the prompt hook return the memory that holds a number or name of the question, also after demotion, the rulings, `min_score` and the size limit. Such a row carries `exact_match` and is exempt from `min_score`. A new `text_search` field gives the state (`ok`, `partial` or `failed`), the counts for each number or name, and a `note` in one sentence, so "the search found no memory that holds it" and "not every memory could be checked" are never the same answer. `memory_recall_all` that could search no palace says `failed`. A name of more than 128 bytes is not looked up, and `skipped` names it. `memory_recall` and `memory_recall_deep` take an optional `literals` list. With the switch off these answers do not change (Refs #14232).
+- The prompt hook looks up the numbers and names of the full prompt, cuts the preview of a match around it, and prints one line when it has something to say. With `TRUSTY_MEMORY_EXACT_LOOKUP` on in the hook's own environment, that line is "Memory search did not answer this turn." after a failed or late search; with it off the hook prints what it printed before (Refs #14232).
+- The hook log keeps the usual preview of a memory that was shown cut around a match, so the backfill report counts it (Refs #14232).
+
+### Fixed
+
+- A drawer removed by `memory_forget`, `memory.drawer_delete`, a library `forget`, `palace reclaim --apply`, the health probe or a dream pass now gets an audit record that names its caller (`mcp`, `http`, `hook`, `health_probe`, `maintenance` or `library`) beside the drawer id, palace, time and reason, and `trusty-memory palace deletions <palace>` lists user forgets with a `caller=` field. For these removals, nothing is removed when the record cannot be written; see the entry for #14232. Two cases are not covered. The sweep of expired memories at palace open removes first and records afterwards, so a failed record leaves a removal without one. A stored row that is missing from the palace's memory table is removed without a record, and the answer is "not found". User-forget records hold no drawer content (Refs #13235).
+- A forget whose deletion record cannot be written no longer loses the memory. For a memory in the palace's memory table, the daemon now writes the record to `maintenance_deletions.jsonl` before it removes anything, for `memory_forget`, `memory.drawer_delete`, `palace reclaim --apply`, the health probe and the dream passes; for a split memory it writes the records of all parts first. If the record cannot be written, nothing is removed and the error starts with "nothing was removed". So when the record is refused, `tm memory import --refresh` is right to say that nothing changed, and a new run after the repair works. After a timeout, a lost reply or an error that comes after the removal, it can still say that nothing changed although the old memory is gone. While the journal cannot be written, no memory can be forgotten. If a removal fails after its record was written, `palace deletions` lists a memory that still exists (Refs #14232).
+- `palace reclaim` no longer selects trusty-code turns. It chose them by their prompt text (for example "say hi"), and a user's own turn is saved in the same shape. `palace reclaim --apply` reports a `fixture_drawer` item on an older reviewed list and does not touch it (Refs #14285).
+- The drawer removal step of `palace reclaim --apply` never deletes a complete export. After an error it reads the store back, and the printed report and the trash manifest say whether the drawer is removed, still there or unknown, and where the export is. Before, an error after the removal deleted the only copy (Refs #14285).
+- The drawer removal step exports the parts of a split memory too, each to `<part id>.json` beside the export of the head, before it asks for the removal. Before, it exported the head only, and the daemon removed all parts. If a part cannot be read, nothing is removed (Refs #14285).
+- `palace reclaim` lists a palace that has drawer rows it cannot decode as unreadable. Before, it did not count such rows, so an idle palace that held nothing else was listed as empty, and `--apply` moved it to the trash (Refs #14294).
+
+### Known issues
+
+- An installation from crates.io can hang while a palace opens and its vector index is rebuilt. The cause is a deadlock in the dependency `hnsw_rs`, up to and including 0.3.5 (https://github.com/bobmatnyc/trusty-tools/issues/10682). Version 1.1.3 from crates.io is affected too. This repository builds with a patched copy, which Cargo does not use for an installation from crates.io. To avoid the hang, install from git at the release tag: `cargo install --git https://github.com/bobmatnyc/trusty-tools --tag trusty-memory-v1.2.0 --locked trusty-memory`. The limit ends when a corrected `hnsw_rs` is released and used here.
+- `trusty-memory palace reclaim` no longer removes saved turns, and an older reviewed list cannot remove them either. Saved data has no reliable mark that separates a real turn from an old test turn. Old test turns stay in the store until a safe selection exists (https://github.com/bobmatnyc/trusty-tools/issues/14293). The command still reclaims files.
+- On a large palace, the background maintenance (dream) cycle can use much CPU: it reaches its time limit, does not settle, and runs again (https://github.com/bobmatnyc/trusty-tools/issues/14290).
+- The first call right after the service starts can fail with a message that the palace is locked by another live trusty-memory instance, although only one service runs. A retry a few seconds later has worked (https://github.com/bobmatnyc/trusty-tools/issues/14308).
+- When a long memory that is stored in parts is replaced by a newer one in the same slot, only the first part is marked as replaced. The other old parts can still appear as current in recall, as in 1.1.3 (https://github.com/bobmatnyc/trusty-tools/issues/14312).
+- `trusty-memory palace reclaim --purge-trash` deletes everything in a reclaim folder older than 7 days, including exports of memories whose removal ended with an error. Do not run it while the folder's `manifest.json` lists a memory whose outcome is failed, pending or unknown.
+- `trusty-memory palace reclaim --apply` can move the `kg.redb` backup file of a palace that it lists as unreadable, if the reviewed list names that file. The backup can be the only readable copy. Take such files off the list first; a moved file can be put back from the reclaim folder until a purge (https://github.com/bobmatnyc/trusty-tools/issues/14296).
+
 ## [1.1.3] — 2026-12-07
+
+### Breaking
+
+- trusty-memory 1.1.3 ships a public-API break under the internal numbering
+  policy (docs/reference/semver-gate.md); recorded in `scripts/semver-accepted-breaks/trusty-memory-1.1.3.txt` (Refs #8699).
 
 ### Added
 
@@ -60,7 +109,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
-- A palace open can no longer hang while it rebuilds the vector index. The workspace now builds a patched `hnsw_rs` 0.3.4 that releases a lock before it updates neighbouring points, so parallel replay stays fast and cannot deadlock (#10682).
+- A palace open in a build from git can no longer hang while it rebuilds the vector index. The workspace now builds a patched `hnsw_rs` 0.3.4 that releases a lock before it updates neighbouring points, so parallel replay stays fast and cannot deadlock (#10682). An installation from crates.io does not use the patched copy and can still hang; see the known issues of 1.2.0.
 - The idle-evict sweep keeps a palace whose last open took 1 s or more, so the first call after an idle period no longer re-opens it past the client's 5 s exchange and fails with a broken pipe (#11613).
 - Every per-palace tool (`memory_remember`, `memory_note`, `memory_recall`, `memory_list`, `memory_forget`, the `kg_*` and `task_*` tools) now waits at most 3 s for a palace that is not resident, then answers `-32007` (`palace_opening`) while the open continues in the background. The handler has not run, so a refused write is safe to re-send (#11613).
 

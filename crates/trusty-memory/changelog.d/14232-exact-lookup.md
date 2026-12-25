@@ -1,3 +1,0 @@
-Added
-
-- The memory engine can look up an exact issue number (`#5290`, `PR 5290`) or name (`fuse_bm25_into_recall`, `x86-64`) in every live memory of a palace, so the memory that holds it reaches the answer even when the vector search misses it. It is off by default. Set `TRUSTY_MEMORY_EXACT_LOOKUP=1` for the daemon, call `PalaceHandle::set_exact_lookup` for one opened palace, or set `RecallRequest::exact` for one call. The new functions `recall_with_report` and `recall_with_report_across_palaces` also say how many memories hold each term and whether anything could not be checked. With the switch off, recall is unchanged (Refs #14232).
