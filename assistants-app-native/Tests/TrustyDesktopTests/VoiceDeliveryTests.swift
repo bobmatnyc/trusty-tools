@@ -320,7 +320,7 @@ private final class TurnTransport: URLProtocol, @unchecked Sendable {
         XCTAssertEqual(emptied.messages[one]?.count, 0)
     }
 
-    /// Without the `closed` check, the history read on the invalidated session can end the test process.
+    /// Without the `closed` check, the history read on the ended session reports an error.
     func testALockAfterStopReadsNoHistoryAndKeepsTheDraft() async throws {
         TurnTransport.turnStatus = 200
         TurnTransport.histories = 0

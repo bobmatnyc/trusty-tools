@@ -33,7 +33,35 @@ private final class ReachableMac: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
+/// Accepts a request and never answers it.
+private final class SilentMac: URLProtocol, @unchecked Sendable {
+    static let started = OSAllocatedUnfairLock<AsyncStream<Void>.Continuation?>(initialState: nil)
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() { Self.started.withLock { _ = $0?.yield() } }
+    override func stopLoading() {}
+}
+
 @MainActor final class OfflineUnlockTests: XCTestCase {
+    /// #14210: without the refusal, the later requests raise an exception that ends the test process.
+    func testALockEndsARunningRequestAndRefusesLaterOnes() async throws {
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        SilentMac.started.withLock { $0 = signal }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SilentMac.self]
+        let transport = SessionTransport(configuration: config)
+        let request = URLRequest(url: URL(string: "https://offline.invalid/api")!)
+        let running = Task { _ = try await transport.data(for: request) }
+        for await _ in started { break }
+        transport.invalidateAndCancel()
+        do { try await running.value; XCTFail("the running request must end") } catch {}
+        // The last running request has returned, so the session is invalidated now.
+        do { _ = try await transport.data(for: request); XCTFail("refused") }
+        catch { XCTAssertEqual((error as? URLError)?.code, .cancelled) }
+        do { _ = try await transport.bytes(for: request); XCTFail("refused") }
+        catch { XCTAssertEqual((error as? URLError)?.code, .cancelled) }
+    }
+
     func testOfflineUnlockAndReconnectUseOneLocalAuthentication() async throws {
         let invite = try PairingInvitation(URL(string: "trustypair://pair?origin=https://offline.invalid&token=abcdefghijklmnopqrstuv")!)
         var pair = try PairedMac(invitation: invite, context: LAContext())

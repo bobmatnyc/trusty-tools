@@ -111,7 +111,7 @@ final class ChatStore {
     private(set) var completedSpeechTurn: [ThreadKey: String] = [:]
     private(set) var latestCompletedTurn: [ThreadKey: String] = [:]
     let draftBox: DraftBox
-    /// #13703: a lock invalidates the session, and starting a request on it raises an exception.
+    /// #13703: a lock ends the session, and a request on it can only fail.
     @ObservationIgnored private var closed = false
     func close() { closed = true }
     var drafts: [ThreadKey: String] {

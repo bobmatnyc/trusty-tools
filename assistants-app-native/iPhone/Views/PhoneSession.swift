@@ -7,7 +7,7 @@ final class NativeSession: Sendable {
     let mobileSession: Bool
     let challenge: String
     let base: URL
-    let transport: URLSession
+    let transport: SessionTransport
 
     init(key: PhoneSigningKey, base: URL, challenge: String, mobile: Bool = false, configuration: URLSessionConfiguration = .ephemeral) {
         signer = key
@@ -17,7 +17,7 @@ final class NativeSession: Sendable {
         let config = configuration
         config.httpShouldSetCookies = false
         config.urlCredentialStorage = nil
-        transport = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+        transport = SessionTransport(configuration: config)
     }
 }
 
@@ -56,7 +56,7 @@ final class NativeSession: Sendable {
     var status: String?
     private(set) var paired: PairedMac?
     private var context: LAContext?
-    private var handshake: URLSession?
+    private var handshake: SessionTransport?
     #if targetEnvironment(simulator)
     var useSimulator = true
     #else
@@ -127,7 +127,7 @@ final class NativeSession: Sendable {
         config.urlCredentialStorage = nil
         config.httpShouldSetCookies = false
         config.timeoutIntervalForRequest = 12
-        let client = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+        let client = SessionTransport(configuration: config)
         handshake = client
         issue = nil
         defer {
