@@ -368,6 +368,7 @@ pub(crate) fn owner_part(text: &str) -> &str {
 /// `text` without the naming request and then the request-format note, as
 /// `strip_request` in `prototype/chat/thread_names.py` strips a window ask.
 /// #13309: the claim guard reads only the owner's own words.
+/// #12850: so does the choice of an engine task read.
 /// Test: `super::tests::unbacked_claim_cases_tests::a_window_ask_match_or_count_with_no_call_is_replaced`.
 pub(crate) fn owner_question(text: &str) -> &str {
     let text = owner_part(text);
