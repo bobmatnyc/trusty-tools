@@ -10,15 +10,31 @@ private final class SilentTransport: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
-/// Serves the profile, or refuses it when no name is set, and counts the signed requests.
-private final class ProfileTransport: URLProtocol, @unchecked Sendable {
+/// Serves the profile (refused while no name is set) and a directory whose default is izzie.
+/// Records each signed path. A held profile answer waits for `release`.
+private final class SettingsTransport: URLProtocol, @unchecked Sendable {
     final class Server: @unchecked Sendable {
+        static let profile = "/api/console/assistants/settings/profile"
         private let lock = NSLock()
         private var name: String?
-        private var count = 0
-        var requests: Int { lock.withLock { count } }
-        func reset(name: String?) { lock.withLock { self.name = name; count = 0 } }
-        func answer() -> String? { lock.withLock { count += 1; return name } }
+        private var held: DispatchSemaphore?
+        private var seen: [String] = []
+        var paths: [String] { lock.withLock { seen } }
+        var profileRequests: Int { paths.filter { $0 == Self.profile }.count }
+        func reset(name: String?, hold: Bool = false) {
+            lock.withLock { self.name = name; held = hold ? DispatchSemaphore(value: 0) : nil; seen = [] }
+        }
+        func release() { lock.withLock { _ = held?.signal() } }
+        func answer(_ path: String) -> String? {
+            let (name, held) = lock.withLock { seen.append(path); return (self.name, self.held) }
+            switch path {
+            case Self.profile:
+                _ = held?.wait(timeout: .now() + 5)
+                return name.map { #"{"name":"\#($0)","created_at":"2026-01-01"}"# }
+            case "/api/assistants": return #"{"default":"izzie"}"#
+            default: return nil
+            }
+        }
     }
     static let server = Server()
 
@@ -26,14 +42,14 @@ private final class ProfileTransport: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
     override func startLoading() {
-        guard let url = request.url, url.path == "/api/console/assistants/settings/profile",
-              request.value(forHTTPHeaderField: "X-TA-Signature") != nil, let name = Self.server.answer(),
+        guard let url = request.url, request.value(forHTTPHeaderField: "X-TA-Signature") != nil,
+              let body = Self.server.answer(url.path),
               let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
             return
         }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(#"{"name":"\#(name)","created_at":"2026-01-01"}"#.utf8))
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
 }
@@ -44,11 +60,20 @@ private final class ProfileTransport: URLProtocol, @unchecked Sendable {
     /// These read the sources, so they show that an entry exists once, not that a click works.
     private static let entries: [(setting: String, code: String, files: [String])] = [
         ("gear", "SettingsGear(avatar:", ["TrustyDesktop.swift"]),
+        ("gear at the upper right", "ToolbarItem(placement: .primaryAction) {\n                SettingsGear(avatar:", ["TrustyDesktop.swift"]),
+        ("New thread, its own button", "Label(\"New thread\", systemImage: \"square.and.pencil\")", ["TrustyDesktop.swift"]),
+        ("New thread creates one", "Task { await store.create(id) }", ["TrustyDesktop.swift"]),
         ("the gear is the only button", "Button(action: open)", ["SettingsGear.swift"]),
         ("avatar loads the name", "store.loadUserName()", ["TrustyDesktop.swift"]),
         ("selected assistant in the toolbar", "Text(store.activeAssistant ?? \"Choose assistant\")", ["TrustyDesktop.swift"]),
         ("gear opens settings", "open: openSettings)", ["TrustyDesktop.swift"]),
         ("⌘, opens the same place", ".focusedSceneValue(\\.openTrustySettings, openSettings)", ["TrustyDesktop.swift"]),
+        ("⌘, key", ".keyboardShortcut(\",\", modifiers: .command)", ["TrustyDesktop.swift"]),
+        ("⌘, menu command", "DesktopSettingsCommands()", ["TrustyDesktop.swift"]),
+        ("the chat gets the workspace page", "{ openSettings, _ in", ["NativeSession.swift"]),
+        ("the chat passes that page on", "DesktopView(store: store, openSettings: openSettings", ["NativeSession.swift"]),
+        ("the workspace page comes first", "chat({ page = .assets }, { page = .settings })", ["WorkspaceShell.swift"]),
+        ("sidebar with every tab", "ForEach(AssetTab.allCases) { section in", ["AssetsWorkspace.swift"]),
         ("account page", "showAccount = true", ["AssetsWorkspace.swift"]),
         ("account page, without a second Lock", "WorkspaceSettings(store: store, close: { showAccount = false })", ["AssetsWorkspace.swift"]),
         ("profile", "ProfileSettings(api:", ["WorkspaceSettings.swift"]),
@@ -97,43 +122,105 @@ private final class ProfileTransport: URLProtocol, @unchecked Sendable {
     }
 
     func testUserNameLoadsOnceAndIgnoresTheAssistant() async {
-        let session = Self.session(ProfileTransport.self)
+        let session = Self.session(SettingsTransport.self)
         defer { session.close() }
         let store = ChatStore(api: .init(session: session))
         store.assistants = ["izzie", "cto-assistant"]
         store.chooseAssistant("izzie")
-        ProfileTransport.server.reset(name: nil)
+        SettingsTransport.server.reset(name: nil)
         await store.loadUserName()
         XCTAssertEqual(store.userAvatar.label, "Account", "a refused profile")
-        ProfileTransport.server.reset(name: "River Stone")
+        SettingsTransport.server.reset(name: "River Stone")
         store.directoryError = "offline"
         await store.loadUserName()
-        XCTAssertEqual(ProfileTransport.server.requests, 0, "offline")
+        XCTAssertEqual(SettingsTransport.server.profileRequests, 0, "offline")
         store.directoryError = nil
         await store.loadUserName()
         XCTAssertEqual(store.userAvatar.initials, "RS")
         store.chooseAssistant("cto-assistant")
         await store.loadUserName()
         XCTAssertEqual(store.userAvatar.initials, "RS")
-        XCTAssertEqual(ProfileTransport.server.requests, 1)
+        XCTAssertEqual(SettingsTransport.server.profileRequests, 1)
         store.directoryError = "offline"
         XCTAssertEqual(store.userAvatar.label, "Account")
         store.directoryError = nil
         store.userName = "Ada Lark" // what the account page reports after a save
         XCTAssertEqual(store.userAvatar.initials, "AL")
-        XCTAssertEqual(ChatStore(api: .init(session: session)).userAvatar.label, "Account", "after a lock")
+    }
+
+    func testNameArrivingAfterALockNeverReachesTheNextSession() async throws {
+        let session = Self.session(SettingsTransport.self)
+        defer { session.close() }
+        SettingsTransport.server.reset(name: "River Stone", hold: true)
+        let old = ChatStore(api: .init(session: session))
+        let gate = SessionGate()
+        gate.store = old
+        let load = Task { await old.loadUserName() }
+        try await Self.wait { SettingsTransport.server.profileRequests == 1 }
+        // The gate has no session of its own here, so the transport stays open: the worst case.
+        gate.lock()
+        XCTAssertNil(gate.store)
+        gate.store = ChatStore(api: .init(session: session))
+        SettingsTransport.server.release()
+        await load.value
+        XCTAssertEqual(old.userName, "River Stone", "the answer did arrive after the lock")
+        XCTAssertEqual(gate.store?.userAvatar.label, "Account")
+
+        // Closing the session, as a lock does, ends an unanswered load without a name.
+        let closing = Self.session()
+        let store = ChatStore(api: .init(session: closing))
+        let pending = Task { await store.loadUserName() }
+        try await Task.sleep(for: .milliseconds(50))
+        closing.close()
+        await pending.value
+        XCTAssertNil(store.userName)
+    }
+
+    func testTheChatOpensTheWorkspaceNotTheAccountPage() async throws {
+        _ = NSApplication.shared
+        let session = Self.session(SettingsTransport.self)
+        defer { session.close() }
+        SettingsTransport.server.reset(name: "River Stone")
+        let store = ChatStore(api: .init(session: session))
+        // The first closure is the one the gear and ⌘, receive.
+        let shell = WorkspaceShell(store: store, lock: {}) { openSettings, _ in
+            Color.clear.onAppear(perform: openSettings)
+        }
+        try await render(shell, size: CGSize(width: 770, height: 570), name: "workspace") {
+            try await Self.wait { SettingsTransport.server.paths.contains("/api/threads") }
+        }
+        XCTAssertTrue(SettingsTransport.server.paths.contains("/api/threads"), "the workspace loads the directory")
+        XCTAssertEqual(SettingsTransport.server.profileRequests, 0, "the account page loads the profile")
+    }
+
+    func testSignInsFollowAnActiveAssistantWithoutAThread() async throws {
+        _ = NSApplication.shared
+        let session = Self.session(SettingsTransport.self)
+        defer { session.close() }
+        SettingsTransport.server.reset(name: "River Stone")
+        let store = ChatStore(api: .init(session: session))
+        store.assistants = ["izzie", "cto-assistant"]
+        store.chooseAssistant("cto-assistant")
+        XCTAssertNil(store.selection)
+        func signIns() -> [String] { SettingsTransport.server.paths.filter { $0.hasSuffix("/sign-ins") } }
+        // Tall enough to show every section, so Sign-ins loads.
+        try await render(WorkspaceSettings(store: store, close: {}), size: CGSize(width: 770, height: 1400),
+                         name: "account-sign-ins") {
+            try await Self.wait { SettingsTransport.server.paths.contains("/api/assistants") && !signIns().isEmpty }
+        }
+        XCTAssertEqual(Set(signIns()), ["/api/console/assistants/cto-assistant/sign-ins"])
     }
 
     func testAccountPageGivesTheProfileNameToTheAvatar() async throws {
         _ = NSApplication.shared
-        let session = Self.session(ProfileTransport.self)
+        let session = Self.session(SettingsTransport.self)
         defer { session.close() }
-        ProfileTransport.server.reset(name: "River Stone")
+        SettingsTransport.server.reset(name: "River Stone")
         let store = ChatStore(api: .init(session: session))
         store.userName = "Old Name"
         try await render(WorkspaceSettings(store: store, close: {}), size: CGSize(width: 770, height: 570),
                          name: "account-profile") {
-            for _ in 0..<100 where store.userName == "Old Name" { try await Task.sleep(for: .milliseconds(20)) }
+            try await Self.wait { store.userName != "Old Name" }
         }
         XCTAssertEqual(store.userAvatar.initials, "RS")
     }
@@ -172,6 +259,11 @@ private final class ProfileTransport: URLProtocol, @unchecked Sendable {
         config.protocolClasses = [transport]
         return NativeSession(port: 1, signer: .init(), challenge: "preview", process: Process(),
                              input: Pipe().fileHandleForWriting, configuration: config)
+    }
+
+    /// Returns after two seconds at most; the caller asserts the outcome.
+    private static func wait(until done: () -> Bool) async throws {
+        for _ in 0..<100 where !done() { try await Task.sleep(for: .milliseconds(20)) }
     }
 
     /// Writes `<name>.png` into the folder `TA_GEAR_PREVIEW` names, when it is set.
