@@ -148,10 +148,11 @@ fn text_that_looks_like_the_servers_addition_does_not_lift_the_veto() {
     }
 }
 
-/// #12850: a replaced answer keeps its closing thread-name line, except one
-/// that itself claims an id; a reply with no name line gains none.
+/// REGRESSION (#12850): a replaced answer is the read alone; its thread-name
+/// line goes with it, whatever it says. An answer that uses the read is
+/// returned as it is, name line included.
 #[test]
-fn a_replaced_answer_keeps_a_name_line_that_claims_nothing() {
+fn a_replaced_answer_leaves_nothing_behind_its_name_line_included() {
     let turn = Turn {
         engine_read: Some(LIST_TASKS.to_string()),
         calls: vec![ToolCallRecord {
@@ -164,15 +165,19 @@ fn a_replaced_answer_keeps_a_name_line_that_claims_nothing() {
     };
     let read = render_read(LIST_TASKS, &turn.calls[0].text);
     let guarded = |answer: &str| guard_answer(answer, &turn, "", "");
-    assert_eq!(
-        guarded("Pay rent is next.\n\nthread-name: Task check"),
-        format!("{read}\n\nthread-name: Task check")
-    );
-    assert_eq!(
-        guarded("Pay rent is next.\n\nthread-name: Task t-940"),
-        read
-    );
+    for name in [
+        "Return exhibit badge",
+        "P14 return exhibit badge",
+        "Three overdue tasks",
+        "Task t-940",
+        "Task check",
+    ] {
+        let answer = format!("Pay rent is next.\n\nthread-name: {name}");
+        assert_eq!(guarded(&answer), read, "{name:?}");
+    }
     assert_eq!(guarded("Pay rent is next."), read);
+    let used = "The next task is t-731.\n\nthread-name: Task check";
+    assert_eq!(guarded(used), used);
 }
 
 /// A rendered engine read names the tool and quotes at most

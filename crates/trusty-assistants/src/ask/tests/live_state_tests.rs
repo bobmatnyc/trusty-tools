@@ -444,26 +444,50 @@ async fn a_natural_question_from_web_chat_triggers_one_engine_read() {
 }
 
 /// REGRESSION (#12850, web chat): when the engine read replaces an answer
-/// that ignored it, the reply's closing thread-name line stays last.
+/// that ignored it, nothing of that answer is returned, its thread-name line
+/// included: the line could carry a stale title, a stale id or a wrong count
+/// into the stored thread name.
 #[cfg(unix)]
 #[tokio::test]
-async fn a_replaced_web_answer_still_names_the_thread() {
+async fn a_replaced_web_answer_leaves_no_stale_thread_name() {
+    for reply in [
+        "Return exhibit badge is next.\n\nthread-name: Return exhibit badge",
+        "P14 return exhibit badge\n\nthread-name: P14 return exhibit badge",
+        "You have three overdue tasks.\n\nthread-name: Three overdue tasks",
+    ] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = seeded(&tmp);
+        let (toml, calls) = fixture(tmp.path(), false);
+        let llm = Arc::new(Scripted::new(vec![text(reply)]));
+        let question = as_window_sends("What is on my task list now?");
+        let answer = ready(&home, &llm, &toml).await.ask(&question).await;
+        assert_eq!(call_count(&calls), 1, "one engine read: {answer:?}");
+        let answer = answer.expect("the ask answers");
+        assert!(answer.contains(FIXTURE_ID), "the read: {answer}");
+        let lower = answer.to_lowercase();
+        for stale in [STALE_TITLE, "p14", "three overdue", "thread-name:"] {
+            assert!(!lower.contains(stale), "{reply:?}: {stale:?} in: {answer}");
+        }
+    }
+}
+
+/// #12850: a web answer that uses the engine read is returned byte for byte,
+/// its closing thread-name line included, so the reply names the thread.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_web_answer_using_the_read_keeps_its_thread_name_line() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let home = seeded(&tmp);
     let (toml, calls) = fixture(tmp.path(), false);
-    let llm = Arc::new(Scripted::new(vec![text(&format!(
-        "Your list:\n\n- {STALE_TITLE}\n\nthread-name: Task list check"
-    ))]));
-    let question = as_window_sends("What is on my task list now?");
+    let reply = format!(
+        "The first open task is \"{FIXTURE_TITLE}\" with ID `{FIXTURE_ID}`.\n\n\
+         thread-name: Task list check"
+    );
+    let llm = Arc::new(Scripted::new(vec![text(&reply)]));
+    let question = as_window_sends("What is my first open task?");
     let answer = ready(&home, &llm, &toml).await.ask(&question).await;
     assert_eq!(call_count(&calls), 1, "one engine read: {answer:?}");
-    let answer = answer.expect("the ask answers");
-    assert!(answer.contains(FIXTURE_ID), "the read: {answer}");
-    assert!(!answer.contains(STALE_TITLE), "stale title: {answer}");
-    assert!(
-        answer.ends_with("\n\nthread-name: Task list check"),
-        "the name line is last: {answer}"
-    );
+    assert_eq!(answer.expect("the ask answers"), reply);
 }
 
 /// #12850: the owner's own request to reply, write or draft starts no task

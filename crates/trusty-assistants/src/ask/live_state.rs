@@ -567,8 +567,8 @@ fn json_strings(value: &Value, out: &mut String) {
 /// What: a turn with no successful [`LIVE_TOOLS`] call returns `answer`
 /// byte for byte. After an engine read ([`Turn::engine_read`]), an answer
 /// that holds none of the read's values ([`backed`], whole token) is
-/// replaced by [`render_read`], followed by the answer's closing thread-name
-/// line when that line claims nothing (#12850). Otherwise each [`claims`] span not backed by
+/// replaced by [`render_read`] alone, its closing thread-name line dropped
+/// with it (#12850). Otherwise each [`claims`] span not backed by
 /// the live results, `question` or `instructions` becomes [`UNVERIFIED`] and
 /// [`UNVERIFIED_NOTE`] is appended; with none, `answer` is returned as is.
 /// Test: `super::tests::live_state_tests::the_engine_reads_a_named_tool_before_a_model_that_never_calls_it`,
@@ -576,7 +576,7 @@ fn json_strings(value: &Value, out: &mut String) {
 /// `super::tests::live_state_tests::every_task_id_in_the_answer_comes_from_this_turns_tool_result`,
 /// `super::tests::live_state_tests::a_non_task_answer_is_left_byte_identical`,
 /// `super::tests::live_state_tests::a_fenced_code_block_is_left_untouched`,
-/// `super::tests::live_state_unit_tests::a_replaced_answer_keeps_a_name_line_that_claims_nothing`.
+/// `super::tests::live_state_unit_tests::a_replaced_answer_leaves_nothing_behind_its_name_line_included`.
 pub fn guard_answer(answer: &str, turn: &Turn, question: &str, instructions: &str) -> String {
     let given = format!("{question}\n{instructions}").to_lowercase();
     let mut evidence = given.clone();
@@ -601,12 +601,8 @@ pub fn guard_answer(answer: &str, turn: &Turn, question: &str, instructions: &st
             .any(|v| backed(v, &lower))
     {
         tracing::warn!(tool = %tool, "ask: the answer used nothing the engine read returned; read rendered");
-        let read = render_read(tool, &call.text);
-        // #12850: a web thread keeps its name, unless the line claims an id.
-        return match super::writing::split_name_line(answer) {
-            Some((_, name)) if claims(name).is_empty() => format!("{read}\n\n{name}"),
-            _ => read,
-        };
+        // #12850: the read alone; a thread-name line can repeat the stale answer.
+        return render_read(tool, &call.text);
     }
     let evidence = evidence.to_lowercase();
     let unbacked: Vec<Range<usize>> = claims(answer)
