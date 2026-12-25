@@ -558,7 +558,7 @@ persistence cost this trades away (every delegation now persists a `BackgroundAg
 default, §4.2 AC-2.1) is accepted as the right default given §1.1's failure mode; a caller with a
 genuinely short-lived, synchronous need opts out explicitly instead.
 
-**Owner: Bob. → RESOLVED 2026-07-16.**
+**Owner: owner. → RESOLVED 2026-07-16.**
 
 **Q2 — Lease TTL value and heartbeat cadence.** §5.4 proposes a 60s default riding on transport
 keep-alive. Is an explicit heartbeat call needed at all, or is "connection is still open" a
@@ -567,7 +567,7 @@ sufficient liveness signal for every transport this spec targets (HTTP/SSE, tmux
 
 **Q3 — Auth / multi-user identity for `holder_kind`.** This spec assumes `User` vs `Pm` is
 distinguishable but does not specify how (mirrors DOC-39 §7 Q3, unresolved there too). Single-
-operator assumption inherited, not re-litigated. **Owner: Bob.**
+operator assumption inherited, not re-litigated. **Owner: owner.**
 
 **Q4 — Should a PM re-attach ever auto-force? — RESOLVED.**
 *Resolution (Bob, 2026-07-16): always surface the conflict; take-over is always an explicit second
@@ -585,7 +585,7 @@ mode without reopening the interleaving hazard §5.1 exists to prevent: a PM res
 is exactly the "stray nudge mid-thought" scenario, so it gets the same explicit-take-over gate as
 every other caller, not an exemption.
 
-**Owner: Bob. → RESOLVED 2026-07-16.**
+**Owner: owner. → RESOLVED 2026-07-16.**
 
 **Q5 — Cross-crate protocol unification.** trusty-mpm and trusty-code each get their own
 implementation of §5's verbs (§6.2/§6.3) rather than a single shared daemon. Should these converge
@@ -598,7 +598,7 @@ restart, not just a PM-session pause?** §4.3 AC-3.1 currently accepts that a tr
 agent cannot survive the daemon process itself dying (only trusty-mpm's tmux-backed model can, by
 construction). Is that asymmetry acceptable, or does full parity require trusty-code to spawn
 background agents as separate OS processes? This is a substantially larger change than this spec's
-Phase 1. **Owner: engineering / Bob.**
+Phase 1. **Owner: engineering / owner.**
 
 ---
 
