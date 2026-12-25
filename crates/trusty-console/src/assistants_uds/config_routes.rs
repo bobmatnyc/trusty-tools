@@ -7,11 +7,12 @@
 //! runs one `ta settings` verb, as the plan routes run `ta plan`.
 //! What: [`router`] mounts `GET`/`PUT …/{id}/project`, `GET …/{id}/search-indexes`,
 //! `GET …/{id}/skills`, `GET …/{id}/sign-ins` and `GET`/`PATCH
-//! …/assistants/settings/profile`, all behind a gated listener and the writes
-//! behind [`require_plan_writer`]. An instance route first checks the id is
+//! …/assistants/settings/profile`, all behind a gated listener and
+//! [`require_config_access`] (#14320), the writes also behind
+//! [`require_plan_writer`]. An instance route first checks the id is
 //! listed ([`listed_instance`]). A refusal's message leads with its kind,
 //! which [`refusal_status`] maps to a status.
-//! Test: `tests/assistants_config.rs`.
+//! Test: `tests/assistants_config.rs`, `config_access_tests.rs`.
 
 use std::ffi::OsString;
 use std::sync::Arc;
@@ -31,7 +32,7 @@ use super::InstanceId;
 use super::plans::listed_instance;
 use super::plans_cli::{TaFailure, run_ta};
 use super::routes::error;
-use super::write_guard::{PlanWriteGuard, require_plan_writer};
+use super::write_guard::{PlanWriteGuard, require_config_access, require_plan_writer};
 use crate::routes::origin_guard::WriteOrigins;
 use crate::server::AppState;
 use crate::tailnet_peer::AdmittedBy;
@@ -50,14 +51,17 @@ const PROFILE_FLAGS: [(&str, &str); 5] = [
 
 /// The configuration routes, each refused on an ungated listener.
 ///
-/// What: the reads need a gated listener only; `PUT …/project` and `PATCH
-/// …/settings/profile` also carry [`require_plan_writer`]: the owner's whois
-/// login on the tailnet, the console's own `Origin` elsewhere.
+/// What: every route, reads included, carries [`require_config_access`]
+/// (#14320): the owner's whois login on the tailnet, the console's own
+/// `Origin` or its page's read header elsewhere. It is a layer over the
+/// router, so a route added here has it. `PUT …/project` and the `PATCH`es
+/// also carry [`require_plan_writer`], which takes no read header.
 /// #14063: unrouted, these paths fell through to `/api/{service}/{*path}` and
 /// the proxy answered `400 "reserved service key"` (`proxy/routes.rs`).
 /// Test: `a_write_without_the_consoles_origin_is_403_and_runs_no_ta`,
 /// `the_native_app_paths_are_not_the_proxys_reserved_key_refusal`,
-/// `settings_profile_is_never_read_as_an_instance_id`.
+/// `settings_profile_is_never_read_as_an_instance_id`,
+/// `config_access_tests::every_assistants_route_is_classified`.
 pub(crate) fn router(
     self_origins: WriteOrigins,
     owner_login: Option<Arc<str>>,
@@ -92,6 +96,8 @@ pub(crate) fn router(
             ),
         )
         .merge(super::project_routes::routes(guard.clone())) // #14069
+        // #14320: one rule over every route above.
+        .route_layer(from_fn_with_state(guard.clone(), require_config_access))
         .route_layer(from_fn(require_gated_listener))
 }
 

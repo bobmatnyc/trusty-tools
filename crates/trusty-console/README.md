@@ -190,8 +190,16 @@ question of a running instance.
 
 There is no login. The page and its `/api/console/assistants` routes are
 served only on the loopback listener and the tailnet-gated listener; the peer
-gate above is the only access control. An ask also needs the console's own
-`Origin`, which the browser sends.
+gate above is the only access control on the list, the histories and the plan
+list. An ask also needs the console's own `Origin`, which the browser sends.
+
+Every configuration route (`{id}/project`, `{id}/search-indexes`,
+`{id}/skills`, `{id}/sign-ins`, `settings/profile`, `settings/projects`) also
+applies the owner rule, to reads as to writes. On the tailnet listener the
+request must come from the configured owner's login. On loopback it needs the
+console's own `Origin`; a console page's `GET`, on which the browser sends
+none, needs the header `X-TA-Console-Read: 1` instead. That header does not
+count behind `tailscale serve` or another proxy, nor for a write.
 
 The console never starts an assistant. When no ask daemon serves an
 instance, an ask answers `503` and the page shows the hint verbatim: run

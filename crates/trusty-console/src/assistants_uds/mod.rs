@@ -50,13 +50,16 @@ pub mod scheduled;
 // #13414: the startup report on the ask-socket directory.
 pub(crate) mod socket_dir_report;
 pub mod turns;
-// #13133: the same-origin guard and the plan-write owner guard.
+// #13133, #14320: the same-origin guard and the owner guards.
 pub(crate) mod write_guard;
 
 #[cfg(all(test, unix))]
 mod ask_progress_tests;
 #[cfg(test)]
 mod ask_tests;
+// #14320: the owner rule on every configuration route.
+#[cfg(all(test, unix))]
+mod config_access_tests;
 #[cfg(all(test, unix))]
 mod gate_tests;
 #[cfg(all(test, unix))]
