@@ -1,7 +1,7 @@
 """The page's schedule confirm card (#13112 slice 4).
 
 Why: an owner turn whose answer carries one ```schedule block shows a card,
-and the plan is made only on Create, with the browser's zone, through
+and the plan is made only on Create, with the zone shown, through
 ``POST <prefix>/plans``. A thread the owner did not start (origin ``task``)
 never gets a card, so a scheduled run cannot propose another.
 What: runs the page's own script under Node against a stand-in DOM (the
@@ -82,7 +82,7 @@ global.fetch = async (url, opts) => {
   if (/chat\/turn$/.test(url)) body = { turn_id: "T1", attachments: [], thread: Object.assign({}, SAVED, { turns: undefined }) };
   if (/\/plans$/.test(url) && opts && opts.method === "POST") {
     const b = JSON.parse(opts.body), id = "p" + (STORE.length + 1);
-    posts.push({ url, body: b }); STORE.push({ id, state: "active", instruction: b.instruction, rule: b.rule });
+    posts.push({ url, body: b }); STORE.push({ id, state: "active", instruction: b.instruction, rule: b.rule, tz: b.tz });
     body = { plan: { id } }; status = 201;
   } else if (/\/plans$/.test(url)) {
     body = PLANS_DOWN ? { state: "unavailable", reason: "console plans: HTTP 503" } : { state: "ok", source: "console", plans: STORE };
@@ -171,6 +171,25 @@ class ScheduleCardPageTests(unittest.TestCase):
         self.assertEqual(got["posts"], [{"url": "/api/assistants/uat/plans",
                                          "body": {**BLOCK, "tz": got["zone"], "origin_thread": THREAD}}])
         self.assertEqual(got["after"], "Scheduled task created: p1")
+
+    # See #14325: a zone the block names is the zone shown and posted; London's clocks change on 2027-03-28.
+    def test_a_named_zone_is_shown_and_posted(self) -> None:
+        for tz, rule in (("UTC", {"kind": "weekly", "weekday": "fri", "at": "16:00"}),
+                         ("Europe/London", {"kind": "once", "at": "2027-03-27T16:00"}),
+                         ("Europe/London", {"kind": "once", "at": "2027-03-29T16:00"})):
+            block = {"instruction": "Check the build", "rule": rule, "tz": tz}
+            got = run([{"reply": answer(block)}])
+            self.assertEqual((got["history"][0]["card"], got["history"][0].get("zone")), (True, f"Times are in {tz}"))
+            self.assertEqual([p["body"] for p in got["posts"]], [{**block, "origin_thread": THREAD}])
+            again = run([{"reply": answer(block)}], plans=got["store"])
+            self.assertEqual((again["history"][0]["done"], again["posts"]), ("Already scheduled (plan p1)", []))
+
+    def test_an_unknown_zone_is_refused_and_never_replaced(self) -> None:
+        for tz in ("Mars/Base", "UTC+5"):
+            got = run([{"reply": answer({**BLOCK, "tz": tz})}])
+            self.assertEqual(got["history"][0]["card"], False)
+            self.assertIn(f'"{tz}" cannot be used, so no task was proposed', got["history"][0]["note"])
+            self.assertEqual((got["clicked"], got["posts"]), (False, []))
 
     # See #13112 fix round: a reload shows the same card again; the plan list stops a second POST.
     def test_after_a_reload_the_same_block_shows_already_scheduled_and_posts_nothing(self) -> None:

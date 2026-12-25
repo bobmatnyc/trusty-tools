@@ -822,9 +822,9 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   }
 
   // See #13112 slice 4: one ```schedule JSON block in an owner turn's final answer becomes a confirm card. Create
-  // posts {instruction, rule, title?, tz, origin_thread} to POST <prefix>/plans with the browser's zone; nothing is
+  // posts {instruction, rule, title?, tz, origin_thread} to POST <prefix>/plans with the block's zone, else the browser's (#14325); nothing is
   // made without the click, and never when GET <prefix>/plans already lists a plan in any state but deleted with the
-  // same instruction and rule (the card names its status). The rules repeat ui-assistants lib/scheduleBlock.js; change both together. Fails closed: a thread
+  // same instruction, rule and named zone (the card names its status). The rules repeat ui-assistants lib/scheduleBlock.js; change both together. Fails closed: a thread
   // whose origin is not owner or branch, a plan_ thread, or a turn naming another origin gets no card.
   const SCHED_RULES = { once: ["at"], every: ["secs"], hourly: [], daily: ["at"], weekly: ["weekday", "at"], monthly: ["day", "at"] };
   const SCHED_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -832,6 +832,13 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   const SCHED_OPEN = /^ {0,3}```[ \t]*schedule[ \t]*\r?$/, SCHED_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
   const SCHED_NOT_UNDERSTOOD = "Schedule not understood; no task was proposed.";
   const SCHED_MULTI_DAY = "Several days a week cannot be scheduled yet: a weekly task runs on one weekday. Ask for one day, or a daily task.";
+  // #14325: a zone the block names is kept or refused, never replaced by the browser's.
+  const SCHED_ZONE = /^(?:UTC|GMT|[A-Z][A-Za-z_]*(?:\/[A-Z][A-Za-z_-]*){1,2})$/;
+  const schedZoneRefused = (tz) => "The time zone \"" + tz.slice(0, 64) + "\" cannot be used, so no task was proposed. Ask again with a zone name such as UTC or America/New_York.";
+  function schedKnownZone(tz) {
+    if (!SCHED_ZONE.test(tz)) return false;
+    try { return !!new Intl.DateTimeFormat("en-US", { timeZone: tz }); } catch (e) { return false; }
+  }
   const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
   function scheduleAllowed(info, tid, turn) {
     if (!info || info.id !== tid || !["owner", "branch"].includes(info.origin) || String(tid).startsWith("plan_")) return false;
@@ -882,13 +889,19 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     try { b = JSON.parse(fences[0]); } catch (e) { return bad; }
     if (!isObj(b)) return bad;
     if (schedMultiDay(b)) return { ok: false, reason: SCHED_MULTI_DAY };
-    if (Object.keys(b).some((k) => !["instruction", "rule", "title"].includes(k))) return bad;
+    if (Object.keys(b).some((k) => !["instruction", "rule", "title", "tz"].includes(k))) return bad;
     const instruction = typeof b.instruction === "string" ? b.instruction.trim() : "", rule = schedRule(b.rule);
     if (!instruction || instruction.length > 2000 || !rule) return bad;
     const plan = { instruction, rule };
     if (ownValue(b, "title") !== undefined && b.title !== null) {
       if (typeof b.title !== "string" || b.title.length > 200 || /[\r\n]/.test(b.title)) return bad;
       if (b.title.trim()) plan.title = b.title.trim();
+    }
+    if (ownValue(b, "tz") !== undefined) {
+      const tz = typeof b.tz === "string" ? b.tz.trim() : "";
+      if (!tz) return bad;
+      if (!schedKnownZone(tz)) return { ok: false, reason: schedZoneRefused(tz) };
+      plan.tz = tz;
     }
     return { ok: true, plan };
   }
@@ -934,7 +947,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   const schedRank = (s) => (SCHED_RANK.includes(s) ? SCHED_RANK.indexOf(s) : SCHED_RANK.length);
   const findScheduled = (plans, plan) => (Array.isArray(plans) ? plans : []).filter((p) => isObj(p)
     && typeof p.state === "string" && p.state !== "deleted" && typeof p.instruction === "string"
-    && p.instruction.trim() === plan.instruction && sameRule(p.rule, plan.rule))
+    && p.instruction.trim() === plan.instruction && sameRule(p.rule, plan.rule)
+    && (plan.tz === undefined || p.tz === plan.tz)) // #14325
     .sort((a, b) => schedRank(a.state) - schedRank(b.state))[0] || null;
   // `iso` as "YYYY-MM-DD HH:MM" in zone `tz`; in UTC, marked so, when the zone is unknown.
   function schedRunTime(iso, tz) {
@@ -969,7 +983,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     schedOf.set(ev, box);
     (ev.extra || ev).append(box);
     if (!s.ok) { box.setAttribute("role", "note"); box.textContent = s.reason; return; }
-    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone, plan = s.plan;
+    const plan = s.plan, zone = plan.tz || Intl.DateTimeFormat().resolvedOptions().timeZone; // #14325: shown and posted alike
     box.setAttribute("role", "group"); box.setAttribute("aria-label", "Proposed scheduled task");
     const line = (cls, t) => { const p = el("p", cls); p.textContent = t; box.append(p); return p; };
     line("sched-label", "Proposed scheduled task" + (plan.title ? " · " + plan.title : ""));

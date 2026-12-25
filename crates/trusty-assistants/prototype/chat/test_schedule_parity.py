@@ -48,6 +48,9 @@ TEXTS = [
     fence({"instruction": INSTR, "rule": {"kind": "every", "secs": 90}}),
     fence({"instruction": INSTR, "rule": {"kind": "hourly", "at": "08:00"}}),
     fence({"instruction": INSTR, "rule": {"kind": "hourly"}, "tz": "UTC"}),
+    # #14325: known, unknown, offset, abbreviated, blank, null, non-text and over-long zones.
+    *(fence({"instruction": INSTR, "rule": {"kind": "daily", "at": "08:00"}, "tz": tz})
+      for tz in ("UTC", " Europe/London ", "Mars/Base", "+05:00", "Etc/GMT+5", "EST", "utc", "", None, 5, "Z" * 80)),
     fence({"instruction": "Check mail every weekday", "rule": {"kind": "daily", "at": "08:00"}}),
     fence('{"instruction": '),
     fence({"instruction": INSTR, "rule": {"kind": "hourly"}}) + "\n" + fence({"instruction": INSTR, "rule": {"kind": "hourly"}}),
@@ -69,7 +72,7 @@ NEGATIVE = ["Reply with the word OK", "reply only with yes", "Answer briefly; re
 WORDS = POSITIVE + NEGATIVE
 DAILY = {"kind": "daily", "at": "08:00"}
 PLANS = [{"id": "p1", "state": "active", "instruction": INSTR, "rule": {"kind": "weekly", "weekday": "fri", "at": "17:00"}},
-         {"id": "p2", "state": "paused", "instruction": INSTR, "rule": DAILY},
+         {"id": "p2", "state": "paused", "instruction": INSTR, "rule": DAILY, "tz": "UTC"},
          {"id": "p3", "state": "deleted", "instruction": INSTR, "rule": {"kind": "monthly", "day": 31, "at": "09:00"}},
          {"id": "p4", "state": "complete", "instruction": INSTR, "rule": {"kind": "every", "secs": 5400}}]
 # What each surface says for a held plan (#13112): one per state, a run time in its zone, a bad zone, no slot.
@@ -135,6 +138,22 @@ class ParserParityTests(unittest.TestCase):
         self.assertEqual([strip[t] for t in TEXTS[-7:]], ["Sure.", "", "Before.\n\n\nAfter.", "Sure.\r",
                                                          "Sure.\n    ```schedule\nkept", TEXTS[-2],
                                                          "Sure.\n\n\nthread-name: Morning mail"])
+
+    # See #14325: a zone is kept or refused by name on both sides, and a plan in another zone is no duplicate.
+    def test_a_named_zone_is_kept_or_refused_on_both_sides(self) -> None:
+        def of(tz: object) -> int:
+            return TEXTS.index(fence({"instruction": INSTR, "rule": DAILY, "tz": tz}))
+        for side in ("inline", "shared"):
+            parse = self.got[side]["parse"]
+            self.assertEqual([(parse[of(tz)]["plan"] or {}).get("tz") for tz in ("UTC", " Europe/London ")],
+                             ["UTC", "Europe/London"], side)
+            for tz in ("Mars/Base", "+05:00", "Etc/GMT+5", "EST", "utc"):
+                self.assertIn(f'"{tz}" cannot be used', parse[of(tz)]["reason"], side)
+            for tz in ("", None, 5):
+                self.assertEqual(parse[of(tz)]["reason"], "Schedule not understood; no task was proposed.", side)
+            daily = [s["plan"].get("tz") if s["plan"]["rule"] == DAILY else "other" for s in parse if s and s["ok"]]
+            held = dict(zip(daily, self.got[side]["match"]))
+            self.assertEqual((held[None], held["UTC"], held["Europe/London"]), ("p2", "p2", None), side)
 
     def test_an_array_time_is_not_understood_on_either_side(self) -> None:
         for side in ("inline", "shared"):

@@ -6,18 +6,20 @@
  * scheduled run (`origin` other than `owner` when the turn carries the field)
  * or on a plan thread (`thread_key` starting `plan_`). `parseSchedule(text)`
  * finds the ```schedule fences in an answer: `null` for none, else
- * `{ ok: true, plan }` with `plan = { instruction, rule, title? }` in the
+ * `{ ok: true, plan }` with `plan = { instruction, rule, title?, tz? }` in the
  * shape of the console's create body (`plans_cli.rs` `CreateBody`), or
  * `{ ok: false, refused, reason }` for a block that does not parse or
- * validate (`refused` is true for a multi-day request). `stripSchedule(text)`
+ * validate (`refused` is true for a multi-day request and for a zone that
+ * cannot be used; #14325). `tz` is there only when the block names a zone;
+ * without it the card uses the browser's. `stripSchedule(text)`
  * is the answer as printed, with every ```schedule fence removed (#13175).
  * `describeRule` says
  * the rule in plain words; `mentionsMessages` says whether the instruction
  * touches mail or messages to other people. `findScheduled(plans, plan)`
- * finds a plan in any state but deleted with the same instruction and an
- * equal rule (`sameRule`), so a reloaded card never makes a second plan, and
- * `scheduledStatus` says what that plan is ("Already scheduled", "Ran on
- * <time>"). The block never sets a zone.
+ * finds a plan in any state but deleted with the same instruction, an equal
+ * rule (`sameRule`) and the zone the block names, if any, so a reloaded card
+ * never makes a second plan, and `scheduledStatus` says what that plan is
+ * ("Already scheduled", "Ran on <time>").
  * Test: `src/lib/scheduleBlock.test.js`, `src/App.test.js` ("schedule card").
  */
 
@@ -54,6 +56,10 @@ export const NOT_UNDERSTOOD = 'Schedule not understood; no task was proposed.';
 
 /** What a multi-day request shows: `weekly` takes one weekday. */
 export const MULTI_DAY = 'Several days a week cannot be scheduled yet: a weekly task runs on one weekday. Ask for one day, or a daily task.';
+
+/** What a block naming an unknown zone, or a fixed offset, shows; the zone is never replaced (#14325). */
+export const zoneRefused = (tz) =>
+  `The time zone "${tz.slice(0, 64)}" cannot be used, so no task was proposed. Ask again with a zone name such as UTC or America/New_York.`;
 
 /** What a card adds when the instruction touches mail or messages. */
 export const DRAFTS_ONLY = 'Drafts only, never sends';
@@ -158,12 +164,26 @@ function checkRule(rule) {
   }
 }
 
+// See #14325: `UTC`, `GMT` or an `Area/City` name. Intl alone also takes offsets and "EST", which `ta` refuses
+// or the owner would misread; ta-chat's static/index.html repeats this rule.
+const ZONE_NAME = /^(?:UTC|GMT|[A-Z][A-Za-z_]*(?:\/[A-Z][A-Za-z_-]*){1,2})$/;
+
+/** Whether `tz` is a zone name this browser knows. */
+function knownZone(tz) {
+  if (!ZONE_NAME.test(tz)) return false;
+  try {
+    return Boolean(new Intl.DateTimeFormat('en-US', { timeZone: tz }));
+  } catch {
+    return false;
+  }
+}
+
 const notUnderstood = () => ({ ok: false, refused: false, reason: NOT_UNDERSTOOD });
 
 /**
  * The schedule an answer proposes.
  * @param {unknown} text  the final answer text of one turn
- * @returns {null | {ok: true, plan: {instruction: string, rule: object, title?: string}} | {ok: false, refused: boolean, reason: string}}
+ * @returns {null | {ok: true, plan: {instruction: string, rule: object, title?: string, tz?: string}} | {ok: false, refused: boolean, reason: string}}
  */
 export function parseSchedule(text) {
   if (typeof text !== 'string') return null;
@@ -179,7 +199,7 @@ export function parseSchedule(text) {
   }
   if (!isObject(block)) return notUnderstood();
   if (multiDay(block)) return { ok: false, refused: true, reason: MULTI_DAY };
-  if (Object.keys(block).some((k) => !['instruction', 'rule', 'title'].includes(k))) return notUnderstood();
+  if (Object.keys(block).some((k) => !['instruction', 'rule', 'title', 'tz'].includes(k))) return notUnderstood();
   const instruction = typeof block.instruction === 'string' ? block.instruction.trim() : '';
   if (instruction === '' || instruction.length > MAX_INSTRUCTION) return notUnderstood();
   const rule = checkRule(block.rule);
@@ -188,6 +208,13 @@ export function parseSchedule(text) {
   if (own(block, 'title') && block.title !== null) {
     if (typeof block.title !== 'string' || block.title.length > MAX_TITLE || /[\r\n]/.test(block.title)) return notUnderstood();
     if (block.title.trim() !== '') plan.title = block.title.trim();
+  }
+  // #14325: a zone the block names is kept or refused, never replaced by the browser's.
+  if (own(block, 'tz')) {
+    const tz = typeof block.tz === 'string' ? block.tz.trim() : '';
+    if (tz === '') return notUnderstood();
+    if (!knownZone(tz)) return { ok: false, refused: true, reason: zoneRefused(tz) };
+    plan.tz = tz;
   }
   return { ok: true, plan };
 }
@@ -286,15 +313,16 @@ const rankOf = (state) => (STATE_RANK.includes(state) ? STATE_RANK.indexOf(state
 
 /**
  * The plan in any state but deleted that already holds `plan` (same
- * instruction, equal rule), or null; an active one first, then paused,
- * complete, missed.
+ * instruction, equal rule, and the zone `plan` names, if any), or null; an
+ * active one first, then paused, complete, missed.
  * @param {unknown} plans  the plan list the console's GET route answers
  */
 export function findScheduled(plans, plan) {
   if (!Array.isArray(plans)) return null;
   const held = plans.filter(
     (p) => isObject(p) && typeof p.state === 'string' && p.state !== 'deleted' &&
-      typeof p.instruction === 'string' && p.instruction.trim() === plan.instruction && sameRule(p.rule, plan.rule),
+      typeof p.instruction === 'string' && p.instruction.trim() === plan.instruction && sameRule(p.rule, plan.rule) &&
+      (plan.tz === undefined || p.tz === plan.tz), // #14325
   );
   held.sort((a, b) => rankOf(a.state) - rankOf(b.state));
   return held[0] ?? null;
@@ -332,7 +360,7 @@ export function scheduledStatus(found) {
   }
 }
 
-/** The browser's IANA zone; the plan's zone always comes from here. */
+/** The browser's IANA zone; the plan's zone when the block names none. */
 export function browserZone() {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }

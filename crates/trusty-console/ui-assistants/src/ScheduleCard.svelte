@@ -4,15 +4,15 @@
    * confirm card; the plan exists only after the owner clicks Create, and a
    * card shown again after a reload must not make the same plan twice.
    * What: given a parsed schedule (`lib/scheduleBlock.js`), it shows the
-   * instruction verbatim, the rule in plain words, "Times are in <zone>",
-   * and "Drafts only, never sends" when the instruction touches mail or
+   * instruction verbatim, the rule in plain words, "Times are in <zone>"
+   * (the zone the block names, else the browser's; #14325), and "Drafts only, never sends" when the instruction touches mail or
    * messages. Before Create is offered it reads the instance's plan list: a
    * plan in any state but deleted with the same instruction and an equal rule
    * shows its status (`scheduledStatus`, e.g. "Already scheduled (plan <id>)"
    * or "Ran on <time> (plan <id>)") and no Create; a list that cannot be read shows
    * why and keeps Create off (fail closed). Create posts
-   * `{instruction, rule, title?, tz}` to the existing plan route, the zone
-   * from the browser, never from the block, and stays disabled while the
+   * `{instruction, rule, title?, tz}` to the existing plan route, `tz` being
+   * the zone shown, and stays disabled while the
    * POST runs; a failure shows `errorLines` inline (a 400 is the CLI's
    * message). Success names the created plan's id. Dismiss hides the card.
    * A schedule that did not parse or was refused shows its note only.
@@ -34,6 +34,7 @@
   let checkError = $state(null);
 
   const plan = $derived(schedule.ok ? schedule.plan : null);
+  const tz = $derived(plan?.tz ?? zone); // #14325: shown and posted alike
 
   onMount(async () => {
     if (!schedule.ok) return;
@@ -54,7 +55,7 @@
 
   async function create() {
     if (!plan || check !== 'ready' || creating || created) return;
-    const body = { instruction: plan.instruction, rule: plan.rule, tz: zone };
+    const body = { instruction: plan.instruction, rule: plan.rule, tz };
     if (plan.title) body.title = plan.title;
     creating = true;
     createError = null;
@@ -77,7 +78,7 @@
       <p class="sched-label text-mono text-xs text-muted">Proposed scheduled task{plan.title ? ` · ${plan.title}` : ''}</p>
       <p class="sched-instruction" data-testid="schedule-instruction">{plan.instruction}</p>
       <p class="sched-when" data-testid="schedule-when">{describeRule(plan.rule)}</p>
-      <p class="text-xs text-muted" data-testid="schedule-zone">Times are in {zone}</p>
+      <p class="text-xs text-muted" data-testid="schedule-zone">Times are in {tz}</p>
       {#if mentionsMessages(plan.instruction)}
         <p class="sched-drafts text-xs" data-testid="schedule-drafts">{DRAFTS_ONLY}</p>
       {/if}

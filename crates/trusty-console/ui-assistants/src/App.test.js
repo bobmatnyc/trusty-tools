@@ -4,7 +4,7 @@ import App from './App.svelte';
 import { BUSY_TEXT, createApi } from './lib/api.js';
 import { dayLabel, timeOfDay, toDate } from './lib/day.js';
 import { DAILY_BLOCK, fakeConsole, scheduleAnswer, turnsBody } from './lib/fake.js';
-import { MULTI_DAY, NOT_UNDERSTOOD } from './lib/scheduleBlock.js';
+import { MULTI_DAY, NOT_UNDERSTOOD, zoneRefused } from './lib/scheduleBlock.js';
 
 let target;
 let app;
@@ -308,6 +308,31 @@ describe('schedule card', () => {
     expect(creates(fake)[0].body).toEqual({ instruction: DAILY_BLOCK.instruction, rule: DAILY_BLOCK.rule, title: 'Morning mail', tz: zone });
     expect(q('schedule-created').textContent).toBe('Scheduled task created: new1');
     expect(q('schedule-create')).toBeNull();
+  });
+
+  // See #14325: the card and Create use the zone the owner named. The London dates are the days around its
+  // 2027-03-28 clock change: the zone's name is posted, never an offset, so 16:00 is 16:00 in London on both.
+  test.each([
+    ['UTC', { kind: 'weekly', weekday: 'fri', at: '16:00' }, 'Every Friday at 16:00'],
+    ['Europe/London', { kind: 'once', at: '2027-03-27T16:00' }, 'Once, on 2027-03-27 at 16:00'],
+    ['Europe/London', { kind: 'once', at: '2027-03-29T16:00' }, 'Once, on 2027-03-29 at 16:00'],
+  ])('a block naming %s shows and posts that zone (%o)', async (tz, rule, when) => {
+    const named = scheduleAnswer({ instruction: 'Check the build', rule, tz });
+    const fake = await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith({ answer: named })] })] });
+    expect(q('schedule-when')?.textContent).toBe(when);
+    expect(q('schedule-zone').textContent).toBe(`Times are in ${tz}`);
+    q('schedule-create').click();
+    await settle();
+    expect(creates(fake).map((c) => c.body)).toEqual([{ instruction: 'Check the build', rule, tz }]);
+  });
+
+  test('a block naming an unknown zone shows why, no card and no Create', async () => {
+    const named = scheduleAnswer({ ...DAILY_BLOCK, tz: 'Mars/Base' });
+    const fake = await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith({ answer: named })] })] });
+    expect(texts('schedule-note')).toEqual([zoneRefused('Mars/Base')]);
+    expect(q('schedule-card')).toBeNull();
+    expect(q('schedule-create')).toBeNull();
+    expect(creates(fake)).toHaveLength(0);
   });
 
   test('an instruction with no messages shows no drafts note', async () => {
