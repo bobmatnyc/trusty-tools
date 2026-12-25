@@ -10,9 +10,10 @@ description = "Fast, low-inference file summarizer and classifier with line-rang
 # #12262: publishable, like every other crate `tctl` installs; the prebuilt
 # archive comes from release.yml. #12470: the converter worker that links
 # Xberg lives in `workers/summarizer-convert`, its own workspace (README,
-# "Build"), and is not published but ships in the archive beside the CLI. A
-# `cargo install` of this crate yields the CLI alone, so `tctl` refuses that
-# result as an install or upgrade of trusty-summarizer.
+# "Build"), and ships in the archive beside the CLI. #13966: it is also
+# published as `trusty-summarizer-convert`. A `cargo install` of this crate
+# yields the CLI alone, so `tctl` refuses that result as an install or
+# upgrade of trusty-summarizer.
 
 [lib]
 path = "src/lib.rs"
@@ -28,7 +29,9 @@ clap.workspace = true
 # shared. No image models.
 # #12262: rustls for both the ORT download and hf-hub, so the release binary
 # needs no system libssl (native-tls linked libssl.so.3).
-fastembed = { workspace = true, features = ["ort-download-binaries-rustls-tls", "hf-hub-rustls-tls"] }
+# #13964: optional behind the default `embed` feature, so a crate that links
+# only the converter worker host (trusty-markdown) builds no ONNX Runtime.
+fastembed = { workspace = true, optional = true, features = ["ort-download-binaries-rustls-tls", "hf-hub-rustls-tls"] }
 # getuid and poll for the warm server (unix socket, owner checks).
 libc.workspace = true
 serde.workspace = true
@@ -41,16 +44,29 @@ toml = "1"
 # Blocking HTTP client for OpenAI-compatible endpoints; the same major release
 # hf-hub links. #12262: rustls (ring, webpki roots) matches fastembed's TLS
 # choice and links no OpenSSL.
-ureq = { version = "3", default-features = false, features = ["rustls"] }
+# #13964: optional behind the default `openai` feature.
+ureq = { version = "3", default-features = false, features = ["rustls"], optional = true }
 
 [features]
+# #13964: both backends are on by default, so the CLI and every default build
+# keep the `local` and `embedding` classifiers, the `extractive` summary mode
+# and the `openai` endpoints. A library consumer that needs only conversion
+# sets `default-features = false` and links neither fastembed nor ureq.
+default = ["embed", "openai"]
+# The local embedding model: `LocalEmbedder`, `EmbeddingClassifier::from_options`
+# and the `extractive`, `local` and `type = "embedding"` registry entries.
+embed = ["dep:fastembed"]
+# OpenAI-compatible HTTP endpoints: the `openai` module and its registry type.
+openai = ["dep:ureq"]
 # #13712: the AL2023 release asset (glibc 2.34). fastembed's `ort-load-dynamic`,
 # as trusty-search's `load-dynamic` selects through trusty-common, so the binary
 # dlopen()s `ORT_DYLIB_PATH` instead of linking the glibc-2.38 prebuilt ORT
 # archive. Additive: `ort/load-dynamic` sets `ort-sys/disable-linking`, whose
 # build script returns before it downloads or links that archive, so the
 # default build is unchanged. Build: `--features trusty-summarizer/load-dynamic`.
-load-dynamic = ["fastembed/ort-load-dynamic"]
+# #13964: names `embed`, because fastembed is optional and this feature only
+# selects how it loads ORT.
+load-dynamic = ["embed", "fastembed/ort-load-dynamic"]
 
 [dev-dependencies]
 tempfile.workspace = true

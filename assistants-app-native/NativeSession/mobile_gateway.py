@@ -31,6 +31,7 @@ from gateway import (
     upload_route,
     workspace_route,
 )
+import marin_speech
 # #13125: session rules live in mobile_sessions.py, shared with the prototype gateway.
 from mobile_sessions import Sessions
 
@@ -231,9 +232,11 @@ class MobileGateway(Gateway):
 
     def speak(self, body):
         if not self.server.speech_slots.acquire(blocking=False):
+            marin_speech.log_end("busy", 429)
             return self.send_error(429, "Voice playback is busy")
         try:
             if not self.may_deliver():
+                marin_speech.log_end("session_ended", 401)
                 return self.send_error(401)
             return super().speak(body)
         finally:

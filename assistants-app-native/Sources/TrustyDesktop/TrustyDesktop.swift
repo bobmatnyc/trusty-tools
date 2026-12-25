@@ -328,7 +328,8 @@ private struct Transcript: View {
     }
 
     var body: some View {
-        TranscriptScroll {
+        // #14098: a send resumes following, so the live row shows even after a scroll up.
+        TranscriptScroll(resumeOn: store.started[key]) {
             LazyVStack(alignment: .leading, spacing: 24) {
                 ForEach(messages) { message in
                     VStack(alignment: message.fromUser ? .trailing : .leading, spacing: 6) {

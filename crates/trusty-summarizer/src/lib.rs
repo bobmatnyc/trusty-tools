@@ -40,6 +40,8 @@ pub mod followup;
 pub mod labeler;
 pub mod logfile;
 pub mod open;
+// #13964: the HTTP backend is the crate's only `ureq` user.
+#[cfg(feature = "openai")]
 pub mod openai;
 pub mod output;
 pub mod pipeline;
@@ -62,9 +64,12 @@ pub use config::{
     Config, ConvertConfig, FindConfig, Label, OutlineConfig, ReadConfig, default_labels,
 };
 pub use convert::{ConvertInput, Converter, Converters, DirectReader};
-pub use embed::{Embedder, EmbeddingClassifier, LocalEmbedder, ModelSpec};
+#[cfg(feature = "embed")]
+pub use embed::LocalEmbedder;
+pub use embed::{Embedder, EmbeddingClassifier, ModelSpec};
 pub use error::{Error, Result, WorkerFailure};
 pub use labeler::LlmClassifier;
+#[cfg(feature = "openai")]
 pub use openai::OpenAiBackend;
 pub use pipeline::{BatchOptions, BatchStats, Summarizer};
 pub use record::{CacheStatus, ClassResult, FileRecord, LabelScore, SummaryRecord};

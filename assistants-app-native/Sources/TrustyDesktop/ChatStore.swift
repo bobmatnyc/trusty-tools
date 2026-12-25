@@ -428,8 +428,11 @@ final class ChatStore {
             defer { flushTask?.cancel(); flush() }
             try await api.stream(receipt) { kind, event in
                 let count = observed.timeline.count
+                let shown = (observed.live, observed.answering)
                 observed.receive(kind, event)
                 if self.activity[key] != observed.status { self.activity[key] = observed.status }
+                // #14098: a step start or end changes the live row even with no timeline line.
+                if shown != (observed.live, observed.answering) { self.turnActivity[key] = observed }
                 if count != observed.timeline.count {
                     self.turnActivity[key] = observed
                     if let i = messages[key]?.lastIndex(where: { $0.id == turn }) {

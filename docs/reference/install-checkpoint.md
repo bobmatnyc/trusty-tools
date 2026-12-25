@@ -178,9 +178,10 @@ a commit"). That is expected here
 ## 5. Restart the daemon and dependent services
 
 launchd owns the daemon (label `com.trusty.mpm`), so `tm restart` refuses.
-Use the graceful pair from
-[release-workflow.md](release-workflow.md#connection-safe-daemon-restart-issue-534).
-Do not use `kickstart -k`: it SIGKILLs the daemon and skips the session drain.
+Use the restart command from
+[release-workflow.md](release-workflow.md#launchd-domain-and-restart-sequence-verified-2026-10-05-aq-9c-release).
+Do not use `kickstart -k`: a forced restart keeps the old service settings and
+skips the session drain.
 
 ```bash
 launchctl print gui/$(id -u)/com.trusty.mpm | grep -E 'state|pid'   # launchd's pid
@@ -197,7 +198,8 @@ If a pid other than launchd's appears, an orphan holds the socket. Stop here and
 before you continue.
 
 ```bash
-launchctl bootout   gui/$(id -u) ~/Library/LaunchAgents/com.trusty.mpm.plist
+launchctl bootout gui/$(id -u)/com.trusty.mpm;
+for i in $(seq 30); do launchctl print gui/$(id -u)/com.trusty.mpm >/dev/null 2>&1 || break; sleep 1; done;
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.trusty.mpm.plist
 ```
 
