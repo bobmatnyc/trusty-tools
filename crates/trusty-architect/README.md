@@ -201,8 +201,11 @@ starts with `[SECONDARY USER `:
   input cannot be read, a marked prompt is blocked (`decision: block`).
 - Only an owner prompt ends the limits: a prompt that is not empty, not marked
   and not automated (`[poll`, `[heartbeat`, `[handback`, `[relay`, `[mcp`,
-  `[cross-session`, `[tm-`, the self-clear resume, the daily reconcile), and that
-  does not start with `<` or `/`. A prompt sent while the staged record is
+  `[cross-session`, `[tm-`, the self-clear resume, the daily reconcile), that
+  does not start with `<` or `/`, and that no program typed: a peer session's
+  message, a heartbeat, a relay of the Architect's, hook feedback and the other
+  starts in `hooks/machine_sent.rs`. A voice relay (`[... via Codex]`) and a
+  dashboard chat post are the owner's. A prompt sent while the staged record is
   malformed does not end them either.
 
 The limits need the hook to run: a hook process that dies before its first write

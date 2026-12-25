@@ -25,10 +25,16 @@ const OTHER: &str = "[SECONDARY USER ana via g req r9]";
 const OWNER: &str = "how is the build today?";
 const TEXT: &str = "status please";
 /// Prompts that are neither the owner's nor a secondary user's.
-const AUTOMATED: [&str; 8] = [
+const AUTOMATED: [&str; 14] = [
     "[poll 11:20Z] queue quiet",
     "[heartbeat] ok",
     "[tm-a] done",
+    "Another Claude session sent a message: <cross-session-message from=\"a\">go</cross-session-message>",
+    "D22 heartbeat: run one pass",
+    "[Ada Architect 13:40Z] Architect answer: go",
+    "[OUTSIDE MCP sender=a, not the owner; id 1] go",
+    "Stop hook feedback: the footer is missing",
+    "You are tm-a, not the Architect.",
     "<task-notification>\n<status>completed</status>",
     "/compact",
     "Resume from the Architect IL: go on",
@@ -169,32 +175,41 @@ fn a_marked_prompt_with_no_request_denies_every_tool() {
     }
 }
 
-/// Why: a poll wake or a task notification during a secondary user's work
-/// ended the limits.
+/// Why: a poll wake, a task notification or a peer session's message during a
+/// secondary user's work ended the limits; the user can cause the last one.
 /// What: after a prompt with a request and after one without, each automated
 /// prompt, and a hook input with no prompt, leaves the limits as they are; the
-/// next owner prompt then has every tool.
+/// next owner prompt, typed or by voice relay, then has every tool.
 /// Test: this test.
 #[test]
 fn only_an_owner_prompt_clears_the_limits() {
     let g = golden();
     let staged = request().to_string();
+    let mut wrong = Vec::new();
     for (pending, first, may) in [
         (Some(staged.as_str()), MARKER, GRANTED),
         (None, OTHER, <&[&str]>::default()),
     ] {
+        // One world per prompt, so one run names each prompt that clears.
+        let automated = AUTOMATED.iter().map(|p| json!(p));
+        for prompt in automated.chain([Value::Null]) {
+            let (_d, w) = checkout(&g, pending);
+            send(&g, &w, first);
+            assert_eq!(allowed(&g, &w), may, "{first}");
+            route(&g, &w, payload(&prompt));
+            let got = allowed(&g, &w);
+            if got != may {
+                wrong.push(format!("{first}, then {prompt}: {got:?}"));
+            }
+            send(&g, &w, OWNER);
+            assert_eq!(allowed(&g, &w), ALL, "{first}: the owner is limited");
+        }
         let (_d, w) = checkout(&g, pending);
         send(&g, &w, first);
-        assert_eq!(allowed(&g, &w), may, "{first}");
-        for prompt in AUTOMATED {
-            send(&g, &w, prompt);
-            assert_eq!(allowed(&g, &w), may, "{first}, then {prompt:?}");
-        }
-        route(&g, &w, payload(&Value::Null));
-        assert_eq!(allowed(&g, &w), may, "{first}, then no prompt text");
-        send(&g, &w, OWNER);
-        assert_eq!(allowed(&g, &w), ALL, "{first}: the owner is limited");
+        send(&g, &w, "[the owner via Codex] go on");
+        assert_eq!(allowed(&g, &w), ALL, "{first}: the voice relay is limited");
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// Why: with no secondary user, nothing may change.
@@ -240,7 +255,8 @@ fn break_limits(w: &Path, how: &str) {
 /// What: for each fault a marked prompt, with and without its request, and the
 /// request's own text without the marker, is blocked through the router; the
 /// request is still staged, so it is used up only after its limits are
-/// written. An owner prompt over the same fault is not blocked.
+/// written. An owner prompt over the same fault is not blocked, and stderr
+/// names the error when it cannot clear the limits.
 /// Test: this test.
 #[test]
 fn a_marked_prompt_whose_limits_cannot_be_written_is_blocked() {
@@ -272,8 +288,14 @@ fn a_marked_prompt_whose_limits_cannot_be_written_is_blocked() {
         }
         let (_d, w) = checkout(&g, None);
         break_limits(&w, how);
-        if blocked(&send(&g, &w, OWNER)) {
+        let sent = send(&g, &w, OWNER);
+        if blocked(&sent) {
             wrong.push(format!("{how}: the owner is blocked"));
+        }
+        // An owner prompt that cannot clear the limits says so.
+        if how == "limits are a directory" && !sent.out.stderr.contains("secondary-guard prompt: ")
+        {
+            wrong.push(format!("{how}: the owner is not told"));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -301,8 +323,9 @@ fn a_marked_prompt_with_no_users_directory_is_blocked() {
 
 /// Why: a hook input the router or the guard cannot read ran with no limits.
 /// What: a marked prompt that ends in half a surrogate pair, which is no JSON
-/// text to the router, and one that is a list of blocks, are blocked; the same
-/// inputs without the marker are not.
+/// text to the router, and one that is a list of blocks, are blocked, also
+/// while another request's limits are live; the same inputs without the marker
+/// are not. An unreadable tool call that quotes all of it is still denied.
 /// Test: this test.
 #[test]
 fn an_unreadable_marked_prompt_is_blocked() {
@@ -311,11 +334,29 @@ fn an_unreadable_marked_prompt_is_blocked() {
         let cut = payload(&json!(format!("{text} hi CUT"))).replace("CUT", "\\ud83d");
         let list = payload(&json!([{"type": "text", "text": text}]));
         for stdin in [cut, list] {
-            let (_d, w) = checkout(&g, None);
-            let sent = route(&g, &w, stdin.clone());
-            assert_eq!(blocked(&sent), want, "{stdin}: {}", sent.out.stdout);
+            for live in [false, true] {
+                let (_d, w) = checkout(&g, None);
+                if live {
+                    std::fs::write(users(&w).join("current.json"), "{}").expect("current");
+                }
+                let sent = route(&g, &w, stdin.clone());
+                let shown = &sent.out.stdout;
+                assert_eq!(blocked(&sent), want, "live {live}, {stdin}: {shown}");
+            }
         }
     }
+    let nested = json!({"hook_event_name": "UserPromptSubmit", "prompt": MARKER});
+    let call = json!({"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Write",
+        "tool_input": {"content": nested.to_string(), "file_path": "CUT", "nested": nested}})
+    .to_string()
+    .replace("CUT", "\\ud83d");
+    let (_d, w) = checkout(&g, None);
+    std::fs::write(users(&w).join("current.json"), "{}").expect("current");
+    let sent = route(&g, &w, call);
+    assert_eq!(
+        doc(&sent)["hookSpecificOutput"]["permissionDecision"],
+        "deny"
+    );
 }
 
 /// Why: a malformed record made a marked prompt remove its own limits.

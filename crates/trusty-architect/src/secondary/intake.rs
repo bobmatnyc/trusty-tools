@@ -31,7 +31,7 @@ use super::registry::load_registry;
 use super::sender;
 use super::text::neutralise;
 use super::time::Stamp;
-use crate::hooks::turn_record::owner_prompt;
+use crate::hooks::machine_sent::ends_limits;
 use crate::pyjson_load::{PyValue, loads};
 use crate::pyval::{dumps, get, py_str, type_name};
 
@@ -201,8 +201,8 @@ pub(crate) fn on_prompt(d: &Path, prompt: Option<&str>, now: Stamp) -> Result<St
     }
     // #13879: a request for another prompt stays staged.
     if !exists(&pending) || !sender::staged_for(&pending, prompt) {
-        // #13886: only the owner ends a secondary context, not a poll wake.
-        if prompt.is_some_and(owner_prompt) {
+        // #13886: only the owner ends a secondary context, not a program.
+        if prompt.is_some_and(ends_limits) {
             unlink(&current, true)?;
         }
         return Ok(String::new());
