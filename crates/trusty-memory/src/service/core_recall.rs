@@ -17,8 +17,8 @@
 //! `recall_all_never_opens_an_empty_palace` (#9141).
 
 use crate::engine::retrieval::{
-    RecallResult, recall_across_palaces_reporting, recall_deep_with_default_embedder,
-    recall_with_default_embedder, shared_embedder,
+    ExactMatch, RecallResult, RecallScope, SurfaceQuery, TextSearchReason, TextSearchReport,
+    TextSearchState, recall_window, shared_embedder,
 };
 use serde_json::{Value, json};
 
@@ -26,13 +26,33 @@ use super::core::MemoryService;
 use super::helpers::recall_entry_json;
 use super::recall_stream::{RecallAllScope, recall_all_scoped};
 use super::types::{ServiceError, ServiceResult};
-use crate::tools::recall_rank::{
-    demote_stale_snapshots, demote_stale_snapshots_across, ranking_window,
-};
+// #14232: exact matches keep their place through the demotion and the cut.
+use crate::tools::recall_exact::{AcrossSearch, cut, fuse_uncut, weigh_holders};
+use crate::tools::recall_rank::{demote_stale_snapshots, ranking_window};
 // #9421: superseded drawers rank below their replacements here too.
-use crate::tools::recall_supersede::{SupersessionLookup, supersessions_across, supersessions_for};
+use crate::tools::recall_supersede::supersessions_for;
 // #10609 (ADR-0074): these surfaces exclude superseded drawers, with no opt-in.
-use crate::tools::recall_supersede_view::{annotate_response, settle_superseded};
+use crate::tools::recall_supersede_view::settle_superseded;
+
+/// A ranked per-palace recall and what it could not check (#14232).
+///
+/// Why: a bare list cannot say that a number was not found, or that some
+/// memories could not be checked.
+#[derive(Debug, Default)]
+pub(crate) struct RankedRecall {
+    pub(crate) hits: Vec<RankedHit>,
+    /// `None` with exact lookup off.
+    pub(crate) text_search: Option<TextSearchReport>,
+    /// #10609: replaced drawers may be among the hits.
+    pub(crate) supersession_unverified: bool,
+}
+
+/// One hit, and the literals of the question it holds.
+#[derive(Debug)]
+pub(crate) struct RankedHit {
+    pub(crate) result: RecallResult,
+    pub(crate) exact_match: Vec<ExactMatch>,
+}
 
 impl MemoryService {
     /// Per-palace recall, ranked: the hits every non-MCP recall surface shows.
@@ -44,6 +64,8 @@ impl MemoryService {
     /// shallow or deep vector recall and the
     /// optional BM25 lane over a [`ranking_window`] of candidates, RRF-fuses
     /// them, demotes stale snapshots, and cuts to `top_k`.
+    /// #14232: [`Self::recall_ranked_checked`] without its report. The list
+    /// cannot carry the report, so an incomplete text search is logged.
     /// Test: `demotion_applies_on_every_recall_surface`,
     /// `chat_recall_memories_answers_palace_opening_for_a_stalled_open`.
     pub async fn recall_ranked(
@@ -53,18 +75,53 @@ impl MemoryService {
         top_k: usize,
         deep: bool,
     ) -> ServiceResult<Vec<RecallResult>> {
+        let ranked = self.recall_ranked_checked(id, query, top_k, deep).await?;
+        if let Some(report) = &ranked.text_search
+            && report.state != TextSearchState::Ok
+        {
+            tracing::warn!(
+                palace = id,
+                reasons = ?report.reasons,
+                "#14232: the text search did not check every memory"
+            );
+        }
+        Ok(ranked.hits.into_iter().map(|h| h.result).collect())
+    }
+
+    /// The ranked recall, with the text search report.
+    ///
+    /// Why/What: the chat surfaces show `text_search.note`, the same sentence
+    /// the MCP tools return.
+    /// Test: `the_chat_tool_returns_the_report_beside_the_rows`.
+    pub(crate) async fn recall_ranked_checked(
+        &self,
+        id: &str,
+        query: &str,
+        top_k: usize,
+        deep: bool,
+    ) -> ServiceResult<RankedRecall> {
         // #11255: a cold open runs off the worker, bounded by the open wait.
         let handle = crate::tools::recall_open::open_for_recall(&self.state, id)
             .await
             .map_err(|e| super::core_kg::open_failure(id, &e))?;
         // #8246: fetch past `top_k` so demotion can lift a hit over the cut.
         let window = ranking_window(top_k, None);
-        let mut results = if deep {
-            recall_deep_with_default_embedder(&handle, query, window).await
-        } else {
-            recall_with_default_embedder(&handle, query, window).await
-        }
-        .map_err(|e| ServiceError::internal(format!("recall: {e:#}")))?;
+        let everywhere = RecallScope::All;
+        let search = SurfaceQuery {
+            query,
+            literals: None,
+            scope: &everywhere,
+            window,
+            deep,
+            include_superseded: false,
+        };
+        let recalled = async {
+            let embedder = shared_embedder().await?;
+            recall_window(&handle, embedder.as_ref(), &search).await
+        };
+        let (mut results, mut exact) = recalled
+            .await
+            .map_err(|e: anyhow::Error| ServiceError::internal(format!("recall: {e:#}")))?;
         // #5036: the lexical lane, keyed on the RESOLVED palace id, never the
         // caller's slug — `open_handle` follows aliases. `fuse_bm25_into_recall`
         // only BOOSTS drawers the vector lane already returned, so it has no
@@ -73,15 +130,41 @@ impl MemoryService {
             crate::tools::bm25::bm25_search_optional(&self.state, handle.id.as_str(), query, window)
                 .await
         {
-            crate::tools::bm25::fuse_bm25_into_recall(&mut results, &hits, window);
+            fuse_uncut(&mut results, &hits, window, &exact);
         }
         // #8246: same stale-snapshot demotion as the MCP recall handlers.
-        let mut sup = supersessions_for(&handle, &results).await.edges;
+        let lookup = supersessions_for(&handle, &results).await;
+        let mut sup = lookup.edges;
+        exact.share_replacements(&mut sup);
         // #10609: a replaced fact never reaches the chat or in-process caller.
         settle_superseded(&mut results, &mut sup, false);
-        demote_stale_snapshots(&mut results, chrono::Utc::now(), &sup);
-        results.truncate(top_k);
-        Ok(results)
+        let now = chrono::Utc::now();
+        demote_stale_snapshots(&mut results, now, &sup);
+        if exact.is_on() {
+            weigh_holders(&mut exact, now, &sup);
+            cut(&mut results, &exact, None, top_k, &[]);
+        } else {
+            results.truncate(top_k);
+        }
+        let hits: Vec<RankedHit> = results
+            .into_iter()
+            .map(|result| RankedHit {
+                exact_match: exact.exact_match(result.drawer.id),
+                result,
+            })
+            .collect();
+        let shown: Vec<_> = hits.iter().map(|h| h.result.drawer.id).collect();
+        let mut text_search = exact.into_report(shown);
+        if lookup.unverified
+            && let Some(report) = &mut text_search
+        {
+            report.add_reason(TextSearchReason::SupersessionLookupFailed);
+        }
+        Ok(RankedRecall {
+            hits,
+            text_search,
+            supersession_unverified: lookup.unverified,
+        })
     }
 
     /// Per-palace recall (semantic search), optionally with deep retrieval.
@@ -138,34 +221,31 @@ impl MemoryService {
         let window = ranking_window(top_k, None);
         // #9421: per-batch edge reads, as in `memory_recall_all`. #9299: the
         // batches come from either scope; both demote the merged list below.
-        let sup = std::sync::Arc::new(parking_lot::Mutex::new(SupersessionLookup::default()));
+        let found = AcrossSearch::default();
+        let everywhere = RecallScope::All;
+        let search = SurfaceQuery {
+            query,
+            literals: None,
+            scope: &everywhere,
+            window,
+            deep,
+            include_superseded: false,
+        };
         let outcome = recall_all_scoped(&self.state, scope, "recall_all", window, |handles| {
-            let sup = sup.clone();
+            let found = found.clone();
             async move {
-                // #9299: the reporting variant names palaces whose recall failed.
                 let embedder = shared_embedder().await?;
-                let recall =
-                    recall_across_palaces_reporting(&handles, &embedder, query, window, deep)
-                        .await?;
-                let found = supersessions_across(&handles, &recall.results).await;
-                sup.lock().absorb(found);
-                Ok(recall)
+                found.batch(&handles, &embedder, &search).await
             }
         })
         .await;
         match outcome {
             Ok(outcome) => {
-                let mut results = outcome.results;
                 // #8246: same demotion as `memory_recall_all`, then the cut.
-                let lookup = std::mem::take(&mut *sup.lock());
-                let unverified = lookup.unverified;
-                let mut sup = lookup.edges;
-                // #10609: superseded drawers leave the merged list.
-                settle_superseded(&mut results, &mut sup, false);
-                demote_stale_snapshots_across(&mut results, chrono::Utc::now(), &sup);
-                results.truncate(top_k);
-                let rows: Vec<Value> = results
-                    .into_iter()
+                let ranked = found.rank(outcome.results, &outcome.coverage, false, top_k);
+                let rows: Vec<Value> = ranked
+                    .results
+                    .iter()
                     .map(|r| {
                         json!({
                             "palace_id": r.palace_id,
@@ -182,7 +262,7 @@ impl MemoryService {
                 out.insert("results".into(), json!(rows));
                 outcome.coverage.insert_into(scope, &mut out);
                 let mut out = Value::Object(out);
-                annotate_response(&mut out, &sup, unverified);
+                ranked.annotate(&mut out);
                 out
             }
             Err(e) => json!({ "error": format!("recall_across_palaces: {e:#}") }),

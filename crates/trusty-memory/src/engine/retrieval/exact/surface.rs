@@ -143,6 +143,12 @@ impl ExactContext {
             .collect()
     }
 
+    /// Whether the drawer `id` holds a literal of the question.
+    pub(crate) fn holds(&self, id: Uuid) -> bool {
+        let mut holders = self.matches.holders.iter();
+        holders.any(|h| h.result.drawer.id == id)
+    }
+
     /// The palace of a holder of a cross-palace recall.
     pub(crate) fn owner(&self, id: Uuid) -> Option<&str> {
         self.owners.get(&id).map(String::as_str)

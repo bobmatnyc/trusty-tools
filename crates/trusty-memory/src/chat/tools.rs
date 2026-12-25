@@ -15,6 +15,7 @@ use crate::engine::dream::PersistedDreamStats;
 use crate::engine::palace::{PalaceId, RoomType};
 use crate::engine::store::kg::Triple;
 use crate::kg_write::CachePolicy;
+use crate::service::core_recall::RankedHit;
 use crate::service::helpers::{collect_palace_stats, list_palaces_blocking};
 use crate::service::recall_stream::RecallAllScope;
 use crate::service::{
@@ -71,7 +72,7 @@ pub(crate) fn all_tools() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "recall_memories".into(),
-            description: "Semantic search for memories in a palace. Returns the top-k most relevant drawers ranked by similarity to the query.".into(),
+            description: "Semantic search for memories in a palace. Returns {results, text_search?}: the top-k most relevant drawers ranked by similarity to the query. A drawer that holds a number or name of the query exactly is returned with exact_match; text_search.note says how many were found, or that some memories could not be checked.".into(),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -327,29 +328,32 @@ async fn execute_get_palace(state: &AppState, id: &str) -> Value {
 ///
 /// Why: this tool called the retrieval layer directly and so skipped the
 /// stale-snapshot demotion every MCP recall applies.
-/// What: [`MemoryService::recall_ranked`], serialized in this tool's row shape.
+/// What: `{results, text_search?}` from the service's checked recall. A row
+/// that holds a number or name of the question carries `exact_match`, and
+/// `text_search.note` says what the text search found (#14232). Before #14232
+/// this was a bare array, which had no place for that.
 /// A palace still opening answers `{error, kind: "palace_opening", retryable:
 /// true, palace, waited_ms}` (#11255).
 /// Test: `demotion_applies_on_every_recall_surface` covers the shared method;
-/// `chat_recall_memories_answers_palace_opening_for_a_stalled_open`.
+/// `chat_recall_memories_answers_palace_opening_for_a_stalled_open`,
+/// `the_chat_tool_returns_the_report_beside_the_rows`.
 async fn execute_recall(state: &AppState, palace_id: &str, query: &str, top_k: usize) -> Value {
     // #8246: route through the service so the chat tool demotes too.
     let ranked = MemoryService::new(state.clone())
-        .recall_ranked(palace_id, query, top_k, false)
+        .recall_ranked_checked(palace_id, query, top_k, false)
         .await;
     match ranked {
-        Ok(hits) => json!(
-            hits.into_iter()
-                .map(|r| json!({
-                    "drawer_id": r.drawer.id.to_string(),
-                    "content": r.drawer.content(),
-                    "importance": r.drawer.importance,
-                    "tags": r.drawer.tags,
-                    "score": r.score,
-                    "layer": r.layer,
-                }))
-                .collect::<Vec<_>>()
-        ),
+        Ok(ranked) => {
+            let rows: Vec<Value> = ranked.hits.iter().map(recall_row).collect();
+            let mut out = json!({ "results": rows });
+            if let Some(report) = &ranked.text_search {
+                out["text_search"] = json!(report);
+            }
+            if ranked.supersession_unverified {
+                out["supersession_unverified"] = json!(true);
+            }
+            out
+        }
         // #11255: a palace still opening is retryable; the caller can branch on
         // `kind` / `retryable` instead of reading it as "no memories".
         Err(ServiceError::PalaceOpening(opening)) => {
@@ -359,6 +363,22 @@ async fn execute_recall(state: &AppState, palace_id: &str, query: &str, top_k: u
         }
         Err(e) => json!({ "error": format!("recall {palace_id}: {e}") }),
     }
+}
+
+fn recall_row(hit: &RankedHit) -> Value {
+    let r = &hit.result;
+    let mut row = json!({
+        "drawer_id": r.drawer.id.to_string(),
+        "content": r.drawer.content(),
+        "importance": r.drawer.importance,
+        "tags": r.drawer.tags,
+        "score": r.score,
+        "layer": r.layer,
+    });
+    if !hit.exact_match.is_empty() {
+        row["exact_match"] = json!(hit.exact_match);
+    }
+    row
 }
 
 /// Chat `memory_recall_all`: the ranked cross-palace recall (#8246).

@@ -29,7 +29,10 @@ use std::time::{Duration, Instant};
 use crate::engine::embed::Embedder;
 use crate::engine::palace::PalaceId;
 use crate::engine::registry::PalaceRegistry;
-use crate::engine::retrieval::{RecallResult, RecallScope, expand_query, retrieve_l2_pooled};
+use crate::engine::retrieval::{
+    ExactContext, ExactMatch, PalaceHandle, RecallResult, RecallScope, SurfaceQuery,
+    TextSearchState, expand_query, recall_window_pooled, retrieve_l2_pooled,
+};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -140,6 +143,8 @@ pub(crate) struct RulingsHits {
     pub superseded_unverified: bool,
     /// #9881 (Q3): the palace that owns `hits`; empty in fixtures.
     pub palace: String,
+    /// #14232: which hits hold a literal of the question.
+    pub exact: ExactContext,
 }
 
 impl From<Vec<RecallResult>> for RulingsHits {
@@ -375,7 +380,7 @@ pub(crate) async fn fetch_user_rulings(
     state: &AppState,
     target: &PalaceId,
     embedder: Arc<dyn Embedder + Send + Sync>,
-    query: &str,
+    question: RulingsQuestion<'_>,
     scope: &RecallScope,
     top_k: usize,
 ) -> Vec<PalaceOutcome> {
@@ -384,8 +389,10 @@ pub(crate) async fn fetch_user_rulings(
     }
     let leg = state.rulings.clone();
     let search = Arc::new(LegSearch {
-        expanded: expand_query(query),
-        query: query.to_string(),
+        expanded: expand_query(question.query),
+        query: question.query.to_string(),
+        exact: question.exact,
+        literals: question.literals.map(<[String]>::to_vec),
         window: rulings_window(top_k),
         target: target.clone(),
         embedder,
@@ -420,10 +427,23 @@ pub(crate) async fn fetch_user_rulings(
     futures::future::join_all(legs).await
 }
 
+/// What the rulings leg looks for.
+#[derive(Clone, Copy)]
+pub(crate) struct RulingsQuestion<'a> {
+    pub query: &'a str,
+    /// #14232: the searched palace has exact lookup on. Off there, the leg
+    /// ranks as it did before.
+    pub exact: bool,
+    /// #14232: literals the caller sent beside the question.
+    pub literals: Option<&'a [String]>,
+}
+
 /// The per-recall inputs every rulings palace search shares.
 struct LegSearch {
     expanded: String,
     query: String,
+    exact: bool,
+    literals: Option<Vec<String>>,
     window: usize,
     target: PalaceId,
     embedder: Arc<dyn Embedder + Send + Sync>,
@@ -543,31 +563,56 @@ async fn search_palace(
     if handle.id == search.target {
         return Ok(RulingsHits::default()); // an alias of the project palace itself
     }
-    let mut hits = retrieve_l2_pooled(
-        &handle,
-        search.embedder.as_ref(),
-        &search.expanded,
-        &RecallScope::All,
-        search.window,
-    )
-    .await
-    .map_err(|e| {
+    let (mut hits, mut exact) = ranked_hits(&handle, search, deadline).await.map_err(|e| {
         tracing::warn!(palace = %palace, "#9143: rulings search failed: {e:#}");
         DegradedReason::SearchFailed
     })?;
     let lexical = bm25_search_optional(state, handle.id.as_str(), &search.query, search.window);
     if let Some(bm25_hits) = lexical.await {
-        fuse_bm25_into_recall(&mut hits, &bm25_hits, search.window);
+        // #14232: an exact match past the window is not cut here.
+        let keep = search.window.max(hits.len());
+        fuse_bm25_into_recall(&mut hits, &bm25_hits, keep);
     }
     // #9421: read while the handle is open; never past the leg's bound.
     let budget = edge_read_budget(deadline, Instant::now());
-    let lookup = supersessions_for_within(&handle, &hits, budget).await;
+    let mut lookup = supersessions_for_within(&handle, &hits, budget).await;
+    exact.share_replacements(&mut lookup.edges);
     Ok(RulingsHits {
         hits,
         superseded: lookup.edges,
         superseded_unverified: lookup.unverified,
         palace: handle.id.as_str().to_string(),
+        exact,
     })
+}
+
+/// The ranked hits of a rulings palace, with its exact matches (#14232).
+///
+/// What: the scan gets half of the time left before `deadline`, so a slow one
+/// costs the exact matches of this palace and not its rulings.
+/// Test: `a_ruling_in_another_store_that_holds_the_number_is_returned`.
+async fn ranked_hits(
+    handle: &Arc<PalaceHandle>,
+    search: &LegSearch,
+    deadline: Instant,
+) -> anyhow::Result<(Vec<RecallResult>, ExactContext)> {
+    let embedder = search.embedder.as_ref();
+    if search.exact && handle.exact_lookup_enabled() {
+        let question = SurfaceQuery {
+            query: &search.query,
+            literals: search.literals.as_deref(),
+            scope: &RecallScope::All,
+            window: search.window,
+            deep: false,
+            // The fold and the caller's cut leave replaced rulings out.
+            include_superseded: true,
+        };
+        let left = deadline.saturating_duration_since(Instant::now());
+        return recall_window_pooled(handle, embedder, &question, left / 2).await;
+    }
+    let scope = &RecallScope::All;
+    let hits = retrieve_l2_pooled(handle, embedder, &search.expanded, scope, search.window);
+    Ok((hits.await?, ExactContext::default()))
 }
 
 /// What the fold hands the caller's cut (#9143).
@@ -588,6 +633,10 @@ pub(crate) struct RulingsFold {
     /// before the fold. Only these hits are labelled with the target palace;
     /// the empty default labels nothing, so a hit never falls back to it.
     pub own: HashSet<Uuid>,
+    /// #14232: the literals each folded ruling holds.
+    pub exact: HashMap<Uuid, Vec<ExactMatch>>,
+    /// #14232: some rulings palace was not fully checked for the literals.
+    pub exact_unsure: bool,
 }
 
 impl RulingsFold {
@@ -621,6 +670,8 @@ impl RulingsFold {
 /// #13536: `own` holds the ids `results` carried before the fold and `owners`
 /// the source palace of each ruling appended, so every hit has a palace.
 /// `results` is never shortened; the caller re-sorts.
+/// #14232: a ruling that holds a literal of the question is admitted below
+/// `min_score`, comes first within the cap, and is always floored.
 /// Test: `a_search_error_degrades_and_keeps_every_primary_hit`,
 /// `the_same_ruling_from_two_palaces_appears_once`,
 /// `rulings_contribute_at_most_a_third_of_top_k`,
@@ -634,6 +685,8 @@ pub(crate) fn fold_rulings(
     min_score: Option<f32>,
 ) -> RulingsFold {
     let mut degraded = Vec::new();
+    let mut exact = HashMap::new();
+    let mut exact_unsure = false;
     let mut ids: HashSet<_> = results.iter().map(|r| r.drawer.id).collect();
     // #13536: the own hits, before any ruling joins `ids`.
     let own = ids.clone();
@@ -643,30 +696,51 @@ pub(crate) fn fold_rulings(
     let mut superseded_unverified = false;
     for outcome in outcomes {
         match outcome {
-            Err(failed) => degraded.push(failed),
+            Err(failed) => {
+                exact_unsure = true;
+                degraded.push(failed);
+            }
             Ok(RulingsHits {
                 hits,
                 superseded: edges,
                 superseded_unverified: unverified,
                 palace,
+                exact: found,
             }) => {
+                let report = found.report.as_ref();
+                // No palace: an alias of the target, which was searched.
+                exact_unsure |= !palace.is_empty()
+                    && report.is_none_or(|r| r.state != TextSearchState::Ok);
                 // #9421: drawer ids are UUIDs, so palaces' maps never collide.
                 superseded.extend(edges);
                 superseded_unverified |= unverified;
                 for hit in hits {
+                    let id = hit.drawer.id;
+                    // #14232: a replaced ruling is no exact match to return.
+                    let held = match superseded.contains_key(&id) {
+                        true => Vec::new(),
+                        false => found.exact_match(id),
+                    };
                     let admitted = is_ruling(&hit.drawer)
-                        && min_score.is_none_or(|floor| hit.score >= floor)
+                        && (!held.is_empty() || min_score.is_none_or(|floor| hit.score >= floor))
                         // #9143: dedup by drawer id AND by content hash.
                         && ids.insert(hit.drawer.id)
                         && hashes.insert(hit.drawer.content_hash());
                     if admitted {
+                        if !held.is_empty() {
+                            exact.insert(id, held);
+                        }
                         rulings.push((hit, palace.clone()));
                     }
                 }
             }
         }
     }
-    rulings.sort_by(|a, b| b.0.score.total_cmp(&a.0.score));
+    rulings.sort_by(|a, b| {
+        let holds = |r: &RecallResult| exact.contains_key(&r.drawer.id);
+        let score = b.0.score.total_cmp(&a.0.score);
+        holds(&b.0).cmp(&holds(&a.0)).then(score)
+    });
     // #9143: the leg contributes at most ceil(top_k / 3) hits.
     rulings.truncate(top_k.div_ceil(3));
     let mut floored = Vec::new();
@@ -674,7 +748,8 @@ pub(crate) fn fold_rulings(
     for (mut hit, palace) in rulings {
         owners.insert(hit.drawer.id, palace);
         // #9143 AC2: only a capped ruling that answers the query is floored.
-        if ruling_answers_query(query, hit.drawer.content()) {
+        let id = hit.drawer.id;
+        if exact.contains_key(&id) || ruling_answers_query(query, hit.drawer.content()) {
             floored.push(hit.drawer.id);
         }
         hit.layer = 1;
@@ -687,6 +762,8 @@ pub(crate) fn fold_rulings(
         superseded_unverified,
         owners,
         own,
+        exact,
+        exact_unsure,
     }
 }
 

@@ -259,7 +259,9 @@ async fn chat_recall_surfaces_rank_a_ruling_above_a_stale_snapshot() {
     };
 
     let args = json!({ "palace_id": "chatrank", "query": query }).to_string();
-    let rows = super::tools::execute_tool("recall_memories", &args, &state).await;
+    let out = super::tools::execute_tool("recall_memories", &args, &state).await;
+    // #14232: the tool answers an object; the rows moved under `results`.
+    let rows = out["results"].clone();
     let args = json!({ "q": query }).to_string();
     let all = super::tools::execute_tool("memory_recall_all", &args, &state).await;
     // #9299: the chat recall_all answers an object; its hits sit in `results`.

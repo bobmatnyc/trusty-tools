@@ -81,6 +81,7 @@ fn superseded_ruling_recall(include_superseded: bool) -> (Value, Uuid, Uuid) {
             .map(|id| (id, "rulings-a".to_string()))
             .collect(),
         own,
+        ..RulingsFold::default()
     };
     let (out, _) = RecallCut::new(6, None, false, include_superseded).rank_and_serialize(
         "project-a",
