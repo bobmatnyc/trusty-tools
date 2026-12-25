@@ -442,6 +442,24 @@ async fn a_named_mode_never_stacks_the_factors() {
     }
 }
 
+/// The archive step in the pipeline does not multiply on top: a deprecated
+/// report scores 0.3 in total, as it does in `text` mode where the rule is off.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_deprecated_report_is_not_penalised_twice() {
+    let idx = index_with(&[]).await;
+    let body = format!("{QUERY} @deprecated");
+    idx.add_chunk(raw_chunk(REPORT, &body)).await.expect("add");
+    let text = page(&idx, 10, SearchMode::Text, None).await;
+    let archived = score_of(&text, REPORT).expect("text mode returns the report");
+    let all = page(&idx, 10, SearchMode::All, None).await;
+    let got = score_of(&all, REPORT).expect("all mode returns the report");
+    assert!(
+        close(got, archived),
+        "{got}, archive factor alone {archived}"
+    );
+}
+
 /// Restores the default list when the test ends, also on a panic.
 struct RestoreDefault;
 
