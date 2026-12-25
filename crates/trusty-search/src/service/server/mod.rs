@@ -121,6 +121,9 @@ mod typeahead_tests;
 mod vector_health;
 // #9027: warm every registered index ahead of an all-index search.
 mod warm_all;
+// #14194: warm one session's indexes at its start.
+mod session_warm;
+mod session_warm_run;
 
 // cfg(test) sub-modules — each < 500 lines
 #[cfg(test)]
