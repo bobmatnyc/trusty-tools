@@ -57,9 +57,9 @@ impl Question {
     /// Why: a caller that shortens a long prompt reads the literals from the
     /// full prompt first, or the shortening could remove one.
     /// What: each entry is read as a question of its own, and all its literals
-    /// count; one that is no literal by itself is matched as an exact name when it is one token of
-    /// three or more characters, and is skipped otherwise. `question` still
-    /// decides whether only literals were asked.
+    /// count; one that is no literal by itself is matched as an exact name when
+    /// it is one token of three or more characters, and is skipped otherwise.
+    /// `question` still decides whether only literals were asked.
     /// Test: `supplied_literals_replace_the_questions_own`,
     /// `a_supplied_entry_can_hold_several_literals`.
     pub(super) fn with_supplied(question: &str, supplied: &[String]) -> Self {

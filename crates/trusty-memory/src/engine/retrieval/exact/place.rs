@@ -28,6 +28,9 @@ pub(super) struct ScoredHolder {
     pub(super) replaced: bool,
 }
 
+/// A holder with the score the ranked list gives it.
+type Weighed<'a> = (RecallResult, &'a ScoredHolder);
+
 /// The exact matches of one recall.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ExactMatches {
@@ -53,10 +56,11 @@ impl ExactMatches {
     /// one place for each literal before any gets a second; then replaced
     /// holders when they are asked for; then the other hits. Otherwise the
     /// order stays, and holders that fell out replace the lowest hits without
-    /// an exact match, at the end. Places held for them: half of `top_k`,
-    /// rounded up, or one for each literal if that is more. A common literal
-    /// holds one place, and only when no holder of it is in the list. With no
-    /// holder this is `ranked` cut to `top_k`.
+    /// an exact match, at the end; then replaced holders in the held places
+    /// that are left, when they are asked for. Places held for them: half of
+    /// `top_k`, rounded up, or one for each literal if that is more. A common
+    /// literal holds one place, and only when no holder of it is in the list.
+    /// With no holder this is `ranked` cut to `top_k`.
     /// Test: `place_tests`.
     pub(crate) fn place(
         &self,
@@ -84,18 +88,25 @@ impl ExactMatches {
         if let Some(floor) = min_score {
             ranked.retain(|r| r.layer < FIRST_FLOORED_LAYER || r.score >= floor);
         }
-        let mut live: Vec<(RecallResult, &ScoredHolder)> = self
+        let weighed = self
             .holders
             .iter()
-            .filter(|h| !h.replaced)
-            .map(|h| (rescored(&h.result, &scores), h))
-            .collect();
+            .map(|h| (rescored(&h.result, &scores), h));
+        let (mut replaced, mut live): (Vec<Weighed<'_>>, Vec<Weighed<'_>>) =
+            weighed.partition(|(_, h)| h.replaced);
         live.sort_by(|a, b| rank_order(&a.0, &b.0));
-        if self.literal_only {
-            self.exact_first(&live, ranked, &scores, top_k, kept)
-        } else {
-            self.exact_kept(&live, ranked, top_k, kept)
+        replaced.sort_by(|a, b| rank_order(&a.0, &b.0));
+        if !self.include_replaced {
+            replaced.clear();
         }
+        if self.literal_only {
+            return self.exact_first(&live, &replaced, ranked, top_k, kept);
+        }
+        let placed = self.exact_kept(&live, ranked, top_k, kept);
+        if replaced.is_empty() {
+            return placed;
+        }
+        self.replaced_after(&live, &replaced, placed, top_k, kept)
     }
 
     /// The matches of several palaces as one set.
@@ -160,7 +171,7 @@ impl ExactMatches {
     /// one drawer can serve several literals. At most `most` holders.
     fn one_each<'a>(
         &self,
-        live: &'a [(RecallResult, &ScoredHolder)],
+        live: &'a [Weighed<'_>],
         most: usize,
         taken: impl Fn(usize) -> bool,
     ) -> Vec<&'a (RecallResult, &'a ScoredHolder)> {
@@ -179,9 +190,9 @@ impl ExactMatches {
 
     fn exact_first(
         &self,
-        live: &[(RecallResult, &ScoredHolder)],
+        live: &[Weighed<'_>],
+        replaced: &[Weighed<'_>],
         ranked: Vec<RecallResult>,
-        scores: &HashMap<Uuid, f32>,
         top_k: usize,
         kept: &[Uuid],
     ) -> Vec<RecallResult> {
@@ -204,12 +215,7 @@ impl ExactMatches {
             }
         }
         out.sort_by(rank_order);
-        let mut after = Vec::new();
-        if self.include_replaced {
-            let replaced = self.holders.iter().filter(|h| h.replaced);
-            after.extend(replaced.map(|h| rescored(&h.result, scores)));
-            after.sort_by(rank_order);
-        }
+        let after = replaced.iter().map(|(r, _)| r.clone());
         for r in lifted.into_iter().chain(after).chain(ranked) {
             if out.len() >= top_k {
                 break;
@@ -223,7 +229,7 @@ impl ExactMatches {
 
     fn exact_kept(
         &self,
-        live: &[(RecallResult, &ScoredHolder)],
+        live: &[Weighed<'_>],
         mut ranked: Vec<RecallResult>,
         top_k: usize,
         kept: &[Uuid],
@@ -262,13 +268,77 @@ impl ExactMatches {
         ranked
     }
 
+    /// Put replaced holders behind the live ones of `placed` (#14232).
+    ///
+    /// What: one that stands above a live holder moves behind it. Others take
+    /// the held places the live holders left, a literal without any row first,
+    /// from the lowest hits without an exact match. They never push out a live
+    /// holder or a hit of `kept`.
+    /// Test: `a_longer_question_returns_replaced_holders_after_the_live_ones`.
+    fn replaced_after(
+        &self,
+        live: &[Weighed<'_>],
+        replaced: &[Weighed<'_>],
+        mut placed: Vec<RecallResult>,
+        top_k: usize,
+        kept: &[Uuid],
+    ) -> Vec<RecallResult> {
+        let among = |list: &[Weighed<'_>], r: &RecallResult| {
+            list.iter().any(|(h, _)| h.drawer.id == r.drawer.id)
+        };
+        let mut after = Vec::new();
+        if let Some(last) = placed.iter().rposition(|r| among(live, r)) {
+            let below = placed.split_off(last + 1);
+            let (behind, above): (Vec<_>, Vec<_>) =
+                placed.into_iter().partition(|r| among(replaced, r));
+            after = behind;
+            placed = above;
+            placed.extend(below);
+        }
+        let held: Vec<&ScoredHolder> = live
+            .iter()
+            .chain(replaced)
+            .filter(|(r, _)| contains(&placed, r.drawer.id) || contains(&after, r.drawer.id))
+            .map(|(_, h)| *h)
+            .collect();
+        let rare = |h: &ScoredHolder| h.matched.iter().any(|(l, _)| !self.is_common(*l));
+        let lifted = placed.iter().filter(|r| kept.contains(&r.drawer.id));
+        let places = top_k.div_ceil(2).max(self.literals.len());
+        let places = places.min(top_k.saturating_sub(lifted.count()));
+        let mut exact = held.iter().filter(|h| rare(h)).count();
+        let first = self.one_each(replaced, places, |l| held.iter().any(|h| holds(h, l)));
+        let rest = replaced.iter().filter(|(_, h)| rare(h));
+        for (r, _) in first.into_iter().chain(rest) {
+            if exact >= places {
+                break;
+            }
+            if contains(&placed, r.drawer.id) || contains(&after, r.drawer.id) {
+                continue;
+            }
+            if placed.len() + after.len() >= top_k {
+                let ordinary = |p: &RecallResult| {
+                    !among(live, p) && !among(replaced, p) && !kept.contains(&p.drawer.id)
+                };
+                let Some(at) = placed.iter().rposition(ordinary) else {
+                    break;
+                };
+                placed.remove(at);
+            }
+            after.push(r.clone());
+            exact += 1;
+        }
+        after.sort_by(rank_order);
+        placed.extend(after);
+        placed
+    }
+
     /// The row to give up: the last one that is neither a live holder nor in
     /// `kept`, else the last holder whose literals all have another row in the
     /// list, else the last one in `kept`.
     fn weakest(
         &self,
         ranked: &[RecallResult],
-        live: &[(RecallResult, &ScoredHolder)],
+        live: &[Weighed<'_>],
         kept: &[Uuid],
     ) -> Option<usize> {
         let holder = |r: &RecallResult| {
