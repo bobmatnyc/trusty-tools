@@ -12,6 +12,7 @@
 //! fallback and needs no separate wire test.
 
 use crate::engine::palace::PalaceId;
+use crate::engine::store::VectorStore;
 use serde_json::json;
 
 /// Build a fresh `AppState` rooted in an ephemeral tempdir.
@@ -446,9 +447,10 @@ async fn the_chat_returns_the_holder_that_the_vector_search_misses() {
     let status = "status: #5290 waits for a second review";
     let name = "the sort after fuse_bm25_into_recall uses the drawer id";
     let none: &[&str] = &[];
+    let aged: &[&str] = &["status", "snapshot"];
     for (palace, query, text, tags, days) in [
         ("chat-n1", "#5290", long.as_str(), none, 0),
-        ("chat-n7", "#5290", status, &["status", "snapshot"], 60),
+        ("chat-n7", "#5290", status, aged, 60),
         ("chat-i1", "fuse_bm25_into_recall", name, none, 0),
     ] {
         let state = test_state();
