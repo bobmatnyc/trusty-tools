@@ -131,6 +131,16 @@ pub fn shared_embedder_initialized() -> bool {
     SHARED_EMBEDDER.initialized()
 }
 
+/// The shared embedder when it is loaded; it never loads one (#14232).
+///
+/// Why: `memory.health` names the model that answers, not the one configured,
+/// and must stay cheap.
+/// Test: `health_names_the_loaded_model_and_loads_none`.
+#[cfg(feature = "server")]
+pub(crate) fn shared_embedder_if_loaded() -> Option<Arc<dyn Embedder + Send + Sync>> {
+    SHARED_EMBEDDER.get().cloned()
+}
+
 /// Pre-seed the shared embedder with a `MockEmbedder` for offline tests.
 ///
 /// Why: CI environments cannot download the ~23 MB ONNX model from HuggingFace

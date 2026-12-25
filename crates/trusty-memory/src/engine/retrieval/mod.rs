@@ -105,6 +105,8 @@ mod write_pipeline_tests;
 // docs/reference/trusty-memory-engine-api-audit.tsv.
 
 // Shared embedder
+#[cfg(feature = "server")]
+pub(crate) use embedder::shared_embedder_if_loaded;
 #[cfg(any(test, feature = "embedder-test-support"))]
 pub use embedder::{seed_shared_embedder_with, seed_shared_embedder_with_mock};
 pub use embedder::{shared_embedder, shared_embedder_initialized};

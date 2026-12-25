@@ -20,7 +20,9 @@
 //! Test: `rpc_health_*` in `crate::transport::uds::tests`.
 
 use crate::engine::palace::{Palace, PalaceId, RoomType};
-use crate::engine::retrieval::recall_with_default_embedder;
+use crate::engine::retrieval::{
+    TextIndexReport, recall_with_default_embedder, shared_embedder_if_loaded,
+};
 use crate::engine::store::hnsw_store::op_budget::abandoned_ops_in_flight;
 use uuid::Uuid;
 
@@ -232,6 +234,43 @@ pub struct HealthResponse {
     /// turns an `ok` status into `wedged`, whether or not the palace is cached.
     /// Test: `health_stays_not_ok_after_a_palace_with_an_abandoned_op_is_evicted`.
     pub hnsw_abandoned_ops_in_flight: u64,
+    /// The embedding model that is loaded, not the one configured (#14232).
+    ///
+    /// Why: vectors of another model or precision do not compare, and the
+    /// configuration can change under a running daemon.
+    /// What: `null` while no model is loaded. Reading it loads none.
+    /// Test: `health_names_the_loaded_model_and_loads_none`.
+    pub embedder: Option<LoadedEmbedder>,
+    /// The text index of recall, in the shape recall answers use (#14232).
+    ///
+    /// What: `{"state": "off", "missing": 0}`; this build has no text index.
+    /// Test: `health_names_the_loaded_model_and_loads_none`.
+    pub text_index: TextIndexReport,
+}
+
+/// The embedding model in use (#14232).
+#[derive(serde::Serialize)]
+#[non_exhaustive]
+pub struct LoadedEmbedder {
+    /// `null` when the loaded embedder does not name its model.
+    pub model: Option<String>,
+    /// `int8` or `fp32`; `null` when the loaded embedder does not say.
+    pub precision: Option<String>,
+    pub dimension: usize,
+}
+
+/// The loaded embedder, if there is one.
+fn loaded_embedder() -> Option<LoadedEmbedder> {
+    let embedder = shared_embedder_if_loaded()?;
+    let (model, precision) = match embedder.identity() {
+        Some(id) => (Some(id.model), Some(id.precision)),
+        None => (None, None),
+    };
+    Some(LoadedEmbedder {
+        model,
+        precision,
+        dimension: embedder.dimension(),
+    })
 }
 
 /// One open palace whose HNSW op breaker is tripped (#9487).
@@ -363,7 +402,7 @@ pub struct StalledLockHealth {
 /// logged. `status` stays `"ok"` for it — see the field's own docs for why.
 /// What: Returns HTTP 200 with `{status, version, rss_mb, disk_bytes,
 /// cpu_pct, uptime_secs, open_fds?, fd_soft_limit?, detail?,
-/// unopenable_palaces?, drawer_degraded_palaces?}`. Without
+/// unopenable_palaces?, drawer_degraded_palaces?, embedder, text_index}`. Without
 /// `?probe=true`, `status` is always `"ok"` (daemon is alive). With
 /// `?probe=true`, `status` is `"ok"` or `"degraded"` based on the
 /// remember/recall/forget cycle. The handler never returns non-200 so
@@ -626,6 +665,8 @@ pub async fn health(state: &AppState, query: HealthQuery) -> Result<serde_json::
         drawer_degraded_palaces,
         hnsw_wedged_palaces,
         hnsw_abandoned_ops_in_flight,
+        embedder: loaded_embedder(),
+        text_index: TextIndexReport::default(),
     })
 }
 
