@@ -94,6 +94,15 @@ class ForwardTests(harness.GatewayHarness):
         self.assertEqual(self.post(RESULT, session="0" * 64)[0], 401)
         self.assertEqual(Recording.seen, [])
 
+    def test_a_paired_phone_cannot_answer_a_question(self):
+        # See #14331: answered on the Mac or the web page only; signed in or not, the phone gets 404.
+        for action in ("answer", "dismiss"):
+            for start in ("/api", "//api"):
+                path = start + "/assistants/izzie/threads/thr_0123456789abcdef/turns/turn_0123456789abcdef/request/" + action
+                self.assertEqual(self.post(path)[0], 404)
+                self.assertEqual(self.post(path, signed=False)[0], 404)
+        self.assertEqual(Recording.seen, [])
+
     def test_a_retired_handle_post_is_refused_before_ta_chat(self):
         _, data = self.request("POST", "/mobile/challenge", {"key": self.key})
         challenge = data["challenge"]

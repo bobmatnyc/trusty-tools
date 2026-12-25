@@ -141,6 +141,9 @@ routes = {
     "POST": re.compile(rf"/api/assistants/{segment}/(threads|threads/thr_[0-9a-f]{{16}}/(name|project|delete|feedback)|chat/turn|chat/cancel/turn_[0-9a-f]{{16}}|chat/turn/turn_[0-9a-f]{{16}}/bedrock-result)"),
 }
 
+# #14331: the owner's reply to a question on a saved turn. Mac session only: never add it to ``routes``, which phones use too.
+question_route = re.compile(
+    rf"/api/assistants/{segment}/threads/thr_[0-9a-f]{{16}}/turns/turn_[0-9a-f]{{16}}/request/(answer|dismiss)")
 
 config_instance = r"(?!settings/)[A-Za-z0-9_-]{1,64}"
 config_prefix = "/api/console/assistants/"
@@ -291,13 +294,14 @@ class Gateway(BaseHTTPRequestHandler):
         rule = config_routes.get(self.command)
         config = rule is not None and rule.fullmatch(self.path) is not None
         usage = self.command == "POST" and self.path == "/api/usage"
-        if (usage or devices or config) and (not getattr(self.server, "owner_admin", False) or
+        question = self.command == "POST" and question_route.fullmatch(self.path) is not None
+        if (usage or devices or config or question) and (not getattr(self.server, "owner_admin", False) or
                         self.client_address[0] != "127.0.0.1" or self.server.server_address[0] != "127.0.0.1"):
             return self.send_error(404)
         speech = self.command == "POST" and self.path == "/api/speech"
         prepare = self.command == "POST" and self.path == "/api/speech/prepare"
         chat_route = routes.get(self.command)
-        if not (usage or prepare or speech or upload or workspace or devices or config or (chat_route and chat_route.fullmatch(self.path))):
+        if not (usage or question or prepare or speech or upload or workspace or devices or config or (chat_route and chat_route.fullmatch(self.path))):
             return self.send_error(404)
         try:
             length = int(self.headers.get("Content-Length", "0"))
