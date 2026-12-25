@@ -2,7 +2,7 @@
 
 **Status:** Draft — §5.3 requires owner sign-off before implementation  
 **Subsystem:** trusty-agents — agent configuration lifecycle, provisioning, multi-machine sync  
-**Owner:** Engineering (trusty-agents) / Bob Matsuoka  
+**Owner:** Engineering (trusty-agents) / owner  
 **Last-updated:** 2026-07-25  
 **Spec ID:** `SPEC-AGENTSYNC-01~draft` … `SPEC-AGENTSYNC-07~draft` (DOC-56)  
 **Builds on:** #3837 (git-backed per-agent content store — the local repo already exists); DOC-54 [Trusty Agents Product Specification](./trusty-agents-product-spec.md) §3.2/§3.3; #3816 (declarative templates)  

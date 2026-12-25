@@ -427,7 +427,6 @@ crates/trusty-memory/src/engine/filter/secret/paths_urls_9748_tests.rs	OPERATOR_
 crates/trusty-memory/src/engine/filter/secret/shapes.rs	RULING_DATED	1
 crates/trusty-memory/src/engine/filter_tests.rs	EMAIL	12
 crates/trusty-memory/src/engine/filter_tests.rs	HOSTNAME	5
-crates/trusty-memory/src/engine/filter_tests.rs	OPERATOR_PATH	2
 crates/trusty-memory/src/engine/filter_tests.rs	RULING_DATED	2
 crates/trusty-memory/src/engine/filter_tests.rs	SLACK_ID	8
 crates/trusty-memory/src/engine/maintenance_log.rs	RULING_DATED	1
@@ -1369,7 +1368,6 @@ docs/specs/DOC-48-tcode-workstreams.md	RULING_DATED	1
 docs/specs/DOC-50-tcode-tui-claude-code-clone.md	PUB_OWNER_RULING	2
 docs/specs/DOC-52-shared-workstream-definition.md	PUB_OWNER_RULING	6
 docs/specs/DOC-52-shared-workstream-definition.md	RULING_DATED	2
-docs/specs/DOC-58-knowledge-kd-attached-indexes.md	OPERATOR_PATH	1
 docs/specs/DOC-58-knowledge-kd-attached-indexes.md	PUB_OWNER_RULING	1
 docs/specs/DOC-60-bus-based-agent-messaging.md	PUB_OWNER_RULING	5
 docs/specs/DOC-61-canonical-agent-standard.md	PUB_OWNER_RULING	6

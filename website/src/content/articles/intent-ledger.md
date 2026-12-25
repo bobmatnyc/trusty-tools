@@ -4,7 +4,7 @@ slug: intent-ledger
 summary: "The Intent Ledger keeps a session's goals, decisions and tasks in a file, so a cleared session resumes the work you asked for instead of starting over."
 kind: feature
 status: ready
-author: Bob
+author: bobmatnyc
 ---
 
 A long agent session ends the same way every time. The context fills, the tool compacts it or you clear it, and the next turn starts from a summary. The summary says what happened. It often does not say what you decided, what you ruled out, or what the session still owes you.
