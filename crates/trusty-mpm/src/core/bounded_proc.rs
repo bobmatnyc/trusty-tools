@@ -145,20 +145,34 @@ impl std::fmt::Display for BoundedError {
     }
 }
 
+/// [`BoundedOutput`] with the streams as raw bytes.
+///
+/// Why: a git blob is not text, and a lossy decode changes its bytes.
+/// Test: `run_bounded_raw_keeps_bytes_that_are_not_utf8`.
+#[derive(Debug)]
+pub struct RawOutput {
+    /// The child's exit status, non-zero included.
+    pub status: ExitStatus,
+    /// Everything the child wrote to stdout.
+    pub stdout: Vec<u8>,
+    /// Everything the child wrote to stderr.
+    pub stderr: Vec<u8>,
+}
+
 /// Read a child pipe to EOF on its own thread.
 ///
 /// Why: a child that fills a pipe buffer nobody is reading blocks in `write`
 /// forever, so polling `try_wait` without draining would deadlock on any command
 /// with more output than one pipe buffer.
-/// What: moves the pipe onto a thread that reads it to EOF and sends the lossily
-/// decoded text down a channel exactly once.
+/// What: moves the pipe onto a thread that reads it to EOF and sends the bytes
+/// down a channel exactly once.
 /// Test: covered through `run_bounded_captures_stdout_and_status`.
-fn drain_pipe(mut pipe: impl Read + Send + 'static) -> Receiver<String> {
+fn drain_pipe(mut pipe: impl Read + Send + 'static) -> Receiver<Vec<u8>> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut buf = Vec::new();
         let _ = pipe.read_to_end(&mut buf);
-        let _ = tx.send(String::from_utf8_lossy(&buf).into_owned());
+        let _ = tx.send(buf);
     });
     rx
 }
@@ -243,10 +257,26 @@ pub fn run_bounded(cmd: Command, budget: Duration) -> Result<BoundedOutput, Boun
 /// `run_bounded_reports_a_pipe_held_open_after_exit`,
 /// `run_bounded_kills_the_pipe_holder_it_reports_held_open`.
 pub fn run_bounded_with_input(
-    mut cmd: Command,
+    cmd: Command,
     input: Option<Vec<u8>>,
     budget: Duration,
 ) -> Result<BoundedOutput, BoundedError> {
+    let raw = run_bounded_raw(cmd, input, budget)?;
+    Ok(BoundedOutput {
+        status: raw.status,
+        stdout: String::from_utf8_lossy(&raw.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&raw.stderr).into_owned(),
+    })
+}
+
+/// [`run_bounded_with_input`] without the text decode.
+///
+/// Test: `run_bounded_raw_keeps_bytes_that_are_not_utf8`.
+pub fn run_bounded_raw(
+    mut cmd: Command,
+    input: Option<Vec<u8>>,
+    budget: Duration,
+) -> Result<RawOutput, BoundedError> {
     // #8301: the caller's deadline caps this child's own budget; past it,
     // nothing is spawned and the call reads as a timeout — an unknown answer.
     let Some(budget) = clamp_to_deadline(budget) else {
@@ -275,7 +305,7 @@ pub fn run_bounded_with_input(
         // is reaped here for its status. This reap fails only with ECHILD — the
         // pid is no longer ours — so it is deliberately NOT followed by a
         // `killpg`, which could then land on a recycled pid's group.
-        Ok((stdout, stderr)) => Ok(BoundedOutput {
+        Ok((stdout, stderr)) => Ok(RawOutput {
             status: child.wait().map_err(BoundedError::Wait)?,
             stdout,
             stderr,
@@ -300,7 +330,7 @@ pub fn run_bounded_with_input(
 /// either running or an unreaped zombie.
 /// Test: `run_bounded_kills_a_hung_child`,
 /// `run_bounded_kills_the_pipe_holder_it_reports_held_open`.
-fn supervise(child: &mut Child, budget: Duration) -> Result<(String, String), BoundedError> {
+fn supervise(child: &mut Child, budget: Duration) -> Result<(Vec<u8>, Vec<u8>), BoundedError> {
     let stdout = child
         .stdout
         .take()

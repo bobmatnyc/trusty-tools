@@ -11,7 +11,10 @@
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use super::{BoundedError, clamp_to_deadline, run_bounded, run_bounded_with_input, with_deadline};
+use super::{
+    BoundedError, clamp_to_deadline, run_bounded, run_bounded_raw, run_bounded_with_input,
+    with_deadline,
+};
 
 /// A command that exits non-zero is `Ok` here, with both streams captured.
 ///
@@ -268,4 +271,13 @@ fn a_deadline_cuts_a_child_short_and_refuses_the_next_one() {
         clamp_to_deadline(Duration::from_secs(5)),
         Some(Duration::from_secs(5))
     );
+}
+
+/// Bytes that are not UTF-8 come back unchanged from the raw form.
+#[test]
+fn run_bounded_raw_keeps_bytes_that_are_not_utf8() {
+    let cmd = Command::new("cat");
+    let bytes = vec![0xff, 0x00, b'a', 0xfe];
+    let out = run_bounded_raw(cmd, Some(bytes.clone()), Duration::from_secs(5)).expect("cat runs");
+    assert_eq!(out.stdout, bytes);
 }
