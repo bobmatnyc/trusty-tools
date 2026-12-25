@@ -9,7 +9,7 @@
 
 use regex::{Regex, RegexBuilder};
 
-use super::literal::{Literal, LiteralKind, NameKind};
+use super::literal::{Literal, LiteralKind, NameKind, fold};
 use super::number::{NumberForm, number_form};
 
 /// How one text holds one literal, weakest first.
@@ -31,7 +31,11 @@ impl Matcher {
     /// A matcher for `literals`; an error when the pattern is refused, which
     /// a very long supplied literal can cause.
     pub(super) fn new(literals: &[Literal]) -> Result<Self, regex::Error> {
-        let needles: Vec<String> = literals.iter().map(|l| regex::escape(&l.needle)).collect();
+        // #14232: the pattern ignores case one character at a time. The dotted
+        // capital I is the only one that folds to two, so it is named here.
+        let start =
+            |l: &Literal| regex::escape(&l.needle).replace("i\u{307}", "(?:i\u{307}|\u{130})");
+        let needles: Vec<String> = literals.iter().map(start).collect();
         Ok(Self {
             literals: literals.to_vec(),
             starts: RegexBuilder::new(&needles.join("|"))
@@ -106,15 +110,15 @@ fn match_at(literal: &Literal, text: &str, at: usize) -> Match {
     }
 }
 
-/// Bytes of `text` that spell the lowercase `needle` at its start, if they do.
+/// Bytes of `text` that spell the folded `needle` at its start, if they do.
 fn end_of_needle(text: &str, needle: &str) -> Option<usize> {
     let mut wanted = needle.chars().peekable();
     for (at, c) in text.char_indices() {
         if wanted.peek().is_none() {
             return Some(at);
         }
-        for lower in c.to_lowercase() {
-            if wanted.next() != Some(lower) {
+        for folded in fold(c) {
+            if wanted.next() != Some(folded) {
                 return None;
             }
         }

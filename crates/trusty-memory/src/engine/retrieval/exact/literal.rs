@@ -41,8 +41,8 @@ pub(super) struct Literal {
     /// As the answer names it: `#5290`, `5290`, `PalaceHandle`.
     pub(super) shown: String,
     pub(super) kind: LiteralKind,
-    /// What the matcher looks for: digits, or the lowercase name without the
-    /// leading `v` of a version.
+    /// What the matcher looks for: digits, or the name in [`fold`]ed characters
+    /// without the leading `v` of a version.
     pub(super) needle: String,
 }
 
@@ -67,7 +67,7 @@ impl Literal {
 
     /// The name `token`, matched as `kind`.
     pub(super) fn name(token: &str, kind: NameKind) -> Self {
-        let lower = token.to_lowercase();
+        let lower: String = token.chars().flat_map(fold).collect();
         let needle = match kind {
             NameKind::Version => lower.strip_prefix('v').unwrap_or(&lower).to_string(),
             _ => lower,
@@ -93,6 +93,19 @@ impl Literal {
     pub(super) fn same_as(&self, other: &Self) -> bool {
         self.kind == other.kind && self.needle == other.needle
     }
+}
+
+/// `c` as names are compared: in small letters, whatever stands around it.
+///
+/// Why: `str::to_lowercase` writes a capital sigma another way at the end of a
+/// word, so a name could miss its own text (#14232). The question and the
+/// memory both go through this one function.
+/// Test: `a_literal_matches_its_own_text_in_any_case`.
+pub(super) fn fold(c: char) -> impl Iterator<Item = char> {
+    c.to_lowercase().map(|l| match l {
+        '\u{3c2}' => '\u{3c3}',
+        other => other,
+    })
 }
 
 /// Compile a pattern of this module; each is a constant covered by a test.
