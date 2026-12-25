@@ -1,0 +1,145 @@
+# THROWAWAY, never merge. Last evidence loop for #12440: does page_read's NotPainted fix (PR #14279) cause hangs
+# under CPU load on a macOS runner, or does the load alone? The first loop (run 51769235110) hung in all five loaded
+# passes and could not tell.
+#
+# Legs. "control" is the extension of 5bc9fa3486 (before the fix), "fix" is the extension of b16897f567. They differ
+#   in extension/pages.js only, and a step below fails if that is not so. Both legs run the same test files, those of
+#   b16897f567, with the same inserted-lines-only logging (instrument.patch). So only the product differs.
+#   The three tests and their helper exist before the fix, but there they do not read again on NotPainted; the newer
+#   files are safe on the control, which never answers NotPainted. When its frame is late the control answers ok with
+#   `unpainted`. test_streamed_read is EXPECTED to fail on that reply: it is the old bug, shown as FAILED, not HANG.
+#   The other two tests accept it and go on. Hangs, not failures, are what the legs are compared on.
+# Order. Two replicas on two runners. Each runs both legs on the same machine, at each level in mirrored order
+#   (control fix fix control ...), and replica B starts with the other leg.
+# Leftovers. Processes a test leaves behind are counted and ended by pid between passes. Within a pass they stay, as in
+#   the first loop: test_agent_marks runs first and always starts clean; after it hangs, the later two may not.
+# Load. none; light = one burner fewer than cores (2 on 3); heavy = 2 per core (6 on 3), the first loop's level.
+#   Light keeps two thirds of the machine busy but leaves the browser one core, so it cannot be starved outright. A
+#   hang there is much harder to blame on the load. The log proves the load: burners alive and their CPU share.
+# Passes per leg over both replicas: none 4, light 8, heavy 4.
+#
+# How to read the result, per level. A pass "hangs" when a test hits its own timeout. A difference counts at Fisher
+# exact one-sided p < 0.05: at least 4 of 8 against 0 of 8 at light, 4 of 4 against 0 of 4 at heavy.
+#   Both legs hang ........ the load alone is enough. The fix is not needed for the hang. It does not show that the
+#                           fix adds no hangs of its own; compare the light level and the last steps for that.
+#   Only the fix hangs .... the fix, or the tests' reading again on its NotPainted reply, causes it. The legs can only
+#                           part after a frame was refused, so check the hung tests: with "0 NotPainted before it" and
+#                           a last step outside page_read, the two legs had run the same code and it is not the fix.
+#                           Many short NotPainted replies mean the test used up its time, not that the product hung.
+#   Only the control fails  as FAILED in test_streamed_read with ok-but-unpainted > 0: the old bug, and the fix cures
+#                           it. As HANG: the fix is not the cause; the old build hangs more.
+#   Neither hangs ......... at heavy: the first loop's hang needed something else, first suspect its leftover
+#                           processes, which this run ends between passes. At light only: the fix holds there.
+#   Still inconclusive .... some hangs but no separation; a hang with no load (then the host or the harness is at
+#                           fault); fewer valid passes than planned; no NotPainted reply in the whole fix leg, because
+#                           then the fix never acted and "neither hangs" says nothing about it; both legs hanging at
+#                           light and heavy, which leaves a smaller effect of the fix hidden. Passes on one runner
+#                           are not fully independent, so p is a guide.
+#
+# Open the draft PR against fix/12440-page-read-paint: the main-only workflows then stay off, and nothing under
+# crates/trusty-browser changes, so trusty-browser.yml stays off too. `opened` only: one PR, one run.
+name: Throwaway 12440 macOS legs
+on:
+  pull_request:
+    types: [opened]
+    branches: [fix/12440-page-read-paint]
+permissions:
+  contents: read
+jobs:
+  legs:
+    if: github.event.pull_request.draft && github.event.pull_request.head.ref == 'throwaway/12440-macos-legs'
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [A, B]
+    # Same runner, Python, node and Playwright install as the `extension` job in trusty-browser.yml.
+    runs-on: macos-latest
+    # 16 passes. All hung: 16 x about 250 s = 67 min. legs.py starts no pass it cannot finish within 78 min.
+    timeout-minutes: 110
+    env:
+      CONTROL: 5bc9fa34869e34b11fc281ad9678b5a03f4782ab
+      FIX: b16897f567e3cbc828c3473d5ab590083300d083
+      TESTS: crates/trusty-browser/tests/extension
+    steps:
+      # The branch head, not GitHub's merge commit.
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: 5bc9fa34869e34b11fc281ad9678b5a03f4782ab
+          path: legs/control
+          sparse-checkout: crates/trusty-browser
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: b16897f567e3cbc828c3473d5ab590083300d083
+          path: legs/fix
+          sparse-checkout: crates/trusty-browser
+          persist-credentials: false
+      - name: The legs differ in the product only
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD^)" = "$FIX"
+          test -z "$(git diff --name-only HEAD^ HEAD | grep -v 'throwaway-12440')"
+          test "$(git -C legs/control rev-parse HEAD)" = "$CONTROL"
+          test "$(git -C legs/fix rev-parse HEAD)" = "$FIX"
+          rm -r "legs/control/$TESTS"
+          cp -R "legs/fix/$TESTS" "legs/control/$TESTS"
+          if grep -E '^-([^-]|$)' .github/throwaway-12440/instrument.patch; then echo "the patch removes lines"; exit 1; fi
+          for leg in control fix; do
+            git -C "legs/$leg" apply --verbose "$PWD/.github/throwaway-12440/instrument.patch"
+          done
+          diff -r "legs/control/$TESTS" "legs/fix/$TESTS"
+          differ=$(diff -rq legs/control/crates/trusty-browser/extension legs/fix/crates/trusty-browser/extension || true)
+          echo "$differ"
+          test "$differ" = "Files legs/control/crates/trusty-browser/extension/pages.js and legs/fix/crates/trusty-browser/extension/pages.js differ"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install playwright
+      - run: python -m playwright install chromium
+      - name: The tests' own lookup finds Chromium
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/lookup.mjs" <<'EOF'
+          const {chromium} = await import(process.argv[2]);
+          const binary = chromium();
+          if (!binary) { console.error("no Chromium"); process.exit(1); }
+          console.log(`node ${process.version}, ${binary}`);
+          EOF
+          node "$RUNNER_TEMP/lookup.mjs" "$PWD/legs/fix/$TESTS/lib/chromium.mjs"
+      - name: Both legs under no, light and heavy load
+        timeout-minutes: 85
+        run: python .github/throwaway-12440/legs.py run ${{ matrix.replica }} legs "$RUNNER_TEMP/out"
+      - name: Table of this replica, also after a cut
+        if: always()
+        run: python .github/throwaway-12440/legs.py table "$RUNNER_TEMP/out/result-${{ matrix.replica }}.json"
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: legs-${{ matrix.replica }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
+  summary:
+    needs: legs
+    if: always() && needs.legs.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          sparse-checkout: .github
+          persist-credentials: false
+      # A replica without an artifact is reported MISSING by the next step.
+      - uses: actions/download-artifact@v5
+        continue-on-error: true
+        with:
+          path: results
+      - name: Both replicas in one table, with the reading per load level
+        run: |
+          mkdir -p results
+          python3 .github/throwaway-12440/legs.py combine results A B

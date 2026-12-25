@@ -1,0 +1,91 @@
+diff --git a/crates/trusty-browser/tests/extension/lib/chromium.mjs b/crates/trusty-browser/tests/extension/lib/chromium.mjs
+index 99c80413cd..f2851da821 100644
+--- a/crates/trusty-browser/tests/extension/lib/chromium.mjs
++++ b/crates/trusty-browser/tests/extension/lib/chromium.mjs
+@@ -18,6 +18,27 @@ import {fileURLToPath} from "node:url";
+ 
+ const EXTENSION = fileURLToPath(new URL("../../../extension/", import.meta.url));
+ 
++// THROWAWAY #12440 instrumentation, inserted lines only: one JSON line per step to $STEP_LOG, for legs.py.
++import {appendFileSync} from "node:fs";
++let calls = 0;
++function step(event, fields = {}) {
++  if (!process.env.STEP_LOG) return;
++  const test = (process.argv[1] ?? "?").split("/").pop();
++  appendFileSync(process.env.STEP_LOG, JSON.stringify({t:Date.now(), test, event, ...fields}) + "\n");
++}
++function begin(fn, arg) {
++  const id = ++calls, began = Date.now();
++  const op = fn === OPEN ? "open the fixture tab" : arg?.op ?? /op:"(\w+)"/.exec(fn)?.[1] ?? fn.replace(/\s+/g, " ").slice(0, 70);
++  step("begin", {id, op});
++  return ({value, error}) => {
++    const reply = op === "page_read" ? value?.reply : value;
++    const text = JSON.stringify(reply) ?? "undefined", cap = op === "page_read" ? 6000 : 300;
++    step("end", {id, op, ms:Date.now() - began, ...(error ? {error:String(error)} : {}),
++      ...(op === "page_read" && reply ? {ok:reply.ok, refusal:reply.error, reason:reply.reason, unpainted:reply.result?.unpainted} : {}),
++      reply:text.length > cap ? `${text.slice(0, cap)}... (${text.length} chars)` : text});
++  };
++}
++
+ // The newest Playwright Chromium on this host, as `python -m playwright install chromium` lays it out.
+ export function chromium() {
+   if (process.env.TRUSTY_CHROMIUM) return process.env.TRUSTY_CHROMIUM;
+@@ -79,17 +100,20 @@ async function attachWorker(send) {
+   let last;
+   for (let attempt = 0; attempt < 3; attempt++) {
+     let worker;
++    step("mark", {op:`wait for the worker, attempt ${attempt + 1}`});
+     for (let i = 0; i < 150 && !worker; i++) {
+       const {targetInfos} = await send("Target.getTargets");
+       worker = targetInfos.find(t => t.type === "service_worker" && t.url.endsWith("/worker.js"));
+       if (!worker) await sleep(100);
+     }
+     if (!worker) throw new Error("the extension's service worker never started");
++    step("mark", {op:"worker found, attach to it"});
+     await sleep(1500);
+     try {
+       const {sessionId} = await send("Target.attachToTarget", {targetId:worker.targetId, flatten:true});
+       const ready = await send("Runtime.evaluate", {returnByValue:true,
+         expression:`typeof chrome?.tabs?.create === "function" && typeof TrustyPages?.commands === "function"`}, sessionId);
++      step("mark", {op:"worker answered"});
+       if (ready.result?.value === true) return sessionId;
+       last = new Error(`the worker has no chrome.tabs or TrustyPages: ${JSON.stringify(ready)}`);
+     } catch (error) { last = error; }
+@@ -148,6 +172,9 @@ export async function withChromium(t, fixture, body) {
+     "--use-mock-keychain", "--password-store=basic", `--disable-extensions-except=${extension}`,
+     `--load-extension=${extension}`, ...(process.platform === "linux" ? ["--no-sandbox"] : []), "about:blank"];
+   const proc = spawn(binary, args, {stdio:["ignore", "ignore", "ignore", "pipe", "pipe"]});
++  step("mark", {op:"browser spawned", pid:proc.pid});
++  proc.once("exit", (code, signal) => step("note", {op:"browser exited", code, signal}));
++  t.signal.addEventListener("abort", () => step("abort"), {once:true});
+   // node:test does not stop a timed-out test's body; killing the browser fails every pending CDP command,
+   // so the body reaches its finally and the process exits instead of hanging on a command never answered.
+   t.signal.addEventListener("abort", () => proc.kill(), {once:true});
+@@ -155,10 +182,14 @@ export async function withChromium(t, fixture, body) {
+     const send = pipe(proc);
+     const sessionId = await attachWorker(send);
+     const runIn = session => async (fn, arg) => {
++      const ended = begin(fn, arg);
++      try {
+       const out = await send("Runtime.evaluate", {expression:`(${fn})(${JSON.stringify(arg)})`,
+         awaitPromise:true, returnByValue:true}, session);
+       if (out.exceptionDetails) throw new Error(JSON.stringify(out.exceptionDetails));
++      ended({value:out.result.value});
+       return out.result.value;
++      } catch (error) { ended({error}); throw error; }
+     };
+     const run = runIn(sessionId);
+     // #13420: one of the extension's own pages in a foreground tab; answers its `run` and a `reload`.
+@@ -189,10 +220,12 @@ export async function withChromium(t, fixture, body) {
+     };
+     return await body({run, openPage, url:`http://127.0.0.1:${server.address().port}/`});
+   } finally {
++    step("mark", {op:"close the browser"});
+     if (proc.pid && proc.exitCode === null && proc.signalCode === null) {
+       await new Promise(done => { proc.once("exit", done); proc.kill(); });
+     }
+     server.close();
+     rmSync(work, {recursive:true, force:true});
++    step("mark", {op:"done"});
+   }
+ }
