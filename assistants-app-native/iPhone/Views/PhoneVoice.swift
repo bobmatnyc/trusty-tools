@@ -121,6 +121,17 @@ final class PhoneVoice {
         if listening { finishInput() } else { stop() }
     }
 
+    /// Ends dictation and returns once its last words are kept (#14218). `poll` ends it 350 ms after the
+    /// microphone closes; the limit here holds when no poll runs.
+    func endDictation() async {
+        finishDictation()
+        let limit = ContinuousClock.now + .milliseconds(500)
+        while mode == .dictation, ContinuousClock.now < limit {
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
+        }
+        if mode == .dictation { stop() }
+    }
+
     func toggleDialogue() {
         switch mode {
         // A deliberate tap is a manual wake. The standby control remains
@@ -542,6 +553,11 @@ extension PhoneVoice {
     }
 
     func simulateTurnEnd() { finishTurn() }
+
+    /// True after dictation was ended and before its last result arrived.
+    var awaitsLastResult: Bool { finishingAt != nil }
+
+    func simulateLastResult(_ text: String) { received(id: recognitionID, text: text, final: true, problem: nil) }
 
     func simulateFailure() { fail("Voice paused for an audio interruption.") }
 }

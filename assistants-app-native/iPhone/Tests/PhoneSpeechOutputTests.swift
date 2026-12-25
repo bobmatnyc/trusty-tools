@@ -373,6 +373,28 @@ private final class BrokenReplyGateway: URLProtocol, @unchecked Sendable {
         chat.disconnect()
     }
 
+    func testSendDuringDictationWaitsForTheLastWords() async {
+        // It is here for the gateway, which accepts a turn. The last result arrives late, or never.
+        for (last, sent) in [("a table for two", "Book a table for two"), (nil, "Book a table")] as [(String?, String)] {
+            let (chat, store) = makeChat(MadeUpSource([:]), MadeUpPlayer(), gateway: BrokenReplyGateway.self)
+            store.messages[key] = []
+            store.drafts[key] = "Book"
+            chat.voice.simulateRecognition(["a table"], mode: .dictation)
+            let sending = Task { await chat.send(store: store, key: key) }
+            await until("Send ends the dictation") { chat.voice.awaitsLastResult }
+            XCTAssertFalse(store.busy.contains(key), "nothing is sent before the last words")
+            if let last { chat.voice.simulateLastResult(last) }
+            await until("the reply streams") { store.messages[key]?.last?.text == BrokenReplyGateway.firstText }
+            XCTAssertEqual(store.messages[key]?.first?.text, sent)
+            XCTAssertEqual(store.drafts[key], "")
+            XCTAssertEqual(chat.voice.mode, .off)
+            BrokenReplyGateway.breakOff()
+            await until("the turn ends") { !store.busy.contains(key) }
+            sending.cancel()
+            chat.disconnect()
+        }
+    }
+
     func testTheNextSentenceIsRequestedWhileEarlierAudioStillPlays() async throws {
         // Ten seconds of audio for sentence 1. Longest silence allowed here: none.
         let source = MadeUpSource([Self.sentences[0]: [.audio(frames: 240_000)]]), player = MadeUpPlayer()

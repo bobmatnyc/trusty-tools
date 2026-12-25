@@ -35,9 +35,9 @@ final class PhoneVoiceChat {
     private var utteranceSubmitted: ContinuousClock.Instant?
     private var turnAccepted: ContinuousClock.Instant?
 
-    /// The Send button. Dictation still running ends first, so its words go with the message.
+    /// The Send button. Dictation still running ends first, so its last words go with the message.
     func send(store: ChatStore, key: ThreadKey) async {
-        if voice.mode == .dictation { voice.stop() }
+        if voice.mode == .dictation { await voice.endDictation() }
         let submitted = ContinuousClock.now
         await store.send(key) { [weak self] turn in
             self?.accepted(turn, store: store, key: key, end: nil, submitted: submitted)
