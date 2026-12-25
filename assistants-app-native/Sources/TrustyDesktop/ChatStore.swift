@@ -142,6 +142,8 @@ final class ChatStore {
 
     private var activeTurns: [ThreadKey: String] = [:]
     private(set) var stopping: Set<ThreadKey> = []
+    /// Threads whose running turn the user asked to stop. Unlike `stopping`, a failed request keeps it (#13703).
+    @ObservationIgnored private(set) var stopAsked: Set<ThreadKey> = []
     var phase: [ThreadKey: ReplyPhase] = [:]
     private(set) var started: [ThreadKey: ContinuousClock.Instant] = [:]
     private(set) var turnActivity: [ThreadKey: TurnActivity] = [:]
@@ -299,6 +301,10 @@ final class ChatStore {
 
     func stop(_ key: ThreadKey) async {
         guard let turn = activeTurns[key], stopping.insert(key).inserted else { return }
+        stopAsked.insert(key)
+        #if os(iOS)
+        replyStopAsked?(turn)
+        #endif
         do {
             let receipt = try await api.stop(turn, in: key)
             guard receipt.turn_id == turn else { throw ChatError("Unexpected cancellation receipt.") }
@@ -314,6 +320,8 @@ final class ChatStore {
     @ObservationIgnored private(set) var lastDeviceInferenceTurn: [ThreadKey: String] = [:]
     /// The turn and the text received, when a reply stream ends without a completed reply (#14217).
     @ObservationIgnored var replyCutShort: (@MainActor (String, String) -> Void)?
+    /// The turn, at the moment the user presses Stop and before the server answers (#13703).
+    @ObservationIgnored var replyStopAsked: (@MainActor (String) -> Void)?
     #endif
 
     func send(_ key: ThreadKey, voiceText: String? = nil, onAccepted: ((String) -> Void)? = nil) async {
@@ -345,7 +353,7 @@ final class ChatStore {
         started[key] = .now
         activity[key] = "Sending"
         phase[key] = .sending
-        defer { turnActivity[key] = nil; started[key] = nil; activity[key] = nil; busy.remove(key); phase[key] = nil; activeTurns[key] = nil; stopping.remove(key) }
+        defer { turnActivity[key] = nil; started[key] = nil; activity[key] = nil; busy.remove(key); phase[key] = nil; activeTurns[key] = nil; stopping.remove(key); stopAsked.remove(key) }
         errors[key] = nil
         do {
             var uploaded: [UploadedAttachment] = []
