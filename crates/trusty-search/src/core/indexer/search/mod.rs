@@ -227,17 +227,16 @@ impl CodeIndexer {
     /// embedder call per request is enough when every index shares it.
     /// What: `query_vector` replaces this index's own query embed, a failed one
     /// included. `None`, or an index with no embedder wired (BM25-only), embeds
-    /// as `search` does.
-    /// Test: `global_search_embeds_the_query_once_for_every_index`.
+    /// as `search` does. #10193: answers the whole [`SearchOutcome`], so the
+    /// fan-out sees a vector lane that missed its deadline.
+    /// Test: `global_search_embeds_the_query_once_for_every_index`,
+    /// `a_cold_vector_lane_marks_the_fan_out_partial`.
     pub async fn search_with_query_vector(
         &self,
         query: &SearchQuery,
         query_vector: Option<PrecomputedQueryVector<'_>>,
-    ) -> Result<Vec<CodeChunk>> {
-        Ok(self
-            .search_with_outcome_vec(query, query_vector)
-            .await?
-            .results)
+    ) -> Result<SearchOutcome> {
+        self.search_with_outcome_vec(query, query_vector).await
     }
 
     async fn search_with_outcome_vec(
@@ -256,7 +255,8 @@ impl CodeIndexer {
         query: &SearchQuery,
         query_vector: Option<PrecomputedQueryVector<'_>>,
     ) -> Result<SearchOutcome> {
-        self.touch_activity();
+        // #10193: an idle mmap view reads its snapshot ahead, beside the embed.
+        self.touch_and_prefault(query);
         // #8232: a handle that outlived DELETE must not answer from closed files.
         self.refuse_if_deleted()?;
         // #6581: M005 clears the corpus and re-chunks it in batches, so a query
@@ -392,7 +392,8 @@ impl CodeIndexer {
         let bm25_fut = self.bm25_search(&query.text, lex_want, filter);
         clock.enter(QueryPhase::Vector);
         let hnsw_results = match &embedding {
-            Some(v) => self.vector_search_timed(v, want, query, &mut clock).await?, // #12108
+            // #12108; #10193: bounded by the vector-lane deadline.
+            Some(v) => self.vector_lane_bounded(v, want, query, &mut clock).await?,
             None => Vec::new(),
         };
         clock.enter(QueryPhase::Lexical);
@@ -582,7 +583,8 @@ impl CodeIndexer {
             results: result,
             dropped,
             exact_match,
-            vector_lane_error,
+            // #10193: a missed vector-lane deadline degrades like a failed embed.
+            vector_lane_error: vector_lane_error.or_else(|| clock.vector_miss()),
             timings: clock.finish(self.hnsw_promotions(), query_rehydrate_waited_ms()),
         })
     }

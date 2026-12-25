@@ -90,6 +90,10 @@ fn render_text(query: &str, target_label: &str, body_json: &serde_json::Value, f
         )
         .dimmed()
     );
+    // #10193: a reply without its vector lane is said to be partial.
+    if let Some(notice) = degraded_notice(body_json) {
+        println!("  {}", notice.yellow());
+    }
     if results.is_empty() {
         println!("  {}", "(no matches)".dimmed());
     }
@@ -132,6 +136,74 @@ fn render_text(query: &str, target_label: &str, body_json: &serde_json::Value, f
             println!("    {}", "...".dimmed());
         }
     }
+}
+
+/// The line telling the reader this reply is partial, or `None` for a full one.
+///
+/// Why: #10193 — a vector lane that missed its deadline answered from the
+/// lexical lanes, and the text output looked the same as a full answer.
+/// What: a single-index reply is partial when `meta.vector_unavailable` is
+/// true (the reason is `meta.embedder_error`), unless configuration keeps the
+/// lane off (`meta.vector_disabled_by_config`: a lexical-only index is full);
+/// a typeahead reply when `partial` is true (`partial_reason` says why); a
+/// fan-out reply when `partial` is true (`vector_degraded_index_ids` names
+/// the indexes).
+/// Test: `degraded_notice_names_a_partial_reply`,
+/// `a_lexical_only_warm_reply_has_no_notice`,
+/// `a_lane_that_ran_and_missed_is_partial_even_when_off_by_config`.
+pub(crate) fn degraded_notice(body: &serde_json::Value) -> Option<String> {
+    let meta = &body["meta"];
+    // #10193 critic: a lane off by configuration is not a degraded reply, but
+    // only when it did not run: a PATCH racing a reindex can leave the flag
+    // set while the lane runs and misses, which sets `embedder_error`.
+    let off_by_config = meta["vector_disabled_by_config"].as_bool() == Some(true)
+        && meta["embedder_error"].is_null();
+    if meta["vector_unavailable"].as_bool() == Some(true) && !off_by_config {
+        let why = meta["embedder_error"].as_str().unwrap_or("no reason given");
+        return Some(format!(
+            "partial: keyword matches only, the vector lane is missing ({why})"
+        ));
+    }
+    if body["partial"].as_bool() != Some(true) {
+        return None;
+    }
+    // #10193 critic: blended typeahead names its reason in `partial_reason`.
+    if let Some(why) = body["partial_reason"].as_str() {
+        return Some(format!(
+            "partial: keyword matches only, the vector lane is missing ({why})"
+        ));
+    }
+    let ids: Vec<&str> = body["vector_degraded_index_ids"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+        .unwrap_or_default();
+    Some(if ids.is_empty() {
+        "partial: some indexes were skipped or answered without the vector lane".to_string()
+    } else {
+        format!(
+            "partial: keyword matches only from {} (vector lane missing)",
+            ids.join(", ")
+        )
+    })
+}
+
+/// `lines` with [`degraded_notice`] first when `body` is partial; an empty
+/// partial list also says `(no matches)`.
+///
+/// #10193 critic: shared by the typeahead and lane-verb text renderers.
+/// Test: `typeahead_text_says_a_cold_blended_reply_is_partial`,
+/// `lane_verb_text_says_a_cold_reply_is_partial`.
+pub(crate) fn with_degraded_notice(
+    body: &serde_json::Value,
+    mut lines: Vec<String>,
+) -> Vec<String> {
+    if let Some(notice) = degraded_notice(body) {
+        if lines.is_empty() {
+            lines.push("(no matches)".to_string());
+        }
+        lines.insert(0, notice);
+    }
+    lines
 }
 
 /// Execute the `trusty-search query` subcommand.
@@ -265,6 +337,58 @@ mod tests {
         // "a," or "a, " should not produce MultiIndex([a]) but SingleIndex(a).
         let target = classify_target(&None, "a,");
         assert!(matches!(target, QueryTarget::SingleIndex(ref s) if s == "a"));
+    }
+
+    /// #10193: a degraded single-index or fan-out reply renders a partial
+    /// notice; a full reply renders none.
+    #[test]
+    fn degraded_notice_names_a_partial_reply() {
+        let single = serde_json::json!({"meta": {
+            "vector_unavailable": true,
+            "embedder_error": "the vector lane missed its 600 ms deadline"
+        }});
+        let notice = degraded_notice(&single).expect("single-index notice");
+        assert!(
+            notice.starts_with("partial") && notice.contains("600 ms"),
+            "{notice}"
+        );
+        let fanout =
+            serde_json::json!({"partial": true, "vector_degraded_index_ids": ["demo-10193"]});
+        let notice = degraded_notice(&fanout).expect("fan-out notice");
+        assert!(
+            notice.starts_with("partial") && notice.contains("demo-10193"),
+            "{notice}"
+        );
+        let full = serde_json::json!({"partial": false, "meta": {"vector_unavailable": false}});
+        assert_eq!(degraded_notice(&full), None);
+    }
+
+    /// #10193 critic: a warm reply from a lexical-only index (vector lane off
+    /// by configuration) is full, so it prints no notice.
+    #[test]
+    fn a_lexical_only_warm_reply_has_no_notice() {
+        let body = serde_json::json!({"results": [], "meta": {
+            "vector_unavailable": true,
+            "embedder_error": null,
+            "vector_disabled_by_config": true
+        }});
+        assert_eq!(degraded_notice(&body), None);
+    }
+
+    /// #10193 critic: the config-off flag set while the lane still ran and
+    /// missed (a PATCH racing a reindex) is partial, not full.
+    #[test]
+    fn a_lane_that_ran_and_missed_is_partial_even_when_off_by_config() {
+        let body = serde_json::json!({"results": [], "meta": {
+            "vector_unavailable": true,
+            "embedder_error": "the vector lane missed its 600 ms deadline",
+            "vector_disabled_by_config": true
+        }});
+        let notice = degraded_notice(&body).expect("partial notice");
+        assert!(
+            notice.starts_with("partial") && notice.contains("600 ms"),
+            "{notice}"
+        );
     }
 
     /// #9214: no daemon on the socket is an error naming the socket, never a

@@ -44,8 +44,22 @@ pub(crate) const GATE_STALE_AFTER: Duration = Duration::from_secs(60);
 ///
 /// Test: `deadline_env_parses_default_zero_and_garbage`.
 pub(crate) fn parse_query_embed_deadline(raw: Option<&str>) -> Option<Duration> {
+    parse_deadline_ms(
+        QUERY_EMBED_DEADLINE_ENV,
+        DEFAULT_QUERY_EMBED_DEADLINE_MS,
+        raw,
+    )
+}
+
+/// Parse `env`'s millisecond deadline: unset or blank → `default_ms`, `0` →
+/// no deadline, malformed → `default_ms` with a warning naming `env`.
+///
+/// #10193: shared by the query-embed and the vector-lane deadlines.
+/// Test: `deadline_env_parses_default_zero_and_garbage`,
+/// `vector_lane_deadline_env_parses_default_zero_and_garbage`.
+pub(crate) fn parse_deadline_ms(env: &str, default_ms: u64, raw: Option<&str>) -> Option<Duration> {
     let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
-        return Some(Duration::from_millis(DEFAULT_QUERY_EMBED_DEADLINE_MS));
+        return Some(Duration::from_millis(default_ms));
     };
     match raw.parse::<u64>() {
         Ok(0) => None,
@@ -53,10 +67,9 @@ pub(crate) fn parse_query_embed_deadline(raw: Option<&str>) -> Option<Duration> 
         Err(_) => {
             tracing::warn!(
                 value = raw,
-                "{QUERY_EMBED_DEADLINE_ENV} is not a whole number of milliseconds; using \
-                 {DEFAULT_QUERY_EMBED_DEADLINE_MS} (#10194)"
+                "{env} is not a whole number of milliseconds; using {default_ms}"
             );
-            Some(Duration::from_millis(DEFAULT_QUERY_EMBED_DEADLINE_MS))
+            Some(Duration::from_millis(default_ms))
         }
     }
 }
@@ -330,6 +343,26 @@ mod tests {
             parse_query_embed_deadline(Some("750")),
             Some(Duration::from_millis(750))
         );
+    }
+
+    /// The vector-lane deadline (#10193) parses by the same rule, with its
+    /// own default. Test: this test.
+    #[test]
+    fn vector_lane_deadline_env_parses_default_zero_and_garbage() {
+        use super::super::lanes::{DEFAULT_VECTOR_LANE_DEADLINE_MS, VECTOR_LANE_DEADLINE_ENV};
+        let parse = |raw| {
+            parse_deadline_ms(
+                VECTOR_LANE_DEADLINE_ENV,
+                DEFAULT_VECTOR_LANE_DEADLINE_MS,
+                raw,
+            )
+        };
+        let default = Some(Duration::from_millis(DEFAULT_VECTOR_LANE_DEADLINE_MS));
+        assert_eq!(default, Some(Duration::from_millis(600))); // #10193: fits a 1.5 s reply
+        assert_eq!(parse(None), default);
+        assert_eq!(parse(Some("1.5s")), default);
+        assert_eq!(parse(Some("0")), None);
+        assert_eq!(parse(Some(" 250 ")), Some(Duration::from_millis(250)));
     }
 
     /// Test: this test.

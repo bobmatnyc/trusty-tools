@@ -8,8 +8,36 @@
 //! What: [`hnsw_tuning`] maps a key count to usearch graph options, and
 //! [`search_count`] is the query-time candidate floor that gives a store built
 //! in this process the same beam a reloaded one gets.
+//! [`reserve_with_slots`] fixes the per-index search slot count (#10193).
 //! Test: `super::tests_9414`, and the `--include-ignored` recall test
 //! `hnsw_recall_9414::recall_holds_on_a_150k_clustered_index_after_reload`.
+
+use anyhow::{anyhow, Result};
+use usearch::Index;
+
+/// Thread slots every index is reserved with, and the most traversals
+/// `UsearchStore` runs on one index at a time (#10193).
+///
+/// Why: usearch gives each running search or add one slot. When none is free
+/// it throws with its slot mutex still locked, and every later search on that
+/// index blocks forever. Its default count is the machine's core count, which
+/// Rust cannot read back, so the store sets the count itself.
+/// What: twice the daemon's default of 8 concurrent requests, and above the
+/// 8-thread maximum of `usearch_requant::rebuild_threads`.
+/// Test: `super::tests_10193::abandoned_traversals_never_exceed_the_search_slots`.
+pub(super) const SEARCH_SLOTS: usize = 16;
+
+/// Reserve `capacity` vectors and [`SEARCH_SLOTS`] thread slots on `index`.
+///
+/// Why: #10193 — plain `Index::reserve` resets the slot count to the core
+/// count, so every index the store serves must reserve through here.
+/// usearch's `load` and `view` keep the count.
+/// Test: `super::tests_10193::abandoned_traversals_never_exceed_the_search_slots`.
+pub(super) fn reserve_with_slots(index: &Index, capacity: usize) -> Result<()> {
+    index
+        .reserve_capacity_and_threads(capacity, SEARCH_SLOTS)
+        .map_err(|e| anyhow!("{e}"))
+}
 
 /// Key count above which the large-index tuning and the query floor apply.
 /// At or below it the store keeps usearch's library defaults.

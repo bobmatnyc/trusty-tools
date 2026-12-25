@@ -78,6 +78,8 @@ pub(super) fn log_search(
         vector_traverse_ms = s.vector_traverse_ms,
         vector_map_ms = s.vector_map_ms,
         hnsw_view = s.hnsw_view,
+        // #10193: the vector lane missed its deadline; the page is lexical.
+        vector_deadline_missed = s.vector_deadline_missed,
         lexical_ms = s.lexical_ms,
         ripgrep_ms = s.ripgrep_ms,
         fusion_ms = s.fusion_ms,

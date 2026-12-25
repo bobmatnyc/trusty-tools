@@ -135,12 +135,13 @@ pub(crate) async fn chat_report(
     };
 
     // 1. Search the index for context (best-effort — empty context is fine).
-    let (context_snippet, sources) =
+    // #10193: `context_partial` is the reason the context lacks its vector lane.
+    let (context_snippet, sources, context_partial) =
         match search_for_context(state.as_ref(), &req.index_id, &req.message, top_k).await {
-            Ok(pair) => pair,
+            Ok(found) => found,
             Err(e) => {
                 tracing::warn!("chat: search for context failed: {e}");
-                (String::new(), Vec::new())
+                (String::new(), Vec::new(), Some(e)) // #10193: no context is partial
             }
         };
 
@@ -228,6 +229,9 @@ pub(crate) async fn chat_report(
         "reply": reply,
         "answer": reply,
         "sources": sources,
+        // #10193: the context came from the lexical lanes only.
+        "context_partial": context_partial.is_some(),
+        "context_partial_reason": context_partial,
         "model": model,
         "provider": provider.name(),
     }))
@@ -239,15 +243,16 @@ pub(crate) async fn chat_report(
 /// Why: The chat endpoint needs the formatted context for the system prompt
 /// *and* the structured chunks so callers (MCP, CLI) can cite sources.
 /// What: Performs a `top_k` search on `index_id` with `query`, returns
-/// `(context_string, sources_json_array)`.
-/// Test: With an unknown index_id, returns Err. With a valid index, the
-/// returned context contains `[File: ...]` markers and `sources.len() <= top_k`.
-async fn search_for_context(
+/// `(context_string, sources_json_array, partial_reason)`. #10193: when the
+/// vector lane did not answer, `partial_reason` says why and the context
+/// opens with a note telling the model the results are keyword matches only.
+/// Test: `a_cold_vector_lane_marks_chat_context_partial`.
+pub(crate) async fn search_for_context(
     state: &SearchAppState,
     index_id: &str,
     query: &str,
     top_k: usize,
-) -> Result<(String, Vec<serde_json::Value>), String> {
+) -> Result<(String, Vec<serde_json::Value>, Option<String>), String> {
     use crate::core::{indexer::SearchQuery, registry::IndexId};
     let id = IndexId::new(index_id.to_string());
     let handle = state
@@ -273,8 +278,19 @@ async fn search_for_context(
         lexical_limit: None,
     };
     let indexer = handle.indexer.read().await;
-    let results = indexer.search(&q).await.map_err(|e| e.to_string())?;
+    // #10193: the outcome, so a missed vector lane reaches the context.
+    let outcome = indexer
+        .search_with_outcome(&q)
+        .await
+        .map_err(|e| e.to_string())?;
+    let results = outcome.results;
     let mut out = String::new();
+    if let Some(why) = &outcome.vector_lane_error {
+        out.push_str(&format!(
+            "[Partial results: the semantic (vector) lane did not answer ({why}); \
+             these are keyword matches only.]\n"
+        ));
+    }
     let mut sources: Vec<serde_json::Value> = Vec::with_capacity(results.len());
     for (i, r) in results.iter().enumerate() {
         out.push_str(&format!(
@@ -298,5 +314,5 @@ async fn search_for_context(
             "match_reason": r.match_reason,
         }));
     }
-    Ok((out, sources))
+    Ok((out, sources, outcome.vector_lane_error))
 }

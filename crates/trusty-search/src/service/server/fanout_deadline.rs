@@ -230,8 +230,9 @@ pub(super) enum SkipReason {
 /// What one index's search produced.
 pub(super) enum LaneOutcome {
     /// The index answered within the deadline, with its BM25 truncation
-    /// report (#12809; `None` when the durable count was unreadable).
-    Searched(IndexId, Vec<CodeChunk>, Option<Bm25Truncation>),
+    /// report (#12809; `None` when the durable count was unreadable) and
+    /// whether it answered without its vector lane (#10193).
+    Searched(IndexId, Vec<CodeChunk>, Option<Bm25Truncation>, bool),
     /// The index contributed nothing, for `SkipReason`.
     Skipped(IndexId, SkipReason),
     /// The index left the registry between listing and searching.
@@ -269,8 +270,11 @@ pub(super) async fn search_one_index(
         let indexer = handle.indexer.read().await;
         match indexer.search_with_query_vector(&query, pre).await {
             // #12809: the fan-out reports what the BM25 cap kept out.
-            Ok(results) => {
-                LaneOutcome::Searched(id.clone(), results, indexer.bm25_truncation().await)
+            // #10193: and an index whose vector lane missed or failed.
+            Ok(outcome) => {
+                let vector_degraded = outcome.vector_lane_error.is_some();
+                let bm25 = indexer.bm25_truncation().await;
+                LaneOutcome::Searched(id.clone(), outcome.results, bm25, vector_degraded)
             }
             Err(e) if e.downcast_ref::<CorpusReadUnavailable>().is_some() => {
                 tracing::warn!(index_id = %id, "global search: corpus unreadable ({e:#}) (#5917)");
@@ -313,6 +317,9 @@ pub(super) struct SkipTally {
     pub(super) bm25_truncated_ids: Vec<String>,
     /// #12809: chunks the BM25 cap kept out, summed over searched indexes.
     pub(super) bm25_docs_dropped: u64,
+    /// #10193: sorted ids of searched indexes that answered without their
+    /// vector lane (a missed lane deadline or a failed embed).
+    pub(super) vector_degraded_ids: Vec<String>,
 }
 
 /// Split fan-out outcomes into the searched lanes and the skip tally.
@@ -326,10 +333,13 @@ pub(super) fn split_outcomes(
     let mut tally = SkipTally::default();
     for outcome in outcomes {
         match outcome {
-            LaneOutcome::Searched(id, results, bm25) => {
+            LaneOutcome::Searched(id, results, bm25, vector_degraded) => {
                 if let Some(b) = bm25.filter(|b| b.truncated) {
                     tally.bm25_truncated_ids.push(id.0.clone());
                     tally.bm25_docs_dropped += b.docs_dropped;
+                }
+                if vector_degraded {
+                    tally.vector_degraded_ids.push(id.0.clone()); // #10193
                 }
                 searched.push((id, results));
             }
@@ -346,6 +356,7 @@ pub(super) fn split_outcomes(
     }
     tally.deadline_ids.sort();
     tally.bm25_truncated_ids.sort();
+    tally.vector_degraded_ids.sort();
     (searched, tally)
 }
 

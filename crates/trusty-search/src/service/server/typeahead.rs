@@ -64,7 +64,8 @@ pub struct TypeaheadParams {
 /// Test: `typeahead_over_the_socket_matches_the_http_body`,
 /// `an_unknown_index_reports_not_found_on_every_query_method`,
 /// `typeahead_unknown_index_returns_404`,
-/// `typeahead_blended_keeps_the_hybrid_ranking_and_lexical_tags`.
+/// `typeahead_blended_keeps_the_hybrid_ranking_and_lexical_tags`,
+/// `a_cold_vector_lane_marks_blended_typeahead_partial`.
 pub(crate) async fn typeahead_report(
     state: &Arc<SearchAppState>,
     id: &str,
@@ -76,6 +77,8 @@ pub(crate) async fn typeahead_report(
             hits: vec![],
             mode: "lexical".to_string(),
             latency_ms: 0,
+            partial: false,
+            partial_reason: None,
         });
     }
 
@@ -122,7 +125,8 @@ pub(crate) async fn typeahead_report(
     // mislead callers who use `latency_ms` to budget ONNX / BM25 time.
     let indexer = handle.indexer.read().await;
     let started = std::time::Instant::now();
-    let chunks = indexer.search(&query).await.map_err(|e| {
+    // #10193: the outcome, not the bare rows, so a missed vector lane shows.
+    let outcome = indexer.search_with_outcome(&query).await.map_err(|e| {
         tracing::warn!(index_id = %id, err = %e, "typeahead search error");
         (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -137,7 +141,8 @@ pub(crate) async fn typeahead_report(
         TypeaheadMode::Blended => "blended",
     };
 
-    let hits: Vec<TypeaheadHit> = chunks
+    let hits: Vec<TypeaheadHit> = outcome
+        .results
         .iter()
         .take(limit)
         .map(|chunk| {
@@ -159,5 +164,7 @@ pub(crate) async fn typeahead_report(
         hits,
         mode: mode_str.to_owned(),
         latency_ms,
+        partial: outcome.vector_lane_error.is_some(),
+        partial_reason: outcome.vector_lane_error,
     })
 }

@@ -145,6 +145,8 @@ pub fn remaining() -> Option<Duration> {
 /// here) and the key-to-chunk-id mapping; `hnsw_view` is `true` when the
 /// traversal ran on the mmap view. The remainder of `vector_ms` is lane
 /// overhead outside the store.
+/// #10193: `vector_deadline_missed` is `true` when the vector lane missed
+/// `TRUSTY_VECTOR_LANE_DEADLINE_MS` and the page came from the lexical lanes.
 /// #11964: `chunk_fetch_ms`, `kg_ms` and `rerank_ms` sit inside `fusion_ms`.
 /// `chunk_fetch_ms` is every corpus chunk fetch (score adjustments and
 /// materialisation), from submit to the blocking pool to the result,
@@ -165,6 +167,7 @@ pub struct SearchTimings {
     pub vector_traverse_ms: u64,
     pub vector_map_ms: u64,
     pub hnsw_view: bool,
+    pub vector_deadline_missed: bool,
     pub lexical_ms: u64,
     pub ripgrep_ms: u64,
     pub fusion_ms: u64,
@@ -190,6 +193,8 @@ pub(crate) struct StageClock {
     /// #11964: KG expansion and the MMR pass, inside the fusion lap.
     kg: Duration,
     rerank: Duration,
+    /// #10193: the reply text of a missed vector-lane deadline.
+    vector_miss: Option<String>,
 }
 
 impl StageClock {
@@ -205,6 +210,7 @@ impl StageClock {
             vector: VectorSplit::default(),
             kg: Duration::ZERO,
             rerank: Duration::ZERO,
+            vector_miss: None,
         }
     }
 
@@ -233,6 +239,17 @@ impl StageClock {
         self.vector.absorb(split);
     }
 
+    /// #10193: record that the vector lane missed its deadline; `why` is the
+    /// text the reply carries.
+    pub(crate) fn miss_vector_lane(&mut self, why: String) {
+        self.vector_miss = Some(why);
+    }
+
+    /// #10193: the text of a missed vector-lane deadline, if this query had one.
+    pub(crate) fn vector_miss(&self) -> Option<String> {
+        self.vector_miss.clone()
+    }
+
     /// Close the last lap and report the totals.
     pub(crate) fn finish(mut self, promotions: u64, rehydrate_wait_ms: u64) -> SearchTimings {
         self.enter(QueryPhase::Respond);
@@ -246,6 +263,7 @@ impl StageClock {
             vector_traverse_ms: whole_ms(self.vector.traverse),
             vector_map_ms: whole_ms(self.vector.map),
             hnsw_view: self.vector.on_view,
+            vector_deadline_missed: self.vector_miss.is_some(),
             lexical_ms: ms(2),
             ripgrep_ms: ms(3),
             fusion_ms: ms(4),

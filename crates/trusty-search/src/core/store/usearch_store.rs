@@ -18,6 +18,7 @@ use tokio::sync::RwLock;
 use usearch::{Index, IndexOptions, MetricKind};
 
 use super::super::store_config::{MmapServeMode, VectorQuant};
+use super::hnsw_tuning::{reserve_with_slots, SEARCH_SLOTS};
 use super::types::StoreKeyMap;
 use super::usearch_recover::SaveVerdict;
 
@@ -311,6 +312,9 @@ pub(super) fn dedupe_last_by_id(items: &[(String, Vec<f32>)]) -> Vec<(&str, &[f3
 /// reader parallelism.
 pub struct UsearchStore {
     pub(super) index: Arc<RwLock<Index>>,
+    /// #10193: one permit per running traversal, abandoned ones included.
+    /// Taken before any store lock, so a waiting query delays no writer.
+    pub(super) search_slots: Arc<tokio::sync::Semaphore>,
     /// chunk_id → usearch u64 key
     pub(super) id_to_key: Arc<RwLock<HashMap<String, u64>>>,
     /// usearch u64 key → chunk_id (needed to translate `Matches.keys` back to strings)
@@ -465,12 +469,12 @@ impl UsearchStore {
         let initial = expected_chunks
             .max(INITIAL_CAPACITY)
             .min(hnsw_max_elements());
-        index
-            .reserve(initial)
-            .map_err(|e| anyhow!("usearch reserve failed: {e}"))?;
+        // #10193: the slot count must match `search_slots`.
+        reserve_with_slots(&index, initial).map_err(|e| anyhow!("usearch reserve failed: {e}"))?;
 
         Ok(Self {
             index: Arc::new(RwLock::new(index)),
+            search_slots: Arc::new(tokio::sync::Semaphore::new(SEARCH_SLOTS)),
             id_to_key: Arc::new(RwLock::new(HashMap::new())),
             key_to_id: Arc::new(RwLock::new(HashMap::new())),
             next_key: Arc::new(AtomicU64::new(1)), // start at 1; reserve 0 as sentinel
@@ -1116,8 +1120,8 @@ impl UsearchStore {
         let applied = self.apply_tombstones_to_graph(&index, &tombstoned).await?;
         let size = index.size();
         if index.capacity() < size {
-            index
-                .reserve(size.max(INITIAL_CAPACITY))
+            // #10193: keep the slot count.
+            reserve_with_slots(&index, size.max(INITIAL_CAPACITY))
                 .map_err(|e| anyhow!("usearch reserve after promote failed: {e}"))?;
         }
         self.is_view.store(false, Ordering::Release);
@@ -1155,8 +1159,8 @@ impl UsearchStore {
             if new_cap > max_elem {
                 new_cap = max_elem;
             }
-            index
-                .reserve(new_cap)
+            // #10193: keep the slot count.
+            reserve_with_slots(index, new_cap)
                 .map_err(|e| anyhow!("usearch reserve grow failed: {e}"))?;
         }
         Ok(())
