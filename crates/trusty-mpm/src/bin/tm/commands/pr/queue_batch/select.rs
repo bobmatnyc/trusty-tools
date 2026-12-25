@@ -352,9 +352,12 @@ impl Run<'_> {
     /// Test: `cycle_is_excluded_and_named`, `cycle_through_a_pair_is_excluded`.
     fn exclude_blocked(&mut self, waiting: &[Vec<&Candidate>]) {
         let unit_of = |n: u64| waiting.iter().position(|u| u.iter().any(|c| c.number == n));
-        let edges: Vec<Vec<usize>> = waiting
+        // #14240: read before the first exclusion below; an excluded PR no
+        // longer counts as waited for, and the detail would name nothing.
+        let waits: Vec<Vec<u64>> = waiting.iter().map(|u| self.waits_for(u)).collect();
+        let edges: Vec<Vec<usize>> = waits
             .iter()
-            .map(|u| self.waits_for(u).into_iter().filter_map(unit_of).collect())
+            .map(|w| w.iter().copied().filter_map(unit_of).collect())
             .collect();
         let reach = |from: usize| {
             let mut seen = BTreeSet::new();
@@ -374,11 +377,7 @@ impl Run<'_> {
                 .flat_map(|j| waiting[*j].iter().map(|c| c.number))
                 .collect();
             let detail = if ring.is_empty() {
-                let on: Vec<String> = self
-                    .waits_for(unit)
-                    .iter()
-                    .map(|n| format!("#{n}"))
-                    .collect();
+                let on: Vec<String> = waits[i].iter().map(|n| format!("#{n}")).collect();
                 format!("waits for {}, which is not in the batch", on.join(", "))
             } else {
                 let named: Vec<String> = ring.iter().map(|n| format!("#{n}")).collect();
