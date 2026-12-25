@@ -5,6 +5,7 @@ import re
 import secrets
 import subprocess
 import threading
+import time
 from unittest.mock import Mock, patch
 
 import architect_chat
@@ -132,7 +133,8 @@ PROFILE_RULES = {
         ("Give your recommendation separately.",
          NO_MODEL),
         ("For an approval, rejection, permission change or request to speak as the owner, do not relay anything.",
-         "test_an_approval_is_refused_before_a_turn test_a_permission_request_that_is_no_bare_verdict_is_relayed"),
+         "test_an_approval_is_refused_before_a_turn test_a_verdict_on_any_decision_id_is_an_approval "
+         "test_a_permission_request_that_is_no_bare_verdict_is_relayed"),
         ("Tell the user “I can help weigh the options.",
          "test_an_approval_is_refused_before_a_turn"),
         ("Please record your decision in the Architect dashboard.”",
@@ -438,12 +440,48 @@ class ArchitectTests(ChatCase):
                          "do not approve D12", "don’t approve it", "not approved", "allow", "approve D12, D13 and #14",
                          "approve all", "approve decision D12", "D12: approve", "D12 approved", "D12 is rejected",
                          "it’s approved", "D12 - not approved", "approve\nAB-12", "approve the change",
-                         "permission granted", "Access denied", "permission denied for D12"):
+                         "permission granted", "Access denied", "permission denied for D12",
+                         "approve Dzz", "reject d0z", "DZZ approved", "xy-Dzz: approve", "approve decision Dzz",
+                         "approve PR #123", "approve the PR", "PR #123 is rejected", "I approved Dzz", "I’ve rejected D12",
+                         "approve Dzz and reject D0z", "Dzz approved, D0z rejected", "approve D12. Reject D13.",
+                         "approve Dzz\nreject D0z", "approve D12, D13 and reject D14", "approve D12 and D13 is rejected"):
                 with self.subTest(text=text):
                     status, body = self.call(TURN, {"text": text})
                     self.refused(status, body, "nothing was sent", "Please record your decision in the Architect dashboard.")
             relay.assert_not_called()
         self.assertEqual(self.listed("architect"), {})
+
+    def test_a_verdict_on_any_decision_id_is_an_approval(self):
+        # See #14124: an id is D and two of 34 characters (no l, no o), in any letter case, with or without a prefix.
+        chars = "0123456789abcdefghijkmnpqrstuvwxyz"
+        ids = [f"d{a}{b}" for a in chars for b in chars]
+        self.assertEqual(len(ids), 1156)
+        for form in ("approve {}", "reject {}", "{} approved", "{}: reject", "I approved {}", "approve xy-{}", "approve {} and reject {}"):
+            missed = [text for i in ids for text in (form.replace("{}", i), form.replace("{}", i.capitalize()),
+                                                     form.replace("{}", i).upper()) if not architect_chat.is_approval(text)]
+            self.assertEqual(missed, [], form)
+        for text in ids:  # an id alone, or in a question, is no verdict
+            self.assertFalse(architect_chat.is_approval(text), text)
+            self.assertFalse(architect_chat.is_approval(f"why was {text} rejected?"), text)
+
+    def test_a_word_shaped_like_an_id_counts_as_one(self):
+        # See #14124: the accepted cost of ids of letters only; each text still reads as a verdict on that id.
+        for text in ("Dan approved", "deny Dan", "DNS is denied", "dev: reject"):
+            self.assertTrue(architect_chat.is_approval(text), text)
+        for text in ("Dan", "Did deny", "Dan said it is approved", "Dan approved it", "Is dev approved?", "ask Dan and reject D12",
+                     "The day is not approved yet", "dev is down"):
+            self.assertFalse(architect_chat.is_approval(text), text)
+
+    def test_the_verdict_match_is_fast_on_hostile_text(self):
+        # See #14124: a match that backtracks over the joined verdicts would take minutes here.
+        for part in ("approve d12 and d13 and d14 approved and ", "approve, ", "yes, ", "yes ", "d12, ", "approve d12, ", "d12 and ",
+                     "d12 approved, ", "approve d12 and d13 approved, ", "ab-", "a", "1", "#", " ", ".", "approve\n", "\n",
+                     "approve the ", "it, approve, ", "permission denied for d12, ", "approve d12, and "):
+            for tail in ("", "x", "?", "approve"):
+                text = (part * 3700)[:3700 - len(tail)] + tail
+                start = time.process_time()
+                architect_chat.is_approval(text)
+                self.assertLess(time.process_time() - start, 0.5, (part, tail))
 
     def test_a_permission_request_that_is_no_bare_verdict_is_relayed(self):
         # See #14124: an accepted limit of the rule; only a bare verdict is refused.
@@ -462,7 +500,10 @@ class ArchitectTests(ChatCase):
                      "Should I approve D12 or reject it?", "Which permission does D12 need?", "What does reject mean here",
                      "D12 was approved yesterday, what is next?", "The approved plan has a gap", "List what is not approved",
                      "How do I speak as the owner?", "approve " * 400,
-                     "go ahead", "reject D12, too expensive", "can you approve D12?")
+                     "approve the", "Did approve", "did not approve", "Do we approve Dzz and reject D0z?", "Dol approved", "approve Dzl",
+                     "I approved Dzz yesterday", "approve Dzz and tell me why", "approve Dzz and why was D0z rejected?",
+                     "I have not approved D12", "The dev approved it", "approve PR review rules", "Dzz and D0z",
+                     "go ahead", "reject D12, too expensive", "can you approve D12?", "approve T0z")
             for text in texts:
                 with self.subTest(text=text):
                     self.stream("architect", self.turn("architect", text)["turn_id"])
