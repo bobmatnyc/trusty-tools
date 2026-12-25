@@ -138,7 +138,7 @@ async fn chat_kg_assert_refreshes_prompt_cache() {
     seed_palace(&state, "chatassert");
     let args = json!({
         "palace_id": "chatassert",
-        "subject": "masa",
+        "subject": "operator",
         "predicate": "has_convention",
         "object": "always branch off a freshly fetched origin/main",
     })
@@ -170,7 +170,7 @@ async fn chat_kg_assert_reports_tier_s_refusal_without_writing() {
     let over_long = "x".repeat(crate::prompt_facts::TIER_S_MAX_OBJECT_CHARS + 1);
     let args = json!({
         "palace_id": "chatreject",
-        "subject": "masa",
+        "subject": "operator",
         "predicate": "has_convention",
         "object": over_long,
     })
@@ -187,7 +187,7 @@ async fn chat_kg_assert_reports_tier_s_refusal_without_writing() {
         .registry
         .get(&PalaceId::new("chatreject"))
         .expect("palace handle");
-    let stored = handle.kg.query_active("masa").await.expect("query");
+    let stored = handle.kg.query_active("operator").await.expect("query");
     assert!(
         stored.is_empty(),
         "refused write reached storage: {stored:?}"
