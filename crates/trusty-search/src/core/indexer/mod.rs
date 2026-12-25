@@ -80,6 +80,8 @@ pub mod typeahead;
 mod types;
 // #9027: warm-all rehydrates a corpus to completion.
 mod warm;
+// #14194: which word index is used; Tantivy only when the setting asks for it.
+mod word_engine;
 pub(crate) use warm::warm_corpus;
 
 pub(crate) use ingest::deferred::VectorCoverage;
@@ -113,6 +115,8 @@ mod tests_idle_evict;
 mod tests_unknown_intent;
 // #6826: the write-cooldown demote's indexer-level tests. Their own file so
 // `tests_idle_evict.rs` stays under the 500-SLOC cap it is counted against.
+#[cfg(test)]
+mod tests_word_engine;
 #[cfg(test)]
 mod tests_write_cooldown;
 
@@ -292,7 +296,12 @@ pub struct CodeIndexer {
     /// Persistent BM25 index kept hot alongside the HNSW index.
     ///
     /// #5828: a trusty-search domain type, not the shared scorer directly.
+    ///
+    /// #14194: stays empty while [`Self::lexical`] is set.
     pub(super) bm25: Arc<RwLock<CodeBm25Index>>,
+
+    /// #14194: the Tantivy word index; `None` with the in-memory engine.
+    pub(super) lexical: Option<Arc<crate::core::lexical::LexicalLane>>,
 
     /// LRU cache of query → embedding, keyed by `hash_query`.
     pub(super) query_cache: Arc<Mutex<LruCache<u64, Vec<f32>>>>,
@@ -816,8 +825,10 @@ impl CodeIndexer {
             NonZeroUsize::new(QUERY_CACHE_CAPACITY).expect("QUERY_CACHE_CAPACITY must be non-zero");
         let emb_cap = NonZeroUsize::new(embedding_cache_cap())
             .expect("embedding_cache_cap must be non-zero (env var filtered)");
+        let index_id = index_id.into();
         Self {
-            index_id: index_id.into(),
+            lexical: crate::core::lexical::LexicalLane::from_setting(&index_id),
+            index_id,
             root_path: root_path.into(),
             additional_roots: Vec::new(),
             embedder: None,
@@ -954,6 +965,7 @@ impl CodeIndexer {
     /// in `indexer::rehydrate_tests`.
     pub fn lane_degraded(&self) -> bool {
         self.lane_degraded.load(Ordering::Relaxed)
+            || self.lexical.as_ref().is_some_and(|lane| lane.degraded()) // #14194
     }
 
     /// Which chunk-id shapes the path filter accepts for THIS index (#6581).
@@ -1255,7 +1267,8 @@ impl CodeIndexer {
         // failed bump is retried at the next attach, across a restart.
         crate::service::index_identity::reconcile_on_attach(&self.index_id, &corpus);
         self.corpus = Some(corpus);
-        // #7920: from here on, `corpus == None` means detached, not legacy.
+        self.attach_lexical(); // #14194
+                               // #7920: from here on, `corpus == None` means detached, not legacy.
         self.corpus_ever_wired = true;
         self.clear_corpus_open_failure();
     }
@@ -1273,7 +1286,9 @@ impl CodeIndexer {
     ) -> Option<Arc<crate::core::corpus::CorpusStore>> {
         // #7920: see `set_corpus_store`.
         self.corpus_ever_wired = true;
-        self.corpus.replace(corpus)
+        let previous = self.corpus.replace(corpus);
+        self.attach_lexical(); // #14194
+        previous
     }
 
     /// Take the durable corpus store out of the indexer, leaving `None`

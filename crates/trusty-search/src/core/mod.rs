@@ -25,6 +25,8 @@ pub mod git;
 // #7434: the multi-root index root table and its corpus-path encoding.
 pub mod index_roots;
 pub mod indexer;
+// #14194: the Tantivy word index, off unless the daemon's setting asks for it.
+pub mod lexical;
 pub mod memguard;
 mod memguard_enforce;
 pub mod memory_policy;

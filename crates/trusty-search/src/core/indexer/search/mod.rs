@@ -389,7 +389,7 @@ impl CodeIndexer {
         // itself runs after fusion (#7775) — see below for why.
         let exact_literal = exact::extract_exact_literal(&query.text);
         let exact_re = exact_literal.as_ref().and_then(exact::literal_regex);
-        let bm25_fut = self.bm25_search(&query.text, lex_want, filter);
+        let bm25_fut = self.word_search(query, lex_want, filter, normalized_prefix.as_deref());
         clock.enter(QueryPhase::Vector);
         let hnsw_results = match &embedding {
             Some(v) => self.vector_search_timed(v, want, query, &mut clock).await?, // #12108

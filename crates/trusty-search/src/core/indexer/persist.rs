@@ -333,6 +333,9 @@ impl CodeIndexer {
     /// What: `upsert_document_reporting` per chunk, in the given order.
     /// Test: `warm_boot_and_rehydrate_each_warn_on_bm25_truncation`.
     async fn refill_bm25(&self, chunks: &[RawChunk]) -> usize {
+        if self.lexical.is_some() {
+            return 0; // #14194: Tantivy opens its files instead.
+        }
         let mut bm25 = self.bm25.write().await;
         chunks
             .iter()
@@ -517,7 +520,8 @@ impl CodeIndexer {
 
         // Phase 1: atomically replace BM25. Clear first so stale absolute-path
         // postings cannot linger alongside the new relative-path ones.
-        {
+        // #14194: the redb rewrite itself told Tantivy.
+        if self.lexical.is_none() {
             let mut bm25 = self.bm25.write().await;
             // #5828: reconstruct the trusty-search wrapper, not the shared scorer.
             *bm25 = crate::core::bm25::CodeBm25Index::new();

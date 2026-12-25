@@ -69,11 +69,15 @@ pub(crate) async fn close_corpus_for_park(
     let Some(mut store) = indexer.take_corpus_store() else {
         return true;
     };
+    let lane = indexer.lexical_lane().cloned();
     // Release the lock so in-flight readers holding a clone can finish.
     drop(indexer);
     loop {
         match Arc::try_unwrap(store) {
-            Ok(owned) => return drop_store(id, owned).await,
+            Ok(owned) => {
+                flush_lane(id, lane).await;
+                return drop_store(id, owned).await;
+            }
             Err(shared) => {
                 if tokio::time::Instant::now() >= deadline {
                     restore_store(id, handle, shared, bound).await;
@@ -99,6 +103,23 @@ async fn drop_store(id: &IndexId, owned: CorpusStore) -> bool {
         );
     }
     true
+}
+
+/// Write the word index's recent changes, so the next load opens its files.
+///
+/// Why (#14194): a parked index holds no Tantivy writer; unflushed changes
+/// would mean a rebuild at the next load.
+async fn flush_lane(id: &IndexId, lane: Option<Arc<crate::core::lexical::LexicalLane>>) {
+    let Some(lane) = lane else { return };
+    match tokio::task::spawn_blocking(move || lane.flush_blocking()).await {
+        Ok(true) => {}
+        Ok(false) => tracing::info!(
+            "residency-park: '{}' keeps unflushed word-index changes; the next load \
+             rebuilds that index from redb",
+            id.0
+        ),
+        Err(e) => tracing::warn!("residency-park: '{}' word-index flush panicked: {e}", id.0),
+    }
 }
 
 /// Put a still-shared store back into the indexer and log the stuck holder.

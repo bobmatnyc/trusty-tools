@@ -316,6 +316,9 @@ impl CodeIndexer {
     /// `body + virtual_terms` for each.
     /// Test: BM25 search correctness is covered by every search test.
     pub(crate) async fn commit_bm25_batch(&self, chunks: &[RawChunk]) {
+        if self.lexical.is_some() {
+            return; // #14194: the redb write tells Tantivy.
+        }
         let mut bm25 = self.bm25.write().await;
         for chunk in chunks {
             let text = Self::bm25_doc_text(chunk);
@@ -480,6 +483,9 @@ impl CodeIndexer {
     /// `status_reports_bm25_truncation_unavailable_when_the_durable_count_errors`.
     pub async fn bm25_truncation(&self) -> Option<crate::core::bm25::Bm25Truncation> {
         use crate::core::bm25::{Bm25Truncation, CodeBm25Index};
+        if let Some(none_dropped) = self.lexical_truncation() {
+            return Some(none_dropped); // #14194
+        }
         let cap = CodeBm25Index::corpus_cap();
         let Some(corpus) = self.corpus.as_ref() else {
             // Nothing evicts without a durable corpus: the maps are the index.

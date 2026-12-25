@@ -1,0 +1,96 @@
+//! Which word index an indexer uses, and the calls that differ (#14194).
+//!
+//! Why: with `TRUSTY_LEXICAL_ENGINE=tantivy` the in-memory BM25 index is
+//! neither built nor held. Keeping the choice here leaves the shipped paths as
+//! they are for `memory`, the default.
+//! What: [`CodeIndexer::lexical_lane`] is `Some` only with `tantivy`. The lane
+//! follows the attached corpus store, so no write path names it.
+//! Test: `indexer::tests_word_engine`.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Result;
+
+use super::{CodeIndexer, SearchQuery};
+use crate::core::bm25::Bm25Truncation;
+use crate::core::lexical::{LaneStatus, LexicalLane, WordEngine, WordFilter};
+
+/// How long one query waits for the files to be opened; a rebuild is never
+/// waited for. The same bound as the query's rehydrate wait (#10193).
+const OPEN_WAIT: Duration = Duration::from_millis(500);
+
+impl CodeIndexer {
+    /// The Tantivy word index, or `None` with the in-memory one.
+    pub fn lexical_lane(&self) -> Option<&Arc<LexicalLane>> {
+        self.lexical.as_ref()
+    }
+
+    pub fn word_engine(&self) -> WordEngine {
+        match self.lexical {
+            Some(_) => WordEngine::Tantivy,
+            None => WordEngine::Memory,
+        }
+    }
+
+    pub fn lexical_status(&self) -> Option<LaneStatus> {
+        self.lexical.as_ref().map(|lane| lane.status())
+    }
+
+    /// Let the word index follow the corpus that is attached now.
+    pub(super) fn attach_lexical(&self) {
+        if let (Some(lane), Some(corpus)) = (&self.lexical, &self.corpus) {
+            lane.attach(corpus);
+        }
+    }
+
+    /// The word lane of a search, from the engine in use.
+    ///
+    /// What: `filter` and `prefix` are the same scope, as the predicate the
+    /// in-memory index runs and as the normalized prefix Tantivy takes.
+    pub(super) async fn word_search(
+        &self,
+        query: &SearchQuery,
+        want: usize,
+        filter: Option<&(dyn Fn(&str) -> bool + Send + Sync)>,
+        prefix: Option<&str>,
+    ) -> Result<Vec<(String, f32)>> {
+        let Some(lane) = &self.lexical else {
+            return self.bm25_search(&query.text, want, filter).await;
+        };
+        let scope = WordFilter {
+            path_prefix: prefix.map(str::to_string),
+            repos: query.repos.clone(),
+            shapes: self.chunk_id_shapes(),
+        };
+        let hits = lane.search(&query.text, scope, want, OPEN_WAIT).await;
+        Ok(hits.unwrap_or_default())
+    }
+
+    /// Chunks holding every word of `text`, and the live chunk count.
+    pub(super) async fn lexical_containing_all(
+        lane: &Arc<LexicalLane>,
+        text: &str,
+    ) -> Option<(Vec<String>, usize)> {
+        let (ids, live) = lane.containing_all(text, OPEN_WAIT).await?;
+        Some((ids, usize::try_from(live).unwrap_or(usize::MAX)))
+    }
+
+    /// Tantivy has no corpus cap, so nothing is ever dropped; cap 0 says so.
+    pub(super) fn lexical_truncation(&self) -> Option<Bm25Truncation> {
+        self.lexical
+            .is_some()
+            .then(|| Bm25Truncation::from_counts(0, 0, 0))
+    }
+}
+
+#[cfg(test)]
+impl CodeIndexer {
+    /// Use `lane` as if the daemon's setting had asked for Tantivy.
+    #[must_use]
+    pub(crate) fn with_lexical_lane(mut self, lane: Arc<LexicalLane>) -> Self {
+        self.lexical = Some(lane);
+        self.attach_lexical();
+        self
+    }
+}
