@@ -91,6 +91,8 @@ mod search_verbs_render;
 pub mod serve;
 // #5264: working-directory index scoping for a bare `serve` MCP session.
 pub mod serve_scope;
+// #14194: the one warm request a pinned session sends at startup.
+pub(crate) mod serve_warm;
 pub mod service;
 // #4823: reading/preserving an already-installed launchd unit so regeneration
 // does not silently discard deliberate operator configuration.
