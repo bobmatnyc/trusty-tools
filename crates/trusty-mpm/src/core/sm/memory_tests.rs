@@ -628,6 +628,7 @@ fn hold_the_sm_palace_as_writer_child() {
         data_root: root.clone(),
         palace_id: PalaceId::new(cfg.palace.clone()),
         recall_top_k: cfg.recall_top_k as usize,
+        exact_lookup: false,
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
