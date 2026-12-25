@@ -441,3 +441,21 @@ fn an_unpriced_row_adds_its_tokens_and_is_counted_apart() {
     let shown = render();
     assert!(shown.contains("cost unknown for 1 compress row"), "{shown}");
 }
+
+/// #11034: a day that holds nothing but rows with an unknown cost names their
+/// count, by either grouping, and keeps their tokens; it is no empty day.
+#[test]
+fn a_day_of_only_unknown_costs_still_names_their_count() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let row = r#"{"ts":"2026-11-19T09:00:00Z","session_id":"s1","technique":"compress","tokens_saved":50,"tokens_before":60,"cost_saved_usd":0.0,"basis":"x","model_source":"statusline","surface":"tm","cost_unknown":true,"tool_type":"bash","tool_name":"cargo","agent":"qa"}"#;
+    write(&savings_log_in(dir.path()), &[row, row]);
+    for (by, group) in [(GroupBy::Tool, "bash"), (GroupBy::Subagent, "qa")] {
+        let report = fold_status(dir.path(), by, 1, day("2026-11-19"));
+        assert_eq!(report.days[0].cost_unknown_rows, 2, "{group}");
+        let saved = report.days[0].groups[group].tokens_saved;
+        assert_eq!(saved, Some(100), "{group}");
+        let text = render_text(&report);
+        assert!(text.contains("cost unknown for 2 compress rows"), "{text}");
+        assert!(!text.contains("(no rows)"), "{text}");
+    }
+}
