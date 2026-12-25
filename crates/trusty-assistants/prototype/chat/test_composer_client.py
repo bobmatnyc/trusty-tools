@@ -25,6 +25,33 @@ from test_stream_reader import STREAM_STUB
 
 PAGE = Path(__file__).resolve().parent / "static" / "index.html"
 
+# #14350: a stand-in for the browser's picture decoder and canvas. Image takes its size from ``photo.size`` and its
+# decode result from ``photo.decode``; canvas records each draw and encode, and its output says only its type.
+PHOTO_STUB = r"""
+const photo = { size: [40, 30], decode: async () => {}, outBytes: () => 9, decodes: 0, encodes: [], fills: 0, blobs: new Map() };
+const makeUrl = URL.createObjectURL;
+URL.createObjectURL = (b) => { const u = makeUrl.call(URL, b); photo.blobs.set(u, b); return u; };
+global.Image = class {
+  decode() { photo.decodes += 1; photo.type = photo.blobs.get(this.src).type; return photo.decode(); }
+  get naturalWidth() { return photo.size[0]; }
+  get naturalHeight() { return photo.size[1]; }
+};
+function canvasNode(t) {
+  t.getContext = () => ({ drawImage() {}, fillRect() { photo.fills += 1; } });
+  t.toBlob = (done, type, quality) => {
+    photo.encodes.push([type, quality === undefined ? null : quality, t.width, t.height]);
+    done(new Blob([Buffer.alloc(photo.outBytes(type, quality))], { type }));
+  };
+  return t;
+}
+// A PNG or JPEG header with the given size, a text or EXIF segment, and no picture data: the stand-in never decodes.
+const be = (n, v) => { const b = Buffer.alloc(n); b.writeUIntBE(v, 0, n); return b; };
+const png = (w, h, note = "") => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]), be(4, 13), Buffer.from("IHDR"), be(4, w), be(4, h),
+  Buffer.from([8, 6, 0, 0, 0]), be(4, 0), be(4, note.length), Buffer.from("tEXt" + note), be(4, 0), be(4, 0), Buffer.from("IEND"), be(4, 0)]);
+const jpeg = (w, h, exif = "", body = 0) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe1]), be(2, exif.length + 2), Buffer.from(exif),
+  Buffer.from([0xff, 0xc0, 0, 11, 8]), be(2, h), be(2, w), Buffer.from([1, 1, 17, 0, 0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0]), Buffer.alloc(body, 7), Buffer.from([0xff, 0xd9])]);
+"""
+
 HARNESS = r"""
 const fs = require("fs");
 const html = fs.readFileSync(process.argv[2], "utf8");
@@ -47,9 +74,9 @@ function node(tag) {
 const text = (s) => ({ tagName: "#text", children: [], textContent: String(s) });
 const byId = {};
 global.document = { getElementById: (id) => (byId[id] = byId[id] || node("div")),
-  createElement: (tag) => node(tag), createElementNS: (ns, tag) => node(tag), createTextNode: text };
+  createElement: (tag) => tag === "canvas" ? canvasNode(node(tag)) : node(tag), createElementNS: (ns, tag) => node(tag), createTextNode: text };
 global.window = global;
-""" + STREAM_STUB + r"""const uploads = [];
+""" + STREAM_STUB + PHOTO_STUB + r"""const uploads = [];
 global.fetch = async (url, opts) => {
   const m = /\/chat\/attach\?name=([^&]+)$/.exec(url);
   let body = { mode: "console", backend: "fixture", default: "uat", assistants: [{ id: "uat", name: "uat", instructions: "", answering: 0 }] };
@@ -60,7 +87,7 @@ global.fetch = async (url, opts) => {
   return { ok: true, json: async () => body };
 };
 const tick = () => new Promise((r) => setTimeout(r, 20));
-const file = (name, size = 3) => ({ name, size });
+const file = (name, size = 3) => new File([/png$/.test(name) ? png(40, 30) : Buffer.alloc(size, 97)], name);
 const ev = (extra) => { const e = { prevented: false, preventDefault() { e.prevented = true; }, ...extra }; return e; };
 const dt = (files) => ({ types: files.length ? ["Files"] : ["text/plain"], files, dropEffect: "none" });
 const step = async (f) => { const before = uploads.length; const r = f(); await tick(); return { prevented: r && r.prevented, uploaded: uploads.slice(before), status: byId.status.textContent }; };

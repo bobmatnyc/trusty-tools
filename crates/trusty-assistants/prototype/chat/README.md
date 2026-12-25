@@ -58,11 +58,24 @@ Four actions sit inside the same chat screen:
 
 - **Attach.** The composer's "+" icon takes one file at a time; a
   drop on the composer or a pasted file or image goes through the same code
-  (5 MB cap per file, off while a turn runs). The turn shows a chip with the name and size. The file is written to
+  (5 MB cap per file, off while a turn runs). An image is converted in the
+  browser first; see "Photos". The turn shows a chip with the name and size. The file is written to
   `<data dir>/<assistant>/attachments/<id>-<name>` on this machine (see "Directories"), with the name stripped to
   a safe basename. In live mode the files go to the assistant's model with
   that message (#14330), and a turn needs question text. See "Attached files
   in a live turn".
+- **Photos (#14350).** Every image, small ones too, is decoded in the browser,
+  drawn upright at up to 5 megapixels and encoded anew before the upload, so its
+  location and other source metadata stay on the device. A JPEG or HEIC becomes a
+  JPEG; any other image becomes a PNG, or a JPEG on white when the PNG is over
+  3.75 MB. The content decides the type, not the name. Send waits; the "x" on
+  the chip or leaving the thread cancels. An image is refused, never sent as it
+  is, when it is over 50 MB or 64 megapixels, damaged, still too large, or HEIC
+  in a browser that cannot read it. The file input has no `accept`, since a list
+  of image types would hide text files. iPhone Safari is likely to hand over a
+  library photo as JPEG and a file from Files unchanged, HEIC included (read in
+  WebKit's source, not tested on an iPhone). An image from the document folders
+  keeps the 5 MB read limit.
 - **Attach from documents (#12595).** With one or more `--doc-root` folders,
   a folder icon beside the paperclip ("Attach from documents") opens a dialog
   that lists those folders only. Navigate folders, tick one or more files in
@@ -999,7 +1012,8 @@ covers brief links per assistant, brief persistence and the tasks route
 against a stub console; `test_drawer_client.py` runs the page script under
 Node for the drawer, the tasks panel states and the turn activity, driven by
 a real mock-server stream; `test_composer_client.py` checks that the icon,
-a drop and a pasted file upload through one path. `test_doc_roots.py`
+a drop and a pasted file upload through one path; `test_photo_prep.py` checks
+the photo conversion under Node, and in Chrome and WebKit. `test_doc_roots.py`
 builds a temp tree with escaping and in-root symlinks and checks every
 refusal (unknown root id, NUL, absolute, `..`, hidden, file and parent-folder
 symlinks out), two roots, no roots, a nested listing, the 5 MB cap, the
@@ -1135,6 +1149,7 @@ the files are written only. No route serves it.
 - `origin_guard.py`: the same-origin rule (`origin_allowed`) and the `Host` rule for every GET (`host_allowed`).
 - `test_app_dirs.py`, `test_server.py`, `test_workspace.py`, `test_live.py`, `test_assistants.py`, `test_status_switch.py`, `test_viz.py`, `test_viz_client.py`, `test_pending_action.py`, `test_pending_action_client.py`, `test_drawer.py`, `test_drawer_client.py`, `test_composer_client.py`, `test_doc_roots.py`, `test_docs_client.py`, `test_get_host.py`, `test_ledger.py`, `test_longform.py`, `test_longform_failures.py`, `test_threads.py`, `test_threads_client.py`, `test_threads_view.py`, `test_stream_reader.py`, `test_requests.py`, `test_request_form.py`, `test_transcript.py`, `test_reply_render.py`, `test_reload.py`: the browser-free tests.
 - `test_layout.py`: composer, drawer, document-picker and reading layout in headless Chrome (skipped without Chrome).
+- `test_photo_prep.py`: the photo conversion, under Node and in Chrome and WebKit.
 - `test_stop_browser.py`: the Stop control in headless Chrome (live and mock), plus a Stop that reaches a finished turn (Node).
 - `test_turn_recovery_browser.py`: a reload while a live turn runs, and a reload over a turn never streamed, in headless Chrome.
 - `test_assistant_bar.py`: the assistant bar, dropdown, looks and full-width column (Node; Chrome parts skipped without Chrome).
