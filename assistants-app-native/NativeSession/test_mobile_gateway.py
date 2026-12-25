@@ -27,6 +27,9 @@ from mobile_gateway import MobileGateway, MobileServer, Store, fingerprint
 from mobile_sessions import OPEN_DOMAIN, RENEW_DOMAIN
 
 
+OWNER_TOKEN = uuid.uuid4().hex + uuid.uuid4().hex  # made per run; never a literal
+
+
 def encode(key):
     raw = key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
     return base64.b64encode(raw).decode()
@@ -86,6 +89,10 @@ class GatewayHarness(unittest.TestCase):
             "publicKey": encode(self.owner),
         }
         self.store = Store(Path(folder.name), enroll)
+        # #14306: a signed phone write is refused without a usable owner token.
+        self.owner_file = Path(folder.name) / "owner-token"
+        self.owner_file.write_text(OWNER_TOKEN + "\n")
+        self.owner_file.chmod(0o600)
         self.backend = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
         self.backend.release = threading.Event()
         self.serve(self.backend)
