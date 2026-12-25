@@ -5,8 +5,8 @@
 //! the owner still learns that no live source was read.
 //! What: [`verdict`] says, for one claim the guards of [`super::store_claims`]
 //! would replace, whether the answer is replaced, stands, or stands with
-//! [`with_line`]. The line is the engine's own: replay and recall drop it
-//! ([`without_line`]).
+//! [`with_line`]. The line stays with the answer in the turn log, in replay
+//! and in recall, so a marked claim never comes back unmarked.
 //! Test: `super::tests::attachments_guard_tests` — the whole module.
 
 use std::sync::LazyLock;
@@ -94,29 +94,18 @@ pub(super) fn verdict(
     }
 }
 
-/// Whether `answer` holds the line.
-pub(super) fn has_line(answer: &str) -> bool {
-    answer.contains(FROM_FILE) || answer.contains(FROM_FILES)
+/// The line `answer` holds, if any.
+pub(super) fn line_in(answer: &str) -> Option<&'static str> {
+    [FROM_FILE, FROM_FILES]
+        .into_iter()
+        .find(|line| answer.contains(line))
 }
 
 /// `answer` with the line for `files` sent files after its last paragraph,
 /// before a closing thread-name line; unchanged when it holds the line.
 pub(super) fn with_line(answer: &str, files: usize) -> String {
-    if has_line(answer) {
+    if line_in(answer).is_some() {
         return answer.to_string();
     }
     with_note(answer, if files > 1 { FROM_FILES } else { FROM_FILE })
-}
-
-/// `answer` without the line, for a later ask: it is no word of the model.
-/// Test: `super::tests::attachments_guard_tests::a_kept_turn_is_logged_and_replayed_without_the_line`.
-pub(super) fn without_line(answer: &str) -> String {
-    if !has_line(answer) {
-        return answer.to_string();
-    }
-    let mut rest = answer.to_string();
-    for line in [FROM_FILES, FROM_FILE] {
-        rest = rest.replace(&format!("\n\n{line}"), "").replace(line, "");
-    }
-    rest.trim_end().to_string()
 }

@@ -16,7 +16,9 @@ use crate::ask::live_state::{FileRead, ToolCallRecord, Turn, UNVERIFIED, guard_a
 use crate::ask::slack_read::{SEARCH_MESSAGES, SLACK_SERVER};
 use crate::ask::source_labels::{Knowledge, check, conversation_note};
 use crate::ask::store_claims::{NO_SLACK_CALL, NOT_SAVED, qualified_with_state};
-use crate::ask::{AskEngine, AskOrigin, FilesSession, OKG_SEARCH_TOOL_NAME, TurnLog};
+use crate::ask::{
+    AskEngine, AskOrigin, FilesSession, OKG_SEARCH_TOOL_NAME, TurnLog, TurnRecord, recall_block,
+};
 use crate::assistants::AssistantHome;
 
 const LIST_TASKS: &str = "mcp__gworkspace__list_tasks";
@@ -24,6 +26,7 @@ const ROWS_Q: &str = "How many rows are in this file?";
 const ROWS_A: &str = "I found 12 rows.";
 const LOG_Q: &str = "What went wrong here?";
 const LOG_A: &str = "The Slack connector failed.";
+const WEB_A: &str = "The web server returned 500 errors.";
 
 /// `reply` as the owner sees it when it can only come from the one file.
 fn with_line(reply: &str) -> String {
@@ -264,19 +267,17 @@ fn only_a_tool_of_the_named_source_decides() {
     }
 }
 
-/// Why: the follow-up needs the turn, so one kept as the file's is logged even
-/// when another tool failed; the line is the engine's, so the model never reads
-/// it as its own words.
+/// Why: a turn with a failed call may hold a sentence built on it, so it is
+/// never replayed, even when the answer is kept as the file's.
 #[tokio::test]
-async fn a_kept_turn_is_logged_and_replayed_without_the_line() {
+async fn a_kept_turn_with_a_failed_call_is_not_logged() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
-    let reply = "The web server returned 500 errors.";
     let name = upload(&home, "a.log", b"500 500");
     let failing = tool_call(OKG_SEARCH_TOOL_NAME, json!({ "query": "" }));
     let answer = AskEngine::new(
         home.clone(),
-        Arc::new(Scripted::new(vec![failing, text(reply)])),
+        Arc::new(Scripted::new(vec![failing, text(WEB_A)])),
     )
     .with_mcp_config(empty_servers(&tmp))
     .with_origin(Some(AskOrigin::Cli))
@@ -285,19 +286,40 @@ async fn a_kept_turn_is_logged_and_replayed_without_the_line() {
     .ask(LOG_Q)
     .await
     .unwrap();
-    assert_eq!(answer, with_line(reply));
-    assert_eq!(TurnLog::for_home(&home).read().unwrap()[0].answer, answer);
+    assert_eq!(answer, with_line(WEB_A));
+    assert!(TurnLog::for_home(&home).read().unwrap().is_empty());
+}
 
-    let llm = Arc::new(Scripted::new(vec![text("Yes.")]));
-    AskEngine::new(home.clone(), llm.clone())
+/// Why: a claim is kept only with its line, so replay and recall give both to
+/// a later ask, a long answer cut by recall included. A reply that repeats the
+/// line sets off no guard.
+#[tokio::test]
+async fn a_kept_claim_comes_back_with_its_line() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = instance(&tmp);
+    let file: Option<(&str, &[u8])> = Some(("a.log", b"500 500".as_slice()));
+    let answer = ask(&tmp, &home, LOG_Q, WEB_A, file).await;
+    assert_eq!(answer, with_line(WEB_A));
+    let turns = TurnLog::for_home(&home).read().unwrap();
+
+    let next = with_line("The log is long.");
+    let llm = Arc::new(Scripted::new(vec![text(&next)]));
+    let said = AskEngine::new(home.clone(), llm.clone())
         .with_mcp_config(empty_servers(&tmp))
         .ask("And now?")
         .await
         .unwrap();
+    assert_eq!(said, next);
     let request = &llm.requests()[0];
-    let earlier = request.messages[1].content.as_deref().unwrap();
-    assert!(earlier.contains("[earlier file: a.log"), "{earlier}");
-    assert_eq!(request.messages[2].content.as_deref(), Some(reply));
+    assert_eq!(request.messages[2].content.as_deref(), Some(&*answer));
+
+    let web_q = "Did the web server fail?";
+    let block = recall_block(&turns, web_q).unwrap();
+    assert!(block.contains(&format!("{WEB_A} {FROM_FILE}")), "{block}");
+    let long = with_line(&format!("{WEB_A} {}", "word ".repeat(200)));
+    let block = recall_block(&[TurnRecord::now(LOG_Q, &long)], web_q).unwrap();
+    assert!(block.contains(WEB_A), "{block}");
+    assert_eq!(block.matches(FROM_FILE).count(), 1, "{block}");
 }
 
 /// Why: a turn with a file skipped the task id check. An id is marked unless
