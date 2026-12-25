@@ -458,15 +458,23 @@ impl crate::session_manager::relaunch::RuntimeRelauncher for CountingRelauncher 
 /// Why: with a relauncher installed boot reconcile resumes inline, and before
 /// #13833 only the false `errored` launch mark kept a finished run out of it.
 /// What: a record carrying `Completed` whose tmux session is gone is stopped and
-/// left down; one whose session is live keeps `Completed` while it is
-/// re-adopted, so the reaper's later stop keeps it too.
+/// left down; one already `Stopped`, whose session is live, keeps `Completed`
+/// while it is re-adopted, so the reaper's later stop keeps it too. The live
+/// record is not seeded `Active`: the store keeps the cause of an unchanged
+/// state by itself, and would hide a reconcile that clears it.
 /// Test: this function IS the test.
 #[tokio::test]
 async fn boot_reconcile_never_reruns_a_finished_tcode_run() {
     for live in [false, true] {
         let ws = hermetic_temp_dir();
         let completed = Some(StopCause::Completed);
-        let mut record = record_at("tm-finished", &ws, ManagedSessionState::Active, completed);
+        // #13833: `Stopped`, so that only reconcile's own guard keeps the cause.
+        let before = if live {
+            ManagedSessionState::Stopped
+        } else {
+            ManagedSessionState::Active
+        };
+        let mut record = record_at("tm-finished", &ws, before, completed);
         record.runtime = crate::runtime::RuntimeKind::Tcode;
         let id = record.id;
         let data = hermetic_temp_dir();
