@@ -12,7 +12,7 @@ run label is gone, ends the tunnel ssh by the pid the agent started, and
 records `state["stop"]`, `node_status`, `node_error`, `cleanup` and each
 running task's status. #14192: each step runs whatever failed before it (a
 full disk, any error); failures go to `stop.errors`. For a missing
-`task.run` reply the model link is cut before the cancel, and a local serve
+`task.run` reply or lost events the model link is cut before the cancel, and a local serve
 process is ended before the patch is saved, so no new paid call can start
 during the slow steps. #14140: when the node does not answer (a node command
 fails or times out) the stop is still recorded and metrics written, with
@@ -43,12 +43,12 @@ if TYPE_CHECKING:
 
 CANCEL_TIMEOUT_S = 20.0
 SIGNER_POLL_S = 0.5
-CUT_FIRST = {"no-reply"}                       # #14192: what runs is unknown, and may be paid for
+CUT_FIRST = {"no-reply", "events"}             # #14192: what runs is unknown, and may be paid for
 SIGNER_STOP_REFUSALS = {"budget_exhausted", "deadline_passed"}
 
 
 def end_run(agent: "Agent", by: str, reason: str) -> dict[str, Any]:
-    """Stop the run now; idempotent. `by`: operator|tunnel|forwarder|signer|deadline|node|boot|no-reply."""
+    """Stop the run now; idempotent. `by`: operator|tunnel|forwarder|signer|deadline|node|boot|no-reply|events."""
     with agent.end_lock:                        # #14192: a stop during a stop must not rewrite its reason
         return agent.state.get("stop") or _end_run(agent, by, reason)
 
@@ -179,7 +179,10 @@ class SignerWatch:
 
     def loop(self) -> None:
         while not self.stop.wait(SIGNER_POLL_S):
-            reason = self.check()
+            try:
+                reason = self.check()
+            except Exception as exc:  # noqa: BLE001 - #14192: unwatched, a signer stop would go unseen
+                reason = f"the signer log can no longer be read ({type(exc).__name__}: {exc})"
             if reason:
                 self.on_stop(reason)
                 return

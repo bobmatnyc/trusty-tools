@@ -166,11 +166,14 @@ class RunDir:
         write_atomic(self.run_json, dump_json(state))
 
     def read_events(self, after_seq: int = -1) -> list[dict[str, Any]]:
-        """Every event envelope in `events.jsonl` whose `seq` is above `after_seq`."""
+        """Every event envelope in `events.jsonl` whose `seq` is above `after_seq`.
+
+        #14192: text after the last newline is a line cut off by a full disk, or still being written: not an event.
+        """
         if not self.events.exists():
             return []
         out = []
-        for line in self.events.read_text().splitlines():
+        for line in self.events.read_text(errors="replace").split("\n")[:-1]:
             if not line.strip():
                 continue
             env = json.loads(line)

@@ -8,7 +8,8 @@ run to stop) holds the line until it answers.
 What: `RpcPipe` writes requests with rising ids, matches responses by id,
 and hands every notification to `on_notify` on the reader thread. At EOF
 every waiting call fails and `on_eof` runs once. #14192: a call's timeout
-covers the write too, as a node that stops reading blocks it.
+covers the write too, as a node that stops reading blocks it. Any other error
+on the reader thread closes the pipe and goes to `on_fail`.
 Test: `tests.test_flow.FlowTest.test_full_rehearsal_flow` (through the agent), `tests.test_no_reply`.
 """
 # #14140: JSON-RPC pipe to the node.
@@ -43,10 +44,12 @@ class RpcPipe:
         proc: subprocess.Popen[bytes],
         on_notify: Callable[[dict[str, Any]], None],
         on_eof: Callable[[int | None], None],
+        on_fail: Callable[[Exception], None] | None = None,
     ) -> None:
         self.proc = proc
         self._on_notify = on_notify
         self._on_eof = on_eof
+        self._on_fail = on_fail
         self._next_id = 1
         self._waiting: dict[int, queue.Queue[dict[str, Any]]] = {}
         self._lock = threading.Lock()
@@ -108,6 +111,29 @@ class RpcPipe:
                     pass
 
     def _read_loop(self) -> None:
+        try:
+            rc = self._read()
+        except Exception as exc:  # noqa: BLE001 - #14192: with no reader every event and answer is lost
+            self.closed = True                  # before `on_fail`: this thread cannot answer a call it makes
+            try:
+                if self._on_fail is not None:
+                    self._on_fail(exc)
+            finally:
+                self._fail_waiting(f"the node pipe can no longer be read: {exc}")
+            return
+        self._fail_waiting(f"node pipe closed (exit {rc})")
+        self._on_eof(rc)
+
+    def _fail_waiting(self, why: str) -> None:
+        with self._lock:
+            self.closed = True
+            waiting = list(self._waiting.values())
+            self._waiting.clear()
+        for box in waiting:
+            box.put({"error": {"message": why}})
+
+    def _read(self) -> int:
+        """Hand out answers and events until EOF; the child's exit code."""
         assert self.proc.stdout is not None
         for raw in self.proc.stdout:
             line = raw.strip()
@@ -127,11 +153,4 @@ class RpcPipe:
                     self._on_notify(msg["params"])
                 except Exception as exc:  # a bad event must not stop the reader
                     print(f"tc-run agent: event handler failed: {exc!r}", flush=True)
-        rc = self.proc.wait()
-        with self._lock:
-            self.closed = True
-            waiting = list(self._waiting.values())
-            self._waiting.clear()
-        for box in waiting:
-            box.put({"error": {"message": f"node pipe closed (exit {rc})"}})
-        self._on_eof(rc)
+        return self.proc.wait()

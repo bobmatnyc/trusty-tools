@@ -148,11 +148,13 @@ def _open(transcript: dict[str, Any] | None, state: dict[str, Any]) -> bool:
 
 
 def calls_known(state: dict[str, Any], events: list[dict[str, Any]]) -> bool:
-    """#14192: a session that was never attached sent no event, so its calls are not known.
+    """#14192: a session that was never attached sent no event, so its calls are not known; nor are they once
+    events were lost: a list of the recorded ones (kept in events.jsonl) would read as complete.
 
-    Test: `tests.test_no_reply.OtherReplyFailureTest.test_a_refused_first_reply_or_attach_ends_the_run_with_unknown_calls`.
+    Test: `tests.test_no_reply.OtherReplyFailureTest.test_a_refused_first_reply_or_attach_ends_the_run_with_unknown_calls`,
+    `tests.test_event_loss`.
     """
-    return bool(state.get("session_id") and events)
+    return bool(state.get("session_id") and events) and not state.get("events_lost")
 
 
 def build(state: dict[str, Any], events: list[dict[str, Any]],
@@ -168,10 +170,11 @@ def build(state: dict[str, Any], events: list[dict[str, Any]],
     pm_use, pm_model, pm_usd = _usage(pm_turns)
     coder_use, coder_model, coder_usd = _usage(coder_turns)
     measured = [pm_usd, coder_usd]
-    if _open(transcript, state):
+    lost = bool(state.get("events_lost"))       # #14192: the saved transcript may miss the last turns
+    if lost or _open(transcript, state):
         # #14139: a cut-off or failed call has no turn, so neither role's sums are its totals;
         # a stale copy also lacks the later tasks' turns, so the turn count is open too.
-        open_keys = ROLE_KEYS if _stale(transcript, state) else ROLE_KEYS[1:]
+        open_keys = ROLE_KEYS if lost or _stale(transcript, state) else ROLE_KEYS[1:]
         for use in (pm_use, coder_use):
             use.update(dict.fromkeys(open_keys, UNKNOWN))
         pm_usd = coder_usd = UNKNOWN

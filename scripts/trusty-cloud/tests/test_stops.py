@@ -265,6 +265,38 @@ class StopControlTests(StopCase):
         agent = self.agent(self.signer_in_process())
         self.assertEqual(self.post()[0], 200)
         agent.state["tasks"].clear()
+        seen = self.watch_link(agent)
+        with self.assertRaises(RpcError):
+            agent.start_task("more")
+        agent.stop.set()                                # serve_conn sets it after the answer
+        self.assert_link_cut_first(seen)
+        rec = self.assert_ended(agent, "no-reply", upstream_calls=1)
+        self.assertEqual(rec["stop"]["errors"], [])
+
+    def test_lost_events_cut_the_model_link_before_the_slow_steps(self):
+        agent = self.agent(self.signer_in_process())
+        self.assertEqual(self.post()[0], 200)
+        seen = self.watch_link(agent)
+        agent.attached.set()
+        threading.Thread(target=agent.event_loop, daemon=True).start()
+        agent.on_event({"seq": "not a number", "kind": "log"})
+        rec = self.assert_ended(agent, "events", upstream_calls=1)
+        self.assert_link_cut_first(seen)
+        self.assertEqual(rec["stop"]["errors"], [])
+
+    def test_a_signer_log_that_cannot_be_read_ends_the_run(self):
+        agent = self.agent(self.signer_in_process())
+        with open(self.signer_log, "a", encoding="utf-8") as log:
+            log.write("[]\n")                           # JSON, but no record
+        rec = self.assert_ended(agent, "signer", upstream_calls=0)
+        self.assertIn("the signer log can no longer be read", rec["stop"]["reason"])
+
+    def assert_link_cut_first(self, seen):
+        self.assertEqual({s[0] for s in seen}, {"cancel", "patch"})
+        self.assertEqual({s[1:] for s in seen}, {(False, None)}, "the link must be down in every slow step")
+
+    def watch_link(self, agent):
+        """Per slow step: (step, whether the tunnel lives, what a model call gets)."""
         real_call, real_shell, seen = agent.pipe.call, agent.node.shell, []
 
         def reaches_upstream():
@@ -285,13 +317,7 @@ class StopControlTests(StopCase):
             return real_shell(script, *args, **kwargs)
 
         agent.pipe.call, agent.node.shell = call, shell
-        with self.assertRaises(RpcError):
-            agent.start_task("more")
-        agent.stop.set()                                # serve_conn sets it after the answer
-        self.assertEqual({s[0] for s in seen}, {"cancel", "patch"})
-        self.assertEqual({s[1:] for s in seen}, {(False, None)}, "the link must be down in every slow step")
-        rec = self.assert_ended(agent, "no-reply", upstream_calls=1)
-        self.assertEqual(rec["stop"]["errors"], [])
+        return seen
 
     def test_tc_run_stop_ends_the_run(self):
         agent = self.agent(self.signer_in_process())

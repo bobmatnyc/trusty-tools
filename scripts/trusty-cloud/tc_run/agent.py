@@ -15,13 +15,14 @@ Live on the node it also opens the signer link first (the Studio-side `ssh -R`
 tunnel, which it starts and watches by pid) and starts the forwarder sidecar
 once the coding container answers. Every stop, automatic or `tc-run stop`,
 goes through `stops.end_run`; #14192: so does a `task.run` whose reply does not
-come within `TASK_REPLY_LIMIT_S`.
+come within `TASK_REPLY_LIMIT_S`, and an error on the thread that reads or
+records events (`lose_events`).
 Stdio is the transport here, so the live stream is `session.attach`'s
 notifications, not the socket-only `session.events`; resume-by-seq is
 served from `events.jsonl` by `tc-run watch`.
 Test: `tests.test_flow.FlowTest.test_full_rehearsal_flow`,
 `tests.test_flow.FlowTest.test_pipe_drop_marks_node_failed`, `tests.test_stops`,
-`tests.test_no_reply`.
+`tests.test_no_reply`, `tests.test_event_loss`.
 """
 # #14140: background run agent.
 
@@ -106,7 +107,7 @@ class Agent:
             try:
                 metrics.write(self.rd, self.state, self.rd.read_events(),
                               transcript or ops.load_transcript(self.rd))
-            except (ValueError, OSError) as exc:
+            except Exception as exc:  # noqa: BLE001 - #14192: an odd event must not end a stop or the deadline loop
                 self.log(f"metrics not written: {exc}")
                 return f"{type(exc).__name__}: {exc}"
         return None
@@ -128,6 +129,32 @@ class Agent:
         self.events_q.put(env)
 
     def event_loop(self) -> None:
+        """The event thread: record events until the agent stops; an error ends the run, not just the thread."""
+        try:
+            self.record_events()
+        except Exception as exc:  # noqa: BLE001 - #14192: a run nobody records may still be paid for
+            self.lose_events(exc)
+
+    def lose_events(self, exc: Exception) -> None:
+        """#14192: events can no longer be read or recorded: end the run, and mark its totals as not known.
+
+        The last task is failed even when it had ended: what came after its last recorded event is not known.
+        Test: `tests.test_event_loss`.
+        """
+        problem = f"events can no longer be recorded ({type(exc).__name__}: {exc}), so the run was ended"
+        with self.lock:
+            self.state["events_lost"] = problem
+            if self.ending:                     # the stop goes on without them; it may have written its files already
+                self.stop_errors.append(problem[:400])
+                self.log(problem)
+                self.write_metrics()
+                self.attempt("save run.json", self.save)
+                return
+            task = self.state["tasks"][-1] if self.state["tasks"] else {}
+        self.end_failed("events", problem, task)
+        self.stop.set()
+
+    def record_events(self) -> None:
         """Apply the attach replay and the queued live events in seq order."""
         while not self.attached.wait(1.0):
             if self.stop.is_set():
@@ -243,7 +270,7 @@ class Agent:
         if self.node.has_link():
             self.open_link()
         proc = self.node.spawn_serve()
-        self.pipe = RpcPipe(proc, self.on_event, self.on_eof)
+        self.pipe = RpcPipe(proc, self.on_event, self.on_eof, self.lose_events)
         self.pipe.call("ping", {}, timeout=300)
         if self.node.has_link():
             self.start_forwarder()
@@ -291,7 +318,7 @@ class Agent:
         except RpcError as exc:
             if isinstance(exc, NoReply) and not self.ending:
                 problem = f"{exc}; the task may have started unseen, so the run was ended"
-                self.end_for_no_reply(problem, task)
+                self.end_failed("no-reply", problem, task)
                 raise RpcError(problem) from exc
             with self.lock:
                 task.update(status="failed", ended=now_iso())
@@ -310,13 +337,13 @@ class Agent:
             self.attached.set()
         return result
 
-    def end_for_no_reply(self, problem: str, task: dict[str, Any]) -> None:
+    def end_failed(self, by: str, problem: str, task: dict[str, Any]) -> None:
         """#14192: record the failure first, then end the run: the task may already be running, and paid for."""
         with self.lock:
             task.update(status="failed", ended=now_iso())                # also when `session_done` came first
             task.pop("ended_as", None)
             self.attempt("record the failure", lambda: self.fail_node(problem))
-        stops.end_run(self, "no-reply", problem)
+        stops.end_run(self, by, problem)
 
     # -- control socket ------------------------------------------------------
     def handle(self, req: dict[str, Any]) -> dict[str, Any]:

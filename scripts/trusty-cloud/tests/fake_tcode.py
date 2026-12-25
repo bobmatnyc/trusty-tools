@@ -20,7 +20,8 @@ FAKE_TCODE_BASH_S (how long the coder's bash runs after `tool_started`),
 FAKE_TCODE_NO_REPLY (#14192: a JSON list of the `task.run` numbers, from
 1, that start their run but get no reply), FAKE_TCODE_LATE_REPLY (the method whose next request releases such a reply,
 followed by a `finished` `session_done`), FAKE_TCODE_IGNORE_TERM (set: SIGTERM does nothing), FAKE_TCODE_REFUSE (a
-method answered with a JSON-RPC error). The
+method answered with a JSON-RPC error), FAKE_TCODE_BAD_LINE (a JSON line that is no JSON-RPC message, written on
+`session.send`). The
 request log's `ping` line also holds the serve env's `TCODE_MOCK_LLM`, `HOME`
 and every `AWS_*` name and value, for the mock-run env tests.
 Test: used by `tests.test_flow`.
@@ -193,6 +194,8 @@ def handle(method, params):
             events = list(STATE["ring"])
         return {"session_id": STATE["session_id"], "events": events, "stream_url": "/x"}
     if method == "session.send":
+        if os.environ.get("FAKE_TCODE_BAD_LINE"):
+            write(json.loads(os.environ["FAKE_TCODE_BAD_LINE"]))
         emit({"type": "session_input", "input": params["input"]})
         with LOCK:
             queued = STATE["run"] is not None
