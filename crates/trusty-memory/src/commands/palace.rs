@@ -129,19 +129,18 @@ pub enum PalaceAction {
     ///
     /// Without `--apply` or `--purge-trash` this is a DRY RUN. It lists
     /// `*.v2-incompatible` files, KG backups, empty palaces idle 30+ days,
-    /// directories without `palace.json`, a stale `uds_addr`, and trusty-code
-    /// fixture turn drawers, with path, size, palace and reason. Drawer tables
-    /// are read from private copies; nothing is written.
+    /// directories without `palace.json`, and a stale `uds_addr`, with path,
+    /// size, palace and reason. It lists no drawer. Drawer tables are read from
+    /// private copies; nothing is written.
     ///
     /// `--apply --manifest <FILE>` re-scans and acts only on items in FILE (a
     /// saved `--json` dry run) that the fresh scan lists unchanged: same path,
-    /// size and mtime, or same palace and drawer id. Each moves by rename to
+    /// size and mtime. Each moves by rename to
     /// `<palace-root>/.trash/<UTC-date>-reclaim/` at its relative path, and
     /// `manifest.json` there records it. A palace whose store the live daemon
-    /// holds open is skipped. A fixture drawer is exported to
-    /// `<trash>/<palace>/kg.redb.drawers/<id>.json`, then removed through the
-    /// daemon's `memory.drawer_delete`; with no daemon serving it is skipped.
-    /// Any item left in place makes the exit non-zero.
+    /// holds open is skipped. A `fixture_drawer` item on a list from an older
+    /// version is reported and not touched (#14285).
+    /// Any item not completed makes the exit non-zero.
     ///
     /// `--purge-trash` deletes trash dirs under `<palace-root>/.trash/` that
     /// are named `<YYYY-MM-DD>-reclaim`, hold a `manifest.json`, and are more
@@ -152,7 +151,8 @@ pub enum PalaceAction {
     /// `original_path`; `moved_with_parent` entries return with their
     /// directory. With jq:
     /// `jq -r '.entries[] | select(.status=="moved") | [.trash_path, .original_path] | @tsv' manifest.json | while IFS=$'\t' read -r t o; do mv -n "$t" "$o"; done`.
-    /// A `drawer_removed` entry's `trash_path` is the drawer's JSON export;
+    /// In a manifest that holds drawers, `trash_path` is the drawer's JSON
+    /// export, and a `failed` entry's `detail` says whether it was removed;
     /// re-add its `content` with `trusty-memory note --palace <palace>`, which
     /// gives it a new id.
     Reclaim {

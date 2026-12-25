@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::commands::palace_reclaim::tests::{backdate, drawer, seed_palace};
+use crate::commands::palace_reclaim_drawers::removal_audit_lost;
 use crate::commands::palace_reclaim_trash::{MANIFEST_FILE, TrashManifest, purge_trash};
 use crate::engine::palace::Drawer;
 use crate::engine::retrieval::chunk_split::{part_id, split_of_tag};
@@ -727,6 +728,33 @@ async fn a_client_timeout_keeps_the_export_and_says_unknown() {
     assert!(export.is_file(), "the outcome is not known: {detail}");
     assert_eq!(status, EntryStatus::Failed, "{detail}");
     assert_says(&report, "unknown:", &export);
+}
+
+/// Why (#14285): a removal that never reached the daemon cannot finish later,
+/// so its drawer is still there and "unknown" would be wrong.
+/// What: the two errors raised before the request is sent.
+/// Test: itself.
+#[test]
+fn a_removal_that_was_not_sent_says_still_there() {
+    use trusty_common::memory_rpc::MemoryProtocolError;
+    for not_serving in [true, false] {
+        let s = scene(1);
+        let mut remover = |_: &str, _: &str| -> Result<()> {
+            if not_serving {
+                return Err(NotSent.into());
+            }
+            Err(MemoryProtocolError::HandshakeFailed {
+                socket: PathBuf::from("fake.sock"),
+                cause: "timed out".into(),
+            }
+            .into())
+        };
+        let report = remove_fixtures(&s, &mut remover);
+        let export = export_of(&s, s.fixtures[0].id);
+        assert!(export.is_file());
+        assert_eq!(only_entry(&report).0, EntryStatus::Failed);
+        assert_says(&report, "still there:", &export);
+    }
 }
 
 /// Parts 2..=`n` of a split headed by `head`, with the tags the split writes.

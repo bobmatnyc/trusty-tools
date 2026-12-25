@@ -34,7 +34,8 @@ use uuid::Uuid;
 pub(crate) const PART_CHUNKS: usize = 1024;
 
 const SPLIT_OF: &str = "split-of:";
-const SPLIT_PART: &str = "split-part:";
+/// Prefix of the `split-part:k/N` tag. #14285: reclaim counts the parts by it.
+pub(crate) const SPLIT_PART: &str = "split-part:";
 
 /// The tag every part of `head` carries.
 pub(crate) fn split_of_tag(head: Uuid) -> String {
