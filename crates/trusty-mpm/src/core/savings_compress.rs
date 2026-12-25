@@ -46,7 +46,7 @@ use crate::core::savings::{
 };
 use crate::core::savings_divert::{MIN_COST_SAVED_USD, ParentModel, resolve_session_price};
 use crate::core::savings_opportunity::{
-    OPPORTUNITY_DAY_CAP_BYTES, OPPORTUNITY_KEEP_DAYS, TOOL_TYPE_BASH, TaggedSavingsRow,
+    MAIN_AGENT, OPPORTUNITY_DAY_CAP_BYTES, OPPORTUNITY_KEEP_DAYS, TOOL_TYPE_BASH, TaggedSavingsRow,
     append_day_line,
 };
 
@@ -82,11 +82,7 @@ pub fn record_compress(
     );
 }
 
-/// The `agent` value of a call made on the main thread (#11034). The same word
-/// as the opportunity ledger (#10973).
-pub const MAIN_AGENT: &str = "main";
-
-/// Longest agent name a row stores; the opportunity ledger's bound (#10973).
+/// Longest agent name a row of either ledger stores (#10973, #11034).
 const AGENT_NAME_MAX: usize = 64;
 
 /// `raw` as the agent name a row may store, or `None` when it is unusable.
@@ -119,7 +115,8 @@ pub fn row_agent(raw: &str) -> Option<String> {
 /// settle it. A subagent itself named `main` is `None`, never the main session.
 /// `may_be_main` is false where a missing `agent_id` proves nothing: in a
 /// process tm spawned as a sub-agent, or on an event other than a tool call.
-/// Test: `only_a_call_without_an_agent_id_is_the_main_session`.
+/// Test: `only_a_call_without_an_agent_id_is_the_main_session`,
+/// `an_opportunity_row_names_its_caller_as_a_compress_row_does`.
 pub fn caller_agent(payload: &serde_json::Value, may_be_main: bool) -> Option<String> {
     let no_id = match payload.get("agent_id") {
         None | Some(serde_json::Value::Null) => true,

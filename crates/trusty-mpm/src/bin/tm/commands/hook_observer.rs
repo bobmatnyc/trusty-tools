@@ -28,6 +28,7 @@ use std::path::Path;
 
 use serde_json::Value;
 use trusty_agents_common::compress::compress_tool_output;
+use trusty_mpm::core::savings_compress::{caller_agent, row_agent};
 use trusty_mpm::core::savings_opportunity::{
     MAIN_AGENT, OpportunityAppend, OpportunityRow, SkipReason, append_opportunity,
     opportunity_dir_in, tool_type_of,
@@ -236,38 +237,23 @@ fn collect_text(value: &Value, out: &mut String, cap: usize) -> u64 {
     }
 }
 
-/// Longest subagent name a row stores, in characters.
-const AGENT_NAME_MAX: usize = 64;
-
 /// The subagent this event names, for the row's `agent` (#10973).
 ///
 /// Why: per-subagent savings need a name, and a guessed one is worse than none.
 /// What: an `Agent`/`Task` call → its `subagent_type`, the agent whose result
-/// it returned. Any other event → its `agent_type`, which Claude Code sends
-/// inside a subagent and on `SubagentStop`. A `PostToolUse` with neither
-/// `agent_type` nor `agent_id` ran on the main thread → [`MAIN_AGENT`].
-/// Otherwise `None`, which readers show as `unknown`.
-/// Test: `a_hook_row_names_the_subagent_its_event_carries`.
+/// it returned. Any other event → [`caller_agent`], the rule the `compress` row
+/// uses too (#11034); only a tool call can be the main session's. `None` when
+/// the event does not settle it, which readers show as `unknown`. No check for
+/// a process tm spawned as a sub-agent: `misc::hook` returns before this there.
+/// Test: `an_opportunity_row_names_its_caller_as_a_compress_row_does`,
+/// `a_hook_row_names_the_subagent_its_event_carries`.
 fn agent_name(event: &str, payload: &Value) -> Option<String> {
-    let tool = payload["tool_name"].as_str();
-    let field = match tool {
-        Some("Agent" | "Task") => return clean_name(&payload["tool_input"]["subagent_type"]),
-        _ => &payload["agent_type"],
-    };
-    let main_thread = event == "PostToolUse" && payload.get("agent_id").is_none();
-    clean_name(field).or_else(|| main_thread.then(|| MAIN_AGENT.to_string()))
-}
-
-/// `value` as a non-empty name of at most [`AGENT_NAME_MAX`] printable characters.
-fn clean_name(value: &Value) -> Option<String> {
-    let name: String = value
-        .as_str()?
-        .trim()
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(AGENT_NAME_MAX)
-        .collect();
-    (!name.is_empty()).then_some(name)
+    match payload["tool_name"].as_str() {
+        Some("Agent" | "Task") => {
+            row_agent(payload["tool_input"]["subagent_type"].as_str()?).filter(|n| n != MAIN_AGENT)
+        }
+        _ => caller_agent(payload, event == "PostToolUse"),
+    }
 }
 
 #[cfg(test)]
@@ -318,7 +304,6 @@ mod tests {
     /// caller or a dispatched agent nobody can name has no name, never `main`.
     #[test]
     fn an_opportunity_row_names_its_caller_as_a_compress_row_does() {
-        use trusty_mpm::core::savings_compress::caller_agent;
         let row_agent_of = |event: &str, keys: &Value| {
             let mut payload = json!({"tool_name": "Read", "tool_response": "text",
                 "last_assistant_message": "text"});

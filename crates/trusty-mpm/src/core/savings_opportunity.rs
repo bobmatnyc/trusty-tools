@@ -93,7 +93,8 @@ pub struct OpportunityRow {
     pub agent: Option<String>,
 }
 
-/// [`OpportunityRow::agent`] of a tool call made on the main thread (#10973).
+/// The `agent` of a tool call made on the main thread, on an opportunity row
+/// (#10973) and on a `compress` row (#11034).
 pub const MAIN_AGENT: &str = "main";
 
 impl OpportunityRow {
