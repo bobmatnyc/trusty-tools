@@ -37,6 +37,7 @@ final class PhoneVoice {
     @ObservationIgnored private var captureID = UUID()
     @ObservationIgnored private var turn = PhoneVoiceTurn()
     @ObservationIgnored private var changedAt: ContinuousClock.Instant?
+    @ObservationIgnored private var heardAt: ContinuousClock.Instant?
     @ObservationIgnored private var finishingAt: ContinuousClock.Instant?
     @ObservationIgnored private var requestBegan = ContinuousClock.now
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
@@ -330,7 +331,10 @@ final class PhoneVoice {
                 onPlaybackStop?()
             }
             let old = turn.words
-            if turn.observe(text, waiting: mode == .standby, final: final, span: span), mode == .standby {
+            // #14218: only a pause lets a result start again instead of replacing the text.
+            let paused = heardAt.map { $0.duration(to: .now) >= PhoneVoiceTurn.pause } ?? false
+            heardAt = .now
+            if turn.observe(text, waiting: mode == .standby, final: final, span: span, paused: paused), mode == .standby {
                 mode = .awake
             }
             if turn.words != old { changedAt = .now }
@@ -516,6 +520,7 @@ extension PhoneVoice {
     /// Lets `seconds` pass without speech, then runs one poll.
     func simulateSilence(seconds: Double) {
         changedAt = changedAt?.advanced(by: .seconds(-seconds))
+        heardAt = heardAt?.advanced(by: .seconds(-seconds))
         requestBegan = requestBegan.advanced(by: .seconds(-seconds))
         poll()
     }

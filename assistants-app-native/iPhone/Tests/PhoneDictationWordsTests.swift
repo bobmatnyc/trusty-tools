@@ -7,19 +7,65 @@ import XCTest
 @MainActor final class PhoneDictationWordsTests: XCTestCase {
     private let table = "book a table for two", garage = "call the garage tomorrow"
 
-    func testPartialsThatStartAgainKeepTheEarlierWords() {
+    /// The words shown after `old`, an optional pause, and the results `new`.
+    private func shown(_ old: String, pause: Double?, _ new: String..., mode: PhoneVoice.Mode = .dictation) -> String {
         let voice = PhoneVoice()
-        voice.simulateRecognition([table, garage], mode: .dictation)
-        XCTAssertEqual(voice.partial, "\(table) \(garage)", "without times")
+        var kept = ""
+        voice.onKeep = { kept = $0 }
+        voice.simulateRecognition([old], mode: mode)
+        if let pause { voice.simulateSilence(seconds: pause) }
+        voice.simulateRecognition(new, mode: mode)
         voice.stop()
-        // As it comes in use: the new text starts with one word and grows.
-        voice.simulateRecognition([table, "call", "call the", garage], mode: .dictation)
-        XCTAssertEqual(voice.partial, "\(table) \(garage)", "growing")
-        voice.stop()
-        voice.simulateResults([PhoneHeard(text: "call the bank", span: 0...1), PhoneHeard(text: "call the garage", span: 6...7)],
-                              mode: .dictation)
-        XCTAssertEqual(voice.partial, "call the bank call the garage", "the same first words, later in the audio")
-        voice.stop()
+        return kept
+    }
+
+    func testPartialsThatStartAgainAfterAPauseKeepTheEarlierWords() {
+        XCTAssertEqual(shown(table, pause: 1, garage), "\(table) \(garage)")
+        XCTAssertEqual(shown(table, pause: 1, "call", "call the", garage), "\(table) \(garage)", "growing")
+        for (old, new) in [("No", "Order the big one"), ("OK", "Book a table"), ("Hi", "How are you"), ("Yes", "He says so"),
+                           ("Call the bank", "Call the garage"), ("Buy milk", "Buy bread"),
+                           // In doubt the words stay, here doubled.
+                           ("Twenty", "20 minutes"), ("It is twenty five", "It is 25"), ("In", "And")] {
+            XCTAssertEqual(shown(old, pause: 1, new), "\(old) \(new)")
+            XCTAssertEqual(shown(old, pause: 1, new, mode: .awake), "\(old) \(new)", "conversation")
+        }
+    }
+
+    func testWithoutAPauseAResultReplacesTheText() {
+        for (old, new) in [("Twenty", "20 minutes"), ("It is twenty five", "It is 25"), ("Five hundred", "500"),
+                           ("Meet at five thirty", "Meet at 5:30"), ("In", "And"), ("A", "I"), ("Ice", "I saw"),
+                           ("8", "ate lunch"), ("wreck a nice", "recognise speech")] {
+            for pause in [nil, 0.3] {
+                XCTAssertEqual(shown(old, pause: pause, new), new)
+                XCTAssertEqual(shown(old, pause: pause, new, mode: .awake), new, "conversation")
+            }
+        }
+    }
+
+    func testTextThatGrowsAcrossAPauseIsNotDoubled() {
+        XCTAssertEqual(shown(table, pause: 5, "\(table) tonight"), "\(table) tonight")
+        XCTAssertEqual(shown("No", pause: 5, "No, thanks"), "No, thanks")
+        XCTAssertEqual(shown("book a table for to", pause: 5, "Book a table for two tonight"), "Book a table for two tonight")
+    }
+
+    func testAPauseBeforeAPolishedResultStillCountsForTheNextWords() {
+        XCTAssertEqual(shown(table, pause: 1, "Book a table for two.", garage), "Book a table for two. \(garage)")
+    }
+
+    func testAudioTimesTellNewWordsFromACorrection() {
+        for (old, pause, new, expected) in [
+            (PhoneHeard(text: "call the bank", span: 0...1), 0.0, PhoneHeard(text: "call the bank now", span: 6...7),
+             "call the bank call the bank now"),
+            (PhoneHeard(text: "8", span: 0...0.4), 0, PhoneHeard(text: "ate lunch", span: 0...0.9), "ate lunch"),
+            (PhoneHeard(text: "No", span: 0...0.4), 1, PhoneHeard(text: "Order the big one", span: 0...1.2), "No Order the big one")
+        ] as [(PhoneHeard, Double, PhoneHeard, String)] {
+            let voice = PhoneVoice()
+            voice.simulateResults([old], mode: .dictation)
+            voice.simulateSilence(seconds: pause)
+            voice.simulateResults([new], mode: .dictation)
+            XCTAssertEqual(voice.partial, expected)
+            voice.stop()
+        }
     }
 
     func testGrowingPartialsAreNotDoubled() {
@@ -29,20 +75,13 @@ import XCTest
         voice.stop()
     }
 
-    func testACorrectionStillReplacesTheText() {
-        let voice = PhoneVoice()
-        voice.simulateRecognition(["wreck a nice", "recognise", "recognise speech"], mode: .dictation)
-        XCTAssertEqual(voice.partial, "recognise speech", "without times")
-        voice.stop()
-        voice.simulateResults([PhoneHeard(text: "8", span: 0...0.4), PhoneHeard(text: "ate lunch", span: 0...0.9)], mode: .dictation)
-        XCTAssertEqual(voice.partial, "ate lunch", "the same audio, other letters")
-        voice.stop()
-    }
-
     func testAFinalResultThatRepeatsKeptWordsDoesNotDoubleThem() {
         for last in [garage, "Book a table for two. Call the garage tomorrow.", "Book a table for two."] {
             let voice = PhoneVoice()
-            voice.simulateRecognition([table, garage], mode: .dictation)
+            voice.simulateRecognition([table], mode: .dictation)
+            voice.simulateSilence(seconds: 1)
+            voice.simulateRecognition([garage], mode: .dictation)
+            voice.simulateSilence(seconds: 2)
             voice.simulateLastResult(last)
             let words = voice.partial.lowercased().replacingOccurrences(of: ".", with: "")
             XCTAssertEqual(words, "\(table) \(garage)", last)
@@ -57,7 +96,7 @@ import XCTest
             voice.onKeep = { kept.append($0) }
             voice.simulateRecognition([table], mode: mode)
             voice.simulateLastResult(nil)
-            // Resembles the text before it, so only the closed request keeps the two apart.
+            // No pause, so only the closed request keeps the two apart.
             voice.simulateRecognition(["book a table for ten"], mode: mode)
             voice.stop()
             XCTAssertEqual(kept, ["\(table) book a table for ten"])
@@ -68,7 +107,9 @@ import XCTest
         let voice = PhoneVoice()
         var kept: [String] = []
         voice.onKeep = { kept.append($0) }
-        voice.simulateRecognition([table, "call the garage"], mode: .dictation)
+        voice.simulateRecognition([table], mode: .dictation)
+        voice.simulateSilence(seconds: 1)
+        voice.simulateRecognition(["call the garage"], mode: .dictation)
         voice.finishDictation()
         XCTAssertTrue(voice.awaitsLastResult)
         voice.simulateLastResult(garage)
@@ -106,7 +147,9 @@ import XCTest
         let voice = PhoneVoice()
         var sent: [String] = []
         voice.onUtterance = { sent.append($0) }
-        voice.simulateRecognition([table, garage], mode: .awake)
+        voice.simulateRecognition([table], mode: .awake)
+        voice.simulateSilence(seconds: 1)
+        voice.simulateRecognition(["call", garage], mode: .awake)
         voice.simulateSilence(seconds: 1)
         XCTAssertFalse(voice.awaitsLastResult, "1 s")
         voice.simulateSilence(seconds: 0.4)
@@ -114,6 +157,18 @@ import XCTest
         XCTAssertEqual(sent, [])
         voice.simulateLastResult(garage)
         XCTAssertEqual(sent, ["\(table) \(garage)"])
+        voice.stop()
+    }
+
+    func testAConversationDoesNotSendACorrectionTwice() {
+        let voice = PhoneVoice()
+        var sent: [String] = []
+        voice.onUtterance = { sent.append($0) }
+        voice.simulateRecognition(["Meet at five thirty", "Meet at 5:30"], mode: .awake)
+        voice.simulateSilence(seconds: 1.4)
+        XCTAssertTrue(voice.awaitsLastResult)
+        voice.simulateLastResult("Meet at 5:30.")
+        XCTAssertEqual(sent, ["Meet at 5:30."])
         voice.stop()
     }
 }
