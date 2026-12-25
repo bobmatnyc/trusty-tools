@@ -95,14 +95,20 @@ async fn before_model(home: &AssistantHome, question: &str) -> (Option<String>, 
     let okg = home.okg_dir();
     seam::reset(&okg);
     let mut transcript = Transcript::default();
-    let titled = writing::read_titled(
+    let read = writing::read_titled(
         question,
         home,
         &registry(home),
         &mut transcript,
         Duration::from_secs(5),
+        true,
     )
     .await;
+    let titled = match read {
+        writing::TitleRead::Searched(title) => Some(title),
+        writing::TitleRead::None => None,
+        writing::TitleRead::Tied(which) => panic!("a tie: {which}"),
+    };
     (titled, seam::counts(&okg))
 }
 

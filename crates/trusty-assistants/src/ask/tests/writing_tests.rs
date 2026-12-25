@@ -882,6 +882,85 @@ async fn a_one_word_title_is_looked_up_only_on_the_by_title_form() {
     assert_eq!(answer, reply);
 }
 
+/// Two drafts of one title in different files, and a third draft.
+const TIED: [(&str, &str); 3] = [
+    ("lantern.md", "Noon Lantern"),
+    ("quay.md", "Noon Lantern"),
+    ("harbor.md", OTHER_TITLE),
+];
+
+/// #14319: with two equal titles, a lookup and a revise request name both
+/// files and ask which one; the model never runs, so nothing is read into
+/// the answer and no file changes.
+#[tokio::test]
+async fn a_title_tie_asks_which_document_and_opens_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, sources) = titled_home(&tmp, &TIED).await;
+    let bytes = || -> Vec<String> {
+        let read = |p: &PathBuf| std::fs::read_to_string(p).unwrap();
+        sources.iter().map(read).collect()
+    };
+    let before = bytes();
+    for question in [
+        BY_TITLE,
+        TITLED,
+        "find my saved draft titled \"Noon Lantern\"",
+        "Open my Noon Lantern draft for me.",
+        "Revise my draft titled \"Noon Lantern\" to be shorter.",
+    ] {
+        let llm = Arc::new(Scripted::new(vec![text("A shorter lantern.")]));
+        let answer = ask(&home, &tmp, llm.clone(), question).await;
+        for source in &sources[..2] {
+            let path = source.display().to_string();
+            assert_eq!(answer.matches(&path).count(), 1, "{question}: {answer}");
+        }
+        assert!(
+            answer.contains("Which one do you mean?"),
+            "{question}: {answer}"
+        );
+        assert!(!answer.contains("/docs?file="), "{question}: {answer}");
+        assert!(!answer.contains("harbor.md"), "{question}: {answer}");
+        assert!(llm.requests().is_empty(), "{question}: the model ran");
+    }
+    assert_eq!(bytes(), before);
+}
+
+/// #14319: the path of one tied document, given with the title, picks it.
+#[tokio::test]
+async fn a_path_settles_a_title_tie() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, sources) = titled_home(&tmp, &TIED).await;
+    let path = sources[1].display().to_string();
+    let question = format!("Open my draft titled \"Noon Lantern\", the one at {path}");
+    let llm = Arc::new(Scripted::new(vec![text(NO_ACCESS)]));
+    let answer = ask(&home, &tmp, llm, &question).await;
+    assert!(answer.contains(&path), "{answer}");
+    assert!(answer.contains(&link(&sources[1])), "{answer}");
+    assert!(!answer.contains("lantern.md"), "{answer}");
+    assert!(!answer.contains("Which one"), "{answer}");
+}
+
+/// #14319: nobody can answer on a scheduled turn, so the model runs and its
+/// answer stays, with every tied document named instead of one.
+#[tokio::test]
+async fn a_scheduled_turn_names_every_tied_document() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, sources) = titled_home(&tmp, &TIED).await;
+    let reply = "The second verse needs a quieter ending.";
+    let llm = Arc::new(Scripted::new(vec![text(reply)]));
+    let answer = AskEngine::new(home, llm)
+        .with_mcp_config(empty_servers(&tmp))
+        .with_origin(Some(AskOrigin::Plan))
+        .ask("What does Noon Lantern still need?")
+        .await
+        .unwrap();
+    assert!(answer.starts_with(reply), "{answer}");
+    for source in &sources[..2] {
+        let path = source.display().to_string();
+        assert_eq!(answer.matches(&path).count(), 1, "{answer}");
+    }
+}
+
 /// #12832 item 11, no false trigger: "titled" and "by title" in another
 /// sense get no by-title reply; the answer is returned byte for byte.
 #[tokio::test]

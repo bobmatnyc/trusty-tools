@@ -10,7 +10,9 @@
 //!   for that title before the model, through the logged registry, and puts
 //!   the call and its result in the transcript after the question.
 //!   A by-title lookup request ([`lookup_title`], #12832 item 11) is read
-//!   only for the document with exactly that title.
+//!   only for the document with exactly that title. #14319: when several
+//!   documents have the title and someone can answer, no search runs and the
+//!   ask ends with [`tie_question`] before the model.
 //!   #13620: the documents are those a search of the assistant's own index
 //!   returns for the question (or the asked title), one head read each;
 //!   no folder is walked. A refused search skips the title steps.
@@ -24,7 +26,8 @@
 //!   turn read a saved file of that title (#13415: `read_saved_file`); one whose
 //!   document the answer names by neither source path nor editor link gets
 //!   it too; any other keeps the answer, with what it lacks appended as
-//!   above. When no
+//!   above. #14319: with several documents of that title the answer gets
+//!   [`tie_question`] instead of one document's path. When no
 //!   `okg_search` of the turn found a file holding every term (each found
 //!   nothing, or only retried with fewer terms), an answer naming a `.md`,
 //!   `.markdown` or `.txt` path that no successful tool result, refused
@@ -136,15 +139,60 @@ async fn documents(home: &AssistantHome, query: &str) -> Result<Vec<Document>, R
     OkgIndex::for_home(home).documents_for(query).await
 }
 
+/// The document a title in `question` names.
+struct Named<'a> {
+    doc: &'a Document,
+    title: &'a str,
+    /// Every document it can be, `doc` first (#14319: more than one is a tie).
+    all: Vec<&'a Document>,
+}
+
+/// The document `question` names by title: the one titled `asked` on a
+/// by-title lookup, else the longest title the question holds.
+fn named<'a>(asked: Option<&str>, question: &str, docs: &'a [Document]) -> Option<Named<'a>> {
+    let (_, title) = match asked {
+        Some(asked) => okg_docs::title_match(asked, docs),
+        None => okg_docs::named_title(question, docs),
+    }?;
+    let all = okg_docs::same_title(title, question, docs);
+    let doc = *all.first()?;
+    Some(Named { doc, title, all })
+}
+
+/// The question that names each document titled `title` by its path (#14319).
+/// Test: `super::tests::writing_tests::a_title_tie_asks_which_document_and_opens_none`.
+fn tie_question(title: &str, all: &[&Document]) -> String {
+    let mut out = format!("Several documents have the title \"{title}\":\n");
+    for doc in all {
+        out.push_str(&format!("- `{}`\n", doc.source.display()));
+    }
+    out.push_str("\nWhich one do you mean? Answer with its path, or say none of these.");
+    out
+}
+
+/// What [`read_titled`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TitleRead {
+    /// No document was named, or the documents could not be searched.
+    None,
+    /// This title was searched for, whether or not the search succeeded
+    /// (#12841: the source lookup classifies a failed title read too).
+    Searched(String),
+    /// #14319: several documents have the title; the question to answer with.
+    Tied(String),
+}
+
 /// The engine's own title search, before the model runs.
 ///
 /// What: see the module docs. A search that fails or passes `bound` is
 /// logged and leaves the transcript alone; the model then runs as before and
-/// [`settle`] still names the document. Returns the title searched for,
-/// whether or not the search succeeded (#12841: the source lookup classifies
-/// a failed title read too).
+/// [`settle`] still names the document. `can_ask` is false when nobody can
+/// choose (a scheduled or event turn): a tie is then searched by its title,
+/// and [`settle`] names every match.
 /// Test: `super::tests::writing_tests::a_title_question_is_answered_with_the_source_path`,
 /// `super::tests::writing_tests::a_failed_title_read_still_names_the_source`,
+/// `super::tests::writing_tests::a_title_tie_asks_which_document_and_opens_none`,
+/// `super::tests::writing_tests::a_scheduled_turn_names_every_tied_document`,
 /// `super::tests::source_lookup_tests::a_failed_read_of_an_unparsed_title_gives_the_not_found_reply`.
 pub async fn read_titled(
     question: &str,
@@ -152,7 +200,8 @@ pub async fn read_titled(
     registry: &ToolRegistry,
     transcript: &mut Transcript,
     bound: Duration,
-) -> Option<String> {
+    can_ask: bool,
+) -> TitleRead {
     // #12832 item 11: a by-title lookup is read by its whole title.
     let asked = lookup_title(question);
     // #13620: a refused search skips the title read; `settle` adds the note.
@@ -160,13 +209,19 @@ pub async fn read_titled(
         Ok(docs) => docs,
         Err(e) => {
             tracing::warn!(error = %e, "ask: title read skipped");
-            return None;
+            return TitleRead::None;
         }
     };
-    let (_, title) = match &asked {
-        Some(asked) => okg_docs::title_match(asked, &docs),
-        None => okg_docs::named_title(question, &docs),
-    }?;
+    let Some(Named { title, all, .. }) = named(asked.as_deref(), question, &docs) else {
+        return TitleRead::None;
+    };
+    if can_ask && all.len() > 1 {
+        tracing::info!(
+            matches = all.len(),
+            "ask: several documents have the title; asked which"
+        );
+        return TitleRead::Tied(tie_question(title, &all));
+    }
     let args = json!({ "query": title });
     let dispatch = registry.dispatch(OKG_SEARCH_TOOL_NAME, args.clone());
     let result = match tokio::time::timeout(bound, dispatch).await {
@@ -174,11 +229,11 @@ pub async fn read_titled(
         Ok(other) => {
             tracing::warn!(error = %other.content(), "ask: title read failed; the model runs without it");
             // #12841: the title is returned so the failure is classified.
-            return Some(title.to_string());
+            return TitleRead::Searched(title.to_string());
         }
         Err(_) => {
             tracing::warn!("ask: title read timed out; the model runs without it");
-            return Some(title.to_string());
+            return TitleRead::Searched(title.to_string());
         }
     };
     tracing::info!("ask: engine read tool={OKG_SEARCH_TOOL_NAME} result=ok (title)");
@@ -192,7 +247,7 @@ pub async fn read_titled(
     };
     transcript.push_assistant(None, std::slice::from_ref(&call));
     transcript.push_tool_result(TITLE_READ_CALL_ID, OKG_SEARCH_TOOL_NAME, &result);
-    Some(title.to_string())
+    TitleRead::Searched(title.to_string())
 }
 
 /// `answer`'s closing thread-name line, if any: the body before it, less
@@ -336,21 +391,25 @@ pub async fn settle(
         Ok(docs) => docs,
         Err(e) => return unsearched(out, &e, asked.is_some(), question, calls, home),
     };
-    let named = match &asked {
-        Some(asked) => okg_docs::title_match(asked, &docs),
-        None => okg_docs::named_title(question, &docs),
-    };
+    let named = named(asked.as_deref(), question, &docs);
     match (asked.as_deref(), named) {
+        // #14319: never one of several; the ask may already have ended with it.
+        (_, Some(Named { title, all, .. })) if all.len() > 1 => {
+            let which = tie_question(title, &all);
+            if !out.contains(&which) {
+                append_note(&mut out, &which);
+            }
+        }
         // #13415: a saved file is outside the OKG; its answer stays.
         (Some(asked), None) if read_saved_file(asked, calls) => {}
-        (Some(asked), None) => out = titled_reply(asked, &docs, &out),
-        (Some(asked), Some((doc, _)))
+        (Some(asked), None) => out = titled_reply(asked, None, &docs, &out),
+        (Some(asked), Some(Named { doc, title, .. }))
             if !names(&out, &doc.source)
                 && !has_link(&out, &okg_docs::editor_link(&doc.source)) =>
         {
-            out = titled_reply(asked, &docs, &out);
+            out = titled_reply(asked, Some((doc, title)), &docs, &out);
         }
-        (_, Some((doc, title))) => {
+        (_, Some(Named { doc, title, .. })) => {
             let link = okg_docs::editor_link(&doc.source);
             let linked = has_link(&out, &link);
             if !names(&out, &doc.source) {
@@ -455,7 +514,7 @@ fn lookup_title(question: &str) -> Option<String> {
 /// What: [`settle`] calls it when no document has the title `asked` and no
 /// saved file of that title was read this turn ([`read_saved_file`]), or
 /// when the answer names the document by neither source path nor editor
-/// link. The document titled `asked` ([`okg_docs::title_match`]) gets its
+/// link. The document `found` under that title gets its
 /// source file and editor link; else the title was not found, with up to
 /// three closest titles ([`okg_docs::closest_titles`]) and no path or link.
 /// A closing `thread-name:` line of `answer` is kept.
@@ -463,8 +522,13 @@ fn lookup_title(question: &str) -> Option<String> {
 /// `super::tests::writing_tests::a_titled_request_for_a_missing_title_says_not_found`,
 /// `super::tests::writing_tests::a_one_word_title_is_looked_up_only_on_the_by_title_form`,
 /// `super::tests::writing_tests::a_found_title_keeps_an_answer_that_holds_the_link`.
-fn titled_reply(asked: &str, docs: &[Document], answer: &str) -> String {
-    let mut reply = match okg_docs::title_match(asked, docs) {
+fn titled_reply(
+    asked: &str,
+    found: Option<(&Document, &str)>,
+    docs: &[Document],
+    answer: &str,
+) -> String {
+    let mut reply = match found {
         Some((doc, title)) => format!(
             "The document \"{title}\" is at `{}`. Open it in the editor: {}",
             doc.source.display(),

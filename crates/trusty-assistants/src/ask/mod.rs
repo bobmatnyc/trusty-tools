@@ -810,8 +810,26 @@ impl AskEngine {
             .await;
         }
         // #12832: a question naming a document title gets the engine's search.
-        let titled =
-            writing::read_titled(question, &self.home, &registry, &mut transcript, bound).await;
+        // #14319: a tie ends the ask with a question, but not on a scheduled or
+        // event turn, where nobody can answer it.
+        let can_ask = self.kind == AskKind::Ask
+            && !matches!(
+                self.origin,
+                Some(AskOrigin::Plan | AskOrigin::Event | AskOrigin::HandoffFinished)
+            );
+        let read = writing::read_titled(
+            question,
+            &self.home,
+            &registry,
+            &mut transcript,
+            bound,
+            can_ask,
+        );
+        let titled = match read.await {
+            writing::TitleRead::Tied(which) => return Ok((which, live_state::Turn::default())),
+            writing::TitleRead::Searched(title) => Some(title),
+            writing::TitleRead::None => None,
+        };
         // #12841: a request built on a named document searches the OKG first.
         let lookup = source_lookup::read(
             question,

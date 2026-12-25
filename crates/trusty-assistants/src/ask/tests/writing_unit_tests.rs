@@ -11,7 +11,7 @@ use std::path::Path;
 use crate::ask::handoff_claims::{approve_commands, claims, pending_claims};
 use crate::ask::okg_docs::{
     Document, Head, Sources, closest_titles, documents_of, editor_link, has_term, named_title,
-    parse_head, requested_title, terms,
+    parse_head, requested_title, same_title, terms,
 };
 use crate::ask::okg_index::seam;
 use crate::ask::writing::append_note;
@@ -175,6 +175,40 @@ fn a_question_names_a_title_by_its_words() {
     // One-word titles and partial phrases are not a title.
     assert_eq!(named("Open my lantern draft"), None);
     assert_eq!(named("a lantern at noontime"), None);
+}
+
+/// #14319: equal titles are one open choice per source file; a path in the
+/// question picks one, a file name two folders share does not.
+#[test]
+fn equal_titles_stay_open_until_a_path_picks_one() {
+    let mut copy = doc("again/noon.md", &["Noon Lantern"]);
+    copy.source = Path::new("/okg/a/noon.md").to_path_buf();
+    let docs = [
+        doc("a/noon.md", &["Noon Lantern", "noon"]),
+        doc("b/noon.md", &["noon lantern"]),
+        doc("b/quay.md", &["Noon  Lantern!"]),
+        doc("c.md", &["Noon Lantern, Revised"]),
+        copy,
+    ];
+    let open = |question: &str| -> Vec<&str> {
+        let all = same_title("Noon Lantern", question, &docs);
+        all.iter().map(|d| d.rel.as_str()).collect()
+    };
+    for (question, want) in [
+        (
+            "Open Noon Lantern",
+            &["a/noon.md", "b/noon.md", "b/quay.md"][..],
+        ),
+        ("Open Noon Lantern, b/noon.md", &["b/noon.md"][..]),
+        ("Open Noon Lantern, /okg/a/noon.md", &["a/noon.md"][..]),
+        ("Open Noon Lantern, quay.md", &["b/quay.md"][..]),
+        (
+            "Open Noon Lantern, noon.md",
+            &["a/noon.md", "b/noon.md"][..],
+        ),
+    ] {
+        assert_eq!(open(question), want, "{question}");
+    }
 }
 
 /// #13415 criterion 1: words between the determiner and the noun name the

@@ -16,6 +16,7 @@
 //! - [`closest_titles`], [`named_title`] and [`editor_link`].
 //! - [`requested_title`] and [`title_match`]: an explicit by-title request
 //!   and the document with exactly that title (#12832 item 11).
+//! - [`same_title`]: every document an equal title leaves open (#14319).
 //!
 //! It reads only; it never writes, spawns, connects or walks a folder.
 //! Test: `super::tests::writing_unit_tests`.
@@ -434,7 +435,7 @@ pub fn requested_title(question: &str) -> Option<String> {
     (!title.is_empty()).then(|| title.to_string())
 }
 
-/// The document with a title equal to `title` once both are [`normalize`]d,
+/// The first document with a title equal to `title` once both are [`normalize`]d,
 /// and that title; a one-word title counts (#12832 item 11, Architect
 /// ruling: only on the explicit by-title form, which is this caller).
 /// Test: `super::tests::writing_tests::a_one_word_title_is_looked_up_only_on_the_by_title_form`.
@@ -443,6 +444,42 @@ pub fn title_match<'a>(title: &str, docs: &'a [Document]) -> Option<(&'a Documen
     docs.iter()
         .flat_map(|d| d.titles.iter().map(move |t| (d, t.as_str())))
         .find(|(_, t)| !want.is_empty() && normalize(t) == want)
+}
+
+/// The documents of `docs` titled `title` (compared [`normalize`]d), one per
+/// source file, less those `question` rules out.
+///
+/// Why: #14319 — the first of several equal titles was taken silently.
+/// What: when `question` holds the source path, OKG path or file name of
+/// some of them, only those with the longest such path stay, so a path from
+/// the list settles the tie and a file name two folders share does not.
+/// Test: `super::tests::writing_unit_tests::equal_titles_stay_open_until_a_path_picks_one`.
+pub fn same_title<'a>(title: &str, question: &str, docs: &'a [Document]) -> Vec<&'a Document> {
+    let want = normalize(title);
+    let mut out: Vec<&Document> = Vec::new();
+    for doc in docs {
+        if doc.titles.iter().any(|t| normalize(t) == want)
+            && !out.iter().any(|d| d.source == doc.source)
+        {
+            out.push(doc);
+        }
+    }
+    let held = |doc: &Document| {
+        let file = doc.source.file_name().unwrap_or_default();
+        [
+            doc.source.display().to_string(),
+            doc.rel.clone(),
+            file.to_string_lossy().into_owned(),
+        ]
+        .iter()
+        .filter(|path| question.contains(path.as_str()))
+        .map(String::len)
+        .max()
+        .unwrap_or(0)
+    };
+    let best = out.iter().map(|d| held(d)).max().unwrap_or(0);
+    out.retain(|d| held(d) == best);
+    out
 }
 
 /// The editor link that opens `file`: [`EDITOR_ROUTE`] and the path,
