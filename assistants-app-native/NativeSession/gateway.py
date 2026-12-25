@@ -40,9 +40,11 @@ def owner_token(path):
     checks the open descriptor with ``fstat``: a regular file owned by
     ``os.geteuid()`` with no group or other permission bit, holding 32 to 4096
     visible ASCII bytes after trailing whitespace (trusty-console's rules).
-    Any refusal or ``OSError`` is None, so the request is forwarded with no
-    owner header. No fallback source; the value is never logged.
-    Test: ``test_gateway.SessionRequests.test_refused_owner_token_file_forwards_without_header``.
+    Any refusal or ``OSError`` is None: the Mac verifier then forwards with no
+    owner header, the phone server refuses the request (#14306). No fallback
+    source; the value is never logged.
+    Test: ``test_gateway.SessionRequests.test_refused_owner_token_file_forwards_without_header``,
+    ``test_phone_owner.TokenFileTests.test_unusable_token_file_refuses_the_write``.
     """
     if path is None:
         return None
@@ -411,14 +413,23 @@ class Gateway(BaseHTTPRequestHandler):
                         headers[name] = self.headers[name]
             if config_origin is not None:
                 headers["Origin"] = config_origin
-            # Only a verified Mac session may authenticate writes to local TA.
+            # Only a verified Mac or phone session may authenticate writes to local TA.
             # Never relay caller credentials or attach these to console/config routes.
             # The ask runs on the signed stream GET, after the turn POST.
             stream = method == "GET" and re.fullmatch(
                 r"/api/assistants/[A-Za-z0-9_-]{1,64}/chat/stream/turn_[0-9a-f]{16}", path)
-            if ((method == "POST" or stream) and not config and port == 47617
-                    and getattr(self.server, "owner_admin", False)
-                    and self.client_address[0] == self.server.server_address[0] == "127.0.0.1"):
+            loopback = self.client_address[0] == self.server.server_address[0] == "127.0.0.1"
+            phone_file = getattr(self.server, "phone_owner_file", None)
+            if phone_file is not None and (method == "POST" or stream):
+                # #14306: the phone server sets this and never owner_admin, so admin routes stay
+                # refused. Without a usable token the request stops here, not at ta-chat.
+                token = owner_token(phone_file) if loopback and not config and port == self.upstream_port else None
+                if token is None:
+                    self.log_fail = "owner_token"
+                    return self.send_error(503, "Owner token unavailable")
+                headers[OWNER_TOKEN_HEADER] = token
+            elif ((method == "POST" or stream) and not config and port == 47617
+                    and getattr(self.server, "owner_admin", False) and loopback):
                 token = owner_token(getattr(self.server, "mac_owner_file", None))
                 if token is not None:
                     headers[OWNER_TOKEN_HEADER] = token

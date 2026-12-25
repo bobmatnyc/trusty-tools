@@ -273,6 +273,9 @@ class MobileGateway(Gateway):
             )
 
     def mobile(self):
+        # #14306: no dot segment is ever forwarded; the route patterns alone admit "..".
+        if not {".", ".."}.isdisjoint(self.path.split("/")):
+            return self.send_error(404)
         if self.command == "POST" and self.path == "/api/speech/prepare":
             if self.headers.get("Transfer-Encoding") or self.headers.get("Content-Length", "0") != "0":
                 return self.send_error(400)
@@ -359,6 +362,9 @@ class MobileServer(ThreadingHTTPServer):
         self.prepared_voice = PreparedVoice()
         self.speech_slots = threading.BoundedSemaphore(2)
         self.sessions = Sessions(store)
+        # #14306: the owner token beside the device store; Gateway.forward adds it for a signed
+        # phone write. Never set owner_admin here: that flag opens the Mac-only admin routes.
+        self.phone_owner_file = store.path.parent / "owner-token"
         self.connections = {}
         self.connection_lock = threading.Lock()
         super().__init__(("127.0.0.1", port), MobileGateway)
