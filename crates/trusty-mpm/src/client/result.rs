@@ -266,7 +266,7 @@ pub enum CommandResult {
         name: String,
         /// Current lifecycle state word.
         state: String,
-        /// Runtime backend (`claude-code` | `tcode`).
+        /// Runtime backend (`claude-code` | `tcode` | `tcode-micro`).
         runtime: String,
         /// tmux attach command string.
         attach_cmd: String,
@@ -349,7 +349,7 @@ pub enum CommandResult {
         state: String,
         /// Working directory the daemon registered for the adopted session.
         cwd: String,
-        /// Runtime backend (`claude-code` | `tcode`).
+        /// Runtime backend (`claude-code` | `tcode` | `tcode-micro`).
         runtime: String,
         /// tmux attach command string.
         attach_cmd: String,

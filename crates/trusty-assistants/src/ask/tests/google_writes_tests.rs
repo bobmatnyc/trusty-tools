@@ -624,6 +624,7 @@ async fn a_google_write_is_registered_only_where_a_row_names_it() {
         build_registry_bound(&home, &McpToolSet::default(), binding, turn, "ta-ask:test").registry
     };
     let new_tools = [
+        "gmail_archive",
         GMAIL_DRAFT_TOOL_NAME,
         DRIVE_CREATE_TOOL_NAME,
         WORKSPACE_EDIT_TOOL_NAME,
@@ -635,11 +636,15 @@ async fn a_google_write_is_registered_only_where_a_row_names_it() {
 
     set_rows(
         &home,
-        "gmail_draft = \"free\"\nworkspace_edit.append_doc = \"approve\"",
+        "gmail_draft = \"free\"\nworkspace_edit.append_doc = \"approve\"\ngmail_archive = \"approve\"",
     );
     let registry = build(bound_to("acct-a"));
     let names = tool_names(&registry);
-    for tool in [GMAIL_DRAFT_TOOL_NAME, WORKSPACE_EDIT_TOOL_NAME] {
+    for tool in [
+        "gmail_archive",
+        GMAIL_DRAFT_TOOL_NAME,
+        WORKSPACE_EDIT_TOOL_NAME,
+    ] {
         assert!(names.iter().any(|n| n == tool), "{tool}: {names:?}");
     }
     assert!(

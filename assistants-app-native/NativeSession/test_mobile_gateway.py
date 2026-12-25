@@ -4,6 +4,7 @@ import base64
 from contextlib import closing
 import hashlib
 import http.client
+import io
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -237,6 +238,27 @@ class MobilePairing(GatewayHarness):
             self.assertEqual(self.request("POST", path, {"text": "Read the reply."}, proof)[0], 401)
             start.assert_called_once()
 
+    def speech_log(self, status):
+        """Send one signed speech request; return what the gateway wrote to stderr."""
+        self.enroll()
+        path, text = "/api/speech", {"text": "Private words."}
+        headers = self.headers(self.unlock(), path, "POST", json.dumps(text).encode())
+        with patch("sys.stderr", io.StringIO()) as errors, patch("marin_speech.start_worker") as start:
+            self.assertEqual(self.request("POST", path, text, headers)[0], status)
+        start.assert_not_called()
+        return errors.getvalue()
+
+    def test_busy_speech_slots_log_one_line(self):
+        for _ in range(2):
+            self.server.speech_slots.acquire()
+        self.assertEqual(self.speech_log(429),
+                         "speech ended: reason=busy status=429 ms=0 characters=0 frames=0 audio_bytes=0\n")
+
+    def test_ended_session_speech_logs_one_line(self):
+        with patch.object(MobileGateway, "may_deliver", return_value=False):
+            self.assertEqual(self.speech_log(401),
+                             "speech ended: reason=session_ended status=401 ms=0 characters=0 frames=0 audio_bytes=0\n")
+
     def test_workspace_capability_is_off_by_default_and_independent_of_chat(self):
         self.enroll()
         session = self.unlock()
@@ -373,6 +395,19 @@ class SignInCap(GatewayHarness):
         self.clock.advance(60)
         self.assertEqual(self.threads(renewed), 401)
         self.assertEqual(self.renew(renewed)[0], 401)
+
+    def test_expired_session_speech_logs_one_line_and_other_routes_none(self):
+        session, path, text = self.unlock(), "/api/speech", {"text": "Private words."}
+        body = json.dumps(text).encode()
+        self.clock.advance(SIGN_IN_CAP)
+        with patch("sys.stderr", io.StringIO()) as errors:
+            self.assertEqual(self.threads(session), 401)
+            malformed = dict(self.headers(session, path, "POST", body), **{"X-TA-Nonce": "bad"})
+            self.assertEqual(self.request("POST", path, text, malformed)[0], 401)
+            self.assertEqual(errors.getvalue(), "")
+            self.assertEqual(self.request("POST", path, text, self.headers(session, path, "POST", body))[0], 401)
+        self.assertEqual(errors.getvalue(),
+                         "speech ended: reason=session_ended status=401 ms=0 characters=0 frames=0 audio_bytes=0\n")
 
     def test_wall_clock_set_back_still_trips_cap(self):
         session = self.unlock()

@@ -1,0 +1,3 @@
+name = "architect-decisions"
+description = "Explain a pending decision and help the user weigh options while preserving owner authority."
+native_tools = []

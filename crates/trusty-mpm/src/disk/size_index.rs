@@ -71,6 +71,12 @@
 //!   subtrees, not with the directory count. A directory a re-read no longer
 //!   lists is pruned with its whole subtree at once, so deleted trees never
 //!   linger even when every walk is truncated.
+//! - [`IndexPolicy::max_entries`], when set, caps the cached directory nodes
+//!   AFTER each refresh (#13915); it is unset by default. A refresh that
+//!   leaves more than the cap evicts its own most recently visited nodes until
+//!   the index fits. An evicted directory is re-read cold on the next refresh,
+//!   so a cap below the fleet's directory count trades warm reuse for memory.
+//!   Peak memory DURING a refresh is not bounded by it.
 //!
 //! # Known duplication, for whoever touches either walker next
 //!
@@ -85,6 +91,11 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
+
+// #13915: one directory's listing lives in its own file, for the SLOC cap.
+#[path = "size_index_listing.rs"]
+mod listing;
+use listing::sum_entries;
 
 /// How long a cached ROOT total is served without touching the filesystem.
 ///
@@ -148,14 +159,6 @@ const BUDGET_CHECK_INTERVAL: usize = 256;
 /// `Instant::now` per directory, which is nanoseconds against a syscall.
 const CLOCK_EVERY_DIRECTORY_BELOW: Duration = Duration::from_secs(1);
 
-/// Entries listed inside ONE directory between two clock reads.
-///
-/// Why (#12218): the per-directory check alone cannot stop a walk that is
-/// inside one huge directory — a shared `target/debug/deps` held 584,263
-/// entries, and `tm doctor`'s 2-second size budget ran for over 70 seconds.
-/// 64 entry stats cost well under a millisecond, so this is the overshoot.
-const ENTRY_CHECK_INTERVAL: usize = 64;
-
 /// The bounds and cadences one [`DirSizeIndex`] runs under.
 ///
 /// Why: every field here is a bound on an operation that is unbounded by
@@ -183,6 +186,11 @@ pub struct IndexPolicy {
     /// Seal a complete subtree of at most this many directories into one node;
     /// `0` keeps one node per directory. See [`DEFAULT_SEAL_MAX_DIRS`].
     pub seal_max_dirs: usize,
+    /// Most directory nodes kept after a refresh; `None`, the default, is no
+    /// cap. Set from `disk.size_index_max_entries` (#13915); see
+    /// [`DiskConfig::size_index_max_entries`](crate::core::trusty_tools_config::DiskConfig::size_index_max_entries)
+    /// for the trade-off.
+    pub max_entries: Option<usize>,
 }
 
 impl Default for IndexPolicy {
@@ -194,6 +202,7 @@ impl Default for IndexPolicy {
             walk_budget: DEFAULT_WALK_BUDGET,
             forbidden_roots: default_forbidden_roots(),
             seal_max_dirs: DEFAULT_SEAL_MAX_DIRS,
+            max_entries: None,
         }
     }
 }
@@ -421,6 +430,13 @@ impl DirSizeIndex {
     #[must_use]
     pub fn policy(&self) -> &IndexPolicy {
         &self.policy
+    }
+
+    /// How many directory nodes are cached now — what
+    /// [`IndexPolicy::max_entries`] bounds (#13915).
+    #[must_use]
+    pub fn entries(&self) -> usize {
+        self.nodes.len()
     }
 
     /// Drop every cached fact about `root` and everything under it.
@@ -665,8 +681,10 @@ impl DirSizeIndex {
         // so there is no whole-map sweep here: it cost O(every node) per root
         // and never ran at all on a truncated walk, which on a large fleet is
         // every walk.
+        let bytes = self.fold_and_seal(&visited, root);
+        self.trim_to_cap(&visited);
         RootRecord {
-            bytes: self.fold_and_seal(&visited, root),
+            bytes,
             measured_at: SystemTime::now(),
             read_at: Instant::now(),
             truncated,
@@ -812,6 +830,38 @@ impl DirSizeIndex {
         }
     }
 
+    /// Evict this refresh's nodes, last visited first, until the index holds
+    /// at most [`IndexPolicy::max_entries`] nodes.
+    ///
+    /// Why: the cap must hold after every walk, whatever the tree's size, and
+    /// eviction must leave no orphan a later prune could not reach.
+    /// What: `visited` is DFS pre-order, so every node's descendants come after
+    /// it; evicting from the tail removes a suffix, and the nodes kept are a
+    /// prefix whose parents are kept too. [`prune_subtree`](Self::prune_subtree)
+    /// also takes any cached child the walk did not reach. An evicted directory
+    /// has no node, so the next refresh re-reads it: the total stays exact.
+    /// The index was at or under the cap before this refresh, so evicting this
+    /// refresh's nodes is always enough. With no cap it does nothing, so an
+    /// unset cap behaves exactly as before #13915.
+    /// Test: `a_walk_over_a_tree_larger_than_the_cap_leaves_the_index_at_the_cap`,
+    /// `a_capped_index_keeps_no_entry_its_parent_does_not_link`.
+    // #13915: a configured entry cap, so the index is bounded for any fleet.
+    fn trim_to_cap(&mut self, visited: &[Arc<Path>]) {
+        let Some(cap) = self.policy.max_entries else {
+            return;
+        };
+        for dir in visited.iter().rev() {
+            if self.nodes.len() <= cap {
+                break;
+            }
+            self.prune_subtree(dir);
+        }
+        debug_assert!(
+            self.nodes.len() <= cap,
+            "the entry cap must hold after a refresh"
+        );
+    }
+
     /// `reached` plus every child `dir`'s cached node links that `reached`
     /// lacks.
     ///
@@ -945,64 +995,6 @@ fn join_into(out: &mut PathBuf, dir: &Path, name: &OsStr) {
     out.clear();
     out.push(dir);
     out.push(name);
-}
-
-/// What one directory's listing found, and whether the deadline cut it.
-struct Listing {
-    /// Sum of the direct regular-file lengths counted.
-    own_bytes: u64,
-    /// Child directory names counted.
-    children: Vec<Box<OsStr>>,
-    /// The deadline stopped the listing, so both fields are a lower bound.
-    cut: bool,
-}
-
-/// One directory's direct file bytes and its child directories.
-///
-/// What: entry types come from `DirEntry::file_type`, which does not traverse a
-/// symlink, and a symlink is skipped outright — neither counted as a file nor
-/// descended into as a directory. That is what keeps a link pointing out of a
-/// worktree from inflating the figure or looping. The clock is read every
-/// [`ENTRY_CHECK_INTERVAL`] entries; past `deadline` the listing stops and
-/// reports [`Listing::cut`]. `None` means no deadline.
-/// Test: `a_symlink_is_neither_followed_nor_counted`,
-/// `the_budget_binds_inside_one_large_directory`.
-fn sum_entries(entries: std::fs::ReadDir, deadline: Option<Instant>) -> Listing {
-    let mut own_bytes = 0u64;
-    let mut children = Vec::new();
-    for (seen, entry) in entries.flatten().enumerate() {
-        // #12218: bound the walk inside one directory, not only between two.
-        if let Some(deadline) = deadline
-            && seen.is_multiple_of(ENTRY_CHECK_INTERVAL)
-            && Instant::now() >= deadline
-        {
-            children.shrink_to_fit();
-            return Listing {
-                own_bytes,
-                children,
-                cut: true,
-            };
-        }
-        let Ok(file_type) = entry.file_type() else {
-            continue;
-        };
-        if file_type.is_symlink() {
-            continue;
-        }
-        if file_type.is_dir() {
-            children.push(entry.file_name().into_boxed_os_str());
-        } else if file_type.is_file()
-            && let Ok(md) = entry.metadata()
-        {
-            own_bytes = own_bytes.saturating_add(md.len());
-        }
-    }
-    children.shrink_to_fit();
-    Listing {
-        own_bytes,
-        children,
-        cut: false,
-    }
 }
 
 #[cfg(test)]

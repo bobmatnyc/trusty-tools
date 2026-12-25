@@ -24,6 +24,10 @@ gh workflow run content-release.yml --ref main -f version=0.1.0
 gh workflow run content-release.yml --ref main -f version=0.1.0 -f dry_run=false
 ```
 
+A content release also publishes a version. It needs the content tests green at
+its exact commit; check that by hand until
+[#14243](https://github.com/bobmatnyc/trusty-tools/issues/14243) lands.
+
 The workflow refuses to run when:
 
 - the version is not SemVer `X.Y.Z[-pre]` (no leading `v`), checked against

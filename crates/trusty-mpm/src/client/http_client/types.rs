@@ -744,7 +744,7 @@ pub struct ManagedSpawnRequest {
     /// Optional name hint overriding the auto-generated tmux session name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name_hint: Option<String>,
-    /// Optional runtime selector (`"claude-code"` | `"tcode"`).
+    /// Optional runtime selector (`"claude-code"` | `"tcode"` | `"tcode-micro"`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
     /// Optional turnkey-injection control (#1903/#1299): `Some(false)` requests
@@ -813,7 +813,7 @@ pub struct ManagedSpawnResponse {
     /// tmux attach command string.
     #[serde(default)]
     pub attach_cmd: String,
-    /// Runtime backend hosting the session (`"claude-code"` | `"tcode"`).
+    /// Runtime backend hosting the session (`"claude-code"` | `"tcode"` | `"tcode-micro"`).
     #[serde(default)]
     pub runtime: String,
     /// #14185: why the session's search index is not refreshed yet. `None` when
@@ -838,7 +838,7 @@ pub struct ManagedAdoptRequest {
     /// Optional human-readable task description (empty/absent allowed).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task: Option<String>,
-    /// Optional runtime selector (`"claude-code"` | `"tcode"`).
+    /// Optional runtime selector (`"claude-code"` | `"tcode"` | `"tcode-micro"`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
 }
@@ -860,7 +860,7 @@ pub struct ManagedAdoptResponse {
     /// Working directory the adopted session runs in.
     #[serde(default)]
     pub cwd: String,
-    /// Runtime backend hosting the session (`"claude-code"` | `"tcode"`).
+    /// Runtime backend hosting the session (`"claude-code"` | `"tcode"` | `"tcode-micro"`).
     #[serde(default)]
     pub runtime: String,
     /// tmux attach command string.

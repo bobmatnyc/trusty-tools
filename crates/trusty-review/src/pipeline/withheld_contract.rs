@@ -40,7 +40,7 @@ use crate::pipeline::{
     finding_hygiene::SELF_NEGATED_REASON,
     grade::derive_verdict,
     letter_grade::{default_grade_for_verdict, reconcile_grade_with_verdict},
-    mapreduce::reduce::{DUPLICATE_REASON, OVER_MAX_FINDINGS_REASON},
+    mapreduce::reduce::{DUPLICATE_REASON, INCOMPLETE_REPLY_REASON, OVER_MAX_FINDINGS_REASON},
     quote_admission::{NO_QUOTE_PREGATE_REASON, pregate_withheld_count},
     summary_template::verified_summary,
     verify_posted::{
@@ -69,9 +69,10 @@ pub fn reason_class(reason: &str) -> &'static str {
         (ABSENCE_REASON, "absence_claim"),
         (UNRESOLVED_AT_HEAD_REASON, "unresolved_at_head"),
     ];
-    let exact: [(&str, &'static str); 8] = [
+    let exact: [(&str, &'static str); 9] = [
         (DUPLICATE_REASON, "duplicate"),
         (OVER_MAX_FINDINGS_REASON, "over_max_findings"),
+        (INCOMPLETE_REPLY_REASON, "incomplete_reply"), // #14133
         (REFUTED_REASON, "refuted"),
         (UNJUDGED_REASON, "unjudged"),
         (OVER_CAP_REASON, "over_cap"),
@@ -109,6 +110,7 @@ fn class_phrase(class: &str) -> &str {
         "unresolved_at_head" => "citation does not resolve at the head",
         "duplicate" => "duplicate",
         "over_max_findings" => "over the findings cap",
+        "incomplete_reply" => "read from an incomplete reply", // #14133
         "refuted" => "refuted by the verifier",
         "unjudged" => "the verifier could not judge",
         "over_cap" => "past the verifier-call cap",

@@ -5,7 +5,8 @@
 //! separate process, so the host code under test is the production code.
 //!
 //! What: speaks the real protocol. The document's bytes choose the answer:
-//! `crash` aborts after a stderr line, `hang` sleeps for a minute, `pid`
+//! `crash` aborts after a stderr line, `hang` sleeps for a minute,
+//! `hang:<path>` first writes its process id to `path` (#13950), `pid`
 //! answers with the process id, anything else is echoed back as the text.
 //! `--announce <converter>` puts that converter name in the hello line, as a
 //! worker from the other build would.
@@ -13,8 +14,10 @@
 use std::io::{self, BufRead, Read, Write};
 
 use trusty_summarizer::worker::proto::{Hello, Request, Response};
+use trusty_summarizer::worker::watch::exit_when_host_is_gone;
 
 fn main() -> io::Result<()> {
+    exit_when_host_is_gone()?; // #13950: as the real worker does.
     let mut input = io::stdin().lock();
     let mut out = io::stdout().lock();
     let mut hello = Hello::current();
@@ -42,6 +45,12 @@ fn main() -> io::Result<()> {
                 std::process::abort();
             }
             b"hang" => {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+                String::new()
+            }
+            [b'h', b'a', b'n', b'g', b':', path @ ..] => {
+                let path = String::from_utf8_lossy(path);
+                std::fs::write(path.trim(), format!("{}\n", std::process::id()))?;
                 std::thread::sleep(std::time::Duration::from_secs(60));
                 String::new()
             }

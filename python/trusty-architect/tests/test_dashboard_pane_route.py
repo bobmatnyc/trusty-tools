@@ -45,8 +45,9 @@ class FakeTmuxError(Exception):
     pass
 
 
-# tm-work is a managed session; scratch (a personal shell) and the Architect's poller are live tmux sessions outside it.
-TMUX = {"tm-work", "scratch", dashboard_harness.POLLER}
+# tm-work is a managed session. The Architect's poller is a live one outside the set; scratch (a personal shell) never reaches it, because
+# tmux_sessions lists agent sessions only (#14005: tests/test_dashboard_agent_sessions.py).
+TMUX = {"tm-work", dashboard_harness.POLLER}
 
 
 class FakePoller:

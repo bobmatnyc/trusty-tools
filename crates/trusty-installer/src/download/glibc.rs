@@ -589,7 +589,11 @@ mod tests {
         // #13712: exact per crate; the summarizer build selects two packages.
         for (krate, features) in [
             ("trusty-memory", "load-dynamic"),
-            ("trusty-summarizer", "trusty-summarizer/load-dynamic"),
+            // #13966: plus the worker's backends, off by default there.
+            (
+                "trusty-summarizer",
+                "trusty-summarizer-convert/summarizer-backends,trusty-summarizer/load-dynamic",
+            ),
         ] {
             assert!(ORT_CRATES.contains(&krate), "{krate}");
             let block = ReleaseBlock::of(&yml, krate);

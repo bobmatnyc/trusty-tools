@@ -624,7 +624,6 @@ fn the_value_checks_skip_only_the_file_word_and_unread_arms_13183() {
     );
     for command in [
         "python3 -I $D/scan.py",
-        "python3 varargs.py",
         "python3 sign.py",
         "bash outer.sh",
         "S=/x; sh -c \"$S/run\"",
@@ -636,6 +635,13 @@ fn the_value_checks_skip_only_the_file_word_and_unread_arms_13183() {
             "value checks: {command}"
         );
     }
+    // #12361: a Python `*a` is a splat, so no check refuses it.
+    assert_eq!(eval("python3 varargs.py", cwd), None, "every check: *a");
+    assert_eq!(
+        evaluate_script_body_value_read("python3 varargs.py", cwd),
+        None,
+        "value checks: *a"
+    );
     for command in [
         "bash probe.sh",
         "bash deeper.sh",

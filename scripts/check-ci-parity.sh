@@ -15,6 +15,8 @@
 #   closed: an API read that fails, no run, a pending, missing, skipped or
 #   cancelled required job, or any red job is a failure. Jobs still running
 #   that are not required are listed as a warning, not waited on.
+#   #14170: a push to main skips the full tests, so a push run alone never
+#   passes here. A nightly run or a dispatch on SHA does.
 # Test: scripts/check-ci-parity-selftest.sh
 #
 # Usage: SHA=<sha> GITHUB_REPOSITORY=<owner/repo> [SELF_RUN_ID=<id>] \
@@ -30,6 +32,7 @@ REQUIRED_LABEL="$(printf '%s\n' "${REQUIRED_JOBS[@]}" | paste -sd ',' -)"
 : "${SHA:?SHA is required}"
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 SELF_RUN_ID="${SELF_RUN_ID:-${GITHUB_RUN_ID:-0}}"
+DISPATCH_HINT="A push to main does not run the full tests: dispatch CI on this exact commit (gh workflow run ci.yml --ref <branch or tag at ${SHA}>), wait for it, then re-run. See docs/reference/release-workflow.md, step 4a."
 
 die() {
   echo "::error::$*"
@@ -53,7 +56,7 @@ echo "CI runs for this SHA: ${runs}"
 
 count="$(printf '%s' "${runs}" | jq 'length')"
 if [ "${count}" -eq 0 ]; then
-  die "No CI workflow run exists for ${SHA}. The nextest shards have never executed against this tree, so nothing here can claim they passed. Push this commit to main (or dispatch CI against it) and re-run."
+  die "No CI workflow run exists for ${SHA}. The nextest shards have never executed against this tree, so nothing here can claim they passed. ${DISPATCH_HINT}"
 fi
 
 green=0
@@ -117,4 +120,4 @@ fi
 if [ "${pending}" -gt 0 ]; then
   die "CI for ${SHA} has not finished its required jobs (${REQUIRED_LABEL}) — ${pending} run(s) still pending. This gate is dispatched too early; wait for them to settle, then re-run. Nothing here is red, but nothing has been proved either."
 fi
-die "No CI run for ${SHA} has every required job green (${REQUIRED_LABEL}) (${red} red). A release gate cannot pass over a red CI."
+die "No CI run for ${SHA} has every required job green (${REQUIRED_LABEL}) (${red} red). A release gate cannot pass over a red CI. ${DISPATCH_HINT}"

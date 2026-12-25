@@ -98,8 +98,8 @@ pub use error::{BedrockError, InferenceError};
 pub use providers::{OpenAiCompatAdapter, OpenAiCompatConfig, register_default_factories};
 #[cfg(feature = "inference-client")]
 pub use registry::{
-    Pricing, ProviderCapabilities, ProviderId, ToolDialect, capabilities, capabilities_for,
-    context_window, pricing,
+    Pricing, ProviderCapabilities, ProviderId, ToolDialect, cache_write_1h_rate, capabilities,
+    capabilities_for, context_window, pricing, pricing_for_prompt,
 };
 #[cfg(feature = "inference-client")]
 pub use shape::{
