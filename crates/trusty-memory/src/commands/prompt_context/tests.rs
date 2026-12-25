@@ -1831,7 +1831,7 @@ fn injection_drops_provenance_tags() {
         "tokio",
         "creator:version=0.21.2",
         "creator:source=mcp",
-        "creator:cwd=/Users/masa/trusty-mpm-projects/bobmatnyc/trusty-tools/.base",
+        "creator:cwd=/work/example/.base",
     ]
     .iter()
     .map(|s| s.to_string())
