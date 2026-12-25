@@ -44,7 +44,7 @@ build):
   is additional and does not replace it. That CI run is nextest over the
   workspace, plus the doc tests.
 - The release gate also adds what the full `ci.yml` run leaves out:
-  - the ignored and live tests;
+  - the full set of ignored tests, and the live tests;
   - the minimum-toolchain (MSRV) check of `trusty-code-gui`, which the CI job
     excludes; its tests run in their own CI job;
   - the `python/trusty-architect` suite on Python 3.14, the version its users
@@ -78,13 +78,15 @@ Only the owner may waive this evidence. The rule for every project is in
 release that matches the LARGE row is LARGE, because the larger class wins. For
 a SMALL release, complete green CI at the exact release commit, the full
 `ci.yml` run of [step 4a](#release-steps), counts as the regression run (#14240,
-2026-12-25). No separate full regression run is required. The gate set is in the
-SMALL row.
+2026-12-25). No separate full regression run is required. CI skips the ignored
+tests, so the full set of them still runs on that commit before the release.
+`pre-publish.yml` runs only those in `scripts/prepublish-ignored-tests.tsv`. The
+gate set is in the SMALL row.
 
 | Release scale | Gate set |
 |---|---|
-| **SMALL**: a patch bump of ONE crate, where every change since its last tag is test ladder rung 1-4, and no other published crate changes version | Rung 4 on the crate: `fmt --check`, `check`, `clippy --all-targets -D warnings`, `test -p <crate> --no-fail-fast`, and `test --no-fail-fast` for each direct dependent. Green PR CI. The cargo-publish preflight (semver, dry run, parity). Post-publish `cargo install --locked`, then one live check against the installed binary. |
-| **LARGE**: a minor or major bump; a multi-crate wave; any rung-5/6 change since the last tag (security, process lifecycle, persistence, release tooling, MCP/HTTP/UI surface); or the trusty-mpm/tm binary itself | Everything in SMALL, plus: `--include-ignored` integration coverage for the crate, a bare `cargo test --workspace --no-fail-fast` publish gate, the additions listed under "Release lane" above, a code-critic round on the release diff, a pre-publish CI run on the exact tag SHA (additional to the bare workspace run, never instead of it), and live checks for every rung-5/6 issue in the release before the tag is announced. |
+| **SMALL**: a patch bump of ONE crate, where every change since its last tag is test ladder rung 1-4, and no other published crate changes version | Rung 4 on the crate: `fmt --check`, `check`, `clippy --all-targets -D warnings`, `test -p <crate> --no-fail-fast`, and `test --no-fail-fast` for each direct dependent. The full set of ignored tests on the release commit. Green PR CI. The cargo-publish preflight (semver, dry run, parity). Post-publish `cargo install --locked`, then one live check against the installed binary. |
+| **LARGE**: a minor or major bump; a multi-crate wave; any rung-5/6 change since the last tag (security, process lifecycle, persistence, release tooling, MCP/HTTP/UI surface); or the trusty-mpm/tm binary itself | Everything in SMALL, plus: a bare `cargo test --workspace --no-fail-fast` publish gate, the additions listed under "Release lane" above, a code-critic round on the release diff, a pre-publish CI run on the exact tag SHA (additional to the bare workspace run, never instead of it), and live checks for every rung-5/6 issue in the release before the tag is announced. |
 
 The SMALL/LARGE classification above is the current release gate.
 
@@ -249,8 +251,8 @@ The SMALL/LARGE classification above is the current release gate.
 
 Every numbered build of the iOS app in `assistants-app-native/` goes to internal
 TestFlight. It runs on a Mac with a team in Local.xcconfig; CI has none.
-Today no full regression run is part of these steps. Whether it applies to
-internal TestFlight builds is an open question (#14240).
+An internal TestFlight build is not a publish and needs no regression run
+(#14240, 2026-12-25).
 
 1. Bump `CURRENT_PROJECT_VERSION` in `assistants-app-native/project.yml` in a
    PR, then run `xcodegen generate` on the release Mac after it merges.

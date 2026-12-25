@@ -10,7 +10,7 @@ high-risk contracts, not simply for an engineer-to-QA handoff.
 |---|---|
 | Developing | tests covering the new or changed code only |
 | Merging | the full test files that changed |
-| Publishing | the full corpus, on the exact release candidate commit |
+| Publishing | the full corpus, ignored tests included, on the exact release candidate commit |
 
 - **Developing** is the inner loop: the targeted test that proves the change,
   re-run as you edit. Nothing wider is owed while the code is still moving.
@@ -29,6 +29,12 @@ high-risk contracts, not simply for an engineer-to-QA handoff.
     alone missed a consumer whose test asserted a fixed row count (#7750).
 - **Publishing** is the only stage that owes the whole corpus, plus whatever
   release gates the project defines. The next section says when it runs.
+
+**Ignored (skipped-by-default) tests on a high-risk change** (#14240,
+2026-12-25). Before a high-risk PR merges, only the ignored tests that check the
+changed behaviour must run. A test that merely runs a changed line does not
+count. The reviewer names those tests, or states that there are none. The PR
+lists the ignored tests that did not run.
 
 This is the two-phase doctrine at finer grain: developing is SPRINT; merging and
 publishing are two different widths inside HARDEN, and merging is the narrower.
@@ -60,9 +66,10 @@ every project (#14240):
    complete green CI at the exact release commit counts as that run; no separate full regression is
    needed (#14240, 2026-12-25). A patch release that has such a change is
    treated as a large release and needs the full run. A project may define more
-   cases as large. One question is open; ask the owner, do not assume an
-   answer: whether an internal test build, such as an internal iOS build, counts
-   as publishing.
+   cases as large. The full set of ignored tests runs on the release commit
+   before every release, also where CI counts as the regression run. An internal
+   test build (a build for internal testers only) is not a publish and needs no
+   regression run (#14240, 2026-12-25).
 3. **No shared regression run on a single PR or an ordinary batch.** A PR still
    runs its own tests at the merging scope above.
 

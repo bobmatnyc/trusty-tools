@@ -15,7 +15,7 @@
 |---|---|---|---|
 | 1 | one PR | GitHub CI: the changed crates and all their transitive dependents. A gate row on a build host, for a one-crate change: the changed crate | GitHub CI: crates outside that set. The gate row: tests of all other crates |
 | 2 | a batch of changes, on the combined commit | GitHub CI, once: the changed crates and all their transitive dependents, and the required checks. The remote run of the batch: only what CI does not run | GitHub CI: crates outside that set. The remote run: everything that CI runs |
-| 3 | nightly on `main`, and before every release | the full workspace, in a fresh full run (a restored Cargo cache is allowed); before a LARGE release, also the plain workspace run and the additions in [release-workflow.md, "Release lane"](../reference/release-workflow.md#dev-lane-and-release-lane) | nightly: the plain workspace run and those additions. Before a LARGE release: nothing. Before a SMALL release ([section 6](#6-release)): the plain workspace run and those additions |
+| 3 | nightly on `main`, and before every release | the full workspace, in a fresh full run (a restored Cargo cache is allowed); before a LARGE release, also the plain workspace run and the additions in [release-workflow.md, "Release lane"](../reference/release-workflow.md#dev-lane-and-release-lane) | nightly: the plain workspace run and those additions. Before a LARGE release: nothing. Before a SMALL release ([section 6](#6-release)): the plain workspace run and those additions, except the ignored tests |
 
 The shards and doctests exclude `trusty-code-gui`, because it needs WebKit2GTK on Linux. Its clippy and tests run in the separate job `trusty-code-gui clippy` of the same run, with a plain `cargo test`.
 
@@ -25,7 +25,8 @@ Every tier also requires:
 - `clippy` on the CI toolchain with `-D warnings`;
 - the MSRV check;
 - the secret scan;
-- every red-then-green proof the issue requires.
+- every red-then-green proof the issue requires;
+- for a high-risk change, the `#[ignore]` tests that check the changed behaviour ([ignored tests](../reference/test-ladder-baseline.md#ignored-tests), #14240, 2026-12-25).
 
 A docs-only PR is exempt from `fmt`, `clippy` and the MSRV check in tier 1 ([section 4.2](#42-docs-only-prs)). Tiers 2 and 3 have no such exemption.
 
@@ -171,6 +172,8 @@ A push to `main` runs no full tests. A break between two merged PRs is found up 
 ## 6. Release
 
 A release needs a full run on the exact release commit, started by a manual dispatch. A green push run is not enough. For a SMALL release, as [release-workflow.md, "Release scale"](../reference/release-workflow.md#release-scale-small-or-large) defines it, complete green CI at the exact release commit counts as the regression run. No separate full regression is required. A one-package patch release that the table there classes as LARGE is LARGE ([#14240](https://github.com/bobmatnyc/trusty-tools/issues/14240), 2026-12-25). For a LARGE release, the plain `cargo test --workspace --no-fail-fast` run is required too; the full CI run is additional ([#14240](https://github.com/bobmatnyc/trusty-tools/issues/14240), 2026-12-24). Follow [release-workflow.md, step 4a](../reference/release-workflow.md#release-steps).
+
+The full set of ignored tests runs on the release commit before every release, SMALL or LARGE. An internal TestFlight build is not a publish and needs no regression run ([#14240](https://github.com/bobmatnyc/trusty-tools/issues/14240), 2026-12-25).
 
 ## 7. Miss log
 

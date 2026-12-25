@@ -233,7 +233,7 @@ nine fields are.
    (see `references/baseline-and-review.md`).
 6. `## Gates not run` — every gate the rung asked for that you did NOT run, and
    why (#7336). A provider call automatic approval refused, a suite you skipped
-   for time, an `--include-ignored` run you left out.
+   for time, the ignored tests that did not run.
 7. `## Partial-red accounting` — each target still failing at hand-back, with
    its per-target rerun result (#7336). "This was not an unbroken green
    aggregate run", itemized.
