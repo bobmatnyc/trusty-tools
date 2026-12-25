@@ -6,34 +6,41 @@
 //! What: [`begin`] stages one message in `pending.json` (tmp file, then
 //! rename, under the users directory's lock) and answers the prompt to submit
 //! for it; [`unstage`] takes it back. [`on_prompt`] promotes it on its
-//! own prompt: removes `pending.json`, writes `current.json` (15-minute expiry), appends the inbound row to
-//! `<user>/thread.jsonl` and returns the marker plus the fenced, neutralised
-//! text; with nothing staged for this prompt it removes `current.json` and
-//! returns `""`.
+//! own prompt: writes `current.json` (15-minute expiry), removes `pending.json`,
+//! appends the inbound row to `<user>/thread.jsonl` and returns the marker plus the fenced, neutralised
+//! text. A marked prompt that takes no request gets a `current.json` that
+//! denies every tool. Any other prompt returns `""`, and removes
+//! `current.json` only when it is the owner's.
 //! Departures (#13879): the script gave the request to whichever prompt came
 //! first, and let a second `begin` replace it; here it waits for its own
 //! prompt, and `begin` refuses a blank text, a request id the marker cannot
 //! carry, or while one waits. The script's `begin` printed nothing.
-//! The script's order is kept: `pending.json` goes first, so a failed
-//! promotion can never tag a later turn of the owner's.
+//! Departures (#13886): the script removed `pending.json` first, so a crash
+//! left the turn without limits; here `current.json` is written first, and
+//! [`sender::staged_for`] keeps the request from a later turn. The script let
+//! any prompt end the live request; here only the owner's does.
 //! Test: the `begin-*` and `prompt-*` goldens; `begin_leaves_no_pending_when_unwritable`;
-//! `tests/secondary_staged_match.rs`.
+//! `tests/secondary_staged_match.rs`, `tests/secondary_marked_limits.rs`.
 
 use std::path::Path;
 
 use super::audit::{redact_head, sorted};
-use super::fsio::{append_row, exists, os, read_text, unlink, with_dir_lock, write_text};
+use super::fsio::{append_row, exists, os, read_text, replace_text, unlink, with_dir_lock};
 use super::pyerr::PyErr;
 use super::registry::load_registry;
 use super::sender;
 use super::text::neutralise;
 use super::time::Stamp;
+use crate::hooks::turn_record::owner_prompt;
 use crate::pyjson_load::{PyValue, loads};
 use crate::pyval::{dumps, get, py_str, type_name};
 
 const CONTEXT_MINUTES: i64 = 15;
 const QUOTE_CHARS: usize = 800;
 const THREAD_CHARS: usize = 2000;
+/// `current.json` for a marked prompt with no request (#13886): it names no
+/// user, so `decide_architect` denies every tool (SU-20), and never expires.
+const NO_REQUEST: &str = r#"{"unmatched": true}"#;
 
 fn s(v: &str) -> PyValue {
     PyValue::Str(v.to_owned())
@@ -100,7 +107,7 @@ pub(crate) fn begin(d: &Path, m: &Inbound<'_>, now: Stamp) -> Result<String, PyE
         ("received".into(), s(&now.iso())),
         ("text".into(), s(m.text)),
     ]);
-    let (dest, tmp) = (d.join("pending.json"), d.join("pending.json.tmp"));
+    let dest = d.join("pending.json");
     // #13879: the check and the write are one step, or two calls both stage.
     with_dir_lock(d, || {
         // Replacing a request that waits would pass its prompt as the owner's.
@@ -109,13 +116,7 @@ pub(crate) fn begin(d: &Path, m: &Inbound<'_>, now: Stamp) -> Result<String, PyE
                 "cannot stage request: a request is already staged; its prompt must arrive, or remove pending.json",
             ));
         }
-        let put = write_text(&tmp, &dumps(&doc, None, true))
-            .and_then(|()| std::fs::rename(&tmp, &dest).map_err(os(&tmp)));
-        if put.is_err() {
-            // The write's error is the one to report.
-            let _ = std::fs::remove_file(&tmp);
-        }
-        put
+        replace_text(&dest, &dumps(&doc, None, true))
     })?;
     Ok(line)
 }
@@ -169,25 +170,48 @@ fn staged(pending: &Path) -> Result<Option<[PyValue; 5]>, PyErr> {
 /// `None` when the hook input holds none.
 ///
 /// Why: the only path by which a secondary message reaches the model (module doc).
-/// What: as the module doc says, step for step.
-/// Test: the `prompt-*` goldens.
+/// What: as the module doc says, step for step. The limits are the first write
+/// for a prompt that is marked or takes a request, so a crash or an error
+/// after it leaves them in place (#13886).
+/// Test: the `prompt-*` goldens,
+/// `a_marked_prompt_with_no_request_denies_every_tool`,
+/// `only_an_owner_prompt_clears_the_limits`,
+/// `a_malformed_record_keeps_the_limits_of_a_marked_prompt`.
 ///
 /// # Errors
 /// Whatever the script lets escape: a failed unlink, write or append, or a
-/// `TypeError` on a malformed staged message.
+/// `TypeError` on a malformed staged message. The limits may then be missing,
+/// so the caller blocks a guarded prompt.
 pub(crate) fn on_prompt(d: &Path, prompt: Option<&str>, now: Stamp) -> Result<String, PyErr> {
     let (pending, current) = (d.join("pending.json"), d.join("current.json"));
+    if prompt.is_some_and(sender::marked) {
+        let takes = sender::takes(&pending, prompt);
+        if takes != Some(true) {
+            // #13886: no request to take: every tool is denied.
+            replace_text(&current, NO_REQUEST)?;
+            if takes.is_none() {
+                // Malformed or absent; one `begin` stages meanwhile must stay.
+                with_dir_lock(d, || match sender::takes(&pending, prompt) {
+                    None => unlink(&pending, true),
+                    Some(_) => Ok(()),
+                })?;
+            }
+            return Ok(sender::UNMATCHED_LINE.to_owned());
+        }
+    }
     // #13879: a request for another prompt stays staged.
     if !exists(&pending) || !sender::staged_for(&pending, prompt) {
-        unlink(&current, true)?; // a turn from the owner ends any secondary context
+        // #13886: only the owner ends a secondary context, not a poll wake.
+        if prompt.is_some_and(owner_prompt) {
+            unlink(&current, true)?;
+        }
         return Ok(String::new());
     }
     let Some([rid, user, channel, space, text]) = staged(&pending)? else {
+        // #13886: the sender is unknown, so the limits stay.
         unlink(&pending, true)?;
-        unlink(&current, true)?;
         return Ok(String::new());
     };
-    unlink(&pending, false)?;
     let ctx = PyValue::Dict(vec![
         ("request_id".into(), rid.clone()),
         ("user".into(), user.clone()),
@@ -199,7 +223,9 @@ pub(crate) fn on_prompt(d: &Path, prompt: Option<&str>, now: Stamp) -> Result<St
             s(&now.plus_minutes(CONTEXT_MINUTES).iso()),
         ),
     ]);
-    write_text(&current, &dumps(&ctx, None, true))?;
+    // #13886: the limits first, then the request is used up.
+    replace_text(&current, &dumps(&ctx, None, true))?;
+    unlink(&pending, false)?;
     let PyValue::Str(user) = user else {
         let t = type_name(&user);
         return Err(PyErr::type_error(&format!(

@@ -122,7 +122,8 @@ fn an_owner_prompt_before_the_staged_one_is_the_owners() {
 /// the secondary user's own message counted as the owner's.
 /// What: after an owner prompt or a poll wake, the request's own prompt (also
 /// with other whitespace) acks nothing, gets the marker, is live, and is
-/// `owner_turn` false. The wake itself ends the request live before it.
+/// `owner_turn` false. The owner prompt ends the request live before it; the
+/// wake does not (#13886).
 /// Test: this test.
 #[test]
 fn the_staged_prompt_is_guarded_whatever_came_first() {
@@ -134,7 +135,11 @@ fn the_staged_prompt_is_guarded_whatever_came_first() {
             put(&w, "current.json", "{}");
             let ctx = context(&route(&g, &w, "UserPromptSubmit", json!(first)));
             assert!(!ctx.contains("SECONDARY USER"), "{first}: {ctx}");
-            assert!(!there(&w, "current.json"), "{first}: old request live");
+            assert_eq!(
+                there(&w, "current.json"),
+                first.starts_with("[poll"),
+                "{first}: the request live before it"
+            );
             let sent = route(&g, &w, "UserPromptSubmit", json!(own));
             let ctx = context(&sent);
             assert!(ctx.contains(MARKER), "{first}, {own:?}: {ctx}");
@@ -187,8 +192,8 @@ fn an_undeterminable_match_is_never_the_owners() {
 /// Why: any marked prompt took the request, so another secondary user's turn got
 /// its text, and its own prompt then counted as the owner's.
 /// What: a marker with another id, with none, or with the id anywhere but in its
-/// `req` field leaves the request staged and is still not the owner's; the
-/// request's own prompt then takes it. Same cases as the Python test
+/// `req` field leaves the request staged, is guarded (#13886) and is still not the
+/// owner's; the request's own prompt then takes it. Same cases as the Python test
 /// `test_a_marker_takes_only_its_own_request_13879`.
 /// Test: this test.
 #[test]
@@ -210,13 +215,17 @@ fn a_marker_takes_only_its_own_request() {
         put(&w, "pending.json", &staged);
         let sent = route(&g, &w, "UserPromptSubmit", json!(other));
         let ctx = context(&sent);
-        if ctx.contains("SECONDARY USER") || ctx.contains("GUARDED TURN") {
+        if ctx.contains("SECONDARY USER") || !ctx.contains("GUARDED TURN: ") {
             wrong.push(format!("{other:?} took the request: {ctx}"));
             continue;
         }
         let kept = std::fs::read_to_string(w.join(USERS).join("pending.json"));
         assert_eq!(kept.ok(), Some(staged), "{other:?}");
-        assert!(!there(&w, "current.json"), "{other:?} made it live");
+        let live = std::fs::read_to_string(w.join(USERS).join("current.json"));
+        assert!(
+            live.is_ok_and(|t| !t.contains("r1")),
+            "{other:?} made it live"
+        );
         assert!(!written(&sent, SETTINGS).contains("turn in tm-architect"));
         assert_eq!(owner_at_stop(&g, &w, other, &ctx), json!(false), "{other}");
         let sent = route(&g, &w, "UserPromptSubmit", json!(ACK));

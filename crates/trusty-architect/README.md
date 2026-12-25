@@ -189,6 +189,25 @@ trusty-architect-secondary-guard begin --user NAME --channel KIND --space ID --r
 `pre-tool` allows at once when `current.json` is absent, and otherwise denies
 on any fault, nonzero exit or timeout (`SECONDARY_GUARD_TIMEOUT`, 4 s). Run it
 from the checkout, or set `SECONDARY_USERS_DIR`; without either it denies.
+
+`prompt` sets the limits for each turn. A prompt is marked when any line of it
+starts with `[SECONDARY USER `:
+
+- A marked prompt that takes the staged request runs under its user's grants.
+- Any other marked prompt runs with every tool denied, and its context has a
+  `GUARDED TURN:` line. Another user's request stays staged; a malformed record
+  is removed.
+- When the limits cannot be written, there is no users directory, or the hook
+  input cannot be read, a marked prompt is blocked (`decision: block`).
+- Only an owner prompt ends the limits: a prompt that is not empty, not marked
+  and not automated (`[poll`, `[heartbeat`, `[handback`, `[relay`, `[mcp`,
+  `[cross-session`, `[tm-`, the self-clear resume, the daily reconcile), and that
+  does not start with `<` or `/`. A prompt sent while the staged record is
+  malformed does not end them either.
+
+The limits need the hook to run: a hook process that dies before its first write
+leaves the turn as the turn before it was.
+
 `begin` stages one request in `pending.json` and prints the prompt to submit for
 it, as one line: the marker `[SECONDARY USER <name> via <channel> req <id>]`, then
 the text with each whitespace run as one space and control and invisible format
@@ -202,15 +221,17 @@ The Python script's `begin` printed nothing.
 marker identifies the message, so the line is still matched to its request, and is
 never the owner's, when the text after the marker is cut short, re-wrapped or
 Unicode-normalised on the way. The request waits, with no age limit, for a prompt
-that starts with its marker or whose whole text is the staged text. A prompt whose
-marker has another id, or none, leaves the request staged and is not the owner's.
+with its marker at the start of a line, or whose whole text is the staged text. A
+prompt whose marker has another id, or none, or that has two different markers,
+leaves the request staged and is not the owner's.
 
 The guard cannot recognise a sender that ignores the line: a message submitted
 without the marker, or with its first characters cut off, is known only by a text
 equal to the staged one apart from whitespace. With any other change it cannot be
 told from an owner prompt.
 `tests/secondary_parity.rs` replays the Python goldens;
-`tests/secondary_fail_closed.rs` covers each write failing.
+`tests/secondary_fail_closed.rs` covers each write failing;
+`tests/secondary_marked_limits.rs` covers the limits of a marked prompt.
 
 ## Project lifecycle (`lifecycle`, `trusty-architect-project-lifecycle`)
 

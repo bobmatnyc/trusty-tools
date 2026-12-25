@@ -34,6 +34,7 @@ use super::rules::eval::{Call, evaluate};
 use super::rules::{self, Action, Builtin, Event, OnError, RuleSet};
 use super::{HookError, Outcome};
 use crate::secondary::cli::{self as guard, Options, hook_json, pre_tool_decision};
+use crate::secondary::sender;
 use crate::tmux::{PaneId, Tmux};
 
 /// What [`run`] reads besides stdin.
@@ -175,7 +176,9 @@ pub fn run_with(stdin: &[u8], set: &RuleSet, deps: &Deps) -> Printed {
 /// input, as the standalone guard runs it: no live context allows, a live
 /// one denies (the SU-20 fault deny for a malformed call, the wrapper deny
 /// for unreadable stdin). A guard error denies with the rule's message.
-/// Test: `unroutable_input_meets_the_guard_like_the_standalone_binary`.
+/// Input the guard allows that is a marked prompt is blocked (#13886).
+/// Test: `unroutable_input_meets_the_guard_like_the_standalone_binary`,
+/// `an_unreadable_marked_prompt_is_blocked`.
 fn unrouted(stdin: Result<&[u8], &str>, why: String, set: &RuleSet, deps: &Deps) -> Printed {
     let mut out = failed(why);
     let Some(r) = set.rules.iter().find(|r| {
@@ -191,7 +194,21 @@ fn unrouted(stdin: Result<&[u8], &str>, why: String, set: &RuleSet, deps: &Deps)
         Some(e) => deny_doc(Event::PreToolUse, &format!("{}: {e}", r.message)),
         None => printed.stdout,
     };
+    // #13886: the prompt hook did not run, so nothing limits this turn.
+    if out.stdout.is_empty() && stdin.is_ok_and(marked_prompt) {
+        out.stdout = deny_doc(
+            Event::UserPromptSubmit,
+            "secondary-guard: a secondary user's prompt is blocked: the hook input cannot be read",
+        );
+    }
     out
+}
+
+/// Whether input that is no routable JSON names the prompt event and holds the
+/// secondary user's marker.
+fn marked_prompt(raw: &[u8]) -> bool {
+    let event = Event::UserPromptSubmit.name().as_bytes();
+    sender::marked_raw(raw) && raw.windows(event.len()).any(|w| w == event)
 }
 
 /// The guard's budget left: its limit less the time since the process started.
