@@ -205,6 +205,8 @@ mod tm_hook_completion_evidence_10575;
 // #11431: the shadow minimal pm-guard never blocks.
 mod tm_hook_pm_guard_shadow_11431;
 mod tm_ls_state_colors;
+// #13629: `tm savings record read` priced from the session's own model.
+mod tm_savings_record_price_13629;
 // #9621: `tm secrets exec` on a fake socket, and live on a real server.
 mod tm_secrets_exec;
 mod tm_secrets_exec_live;
