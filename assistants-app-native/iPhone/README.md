@@ -25,6 +25,10 @@ From the project directory, run the following after building the enrolled Mac ap
 
 The installer registers the mobile gateway as a per-user LaunchAgent. Tailscale Funnel on port 8443 forwards to the mobile gateway on loopback port 47620. The regular TA chat backend stays on its existing route. To disable public mobile access, run `tailscale funnel --https=8443 off` on the Mac. The enrollment database lives under `~/Library/Application Support/Trusty Mobile Gateway`.
 
+The gateway adds the owner token from `owner-token` in that folder to each signed phone write it forwards to the chat service. Without a usable token file (owned by you, mode 0600, not a symlink) it answers 503 and forwards nothing.
+
+It writes one redacted line per request to `~/Library/Logs/Trusty Mobile Gateway/access.jsonl`. Client addresses are shortened to their /24 (IPv4) or /48 (IPv6) network. `NativeSession/mobile_gateway.py log --since 24h` prints the entries as a table.
+
 ## Local simulator pairing
 
 Open `Trusty.xcodeproj` in Xcode, select the **Trusty** scheme and an iPhone simulator, and run. The app reads its default assistant and threads from the local TA chat service. The Mac prototype must already be enrolled for Touch ID and the service must be listening on 127.0.0.1:47617.
