@@ -149,6 +149,9 @@ pub struct DayReport {
     pub opportunity_sessions: usize,
     /// `compress` rows whose cost is unknown (#11034); their tokens are counted.
     pub cost_unknown_rows: u64,
+    /// `compress` rows that do not say what they saved (#11038); they add 0 to
+    /// `tokens_saved`, so above 0 that figure is a minimum.
+    pub unknown_saved_rows: u64,
     /// Figures per group label.
     pub groups: BTreeMap<String, GroupStats>,
 }
@@ -297,7 +300,8 @@ fn ledger_group(by: GroupBy, row: &LedgerRow) -> String {
 /// `a_ledger_row_that_names_its_subagent_shows_a_real_zero`,
 /// `by_tool_a_subagent_response_counts_once`,
 /// `a_cut_day_reports_the_share_it_dropped`,
-/// `a_full_drop_counter_reads_as_at_least`.
+/// `a_full_drop_counter_reads_as_at_least`,
+/// `rows_with_unknown_savings_are_counted_and_named`.
 pub fn fold_status(root: &Path, by: GroupBy, days: u32, today: NaiveDate) -> StatusReport {
     let mut reports: Vec<DayReport> = window(today, days)
         .into_iter()
@@ -368,9 +372,11 @@ pub fn fold_status(root: &Path, by: GroupBy, days: u32, today: NaiveDate) -> Sta
         }
         reports[i].cost_unknown_rows += u64::from(row.cost_unknown); // #11034
         let g = reports[i].groups.entry(ledger_group(by, &row)).or_default();
-        // #11038: a `null` figure no longer drops the whole row.
-        g.add_ledger(1, row.tokens_before, row.saved().unwrap_or(0));
+        // #11038: a `null` figure no longer drops the whole row; it is counted.
+        let saved = row.saved();
+        g.add_ledger(1, row.tokens_before, saved.unwrap_or(0));
         g.session_ids.insert(row.session_id.clone());
+        reports[i].unknown_saved_rows += u64::from(saved.is_none());
         compress_sessions[i].insert(row.session_id);
     }
 
@@ -410,10 +416,12 @@ fn to_tokens(bytes: u64) -> u64 {
 /// then one line per group with the five figures and the skip-reason split.
 /// #10973: a cut day also names the share it lost, and its seen and would-save
 /// figures print as `>=`, its share as `<=`. A figure that is `None` prints as
-/// `unknown`, and notes below say why.
+/// `unknown`, and notes below say why. Rows with an unknown cost (#11034) or
+/// unknown savings (#11038) each get a line with their count.
 /// Test: `render_labels_upper_bound_and_undercount`,
 /// `savings_no_row_assigns_to_a_subagent_are_unknown_not_zero`,
-/// `a_cut_day_reports_the_share_it_dropped`.
+/// `a_cut_day_reports_the_share_it_dropped`,
+/// `rows_with_unknown_savings_are_counted_and_named`.
 pub fn render_text(report: &StatusReport) -> String {
     use std::fmt::Write;
     let by = match report.by {
@@ -457,6 +465,15 @@ pub fn render_text(report: &StatusReport) -> String {
                 out,
                 "  {}; tokens are counted",
                 cost_unknown_phrase(day.cost_unknown_rows, "compress row")
+            );
+        }
+        // #11038: without this line the 0 they add would read as measured.
+        if day.unknown_saved_rows > 0 {
+            let n = day.unknown_saved_rows;
+            let plural = if n == 1 { "" } else { "s" };
+            let _ = writeln!(
+                out,
+                "  saved tokens unknown for {n} compress row{plural}; counted as 0 below"
             );
         }
         if day.groups.is_empty() {
