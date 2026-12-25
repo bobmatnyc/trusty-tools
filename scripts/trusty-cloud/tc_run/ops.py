@@ -32,9 +32,10 @@ from typing import Any, Callable
 
 from . import metrics
 from .gate import GRACE_S, Gate
-from .nodes import CHECKOUT_SCRIPT, PATCH_SCRIPT, TREE_SCRIPT, Node, NodeError, not_this_runs_tunnel, signer_state
+from .nodes import CHECKOUT_SCRIPT, PATCH_SCRIPT, TREE_SCRIPT, Node, NodeError, not_this_runs_tunnel
 from .rpc import RpcError, RpcPipe
 from .rundir import RunDir, dump_json, now_iso, pid_alive, remaining_s, write_atomic  # noqa: F401 - re-export
+from .signers import signer_state
 
 
 def _git(gate: Gate, *args: str, timeout: float = 600) -> bytes:

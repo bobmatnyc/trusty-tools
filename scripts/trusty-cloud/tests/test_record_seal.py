@@ -97,7 +97,7 @@ class HealthyRunTest(SealCase):
         self.thread.start()
         self.wait_for(lambda: self.agent.attached.is_set(), "the session")
         self.assertIs(self.ask("send", text="use tabs")["ok"], True)
-        self.wait_for(lambda: "steer reached request: use tabs" in self.rd.events.read_text(), "the steer")
+        self.wait_for(lambda: "steer reached request: use tabs" in json.dumps(self.rd.read_events()), "the steer")
         self.ask("cancel")
         self.wait_for(lambda: self.statuses() == ["cancelled"], "the cancel")
         self.end()

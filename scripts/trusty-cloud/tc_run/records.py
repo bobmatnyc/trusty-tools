@@ -19,8 +19,8 @@ import time
 from typing import Any
 
 from . import metrics, ops
-from .nodes import signer_state
 from .rundir import RunDir, pid_alive
+from .signers import signer_state
 
 FORMAT = 2
 UNRECORDED = "the agent ended without recording the run's end; events may be missing"

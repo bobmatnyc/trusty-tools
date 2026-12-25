@@ -64,12 +64,13 @@ first one's record. Each stop has its own test in
 
 The signer is the operator's process, and tc-run never ends it (#14192). It ends at its own deadline (at most 30 min);
 once its budget is spent it signs nothing more, but it lives until that deadline. `stop`, `teardown`, `cleanup <run-id>` and
-`status` read its log and `ps`, and print `signer=ended`, `alive (pid, deadline, whether a tunnel on this host reaches it)`
-or `unknown (why)`; each stop also saves it as `signer` in `run.json`. Unless it is `ended`, an ended run prints
-`fully_decommissioned=no`, whatever `cleanup` and `records` say; the exit code does not change.
-Rule: no paid run starts while an old signer lives. `start --model live` refuses while the signer of any other run in
-`TC_RUNS_DIR` is alive or unknown. Check with `tc-run status <run-id>` until it prints `signer=ended`; when its log is
-lost, check `ps` and move that run directory away.
+`status` read its log and `ps`, and print `signer=ended`, `alive (pid, port, deadline, tunnel)` or `unknown (why)`; a stop
+also saves it in `run.json`. While it is not `ended`, they print `fully_decommissioned=no`, with the same exit code. A run
+that had a signer counts as decommissioned only after both steps: `teardown`, then a `status` that prints `signer=ended`.
+Rule: no paid run starts while an old signer lives. `start --model live` lists the processes of this host and refuses
+while any signer but its own runs, whatever its run directory, or when the list fails. Its own has the `--log` that
+`--signer-log` names, with its start as the last line, so start one per run. A signer that is not in the list does not run
+on this host; that says nothing about another host.
 
 A run's records count as incomplete until the agent has proven them complete (#14192). `run.json` `records.state` starts as
 `open`; only the agent's last save writes `complete`, after tcode's pipe has ended, every line of it was read, every
