@@ -70,7 +70,7 @@ pub struct ReclaimReport {
     pub generated_at: String,
     pub dry_run: bool,
     pub items: Vec<ReclaimItem>,
-    /// `(palace, error)` for a palace whose drawers could not be counted. Such
+    /// `(palace, error)` for a palace whose drawers could not all be read. Such
     /// a palace is never listed as empty.
     pub unreadable: Vec<(String, String)>,
 }
@@ -143,7 +143,9 @@ pub fn scan(root: &Path, now_unix: i64) -> Result<ReclaimReport> {
 /// without opening its live store.
 /// What: lists `*.v2-incompatible` and `kg.redb.*.bak` files, then reads the
 /// drawer table from a private copy to count drawers.
-/// A copy that cannot be read is an `unreadable` row, never an empty palace.
+/// A copy that cannot be read, or that holds a drawer row that does not decode
+/// (#14294), is an `unreadable` row, never an empty palace.
+/// Test: `a_palace_with_undecodable_rows_is_unreadable_and_never_moved`.
 fn scan_palace(report: &mut ReclaimReport, name: &str, dir: &Path, now: i64, scratch: &Path) {
     let palace = Some(name.to_string());
     let mut files: Vec<_> = std::fs::read_dir(dir)
@@ -169,13 +171,20 @@ fn scan_palace(report: &mut ReclaimReport, name: &str, dir: &Path, now: i64, scr
             ));
         }
     }
-    let drawers = match with_store_copy(dir, scratch, |s| s.load_drawers()) {
+    let loaded = with_store_copy(dir, scratch, |s| s.load_drawers_with_skipped());
+    let (drawers, undecodable) = match loaded {
         Ok(d) => d.unwrap_or_default(),
         Err(e) => {
             report.unreadable.push((name.to_string(), format!("{e:#}")));
             return;
         }
     };
+    // #14294: a row that does not decode is still a memory.
+    if undecodable > 0 {
+        let why = format!("{undecodable} drawer row(s) cannot be decoded");
+        report.unreadable.push((name.to_string(), why));
+        return;
+    }
     if !drawers.is_empty() {
         return;
     }
