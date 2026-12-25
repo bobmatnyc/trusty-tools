@@ -110,6 +110,7 @@ pub async fn list_handler(State(state): State<AppState>) -> Response {
 
 /// `GET /api/console/assistants/{id}/turns?limit=N` — the newest turns.
 ///
+/// #14320: the route is behind `write_guard::require_owner_access`.
 /// What: the id is validated before any filesystem access (`400` naming the
 /// rule). An id `ta list` does not name is `404` with `available`. Otherwise
 /// `{"instance","order":"oldest_first","limit","total","skipped","truncated","turns"}`,

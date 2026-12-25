@@ -8,7 +8,7 @@
 //! What: [`router`] mounts `GET`/`PUT …/{id}/project`, `GET …/{id}/search-indexes`,
 //! `GET …/{id}/skills`, `GET …/{id}/sign-ins` and `GET`/`PATCH
 //! …/assistants/settings/profile`, all behind a gated listener and
-//! [`require_config_access`] (#14320), the writes also behind
+//! [`require_owner_access`] (#14320), the writes also behind
 //! [`require_plan_writer`]. An instance route first checks the id is
 //! listed ([`listed_instance`]). A refusal's message leads with its kind,
 //! which [`refusal_status`] maps to a status.
@@ -32,7 +32,7 @@ use super::InstanceId;
 use super::plans::listed_instance;
 use super::plans_cli::{TaFailure, run_ta};
 use super::routes::error;
-use super::write_guard::{PlanWriteGuard, require_config_access, require_plan_writer};
+use super::write_guard::{PlanWriteGuard, require_owner_access, require_plan_writer};
 use crate::routes::origin_guard::WriteOrigins;
 use crate::server::AppState;
 use crate::tailnet_peer::AdmittedBy;
@@ -51,7 +51,7 @@ const PROFILE_FLAGS: [(&str, &str); 5] = [
 
 /// The configuration routes, each refused on an ungated listener.
 ///
-/// What: every route, reads included, carries [`require_config_access`]
+/// What: every route, reads included, carries [`require_owner_access`]
 /// (#14320): the owner's whois login on the tailnet, the console's own
 /// `Origin` or its page's read header elsewhere. It is a layer over the
 /// router, so a route added here has it. `PUT …/project` and the `PATCH`es
@@ -97,7 +97,7 @@ pub(crate) fn router(
         )
         .merge(super::project_routes::routes(guard.clone())) // #14069
         // #14320: one rule over every route above.
-        .route_layer(from_fn_with_state(guard.clone(), require_config_access))
+        .route_layer(from_fn_with_state(guard.clone(), require_owner_access))
         .route_layer(from_fn(require_gated_listener))
 }
 

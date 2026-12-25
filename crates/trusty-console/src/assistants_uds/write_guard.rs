@@ -1,5 +1,6 @@
 //! The guards on the assistants routes: same-origin (#11748), the plan-write
-//! owner rule (#13133), and that rule on the configuration routes (#14320).
+//! owner rule (#13133), and that rule on the configuration and history routes
+//! (#14320).
 //!
 //! Why: the console has no login. A write from the browser page must name
 //! the console's own `Origin`. On the tailnet listener a plan write is
@@ -7,7 +8,8 @@
 //! refused (#13133).
 //! What: [`require_same_origin`] guards the ask POST; [`require_plan_writer`]
 //! guards plan create, delete, pause and resume, and the configuration writes;
-//! [`require_config_access`] guards every configuration route, reads included.
+//! [`require_owner_access`] guards every configuration route, reads included,
+//! and the turn and handoff histories.
 //! Both take their decision from [`owner_rule`].
 //! Test: `tests/assistants_ask.rs`, `tests/assistants_plans.rs`,
 //! `plan_writer_tests.rs`, `config_access_tests.rs`.
@@ -25,12 +27,12 @@ use super::routes::error;
 use crate::routes::origin_guard::WriteOrigins;
 use crate::tailnet_peer::{AdmittedBy, ServedOverHttps};
 
-/// The header a console page sends, as `1`, on a configuration read (#14320).
+/// The header a console page sends, as `1`, on an owner-only read (#14320).
 ///
 /// Why: a browser sends no `Origin` on a same-origin `GET`. It sends a custom
 /// header cross-origin only after a preflight, which the console refuses.
 /// Test: `config_access_tests::the_consoles_own_reads_are_served`.
-pub(super) const CONFIG_READ_HEADER: &str = "x-ta-console-read";
+pub(super) const PAGE_READ_HEADER: &str = "x-ta-console-read";
 
 /// Headers a proxy adds. A request with one needs an `Origin`, as a write does.
 const PROXY_HEADERS: [&str; 4] = [
@@ -109,7 +111,7 @@ enum Refused {
 /// The owner rule: the configured owner's whois login on the tailnet, the
 /// console's own `Origin` on any other listener.
 ///
-/// Why: #14320 — the writes and the configuration reads take one decision.
+/// Why: #14320 — the writes and the owner-only reads take one decision.
 /// Test: `plan_writer_tests::another_tailnet_login_is_403_and_writes_nothing`,
 /// `config_access_tests::a_tailnet_read_by_another_login_is_refused`.
 fn owner_rule(guard: &PlanWriteGuard, req: &Request) -> Result<(), Refused> {
@@ -130,29 +132,31 @@ fn owner_rule(guard: &PlanWriteGuard, req: &Request) -> Result<(), Refused> {
 
 /// Whether a request with no `Origin` is a console page's own read.
 ///
-/// What: one [`CONFIG_READ_HEADER`] equal to `1`, on plain loopback: neither
+/// What: one [`PAGE_READ_HEADER`] equal to `1`, on plain loopback: neither
 /// the https serve front nor a [`PROXY_HEADERS`] header.
 /// Test: `config_access_tests::a_proxied_read_needs_an_origin`,
 /// `config_access_tests::a_read_without_the_header_or_an_origin_is_refused`.
 fn is_page_read(req: &Request) -> bool {
-    let mut values = req.headers().get_all(CONFIG_READ_HEADER).iter();
+    let mut values = req.headers().get_all(PAGE_READ_HEADER).iter();
     values.next().is_some_and(|v| v == "1")
         && values.next().is_none()
         && req.extensions().get::<ServedOverHttps>().is_none()
         && !PROXY_HEADERS.iter().any(|h| req.headers().contains_key(*h))
 }
 
-/// Admit a configuration request that passes the owner rule of the writes.
+/// Admit a configuration or history request that passes the owner rule of the
+/// writes.
 ///
 /// Why: #14320 — reads apply the same owner rule as writes.
 /// What: [`owner_rule`], or on plain loopback a console page's own read
 /// ([`is_page_read`]). A present `Origin` always decides, and the header never
 /// counts on the tailnet. A refusal is one fixed `403` before the handler
 /// runs, so it says nothing about the instance and `ta` never starts. It is a
-/// layer over the whole configuration router; a write also passes
-/// [`require_plan_writer`], which takes no page header.
+/// layer over the whole configuration router and on the `turns` and `handoffs`
+/// routes; a write also passes [`require_plan_writer`], which takes no page
+/// header.
 /// Test: `config_access_tests.rs`.
-pub(super) async fn require_config_access(
+pub(super) async fn require_owner_access(
     State(guard): State<PlanWriteGuard>,
     req: Request,
     next: Next,
@@ -163,22 +167,21 @@ pub(super) async fn require_config_access(
         Err(Refused::NoOrigin) if is_page_read(&req) => return next.run(req).await,
         Err(Refused::NotOwner) => (
             "not the owner's login",
-            "the assistant configuration on the tailnet needs the configured owner's login",
+            "this assistants route on the tailnet needs the configured owner's login",
         ),
-        Err(Refused::NoOrigin) => ("missing Origin", CONFIG_ORIGIN_NEEDED),
-        Err(Refused::Origin(reason)) => (reason, CONFIG_ORIGIN_NEEDED),
+        Err(Refused::NoOrigin) => ("missing Origin", PAGE_ORIGIN_NEEDED),
+        Err(Refused::Origin(reason)) => (reason, PAGE_ORIGIN_NEEDED),
     };
     warn!(
         reason,
         path = req.uri().path(),
-        "assistants: refused a configuration request"
+        "assistants: refused an owner-only request"
     );
     error(StatusCode::FORBIDDEN, message)
 }
 
-/// The refusal text of [`require_config_access`] off the tailnet.
-const CONFIG_ORIGIN_NEEDED: &str =
-    "the assistant configuration needs the console's own Origin header";
+/// The refusal text of [`require_owner_access`] off the tailnet.
+const PAGE_ORIGIN_NEEDED: &str = "this assistants route needs the console's own Origin header";
 
 /// Admit a plan write by listener: the tailnet owner by whois login, any
 /// other listener by the console's own `Origin`.

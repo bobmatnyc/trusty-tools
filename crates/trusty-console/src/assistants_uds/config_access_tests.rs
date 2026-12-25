@@ -1,8 +1,9 @@
-//! The owner rule on every assistant configuration route (#14320).
+//! The owner rule on every assistant configuration and history route (#14320).
 //!
 //! What: [`CONFIG_READS`] drives every configuration read through the
 //! production loopback guard or tailnet gate, with the fake `ta` and whois of
-//! `plan_writer_tests.rs`. [`every_assistants_route_is_classified`] fails on a
+//! `plan_writer_tests.rs`; [`HISTORY_READS`] does the same for the turns and
+//! the handoffs, over seeded stores. [`every_assistants_route_is_classified`] fails on a
 //! route path in no table here.
 
 use std::collections::BTreeSet;
@@ -11,14 +12,15 @@ use std::path::Path;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
+use axum::middleware::{Next, from_fn};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use super::plan_writer_tests::{Case, OTHER, OWNER, Whois, spawn_tailnet};
 use crate::routes::origin_guard::WriteOrigins;
-use crate::server::build_router_with_self_origins;
-use crate::tailnet_peer::{OwnMagicDns, guard_loopback};
+use crate::server::{build_router, build_router_with_self_origins};
+use crate::tailnet_peer::{AdmittedBy, OwnMagicDns, guard_loopback};
 
 /// Every configuration read: method, route path, body.
 const CONFIG_READS: [(&str, &str, &str); 7] = [
@@ -35,13 +37,16 @@ const CONFIG_READS: [(&str, &str, &str); 7] = [
     ),
 ];
 
-/// The assistants paths that are not configuration reads: the ask, the plans,
-/// the instance list and the two histories, with their own rules
-/// (`ask_route::router`).
-const OTHER_ROUTES: [&str; 8] = [
-    "/api/console/assistants",
+/// The history reads. Each answer to [`history_case`] holds [`HISTORY_MARK`].
+const HISTORY_READS: [&str; 2] = [
     "/api/console/assistants/{id}/turns",
     "/api/console/assistants/{id}/handoffs",
+];
+
+/// The assistants paths with their own rules (`ask_route::router`): the ask,
+/// the plans and the instance list.
+const OTHER_ROUTES: [&str; 6] = [
+    "/api/console/assistants",
     "/api/console/assistants/{id}/ask",
     "/api/console/assistants/{id}/plans",
     "/api/console/assistants/{id}/plans/{plan_id}",
@@ -296,6 +301,163 @@ async fn the_tailnet_owner_reads_the_configuration() {
     }
 }
 
+/// The text every served history in [`history_case`] holds.
+const HISTORY_MARK: &str = "history-fixture";
+
+/// A case whose `izzie` has one turn and one handoff.
+fn history_case() -> Case {
+    let case = Case::new();
+    let stores = case.root.join("izzie/stores");
+    std::fs::create_dir_all(&stores).expect("mkdir");
+    let at = "2026-12-01T10:00:00+00:00";
+    let turn = json!({"v": 1, "at": at, "question": HISTORY_MARK, "answer": "a"});
+    std::fs::write(stores.join("ask-turns.jsonl"), format!("{turn}\n")).expect("write");
+    let intent = json!({
+        "kind": "intent", "v": 1, "key": "k1", "at": at, "target": "tc", "task": HISTORY_MARK,
+    });
+    std::fs::write(stores.join("handoffs.jsonl"), format!("{intent}\n")).expect("write");
+    case
+}
+
+/// Assert each history read with `host` and `headers` is the refusal a
+/// configuration read gets, the same for a listed, an unlisted and an invalid
+/// instance.
+async fn assert_histories_refused(host: &str, headers: &[(&str, &str)]) {
+    let case = history_case();
+    let mut answers = Vec::new();
+    for route in HISTORY_READS {
+        for id in ["izzie", "ghost", "NOT-AN-ID"] {
+            let path = route.replace("{id}", id);
+            let got = send(&case, "GET", &path, "", host, headers).await;
+            let what = format!("{path} Host {host} {headers:?}: {}", got.2);
+            assert_eq!(got.0, StatusCode::FORBIDDEN, "{what}");
+            answers.push((what, got));
+        }
+    }
+    let config = "/api/console/assistants/izzie/project";
+    let want = send(&case, "GET", config, "", host, headers).await;
+    for (what, got) in answers {
+        assert_eq!(got, want, "{what}");
+    }
+}
+
+/// Assert each history read with `host` and `headers` is served.
+async fn assert_histories_served(host: &str, headers: &[(&str, &str)]) {
+    let case = history_case();
+    for route in HISTORY_READS {
+        let path = route.replace("{id}", "izzie");
+        let (status, cors, reply) = send(&case, "GET", &path, "", host, headers).await;
+        assert_eq!(status, StatusCode::OK, "{path} {headers:?}: {reply}");
+        assert!(reply.to_string().contains(HISTORY_MARK), "{path}: {reply}");
+        assert!(!cors, "{path} carried a CORS header");
+    }
+}
+
+#[tokio::test]
+async fn a_history_read_without_the_header_or_an_origin_is_refused() {
+    assert_histories_refused(HOST, &[]).await;
+    assert_histories_refused(HOST, &[(PAGE.0, "0")]).await;
+    assert_histories_refused(HOST, &[PAGE, PAGE]).await;
+}
+
+#[tokio::test]
+async fn a_history_read_with_a_wrong_origin_is_refused() {
+    for origin in ["http://evil.example", "http://127.0.0.1:9999", "null"] {
+        assert_histories_refused(HOST, &[("origin", origin), PAGE]).await;
+    }
+}
+
+#[tokio::test]
+async fn a_proxied_history_read_needs_an_origin() {
+    assert_histories_refused(NAME, &[PAGE]).await;
+    for mark in [
+        "forwarded",
+        "x-forwarded-for",
+        "x-forwarded-host",
+        "tailscale-user-login",
+    ] {
+        assert_histories_refused(HOST, &[PAGE, (mark, "192.0.2.9")]).await;
+    }
+}
+
+/// The console page (its header) and the chat server (the listener's
+/// `Origin`) read the histories, as does a page `Origin` on the https front.
+#[tokio::test]
+async fn the_consoles_own_history_reads_are_served() {
+    assert_histories_served(HOST, &[PAGE]).await;
+    assert_histories_served(HOST, &[("origin", "http://127.0.0.1:7788")]).await;
+    let https = format!("https://{NAME}");
+    assert_histories_served(NAME, &[("origin", https.as_str())]).await;
+}
+
+/// Another login and an unset owner are refused with either proof present.
+#[tokio::test]
+async fn a_tailnet_history_read_by_another_login_is_refused() {
+    for (login, owner) in [(OTHER, Some(OWNER)), (OWNER, None)] {
+        let case = history_case();
+        let base = spawn_tailnet(case.state(owner), Whois(Some(login))).await;
+        let config = "/api/console/assistants/izzie/project";
+        for proofs in [false, true] {
+            let mut answers = Vec::new();
+            for route in HISTORY_READS {
+                for id in ["izzie", "ghost"] {
+                    let path = route.replace("{id}", id);
+                    let got = tailnet_send(&base, "GET", &path, "", proofs).await;
+                    assert_eq!(got.0, 403, "{path} as {login}: {}", got.1);
+                    answers.push(got);
+                }
+            }
+            let want = tailnet_send(&base, "GET", config, "", proofs).await;
+            for got in answers {
+                assert_eq!(got, want, "as {login}");
+            }
+        }
+    }
+}
+
+/// A tailnet request with no whois result is refused, never judged by its
+/// `Origin` or page header.
+#[tokio::test]
+async fn a_history_read_without_a_whois_identity_is_refused() {
+    let case = history_case();
+    let peer: SocketAddr = "192.0.2.9:5555".parse().expect("addr");
+    let router = build_router(case.state(Some(OWNER))).layer(from_fn(
+        move |mut req: Request<Body>, next: Next| async move {
+            req.extensions_mut().insert(AdmittedBy::Tailnet {
+                peer,
+                identity: None,
+            });
+            next.run(req).await
+        },
+    ));
+    for route in HISTORY_READS {
+        let req = Request::builder()
+            .uri(route.replace("{id}", "izzie"))
+            .header("origin", "http://127.0.0.1:7788")
+            .header(PAGE.0, PAGE.1)
+            .body(Body::empty())
+            .expect("request");
+        let resp = router.clone().oneshot(req).await.expect("response");
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{route}");
+        let bytes = resp.into_body().collect().await.expect("body").to_bytes();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(!text.contains(HISTORY_MARK), "{route}: {text}");
+    }
+}
+
+/// The configured owner's login reads the histories with no other proof.
+#[tokio::test]
+async fn the_tailnet_owner_reads_the_histories() {
+    let case = history_case();
+    let base = spawn_tailnet(case.state(Some(OWNER)), Whois(Some(OWNER))).await;
+    for route in HISTORY_READS {
+        let path = route.replace("{id}", "izzie");
+        let (status, reply) = tailnet_send(&base, "GET", &path, "", false).await;
+        assert_eq!(status, 200, "{path}: {reply}");
+        assert!(reply.to_string().contains(HISTORY_MARK), "{path}: {reply}");
+    }
+}
+
 /// Collect every `"/api/console/assistants…"` literal of the production
 /// sources under `dir`.
 fn collect_paths(dir: &Path, found: &mut BTreeSet<String>) {
@@ -315,8 +477,8 @@ fn collect_paths(dir: &Path, found: &mut BTreeSet<String>) {
     }
 }
 
-/// A new assistants path belongs in [`CONFIG_READS`], whose cases then prove
-/// its rule, or in [`OTHER_ROUTES`].
+/// A new assistants path belongs in [`CONFIG_READS`] or [`HISTORY_READS`],
+/// whose cases then prove its rule, or in [`OTHER_ROUTES`].
 #[test]
 fn every_assistants_route_is_classified() {
     let mut found = BTreeSet::new();
@@ -325,6 +487,7 @@ fn every_assistants_route_is_classified() {
     let known: BTreeSet<String> = CONFIG_READS
         .iter()
         .map(|(_, path, _)| *path)
+        .chain(HISTORY_READS)
         .chain(OTHER_ROUTES)
         .map(str::to_owned)
         .collect();

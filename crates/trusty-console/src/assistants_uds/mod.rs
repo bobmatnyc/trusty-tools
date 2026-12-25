@@ -57,7 +57,7 @@ pub(crate) mod write_guard;
 mod ask_progress_tests;
 #[cfg(test)]
 mod ask_tests;
-// #14320: the owner rule on every configuration route.
+// #14320: the owner rule on every configuration and history route.
 #[cfg(all(test, unix))]
 mod config_access_tests;
 #[cfg(all(test, unix))]
