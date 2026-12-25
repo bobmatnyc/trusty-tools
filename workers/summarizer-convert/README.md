@@ -14,9 +14,14 @@ separate process, so a parser crash or hang costs one file.
 
 Install it next to the CLI, so the CLI finds the worker beside itself:
 
+This crate is not on crates.io yet, and crates.io does not yet carry the
+trusty-summarizer version it needs
+([#13966](https://github.com/bobmatnyc/trusty-tools/issues/13966)). Until
+then, install both from a checkout, at the repository root:
+
 ```sh
-cargo install --locked trusty-summarizer
-cargo install --locked trusty-summarizer-convert
+cargo install --locked --path crates/trusty-summarizer
+cargo install --locked --path workers/summarizer-convert
 ```
 
 The CLI also finds the worker through `convert.worker` in its config,

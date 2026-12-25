@@ -53,7 +53,11 @@ hang fails one document. The worker is found the way the summarizer finds it:
 then `PATH`. A missing worker fails worker formats with `worker_missing`,
 and the message names the install command,
 `cargo install --locked trusty-summarizer-convert`; CSV, JSON and text
-still convert.
+still convert. The worker is not on crates.io yet, so that command does not
+work until the release
+([#13970](https://github.com/bobmatnyc/trusty-tools/issues/13970)). Until
+then, run `cargo install --locked --path workers/summarizer-convert` in a
+checkout.
 
 Markdown is an opt-in field of the worker request (`output: markdown`). The
 summarizer never sets it, so its plain output and its request lines are
@@ -114,7 +118,7 @@ crate. The only non-zero exit is the deliberate XLSX refusal.
 
 `cargo test -p trusty-markdown` covers the library (`tests/library.rs`), the
 CLI (`tests/cli.rs`) and the MCP server (`tests/mcp.rs`). The worker is a
-separate workspace (pinned to 1.98.1, MSRV 1.94, published as
+separate workspace (pinned to 1.98.1, MSRV 1.94, packaged as
 `trusty-summarizer-convert`) that this workspace does not compile, so the
 tests that convert through it compile
 only with `--features worker-tests`, and then fail unless

@@ -575,12 +575,13 @@ cargo test --locked --manifest-path workers/summarizer-convert/Cargo.toml --no-f
 
 The release archive must carry both binaries side by side, so a release
 install converts PDF and Office files with no further step (`workers/summarizer-convert/tests/release_layout.rs` pins that layout).
-From crates.io or from source, install both binaries into one directory,
-so the CLI finds the worker beside itself:
+Install both binaries into one directory, so the CLI finds the worker beside
+itself. `trusty-summarizer-convert` is not on crates.io yet, and crates.io does
+not yet carry this trusty-summarizer version
+([#13966](https://github.com/bobmatnyc/trusty-tools/issues/13966)), so install
+both from a checkout, at the repository root:
 
 ```sh
-cargo install --locked trusty-summarizer trusty-summarizer-convert
-# or, from a checkout:
 cargo install --locked --path crates/trusty-summarizer
 cargo install --locked --path workers/summarizer-convert
 ```
