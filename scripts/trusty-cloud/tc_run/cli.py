@@ -399,10 +399,11 @@ def cmd_stop(args: argparse.Namespace) -> int:
                 state["teardown"] = {"result": "failed", "leftover": None, "at": state["stop"]["at"]}
         rd.save(state)
         metrics.write(rd, state, rd.read_events(), ops.load_transcript(rd))
-    record, left = state["stop"], (state.get("cleanup") or {}).get("detail")
+    lost = (state.get("cleanup") or {}).get("result") != "clean" and ops.end_tunnel(state)
+    record, left = state["stop"], (state.get("cleanup") or {}).get("detail") or lost
     print(f"stopped:{record['by']} patch_saved:{json.dumps(bool(record.get('patch_saved')))} "
-          f"cleanup:{record.get('cleanup')}" + (f": {left}" if left else ""))
-    return 0
+          f"cleanup:{'unproven' if lost else record.get('cleanup')}" + (f": {left}" if left else ""))
+    return 1 if lost else 0
 
 
 def cmd_follow_up(args: argparse.Namespace) -> int:
@@ -455,9 +456,8 @@ def _wait_agent_gone(rd: RunDir, cut: bool = False) -> bool:
     limit = time.monotonic() + 30
     while not records.agent_gone(rd, rd.load()):
         if time.monotonic() >= limit:
-            print("unproven: the run's agent has not ended after 30 s and may start or keep things; try again")
-            if cut:
-                ops.end_tunnel(rd.load())
+            lost = cut and ops.end_tunnel(rd.load())
+            print("unproven: the run's agent has not ended after 30 s and may start or keep things; try again" + (f"; {lost}" if lost else ""))
             return False
         time.sleep(0.2)
     return True
@@ -492,7 +492,7 @@ def _end_live(rd: RunDir) -> bool:
 def cmd_cleanup(args: argparse.Namespace) -> int:
     """#14140: remove by the run label; prove it with a second listing; record it in each run it settles."""
     runs: list[RunDir] = []
-    gone = True                         # every agent
+    gone, lost = True, None             # every agent; why a tunnel may still live
     if args.all:
         node = EvoNode({"run_id": "all", "node": "evo", "model": "mock"}, RunDir(Path("/nonexistent")))
         runs = [RunDir(p) for p in sorted(runs_root().glob("*")) if (p / "run.json").exists()]
@@ -504,9 +504,9 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
                 continue
             if state.get("node") == "evo":
                 gone = _end_live(rd) and gone
-                gone = not ops.end_tunnel(state) and gone
+                lost = ops.end_tunnel(state) or lost
         result, removed, left, detail = ops.cleanup(None, None, node, None)
-        if result == "clean" and gone:           # nothing of any run is left on the node, so every run not proven clean is settled
+        if result == "clean" and gone and not lost:           # nothing of any run is left on the node, so every run not proven clean is settled
             for rd in runs:
                 state, _ = records.load(rd)
                 if (state.get("cleanup") or {}).get("result") in ("unproven", "leftovers") and state.get("node") == "evo":
@@ -523,8 +523,8 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
         else:
             node = EvoNode({"run_id": args.run_id, "node": "evo", "model": "mock"}, RunDir(Path("/nonexistent")))
             result, removed, left, detail = ops.cleanup(None, None, node, args.run_id)
-    if not gone:
-        result, detail = "unproven", "an agent or its tunnel may still live"
+    if not gone or lost:
+        result, detail = "unproven", lost or "an agent or its tunnel may still live"
     print(f"removed: {', '.join(removed) or 'none'}")
     print(f"left: {'unknown' if left is None else (', '.join(left) or 'none')}")
     print(f"cleanup:{result}" + (f": {detail}" if result == "unproven" else ""))

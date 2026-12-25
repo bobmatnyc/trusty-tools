@@ -517,17 +517,14 @@ def ps(*args: str) -> subprocess.CompletedProcess[str]:
 
 def not_this_runs_tunnel(pid: int, evo_dir: str | None) -> str | None:
     """Why `pid` is not this run's tunnel ssh, or `None` when its command forwards `<evo_dir>/signer.sock`."""
-    if not evo_dir:
-        return "the run recorded no node directory, so its tunnel cannot be told apart"
-    try:
-        proc = ps("-o", "command=", "-p", str(pid))
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return f"ps failed: {exc}"
+    proc = ps("-o", "command=", "-p", str(pid))
     words = proc.stdout.split()
     if proc.returncode != 0 or not words:
-        return "ps shows no command for it"
+        raise NodeError("ps shows no command for it")       # #14192: no answer is no proof
     if os.path.basename(words[0]) != "ssh":
         return f"it is not an ssh ({words[0]})"
+    if not evo_dir:
+        raise NodeError("the run recorded no node directory, so its tunnel cannot be told apart")
     if not any(w.startswith(f"{evo_dir}/signer.sock:") for w in words):
         return f"it is an ssh, but not the one forwarding {evo_dir}/signer.sock"
     return None

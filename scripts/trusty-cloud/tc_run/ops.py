@@ -209,13 +209,12 @@ def end_without_agent(state: dict[str, Any], node: Node, by: str, remove: Callab
                       listing: Callable[[], list[str]]) -> tuple[str, Any, list[str] | None, str | None]:
     """#14192: the one stop of a run whose agent is gone (`stop`, `teardown`, `cleanup`), in the agent's own order:
     cut the link, remove, list what is left, record. A stop already on record stays. Returns `removal`'s answer.
-
     Test: `tests.test_stop_paths.KillTest.test_after_a_kill_the_next_verb_ends_the_tunnel_and_removes_the_rest`.
     """
-    lost = end_tunnel(state)                    # why a tunnel may live on that no record names
+    lost = end_tunnel(state)                    # why the tunnel may still live
     result, removed, left, detail = removal(lambda: (remove(), node.clear_link())[0], listing)
-    if lost and result == "clean":
-        result, detail = "unproven", lost
+    if lost:                                    # `[]` left would say clean
+        result, left, detail = "leftovers" if left else "unproven", left or None, "; ".join(filter(None, (detail, lost)))
     record_cleanup(state, result, by, detail)
     at = now_iso()
     state["times"]["ended"] = state["times"].get("ended") or at
@@ -230,20 +229,28 @@ def end_tunnel(state: dict[str, Any]) -> str | None:
     What: SIGTERM the pid only when `ps` shows an ssh whose command forwards this run's
     `<evo_dir>/signer.sock`; otherwise leave it running and say why on stderr. A pid that exits before the
     signal has already ended, so the caller's stop or teardown goes on. #14192: waits for its end; SIGKILL after
-    `GRACE_S`.
+    `GRACE_S`. Returns `None` only when the end is proven, else why the tunnel may still live.
     Test: `tests.test_live_fixes.UnreachableEvoTests.test_no_agent_stop_leaves_a_foreign_process_on_the_recorded_tunnel_pid_running`,
     `tests.test_live_fixes.UnreachableEvoTests.test_no_agent_stop_ends_this_runs_own_tunnel`,
+    `tests.test_stop_paths.TunnelProofTest`,
     `tests.test_live_fixes.UnreachableEvoTests.test_no_agent_stop_records_the_stop_when_the_tunnel_pid_exits_before_the_signal`,
     `tests.test_live_fixes.UnreachableEvoTests.test_teardown_removes_the_node_when_the_tunnel_pid_exits_before_the_signal`.
     """
+    try:
+        return _end_tunnel(state)
+    except ProcessLookupError:
+        return None                             # #14140: it exited after the `ps` check
+    except (NodeError, OSError, subprocess.TimeoutExpired) as exc:
+        tunnel = state.get("tunnel_pid")
+        return None if tunnel and not pid_alive(tunnel) else f"the tunnel (pid {tunnel or 'unknown'}) may still live: {exc}"
+
+
+def _end_tunnel(state: dict[str, Any]) -> None:
     if not state.get("tunnel_pid") and state.get("model") in LINK_MODELS:       # #14192: died before the save of it
         own = re.compile(rf"(?:\S*/)?ssh .* (/\S*/tc-runs/{re.escape(state['run_id'])})/signer\.sock:")
-        try:
-            for pid, found in ((p, own.match(command)) for p, command in processes().items()):
-                if found:
-                    state.update(tunnel_pid=pid, evo_dir=found[1])
-        except NodeError as exc:
-            return str(exc)
+        for pid, found in ((p, own.match(command)) for p, command in processes().items()):
+            if found:
+                state.update(tunnel_pid=pid, evo_dir=found[1])
     tunnel = state.get("tunnel_pid")
     if not pid_alive(tunnel):
         return
@@ -252,16 +259,13 @@ def end_tunnel(state: dict[str, Any]) -> str | None:
         print(f"tc-run: tunnel pid {tunnel} left running: {why}", file=sys.stderr, flush=True)
         return
     for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.kill(tunnel, sig)
-        except ProcessLookupError:
-            return                              # #14140: it exited after the `ps` check
+        os.kill(tunnel, sig)
         limit = time.monotonic() + GRACE_S
         while time.monotonic() < limit:
             if not pid_alive(tunnel) or not_this_runs_tunnel(tunnel, state.get("evo_dir")):
                 return
             time.sleep(0.05)
-    print(f"tc-run: tunnel pid {tunnel} is still running after SIGKILL", file=sys.stderr, flush=True)
+    raise NodeError("it is still running after SIGKILL")
 
 
 def record_cleanup(state: dict[str, Any], result: str, by: str, detail: str | None = None) -> None:
@@ -282,8 +286,7 @@ def prove_removed(node: Node, log: Any) -> tuple[str, list[str] | None, str | No
     return result, left, detail
 
 
-def removal(remove: Callable[[], Any], listing: Callable[[], list[str]]
-            ) -> tuple[str, Any, list[str] | None, str | None]:
+def removal(remove: Callable[[], Any], listing: Callable[[], list[str]]) -> tuple[str, Any, list[str] | None, str | None]:
     """Remove, then list: (clean | leftovers | unproven, what `remove` returned, left, detail)."""
     try:
         removed = remove()
@@ -300,12 +303,7 @@ def cleanup(state: dict[str, Any] | None, run_dir: RunDir | None, node: Node,
     With a run dir, records the result in `state` and rewrites metrics.json; returns (result, removed, left,
     detail).
     """
-    def remove() -> list[str]:
-        return node.remove_labelled(run_id)
-
-    def listing() -> list[str]:
-        return node.labelled(run_id)
-
+    remove, listing = lambda: node.remove_labelled(run_id), lambda: node.labelled(run_id)
     if state is None or run_dir is None:
         result, removed, left, detail = removal(remove, listing)
         return result, removed or [], left, detail

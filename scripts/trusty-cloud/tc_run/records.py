@@ -95,8 +95,8 @@ def load(rd: RunDir) -> tuple[dict[str, Any], bool]:
         state = rd.load()                       # the agent may have recorded the end after the first read
         if _settled(state):
             return state, True
-        if state.get("tunnel_pid"):
-            ops.end_tunnel(state)
+        if state.get("tunnel_pid") and (lost := ops.end_tunnel(state)):
+            ops.record_cleanup(state, "unproven", "records", lost)
         for task in _running(state):
             task["status"] = "failed"           # `ended` stays unknown: nobody saw it
         state["records"] = {"format": FORMAT, "state": "incomplete", "why": state.get("events_lost") or UNRECORDED}

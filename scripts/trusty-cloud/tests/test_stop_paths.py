@@ -11,6 +11,7 @@ Test: this file.
 import contextlib
 import fcntl
 import io
+import itertools
 import json
 import os
 import re
@@ -31,7 +32,7 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
 from pinned import pin_known_hosts  # noqa: E402
-from tc_run import cli, ctl  # noqa: E402
+from tc_run import cli, ctl, nodes  # noqa: E402
 from tc_run.agent import Agent  # noqa: E402
 from tc_run.rundir import RunDir, pid_alive  # noqa: E402
 from test_stops import StopCase, git  # noqa: E402
@@ -504,6 +505,117 @@ class NotGoneTest(RealAgentCase):
                 self.assertEqual((code, ":clean" in out), (0, True), out + err)
                 self.gone(tunnel)
                 self.assert_nothing_left()
+
+
+class TunnelProofTest(RealAgentCase):
+    """After a SIGKILL of the agent, with the tunnel's pid on record: `clean` only when the tunnel's end is proven."""
+
+    ENDING = NotGoneTest.ENDING
+
+    def killed(self):
+        shutil.rmtree(self.runs, True)
+        self.new_node()
+        self.start()
+        os.kill(self.state["agent_pid"], signal.SIGKILL)
+        self.gone(self.state["agent_pid"])
+        self.assertTrue(pid_alive(self.state["tunnel_pid"]))
+
+    def end(self, verb):
+        return self.verb(*verb, *([] if "--all" in verb else [self.state["run_id"]]))
+
+    def assert_unproven(self, verb, answer, why):
+        code, out, err = answer
+        self.assertEqual((code, ":clean" in out), (1, False), out + err)
+        self.assertIn(why, out)
+        self.assertTrue(pid_alive(self.state["tunnel_pid"]))
+        self.assertEqual(self.node_state()["containers"], {}, "the containers go in any case")
+        self.assertNotIn("cleanup=clean", self.verb("status", self.state["run_id"])[1])
+
+    def assert_a_later_verb_is_clean(self, verb):
+        code, out, err = self.end(("teardown",) if verb == ("stop",) else verb)
+        self.assertEqual((code, ":clean" in out), (0, True), out + err)
+        self.gone(self.state["tunnel_pid"])
+        self.assert_nothing_left()
+
+    def test_no_verb_says_clean_when_ps_fails_and_the_tunnel_lives(self):
+        no_answer = subprocess.CompletedProcess(["ps"], 1, "", "ps: no answer")
+        for verb in self.ENDING:
+            for why, ps in (("timed out", {"side_effect": subprocess.TimeoutExpired("ps", 10)}),
+                            ("ps shows no command", {"return_value": no_answer})):
+                with self.subTest(verb=verb, ps=why):
+                    self.killed()
+                    with mock.patch("tc_run.nodes.ps", **ps):
+                        answer = self.end(verb)
+                    self.assert_unproven(verb, answer, why)
+                    self.assert_a_later_verb_is_clean(verb)
+
+    def test_a_ps_that_fails_after_the_sigterm_is_no_proof_of_the_end(self):
+        """The tunnel does not act on SIGTERM; `ps` answers once before the signal, and then no more."""
+        for verb in self.ENDING:
+            with self.subTest(verb=verb):
+                self.killed()
+                tunnel, real, real_ps, sent = self.state["tunnel_pid"], os.kill, nodes.ps, []
+
+                def kill(pid, sig):                     # the signals to the tunnel have no effect
+                    return sent.append(sig) if pid == tunnel and sig else real(pid, sig)
+
+                def ps(*args):
+                    if sent:
+                        raise subprocess.TimeoutExpired("ps", 10)
+                    return real_ps(*args)
+
+                with mock.patch.object(os, "kill", kill), mock.patch("tc_run.nodes.ps", ps):
+                    answer = self.end(verb)
+                self.assertEqual(sent[0], signal.SIGTERM)
+                self.assertNotIn(signal.SIGKILL, sent, "nothing shows that the pid is still the tunnel's")
+                self.assert_unproven(verb, answer, "timed out")
+                self.assert_a_later_verb_is_clean(verb)
+
+    def test_a_tunnel_that_outlives_sigkill_is_not_proven_gone(self):
+        for verb in self.ENDING:
+            with self.subTest(verb=verb):
+                self.killed()
+                tunnel, real, sent = self.state["tunnel_pid"], os.kill, []
+
+                def kill(pid, sig):                     # the signals to the tunnel have no effect
+                    return sent.append(sig) if pid == tunnel and sig else real(pid, sig)
+
+                with mock.patch.object(os, "kill", kill), mock.patch("tc_run.ops.GRACE_S", 0.3):
+                    answer = self.end(verb)
+                self.assertEqual(sent[:2], [signal.SIGTERM, signal.SIGKILL])
+                self.assert_unproven(verb, answer, "still running after SIGKILL")
+                self.assert_a_later_verb_is_clean(verb)
+
+    def test_a_verb_that_gives_up_on_a_hung_agent_names_a_tunnel_that_may_live(self):
+        self.killed()
+        clock = mock.Mock(monotonic=mock.Mock(side_effect=itertools.count(0, 31)))     # the 30 s pass at once
+        for verb in self.ENDING:
+            with self.subTest(verb=verb), mock.patch.object(cli.records, "agent_gone", return_value=False), \
+                    mock.patch.object(cli, "time", clock), \
+                    mock.patch("tc_run.nodes.ps", side_effect=subprocess.TimeoutExpired("ps", 10)):
+                code, out, err = self.end(verb)
+                self.assertEqual((code, ":clean" in out), (1, False), out + err)
+                self.assertRegex(out, "unproven: the run's agent has not ended .*tunnel .* may still live: .*timed out")
+
+    def test_a_foreign_process_on_the_pid_is_no_reason_for_unproven(self):
+        for evo_dir in ("kept", "lost"):
+            for verb in self.ENDING:
+                with self.subTest(verb=verb, evo_dir=evo_dir):
+                    self.killed()
+                    os.kill(self.state["tunnel_pid"], signal.SIGKILL)
+                    self.gone(self.state["tunnel_pid"])
+                    foreign = subprocess.Popen(["sleep", "600"])
+                    self.addCleanup(foreign.wait)
+                    self.addCleanup(foreign.kill)
+                    state = {**self.rd.load(), "tunnel_pid": foreign.pid}
+                    if evo_dir == "lost":
+                        del state["evo_dir"]
+                    self.rd.save(state)
+                    code, out, err = self.end(verb)
+                    self.assertNotIn("unproven", out, err)
+                    if evo_dir == "kept" or verb == ("cleanup", "--all"):   # else its folder is left, and named
+                        self.assertEqual((code, ":clean" in out), (0, True), out + err)
+                    self.assertIsNone(foreign.poll(), "it is not the tunnel")
 
 
 class LockHeldTest(StopCase):
