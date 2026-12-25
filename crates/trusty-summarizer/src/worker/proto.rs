@@ -12,6 +12,8 @@
 //!
 //! Steps 2 and 3 repeat until the host closes stdin; the worker then exits 0.
 //! The worker writes nothing else to stdout; diagnostics go to stderr.
+//! #13950: a worker may also exit, at any point, once its stdout has no
+//! reader (`worker::watch`); no message changes.
 //! Test: `wire_types_round_trip`
 //!
 //! # Versioning: the additive-field rule (#13965)

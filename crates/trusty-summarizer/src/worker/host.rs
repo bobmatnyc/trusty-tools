@@ -10,7 +10,9 @@
 //! has a time limit and a response-size limit. A process that crashes, times
 //! out or exceeds the size limit is killed and dropped; the file gets an
 //! [`Error::Worker`] naming the failure, and the next file starts a fresh
-//! process. A healthy process goes back to the pool.
+//! process. A healthy process goes back to the pool. #13950: when this
+//! process itself is killed, none of that runs; the worker then ends itself
+//! ([`crate::worker::watch`]).
 //! Test: `workers/summarizer-convert/tests/worker.rs`
 
 use std::io::{BufRead, BufReader, Read, Write};

@@ -5,7 +5,7 @@
 //!
 //! What: speaks `trusty_summarizer::worker::proto` on stdin and stdout. It
 //! writes a hello line, then answers one request per document until stdin
-//! closes. Formats: `pdf`, `docx`, `pptx`, `html`/`htm` and `eml`; the
+//! closes, or until its host dies (#13950, `worker::watch`). Formats: `pdf`, `docx`, `pptx`, `html`/`htm` and `eml`; the
 //! `xberg14` feature (a former Xberg 1.4 build, not carried here) adds `xlsx`. Xberg runs
 //! with OCR off, no cache, no image extraction and no file or URL inputs,
 //! and returns plain text. A PDF's detected tables follow their page's text
@@ -21,6 +21,7 @@ use std::io::{self, BufRead, BufWriter, Read, Write};
 use std::process::ExitCode;
 
 use trusty_summarizer::worker::proto::{Hello, OutputKind, Request, Response, WORKER_BIN};
+use trusty_summarizer::worker::watch::exit_when_host_is_gone;
 use xberg::core::config::{ExtractInput, ExtractionConfig, OutputFormat};
 use xberg::{ImageExtractionConfig, XbergError};
 
@@ -135,6 +136,8 @@ fn convert(
 }
 
 fn serve() -> io::Result<()> {
+    // #13950: before anything can hang, so no killed host leaves a worker.
+    exit_when_host_is_gone()?;
     let rt = tokio::runtime::Builder::new_current_thread().build()?;
     let cfg = config();
     let mut input = io::stdin().lock();
