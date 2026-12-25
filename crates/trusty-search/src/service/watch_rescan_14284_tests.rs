@@ -664,3 +664,106 @@ async fn a_failed_root_start_leaves_no_rescan_outstanding() {
     assert!(started.is_err(), "a missing root must fail to start");
     assert!(healthy.request(), "the failed start armed a rescan");
 }
+
+/// The pass the watch loop runs for a `Rescan`, on `fx`'s one root.
+async fn registered_pass(fx: &Fx) -> Result<RescanStats, RescanError> {
+    let roots = [WatchedRoot::from_pair(&fx.root, &fx.root)];
+    reconcile_registered(&fx.id, &roots, &fx.indexer, &fx.tracker, None).await
+}
+
+/// Why: a pass beside a reindex writes to the live corpus during the carryover
+/// copy, and that stops the reindex. Red before the repair: the pass writes.
+/// What: the test holds the index's permit, as a reindex does. The pass must
+/// change nothing and stay owed; with the permit free it applies the edit.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_rescan_yields_to_a_running_reindex_and_stays_owed() {
+    let fx = two_files().await;
+    fx.write("a.rs", A_EDITED);
+    let permit = crate::service::reindex::index_semaphore(&fx.id)
+        .try_acquire_owned()
+        .expect("the permit is free");
+    let pass = registered_pass(&fx).await;
+    assert!(fx.durable_text("a.rs").contains("{ 1 }"), "wrote: {pass:?}");
+    assert_eq!(
+        rescan_follow_up(pass.as_ref(), 0),
+        RescanFollowUp::Retry { attempt: 1 },
+        "the pass must stay owed: {pass:?}"
+    );
+
+    drop(permit);
+    let pass = registered_pass(&fx).await.expect("the owed pass");
+    assert_eq!(pass.files_reindexed, 1, "{pass:?}");
+    assert!(fx.durable_text("a.rs").contains("{ 2 }"));
+}
+
+/// Why: the other order. A reindex requested while a pass runs must wait for
+/// it. Red before the repair: the running pass holds no permit.
+/// What: the teardown lock parks the pass after it has started; the permit a
+/// reindex takes first must then be held, and free once the pass is done.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_reindex_waits_for_a_running_rescan() {
+    use crate::core::corpus::test_support::real_wait_until;
+    use crate::service::reindex::{acquire_index_teardown_write, index_task_in_flight};
+    let fx = two_files().await;
+    fx.write("a.rs", A_EDITED);
+    let parked = acquire_index_teardown_write(&fx.id).await;
+    let mut pass = Box::pin(registered_pass(&fx));
+    tokio::select! {
+        done = &mut pass => panic!("the pass ran past the teardown lock: {done:?}"),
+        held = real_wait_until(Duration::from_secs(5), || {
+            std::future::ready(index_task_in_flight(&fx.id))
+        }) => assert!(held, "a running pass does not hold the index's permit"),
+    }
+    drop(parked);
+    let done = pass.await.expect("pass");
+    assert_eq!(done.files_reindexed, 1, "{done:?}");
+    assert!(!index_task_in_flight(&fx.id), "the permit was not released");
+}
+
+/// Why: on a new index the start rescan ran beside the first reindex and
+/// stopped it. With no stored rows there is no offline delete to apply. Red
+/// before the repair on every host: the root holds files only, so the watch
+/// loop asks for the rescan itself.
+/// What: waits for the loop to apply a live save. A start rescan is queued
+/// before any save, so its feed row would come first.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::parallel]
+async fn a_watch_start_on_an_index_with_no_stored_rows_asks_for_no_rescan() {
+    use crate::core::file_events::{FileEventFeed, FileEventKind};
+    let fx = Fx::new().await;
+    fx.write("a.rs", A);
+    let feed = Arc::new(FileEventFeed::new());
+    let _task = start_until_ready("watch loop", || {
+        spawn_watch_loop(
+            &fx.root,
+            fx.id.clone(),
+            Arc::clone(&fx.indexer),
+            fx.tracker.clone(),
+            Arc::clone(&feed),
+        )
+    });
+    let saved = fx.root.join("live.rs");
+    let saw_save = await_watch_condition_within(
+        Duration::from_secs(30),
+        |n| std::fs::write(&saved, format!("fn live_{n}() {{}}\n")).expect("save"),
+        || {
+            let feed = Arc::clone(&feed);
+            async move {
+                let (rows, _live) = feed.subscribe_with_replay().await;
+                rows.iter().any(|row| row.kind == FileEventKind::Modified)
+            }
+        },
+    )
+    .await;
+    assert!(saw_save, "the watch loop applied no live save");
+    let (rows, _live) = feed.subscribe_with_replay().await;
+    assert!(
+        rows.iter().all(|row| row.kind != FileEventKind::Rescan),
+        "a new index ran a rescan at the start: {rows:?}"
+    );
+}
