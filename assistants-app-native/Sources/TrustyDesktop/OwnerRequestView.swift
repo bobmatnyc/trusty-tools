@@ -83,7 +83,7 @@ struct OwnerRequestBlock: View {
                 }
                 .disabled(store?.settling.contains(turn) != false)
             case .answered:
-                RequestNote(text: "Answered")
+                RequestNote(text: unread ? ChatStore.answerUnread : "Answered")
                 ForEach(request.fields, id: \.name) { field in
                     VStack(alignment: .leading, spacing: 2) {
                         RequestNote(text: field.label)
@@ -93,6 +93,11 @@ struct OwnerRequestBlock: View {
             case .dismissed: RequestNote(text: "Dismissed")
             }
         }
+    }
+
+    private var unread: Bool {
+        guard let store, let key else { return false }
+        return store.awaitsReply(request, in: key)
     }
 
     private func act(_ action: @escaping @MainActor (ChatStore, ThreadKey) async -> String?) {

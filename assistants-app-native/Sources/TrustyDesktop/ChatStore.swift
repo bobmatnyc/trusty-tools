@@ -342,8 +342,9 @@ final class ChatStore {
     /// Sends a turn by another route than `chat/turn`; the turn then streams as any other.
     typealias Posting = @MainActor () async throws -> ChatAPI.Receipt
 
-    func send(_ key: ThreadKey, voiceText: String? = nil, posting: Posting? = nil, onAccepted: ((String) -> Void)? = nil) async {
-        guard let turn = await submitAndStream(key, voiceText: voiceText, posting: posting, onAccepted: onAccepted), !Task.isCancelled else { return }
+    /// `posting` stays last: an unlabelled trailing closure of a caller is `onAccepted`.
+    func send(_ key: ThreadKey, voiceText: String? = nil, onAccepted: ((String) -> Void)? = nil, posting: Posting? = nil) async {
+        guard let turn = await submitAndStream(key, voiceText: voiceText, onAccepted: onAccepted, posting: posting), !Task.isCancelled else { return }
         let generation = historyGeneration[key]
         // The composer is already available while the server's final metadata loads.
         guard let history = try? await api.history(key),
@@ -362,8 +363,8 @@ final class ChatStore {
         saveMessages(key)
     }
 
-    private func submitAndStream(_ key: ThreadKey, voiceText: String?, posting: Posting?,
-                                 onAccepted: ((String) -> Void)?) async -> String? {
+    private func submitAndStream(_ key: ThreadKey, voiceText: String?, onAccepted: ((String) -> Void)?,
+                                 posting: Posting?) async -> String? {
         var completed: String?
         let original = voiceText ?? drafts[key, default: ""]
         let files = voiceText == nil ? attachments[key] ?? [] : []

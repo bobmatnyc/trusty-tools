@@ -11,7 +11,15 @@ import Foundation
 /// An answer is never a write approval: its text starts with "Answer to request", and the gate takes only a "yes".
 /// Test: `OwnerRequestStoreTests`.
 extension ChatStore {
-    static let answerLost = "The assistant did not get the answer. You can send it again."
+    static let answerLost = "The answer may not have reached the assistant. You can send it again."
+    static let answerCut = "The reply to your answer did not finish. The question is open again."
+    static let answerUnread = "Answered, but the assistant has not replied. If no reply comes, send the answer as a message."
+
+    /// The server holds the answer, but its turn has no reply, as after a lock before the turn's stream opened.
+    func awaitsReply(_ request: OwnerRequest, in key: ThreadKey) -> Bool {
+        guard request.status == .answered, let turn = request.answerTurn else { return false }
+        return messages[key]?.contains { $0.id == turn + ".status" } ?? false
+    }
 
     func request(_ turn: String, in key: ThreadKey) -> OwnerRequest? {
         messages[key]?.first { $0.replyTurnID == turn }?.request
@@ -45,9 +53,10 @@ extension ChatStore {
         guard latestCompletedTurn[key] != posted else { return nil }
         // The assistant reads an answer only when its turn streams, so a turn that never opened is
         // taken back, which opens the question again. An opened stream is left alone.
-        if openedStream[key] != posted { _ = try? await api.stop(posted, in: key) }
+        let opened = openedStream[key] == posted
+        if !opened { _ = try? await api.stop(posted, in: key) }
         await syncRequests(key)
-        return self.request(turn, in: key)?.status == .open ? Self.answerLost : nil
+        return self.request(turn, in: key)?.status == .open ? (opened ? Self.answerCut : Self.answerLost) : nil
     }
 
     func dismissRequest(_ turn: String, in key: ThreadKey) async -> String? {

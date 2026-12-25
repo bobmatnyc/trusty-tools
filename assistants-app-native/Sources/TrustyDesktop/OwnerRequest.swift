@@ -42,7 +42,7 @@ struct OwnerRequest: Codable, Equatable, Sendable {
         }
     }
 
-    enum CodingKeys: String, CodingKey { case id, question, fields, status, values }
+    enum CodingKeys: String, CodingKey { case id, question, fields, status, values, answerTurn = "answer_turn" }
 
     /// #14331: whether this app may answer or dismiss a question. The one switch: the form, the requests and
     /// the tests follow it. The gateway refuses a phone's answer, so it changes only together with that.
@@ -58,6 +58,8 @@ struct OwnerRequest: Codable, Equatable, Sendable {
     let fields: [Field]
     var status: Status
     var values: [String: Value]? = nil
+    /// The owner turn that carried the answer.
+    var answerTurn: String? = nil
 }
 
 extension OwnerRequest {
@@ -68,6 +70,7 @@ extension OwnerRequest {
         fields = try box.decode([Field].self, forKey: .fields)
         status = try box.decode(Status.self, forKey: .status)
         values = try? box.decodeIfPresent([String: Value].self, forKey: .values)
+        answerTurn = try? box.decodeIfPresent(String.self, forKey: .answerTurn)
         guard isValid else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Not an owner request"))
         }
@@ -187,7 +190,7 @@ struct SavedRequest: Decodable, Sendable {
 enum ReplyPart: Equatable {
     case prose(String)
     case question(OwnerRequest)
-    /// A good question that the server holds no request for, as in a copied conversation.
+    /// A good question with no stored request known here: a copied conversation, or a history read that failed.
     case unanswerable(String)
     case arriving
     case unreadable
@@ -195,7 +198,7 @@ enum ReplyPart: Equatable {
     static let arrivingText = "The assistant is writing a question."
     static let unreadableText = "This request could not be read. Ask the assistant to send it again."
     static let elsewhereText = "Answer on the Mac or the web page."
-    static let unanswerableText = "You can’t answer this question here. Reload the conversation, or reply in a message."
+    static let unanswerableText = "The state of this question is not loaded. Reload the conversation, or reply in a message."
 
     static func lines(of text: String) -> [Substring] {
         text.split(omittingEmptySubsequences: false) { $0 == "\n" || $0 == "\r\n" }

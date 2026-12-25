@@ -10,7 +10,7 @@ import os
 
 /// The chat service's answer, dismiss, cancel, stream and history routes, for one open question on turn `r1`.
 private final class RequestServer: URLProtocol, @unchecked Sendable {
-    enum Mode { case normal, busy, blocked, lostReceipt, deadStream, offline }
+    enum Mode { case normal, busy, blocked, lostReceipt, deadStream, cutStream, unread, offline }
     struct State {
         var mode = Mode.normal
         var status = "open"
@@ -58,11 +58,16 @@ private final class RequestServer: URLProtocol, @unchecked Sendable {
             }
             if path.hasSuffix("/chat/stream/turn_a") {
                 if state.mode == .deadStream { return (502, "text/html", "") }
+                if state.mode == .cutStream {
+                    state.status = "open" // Stop, or a failed turn: the server opens the question again.
+                    return (200, "text/event-stream", "event: chunk\ndata: {\"text\":\"Boo\"}\n\n")
+                }
                 return (200, "text/event-stream", "event: chunk\ndata: {\"text\":\"Booked.\"}\n\nevent: done\ndata: {}\n\n")
             }
             if path.hasSuffix("/threads/t") {
                 let turn = #"{"turn_id":"r1","text":"Book","reply":"Pick one.","state":"done","request":\#(Self.request(state.status))}"#
-                let next = state.status == "answered" ? #",{"turn_id":"turn_a","text":"Answer","reply":"Booked.","state":"done"}"# : ""
+                let unread = #",{"turn_id":"turn_a","text":"Answer","reply":"","state":"open"}"#
+                let next = state.mode == .unread ? unread : state.status == "answered" ? #",{"turn_id":"turn_a","text":"Answer","reply":"Booked.","state":"done"}"# : ""
                 return (200, "application/json", #"{"turns":[\#(turn)\#(next)]}"#)
             }
             return (404, "application/json", "{}")
@@ -221,6 +226,24 @@ private final class RequestServer: URLProtocol, @unchecked Sendable {
         let again = await store.answerRequest("r1", in: key, with: answers)
         XCTAssertNil(again)
         XCTAssertEqual(status, .answered)
+    }
+
+    func testAStoppedReplyIsNotCalledUndelivered() async {
+        mode(.cutStream)
+        let note = await store.answerRequest("r1", in: key, with: answers)
+        XCTAssertEqual(note, ChatStore.answerCut)
+        XCTAssertEqual(status, .open)
+        XCTAssertTrue(RequestServer.posts("/chat/cancel/turn_a").isEmpty, "an opened stream is left alone")
+    }
+
+    /// A lock came after the server took the answer and before its turn streamed.
+    func testAnAnswerWithoutAReplySaysSo() async throws {
+        RequestServer.state.withLock { $0.status = "answered"; $0.mode = .unread }
+        await store.load(key)
+        XCTAssertTrue(store.awaitsReply(try XCTUnwrap(store.request("r1", in: key)), in: key))
+        mode(.normal)
+        await store.load(key)
+        XCTAssertFalse(store.awaitsReply(try XCTUnwrap(store.request("r1", in: key)), in: key))
     }
 
     func testDismissSendsNoTurn() async {
