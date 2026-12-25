@@ -11,7 +11,7 @@
 //! current one, when the baseline or fingerprint file is missing or corrupt,
 //! or when the embedder is unavailable or is not the pinned model. It never
 //! skips and never defaults.
-//! Test: the two `#[ignore]`d real-model tests run in the pre-publish lane
+//! Test: the three `#[ignore]`d real-model tests run in the pre-publish lane
 //! (`scripts/prepublish-ignored-tests.tsv`); the rest run in the default suite
 //! and never touch the process-global embedder.
 
