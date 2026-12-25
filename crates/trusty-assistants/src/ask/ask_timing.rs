@@ -10,8 +10,10 @@
 //! request, and logs its [`offered_tools_line`] (#12798). Timing never
 //! changes an ask's result and has no error path. #13441: an ask run inside
 //! [`recording_first_model_event`] also stores its first model event there,
-//! for the daemon's one per-turn timing line.
-//! Test: `tests::ask_timing_tests`.
+//! for the daemon's one per-turn timing line. #14098: each model request
+//! is also one model step of the daemon turn's live activity
+//! ([`super::daemon::activity`]), opened as it is handed to the provider.
+//! Test: `tests::ask_timing_tests`, `daemon::tests::activity_tests`.
 
 use std::future::Future;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -26,6 +28,7 @@ use trusty_code::llm::{
 };
 use trusty_common::inference::{ProviderCapabilities, ToolChoice};
 
+use super::daemon::activity::{self, Sink, StepKind};
 use crate::assistants::AssistantInstanceId;
 
 /// Phase: the pre-model memory read (turn log or thread history) begins.
@@ -133,6 +136,8 @@ pub struct AskClock {
     next_request: AtomicU32,
     /// #13441: where the first model event goes; `None` outside the daemon.
     first_model: Option<Arc<FirstModelEvent>>,
+    /// #14098: the turn's live activity sink; `None` when no client asked.
+    activity: Option<Arc<Sink>>,
 }
 
 impl AskClock {
@@ -143,6 +148,7 @@ impl AskClock {
             started: Instant::now(),
             next_request: AtomicU32::new(0),
             first_model: FIRST_MODEL_EVENT.try_with(Arc::clone).ok(),
+            activity: activity::current(),
         })
     }
 
@@ -221,7 +227,12 @@ impl InferenceAdapter for TimedAdapter {
             PHASE_REQUEST_SENT,
             &format!("request={index} mode=non_streaming"),
         );
+        // #14098: the model step starts here; an error drops it as failed.
+        let step = activity::open_on(self.clock.activity.clone(), StepKind::Model, None);
         let response = self.inner.chat(request).await?;
+        if let Some(step) = step {
+            step.finish(true);
+        }
         // #13441: the whole response is the first model event.
         self.clock.model_event();
         self.clock.mark(
@@ -243,6 +254,8 @@ impl InferenceAdapter for TimedAdapter {
             PHASE_REQUEST_SENT,
             &format!("request={index} mode=streaming"),
         );
+        // #14098: settled by the stream's `Done` or error; a drop is failed.
+        let mut step = activity::open_on(self.clock.activity.clone(), StepKind::Model, None);
         let stream = self.inner.chat_stream(request).await?;
         // #13441: the opened stream is the first model event.
         self.clock.model_event();
@@ -251,6 +264,14 @@ impl InferenceAdapter for TimedAdapter {
         let clock = Arc::clone(&self.clock);
         let mut token_seen = false;
         Ok(Box::pin(stream.map(move |event| {
+            let settled = match &event {
+                Ok(ChatStreamEvent::Done(_)) => Some(true),
+                Err(_) => Some(false),
+                _ => None,
+            };
+            if let Some(open) = settled.and_then(|_| step.take()) {
+                open.finish(settled == Some(true));
+            }
             let is_token = match &event {
                 Ok(ChatStreamEvent::Delta(chunk)) => !chunk.is_empty(),
                 Ok(ChatStreamEvent::ToolCall(_)) => true,

@@ -8,7 +8,8 @@
 //! What: [`router`] mounts the assistants routes behind
 //! [`require_gated_listener`], and the POST behind [`require_same_origin`] and
 //! a body cap. [`ask_handler`] validates, dials the instance's running daemon
-//! through [`ask_socket_with_surface`], maps the outcome to a status, and logs one line.
+//! through [`ask_socket_with_surface`](super::ask::ask_socket_with_surface),
+//! maps the outcome to a status, and logs one line.
 //! Test: `tests/assistants_ask.rs`, `gate_tests.rs`.
 
 use std::path::PathBuf;
@@ -26,7 +27,8 @@ use serde::Deserialize;
 use serde_json::json;
 use tracing::{info, warn};
 
-use super::ask::{AskFailure, AskLimits, ask_socket_with_surface};
+use super::ask::{AskFailure, AskLimits};
+use super::ask_progress::AskCall;
 use super::routes::{
     blocking, error, instances_or_500, list_handler, stopped_refusal, turns_handler,
     unknown_instance,
@@ -248,8 +250,10 @@ pub(crate) async fn ask_handler(
         state.assistants_owner(),
         &headers,
     );
+    // #14098: `X-TA-Progress: 1` asks for the live step stream.
+    let progress = super::ask_progress::wanted(&headers);
     let response = if admitted.is_some() {
-        ask(&state, &raw_id, body, identity, &mut log).await
+        ask(&state, &raw_id, body, identity, progress, &mut log).await
     } else {
         // #11748 review: fail closed even if the route layer is ever lost.
         log.outcome = "ungated";
@@ -291,11 +295,14 @@ pub(crate) async fn ask_handler(
 /// `owner_origin_tests::a_loopback_ask_with_forged_owner_headers_is_not_owner`,
 /// `owner_origin_tests::a_non_owner_ask_is_forwarded_with_origin_chat`,
 /// `ask_passes_the_engines_drafts_through_unchanged` (`tests/assistants_ask.rs`).
+/// #14098: with `progress`, a request that reaches the dial is answered by
+/// `ask_progress::streamed`; every refusal before it is answered as before.
 async fn ask(
     state: &AppState,
     raw_id: &str,
     body: Body,
     identity: super::owner_origin::AskIdentity,
+    progress: bool,
     log: &mut AskLog,
 ) -> Response {
     // #11748: validate before any filesystem or socket access.
@@ -312,7 +319,7 @@ async fn ask(
     let body = read_body(body).await;
     // #11748 review: bound concurrent asks; held until this fn returns,
     // timeout path included, and taken before any dial.
-    let Ok(_permit) = Arc::clone(&state.assistants_ask_permits).try_acquire_owned() else {
+    let Ok(permit) = Arc::clone(&state.assistants_ask_permits).try_acquire_owned() else {
         log.outcome = "busy";
         return (
             StatusCode::TOO_MANY_REQUESTS,
@@ -370,41 +377,30 @@ async fn ask(
             );
         }
     };
-    let socket = socket_path_in(&data_dir, &id);
-    let limits = state.assistants_ask_limits;
     // #13193: the reply names it. #12975: only `chat` plus the flag counts.
     let owner = super::owner_origin::is_owner(identity);
-    let pending = ask_socket_with_surface(
-        &socket,
-        &parsed.question,
-        files_session.as_ref(),
-        parsed.thread_key.as_deref(),
-        parsed.client_surface.as_deref(),
-        parsed.reply_feedback,
+    let call = AskCall {
+        socket: socket_path_in(&data_dir, &id),
+        question: parsed.question,
+        files_session,
+        thread_key: parsed.thread_key,
+        client_surface: parsed.client_surface,
+        reply_feedback: parsed.reply_feedback,
         // #13525: checked by `parse_question`; only `digest` gets this far.
-        parsed.kind.as_ref().map(|_| super::AskKind::Digest),
+        kind: parsed.kind.as_ref().map(|_| super::AskKind::Digest),
         identity,
-        limits,
-    );
-    match pending.await {
-        Ok(answered) => {
-            log.outcome = "answer";
-            // #13193: additive `owner` says whether the ask ran with the owner's write tools.
-            let mut body = json!({
-                "instance": id, "answer": answered.answer, "files": answered.files, "owner": owner
-            });
-            // #13525: the reply drafts pass through unchanged; none, no key.
-            if !answered.drafts.is_empty() {
-                body["drafts"] = json!(answered.drafts);
-            }
-            Json(body).into_response()
-        }
-        Err(failure) => {
-            let (status, outcome, body) = failure_response(&id, &failure);
-            log.outcome = outcome;
-            (status, Json(body)).into_response()
-        }
+        limits: state.assistants_ask_limits,
+    };
+    if progress {
+        // #14098: the stream task holds the permit and logs its own outcome.
+        log.outcome = "streamed";
+        return super::ask_progress::streamed(id, owner, permit, call);
     }
+    // #13193: additive `owner` says whether the ask ran with the owner's write tools.
+    let (status, outcome, body) = super::ask_progress::reply_body(&id, owner, call.run(None).await);
+    log.outcome = outcome;
+    drop(permit);
+    (status, Json(body)).into_response()
 }
 
 /// A refusal before any dial: status, log outcome, message.
@@ -542,7 +538,7 @@ fn parse_question(
 /// What: no daemon → `503` with the [`super::daemon_hint`]; a timeout → `504`; every
 /// other failure → `502` with its `kind`. Never `200` (#11748 item 8).
 /// Test: the `ask_*` cases in `tests/assistants_ask.rs`.
-fn failure_response(
+pub(super) fn failure_response(
     id: &InstanceId,
     failure: &AskFailure,
 ) -> (StatusCode, &'static str, serde_json::Value) {
