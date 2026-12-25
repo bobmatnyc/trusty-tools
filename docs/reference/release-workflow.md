@@ -1377,14 +1377,27 @@ nothing, and `launchctl bootstrap` fails with `5: Input/output error` or
 restart from the user's own Terminal, or from an unsandboxed session the owner
 authorises. Check `id -u` and `launchctl managername` before attempting it.
 
-**Sequence.** Run each step in order:
+**Sequence.** Run the command for the service. It unloads the job, waits until
+launchd no longer finds it (up to 30 seconds for `com.trusty.mpm`, up to 90 for
+`com.trusty.search`, whose shutdown can take 60), then runs `bootstrap` exactly once.
+Do not use `kickstart -k`: a forced restart keeps the old service settings and
+skips the session drain.
 
-1. `launchctl bootout gui/<uid>/<label>`
-2. Wait until the OLD pid has exited. Poll `kill -0 <pid>` with a cap.
-3. `launchctl bootstrap gui/<uid> ~/Library/LaunchAgents/<label>.plist`, exactly once.
-4. Verify the running daemon's own version, not the binary's `--version`:
-   `tm status` / `tm doctor` for `com.trusty.mpm`, `search_health` for
-   `com.trusty.search`.
+```bash
+launchctl bootout gui/$(id -u)/com.trusty.mpm;
+for i in $(seq 30); do launchctl print gui/$(id -u)/com.trusty.mpm >/dev/null 2>&1 || break; sleep 1; done;
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.trusty.mpm.plist
+```
+
+```bash
+launchctl bootout gui/$(id -u)/com.trusty.search;
+for i in $(seq 90); do launchctl print gui/$(id -u)/com.trusty.search >/dev/null 2>&1 || break; sleep 1; done;
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.trusty.search.plist
+```
+
+Then verify the running daemon's own version, not the binary's `--version`:
+`tm status` / `tm doctor` for `com.trusty.mpm`, `search_health` for
+`com.trusty.search`.
 
 A bootstrap sent while the old process is still exiting fails with error 5.
 

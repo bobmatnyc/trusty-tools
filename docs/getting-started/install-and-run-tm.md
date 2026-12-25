@@ -298,16 +298,27 @@ Use the graceful restart convention (SIGTERM, not SIGKILL):
 # if the new one fails to load.
 trusty-search service install
 trusty-memory service install
-
-# trusty-mpm's daemon is supervised rather than self-installing, so it restarts
-# via kickstart:
-launchctl kickstart -k gui/$(id -u)/com.trusty.mpm
 ```
 
-Do not hand-run a `launchctl bootout` / `bootstrap` pair against a plist path.
-The legacy file `com.trusty.trusty-search.plist` does not exist, because
-`service install` deletes it as a legacy alias of `com.trusty.search`. A bootout/bootstrap pair also cannot evict a unit registered under a
-different label, and leaves the daemon down if the bootstrap fails.
+trusty-mpm's daemon is supervised rather than self-installing, so unload it, wait
+for it to exit, then load it:
+
+```bash
+launchctl bootout gui/$(id -u)/com.trusty.mpm;
+for i in $(seq 30); do launchctl print gui/$(id -u)/com.trusty.mpm >/dev/null 2>&1 || break; sleep 1; done;
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.trusty.mpm.plist
+```
+
+Do not use `kickstart -k` for `com.trusty.mpm`: it keeps the old service
+settings and skips the session drain. Before you restart it, follow
+[Restart the daemon and dependent services](../reference/install-checkpoint.md#5-restart-the-daemon-and-dependent-services).
+
+For `trusty-search` and `trusty-memory`, do not replace `service install` with a
+hand-run `launchctl bootout` / `bootstrap` pair. The legacy file
+`com.trusty.trusty-search.plist` does not exist, because `service install`
+deletes it as a legacy alias of `com.trusty.search`. A hand-run pair also cannot
+evict a unit registered under a different label, and leaves the daemon down if
+the bootstrap fails.
 
 On Linux, the repository ships service units, including these two. Neither is installed for you: copy them in place yourself.
 
