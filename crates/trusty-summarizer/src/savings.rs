@@ -13,7 +13,7 @@
 //! "already recorded"; the recorder then sends that answer as a cost alone.
 //! tm's locked ledger is the only state: this crate keeps none, and two
 //! concurrent reads cannot both take the baseline. Any reply but
-//! [`TM_RECORDED`] also sends the cost alone, so doubt lowers the net.
+//! "recorded" also sends the cost alone, so doubt lowers the net.
 //!
 //! After the answer is printed, [`Rows::emit`] starts this
 //! executable again as a detached recorder (`record-savings`, hidden) and
