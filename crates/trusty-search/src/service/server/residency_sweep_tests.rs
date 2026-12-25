@@ -189,6 +189,34 @@ async fn sweep_keeps_top_n_by_recency_parks_rest() {
     clear_env();
 }
 
+/// #14256: the status refusal for an index the resident cap parked names
+/// that cap and says to retry.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_cap_parked_index_status_names_the_resident_cap_and_says_retry() {
+    clear_env();
+    let entries = vec![entry("cold", Some(100)), entry("hot", Some(200))];
+    let _tmp = isolate_and_seed_toml(&entries);
+    unsafe { std::env::set_var("TRUSTY_MAX_RESIDENT_INDEXES", "1") };
+    let state = Arc::new(SearchAppState::new(IndexRegistry::new()));
+    for e in &entries {
+        state.registry.register(bare_handle(&e.id));
+    }
+
+    run_residency_sweep_tick(&state).await;
+    let refusal = crate::service::server::status::index_status_report(&state, "cold").await;
+    clear_env();
+
+    let (_, body) = refusal.expect_err("a parked index is refused");
+    assert_eq!(body["error"], "index_not_resident", "{body}");
+    assert_eq!(body["retryable"], true, "{body}");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(message.contains("TRUSTY_MAX_RESIDENT_INDEXES"), "{message}");
+    assert!(!message.contains("daemon start"), "{message}");
+    assert!(message.contains("retry"), "must say to retry: {message}");
+}
+
 /// An index with a `Running` reindex must never be cold-parked, even if it
 /// is the coldest candidate by recency — parking it would detach the
 /// registry entry the in-flight reindex task is still mutating.
