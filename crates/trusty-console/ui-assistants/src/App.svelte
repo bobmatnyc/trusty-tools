@@ -14,7 +14,8 @@
    * Every model and console string renders as text, never as HTML. A turns or
    * ask answer for an instance no longer selected is dropped. #12866: a view
    * menu switches the pane between Ask and Scheduled Tasks (`Plans.svelte`),
-   * which acts on the selected instance. #13112: a date separator opens each
+   * which acts on the selected instance; #14068 adds Memory
+   * (`Memory.svelte`). #13112: a date separator opens each
    * local day and each turn shows its local time of day (`lib/day.js`): when
    * it was asked, with the answer time in the tooltip labelled "answered".
    * A finished scheduled run (`origin: "scheduled"`) carries the text label
@@ -22,9 +23,11 @@
    * one ```schedule block shows a confirm card under it (`ScheduleCard`);
    * a scheduled or plan-thread turn never does (`scheduleAllowed`). #13175:
    * the printed answer drops every ```schedule fence (`stripSchedule`).
-   * Test: `src/App.test.js`, `src/Plans.test.js`.
+   * Test: `src/App.test.js`, `src/Plans.test.js`,
+   * `src/Memory.test.js`.
    */
   import { onMount } from 'svelte';
+  import Memory from './Memory.svelte';
   import Plans from './Plans.svelte';
   import ScheduleCard from './ScheduleCard.svelte';
   import { createApi, errorLines } from './lib/api.js';
@@ -34,6 +37,7 @@
   const VIEWS = [
     ['ask', 'Ask'],
     ['plans', 'Scheduled Tasks'],
+    ['memory', 'Memory'],
   ];
 
   /** Turns asked for per instance; the console caps it at 200. */
@@ -190,6 +194,8 @@
     <main class="pane">
       {#if view === 'plans'}
         <Plans {api} instance={selected} />
+      {:else if view === 'memory'}
+        <Memory {api} instance={selected} />
       {:else if selected}
         <section class="card" aria-label="History">
           <div class="card-header">

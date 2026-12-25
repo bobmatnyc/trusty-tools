@@ -5,13 +5,15 @@
 //! these routes; without them each answers `404`. `ta` owns that data and the
 //! console has no Cargo edge on trusty-assistants (ruling Df0), so each route
 //! runs one `ta settings` verb, as the plan routes run `ta plan`.
+//! #14068 adds the memory browser (`memory_routes`).
 //! What: [`router`] mounts `GET`/`PUT …/{id}/project`, `GET …/{id}/search-indexes`,
 //! `GET …/{id}/skills`, `GET …/{id}/sign-ins` and `GET`/`PATCH
-//! …/assistants/settings/profile`, all behind a gated listener and the writes
-//! behind [`require_plan_writer`]. An instance route first checks the id is
+//! …/assistants/settings/profile`, all behind a gated listener and
+//! [`require_owner_access`] (#14320), the writes also behind
+//! [`require_plan_writer`]. An instance route first checks the id is
 //! listed ([`listed_instance`]). A refusal's message leads with its kind,
 //! which [`refusal_status`] maps to a status.
-//! Test: `tests/assistants_config.rs`.
+//! Test: `tests/assistants_config.rs`, `config_access_tests.rs`.
 
 use std::ffi::OsString;
 use std::sync::Arc;
@@ -31,7 +33,7 @@ use super::InstanceId;
 use super::plans::listed_instance;
 use super::plans_cli::{TaFailure, run_ta};
 use super::routes::error;
-use super::write_guard::{PlanWriteGuard, require_plan_writer};
+use super::write_guard::{PlanWriteGuard, require_owner_access, require_plan_writer};
 use crate::routes::origin_guard::WriteOrigins;
 use crate::server::AppState;
 use crate::tailnet_peer::AdmittedBy;
@@ -50,14 +52,17 @@ const PROFILE_FLAGS: [(&str, &str); 5] = [
 
 /// The configuration routes, each refused on an ungated listener.
 ///
-/// What: the reads need a gated listener only; `PUT …/project` and `PATCH
-/// …/settings/profile` also carry [`require_plan_writer`]: the owner's whois
-/// login on the tailnet, the console's own `Origin` elsewhere.
+/// What: every route, reads included, carries [`require_owner_access`]
+/// (#14320): the owner's whois login on the tailnet, the console's own
+/// `Origin` or its page's read header elsewhere. It is a layer over the
+/// router, so a route added here has it. `PUT …/project` and the `PATCH`es
+/// also carry [`require_plan_writer`], which takes no read header.
 /// #14063: unrouted, these paths fell through to `/api/{service}/{*path}` and
 /// the proxy answered `400 "reserved service key"` (`proxy/routes.rs`).
 /// Test: `a_write_without_the_consoles_origin_is_403_and_runs_no_ta`,
 /// `the_native_app_paths_are_not_the_proxys_reserved_key_refusal`,
-/// `settings_profile_is_never_read_as_an_instance_id`.
+/// `settings_profile_is_never_read_as_an_instance_id`,
+/// `config_access_tests::every_assistants_route_is_classified`.
 pub(crate) fn router(
     self_origins: WriteOrigins,
     owner_login: Option<Arc<str>>,
@@ -92,6 +97,9 @@ pub(crate) fn router(
             ),
         )
         .merge(super::project_routes::routes(guard.clone())) // #14069
+        .merge(super::memory_routes::routes()) // #14068
+        // #14320: one rule over every route above.
+        .route_layer(from_fn_with_state(guard.clone(), require_owner_access))
         .route_layer(from_fn(require_gated_listener))
 }
 
@@ -131,6 +139,23 @@ fn settings_args(
     args
 }
 
+/// Run one verb for a listed instance; its JSON object.
+// #14068: apart from `instance_verb`, for the memory routes' answer check.
+pub(super) async fn instance_value(
+    state: &AppState,
+    raw_id: &str,
+    family: &str,
+    verb: &str,
+    rest: &[(&str, &str)],
+) -> Result<Value, Response> {
+    let (id, root) = listed_instance(state, raw_id).await?;
+    let args = settings_args(family, verb, Some(&id), rest);
+    let bin = state.assistants_ta_bin();
+    run_ta(bin.as_deref(), &root, &args)
+        .await
+        .map_err(|failure| failure_response(Some(&id), family, failure))
+}
+
 /// Run one verb for a listed instance and serve its JSON object.
 async fn instance_verb(
     state: &AppState,
@@ -139,15 +164,9 @@ async fn instance_verb(
     verb: &str,
     rest: &[(&str, &str)],
 ) -> Response {
-    let (id, root) = match listed_instance(state, raw_id).await {
-        Ok(found) => found,
-        Err(resp) => return resp,
-    };
-    let args = settings_args(family, verb, Some(&id), rest);
-    let bin = state.assistants_ta_bin();
-    match run_ta(bin.as_deref(), &root, &args).await {
+    match instance_value(state, raw_id, family, verb, rest).await {
         Ok(value) => Json(value).into_response(),
-        Err(failure) => failure_response(Some(&id), family, failure),
+        Err(response) => response,
     }
 }
 
@@ -326,7 +345,8 @@ fn text<'a>(fields: &'a Map<String, Value>, key: &str) -> Option<Result<&'a str,
 /// message without it.
 ///
 /// What: `stale_revision`, `claimed` and `duplicate` are `409`, `not_found` `404`,
-/// `unavailable` `503`; `invalid`, and a message with no known kind, `400`
+/// `unavailable` `503`; #14068: `palace_missing` is `404`, `palace_refused`
+/// `409`, `timeout` `504`; `invalid`, and a message with no known kind, `400`
 /// (`trusty-assistants/src/settings/mod.rs` `SettingsError`).
 /// Test: `a_stale_revision_is_409`, `a_claimed_folder_is_409`.
 fn refusal_status(message: &str) -> (StatusCode, &'static str, &str) {
@@ -337,8 +357,26 @@ fn refusal_status(message: &str) -> (StatusCode, &'static str, &str) {
         "duplicate" => (StatusCode::CONFLICT, "duplicate", rest), // #14069
         "not_found" => (StatusCode::NOT_FOUND, "not_found", rest),
         "unavailable" => (StatusCode::SERVICE_UNAVAILABLE, "unavailable", rest),
+        // #14068: the memory verbs' refusals.
+        "palace_missing" => (StatusCode::NOT_FOUND, "palace_missing", rest),
+        "palace_refused" => (StatusCode::CONFLICT, "palace_refused", rest),
+        "timeout" => (StatusCode::GATEWAY_TIMEOUT, "timeout", rest),
         "invalid" => (StatusCode::BAD_REQUEST, "invalid", rest),
         _ => (StatusCode::BAD_REQUEST, "refused", message),
+    }
+}
+
+/// What the log says of `failure`.
+///
+/// What: the memory family's exit status only (#14068): its stderr is not
+/// logged, so no memory text can be.
+/// Test: `tests::a_memory_failure_is_logged_without_its_stderr`.
+fn log_detail(family: &str, failure: &TaFailure) -> String {
+    match failure {
+        TaFailure::Failed { code, .. } if family == "memory" => {
+            format!("exit {code:?}, stderr withheld")
+        }
+        other => format!("{other:?}"),
     }
 }
 
@@ -366,7 +404,7 @@ fn failure_response(id: Option<&InstanceId>, family: &str, failure: TaFailure) -
             "ta did not finish in time".to_owned(),
         ),
         TaFailure::Spawn(_) | TaFailure::Failed { .. } | TaFailure::BadOutput(_) => {
-            warn!(instance = instance.unwrap_or("-"), family, failure = ?failure, "assistants: ta settings failed");
+            warn!(instance = instance.unwrap_or("-"), family, failure = %log_detail(family, &failure), "assistants: ta settings failed");
             (
                 StatusCode::BAD_GATEWAY,
                 "ta_failed",
@@ -389,4 +427,20 @@ pub(super) fn log_write(raw_id: Option<&str>, family: &str, response: &Response)
         status = response.status().as_u16(),
         "assistants: config write"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_memory_failure_is_logged_without_its_stderr() {
+        let failure = TaFailure::Failed {
+            code: Some(1),
+            stderr: "remembered text".into(),
+        };
+        let logged = log_detail("memory", &failure);
+        assert!(!logged.contains("remembered"), "{logged}");
+        assert!(log_detail("skills", &failure).contains("remembered"));
+    }
 }

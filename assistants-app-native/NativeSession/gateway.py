@@ -401,6 +401,8 @@ class Gateway(BaseHTTPRequestHandler):
             if self.command != "GET" or config_origin is not None:
                 if config_origin != f"http://127.0.0.1:{port}":
                     return self.send_error(403, "Matching console origin required")
+            # #14320: the console's reads need its Origin too; the app sends none on a GET.
+            config_origin = f"http://127.0.0.1:{port}"
         upstream = http.client.HTTPConnection("127.0.0.1", port, timeout=300)
         started = False
         try:

@@ -22,6 +22,8 @@
 //!   that run `ta settings` (#14063);
 //! - `project_routes`, the owner-made project list routes that run
 //!   `ta settings projects` (#14069);
+//! - `memory_routes`, the memory browser that runs `ta settings memory`
+//!   (#14068);
 //! - `routes`, the two `GET /api/console/assistants…` handlers.
 //!
 //! Test: `tests.rs` (rules and contract) and `tests/assistants_routes.rs`
@@ -35,6 +37,8 @@ pub mod ask_route;
 pub mod config_routes;
 // #12453: `GET /api/console/assistants/{id}/handoffs`.
 pub mod handoffs;
+// #14068: the memory browser routes, mounted by `config_routes::router`.
+pub mod memory_routes;
 // #13070: the owner login and owner token file, from config.yaml.
 pub mod owner_config;
 // #12453: which asks the console forwards as the owner's.
@@ -50,13 +54,16 @@ pub mod scheduled;
 // #13414: the startup report on the ask-socket directory.
 pub(crate) mod socket_dir_report;
 pub mod turns;
-// #13133: the same-origin guard and the plan-write owner guard.
+// #13133, #14320: the same-origin guard and the owner guards.
 pub(crate) mod write_guard;
 
 #[cfg(all(test, unix))]
 mod ask_progress_tests;
 #[cfg(test)]
 mod ask_tests;
+// #14320: the owner rule on every configuration and history route.
+#[cfg(all(test, unix))]
+mod config_access_tests;
 #[cfg(all(test, unix))]
 mod gate_tests;
 #[cfg(all(test, unix))]

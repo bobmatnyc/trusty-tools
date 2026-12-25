@@ -2,7 +2,7 @@
  * Test-only: a fake console for the page and client tests (#11749).
  * What: `fakeConsole(overrides)` returns `{ fetchImpl, calls, hold, plans }`.
  * Each call records its route (`list`, `turns`, `ask`, and for #12866
- * `plans`, `plan-create`, `plan-delete`, `plan-pause`, `plan-resume`),
+ * `plans`, for #14068 `memory`, `drawer`, and `plan-create`, `plan-delete`, `plan-pause`, `plan-resume`),
  * instance id, plan id, method, URL, init and decoded body. Each route
  * answers from a handler `({ id, pid, body, url }) => [status, json]`,
  * overridable per test. The default plan handlers keep a per-fake store,
@@ -32,6 +32,18 @@ function turnsBody(id, extra = {}) {
     turns,
     ...extra,
   };
+}
+
+/** A memory list as `ta settings memory list` prints one (#14068). */
+export function memoryBody(id, extra = {}) {
+  const drawers = ['d1', 'd2'].map((d) => ({
+    drawer_id: d,
+    preview: `${id} ${d} preview`,
+    created_at: '2026-12-01T10:00:00Z',
+    drawer_type: 'fact',
+    tags: [],
+  }));
+  return { instance: id, palace: `${id}-palace`, state: 'ok', limit: 200, drawers, ...extra };
 }
 
 /**
@@ -109,6 +121,11 @@ export function defaultHandlers(plans = initialPlans()) {
     list: () => [200, { instances: [{ id: 'cto' }, { id: 'izzie' }] }],
     turns: ({ id }) => [200, turnsBody(id)],
     ask: ({ id, body }) => [200, { instance: id, answer: `answer to ${body.question}` }],
+    memory: ({ id }) => [200, memoryBody(id)],
+    drawer: ({ id, pid }) => [
+      200,
+      { instance: id, palace: `${id}-palace`, drawer: { drawer_id: pid, content: `full text of ${pid}`, tags: ['food'] } },
+    ],
     plans: ({ id }) => [200, { plans: plans[id] ?? [] }],
     'plan-create': ({ id, body }) => {
       made += 1;
@@ -164,16 +181,17 @@ export const DAILY_BLOCK = {
   title: 'Morning mail',
 };
 
-const ROUTE = /^\/api\/console\/assistants(?:\/([^/]+)\/(turns|ask|plans)(?:\/([^/]+)(?:\/(pause|resume))?)?)?$/;
+const ROUTE = /^\/api\/console\/assistants(?:\/([^/]+)\/(turns|ask|plans|memory)(?:\/([^/]+)(?:\/(pause|resume))?)?)?$/;
 
 function route(url, method) {
   const path = new URL(url, 'http://console.invalid').pathname;
   const m = path.match(ROUTE);
   // `turns` and `ask` take no sub-path.
-  if (!m || (m[3] !== undefined && m[2] !== 'plans')) return { name: 'unknown', id: undefined };
+  if (!m || (m[3] !== undefined && !['plans', 'memory'].includes(m[2]))) return { name: 'unknown', id: undefined };
   const id = m[1] === undefined ? undefined : decodeURIComponent(m[1]);
   const pid = m[3] === undefined ? undefined : decodeURIComponent(m[3]);
   let name = m[2] ?? 'list';
+  if (name === 'memory' && pid !== undefined) name = 'drawer';
   if (name === 'plans') {
     if (m[4]) name = method === 'POST' ? `plan-${m[4]}` : 'unknown';
     else if (pid !== undefined) name = method === 'DELETE' ? 'plan-delete' : 'unknown';
