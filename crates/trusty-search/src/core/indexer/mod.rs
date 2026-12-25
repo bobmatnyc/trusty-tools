@@ -73,6 +73,10 @@ mod rehydrate_fence;
 mod search;
 // #9459: a corpus closed for a normal stop refuses later writes.
 mod shutdown_detach;
+// #12402: M006's fail-closed removal of superseded chunk rows.
+mod superseded_rows;
+#[cfg(test)]
+pub(crate) use superseded_rows::TEST_FAIL_M006_VECTOR_DROP;
 // #7920: chunks.json empty/foreign-over-populated overwrite guard.
 pub(crate) mod snapshot_guard;
 pub use snapshot_guard::SnapshotOverwriteRefused;

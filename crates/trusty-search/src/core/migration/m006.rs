@@ -1,0 +1,219 @@
+//! M006 — delete the chunk rows an earlier chunking left beside the rows the
+//! current chunker produces (issue #12402).
+//!
+//! Why: before #12315 the batch writer upserted by id and never removed a
+//! file's earlier rows. A long function committed whole kept its parent row
+//! beside the windows #10481 split it into (`place.rs` `bind_temp_beside` at
+//! 84-114 beside its window at 84-107), and a line-shift edit kept the old
+//! span's id. #12315 stopped new duplicates; this pass removes the ones
+//! already written, at upgrade, per the owner ruling of 2026-12-17.
+//!
+//! What: phase A ([`scan`]) selects the files holding two overlapping rows of
+//! one symbol, re-chunks each with the current pipeline, and plans the stored
+//! ids no current chunking produces. The plan ([`plan::M006Plan`]) is written
+//! to `_meta` before any delete. Phase B ([`prune`]) deletes in the order
+//! redb, memory, BM25, vectors, graph rebuild. The marker is removed last.
+//! Any failed delete, unreadable file or unknown embedder window is an `Err`:
+//! the runner keeps `schema_version` at 5, the marker stays, and the next
+//! start resumes from the plan. A second run plans nothing.
+//!
+//! How window vectors survive: the pass embeds nothing and deletes only stale
+//! ids. A window id the current chunker produces is in the fresh set, so its
+//! redb row, BM25 document and vector are never touched; the vector it had
+//! before the pass is the vector it has after. The vector drop takes only ids
+//! redb no longer holds.
+//!
+//! Bounds: the pass holds the index permit (`run_migrations_exclusive`), so a
+//! reindex waits for it. Work is linear in the candidate files, in batches of
+//! [`BATCH_SIZE`], with an INFO line per batch and the #3049 cancel checkpoint
+//! at each batch boundary.
+//!
+//! Out of scope: rows of a renamed symbol share no name with the new rows, so
+//! they are not candidates; a force reindex removes them.
+//!
+//! Test: `m006::tests`.
+
+use anyhow::Result;
+use async_trait::async_trait;
+use sha2::{Digest, Sha256};
+
+use crate::core::registry::IndexHandle;
+
+use super::Migration;
+
+mod plan;
+mod prune;
+mod scan;
+
+#[cfg(test)]
+mod tests;
+
+/// Files re-chunked or pruned per batch. Mirrors M005.
+const BATCH_SIZE: usize = 64;
+
+/// Migration M006: drop superseded chunk rows (issue #12402).
+///
+/// Why: see the module doc.
+/// What: a unit struct; the work is in [`M006DropSupersededChunks::run`].
+/// Test: `m006_advances_exactly_one_version`,
+/// `m006_drops_the_stale_parent_and_keeps_the_windows`.
+pub struct M006DropSupersededChunks;
+
+#[async_trait]
+impl Migration for M006DropSupersededChunks {
+    /// Why: M006 runs after M005 has given every named id its end line.
+    fn source_version(&self) -> u32 {
+        5
+    }
+
+    fn target_version(&self) -> u32 {
+        6
+    }
+
+    fn description(&self) -> &'static str {
+        "M006: drop chunk rows the current chunker no longer produces (issue #12402)"
+    }
+
+    /// Apply M006 to `index` through [`M006DropSupersededChunks::run`].
+    async fn apply(&self, index: &IndexHandle) -> Result<(), anyhow::Error> {
+        self.run(index).await.map(|_| ())
+    }
+}
+
+/// What a finished M006 pass did (#12402).
+///
+/// What: `candidates` files had overlapping rows of one symbol; `files_planned`
+/// held stale rows (`rows_planned` in all); `files_skipped` were gone from
+/// disk; `files_pruned` had their
+/// stale rows deleted; `files_changed` were edited between plan and delete;
+/// `vectors_dropped` vectors left the store. All 0 when nothing was to do.
+/// Test: `a_second_m006_run_is_a_no_op`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct M006Report {
+    pub candidates: usize,
+    pub files_planned: usize,
+    pub rows_planned: usize,
+    pub files_skipped: usize,
+    pub files_pruned: usize,
+    pub files_changed: usize,
+    pub vectors_dropped: usize,
+}
+
+impl M006DropSupersededChunks {
+    /// Run M006 on `index` and report what it did.
+    ///
+    /// Why: see the module doc.
+    /// What: [`Self::run_with_switch`] with the live
+    /// `TRUSTY_DEFERRED_WINDOW_SPLIT` value.
+    /// Test: `m006_runs_through_the_production_chain`.
+    pub(crate) async fn run(&self, index: &IndexHandle) -> Result<M006Report> {
+        self.run_with_switch(index, crate::core::indexer::deferred_split_enabled())
+            .await
+    }
+
+    /// Run M006 with the deferred-split switch given, so a test sets no env.
+    ///
+    /// Why: the switch decides whether an unreported window is unknown or
+    /// assumed (see `scan::resolve_pipelines`).
+    /// What: resumes an outstanding plan, or (absent one) builds a plan and
+    /// stores it when it deletes anything, then runs phase B and removes the
+    /// marker. Returns before any write when the plan is empty.
+    /// Test: `m006_drops_the_stale_parent_and_keeps_the_windows`,
+    /// `a_second_m006_run_is_a_no_op`,
+    /// `m006_resumes_after_a_crash_between_the_redb_delete_and_the_vector_drop`,
+    /// `an_unknown_window_fails_and_deletes_nothing`.
+    pub(crate) async fn run_with_switch(
+        &self,
+        index: &IndexHandle,
+        switch: bool,
+    ) -> Result<M006Report> {
+        let corpus = index.indexer.read().await.corpus_store();
+        let Some(corpus) = corpus else {
+            tracing::debug!(index_id = %index.id, "M006: no durable corpus, skipping");
+            return Ok(M006Report::default());
+        };
+        let (plan, mut report) = match plan::M006Plan::load(&corpus).await? {
+            Some(plan) => {
+                tracing::warn!(
+                    index_id = %index.id,
+                    files = plan.files.len(),
+                    rows = plan.stale_count(),
+                    "M006: a previous pass did not finish; resuming from its plan"
+                );
+                let report = M006Report {
+                    files_planned: plan.files.len(),
+                    rows_planned: plan.stale_count(),
+                    ..M006Report::default()
+                };
+                (plan, report)
+            }
+            None => {
+                let (plan, report) = scan::build_plan(index, &corpus, switch).await?;
+                if plan.is_empty() {
+                    tracing::info!(
+                        index_id = %index.id,
+                        candidates = report.candidates,
+                        skipped = report.files_skipped,
+                        "M006: no superseded chunk rows to delete"
+                    );
+                    return Ok(report);
+                }
+                plan.store(&corpus).await?;
+                (plan, report)
+            }
+        };
+        tracing::info!(
+            index_id = %index.id,
+            files = report.files_planned,
+            rows = report.rows_planned,
+            "M006: deleting superseded chunk rows (#12402)"
+        );
+        prune::apply_plan(index, &plan, &mut report).await?;
+        // #12402: the only step that records the pass as done; every earlier
+        // failure returned above with the marker in place.
+        plan::M006Plan::clear(&corpus).await?;
+        tracing::info!(
+            index_id = %index.id,
+            files_pruned = report.files_pruned,
+            files_changed = report.files_changed,
+            files_skipped = report.files_skipped,
+            rows = report.rows_planned,
+            vectors_dropped = report.vectors_dropped,
+            "M006: complete; no chunk was re-embedded"
+        );
+        Ok(report)
+    }
+}
+
+/// M006 stopped at a batch boundary because the index is being deleted (#12402).
+///
+/// What: raised before the marker is removed, so a surviving index resumes;
+/// the runner keeps the schema at 5. See `M005Cancelled` for why the
+/// checkpoint exists (#3049, #6581).
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "index '{index_id}': M006 stopped during its {phase} phase because this index is being \
+     deleted (#3049 cancel); the schema stays at 5 and the plan marker is kept"
+)]
+pub struct M006Cancelled {
+    /// The index whose delete signalled the cancel.
+    pub index_id: String,
+    /// `plan` or `delete`.
+    pub phase: &'static str,
+}
+
+/// Log the stop and build the [`M006Cancelled`] error.
+fn cancelled(index: &IndexHandle, phase: &'static str) -> anyhow::Error {
+    tracing::warn!(index_id = %index.id, phase, "M006: index is being deleted; stopping at a checkpoint");
+    anyhow::Error::new(M006Cancelled {
+        index_id: index.id.to_string(),
+        phase,
+    })
+}
+
+/// SHA-256 of file content, the identity phase B re-checks a file by.
+fn content_hash(text: &str) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(text.as_bytes());
+    hasher.finalize().into()
+}
