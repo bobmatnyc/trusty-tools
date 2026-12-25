@@ -1,0 +1,12 @@
+id = "architect"
+display_name = "Architect"
+
+[memory]
+palace = "ta-architect"
+fan_out = []
+
+[architect]
+authority = "advisory"
+
+[ask]
+model = "bedrock/us.anthropic.claude-opus-4-6-v1"

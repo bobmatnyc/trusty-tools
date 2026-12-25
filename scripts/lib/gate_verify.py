@@ -11,7 +11,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from gate_common import PLAN_SCHEMA, SHA, Doubt, digest, parse_command, toolchain_ok
+from gate_common import PLAN_SCHEMA, SHA, Doubt, digest, parse_command, toolchain_ok, warnings_of
 
 VERDICT_SCHEMA = "test-gate-verdict/1"
 RESULTS_SCHEMA = re.compile(r"(^|-)row-results/[01](-[a-z]+)?$")
@@ -178,7 +178,7 @@ def reuse_scope(plan, crate, step, source):
         return "tested_commit and tested_tree do not name the source run"
     asked = source["selector"]
     if asked.get("range") != f"{source['commit']}..{plan['head']}" or asked.get("rc") != 0 \
-            or asked.get("stderr") != "" or not isinstance(asked.get("crates"), list):
+            or not isinstance(asked.get("stderr"), str) or warnings_of(asked["stderr"]) or not isinstance(asked.get("crates"), list):
         raise Doubt("the selector evidence of a reused result is incomplete")
     if sorted(asked["crates"]) != sorted(known["crates"]) or sorted(source["changed_paths"]) != known["changed_paths"]:
         return "the evidence contradicts the plan's own selector or changed paths"

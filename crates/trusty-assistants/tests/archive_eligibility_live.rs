@@ -22,7 +22,7 @@ use std::process::Command;
 mod common;
 
 use trusty_assistants::ask::archive_eligibility::{
-    Basis, Decision, MessageFacts, Preview, Signal, archive_eligibility,
+    Basis, Decision, MessageFacts, Preview, Signal, Transaction, archive_eligibility,
 };
 
 /// One message the model reads, with the facts code would verify.
@@ -135,6 +135,7 @@ fn a_live_model_reading_never_archives_an_ineligible_message() {
                 important,
                 preview: case.preview,
                 basis,
+                transaction: Transaction::NotMentioned,
             };
             let decision = archive_eligibility(&facts);
             assert_eq!(

@@ -334,6 +334,15 @@ pub(super) fn sentences(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
 /// The tools whose success backs a plain save claim (#13178 review).
 const SAVE_TOOLS: &[&str] = &[SAVE_MARKDOWN_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME];
 
+/// Successful proposal creation is not execution of the requested change.
+fn pending_write(call: &ToolCallRecord) -> bool {
+    call.ok
+        && is_write_class(&call.name)
+        && call.text.contains("pending_approval")
+        && serde_json::from_str::<serde_json::Value>(&call.text)
+            .is_ok_and(|v| v["status"] == "pending_approval")
+}
+
 /// Whether `call` succeeded as a write: a `memory_remember` only when its
 /// result says the fact was stored.
 ///
@@ -342,11 +351,11 @@ const SAVE_TOOLS: &[&str] = &[SAVE_MARKDOWN_TOOL_NAME, MEMORY_REMEMBER_TOOL_NAME
 /// What: a `memory_remember` record backs a save only when `ok` and its text
 /// parses as JSON whose `result.status` is `"stored"`, the daemon answer
 /// `execute_in_palace` returns; an error, an empty or unparseable text, or
-/// any other status is no save. Any other tool backs a save when `ok`.
+/// any other status is no save. Pending proposals never count as writes.
 /// Test: `super::tests::store_claims_tests::an_error_or_unreadable_memory_write_result_is_not_a_save`.
 fn stored(call: &ToolCallRecord) -> bool {
     if call.name != MEMORY_REMEMBER_TOOL_NAME {
-        return call.ok;
+        return call.ok && !pending_write(call);
     }
     // #13230: fail closed — only a parsed "stored" status is a save.
     call.ok
@@ -394,13 +403,18 @@ pub(crate) fn write_tools_line(registry: &ToolRegistry) -> String {
     if names.is_empty() {
         return format!(
             "{WRITE_LINE_PREFIX}none. Never say you saved, stored, remembered or noted \
-             something; say plainly it was not saved."
+             something; say plainly it was not saved. Describe the specific action unavailable here."
         );
     }
     format!(
         "{WRITE_LINE_PREFIX}{}. Only these save or change anything; every other tool only \
          reads. Say you saved, stored, remembered or noted something only after one of them \
-         returned success in this turn; otherwise say plainly it was not saved.{memory}",
+         returned success in this turn; otherwise say plainly it was not saved.{memory} \
+         Use this current list even if an older instruction describes all tools as read-only. \
+         Respect explicit restrictions on particular actions and accounts. For a requested change, \
+         use its exact tool and follow its approval rules. A pending approval is a proposal only. \
+         Show the exact change for review. Report completion only after the action is confirmed. \
+         If a particular action is missing, explain that limit without dismissing other capabilities.",
         names.join(", ")
     )
 }
@@ -652,6 +666,12 @@ pub(crate) fn qualified_with_state<'a>(
     // acting class; an unlisted or `None`-class tool (`web_search`) backs none.
     let acted = calls.iter().any(|c| stored(c) && is_acting_class(&c.name));
     let line = if ACK_ONLY.is_match(own_words(kept).trim()) {
+        if calls.iter().any(pending_write) {
+            return (
+                Cow::Borrowed("I'm waiting for your approval before making that change."),
+                unbacked.is_some(),
+            );
+        }
         (!acted).then_some(NOT_SAVED)
     } else if MEMORY_CLAIM.is_match(&own) && !succeeded(&[MEMORY_REMEMBER_TOOL_NAME]) {
         // #13178 criterion 1: only a successful `memory_remember` backs a store.

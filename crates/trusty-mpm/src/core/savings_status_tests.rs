@@ -95,9 +95,10 @@ fn fold_reports_seen_compressed_saved_and_skip_split() {
     let bash = &d.groups["bash"];
     assert_eq!(bash.tokens_seen, 1_300, "5200 B / 4");
     assert_eq!(bash.would_save_tokens_upper_bound, 750, "3000 B / 4");
-    assert_eq!(bash.compress_rows, 1);
-    assert_eq!(bash.tokens_compressed, 1_000);
-    assert_eq!(bash.tokens_saved, 750);
+    let json = serde_json::to_value(bash).expect("json");
+    assert_eq!(json["compress_rows"], 1);
+    assert_eq!(json["tokens_compressed"], 1_000);
+    assert_eq!(json["tokens_saved"], 750);
     let share = bash.share_compressed_pct.expect("share");
     assert!((share - 76.92).abs() < 0.01, "{share}");
     assert_eq!(bash.skip_reasons["chained"], 2);
@@ -111,10 +112,10 @@ fn old_format_savings_row_folds_as_unattributed() {
     let dir = tempfile::tempdir().expect("tmp");
     fixture(dir.path());
     let report = fold_status(dir.path(), GroupBy::Tool, 2, day("2026-11-20"));
-    let old = &report.days[1].groups[UNATTRIBUTED];
-    assert_eq!(old.compress_rows, 1);
-    assert_eq!(old.tokens_saved, 40);
-    assert_eq!(old.tokens_compressed, 0);
+    let old = serde_json::to_value(&report.days[1].groups[UNATTRIBUTED]).expect("json");
+    assert_eq!(old["compress_rows"], 1);
+    assert_eq!(old["tokens_saved"], 40);
+    assert_eq!(old["tokens_compressed"], 0);
     assert_eq!(report.unattributed_rows, 1);
 }
 
@@ -136,46 +137,228 @@ fn dropped_marker_marks_the_day_undercounted() {
     ));
 }
 
+/// #10973: rows are grouped by the subagent the hook event named; a row from
+/// before the field existed is `unknown`, never dropped. An `Agent` call's
+/// result repeats its subagent's `SubagentStop`, so it keeps its own group.
 #[test]
-fn subagent_grouping_uses_event_class() {
+fn subagent_grouping_names_the_agent_and_keeps_old_rows_as_unknown() {
     let dir = tempfile::tempdir().expect("tmp");
-    let a = opp(
-        "2026-11-19T01:00:00Z",
-        "s1",
-        "SubagentStop",
-        "subagent",
-        "SubagentStop",
-        400,
-        400,
-        "no_gain",
-    );
-    let b = opp(
-        "2026-11-19T01:00:00Z",
-        "s1",
-        "PostToolUse",
-        "subagent",
-        "Agent",
-        400,
-        400,
-        "no_gain",
-    );
-    let c = opp(
-        "2026-11-19T01:00:00Z",
-        "s2",
-        "PostToolUse",
-        "bash",
-        "ls",
-        400,
-        400,
-        "no_gain",
-    );
+    let ts = "2026-11-19T01:00:00Z";
+    let row = |event, tool_type, tool| opp(ts, "s1", event, tool_type, tool, 400, 400, "no_gain");
+    let named = |row: String, agent: &str| row.replace('}', &format!(r#","agent":"{agent}"}}"#));
+    let rows = [
+        named(row("SubagentStop", "subagent", "SubagentStop"), "qa"),
+        named(row("PostToolUse", "bash", "ls"), "qa"),
+        named(row("PostToolUse", "subagent", "Agent"), "qa"),
+        named(row("PostToolUse", "read", "Read"), "main"),
+        row("SubagentStop", "subagent", "SubagentStop"),
+        row("PostToolUse", "bash", "ls"),
+        row("PostToolUse", "subagent", "Agent"),
+    ];
+    let lines: Vec<&str> = rows.iter().map(String::as_str).collect();
     write(
         &opportunity_dir_in(dir.path()).join("2026-11-19.jsonl"),
-        &[&a, &b, &c],
+        &lines,
     );
     let report = fold_status(dir.path(), GroupBy::Subagent, 1, day("2026-11-19"));
-    let groups: Vec<&str> = report.days[0].groups.keys().map(String::as_str).collect();
-    assert_eq!(groups, ["Agent PostToolUse", "SubagentStop", "other"]);
+    let groups: Vec<(&str, u64)> = report.days[0]
+        .groups
+        .iter()
+        .map(|(name, g)| (name.as_str(), g.opportunity_rows))
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            ("main", 1),
+            ("qa", 2),
+            ("qa (Agent result)", 1),
+            ("unknown", 2),
+            ("unknown (Agent result)", 1),
+        ]
+    );
+}
+
+/// Write `opportunity` rows and `ledger` rows for 2026-11-19.
+fn seed_day(root: &Path, opportunity: &[String], ledger: &[&str]) {
+    let rows: Vec<&str> = opportunity.iter().map(String::as_str).collect();
+    write(&opportunity_dir_in(root).join("2026-11-19.jsonl"), &rows);
+    write(&savings_log_in(root), ledger);
+}
+
+/// One 400-byte read by `agent` on 2026-11-19.
+fn read_by(agent: &str) -> String {
+    let ts = "2026-11-19T01:00:00Z";
+    opp(ts, "s1", "PostToolUse", "read", "Read", 400, 400, "no_gain")
+        .replace('}', &format!(r#","agent":"{agent}"}}"#))
+}
+
+/// #10973: no ledger row names a subagent, so a named group's savings are
+/// unknown, never 0. `unknown` holds the whole figure, is there even when every
+/// row has a name, and the text says that it cannot be assigned.
+#[test]
+fn savings_no_row_assigns_to_a_subagent_are_unknown_not_zero() {
+    let dir = tempfile::tempdir().expect("tmp");
+    seed_day(
+        dir.path(),
+        &[read_by("qa"), read_by("main")],
+        &[
+            r#"{"ts":"2026-11-19T01:00:00Z","session_id":"s1","technique":"compress","tokens_saved":750,"tokens_before":1000,"tool_type":"bash"}"#,
+        ],
+    );
+    let report = fold_status(dir.path(), GroupBy::Subagent, 2, day("2026-11-19"));
+    let json = serde_json::to_value(&report).expect("json");
+    let groups = &json["days"][0]["groups"];
+    for name in ["qa", "main"] {
+        for field in ["compress_rows", "tokens_compressed", "tokens_saved"] {
+            let figure = groups[name].get(field).expect("the key stays");
+            assert!(figure.is_null(), "{name}.{field}: {json}");
+        }
+    }
+    assert_eq!(groups["unknown"]["tokens_saved"], 750, "{json}");
+    let empty_day = &json["days"][1]["groups"]["unknown"];
+    assert_eq!(empty_day["tokens_saved"], 0, "always there: {json}");
+    let text = render_text(&report);
+    let line = |name: &str| {
+        text.lines()
+            .find(|l| l.split_whitespace().next() == Some(name))
+            .unwrap_or_else(|| panic!("no {name} line: {text}"))
+            .split_whitespace()
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(line("qa")[1..5], ["100", "unknown", "unknown", "unknown"]);
+    assert_eq!(line("unknown")[1..4], ["0", "1000", "750"]);
+    assert!(text.contains("cannot be assigned to a subagent"), "{text}");
+}
+
+/// #10973: a ledger row that does name its subagent counts under that name, and
+/// there a saving of 0 is a measured 0.
+#[test]
+fn a_ledger_row_that_names_its_subagent_shows_a_real_zero() {
+    let dir = tempfile::tempdir().expect("tmp");
+    seed_day(
+        dir.path(),
+        &[read_by("qa"), read_by("main")],
+        &[
+            r#"{"ts":"2026-11-19T01:00:00Z","session_id":"s1","technique":"compress","tokens_saved":0,"tokens_before":60,"tool_type":"bash","agent":"qa"}"#,
+        ],
+    );
+    let report = fold_status(dir.path(), GroupBy::Subagent, 1, day("2026-11-19"));
+    let json = serde_json::to_value(&report).expect("json");
+    let groups = &json["days"][0]["groups"];
+    assert_eq!(groups["qa"]["compress_rows"], 1, "{json}");
+    assert_eq!(groups["qa"]["tokens_saved"], 0, "{json}");
+    assert!(groups["main"]["tokens_saved"].is_null(), "{json}");
+    assert_eq!(groups["unknown"]["tokens_saved"], 0, "{json}");
+}
+
+/// #10973: one dispatch writes an `Agent` row and a `SubagentStop` row for the
+/// same response; the `subagent` tool group counts it once.
+#[test]
+fn by_tool_a_subagent_response_counts_once() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let ts = "2026-11-19T01:00:00Z";
+    let row = |event, tool| opp(ts, "s1", event, "subagent", tool, 400, 400, "no_gain");
+    seed_day(
+        dir.path(),
+        &[
+            row("SubagentStop", "SubagentStop"),
+            row("PostToolUse", "Agent"),
+            row("PostToolUse", "Task"),
+        ],
+        &[],
+    );
+    let report = fold_status(dir.path(), GroupBy::Tool, 1, day("2026-11-19"));
+    let groups: Vec<(&str, u64, u64)> = report.days[0]
+        .groups
+        .iter()
+        .map(|(name, g)| (name.as_str(), g.opportunity_rows, g.tokens_seen))
+        .collect();
+    assert_eq!(
+        groups,
+        [("subagent", 1, 100), ("subagent (Agent result)", 2, 200)]
+    );
+    assert!(render_text(&report).contains("overlaps"));
+}
+
+/// #10973: the ledger counts text before compression and the hook sees it
+/// after, so compressed can exceed seen; that is no share, never one over 100%.
+#[test]
+fn a_share_above_100_percent_is_unknown() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let ts = "2026-11-19T01:00:00Z";
+    seed_day(
+        dir.path(),
+        &[
+            opp(
+                ts,
+                "s1",
+                "PostToolUse",
+                "bash",
+                "ls",
+                400,
+                400,
+                "compressed",
+            ),
+            opp(ts, "s1", "PostToolUse", "read", "Read", 400, 400, "no_gain"),
+        ],
+        &[
+            r#"{"ts":"2026-11-19T01:00:00Z","session_id":"s1","technique":"compress","tokens_saved":900,"tokens_before":1000,"tool_type":"bash"}"#,
+        ],
+    );
+    for (by, name) in [(GroupBy::Tool, "bash"), (GroupBy::Subagent, "unknown")] {
+        let report = fold_status(dir.path(), by, 1, day("2026-11-19"));
+        let share = report.days[0].groups[name].share_compressed_pct;
+        assert_eq!(share, None, "{name}");
+        assert!(!render_text(&report).contains("500.0%"));
+    }
+    let report = fold_status(dir.path(), GroupBy::Tool, 1, day("2026-11-19"));
+    let read = &report.days[0].groups["read"];
+    assert_eq!(read.share_compressed_pct, Some(0.0), "a measured 0 stays");
+}
+
+/// #10973: a day the cap cut carries the share it lost, in JSON and in text;
+/// a whole day carries neither.
+#[test]
+fn a_cut_day_reports_the_share_it_dropped() {
+    let dir = tempfile::tempdir().expect("tmp");
+    fixture(dir.path());
+    let whole = fold_status(dir.path(), GroupBy::Tool, 1, day("2026-11-19"));
+    assert!(!render_text(&whole).contains("PARTIAL"));
+    // Three stored rows and nine dropped ones: 75% is missing.
+    std::fs::write(
+        opportunity_dir_in(dir.path()).join("2026-11-19.dropped"),
+        ".........",
+    )
+    .expect("w");
+    let report = fold_status(dir.path(), GroupBy::Tool, 1, day("2026-11-19"));
+    let json = serde_json::to_value(&report).expect("json");
+    assert_eq!(json["days"][0]["stored_rows"], 3, "{json}");
+    assert_eq!(json["days"][0]["dropped_share_pct"], 75.0, "{json}");
+    let text = render_text(&report);
+    assert!(text.contains("PARTIAL: 75.0%"), "{text}");
+    assert!(
+        text.contains(">=1300"),
+        "seen tokens are a lower bound: {text}"
+    );
+}
+
+/// #10973: a full drop counter stops counting, so its share is a minimum.
+#[test]
+fn a_full_drop_counter_reads_as_at_least() {
+    use crate::core::savings_opportunity::OPPORTUNITY_DROP_COUNTER_CAP_BYTES;
+    let dir = tempfile::tempdir().expect("tmp");
+    fixture(dir.path());
+    let len = usize::try_from(OPPORTUNITY_DROP_COUNTER_CAP_BYTES).expect("fits");
+    std::fs::write(
+        opportunity_dir_in(dir.path()).join("2026-11-19.dropped"),
+        vec![b'.'; len],
+    )
+    .expect("w");
+    let report = fold_status(dir.path(), GroupBy::Tool, 1, day("2026-11-19"));
+    let json = serde_json::to_value(&report).expect("json");
+    assert_eq!(json["days"][0]["dropped_rows_is_minimum"], true, "{json}");
+    assert!(render_text(&report).contains("PARTIAL: at least "));
 }
 
 #[test]

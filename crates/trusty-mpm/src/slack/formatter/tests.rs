@@ -162,11 +162,13 @@ fn format_doctor_report_lists_each_check() {
                 name: "daemon".into(),
                 status: CheckStatus::Ok,
                 message: "reachable".into(),
+                data: None,
             },
             DoctorCheck {
                 name: "catalog".into(),
                 status: CheckStatus::Warn,
                 message: "stale".into(),
+                data: None,
             },
         ],
         overall: CheckStatus::Warn,

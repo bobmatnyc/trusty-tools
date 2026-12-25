@@ -325,6 +325,85 @@ fn api_exec_grant_requests_match_the_wire_shape() {
     }
 }
 
+/// Why: #14196 — a request that names no site is byte for byte what it was,
+/// so an older server still takes it; one that names a site carries it as
+/// `destination`, and a spelling that is not an exact origin does not decode.
+/// Test: itself.
+#[test]
+fn api_destination_is_written_only_when_named() {
+    use super::methods::{ExecGrantRequest, ResolveRequest};
+    let key = SecretKey::new("API_KEY").unwrap();
+    let site = SiteOrigin::new("https://a.example.com").unwrap();
+    let grant = ExecGrantRequest::new(4242, [key.clone()], 60);
+    let resolve = ResolveRequest::new("t", key);
+    assert_eq!(
+        serde_json::to_string(&grant).unwrap(),
+        r#"{"child_pid":4242,"keys":["API_KEY"],"ttl_secs":60,"one_shot":false}"#
+    );
+    assert_eq!(
+        serde_json::to_string(&resolve).unwrap(),
+        r#"{"token":"t","key":"API_KEY"}"#
+    );
+    let named = resolve.for_destination(site.clone());
+    let wire = r#"{"token":"t","key":"API_KEY","destination":"https://a.example.com"}"#;
+    assert_eq!(serde_json::to_string(&named).unwrap(), wire);
+    assert_eq!(serde_json::from_str::<ResolveRequest>(wire).unwrap(), named);
+    let grant = serde_json::to_value(grant.for_destination(site)).unwrap();
+    assert_eq!(grant["destination"], "https://a.example.com");
+    let bad = wire.replace("https://a.example.com", "https://a.example.com/");
+    assert!(serde_json::from_str::<ResolveRequest>(&bad).is_err());
+}
+
+/// Why: #14196 — equal text is the whole comparison, so every spelling a
+/// browser would rewrite, and every wildcard, is refused.
+/// Test: itself.
+#[test]
+fn api_site_origin_table() {
+    for good in [
+        "https://a.example.com",
+        "https://a.example.com:8443",
+        "https://127.0.0.1",
+        "http://localhost:3000",
+        "http://127.0.0.1",
+    ] {
+        assert_eq!(SiteOrigin::new(good).unwrap().as_str(), good);
+    }
+    let long = format!("https://{}", "a".repeat(263));
+    for bad in [
+        "",
+        "*",
+        "https://",
+        "https://*",
+        "https://*.example.com",
+        "a.example.com",
+        "http://a.example.com",
+        "ws://a.example.com",
+        "HTTPS://a.example.com",
+        "https://A.example.com",
+        "https://a.example.com.",
+        "https://a..example.com",
+        "https://-a.example.com",
+        "https://a.example.com/",
+        "https://a.example.com/path",
+        "https://user@a.example.com",
+        "https://a.example.com:443",
+        "http://localhost:80",
+        "https://a.example.com:",
+        "https://a.example.com:0",
+        "https://a.example.com:08443",
+        "https://a.example.com:65536",
+        "https://a.example.com:1:2",
+        "https://[::1]",
+        "https://b\u{fc}cher.example",
+        " https://a.example.com",
+        "https://a.example.com\n",
+        long.as_str(),
+    ] {
+        let error = SiteOrigin::new(bad).unwrap_err().to_string();
+        assert!(bad.len() < 4 || !error.contains(bad), "{error}");
+    }
+}
+
 /// Why: #9070 slice 3 — the flag request decodes the documented shape, its
 /// constructor builds the same value, and a `pid` param is refused, so a
 /// caller can never name the process the server judges.
