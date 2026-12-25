@@ -144,6 +144,24 @@ fn mcp_read_stops_at_the_size_limit() {
     assert_eq!(convert(&s, "ok.txt"), ("1234".to_string(), false));
 }
 
+// #13950: a CSV table over the output limit is a tool error.
+#[test]
+fn mcp_csv_over_the_output_limit_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = layout(dir.path());
+    let csv = format!("{}{}\n", "a\n".repeat(100), ",".repeat(200));
+    write(&root, "wide.csv", csv.as_bytes());
+    let mut options = Options::default();
+    options.convert.max_output_bytes = 4096;
+    let s = Server::new(
+        MarkdownConverter::new(&options),
+        Roots::new(std::slice::from_ref(&root)).unwrap(),
+    );
+    let (text, is_error) = convert(&s, "wide.csv");
+    assert!(is_error, "converted to {} bytes", text.len());
+    assert!(text.starts_with("output_too_large: "), "{text}");
+}
+
 #[test]
 fn notifications_get_no_answer_and_bad_calls_are_errors() {
     let dir = tempfile::tempdir().unwrap();

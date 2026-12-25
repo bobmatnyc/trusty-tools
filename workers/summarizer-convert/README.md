@@ -54,7 +54,9 @@ and the release build use; the pin is not a minimum.
 ## Protocol
 
 The worker writes one hello line, then answers one request per document
-until stdin closes. The hello names the converter build, the protocol
+until stdin closes. On macOS, Linux and other Unix systems it also exits
+within a second of its host dying, even during a conversion: it watches for
+its stdout losing its reader. The hello names the converter build, the protocol
 version and the outputs served:
 
 ```json
@@ -75,8 +77,9 @@ exits without reading stdin.
 
 ## Build and test
 
-From the repository root. The size tests run the `trusty-summarizer`
-binary from the worker's target directory, so build it there first:
+From the repository root. The size and orphan tests run the
+`trusty-summarizer` binary from the worker's target directory, so build it
+there first:
 
 ```sh
 cargo build --locked --manifest-path workers/summarizer-convert/Cargo.toml -p trusty-summarizer

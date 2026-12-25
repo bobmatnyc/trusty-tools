@@ -86,6 +86,29 @@ fn failures_exit_1_with_a_kind() {
     assert_eq!(o.status.code(), Some(2));
 }
 
+// #13950: 13.6 KB of CSV whose table is just over the default 64 MiB limit
+// (70 MB before the fix), so the CLI's own limit is under test.
+#[test]
+fn csv_over_the_output_limit_exits_1() {
+    let dir = tempfile::tempdir().unwrap();
+    let csv = format!("{}{}\n", "a\n".repeat(3400), ",".repeat(6800));
+    let path = write(dir.path(), "wide.csv", csv.as_bytes());
+    let o = run(&[path.to_str().unwrap()], &no_worker(dir.path()), None);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(
+        o.status.code(),
+        Some(1),
+        "{} bytes of CSV became {} bytes: {err}",
+        csv.len(),
+        o.stdout.len()
+    );
+    assert!(
+        err.starts_with("trusty-markdown: error: output_too_large: "),
+        "{err}"
+    );
+    assert!(o.stdout.is_empty());
+}
+
 #[test]
 fn xlsx_in_this_build_is_refused_or_converted() {
     let dir = tempfile::tempdir().unwrap();

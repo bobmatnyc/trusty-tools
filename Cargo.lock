@@ -12065,6 +12065,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "csv",
+ "csv-core",
  "encoding_rs",
  "libc",
  "serde_json",

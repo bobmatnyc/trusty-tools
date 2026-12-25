@@ -55,6 +55,15 @@ pub enum Error {
         /// The limit.
         limit: u64,
     },
+    /// #13950: the Markdown would be over the output limit
+    /// (`convert.max_output_bytes`); nothing was built.
+    #[error("the Markdown would be {size} bytes, over the {limit}-byte output limit")]
+    OutputTooLarge {
+        /// Size of the Markdown.
+        size: u64,
+        /// The limit.
+        limit: u64,
+    },
     /// No format could be chosen, or this build does not convert it.
     #[error("{0}")]
     UnsupportedFormat(String),
@@ -70,13 +79,14 @@ pub enum Error {
 }
 
 impl Error {
-    /// A short code: `io`, `too_large`, `unsupported_format`,
-    /// `invalid_text`, `csv`, or the summarizer's code for a worker error
+    /// A short code: `io`, `too_large`, `output_too_large`,
+    /// `unsupported_format`, `invalid_text`, `csv`, or the summarizer's code for a worker error
     /// (`worker_missing`, `conversion_failed`, `no_text_extracted`, ...).
     pub fn kind(&self) -> &'static str {
         match self {
             Error::Io(_) => "io",
             Error::TooLarge { .. } => "too_large",
+            Error::OutputTooLarge { .. } => "output_too_large",
             Error::UnsupportedFormat(_) => "unsupported_format",
             Error::Decode(_) => "invalid_text",
             Error::Csv(_) => "csv",
@@ -89,7 +99,8 @@ impl Error {
 #[derive(Debug, Clone)]
 pub struct Options {
     /// The worker's location, process count and limits (the summarizer's
-    /// `[convert]` settings).
+    /// `[convert]` settings). `max_output_bytes` also limits a CSV table,
+    /// which is built in this process (#13950).
     pub convert: ConvertConfig,
     /// Largest input, in bytes.
     pub max_input_bytes: u64,
@@ -111,6 +122,7 @@ impl Default for Options {
 pub struct MarkdownConverter {
     worker: WorkerConverter,
     max_input_bytes: u64,
+    max_output_bytes: u64,
 }
 
 impl MarkdownConverter {
@@ -120,6 +132,7 @@ impl MarkdownConverter {
         MarkdownConverter {
             worker: WorkerConverter::with_output(&options.convert, OutputKind::Markdown),
             max_input_bytes: options.max_input_bytes,
+            max_output_bytes: options.convert.max_output_bytes,
         }
     }
 
@@ -128,7 +141,8 @@ impl MarkdownConverter {
     /// Why: the one conversion path every interface (CLI, MCP, library) uses.
     /// What: worker formats go to the worker with Markdown output; XLSX is
     /// refused with [`XLSX_OFF`] unless the worker build converts it; CSV is
-    /// decoded and rendered by [`text::csv_table`]; JSON must be UTF-8 and
+    /// decoded and rendered by [`text::csv_table`], up to
+    /// `convert.max_output_bytes`; JSON must be UTF-8 and
     /// passes through (a BOM dropped); text and Markdown are decoded by
     /// [`text::decode`] and pass through.
     /// Errors: [`Error`]; see [`Error::kind`].
@@ -157,7 +171,7 @@ impl MarkdownConverter {
                 };
                 Ok(self.worker.convert(&input)?)
             }
-            Format::Csv => text::csv_table(&text::decode(bytes)?),
+            Format::Csv => text::csv_table(&text::decode(bytes)?, self.max_output_bytes),
             Format::Json => {
                 let body = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
                 String::from_utf8(body.to_vec()).map_err(|e| {

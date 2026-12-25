@@ -24,6 +24,9 @@ path = "src/bin/trusty-markdown.rs"
 [dependencies]
 clap.workspace = true
 csv.workspace = true
+# #13950: the parser under `csv`, at the release the lockfile already carries.
+# It hands out one field at a time, so a CSV is measured in constant memory.
+csv-core = "0.1.13"
 # Shift_JIS (CP932) and UTF-16 decoding for text and CSV input; the release
 # the lockfile already carries.
 encoding_rs = "0.8"

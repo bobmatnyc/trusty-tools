@@ -508,6 +508,11 @@ Per-file failures and their record `kind`:
 After a crash, timeout or oversize answer the next file starts a fresh
 worker, and the batch goes on.
 
+On macOS, Linux and other Unix systems a worker also exits by itself within
+a second of its host process dying, SIGKILL included, even while it is stuck
+in a document (#13950, `src/worker/watch.rs`). On other targets a worker
+whose host is killed runs until its conversion ends.
+
 The worker protocol is version 1 and changes only by adding opt-in request
 fields (#13965; the rule is in `src/worker/proto.rs`, "Versioning"). The
 worker's hello lists the outputs it serves. A host asking for Markdown
@@ -558,8 +563,8 @@ cargo test -p trusty-summarizer --no-fail-fast
 ```
 
 Converter worker, from the repository root (binaries in
-`workers/summarizer-convert/target/debug`). The size tests run the
-`trusty-summarizer` binary from the same directory, so build it there
+`workers/summarizer-convert/target/debug`). The size and orphan tests run
+the `trusty-summarizer` binary from the same directory, so build it there
 first:
 
 ```sh

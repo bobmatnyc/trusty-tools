@@ -7,7 +7,7 @@
 //! Shift_JIS reading that looks like Latin-1 is refused as ambiguous
 //! ([`latin1_signature`]), never returned as a clean success. Anything else
 //! is [`crate::Error::Decode`]. [`csv_table`] renders CSV as a GitHub
-//! Markdown table, first row as header.
+//! Markdown table, first row as header, up to an output limit.
 //! Test: `utf8_and_bom_decode`, `shift_jis_decodes`, `latin1_is_refused`,
 //! `latin1_that_parses_as_shift_jis_is_ambiguous`,
 //! `csv_becomes_a_table`, `cells_are_escaped_and_rows_padded`
@@ -75,41 +75,139 @@ fn latin1_signature(text: &str) -> Option<&'static str> {
 }
 
 /// Renders CSV `text` as a Markdown table; the first record is the header.
-/// Rows shorter than the widest are padded with empty cells. An empty input
-/// renders as an empty string.
-pub fn csv_table(text: &str) -> Result<String, Error> {
+///
+/// Why (#13950): a row is padded to the widest one, so the table can be
+/// rows x columns however small the input is, and CSV runs in the caller's
+/// process, outside the worker's limits.
+/// What: rows shorter than the widest are padded with empty cells. An empty
+/// input renders as an empty string. The table's exact size is known before
+/// any of it is built ([`measure`]); the table is then written record by
+/// record.
+/// Errors: [`Error::OutputTooLarge`] when the table is over `max_output`
+/// bytes.
+/// Test: `csv_becomes_a_table`, `the_limit_is_the_exact_table_size`,
+/// `csv_over_the_output_limit_is_refused`
+pub fn csv_table(text: &str, max_output: u64) -> Result<String, Error> {
+    let Shape { width, size } = measure(text)?;
+    let too_large = Error::OutputTooLarge {
+        size,
+        limit: max_output,
+    };
+    if size > max_output {
+        return Err(too_large);
+    }
+    let mut out = String::with_capacity(usize::try_from(size).map_err(|_| too_large)?);
     let mut reader = csv::ReaderBuilder::new()
         .has_headers(false)
         .flexible(true)
         .from_reader(text.as_bytes());
-    let mut rows: Vec<Vec<String>> = Vec::new();
-    for record in reader.records() {
-        let record = record.map_err(|e| Error::Csv(e.to_string()))?;
-        rows.push(record.iter().map(cell).collect());
-    }
-    let width = rows.iter().map(Vec::len).max().unwrap_or(0);
-    if width == 0 {
-        return Ok(String::new());
-    }
-    let mut out = String::new();
-    for (i, row) in rows.iter().enumerate() {
+    let mut record = csv::StringRecord::new();
+    let mut header = true;
+    while reader
+        .read_record(&mut record)
+        .map_err(|e| Error::Csv(e.to_string()))?
+    {
         out.push('|');
         for c in 0..width {
             out.push(' ');
-            out.push_str(row.get(c).map_or("", String::as_str));
+            out.push_str(&record.get(c).map_or_else(String::new, cell));
             out.push_str(" |");
         }
         out.push('\n');
-        if i == 0 {
+        if header {
+            header = false;
             out.push('|');
             out.push_str(&" --- |".repeat(width));
             out.push('\n');
         }
     }
+    debug_assert_eq!(out.len() as u64, size, "measure() and csv_table() disagree");
     Ok(out)
 }
 
+/// The table [`csv_table`] would build.
+struct Shape {
+    /// Cells in the widest record.
+    width: usize,
+    /// The table's length in bytes; `u64::MAX` when it does not fit.
+    size: u64,
+}
+
+/// Why (#13950): the limit is checked before the table is built, so the check
+/// itself must not grow with the cell count. `csv::Reader` keeps a whole
+/// record and eight bytes per field; `csv_core` (the parser under it) hands
+/// out one field at a time.
+/// What: the widest record, and the exact byte length of the table: each
+/// record is `|`, then ` cell |` for every column, then a newline; the
+/// separator line is `|`, ` --- |` for every column and a newline. Cells
+/// count at their escaped length. The arithmetic saturates.
+/// Test: `the_limit_is_the_exact_table_size`, `cells_are_escaped_and_rows_padded`
+fn measure(text: &str) -> Result<Shape, Error> {
+    let mut parser = csv_core::Reader::new();
+    let mut input = text.as_bytes();
+    // An unescaped field is never longer than the input.
+    let mut field = vec![0u8; input.len()];
+    let (mut filled, mut columns, mut width) = (0usize, 0usize, 0usize);
+    let (mut records, mut cells) = (0u64, 0u64);
+    loop {
+        let (result, read, wrote) = parser.read_field(input, &mut field[filled..]);
+        input = &input[read..];
+        filled += wrote;
+        match result {
+            csv_core::ReadFieldResult::InputEmpty => {}
+            csv_core::ReadFieldResult::OutputFull => {
+                return Err(Error::Csv("a field is longer than the input".into()));
+            }
+            csv_core::ReadFieldResult::Field { record_end } => {
+                let raw =
+                    std::str::from_utf8(&field[..filled]).map_err(|e| Error::Csv(e.to_string()))?;
+                cells = cells.saturating_add(cell_len(raw));
+                filled = 0;
+                columns += 1;
+                if record_end {
+                    width = width.max(columns);
+                    columns = 0;
+                    records += 1;
+                }
+            }
+            csv_core::ReadFieldResult::End => break,
+        }
+    }
+    let size = if records == 0 {
+        0
+    } else {
+        let w = width as u64;
+        let row = w.saturating_mul(3).saturating_add(2);
+        let separator = w.saturating_mul(6).saturating_add(2);
+        records
+            .saturating_mul(row)
+            .saturating_add(separator)
+            .saturating_add(cells)
+    };
+    Ok(Shape { width, size })
+}
+
+/// The length of [`cell`]`(raw)`, without building it: `|` gains one byte
+/// and a line break (`\n`, `\r` or `\r\n`) becomes the four of `<br>`.
+fn cell_len(raw: &str) -> u64 {
+    let raw = raw.trim();
+    let mut len = raw.len() as u64;
+    let mut previous = 0;
+    for b in raw.bytes() {
+        len += match b {
+            b'|' => 1,
+            b'\n' if previous == b'\r' => 0,
+            b'\n' | b'\r' => 3,
+            _ => 0,
+        };
+        previous = b;
+    }
+    // `\r\n` is two bytes and counted 2 + 3 above, one too many.
+    len - raw.matches("\r\n").count() as u64
+}
+
 /// One cell, safe inside a table row: `|` escaped, line breaks as `<br>`.
+/// [`cell_len`] must follow any change here.
 fn cell(raw: &str) -> String {
     raw.trim()
         .replace('|', "\\|")
@@ -120,6 +218,8 @@ fn cell(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const LIMIT: u64 = 1024;
 
     #[test]
     fn utf8_and_bom_decode() {
@@ -168,17 +268,39 @@ mod tests {
 
     #[test]
     fn csv_becomes_a_table() {
-        let md = csv_table("name,age\r\nSato,30\r\n").unwrap();
+        let md = csv_table("name,age\r\nSato,30\r\n", LIMIT).unwrap();
         assert_eq!(md, "| name | age |\n| --- | --- |\n| Sato | 30 |\n");
-        assert_eq!(csv_table("").unwrap(), "");
+        assert_eq!(csv_table("", 0).unwrap(), "");
     }
 
     #[test]
     fn cells_are_escaped_and_rows_padded() {
-        let md = csv_table("a,b,c\n\"x|y\",\"two\nlines\"\n").unwrap();
+        let md = csv_table("a,b,c\n\"x|y\",\"two\nlines\"\n", LIMIT).unwrap();
         assert_eq!(
             md,
             "| a | b | c |\n| --- | --- | --- |\n| x\\|y | two<br>lines |  |\n"
         );
+    }
+
+    // #13950: escaping, trimming, padding and every line break are counted:
+    // the size needed is the table's length, and one byte less is refused.
+    #[test]
+    fn the_limit_is_the_exact_table_size() {
+        for text in [
+            "a",
+            "\u{feff}a,b\n\n1",
+            "a\nb,c,d\n,,,,\n",
+            "\"|||\",\" \r\n x\ry\nz\r\n\r\r\n| \"\r\n名前, 髙 \n",
+            "5\" pipe,\"open quote\n,|",
+        ] {
+            let table = csv_table(text, u64::MAX).unwrap();
+            let size = table.len() as u64;
+            assert_eq!(csv_table(text, size).unwrap(), table, "{text:?}");
+            let err = csv_table(text, size - 1).unwrap_err();
+            assert!(
+                matches!(err, Error::OutputTooLarge { size: s, limit } if s == size && limit == size - 1),
+                "{text:?}: {err:?}"
+            );
+        }
     }
 }
