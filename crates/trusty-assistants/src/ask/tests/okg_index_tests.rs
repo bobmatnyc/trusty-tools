@@ -337,6 +337,7 @@ async fn a_document_outside_the_okg_keeps_the_model_answer() {
         "What does the Google doc titled \"Q3 Budget\" say?",
         "What does the attached file named \"report.md\" say?",
         "What does our shared document titled \"Q3 Budget\" say?",
+        "What does my latest article titled \"Q3 Budget\" say?",
         "What does the Guardian article titled \"Q3 Budget\" say?",
     ] {
         let (out, _) = after_model(&home, question, reply, &[]).await;

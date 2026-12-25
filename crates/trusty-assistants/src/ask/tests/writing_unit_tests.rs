@@ -186,11 +186,12 @@ fn modifier_words_before_the_noun_name_the_same_title() {
     for question in [
         "find my saved draft titled \"Noon Lantern\"",
         "Find my Saved draft called “Noon Lantern”",
-        "open our half-finished article named \"Noon Lantern\"",
+        "open our half-finished saved article named \"Noon Lantern\"",
+        "find the saved draft titled \"Noon Lantern\"",
         "open the most recent saved document titled \"Noon Lantern\"",
-        "find my latest draft titled \"Noon Lantern\"",
+        "find my latest saved draft titled \"Noon Lantern\"",
         "find my old saved article titled \"Noon Lantern\"",
-        "find my newest edited draft titled \"Noon Lantern\"",
+        "find my unfinished saved article titled \"Noon Lantern\"",
         "find my saved draft titled \"Noon Lantern\" so I can write the next part",
         "Look on my desk for my saved draft titled \"Noon Lantern\"",
     ] {
@@ -255,7 +256,10 @@ fn a_document_from_another_place_is_no_lookup() {
         "our shared document",
         "the Guardian article",
         "my Guardian article",
-        // Anyone's, without `my`, `our` or `saved`.
+        // Without `saved` it can be outside the OKG.
+        "my latest article",
+        "my latest draft",
+        "our half-finished article",
         "the latest article",
         "the most recent article",
     ] {

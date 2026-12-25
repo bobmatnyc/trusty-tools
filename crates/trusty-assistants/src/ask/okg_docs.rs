@@ -339,22 +339,14 @@ static TITLED: LazyLock<Regex> = LazyLock::new(|| {
     .expect("static regex")
 });
 
-/// #13415: words before the noun that mean one of the assistant's own saved
-/// documents, lowercase. Any other word (`Google`, `attached`, `next`) keeps
-/// the model's answer, as before #13415.
+/// #13415: `saved`, and the words that may stand beside it before the noun,
+/// lowercase. Any other word (`Google`, `attached`, `next`) keeps the model's
+/// answer, as before #13415.
 const OWN_SAVED: &[&str] = &[
     "saved",
     "unfinished",
     "half-finished",
-    "half",
-    "finished",
-    "edited",
-    "rough",
-    "earlier",
-    "previous",
     "old",
-    "older",
-    "oldest",
     "recent",
     "latest",
     "newest",
@@ -377,14 +369,14 @@ static ASKS_FOR_WORK: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// The title of the first [`TITLED`] match with no word before the noun, or
-/// with only [`OWN_SAVED`] words and no request for work before it.
+/// with only [`OWN_SAVED`] words, one of them `saved`, and no request for
+/// work before it.
 ///
-/// What: after `the`, one of the words must be `saved`: `the latest article
-/// titled …` can be anyone's. A match that does not fit is passed over and
-/// the search goes on after its determiner, so the inner `the draft titled …`
-/// of `the link to the draft titled …` is still found. With no word before
-/// the noun the match counts as it did before #13415, whatever stands before
-/// it.
+/// What: without `saved` the document can be outside the OKG (`my latest
+/// article titled …`). A match that does not fit is passed over and the
+/// search goes on after its determiner, so the inner `the draft titled …` of
+/// `the link to the draft titled …` is still found. With no word before the
+/// noun the match counts as it did before #13415, whatever stands before it.
 /// Test: `super::tests::writing_unit_tests::modifier_words_before_the_noun_name_the_same_title`,
 /// `super::tests::writing_unit_tests::a_document_from_another_place_is_no_lookup`,
 /// `super::tests::writing_unit_tests::a_sentence_that_only_mentions_a_draft_names_no_title`,
@@ -396,10 +388,9 @@ fn titled_in(question: &str) -> Option<Match<'_>> {
         let words = found.get(1)?;
         let known = |w: &str| OWN_SAVED.contains(&w.to_lowercase().as_str());
         let is_saved = |w: &str| w.eq_ignore_ascii_case("saved");
-        let determiner = question[found.get(0)?.start()..words.start()].trim_end();
         let mut slot = words.as_str().split_whitespace();
-        let fits = slot.clone().all(known)
-            && (!determiner.eq_ignore_ascii_case("the") || slot.any(is_saved))
+        let fits = slot.clone().any(is_saved)
+            && slot.all(known)
             && !ASKS_FOR_WORK.is_match(&question[..words.end()]);
         if words.is_empty() || fits {
             return found.get(2);
@@ -421,7 +412,7 @@ fn titled_in(question: &str) -> Option<Match<'_>> {
 /// followed by a space or the text's end, or at a line end (so the second
 /// sentence of "by title: Noon Lantern. Give me the link." is not part of
 /// it, and a title holding such a mark is cut there); or `the|my|our`, up to
-/// three `OWN_SAVED` words such as `saved` (#13415, `titled_in`), one of
+/// three `OWN_SAVED` words, one of them `saved` (#13415, `titled_in`), one of
 /// `draft|document|doc|manuscript|article|file`, one of
 /// `titled|called|named`, and a title in straight or curly double quotes,
 /// which ends at the closing quote. Double quotes around a `by title:` title
