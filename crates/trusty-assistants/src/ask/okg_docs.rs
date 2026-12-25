@@ -23,7 +23,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
-use regex::Regex;
+use regex::{Match, Regex};
 use trusty_okf::build::registry::{Locator, SourceRegistry};
 
 /// Bytes read from the top of a file for its front matter and heading.
@@ -328,13 +328,56 @@ static BY_TITLE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// #12832 item 11: a document noun after `the|my|our`, then `titled`,
-/// `called` or `named`, then a title in double quotes.
+/// `called` or `named`, then a title in double quotes (group 2).
+/// #13415: group 1 is up to three words before the noun, on its line; a word
+/// holds letters, digits and hyphens, so a possessive (`my friend's draft`)
+/// or any other mark is no match.
 static TITLED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)\b(?:the|my|our)\s+(?:draft|document|doc|manuscript|article|file)\s+(?:titled|called|named)\s+["“]([^"”\n]+)["”]"#,
+        r#"(?i)\b(?:the|my|our)\s+((?:[\p{L}\p{N}-]+[^\S\n]+){0,3})(?:draft|document|doc|manuscript|article|file)\s+(?:titled|called|named)\s+["“]([^"”\n]+)["”]"#,
     )
     .expect("static regex")
 });
+
+/// #13415: words that never modify a noun, lowercase. One of them between
+/// the determiner and the noun means the noun belongs to another phrase
+/// (`my sister wrote an article titled …`).
+const NOT_MODIFIERS: &[&str] = &[
+    // Determiners and pronouns.
+    "a", "an", "the", "my", "our", "your", "his", "her", "its", "their", "this", "that", "these",
+    "those", "some", "any", "each", "every", "no", "another", "i", "you", "he", "she", "it", "we",
+    "they", "me", "him", "us", "them", "who", "whom", "whose", "which", "what",
+    // Prepositions and conjunctions.
+    "of", "in", "on", "at", "to", "for", "from", "with", "without", "by", "about", "as", "into",
+    "onto", "than", "like", "via", "per", "between", "during", "within", "and", "or", "but", "nor",
+    "so", "if", "when", "while", "because", "where", "how",
+    // Auxiliaries, negation, and the words that open a title.
+    "is", "are", "was", "were", "be", "been", "being", "am", "has", "have", "had", "do", "does",
+    "did", "can", "cannot", "could", "will", "would", "shall", "should", "may", "might", "must",
+    "not", "titled", "called", "named",
+];
+
+/// The title of the first [`TITLED`] match whose words before the noun can
+/// all modify it.
+///
+/// What: a match holding one of [`NOT_MODIFIERS`] is passed over and the
+/// search goes on after its determiner, so the inner `the draft titled …` of
+/// `the link to the draft titled …` is still found.
+/// Test: `super::tests::writing_unit_tests::modifier_words_before_the_noun_name_the_same_title`,
+/// `super::tests::writing_unit_tests::a_sentence_that_only_mentions_a_draft_names_no_title`.
+fn titled_in(question: &str) -> Option<Match<'_>> {
+    let mut from = 0;
+    while let Some(found) = TITLED.captures_at(question, from) {
+        let words = found.get(1)?;
+        let modifies = |w: &str| !NOT_MODIFIERS.contains(&w.to_lowercase().as_str());
+        if words.as_str().split_whitespace().all(modifies) {
+            return found.get(2);
+        }
+        // #13415: past the determiner, so every pass moves forward.
+        from = words.start();
+    }
+    None
+}
 
 /// The title an explicit by-title request names, or `None`.
 ///
@@ -346,20 +389,23 @@ static TITLED: LazyLock<Regex> = LazyLock::new(|| {
 /// `by title:` then the title, which ends at the first `.`, `!` or `?`
 /// followed by a space or the text's end, or at a line end (so the second
 /// sentence of "by title: Noon Lantern. Give me the link." is not part of
-/// it, and a title holding such a mark is cut there); or `the|my|our`, one
-/// of `draft|document|doc|manuscript|article|file`, one of
+/// it, and a title holding such a mark is cut there); or `the|my|our`, up to
+/// three modifier words such as `saved` (#13415, `titled_in`), one of
+/// `draft|document|doc|manuscript|article|file`, one of
 /// `titled|called|named`, and a title in straight or curly double quotes,
 /// which ends at the closing quote. Double quotes around a `by title:` title
 /// are trimmed. Any other question is `None`: `by title` with no colon,
 /// `titled` after another noun or without quotes, an empty title.
-/// Test: `super::tests::writing_tests::a_by_title_request_for_a_missing_title_says_not_found`,
+/// Test: `super::tests::writing_unit_tests::modifier_words_before_the_noun_name_the_same_title`,
+/// `super::tests::writing_tests::a_by_title_request_for_a_missing_title_says_not_found`,
 /// `super::tests::writing_tests::a_titled_request_for_a_missing_title_says_not_found`,
 /// `super::tests::writing_tests::a_title_in_another_sense_gets_no_by_title_reply`.
 pub fn requested_title(question: &str) -> Option<String> {
     let found = BY_TITLE
         .captures(question)
-        .or_else(|| TITLED.captures(question))?;
-    let title = found.get(1)?.as_str().trim();
+        .and_then(|c| c.get(1))
+        .or_else(|| titled_in(question))?;
+    let title = found.as_str().trim();
     let title = title
         .trim_matches(|c: char| matches!(c, '"' | '“' | '”'))
         .trim();

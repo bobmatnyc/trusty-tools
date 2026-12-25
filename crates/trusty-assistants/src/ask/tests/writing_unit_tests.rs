@@ -11,7 +11,7 @@ use std::path::Path;
 use crate::ask::handoff_claims::{approve_commands, claims, pending_claims};
 use crate::ask::okg_docs::{
     Document, Head, Sources, closest_titles, documents_of, editor_link, has_term, named_title,
-    parse_head, terms,
+    parse_head, requested_title, terms,
 };
 use crate::ask::okg_index::seam;
 use crate::ask::writing::append_note;
@@ -175,6 +175,67 @@ fn a_question_names_a_title_by_its_words() {
     // One-word titles and partial phrases are not a title.
     assert_eq!(named("Open my lantern draft"), None);
     assert_eq!(named("a lantern at noontime"), None);
+}
+
+/// #13415 criterion 1: words between the determiner and the noun name the
+/// same title as the plain phrasing does.
+#[test]
+fn modifier_words_before_the_noun_name_the_same_title() {
+    let plain = requested_title("find my draft titled \"Noon Lantern\"");
+    assert_eq!(plain.as_deref(), Some("Noon Lantern"));
+    for question in [
+        "find my saved draft titled \"Noon Lantern\"",
+        "Find my Saved draft called “Noon Lantern”",
+        "open our half-finished article named \"Noon Lantern\"",
+        "open the most recent saved document titled \"Noon Lantern\"",
+        "open my 2nd draft titled \"Noon Lantern\"",
+        "Look on my desk for my saved draft titled \"Noon Lantern\"",
+    ] {
+        assert_eq!(requested_title(question), plain, "{question}");
+    }
+}
+
+/// #13415: a determiner earlier in the sentence does not hide the phrase
+/// that names the title, which matched before the slot took modifiers.
+#[test]
+fn an_earlier_determiner_does_not_hide_the_titled_draft() {
+    for question in [
+        "Open the link to the draft titled \"Noon Lantern\"",
+        "Show the notes in my draft titled \"Noon Lantern\"",
+        "Is the title of my draft in the document called \"Noon Lantern\"?",
+    ] {
+        let title = requested_title(question);
+        assert_eq!(title.as_deref(), Some("Noon Lantern"), "{question}");
+    }
+}
+
+/// #13415 criterion 2: no quoted title is no lookup, and neither is a
+/// sentence that only mentions a draft or names another person's.
+#[test]
+fn a_sentence_that_only_mentions_a_draft_names_no_title() {
+    for question in [
+        // No quoted title.
+        "my saved draft",
+        "Where is my saved draft?",
+        "Open my saved draft titled Noon Lantern",
+        "Open my saved draft titled \"\"",
+        "I finished my saved draft after \"Noon Lantern\" was read.",
+        "My saved draft is titled \"Noon Lantern\".",
+        // The noun belongs to another phrase.
+        "My sister wrote an article titled \"Noon Lantern\".",
+        "The reviewer of a draft titled \"Noon Lantern\" was kind.",
+        "The app cannot find file named \"Noon Lantern\".",
+        "The poem and draft titled \"Noon Lantern\" differ.",
+        // Another person's document.
+        "Open my friend's draft titled \"Noon Lantern\"",
+        "Open my friend’s saved draft titled \"Noon Lantern\"",
+        // More than three words, a line break, a comma.
+        "The second very old saved draft titled \"Noon Lantern\"",
+        "Read the plan\nDraft titled \"Noon Lantern\"",
+        "Look at the plan, draft titled \"Noon Lantern\"",
+    ] {
+        assert_eq!(requested_title(question), None, "{question}");
+    }
 }
 
 #[test]

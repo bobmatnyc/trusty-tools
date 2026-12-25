@@ -283,6 +283,44 @@ async fn a_hit_from_another_folder_is_dropped() {
     assert!(calls.iter().all(|c| c.ends_with(&a_id)), "{calls:?}");
 }
 
+/// #13415: the wider phrasing stays inside `a`'s own OKG: a draft with the
+/// asked title in `b`'s folder is never named, even when the index leaks it.
+#[tokio::test]
+async fn a_saved_draft_lookup_never_names_another_assistants_document() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, b, _) = two_homes(&tmp);
+    std::fs::write(b.okg_dir().join("notes/secret.md"), LANTERN).unwrap();
+    let (answer, calls) = leaky_daemon(&a, &b);
+    seam::bind(&a.okg_dir(), Backend::Custom(answer));
+
+    let question = "find my saved draft titled \"Noon Lantern\"";
+    let (titled, _) = before_model(&a, question).await;
+    assert_eq!(titled, None);
+    let (out, _) = after_model(&a, question, "I cannot open that.", &[]).await;
+    assert!(
+        out.contains("The title \"Noon Lantern\" was not found"),
+        "{out}"
+    );
+    assert!(!out.contains("secret.md"), "{out}");
+    assert!(!out.contains("/docs?file="), "{out}");
+    let a_id = OkgIndex::for_home(&a).index_id().to_string();
+    let calls = calls.lock().unwrap();
+    assert!(calls.iter().all(|c| c.ends_with(&a_id)), "{calls:?}");
+}
+
+/// #13415: a revise request keeps the model's answer with a modifier word
+/// too; the wider phrasing does not turn it into a lookup.
+#[tokio::test]
+async fn a_revise_request_for_a_saved_draft_is_no_lookup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = indexed_home(&tmp);
+    let question = "Revise my saved draft titled \"Dusk Orchard\" to be shorter.";
+    let revision = "The orchard went dark, and the ladders stood empty.";
+    let (out, _) = after_model(&home, question, revision, &[]).await;
+    assert!(out.contains(revision), "{out}");
+    assert!(!out.contains("was not found"), "{out}");
+}
+
 /// #13620 cross-assistant: an index registered under `a`'s id but rooted at
 /// the folder holding every home (a parent-folder index) is refused before
 /// any query, over a real socket.
