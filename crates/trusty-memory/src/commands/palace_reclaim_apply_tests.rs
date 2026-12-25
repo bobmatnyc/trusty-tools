@@ -809,6 +809,65 @@ fn a_split_head_exports_every_part_before_the_removal() {
     assert_eq!(only_entry(&report).0, EntryStatus::DrawerRemoved);
 }
 
+/// Put a drawer row that does not decode into the store of the palace at `dir`.
+fn add_undecodable_row(dir: &Path, id: uuid::Uuid) {
+    use crate::engine::store::kg_store::DRAWERS;
+    let db = redb::Database::create(dir.join("kg.redb")).expect("open store");
+    let wtx = db.begin_write().expect("begin");
+    {
+        let mut table = wtx.open_table(DRAWERS).expect("drawers");
+        table
+            .insert(id.into_bytes().as_slice(), [0xFFu8; 4].as_slice())
+            .expect("bad row");
+    }
+    wtx.commit().expect("commit");
+}
+
+/// Why (#14294): a drawer row that does not decode is still a memory, so its
+/// palace is not empty and must not go to the trash.
+/// What: an idle palace whose only row does not decode, and a palace that has
+/// such a row beside good ones. The dry run lists both as unreadable and
+/// neither as empty. An apply whose reviewed list names the first as empty,
+/// at its current size and mtime, leaves it in place.
+/// Test: itself.
+#[test]
+fn a_palace_with_undecodable_rows_is_unreadable_and_never_moved() {
+    let s = scene(0);
+    let dir = s.root.join("old-empty");
+    add_undecodable_row(&dir, uuid::Uuid::new_v4());
+    add_undecodable_row(&s.root.join("busy"), uuid::Uuid::new_v4());
+    let dry = scan(&s.root, s.now).expect("scan");
+    let listed_empty = dry
+        .items
+        .iter()
+        .any(|i| i.class == ReclaimClass::EmptyPalace);
+
+    let mut list = review(&s);
+    list.items = vec![ReclaimItem {
+        class: ReclaimClass::EmptyPalace,
+        palace: Some("old-empty".into()),
+        path: dir.clone(),
+        bytes: tree_bytes(&dir),
+        mtime_unix: mtime_unix(&dir),
+        drawer_id: None,
+        reason: "0 drawers".into(),
+    }];
+    let (report, _) = run(&s, &list, |_| Ok(()));
+    let report = report.expect("apply");
+    let moved = !dir.join("kg.redb").is_file();
+
+    assert_eq!(
+        (listed_empty, moved),
+        (false, false),
+        "(listed as empty, moved to trash)\n{}{}",
+        dry.render_text(),
+        report.render_text()
+    );
+    let unreadable: Vec<&str> = dry.unreadable.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(unreadable, ["busy", "old-empty"], "{}", dry.render_text());
+    assert_eq!(report.not_applied(), 1, "{}", report.render_text());
+}
+
 /// Why (#14285): a part that cannot be read cannot be exported, so removing
 /// the head would lose it.
 /// What: part 3 is absent in one scene and an undecodable row in the other.
@@ -816,22 +875,13 @@ fn a_split_head_exports_every_part_before_the_removal() {
 /// Test: itself.
 #[test]
 fn a_split_with_an_unreadable_part_removes_nothing() {
-    use crate::engine::store::kg_store::DRAWERS;
     for corrupt in [false, true] {
         let mut head = drawer("User: say hi\n\nAssistant: head text", &["turn"]);
         let mut tails = split_tails(&mut head, 3);
         let lost = tails.pop().expect("part 3");
         let s = scene_with(vec![head], tails);
         if corrupt {
-            let db = redb::Database::create(s.root.join("busy/kg.redb")).expect("open store");
-            let wtx = db.begin_write().expect("begin");
-            {
-                let mut table = wtx.open_table(DRAWERS).expect("drawers");
-                table
-                    .insert(lost.id.into_bytes().as_slice(), [0xFFu8; 4].as_slice())
-                    .expect("bad row");
-            }
-            wtx.commit().expect("commit");
+            add_undecodable_row(&s.root.join("busy"), lost.id);
         }
         let mut calls = 0;
         let mut remover = |_: &str, _: &str| -> Result<()> {
