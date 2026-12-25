@@ -15,7 +15,7 @@ permissions:
   contents: read
 concurrency:
   group: assistants-installer-selftest-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'edited' && github.event.action != 'ready_for_review' }}
 jobs:
   selftest:
     name: signed installer selftest
