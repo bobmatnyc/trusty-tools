@@ -6,7 +6,6 @@
 //! and the full HTTP-daemon path (gated on `axum-server`).
 //! Test: this file is the test suite.
 
-use super::format::compose_injection;
 use super::*;
 // Why (issue #226): `serde_json::json!` is only used by the daemon-based
 //      tests, which are themselves gated behind `axum-server`. Mirror the

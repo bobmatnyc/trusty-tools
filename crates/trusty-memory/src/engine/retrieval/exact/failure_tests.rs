@@ -199,6 +199,7 @@ fn settled(replaced: Result<ResolvedEdges, TextSearchReason>) -> ExactWindow {
         }],
         plain: vec![Default::default()],
         live: 1,
+        rooms_unread: false,
     };
     let common = common_literals(&question, &scan);
     let facts = HolderFacts {

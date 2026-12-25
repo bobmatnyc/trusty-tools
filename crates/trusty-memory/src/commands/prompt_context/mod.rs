@@ -90,7 +90,7 @@ pub(super) const CALL_TIMEOUT: Duration = Duration::from_millis(2500);
 /// is documented in the #2043 PR description.
 const STDIN_READ_DEADLINE: Duration = Duration::from_millis(300);
 
-/// Deadline for the fetch + compose phase of [`build_injection_body`]
+/// Deadline for the fetch + compose phase of [`build_body`]
 /// (issue #2043).
 ///
 /// Why: Claude Code's own hook ceiling is far lower than the `"timeout":
@@ -102,7 +102,7 @@ const STDIN_READ_DEADLINE: Duration = Duration::from_millis(300);
 /// 2× [`CALL_TIMEOUT`] before compose even started. This deadline is the
 /// hard backstop: if fetching + composing is not done in time, the hook
 /// fails open with whatever body it has (empty, if nothing finished).
-/// What: passed to [`tokio::time::timeout`] around `build_injection_body`
+/// What: passed to [`tokio::time::timeout`] around `build_body`
 /// in [`handle_prompt_context`].
 /// Test: `handle_prompt_context_fails_open_on_slow_daemon`.
 // See #9143: crate-visible so the rulings leg can bound itself against it.
@@ -423,27 +423,26 @@ fn exact_rows(drawers: &[filter::RecalledDrawer]) -> usize {
     drawers.iter().filter(|d| !d.exact.is_empty()).count()
 }
 
-/// Build the prompt-context injection body for a given stdin payload.
-///
-/// Why: factored out of [`handle_prompt_context`] so integration tests can
-/// drive the full enrichment pipeline against a real HTTP daemon without
-/// trampling the process' stdout. Production code wraps this with
-/// [`handle_prompt_context`] which prints the result and returns `Ok(())`.
-/// What: same flow as the original — resolve daemon → resolve palace →
-/// fetch global facts + recall + KG → compose injection → log. Returns
-/// the rendered body verbatim. Never panics; every failure path degrades
-/// to the legacy placeholder or an empty string.
-/// Test: `prompt_context_recalls_palace_drawers`,
-/// `prompt_context_empty_palace_falls_back_to_global`.
+/// [`build_body`] with the configured switch, for the daemon tests.
+#[cfg(all(test, feature = "server"))]
 pub(crate) async fn build_injection_body(trigger_payload: &str) -> String {
     build_body(trigger_payload, exact_lookup_configured()).await
 }
 
-/// [`build_injection_body`] with the switch of exact lookup given.
+/// Build the prompt-context injection body for a given stdin payload.
 ///
-/// What: `exact_on` decides only whether a failed search is said. What an
-/// answered search says is the daemon's decision, by the same switch.
-/// Test: `a_dead_daemon_is_said_in_one_line`.
+/// Why: factored out of [`handle_prompt_context`] so tests can drive the full
+/// enrichment pipeline against a real daemon without trampling the process'
+/// stdout. [`handle_prompt_context_with_payload`] prints the result.
+/// What: same flow as the original — resolve daemon → resolve palace →
+/// fetch global facts + recall + KG → compose injection → log. Returns
+/// the rendered body verbatim. Never panics; every failure path degrades
+/// to the legacy placeholder or an empty string. `exact_on` (#14232) decides
+/// only whether a failed search is said; what an answered search says is the
+/// daemon's decision, by the same switch.
+/// Test: `prompt_context_recalls_palace_drawers`,
+/// `prompt_context_empty_palace_falls_back_to_global`,
+/// `a_dead_daemon_is_said_in_one_line`.
 async fn build_body(trigger_payload: &str, exact_on: bool) -> String {
     let start = Instant::now();
     let user_prompt = parse_user_prompt(trigger_payload);
