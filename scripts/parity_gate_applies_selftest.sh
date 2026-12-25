@@ -64,16 +64,20 @@ for path in \
   crates/trusty-architect/src/il/mod.rs \
   crates/trusty-architect/README.md \
   python/trusty-architect/scripts/datg.py \
-  python/trusty-architect/scripts/datg_read.py \
+  python/trusty-architect/scripts/datg_store.py \
   python/trusty-architect/scripts/dashboard-db.py \
-  python/trusty-architect/scripts/ilio.py \
+  python/trusty-architect/scripts/dashboard_derive.py \
+  python/trusty-architect/scripts/a_new_module.py \
+  python/trusty-architect/scripts/sub/helper.py \
   "crates/trusty-architect/tests/é.json"; do
   change "$path"
   check "$path" YES 1 "$BASE" HEAD
 done
 for path in \
   docs/a.md \
-  python/trusty-architect/scripts/datg_ops.py \
+  python/trusty-architect/scripts/datg-hook.sh \
+  python/trusty-architect/scripts/notes.md \
+  python/trusty-architect/scripts/datg.py.bak \
   python/trusty-architect/tests/test_datg.py \
   crates/trusty-mpm/src/assets/architect/scripts/datg.py \
   crates/trusty-architect-extra/src/lib.rs; do
@@ -85,6 +89,10 @@ git checkout -q --detach "$BASE" || exit 1
 mkdir -p docs && git mv crates/trusty-architect/moved.rs docs/moved.rs &&
   git commit -qm rename || exit 1
 check "rename out of the crate" YES 1 "$BASE" HEAD
+
+git checkout -q --detach "$BASE" || exit 1
+git rm -q crates/trusty-architect/moved.rs && git commit -qm delete || exit 1
+check "delete from the crate" YES 1 "$BASE" HEAD
 
 check "empty range" YES 1 "$BASE" "$BASE"
 check "unreadable base ref" YES 1 no-such-ref HEAD

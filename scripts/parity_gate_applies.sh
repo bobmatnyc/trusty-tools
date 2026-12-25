@@ -32,7 +32,7 @@ files=$(git diff --name-only --no-renames --no-relative -z "$1...$2" -- | tr '\0
 }
 [ -n "$files" ] || { echo "YES: empty file list"; exit 1; }
 
-hit=$(printf '%s\n' "$files" | grep -E '^crates/trusty-architect/|^python/trusty-architect/(.*/)?(datg|datg_read|dashboard-db|ilio)\.py$')
+hit=$(printf '%s\n' "$files" | grep -E '^crates/trusty-architect/|^python/trusty-architect/scripts/.*\.py$')
 rc=$?
 [ "$rc" -le 1 ] || { echo "YES: file list not matched (grep exit $rc)"; exit 1; }
 
@@ -42,4 +42,4 @@ if [ -n "$hit" ]; then
   printf '%s\n' "$hit"
   exit 1
 fi
-echo "NO: none of $n changed files is in crates/trusty-architect or a ledger script (datg.py, datg_read.py, dashboard-db.py, ilio.py)"
+echo "NO: none of $n changed files is in crates/trusty-architect and none is a .py file under python/trusty-architect/scripts"

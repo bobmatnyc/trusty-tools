@@ -40,7 +40,9 @@ In this repository it is the ledger comparison (parity) gate of `trusty-architec
 It applies when the change since the merge base touches one of these:
 
 - `crates/trusty-architect/**`;
-- `datg.py`, `datg_read.py`, `dashboard-db.py` or `ilio.py` under `python/trusty-architect/`.
+- a `.py` file under `python/trusty-architect/scripts/`, subfolders included.
+
+The script copies under `crates/trusty-mpm/src/assets/architect/scripts/` are outside this trigger. The trigger counts for changes that start after `scripts/parity_gate_applies.sh` is on `main`.
 
 An unreadable or empty file list counts as yes. When the gate does not apply, the PR text says why.
 
