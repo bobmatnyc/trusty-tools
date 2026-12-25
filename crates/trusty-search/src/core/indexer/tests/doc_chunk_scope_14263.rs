@@ -22,11 +22,16 @@ use crate::core::store::path_match::matches_chunk_id;
 const DIM: usize = 32;
 
 /// One file per document chunker. Each chunk holds one unique `zq…` word.
+/// The last four headings look like a tailed id or a longer path's id.
 const DOCS: [(&str, &str); 4] = [
     (
         "docs/guide.md",
         "---\ntitle: zqfront guide\n---\n\n# Setup\n\nzqsetup body\n\n\
-         ## ChunkType::Function labels\n\nzqlabels body\n",
+         ## ChunkType::Function labels\n\nzqlabels body\n\n\
+         ### Duration::sub\n\nzqsub body\n\n\
+         ### x::dup\n\nzqdup body\n\n\
+         ### 4.2 testing::Test::SetUp\n\nzqtesting body\n\n\
+         ## 1.3 syn::Enum::parse\n\nzqsyn body\n",
     ),
     (
         "Cargo.toml",
@@ -105,6 +110,7 @@ async fn a_scoped_search_returns_named_document_chunks_on_a_migrated_index() {
     idx.set_chunk_ids_migrated();
     assert_eq!(idx.chunk_id_shapes(), ChunkIdShapes::NewOnly, "setup");
 
+    let mut missing = Vec::new();
     for (file, content) in DOCS {
         for (id, word) in named_chunks(file, content) {
             for path_prefix in [None, Some(file.to_string()), Some(abs(file))] {
@@ -120,11 +126,9 @@ async fn a_scoped_search_returns_named_document_chunks_on_a_migrated_index() {
                     })
                     .await
                     .expect("search");
-                assert!(
-                    hits.iter().any(|h| h.id == id),
-                    "{id} missing under {path_prefix:?}: {:?}",
-                    hits.iter().map(|h| &h.id).collect::<Vec<_>>()
-                );
+                if !hits.iter().any(|h| h.id == id) {
+                    missing.push(format!("search under {path_prefix:?}: {id}"));
+                }
             }
         }
 
@@ -136,8 +140,13 @@ async fn a_scoped_search_returns_named_document_chunks_on_a_migrated_index() {
             .map(|h| h.chunk_id)
             .collect();
         let own: BTreeSet<String> = chunk_ids(file, content).into_iter().collect();
-        assert_eq!(vector_ids, own, "vector lane scoped to {file}");
+        assert!(vector_ids.is_subset(&own), "{file}: {vector_ids:?}");
+        missing.extend(
+            own.difference(&vector_ids)
+                .map(|id| format!("vector lane under {file}: {id}")),
+        );
     }
+    assert!(missing.is_empty(), "{missing:#?}");
 }
 
 /// Every extension `chunk_document` handles today. The list is by hand: a new
@@ -213,6 +222,13 @@ fn near_misses() -> Vec<String> {
             "Cargo.toml::Function::f::5",
             "docs/guide.md::Constant::k::5",
             "Cargo.toml::Constant::data.json:1:1::dup::1::sub::2",
+            // Positional text before a tail, also under a path with no extension.
+            "docs/guide.md::Docstring::data.json:1:1::dup::1",
+            "docs/guide.md::Docstring::big.rs:1:250::sub::1",
+            "docs/guide.md::Docstring::LICENSE:1:1::dup::1",
+            // Also the id of a heading `src/auth.rs::Function::login`: ambiguous.
+            "docs/guide.md::Docstring::src/auth.rs::Function::login::5",
+            "docs/guide.md::Docstring::4.2 a.rs::Function::f::5",
             // Not a whole suffix.
             "Cargo.toml::Constant::k::5:9",
             "Cargo.toml::Constant::k::",
