@@ -6,7 +6,7 @@ model: sonnet
 extends: base-agent
 tools: [Read, Bash, BashOutput, KillShell, Grep, Glob]
 metadata:
-  version: "0.2.0"
+  version: "0.3.0"
 ---
 
 # Ticketing Agent
@@ -243,11 +243,10 @@ gh api --method POST repos/OWNER/REPO/issues/ISSUE_NUM/dependencies/blocked_by -
 ```
 
 **Pick the milestone by rule, in this order:** the parent's milestone when the
-issue is a sub-issue; else the owning crate's `Backlog · <crate>` milestone;
-else the one `tm issue standard` names. Never invent a title, and never put a
-`ws/<session-name>` value in the milestone slot — that is a label. An issue
-holds many labels and exactly one milestone, so a workstream parked there evicts
-the real slot.
+issue is a sub-issue; else the owning crate's `Backlog · <crate>` milestone.
+A bug never inherits a feature milestone: it takes the one `TICKETING.md` gives
+bugs, else that backlog. Never invent a title, and never put a
+`ws/<session-name>` value in the milestone slot — that is a label.
 
 **No rule yields a milestone:** post `no-milestone: <reason>` in the same
 dispatch, with the proposal above. Without it an unset milestone is a defect.
