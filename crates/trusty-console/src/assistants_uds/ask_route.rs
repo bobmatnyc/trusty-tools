@@ -33,7 +33,9 @@ use super::routes::{
     blocking, error, instances_or_500, list_handler, stopped_refusal, turns_handler,
     unknown_instance,
 };
-use super::write_guard::{PlanWriteGuard, require_plan_writer, require_same_origin};
+use super::write_guard::{
+    PlanWriteGuard, require_owner_access, require_plan_writer, require_same_origin,
+};
 use super::{AGENTS_APP_NAME, FilesSession, InstanceId, ReplyErrorKind, plans, socket_path_in};
 use crate::routes::origin_guard::WriteOrigins;
 use crate::server::AppState;
@@ -63,13 +65,15 @@ pub const MAX_ASK_BODY_BYTES: usize = 4 * MAX_QUESTION_BYTES;
 /// per listener, so a router served any other way (a plain `axum::serve` on a
 /// public address) would otherwise answer.
 /// What: the GETs (#12453 adds `handoffs`, #12865 `plans`) and the writes,
-/// with [`require_gated_listener`] as a route layer over all of them. The ask
+/// with [`require_gated_listener`] as a route layer over all of them. The
+/// `turns` and `handoffs` GETs also carry [`require_owner_access`] (#14320). The ask
 /// POST also carries [`require_same_origin`]; the #12865 plan writes (create,
 /// delete, pause, resume) carry [`require_plan_writer`] instead (#13133),
 /// built from `self_origins` and `owner_login`. The ask and the create carry a body
 /// limit.
 /// Test: `ungated_listener_cannot_reach_assistants` (`tests/assistants_ask.rs`),
-/// `plan_writer_tests::the_tailnet_owner_still_needs_an_origin_to_ask`.
+/// `plan_writer_tests::the_tailnet_owner_still_needs_an_origin_to_ask`,
+/// `config_access_tests::a_history_read_without_the_header_or_an_origin_is_refused`.
 pub(crate) fn router(
     self_origins: WriteOrigins,
     owner_login: Option<Arc<str>>,
@@ -80,13 +84,18 @@ pub(crate) fn router(
         owner_login,
     };
     let plan_write = || from_fn_with_state(plan_guard.clone(), require_plan_writer);
+    // #14320: the histories take the owner rule of the configuration reads.
+    let owner_read = || from_fn_with_state(plan_guard.clone(), require_owner_access);
     Router::new()
         .route("/api/console/assistants", get(list_handler))
-        .route("/api/console/assistants/{id}/turns", get(turns_handler))
+        .route(
+            "/api/console/assistants/{id}/turns",
+            get(turns_handler).route_layer(owner_read()),
+        )
         // #12453: read-only, behind the same gated-listener layer as `/turns`.
         .route(
             "/api/console/assistants/{id}/handoffs",
-            get(super::handoffs::handoffs_handler),
+            get(super::handoffs::handoffs_handler).route_layer(owner_read()),
         )
         .route(
             "/api/console/assistants/{id}/ask",

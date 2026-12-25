@@ -15,7 +15,7 @@ mod settings_ta;
 
 use axum::http::StatusCode;
 use serde_json::{Value, json};
-use settings_ta::{Case, SELF, call, refuse, respond, words};
+use settings_ta::{Case, PAGE, SELF, call, refuse, respond, words};
 
 const PROJECTS: &str = "/api/console/assistants/settings/projects";
 
@@ -46,7 +46,7 @@ async fn the_list_is_served_and_settings_is_never_an_instance() {
     hidden["hidden"] = json!(true);
     let list = json!({"projects": [project("prj_1", "r1"), hidden]});
     let case = Case::new(&["settings"], &respond(&list));
-    let (status, body) = call(case.state(), "GET", PROJECTS, None, None).await;
+    let (status, body) = call(case.state(), "GET", PROJECTS, None, Some(PAGE)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body, list);
     assert_eq!(case.calls(), vec![words(&["settings", "projects", "list"])]);
@@ -255,7 +255,7 @@ async fn a_failed_list_is_502_never_an_empty_list() {
         "printf '{}'\n",
     ] {
         let case = Case::new(&[], answer);
-        let (status, body) = call(case.state(), "GET", PROJECTS, None, None).await;
+        let (status, body) = call(case.state(), "GET", PROJECTS, None, Some(PAGE)).await;
         assert_eq!(status, StatusCode::BAD_GATEWAY, "{answer}: {body}");
         assert_eq!(body["kind"], "ta_failed", "{answer}");
         assert!(
