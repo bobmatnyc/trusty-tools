@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import shlex
 import signal
 import subprocess
@@ -32,10 +33,10 @@ from typing import Any, Callable
 
 from . import metrics
 from .gate import GRACE_S, Gate
-from .nodes import CHECKOUT_SCRIPT, PATCH_SCRIPT, TREE_SCRIPT, Node, NodeError, not_this_runs_tunnel
+from .nodes import CHECKOUT_SCRIPT, LINK_MODELS, PATCH_SCRIPT, TREE_SCRIPT, Node, NodeError, not_this_runs_tunnel
 from .rpc import RpcError, RpcPipe
 from .rundir import RunDir, dump_json, now_iso, pid_alive, remaining_s, write_atomic  # noqa: F401 - re-export
-from .signers import signer_state
+from .signers import processes, signer_state
 
 
 def _git(gate: Gate, *args: str, timeout: float = 600) -> bytes:
@@ -211,8 +212,10 @@ def end_without_agent(state: dict[str, Any], node: Node, by: str, remove: Callab
 
     Test: `tests.test_stop_paths.KillTest.test_after_a_kill_the_next_verb_ends_the_tunnel_and_removes_the_rest`.
     """
-    end_tunnel(state)
+    lost = end_tunnel(state)                    # why a tunnel may live on that no record names
     result, removed, left, detail = removal(lambda: (remove(), node.clear_link())[0], listing)
+    if lost and result == "clean":
+        result, detail = "unproven", lost
     record_cleanup(state, result, by, detail)
     at = now_iso()
     state["times"]["ended"] = state["times"].get("ended") or at
@@ -222,7 +225,7 @@ def end_without_agent(state: dict[str, Any], node: Node, by: str, remove: Callab
     return result, removed, left, detail
 
 
-def end_tunnel(state: dict[str, Any]) -> None:
+def end_tunnel(state: dict[str, Any]) -> str | None:
     """Why: with the agent gone, its recorded `tunnel_pid` may now be another process (#14140).
     What: SIGTERM the pid only when `ps` shows an ssh whose command forwards this run's
     `<evo_dir>/signer.sock`; otherwise leave it running and say why on stderr. A pid that exits before the
@@ -233,6 +236,14 @@ def end_tunnel(state: dict[str, Any]) -> None:
     `tests.test_live_fixes.UnreachableEvoTests.test_no_agent_stop_records_the_stop_when_the_tunnel_pid_exits_before_the_signal`,
     `tests.test_live_fixes.UnreachableEvoTests.test_teardown_removes_the_node_when_the_tunnel_pid_exits_before_the_signal`.
     """
+    if not state.get("tunnel_pid") and state.get("model") in LINK_MODELS:       # #14192: died before the save of it
+        own = re.compile(rf"(?:\S*/)?ssh .* (/\S*/tc-runs/{re.escape(state['run_id'])})/signer\.sock:")
+        try:
+            for pid, found in ((p, own.match(command)) for p, command in processes().items()):
+                if found:
+                    state.update(tunnel_pid=pid, evo_dir=found[1])
+        except NodeError as exc:
+            return str(exc)
     tunnel = state.get("tunnel_pid")
     if not pid_alive(tunnel):
         return

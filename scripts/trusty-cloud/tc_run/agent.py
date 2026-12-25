@@ -501,7 +501,7 @@ class Agent:
         """Run until a stop, holding the run directory's lock, which tells other verbs this agent lives."""
         lock = records.hold(self.rd, None)
         try:
-            return self._main()
+            return 0 if (self.rd.path / records.NO_START).exists() else self._main()
         finally:
             if lock is not None:
                 os.close(lock)

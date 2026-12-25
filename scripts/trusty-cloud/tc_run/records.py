@@ -18,11 +18,12 @@ import sys
 import time
 from typing import Any
 
-from . import metrics, ops
+from . import metrics, nodes, ops
 from .rundir import RunDir, pid_alive
 from .signers import signer_state
 
 FORMAT = 2
+NO_START = "no-start"       # #14192: a file, as `start` may still write run.json; the agent looks under its lock
 UNRECORDED = "the agent ended without recording the run's end; events may be missing"
 
 
@@ -49,11 +50,12 @@ def hold_if_agent_gone(rd: RunDir, state: dict[str, Any]) -> int | None:
     """The run directory's lock when the agent is proven gone, else `None`.
 
     A dead pid is proof. A live pid may be another process by now, so a free lock is proof too, but only for an agent
-    that takes the lock (`agent_lock`).
+    that takes the lock (`agent_lock`); an older one shows the run in its command.
     """
     if not pid_alive(state.get("agent_pid")):
         return hold(rd, 5.0)                    # another verb may be marking the run
-    return hold(rd) if state.get("agent_lock") else None
+    shown = "" if state.get("agent_lock") else nodes.ps("-o", "command=", "-p", str(state["agent_pid"])).stdout
+    return hold(rd) if state.get("agent_lock") or shown and rd.path.name not in shown else None
 
 
 def agent_gone(rd: RunDir, state: dict[str, Any]) -> bool:
@@ -61,7 +63,11 @@ def agent_gone(rd: RunDir, state: dict[str, Any]) -> bool:
     fd = hold_if_agent_gone(rd, state)
     if fd is None:
         return False
-    os.close(fd)
+    try:
+        if not rd.load().get("agent_pid"):      # read again under the lock: no agent has started
+            (rd.path / NO_START).touch()
+    finally:
+        os.close(fd)
     return True
 
 

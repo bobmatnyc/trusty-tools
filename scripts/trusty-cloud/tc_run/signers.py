@@ -42,7 +42,7 @@ def processes() -> dict[int, str]:
     """Each process of this host with its command. A list that is cut off proves nothing, so it is an error."""
     try:
         proc = nodes.ps("-ax", "-o", "pid=,command=")
-        rows = [row.strip().partition(" ") for row in proc.stdout.splitlines()]
+        rows = [row.strip().partition(" ") for row in proc.stdout.split("\n") if row]
         commands = {int(pid): command for pid, _, command in rows}
         if proc.returncode != 0 or not proc.stdout.endswith("\n") or os.getpid() not in commands:
             raise ValueError("ps gave no complete list")

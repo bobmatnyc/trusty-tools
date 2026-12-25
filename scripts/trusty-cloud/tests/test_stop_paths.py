@@ -220,7 +220,7 @@ class BootStopTest(NodeCase):
         self.assert_nothing_left()
 
 
-class KillTest(NodeCase):
+class RealAgentCase(NodeCase):
     """The real `tc-run start`, whose agent is another process."""
 
     def start(self, *extra):
@@ -234,6 +234,8 @@ class KillTest(NodeCase):
     def gone(self, pid):
         self.assertTrue(wait_until(lambda: not pid_alive(pid)), f"pid {pid} still lives")
 
+
+class KillTest(RealAgentCase):
     def test_start_returns_when_its_agent_ends_before_a_session(self):
         """A killed agent, or a stop from another shell, makes no session: `start` waited for one until `--wait-s`."""
         for how in ("SIGKILL", "tc-run stop"):
@@ -349,6 +351,159 @@ class KillTest(NodeCase):
         self.assertEqual((self.rd.path / "run.json").read_bytes(), record, "the agent wrote after the verb returned")
         self.assertIn("cleanup:clean", out)
         self.assert_nothing_left()
+
+
+class NotGoneTest(RealAgentCase):
+    """A verb says `clean` only for a run whose agent is gone, or can never start."""
+
+    ENDING = (("stop",), ("teardown",), ("cleanup",), ("cleanup", "--all"))
+
+    def ending(self, verb, run_id):
+        return [*verb, *([] if "--all" in verb else [run_id])]
+
+    def start_with(self, order):
+        """`tc-run start` in this process; `order(launch, rd)` runs where it would start the agent."""
+        real = subprocess.Popen
+
+        def popen(argv, **kw):
+            if "_agent" not in argv:
+                return real(argv, **kw)
+            return order(lambda: real(argv, **kw), RunDir(Path(argv[-1])))
+
+        with mock.patch.object(cli.subprocess, "Popen", popen):
+            return self.verb(*self.start_args("--wait-s", "60"))
+
+    def test_a_run_ended_before_its_agent_has_the_lock_never_starts(self):
+        for verb in self.ENDING:
+            with self.subTest(verb=verb):
+                shutil.rmtree(self.runs, True)
+                self.new_node()
+                said = []
+
+                def order(launch, rd):
+                    self.rd = rd
+                    said.append(self.verb(*self.ending(verb, rd.path.name)))
+                    return launch()
+
+                code, _, err = self.start_with(order)
+                self.assertIn(f"{verb[0]}:clean" if verb[0] != "stop" else "cleanup:clean", said[0][1], said)
+                self.assertEqual((said[0][0], code), (0, 1), err)
+                self.assertRegex(err, "start failed: a verb ended it first")
+                self.assertEqual(self.node_state()["dirs"], [])
+                self.assertNotIn("tunnel", (self.evo / "steps").read_text())
+                code, out, err = self.verb("teardown", self.rd.path.name)
+                self.assertEqual((code, "teardown:clean" in out), (0, True), out + err)
+                self.assert_nothing_left()
+
+    def test_an_agent_that_read_the_run_before_the_verb_does_not_start_it(self):
+        self.runs.mkdir()
+        _, self.rd, _ = cli.register(cli._parser().parse_args(self.start_args()))
+        agent = Agent(self.rd)
+        agent.log = lambda msg: None
+        self.assertEqual(self.verb("stop", self.rd.path.name)[0], 0)
+        thread = threading.Thread(target=agent.main, daemon=True)
+        thread.start()
+        self.addCleanup(self.end_agent, agent, thread)
+        thread.join(10)
+        self.assertFalse(thread.is_alive(), "it works on a run that a verb has ended")
+        self.assertFalse(agent.gate.procs)
+
+    def test_a_stop_at_the_moment_the_agent_takes_the_lock(self):
+        """Whoever has the lock first, a verb that says `clean` is right, and nothing starts later."""
+        for delay in (0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5):
+            with self.subTest(delay=delay):
+                shutil.rmtree(self.runs, True)
+                self.new_node()
+                said, agents = [], []
+
+                def order(launch, rd):
+                    self.rd = rd
+                    agents.append(launch())
+                    time.sleep(delay)
+                    said.append(self.verb("stop", rd.path.name))
+                    return agents[0]
+
+                self.start_with(order)
+                self.assertEqual((said[0][0], "cleanup:clean" in said[0][1]), (0, True), said)
+                self.assertEqual(agents[0].wait(WAIT_S), 0)
+                if (self.evo / "steps").exists():
+                    self.assert_nothing_left()
+
+    def test_no_verb_says_clean_while_a_hung_agent_lives(self):
+        """All four at once: each waits 30 s for the agent."""
+        cases = []
+        for verb in self.ENDING:
+            self.runs = self.tmp / f"runs-{len(cases)}"
+            os.environ["TC_RUNS_DIR"] = str(self.runs)
+            self.new_node()
+            self.start()
+            os.kill(self.state["agent_pid"], signal.SIGSTOP)
+            before = (self.rd.path / "run.json").read_bytes()
+            argv = [str(TC_RUN), *self.ending(verb, self.state["run_id"])]
+            proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            cases.append((verb, self.evo, self.runs, self.rd, self.state, before, proc))
+        for verb, self.evo, self.runs, self.rd, self.state, before, proc in cases:
+            with self.subTest(verb=verb):
+                out = proc.communicate(timeout=WAIT_S)[0]
+                after = (self.rd.path / "run.json").read_bytes()
+                os.kill(self.state["agent_pid"], signal.SIGCONT)
+                self.assertEqual(proc.returncode, 1, out)
+                self.assertNotIn(":clean", out)
+                self.assertRegex(out, "unproven: .*agent")
+                self.assertEqual(after, before, "a living agent writes run.json too")
+                os.environ.update(TC_RUNS_DIR=str(self.runs), FAKE_EVO=str(self.evo))
+                code, out, err = self.verb("teardown", self.state["run_id"])
+                self.assertEqual((code, "teardown:clean" in out), (0, True), out + err)
+                self.gone(self.state["agent_pid"])
+                self.assert_nothing_left()
+
+    def older(self, command):
+        """A run directory of tc-run before the lock: a pid, no `agent_lock`; the pid now shows `command`."""
+        self.runs.mkdir(exist_ok=True)
+        _, self.rd, state = cli.register(cli._parser().parse_args(self.start_args()))
+        name = command.format(run=self.rd.path)
+        proc = subprocess.Popen(["bash", "-c", 'exec -a "$0" sleep 600', name])
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        self.assertTrue(wait_until(lambda: subprocess.run(
+            ["ps", "-ww", "-o", "command=", "-p", str(proc.pid)], capture_output=True, text=True).stdout.startswith(name)))
+        state["agent_pid"] = proc.pid
+        self.rd.save(state)
+        return proc
+
+    def test_an_older_run_whose_pid_is_another_process_can_be_ended(self):
+        self.older("other-program --flag")
+        begun = time.monotonic()
+        code, out, err = self.verb("teardown", self.rd.path.name)
+        self.assertEqual((code, "teardown:clean" in out), (0, True), out + err)
+        self.assertLess(time.monotonic() - begun, 25, "it waited 30 s for a stranger")
+
+    def test_an_older_run_whose_agent_lives_is_not_clean(self):
+        self.older("python3 -I tc-run _agent {run}")
+        code, out, err = self.verb("cleanup", self.rd.path.name)
+        self.assertEqual((code, ":clean" in out), (1, False), out + err)
+
+    def test_a_tunnel_whose_pid_was_never_saved_is_ended(self):
+        """The agent died between the start of the tunnel and its save: neither the pid nor the folder is on record."""
+        for verb in self.ENDING:
+            with self.subTest(verb=verb):
+                shutil.rmtree(self.runs, True)
+                self.new_node()
+                self.start()
+                pid, run_id = self.state["agent_pid"], self.state["run_id"]
+                os.kill(pid, signal.SIGKILL)
+                self.gone(pid)
+                tunnel = self.state.pop("tunnel_pid")
+                self.rd.save({k: v for k, v in self.state.items() if k != "evo_dir"})
+                with mock.patch("tc_run.nodes.ps", side_effect=OSError("no ps")):
+                    code, out, err = self.verb(*self.ending(verb, run_id))
+                self.assertNotIn(":clean", out, err)
+                self.assertTrue(verb == ("stop",) or code == 1, out)
+                self.assertTrue(pid_alive(tunnel))
+                code, out, err = self.verb(*self.ending(("teardown",) if verb == ("stop",) else verb, run_id))
+                self.assertEqual((code, ":clean" in out), (0, True), out + err)
+                self.gone(tunnel)
+                self.assert_nothing_left()
 
 
 class LockHeldTest(StopCase):

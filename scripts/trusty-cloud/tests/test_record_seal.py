@@ -21,9 +21,9 @@ import time
 import unittest
 from unittest import mock
 
-from tc_run import cli, ctl, metrics
+from tc_run import cli, ctl, metrics, records
 from tc_run.rpc import RpcPipe
-from tc_run.rundir import pid_alive
+from tc_run.rundir import RunDir, pid_alive
 from tests.test_dead_agent import LONG, DeadAgentCase
 from tests.test_no_reply import WAIT_S, NoReplyCase
 
@@ -216,6 +216,49 @@ class LostEventTest(SealCase):
         self.assertIs(pipe.garbled, True)
 
 
+class SealArmTest(SealCase):
+    """Each reason that `seal` has, alone: the task has ended and no event is known to be lost."""
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch("tc_run.agent.FINISH_WAIT_S", 0.3)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.go_on = threading.Event()
+        self.addCleanup(self.go_on.set)
+
+    def ended_with(self, why):
+        self.end()
+        self.go_on.set()
+        self.assertEqual(self.state()["records"].get("why"), why)
+        self.assert_incomplete()
+
+    def test_a_line_that_was_not_json(self):
+        self.start(**SHORT)
+        self.agent.pipe.garbled = True
+        self.ended_with("not every line the node sent was read")
+
+    def test_an_event_that_is_still_being_recorded(self):
+        self.start(**SHORT)
+        apply, seen = self.agent.apply_event, threading.Event()
+
+        def slow(env):
+            seen.set()
+            self.go_on.wait(WAIT_S)
+            apply(env)
+
+        self.agent.apply_event = slow
+        with contextlib.suppress(OSError):
+            self.ask("send", text="x")
+        self.assertTrue(seen.wait(WAIT_S))
+        self.ended_with("a thread that records was still busy when the agent ended")
+
+    def test_a_worker_that_is_still_busy(self):
+        self.start(**SHORT)
+        self.agent.work(self.go_on.wait, WAIT_S)
+        self.ended_with("a thread that records was still busy when the agent ended")
+
+
 class DiskFullFromTest(SealCase):
     """The disk is full from the N-th write on, for each N until the run ends without reaching it."""
 
@@ -367,6 +410,19 @@ class VerbTest(DeadAgentCase):
         self.assertNotIn("incomplete", proc.stderr)
         self.assertEqual(path.read_bytes(), before)
 
+    def test_a_dead_agent_whose_lock_another_verb_holds_reads_open_and_nothing_is_written(self):
+        self.dead("first")
+        self.disk(full=False)
+        before = (self.run_dir() / "run.json").read_bytes()
+        lock = records.hold(RunDir(self.run_dir()), 5.0)
+        try:
+            proc = self.tc("status", self.run_id)
+            self.assertIn("records=open", proc.stdout)
+            self.assertEqual((self.run_dir() / "run.json").read_bytes(), before)
+        finally:
+            os.close(lock)
+        self.assertIn("records=incomplete", self.tc("status", self.run_id).stdout)
+
     def test_a_live_agent_whose_run_goes_on_reads_open(self):
         self.env["TC_RUN_LOCAL_SERVE"] = self.serve(**LONG)
         self.start()
@@ -376,7 +432,7 @@ class VerbTest(DeadAgentCase):
 def load_tests(loader, _tests, _pattern):
     """Only this file's own tests: the harness classes bring theirs along."""
     suite = unittest.TestSuite()
-    for case in (HealthyRunTest, LostEventTest, DiskFullFromTest, VerbTest):
+    for case in (HealthyRunTest, LostEventTest, SealArmTest, DiskFullFromTest, VerbTest):
         suite.addTests(case(name) for name in vars(case) if name.startswith("test_"))
     return suite
 

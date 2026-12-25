@@ -293,7 +293,8 @@ def cmd_start(args: argparse.Namespace) -> int:
             return 0
         if ended or cur.get("node_status") == "failed":
             print(run_id)
-            print(f"tc-run: start failed: {cur.get('node_error') or 'the agent ended; see agent.log'}", file=sys.stderr)
+            why = "a verb ended it first" if (rd.path / records.NO_START).exists() else "the agent ended; see agent.log"
+            print(f"tc-run: start failed: {cur.get('node_error') or why}", file=sys.stderr)
             return 1
     print(run_id)
     print(f"tc-run: no session after {args.wait_s:.0f}s; see {rd.agent_log}", file=sys.stderr)
@@ -383,7 +384,8 @@ def cmd_stop(args: argparse.Namespace) -> int:
         record = _ask(rd, "stop")["result"]
         for error in record.get("errors") or []:            # e.g. the agent could not save run.json
             print(f"tc-run: {error}", file=sys.stderr)
-    ended = _wait_agent_gone(rd)
+    if not _wait_agent_gone(rd, cut=True):
+        return 1
     state, _ = records.load(rd)
     if not state.get("stop"):
         if record:                                          # #14192: only the agent's answer has it
@@ -400,7 +402,7 @@ def cmd_stop(args: argparse.Namespace) -> int:
     record, left = state["stop"], (state.get("cleanup") or {}).get("detail")
     print(f"stopped:{record['by']} patch_saved:{json.dumps(bool(record.get('patch_saved')))} "
           f"cleanup:{record.get('cleanup')}" + (f": {left}" if left else ""))
-    return 0 if ended else 1
+    return 0
 
 
 def cmd_follow_up(args: argparse.Namespace) -> int:
@@ -445,12 +447,17 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
-def _wait_agent_gone(rd: RunDir) -> bool:
-    """Up to 30 s for an agent that is ending; whether it is gone."""
+def _wait_agent_gone(rd: RunDir, cut: bool = False) -> bool:
+    """Up to 30 s for an agent that is ending; whether it is gone. One that has not started never will.
+
+    When it lives on, the verb must not write run.json, as the agent does; `cut` ends its tunnel.
+    """
     limit = time.monotonic() + 30
     while not records.agent_gone(rd, rd.load()):
         if time.monotonic() >= limit:
-            print("tc-run: the run's agent has not ended after 30 s", file=sys.stderr)
+            print("unproven: the run's agent has not ended after 30 s and may start or keep things; try again")
+            if cut:
+                ops.end_tunnel(rd.load())
             return False
         time.sleep(0.2)
     return True
@@ -460,7 +467,8 @@ def cmd_teardown(args: argparse.Namespace) -> int:
     rd = _existing(args.run_id)
     if ctl.reachable(rd.ctl_sock):
         ctl.request(rd.ctl_sock, "shutdown")
-    _wait_agent_gone(rd)
+    if not _wait_agent_gone(rd, cut=True):
+        return 1
     state, _ = records.load(rd)
     msg = ops.teardown(state, rd, make_node(state, rd))
     rd.save(state)
@@ -468,7 +476,7 @@ def cmd_teardown(args: argparse.Namespace) -> int:
     return 0 if msg.startswith("clean") else 1
 
 
-def _end_live(rd: RunDir) -> None:
+def _end_live(rd: RunDir) -> bool:
     """#14192: a live run ends through its agent's one stop before a cleanup takes its containers away.
 
     A stop that fails is reported and the removal goes on: the containers must go in any case.
@@ -476,14 +484,15 @@ def _end_live(rd: RunDir) -> None:
     try:
         if ctl.reachable(rd.ctl_sock):
             _ask(rd, "stop")
-        _wait_agent_gone(rd)
     except (UsageError, OSError, ValueError) as exc:
         print(f"tc-run: {rd.path.name}: the agent did not stop: {exc}", file=sys.stderr)
+    return _wait_agent_gone(rd, cut=True)
 
 
 def cmd_cleanup(args: argparse.Namespace) -> int:
     """#14140: remove by the run label; prove it with a second listing; record it in each run it settles."""
     runs: list[RunDir] = []
+    gone = True                         # every agent
     if args.all:
         node = EvoNode({"run_id": "all", "node": "evo", "model": "mock"}, RunDir(Path("/nonexistent")))
         runs = [RunDir(p) for p in sorted(runs_root().glob("*")) if (p / "run.json").exists()]
@@ -494,10 +503,10 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
                 print(f"tc-run: {rd.path.name}: run.json not read: {exc}", file=sys.stderr)
                 continue
             if state.get("node") == "evo":
-                _end_live(rd)
-                ops.end_tunnel(state)
+                gone = _end_live(rd) and gone
+                gone = not ops.end_tunnel(state) and gone
         result, removed, left, detail = ops.cleanup(None, None, node, None)
-        if result == "clean":           # nothing of any run is left on the node, so every run not proven clean is settled
+        if result == "clean" and gone:           # nothing of any run is left on the node, so every run not proven clean is settled
             for rd in runs:
                 state, _ = records.load(rd)
                 if (state.get("cleanup") or {}).get("result") in ("unproven", "leftovers") and state.get("node") == "evo":
@@ -506,13 +515,16 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
     else:
         rd = RunDir.for_id(args.run_id)
         if rd.exists():
-            _end_live(rd)
+            gone = _end_live(rd)
             state, _ = records.load(rd)
-            result, removed, left, detail = ops.cleanup(state, rd, make_node(state, rd), args.run_id)
-            rd.save(state)
+            result, removed, left, detail = ops.cleanup(state if gone else None, rd, make_node(state, rd), args.run_id)
+            if gone:
+                rd.save(state)
         else:
             node = EvoNode({"run_id": args.run_id, "node": "evo", "model": "mock"}, RunDir(Path("/nonexistent")))
             result, removed, left, detail = ops.cleanup(None, None, node, args.run_id)
+    if not gone:
+        result, detail = "unproven", "an agent or its tunnel may still live"
     print(f"removed: {', '.join(removed) or 'none'}")
     print(f"left: {'unknown' if left is None else (', '.join(left) or 'none')}")
     print(f"cleanup:{result}" + (f": {detail}" if result == "unproven" else ""))
