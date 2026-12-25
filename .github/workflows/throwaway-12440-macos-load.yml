@@ -1,0 +1,131 @@
+# THROWAWAY, never merge. Evidence loop for #12440: does page_read's NotPainted fix (PR #14279) hold under
+# CPU load on a macOS runner? One plain pass and five loaded passes of the three real-Chromium test files.
+# Open the draft PR against fix/12440-page-read-paint: the main-only workflows and trusty-browser.yml then stay off.
+name: Throwaway 12440 macOS load
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  load-loop:
+    # Same runner, Python, node and Playwright install as the `extension` job in trusty-browser.yml.
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      # The branch head, not GitHub's merge commit, so the code under test is the fix head itself.
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: The tree is the fix head plus this workflow only
+        shell: bash
+        env:
+          FIX_HEAD: b16897f567e3cbc828c3473d5ab590083300d083
+        run: |
+          test "$(git rev-parse HEAD^)" = "$FIX_HEAD"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/throwaway-12440-macos-load.yml"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install playwright
+      - run: python -m playwright install chromium
+      - name: The tests' own lookup finds Chromium
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/lookup.mjs" <<'EOF'
+          const {chromium} = await import(process.argv[2]);
+          const binary = chromium();
+          if (!binary) { console.error("no Chromium"); process.exit(1); }
+          console.log(`node ${process.version}, ${binary}`);
+          EOF
+          node "$RUNNER_TEMP/lookup.mjs" "$PWD/crates/trusty-browser/tests/extension/lib/chromium.mjs"
+      - name: One plain pass, five loaded passes
+        shell: bash
+        timeout-minutes: 30
+        env:
+          # One line per test. Each must appear in every pass as a plain `ok`; a skipped, todo or absent test does not match.
+          TESTS: |-
+            a background tab's read returns the streamed content, not the fallback
+            a trusted click lands on a link and a button in a background tab
+            the agent's opened tab is grouped and its marks pass clicks through and stay out of screenshots
+        run: |
+          set -u
+          dir=crates/trusty-browser/tests/extension
+          cores=$(sysctl -n hw.logicalcpu)
+          burners=$((cores * 2))
+          pids=""
+          results=""
+          failed=0
+
+          stop_load() {
+            [ -n "$pids" ] || return 0
+            # shellcheck disable=SC2086 # a list of pids
+            kill -9 $pids 2>/dev/null || true
+            # shellcheck disable=SC2086
+            wait $pids 2>/dev/null || true
+            pids=""
+          }
+          trap stop_load EXIT
+          trap 'exit 130' INT TERM
+
+          # Each burner also ends itself after 10 minutes, so it cannot outlive a killed shell for long.
+          start_load() {
+            local i
+            for ((i = 0; i < burners; i++)); do
+              perl -e 'alarm 600; 1 while 1' &
+              pids="$pids $!"
+            done
+          }
+
+          # Prints "<live burners> <their total CPU seconds>".
+          sample_load() {
+            # shellcheck disable=SC2086
+            { ps -o time= -p "$(echo $pids | tr ' ' ',')" || true; } |
+              awk '{n = split($1, t, ":"); s = 0; for (i = 1; i <= n; i++) s = s * 60 + t[i]; sum += s} END {printf "%d %.2f\n", NR, sum}'
+          }
+
+          run_pass() {
+            local label=$1 loaded=$2 verdict=PASS load="load none" status=0 began wall before after name
+            local log="$RUNNER_TEMP/pass-$label.tap"
+            echo "::group::$label"
+            if [ "$loaded" = yes ]; then
+              start_load
+              sleep 3
+              before=$(sample_load)
+            fi
+            began=$SECONDS
+            node --test --test-concurrency=1 --test-reporter=tap "$dir/test_streamed_read.mjs" \
+              "$dir/test_background_click.mjs" "$dir/test_agent_marks.mjs" | tee "$log" || status=$?
+            wall=$((SECONDS - began))
+            if [ "$status" -ne 0 ]; then
+              verdict="FAIL(node exit $status)"
+            fi
+            while IFS= read -r name; do
+              if ! sed -n 's/^ok [0-9]* - //p' "$log" | grep -Fx -- "$name" >/dev/null; then
+                verdict="$verdict FAIL(no ok: $name)"
+              fi
+            done <<<"$TESTS"
+            if [ "$loaded" = yes ]; then
+              after=$(sample_load)
+              uptime
+              stop_load
+              # Active means every burner lived through the pass and together they took half the machine or more.
+              if ! load=$(echo "$before $after" | awk -v want="$burners" -v wall="$wall" -v cores="$cores" '{
+                share = wall > 0 ? 100 * ($4 - $2) / (wall * cores) : 0
+                printf "load %d/%d burners alive, %.0f%% of %d cores", $3, want, share, cores
+                exit !($1 == want && $3 == want && share >= 50)}'); then
+                verdict="$verdict FAIL(load not active)"
+              fi
+            fi
+            echo "::endgroup::"
+            case $verdict in *FAIL*) failed=1; verdict=${verdict#PASS } ;; esac
+            results="$results$label: $verdict; ${wall}s; $load"$'\n'
+            echo "RESULT $label: $verdict; ${wall}s; $load"
+          }
+
+          run_pass plain no
+          for n in 1 2 3 4 5; do run_pass "loaded-$n" yes; done
+          echo "== all passes"
+          printf '%s' "$results"
+          exit "$failed"
