@@ -2,7 +2,7 @@
 
 **Status:** approved by the owner on 2026-12-25 on [#14206](https://github.com/bobmatnyc/trusty-tools/issues/14206): exact lookup first, shown against today's search before it ships, and turned on only with the owner's word; the text index is measured and stays off (epic [#14205](https://github.com/bobmatnyc/trusty-tools/issues/14205), bug [#14232](https://github.com/bobmatnyc/trusty-tools/issues/14232))
 **Date:** 2026-12-24, revised after independent review
-**Target:** trusty-mpm 2.1.0
+**Target:** trusty-mpm 2.3.0 for bug #14232; 2.4.0 for epic #14205
 
 ## Page one: for the owner
 
@@ -35,7 +35,7 @@
 |---|---|---|---|
 | 1 | Which method fixes the bug? | A. Exact lookup. B. Text index. C. Both. | **A.** The text index is built and measured, but stays off. |
 | 2 | May the fix ship before the text index results? | A. Yes, once you see exact lookup against today's search. B. No, wait for all results. | **A.** The fix does not need the index. You see that comparison afterwards. |
-| 3 | When is exact lookup turned on? | A. In 2.1, if it passes the limits and you agree. B. Ship it off. | **A.** |
+| 3 | When is exact lookup turned on? | A. In the release that carries it, if it passes the limits and you agree. B. Ship it off. | **A.** |
 | 4 | When is the text index turned on? | A. Only if it clearly adds to exact lookup, and you say so. B. If it beats today's search. C. Never. | **A.** |
 | 5 | What if part of a search fails? | A. Answer, and say what is missing. B. Refuse to answer. | **A.** |
 | 6 | What do we test on? | A. Public text from this project. B. A copy of real memories. | **A.** Private memories stay out of the test. |
@@ -143,7 +143,7 @@ The first text hit therefore ties or beats the first vector hit. The 1%, the 10 
 | Warm-up | yes | yes |
 | trusty-mpm session and portfolio memory | yes, in the engine | **no**; they open the palace themselves |
 
-**Open gap:** the text index cannot reach the last row in 2.1. If it is ever turned on, move those callers to the daemon first. Exact lookup has no such gap.
+**Open gap:** the text index cannot reach the last row in the first release. If it is ever turned on, move those callers to the daemon first. Exact lookup has no such gap.
 
 For cross-palace recall, scans run on the blocking pool, at most 4 at a time. `found` is the sum over the palaces searched, with drawer ids counted once. A palace that was not searched makes the state `partial`.
 
