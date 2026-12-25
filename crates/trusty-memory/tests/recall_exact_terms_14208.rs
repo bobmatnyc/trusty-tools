@@ -74,6 +74,8 @@ fn fixture() -> &'static Fixture {
             let handle = palace::load_palace(&state, &corpus.docs)
                 .await
                 .expect("load the palace");
+            // #14232: exact lookup is off by default.
+            handle.set_exact_lookup(true);
             let state = palace::with_text_lane(state, &handle)
                 .await
                 .expect("index the palace's text");

@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 use trusty_common::embedder::Embedder;
 use trusty_memory::AppState;
+use trusty_memory::engine::palace::PalaceId;
 use uuid::Uuid;
 
 /// Smallest corpus the gate accepts (#9281 acceptance criterion 1).
@@ -732,6 +733,17 @@ async fn measure(state: &AppState, corpus: &Corpus, ids: &HashMap<String, Uuid>)
 /// Test: `recall_eval_holds_the_recorded_baseline`,
 /// `recall_eval_goes_red_with_demotion_or_retirement_off`.
 async fn run_real(corpus: &Corpus, fp: &Fingerprint, mech: Mechanisms, label: &str) -> Report {
+    run_real_with(corpus, fp, mech, label, false).await
+}
+
+/// [`run_real`] with exact lookup on or off (#14232).
+async fn run_real_with(
+    corpus: &Corpus,
+    fp: &Fingerprint,
+    mech: Mechanisms,
+    label: &str,
+    exact_lookup: bool,
+) -> Report {
     let tmp = tempfile::tempdir().expect("tempdir");
     let state = AppState::new(tmp.path().to_path_buf()).with_rulings_palaces(Vec::new());
     require_pinned_model(state.embedder().await, fp)
@@ -740,6 +752,11 @@ async fn run_real(corpus: &Corpus, fp: &Fingerprint, mech: Mechanisms, label: &s
     let ids = load_corpus(&state, &tmp, corpus, mech)
         .await
         .unwrap_or_else(|e| panic!("{label}: {e:#}"));
+    state
+        .registry
+        .open_palace(&state.data_root, &PalaceId::new(&corpus.palace))
+        .expect("open the corpus palace")
+        .set_exact_lookup(exact_lookup);
     let report = measure(&state, corpus, &ids).await;
     report.log(label);
     report
@@ -762,6 +779,17 @@ async fn recall_eval_holds_the_recorded_baseline() {
     let report = run_real(&corpus, &fp, Mechanisms::ON, "mechanisms on").await;
     let baseline = load_baseline(&testdata("baseline.json"))
         .unwrap_or_else(|e| panic!("{e:#}; measured {}", report.summary()));
+    verdict(&report, &baseline, &fp.model).unwrap_or_else(|e| panic!("{e:#}"));
+}
+
+/// Why (#14232): exact lookup must not cost an ordinary question its answer.
+/// What: the gate above with exact lookup on, against the same baseline.
+#[tokio::test]
+#[ignore = "loads the real all-MiniLM-L6-v2 model; pre-publish ignored-tests lane (#9281)"]
+async fn recall_eval_holds_the_recorded_baseline_with_exact_lookup_on() {
+    let (corpus, fp) = shipped();
+    let report = run_real_with(&corpus, &fp, Mechanisms::ON, "exact lookup on", true).await;
+    let baseline = load_baseline(&testdata("baseline.json")).unwrap_or_else(|e| panic!("{e:#}"));
     verdict(&report, &baseline, &fp.model).unwrap_or_else(|e| panic!("{e:#}"));
 }
 

@@ -233,6 +233,8 @@ pub struct PalaceHandle {
     pub(crate) last_accessed: Arc<AtomicU64>,
     /// #9881: recall accesses not yet written; see `access.rs`.
     pub(crate) accesses: Arc<super::access::AccessLog>,
+    /// #14232: whether recalls of this palace look up exact terms.
+    pub(super) exact_lookup: Arc<AtomicBool>,
     /// #9390 test seam: set by [`Self::fail_next_verify_record_for_test`].
     #[cfg(any(test, feature = "embedder-test-support"))]
     pub(crate) fail_next_verify_record: Arc<AtomicBool>,
@@ -322,6 +324,7 @@ impl PalaceHandle {
             write_mutex: Arc::new(tokio::sync::Mutex::new(())),
             commit_mutex: Arc::new(tokio::sync::Mutex::new(())),
             last_accessed: Arc::new(AtomicU64::new(now_epoch_secs())),
+            exact_lookup: super::exact::switch_from_env(),
             #[cfg(any(test, feature = "embedder-test-support"))]
             fail_next_verify_record: Arc::default(),
         }
@@ -635,6 +638,7 @@ impl PalaceHandle {
             commit_mutex: Arc::new(tokio::sync::Mutex::new(())),
             // #7087: an on-disk open is not an access — see the field doc.
             last_accessed: Arc::new(AtomicU64::new(NEVER_ACCESSED)),
+            exact_lookup: super::exact::switch_from_env(),
             #[cfg(any(test, feature = "embedder-test-support"))]
             fail_next_verify_record: Arc::default(),
         };

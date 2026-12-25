@@ -739,6 +739,15 @@ trusty_memory::engine::retrieval::AliasRepairReport::palace_id	field	NARROW	no c
 trusty_memory::engine::retrieval::AliasRepairReport::reembed_required	method	NARROW	no consumer outside the library	A4
 trusty_memory::engine::retrieval::AliasRepairReport::unnameable_keys	field	NARROW	no consumer outside the library	A4
 trusty_memory::engine::retrieval::CHUNK_MARKER_FILE	const	NARROW	crate-only by ruling 2026-10-14 (ADR-0066 narrow-first); its caller is the server-only chunk backfill ticker (#9735 PR 2)	A4
+trusty_memory::engine::retrieval::CheckedPalaces	struct	KEEP	#14232 stage 1 exact lookup; its callers (recall tools, trusty-mpm) move to it in stage 2	A4
+trusty_memory::engine::retrieval::CheckedPalaces::default	trait_method	KEEP	member of CheckedPalaces (Default impl)	A4
+trusty_memory::engine::retrieval::CheckedPalaces::failed	field	KEEP	member of CheckedPalaces	A4
+trusty_memory::engine::retrieval::CheckedPalaces::hits	field	KEEP	member of CheckedPalaces	A4
+trusty_memory::engine::retrieval::CheckedPalaces::text_search	field	KEEP	member of CheckedPalaces	A4
+trusty_memory::engine::retrieval::CheckedRecall	struct	KEEP	#14232 stage 1 exact lookup; its callers (recall tools, trusty-mpm) move to it in stage 2	A4
+trusty_memory::engine::retrieval::CheckedRecall::default	trait_method	KEEP	member of CheckedRecall (Default impl)	A4
+trusty_memory::engine::retrieval::CheckedRecall::hits	field	KEEP	member of CheckedRecall	A4
+trusty_memory::engine::retrieval::CheckedRecall::text_search	field	KEEP	member of CheckedRecall	A4
 trusty_memory::engine::retrieval::ChunkCheck	enum	KEEP	tests/chunked_embed_9275.rs	A4
 trusty_memory::engine::retrieval::ChunkCheck::Ran	variant	KEEP	member of ChunkCheck	A4
 trusty_memory::engine::retrieval::ChunkCheck::Unavailable	variant	KEEP	member of ChunkCheck	A4
@@ -781,6 +790,7 @@ trusty_memory::engine::retrieval::CrossPalaceResult	struct	NARROW	no consumer ou
 trusty_memory::engine::retrieval::CrossPalaceResult::palace_id	field	NARROW	no consumer outside the library	A4
 trusty_memory::engine::retrieval::CrossPalaceResult::result	field	NARROW	no consumer outside the library	A4
 trusty_memory::engine::retrieval::DEFAULT_RELEVANCE_FLOOR	const	NARROW	no consumer outside the library	A4
+trusty_memory::engine::retrieval::EXACT_LOOKUP_ENV	const	KEEP	#14232 stage 1 exact lookup; its callers (recall tools, trusty-mpm) move to it in stage 2	A4
 trusty_memory::engine::retrieval::EmbedHealth	struct	KEEP	PalaceHandle::embed_health return type; tests/chunked_embed_9275.rs	A4
 trusty_memory::engine::retrieval::EmbedHealth::alias_audit	field	NARROW	no consumer outside the library	A4
 trusty_memory::engine::retrieval::EmbedHealth::chunk_check	field	KEEP	tests/chunked_embed_9275.rs	A4
@@ -793,6 +803,9 @@ trusty_memory::engine::retrieval::EmbedHealth::palace_id	field	NARROW	no consume
 trusty_memory::engine::retrieval::EmbedHealth::recorded_failures	field	NARROW	no consumer outside the library	A4
 trusty_memory::engine::retrieval::EmbedHealth::short_chunk_ids	field	KEEP	tests/chunked_embed_9275.rs	A4
 trusty_memory::engine::retrieval::EmbedHealth::vector_count	field	NARROW	no consumer outside the library	A4
+trusty_memory::engine::retrieval::ExactMatch	struct	KEEP	RecallHit::exact_match field type (#14232)	A4
+trusty_memory::engine::retrieval::ExactMatch::literal	field	KEEP	member of ExactMatch	A4
+trusty_memory::engine::retrieval::ExactMatch::matched_in	field	KEEP	member of ExactMatch	A4
 trusty_memory::engine::retrieval::FACT_KEY_MAX_LEN	const	NARROW	no consumer outside the library	A4
 trusty_memory::engine::retrieval::FloorOutcome	struct	NARROW	no consumer outside the library	A4
 trusty_memory::engine::retrieval::FloorOutcome::kept	field	NARROW	no consumer outside the library	A4
@@ -807,7 +820,19 @@ trusty_memory::engine::retrieval::L0Identity	struct	NARROW	removed: no caller an
 trusty_memory::engine::retrieval::L0Identity::content	field	NARROW	removed: no caller anywhere	A4
 trusty_memory::engine::retrieval::L1Essential	struct	NARROW	removed: no caller anywhere	A4
 trusty_memory::engine::retrieval::L1Essential::drawers	field	NARROW	removed: no caller anywhere	A4
+trusty_memory::engine::retrieval::LiteralCount	struct	KEEP	TextSearchReport::exact field type (#14232)	A4
+trusty_memory::engine::retrieval::LiteralCount::common	field	KEEP	member of LiteralCount	A4
+trusty_memory::engine::retrieval::LiteralCount::default	trait_method	KEEP	member of LiteralCount (Default impl)	A4
+trusty_memory::engine::retrieval::LiteralCount::found	field	KEEP	member of LiteralCount	A4
+trusty_memory::engine::retrieval::LiteralCount::literal	field	KEEP	member of LiteralCount	A4
+trusty_memory::engine::retrieval::LiteralCount::plain	field	KEEP	member of LiteralCount	A4
+trusty_memory::engine::retrieval::LiteralCount::shown	field	KEEP	member of LiteralCount	A4
+trusty_memory::engine::retrieval::LiteralCount::superseded	field	KEEP	member of LiteralCount	A4
 trusty_memory::engine::retrieval::MARKER_RESCAN_AFTER	const	NARROW	crate-only by ruling 2026-10-14 (ADR-0066 narrow-first); its caller is the server-only chunk backfill ticker (#9735 PR 2)	A4
+trusty_memory::engine::retrieval::MatchedIn	enum	KEEP	ExactMatch::matched_in field type (#14232)	A4
+trusty_memory::engine::retrieval::MatchedIn::Content	variant	KEEP	member of MatchedIn	A4
+trusty_memory::engine::retrieval::MatchedIn::FactKey	variant	KEEP	member of MatchedIn	A4
+trusty_memory::engine::retrieval::MatchedIn::Tag	variant	KEEP	member of MatchedIn	A4
 trusty_memory::engine::retrieval::PalaceHandle	struct	KEEP	trusty-mpm src/core/sm/memory.rs, src/daemon/manager/memory.rs; tests/	A4
 trusty_memory::engine::retrieval::PalaceHandle::add_drawer	method	KEEP	tests/recall_degraded_lane.rs, tests/verify_embedded_warmup_9275.rs	A4
 trusty_memory::engine::retrieval::PalaceHandle::backfill_missing_vectors	method	KEEP	tests/chunked_embed_9275.rs	A4
@@ -819,6 +844,7 @@ trusty_memory::engine::retrieval::PalaceHandle::decay_config	field	NARROW	no con
 trusty_memory::engine::retrieval::PalaceHandle::drawer_load_degraded	field	NARROW	no consumer outside the library	A4
 trusty_memory::engine::retrieval::PalaceHandle::drawers	field	KEEP	tests/memory_palace.rs, tests/task_mcp.rs	A4
 trusty_memory::engine::retrieval::PalaceHandle::embed_health	method	KEEP	tests/chunked_embed_9275.rs	A4
+trusty_memory::engine::retrieval::PalaceHandle::exact_lookup_enabled	method	KEEP	tests/recall_exact_terms_14208.rs, tests/recall_eval.rs; the switch of #14232	A4
 trusty_memory::engine::retrieval::PalaceHandle::flush	method	KEEP	tests/memory_palace.rs	A4
 trusty_memory::engine::retrieval::PalaceHandle::forget	method	KEEP	tests/chunked_embed_9275.rs	A4
 trusty_memory::engine::retrieval::PalaceHandle::forget_for_maintenance	method	NARROW	no consumer outside the library	A4
@@ -845,6 +871,7 @@ trusty_memory::engine::retrieval::PalaceHandle::remember	method	KEEP	tests/http_
 trusty_memory::engine::retrieval::PalaceHandle::remember_with_options	method	KEEP	tests/chunked_embed_9275.rs, tests/memory_palace.rs	A4
 trusty_memory::engine::retrieval::PalaceHandle::remember_with_options_within	method	NARROW	no consumer outside the library	A4
 trusty_memory::engine::retrieval::PalaceHandle::repair_aliases	method	NARROW	no consumer outside the library	A4
+trusty_memory::engine::retrieval::PalaceHandle::set_exact_lookup	method	KEEP	tests/recall_exact_terms_14208.rs, tests/recall_eval.rs; the switch of #14232	A4
 trusty_memory::engine::retrieval::PalaceHandle::snapshot	method	KEEP	tests/palace_backup_9282.rs	A4
 trusty_memory::engine::retrieval::PalaceHandle::touch	method	NARROW	no consumer outside the library	A4
 trusty_memory::engine::retrieval::PalaceHandle::vector_store	field	KEEP	tests/chunked_embed_9275.rs, tests/hnsw_abandoned_health_9487.rs	A4
@@ -852,6 +879,24 @@ trusty_memory::engine::retrieval::PalaceHandle::with_decay_config	method	NARROW	
 trusty_memory::engine::retrieval::PalaceHandle::with_recall_log	method	NARROW	no consumer outside the library; unit tests only, #[cfg(test)]	A4
 trusty_memory::engine::retrieval::PalaceHandle::without_idle_touch	method	NARROW	no consumer outside the library	A4
 trusty_memory::engine::retrieval::PalaceHandle::write_mutex	field	NARROW	no consumer outside the library	A4
+trusty_memory::engine::retrieval::PalaceTextSearch	struct	KEEP	TextSearchReport::palaces field type (#14232)	A4
+trusty_memory::engine::retrieval::PalaceTextSearch::palace	field	KEEP	member of PalaceTextSearch	A4
+trusty_memory::engine::retrieval::PalaceTextSearch::reasons	field	KEEP	member of PalaceTextSearch	A4
+trusty_memory::engine::retrieval::PalaceTextSearch::state	field	KEEP	member of PalaceTextSearch	A4
+trusty_memory::engine::retrieval::RecallHit	struct	KEEP	CheckedRecall::hits field type (#14232)	A4
+trusty_memory::engine::retrieval::RecallHit::exact_match	field	KEEP	member of RecallHit	A4
+trusty_memory::engine::retrieval::RecallHit::result	field	KEEP	member of RecallHit	A4
+trusty_memory::engine::retrieval::RecallRequest	struct	KEEP	#14232 stage 1 exact lookup; its callers (recall tools, trusty-mpm) move to it in stage 2	A4
+trusty_memory::engine::retrieval::RecallRequest::deep	field	KEEP	member of RecallRequest	A4
+trusty_memory::engine::retrieval::RecallRequest::exact	field	KEEP	member of RecallRequest	A4
+trusty_memory::engine::retrieval::RecallRequest::in_room	method	KEEP	member of RecallRequest	A4
+trusty_memory::engine::retrieval::RecallRequest::in_wing	method	KEEP	member of RecallRequest	A4
+trusty_memory::engine::retrieval::RecallRequest::include_superseded	field	KEEP	member of RecallRequest	A4
+trusty_memory::engine::retrieval::RecallRequest::literals	field	KEEP	member of RecallRequest	A4
+trusty_memory::engine::retrieval::RecallRequest::min_score	field	KEEP	member of RecallRequest	A4
+trusty_memory::engine::retrieval::RecallRequest::new	method	KEEP	member of RecallRequest	A4
+trusty_memory::engine::retrieval::RecallRequest::query	field	KEEP	member of RecallRequest	A4
+trusty_memory::engine::retrieval::RecallRequest::top_k	field	KEEP	member of RecallRequest	A4
 trusty_memory::engine::retrieval::RecallResult	struct	KEEP	trusty-mpm src/core/sm/memory.rs, src/daemon/manager/memory.rs	A4
 trusty_memory::engine::retrieval::RecallResult::drawer	field	KEEP	trusty-mpm src/core/sm/memory.rs, src/core/sm/agent/mod.rs	A4
 trusty_memory::engine::retrieval::RecallResult::layer	field	KEEP	tests/recall_short_id_tokens.rs	A4
@@ -915,6 +960,47 @@ trusty_memory::engine::retrieval::SliceStop::QueueEmpty	variant	NARROW	crate-onl
 trusty_memory::engine::retrieval::SliceStop::ReadOnly	variant	NARROW	crate-only by ruling 2026-10-14 (ADR-0066 narrow-first); its caller is the server-only chunk backfill ticker (#9735 PR 2)	A4
 trusty_memory::engine::retrieval::SliceStop::StoreError	variant	NARROW	crate-only by ruling 2026-10-14 (ADR-0066 narrow-first); its caller is the server-only chunk backfill ticker (#9735 PR 2)	A4
 trusty_memory::engine::retrieval::TIER_C_DEFAULT_TTL_HOURS	const	NARROW	no consumer outside the library	A4
+trusty_memory::engine::retrieval::TextIndexReport	struct	KEEP	TextSearchReport::index field type (#14232)	A4
+trusty_memory::engine::retrieval::TextIndexReport::default	trait_method	KEEP	member of TextIndexReport (Default impl)	A4
+trusty_memory::engine::retrieval::TextIndexReport::missing	field	KEEP	member of TextIndexReport	A4
+trusty_memory::engine::retrieval::TextIndexReport::state	field	KEEP	member of TextIndexReport	A4
+trusty_memory::engine::retrieval::TextIndexState	enum	KEEP	TextIndexReport::state field type (#14232)	A4
+trusty_memory::engine::retrieval::TextIndexState::Behind	variant	KEEP	member of TextIndexState	A4
+trusty_memory::engine::retrieval::TextIndexState::Building	variant	KEEP	member of TextIndexState	A4
+trusty_memory::engine::retrieval::TextIndexState::Failed	variant	KEEP	member of TextIndexState	A4
+trusty_memory::engine::retrieval::TextIndexState::Off	variant	KEEP	member of TextIndexState	A4
+trusty_memory::engine::retrieval::TextIndexState::Ready	variant	KEEP	member of TextIndexState	A4
+trusty_memory::engine::retrieval::TextIndexState::default	trait_method	KEEP	member of TextIndexState (Default impl)	A4
+trusty_memory::engine::retrieval::TextSearchReason	enum	KEEP	TextSearchReport::reasons field type (#14232)	A4
+trusty_memory::engine::retrieval::TextSearchReason::DrawersUnreadable	variant	KEEP	member of TextSearchReason	A4
+trusty_memory::engine::retrieval::TextSearchReason::IndexIncomplete	variant	KEEP	member of TextSearchReason	A4
+trusty_memory::engine::retrieval::TextSearchReason::LiteralSkipped	variant	KEEP	member of TextSearchReason	A4
+trusty_memory::engine::retrieval::TextSearchReason::PalaceNotSearched	variant	KEEP	member of TextSearchReason	A4
+trusty_memory::engine::retrieval::TextSearchReason::ScanFailed	variant	KEEP	member of TextSearchReason	A4
+trusty_memory::engine::retrieval::TextSearchReason::ScanTimedOut	variant	KEEP	member of TextSearchReason	A4
+trusty_memory::engine::retrieval::TextSearchReason::ScopeUnresolved	variant	KEEP	member of TextSearchReason	A4
+trusty_memory::engine::retrieval::TextSearchReason::SimilarityLookupFailed	variant	KEEP	member of TextSearchReason	A4
+trusty_memory::engine::retrieval::TextSearchReason::SupersessionLookupFailed	variant	KEEP	member of TextSearchReason	A4
+trusty_memory::engine::retrieval::TextSearchReason::SupersessionLookupTimedOut	variant	KEEP	member of TextSearchReason	A4
+trusty_memory::engine::retrieval::TextSearchReason::VectorWarmingUp	variant	KEEP	member of TextSearchReason	A4
+trusty_memory::engine::retrieval::TextSearchReport	struct	KEEP	#14232 stage 1 exact lookup; its callers (recall tools, trusty-mpm) move to it in stage 2	A4
+trusty_memory::engine::retrieval::TextSearchReport::add_reason	method	KEEP	member of TextSearchReport	A4
+trusty_memory::engine::retrieval::TextSearchReport::count_shown	method	KEEP	member of TextSearchReport	A4
+trusty_memory::engine::retrieval::TextSearchReport::default	trait_method	KEEP	member of TextSearchReport (Default impl)	A4
+trusty_memory::engine::retrieval::TextSearchReport::exact	field	KEEP	member of TextSearchReport	A4
+trusty_memory::engine::retrieval::TextSearchReport::index	field	KEEP	member of TextSearchReport	A4
+trusty_memory::engine::retrieval::TextSearchReport::merged	method	KEEP	member of TextSearchReport	A4
+trusty_memory::engine::retrieval::TextSearchReport::note	field	KEEP	member of TextSearchReport	A4
+trusty_memory::engine::retrieval::TextSearchReport::palaces	field	KEEP	member of TextSearchReport	A4
+trusty_memory::engine::retrieval::TextSearchReport::reasons	field	KEEP	member of TextSearchReport	A4
+trusty_memory::engine::retrieval::TextSearchReport::set_index	method	KEEP	member of TextSearchReport	A4
+trusty_memory::engine::retrieval::TextSearchReport::skipped	field	KEEP	member of TextSearchReport	A4
+trusty_memory::engine::retrieval::TextSearchReport::state	field	KEEP	member of TextSearchReport	A4
+trusty_memory::engine::retrieval::TextSearchState	enum	KEEP	TextSearchReport::state field type (#14232)	A4
+trusty_memory::engine::retrieval::TextSearchState::Failed	variant	KEEP	member of TextSearchState	A4
+trusty_memory::engine::retrieval::TextSearchState::Ok	variant	KEEP	member of TextSearchState	A4
+trusty_memory::engine::retrieval::TextSearchState::Partial	variant	KEEP	member of TextSearchState	A4
+trusty_memory::engine::retrieval::TextSearchState::default	trait_method	KEEP	member of TextSearchState (Default impl)	A4
 trusty_memory::engine::retrieval::TierCAdmission	enum	NARROW	no consumer outside the library	A4
 trusty_memory::engine::retrieval::TierCAdmission::Admitted	variant	NARROW	no consumer outside the library	A4
 trusty_memory::engine::retrieval::TierCAdmission::Admitted::expires_at	field	NARROW	no consumer outside the library	A4
@@ -957,6 +1043,7 @@ trusty_memory::engine::retrieval::admit_tier_c	fn	NARROW	no consumer outside the
 trusty_memory::engine::retrieval::apply_relevance_floor	fn	NARROW	no consumer outside the library	A4
 trusty_memory::engine::retrieval::dedup_extend	fn	NARROW	no consumer outside the library	A4
 trusty_memory::engine::retrieval::embed_chunks	fn	KEEP	tests/chunked_embed_9275.rs	A4
+trusty_memory::engine::retrieval::exact_literals	fn	KEEP	#14232 stage 1 exact lookup; its callers (recall tools, trusty-mpm) move to it in stage 2	A4
 trusty_memory::engine::retrieval::expand_query	fn	NARROW	no consumer outside the library	A4
 trusty_memory::engine::retrieval::list_drawers_in_wing	fn	NARROW	no consumer outside the library	A4
 trusty_memory::engine::retrieval::next_refill_window	fn	NARROW	no consumer outside the library	A4
@@ -971,6 +1058,8 @@ trusty_memory::engine::retrieval::recall_deep_with_default_embedder	fn	KEEP	trus
 trusty_memory::engine::retrieval::recall_in_room	fn	NARROW	no consumer outside the library; unit tests only, #[cfg(test)]	A4
 trusty_memory::engine::retrieval::recall_scoped	fn	NARROW	no consumer outside the library	A4
 trusty_memory::engine::retrieval::recall_with_default_embedder	fn	KEEP	trusty-mpm src/core/sm/memory.rs, src/daemon/manager/memory.rs; tests/	A4
+trusty_memory::engine::retrieval::recall_with_report	fn	KEEP	#14232 stage 1 exact lookup; its callers (recall tools, trusty-mpm) move to it in stage 2	A4
+trusty_memory::engine::retrieval::recall_with_report_across_palaces	fn	KEEP	#14232 stage 1 exact lookup; its callers (recall tools, trusty-mpm) move to it in stage 2	A4
 trusty_memory::engine::retrieval::rescore_l1_by_similarity	fn	NARROW	no consumer outside the library	A4
 trusty_memory::engine::retrieval::retrieve_l0_l1	fn	NARROW	no consumer outside the library; unit tests only, #[cfg(test)]	A4
 trusty_memory::engine::retrieval::retrieve_l0_l1_scoped	fn	NARROW	no consumer outside the library	A4
