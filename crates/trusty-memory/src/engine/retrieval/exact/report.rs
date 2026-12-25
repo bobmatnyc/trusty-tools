@@ -150,6 +150,9 @@ pub struct TextSearchReport {
     pub note: String,
     #[serde(skip)]
     pub(super) searched: Searched,
+    /// Literals that a ruling of another store holds; the note names them.
+    #[serde(skip)]
+    pub(super) in_rulings: Vec<String>,
 }
 
 impl TextSearchReport {
@@ -187,6 +190,37 @@ impl TextSearchReport {
         let shown: HashSet<Uuid> = shown.into_iter().collect();
         for count in &mut self.exact {
             count.shown = count.ids.found.intersection(&shown).count();
+        }
+        self.write_note();
+    }
+
+    /// Whether a surface prints `note`: the question has a literal, or the
+    /// state is not `Ok`.
+    /// Test: `the_note_is_shown_for_a_literal_or_a_bad_state`.
+    pub fn has_something_to_say(&self) -> bool {
+        !self.exact.is_empty() || self.state != TextSearchState::Ok
+    }
+
+    /// Say that a ruling of another store holds `literal`. The counts are of
+    /// the searched store and stay.
+    /// Test: `a_ruling_of_another_store_is_named_apart`.
+    #[cfg_attr(not(feature = "server"), allow(dead_code))]
+    pub(crate) fn name_ruling(&mut self, literal: &str) {
+        if !self.in_rulings.iter().any(|l| l == literal) {
+            self.in_rulings.push(literal.to_string());
+        }
+        self.write_note();
+    }
+
+    /// Count the holder `id` as replaced.
+    /// Test: `a_holder_the_surface_knows_as_replaced_is_not_placed`.
+    #[cfg_attr(not(feature = "server"), allow(dead_code))]
+    pub(super) fn mark_superseded(&mut self, id: Uuid) {
+        for count in &mut self.exact {
+            if count.ids.found.remove(&id) {
+                count.ids.superseded.insert(id);
+                count.settle();
+            }
         }
         self.write_note();
     }

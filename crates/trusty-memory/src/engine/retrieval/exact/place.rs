@@ -38,6 +38,8 @@ pub(crate) struct ExactMatches {
     pub(super) literal_only: bool,
     /// Whether replaced holders may be returned, after the live ones.
     pub(super) include_replaced: bool,
+    /// Per replaced holder, the drawer that replaced it.
+    pub(super) replacements: HashMap<Uuid, Uuid>,
 }
 
 impl ExactMatches {
@@ -58,9 +60,24 @@ impl ExactMatches {
     /// Test: `place_tests`.
     pub(crate) fn place(
         &self,
+        ranked: Vec<RecallResult>,
+        min_score: Option<f32>,
+        top_k: usize,
+    ) -> Vec<RecallResult> {
+        self.place_beside(ranked, min_score, top_k, &[])
+    }
+
+    /// [`Self::place`], where the hits `kept` have a place of their own.
+    ///
+    /// Why: section 3.2 of the design: a guaranteed match does not push out a
+    /// lifted ruling, except that one match for each literal always stays.
+    /// Test: `a_lifted_ruling_yields_only_to_the_first_match_of_a_literal`.
+    pub(crate) fn place_beside(
+        &self,
         mut ranked: Vec<RecallResult>,
         min_score: Option<f32>,
         top_k: usize,
+        kept: &[Uuid],
     ) -> Vec<RecallResult> {
         // Before the floor: a guaranteed holder below it keeps its own score.
         let scores: HashMap<Uuid, f32> = ranked.iter().map(|r| (r.drawer.id, r.score)).collect();
@@ -75,9 +92,9 @@ impl ExactMatches {
             .collect();
         live.sort_by(|a, b| rank_order(&a.0, &b.0));
         if self.literal_only {
-            self.exact_first(&live, ranked, &scores, top_k)
+            self.exact_first(&live, ranked, &scores, top_k, kept)
         } else {
-            self.exact_kept(&live, ranked, top_k)
+            self.exact_kept(&live, ranked, top_k, kept)
         }
     }
 
@@ -104,6 +121,7 @@ impl ExactMatches {
             }
             all.literal_only |= set.literal_only;
             all.include_replaced |= set.include_replaced;
+            all.replacements.extend(set.replacements);
             for holder in set.holders {
                 let id = holder.result.drawer.id;
                 match at.get(&id).copied() {
@@ -165,14 +183,20 @@ impl ExactMatches {
         ranked: Vec<RecallResult>,
         scores: &HashMap<Uuid, f32>,
         top_k: usize,
+        kept: &[Uuid],
     ) -> Vec<RecallResult> {
+        let (lifted, ranked): (Vec<_>, Vec<_>) = ranked
+            .into_iter()
+            .partition(|r| kept.contains(&r.drawer.id));
         let mut out: Vec<RecallResult> = self
             .one_each(live, top_k, |_| false)
             .into_iter()
             .map(|(r, _)| r.clone())
             .collect();
+        // The lifted hits keep their places against a literal's second match.
+        let most = top_k.saturating_sub(lifted.len()).max(out.len());
         for (r, _) in live {
-            if out.len() >= top_k {
+            if out.len() >= most {
                 break;
             }
             if !contains(&out, r.drawer.id) {
@@ -186,7 +210,7 @@ impl ExactMatches {
             after.extend(replaced.map(|h| rescored(&h.result, scores)));
             after.sort_by(rank_order);
         }
-        for r in after.into_iter().chain(ranked) {
+        for r in lifted.into_iter().chain(after).chain(ranked) {
             if out.len() >= top_k {
                 break;
             }
@@ -202,6 +226,7 @@ impl ExactMatches {
         live: &[(RecallResult, &ScoredHolder)],
         mut ranked: Vec<RecallResult>,
         top_k: usize,
+        kept: &[Uuid],
     ) -> Vec<RecallResult> {
         ranked.truncate(top_k);
         let listed: HashSet<Uuid> = ranked.iter().map(|r| r.drawer.id).collect();
@@ -209,7 +234,10 @@ impl ExactMatches {
         let present = |l: usize| live.iter().any(|(_, h)| in_list(h) && holds(h, l));
         let places = top_k.div_ceil(2).max(self.literals.len()).min(top_k);
         let mut added = self.one_each(live, places, present);
-        // The rest of the held places go to rare literals, best first.
+        // The rest of the held places go to rare literals, best first, and
+        // leave the places of the lifted hits alone.
+        let lifted = ranked.iter().filter(|r| kept.contains(&r.drawer.id));
+        let places = places.min(top_k.saturating_sub(lifted.count()));
         let rare = |h: &ScoredHolder| h.matched.iter().any(|(l, _)| !self.is_common(*l));
         let mut exact = live.iter().filter(|(_, h)| rare(h) && in_list(h)).count() + added.len();
         for entry in live.iter().filter(|(_, h)| rare(h) && !in_list(h)) {
@@ -224,7 +252,7 @@ impl ExactMatches {
         let mut added: Vec<RecallResult> = added.into_iter().map(|(r, _)| r.clone()).collect();
         added.sort_by(rank_order);
         while ranked.len() + added.len() > top_k {
-            let Some(at) = self.weakest(&ranked, live) else {
+            let Some(at) = self.weakest(&ranked, live, kept) else {
                 break;
             };
             ranked.remove(at);
@@ -234,12 +262,14 @@ impl ExactMatches {
         ranked
     }
 
-    /// The row to give up: the last one that is no live holder, else the last
-    /// holder whose literals all have another row in the list.
+    /// The row to give up: the last one that is neither a live holder nor in
+    /// `kept`, else the last holder whose literals all have another row in the
+    /// list, else the last one in `kept`.
     fn weakest(
         &self,
         ranked: &[RecallResult],
         live: &[(RecallResult, &ScoredHolder)],
+        kept: &[Uuid],
     ) -> Option<usize> {
         let holder = |r: &RecallResult| {
             let id = r.drawer.id;
@@ -247,10 +277,12 @@ impl ExactMatches {
                 .find(|(l, _)| l.drawer.id == id)
                 .map(|(_, h)| *h)
         };
-        if let Some(at) = ranked.iter().rposition(|r| holder(r).is_none()) {
+        let is_kept = |r: &RecallResult| kept.contains(&r.drawer.id);
+        let ordinary = |r: &RecallResult| holder(r).is_none() && !is_kept(r);
+        if let Some(at) = ranked.iter().rposition(ordinary) {
             return Some(at);
         }
-        ranked.iter().enumerate().rposition(|(at, r)| {
+        let spare = ranked.iter().enumerate().rposition(|(at, r)| {
             holder(r).is_some_and(|h| {
                 h.matched.iter().all(|(literal, _)| {
                     ranked.iter().enumerate().any(|(other, o)| {
@@ -258,6 +290,11 @@ impl ExactMatches {
                     })
                 })
             })
+        });
+        spare.or_else(|| {
+            ranked
+                .iter()
+                .rposition(|r| is_kept(r) && holder(r).is_none())
         })
     }
 

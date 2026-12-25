@@ -7,11 +7,15 @@
 //! Test: `the_note_says_what_was_found`,
 //! `nothing_found_is_said_only_when_everything_was_checked`.
 
+use serde_json::Value;
+
 use super::report::TextSearchReason::LiteralSkipped;
 use super::report::{LiteralCount, Searched, TextSearchReport, TextSearchState};
 
 const NOT_FINISHED: &str = "The search for exact matches did not finish.";
 const NOT_SURE: &str = "No match found, but some memories could not be checked.";
+/// Skipped literals the note names; it counts the rest.
+const MOST_NAMED: usize = 3;
 const UNCHECKED: &str = "Some memories could not be checked.";
 
 impl TextSearchReport {
@@ -36,8 +40,18 @@ impl TextSearchReport {
                 }
             }
         }
+        if !self.in_rulings.is_empty() {
+            let named = self.in_rulings.join(", ");
+            lines.push(format!("A ruling in another store holds {named}."));
+        }
         if !self.skipped.is_empty() {
-            lines.push(format!("Not looked up: {}.", self.skipped.join(", ")));
+            // A pasted log can hold hundreds; `skipped` has them all.
+            let named = &self.skipped[..self.skipped.len().min(MOST_NAMED)];
+            let more = match self.skipped.len() - named.len() {
+                0 => String::new(),
+                n => format!(" and {n} more"),
+            };
+            lines.push(format!("Not looked up: {}{more}.", named.join(", ")));
         }
         self.note = lines.join(" ");
     }
@@ -75,12 +89,39 @@ impl TextSearchReport {
 /// "3 shown of 3 that hold #5290.", when any live drawer holds it.
 fn found_line(count: &LiteralCount) -> Option<String> {
     let found = count.found.filter(|n| *n > 0)?;
-    let literal = &count.literal;
+    Some(shown_line(&count.literal, count.shown, found))
+}
+
+fn shown_line(literal: &str, shown: usize, found: usize) -> String {
     let verb = if found == 1 { "holds" } else { "hold" };
-    Some(format!(
-        "{} shown of {found} that {verb} {literal}.",
-        count.shown
-    ))
+    format!("{shown} shown of {found} that {verb} {literal}.")
+}
+
+/// Lower `shown` in a `text_search` field that is JSON already.
+///
+/// Why: the size cap drops rows after the answer is built, and `shown` and
+/// `note` must follow it.
+/// What: `shown` gives the count of a literal; the sentence of that literal in
+/// `note` is written again.
+/// Test: `a_later_cut_rewrites_the_count_and_the_note`.
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
+pub(crate) fn recount_shown(text_search: &mut Value, shown: impl Fn(&str) -> usize) {
+    let mut note = text_search["note"].as_str().unwrap_or_default().to_string();
+    let exact = text_search.get_mut("exact").and_then(Value::as_array_mut);
+    for count in exact.into_iter().flatten() {
+        let Some(literal) = count["literal"].as_str().map(str::to_string) else {
+            continue;
+        };
+        let (before, now) = (count["shown"].as_u64().unwrap_or(0), shown(&literal));
+        if let Some(found) = count["found"].as_u64() {
+            let old = shown_line(&literal, before as usize, found as usize);
+            note = note.replacen(&old, &shown_line(&literal, now, found as usize), 1);
+        }
+        count["shown"] = now.into();
+    }
+    if let Some(field) = text_search.get_mut("note") {
+        *field = note.into();
+    }
 }
 
 #[cfg(test)]

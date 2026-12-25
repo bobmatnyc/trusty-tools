@@ -25,7 +25,7 @@ use crate::engine::retrieval::layers::rank_order;
 use crate::engine::retrieval::types::{CrossPalaceRecall, CrossPalaceResult, RecallResult};
 
 /// Palaces recalled at the same time, so at most this many scans run.
-const PALACES_AT_ONCE: usize = 4;
+pub(super) const PALACES_AT_ONCE: usize = 4;
 
 /// The hits of several palaces and what the text search behind them checked.
 #[derive(Debug, Clone, Default)]

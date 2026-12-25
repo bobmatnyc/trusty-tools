@@ -32,6 +32,7 @@ fn matches(holders: Vec<ScoredHolder>, common: &[bool], literal_only: bool) -> E
         literals: common.iter().map(|c| (String::new(), *c)).collect(),
         literal_only,
         include_replaced: false,
+        ..ExactMatches::default()
     }
 }
 
@@ -142,4 +143,22 @@ fn palaces_share_one_set_of_places() {
     assert_eq!(all.holders.len(), 2);
     assert!(!all.holders[0].replaced, "the live copy stands");
     assert!(all.literals[0].1);
+}
+
+/// Section 3.2: a lifted ruling stays against a second match of a literal,
+/// and gives way to the first one only when there is no other place.
+#[test]
+fn a_lifted_ruling_yields_only_to_the_first_match_of_a_literal() {
+    let place = |m: &ExactMatches, ranked, top_k, kept: &[u128]| -> Vec<u128> {
+        let kept: Vec<Uuid> = kept.iter().map(|id| Uuid::from_u128(*id)).collect();
+        let placed = m.place_beside(ranked, None, top_k, &kept);
+        placed.iter().map(|r| r.drawer.id.as_u128()).collect()
+    };
+    let many: Vec<_> = (11..20).map(|id| holder(id, 0.3, &[0])).collect();
+    let m = matches(many, &[false], true);
+    assert_eq!(place(&m, ordinary(5), 5, &[3]), [11, 12, 13, 14, 3]);
+
+    let m = matches(vec![holder(11, 0.3, &[0])], &[false], false);
+    assert_eq!(place(&m, ordinary(3), 3, &[3]), [1, 3, 11]);
+    assert_eq!(place(&m, ordinary(2), 2, &[1, 2]), [1, 11]);
 }

@@ -222,6 +222,8 @@ pub(super) async fn window(
         deep: request.deep,
         replaced,
         budgets,
+        #[cfg(feature = "server")]
+        pooled: None,
     };
     let found = look_up(&lookup, embedder).await?;
     Ok(Window {

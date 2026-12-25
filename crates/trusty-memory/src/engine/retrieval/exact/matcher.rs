@@ -68,6 +68,25 @@ impl Matcher {
     }
 }
 
+/// The byte range of the first exact match of `literal`, as an answer names
+/// it, in `text`.
+///
+/// Why: a preview of a long memory is cut around the match.
+/// What: `#5290` also finds `PR 5290`. `None` when `text` does not hold it.
+/// Test: `a_match_is_located_in_any_written_form`.
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
+pub(crate) fn locate(text: &str, literal: &str) -> Option<std::ops::Range<usize>> {
+    let supplied = [literal.to_string()];
+    let question = super::question::Question::with_supplied("", &supplied);
+    let literal = question.literals.first()?;
+    let at = text
+        .char_indices()
+        .map(|(at, _)| at)
+        .find(|at| match_at(literal, text, *at) == Match::Exact)?;
+    let len = end_of_needle(&text[at..], &literal.needle)?;
+    Some(at..at + len)
+}
+
 /// How `text` holds `literal` at byte `at`.
 fn match_at(literal: &Literal, text: &str, at: usize) -> Match {
     let Some(end) = end_of_needle(&text[at..], &literal.needle).map(|len| at + len) else {
@@ -124,5 +143,22 @@ fn name_stands_alone(kind: NameKind, before: &str, after: &str) -> bool {
         None => true,
         Some('.') if kind == NameKind::Version => !next.next().is_some_and(char::is_numeric),
         Some(c) => !joins(c),
+    }
+}
+
+#[cfg(test)]
+mod locate_tests {
+    use super::locate;
+
+    #[test]
+    fn a_match_is_located_in_any_written_form() {
+        for (text, literal, want) in [
+            ("see 5290 ms, then PR 5290", "#5290", Some(21..25)),
+            ("\u{e9}t\u{e9} closes #5290", "#5290", Some(14..18)),
+            ("since 1.1.3 it works", "v1.1.3", Some(6..11)),
+            ("the PalaceHandleRef type", "PalaceHandle", None),
+        ] {
+            assert_eq!(locate(text, literal), want, "{text}");
+        }
     }
 }

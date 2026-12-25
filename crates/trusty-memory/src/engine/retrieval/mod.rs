@@ -126,6 +126,11 @@ pub use exact::{
     recall_with_report_across_palaces,
 };
 #[cfg(feature = "server")]
+pub(crate) use exact::{
+    ExactContext, ExactPalaces, SurfaceQuery, locate, recall_window, recall_window_cold,
+    recall_window_pooled, recall_windows_across, recount_shown,
+};
+#[cfg(feature = "server")]
 pub(crate) use superseded_edges::resolved_edges;
 
 // #4906: vector-coverage health and the repair backfill. `RetryPolicy` is

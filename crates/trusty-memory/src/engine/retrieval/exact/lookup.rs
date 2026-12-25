@@ -8,6 +8,8 @@
 //! Test: `recall_tests`, `failure_tests`.
 
 use std::collections::{HashMap, HashSet};
+#[cfg(feature = "server")]
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -78,6 +80,39 @@ pub(super) struct Lookup<'a> {
     pub(super) deep: bool,
     pub(super) replaced: Replaced,
     pub(super) budgets: Budgets,
+    /// Score on the blocking pool, holding this handle (#12757).
+    #[cfg(feature = "server")]
+    pub(super) pooled: Option<Arc<PalaceHandle>>,
+}
+
+impl Lookup<'_> {
+    fn question(&self) -> Question {
+        match self.literals {
+            Some(supplied) => Question::with_supplied(self.query, supplied),
+            None => Question::parse(self.query),
+        }
+    }
+
+    async fn scan(&self, question: &Question) -> Result<Scan, TextSearchReason> {
+        if question.literals.is_empty() {
+            return Ok(Scan::default());
+        }
+        run_scan(
+            self.handle,
+            self.scope,
+            &question.literals,
+            self.budgets.scan,
+        )
+        .await
+    }
+
+    fn score_on(&self) -> ScoreOn {
+        #[cfg(feature = "server")]
+        if let Some(handle) = &self.pooled {
+            return ScoreOn::BlockingPool(Arc::clone(handle));
+        }
+        ScoreOn::Caller
+    }
 }
 
 /// The ranked window of a recall, with what exact lookup knows about it.
@@ -106,18 +141,12 @@ pub(super) struct HolderFacts {
 /// vector search is an error, as in a recall without exact lookup.
 /// Test: `recall_tests`, `failure_tests`.
 pub(super) async fn look_up(l: &Lookup<'_>, embedder: &dyn Embedder) -> Result<ExactWindow> {
-    let question = match l.literals {
-        Some(supplied) => Question::with_supplied(l.query, supplied),
-        None => Question::parse(l.query),
-    };
+    let question = l.question();
     let expanded = expand_query(l.query);
-    let scan = async {
-        if question.literals.is_empty() {
-            return Ok(Scan::default());
-        }
-        run_scan(l.handle, l.scope, &question.literals, l.budgets.scan).await
-    };
-    let (scan, vector) = tokio::join!(scan, embed_query(l.handle, embedder, &expanded));
+    let (scan, vector) = tokio::join!(
+        l.scan(&question),
+        embed_query(l.handle, embedder, &expanded)
+    );
     let vector = vector?;
     let layer = if l.deep { 3 } else { 2 };
     let lane = match &vector {
@@ -125,10 +154,43 @@ pub(super) async fn look_up(l: &Lookup<'_>, embedder: &dyn Embedder) -> Result<E
         // As the lanes do: no hit is asked for, so nothing is searched.
         Some(_) if l.top_k == 0 => Vec::new(),
         Some(v) if l.deep => l3_by_vector(l.handle, v, &expanded, l.scope, l.top_k).await?,
-        Some(v) => l2_by_vector(l.handle, ScoreOn::Caller, v, &expanded, l.scope, l.top_k).await?,
+        Some(v) => l2_by_vector(l.handle, l.score_on(), v, &expanded, l.scope, l.top_k).await?,
     };
     let ranked = merge_lane(l.handle, l.scope, lane);
+    let known = Similarity::Of(vector.as_deref());
+    Ok(finish(l, layer, &question, scan, known, ranked).await)
+}
 
+/// What the holders' similarity can be read from.
+#[derive(Clone, Copy)]
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
+pub(super) enum Similarity<'a> {
+    /// The question's vector; `None` when there is none, which is a failure.
+    Of(Option<&'a [f32]>),
+    /// The embedder is still warming up: every similarity is 0 (section 3.3).
+    WarmingUp,
+}
+
+/// [`look_up`] while the embedder warms up, around hits ranked without it.
+///
+/// What: the state is `Partial`, because the vector search did not run.
+/// Test: `a_warming_recall_finds_the_holder_and_is_partial`.
+#[cfg(feature = "server")]
+pub(super) async fn look_up_cold(l: &Lookup<'_>, ranked: Vec<RecallResult>) -> ExactWindow {
+    let question = l.question();
+    let scan = l.scan(&question).await;
+    finish(l, 2, &question, scan, Similarity::WarmingUp, ranked).await
+}
+
+/// Join the scan and the ranked hits: counts, scores and the report.
+async fn finish(
+    l: &Lookup<'_>,
+    layer: u8,
+    question: &Question,
+    scan: Result<Scan, TextSearchReason>,
+    known: Similarity<'_>,
+    ranked: Vec<RecallResult>,
+) -> ExactWindow {
     let mut report = TextSearchReport {
         skipped: question.skipped.clone(),
         searched: match l.scope {
@@ -141,6 +203,9 @@ pub(super) async fn look_up(l: &Lookup<'_>, embedder: &dyn Embedder) -> Result<E
     if l.handle.drawer_load_degraded {
         report.add_reason(TextSearchReason::DrawersUnreadable);
     }
+    if matches!(known, Similarity::WarmingUp) {
+        report.add_reason(TextSearchReason::VectorWarmingUp);
+    }
     if !question.skipped.is_empty() {
         report.add_reason(TextSearchReason::LiteralSkipped);
     }
@@ -150,21 +215,21 @@ pub(super) async fn look_up(l: &Lookup<'_>, embedder: &dyn Embedder) -> Result<E
             // Unknown, so no count is a zero.
             report.exact = question.literals.iter().map(uncounted).collect();
             report.add_reason(reason);
-            return Ok(ExactWindow {
+            return ExactWindow {
                 ranked,
                 matches: ExactMatches::default(),
                 report,
-            });
+            };
         }
     };
     if scan.rooms_unread {
         report.add_reason(TextSearchReason::RoomsUnreadable);
     }
-    let common = common_literals(&question, &scan);
-    let facts = holder_facts(l, vector.as_deref(), &scan, &common, &ranked).await;
-    Ok(settle(
-        l.replaced, layer, &question, scan, &common, facts, ranked, report,
-    ))
+    let common = common_literals(question, &scan);
+    let facts = holder_facts(l, known, &scan, &common, &ranked).await;
+    settle(
+        l.replaced, layer, question, scan, &common, facts, ranked, report,
+    )
 }
 
 /// Section 4.4: which literals too many drawers in scope hold.
@@ -194,7 +259,7 @@ fn is_rare(holder: &Holder, common: &[bool]) -> bool {
 /// them takes a place.
 async fn holder_facts(
     l: &Lookup<'_>,
-    vector: Option<&[f32]>,
+    known: Similarity<'_>,
     scan: &Scan,
     common: &[bool],
     ranked: &[RecallResult],
@@ -213,10 +278,11 @@ async fn holder_facts(
         .map(|h| h.drawer.id)
         .collect();
     let similarity = async {
-        match vector {
-            Some(v) => l.handle.vector_store.similarities(v, &scored).await,
-            None if scored.is_empty() => Ok(HashMap::new()),
-            None => Err(anyhow::anyhow!("the question has no vector")),
+        match known {
+            Similarity::WarmingUp => Ok(HashMap::new()),
+            Similarity::Of(Some(v)) => l.handle.vector_store.similarities(v, &scored).await,
+            Similarity::Of(None) if scored.is_empty() => Ok(HashMap::new()),
+            Similarity::Of(None) => Err(anyhow::anyhow!("the question has no vector")),
         }
     };
     let ids: Vec<Uuid> = scan.holders.iter().map(|h| h.drawer.id).collect();
@@ -289,9 +355,13 @@ pub(super) fn settle(
     }
     let lane: HashMap<Uuid, f32> = ranked.iter().map(|r| (r.drawer.id, r.score)).collect();
     let mut holders = Vec::with_capacity(scan.holders.len());
+    let mut replacements = HashMap::new();
     for holder in scan.holders {
         let id = holder.drawer.id;
-        let replaced = holder.drawer.retired_by().is_some() || edges.edges.contains_key(&id);
+        let edge = || edges.edges.get(&id).copied();
+        let replacement = holder.drawer.retired_by().or_else(edge);
+        let replaced = replacement.is_some();
+        replacements.extend(replacement.map(|new| (id, new)));
         for (literal, _) in &holder.matched {
             let ids = &mut counts[*literal].ids;
             if replaced {
@@ -346,6 +416,7 @@ pub(super) fn settle(
                 .collect(),
             literal_only: question.literal_only,
             include_replaced: policy == Replaced::Include,
+            replacements,
         },
         report,
     }

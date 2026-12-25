@@ -179,3 +179,48 @@ fn a_failed_palace_leaves_the_sum_partial() {
     assert_eq!(sum.state, TextSearchState::Failed);
     assert_eq!(sum.exact[0].found, None);
 }
+
+#[test]
+fn the_note_is_shown_for_a_literal_or_a_bad_state() {
+    assert!(!TextSearchReport::default().has_something_to_say());
+    assert!(report(count(&[], &[], &[])).has_something_to_say());
+    let mut bad = TextSearchReport::default();
+    bad.add_reason(TextSearchReason::DrawersUnreadable);
+    assert!(bad.has_something_to_say());
+}
+
+#[test]
+fn a_ruling_of_another_store_is_named_apart() {
+    let mut r = report(count(&[], &[], &[]));
+    r.name_ruling("#5290");
+    r.name_ruling("#5290");
+    assert_eq!(r.exact[0].found, Some(0));
+    assert_eq!(
+        r.note,
+        "No memory in this store holds #5290. A ruling in another store holds #5290."
+    );
+}
+
+#[test]
+fn a_long_list_of_skipped_literals_is_counted_in_the_note() {
+    let mut r = TextSearchReport {
+        skipped: (1..=12).map(|n| format!("#{n}00")).collect(),
+        ..TextSearchReport::default()
+    };
+    r.write_note();
+    assert_eq!(r.note, "Not looked up: #100, #200, #300 and 9 more.");
+}
+
+#[test]
+fn a_later_cut_rewrites_the_count_and_the_note() {
+    let found = ids(3);
+    let mut r = report(count(&found, &[], &[]));
+    r.count_shown(found.iter().copied());
+    let mut field = serde_json::to_value(&r).expect("json");
+    super::recount_shown(&mut field, |literal| {
+        assert_eq!(literal, "#5290");
+        1
+    });
+    assert_eq!(field["exact"][0]["shown"], json!(1));
+    assert_eq!(field["note"], json!("1 shown of 3 that hold #5290."));
+}
