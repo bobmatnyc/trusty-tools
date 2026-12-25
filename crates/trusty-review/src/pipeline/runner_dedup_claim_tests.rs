@@ -12,7 +12,8 @@
 //! `dry_run_never_claims_over_another_holder`,
 //! `dry_run_abort_keeps_a_completed_record`, `failed_post_releases_its_claim`,
 //! `connect_failure_releases_its_claim`,
-//! `live_run_on_a_completed_head_is_still_skipped`.
+//! `live_run_on_a_completed_head_is_still_skipped`,
+//! `a_skipped_run_reports_unknown`.
 
 use super::optional_context_off::{BODY, FakePrSource, HEAD_SHA, billing_diff, hermetic_config};
 use super::*;
@@ -289,5 +290,201 @@ async fn live_run_on_a_completed_head_is_still_skipped() {
     assert_eq!(
         live.error.as_deref(),
         Some("skipped: duplicate of a completed review")
+    );
+}
+
+// ── A skipped run reports UNKNOWN ───────────────────────────────────────────
+
+/// The webhook drain's pipeline with the PR fetch faked: `review_target_with`
+/// and the real `run_review_with`, against a real store. Records each result.
+struct RecordingDrain {
+    config: ReviewConfig,
+    store: Arc<DedupStore>,
+    seen: std::sync::Mutex<Vec<ReviewResult>>,
+}
+
+#[async_trait]
+impl crate::webhook_drain::ReviewPipeline for RecordingDrain {
+    async fn review(&self, target: &crate::webhook_drain::ReviewTarget) -> anyhow::Result<()> {
+        use crate::pipeline::pr_index::tests::{Registry, two_repo_registry};
+        let mut deps = ready_deps(Arc::new(FakeLlm::approves()), None);
+        deps.search = Arc::new(Registry::new(Some(two_repo_registry())));
+        deps.dedup = Some(Arc::clone(&self.store));
+        let run = |config: ReviewConfig, input: ReviewInput, deps: ReviewDeps| async move {
+            let mut options = ReviewOptions::new(OptionalContextRequest::default());
+            options.pr_source = Some(Arc::new(FakePrSource::new(BODY, &billing_diff())));
+            let result = run_review_with(&config, input, deps, options).await.result;
+            self.seen.lock().expect("lock").push(result.clone());
+            result
+        };
+        crate::webhook_drain::review_target_with(&self.config, deps, target, run).await
+    }
+}
+
+/// A `review_requested` delivery for `bobmatnyc/trusty-tools#7`, naming the
+/// bot, so the drain's review is a live one.
+fn review_requested(delivery_id: &str) -> trusty_common::webhook_relay::RelayDelivery {
+    use base64::Engine as _;
+    let body = serde_json::json!({
+        "action": crate::webhook_drain::REVIEW_ACTION,
+        "pull_request": { "number": PR, "head": { "sha": HEAD_SHA } },
+        "repository": { "name": "trusty-tools", "owner": { "login": "bobmatnyc" } },
+        "requested_reviewer": { "login": hermetic_config().bot_username },
+    });
+    trusty_common::webhook_relay::RelayDelivery {
+        delivery_id: delivery_id.to_string(),
+        source: "review".to_string(),
+        event: crate::webhook_drain::PR_EVENT.to_string(),
+        headers: Default::default(),
+        body_b64: base64::engine::general_purpose::STANDARD.encode(body.to_string()),
+        provenance: trusty_common::webhook_relay::Provenance {
+            algorithm: "hmac-sha256".to_string(),
+            key_id: "GITHUB_WEBHOOK_SECRET".to_string(),
+            verified: true,
+        },
+        received_at_unix_ms: 1_700_000_000_000,
+        attempts: 0,
+    }
+}
+
+/// A loopback GitHub API that accepts one review POST.
+async fn github_accepting_one_review() -> String {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let api = format!("http://{}", listener.local_addr().expect("addr"));
+    tokio::spawn(async move {
+        let (sock, _) = listener.accept().await.expect("accept");
+        let mut sock = BufReader::new(sock);
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            sock.read_line(&mut line).await.expect("header");
+            let line = line.trim().to_ascii_lowercase();
+            if let Some(value) = line.strip_prefix("content-length:") {
+                length = value.trim().parse().expect("length");
+            }
+            if line.is_empty() {
+                break;
+            }
+        }
+        sock.read_exact(&mut vec![0; length]).await.expect("body");
+        let body = r#"{"id":1,"html_url":"http://127.0.0.1/review/1"}"#;
+        let reply = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+             Connection: close\r\n\r\n{body}",
+            body.len()
+        );
+        sock.write_all(reply.as_bytes()).await.expect("write");
+        sock.shutdown().await.expect("shutdown");
+    });
+    api
+}
+
+/// Complete the claim for the fixture head through `finalize_review_at`.
+async fn complete_an_earlier_run(config: &ReviewConfig, store: &Arc<DedupStore>) {
+    let (owner, repo) = ("bobmatnyc", "trusty-tools");
+    assert_eq!(
+        store.claim(owner, repo, PR, HEAD_SHA).await.expect("claim"),
+        ClaimOutcome::Claimed
+    );
+    let llm = FakeLlm::unparseable_findings();
+    let mut reviewed = review(config, TriggerDecision::ForceDryRun, llm, store).await;
+    assert_eq!(reviewed.verdict, Verdict::Unknown, "{:?}", reviewed.error);
+    (reviewed.owner, reviewed.repo) = (owner.to_string(), repo.to_string());
+    let posted = finalize_review_at(
+        &github_accepting_one_review().await,
+        reviewed,
+        config,
+        TriggerDecision::ForceLive,
+        true,
+        false,
+        false,
+        PostContext {
+            owner,
+            repo,
+            pr: PR,
+            head_sha: HEAD_SHA,
+            run_mode: RunMode::Cli, // the config's token, not App credentials
+            dedup: Some(store),
+        },
+    )
+    .await;
+    assert!(posted.posted, "{:?}", posted.error);
+    assert_eq!(posted.verdict, Verdict::Unknown);
+}
+
+/// A run that does not review reports UNKNOWN.
+///
+/// Why: a verdict is reported only by a run that reviewed.
+/// What: the claim for the head is held, released or completed; a delivery of
+/// that head then goes through the real inbox drain. It publishes nothing, is
+/// not counted as processed and fails the run. A skipped run also carries
+/// `dry_run` and `NoReviewerOutput`.
+/// Test: this test.
+#[tokio::test]
+async fn a_skipped_run_reports_unknown() {
+    use trusty_common::webhook_relay::{DrainPolicy, Inbox, drain_once};
+    let mut unexpected = Vec::new();
+    for (case, error_prefix) in [
+        ("claim held", "not reviewed: another review holds"),
+        ("claim released", "GitHub token resolution failed"),
+        ("claim completed", "skipped: duplicate"),
+    ] {
+        let (store, dir) = fresh_store();
+        let mut config = hermetic_config();
+        config.log_dir = dir.path().to_path_buf();
+        config.github_token = "fixture-token".to_string();
+        let inbox = Inbox::open(dir.path().join("inbox")).expect("inbox");
+        let pipeline = Arc::new(RecordingDrain {
+            config: config.clone(),
+            store: Arc::clone(&store),
+            seen: Default::default(),
+        });
+        let processor = crate::webhook_drain::ReviewProcessor::with_pipeline(pipeline.clone());
+
+        match case {
+            "claim held" => {
+                let claim = store.claim("bobmatnyc", "trusty-tools", PR, HEAD_SHA);
+                assert_eq!(claim.await.expect("claim"), ClaimOutcome::Claimed);
+            }
+            // No App credentials: the first drain claims, fails and releases.
+            "claim released" => {
+                inbox.take_ownership(&review_requested("d-1")).expect("own");
+                drain_once(&inbox, &processor, DrainPolicy::default()).await;
+            }
+            _ => complete_an_earlier_run(&config, &store).await,
+        }
+
+        inbox.take_ownership(&review_requested("d-2")).expect("own");
+        let report = drain_once(&inbox, &processor, DrainPolicy::default()).await;
+        assert_eq!(report.processed, 0, "{case}: {report:?}");
+        assert_eq!(report.retry_pending, report.scanned, "{case}: {report:?}");
+
+        let result = pipeline.seen.lock().expect("lock").pop().expect("a result");
+        let error = result.error.as_deref().unwrap_or_default();
+        assert!(error.starts_with(error_prefix), "{case}: {error}");
+        assert!(!result.posted, "{case}: nothing is published");
+        assert!(crate::run_output::run_is_failure(&result), "{case}");
+        if case == "claim completed" {
+            assert_eq!(result.verdict, Verdict::Unknown, "{case}");
+            assert!(result.dry_run, "{case}");
+            assert_eq!(
+                result.verdict_status,
+                Some(crate::models::VerdictStatus::NoReviewerOutput),
+                "{case}"
+            );
+        }
+        if matches!(
+            result.verdict,
+            Verdict::Approve | Verdict::ApproveWithReservations
+        ) {
+            unexpected.push((case, result.verdict));
+        }
+    }
+    assert!(
+        unexpected.is_empty(),
+        "a run that does not review reports UNKNOWN: {unexpected:?}"
     );
 }
