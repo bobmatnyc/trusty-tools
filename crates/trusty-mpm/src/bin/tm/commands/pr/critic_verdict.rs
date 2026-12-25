@@ -282,9 +282,13 @@ fn loose_block(line: &str) -> Option<(Verdict, Option<String>)> {
 /// Test: `pr_10724_an_untrusted_approve_does_not_clear_a_head_block`,
 /// `pr_10724_an_untrusted_block_is_ignored_and_an_unknown_one_holds`.
 fn admits(verdict: Verdict, association: &str) -> bool {
+    is_trusted(association) || (verdict == Verdict::Block && association.trim().is_empty())
+}
+
+/// Is `association` a [`TRUSTED`] role?
+pub(crate) fn is_trusted(association: &str) -> bool {
     let role = association.trim();
     TRUSTED.iter().any(|t| role.eq_ignore_ascii_case(t))
-        || (verdict == Verdict::Block && role.is_empty())
 }
 
 /// The sha after `pinned to ` in `tail`, lowercased, when it is 7-40 hex.
@@ -447,14 +451,21 @@ pub(crate) fn assess(view: &VerdictView) -> Assessment {
 /// Test: `dr4_rung_6_with_approve_pinned_to_head_passes`,
 /// `dr4_rung_5_with_approve_pinned_to_an_old_sha_is_refused`.
 pub(crate) fn cleared_on_head(view: &VerdictView) -> bool {
-    let Some(head) = view.head_oid() else {
-        return false;
-    };
+    latest_on_head(view).is_some_and(|v| v != Verdict::Block)
+}
+
+/// The latest trusted verdict pinned to the head, if any.
+///
+/// #14240: the batch selector tells APPROVE from WARN; [`cleared_on_head`]
+/// reads the same answer.
+/// Test: `reason_critic_block`, `reason_no_verdict`.
+pub(crate) fn latest_on_head(view: &VerdictView) -> Option<Verdict> {
+    let head = view.head_oid()?;
     collect(view)
         .iter()
         .rev()
         .find(|p| p.sha.as_deref().is_some_and(|s| head.starts_with(s)))
-        .is_some_and(|p| p.verdict != Verdict::Block)
+        .map(|p| p.verdict)
 }
 
 fn refuse(reason: String) -> Assessment {

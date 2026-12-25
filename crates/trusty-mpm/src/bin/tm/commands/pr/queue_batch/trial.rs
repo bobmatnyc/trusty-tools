@@ -1,0 +1,189 @@
+//! Trial merges that leave the repository untouched (#14240).
+//!
+//! Why: `git merge-tree --write-tree` and `git fetch` both write objects, and
+//! a fetch also writes refs and `FETCH_HEAD`.
+//! What: [`Scratch`] is a bare repository in a temporary directory. It borrows
+//! the checkout's objects through `objects/info/alternates`, which git only
+//! reads, and takes every write itself. Dropping it removes the directory, on
+//! an error too.
+//! Test: `git_*` in `tests.rs`.
+
+use std::path::Path;
+use std::process::Command;
+
+use anyhow::{Context as _, bail, ensure};
+
+use super::input::is_full_sha;
+use super::select::{Merged, Repo};
+
+/// A disposable repository beside the checkout.
+pub(super) struct Scratch {
+    dir: tempfile::TempDir,
+    base: String,
+}
+
+/// `git <args>` in `dir`, with no inherited repository redirect.
+fn git(dir: &Path, args: &[&str]) -> Command {
+    let mut cmd = trusty_common::git::command();
+    cmd.args(["--no-optional-locks", "-C"]).arg(dir).args(args);
+    trusty_common::git::remove_redirects(&mut cmd);
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    cmd
+}
+
+/// Run `cmd`: its exit code, stdout, and a message naming a failure.
+fn run(mut cmd: Command, what: &str) -> anyhow::Result<(Option<i32>, String, String)> {
+    let out = cmd
+        .output()
+        .with_context(|| format!("`git {what}` could not be run"))?;
+    let stdout = String::from_utf8(out.stdout)
+        .with_context(|| format!("`git {what}` printed text that is not UTF-8"))?;
+    let failure = format!(
+        "`git {what}` failed ({}): {}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr).trim()
+    );
+    Ok((out.status.code(), stdout, failure))
+}
+
+/// Run `cmd` and require exit 0.
+fn ok(cmd: Command, what: &str) -> anyhow::Result<String> {
+    let (code, stdout, failure) = run(cmd, what)?;
+    ensure!(code == Some(0), "{failure}");
+    Ok(stdout)
+}
+
+impl Scratch {
+    /// Open a scratch repository on `checkout` and fetch `base` and `shas`.
+    ///
+    /// # Errors
+    ///
+    /// `checkout` is no git checkout or has no `origin`, the fetch fails, or a
+    /// commit is still absent after it.
+    ///
+    /// Test: `run_prints_the_same_bytes_and_changes_nothing`,
+    /// `git_a_commit_that_cannot_be_fetched_is_an_error`.
+    pub(super) fn open(checkout: &Path, base: &str, shas: &[&str]) -> anyhow::Result<Self> {
+        let objects = ok(
+            git(
+                checkout,
+                &[
+                    "rev-parse",
+                    "--path-format=absolute",
+                    "--git-path",
+                    "objects",
+                ],
+            ),
+            "rev-parse",
+        )?;
+        let url = ok(
+            git(checkout, &["remote", "get-url", "origin"]),
+            "remote get-url origin",
+        )?;
+        let dir = tempfile::tempdir().context("cannot create a scratch directory")?;
+        ok(git(dir.path(), &["init", "--quiet", "--bare"]), "init")?;
+        let info = dir.path().join("objects/info");
+        std::fs::create_dir_all(&info)
+            .and_then(|()| std::fs::write(info.join("alternates"), &objects))
+            .context("cannot write the scratch alternates")?;
+        let mut args = vec!["fetch", "--quiet", "--no-tags", url.trim(), base];
+        args.extend(shas);
+        ok(git(dir.path(), &args), "fetch")?;
+        let scratch = Self {
+            dir,
+            base: base.to_string(),
+        };
+        for sha in std::iter::once(&base).chain(shas) {
+            scratch
+                .git(&["cat-file", "-e", &format!("{sha}^{{commit}}")])
+                .with_context(|| format!("commit {sha} is absent after the fetch"))?;
+        }
+        Ok(scratch)
+    }
+
+    /// A command in the scratch repository, free of the user's configuration:
+    /// a merge or diff setting there must not change the answer.
+    fn command(&self, args: &[&str]) -> Command {
+        let mut cmd = git(self.dir.path(), args);
+        cmd.env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_ATTR_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env_remove("GIT_CONFIG_PARAMETERS");
+        cmd
+    }
+
+    fn git(&self, args: &[&str]) -> anyhow::Result<String> {
+        ok(self.command(args), &args.join(" "))
+    }
+
+    /// Is `sha` on the base branch?
+    ///
+    /// Test: `git_reads_ancestry_and_changed_paths`.
+    pub(super) fn is_on_base(&self, sha: &str) -> anyhow::Result<bool> {
+        let args = ["merge-base", "--is-ancestor", sha, &self.base];
+        let (code, _, failure) = run(self.command(&args), &args.join(" "))?;
+        match code {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => bail!("{failure}"),
+        }
+    }
+
+    /// Remove the scratch directory, reporting a failure to do so.
+    pub(super) fn close(self) -> anyhow::Result<()> {
+        self.dir
+            .close()
+            .context("cannot remove the scratch repository")
+    }
+}
+
+impl Repo for Scratch {
+    fn changed_paths(&self, head: &str) -> anyhow::Result<Vec<String>> {
+        let range = format!("{}...{head}", self.base);
+        let out = self.git(&["diff", "--name-only", "--no-renames", "-z", &range])?;
+        Ok(nul_list(&out))
+    }
+
+    /// Exit 1 with a tree id on stdout is a conflict; git also exits 1 for a
+    /// commit it cannot merge, and prints no tree then.
+    ///
+    /// Test: `git_trial_merges`, `git_a_failed_merge_is_an_error`.
+    fn trial(&self, onto: &str, head: &str) -> anyhow::Result<Merged> {
+        let args = [
+            "merge-tree",
+            "--write-tree",
+            "--name-only",
+            "--no-messages",
+            "-z",
+            onto,
+            head,
+        ];
+        let (code, stdout, failure) = run(self.command(&args), &args.join(" "))?;
+        let mut fields = nul_list(&stdout).into_iter();
+        let tree = fields.next().filter(|t| is_full_sha(t));
+        match (code, tree) {
+            (Some(0), Some(tree)) => {
+                let args = ["commit-tree", &tree, "-p", onto, "-p", head, "-m", "trial"];
+                let mut cmd = self.command(&args);
+                for who in ["AUTHOR", "COMMITTER"] {
+                    cmd.env(format!("GIT_{who}_NAME"), "tm")
+                        .env(format!("GIT_{who}_EMAIL"), "tm@localhost")
+                        .env(format!("GIT_{who}_DATE"), "2000-01-01T00:00:00Z");
+                }
+                let commit = ok(cmd, "commit-tree")?.trim().to_string();
+                ensure!(is_full_sha(&commit), "`git commit-tree` named no commit");
+                Ok(Merged::Clean(commit))
+            }
+            (Some(1), Some(_)) => Ok(Merged::Conflict(fields.collect())),
+            _ => bail!("{failure}"),
+        }
+    }
+}
+
+/// The non-empty fields of a NUL-separated list.
+fn nul_list(out: &str) -> Vec<String> {
+    out.split('\0')
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
