@@ -78,9 +78,10 @@ pub(crate) fn remove_drawers(
         let (drawers, unreadable) = match loaded {
             Ok(d) => d.unwrap_or_default(),
             Err(e) => {
+                let detail = nothing_removed(&e.context("read store copy"));
                 for n in items {
                     entries[n].status = EntryStatus::Failed;
-                    entries[n].detail = Some(nothing_removed(&e.context("read store copy")));
+                    entries[n].detail = Some(detail.clone());
                 }
                 continue;
             }
