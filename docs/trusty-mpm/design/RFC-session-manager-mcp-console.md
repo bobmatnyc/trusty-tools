@@ -564,7 +564,7 @@ surface and all known callers have migrated.
 
 ## 6. Open Questions for Bob (ALL RESOLVED 2026-06-15)
 
-> All seven open questions were resolved by owner decision (Bob Matsuoka) on
+> All seven open questions were resolved by owner decision on
 > 2026-06-15. The resolutions below are baked into the phased plan in §4; where a
 > resolution refines scope, treat §6 as authoritative. With these resolved, the
 > RFC status is flipped to **Accepted** (see header).
