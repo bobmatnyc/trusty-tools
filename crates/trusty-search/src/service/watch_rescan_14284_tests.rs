@@ -724,6 +724,64 @@ async fn a_reindex_waits_for_a_running_rescan() {
     assert!(!index_task_in_flight(&fx.id), "the permit was not released");
 }
 
+/// Why: a listing that stalls on a cloud or network folder kept the index's
+/// permit, so a reindex of the index waited in a slot every index shares. Red
+/// before the repair: the stuck pass holds the permit.
+/// What: the walker reads a `.gitignore` that is a named pipe. The pipe opens
+/// for writing only once the walker reads it, and the walker stays there until
+/// the writer closes. Meanwhile the permit is free and no row has changed;
+/// afterwards the pass applies the edit and the delete.
+/// Test: this test.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::parallel]
+async fn a_stalled_listing_holds_no_permit_and_changes_no_row() {
+    use crate::core::corpus::test_support::real_wait_until;
+    use crate::service::reindex::index_task_in_flight;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let fx = two_files().await;
+    fx.write("a.rs", A_EDITED);
+    std::fs::remove_file(fx.root.join("b.rs")).expect("delete b.rs");
+    let before_b = fx.durable_text("b.rs");
+    std::fs::create_dir(fx.root.join("stuck")).expect("mkdir");
+    let pipe = fx.root.join("stuck/.gitignore");
+    nix::unistd::mkfifo(&pipe, nix::sys::stat::Mode::S_IRWXU).expect("mkfifo");
+
+    let roots = [WatchedRoot::from_pair(&fx.root, &fx.root)];
+    let (id, indexer, tracker) = (fx.id.clone(), Arc::clone(&fx.indexer), fx.tracker.clone());
+    let pass =
+        tokio::spawn(
+            async move { reconcile_registered(&id, &roots, &indexer, &tracker, None).await },
+        );
+    let mut writer = None;
+    let stuck = real_wait_until(Duration::from_secs(10), || {
+        let mut open = std::fs::OpenOptions::new();
+        open.write(true).custom_flags(nix::libc::O_NONBLOCK);
+        writer = open.open(&pipe).ok();
+        std::future::ready(writer.is_some())
+    })
+    .await;
+    let held = index_task_in_flight(&fx.id);
+    let (row_a, row_b) = (fx.durable_text("a.rs"), fx.durable_text("b.rs"));
+    // Released before any assertion: a stuck walk would hang a failed test.
+    std::fs::remove_file(&pipe).expect("remove the pipe");
+    drop(writer);
+    let done = pass.await.expect("join").expect("the released pass");
+
+    assert!(stuck, "the walk never read the pipe");
+    assert!(!held, "a stuck listing holds the index's permit");
+    assert!(row_a.contains("{ 1 }"), "a.rs changed: {row_a}");
+    assert!(!row_b.is_empty() && row_b == before_b, "b.rs changed");
+    assert_eq!(
+        (done.files_reindexed, done.files_removed),
+        (1, 1),
+        "{done:?}"
+    );
+    assert!(fx.durable_text("a.rs").contains("{ 2 }"));
+    assert_gone(&fx, "b.rs", "after the listing was released").await;
+}
+
 /// Why: on a new index the start rescan ran beside the first reindex and
 /// stopped it. With no stored rows there is no offline delete to apply. Red
 /// before the repair on every host: the root holds files only, so the watch
