@@ -138,7 +138,8 @@ Four actions sit inside the same chat screen:
   request for several days a week is refused with a note. The zone is the
   block's `tz` when the owner named one, else the browser's. A `tz` that is no
   known zone name (`UTC`, `GMT` or `Area/City`) is refused with a note, never
-  replaced; a plan in another zone is no duplicate (#14325). A thread whose
+  replaced. A plan in another zone is no duplicate: a block with no `tz` names
+  it beside Create ("Already scheduled in UTC (plan <id>)") (#14325). A thread whose
   origin is not `owner` or `branch`, or a turn naming another origin, gets no
   card. The rules repeat the console page's `lib/scheduleBlock.js`.
 - **Scheduled results in their thread** (#13112). Opening a thread reads the

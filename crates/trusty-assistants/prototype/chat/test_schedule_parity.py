@@ -71,10 +71,10 @@ NEGATIVE = ["Reply with the word OK", "reply only with yes", "Answer briefly; re
             "Post-mortem of the outage", "Postpone the review", "Check the build", "repository status"]
 WORDS = POSITIVE + NEGATIVE
 DAILY = {"kind": "daily", "at": "08:00"}
-PLANS = [{"id": "p1", "state": "active", "instruction": INSTR, "rule": {"kind": "weekly", "weekday": "fri", "at": "17:00"}},
+PLANS = [{"id": "p1", "state": "active", "instruction": INSTR, "rule": {"kind": "weekly", "weekday": "fri", "at": "17:00"}, "tz": "UTC"},
          {"id": "p2", "state": "paused", "instruction": INSTR, "rule": DAILY, "tz": "UTC"},
-         {"id": "p3", "state": "deleted", "instruction": INSTR, "rule": {"kind": "monthly", "day": 31, "at": "09:00"}},
-         {"id": "p4", "state": "complete", "instruction": INSTR, "rule": {"kind": "every", "secs": 5400}}]
+         {"id": "p3", "state": "deleted", "instruction": INSTR, "rule": {"kind": "monthly", "day": 31, "at": "09:00"}, "tz": "UTC"},
+         {"id": "p4", "state": "complete", "instruction": INSTR, "rule": {"kind": "every", "secs": 5400}, "tz": "UTC"}]
 # What each surface says for a held plan (#13112): one per state, a run time in its zone, a bad zone, no slot.
 FOUND = [{"id": "a", "state": "active"}, {"id": "b", "state": "paused"},
          {"id": "c", "state": "complete", "tz": "America/New_York", "last_slot": "2027-01-05T14:00:00Z"},
@@ -91,7 +91,7 @@ const pick = (re) => { const m = code.match(re); if (!m) throw new Error("not fo
 // The page's schedule section and the two helpers it reads, evaluated alone.
 const section = pick(/const SCHED_RULES[\s\S]*?(?=\n  const schedOf)/);
 const helpers = pick(/const FENCE_OPEN = [^\n]*/) + "\n" + pick(/const ownValue = [^\n]*/);
-const inline = new Function(helpers + "\n" + section + "\nreturn { parseSchedule, describeRule, mentionsMessages, findScheduled, scheduledStatus, stripSchedule };")();
+const inline = new Function(helpers + "\n" + section + "\nreturn { parseSchedule, describeRule, mentionsMessages, findScheduled, findElsewhere, scheduledStatus, stripSchedule };")();
 (async () => {
   const shared = await import(pathToFileURL(mod).href);
   const side = (lib) => ({
@@ -102,7 +102,12 @@ const inline = new Function(helpers + "\n" + section + "\nreturn { parseSchedule
   const out = { inline: side(inline), shared: side(shared) };
   const describe = (lib) => out.shared.parse.filter((s) => s && s.ok).map((s) => lib.describeRule(s.plan.rule));
   out.inline.describe = describe(inline); out.shared.describe = describe(shared);
-  const match = (lib) => out.shared.parse.filter((s) => s && s.ok).map((s) => (lib.findScheduled(JSON.parse(plans), s.plan) || {}).id || null);
+  const hit = (lib, find, zone) => out.shared.parse.filter((s) => s && s.ok).map((s) => (lib[find](JSON.parse(plans), s.plan, s.plan.tz || zone) || {}).id || null);
+  const match = (lib) => hit(lib, "findScheduled", "Etc/UTC"); // #14325: the plans are in UTC, under its other name
+  for (const [side, lib] of [["inline", inline], ["shared", shared]]) {
+    out[side].elsewhere = [hit(lib, "findScheduled", "America/New_York"), hit(lib, "findElsewhere", "America/New_York"), hit(lib, "findElsewhere", "UTC")];
+    out[side].where = [...JSON.parse(found), { id: "h", state: "active", tz: "UTC" }].map((f) => lib.scheduledStatus(f, true));
+  }
   out.inline.match = match(inline); out.shared.match = match(shared);
   const status = (lib) => JSON.parse(found).map((f) => lib.scheduledStatus(f));
   out.inline.status = status(inline); out.shared.status = status(shared);
@@ -154,6 +159,21 @@ class ParserParityTests(unittest.TestCase):
             daily = [s["plan"].get("tz") if s["plan"]["rule"] == DAILY else "other" for s in parse if s and s["ok"]]
             held = dict(zip(daily, self.got[side]["match"]))
             self.assertEqual((held[None], held["UTC"], held["Europe/London"]), ("p2", "p2", None), side)
+
+    # See #14325: a plan in another zone never holds the block; a block with no zone names it, and its zone.
+    def test_a_plan_in_another_zone_is_found_and_named_alike(self) -> None:
+        for side in ("inline", "shared"):
+            matched, elsewhere, at_home = self.got[side]["elsewhere"]
+            blocks = [s["plan"] for s in self.got[side]["parse"] if s and s["ok"]]
+            free = [i for i, b in enumerate(blocks) if "tz" not in b]
+            self.assertEqual({matched[i] for i in free}, {None}, side)
+            self.assertTrue({"p1", "p2", "p4"} <= {elsewhere[i] for i in free}, side)
+            self.assertEqual({elsewhere[i] for i in range(len(blocks)) if i not in free}, {None}, side)
+            self.assertEqual(set(at_home), {None}, side)
+            self.assertEqual(self.got[side]["where"][2], "Ran on 2027-01-05 09:00 in America/New_York (plan c)", side)
+            self.assertEqual(self.got[side]["where"][-1], "Already scheduled in UTC (plan h)", side)
+        for key in ("elsewhere", "where"):
+            self.assertEqual(self.got["inline"][key], self.got["shared"][key], key)
 
     def test_an_array_time_is_not_understood_on_either_side(self) -> None:
         for side in ("inline", "shared"):

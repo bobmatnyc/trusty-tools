@@ -15,11 +15,12 @@
  * is the answer as printed, with every ```schedule fence removed (#13175).
  * `describeRule` says
  * the rule in plain words; `mentionsMessages` says whether the instruction
- * touches mail or messages to other people. `findScheduled(plans, plan)`
+ * touches mail or messages to other people. `findScheduled(plans, plan, zone)`
  * finds a plan in any state but deleted with the same instruction, an equal
- * rule (`sameRule`) and the zone the block names, if any, so a reloaded card
- * never makes a second plan, and `scheduledStatus` says what that plan is
- * ("Already scheduled", "Ran on <time>").
+ * rule (`sameRule`) and the zone the card shows, so a reloaded card never
+ * makes a second plan; `findElsewhere` finds one that differs only in its
+ * zone. `scheduledStatus` says what that plan is ("Already scheduled", "Ran
+ * on <time>").
  * Test: `src/lib/scheduleBlock.test.js`, `src/App.test.js` ("schedule card").
  */
 
@@ -311,21 +312,47 @@ export function sameRule(a, b) {
 const STATE_RANK = ['active', 'paused', 'complete', 'missed'];
 const rankOf = (state) => (STATE_RANK.includes(state) ? STATE_RANK.indexOf(state) : STATE_RANK.length);
 
+/** `tz` under the one name this browser gives all its aliases; null when it knows no such zone. */
+function canonicalZone(tz) {
+  try {
+    return typeof tz === 'string' ? new Intl.DateTimeFormat('en-US', { timeZone: tz }).resolvedOptions().timeZone : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether two names mean one zone (`Etc/UTC` and `UTC`); a plan with no zone matches none. */
+function sameZone(a, b) {
+  const zone = canonicalZone(a);
+  return zone !== null && zone === canonicalZone(b);
+}
+
+/** Every plan but a deleted one with `plan`'s instruction and an equal rule: active first, then paused, complete, missed. */
+function heldPlans(plans, plan) {
+  if (!Array.isArray(plans)) return [];
+  return plans
+    .filter(
+      (p) => isObject(p) && typeof p.state === 'string' && p.state !== 'deleted' &&
+        typeof p.instruction === 'string' && p.instruction.trim() === plan.instruction && sameRule(p.rule, plan.rule),
+    )
+    .sort((a, b) => rankOf(a.state) - rankOf(b.state));
+}
+
 /**
- * The plan in any state but deleted that already holds `plan` (same
- * instruction, equal rule, and the zone `plan` names, if any), or null; an
- * active one first, then paused, complete, missed.
+ * The plan that already holds `plan` in `zone`, the zone the card shows, or null.
  * @param {unknown} plans  the plan list the console's GET route answers
  */
-export function findScheduled(plans, plan) {
-  if (!Array.isArray(plans)) return null;
-  const held = plans.filter(
-    (p) => isObject(p) && typeof p.state === 'string' && p.state !== 'deleted' &&
-      typeof p.instruction === 'string' && p.instruction.trim() === plan.instruction && sameRule(p.rule, plan.rule) &&
-      (plan.tz === undefined || p.tz === plan.tz), // #14325
-  );
-  held.sort((a, b) => rankOf(a.state) - rankOf(b.state));
-  return held[0] ?? null;
+export function findScheduled(plans, plan, zone) {
+  return heldPlans(plans, plan).find((p) => sameZone(p.tz, zone)) ?? null;
+}
+
+/**
+ * For a block that names no zone: an otherwise equal plan held in another zone
+ * than `zone`, or null. The card names it beside Create (#14325).
+ */
+export function findElsewhere(plans, plan, zone) {
+  if (plan.tz !== undefined) return null;
+  return heldPlans(plans, plan).find((p) => !sameZone(p.tz, zone)) ?? null;
 }
 
 /** `iso` as `YYYY-MM-DD HH:MM` in zone `tz`; in UTC, marked so, when the zone is unknown. Null for no time. */
@@ -341,22 +368,28 @@ function runTime(iso, tz) {
   }
 }
 
-/** What the card says instead of Create when `found` (a `findScheduled` hit) already holds the block. */
-export function scheduledStatus(found) {
+/**
+ * What the card says of `found`, a plan that already holds the block. With
+ * `elsewhere` (a `findElsewhere` hit) it names the plan's zone too (#14325);
+ * `ta` records a zone on every plan, so one without is said to have none.
+ */
+export function scheduledStatus(found, elsewhere = false) {
   const id = `(plan ${String(found.id)})`;
+  const tz = typeof found.tz === 'string' ? found.tz.trim().slice(0, 64) : '';
+  const where = !elsewhere ? '' : tz ? ` in ${tz}` : ' with no time zone recorded';
   switch (found.state) {
     case 'active':
-      return `Already scheduled ${id}`;
+      return `Already scheduled${where} ${id}`;
     case 'paused':
-      return `Already scheduled, paused ${id}`;
+      return `Already scheduled${where}, paused ${id}`;
     case 'complete': {
       const when = runTime(found.last_slot, typeof found.tz === 'string' ? found.tz : 'UTC');
-      return when ? `Ran on ${when} ${id}` : `Already ran ${id}`;
+      return when ? `Ran on ${when}${where} ${id}` : `Already ran${where} ${id}`;
     }
     case 'missed':
-      return `Missed its run time ${id}`;
+      return `Missed its run time${where} ${id}`;
     default:
-      return `Already exists, ${String(found.state)} ${id}`;
+      return `Already exists${where}, ${String(found.state)} ${id}`;
   }
 }
 

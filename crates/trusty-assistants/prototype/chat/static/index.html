@@ -824,7 +824,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // See #13112 slice 4: one ```schedule JSON block in an owner turn's final answer becomes a confirm card. Create
   // posts {instruction, rule, title?, tz, origin_thread} to POST <prefix>/plans with the block's zone, else the browser's (#14325); nothing is
   // made without the click, and never when GET <prefix>/plans already lists a plan in any state but deleted with the
-  // same instruction, rule and named zone (the card names its status). The rules repeat ui-assistants lib/scheduleBlock.js; change both together. Fails closed: a thread
+  // same instruction, rule and shown zone (the card names its status). The rules repeat ui-assistants lib/scheduleBlock.js; change both together. Fails closed: a thread
   // whose origin is not owner or branch, a plan_ thread, or a turn naming another origin gets no card.
   const SCHED_RULES = { once: ["at"], every: ["secs"], hourly: [], daily: ["at"], weekly: ["weekday", "at"], monthly: ["day", "at"] };
   const SCHED_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -936,7 +936,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // #13112: a reply counts only as "reply to <someone>", a post only with where it goes ("post ... to|in|on").
   const SCHED_MESSAGES = /\b(e-?mails?|e-?mailing|mail\w*|messag\w*|send\w*|texts?|texting|slack\w*|repl(?:y|ies|ied|ying)\s+to|forward(?:s|ed|ing)?|notif(?:y|ies|ied|ying|ications?)|dms?|post(?:s|ed|ing)?(?:\s+\S+){0,4}?\s+(?:to|in|on)|whatsapp|sms)\b/i;
   const mentionsMessages = (s) => SCHED_MESSAGES.test(String(s));
-  // #13112: a plan in any state but deleted holding the same instruction and an equal rule (a weekday compares by its
+  // #13112: a plan in any state but deleted holding the same instruction and rule (a weekday compares by its
   // first three letters); an active one first, then paused, complete, missed, then any other state.
   const schedDayKey = (d) => String(d).trim().toLowerCase().slice(0, 3);
   function sameRule(a, b) {
@@ -945,11 +945,18 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   }
   const SCHED_RANK = ["active", "paused", "complete", "missed"];
   const schedRank = (s) => (SCHED_RANK.includes(s) ? SCHED_RANK.indexOf(s) : SCHED_RANK.length);
-  const findScheduled = (plans, plan) => (Array.isArray(plans) ? plans : []).filter((p) => isObj(p)
+  const heldPlans = (plans, plan) => (Array.isArray(plans) ? plans : []).filter((p) => isObj(p)
     && typeof p.state === "string" && p.state !== "deleted" && typeof p.instruction === "string"
-    && p.instruction.trim() === plan.instruction && sameRule(p.rule, plan.rule)
-    && (plan.tz === undefined || p.tz === plan.tz)) // #14325
-    .sort((a, b) => schedRank(a.state) - schedRank(b.state))[0] || null;
+    && p.instruction.trim() === plan.instruction && sameRule(p.rule, plan.rule))
+    .sort((a, b) => schedRank(a.state) - schedRank(b.state));
+  // #14325: two names of one zone (Etc/UTC and UTC) are the same; a plan with no zone matches none.
+  function canonicalZone(tz) {
+    try { return typeof tz === "string" ? new Intl.DateTimeFormat("en-US", { timeZone: tz }).resolvedOptions().timeZone : null; } catch (e) { return null; }
+  }
+  const sameZone = (a, b) => canonicalZone(a) !== null && canonicalZone(a) === canonicalZone(b);
+  // The plan holding the block in `zone`, the one the card shows; and, for a block naming no zone, one that differs only in its zone.
+  const findScheduled = (plans, plan, zone) => heldPlans(plans, plan).find((p) => sameZone(p.tz, zone)) || null;
+  const findElsewhere = (plans, plan, zone) => (plan.tz === undefined && heldPlans(plans, plan).find((p) => !sameZone(p.tz, zone))) || null;
   // `iso` as "YYYY-MM-DD HH:MM" in zone `tz`; in UTC, marked so, when the zone is unknown.
   function schedRunTime(iso, tz) {
     const d = typeof iso === "string" ? new Date(iso) : null;
@@ -960,17 +967,18 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       return p.year + "-" + p.month + "-" + p.day + " " + p.hour + ":" + p.minute;
     } catch (e) { return d.toISOString().slice(0, 16).replace("T", " ") + " UTC"; }
   }
-  // What the card says instead of Create when `found` already holds the block.
-  function scheduledStatus(found) {
-    const id = "(plan " + String(found.id) + ")";
-    if (found.state === "active") return "Already scheduled " + id;
-    if (found.state === "paused") return "Already scheduled, paused " + id;
+  // What the card says of `found`, a plan that already holds the block; with `elsewhere` it names the plan's zone (#14325).
+  function scheduledStatus(found, elsewhere) {
+    const id = "(plan " + String(found.id) + ")", tz = typeof found.tz === "string" ? found.tz.trim().slice(0, 64) : "";
+    const where = !elsewhere ? "" : tz ? " in " + tz : " with no time zone recorded";
+    if (found.state === "active") return "Already scheduled" + where + " " + id;
+    if (found.state === "paused") return "Already scheduled" + where + ", paused " + id;
     if (found.state === "complete") {
       const when = schedRunTime(found.last_slot, typeof found.tz === "string" ? found.tz : "UTC");
-      return when ? "Ran on " + when + " " + id : "Already ran " + id;
+      return when ? "Ran on " + when + where + " " + id : "Already ran" + where + " " + id;
     }
-    if (found.state === "missed") return "Missed its run time " + id;
-    return "Already exists, " + String(found.state) + " " + id;
+    if (found.state === "missed") return "Missed its run time" + where + " " + id;
+    return "Already exists" + where + ", " + String(found.state) + " " + id;
   }
   const schedOf = new WeakMap(); // a reply's entry -> its card or note, so a redraw replaces it
   function placeSchedule(aid, tid, ev, text, turn) {
@@ -991,6 +999,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     line("sched-when", describeRule(plan.rule));
     line("sched-zone", "Times are in " + zone);
     if (mentionsMessages(plan.instruction)) line("sched-drafts", "Drafts only, never sends");
+    const elsewhere = line("sched-elsewhere", ""); // #14325: an equal plan in another zone, named beside Create
+    elsewhere.hidden = true; elsewhere.setAttribute("role", "status");
     const err = line("sched-error", ""), row = el("div", "sched-actions");
     err.hidden = true; err.setAttribute("role", "alert");
     const create = el("button", "sched-create"), dismiss = el("button", "sched-dismiss");
@@ -1001,12 +1011,14 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     create.disabled = true; create.textContent = "Checking…";
     getJson(route(aid, "/api/plans")).then((d) => {
       if (!d || d.state !== "ok") throw new Error((d && d.reason) || "no plan list");
-      const found = findScheduled(d.plans, plan);
+      const found = findScheduled(d.plans, plan, zone);
       if (found) {
         row.remove(); err.remove();
         line("sched-done", scheduledStatus(found)).setAttribute("role", "status");
         return;
       }
+      const other = findElsewhere(d.plans, plan, zone);
+      if (other) { elsewhere.textContent = scheduledStatus(other, true); elsewhere.hidden = false; }
       ready = true; create.disabled = false; create.textContent = "Create";
     }).catch((e) => {
       err.textContent = "Could not check the existing scheduled tasks, so Create is off: " + e.message; err.hidden = false;

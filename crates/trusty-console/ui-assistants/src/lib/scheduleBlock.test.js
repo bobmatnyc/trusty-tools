@@ -5,6 +5,7 @@ import {
   MULTI_DAY,
   NOT_UNDERSTOOD,
   describeRule,
+  findElsewhere,
   findScheduled,
   mentionsMessages,
   parseSchedule,
@@ -95,9 +96,9 @@ describe('a named time zone', () => {
     const listed = (id, tz) => ({ id, state: 'active', instruction: 'Check the build', rule: weekly, tz });
     const plans = [listed('ny', 'America/New_York'), listed('utc', 'UTC')];
     const planOf = (extra) => parseSchedule(block(weekly, extra)).plan;
-    expect(findScheduled(plans, planOf({ tz: 'UTC' }))?.id).toBe('utc');
-    expect(findScheduled(plans, planOf({ tz: 'Europe/London' }))).toBeNull();
-    expect(findScheduled(plans, planOf({}))?.id).toBe('ny'); // no zone named: as before
+    expect(findScheduled(plans, planOf({ tz: 'UTC' }), 'UTC')?.id).toBe('utc');
+    expect(findScheduled(plans, planOf({ tz: 'Europe/London' }), 'Europe/London')).toBeNull();
+    expect(findElsewhere(plans, planOf({ tz: 'Europe/London' }), 'Europe/London')).toBeNull();
   });
 });
 
@@ -159,7 +160,7 @@ describe('describeRule and mentionsMessages', () => {
 
 describe('findScheduled', () => {
   const plan = { instruction: 'Check the build', rule: { kind: 'weekly', weekday: 'Friday', at: '17:00' } };
-  const listed = (extra) => ({ id: 'p1', state: 'active', instruction: 'Check the build', rule: { kind: 'weekly', weekday: 'fri', at: '17:00' }, ...extra });
+  const listed = (extra) => ({ id: 'p1', state: 'active', instruction: 'Check the build', rule: { kind: 'weekly', weekday: 'fri', at: '17:00' }, tz: 'UTC', ...extra });
 
   test.each([
     ['an active plan with the same instruction and rule', [listed()], 'p1'],
@@ -174,8 +175,28 @@ describe('findScheduled', () => {
     ['another time', [listed({ rule: { kind: 'weekly', weekday: 'fri', at: '18:00' } })], null],
     ['another kind', [listed({ rule: { kind: 'daily', at: '17:00' } })], null],
     ['no list', undefined, null],
+    // See #14325: only a plan in the zone the card shows holds the block; two names of one zone are one zone.
+    ['the zone under another name', [listed({ tz: 'Etc/UTC' })], 'p1'],
+    ['another zone', [listed({ tz: 'America/New_York' })], null],
+    ['no zone recorded', [listed({ tz: undefined })], null],
+    ['an unknown zone', [listed({ tz: 'Mars/Base' })], null],
   ])('%s -> %s', (_, plans, want) => {
-    expect(findScheduled(plans, plan)?.id ?? null).toBe(want);
+    expect(findScheduled(plans, plan, 'UTC')?.id ?? null).toBe(want);
+  });
+
+  // See #14325: the card names the plan it would otherwise be mistaken for, and that plan's zone.
+  test.each([
+    ['active in another zone', { tz: 'America/New_York' }, 'Already scheduled in America/New_York (plan p1)'],
+    ['paused', { tz: 'America/New_York', state: 'paused' }, 'Already scheduled in America/New_York, paused (plan p1)'],
+    ['complete', { tz: 'America/New_York', state: 'complete', last_slot: '2027-01-05T14:00:00Z' }, 'Ran on 2027-01-05 09:00 in America/New_York (plan p1)'],
+    ['missed', { tz: 'America/New_York', state: 'missed' }, 'Missed its run time in America/New_York (plan p1)'],
+    ['no zone recorded', { tz: undefined }, 'Already scheduled with no time zone recorded (plan p1)'],
+    ['the zone shown', {}, null],
+    ['the zone shown under another name', { tz: 'Etc/UTC' }, null],
+    ['deleted', { tz: 'America/New_York', state: 'deleted' }, null],
+  ])('elsewhere: %s', (_, extra, want) => {
+    const found = findElsewhere([listed(extra)], plan, 'UTC');
+    expect(found && scheduledStatus(found, true)).toBe(want);
   });
 });
 
