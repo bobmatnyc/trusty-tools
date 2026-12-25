@@ -46,6 +46,9 @@ const RULING_ELSEWHERE: &str = "A ruling in another store holds ";
 /// The one sentence that can follow it.
 const NOT_LOOKED_UP: &str = " Not looked up: ";
 
+/// The reason code of a store that was not searched (#14232).
+const STORE_NOT_SEARCHED: &str = "palace_not_searched";
+
 /// Words of a note that is not about the own store alone.
 const FOREIGN_WORDS: &[&str] = &["another store", "store searched", "stores searched"];
 
@@ -261,12 +264,14 @@ fn filter_page(held: Held<'_>, page: &mut Value) -> Result<Dropped, &'static str
 /// Why: the daemon writes the report before the filter runs. It then tells the
 /// assistant that another store holds a ruling, and counts rows as shown that
 /// were removed.
-/// What: drops `palaces`, lowers `shown` to the kept rows that hold the
-/// literal, and rewrites `note` to match. `found` stays: it counts the searched
-/// store. A note that still speaks of another store, in words this module does
+/// What: drops `palaces` and the reason [`STORE_NOT_SEARCHED`], and keeps the
+/// state, which can then only be less sure than the own store's search. Lowers
+/// `shown` to the kept rows that hold the literal, and rewrites `note` to match.
+/// `found` stays: it counts the searched store. A note that still speaks of another store, in words this module does
 /// not know, is replaced by [`REPORT_UNREADABLE`]. A page without the field,
 /// which is every page with exact lookup off, is not touched.
 /// Test: `tests::no_text_about_another_palace_reaches_the_assistant`,
+/// `tests::no_reason_speaks_of_another_store`,
 /// `tests::shown_counts_only_the_rows_that_remain`,
 /// `tests::a_note_in_unknown_words_about_another_store_is_replaced`.
 fn hold_report(page: &mut Map<String, Value>, kept: &[Value]) {
@@ -280,6 +285,12 @@ fn hold_report(page: &mut Map<String, Value>, kept: &[Value]) {
         None => return,
     };
     report.remove("palaces");
+    if let Some(reasons) = report.get_mut("reasons") {
+        // Fail closed: reasons that are no list are not passed on.
+        let mut known = reasons.as_array().cloned().unwrap_or_default();
+        known.retain(|r| r != STORE_NOT_SEARCHED);
+        *reasons = Value::Array(known);
+    }
     let mut note = own_note(report.get("note").and_then(Value::as_str).unwrap_or(""));
     let counts = report.get_mut("exact").and_then(Value::as_array_mut);
     for count in counts.into_iter().flatten() {
