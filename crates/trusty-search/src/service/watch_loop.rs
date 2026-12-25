@@ -166,8 +166,9 @@ pub fn spawn_watch_loop(
 /// — every root of the index — because its deletion sweep walks the shared
 /// `IndexedFiles`, and a pass that knew only this root would evict every other
 /// root's files. `registry`, when present, is the live #7379 policy lookup.
-/// #14284: every start on an index with stored rows queues one rescan,
-/// whatever the OS watch asks for.
+/// #14284: a start on an index with stored rows gets one rescan. On macOS a
+/// root with a top-level folder gets it from the watcher itself, stored rows or
+/// not, and the first reindex may wait for it.
 /// Test: `every_index_root_is_watched`,
 /// `a_watch_start_applies_an_offline_delete_on_every_backend`,
 /// `a_stuck_root_start_does_not_block_the_other_roots`,

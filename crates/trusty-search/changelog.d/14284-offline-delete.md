@@ -1,12 +1,14 @@
 Fixed
 
 - A file deleted while the daemon was down leaves the index after the restart.
-  On every platform, a watcher start on an index that already holds files now
-  runs one rescan; while a reindex runs, the rescan waits for it. The rescan
-  removes each stored file that is proven deleted: its chunks, vectors, content
-  hash, entities and graph nodes. A delete seen while the daemon runs also
-  removes a file this process had not tracked yet, and a delete that fails is
-  tried again by a rescan (Refs #14284).
+  A watcher start on an index that already holds files now runs one rescan;
+  while a reindex runs, the rescan waits for it. On macOS the watcher of a root
+  with a top-level folder sends its own start rescan whatever the index holds,
+  and the first reindex may wait for it. The rescan removes each stored file
+  that is proven deleted: its chunks, vectors, content hash, entities and graph
+  nodes. A delete seen while the daemon runs also removes a file this process
+  had not tracked yet, and a delete that fails is tried again by a rescan
+  (Refs #14284).
 - The rescan and the watcher no longer remove files when an index root is
   absent or empty, when a folder cannot be read, or when a stat fails for any
   reason that does not prove the file gone. The files are kept and the rescan
@@ -23,6 +25,8 @@ Fixed
   mounted when a rescan runs looks like a deleted folder, so its files leave
   the index. They are indexed again by the first rescan after it is mounted,
   which costs a full index of those files (Refs #14284).
+- Known limit: files deleted while the index could not be opened stay until the
+  next full rescan, reindex or restart (Refs #14284).
 - A removed file's entity rows leave the corpus in the same transaction as its
   chunks and hash, so a kill during the removal cannot leave them behind
   (Refs #14284).

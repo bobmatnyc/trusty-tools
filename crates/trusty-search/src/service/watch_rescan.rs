@@ -55,6 +55,7 @@ use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::RwLock;
 
+use crate::core::extract::read_content_with_cap;
 use crate::core::indexer::PendingHashes;
 use crate::core::registry::IndexId;
 use crate::core::CodeIndexer;
@@ -265,9 +266,12 @@ pub async fn reconcile_after_rescan(
 /// as op `rescan-reconcile`, nothing is read, written or swept, and the pass
 /// returns `Ok` with zero stats, so [`rescan_follow_up`] answers `InSync` and
 /// no retry is armed. A retry would only be refused again.
-/// #14284: holds the index's mutual-exclusion permit for the whole pass; when
-/// another task has it, returns [`RescanError::Busy`] with nothing changed.
-/// Test: `a_rescan_yields_to_a_running_reindex_and_stays_owed`,
+/// #14284: lists the files first, then holds the index's mutual-exclusion permit
+/// for the reads, the writes and the sweep. Returns [`RescanError::Busy`] with
+/// nothing changed when another task has the permit, or when a reindex ran or
+/// the handle was replaced since the listing began.
+/// Test: `a_stalled_listing_holds_no_permit_and_changes_no_row`,
+/// `a_rescan_yields_to_a_running_reindex_and_stays_owed`,
 /// `a_reindex_waits_for_a_running_rescan`,
 /// `rescan_without_a_registered_handle_schedules_a_retry`,
 /// `a_rescan_from_a_watch_with_a_stale_root_table_keeps_the_new_roots_keys`,
@@ -292,15 +296,6 @@ pub(crate) async fn reconcile_registered(
     if refused {
         return Ok(RescanStats::default());
     }
-    // #14284: a pass beside a reindex writes during its carryover copy, which
-    // stops the reindex. Tried, never awaited, so the watch loop keeps applying
-    // live edits. Before the teardown guard, the order a reindex takes them in.
-    let Ok(_permit) = crate::service::reindex::index_semaphore(index_id).try_acquire_owned() else {
-        return Err(RescanError::Busy {
-            index_id: index_id.to_string(),
-        });
-    };
-    let _holder = crate::service::reindex::mark_index_permit_holder(index_id, "rescan");
     let policy = match registry {
         Some(registry) => match registry.get(index_id) {
             Some(handle) => Some(handle),
@@ -319,7 +314,34 @@ pub(crate) async fn reconcile_registered(
         .as_deref()
         .map(|h| WatchedRoot::table(&h.root_path, &h.additional_roots));
     let roots = live_table.as_deref().unwrap_or(roots);
-    reconcile_with_policy(index_id, roots, indexer, indexed_files, policy.as_deref()).await
+    let handle = policy.as_deref();
+    let busy = || RescanError::Busy {
+        index_id: index_id.to_string(),
+    };
+    // #14284: a pass beside a reindex writes during its carryover copy, which
+    // stops the reindex. Tried, never awaited, so the watch loop keeps applying
+    // live edits. Before the teardown guard, the order a reindex takes them in.
+    let claim = || {
+        let permits = crate::service::reindex::index_semaphore(index_id);
+        let permit = permits.try_acquire_owned().ok()?;
+        let diag = handle.map(|h| h.walk_diagnostics.try_read());
+        let diag = diag.transpose().ok()?;
+        let walked_at = diag.and_then(|d| d.last_walk_started_at.clone());
+        let holder = crate::service::reindex::mark_index_permit_holder(index_id, "rescan");
+        Some((walked_at, holder, permit))
+    };
+    // #14284: taken and dropped, so a pass beside a reindex lists nothing. The
+    // listing holds no permit: a stalled folder must not stop other indexes.
+    let before = claim().ok_or_else(busy)?.0;
+    // A reindex or a new handle since then makes the listing stale: list again.
+    let reclaim = || {
+        let held = claim().ok_or_else(busy)?;
+        let live = registry.and_then(|r| r.get(index_id));
+        let same = live.as_ref().map(Arc::as_ptr) == policy.as_ref().map(Arc::as_ptr);
+        let fresh = same && held.0 == before;
+        fresh.then_some(held).ok_or_else(busy)
+    };
+    reconcile_listed(index_id, roots, indexer, indexed_files, handle, reclaim).await
 }
 
 /// Reconcile with the current registered admission policy (#7379).
@@ -341,6 +363,23 @@ pub(crate) async fn reconcile_with_policy(
     indexed_files: &IndexedFiles,
     policy: Option<&crate::core::registry::IndexHandle>,
 ) -> Result<RescanStats, RescanError> {
+    reconcile_listed(index_id, roots, indexer, indexed_files, policy, || Ok(())).await
+}
+
+/// [`reconcile_with_policy`], calling `claim` between the listing and the rest.
+///
+/// Why (#14284): a listing can stall, so it must not hold what `claim` takes.
+/// What: `claim`'s value is held for the reads, the writes and the sweep; its
+/// error ends the pass with nothing changed.
+/// Test: `a_stalled_listing_holds_no_permit_and_changes_no_row`.
+async fn reconcile_listed<P>(
+    index_id: &IndexId,
+    roots: &[WatchedRoot],
+    indexer: &Arc<RwLock<CodeIndexer>>,
+    indexed_files: &IndexedFiles,
+    policy: Option<&crate::core::registry::IndexHandle>,
+    claim: impl FnOnce() -> Result<P, RescanError>,
+) -> Result<RescanStats, RescanError> {
     if let Some(hold) = policy.and_then(crate::service::exclude_hold::hold) {
         return Err(RescanError::Held {
             message: hold.reason(),
@@ -355,6 +394,7 @@ pub(crate) async fn reconcile_with_policy(
             .flat_map(|r| walk_source_files(r.canonical()).files)
             .collect(),
     };
+    let _claimed = claim()?;
     // #11655: the index's own office/PDF cap; defaults with no policy handle.
     let office_cap = policy.map_or_else(
         || crate::service::size_caps::FileSizeCaps::default().office,
@@ -380,8 +420,14 @@ pub(crate) async fn reconcile_with_policy(
         let mut recorded: Vec<(PathBuf, String)> = Vec::with_capacity(batch.len());
         let mut fingerprints: Vec<(String, String)> = Vec::with_capacity(batch.len());
 
-        for abs in batch {
-            let content = match crate::core::extract::read_content_with_cap(abs, office_cap).await {
+        // #14284: read together, as the reindex does, so stalled files share
+        // one read limit. `bounded_io::READ_SLOTS` caps the reads at once.
+        let reads = batch
+            .iter()
+            .map(|abs| read_content_with_cap(abs, office_cap));
+        let contents = futures::future::join_all(reads).await;
+        for (abs, content) in batch.iter().zip(contents) {
+            let content = match content {
                 Ok(content) => content,
                 Err(err) => {
                     // Counted into `files_unreadable`, not just logged — this
