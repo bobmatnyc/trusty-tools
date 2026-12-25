@@ -239,12 +239,12 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         clear_profile_env();
         unsafe {
-            std::env::set_var("TAGENT_USER_NAME", "Masa");
+            std::env::set_var("TAGENT_USER_NAME", "Dana");
             std::env::set_var("TAGENT_USER_EMAIL", "alice@example.com");
             std::env::set_var("TAGENT_USER_TIMEZONE", "America/New_York");
         }
         let p = UserProfile::from_env().expect("expected a profile from env");
-        assert_eq!(p.name, "Masa");
+        assert_eq!(p.name, "Dana");
         assert_eq!(p.email.as_deref(), Some("alice@example.com"));
         assert_eq!(p.timezone.as_deref(), Some("America/New_York"));
         assert!(p.is_complete());
@@ -263,7 +263,7 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         clear_profile_env();
         unsafe {
-            std::env::set_var("TAGENT_USER_NAME", "Masa");
+            std::env::set_var("TAGENT_USER_NAME", "Dana");
             std::env::set_var("TZ", "America/New_York");
         }
         let p = UserProfile::from_env().expect("expected a profile from env");
@@ -281,7 +281,7 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         clear_profile_env();
         unsafe {
-            std::env::set_var("TAGENT_USER_NAME", "Masa");
+            std::env::set_var("TAGENT_USER_NAME", "Dana");
             std::env::set_var("TAGENT_USER_TIMEZONE", "UTC");
             std::env::set_var("TZ", "America/New_York");
         }
@@ -300,7 +300,7 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         clear_profile_env();
         unsafe {
-            std::env::set_var("TAGENT_USER_NAME", "Masa");
+            std::env::set_var("TAGENT_USER_NAME", "Dana");
             std::env::set_var("TAGENT_USER_LOCATION", "New York, NY, USA");
         }
         let p = UserProfile::from_env().expect("expected a profile from env");

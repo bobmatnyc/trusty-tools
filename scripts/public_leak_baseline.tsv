@@ -169,11 +169,9 @@ crates/trusty-assistants/src/llm/provider_pin.rs	HOSTNAME	3
 crates/trusty-assistants/src/operations/agent_channels/round_trip_tests.rs	SLACK_ID	2
 crates/trusty-assistants/src/registry/mod.rs	EMAIL	4
 crates/trusty-assistants/src/registry/tests.rs	EMAIL	3
-crates/trusty-assistants/src/registry/tests.rs	OPERATOR_PATH	3
 crates/trusty-assistants/src/skills/manifest/builtin/functions.rs	RULING_DATED	4
 crates/trusty-assistants/src/skills/manifest/builtin/ops.rs	RULING_DATED	1
 crates/trusty-assistants/src/skills/manifest/tests.rs	RULING_DATED	1
-crates/trusty-assistants/src/stores/status_tests.rs	OPERATOR_PATH	1
 crates/trusty-assistants/src/test_env.rs	HOSTNAME	3
 crates/trusty-assistants/src/tools/okg/tests.rs	EMAIL	1
 crates/trusty-browser/README.md	HOSTNAME	1
