@@ -2,7 +2,7 @@
 
 **ID:** PRD-RUNTIMES-01  
 **Status:** Draft — proposed; the epic is filed after this document and its spec merge.  
-**Owner:** Product / Bob Matsuoka  
+**Owner:** Product / owner  
 **Version:** v1  
 **Last-updated:** 2026-10-05  
 **Related specs/ADRs:** [DOC-81](../specs/DOC-81-multi-runtime-launcher.md) (the HOW), [ADR-0059](../adr/0059-canonical-agent-behavior-has-generated-host-adapters.md) (content adapters), [DOC-78](../specs/DOC-78-claude-code-mods-integration.md)  

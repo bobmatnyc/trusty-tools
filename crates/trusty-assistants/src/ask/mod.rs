@@ -80,6 +80,8 @@ pub mod archive_eligibility;
 // #13783: one agenda over calendar, due tasks and plan runs; reads only.
 pub mod agenda;
 pub mod agenda_tool;
+// #14036: the agenda's time zone and the source it came from.
+pub mod agenda_zone;
 // #12841: no unbacked "I created" and no link into the OKG's `sources/`.
 pub mod artifact_claims;
 // #12453 M48: timing spans for cold-start measurement.

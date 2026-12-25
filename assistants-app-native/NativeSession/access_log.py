@@ -51,6 +51,10 @@ _ROUTES = [
     ("POST", r"/api/speech", "/api/speech", "speech"),
     ("GET", r"/api/assistants", "/api/assistants", "read"),
     ("GET", r"/api/threads", "/api/threads", "read"),
+    # #14339: the phone's settings reads; usage is a POST that changes nothing.
+    ("POST", r"/api/usage", "/api/usage", "read"),
+    ("GET", r"/api/console/assistants/settings/profile", "/api/console/assistants/settings/profile", "read"),
+    ("GET", r"/api/console/assistants/([A-Za-z0-9_-]{1,64})/sign-ins", "/api/console/assistants/{a}/sign-ins", "read"),
     ("GET", rf"/api/assistants/({_SEG})/projects", "/api/assistants/{a}/projects", "read"),
     ("GET", rf"/api/assistants/({_SEG})/threads/{_SEG}", "/api/assistants/{a}/threads/{thread}", "read"),
     ("GET", rf"/api/assistants/({_SEG})/chat/stream/{_SEG}", "/api/assistants/{a}/chat/stream/{stream}", "read"),

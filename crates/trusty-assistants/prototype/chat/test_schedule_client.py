@@ -1,7 +1,7 @@
 """The page's schedule confirm card (#13112 slice 4).
 
 Why: an owner turn whose answer carries one ```schedule block shows a card,
-and the plan is made only on Create, with the browser's zone, through
+and the plan is made only on Create, with the zone shown, through
 ``POST <prefix>/plans``. A thread the owner did not start (origin ``task``)
 never gets a card, so a scheduled run cannot propose another.
 What: runs the page's own script under Node against a stand-in DOM (the
@@ -17,6 +17,7 @@ Run: ``python3 -m unittest -v test_schedule_client`` from this directory.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -82,7 +83,7 @@ global.fetch = async (url, opts) => {
   if (/chat\/turn$/.test(url)) body = { turn_id: "T1", attachments: [], thread: Object.assign({}, SAVED, { turns: undefined }) };
   if (/\/plans$/.test(url) && opts && opts.method === "POST") {
     const b = JSON.parse(opts.body), id = "p" + (STORE.length + 1);
-    posts.push({ url, body: b }); STORE.push({ id, state: "active", instruction: b.instruction, rule: b.rule });
+    posts.push({ url, body: b }); STORE.push({ id, state: "active", instruction: b.instruction, rule: b.rule, tz: b.tz });
     body = { plan: { id } }; status = 201;
   } else if (/\/plans$/.test(url)) {
     body = PLANS_DOWN ? { state: "unavailable", reason: "console plans: HTTP 503" } : { state: "ok", source: "console", plans: STORE };
@@ -98,7 +99,8 @@ const card = (ev) => {
   if (!box) return { card: false, note: note ? note.textContent : null };
   const t = (cls) => { const n = find(box, cls); return n ? n.textContent : null; };
   const b = find(box, "sched-create");
-  return { card: true, instruction: t("sched-instruction"), when: t("sched-when"), zone: t("sched-zone"), drafts: t("sched-drafts"),
+  const other = find(box, "sched-elsewhere"); // #14325: only when shown
+  return { ...(other && !other.hidden ? { elsewhere: other.textContent } : {}), card: true, instruction: t("sched-instruction"), when: t("sched-when"), zone: t("sched-zone"), drafts: t("sched-drafts"),
     done: t("sched-done"), create: b ? (b.disabled ? "disabled" : "enabled") : null, error: find(box, "sched-error") && !find(box, "sched-error").hidden ? t("sched-error") : null };
 };
 const out = { history: [], posts };
@@ -144,8 +146,8 @@ const out = { history: [], posts };
 
 
 def run(cases: list[dict], origin: str = "owner", live: str = "", plans: list | None = None, down: bool = False,
-        lost: bool = False, scheduled: list | None = None, events: list | None = None) -> dict:
-    """One page load: ``cases`` as saved turns, ``plans`` as the console's list (a POST adds to it),
+        lost: bool = False, scheduled: list | None = None, events: list | None = None, zone: str = "") -> dict:
+    """One page load, in the browser zone ``zone`` (else this machine's): ``cases`` as saved turns, ``plans`` as the console's list (a POST adds to it),
     ``scheduled`` as the thread read's scheduled runs (#13112), ``events`` as one live turn's stream."""
     with tempfile.TemporaryDirectory() as d:
         script = Path(d) / "harness.js"
@@ -153,7 +155,8 @@ def run(cases: list[dict], origin: str = "owner", live: str = "", plans: list | 
         argv = ["node", str(script), str(PAGE), json.dumps(cases), origin, live, json.dumps(plans or []),
                 "down" if down else "up", "lost" if lost else "streamed", json.dumps(scheduled or []),
                 json.dumps(events or [])]
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=False)
+        env = {**os.environ, "TZ": zone} if zone else None
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=False, env=env)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout.strip().splitlines()[-1])
 
@@ -172,6 +175,46 @@ class ScheduleCardPageTests(unittest.TestCase):
                                          "body": {**BLOCK, "tz": got["zone"], "origin_thread": THREAD}}])
         self.assertEqual(got["after"], "Scheduled task created: p1")
 
+    # See #14325: a zone the block names is the zone shown and posted; London's clocks change on 2027-03-28.
+    def test_a_named_zone_is_shown_and_posted(self) -> None:
+        for tz, rule in (("UTC", {"kind": "weekly", "weekday": "fri", "at": "16:00"}),
+                         ("Europe/London", {"kind": "once", "at": "2027-03-27T16:00"}),
+                         ("Europe/London", {"kind": "once", "at": "2027-03-29T16:00"})):
+            block = {"instruction": "Check the build", "rule": rule, "tz": tz}
+            got = run([{"reply": answer(block)}])
+            self.assertEqual((got["history"][0]["card"], got["history"][0].get("zone")), (True, f"Times are in {tz}"))
+            self.assertEqual([p["body"] for p in got["posts"]], [{**block, "origin_thread": THREAD}])
+            again = run([{"reply": answer(block)}], plans=got["store"])
+            self.assertEqual((again["history"][0]["done"], again["posts"]), ("Already scheduled (plan p1)", []))
+
+    # See #14325: a 16:00 UTC plan exists and the owner says "make that 16:00 my time".
+    def test_a_plan_in_another_zone_is_named_beside_create(self) -> None:
+        block = {"instruction": "Check the build", "rule": {"kind": "weekly", "weekday": "fri", "at": "16:00"}}
+        held = {"id": "p1", "state": "active", **block, "tz": "UTC"}
+        home = "America/New_York"
+        got = run([{"reply": answer(block)}], plans=[held], zone=home)
+        card = got["history"][0]
+        self.assertEqual((card["zone"], card["done"], card.get("elsewhere"), card["create"]),
+                         (f"Times are in {home}", None, "Already scheduled in UTC (plan p1)", "enabled"))
+        self.assertEqual([p["body"]["tz"] for p in got["posts"]], [home])
+        again = run([{"reply": answer(block)}], plans=got["store"], zone=home)["history"][0]
+        self.assertEqual((again["done"], again.get("elsewhere"), again["create"]), ("Already scheduled (plan p2)", None, None))
+        # Another name of the zone shown is that zone; a block that names its zone gets no such line.
+        alias = run([{"reply": answer(block)}], plans=[{**held, "tz": "US/Eastern"}], zone=home)["history"][0]
+        self.assertEqual((alias["done"], alias["create"]), ("Already scheduled (plan p1)", None))
+        named = run([{"reply": answer({**block, "tz": home})}], plans=[held], zone=home)["history"][0]
+        self.assertEqual((named["done"], named.get("elsewhere"), named["create"]), (None, None, "enabled"))
+        # The zone is drawn as text: the one line holds it verbatim.
+        markup = run([{"reply": answer(block)}], plans=[{**held, "tz": "<img src=x>"}], zone=home)["history"][0]
+        self.assertEqual(markup.get("elsewhere"), "Already scheduled in <img src=x> (plan p1)")
+
+    def test_an_unknown_zone_is_refused_and_never_replaced(self) -> None:
+        for tz in ("Mars/Base", "UTC+5"):
+            got = run([{"reply": answer({**BLOCK, "tz": tz})}])
+            self.assertEqual(got["history"][0]["card"], False)
+            self.assertIn(f'"{tz}" cannot be used, so no task was proposed', got["history"][0]["note"])
+            self.assertEqual((got["clicked"], got["posts"]), (False, []))
+
     # See #13112 fix round: a reload shows the same card again; the plan list stops a second POST.
     def test_after_a_reload_the_same_block_shows_already_scheduled_and_posts_nothing(self) -> None:
         first = run([{"reply": answer(BLOCK)}])
@@ -186,7 +229,7 @@ class ScheduleCardPageTests(unittest.TestCase):
                            ({**held, "state": "complete", "tz": "UTC", "last_slot": "2027-01-05T08:00:00Z"},
                             "Ran on 2027-01-05 08:00 (plan p1)"),
                            ({**held, "state": "missed"}, "Missed its run time (plan p1)")):
-            got = run([{"reply": answer(BLOCK)}], plans=[plan])
+            got = run([{"reply": answer(BLOCK)}], plans=[plan], zone=plan["tz"])
             self.assertEqual((got["history"][0]["done"], got["history"][0]["create"]), (want, None), plan["state"])
             self.assertEqual((got["clicked"], got["posts"]), (False, []), plan["state"])
         deleted = run([{"reply": answer(BLOCK)}], plans=[{**held, "state": "deleted"}])

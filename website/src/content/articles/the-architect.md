@@ -5,7 +5,7 @@ summary: "The Architect ships with trusty-mpm 2.0.0. It is an AI session that re
 kind: feature
 status: ready
 date: 2026-12-23
-author: Bob
+author: bobmatnyc
 ---
 
 The Architect is released with [trusty-mpm 2.0.0](https://github.com/bobmatnyc/trusty-tools/releases/tag/trusty-mpm-v2.0.0). Run the installer, then `tm architect`, and it starts.

@@ -27,6 +27,16 @@ The installer registers the mobile gateway as a per-user LaunchAgent. Tailscale 
 
 The gateway adds the owner token from `owner-token` in that folder to each signed phone write it forwards to the chat service. Without a usable token file (owned by you, mode 0600, not a symlink) it answers 503 and forwards nothing.
 
+A paired device can read three settings in its signed session. It cannot change them; changes are made on the Mac.
+
+| Request | Fields in the answer |
+| --- | --- |
+| `POST /api/usage` with the body `{"zone": "<IANA time zone>"}` | `zone`, `assistants`, `missing`, `excluded`, `unmetered`, `rows` (`day`, `assistant`, `thread`, `title`, `requests`, `tokens`, `nanos`, `unpriced`) |
+| `GET /api/console/assistants/settings/profile` | `name`, `email`, `timezone`, `location`, `preferred_model`, `created_at` |
+| `GET /api/console/assistants/{id}/sign-ins` | `instance`, `accounts` (`provider`, `identity`, `state`, `cause`) |
+
+These paths are exact, and every other method and configuration path is refused. A request must use the gateway's own address and carry no `Origin`. A failed read answers `{"error", "kind"}` with fixed text: 503 `unavailable`, or 404 `not_found` when the setting does not exist. The rules are in `NativeSession/phone_reads.py`.
+
 It writes one redacted line per request to `~/Library/Logs/Trusty Mobile Gateway/access.jsonl`. Client addresses are shortened to their /24 (IPv4) or /48 (IPv6) network. `NativeSession/mobile_gateway.py log --since 24h` prints the entries as a table.
 
 ## Local simulator pairing

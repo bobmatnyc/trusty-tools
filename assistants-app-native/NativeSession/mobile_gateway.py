@@ -33,6 +33,7 @@ from gateway import (
 )
 import access_log
 import marin_speech
+import phone_reads
 # #13125: session rules live in mobile_sessions.py, shared with the prototype gateway.
 from mobile_sessions import NONCE, Sessions
 
@@ -309,6 +310,9 @@ class MobileGateway(access_log.AccessLogged, Gateway):
         session = self.headers.get("X-TA-Session", "")
         if HEX.fullmatch(session) and self.path not in CONTROL_PATHS:
             self.log_handle = session
+        # #14339: the phone's read-only settings; Gateway.forward keeps its own for the Mac.
+        if phone_reads.matches(self.command, self.path):
+            return phone_reads.serve(self)
         if self.command == "POST" and self.path == "/api/speech/prepare":
             if self.headers.get("Transfer-Encoding") or self.headers.get("Content-Length", "0") != "0":
                 return self.send_error(400)

@@ -137,6 +137,12 @@ ADMIN = [
 ]
 
 
+def is_phone_read(method, path):
+    """#14339: the reads a phone has; every other method and spelling stays refused."""
+    return (method, path) in {("POST", "/api/usage"), ("GET", "/api/console/assistants/settings/profile"),
+                              ("GET", "/api/console/assistants/writer/sign-ins")}
+
+
 def spellings(path):
     """``path`` and the ways a client may disguise it."""
     leaf = path.removeprefix("/api/").lstrip("/")
@@ -162,6 +168,8 @@ class AdminTests(PhoneCase):
             for admin in ADMIN:
                 for path in spellings(admin):
                     for method in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"):
+                        if is_phone_read(method, path):
+                            continue
                         with self.subTest(method=method, path=path):
                             refused = 404 if method in ("GET", "POST", "PUT", "PATCH") else 501
                             self.assertEqual(self.signed(method, path, b"")[0], refused)
