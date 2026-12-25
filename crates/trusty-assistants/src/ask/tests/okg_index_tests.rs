@@ -308,6 +308,24 @@ async fn a_saved_draft_lookup_never_names_another_assistants_document() {
     assert!(calls.iter().all(|c| c.ends_with(&a_id)), "{calls:?}");
 }
 
+/// #13415: a request to write a document keeps the model's answer; no
+/// not-found reply takes its place.
+#[tokio::test]
+async fn a_request_to_write_a_new_article_keeps_the_model_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = indexed_home(&tmp);
+    let reply = "An opening line: the orchard went dark before the bells rang.";
+    for question in [
+        "Help me write my new article titled \"Dusk Orchard\".",
+        "Help me write my long article titled \"Dusk Orchard\".",
+        "Give me ideas for my next article titled \"Dusk Orchard\".",
+    ] {
+        let (out, _) = after_model(&home, question, reply, &[]).await;
+        assert!(out.contains(reply), "{question}: {out}");
+        assert!(!out.contains("was not found"), "{question}: {out}");
+    }
+}
+
 /// #13415: a revise request keeps the model's answer with a modifier word
 /// too; the wider phrasing does not turn it into a lookup.
 #[tokio::test]

@@ -357,20 +357,61 @@ const NOT_MODIFIERS: &[&str] = &[
     "not", "titled", "called", "named",
 ];
 
-/// The title of the first [`TITLED`] match whose words before the noun can
-/// all modify it.
+/// #13415: words that say the document does not exist yet, lowercase, so
+/// there is nothing to look up.
+const NOT_YET_WRITTEN: &[&str] = &[
+    "new",
+    "brand-new",
+    "next",
+    "upcoming",
+    "coming",
+    "future",
+    "forthcoming",
+    "planned",
+    "intended",
+    "proposed",
+    "unwritten",
+    "to-be-written",
+];
+
+/// #13415: a verb that asks for work on a document, anywhere in the text
+/// before the noun: write, draft, create, plan and their like, and the verbs
+/// `source_lookup::builds_or_revises` knows only in imperative position. A
+/// past form (`wrote`, `edited`) asks for nothing and is not here.
+static ASKS_FOR_WORK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)\b(?:(?:writ|rewrit|creat|compos|prepar|mak|outlin|generat|produc|us|summari[sz]",
+        r"|revis|condens|rephras|improv|updat|chang|continu)(?:e|ing)",
+        r"|(?:draft|redraft|plann?|build|develop|start|beginn?|turn|rework|edit|shorten",
+        r"|lengthen|expand|tighten|trimm?|cutt?|simplify|polish|proofread|reword|fix",
+        r"|finish)(?:ing)?)\b",
+    ))
+    .expect("static regex")
+});
+
+/// The title of the first [`TITLED`] match with no word before the noun, or
+/// with words that can all modify it and no request for work before it.
 ///
-/// What: a match holding one of [`NOT_MODIFIERS`] is passed over and the
-/// search goes on after its determiner, so the inner `the draft titled …` of
-/// `the link to the draft titled …` is still found.
+/// What: a match holding one of [`NOT_MODIFIERS`] or
+/// [`NOT_YET_WRITTEN`], or with [`ASKS_FOR_WORK`] before the noun, is passed
+/// over and the search goes on after its determiner, so the inner `the draft titled …` of `the link to the draft
+/// titled …` is still found. With no word before the noun the match counts
+/// as it did before #13415, whatever stands before it.
 /// Test: `super::tests::writing_unit_tests::modifier_words_before_the_noun_name_the_same_title`,
-/// `super::tests::writing_unit_tests::a_sentence_that_only_mentions_a_draft_names_no_title`.
+/// `super::tests::writing_unit_tests::a_sentence_that_only_mentions_a_draft_names_no_title`,
+/// `super::tests::writing_unit_tests::a_document_that_does_not_exist_yet_is_no_lookup`,
+/// `super::tests::writing_unit_tests::a_request_for_work_before_the_noun_is_no_lookup`.
 fn titled_in(question: &str) -> Option<Match<'_>> {
     let mut from = 0;
     while let Some(found) = TITLED.captures_at(question, from) {
         let words = found.get(1)?;
-        let modifies = |w: &str| !NOT_MODIFIERS.contains(&w.to_lowercase().as_str());
-        if words.as_str().split_whitespace().all(modifies) {
+        let modifies = |w: &str| {
+            let word = w.to_lowercase();
+            !NOT_MODIFIERS.contains(&word.as_str()) && !NOT_YET_WRITTEN.contains(&word.as_str())
+        };
+        let fits = words.as_str().split_whitespace().all(modifies)
+            && !ASKS_FOR_WORK.is_match(&question[..words.end()]);
+        if words.is_empty() || fits {
             return found.get(2);
         }
         // #13415: past the determiner, so every pass moves forward.

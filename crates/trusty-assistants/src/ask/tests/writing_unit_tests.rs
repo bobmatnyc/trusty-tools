@@ -189,6 +189,10 @@ fn modifier_words_before_the_noun_name_the_same_title() {
         "open our half-finished article named \"Noon Lantern\"",
         "open the most recent saved document titled \"Noon Lantern\"",
         "open my 2nd draft titled \"Noon Lantern\"",
+        "find my latest draft titled \"Noon Lantern\"",
+        "find my old saved article titled \"Noon Lantern\"",
+        "find my newest edited draft titled \"Noon Lantern\"",
+        "find my saved draft titled \"Noon Lantern\" so I can write the next part",
         "Look on my desk for my saved draft titled \"Noon Lantern\"",
     ] {
         assert_eq!(requested_title(question), plain, "{question}");
@@ -236,6 +240,59 @@ fn a_sentence_that_only_mentions_a_draft_names_no_title() {
     ] {
         assert_eq!(requested_title(question), None, "{question}");
     }
+}
+
+/// #13415: a word that says the document does not exist yet is no modifier.
+#[test]
+fn a_document_that_does_not_exist_yet_is_no_lookup() {
+    for words in [
+        "new",
+        "brand new",
+        "brand-new",
+        "next",
+        "upcoming",
+        "coming",
+        "future",
+        "forthcoming",
+        "planned",
+        "intended",
+        "proposed",
+        "unwritten",
+        "to-be-written",
+        "next long",
+    ] {
+        let question = format!("Tell me about my {words} article titled \"Noon Lantern\"");
+        assert_eq!(requested_title(&question), None, "{question}");
+    }
+    let question = "Help me write my new article titled \"Noon Lantern\"";
+    assert_eq!(requested_title(question), None);
+}
+
+/// #13415: a sentence that asks for work on a document, with the verb
+/// anywhere before the noun, does not become a lookup through a modifier.
+#[test]
+fn a_request_for_work_before_the_noun_is_no_lookup() {
+    for start in [
+        "Help me write",
+        "I would like to draft",
+        "Could we create",
+        "Let's plan",
+        "I am writing",
+        "I am planning",
+        "Help me begin",
+        "I need ideas to compose the ending of",
+        "Help my team prepare",
+        "I want to use",
+        "Help me summarize",
+        "Help me shorten",
+        "I am editing",
+    ] {
+        let question = format!("{start} my long article titled \"Noon Lantern\"");
+        assert_eq!(requested_title(&question), None, "{question}");
+    }
+    // The verb inside the slot.
+    let question = "Help my team write article titled \"Noon Lantern\"";
+    assert_eq!(requested_title(question), None);
 }
 
 #[test]
