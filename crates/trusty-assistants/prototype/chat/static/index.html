@@ -441,7 +441,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   <div id="pending" class="chips" aria-label="Attachments to send"></div>
   <button type="button" class="btn btn-sm" id="stop-btn" aria-label="Stop the answer" title="Stop the answer" hidden>Stop</button><!-- #12984 -->
   <div id="compose-box">
-    <button type="button" class="btn btn-ghost" id="attach-btn" aria-label="Attach file" title="Attach a file, or drop or paste one (kept on this machine, 5 MB max)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button type="button" class="btn btn-ghost" id="attach-btn" aria-label="Attach file" title="Attach a file, or drop or paste one: a PNG, JPEG or WebP image or a text file, sent to the assistant with your message"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg></button>
     <button type="button" class="btn btn-ghost" id="docs-btn" aria-label="Attach from documents" title="Attach from your document folders (read-only, 5 MB max)" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></button>
     <textarea id="text" rows="1" aria-label="Message" placeholder="Message the assistant…" title="Enter sends, Shift+Enter inserts a newline. Start with /digest to ask for a digest with reply drafts (never sent)."></textarea>
     <button type="submit" class="btn btn-primary" id="send" aria-label="Send" title="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
@@ -2098,7 +2098,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   const MAX_ATTACH = 5 * 1024 * 1024; // the server's attach limit
   // #12453 M16: a refused or failed attachment shows in the transcript as well as in More.
   const attachFail = (msg, aid = current) => { say(msg, aid); if (aid) failNote(view(aid).thread, msg); };
-  // The file goes to the prototype's run directory on this machine only.
+  // The file goes to the chat server's directory; #14330: a live turn sends it to the assistant's model.
   // #12594: the attach icon, a drop on the composer and a pasted file all end here.
   async function attachFiles(files) {
     const aid = current;
@@ -2109,7 +2109,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       try {
         view(aid).pending.push(await api(aid, "/api/chat/attach?name=" + encodeURIComponent(f.name), null, f));
         renderPending();
-        say("attached " + f.name + " to " + aid + " (kept on this machine)", aid);
+        say("attached " + f.name + " to " + aid + " (sent with your next message)", aid);
       } catch (e) { attachFail("attach failed: " + f.name + " upload failed: " + e.message, aid); }
     }
   }
@@ -2593,7 +2593,6 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const started = Date.now();
     addOwnerTurn(aid, v.thread, "you", text, atts, started / 1000); // #12615; #12453: no row under it
     const steps = stepRow(v.thread); // #14098: under the prompt from the send
-    if (atts.length && live) say("attachments stay on this machine; the assistant gets the question only", aid);
     let turnId, turnThread = v.threadId;
     try {
       const body = { text, attachments: atts.map((a) => a.id) };

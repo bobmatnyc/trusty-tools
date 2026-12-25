@@ -60,9 +60,9 @@ Four actions sit inside the same chat screen:
   drop on the composer or a pasted file or image goes through the same code
   (5 MB cap per file, off while a turn runs). The turn shows a chip with the name and size. The file is written to
   `<data dir>/<assistant>/attachments/<id>-<name>` on this machine (see "Directories"), with the name stripped to
-  a safe basename. Nothing is uploaded anywhere. In live mode the console's
-  ask route takes `{"question"}` only (`deny_unknown_fields`), so file
-  content is not sent to the assistant, and a turn needs question text.
+  a safe basename. In live mode the files go to the assistant's model with
+  that message (#14330), and a turn needs question text. See "Attached files
+  in a live turn".
 - **Attach from documents (#12595).** With one or more `--doc-root` folders,
   a folder icon beside the paperclip ("Attach from documents") opens a dialog
   that lists those folders only. Navigate folders, tick one or more files in
@@ -966,6 +966,9 @@ the tool markers carry only `{"state": ...}`, that no tool name, argument or
 result appears in the browser stream, and that the server-side record holds
 them under the turn id.
 
+`test_ask_attachments.py` checks that a live turn's files reach the ask or
+refuse the turn, and that its tables equal the ask daemon's (#14330).
+
 `test_workspace.py` checks that an attachment round-trips its name and size
 and cannot escape the run directory, that a clip keeps its source turn id,
 that a brief from two clips contains both, and that each share target
@@ -1084,7 +1087,7 @@ the files are written only. No route serves it.
 | Tool markers and `ToolLedger` entries, live mode | absent: the console ask returns the final answer only |
 | `ToolLedger` | fixture standing in for the Intent Ledger |
 | Attach, clip, brief and share controls in the page | real prototype UI |
-| Attachment storage | real, local data dir only (`<data dir>/<id>/attachments/`); nothing uploaded |
+| Attachment storage | real, local data dir (`<data dir>/<id>/attachments/`); in live mode the ask sends the files to the assistant's model |
 | Clips (excerpt checked against the reply, source turn id) | real prototype behaviour, in memory; live mode checks against the real reply |
 | Brief text | fixture: a fixed template over the selected text; no model |
 | Share previews (Slack, Google Docs, Notion) and destination labels | fixture: preview only, nothing sent, posted or created; no connector credential read |
@@ -1125,6 +1128,8 @@ the files are written only. No route serves it.
 - `request_routes.py`: the answer and dismiss routes.
 - `project_registry.py`: project titles and home folders from the `ta` project registry, read-only.
 - `turn_stream.py`: the mock and live turn streams and each turn's work record.
+- `turn_post.py`: the checks on a posted turn.
+- `ask_attachments.py`: the files of a live turn: the refusals, and the copies the ask daemon reads.
 - `turn_files.py`: produced files and the attachment and produced-file routes.
 - `static/index.html`: the page (HTML, CSS and JavaScript in one file).
 - `workspace.py`: attachments, clips, briefs (kept in `briefs.json`) and share previews.
@@ -1138,6 +1143,39 @@ the files are written only. No route serves it.
 - `test_turn_recovery_browser.py`: a reload while a live turn runs, and a reload over a turn never streamed, in headless Chrome.
 - `test_assistant_bar.py`: the assistant bar, dropdown, looks and full-width column (Node; Chrome parts skipped without Chrome).
 - `.run/`: with `--run-dir .run`, the pid file, ledger file and attachments at run time; git-ignored.
+
+## Attached files in a live turn (#14330)
+
+A live turn's files reach the assistant's model as part of that message:
+a PNG, JPEG or WebP image as an image, a UTF-8 text file inside a fence that
+marks it as data. The bytes decide the type, so a pasted image with no file
+name is accepted. `ask_attachments.py` refuses the turn when it is posted,
+with the reason, and the page puts the text and files back in the message box:
+
+| Refused | Limit |
+|---|---|
+| HEIC, GIF, PDF and every other binary file | |
+| a file whose name says another type than its bytes | |
+| an image for a model not known to read images | the assistant's `[ask] model` |
+| a large image | 3.75 MB, 8,000 pixels a side, 24 megapixels; 10 MB for all images |
+| long text | 128 KB for all text files |
+| files with `/code`, `/code-status` or a digest turn | |
+
+For the length of the ask the files are copied to
+`<assistants-dir>/<id>/attachments/<thread id>/uploads/`, so a chat server
+without `--assistants-dir` refuses files. The ask daemon checks each file
+again; what it alone finds, such as a damaged image, ends the turn as failed
+with the reason. A daemon or console that predates files refuses the ask, and
+the turn fails. A later turn gets one line for each earlier file (name, type,
+size), never its content; the assistant keeps those notes in
+`stores/ask-turn-files.jsonl`, and a lost file costs only that line. A chat
+server that stops during an ask leaves its copies; the next start, or the
+next turn with files, removes the ones over an hour old.
+
+A turn with files changes nothing without your approval step: the assistant
+saves, corrects or forgets no memory, saves no file, and makes no task,
+calendar event, draft or document. The reply then ends with one line that
+says so; send the request again without files.
 
 ## Usage costs
 
