@@ -967,9 +967,10 @@ struct OldStore {
 }
 
 /// #13833: `Completed` is stored as `"stop_cause":"deliberate"` plus
-/// `"stop_completed":true`, every other cause as before. An older `tm` loads
-/// the store and reads the finished run as deliberately stopped, and its
-/// rewrite, which drops the key, reads back as `Deliberate`.
+/// `"stop_completed":true`, `EndedInError` with `"stop_ended_in_error":true`,
+/// every other cause as before. An older `tm` loads the store and reads either
+/// run as deliberately stopped, and its rewrite, which drops the key, reads
+/// back as `Deliberate`.
 #[test]
 fn a_completed_record_round_trips_and_loads_in_an_older_tm() {
     let mut record =
@@ -981,34 +982,46 @@ fn a_completed_record_round_trips_and_loads_in_an_older_tm() {
         Some(StopCause::Unexpected),
         Some(StopCause::ResumeFlapping),
         Some(StopCause::Completed),
+        Some(StopCause::EndedInError),
     ] {
         record.stop_cause = cause;
         let json = serde_json::to_value(&record).expect("serialize");
         let completed = cause == Some(StopCause::Completed);
         assert_eq!(json.get("stop_completed").is_some(), completed, "{json}");
+        let in_error = cause == Some(StopCause::EndedInError);
+        assert_eq!(
+            json.get("stop_ended_in_error").is_some(),
+            in_error,
+            "{json}"
+        );
         let back: SessionRecord = serde_json::from_value(json).expect("reloads");
         assert_eq!(back.stop_cause, cause);
     }
 
-    record.stop_cause = Some(StopCause::Completed);
-    let json = serde_json::to_value(&record).expect("serialize");
-    assert_eq!(json["stop_cause"], "deliberate", "{json}");
-    assert_eq!(json["stop_completed"], true, "{json}");
-    let mut sessions = serde_json::Map::new();
-    sessions.insert(record.id.to_string(), json);
-    let file = serde_json::json!({ "sessions": sessions }).to_string();
-    let old: OldStore = serde_json::from_str(&file).expect("an older tm loads the store");
-    let old_record = &old.sessions[&record.id.to_string()];
-    assert_eq!(old_record.stop_cause, Some(OldStopCause::Deliberate));
-    assert_eq!(old_record.tmux_name, "tmpm-done");
-    assert_eq!(old_record.state, ManagedSessionState::Stopped);
-    assert_eq!(old_record.id, record.id);
+    for (cause, key) in [
+        (StopCause::Completed, "stop_completed"),
+        (StopCause::EndedInError, "stop_ended_in_error"),
+    ] {
+        record.stop_cause = Some(cause);
+        let json = serde_json::to_value(&record).expect("serialize");
+        assert_eq!(json["stop_cause"], "deliberate", "{json}");
+        assert_eq!(json[key], true, "{json}");
+        let mut sessions = serde_json::Map::new();
+        sessions.insert(record.id.to_string(), json);
+        let file = serde_json::json!({ "sessions": sessions }).to_string();
+        let old: OldStore = serde_json::from_str(&file).expect("an older tm loads the store");
+        let old_record = &old.sessions[&record.id.to_string()];
+        assert_eq!(old_record.stop_cause, Some(OldStopCause::Deliberate));
+        assert_eq!(old_record.tmux_name, "tmpm-done");
+        assert_eq!(old_record.state, ManagedSessionState::Stopped);
+        assert_eq!(old_record.id, record.id);
 
-    let rewritten = serde_json::to_value(old_record).expect("an older tm rewrites it");
-    let mut full = serde_json::to_value(&record).expect("serialize");
-    let map = full.as_object_mut().expect("object");
-    map.remove("stop_completed");
-    map.insert("stop_cause".into(), rewritten["stop_cause"].clone());
-    let back: SessionRecord = serde_json::from_value(full).expect("reloads");
-    assert_eq!(back.stop_cause, Some(StopCause::Deliberate));
+        let rewritten = serde_json::to_value(old_record).expect("an older tm rewrites it");
+        let mut full = serde_json::to_value(&record).expect("serialize");
+        let map = full.as_object_mut().expect("object");
+        map.remove(key);
+        map.insert("stop_cause".into(), rewritten["stop_cause"].clone());
+        let back: SessionRecord = serde_json::from_value(full).expect("reloads");
+        assert_eq!(back.stop_cause, Some(StopCause::Deliberate));
+    }
 }

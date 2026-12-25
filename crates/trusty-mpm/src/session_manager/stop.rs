@@ -70,7 +70,7 @@ impl SessionManager {
     /// transition — except that `cause` is recorded instead of an assumed
     /// [`StopCause::Deliberate`]. Unlike the boot reconciler's `get_or_insert`,
     /// this ASSIGNS: a session that was running until this call has no earlier
-    /// cause worth preserving. #13833: except a clean finish, which the store
+    /// cause worth preserving. #13833: except a run's own end, which the store
     /// keeps against [`StopCause::Unexpected`]; the answer carries the stored cause.
     /// #8942: a live record of a protected kind is refused with
     /// [`ManagedError::InvalidState`] before any tmux call, and a kill-floor
@@ -185,7 +185,7 @@ impl SessionManager {
         // every "end this session" request, and an automatic resume must not
         // undo one of those.
         record.stop_cause = Some(cause);
-        // #13833: the store keeps a finished run's `Completed` against
+        // #13833: the store keeps a run's own end against
         // `Unexpected`; answer with what it holds.
         let record = {
             let mut store = self.store.write().await;

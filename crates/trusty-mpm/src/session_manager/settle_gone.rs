@@ -99,7 +99,7 @@ impl SessionManager {
         }
         record.state = ManagedSessionState::Stopped;
         record.stop_cause = Some(cause);
-        // #13833: the store keeps a finished run's `Completed` against
+        // #13833: the store keeps a run's own end against
         // `Unexpected`; answer with what it holds.
         store.upsert(record).await?;
         let record = store.cached_get(id)?;

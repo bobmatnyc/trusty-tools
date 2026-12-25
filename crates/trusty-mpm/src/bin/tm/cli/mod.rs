@@ -317,13 +317,13 @@ pub(crate) enum Command {
     ///
     /// Why: a finished one-shot run must never be started again by the
     /// auto-resume sweep, and only the pane shell sees how `tcode` exited.
-    /// What: `tm __run-finished <status>` records `Completed` on the session
-    /// named by `TM_MANAGED_SESSION_ID` when `<status>` is 0, writing the
-    /// session store directly so it works with the daemon down. Not for
+    /// What: `tm __run-finished <status>` records, on the session named by
+    /// `TM_MANAGED_SESSION_ID`, `Completed` when `<status>` is 0 and
+    /// `EndedInError` when it is 3, 5 or 6. It writes the session store directly so it works with the daemon down. Not for
     /// operators.
     /// Test: `cli_parses_the_hidden_run_finished_verb` (in `commands::run_finished`); the
     /// write by `a_zero_exit_records_completed` and
-    /// `a_non_zero_exit_records_nothing` in `run_finished_tests.rs`.
+    /// `a_cut_off_exit_records_nothing` in `run_finished_tests.rs`.
     #[command(name = "__run-finished", hide = true)]
     RunFinished { status: i32 },
     /// Manage the project registry (registry B) and its Deliverable/Milestone

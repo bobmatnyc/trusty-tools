@@ -563,3 +563,98 @@ async fn a_run_cut_off_by_a_crash_is_still_resumed() {
     assert_eq!(after.state, ManagedSessionState::Stopped);
     assert_eq!(after.stop_cause, Some(StopCause::Completed));
 }
+
+/// Run one plain `tcode` record through its exit report, the runtime-exit
+/// reaper, a sweep and boot reconcile; return it as the reaper left it and the
+/// relaunches the sweep and the reconcile made (#13833).
+///
+/// What: `exit` is the status the pane reported, `None` when the pane died with
+/// the run and reported nothing.
+async fn reap_and_sweep(exit: Option<i32>) -> (SessionRecord, usize) {
+    let ws = hermetic_temp_dir();
+    let data = hermetic_temp_dir();
+    let mut record = record_at("tm-run", &ws, ManagedSessionState::Active, None);
+    record.runtime = RuntimeKind::Tcode;
+    let id = record.id;
+    let (mgr, _fake) = manager_with(&data, record).await;
+    let mgr = Arc::new(mgr);
+    if let Some(status) = exit {
+        super::run_finished::record_run_finished(data.path(), &id.to_string(), status)
+            .await
+            .expect("the report runs");
+    }
+    let stopped = mgr.mark_runtime_exited_stopped(&id).await.expect("reap");
+    let relauncher = Arc::new(CountingRelauncher::default());
+    assert!(mgr.install_relauncher(relauncher.clone()));
+    let cfg = crate::supervisor::SupervisorConfig {
+        auto_resume: true,
+        classify_idle: false,
+        ..Default::default()
+    };
+    let calls = || relauncher.calls.load(std::sync::atomic::Ordering::SeqCst);
+
+    let tick = crate::supervisor::resume_sweep(&mgr, &cfg).await;
+    assert_eq!(tick.resumed.len(), calls(), "exit {exit:?}");
+    if calls() == 0 {
+        mgr.reconcile_on_boot(true).await.expect("reconcile");
+    }
+    (stopped, calls())
+}
+
+/// Assert that a run which ended by itself with `status` stays down and is not
+/// recorded as a clean finish.
+async fn assert_ended_in_error(status: i32) {
+    let (stopped, relaunches) = reap_and_sweep(Some(status)).await;
+    assert_eq!(relaunches, 0, "exit {status} was run again");
+    assert_eq!(stopped.state, ManagedSessionState::Stopped);
+    assert_ne!(stopped.stop_cause, Some(StopCause::Completed));
+    assert!(!stopped.is_auto_resumable());
+}
+
+/// #13833: `tcode` exit status 3 is never started again automatically.
+#[tokio::test]
+async fn a_tcode_run_that_ended_with_a_provider_error_is_not_resumed() {
+    assert_ended_in_error(3).await;
+}
+
+/// #13833: `tcode` exit status 5 is never started again automatically.
+#[tokio::test]
+async fn a_tcode_run_that_hit_its_deadline_is_not_resumed() {
+    assert_ended_in_error(5).await;
+}
+
+/// #13833: `tcode` exit status 6 is never started again automatically.
+#[tokio::test]
+async fn a_tcode_run_that_hit_its_turn_cap_is_not_resumed() {
+    assert_ended_in_error(6).await;
+}
+
+/// #13833: a run whose pane died with it, a killed `tcode` (137), and every
+/// status that is no run end are resumed as before.
+#[tokio::test]
+async fn a_cut_off_tcode_run_is_still_resumed() {
+    for exit in [None, Some(137), Some(1), Some(2), Some(4)] {
+        let (stopped, relaunches) = reap_and_sweep(exit).await;
+        assert_eq!(stopped.stop_cause, Some(StopCause::Unexpected), "{exit:?}");
+        assert_eq!(relaunches, 1, "{exit:?}");
+    }
+}
+
+/// #13833: `tm session ls` and `tm session status` mark a run that ended in
+/// error, and show nothing on one that finished cleanly.
+#[test]
+fn summary_says_a_run_ended_in_error() {
+    use crate::daemon::managed_routes::summary::record_to_summary;
+
+    let ws = hermetic_temp_dir();
+    for (cause, marked) in [
+        (StopCause::Completed, false),
+        (StopCause::EndedInError, true),
+    ] {
+        let record = record_at("tm-run", &ws, ManagedSessionState::Stopped, Some(cause));
+        let note = record_to_summary(&record).auto_resume_parked;
+        assert_eq!(note.is_some(), marked, "{cause:?}: {note:?}");
+        assert_eq!(note.as_deref(), record.ended_in_error_reason());
+        assert_eq!(record.auto_resume_park_reason(), None, "{cause:?}");
+    }
+}

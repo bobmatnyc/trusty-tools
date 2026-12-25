@@ -4,7 +4,7 @@
 //! daemon that holds its own copy of the store, so both the write and its
 //! survival against a stale whole-record upsert need proof.
 //! What: [`super::run_finished::record_run_finished`] on each exit status and
-//! cause, and `keep_completed` in `store.rs` against a stale copy, an observed
+//! cause, and `keep_run_end` in `store.rs` against a stale copy, an observed
 //! stop and a resume.
 //! Test: this file IS the test module; run `cargo test -p trusty-mpm`.
 
@@ -36,16 +36,16 @@ async fn stored(dir: &TempDir, record: &SessionRecord) -> SessionRecord {
     store.get(&record.id).await.expect("record")
 }
 
-/// A failed or interrupted run stays auto-resumable: any status but 0 writes
-/// nothing, and does not even open the store.
+/// An interrupted run stays auto-resumable: any status but 0, 3, 5 and 6
+/// writes nothing, and does not even open the store.
 #[tokio::test]
-async fn a_non_zero_exit_records_nothing() {
+async fn a_cut_off_exit_records_nothing() {
     let dir = TempDir::new().expect("tempdir");
     let record = seeded(&dir, None).await;
     let id = record.id.to_string();
     let before = std::fs::read(dir.path().join("sessions.json")).expect("store bytes");
 
-    for status in [1, 2, 130, 137, -1] {
+    for status in [1, 2, 4, 7, 130, 137, -1] {
         let outcome = record_run_finished(dir.path(), &id, status).await;
         assert_eq!(outcome.expect("no error"), RunFinished::Failed(status));
     }
@@ -77,6 +77,47 @@ async fn a_zero_exit_records_completed() {
         assert_eq!(after.stop_cause, Some(StopCause::Completed), "{cause:?}");
         assert_eq!(after.state, ManagedSessionState::Active, "{cause:?}");
     }
+}
+
+/// #13833: 3, 5 and 6 are a run that ended by itself in error. The cause says
+/// so, and is never `Completed`.
+#[tokio::test]
+async fn an_ended_with_error_exit_is_recorded_as_such() {
+    for status in [3, 5, 6] {
+        let dir = TempDir::new().expect("tempdir");
+        let record = seeded(&dir, None).await;
+
+        let outcome = record_run_finished(dir.path(), &record.id.to_string(), status).await;
+
+        assert_eq!(outcome.expect("recorded"), RunFinished::Recorded);
+        let after = stored(&dir, &record).await;
+        assert_eq!(after.stop_cause, Some(StopCause::EndedInError), "{status}");
+        assert_eq!(after.state, ManagedSessionState::Active, "{status}");
+    }
+}
+
+/// #13833: a daemon copy read before the pane's write replaces a run that
+/// ended in error neither with no cause nor with an observed stop.
+#[tokio::test]
+async fn a_stale_upsert_keeps_a_run_that_ended_in_error() {
+    let dir = TempDir::new().expect("tempdir");
+    let record = seeded(&dir, None).await;
+    let mut daemon = SessionStore::load(dir.path()).await.expect("daemon store");
+    let mut stale = daemon.get(&record.id).await.expect("stale read");
+    record_run_finished(dir.path(), &record.id.to_string(), 5)
+        .await
+        .expect("recorded");
+
+    daemon.upsert(stale.clone()).await.expect("stale upsert");
+    let after = stored(&dir, &record).await;
+    assert_eq!(after.stop_cause, Some(StopCause::EndedInError));
+
+    stale.state = ManagedSessionState::Stopped;
+    stale.stop_cause = Some(StopCause::Unexpected);
+    daemon.upsert(stale).await.expect("observed stop");
+    let after = stored(&dir, &record).await;
+    assert_eq!(after.stop_cause, Some(StopCause::EndedInError));
+    assert!(!after.is_auto_resumable());
 }
 
 /// A stop someone asked for, a parked resume and a terminal record keep what

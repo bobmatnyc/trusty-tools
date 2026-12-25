@@ -551,7 +551,7 @@ impl SessionManager {
     /// record claims the pane or name and `before` is still the stored
     /// record. Changes the record and nothing else; a failed write puts the
     /// prior record back in the store's cache (#9313). It clears the stop
-    /// cause, except a `Completed` one (#13833).
+    /// cause, except a run's own end (#13833).
     /// Test: `a_record_changed_mid_rebind_is_left_as_the_other_writer_left_it`,
     /// `a_pane_another_record_holds_refuses_a_tmux_rebind`,
     /// `a_store_write_failure_leaves_the_record_unchanged`,
@@ -590,10 +590,10 @@ impl SessionManager {
         if reactivated {
             updated.set_lifecycle_state(ManagedSessionState::Active, Utc::now());
         }
-        // #13833: a finished run keeps `Completed`, as boot reconcile's live
+        // #13833: an ended run keeps its cause, as boot reconcile's live
         // arm does; the live pane is an idle shell, so the reaper must not
         // stamp it `Unexpected` and the sweep must not run it again.
-        if updated.stop_cause != Some(StopCause::Completed) {
+        if !updated.stop_cause.is_some_and(StopCause::is_run_end) {
             updated.stop_cause = None;
         }
         if let Err(e) = store.upsert(updated).await {
