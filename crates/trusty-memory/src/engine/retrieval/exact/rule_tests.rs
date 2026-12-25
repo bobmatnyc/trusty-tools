@@ -78,6 +78,61 @@ fn a_name_must_stand_alone_in_the_memory() {
     }
 }
 
+/// A literal finds its own text, in whatever case that text is written.
+#[test]
+fn a_literal_matches_its_own_text_in_any_case() {
+    for (literal, kind) in [
+        ("PR 5290", "issue"),
+        ("PalaceHandle", "inner capital"),
+        ("fuse_bm25_into_recall", "underscore"),
+        ("RoomGate::admits", "path of parts"),
+        ("bm25x", "letters and digits"),
+        ("x86-64", "hyphen"),
+        ("v1.1.3-rc1", "version"),
+        ("620d0e4ee3", "hexadecimal"),
+        ("6f9619ff-8b86-4011-b42d-00c04fc964ff", "uuid"),
+        ("tools/bm25.rs", "file"),
+        ("`rota`", "backticks"),
+        // A capital sigma is written another way at the end of a word.
+        (
+            "`\u{39f}\u{394}\u{39f}\u{3a3}`",
+            "final sigma, asked in capitals",
+        ),
+        (
+            "`\u{3bf}\u{3b4}\u{3bf}\u{3c2}`",
+            "final sigma, asked in small letters",
+        ),
+        (
+            "\u{39f}\u{394}\u{39f}\u{3a3}_\u{39f}\u{394}\u{39f}\u{3a3}",
+            "final sigma before an underscore",
+        ),
+        // Its lowercase is two characters.
+        ("\u{130}zmir.md", "dotted capital I at the start"),
+        ("plan_D\u{130}Z", "dotted capital I inside"),
+    ] {
+        let text = literal.trim_matches('`');
+        let mixed: String = (text.chars().enumerate())
+            .flat_map(|(at, c)| match at % 2 {
+                0 => c.to_uppercase().collect::<Vec<_>>(),
+                _ => c.to_lowercase().collect(),
+            })
+            .collect();
+        for memory in [
+            text.to_string(),
+            text.to_uppercase(),
+            text.to_lowercase(),
+            mixed,
+        ] {
+            let memory = format!("see {memory}, then go on");
+            assert_eq!(
+                held(literal, &memory),
+                Some(Match::Exact),
+                "{kind}: {memory}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_question_yields_its_literals_in_order() {
     for (question, want, only) in [
