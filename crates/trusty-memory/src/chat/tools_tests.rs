@@ -437,3 +437,50 @@ fn every_failure_reaches_the_chat_tool_and_the_context() {
     let off = super::tools::recall_answer(&RankedRecall::default());
     assert_eq!(off, json!({ "results": [] }), "nothing is claimed when off");
 }
+
+/// Case S8 (#14232) on the chat tool and the chat context: the holder of the
+/// term has the lowest similarity of all and is still in the answer.
+#[tokio::test]
+async fn the_chat_returns_the_holder_that_the_vector_search_misses() {
+    let long = format!("{} Closes #5290.", "The build was green again. ".repeat(40));
+    let status = "status: #5290 waits for a second review";
+    let name = "the sort after fuse_bm25_into_recall uses the drawer id";
+    let none: &[&str] = &[];
+    for (palace, query, text, tags, days) in [
+        ("chat-n1", "#5290", long.as_str(), none, 0),
+        ("chat-n7", "#5290", status, &["status", "snapshot"], 60),
+        ("chat-i1", "fuse_bm25_into_recall", name, none, 0),
+    ] {
+        let state = test_state();
+        seed_palace(&state, palace);
+        let id = PalaceId::new(palace);
+        let handle = state.registry.open_palace(&state.data_root, &id);
+        let handle = handle.expect("open palace");
+        handle.set_exact_lookup(true);
+        let embedder = crate::engine::retrieval::shared_embedder().await;
+        let embedder = embedder.expect("embedder");
+        let vectors = embedder.embed_batch(&[query.to_string()]).await;
+        let near = vectors.expect("embed").remove(0);
+        for n in 0..40 {
+            let note = format!("garden note {}", "x".repeat(n + 1));
+            let zero = chrono::Duration::zero();
+            let near_id = remember_aged(&state, palace, &note, &[], zero).await;
+            let near_id = near_id.parse().expect("uuid");
+            let written = handle.vector_store.upsert(near_id, near.clone()).await;
+            written.expect("pin near");
+        }
+        let age = chrono::Duration::days(days);
+        let holder = remember_aged(&state, palace, text, tags, age).await;
+        let away = near.iter().map(|x| -x).collect();
+        let holder_id = holder.parse().expect("uuid");
+        let written = handle.vector_store.upsert(holder_id, away).await;
+        written.expect("pin far");
+
+        let args = json!({ "palace_id": palace, "query": query, "top_k": 5 }).to_string();
+        let out = super::tools::execute_tool("recall_memories", &args, &state).await;
+        assert_eq!(out["results"][0]["drawer_id"], json!(holder), "{palace}");
+        let context = super::handler::recall_context(&state, palace, query).await;
+        assert!(context.contains(text), "{palace}: {context}");
+        assert!(context.contains("1 shown of 1 that holds"), "{palace}");
+    }
+}

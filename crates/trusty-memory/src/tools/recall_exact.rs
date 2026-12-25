@@ -22,8 +22,8 @@ use crate::bm25_lane::BM25Hit;
 use crate::engine::embed::Embedder;
 use crate::engine::retrieval::{
     CrossPalaceRecall, CrossPalaceResult, ExactContext, ExactMatch, ExactPalaces, PalaceHandle,
-    RecallResult, SurfaceQuery, TextSearchReason, recall_across_palaces_reporting,
-    recall_windows_across, recount_shown,
+    RecallResult, SurfaceQuery, TextSearchReason, TextSearchReport,
+    recall_across_palaces_reporting, recall_windows_across, recount_shown,
 };
 use crate::service::recall_stream::RecallCoverage;
 
@@ -145,7 +145,30 @@ pub(crate) fn report_exact(
     for held in named.flat_map(|id| of_ruling(*id)) {
         report.name_ruling(&held.literal);
     }
+    write_report(out, &report);
+}
+
+/// Add `text_search` to `out`, and flag replaced holders it could not check.
+///
+/// What: a failed supersession lookup of the exact matches sets the existing
+/// `supersession_unverified` (section 3.2).
+/// Test: `every_failure_reaches_the_cross_palace_answer`.
+fn write_report(out: &mut Value, report: &TextSearchReport) {
     out["text_search"] = json!(report);
+    if replaced_unread(report) {
+        out["supersession_unverified"] = json!(true);
+    }
+}
+
+/// Whether it is unknown which exact matches were replaced.
+pub(crate) fn replaced_unread(report: &TextSearchReport) -> bool {
+    report.reasons.iter().any(|r| {
+        matches!(
+            r,
+            TextSearchReason::SupersessionLookupFailed
+                | TextSearchReason::SupersessionLookupTimedOut
+        )
+    })
 }
 
 /// Mark each row of `out["results"]` that holds a literal with `exact_match`.
@@ -306,7 +329,7 @@ impl RankedAcross {
             if self.unverified {
                 report.add_reason(TextSearchReason::SupersessionLookupFailed);
             }
-            out["text_search"] = json!(report);
+            write_report(out, &report);
         }
     }
 }
@@ -341,6 +364,35 @@ fn place_across(
 #[cfg(test)]
 mod recall_exact_tests {
     use super::*;
+
+    /// Section 7 "Failures" on `memory_recall_all` and the chat's recall_all.
+    #[test]
+    fn every_failure_reaches_the_cross_palace_answer() {
+        use TextSearchReason as R;
+        for (reason, state) in [
+            (R::DrawersUnreadable, "partial"),
+            (R::SimilarityLookupFailed, "partial"),
+            (R::SupersessionLookupTimedOut, "partial"),
+            (R::LiteralSkipped, "partial"),
+            (R::IndexIncomplete, "partial"),
+            // The only palace searched gave no answer.
+            (R::ScanTimedOut, "failed"),
+        ] {
+            let mut report = TextSearchReport::default();
+            report.add_reason(reason);
+            let mut palaces = ExactPalaces::default();
+            palaces.add("project-a", ExactContext::of_report(report));
+            let search = AcrossSearch::default();
+            search.found.lock().1.absorb(palaces);
+            let ranked = search.rank(Vec::new(), &RecallCoverage::default(), false, 5);
+            let mut out = json!({ "results": [] });
+            ranked.annotate(&mut out);
+            assert_eq!(out["text_search"]["state"], state, "{reason:?}: {out:#}");
+            assert_eq!(out["text_search"]["reasons"], json!([reason]));
+            let unread = reason == R::SupersessionLookupTimedOut;
+            assert_eq!(out.get("supersession_unverified").is_some(), unread);
+        }
+    }
 
     #[test]
     fn literals_must_be_a_list_of_strings() {

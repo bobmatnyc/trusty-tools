@@ -27,7 +27,7 @@ use super::helpers::recall_entry_json;
 use super::recall_stream::{RecallAllScope, recall_all_scoped};
 use super::types::{ServiceError, ServiceResult};
 // #14232: exact matches keep their place through the demotion and the cut.
-use crate::tools::recall_exact::{AcrossSearch, cut, fuse_uncut, weigh_holders};
+use crate::tools::recall_exact::{AcrossSearch, cut, fuse_uncut, replaced_unread, weigh_holders};
 use crate::tools::recall_rank::{demote_stale_snapshots, ranking_window};
 // #9421: superseded drawers rank below their replacements here too.
 use crate::tools::recall_supersede::supersessions_for;
@@ -162,8 +162,9 @@ impl MemoryService {
         }
         Ok(RankedRecall {
             hits,
+            supersession_unverified: lookup.unverified
+                || text_search.as_ref().is_some_and(replaced_unread),
             text_search,
-            supersession_unverified: lookup.unverified,
         })
     }
 
