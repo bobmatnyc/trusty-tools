@@ -61,6 +61,58 @@ async fn a_palace_with_the_switch_off_makes_the_sum_partial() {
     );
 }
 
+/// An embedder whose every call fails, so every palace's recall fails.
+struct Broken;
+
+#[async_trait::async_trait]
+impl crate::engine::embed::Embedder for Broken {
+    async fn embed_batch(&self, _texts: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
+        anyhow::bail!("inference failed")
+    }
+    fn dimension(&self) -> usize {
+        384
+    }
+}
+
+/// With the switch on, an answer without a searched palace is a failure of the
+/// search and never an empty report.
+#[tokio::test]
+async fn no_palace_searched_is_a_failed_report() {
+    let failed = |got: &CheckedPalaces| {
+        let report = got.text_search.as_ref().expect("a report");
+        assert_eq!(report.state, TextSearchState::Failed);
+        assert_eq!(report.reasons, [TextSearchReason::PalaceNotSearched]);
+        assert_eq!(report.exact[0].literal, "#5290");
+        assert_eq!(report.exact[0].found, None);
+        assert_eq!(report.note, "The search for exact matches did not finish.");
+    };
+    let mut request = RecallRequest::new("#5290", 10);
+    request.exact = Some(true);
+    failed(&ask(&[], &request).await);
+
+    let (palace, _dir) = Bed::empty("#5290").await.shared();
+    let embedder: Arc<dyn crate::engine::embed::Embedder + Send + Sync> = Arc::new(Broken);
+    for on in [true, false] {
+        palace.set_exact_lookup(on);
+        let got = recall_all(
+            &[Arc::clone(&palace)],
+            &embedder,
+            &RecallRequest::new("#5290", 10),
+            Replaced::LeaveOut,
+            Budgets::default(),
+        )
+        .await;
+        assert_eq!(got.failed.len(), 1);
+        if on {
+            failed(&got);
+            let report = got.text_search.expect("a report");
+            assert_eq!(report.palaces[0].palace, palace.id.as_str());
+        } else {
+            assert!(got.text_search.is_none(), "off is off");
+        }
+    }
+}
+
 #[tokio::test]
 async fn the_older_cross_palace_function_finds_the_holder() {
     let first = Bed::new("#5290").await;

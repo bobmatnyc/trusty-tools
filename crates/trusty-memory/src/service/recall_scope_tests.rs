@@ -645,6 +645,57 @@ async fn a_palace_whose_recall_fails_is_not_counted_as_searched() {
     }
 }
 
+/// Every palace failed, so nothing was searched for the number (#14232). The
+/// answer says so when exact lookup is on, and has no report when it is off.
+#[tokio::test]
+async fn a_recall_all_whose_every_palace_fails_reports_a_failed_search() {
+    use crate::engine::embed::Embedder;
+    use crate::engine::retrieval::{RecallScope, SurfaceQuery};
+    use crate::service::recall_stream::RecallCoverage;
+    use crate::tools::recall_exact::AcrossSearch;
+    use std::sync::Arc;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let state = ready_state(tmp.path()).await;
+    let text = "a stored rust build fact that closes #5290";
+    resident_with(&state, "sf-only", &[text]).await;
+    let handle = state.registry.peek(&PalaceId::new("sf-only"));
+    let handle = handle.expect("resident");
+    for on in [true, false] {
+        handle.set_exact_lookup(on);
+        let embedder: Arc<dyn Embedder + Send + Sync> = Arc::new(FailFirstEmbedder::default());
+        let query = SurfaceQuery {
+            query: "#5290",
+            literals: None,
+            scope: &RecallScope::All,
+            window: 10,
+            deep: false,
+            include_superseded: false,
+        };
+        let search = AcrossSearch::default();
+        let recall = search.batch(&[Arc::clone(&handle)], &embedder, &query);
+        let recall = recall.await.expect("a failed palace is no error");
+        assert_eq!(recall.failed, ["sf-only"]);
+        let coverage = RecallCoverage {
+            search_failed: recall.failed,
+            ..RecallCoverage::default()
+        };
+        let mut out = json!({ "results": [] });
+        let ranked = search.rank(recall.results, &coverage, false, 10);
+        ranked.annotate(&mut out);
+        if on {
+            assert_eq!(out["text_search"]["state"], "failed", "{out:#}");
+            assert_eq!(
+                out["text_search"]["reasons"],
+                json!(["palace_not_searched"])
+            );
+            assert!(out["text_search"]["exact"][0]["found"].is_null());
+        } else {
+            assert!(out.get("text_search").is_none(), "{out:#}");
+        }
+    }
+}
+
 /// The `scope: "all"` deadline the deadline test injects (#11255).
 const DEADLINE: Duration = Duration::from_secs(4);
 /// How far past [`DEADLINE`] the deadline test lets the reply land (#11255).
