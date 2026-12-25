@@ -313,6 +313,54 @@ mod tests {
         assert_eq!(row.command_shape.as_deref(), Some("cd && cargo && cargo"));
     }
 
+    /// #11034: the opportunity row and the `compress` row name a caller by one
+    /// rule. A main session started with an agent name is `main` in both, and a
+    /// caller or a dispatched agent nobody can name has no name, never `main`.
+    #[test]
+    fn an_opportunity_row_names_its_caller_as_a_compress_row_does() {
+        use trusty_mpm::core::savings_compress::caller_agent;
+        let row_agent_of = |event: &str, keys: &Value| {
+            let mut payload = json!({"tool_name": "Read", "tool_response": "text",
+                "last_assistant_message": "text"});
+            for (key, value) in keys.as_object().expect("an object") {
+                payload[key] = value.clone();
+            }
+            let row = opportunity_row(event, &payload, "s1").expect("a row");
+            (row.agent, payload)
+        };
+        for (keys, expected) in [
+            (json!({}), Some("main")),
+            (json!({"agent_type": "pm"}), Some("main")),
+            (json!({"agent_id": "a", "agent_type": "qa"}), Some("qa")),
+            (json!({"agent_id": "a"}), None),
+            (json!({"agent_id": "a", "agent_type": "main"}), None),
+            (json!({"agent_id": "a", "agent_type": "$(x)"}), None),
+        ] {
+            let (agent, payload) = row_agent_of("PostToolUse", &keys);
+            assert_eq!(agent.as_deref(), expected, "{keys}");
+            assert_eq!(agent, caller_agent(&payload, true), "{keys}");
+        }
+        // A `SubagentStop` is never the main session's; a dispatch names the
+        // agent it started.
+        for (event, keys, expected) in [
+            ("SubagentStop", json!({}), None),
+            ("SubagentStop", json!({"agent_type": "qa"}), Some("qa")),
+            (
+                "PostToolUse",
+                json!({"tool_name": "Agent", "tool_input": {"subagent_type": "qa"}}),
+                Some("qa"),
+            ),
+            (
+                "PostToolUse",
+                json!({"tool_name": "Agent", "tool_input": {"subagent_type": "main"}}),
+                None,
+            ),
+        ] {
+            let (agent, _) = row_agent_of(event, &keys);
+            assert_eq!(agent.as_deref(), expected, "{event} {keys}");
+        }
+    }
+
     #[test]
     fn a_huge_result_is_scanned_only_up_to_the_cap() {
         let huge = "é".repeat(10 * 1024 * 1024); // 20 MiB, two bytes a char
