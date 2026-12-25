@@ -18,6 +18,7 @@ struct OwnerRequest: Codable, Equatable, Sendable {
         let kind: Kind
         let required: Bool
         var choices: [String]? = nil
+        var title: String { label + (required ? " (required)" : "") }
     }
 
     /// The value of one field, as JSON carries it.
@@ -42,6 +43,14 @@ struct OwnerRequest: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey { case id, question, fields, status, values }
+
+    /// #14331: whether this app may answer or dismiss a question. The one switch: the form, the requests and
+    /// the tests follow it. The gateway refuses a phone's answer, so it changes only together with that.
+    #if os(macOS)
+    static let answeredHere = true
+    #else
+    static let answeredHere = false
+    #endif
 
     static let maxBlock = 8 * 1024
     let id: String
@@ -115,6 +124,16 @@ extension OwnerRequest {
         return try? JSONDecoder().decode(OwnerRequest.self, from: data)
     }
 
+    /// The field as text, for an app that shows a question and cannot answer it.
+    static func readable(_ field: Field) -> String {
+        let options = switch field.kind {
+        case .text: [String]()
+        case .choice: field.choices ?? []
+        case .bool: ["Yes", "No"]
+        }
+        return ([field.title] + options.map { "• " + $0 }).joined(separator: "\n")
+    }
+
     /// Every field's value to send: a checkbox left alone is false, and any other field left alone is null.
     func complete(_ answers: [String: Value]) -> [String: Value] {
         var all: [String: Value] = [:]
@@ -175,6 +194,7 @@ enum ReplyPart: Equatable {
 
     static let arrivingText = "The assistant is writing a question."
     static let unreadableText = "This request could not be read. Ask the assistant to send it again."
+    static let elsewhereText = "Answer on the Mac or the web page."
     static let unanswerableText = "You can’t answer this question here. Reload the conversation, or reply in a message."
 
     static func lines(of text: String) -> [Substring] {

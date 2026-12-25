@@ -4,7 +4,7 @@ import SwiftUI
 ///
 /// Why: both apps drew the block's JSON as text.
 /// What: `prose` draws the reply text as each app did before; a reply without a block is one such piece, unchanged.
-/// Test: `OwnerRequestViewTests`.
+/// Test: `OwnerRequestTests`.
 struct ReplyBody<Prose: View>: View {
     let message: Message
     let streaming: Bool
@@ -53,13 +53,15 @@ private struct RequestCard<Content: View>: View {
 /// One stored question with its form, its answers or its dismissal.
 ///
 /// What: every string of the assistant is set verbatim: no Markdown, no links. The owner's input stays when
-/// the server refuses it. Only Send answer and Dismiss contact the server.
-/// Test: `OwnerRequestViewTests`.
+/// the server refuses it. An app that cannot answer shows the fields as text, with no control.
+/// Only Send answer and Dismiss contact the server.
+/// Test: `OwnerRequestTests`.
 struct OwnerRequestBlock: View {
     let request: OwnerRequest
     let store: ChatStore?
     let key: ThreadKey?
     let turn: String
+    var answerable = OwnerRequest.answeredHere
     @State private var answers: [String: OwnerRequest.Value] = [:]
     @State private var note: String?
 
@@ -67,6 +69,9 @@ struct OwnerRequestBlock: View {
         RequestCard {
             Text(verbatim: request.question).accessibilityAddTraits(.isHeader)
             switch request.status {
+            case .open where !answerable:
+                ForEach(request.fields, id: \.name) { Text(verbatim: OwnerRequest.readable($0)) }
+                RequestNote(text: ReplyPart.elsewhereText)
             case .open:
                 ForEach(request.fields, id: \.name) { field($0) }
                 if let note { Text(verbatim: note).font(.callout).foregroundStyle(Foundry.accent) }
@@ -105,7 +110,7 @@ struct OwnerRequestBlock: View {
     }
 
     @ViewBuilder private func field(_ field: OwnerRequest.Field) -> some View {
-        let label = field.label + (field.required ? " (required)" : "")
+        let label = field.title
         switch field.kind {
         case .bool:
             Toggle(isOn: Binding { answers[field.name] == .flag(true) } set: { answers[field.name] = .flag($0) }) {

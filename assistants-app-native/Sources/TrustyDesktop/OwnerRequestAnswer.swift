@@ -7,6 +7,7 @@ import Foundation
 /// the owner turn and marks the request in one step, and the app then streams that turn as any other.
 /// What: both functions return the text to show in the question, or nil when there is nothing to say.
 /// `ChatStore.settling` and the stored state let one tap through; the server refuses a second answer (409).
+/// Where `OwnerRequest.answeredHere` is false, neither sends anything.
 /// An answer is never a write approval: its text starts with "Answer to request", and the gate takes only a "yes".
 /// Test: `OwnerRequestStoreTests`.
 extension ChatStore {
@@ -17,6 +18,7 @@ extension ChatStore {
     }
 
     func answerRequest(_ turn: String, in key: ThreadKey, with answers: [String: OwnerRequest.Value]) async -> String? {
+        guard OwnerRequest.answeredHere else { return ReplyPart.elsewhereText }
         guard let request = self.request(turn, in: key), request.status == .open, !settling.contains(turn) else { return nil }
         let values = request.complete(answers)
         if let gap = request.gap(in: values) { return gap.label + " is required" }
@@ -49,6 +51,7 @@ extension ChatStore {
     }
 
     func dismissRequest(_ turn: String, in key: ThreadKey) async -> String? {
+        guard OwnerRequest.answeredHere else { return ReplyPart.elsewhereText }
         guard let request = self.request(turn, in: key), request.status == .open, settling.insert(turn).inserted else { return nil }
         defer { settling.remove(turn) }
         do {

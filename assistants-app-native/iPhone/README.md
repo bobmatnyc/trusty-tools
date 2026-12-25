@@ -17,7 +17,7 @@ A file needs no name. The message box and the sent message show a preview or the
 
 ### Questions from an assistant
 
-A question in a reply shows as a form in that reply: fill it in and tap **Send answer**, or tap **Dismiss**. The answer goes to the assistant as your next message in the conversation, and the question then shows as answered on every device. An answer never approves a write action. A question that cannot be read shows one line that says so.
+A question in a reply shows with its options, and with the line “Answer on the Mac or the web page.” On the Mac it is a form. When it is answered or dismissed there, the question shows that here after the conversation is reopened. A question that cannot be read shows one line that says so.
 
 ### Voice in the chat composer
 

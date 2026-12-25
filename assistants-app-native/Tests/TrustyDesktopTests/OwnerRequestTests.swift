@@ -184,6 +184,36 @@ import XCTest
         XCTAssertEqual(Set(pictures).count, 4)
     }
 
+    /// Where the app cannot answer: the options as text, one line that says where to answer, and no form.
+    func testAQuestionWithoutAFormShowsItsOptionsAsText() throws {
+        let request = try stored()
+        XCTAssertEqual(request.fields.map(OwnerRequest.readable),
+                       ["Slot (required)\n• am\n• pm", "Remote (required)\n• Yes\n• No", "Note"])
+        XCTAssertEqual(ReplyPart.elsewhereText, "Answer on the Mac or the web page.")
+        #if os(iOS)
+        XCTAssertFalse(OwnerRequest.answeredHere, "the phone answers only once its gateway lets it (#14331)")
+        #else
+        XCTAssertTrue(OwnerRequest.answeredHere)
+        #endif
+        func picture(_ block: OwnerRequestBlock) throws -> Data {
+            let renderer = ImageRenderer(content: block.frame(width: 360))
+            #if os(iOS)
+            return try XCTUnwrap(renderer.uiImage?.pngData())
+            #else
+            return try XCTUnwrap(renderer.nsImage?.tiffRepresentation)
+            #endif
+        }
+        func text(_ request: OwnerRequest) throws -> Data {
+            try picture(OwnerRequestBlock(request: request, store: nil, key: nil, turn: "r1", answerable: false))
+        }
+        let form = try picture(OwnerRequestBlock(request: request, store: nil, key: nil, turn: "r1", answerable: true))
+        let open = try text(request)
+        XCTAssertNotEqual(open, form)
+        let answered = try text(request.settled(.answered, values: ["slot": .text("pm")]))
+        let dismissed = try text(request.settled(.dismissed))
+        XCTAssertEqual(Set([open, answered, dismissed]).count, 3, "each state shows")
+    }
+
     /// A link written in the question is drawn in full, as its own characters.
     func testTheQuestionIsPlainText() throws {
         func height(_ question: String) -> CGFloat {
