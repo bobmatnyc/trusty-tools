@@ -21,6 +21,9 @@ mod tests;
 mod snapshot_publish;
 #[cfg(test)]
 mod snapshot_tests;
+// #10193: the HNSW traversal runs off the async worker.
+#[cfg(test)]
+mod tests_10193;
 #[cfg(test)]
 mod tests_2936;
 #[cfg(test)]
