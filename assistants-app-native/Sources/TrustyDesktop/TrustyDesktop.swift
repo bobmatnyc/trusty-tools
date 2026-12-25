@@ -222,7 +222,7 @@ struct DesktopView: View {
                                 replyStarted: store.started[thread.key],
                                 replyStatus: store.stopping.contains(thread.key) ? "Stopping" : store.activity[thread.key] ?? "Sending",
                                 attachments: store.attachments[thread.key, default: []],
-                                addAttachments: { store.addAttachments($0, to: thread.key) },
+                                imports: store.draftBox.imports(thread.key),
                                 removeAttachment: { id in store.attachments[thread.key]?.removeAll { $0.id == id } },
                                 report: { store.errors[thread.key] = $0 },
                                 handsFree: $handsFree, muted: $voiceMuted, wakeOnly: $wakeOnly,

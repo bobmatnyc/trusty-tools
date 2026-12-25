@@ -11,7 +11,7 @@ The paired device can reconnect over cellular or Wi-Fi while the Mac is awake, o
 
 ### Photos and files
 
-A chosen, pasted or dropped image is made smaller on the device, saved as a JPEG or PNG, and sent without its location, time and camera data. HEIC is converted. The original file is not changed. The message box shows progress and Send waits; the X cancels an item, and so does leaving the conversation. An image that cannot be read, is over 50 MB or is over 64 megapixels is not attached, and a message says why. Of an animation only the first picture is sent, and the message box says so. Other files are sent as they are, up to 5 MB.
+A chosen, pasted or dropped image is made smaller on the device, saved as a JPEG or PNG, and sent without its location, time and camera data. HEIC is converted. The original file is not changed. The message box shows progress and Send waits; only the X, or deleting the conversation, cancels an item. Otherwise it finishes in its own conversation, also after a lock or in another conversation. If iOS ends the app in the background, unsent text and files are lost. An image that cannot be read, is over 50 MB or is over 64 megapixels is not attached, and a message says why. Of an animation only the first picture is sent, and the message box says so. Other files are sent as they are, up to 5 MB.
 
 A file needs no name. The message box and the sent message show a preview or the kind of file, never its name; VoiceOver reads the name, or the kind, such as “Image attachment”.
 

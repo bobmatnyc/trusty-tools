@@ -121,7 +121,7 @@ struct DesktopAttachmentChip: View {
                 Text(item.kind.rawValue).font(.caption.weight(.medium)).accessibilityHidden(true)
                 Text(item.data.count.formatted(.byteCount(style: .file))).font(.caption2).foregroundStyle(Foundry.secondary)
             }
-            Button(action: remove) { Image(systemName: "xmark.circle.fill").foregroundStyle(Foundry.secondary) }
+            Button(action: remove) { AttachmentRemoveMark() }
                 .buttonStyle(.plain).accessibilityLabel("Remove " + item.label).help("Remove attachment")
         }
         .padding(5).background(Foundry.canvas, in: .rect(cornerRadius: 9)).contentShape(.rect)

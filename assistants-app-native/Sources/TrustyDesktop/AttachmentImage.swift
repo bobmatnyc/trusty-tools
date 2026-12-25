@@ -46,7 +46,7 @@ enum AttachmentImage {
     /// An area and not a side, so the text of a long, narrow picture stays readable.
     static let maxPixels = 2_576.0 * 1_932
     static let inputBytes = 50 * 1024 * 1024
-    /// A 48-megapixel phone photo fits. Decoded, this is 256 MB at most.
+    /// A 48-megapixel phone photo fits. Decoded, this is 256 MB at 8 bits a channel and twice that at 16.
     static let inputPixels = 64_000_000.0
     /// Uncompressed clipboard screenshots of large displays; only for bytes already in memory.
     static let clipboardBytes = 256 * 1024 * 1024

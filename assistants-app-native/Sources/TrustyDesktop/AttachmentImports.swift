@@ -44,7 +44,7 @@ struct RawAttachment: Sendable {
         guard !data.isEmpty else { throw ChatError((name.isEmpty ? "This file" : "“" + name + "”") + " is empty. Choose another file.") }
         // The bytes come first: a photo named .svg is still a photo.
         let photo = AttachmentImage.type(of: data) != nil || AttachmentImage.hasPictureSignature(data)
-        if !photo, Self.drawing(name, type) || data.prefix(1024).range(of: Data("<svg".utf8)) != nil {
+        if !photo, Self.drawing(name, type) || (Self.untold(name, type) && data.prefix(1024).range(of: Data("<svg".utf8)) != nil) {
             guard !AttachmentImage.svgCarriesPicture(data) else { throw AttachmentProblem(reason: .embedded, name: name) }
         } else if photo || Self.picture(name, type) {
             do {
@@ -70,6 +70,11 @@ struct RawAttachment: Sendable {
 
     private static func drawing(_ name: String, _ type: UTType?) -> Bool {
         ["svg", "svgz"].contains((name as NSString).pathExtension.lowercased()) || (name.isEmpty && type == .svg)
+    }
+
+    /// Neither a name's ending nor a type. HTML, Markdown and JSON are told by theirs and never looked into.
+    private static func untold(_ name: String, _ type: UTType?) -> Bool {
+        (name as NSString).pathExtension.isEmpty && (type == nil || type == .data)
     }
 
     private static func types(_ name: String, _ type: UTType?) -> [UTType] {
@@ -105,12 +110,12 @@ actor AttachmentWork {
     }
 }
 
-/// Items on their way into one composer.
+/// Items on their way into one thread's draft.
 ///
-/// Why: a photo takes a moment to convert (#14350); the composer stays usable, Send waits, and an item that is
-/// removed or whose thread is left must not appear later.
-/// What: loads one item at a time in the order given. Each good item goes to `add`; the failures go to
-/// `report` in one text when nothing is left. A removed item's result is dropped and never awaited.
+/// Why: a photo takes a moment to convert (#14350). The composer stays usable and that thread's Send waits. A lock,
+/// an app switch or another thread must not lose an item, so `DraftBox` owns this and no view does.
+/// What: loads one item at a time in the order given. Each good item goes to `add`, which may refuse it with a
+/// reason; `notice` tells every failure until it is dismissed. Only `remove` and `cancelAll` cancel.
 /// Test: `AttachmentImportsTests`.
 @MainActor @Observable
 final class AttachmentImports {
@@ -120,21 +125,22 @@ final class AttachmentImports {
         let id = UUID()
         fileprivate var place: String?
         fileprivate var load: Load?
-        fileprivate let add: @MainActor (DraftAttachment) -> Void
-        fileprivate let report: @MainActor (String) -> Void
     }
 
     private(set) var items: [Item] = []
+    var notice: String?
+    @ObservationIgnored private let add: @MainActor (DraftAttachment) -> String?
     @ObservationIgnored private var running: UUID?
     @ObservationIgnored private var task: Task<Void, Never>?
-    @ObservationIgnored private var failures: [String] = []
+
+    init(add: @escaping @MainActor (DraftAttachment) -> String?) { self.add = add }
 
     var busy: Bool { !items.isEmpty }
 
     /// Holds a place for each file that is still to be delivered. `fulfil` or `remove` must follow for each.
-    func reserve(_ count: Int, add: @escaping @MainActor (DraftAttachment) -> Void,
-                 report: @escaping @MainActor (String) -> Void) -> [UUID] {
-        let new = (1...max(1, count)).map { Item(place: count > 1 ? "\($0) of \(count)" : nil, add: add, report: report) }
+    func reserve(_ count: Int) -> [UUID] {
+        if !busy { notice = nil }
+        let new = (1...max(1, count)).map { Item(place: count > 1 ? "\($0) of \(count)" : nil) }
         items.append(contentsOf: new)
         return new.map(\.id)
     }
@@ -145,29 +151,26 @@ final class AttachmentImports {
         next()
     }
 
-    func start(_ loads: [Load], add: @escaping @MainActor (DraftAttachment) -> Void,
-               report: @escaping @MainActor (String) -> Void) {
+    func start(_ loads: [Load]) {
         guard !loads.isEmpty else { return }
-        for (id, load) in zip(reserve(loads.count, add: add, report: report), loads) { fulfil(id, load) }
+        for (id, load) in zip(reserve(loads.count), loads) { fulfil(id, load) }
     }
 
     func remove(_ id: UUID) {
-        guard let item = items.first(where: { $0.id == id }) else { return }
         items.removeAll { $0.id == id }
         if running == id {
             task?.cancel()
             running = nil
         }
-        finish(item)
         next()
     }
 
-    /// Leaving the thread: nothing is added or reported afterwards.
+    /// The thread is deleted: nothing is added or told afterwards.
     func cancelAll() {
         task?.cancel()
         running = nil
         items = []
-        failures = []
+        notice = nil
     }
 
     private func next() {
@@ -179,20 +182,38 @@ final class AttachmentImports {
             guard running == item.id else { return } // removed meanwhile
             running = nil
             items.removeAll { $0.id == item.id }
-            switch result {
-            case .success(let file): item.add(file)
-            case .failure(let error): failures.append(AttachmentProblem.text(for: error, place: item.place))
+            let problem: String? = switch result {
+            case .success(let file): add(file)
+            case .failure(let error): AttachmentProblem.text(for: error, place: item.place)
             }
-            finish(item)
+            if let problem { notice = [notice, problem].compactMap { $0 }.joined(separator: "\n") }
             next()
         }
     }
+}
 
-    /// `add` clears the thread's earlier message, so the failures are told after the last item.
-    private func finish(_ item: Item) {
-        guard items.isEmpty, !failures.isEmpty else { return }
-        item.report(failures.joined(separator: "\n"))
-        failures = []
+/// Why something was not attached, until the user closes it; it waits in its own thread.
+struct AttachmentNotice: View {
+    let imports: AttachmentImports
+    var body: some View {
+        if let notice = imports.notice {
+            HStack(alignment: .top, spacing: 6) {
+                Label(notice, systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(Foundry.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button { imports.notice = nil } label: { AttachmentRemoveMark() }
+                    .buttonStyle(.plain).accessibilityLabel("Dismiss message")
+            }
+        }
+    }
+}
+
+/// The X of an attachment, with the same touch area everywhere.
+struct AttachmentRemoveMark: View {
+    var body: some View {
+        Image(systemName: "xmark.circle.fill").foregroundStyle(Foundry.secondary)
+        #if os(iOS)
+            .frame(width: 32, height: 38).contentShape(.rect)
+        #endif
     }
 }
 
@@ -202,7 +223,7 @@ struct AttachmentPendingChip: View {
     var body: some View {
         HStack(spacing: 7) {
             ProgressView().controlSize(.small).frame(width: 34, height: 34).accessibilityLabel("Preparing attachment")
-            Button(action: remove) { Image(systemName: "xmark.circle.fill").foregroundStyle(Foundry.secondary) }
+            Button(action: remove) { AttachmentRemoveMark() }
                 .buttonStyle(.plain).accessibilityLabel("Cancel attachment")
         }.padding(5).background(Foundry.canvas, in: .rect(cornerRadius: 9))
     }

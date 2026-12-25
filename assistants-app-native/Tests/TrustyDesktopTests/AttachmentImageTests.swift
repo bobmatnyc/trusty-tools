@@ -319,13 +319,21 @@ final class AttachmentImageTests: XCTestCase {
     func testAnSVGWithAPictureInsideIsRefused() throws {
         func svg(_ link: String) -> Data { Data("<svg xmlns=\"http://www.w3.org/2000/svg\"><image href=\"\(link)\"/></svg>".utf8) }
         for link in ["data:image/jpeg;base64,AAAA", "DATA:Image/png;base64,AAAA", "data:;base64,AAAA"] {
-            for name in ["plan.svg", "", "plan.txt"] {
+            for name in ["plan.svg", ""] {
                 XCTAssertEqual(problem { _ = try RawAttachment(name: name, data: svg(link)).prepared() }?.reason, .embedded, link + " as " + name)
             }
         }
         XCTAssertEqual(problem { _ = try RawAttachment(name: "plan.svgz", data: Data([0x1F, 0x8B, 8, 0])).prepared() }?.reason, .embedded)
         let plain = svg("#shape")
         XCTAssertEqual(try RawAttachment(name: "plan.svg", data: plain).prepared().data, plain)
+    }
+
+    func testHTMLMarkdownAndJSONAreNeverLookedInto() throws {
+        let data = Data("<svg><image href=\"data:image/jpeg;base64,AAAA\"/></svg>".utf8)
+        for name in ["page.html", "notes.md", "data.json"] {
+            XCTAssertEqual(try RawAttachment(name: name, data: data).prepared().data, data, name)
+        }
+        XCTAssertEqual(try RawAttachment(name: "", data: data, type: .html).prepared().data, data, "told by its type")
     }
 
     func testAMissingFileIsToldInPlainWords() {

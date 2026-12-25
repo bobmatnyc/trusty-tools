@@ -17,6 +17,14 @@ import XCTest
         XCTAssertNil(pick([]))
     }
 
+    func testWordsOnTheClipboardWinOverAnUnknownType() {
+        let unknown = "org.example.sample-type"
+        let words = UTType.utf8PlainText.identifier
+        XCTAssertEqual(PhoneAttachmentImport.identifiers(in: [([unknown], false), ([words], false)]), [nil, nil])
+        XCTAssertEqual(PhoneAttachmentImport.identifiers(in: [([unknown], false)]), [unknown])
+        XCTAssertEqual(PhoneAttachmentImport.identifiers(in: [([UTType.png.identifier], false), ([words], false)]), [UTType.png.identifier, nil])
+    }
+
     func testAnUnnamedItemOfAnUnknownTypeLoads() async throws {
         let provider = NSItemProvider()
         provider.registerDataRepresentation(forTypeIdentifier: "org.example.sample-type", visibility: .all) { finish in

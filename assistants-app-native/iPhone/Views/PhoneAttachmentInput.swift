@@ -41,7 +41,9 @@ struct PhoneDraftEditor: UIViewRepresentable {
         }
 
         override func paste(_ sender: Any?) {
-            let objects = UIPasteboard.general.itemProviders.filter { $0.attachmentType != nil }
+            let items = UIPasteboard.general.itemProviders
+            let types = PhoneAttachmentImport.identifiers(in: items.map { ($0.registeredTypeIdentifiers, $0.suggestedName != nil) })
+            let objects = zip(items, types).filter { $0.1 != nil }.map(\.0)
             if objects.isEmpty { super.paste(sender) } else { receive?(objects) }
         }
     }
@@ -118,6 +120,16 @@ enum PhoneAttachmentImport {
         return types.first { UTType($0)?.conforms(to: .data) ?? true }
     }
 
+    /// One clipboard: when any item offers words, no item is taken for a type nobody knows, and the words are pasted.
+    static func identifiers(in items: [(types: [String], named: Bool)]) -> [String?] {
+        let words = items.contains { !$0.named && $0.types.contains { UTType($0)?.conforms(to: .text) == true } }
+        return items.map { item in
+            guard let id = identifier(in: item.types, named: item.named) else { return nil }
+            let known = id == trustyAttachmentType.identifier || id == UTType.fileURL.identifier || UTType(id)?.preferredFilenameExtension != nil
+            return words && !known ? nil : id
+        }
+    }
+
     static func supports(_ provider: NSItemProvider) -> Bool { provider.attachmentType != nil }
 
     /// The provider's file exists only inside its callback, so it is read there and converted afterwards.
@@ -165,7 +177,7 @@ struct PhoneAttachmentPreview: View {
                     .frame(width: 38, height: 38).clipped()
             } else { Label(attachment.kind.rawValue, systemImage: attachment.kind.symbol).font(.caption).frame(height: 38) }
             }.accessibilityElement(children: .ignore).accessibilityLabel(attachment.label)
-            Button(action: remove) { Image(systemName: "xmark.circle.fill").frame(width: 32, height: 38).contentShape(.rect) }
+            Button(action: remove) { AttachmentRemoveMark() }
                 .accessibilityLabel("Remove " + attachment.label)
         }.padding(6).frame(maxWidth: 195)
         .background(Foundry.raised, in: RoundedRectangle(cornerRadius: 9))

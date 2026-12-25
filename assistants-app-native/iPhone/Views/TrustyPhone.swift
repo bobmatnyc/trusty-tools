@@ -29,7 +29,6 @@ struct PhoneChat: View {
     @State private var composerActivity = 0
     @AppStorage("deviceBedrockTextOnly") private var deviceBedrockTextOnly = false
     @State private var voiceChat = PhoneVoiceChat()
-    @State private var imports = AttachmentImports()
     @State private var pickerKey: ThreadKey?
     @State private var pickingFiles = false
     @State private var width: CGFloat = 0
@@ -101,8 +100,8 @@ struct PhoneChat: View {
         VStack(spacing: 0) { if let thread { chatColumn(phoneInset: 14, fills: editorOpen) { composer(thread) } } }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .onDisappear { voiceChat.disconnect(); imports.cancelAll() }
-        .onChange(of: store.selection) { voiceChat.disconnect(); imports.cancelAll(); editorOpen = false }
+        .onDisappear { voiceChat.disconnect() }
+        .onChange(of: store.selection) { voiceChat.disconnect(); editorOpen = false }
         .onChange(of: editing) { if editing { composerActivity += 1 } }
         .task { await store.loadDirectory() }
         .task(id: store.busy) { await store.monitorRequests() }
@@ -193,6 +192,7 @@ struct PhoneChat: View {
         let key = thread.key
         let draft = Binding(get: { store.drafts[key, default: ""] }, set: { store.drafts[key] = $0; composerActivity += 1 })
         let objects = store.attachments[key] ?? []
+        let imports = store.draftBox.imports(key)
         let voice = voiceChat.voice
         let capturing = voice.listening && (voice.mode == .awake || voice.mode == .dictation)
         // #13703: live dictated words display after the draft; they join the draft when dictation ends.
@@ -205,6 +205,7 @@ struct PhoneChat: View {
             if let issue = voice.issue {
                 Text(issue).font(.caption).foregroundStyle(Foundry.secondary).accessibilityLabel(issue)
             }
+            AttachmentNotice(imports: imports).padding(.leading, 8)
             if !objects.isEmpty || imports.busy {
                 ScrollView(.horizontal) {
                     HStack {
@@ -322,7 +323,7 @@ struct PhoneChat: View {
     @ViewBuilder
     private func voiceButtons(_ key: ThreadKey) -> some View {
         let voice = voiceChat.voice
-        let ready = !store.busy.contains(key) && !imports.busy
+        let ready = !store.busy.contains(key) && !store.draftBox.imports(key).busy
         if voiceChat.dialogue {
             Button {
                 voiceChat.stopReading()
@@ -374,11 +375,12 @@ struct PhoneChat: View {
     }
 
     private func importObjects(_ loads: [AttachmentImports.Load], key: ThreadKey) {
+        let imports = store.draftBox.imports(key)
         guard loads.count + imports.items.count + (store.attachments[key]?.count ?? 0) <= DraftAttachment.maxCount else {
             store.errors[key] = "Attach up to five files per message."
             return
         }
-        imports.start(loads, add: { store.addAttachments([$0], to: key) }, report: { store.errors[key] = $0 })
+        imports.start(loads)
     }
 
     private func warning(_ problem: String, retry: @escaping () async -> Void) -> some View {

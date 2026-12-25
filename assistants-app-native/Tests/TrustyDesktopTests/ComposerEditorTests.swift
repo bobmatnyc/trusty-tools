@@ -217,6 +217,25 @@ private final class RefusingTransport: URLProtocol, @unchecked Sendable {
         XCTAssertNil(store.drafts[two])
     }
 
+    /// #14350: a photo in work is not lost when the thread changes or the chat closes, as a lock or Settings does.
+    func testAFileInWorkSurvivesAThreadChangeAndAClosedChat() async throws {
+        try await mount()
+        var open = false
+        store.draftBox.imports(one).start([{
+            while !open { try await Task.sleep(for: .milliseconds(10)) }
+            return DraftAttachment(name: "photo.jpg", data: Data([1]))
+        }])
+        try await settle()
+        store.selection = two
+        try await settle()
+        window.contentView = nil
+        try await settle()
+        open = true
+        for _ in 0..<100 where store.draftBox.importing { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(store.attachments[one]?.map(\.name), ["photo.jpg"])
+        XCTAssertNil(store.attachments[two])
+    }
+
     /// Writes images only when `TRUSTY_SNAPSHOT_DIR` names a folder.
     func testTheEditorRendersInLightAndDark() async throws {
         store.drafts[one] = "Synthetic draft for the editor.\n\nIt has several lines, so the larger box shows its room.\n- first point\n- second point"

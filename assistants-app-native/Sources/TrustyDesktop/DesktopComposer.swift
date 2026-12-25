@@ -43,7 +43,8 @@ struct DesktopComposer: View {
     var replyStarted: ContinuousClock.Instant?
     var replyStatus = "Sending"
     var attachments: [DraftAttachment] = []
-    var addAttachments: ([DraftAttachment]) -> Void = { _ in }
+    /// The thread's own queue; it outlives this view.
+    var imports = AttachmentImports { _ in nil }
     var removeAttachment: (UUID) -> Void = { _ in }
     var report: (String) -> Void = { _ in }
     var handsFree: Binding<Bool> = .constant(false)
@@ -58,7 +59,6 @@ struct DesktopComposer: View {
     var selection: Binding<NSRange?> = .constant(nil)
     /// True while the larger centred editor is open; `ComposerStage` places it.
     var expanded: Binding<Bool> = .constant(false)
-    @State private var imports = AttachmentImports()
     @State private var choosingFiles = false
     @State var dictation = DesktopDictation()
     @State var dialogueMicrophone = DesktopDictation()
@@ -77,6 +77,7 @@ struct DesktopComposer: View {
                 ComposerHeader(title: placeholder.replacingOccurrences(of: "…", with: ""), close: closeEditor)
                     .padding(.leading, 18).padding(.trailing, 6).padding(.top, 4)
             }
+            AttachmentNotice(imports: imports).padding(.horizontal, 18).padding(.top, 8)
             if !attachments.isEmpty || imports.busy {
                 ScrollView(.horizontal) {
                     HStack(spacing: 6) {
@@ -124,7 +125,7 @@ struct DesktopComposer: View {
         .onChange(of: handsFree.wrappedValue) { _, on in if on { dictation.finishNow() } }
         .onChange(of: dictation.active) { _, active in dictationChanged(active) }
         .onExitCommand(perform: canCancelListening || expanded.wrappedValue ? { _ = escape() } : nil)
-        .onDisappear { dictation.finishNow(); dictationChanged(false); imports.cancelAll() }
+        .onDisappear { dictation.finishNow(); dictationChanged(false) }
     }
 
     private var voicePlaceholder: String {
@@ -252,9 +253,7 @@ struct DesktopComposer: View {
         do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700]) }
         catch { report(AttachmentProblem.text(for: error)); return false }
-        let add: @MainActor (DraftAttachment) -> Void = { addAttachments([$0]) }
-        let fail: @MainActor (String) -> Void = { report($0) }
-        var places = imports.reserve(expected, add: add, report: fail)
+        var places = imports.reserve(expected)
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
         var remaining = expected
@@ -278,7 +277,7 @@ struct DesktopComposer: View {
         // Older drag sources can promise several files with the same type. After acceptance AppKit
         // exposes their actual filenames. Callback deliveries above resume on the main actor after this.
         let actual = receivers.reduce(0) { $0 + max(1, $1.fileNames.count) }
-        if actual > expected { places += imports.reserve(actual - expected, add: add, report: fail) }
+        if actual > expected { places += imports.reserve(actual - expected) }
         while places.count > actual { imports.remove(places.removeLast()) }
         remaining = actual
         return true
@@ -298,7 +297,7 @@ struct DesktopComposer: View {
 
     private func importBatch(_ loads: [AttachmentImports.Load]) {
         guard hasRoom(loads.count) else { return }
-        imports.start(loads, add: { addAttachments([$0]) }, report: { report($0) })
+        imports.start(loads)
     }
 
     private func submit() {
