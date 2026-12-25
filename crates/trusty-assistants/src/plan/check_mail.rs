@@ -17,9 +17,11 @@
 //!
 //! What "new" means: received at or after the position and not yet reported.
 //! The first position is the plan's creation, so an old mailbox is never
-//! reported. After a complete look the position is [`OVERLAP`] before that
-//! look, with the ids already reported in that hour, so a message the search
-//! index shows late is still found. After a resume, mail older than
+//! reported. After a complete look the position is [`OVERLAP`] before the
+//! newest message read, with the ids already reported in that hour, so a
+//! message the search index shows late is still found. It follows the
+//! mailbox's times, not this host's clock: a clock that ran ahead for one look
+//! would else hide the mail that arrives until it is corrected. After a resume, mail older than
 //! [`RESUME_LOOKBACK`] before the resume is left out.
 //! Test: `super::tests::check_mail_tests`.
 
@@ -47,7 +49,7 @@ pub const MAX_READS: usize = 200;
 /// Messages read at the same time.
 const READS_AT_ONCE: usize = 20;
 
-/// How far the position stays behind the last complete look.
+/// How far the position stays behind the newest message read.
 pub const OVERLAP: TimeDelta = TimeDelta::hours(1);
 
 /// How far before a resume the first look reaches.
@@ -117,7 +119,8 @@ pub(super) fn start_of(held: &Position, resumed_at: Option<DateTime<Utc>>) -> Po
     }
 }
 
-/// The search text: any of the check's labels, received since `after`.
+/// The search text: any of the check's labels outside spam and trash,
+/// received since `after`.
 ///
 /// What: one second early, because the search's own bound is not documented
 /// as inclusive; [`look`] drops what was received before the position.
@@ -127,7 +130,11 @@ pub(super) fn query(spec: &CheckSpec, after: DateTime<Utc>) -> String {
         .iter()
         .map(|label| format!("label:{label}"))
         .collect();
-    format!("{{{}}} after:{}", labels.join(" "), after.timestamp() - 1)
+    format!(
+        "{{{}}} -in:spam -in:trash after:{}",
+        labels.join(" "),
+        after.timestamp() - 1
+    )
 }
 
 /// Look for mail that is new since `from`, at `now`.
@@ -174,6 +181,7 @@ pub async fn look(
         .collect();
     let mut items = Vec::new();
     let mut left_out: u32 = 0;
+    let mut newest: Option<DateTime<Utc>> = None;
     // How many of `new`, from the oldest, this look is done with.
     let mut passed = 0;
     for chunk in new[..new.len().min(MAX_READS)].chunks(READS_AT_ONCE) {
@@ -187,6 +195,9 @@ pub async fn look(
         for read in futures::future::join_all(reads).await {
             if items.len() == MAX_ITEMS {
                 break;
+            }
+            if let Ok(item) = &read {
+                newest = newest.max(Some(item.received_at));
             }
             match read {
                 // `after` was asked one second early.
@@ -203,7 +214,8 @@ pub async fn look(
     let complete = passed == new.len();
     let position = match complete {
         true => Position {
-            after: from.after.max(now - OVERLAP),
+            // Nothing read: nothing says how far the mailbox has come.
+            after: newest.map_or(from.after, |at| from.after.max(at.min(now) - OVERLAP)),
             seen: found,
         },
         // More waits: the start stays, and what this look passed is seen.

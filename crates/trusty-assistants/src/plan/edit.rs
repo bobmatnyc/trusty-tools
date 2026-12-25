@@ -14,7 +14,7 @@
 use chrono::{DateTime, Utc};
 
 use super::PlanError;
-use super::check::{PlanEdit, checked_selection};
+use super::check::{PlanEdit, check_rule, checked_selection};
 use super::rule::{Rule, Schedule, next_run};
 use super::store::{PLAN_RECORD_VERSION, Plan, PlanRecord, PlanState, PlanStore, found, unknown};
 
@@ -58,9 +58,11 @@ fn edit_record(
     if selection.is_some() && plan.check.is_none() {
         return refuse("--select applies to a plan with a check");
     }
-    let once = matches!(rule, Some(Rule::Once { .. }));
-    if once && (plan.check.is_some() || plan.monitor) {
-        return refuse("a check or a --monitor plan needs a repeating rule, not --once");
+    if let (Some(rule), Some(_)) = (&rule, &plan.check) {
+        check_rule(rule)?;
+    }
+    if plan.monitor && matches!(rule, Some(Rule::Once { .. })) {
+        return refuse("a --monitor plan needs a repeating rule, not --once");
     }
     let edit = PlanEdit {
         rule: rule.filter(|r| *r != plan.rule),

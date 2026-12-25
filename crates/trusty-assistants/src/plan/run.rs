@@ -21,7 +21,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use tokio::time::Instant;
 
-use super::store::{PlanState, PlanStore};
+use super::store::{Plan, PlanState, PlanStore};
 use super::tick::{Poster, TickReport, homes_under, tick_homes};
 use super::watch::{EventSink, StoreEvents, StoreWatch, WATCH_FAILED};
 
@@ -43,7 +43,7 @@ pub(super) const MIN_WAIT: Duration = Duration::from_secs(1);
 /// `super::tests::run_tests::a_missed_wake_is_caught_by_the_safety_check`.
 pub const SAFETY_CHECK: Duration = Duration::from_secs(600);
 
-/// The earliest next run of an active plan under `root`, if any.
+/// The earliest wake time ([`Plan::wake_at`]) of an active plan under `root`, if any.
 async fn earliest(root: &Path) -> Option<DateTime<Utc>> {
     let mut best: Option<DateTime<Utc>> = None;
     for home in homes_under(root).ok()? {
@@ -53,7 +53,7 @@ async fn earliest(root: &Path) -> Option<DateTime<Utc>> {
         for t in fold
             .live()
             .filter(|p| p.state == PlanState::Active)
-            .filter_map(|p| p.next_run)
+            .filter_map(Plan::wake_at)
         {
             best = Some(best.map_or(t, |b| b.min(t)));
         }

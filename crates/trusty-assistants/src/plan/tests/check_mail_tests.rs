@@ -126,7 +126,7 @@ async fn only_mail_after_the_position_is_new_and_none_comes_twice() {
         .await
         .expect("look");
     assert_eq!(ids(&second), ["m902"]);
-    assert_eq!(second.note.position.after, utc("2027-01-01T10:00:00Z"));
+    assert_eq!(second.note.position.after, created);
     let third = look(&mail, &spec(), &second.note.position, now)
         .await
         .expect("look");
@@ -156,6 +156,31 @@ async fn a_backlog_is_reported_oldest_first_over_several_looks() {
     }
     let all: Vec<String> = (0..45).map(|n| format!("m{n:03}")).collect();
     assert_eq!(got, all);
+}
+
+/// B2: a host clock three hours ahead during one look hides no mail that
+/// arrives until the clock is corrected; the position follows the mailbox.
+#[tokio::test]
+async fn a_clock_that_ran_ahead_for_one_look_loses_no_mail() {
+    let start = from("2027-01-01T09:00:00Z");
+    let ahead = utc("2027-01-01T13:00:00Z");
+    // With mail to read, list mail alone, and nothing at all.
+    let at = utc("2027-01-01T09:59:00Z");
+    for first_mail in [vec![item(1, at)], vec![newsletter(1, at)], vec![]] {
+        let mail = inbox(first_mail);
+        let first = look(&mail, &spec(), &start, ahead).await.expect("look");
+        let later = item(2, utc("2027-01-01T10:05:00Z"));
+        mail.mail.lock().expect("mail").push(later);
+        let corrected = utc("2027-01-01T10:15:00Z");
+        let second = look(&mail, &spec(), &first.note.position, corrected)
+            .await
+            .expect("look");
+        assert_eq!(ids(&second), ["m002"]);
+    }
+    // The newest message sets the position, one hour back.
+    let mail = inbox(vec![item(3, utc("2027-01-01T12:00:00Z"))]);
+    let found = look(&mail, &spec(), &start, ahead).await.expect("look");
+    assert_eq!(found.note.position.after, utc("2027-01-01T11:00:00Z"));
 }
 
 /// Newsletter `n`, received at `received_at`.
@@ -335,7 +360,7 @@ fn the_search_names_every_label_and_a_time() {
     let after = DateTime::from_timestamp(1_800_000_000, 0).expect("time");
     assert_eq!(
         query(&spec, after),
-        "{label:INBOX label:Team/News} after:1799999999"
+        "{label:INBOX label:Team/News} -in:spam -in:trash after:1799999999"
     );
 }
 

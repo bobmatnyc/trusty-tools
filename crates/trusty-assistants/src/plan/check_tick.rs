@@ -7,7 +7,7 @@
 //! What: [`check_home`] claims each due check with a `fired` record, as
 //! [`super::tick`] does, then for each claim:
 //! 1. refuses a stopped assistant, an unknown source and an account the home
-//!    no longer lists, before any mail call;
+//!    may not check ([`super::check_account`]), before any mail call;
 //! 2. looks ([`super::check_mail::look`]) within [`LOOK_LIMIT`];
 //! 3. nothing new, or only list and promotional mail: settles the slot `done`; no thread, no post;
 //! 4. new items: writes a second `fired` record holding the batch, posts one
@@ -21,6 +21,7 @@
 //! stored text under its key.
 //! Test: `super::tests::check_tick_tests`.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -31,7 +32,7 @@ use super::catchup::{Decision, decide};
 use super::check::{CheckNote, CheckSource, CheckSpec};
 use super::check_mail::{MailItem, MailSource, look, start_of};
 use super::store::{
-    PLAN_RECORD_VERSION, Plan, PlanFold, PlanRecord, PlanState, PlanStore, RunState,
+    ONE_ACCOUNT, PLAN_RECORD_VERSION, Plan, PlanFold, PlanRecord, PlanState, PlanStore, RunState,
 };
 use super::tick::{CANCELLED, NOT_SETTLED, RETRY_AFTER, RunOutcome, slot_key, slot_local};
 use crate::ask::daemon::AskDaemonError;
@@ -107,6 +108,8 @@ struct Pass<'a> {
     ports: &'a dyn CheckPorts,
     store: PlanStore,
     threads: ThreadStore,
+    /// The checks of this home read more than one account; none may look.
+    mixed: bool,
     look_limit: Duration,
     post_limit: Duration,
 }
@@ -124,11 +127,12 @@ pub(crate) async fn check_home(
     post_limit: Duration,
 ) -> Result<Vec<RunOutcome>, PlanError> {
     let since = tokio::time::Instant::now();
-    let pass = Pass {
+    let mut pass = Pass {
         home,
         ports,
         store: PlanStore::for_home(home),
         threads: ThreadStore::for_home(home),
+        mixed: false,
         look_limit,
         post_limit,
     };
@@ -145,6 +149,8 @@ pub(crate) async fn check_home(
             Ok(records)
         })
         .await?;
+    let accounts: BTreeSet<&str> = fold.check_accounts().collect();
+    pass.mixed = accounts.len() > 1;
     let mut runs = Vec::new();
     for (id, slot) in claimed {
         if let Some(plan) = fold.get(&id) {
@@ -156,9 +162,11 @@ pub(crate) async fn check_home(
 
 /// The check slots to run at `now`, and the records that take them.
 ///
-/// What: the rules of `super::tick`'s claims. A due slot is claimed; one still
-/// `running` when the next is due is settled first, `done` when its turn was
-/// finished; one `running` for longer than [`RETRY_AFTER`] is claimed again.
+/// What: a due slot is claimed, but not while the last one is `running` for
+/// [`RETRY_AFTER`] or less: its turn may still report the same mail. One
+/// `running` for longer is claimed again; when the next slot is due by then,
+/// the old one is settled first, `done` when its turn was finished.
+/// Test: `super::tests::check_tick_tests::a_running_slot_holds_the_next_one_back`.
 fn claims_in(
     threads: &ThreadStore,
     fold: &PlanFold,
@@ -171,6 +179,10 @@ fn claims_in(
             Some(RunState::Running) => plan.last_slot,
             _ => None,
         };
+        let stale = plan.fired_at.is_none_or(|at| now - at > RETRY_AFTER);
+        if running.is_some() && !stale {
+            continue;
+        }
         // A check is neither a `once` nor a monitor plan, so nothing is
         // skipped: one look covers the whole gap.
         let Decision::Fire {
@@ -179,9 +191,7 @@ fn claims_in(
             next_run,
         } = decide(plan, now)
         else {
-            if let Some(slot) = running
-                && plan.fired_at.is_some_and(|at| now - at > RETRY_AFTER)
-            {
+            if let Some(slot) = running {
                 records.push(fired(plan, slot, now, plan.next_run, 0, None));
                 slots.push((plan.id.clone(), slot));
             }
@@ -224,6 +234,10 @@ enum Stored {
 
 impl Pass<'_> {
     /// Run the claimed `slot` of `plan` and settle it.
+    ///
+    /// What: another runner may have taken the slot over meanwhile. It is then
+    /// that runner's to settle, so this one writes nothing and reports nothing.
+    /// Test: `super::tests::check_tick_tests::a_runner_that_lost_its_claim_settles_nothing`.
     async fn run_slot(
         &self,
         plan: &Plan,
@@ -231,9 +245,19 @@ impl Pass<'_> {
         now: DateTime<Utc>,
     ) -> Result<Option<RunOutcome>, PlanError> {
         let thread = thread_ref(plan, slot);
-        let end = self.end_of(plan, slot, &thread, now).await?;
+        let mut claim = plan.fired_at;
+        let end = self.end_of(plan, slot, &thread, now, &mut claim).await?;
         let record = settled(plan, slot, now, &end);
-        self.store.apply_many(|_| Ok(vec![record])).await?;
+        let mut mine = false;
+        self.store
+            .apply_many(|fold| {
+                mine = held(fold, &plan.id, slot, claim).is_some();
+                Ok(mine.then_some(record).into_iter().collect())
+            })
+            .await?;
+        if !mine {
+            return Ok(None);
+        }
         let (state, error) = match end {
             End::Done(note) if note.items > 0 => (RunState::Done, None),
             End::Done(_) | End::Cancelled => return Ok(None),
@@ -251,22 +275,24 @@ impl Pass<'_> {
     }
 
     /// Look, post and wait for `slot`; only a store failure is an `Err`, and
-    /// it leaves the slot `running` for a later tick.
+    /// it leaves the slot `running` for a later tick. `claim` is the time of
+    /// this runner's last `fired` record.
     async fn end_of(
         &self,
         plan: &Plan,
         slot: DateTime<Utc>,
         thread: &ThreadRef,
         now: DateTime<Utc>,
+        claim: &mut Option<DateTime<Utc>>,
     ) -> Result<End, PlanError> {
         let failed = |why: &str| Ok(End::Failed(why.to_string()));
-        let Some((spec, held)) = plan.check.as_ref().zip(plan.check_state.as_ref()) else {
+        let Some((spec, state)) = plan.check.as_ref().zip(plan.check_state.as_ref()) else {
             return Ok(End::Cancelled);
         };
         let Ok(stored) = stored_turn(&self.threads, thread) else {
             return failed(THREAD_UNREADABLE);
         };
-        if let (Stored::Done, Some(note)) = (&stored, &held.batch) {
+        if let (Stored::Done, Some(note)) = (&stored, &state.batch) {
             return Ok(End::Done(note.clone()));
         }
         if plan.state != PlanState::Active {
@@ -278,15 +304,18 @@ impl Pass<'_> {
         if spec.source != CheckSource::Email {
             return failed(UNKNOWN_SOURCE);
         }
-        // Read again on every run: the owner may have unlisted the account.
+        if self.mixed {
+            return failed(ONE_ACCOUNT);
+        }
+        // Read again on every run: the owner may have changed the settings.
         if let Err(why) = self.ports.account_ok(self.home, &spec.account) {
             return failed(&why);
         }
-        let (text, note) = match (stored, &held.batch) {
+        let (text, note) = match (stored, &state.batch) {
             // The key keeps its first text, so a second look would not match.
             (Stored::Unfinished(text), Some(note)) => (text, note.clone()),
             (Stored::Nothing, _) => {
-                let from = start_of(&held.position, plan.resumed_at);
+                let from = start_of(&state.position, plan.resumed_at);
                 let looking = look(self.ports.mail(), spec, &from, now);
                 let found = match tokio::time::timeout(self.look_limit, looking).await {
                     Ok(Ok(found)) => found,
@@ -299,9 +328,13 @@ impl Pass<'_> {
                 if found.items.is_empty() {
                     return Ok(End::Done(found.note));
                 }
-                if !self.record_batch(plan, slot, &found.note, now).await? {
+                if !self
+                    .record_batch(plan, slot, &found.note, now, *claim)
+                    .await?
+                {
                     return Ok(End::Cancelled);
                 }
+                *claim = Some(now);
                 (turn_text(plan, spec, slot, &found.items), found.note)
             }
             _ => return failed(NO_BATCH),
@@ -312,9 +345,10 @@ impl Pass<'_> {
             Ok(Err(why)) => why,
             Err(_) => format!("no reply within {} s", self.post_limit.as_secs_f32()),
         };
-        // The reply was lost, but the daemon may have finished the turn.
-        match stored_turn(&self.threads, thread) {
-            Ok(Stored::Done) => Ok(End::Done(note)),
+        // The reply was lost, but the daemon may have finished the turn. Only
+        // a turn with this text: another runner's holds other mail.
+        match self.threads.is_answered(thread, &text) {
+            Ok(true) => Ok(End::Done(note)),
             _ => failed(&why),
         }
     }
@@ -330,15 +364,14 @@ impl Pass<'_> {
         slot: DateTime<Utc>,
         note: &CheckNote,
         now: DateTime<Utc>,
+        claim: Option<DateTime<Utc>>,
     ) -> Result<bool, PlanError> {
         let mut wanted = false;
         self.store
             .apply_many(|fold| {
-                let Some(fresh) = fold.get(&plan.id).filter(|p| {
-                    p.state == PlanState::Active
-                        && p.last_slot == Some(slot)
-                        && p.last_state == Some(RunState::Running)
-                }) else {
+                let Some(fresh) =
+                    held(fold, &plan.id, slot, claim).filter(|p| p.state == PlanState::Active)
+                else {
                     return Ok(Vec::new());
                 };
                 wanted = true;
@@ -348,6 +381,18 @@ impl Pass<'_> {
             .await?;
         Ok(wanted)
     }
+}
+
+/// Plan `id` while its `slot` is still running under the claim made at `claim`.
+fn held<'a>(
+    fold: &'a PlanFold,
+    id: &str,
+    slot: DateTime<Utc>,
+    claim: Option<DateTime<Utc>>,
+) -> Option<&'a Plan> {
+    fold.get(id).filter(|p| {
+        p.last_slot == Some(slot) && p.last_state == Some(RunState::Running) && p.fired_at == claim
+    })
 }
 
 /// The thread of `plan`'s `slot`: an event thread, whose turns are read-only

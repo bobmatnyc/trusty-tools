@@ -25,6 +25,7 @@ mod agent_env;
 pub mod catchup;
 // #12800: the optional check of a plan, its mail look and its tick.
 pub mod check;
+mod check_account;
 mod check_cli;
 pub mod check_mail;
 pub mod check_tick;

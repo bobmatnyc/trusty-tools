@@ -8,7 +8,9 @@ use super::{argv, utc};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
 use crate::plan::PlanError;
 use crate::plan::check::{CheckResult, CheckSpec, DEFAULT_CHECK_RULE};
-use crate::plan::check_cli::{account_listed, check_from, check_words, edit_from, rule_or_default};
+use crate::plan::check_cli::{
+    account_allowed, check_from, check_words, edit_from, rule_or_default,
+};
 use crate::plan::cli::scan;
 use crate::plan::rule::Rule;
 use crate::plan::store::PlanStore;
@@ -63,18 +65,64 @@ fn an_account_the_home_does_not_list_is_refused() {
     let home = AssistantHome::under(root.path(), id);
     std::fs::create_dir_all(home.path()).expect("home");
     let spec = |account: &str| CheckSpec::email(account, Vec::new()).expect("spec");
-    let none = account_listed(&home, &spec("work"));
+    let none = account_allowed(&home, &spec("work"));
     assert!(matches!(none, Err(PlanError::Check(_))), "{none:?}");
-    let table = "[gworkspace]\naccount = \"work\"\naccounts = [\"side\"]\n";
+    let table = "[gworkspace]\naccounts = [\"work\", \"side\"]\n";
     std::fs::write(home.config_path(), format!("id = \"demo-a\"\n\n{table}")).expect("config");
     for listed in ["work", "side"] {
-        account_listed(&home, &spec(listed)).expect(listed);
+        account_allowed(&home, &spec(listed)).expect(listed);
     }
-    let refused = account_listed(&home, &spec("other"));
+    let refused = account_allowed(&home, &spec("other"));
     let Err(PlanError::Check(why)) = refused else {
         panic!("{refused:?}");
     };
     assert!(why.contains("other") && !why.contains("side"), "{why}");
+}
+
+/// B1, both directions: an assistant with a main account may check that one
+/// and no other, although its chat list names more; one with a list only may
+/// not check another assistant's main account, and nothing when another
+/// assistant's settings cannot be read.
+#[test]
+fn a_check_may_read_only_an_account_of_its_own_assistant() {
+    const LISTS_BOTH: &str = "account = \"work\"\naccounts = [\"side\"]";
+    const LIST_ONLY: &str = "accounts = [\"work\", \"side\"]";
+    let root = tempfile::tempdir().expect("root");
+    let [one, two] = ["demo-a", "demo-b"].map(|name| {
+        let id = AssistantInstanceId::new(name).expect("id");
+        let home = AssistantHome::under(root.path(), id);
+        std::fs::create_dir_all(home.path()).expect("home");
+        std::fs::write(home.path().join("instructions.md"), "You help.\n").expect("md");
+        home
+    });
+    let settings = |home: &AssistantHome, table: &str| {
+        let text = format!("id = \"{}\"\n\n[gworkspace]\n{table}\n", home.id());
+        std::fs::write(home.config_path(), text).expect("config");
+    };
+    let spec = |account: &str| CheckSpec::email(account, Vec::new()).expect("spec");
+    // (settings of demo-a, of demo-b, account, may demo-a check it)
+    for (mine, theirs, account, allowed) in [
+        (LISTS_BOTH, "account = \"side\"", "work", true),
+        (LISTS_BOTH, "account = \"side\"", "side", false),
+        (LISTS_BOTH, "account = \"other\"", "side", false),
+        ("account = \"side\"", LISTS_BOTH, "side", true),
+        ("account = \"side\"", LISTS_BOTH, "work", false),
+        (LIST_ONLY, "account = \"side\"", "work", true),
+        (LIST_ONLY, "account = \"side\"", "side", false),
+        (LIST_ONLY, "accounts = [\"side\"]", "side", true),
+        (LIST_ONLY, "account = [broken", "work", false),
+        ("account = \"work\"", "account = [broken", "work", true),
+        ("account = \"\"", LIST_ONLY, "work", false),
+    ] {
+        settings(&one, mine);
+        settings(&two, theirs);
+        let got = account_allowed(&one, &spec(account));
+        assert_eq!(
+            got.is_ok(),
+            allowed,
+            "{mine} / {theirs} / {account}: {got:?}"
+        );
+    }
 }
 
 #[test]

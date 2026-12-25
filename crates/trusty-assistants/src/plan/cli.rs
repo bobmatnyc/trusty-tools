@@ -68,8 +68,10 @@ A-Z a-z 0-9 _ -. `plan list --json` shows it as origin_thread.\n\
 A repeat from the same thread returns the existing plan.\n\
 --check email looks for new messages first and runs the instruction only when\n\
 there are some, in a turn that has no tools. --account is the one connector\n\
-profile it reads; the assistant's config.toml must list it. --select names\n\
-labels, INBOX when absent. The rule may be left out: every 15 minutes. Messages\n\
+profile it reads: the assistant's main account, or without one an account from\n\
+its config.toml list that is no other assistant's main account. All checks of\n\
+an assistant read the same account. --select names labels, INBOX when absent.\n\
+The rule may be left out: every 15 minutes; 5 minutes is the shortest. Messages\n\
 from before the plan was added, mailing lists and promotions are not reported.\n\
 A failed check is tried again at the next run. `plan edit` changes the rule or the labels\n\
 and keeps the id; a plan with a new rule runs next at that rule's first time from now.\n\
@@ -423,7 +425,7 @@ async fn add(flags: &Flags) -> Result<Plan, PlanError> {
     let store = PlanStore::for_home(&home);
     match check {
         Some(check) => {
-            check_cli::account_listed(&home, &check)?;
+            check_cli::account_allowed(&home, &check)?;
             store.add_check(new, check, Utc::now()).await
         }
         None => store.add(new, Utc::now()).await,

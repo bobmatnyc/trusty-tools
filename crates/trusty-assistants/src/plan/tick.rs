@@ -158,9 +158,7 @@ impl CheckPorts for DaemonPoster {
     }
 
     fn account_ok(&self, home: &AssistantHome, account: &str) -> Result<(), String> {
-        ConfigAccountBinding::for_home(home)
-            .require_usable(account)
-            .map_err(|e| e.to_string())
+        super::check_account::usable(home, &ConfigAccountBinding::for_home(home), account)
     }
 
     async fn post_check(

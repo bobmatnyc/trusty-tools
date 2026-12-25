@@ -161,11 +161,36 @@ async fn a_check_needs_a_repeating_rule() {
     );
     let mut monitor = plan(DEFAULT_CHECK_RULE, Tz::UTC);
     monitor.monitor = true;
-    for new in [once, monitor] {
+    let often = plan(Rule::Every { secs: 240 }, Tz::UTC);
+    for new in [once, monitor, often] {
         let refused = store.add_check(new, work_mail(), utc(CREATED)).await;
         assert!(matches!(refused, Err(PlanError::Check(_))), "{refused:?}");
     }
     assert!(!store.path().exists(), "a refused add writes nothing");
+}
+
+/// One home checks one account: a second one is refused while a check on the
+/// first exists, paused or not, and allowed once it is deleted.
+#[tokio::test]
+async fn one_home_checks_one_account_only() {
+    let (_dir, store) = store();
+    let first = add_check(&store).await;
+    let side = || CheckSpec::email("side", Vec::new()).expect("spec");
+    let new = || plan(DEFAULT_CHECK_RULE, Tz::UTC);
+    store.pause(&first.id, utc(CREATED)).await.expect("pause");
+    let refused = store.add_check(new(), side(), utc(CREATED)).await;
+    assert!(matches!(refused, Err(PlanError::Check(_))), "{refused:?}");
+    add_check(&store).await;
+    let both: Vec<String> = {
+        let fold = store.fold().await.expect("fold");
+        fold.live().map(|p| p.id.clone()).collect()
+    };
+    assert_eq!(both.len(), 2, "a second check of the same account is fine");
+    for id in both {
+        store.delete(&id, utc(CREATED)).await.expect("delete");
+    }
+    let moved = store.add_check(new(), side(), utc(CREATED)).await;
+    assert_eq!(moved.expect("add").check, Some(side()));
 }
 
 /// The record kinds and fields of the build before #12800, as it reads them:
@@ -378,9 +403,11 @@ async fn an_edit_that_does_not_fit_is_refused() {
     let now = utc(CREATED);
     let labels = Some(vec!["News".to_string()]);
     let bad_label = Some(vec!["a b".to_string()]);
+    let often = Some(Rule::Every { secs: 299 });
     for refused in [
         store.edit(&ordinary.id, None, labels, now).await,
         store.edit(&check.id, once(), None, now).await,
+        store.edit(&check.id, often, None, now).await,
         store.edit(&check.id, None, bad_label, now).await,
     ] {
         assert!(matches!(refused, Err(PlanError::Check(_))), "{refused:?}");

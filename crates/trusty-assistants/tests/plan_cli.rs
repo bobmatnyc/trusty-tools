@@ -367,7 +367,7 @@ fn a_check_is_added_edited_and_listed() {
         (
             "demo-a",
             &["--check", "email", "--account", "other"],
-            "is not one of",
+            "main mail account",
         ),
         (
             "demo-b",
@@ -378,7 +378,7 @@ fn a_check_is_added_edited_and_listed() {
         (
             "demo-a",
             &["--check", "email", "--account", "work", "--monitor"],
-            "repeating rule",
+            "takes no --monitor",
         ),
     ] {
         let out = add(assistant, check);

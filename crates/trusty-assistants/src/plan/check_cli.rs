@@ -16,7 +16,6 @@ use super::cli::{Flags, RULE_FLAGS, rule_from, store_of};
 use super::rule::Rule;
 use super::store::Plan;
 use crate::assistants::AssistantHome;
-use crate::channels::accounts::ConfigAccountBinding;
 
 /// The sources a check may name one day; this build reads the mailbox only.
 const NOT_YET: &[&str] = &["slack", "sms", "whatsapp"];
@@ -51,12 +50,12 @@ pub(crate) fn check_from(flags: &Flags) -> Result<Option<CheckSpec>, PlanError> 
     CheckSpec::email(account, labels_from(flags).unwrap_or_default()).map(Some)
 }
 
-/// Refuse a check of an account `home` does not list.
-/// Test: `super::tests::check_cli_tests::an_account_the_home_does_not_list_is_refused`.
-pub(crate) fn account_listed(home: &AssistantHome, check: &CheckSpec) -> Result<(), PlanError> {
-    ConfigAccountBinding::for_home(home)
-        .require_listed(&check.account)
-        .map_err(|e| PlanError::Check(e.to_string()))
+/// Refuse a check of an account `home` may not check
+/// ([`super::check_account::allowed`]).
+/// Test: `super::tests::check_cli_tests::an_account_the_home_does_not_list_is_refused`,
+/// `super::tests::check_cli_tests::a_check_may_read_only_an_account_of_its_own_assistant`.
+pub(crate) fn account_allowed(home: &AssistantHome, check: &CheckSpec) -> Result<(), PlanError> {
+    super::check_account::allowed(home, &check.account).map_err(PlanError::Check)
 }
 
 /// The rule of a new plan; a check without one runs every 15 minutes.

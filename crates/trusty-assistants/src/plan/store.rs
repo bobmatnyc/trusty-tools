@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use super::PlanError;
 use super::catchup::{Decision, decide, resume_records};
 // #12800: the optional check of a plan.
-use super::check::{CheckSpec, CheckState, hide_from_older};
+use super::check::{CheckSpec, CheckState, check_rule, hide_from_older};
 // #12800: the record type lives beside this file, for the SLOC cap.
 pub use super::record::{PLAN_RECORD_VERSION, PlanRecord};
 use super::rule::{Rule, Schedule, next_run, parse_zone};
@@ -35,6 +35,11 @@ use crate::handoff::ledger::LockedJsonl;
 
 /// File name of the plan store inside the home's `stores/` directory.
 pub const PLANS_FILE: &str = "plans.jsonl";
+
+/// Why a check is refused when another check of the home reads another
+/// account (#12800).
+pub(super) const ONE_ACCOUNT: &str =
+    "this assistant has checks on two mail accounts; all its checks must read the same one";
 
 /// Hex characters in a minted plan id.
 const PLAN_ID_LEN: usize = 12;
@@ -292,6 +297,13 @@ impl PlanFold {
             .filter(|p| p.state != PlanState::Deleted)
     }
 
+    /// The account of every check that is not deleted, paused ones included.
+    pub(super) fn check_accounts(&self) -> impl Iterator<Item = &str> {
+        self.live()
+            .filter_map(|p| p.check.as_ref())
+            .map(|check| check.account.as_str())
+    }
+
     /// The plans to run at `now`: active, with a next run at or before it.
     ///
     /// Why: the one due query the runner (#12836) uses; a paused or deleted
@@ -376,18 +388,19 @@ impl PlanStore {
     }
 
     /// [`Self::add`] for a plan that looks at `check` first (#12800). The
-    /// caller has checked that the home lists the account.
-    /// Test: `super::tests::check_store_tests::a_check_is_an_ordinary_plan_with_one_more_field`.
+    /// caller has checked that the home may read the account
+    /// (`super::check_account`); a second account in one store is refused here.
+    /// Test: `super::tests::check_store_tests::a_check_is_an_ordinary_plan_with_one_more_field`,
+    /// `super::tests::check_store_tests::one_home_checks_one_account_only`.
     pub async fn add_check(
         &self,
         new: NewPlan,
         check: CheckSpec,
         now: DateTime<Utc>,
     ) -> Result<Plan, PlanError> {
-        if new.monitor || matches!(new.rule, Rule::Once { .. }) {
-            return Err(PlanError::Check(
-                "a check needs a repeating rule and takes no --monitor".to_string(),
-            ));
+        check_rule(&new.rule)?;
+        if new.monitor {
+            return Err(PlanError::Check("a check takes no --monitor".to_string()));
         }
         self.add_with(new, Some(check), now).await
     }
@@ -426,6 +439,12 @@ impl PlanStore {
                 }) {
                     minted = same.id.clone();
                     return Ok(None);
+                }
+                // #12800: all checks of one home read one account.
+                if let Some(check) = &check
+                    && fold.check_accounts().any(|a| a != check.account)
+                {
+                    return Err(PlanError::Check(ONE_ACCOUNT.to_string()));
                 }
                 minted = loop {
                     let id = uuid::Uuid::new_v4().simple().to_string()[..PLAN_ID_LEN].to_string();

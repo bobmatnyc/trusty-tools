@@ -19,9 +19,11 @@ use crate::assistants::AssistantHome;
 use crate::channels::accounts::{ConfigAccountBinding, SignInCheck, SignInProbe};
 use crate::plan::Plan;
 use crate::plan::check::{CheckResult, CheckSpec, CheckState, DEFAULT_CHECK_RULE};
+use crate::plan::check_account::usable;
 use crate::plan::check_mail::{MailItem, MailPage, MailSource};
 use crate::plan::check_tick::{CheckPorts, LOOK_LIMIT, post_error};
-use crate::plan::store::{PlanStore, RunState};
+use crate::plan::rule::Rule;
+use crate::plan::store::{PLAN_RECORD_VERSION, PlanRecord, PlanStore, RunState};
 use crate::plan::tick::{Poster, TickReport, homes_under, slot_key, tick_homes};
 
 const CREATED: &str = "2027-01-01T00:00:00Z";
@@ -37,6 +39,10 @@ enum End {
     LostReply,
     /// The daemon died with the turn open.
     Open,
+    /// Another runner's turn, with other mail, was first under this key.
+    OtherText,
+    /// Done, but another runner took the slot over meanwhile.
+    Reclaimed,
 }
 
 /// How the fake mailbox of one account answers.
@@ -165,6 +171,37 @@ impl Rig {
         found.check_state.clone().expect("a check")
     }
 
+    /// Rewrite the `[gworkspace]` table of a home.
+    fn settings(&self, home: usize, table: &str) {
+        let home = &self.homes[home];
+        let text = format!("id = \"{}\"\n\n[gworkspace]\n{table}\n", home.id());
+        std::fs::write(home.config_path(), text).expect("config");
+    }
+
+    /// Claim the running slot of the one plan of `home` again, eleven minutes
+    /// after it was claimed, as a second runner does.
+    async fn reclaim(&self, home: &AssistantHome, thread: &ThreadRef) {
+        PlanStore::for_home(home)
+            .apply_many(|fold| {
+                let plan = fold.live().next().expect("the plan");
+                let slot = plan.last_slot.expect("a slot");
+                Ok(vec![PlanRecord::Fired {
+                    v: PLAN_RECORD_VERSION,
+                    id: plan.id.clone(),
+                    at: slot + chrono::TimeDelta::minutes(11),
+                    slot,
+                    key: thread.key.clone(),
+                    thread: "thr_0".to_string(),
+                    next_run: plan.next_run,
+                    skipped: 0,
+                    batch: None,
+                    check_run: None,
+                }])
+            })
+            .await
+            .expect("reclaim");
+    }
+
     /// Take the last `settled` line off the store of `demo-a`: what a runner
     /// that died between the post and that record leaves.
     fn lose_settled(&self) {
@@ -233,9 +270,8 @@ impl CheckPorts for Rig {
     fn account_ok(&self, home: &AssistantHome, account: &str) -> Result<(), String> {
         // The real lookup over the home's config.toml; only the sign-in is fake.
         let signed_in = *self.signed_in.lock().expect("signed_in");
-        ConfigAccountBinding::with_probe(home, Arc::new(Probe(signed_in)))
-            .require_usable(account)
-            .map_err(|e| e.to_string())
+        let binding = ConfigAccountBinding::with_probe(home, Arc::new(Probe(signed_in)));
+        usable(home, &binding, account)
     }
 
     async fn post_check(
@@ -250,7 +286,19 @@ impl CheckPorts for Rig {
         let home = homes
             .find(|h| h.id().as_str() == assistant)
             .expect("the plan's own assistant");
-        let begun = ThreadStore::for_home(home)
+        let threads = ThreadStore::for_home(home);
+        let end = *self.end.lock().expect("end");
+        if end == End::OtherText {
+            let other = threads.begin(thread, "other mail", OpenTurns::RecoverOrphan);
+            match other.expect("the other runner's turn") {
+                Begin::Run(open) => open.done("noted").expect("done"),
+                Begin::Answered(reply) => panic!("answered before: {reply}"),
+            }
+        }
+        if end == End::Reclaimed {
+            self.reclaim(home, thread).await;
+        }
+        let begun = threads
             .begin(thread, text, OpenTurns::RecoverOrphan)
             .map_err(|e| e.to_string())?;
         let open = match begun {
@@ -258,8 +306,8 @@ impl CheckPorts for Rig {
             Begin::Run(open) => open,
         };
         *self.model_runs.lock().expect("runs") += 1;
-        match *self.end.lock().expect("end") {
-            End::Done => {
+        match end {
+            End::Done | End::Reclaimed | End::OtherText => {
                 open.done("noted").expect("done");
                 Ok("noted".to_string())
             }
@@ -421,10 +469,11 @@ async fn a_mix_keeps_the_direct_mail_until_its_turn_is_done() {
 }
 
 /// Criterion 6: only the account of the setting is read, though the home
-/// lists another as its primary.
+/// lists another too.
 #[tokio::test]
 async fn a_check_reads_its_own_account_only() {
     let rig = Rig::new();
+    rig.settings(0, "accounts = [\"work\", \"side\"]");
     rig.check(0, "side").await;
     rig.receive(
         "work",
@@ -448,10 +497,7 @@ async fn an_account_no_longer_listed_is_refused_with_no_mail_call() {
     let rig = Rig::new();
     let check = rig.check(0, "side").await;
     rig.receive("side", "s1", "2027-01-01T00:05:00Z", "waiting");
-    let config = rig.homes[0].config_path();
-    let listed = std::fs::read_to_string(&config).expect("config");
-    let unlisted = "id = \"demo-a\"\n\n[gworkspace]\naccount = \"work\"\n";
-    std::fs::write(&config, unlisted).expect("config");
+    rig.settings(0, "accounts = [\"spare\"]");
 
     let report = rig.tick(SLOT1).await;
     assert!(rig.calls().is_empty(), "{:?}", rig.calls());
@@ -463,9 +509,133 @@ async fn an_account_no_longer_listed_is_refused_with_no_mail_call() {
     assert!(why.contains("`side` is not one of"), "{why}");
 
     // Listed again: the message that waited is reported.
-    std::fs::write(&config, listed).expect("config");
+    rig.settings(0, "accounts = [\"side\"]");
     rig.tick(SLOT2).await;
     assert_eq!(rig.posts().len(), 1);
+}
+
+/// B1 at the run: a check that is already in the store reads no mailbox that
+/// belongs to another assistant, none when that cannot be told, and none when
+/// the home's checks name two accounts; the reason is recorded.
+#[tokio::test]
+async fn a_check_never_reads_an_account_that_is_not_its_own() {
+    for (mine, theirs, second, why) in [
+        // The chat list names the account of the check.
+        (
+            "account = \"work\"\naccounts = [\"side\"]",
+            "account = \"side\"",
+            false,
+            "not this assistant's main mail account",
+        ),
+        (
+            "accounts = [\"side\"]",
+            "account = \"side\"",
+            false,
+            "main mail account of assistant `demo-b`",
+        ),
+        (
+            "accounts = [\"side\"]",
+            "account = [broken",
+            false,
+            "assistant `demo-b` could not be read",
+        ),
+        (
+            "accounts = [\"side\", \"work\"]",
+            "account = \"other\"",
+            true,
+            "two mail accounts",
+        ),
+    ] {
+        let rig = Rig::new();
+        let check = rig.check(0, "side").await;
+        rig.receive("side", "s1", "2027-01-01T00:05:00Z", "not for this one");
+        if second {
+            // The store refuses a second account, so change the file.
+            rig.check(0, "side").await;
+            let path = rig.store(0).path().to_path_buf();
+            let text = std::fs::read_to_string(&path).expect("store");
+            let (first, last) = text.trim_end().rsplit_once('\n').expect("two lines");
+            let last = last.replace(r#""account":"side""#, r#""account":"work""#);
+            std::fs::write(&path, format!("{first}\n{last}\n")).expect("write");
+        }
+        rig.settings(0, mine);
+        rig.settings(1, theirs);
+        rig.tick(SLOT1).await;
+        assert!(rig.calls().is_empty(), "{why}: {:?}", rig.calls());
+        assert!(rig.posts().is_empty(), "{why}");
+        let state = rig.state(0, &check.id).await;
+        assert_eq!(state.last_result, Some(CheckResult::Failed), "{why}");
+        let said = state.last_error.expect("a reason");
+        assert!(said.contains(why), "{why}: {said}");
+    }
+}
+
+/// B3a: the thread of the slot holds another runner's finished turn with other
+/// mail. That is no success of this look: its message is not marked reported
+/// and comes at the next slot.
+#[tokio::test]
+async fn another_runners_turn_does_not_settle_this_look() {
+    let rig = Rig::new();
+    let check = rig.check(0, "work").await;
+    rig.receive("work", "m1", "2027-01-01T00:05:00Z", "keep me");
+    rig.ends(End::OtherText);
+    let report = rig.tick(SLOT1).await;
+    assert_eq!(report.runs[0].state, RunState::Failed);
+    assert!(rig.state(0, &check.id).await.position.seen.is_empty());
+    rig.ends(End::Done);
+    rig.tick(SLOT2).await;
+    let posts = rig.posts();
+    assert_eq!(posts.len(), 2);
+    assert!(posts[1].0.contains("keep me"), "{}", posts[1].0);
+}
+
+/// B3a: a runner whose slot was taken over while its turn ran writes no
+/// `settled` record; the runner that holds the slot settles it from the thread.
+#[tokio::test]
+async fn a_runner_that_lost_its_claim_settles_nothing() {
+    let rig = Rig::new();
+    let check = rig.check(0, "work").await;
+    rig.receive("work", "m1", "2027-01-01T00:05:00Z", "first");
+    rig.ends(End::Reclaimed);
+    let report = rig.tick(SLOT1).await;
+    assert!(report.runs.is_empty(), "{:?}", report.runs);
+    let store = std::fs::read_to_string(rig.store(0).path()).expect("store");
+    assert!(!store.contains(r#""kind":"settled""#), "{store}");
+    assert_eq!(rig.state(0, &check.id).await.last_result, None);
+    // Taken over at 00:26, so it is taken up again after 00:36.
+    rig.tick("2027-01-01T00:37:00Z").await;
+    assert_eq!(rig.posts().len(), 1, "no second turn");
+    assert_eq!(rig.state(0, &check.id).await.position.seen, ["m1"]);
+}
+
+/// B3b: with a short interval the next slot is due while the last one is
+/// still running. It is not claimed, so the same mail makes no second turn,
+/// and the runner is not woken for it before the retry time.
+#[tokio::test]
+async fn a_running_slot_holds_the_next_one_back() {
+    let rig = Rig::new();
+    let check = rig.check(0, "work").await;
+    let often = Some(Rule::Every { secs: 300 });
+    rig.store(0)
+        .edit(&check.id, often, None, utc(CREATED))
+        .await
+        .expect("edit");
+    rig.receive("work", "m1", "2027-01-01T00:01:00Z", "first");
+    rig.ends(End::Open);
+    rig.tick("2027-01-01T00:05:00Z").await;
+    rig.lose_settled();
+    let calls = rig.calls().len();
+    rig.tick("2027-01-01T00:10:00Z").await;
+    rig.tick("2027-01-01T00:15:00Z").await;
+    assert_eq!((rig.posts().len(), rig.calls().len()), (1, calls));
+    let fold = rig.store(0).fold().await.expect("fold");
+    let wake = fold.get(&check.id).expect("plan").wake_at();
+    assert_eq!(wake, Some(utc("2027-01-01T00:15:01Z")));
+    // The slot is lost by now; the next one reports its message.
+    rig.ends(End::Done);
+    rig.tick("2027-01-01T00:15:01Z").await;
+    assert_eq!(rig.posts().len(), 2);
+    assert_eq!(rig.state(0, &check.id).await.position.seen, ["m1"]);
 }
 
 #[tokio::test]

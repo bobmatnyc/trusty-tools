@@ -12,15 +12,19 @@
 //! its instruction as an ordinary turn with write tools.
 //! Test: `super::tests::check_store_tests`.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::PlanError;
 use super::rule::Rule;
 use super::store::{Plan, PlanRecord, RunState};
+use super::tick::RETRY_AFTER;
 
 /// How often a check runs when no rule is given.
 pub const DEFAULT_CHECK_RULE: Rule = Rule::Every { secs: 15 * 60 };
+
+/// The shortest interval of a check, in seconds.
+const MIN_CHECK_SECS: u64 = 5 * 60;
 
 /// The label a check reads when none is given.
 pub const DEFAULT_LABEL: &str = "INBOX";
@@ -74,6 +78,21 @@ impl CheckSpec {
             selection,
         })
     }
+}
+
+/// Refuse a rule a check cannot have: one run only, or an interval under
+/// [`MIN_CHECK_SECS`].
+/// Test: `super::tests::check_store_tests::a_check_needs_a_repeating_rule`,
+/// `super::tests::check_store_tests::an_edit_that_does_not_fit_is_refused`.
+pub(super) fn check_rule(rule: &Rule) -> Result<(), PlanError> {
+    let why = match rule {
+        Rule::Once { .. } => "a check needs a repeating rule, not --once",
+        Rule::Every { secs } if *secs < MIN_CHECK_SECS => {
+            "a check runs every 5 minutes at most; give a longer interval"
+        }
+        _ => return Ok(()),
+    };
+    Err(PlanError::Check(why.to_string()))
 }
 
 /// `labels` without repeats, or why they cannot be a selection.
@@ -232,6 +251,24 @@ impl CheckState {
 }
 
 impl Plan {
+    /// When the runner next has work for this plan.
+    ///
+    /// Why: a check whose last slot is still running takes no new slot
+    /// (`super::check_tick`), so its past next run must not wake the runner
+    /// every second.
+    /// What: the next run; for such a check, not before the slot in flight may
+    /// be taken up again.
+    /// Test: `super::tests::check_tick_tests::a_running_slot_holds_the_next_one_back`.
+    pub(super) fn wake_at(&self) -> Option<DateTime<Utc>> {
+        let next = self.next_run?;
+        let running = self.check.is_some() && self.last_state == Some(RunState::Running);
+        match self.fired_at.filter(|_| running) {
+            // One second later: the retry needs more than `RETRY_AFTER`.
+            Some(at) => Some(next.max(at + RETRY_AFTER + TimeDelta::seconds(1))),
+            None => Some(next),
+        }
+    }
+
     /// Take an edit's new values; whether there was one (#12800).
     pub(super) fn apply_edit(&mut self, edit: Option<&PlanEdit>) -> bool {
         let Some(edit) = edit else {
