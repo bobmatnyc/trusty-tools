@@ -20,7 +20,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::core::folded_file::{FoldedFile, LineFold, Refresh};
-use crate::core::savings::{TECHNIQUE_COMPRESS, savings_log_in};
+use crate::core::savings::{SURFACE_TM, TECHNIQUE_COMPRESS, savings_log_in};
 use crate::core::savings_opportunity::opportunity_dir_in;
 use crate::core::savings_status::{LedgerRow, window};
 use crate::core::savings_status_window::{RewriteEvidence, RewriteState};
@@ -30,9 +30,6 @@ pub const TREND_DAYS: u32 = 14;
 
 /// How many days back "compression is off" may rest on, as in `tm doctor`.
 const REWRITE_DAYS: u32 = 2;
-
-/// Surface of a row without the field: only tm wrote rows then (#11034).
-const SURFACE_TM: &str = "tm";
 
 /// Group for a surface whose name is not a short plain word.
 const SURFACE_OTHER: &str = "other";
@@ -149,8 +146,8 @@ impl LineFold for LedgerDays {
     }
 }
 
-/// The group of a row's `surface`: a missing one is tm, and a value that is
-/// not a short plain name is not repeated in the answer.
+/// The group of a row's `surface`: a missing one is tm, the only writer before
+/// #11034, and a value that is not a short plain name is not repeated in the answer.
 fn surface_name(surface: Option<&str>) -> String {
     let plain = |name: &str| {
         (1..=24).contains(&name.len())
