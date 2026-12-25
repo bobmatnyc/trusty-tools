@@ -314,8 +314,9 @@ async fn remember_with_fact(handle: &PalaceHandle) -> Uuid {
 /// drawer, and a client that read the error as "nothing changed" lost it.
 /// What: with a directory where the journal file belongs, a user forget and a
 /// maintenance removal each answer an error that says nothing was removed, and
-/// change nothing. The drawer is still there after a reopen, and a removal
-/// after the repair works and is recorded once.
+/// change nothing. One `error` line names the refused record, without the
+/// drawer's text. The drawer is still there after a reopen, and a removal after
+/// the repair works and is recorded once.
 #[tokio::test]
 async fn a_blocked_journal_removes_nothing() {
     for maintenance in [false, true] {
@@ -328,7 +329,7 @@ async fn a_blocked_journal_removes_nothing() {
         );
         std::fs::create_dir_all(journal_path(&data_dir)).unwrap();
 
-        let (_log, _guard) = capture_warn();
+        let (log, _guard) = capture_warn();
         let survivor = Some((Uuid::new_v4(), Some(0.97)));
         let err = if maintenance {
             let reason = DeletionReason::DreamDedup;
@@ -341,6 +342,19 @@ async fn a_blocked_journal_removes_nothing() {
         assert_eq!(state_of(&handle, &data_dir, id).await, before, "{err}");
         assert!(err.contains("nothing was removed"), "{err}");
         assert!(err.contains(&id.to_string()), "{err}");
+        let log = log.text();
+        let errors: Vec<&str> = log.lines().filter(|l| l.contains("ERROR")).collect();
+        assert_eq!(errors.len(), 1, "{log}");
+        // An unreadable journal makes a user forget a survivor's (#9172).
+        let reason = match maintenance {
+            true => "dream_dedup",
+            false => "forget_of_merged_survivor",
+        };
+        let cause = journal_path(&data_dir).display().to_string();
+        for needle in ["broken-journal", &id.to_string(), reason, &cause] {
+            assert!(errors[0].contains(needle), "missing {needle}: {log}");
+        }
+        assert!(!log.contains("staging rollback"), "memory text: {log}");
 
         drop(handle);
         let handle = PalaceHandle::open(&palace_at(dir.path(), "broken-journal")).unwrap();

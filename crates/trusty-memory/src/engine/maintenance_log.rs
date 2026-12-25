@@ -386,10 +386,15 @@ fn as_json(rec: &MaintenanceDeletion) -> String {
 ///
 /// What: a palace with no data dir has no journal to refuse, so its `warn`
 /// record line is `Ok`. An append that fails is an error that says nothing was
-/// removed; the caller must then remove nothing.
+/// removed; the caller must then remove nothing. It is also logged at `error`,
+/// without the drawer's text, because the drawer is still there.
 /// Test: `maintenance_log_tests::a_blocked_journal_removes_nothing`.
 fn record_first(data_dir: Option<&Path>, rec: &MaintenanceDeletion) -> Result<()> {
     try_record(data_dir, rec).map(|_| ()).map_err(|e| {
+        tracing::error!(
+            palace = %rec.palace, drawer_id = %rec.drawer_id, reason = %rec.reason,
+            "#14232: deletion journal write failed; nothing was removed: {e:#}"
+        );
         let journal = data_dir.map(|d| journal_path(d).display().to_string());
         let caller = rec.caller.unwrap_or(DeletionCaller::Maintenance);
         anyhow::anyhow!(
