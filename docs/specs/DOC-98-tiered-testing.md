@@ -31,6 +31,12 @@ A docs-only PR is exempt from `fmt`, `clippy` and the MSRV check in tier 1 ([sec
 
 `ci.yml` has no secret-scan job. A green `CI gate` does not show that the scan ran.
 
+### 1.1 Order in a batch
+
+In a batch (tier 2), a comparison gate between two implementations runs first in the remote run, before the combined CI run starts. A red result stops the batch: no CI run starts (owner order of 2026-12-24, [#14240](https://github.com/bobmatnyc/trusty-tools/issues/14240)). The procedure is in [tm-workflow, "Rollup Merge"](../../content/skills/tm-workflow.md).
+
+In this repository it is the parity gate of `trusty-architect` with the Python scripts it ports. It applies when a member changes `crates/trusty-architect/` or `python/trusty-architect/`. Its tests are `il_parity`, `ledger_fresh`, `dashboard_two_writers` and `ledger_factory_store`. Each of them passes with a `SKIP` line when its Python input is missing, so read the log: a run that compared nothing is not a pass. [#14227](https://github.com/bobmatnyc/trusty-tools/pull/14227) makes such a skip fail. `scripts/test_gate.py` does not plan this gate.
+
 ## 2. Which dependents count
 
 GitHub CI selects all transitive reverse dependents, over normal, dev and build dependencies, with `scripts/select-test-crates.sh`. For a batch (tier 2) it tests the same set. The tier `combined` of `test_gate.py` ([section 9](#9-the-test-gate)) still plans these tests and checks for the row. Rung 4 of the test ladder in `CLAUDE.md` still says direct dependents. That text is unchanged for now.
