@@ -339,39 +339,26 @@ static TITLED: LazyLock<Regex> = LazyLock::new(|| {
     .expect("static regex")
 });
 
-/// #13415: words that never modify a noun, lowercase. One of them between
-/// the determiner and the noun means the noun belongs to another phrase
-/// (`my sister wrote an article titled …`).
-const NOT_MODIFIERS: &[&str] = &[
-    // Determiners and pronouns.
-    "a", "an", "the", "my", "our", "your", "his", "her", "its", "their", "this", "that", "these",
-    "those", "some", "any", "each", "every", "no", "another", "i", "you", "he", "she", "it", "we",
-    "they", "me", "him", "us", "them", "who", "whom", "whose", "which", "what",
-    // Prepositions and conjunctions.
-    "of", "in", "on", "at", "to", "for", "from", "with", "without", "by", "about", "as", "into",
-    "onto", "than", "like", "via", "per", "between", "during", "within", "and", "or", "but", "nor",
-    "so", "if", "when", "while", "because", "where", "how",
-    // Auxiliaries, negation, and the words that open a title.
-    "is", "are", "was", "were", "be", "been", "being", "am", "has", "have", "had", "do", "does",
-    "did", "can", "cannot", "could", "will", "would", "shall", "should", "may", "might", "must",
-    "not", "titled", "called", "named",
-];
-
-/// #13415: words that say the document does not exist yet, lowercase, so
-/// there is nothing to look up.
-const NOT_YET_WRITTEN: &[&str] = &[
-    "new",
-    "brand-new",
-    "next",
-    "upcoming",
-    "coming",
-    "future",
-    "forthcoming",
-    "planned",
-    "intended",
-    "proposed",
-    "unwritten",
-    "to-be-written",
+/// #13415: words before the noun that mean one of the assistant's own saved
+/// documents, lowercase. Any other word (`Google`, `attached`, `next`) keeps
+/// the model's answer, as before #13415.
+const OWN_SAVED: &[&str] = &[
+    "saved",
+    "unfinished",
+    "half-finished",
+    "half",
+    "finished",
+    "edited",
+    "rough",
+    "earlier",
+    "previous",
+    "old",
+    "older",
+    "oldest",
+    "recent",
+    "latest",
+    "newest",
+    "most",
 ];
 
 /// #13415: a verb that asks for work on a document, anywhere in the text
@@ -390,14 +377,16 @@ static ASKS_FOR_WORK: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// The title of the first [`TITLED`] match with no word before the noun, or
-/// with words that can all modify it and no request for work before it.
+/// with only [`OWN_SAVED`] words and no request for work before it.
 ///
-/// What: a match holding one of [`NOT_MODIFIERS`] or
-/// [`NOT_YET_WRITTEN`], or with [`ASKS_FOR_WORK`] before the noun, is passed
-/// over and the search goes on after its determiner, so the inner `the draft titled …` of `the link to the draft
-/// titled …` is still found. With no word before the noun the match counts
-/// as it did before #13415, whatever stands before it.
+/// What: after `the`, one of the words must be `saved`: `the latest article
+/// titled …` can be anyone's. A match that does not fit is passed over and
+/// the search goes on after its determiner, so the inner `the draft titled …`
+/// of `the link to the draft titled …` is still found. With no word before
+/// the noun the match counts as it did before #13415, whatever stands before
+/// it.
 /// Test: `super::tests::writing_unit_tests::modifier_words_before_the_noun_name_the_same_title`,
+/// `super::tests::writing_unit_tests::a_document_from_another_place_is_no_lookup`,
 /// `super::tests::writing_unit_tests::a_sentence_that_only_mentions_a_draft_names_no_title`,
 /// `super::tests::writing_unit_tests::a_document_that_does_not_exist_yet_is_no_lookup`,
 /// `super::tests::writing_unit_tests::a_request_for_work_before_the_noun_is_no_lookup`.
@@ -405,11 +394,12 @@ fn titled_in(question: &str) -> Option<Match<'_>> {
     let mut from = 0;
     while let Some(found) = TITLED.captures_at(question, from) {
         let words = found.get(1)?;
-        let modifies = |w: &str| {
-            let word = w.to_lowercase();
-            !NOT_MODIFIERS.contains(&word.as_str()) && !NOT_YET_WRITTEN.contains(&word.as_str())
-        };
-        let fits = words.as_str().split_whitespace().all(modifies)
+        let known = |w: &str| OWN_SAVED.contains(&w.to_lowercase().as_str());
+        let is_saved = |w: &str| w.eq_ignore_ascii_case("saved");
+        let determiner = question[found.get(0)?.start()..words.start()].trim_end();
+        let mut slot = words.as_str().split_whitespace();
+        let fits = slot.clone().all(known)
+            && (!determiner.eq_ignore_ascii_case("the") || slot.any(is_saved))
             && !ASKS_FOR_WORK.is_match(&question[..words.end()]);
         if words.is_empty() || fits {
             return found.get(2);
@@ -431,7 +421,7 @@ fn titled_in(question: &str) -> Option<Match<'_>> {
 /// followed by a space or the text's end, or at a line end (so the second
 /// sentence of "by title: Noon Lantern. Give me the link." is not part of
 /// it, and a title holding such a mark is cut there); or `the|my|our`, up to
-/// three modifier words such as `saved` (#13415, `titled_in`), one of
+/// three `OWN_SAVED` words such as `saved` (#13415, `titled_in`), one of
 /// `draft|document|doc|manuscript|article|file`, one of
 /// `titled|called|named`, and a title in straight or curly double quotes,
 /// which ends at the closing quote. Double quotes around a `by title:` title

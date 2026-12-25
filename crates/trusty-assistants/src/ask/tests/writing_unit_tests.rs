@@ -188,7 +188,6 @@ fn modifier_words_before_the_noun_name_the_same_title() {
         "Find my Saved draft called “Noon Lantern”",
         "open our half-finished article named \"Noon Lantern\"",
         "open the most recent saved document titled \"Noon Lantern\"",
-        "open my 2nd draft titled \"Noon Lantern\"",
         "find my latest draft titled \"Noon Lantern\"",
         "find my old saved article titled \"Noon Lantern\"",
         "find my newest edited draft titled \"Noon Lantern\"",
@@ -242,6 +241,29 @@ fn a_sentence_that_only_mentions_a_draft_names_no_title() {
     }
 }
 
+/// #13415: a word the lookup does not know as one for an own saved document
+/// names no title: the document can be in another place.
+#[test]
+fn a_document_from_another_place_is_no_lookup() {
+    for phrase in [
+        "the Google doc",
+        "my Google doc",
+        "my saved Google doc",
+        "the attached file",
+        "my attached file",
+        "the shared document",
+        "our shared document",
+        "the Guardian article",
+        "my Guardian article",
+        // Anyone's, without `my`, `our` or `saved`.
+        "the latest article",
+        "the most recent article",
+    ] {
+        let question = format!("What does {phrase} titled \"Noon Lantern\" say?");
+        assert_eq!(requested_title(&question), None, "{question}");
+    }
+}
+
 /// #13415: a word that says the document does not exist yet is no modifier.
 #[test]
 fn a_document_that_does_not_exist_yet_is_no_lookup() {
@@ -287,7 +309,7 @@ fn a_request_for_work_before_the_noun_is_no_lookup() {
         "Help me shorten",
         "I am editing",
     ] {
-        let question = format!("{start} my long article titled \"Noon Lantern\"");
+        let question = format!("{start} my saved article titled \"Noon Lantern\"");
         assert_eq!(requested_title(&question), None, "{question}");
     }
     // The verb inside the slot.

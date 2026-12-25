@@ -317,8 +317,27 @@ async fn a_request_to_write_a_new_article_keeps_the_model_answer() {
     let reply = "An opening line: the orchard went dark before the bells rang.";
     for question in [
         "Help me write my new article titled \"Dusk Orchard\".",
-        "Help me write my long article titled \"Dusk Orchard\".",
+        "Help me write my saved article titled \"Dusk Orchard\".",
         "Give me ideas for my next article titled \"Dusk Orchard\".",
+    ] {
+        let (out, _) = after_model(&home, question, reply, &[]).await;
+        assert!(out.contains(reply), "{question}: {out}");
+        assert!(!out.contains("was not found"), "{question}: {out}");
+    }
+}
+
+/// #13415: a question about a document outside the OKG keeps the model's
+/// answer, which other tools can have found.
+#[tokio::test]
+async fn a_document_outside_the_okg_keeps_the_model_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = indexed_home(&tmp);
+    let reply = "It sets the travel budget at 4,000 for the quarter.";
+    for question in [
+        "What does the Google doc titled \"Q3 Budget\" say?",
+        "What does the attached file named \"report.md\" say?",
+        "What does our shared document titled \"Q3 Budget\" say?",
+        "What does the Guardian article titled \"Q3 Budget\" say?",
     ] {
         let (out, _) = after_model(&home, question, reply, &[]).await;
         assert!(out.contains(reply), "{question}: {out}");
