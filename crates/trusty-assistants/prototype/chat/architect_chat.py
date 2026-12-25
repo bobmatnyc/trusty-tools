@@ -36,6 +36,31 @@ NOT_CONFIGURED = ("Architect relay not configured on this chat server, so nothin
 NO_CODE = ("Architect does not take /code or /code-status, so nothing was sent. Send a plain message in the "
            "Architect chat, or use the command with another assistant.")
 
+NO_APPROVALS = ("The Architect chat does not relay approvals or rejections, so nothing was sent. "
+                "Please record your decision in the Architect dashboard. To ask about a decision, write a question.")
+# See #14124: skill architect-decisions. Only a message that is nothing but a verdict matches; every other text is relayed.
+_ID = r"#?(?:[a-z]{1,8}-?)?\d{1,6}"
+_TARGET = (rf"(?:it|this|that|them|these|both|all|everything|(?:(?:the|this|that) )?(?:decision|request|proposal|plan|change)"
+           rf"(?: {_ID})?|{_ID}(?:(?:, and |, | and ){_ID})*)")
+_NOT, _WHO = r"(?:(?:not|do not|don't) )?", r"(?:(?:i|we) )?"
+_VERB, _PAST = r"(?:approve|reject|deny|decline|allow)", r"(?:approved|rejected|denied|declined|allowed)"
+APPROVAL = re.compile(
+    r"(?:(?:yes|yep|no|ok|okay|please)[,.!:;]? )*(?:"
+    rf"{_WHO}{_NOT}{_VERB}(?: {_TARGET})?|{_NOT}{_PAST}(?: {_TARGET})?"
+    rf"|{_TARGET}(?:'s| is| are|:| -|,)? {_NOT}(?:{_VERB}|{_PAST})"
+    rf"|(?:permission|access|approval) (?:is )?{_NOT}(?:granted|denied)(?: (?:for|to) {_TARGET})?"
+    r")(?:,? (?:please|now|thanks|thank you))?")
+
+
+def is_approval(text):
+    """Whether the message is nothing but a verdict. A permission request that is no bare verdict is not.
+
+    Test: ``test_architect_chat.ArchitectTests.test_an_approval_is_refused_before_a_turn``,
+    ``test_architect_chat.ArchitectTests.test_a_permission_request_that_is_no_bare_verdict_is_relayed``,
+    ``test_architect_chat.ArchitectTests.test_a_question_about_a_decision_is_still_relayed``.
+    """
+    return bool(APPROVAL.fullmatch(" ".join(text.casefold().replace("’", "'").split()).rstrip(".! ")))
+
 
 def configured(aid):
     return aid == ARCHITECT and bool(os.environ.get("TA_ARCHITECT_ROOT"))
@@ -54,7 +79,7 @@ def check_indirect(aid, kind=None):
 def check_turn(handler, aid, body):
     """Refuse an Architect turn from a non-local page without the owner token, or one that is not plain text.
 
-    See #14124: also one with no relay configured (never the model instead), and a coding command.
+    See #14124: also one with no relay configured (never the model instead), a coding command, and an approval.
     Raises ``WorkspaceError``, which ``server.do_POST`` answers with its status. Other assistants pass.
     Test: ``test_architect_chat.ArchitectTests.test_allowed_remote_origin_needs_owner_token``,
     ``test_architect_chat.ArchitectTests.test_an_unconfigured_relay_refuses_and_never_asks_the_model``,
@@ -77,6 +102,8 @@ def check_turn(handler, aid, body):
     # #14124: the relay-only assistant is the one exception to "every assistant reaches Trusty Code".
     if text.split(maxsplit=1)[:1] in (["/code"], ["/code-status"]):
         raise WorkspaceError(HTTPStatus.CONFLICT, NO_CODE)
+    if is_approval(text):
+        raise WorkspaceError(HTTPStatus.CONFLICT, NO_APPROVALS)
 
 
 def call(tool, args):

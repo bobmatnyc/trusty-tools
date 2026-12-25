@@ -1170,3 +1170,9 @@ It therefore follows only the rules of the packaged profile
 reply is shown with its source and date and never runs anything. `PROFILE_RULES`
 in `test_architect_chat.py` lists every profile sentence with the test that
 pins it, and fails when the profile text changes.
+
+A message that is nothing but a verdict ("approve", "yes, approved", "reject
+D12") is refused before anything is sent or stored, and the user is sent to
+the Architect dashboard (`architect_chat.is_approval`). Every other text is
+relayed: a question ("why was D12 rejected?"), a permission request, and a
+verdict in other words ("go ahead") or with a reason.
