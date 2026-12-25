@@ -486,3 +486,16 @@ async fn the_chat_returns_the_holder_that_the_vector_search_misses() {
         assert!(context.contains("1 shown of 1 that holds"), "{palace}");
     }
 }
+
+/// Why: #14232 — with exact lookup off the model must not take a missing
+/// `text_search` for "no memory holds the number".
+#[test]
+fn the_recall_tool_says_what_a_missing_text_search_means() {
+    let tools = super::tools::all_tools();
+    let recall = tools.iter().find(|t| t.name == "recall_memories");
+    let text = &recall.expect("recall_memories").description;
+    assert!(
+        text.contains("With no text_search in the result, no text search was made"),
+        "{text}"
+    );
+}
