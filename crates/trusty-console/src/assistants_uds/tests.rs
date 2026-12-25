@@ -927,10 +927,18 @@ fn the_plan_contract_matches_the_source() {
         "\"--tz\"",
         "\"--monitor\"",
         "\"--origin-thread\"",
+        "\"--check\"",
+        "\"--account\"",
+        "\"--select\"",
         "\"--json\"",
     ] {
         declares(PLAN_CLI, flag);
     }
+    // #12800: a label with a comma is refused here with `ta`'s own reason.
+    declares(
+        "trusty-assistants/src/plan/check.rs",
+        &format!("\"{}\"", plans_cli::LABEL_REASON),
+    );
     declares(PLAN_CLI, "\"pause\" | \"resume\" | \"delete\" =>");
     // #13112: `valid_origin_thread` mirrors `origin_thread_from`.
     declares(PLAN_CLI, "let safe = (1..=64).contains(&raw.len())");

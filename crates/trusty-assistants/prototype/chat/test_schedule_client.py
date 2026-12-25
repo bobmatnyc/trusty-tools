@@ -175,6 +175,16 @@ class ScheduleCardPageTests(unittest.TestCase):
                                          "body": {**BLOCK, "tz": got["zone"], "origin_thread": THREAD}}])
         self.assertEqual(got["after"], "Scheduled task created: p1")
 
+    # See #12800: a routine check posts its check; a thread that is no owner's shows no card for one.
+    def test_a_check_block_posts_its_check_and_only_after_the_click(self) -> None:
+        check = {"source": "email", "account": "work", "selection": ["INBOX"]}
+        block = {"instruction": "Tell me what needs me", "rule": {"kind": "every", "secs": 900}, "tz": "UTC", "check": check}
+        got = run([{"reply": answer(block)}])
+        self.assertEqual([p["body"] for p in got["posts"]], [{**block, "origin_thread": THREAD}])
+        self.assertIn("It has no tools", got["history"][0]["drafts"])
+        self.assertEqual(run([{"reply": answer(block)}], down=True)["posts"], [])
+        self.assertEqual(run([{"reply": answer(block)}], origin="event")["posts"], [])
+
     # See #14325: a zone the block names is the zone shown and posted; London's clocks change on 2027-03-28.
     def test_a_named_zone_is_shown_and_posted(self) -> None:
         for tz, rule in (("UTC", {"kind": "weekly", "weekday": "fri", "at": "16:00"}),

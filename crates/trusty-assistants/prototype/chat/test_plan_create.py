@@ -96,12 +96,16 @@ class PlanCreateTests(unittest.TestCase):
         linked = {**BODY, "origin_thread": "thr_0123456789abcdef"}  # #13112: the card's thread
         self.assertEqual(post(self.base, "/api/assistants/uat/plans", linked)[0], 201)
         self.assertEqual(self.stub.posts[-1][2], linked)
+        check = {**BODY, "check": {"source": "email", "account": "work", "selection": ["INBOX"]}}  # #12800
+        self.assertEqual(post(self.base, "/api/assistants/uat/plans", check)[0], 201)
+        self.assertEqual(self.stub.posts[-1][2], check)
 
     def test_a_body_the_card_never_sends_reaches_no_console(self) -> None:
         for bad in ({**BODY, "monitor": True}, {k: v for k, v in BODY.items() if k != "tz"}, {**BODY, "tz": " "},
                     {**BODY, "instruction": ""}, {**BODY, "rule": "daily"}, {**BODY, "title": 3}, [BODY],
                     {**BODY, "origin_thread": "thr/../x"}, {**BODY, "origin_thread": ""},
-                    {**BODY, "origin_thread": "x" * 65}, {**BODY, "origin_thread": 7}):
+                    {**BODY, "origin_thread": "x" * 65}, {**BODY, "origin_thread": 7},
+                    {**BODY, "check": None}, {**BODY, "check": "email"}, {**BODY, "account": "work"}):
             status, got = post(self.base, "/api/assistants/uat/plans", bad)
             self.assertEqual(status, 400, (bad, got))
         self.assertEqual(self.stub.posts, [])

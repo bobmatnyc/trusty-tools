@@ -20,7 +20,9 @@
  * rule (`sameRule`) and the zone the card shows, so a reloaded card never
  * makes a second plan; `findElsewhere` finds one that differs only in its
  * zone. `scheduledStatus` says what that plan is ("Already scheduled", "Ran
- * on <time>").
+ * on <time>"). #12800: a block may carry `check`, a look for new items before
+ * each run; `describeCheck` says it in plain words, and `sameCheck` keeps a
+ * check and a plain task, or two accounts, from being taken for one plan.
  * Test: `src/lib/scheduleBlock.test.js`, `src/App.test.js` ("schedule card").
  */
 
@@ -64,6 +66,9 @@ export const zoneRefused = (tz) =>
 
 /** What a card adds when the instruction touches mail or messages. */
 export const DRAFTS_ONLY = 'Drafts only, never sends';
+
+/** What the card of a routine check adds (#12800); a check's turn has no tools (`ask/check_turn.rs`). */
+export const CHECK_ONLY = 'Sees only the sender, subject and first words of new messages. It has no tools: it cannot send, mark or delete anything.';
 
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -179,12 +184,35 @@ function knownZone(tz) {
   }
 }
 
+/** The check in the route's shape, or null. `ta` decides which source, account and labels pass (#12800). */
+function checkSpec(c) {
+  if (!isObject(c) || Object.keys(c).some((k) => !['source', 'account', 'selection'].includes(k))) return null;
+  const name = (v) => (typeof v === 'string' && !/[\r\n]/.test(v) ? v.trim() : '');
+  const labels = own(c, 'selection') ? c.selection : ['INBOX'];
+  if (!Array.isArray(labels) || labels.length === 0) return null;
+  const spec = { source: name(c.source), account: name(c.account), selection: labels.map(name) };
+  return spec.source && spec.account && spec.selection.every(Boolean) ? spec : null;
+}
+
+/** Where a check looks, in plain words. */
+export function describeCheck(check) {
+  const what = check.source === 'email' ? 'new email' : `new items in ${check.source}`;
+  return `Looks for ${what} in account ${check.account}, ${check.selection.length === 1 ? 'label' : 'labels'} ${check.selection.join(', ')}`;
+}
+
+/** Whether two plans look at the same place; two plans without a check do. */
+export function sameCheck(a, b) {
+  if (!isObject(a) || !isObject(b)) return !isObject(a) && !isObject(b);
+  const labels = (c) => JSON.stringify([...new Set(Array.isArray(c.selection) ? c.selection : [])].sort());
+  return a.source === b.source && a.account === b.account && labels(a) === labels(b);
+}
+
 const notUnderstood = () => ({ ok: false, refused: false, reason: NOT_UNDERSTOOD });
 
 /**
  * The schedule an answer proposes.
  * @param {unknown} text  the final answer text of one turn
- * @returns {null | {ok: true, plan: {instruction: string, rule: object, title?: string, tz?: string}} | {ok: false, refused: boolean, reason: string}}
+ * @returns {null | {ok: true, plan: {instruction: string, rule: object, title?: string, tz?: string, check?: object}} | {ok: false, refused: boolean, reason: string}}
  */
 export function parseSchedule(text) {
   if (typeof text !== 'string') return null;
@@ -200,7 +228,7 @@ export function parseSchedule(text) {
   }
   if (!isObject(block)) return notUnderstood();
   if (multiDay(block)) return { ok: false, refused: true, reason: MULTI_DAY };
-  if (Object.keys(block).some((k) => !['instruction', 'rule', 'title', 'tz'].includes(k))) return notUnderstood();
+  if (Object.keys(block).some((k) => !['instruction', 'rule', 'title', 'tz', 'check'].includes(k))) return notUnderstood();
   const instruction = typeof block.instruction === 'string' ? block.instruction.trim() : '';
   if (instruction === '' || instruction.length > MAX_INSTRUCTION) return notUnderstood();
   const rule = checkRule(block.rule);
@@ -216,6 +244,11 @@ export function parseSchedule(text) {
     if (tz === '') return notUnderstood();
     if (!knownZone(tz)) return { ok: false, refused: true, reason: zoneRefused(tz) };
     plan.tz = tz;
+  }
+  // #12800: a check that is not understood is refused; without it the same block would be a task with tools.
+  if (own(block, 'check')) {
+    plan.check = checkSpec(block.check);
+    if (!plan.check) return notUnderstood();
   }
   return { ok: true, plan };
 }
@@ -327,13 +360,13 @@ function sameZone(a, b) {
   return zone !== null && zone === canonicalZone(b);
 }
 
-/** Every plan but a deleted one with `plan`'s instruction and an equal rule: active first, then paused, complete, missed. */
+/** Every plan but a deleted one with `plan`'s instruction, an equal rule and the same check: active first, then paused, complete, missed. */
 function heldPlans(plans, plan) {
   if (!Array.isArray(plans)) return [];
   return plans
     .filter(
       (p) => isObject(p) && typeof p.state === 'string' && p.state !== 'deleted' &&
-        typeof p.instruction === 'string' && p.instruction.trim() === plan.instruction && sameRule(p.rule, plan.rule),
+        typeof p.instruction === 'string' && p.instruction.trim() === plan.instruction && sameRule(p.rule, plan.rule) && sameCheck(p.check, plan.check),
     )
     .sort((a, b) => rankOf(a.state) - rankOf(b.state));
 }

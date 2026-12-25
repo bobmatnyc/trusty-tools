@@ -271,6 +271,54 @@ async fn create_with_a_bad_zone_is_400_with_the_cli_message() {
     assert_eq!(body["error"], "invalid rule: time `25:00`: give HH:MM");
 }
 
+/// #12800: a check goes to `ta plan add` with its flags, `ta`'s refusal comes
+/// back with its reason, and a body the console cannot read whole runs nothing.
+#[tokio::test]
+async fn a_check_is_created_through_ta_or_refused_with_its_reason() {
+    let body = |check: Value| {
+        json!({
+            "instruction": "x", "tz": "UTC",
+            "rule": {"kind": "every", "secs": 900}, "check": check,
+        })
+        .to_string()
+    };
+    let good = body(json!({"source": "email", "account": "work", "selection": ["INBOX"]}));
+    let created = plan("a1b2c3d4e5f6");
+    let case = Case::new(&["izzie"], &respond(&json!({"plans": []}), &created));
+    let (status, got) = call(case.state(), "POST", PLANS, Some(&good), Some(SELF)).await;
+    assert_eq!(status, StatusCode::CREATED, "{got}");
+    let calls = case.calls();
+    assert_eq!(calls.len(), 1);
+    let flags = "--check email --account work --select INBOX --json";
+    assert!(calls[0].join(" ").ends_with(flags), "{calls:?}");
+
+    for reason in [
+        "a check runs every 5 minutes at most; give a longer interval",
+        "`work` is not a mail account of this assistant",
+        "`slack` is not available to an assistant as a check; only `email` is",
+    ] {
+        let case = Case::new(&["izzie"], &refuse(reason));
+        let (status, got) = call(case.state(), "POST", PLANS, Some(&good), Some(SELF)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{got}");
+        assert_eq!(got["error"], reason);
+    }
+
+    let case = Case::new(&["izzie"], "exit 1\n");
+    for bad in [
+        Value::Null,
+        json!({"source": "email", "account": "work", "tools": ["send"]}),
+        json!({"source": "email", "account": "work", "selection": ["INBOX,News"]}),
+    ] {
+        let (status, got) = call(case.state(), "POST", PLANS, Some(&body(bad)), Some(SELF)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{got}");
+    }
+    // Another site cannot post one in the owner's browser.
+    let foreign = Some("http://attacker.example");
+    let (status, got) = call(case.state(), "POST", PLANS, Some(&good), foreign).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{got}");
+    assert!(case.calls().is_empty(), "nothing reached ta");
+}
+
 /// Criterion 2: no zone in the body sends no `--tz`; `ta`'s missing-zone
 /// refusal comes back as a `400` with its message.
 #[tokio::test]

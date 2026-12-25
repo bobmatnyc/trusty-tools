@@ -473,6 +473,25 @@ describe('schedule card', () => {
     expect(creates(down)).toHaveLength(0);
   });
 
+  // #12800: the card names the account, labels, interval and instruction; the store's refusal is shown as it is.
+  test('a proposed check shows what it does and is created only by the click', async () => {
+    const check = { source: 'email', account: 'work', selection: ['INBOX', 'News'] };
+    const block = { instruction: 'Tell me what needs me', rule: { kind: 'every', secs: 900 }, check };
+    const turns = ({ id }) => [200, turnsBody(id, { turns: [{ at: '2026-11-20T10:00:00Z', question: 'q', answer: scheduleAnswer(block), origin: 'owner' }] })];
+    const reason = 'a check runs every 5 minutes at most; give a longer interval';
+    const fake = await open({ turns, 'plan-create': () => [400, { error: reason, kind: 'refused' }] });
+    expect(q('schedule-instruction').textContent).toBe('Tell me what needs me');
+    expect(q('schedule-when').textContent).toBe('Every 15 minutes');
+    expect(q('schedule-check').textContent).toBe('Looks for new email in account work, labels INBOX, News');
+    expect(q('schedule-check-only').textContent).toContain('It has no tools');
+    expect(creates(fake)).toHaveLength(0);
+    q('schedule-create').click();
+    await settle();
+    expect(creates(fake)).toHaveLength(1);
+    expect(creates(fake)[0].body).toMatchObject({ rule: block.rule, check });
+    expect(q('schedule-error').textContent).toContain(reason);
+  });
+
   test('Dismiss hides the card and creates nothing', async () => {
     const fake = await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith()] })] });
     q('schedule-dismiss').click();

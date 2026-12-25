@@ -1,2 +1,3 @@
 Added
 - An assistant's history in the console shows the results of its routine checks: which check, when, and the text. A check that failed is shown as a failure with its reason, once until it works again or fails for another reason. A check that found nothing new adds nothing (#12800).
+- An answer that proposes a routine check shows a card with the account, the labels, the interval, the instruction and a line that says the check has no tools. The check exists only after Create. The plan route takes `check` with `source`, `account` and `selection`, refuses any other field in it, and gives `ta`'s own reason for a refusal (#12800).

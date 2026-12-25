@@ -12,6 +12,7 @@
 use trusty_code::mcp::composed_name;
 
 use super::about_me::is_read_class;
+use super::check_proposal::check_passage;
 use super::config::AskKind;
 use super::memory_read::{MEMORY_RECALL, MEMORY_SERVER};
 use super::read_saved::READ_SAVED_MARKDOWN_TOOL_NAME;
@@ -408,6 +409,8 @@ pub(super) fn prompt_offering(
     );
     // See #13112: the owner creates the plan from a confirm card; no tool.
     out.push_str(SCHEDULE_BLOCK);
+    // #12800: the `check` part, for a home that names an account.
+    out.push_str(&check_passage(home));
     // #12981: the instructions of this home's own skills; empty when none.
     out.push_str(&skills::skills_prompt(home));
     out

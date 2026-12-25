@@ -7,7 +7,7 @@ use std::path::Path;
 
 use super::InstanceId;
 use super::plans_cli::{
-    CreateBody, add_args, cli_message, resolve_ta, valid_origin_thread, valid_plan_id,
+    CreateBody, LABEL_REASON, add_args, cli_message, resolve_ta, valid_origin_thread, valid_plan_id,
 };
 
 fn executable(path: &Path) {
@@ -144,6 +144,58 @@ fn origin_thread_passes_only_when_present_and_valid() {
     }
     assert!(valid_origin_thread(&"a".repeat(64)));
     assert!(!valid_origin_thread("é"));
+}
+
+// #12800: a check maps to `ta`'s flags; a field the console does not know, a
+// `null` check and a label `ta` would split are refused, never dropped.
+#[test]
+fn a_check_body_maps_to_the_check_flags_or_is_refused() {
+    let id = InstanceId::parse("izzie").expect("id");
+    let parse = |check: &str| {
+        serde_json::from_str::<CreateBody>(&format!(
+            r#"{{"instruction":"do it","rule":{{"kind":"every","secs":900}},"check":{check}}}"#
+        ))
+    };
+    for (check, tail) in [
+        (
+            r#"{"source":"email","account":"work","selection":["INBOX","News"]}"#,
+            vec![
+                "--check",
+                "email",
+                "--account",
+                "work",
+                "--select",
+                "INBOX,News",
+            ],
+        ),
+        (
+            r#"{"source":"slack","account":"work"}"#,
+            vec!["--check", "slack", "--account", "work"],
+        ),
+    ] {
+        let got = add_args(&id, &parse(check).expect(check)).expect("args");
+        let mut want = vec!["--every", "15m"];
+        want.extend(tail);
+        want.push("--json");
+        let want: Vec<OsString> = want.into_iter().map(OsString::from).collect();
+        assert_eq!(got[6..], want[..], "{check}");
+    }
+    for bad in [
+        "null",
+        "true",
+        "{}",
+        r#"{"source":"email"}"#,
+        r#"{"source":"email","account":"work","accounts":["home"]}"#,
+        r#"{"source":"email","account":"work","tools":true}"#,
+        r#"{"source":"email","account":"work","selection":"INBOX"}"#,
+    ] {
+        assert!(parse(bad).is_err(), "{bad}");
+    }
+    let split = parse(r#"{"source":"email","account":"work","selection":["INBOX,News"]}"#);
+    assert_eq!(
+        add_args(&id, &split.expect("body")),
+        Err(LABEL_REASON.to_owned())
+    );
 }
 
 #[test]
