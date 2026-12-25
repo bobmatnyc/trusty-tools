@@ -136,7 +136,18 @@ fn resuming_a_long_overdue_once_plan_reports_it_missed() {
             line("paused", id, "")
         );
     }
+    // Only the first record of a late resume reached the disk.
+    let id = "cccccccccccc";
+    let half = r#","next_run":"2020-01-02T09:00:00Z""#;
+    text += &format!(
+        "{}\n{}\n{}\n",
+        line("created", id, created),
+        line("paused", id, ""),
+        line("resumed", id, half).replace("2020-01-01T00", "2020-02-01T00")
+    );
     std::fs::write(&store, text).expect("seed");
+    let again = json(&ta(&home, &["resume", id, "--json"]));
+    assert_eq!(again["state"], "missed", "{again}");
 
     let missed = json(&ta(&home, &["resume", "aaaaaaaaaaaa", "--json"]));
     assert_eq!(missed["state"], "missed", "{missed}");

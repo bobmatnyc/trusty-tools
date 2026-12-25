@@ -58,8 +58,10 @@ pub fn decide(plan: &Plan, now: DateTime<Utc>) -> Decision {
     if matches!(plan.rule, Rule::Once { .. }) {
         // #14119: a resume within the grace accepted the slot, so the wait
         // for the next tick counts from the resume, not from the slot.
+        // A resume past the grace accepted nothing: its `skipped` record may
+        // be lost, and the plan is still missed.
         let from = plan.resumed_at.map_or(first, |at| at.max(first));
-        return match now - from <= ONCE_GRACE {
+        return match from - first <= ONCE_GRACE && now - from <= ONCE_GRACE {
             true => Decision::Fire {
                 slot: first,
                 skipped: 0,

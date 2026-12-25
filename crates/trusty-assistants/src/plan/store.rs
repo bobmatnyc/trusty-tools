@@ -22,7 +22,7 @@ use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 
 use super::PlanError;
-use super::catchup::resume_records;
+use super::catchup::{Decision, decide, resume_records};
 use super::rule::{Rule, Schedule, next_run, parse_zone};
 use crate::assistants::AssistantHome;
 use crate::handoff::ledger::{JsonlRecord, LockedJsonl};
@@ -509,18 +509,21 @@ impl PlanStore {
     /// slots it missed while paused are skipped. #14119: a `once` plan keeps
     /// its one slot, or becomes `missed` past the grace
     /// ([`resume_records`]). Resuming any other plan changes nothing, except
-    /// an active `once` with no next run, which an older build left behind:
-    /// it is settled like a paused one.
+    /// an active `once` that no tick will run: one with no next run, which an
+    /// older build left behind, or one past the grace. It is settled like a
+    /// paused one, so a missed plan is never answered as active.
     /// Test: `super::tests::store_tests::resume_skips_the_paused_slots`,
     /// `super::tests::resume_tests` — the whole module.
     pub async fn resume(&self, id: &str, now: DateTime<Utc>) -> Result<Plan, PlanError> {
         let fold = self
             .apply_many(|fold| {
                 let plan = fold.get(id).ok_or_else(|| unknown(id))?;
-                // #14119: active with no next run, written by an older resume.
+                // #14119: active with no next run (an older resume), or past
+                // the grace (a late resume whose `skipped` write failed).
                 let stuck = plan.state == PlanState::Active
-                    && plan.next_run.is_none()
-                    && matches!(plan.rule, Rule::Once { .. });
+                    && matches!(plan.rule, Rule::Once { .. })
+                    && (plan.next_run.is_none()
+                        || matches!(decide(plan, now), Decision::Skip { .. }));
                 // #12836: only a paused plan resumes; a complete one stays so.
                 if plan.state != PlanState::Paused && !stuck {
                     return Ok(Vec::new());

@@ -56,8 +56,8 @@ a repeated time runs at its first occurrence. --title defaults to the\n\
 instruction's first line. With --json each verb prints one JSON object.\n\
 After downtime a recurring plan runs once for the whole gap and counts the\n\
 slots it stood in for as misses; with --monitor the gap is skipped instead.\n\
-A --once plan more than 24 h overdue is marked missed and not run; resuming\n\
-one that late does the same, and an earlier resume runs it at the next tick.\n\
+A --once plan more than 24 h overdue is marked missed and not run.\n\
+Resumed within 24 h of its time, a --once plan runs at the next tick, at the latest within 24 h of the resume; later than that it is missed.\n\
 --origin-thread records the chat thread that asked for the plan: 1 to 64 of\n\
 A-Z a-z 0-9 _ -. `plan list --json` shows it as origin_thread.\n\
 A repeat from the same thread returns the existing plan.\n\

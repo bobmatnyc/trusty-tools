@@ -176,6 +176,45 @@ async fn a_resumed_once_plan_is_missed_when_no_tick_follows_within_the_grace() {
     assert_eq!(read(&store, &id).await.state, PlanState::Missed);
 }
 
+/// A late resume writes `resumed`, then `skipped`. A store holding only the
+/// first (a kill or a full disk between them) must not run the plan: a tick
+/// or another resume records it as missed, also when the clock stepped back.
+#[tokio::test]
+async fn a_late_resume_without_its_skipped_record_never_runs() {
+    let grace = TimeDelta::hours(24);
+    let ms = TimeDelta::milliseconds(1);
+    let cases = [
+        (grace, grace, PlanState::Complete),
+        (grace + ms, grace + ms, PlanState::Missed),
+        (grace + ms, grace - ms, PlanState::Missed),
+        (TimeDelta::days(30), TimeDelta::days(30), PlanState::Missed),
+    ];
+    for (late, tick_late, state) in cases {
+        for resume_again in [false, true] {
+            let (_dir, store, id) = paused_once().await;
+            let half = PlanRecord::Resumed {
+                v: PLAN_RECORD_VERSION,
+                id: id.clone(),
+                at: due() + late,
+                next_run: Some(due()),
+            };
+            store.apply_many(|_| Ok(vec![half])).await.expect("half");
+            let now = due() + tick_late;
+            let what = format!("{late} {tick_late} {resume_again}");
+            if resume_again && state == PlanState::Missed {
+                let again = store.resume(&id, due() + late).await.expect("resume");
+                assert_eq!(again.state, PlanState::Missed, "{what}");
+            }
+            let poster = FakePoster::default();
+            let runs = usize::from(state == PlanState::Complete);
+            assert_eq!(tick(&store, &poster, now).await, runs, "{what}");
+            let after = read(&store, &id).await;
+            assert_eq!(after.state, state, "{what}");
+            assert_eq!(after.misses, u32::from(runs == 0), "{what}");
+        }
+    }
+}
+
 /// A store written before #14119 can hold an active `once` with no next run.
 /// Ticks leave it alone; a resume now settles it.
 #[tokio::test]
