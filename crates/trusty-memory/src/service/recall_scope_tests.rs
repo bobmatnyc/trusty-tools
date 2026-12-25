@@ -673,7 +673,8 @@ async fn a_recall_all_whose_every_palace_fails_reports_a_failed_search() {
             include_superseded: false,
         };
         let search = AcrossSearch::default();
-        let recall = search.batch(&[Arc::clone(&handle)], &embedder, &query);
+        let handles = [Arc::clone(&handle)];
+        let recall = search.batch(&handles, &embedder, &query);
         let recall = recall.await.expect("a failed palace is no error");
         assert_eq!(recall.failed, ["sf-only"]);
         let coverage = RecallCoverage {
