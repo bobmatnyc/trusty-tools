@@ -298,11 +298,14 @@ Use the graceful restart convention (SIGTERM, not SIGKILL):
 # if the new one fails to load.
 trusty-search service install
 trusty-memory service install
+```
 
-# trusty-mpm's daemon is supervised rather than self-installing, so unload it,
-# wait for the old process to exit, then load it:
-launchctl bootout   gui/$(id -u) ~/Library/LaunchAgents/com.trusty.mpm.plist
-# wait here until the old pid has exited
+trusty-mpm's daemon is supervised rather than self-installing, so unload it, wait
+for it to exit, then load it:
+
+```bash
+launchctl bootout gui/$(id -u)/com.trusty.mpm;
+for i in $(seq 30); do launchctl print gui/$(id -u)/com.trusty.mpm >/dev/null 2>&1 || break; sleep 1; done;
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.trusty.mpm.plist
 ```
 

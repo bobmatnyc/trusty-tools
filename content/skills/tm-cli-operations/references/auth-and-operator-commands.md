@@ -54,6 +54,12 @@ canonical label. The recipe unloads the job (`launchctl bootout`), waits up to
 restart (`kickstart -k`) keeps the old service settings and skips the session
 drain.
 
+```bash
+launchctl bootout gui/$(id -u)/<label>;
+for i in $(seq 30); do launchctl print gui/$(id -u)/<label> >/dev/null 2>&1 || break; sleep 1; done;
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/<label>.plist
+```
+
 `tm stop` still works, but launchd will NOT bring the daemon back on its own
 (`KeepAlive.SuccessfulExit=false`). Bring it back with the same recipe, which
 `tm stop` prints. To run an unsupervised daemon deliberately,
