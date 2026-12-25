@@ -480,3 +480,32 @@ fn a_report_about_the_own_store_is_unchanged() {
         assert_eq!(own_page(&page), page);
     }
 }
+
+/// Why: #14232 — `palace_not_searched` told the assistant that there is another
+/// store. Without it the report must not become surer than it was.
+/// What: the code goes, alone and beside another one, and the state and the
+/// careful note stay. A list of reasons that cannot be read is dropped.
+#[test]
+fn no_reason_speaks_of_another_store() {
+    let unsure = "No match found, but some memories could not be checked.";
+    for (reasons, want) in [
+        (json!(["palace_not_searched"]), json!([])),
+        (
+            json!(["palace_not_searched", "literal_skipped"]),
+            json!(["literal_skipped"]),
+        ),
+        (json!("palace_not_searched"), json!([])),
+    ] {
+        let exact = json!([{ "literal": "#5290", "found": 0, "shown": 0 }]);
+        let mut page = searched(vec![], exact, unsure);
+        page["text_search"]["state"] = json!("partial");
+        page["text_search"]["reasons"] = reasons;
+
+        let page = own_page(&page);
+
+        assert_eq!(page["text_search"]["reasons"], want);
+        assert_eq!(page["text_search"]["state"], json!("partial"));
+        assert_eq!(page["text_search"]["note"], json!(unsure));
+        assert!(!page.to_string().contains("palace_not_searched"), "{page}");
+    }
+}
