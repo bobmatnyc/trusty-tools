@@ -48,12 +48,16 @@ tm doctor            # after restarting: `daemon_orphan` must be OK
 Take the label from `tm doctor`'s own output rather than assuming
 `com.trusty.mpm` — the refusal message and every `daemon_orphan` remediation name
 the unit that is actually registered on this host, which is not always the
-canonical label. The recipe has the shape
-`launchctl kickstart -k gui/$(id -u)/<label>`.
+canonical label. The recipe unloads the job (`launchctl bootout`), waits up to
+30 seconds until launchd no longer finds it, then loads its plist
+(`launchctl bootstrap`). This is the one way to restart it, because a forced
+restart (`kickstart -k`) keeps the old service settings and skips the session
+drain.
 
 `tm stop` still works, but launchd will NOT bring the daemon back on its own
-(`KeepAlive.SuccessfulExit=false`) — use the `kickstart` above. To run an
-unsupervised daemon deliberately, `tm daemon --force`.
+(`KeepAlive.SuccessfulExit=false`). Bring it back with the same recipe, which
+`tm stop` prints. To run an unsupervised daemon deliberately,
+`tm daemon --force`.
 
 `--root <path>` on the alias commands (and `tm mcp`) switches to a standalone
 managed root via the precedence chain in §1 of `SKILL.md`.
