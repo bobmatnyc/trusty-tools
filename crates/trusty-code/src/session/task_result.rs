@@ -104,7 +104,8 @@ impl TaskResultStatus {
     pub fn from_exit_kind(exit: ExitCode) -> Self {
         match exit {
             ExitCode::Success | ExitCode::NoChanges => Self::Success,
-            ExitCode::ConfigError | ExitCode::RunFailure => Self::Failed,
+            // #14288: a run cut off by a lost serve child reported no result.
+            ExitCode::ConfigError | ExitCode::RunFailure | ExitCode::ServeLost => Self::Failed,
             ExitCode::DeadlineExceeded => Self::DeadlineExceeded,
             ExitCode::Partial => Self::Partial,
         }
@@ -315,6 +316,7 @@ mod tests {
                 TaskResultStatus::DeadlineExceeded,
             ),
             (ExitCode::Partial, TaskResultStatus::Partial),
+            (ExitCode::ServeLost, TaskResultStatus::Failed),
         ] {
             assert_eq!(
                 TaskResultStatus::from_exit_kind(exit),
@@ -335,6 +337,7 @@ mod tests {
             ExitCode::NoChanges,
             ExitCode::DeadlineExceeded,
             ExitCode::Partial,
+            ExitCode::ServeLost,
         ] {
             assert_eq!(
                 TaskResultStatus::from_exit_code(Some(exit.code())),

@@ -31,7 +31,8 @@ use crate::run_task::recorder::TurnRecord;
 /// same `run_failure` a real crash would) — and (#2265) a PM turn-cap or
 /// re-delegation-cap hit that STILL produced a deliverable, the same class of
 /// bug as #2207's but triggered by exhausting turns/re-delegation attempts
-/// rather than wall-clock time.
+/// rather than wall-clock time — and (#14288) a run cut off because its
+/// `tcode serve --stdio` child was lost, which a supervisor may resume.
 /// What: `repr(i32)` so the values are stable and documented; `Success = 0`.
 /// Test: `run_task::tests::exit_codes_are_distinct`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,8 +42,9 @@ pub enum ExitCode {
     Success = 0,
     /// Configuration error: missing/invalid agent, bad project path, missing key. `2`.
     ConfigError = 2,
-    /// Runtime failure: the agent loop or LLM call errored (excludes the
-    /// deadline and partial paths — see `DeadlineExceeded` and `Partial`). `3`.
+    /// Runtime failure: the agent loop or LLM call errored, or the run was
+    /// cancelled, or it was refused before it started (excludes `ServeLost`,
+    /// `DeadlineExceeded` and `Partial`). `3`.
     RunFailure = 3,
     /// The run completed but changed nothing (empty diff). `4`.
     NoChanges = 4,
@@ -59,6 +61,11 @@ pub enum ExitCode {
     /// generically verify correctness, so this status only claims "work was
     /// produced", leaving scoring to the downstream harness. `6`.
     Partial = 6,
+    /// The `tcode serve --stdio` child of a thin-client `run-task` was lost
+    /// after `task.run` was accepted and before the run ended (#14288). The
+    /// run was cut off, not finished, so it is safe to resume. Never carried
+    /// by a [`RunReport`]: the in-process path has no child. `7`.
+    ServeLost = 7,
 }
 
 impl ExitCode {
@@ -93,6 +100,7 @@ impl ExitCode {
             Self::NoChanges,
             Self::DeadlineExceeded,
             Self::Partial,
+            Self::ServeLost,
         ]
         .into_iter()
         .find(|candidate| candidate.code() == code)
@@ -258,7 +266,8 @@ impl RunReport {
     ///
     /// Why: Both output forms label the outcome with the same vocabulary.
     /// What: Returns `"success"`, `"no_changes"`, `"config_error"`,
-    /// `"run_failure"`, (#2207) `"deadline_exceeded"`, or (#2265) `"partial"`.
+    /// `"run_failure"`, (#2207) `"deadline_exceeded"`, (#2265) `"partial"`, or
+    /// (#14288) `"serve_lost"`.
     /// Test: `run_task::tests::report_renders_json`,
     /// `run_task::tests::exit_code_reflects_deadline_exceeded_distinct_from_run_failure`.
     fn status_str(&self) -> &'static str {
@@ -269,6 +278,7 @@ impl RunReport {
             ExitCode::RunFailure => "run_failure",
             ExitCode::DeadlineExceeded => "deadline_exceeded",
             ExitCode::Partial => "partial",
+            ExitCode::ServeLost => "serve_lost",
         }
     }
 }
@@ -344,6 +354,7 @@ mod tests {
             ExitCode::NoChanges,
             ExitCode::DeadlineExceeded,
             ExitCode::Partial,
+            ExitCode::ServeLost,
         ] {
             assert_eq!(
                 ExitCode::from_code(exit.code()),
@@ -357,7 +368,7 @@ mod tests {
     /// `1` no variant claims — is `None`, not a wrong variant.
     #[test]
     fn from_code_rejects_an_undefined_number() {
-        for code in [-1, 1, 7, 137] {
+        for code in [-1, 1, 8, 137] {
             assert_eq!(ExitCode::from_code(code), None, "code {code}");
         }
     }
@@ -428,7 +439,7 @@ mod tests {
     /// Exit codes are distinct and stable.
     ///
     /// Why: Scripts branch on these; collisions would be silent breakage.
-    /// What: Assert the six codes are 0/2/3/4/5/6 and pairwise distinct.
+    /// What: Assert the seven codes are 0/2/3/4/5/6/7 and pairwise distinct.
     /// Test: this test.
     #[test]
     fn exit_codes_are_distinct() {
@@ -438,6 +449,7 @@ mod tests {
         assert_eq!(ExitCode::NoChanges.code(), 4);
         assert_eq!(ExitCode::DeadlineExceeded.code(), 5);
         assert_eq!(ExitCode::Partial.code(), 6);
+        assert_eq!(ExitCode::ServeLost.code(), 7);
     }
 
     /// The `"partial"` status string renders for `ExitCode::Partial` (#2265).

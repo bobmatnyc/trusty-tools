@@ -8,12 +8,8 @@
 //! `main.rs`'s `--legacy-in-process` flag still offers (see its module
 //! docs for why that path was kept, not removed).
 //! What: [`run`] spawns one ephemeral daemon for the whole invocation's
-//! lifetime — `task.run` (mints the session), `session.attach` (replay,
-//! which will be small-to-empty since attach happens immediately after
-//! `task.run` returns), then a poll loop over
-//! `StdioRpcClient::next_notification` printing each event via
-//! `cli_client::render::render_event_line` (human mode) until
-//! `session_done`, a final `session.status` call for the terminal snapshot,
+//! lifetime — `task.run` (mints the session), `run_follow::follow_until_done`
+//! (attach, then print each event until `session_done`), a final `session.status` call for the terminal snapshot,
 //! and `cli_client::render::exit_code_for_status` for the process exit code.
 //! `--json` suppresses the live per-event lines and prints only the final
 //! `Session` snapshot as pretty JSON, matching the legacy path's `--json`
@@ -36,22 +32,20 @@ use anyhow::Result;
 use serde_json::json;
 
 use trusty_code::cli_client::StdioRpcClient;
-use trusty_code::cli_client::render::{exit_code_for_status, render_event_line};
-use trusty_code::events::Event;
+use trusty_code::cli_client::render::exit_code_for_status;
 use trusty_code::mode::HarnessMode;
+use trusty_code::run_task::ExitCode;
 use trusty_code::session::Session;
 
-use super::tcode_exe;
-
-/// How often the streaming loop wakes up to re-check for a terminal event.
-const POLL_INTERVAL: Duration = Duration::from_millis(500);
+use super::{run_follow, tcode_exe};
 
 /// `tcode run-task <AGENT> <TASK> [--project P] [--json] [--engineer-model M]
 /// [--mode daily-driver|parity|micro] [--timeout-seconds N] [--no-delegate]`.
 ///
 /// Why/What: see module docs. Returns the process exit code the caller
 /// should use (mirrors the legacy path's `ExitCode` contract via
-/// `exit_code_for_status`). `timeout_seconds` (#2207) is passed straight
+/// `exit_code_for_status`). A serve child lost while the run is followed is
+/// `ExitCode::ServeLost` (#14288); every `Err` exits as `RunFailure`. `timeout_seconds` (#2207) is passed straight
 /// through as `task.run`'s own `deadline_secs` param — this function does NOT
 /// resolve env/default tiers itself; `task::protocol::task_run` ->
 /// `task::executor` resolve it the same way the legacy path's
@@ -135,36 +129,14 @@ pub async fn run(
         return Err(e);
     }
 
-    let attach_result = client
-        .call("session.attach", json!({"session_id": session_id}))
-        .await?;
-    let replay = attach_result
-        .get("events")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
-    let mut done = false;
-    for raw in &replay {
-        if let Ok(envelope) =
-            serde_json::from_value::<trusty_code::events::SessionEventEnvelope>(raw.clone())
-        {
-            if !json_output {
-                println!("{}", render_event_line(&envelope));
-            }
-            done = done || matches!(envelope.event, Event::SessionDone { .. });
+    // #14288: a child lost mid-run is not a run that failed. Before this
+    // point no run was confirmed; after it the run has ended. Both exit 3.
+    if let Err(e) = run_follow::follow_until_done(&mut client, &session_id, json_output).await {
+        if !e.is_connection_loss() {
+            return Err(e.into());
         }
-    }
-
-    while !done {
-        match client.next_notification(POLL_INTERVAL).await? {
-            Some(envelope) => {
-                if !json_output {
-                    println!("{}", render_event_line(&envelope));
-                }
-                done = matches!(envelope.event, Event::SessionDone { .. });
-            }
-            None => continue,
-        }
+        eprintln!("tcode run-task: lost the `tcode serve --stdio` child during the run: {e}");
+        return Ok(ExitCode::ServeLost.code());
     }
 
     let mut status_result = client
