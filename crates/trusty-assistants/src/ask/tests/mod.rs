@@ -18,6 +18,7 @@ mod attachments_engine_tests;
 mod attachments_guard_tests;
 pub(crate) mod attachments_input_tests;
 mod attachments_notes_tests;
+mod attachments_writes_tests;
 // #12869: a catch-up search keeps files holding fewer of its terms.
 mod catch_up_retrieval_tests;
 // #12831: a cited file must exist.

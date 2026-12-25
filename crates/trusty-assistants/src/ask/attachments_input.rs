@@ -176,6 +176,9 @@ pub(crate) struct Attached {
     pub(super) notes: Vec<AttachmentNote>,
     /// Set once a request carrying the content is handed to the model.
     pub(super) delivered: AtomicBool,
+    /// Set once a write was refused because the ask has files
+    /// (`attachments_writes`).
+    pub(super) withheld: AtomicBool,
 }
 
 impl Attached {
@@ -324,6 +327,7 @@ pub(super) fn load(
         block: String::new(),
         notes: Vec::new(),
         delivered: AtomicBool::new(false),
+        withheld: AtomicBool::new(false),
     };
     let (mut listed, mut texts) = (String::new(), String::new());
     let (mut image_total, mut text_total) = (0usize, 0u64);

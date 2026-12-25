@@ -88,6 +88,7 @@ pub mod ask_timing;
 pub mod attachments_input;
 mod attachments_llm;
 mod attachments_notes;
+mod attachments_writes;
 // #13773: deterministic free slots with buffers; reads only.
 pub mod availability;
 // #13773: the free-slot read as a tool, registered with no `[grants]` row.
@@ -673,6 +674,7 @@ impl AskEngine {
             .await?;
         // #14330: last, so an answer made without the model says so.
         let answer = attachments_input::settled(answer, attached.as_deref());
+        let answer = attachments_writes::with_notice(answer, attached.as_deref());
         // #13309: a turn whose call failed or whose reply was qualified is not logged.
         let notes = attached.map_or_else(Vec::new, |a| a.notes.clone());
         let logged = self.log_plain_turn(&log, question, &answer, asked_at, &turn, slack, notes);
@@ -737,6 +739,8 @@ impl AskEngine {
         let slack_offered = store_claims::slack_offered(&tools.registry);
         // #13322: fenced outside the call log, so recorded call text stays raw.
         let registry = tool_fence::fenced(live_state::logged_into(tools.registry, calls.clone()));
+        // #14330: outermost, so a withheld write is no call of the turn.
+        let registry = attachments_writes::withheld(registry, &self.home, attached);
         // See #12453: `/code` and `/code-status` answer without the model.
         if let Some(done) =
             code_command::turn(self, question, &registry, &calls, slack_offered).await
