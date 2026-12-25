@@ -4,7 +4,8 @@
 //! daemon that holds its own copy of the store, so both the write and its
 //! survival against a stale whole-record upsert need proof.
 //! What: [`super::run_finished::record_run_finished`] on each exit status and
-//! cause, and `keep_completed` in `store.rs` against a stale copy and a resume.
+//! cause, and `keep_completed` in `store.rs` against a stale copy, an observed
+//! stop and a resume.
 //! Test: this file IS the test module; run `cargo test -p trusty-mpm`.
 
 use tempfile::TempDir;
@@ -153,4 +154,41 @@ async fn a_stale_upsert_keeps_a_completed_run() {
         daemon.get(&record.id).await.expect("after").stop_cause,
         None
     );
+}
+
+/// An observed stop whose copy was read before the pane's write cannot replace
+/// `Completed`, although it also moves the state. A deliberate stop still
+/// does, and a run cut off after a resume is `Unexpected` again.
+#[tokio::test]
+async fn an_observed_stop_never_replaces_a_completed_run() {
+    let dir = TempDir::new().expect("tempdir");
+    let record = seeded(&dir, None).await;
+    let mut daemon = SessionStore::load(dir.path()).await.expect("daemon store");
+    let mut stopped = daemon.get(&record.id).await.expect("stale read");
+    record_run_finished(dir.path(), &record.id.to_string(), 0)
+        .await
+        .expect("recorded");
+
+    stopped.state = ManagedSessionState::Stopped;
+    stopped.stop_cause = Some(StopCause::Unexpected);
+    daemon.upsert(stopped.clone()).await.expect("observed stop");
+    let after = stored(&dir, &record).await;
+    assert_eq!(after.state, ManagedSessionState::Stopped);
+    assert_eq!(after.stop_cause, Some(StopCause::Completed));
+    assert!(!after.is_auto_resumable(), "a finished run stays down");
+
+    let mut resumed = after.clone();
+    resumed.state = ManagedSessionState::Active;
+    resumed.stop_cause = None;
+    daemon.upsert(resumed).await.expect("resume");
+    daemon.upsert(stopped.clone()).await.expect("cut off");
+    let cut_off = stored(&dir, &record).await;
+    assert_eq!(cut_off.stop_cause, Some(StopCause::Unexpected));
+    assert!(cut_off.is_auto_resumable(), "a cut-off run is resumed");
+
+    daemon.upsert(after).await.expect("completed again");
+    stopped.stop_cause = Some(StopCause::Deliberate);
+    daemon.upsert(stopped).await.expect("deliberate stop");
+    let asked = stored(&dir, &record).await;
+    assert_eq!(asked.stop_cause, Some(StopCause::Deliberate));
 }

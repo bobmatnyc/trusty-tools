@@ -39,19 +39,24 @@ fn keep_parent_link(incoming: &mut SessionRecord, stored: Option<&SessionRecord>
 /// another process. A setter that read the record before that write and
 /// upserts its copy afterwards would erase it, and the sweep would run the
 /// finished task again.
-/// What: when the stored cause is `Completed`, the copy's cause is `None` or
-/// `Unexpected`, and both carry the same state, the copy is stale: it keeps
-/// `Completed`. A transition (a resume, a stop, an error mark) changes the
-/// state, reads the record fresh, and passes as is.
-/// Test: `a_stale_upsert_keeps_a_completed_run`.
+/// What: a stored `Completed` is kept against `Unexpected` in any state: a lost
+/// tmux server after a clean finish cut nothing off, and a new run clears the
+/// cause before it starts. It is kept against `None` only when the state is
+/// the same, because a resume clears the cause and changes the state. A
+/// `Deliberate` stop passes as is.
+/// Test: `a_stale_upsert_keeps_a_completed_run`,
+/// `an_observed_stop_never_replaces_a_completed_run`.
 fn keep_completed(incoming: &mut SessionRecord, stored: Option<&SessionRecord>) {
     let Some(stored) = stored else {
         return;
     };
-    if stored.stop_cause == Some(StopCause::Completed)
-        && matches!(incoming.stop_cause, None | Some(StopCause::Unexpected))
-        && incoming.state == stored.state
-    {
+    // #13833: `Unexpected` never replaces a clean finish, whatever the state.
+    let keeps = match incoming.stop_cause {
+        Some(StopCause::Unexpected) => true,
+        None => incoming.state == stored.state,
+        Some(_) => false,
+    };
+    if keeps && stored.stop_cause == Some(StopCause::Completed) {
         incoming.stop_cause = Some(StopCause::Completed);
     }
 }
@@ -437,8 +442,8 @@ impl SessionStore {
     /// whole-record writer cannot restore a claimed decision or erase a newer
     /// one. Decision writers use [`Self::upsert_decision`] instead.
     /// #10476: a copy with no parent keeps the stored parent link
-    /// ([`keep_parent_link`]). #13833: a stale copy keeps a stored
-    /// `Completed` cause ([`keep_completed`]).
+    /// ([`keep_parent_link`]). #13833: a stale copy or an observed stop keeps
+    /// a stored `Completed` cause ([`keep_completed`]).
     /// Test: `store_upsert_and_get`, `store_upsert_preserves_concurrent_write`,
     /// `a_send_in_flight_cannot_restore_a_claimed_decision`,
     /// `a_stale_upsert_keeps_the_stored_parent_link`,
