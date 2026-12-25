@@ -419,7 +419,7 @@ impl RecallCut {
             &RecallProjection {
                 include_creator_tags: self.include_creator_tags,
                 dropped_below_floor,
-                rulings_degraded: rulings.degraded,
+                rulings_degraded: std::mem::take(&mut rulings.degraded),
             },
         );
         // #13550: the id own hits carry, which differs from `palace` on an alias.

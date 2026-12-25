@@ -989,6 +989,7 @@ trusty_memory::engine::retrieval::TextSearchReport::add_reason	method	KEEP	membe
 trusty_memory::engine::retrieval::TextSearchReport::count_shown	method	KEEP	member of TextSearchReport	A4
 trusty_memory::engine::retrieval::TextSearchReport::default	trait_method	KEEP	member of TextSearchReport (Default impl)	A4
 trusty_memory::engine::retrieval::TextSearchReport::exact	field	KEEP	member of TextSearchReport	A4
+trusty_memory::engine::retrieval::TextSearchReport::has_something_to_say	method	KEEP	member of TextSearchReport	A4
 trusty_memory::engine::retrieval::TextSearchReport::index	field	KEEP	member of TextSearchReport	A4
 trusty_memory::engine::retrieval::TextSearchReport::merged	method	KEEP	member of TextSearchReport	A4
 trusty_memory::engine::retrieval::TextSearchReport::note	field	KEEP	member of TextSearchReport	A4
