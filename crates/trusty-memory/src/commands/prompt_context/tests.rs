@@ -2315,3 +2315,53 @@ fn a_late_search_is_said_in_one_line() {
     );
     assert_eq!(no_answer_body(""), "");
 }
+
+/// Cases N7 and I1 of S8 on the prompt hook (#14232): an aged status note and
+/// the holder of a name, both asked for in the part of the prompt that is cut.
+#[cfg(feature = "server")]
+#[tokio::test]
+async fn a_shortened_prompt_still_finds_an_aged_note_and_a_name() {
+    let _guard = crate::commands::env_test_lock().lock().await;
+    let (state, _data_dir_tmp, _project_dir_tmp, project_dir, slug, daemon) =
+        spin_up_test_daemon_with_palace("prompt-ctx-exact-more").await;
+    for (text, tags) in [
+        (
+            "status: #5290 waits for a second review",
+            json!(["status", "snapshot"]),
+        ),
+        (
+            "the sort after fuse_bm25_into_recall uses the drawer id",
+            json!([]),
+        ),
+    ] {
+        let args = json!({ "palace": slug, "text": text, "room": "General", "tags": tags });
+        crate::tools::dispatch_tool(&state, "memory_remember", args)
+            .await
+            .expect("memory_remember");
+    }
+    let id = crate::engine::palace::PalaceId::new(&slug);
+    let handle = state.registry.open_palace(&state.data_root, &id);
+    let handle = handle.expect("open palace");
+    handle.set_exact_lookup(true);
+    for drawer in handle.drawers.write().iter_mut() {
+        drawer.created_at = chrono::Utc::now() - chrono::Duration::days(60);
+    }
+
+    let filler = "Please look at how the garden was planned last year.\n\n".repeat(400);
+    let prompt = format!("{filler}Why #5290 and fuse_bm25_into_recall?\n\n{filler}");
+    let payload = json!({
+        "hook_event_name": "UserPromptSubmit",
+        "cwd": project_dir.to_string_lossy(),
+        "prompt": prompt,
+    })
+    .to_string();
+    let body = build_injection_body(&payload).await;
+    daemon.shutdown().await;
+    for held in ["#5290 waits", "after fuse_bm25_into_recall uses"] {
+        assert!(body.contains(held), "`{held}` in:\n{body}");
+    }
+    for counted in ["holds #5290.", "holds fuse_bm25_into_recall."] {
+        let line = body.lines().next().unwrap_or_default();
+        assert!(line.contains(counted), "`{counted}` in: {line}");
+    }
+}
