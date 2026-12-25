@@ -2,7 +2,7 @@
 
 **Status:** approved by the owner on 2026-12-25 on [#14206](https://github.com/bobmatnyc/trusty-tools/issues/14206): exact lookup first, shown against today's search before it ships, and turned on only with the owner's word; the text index is measured and stays off (epic [#14205](https://github.com/bobmatnyc/trusty-tools/issues/14205), bug [#14232](https://github.com/bobmatnyc/trusty-tools/issues/14232))
 **Date:** 2026-12-24, revised after independent review
-**Target:** trusty-mpm 2.3.0 for bug #14232; 2.4.0 for epic #14205
+**Target:** Trusty Memory's own next version (1.2.0, section 10), when ready, for bug #14232; trusty-mpm 2.4.0 for epic #14205
 
 ## Page one: for the owner
 

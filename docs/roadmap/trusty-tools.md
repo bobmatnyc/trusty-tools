@@ -45,7 +45,7 @@ follow `TICKETING.md`. trusty-mpm 1.8.0 shipped on 2026-10-10 and 2.0.0 on
 |---|---|---|
 | 1 | trusty-mpm 1.8.0 (shipped 2026-10-10) | The base before the architect: content fully extracted, Unix sockets everywhere except the console, worktrees, a smaller starting context, and a pm-guard with only the checks it needs |
 | 2 | trusty-secrets 0.1.0 (shipped 2026-10-06) | Secrets as a standalone, public crate with its own releases; trusty-mpm and the console use it |
-| 3 | trusty-mpm 1.9.0 (shipped 2026-10-26) | Every event captured on one event bus, in the internal `trusty-events` crate, run as its own supervised daemon over a Unix socket; the console reads from it |
+| 3 | trusty-mpm 1.9.0 (shipped 2026-10-27) | Every event captured on one event bus, in the internal `trusty-events` crate, run as its own supervised daemon over a Unix socket; the console reads from it |
 | 4 | trusty-mpm 2.0.0 (shipped 2026-12-22) | The architect |
 | 5 | trusty-mpm 2.2.0 | Correct savings figures: compression counts, one savings ledger, a savings trend and Claude prices; every live session on the dashboard; the work already merged for 2.1.0 |
 | 6 | trusty-mpm 2.3.0 | Bug fixes |
@@ -54,6 +54,10 @@ follow `TICKETING.md`. trusty-mpm 1.8.0 shipped on 2026-10-10 and 2.0.0 on
 **There is no 2.1.0 release.** The number is skipped: trusty-mpm goes from
 2.0.0 to 2.2.0. Work already merged for 2.1.0 ships in 2.2.0. Open bug fixes
 moved to 2.3.0. Features and three memory items moved to 2.4.0.
+
+The fix for finding exact identifiers and issue numbers in Trusty Memory
+([#14232](https://github.com/bobmatnyc/trusty-tools/issues/14232)) ships
+separately, in Trusty Memory's own next release, when ready.
 
 **1. trusty-mpm 1.8.0 — the base before the architect.** Agents, skills and
 PM instructions leave the binaries and ship from `content/` with their own
@@ -78,7 +82,7 @@ socket ([ADR-0065](../adr/0065-trusty-events-process-placement.md)). The
 console reads from it. `trusty-events` is internal and not published to
 crates.io (#10130), so `tctl install` and `tctl
 upgrade` skip it; it is built from a checkout. It makes no stability promise
-to outside users, and no other crate links it. Shipped on 2026-10-26.
+to outside users, and no other crate links it. Shipped on 2026-10-27.
 
 **4. trusty-mpm 2.0.0 — the architect.** Shipped on 2026-12-22. See
 "What 2.0.0 brings" below.
@@ -189,7 +193,7 @@ Anticipated ship date: 2027-01-08 · 7 of 29 items done · [follow on GitHub](ht
 
 Bug fixes, including open items moved from the skipped number 2.1.0. For trusty-mpm minor versions, odd releases are bug fixes and even releases are features.
 
-Anticipated ship date: TBD · 2 of 52 items done · [follow on GitHub](https://github.com/bobmatnyc/trusty-tools/milestone/190)
+Anticipated ship date: TBD · 2 of 51 items done · [follow on GitHub](https://github.com/bobmatnyc/trusty-tools/milestone/190)
 
 #### 2.4.0 · Later
 
@@ -250,7 +254,7 @@ Open milestones:
 
 Open milestones:
 
-- [Trusty Assistants — December 2026 MVP](https://github.com/bobmatnyc/trusty-tools/milestone/182) · 2026-12-31 · 155 of 298 items done
+- [Trusty Assistants — December 2026 MVP](https://github.com/bobmatnyc/trusty-tools/milestone/182) · 2026-12-31 · 156 of 298 items done
 - [Trusty Assistants — January 2027](https://github.com/bobmatnyc/trusty-tools/milestone/191) · 2027-01-31 · 0 of 2 items done
 
 ### trusty-code
@@ -299,7 +303,7 @@ Open milestones:
 
 - [0.28.4 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/127) · 2026-10-16 · 8 of 8 items done
 - [0.33.1 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/146) · 2026-10-22 · 7 of 7 items done
-- [Backlog · memory](https://github.com/bobmatnyc/trusty-tools/milestone/57) · Backlog · 45 of 53 items done
+- [Backlog · memory](https://github.com/bobmatnyc/trusty-tools/milestone/57) · Backlog · 45 of 54 items done
 - [1.0](https://github.com/bobmatnyc/trusty-tools/milestone/135) · TBD · 75 of 75 items done
 - [1.1](https://github.com/bobmatnyc/trusty-tools/milestone/140) · TBD · 15 of 17 items done
 - [0.35.1 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/149) · TBD · 5 of 5 items done
@@ -319,7 +323,7 @@ Open milestones:
 Open milestones:
 
 - [0.56.0 · feature](https://github.com/bobmatnyc/trusty-tools/milestone/134) · 2026-10-15 · 3 of 3 items done
-- [Backlog · search](https://github.com/bobmatnyc/trusty-tools/milestone/58) · Backlog · 203 of 237 items done
+- [Backlog · search](https://github.com/bobmatnyc/trusty-tools/milestone/58) · Backlog · 203 of 238 items done
 - [0.57.0 · feature](https://github.com/bobmatnyc/trusty-tools/milestone/136) · TBD · 2 of 2 items done
 - [0.57.1 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/141) · TBD · 8 of 8 items done
 - [0.57.3 · bugfix](https://github.com/bobmatnyc/trusty-tools/milestone/142) · TBD · 7 of 7 items done
@@ -331,7 +335,7 @@ Open milestones:
 Open milestones:
 
 - [Issue management](https://github.com/bobmatnyc/trusty-tools/milestone/94) · 2026-11-06 · 30 of 32 items done
-- [Backlog · analyze/review](https://github.com/bobmatnyc/trusty-tools/milestone/74) · Backlog · 66 of 74 items done
+- [Backlog · analyze/review](https://github.com/bobmatnyc/trusty-tools/milestone/74) · Backlog · 66 of 75 items done
 - [Backlog · optimize](https://github.com/bobmatnyc/trusty-tools/milestone/121) · Backlog · 32 of 33 items done
 - [channels](https://github.com/bobmatnyc/trusty-tools/milestone/148) · TBD · 53 of 53 items done
 - [Parked](https://github.com/bobmatnyc/trusty-tools/milestone/160) · TBD · 65 of 65 items done
