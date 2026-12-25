@@ -157,6 +157,34 @@ async fn a_ruling_in_another_store_that_holds_the_number_is_returned() {
     assert!(out.get("text_search").is_none());
 }
 
+/// A ninth number is not looked up in the rulings palace either. That palace
+/// was searched, so the answer does not say that some memories were not.
+#[tokio::test]
+async fn nine_numbers_leave_a_healthy_rulings_palace_searched() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let state = state_with(&tmp, &[PALACE, RULINGS], &[RULINGS])
+        .await
+        .with_rulings_timeout(std::time::Duration::from_secs(60));
+    let eight: Vec<String> = (1..=8).map(|n| format!("#{n}001")).collect();
+    let query = format!("{} #9001", eight.join(" "));
+    seed(&state, PALACE, &query).await;
+    seed(&state, RULINGS, &query).await;
+    let text = format!("the garden team closed all of {}", eight.join(" and "));
+    far(&state, PALACE, &query, &text, &[]).await;
+    let out = ask(&state, &query).await;
+    assert_eq!(out["text_search"]["state"], "partial");
+    assert_eq!(
+        out["text_search"]["reasons"],
+        json!(["literal_skipped"]),
+        "{out:#}"
+    );
+    let note = out["text_search"]["note"].as_str().expect("note");
+    assert!(
+        note.ends_with("holds #8001. Not looked up: #9001."),
+        "{note}"
+    );
+}
+
 #[tokio::test]
 async fn a_missing_rulings_palace_makes_the_report_partial() {
     let tmp = tempfile::tempdir().expect("tempdir");
