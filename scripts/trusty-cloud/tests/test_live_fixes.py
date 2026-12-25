@@ -469,6 +469,23 @@ class UnreachableEvoTests(unittest.TestCase):
         self.assertEqual(json.loads(self.evo.read_text())["containers"], [])
         self.assertEqual(json.loads(agent.rd.run_json.read_text())["cleanup"]["result"], "clean")
 
+    def test_cleanup_all_cuts_a_dead_agents_tunnel_before_the_removal(self):
+        tunnel = self.fake_tunnel(f"/home/agent/tc-runs/{RUN_ID}/signer.sock")
+        os.environ["FAKE_SSH_MODE"] = "evo"
+        self.evo_has((f"tc-{RUN_ID}", RUN_ID))
+        rd = RunDir(self.runs / RUN_ID)
+        rd.create()
+        rd.save(evo_state(model="fake-upstream", evo_dir=f"/home/agent/tc-runs/{RUN_ID}", tunnel_pid=tunnel.pid))
+        real, ended = nodes.EvoNode.remove_labelled, []
+
+        def remove(node, run_id):
+            ended.append(tunnel.wait(5) is not None)    # raises when the tunnel still lives
+            return real(node, run_id)
+
+        with mock.patch.object(nodes.EvoNode, "remove_labelled", remove):
+            rc, out = self.cleanup("--all")
+        self.assertEqual((rc, ended), (0, [True]), out)
+
     def test_cleanup_on_a_still_unreachable_evo_reports_unproven(self):
         self.stop_unreachable("down")
         rc, out = self.cleanup(RUN_ID)

@@ -259,6 +259,8 @@ def cleanup(state: dict[str, Any] | None, run_dir: RunDir | None, node: Node,
     With a run dir, records the result in `state` and rewrites metrics.json; returns (result, removed, left,
     detail).
     """
+    if state is not None:
+        end_tunnel(state)                       # #14192: no model call while the containers go
     try:
         removed = node.remove_labelled(run_id)
         if state is not None:

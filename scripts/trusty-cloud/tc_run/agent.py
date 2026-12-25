@@ -38,7 +38,7 @@ import time
 import traceback
 from typing import Any, Callable
 
-from . import ctl, metrics, ops, stops
+from . import ctl, metrics, ops, records, stops
 from .nodes import NodeError, driver_lead_s, make_node
 from .rpc import NoReply, RpcError, RpcPipe
 from .rundir import RunDir, now_iso
@@ -338,12 +338,14 @@ class Agent:
         return result
 
     def end_failed(self, by: str, problem: str, task: dict[str, Any]) -> None:
-        """#14192: record the failure first, then end the run: the task may already be running, and paid for."""
-        with self.lock:
-            task.update(status="failed", ended=now_iso())                # also when `session_done` came first
-            task.pop("ended_as", None)
-            self.attempt("record the failure", lambda: self.fail_node(problem))
-        stops.end_run(self, by, problem)
+        """#14192: end the run, and record the failure as soon as the link is cut: the task may be paid for."""
+        def record() -> None:
+            with self.lock:
+                task.update(status="failed", ended=now_iso())            # also when `session_done` came first
+                task.pop("ended_as", None)
+                self.fail_node(problem)
+
+        stops.end_run(self, by, problem, on_cut=record)
 
     # -- control socket ------------------------------------------------------
     def handle(self, req: dict[str, Any]) -> dict[str, Any]:
@@ -399,8 +401,9 @@ class Agent:
 
     # -- lifecycle -----------------------------------------------------------
     def shutdown(self) -> None:
-        """Close the pipe (the `--rm` container exits at stdin EOF) and stop."""
+        """End the run as every stop does, close the pipe (the `--rm` container exits at stdin EOF) and stop."""
         self.expect_exit = True
+        stops.end_run(self, "operator", "tc-run teardown")      # #14192: a run already ended keeps its record
         self.end_link()
         if self.pipe is not None:
             self.pipe.close()
@@ -442,9 +445,18 @@ class Agent:
         self.auto_stop("deadline", f"deadline of {self.state['deadline_s']} s reached")
 
     def main(self) -> int:
+        """Run until a stop, holding the run directory's lock, which tells other verbs this agent lives."""
+        lock = records.hold(self.rd)
+        try:
+            return self._main()
+        finally:
+            if lock is not None:
+                os.close(lock)
+
+    def _main(self) -> int:
         sock = ctl.listen(self.rd.ctl_sock)
         with self.lock:
-            self.state["agent_pid"] = os.getpid()
+            self.state["agent_pid"], self.state["agent_lock"] = os.getpid(), True
             self.state["compute_usd"] = self.node.compute_usd()
             self.save()
         threading.Thread(target=self.serve_ctl, args=(sock,), daemon=True).start()

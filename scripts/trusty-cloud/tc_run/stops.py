@@ -5,16 +5,14 @@ noticing first: the tunnel ssh exits, the forwarder sidecar exits (tunnel
 down, or a silent call cut by its idle timeout), the signer stops or refuses
 on budget, the run deadline, or `tc-run stop`.
 What: `end_run(agent, by, reason)` runs once per run (a second stop waits for
-the first and returns its record): `session.cancel`
-(short timeout), saves `patch.diff` and the patched tree id from the coding
+the first and returns its record): cuts the model link (the tunnel and forwarder
+ssh the agent started), so no paid call can start during the slow steps, whatever the cause;
+then `session.cancel` (short timeout), ends a local serve process, saves `patch.diff` and the patched tree id from the coding
 container, removes the coding, forwarder and test containers and checks the
-run label is gone, ends the tunnel ssh by the pid the agent started, and
+run label is gone, clears the link's socket path, and
 records `state["stop"]`, `node_status`, `node_error`, `cleanup` and each
 running task's status. #14192: each step runs whatever failed before it (a
-full disk, any error); failures go to `stop.errors`. For a missing
-`task.run` reply or lost events the model link is cut before the cancel, and a local serve
-process is ended before the patch is saved, so no new paid call can start
-during the slow steps. #14140: when the node does not answer (a node command
+full disk, any error); failures go to `stop.errors`. #14140: when the node does not answer (a node command
 fails or times out) the stop is still recorded and metrics written, with
 `cleanup: unproven`; `tc-run cleanup` proves it later. `watch_process`
 runs `on_exit` when a child the agent started exits. `SignerWatch` tails the
@@ -35,6 +33,7 @@ from typing import TYPE_CHECKING, Any, Callable
 from . import nodes
 from .nodes import PATCH_SCRIPT, TREE_SCRIPT, NodeError
 from .ops import prove_removed, record_cleanup, save_mock_requests
+from .records import set_metrics_aside
 from .rpc import RpcError
 from .rundir import now_iso, pid_alive, write_atomic
 
@@ -43,26 +42,30 @@ if TYPE_CHECKING:
 
 CANCEL_TIMEOUT_S = 20.0
 SIGNER_POLL_S = 0.5
-CUT_FIRST = {"no-reply", "events"}             # #14192: what runs is unknown, and may be paid for
 SIGNER_STOP_REFUSALS = {"budget_exhausted", "deadline_passed"}
 
 
-def end_run(agent: "Agent", by: str, reason: str) -> dict[str, Any]:
-    """Stop the run now; idempotent. `by`: operator|tunnel|forwarder|signer|deadline|node|boot|no-reply|events."""
+def end_run(agent: "Agent", by: str, reason: str, on_cut: Callable[[], None] | None = None) -> dict[str, Any]:
+    """Stop the run now; idempotent. `by`: operator|tunnel|forwarder|signer|deadline|node|boot|no-reply|events.
+
+    `on_cut` runs right after the model link is cut (`Agent.end_failed` records its task there).
+    """
     with agent.end_lock:                        # #14192: a stop during a stop must not rewrite its reason
-        return agent.state.get("stop") or _end_run(agent, by, reason)
+        return agent.state.get("stop") or _end_run(agent, by, reason, on_cut)
 
 
-def _end_run(agent: "Agent", by: str, reason: str) -> dict[str, Any]:
+def _end_run(agent: "Agent", by: str, reason: str, on_cut: Callable[[], None] | None) -> dict[str, Any]:
     with agent.lock:
         agent.ending = True
         agent.expect_exit = True
+        running = [t for t in agent.state["tasks"] if t["status"] == "running"]
+    # #14192: first for every cause; until the link is down, any slow step leaves time for a paid call.
+    agent.attempt("cut the model link", lambda: agent.end_link(remote=False))
     agent.log(f"stop by {by}: {reason}")
-    if by in CUT_FIRST:
-        agent.attempt("cut the model link", lambda: agent.end_link(remote=False))
+    if on_cut is not None:
+        agent.attempt("record the failure", on_cut)
     cancelled = agent.attempt("cancel the session", lambda: cancel_session(agent))
-    if by in CUT_FIRST:
-        agent.attempt("end the local serve process", agent.node.end_serve)
+    agent.attempt("end the local serve process", agent.node.end_serve)
     patch_saved = agent.attempt("save the patch", lambda: save_patch(agent), False)
     cleanup, _, detail = agent.attempt("remove the containers", lambda: prove_removed(agent.node, agent.log),
                                        ("unproven", None, "the removal failed; see stop.errors"))
@@ -72,9 +75,12 @@ def _end_run(agent: "Agent", by: str, reason: str) -> dict[str, Any]:
               "cleanup": cleanup, "errors": agent.stop_errors}
     with agent.lock:
         task_status = "cancelled" if by == "operator" else "failed"
-        for task in agent.state["tasks"]:
+        for task in running:
             if task["status"] == "running":
                 task["status"], task["ended"] = task_status, record["at"]
+            elif by == "operator" and task["status"] == "failed":
+                task["status"] = task_status            # its call failed because this stop cut the link
+                task.pop("ended_as", None)
         if by == "operator":
             agent.state["node_status"] = "decommissioning"
         else:
@@ -89,7 +95,7 @@ def _end_run(agent: "Agent", by: str, reason: str) -> dict[str, Any]:
         problem = agent.write_metrics()
         if problem:
             agent.stop_errors.append(f"write metrics.json failed: {problem}"[:400])
-            agent.attempt("set the old metrics.json aside", lambda: set_metrics_aside(agent))
+            agent.attempt("set the old metrics.json aside", lambda: set_metrics_aside(agent.rd))
         agent.attempt("save run.json", agent.save)
     return record
 
@@ -106,14 +112,10 @@ def cancel_session(agent: "Agent") -> str | None:
         return None
 
 
-def set_metrics_aside(agent: "Agent") -> None:
-    """#14192: an old metrics.json can say `done`; a rename keeps its figures and needs no disk space."""
-    if agent.rd.metrics.exists():
-        os.replace(agent.rd.metrics, agent.rd.path / "metrics.stale.json")
-
-
 def save_patch(agent: "Agent") -> bool:
     """Keep the coder's change before its container goes; finalize reads it back."""
+    if agent.state.get("finalized_at") and (agent.state.get("patch") or {}).get("bytes") is not None:
+        return True                             # #14192: finalize saved it, and tested exactly that patch
     try:
         patch = agent.node.shell(PATCH_SCRIPT, timeout=nodes.NODE_CMD_TIMEOUT_S)
         tree = agent.node.shell(TREE_SCRIPT, timeout=nodes.NODE_CMD_TIMEOUT_S).decode().strip() or None

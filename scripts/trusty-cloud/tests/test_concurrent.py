@@ -264,7 +264,7 @@ class ConcurrentRunsTest(unittest.TestCase):
                 for i in range(N):
                     if i != target:
                         self.assertIsNone(self.tunnels[i].poll(), f"{step} ended run {ids[i]}'s tunnel")
-                    elif step != "tc-run cleanup":         # cleanup removes by label on the node; it ends no process
+                    else:                                  # #14192: cleanup cuts the link first, as every stop does
                         self.assertIsNotNone(self.tunnels[i].wait(5), f"{step} left its own tunnel running")
         self.assertFalse(self.docker_log.exists(), "no docker ran on this Mac")
 

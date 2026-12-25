@@ -25,6 +25,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 from decimal import Decimal
 from pathlib import Path
 
@@ -292,12 +293,13 @@ class StopControlTests(StopCase):
         self.assertIn("the signer log can no longer be read", rec["stop"]["reason"])
 
     def assert_link_cut_first(self, seen):
-        self.assertEqual({s[0] for s in seen}, {"cancel", "patch"})
+        self.assertEqual({s[0] for s in seen} - {"record"}, {"cancel", "patch", "remove"})
         self.assertEqual({s[1:] for s in seen}, {(False, None)}, "the link must be down in every slow step")
 
     def watch_link(self, agent):
         """Per slow step: (step, whether the tunnel lives, what a model call gets)."""
-        real_call, real_shell, seen = agent.pipe.call, agent.node.shell, []
+        real_call, real_shell, real_remove, seen = agent.pipe.call, agent.node.shell, agent.node.remove, []
+        real_record = agent.fail_node
 
         def reaches_upstream():
             try:
@@ -316,8 +318,88 @@ class StopControlTests(StopCase):
             seen.append(("patch", agent.tunnel.poll() is None, reaches_upstream()))
             return real_shell(script, *args, **kwargs)
 
+        def slow(step, real):
+            def run(*args):
+                seen.append((step, agent.tunnel.poll() is None, reaches_upstream()))
+                return real(*args)
+            return run
+
         agent.pipe.call, agent.node.shell = call, shell
+        agent.node.remove, agent.fail_node = slow("remove", real_remove), slow("record", real_record)
         return seen
+
+    # -- #14192: one test per stop cause; a model call is tried in every slow step --------
+    def check_cut(self, by, fire, reason, **signer):
+        """After `fire(agent)`: stopped by `by`, and no call got through in any slow step."""
+        agent = self.agent(self.signer_in_process(**signer))
+        self.assertEqual(self.post()[0], 200)
+        seen = self.watch_link(agent)
+        fire(agent)
+        rec = self.assert_ended(agent, by, upstream_calls=1)
+        self.assert_link_cut_first(seen)
+        self.assertIn(reason, rec["stop"]["reason"])
+        return rec
+
+    def main_with_boot(self, agent, boot):
+        """The agent's real main loop, over a run that is already up."""
+        agent.boot = boot
+        thread = threading.Thread(target=agent.main, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 10)
+
+    def test_every_stop_cause_is_in_the_list_the_tests_cover(self):
+        """A new `by` in the code must get a test here."""
+        import re
+        src = "".join((HERE.parent / "tc_run" / f).read_text() for f in ("agent.py", "stops.py"))
+        named = set(re.findall(r'(?:auto_stop|end_run|end_failed)\((?:self, )?"([a-z-]+)"', src))
+        self.assertEqual(named | {"tunnel", "forwarder"},          # these two are `on_child_exit`'s `name`
+                         {"operator", "tunnel", "forwarder", "signer", "deadline", "node", "boot", "no-reply", "events"})
+
+    def test_cut_first_on_tc_run_stop(self):
+        self.check_cut("operator", lambda a: (a.handle({"op": "stop"}), a.stop.set()), "tc-run stop")
+
+    def test_cut_first_on_a_teardown_of_a_running_task(self):
+        def fire(agent):
+            agent.pipe.proc = unittest.mock.Mock()
+            self.assertEqual(agent.handle({"op": "shutdown"}), {"ok": True})
+        self.check_cut("operator", fire, "tc-run teardown")
+
+    def test_cut_first_on_a_tunnel_exit(self):
+        self.check_cut("tunnel", lambda a: a.tunnel.kill(), "tunnel ssh")
+
+    def test_cut_first_on_a_forwarder_exit(self):
+        self.check_cut("forwarder", lambda a: a.forwarder.kill(), "forwarder ssh")
+
+    def test_cut_first_on_the_deadline(self):
+        def fire(agent):
+            agent.state["deadline_s"] = 1
+            self.main_with_boot(agent, lambda: None)
+        self.check_cut("deadline", fire, "deadline of 1 s reached")
+
+    def test_cut_first_on_a_boot_failure(self):
+        self.check_cut("boot", lambda a: self.main_with_boot(a, unittest.mock.Mock(side_effect=RuntimeError("no"))),
+                       "boot: no")
+
+    def test_cut_first_on_a_closed_node_pipe(self):
+        self.check_cut("node", lambda a: a.on_eof(3), "node pipe closed")
+
+    def test_cut_first_on_every_signer_stop(self):
+        def log(line):
+            def fire(_):
+                with open(self.signer_log, "a", encoding="utf-8") as handle:
+                    handle.write(line + "\n")
+            return fire
+
+        for line, reason in (('[]', "can no longer be read"),
+                             ('{"event": "refused", "refused": "budget_exhausted"}', "budget_exhausted"),
+                             ('{"event": "refused", "refused": "deadline_passed"}', "deadline_passed"),
+                             ('{"event": "stop", "reason": "deadline"}', "signer stopped"),
+                             ('{"event": "start", "pid": 99999999, "upstream_fake": true}', "is gone"),
+                             ('{"event": "start", "upstream_fake": false}', "upstream_fake=False")):
+            with self.subTest(line=line):
+                shutil.rmtree(self.tmp)
+                self.tmp.mkdir()
+                self.check_cut("signer", log(line), reason)
 
     def test_tc_run_stop_ends_the_run(self):
         agent = self.agent(self.signer_in_process())

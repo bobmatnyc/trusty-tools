@@ -38,7 +38,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import ctl, guard, metrics, ops
+from . import ctl, guard, metrics, ops, records
 from .nodes import EvoNode, LINK_MODELS, NodeError, host_key_opts, make_node, node_host
 from .rundir import RunDir, new_run_id, now_iso, pid_alive, runs_root
 
@@ -307,18 +307,21 @@ def _line(env: dict[str, Any]) -> str:
 
 def cmd_watch(args: argparse.Namespace) -> int:
     rd = _existing(args.run_id)
-    seq = args.after_seq
+    seq, marked = args.after_seq, True
     while True:
         for env in rd.read_events(seq):
             print(json.dumps(env, sort_keys=True) if args.json else _line(env), flush=True)
             seq = int(env["seq"])
+        state, saved = records.load(rd)         # #14192: a dead agent's running task is marked here
+        marked = marked and saved
         if not args.follow:
-            return 0
-        state = rd.load()
+            records.note(state)
+            return 0 if marked else 1
         tasks = state.get("tasks") or []
         done = tasks and not any(t["status"] == "running" for t in tasks)
         if (done or not pid_alive(state.get("agent_pid"))) and not rd.read_events(seq):
-            return 0
+            records.note(state)
+            return 0 if marked else 1
         time.sleep(0.5)
 
 
@@ -378,11 +381,14 @@ def cmd_cancel(args: argparse.Namespace) -> int:
 
 def cmd_stop(args: argparse.Namespace) -> int:
     """End the run. With no live agent, remove what carries the run's name in-process."""
-    rd = _existing(args.run_id)
+    rd, marked = _existing(args.run_id), True
     if ctl.reachable(rd.ctl_sock):
         record = _ask(rd, "stop")["result"]
-    else:
+        for error in record.get("errors") or []:            # e.g. the agent could not save run.json
+            print(f"tc-run: {error}", file=sys.stderr)
         state = rd.load()
+    else:
+        state, marked = records.load(rd)
         record = state.get("stop")
         if not record:
             node = make_node(state, rd)
@@ -401,10 +407,14 @@ def cmd_stop(args: argparse.Namespace) -> int:
             state["times"]["ended"] = state["times"].get("ended") or record["at"]
             if cleanup == "unproven":                       # #14140: as end_run, metrics.json schema 1
                 state["teardown"] = {"result": "failed", "leftover": None, "at": record["at"]}
+            records.note(state)                             # before the saves: either may fail
             rd.save(state)
             metrics.write(rd, state, rd.read_events(), ops.load_transcript(rd))
+            marked = True
+        else:
+            records.note(state)
     print(f"stopped:{record['by']} patch_saved:{json.dumps(bool(record.get('patch_saved')))}")
-    return 0
+    return 0 if marked else 1
 
 
 def cmd_follow_up(args: argparse.Namespace) -> int:
@@ -418,8 +428,10 @@ def cmd_finalize(args: argparse.Namespace) -> int:
     rd = _existing(args.run_id)
     if ctl.reachable(rd.ctl_sock):
         print(_ask(rd, "finalize")["message"])
+        records.note(rd.load())
         return 0
-    state = rd.load()
+    state, _ = records.load(rd)
+    records.note(state)
     msg = ops.finalize(state, rd, make_node(state, rd), None)
     rd.save(state)
     print(msg)
@@ -428,9 +440,12 @@ def cmd_finalize(args: argparse.Namespace) -> int:
 
 def cmd_status(args: argparse.Namespace) -> int:
     rd = _existing(args.run_id)
-    state = rd.load()
+    state, marked = records.load(rd)
     doc = metrics.build(state, rd.read_events(), ops.load_transcript(rd))
     print(f"run.work_status={doc['run']['work_status']}")
+    if records.why_incomplete(state):
+        print(f"records=incomplete: {records.why_incomplete(state)}")
+    records.note(state)
     ended_as = (state.get("tasks") or [{}])[-1].get("ended_as")
     if ended_as not in (None, "finished"):                      # #14192: e.g. turn_cap_exceeded, not just "failed"
         print(f"task.ended_as={ended_as}")
@@ -443,22 +458,40 @@ def cmd_status(args: argparse.Namespace) -> int:
         print(f"stop.reason={state['stop']['reason']}")
     print(f"upstream={state.get('upstream') or 'unknown'}{' (rehearsal: never acceptance)' if doc['run']['accepted'] is False and state.get('upstream') == 'fake' else ''}")
     print(f"cleanup={(state.get('cleanup') or {}).get('result') or 'unknown'}")
-    return 0
+    return 0 if marked else 1
+
+
+def _wait_agent_gone(rd: RunDir) -> None:
+    """Up to 30 s for an agent that was told to end."""
+    limit = time.monotonic() + 30
+    while not records.agent_gone(rd, rd.load()) and time.monotonic() < limit:
+        time.sleep(0.2)
 
 
 def cmd_teardown(args: argparse.Namespace) -> int:
     rd = _existing(args.run_id)
-    pid = rd.load().get("agent_pid")
     if ctl.reachable(rd.ctl_sock):
-        ctl.request(rd.ctl_sock, "shutdown", timeout=60)
-    limit = time.monotonic() + 30
-    while pid_alive(pid) and time.monotonic() < limit:
-        time.sleep(0.2)
-    state = rd.load()
+        ctl.request(rd.ctl_sock, "shutdown")
+    _wait_agent_gone(rd)
+    state, _ = records.load(rd)
+    records.note(state)
     msg = ops.teardown(state, rd, make_node(state, rd))
     rd.save(state)
     print(f"teardown:{msg}")
     return 0 if msg.startswith("clean") else 1
+
+
+def _end_live(rd: RunDir) -> None:
+    """#14192: a live run ends through its agent's one stop before a cleanup takes its containers away.
+
+    A stop that fails is reported and the removal goes on: the containers must go in any case.
+    """
+    try:
+        if ctl.reachable(rd.ctl_sock):
+            _ask(rd, "stop")
+            _wait_agent_gone(rd)
+    except (UsageError, OSError, ValueError) as exc:
+        print(f"tc-run: {rd.path.name}: the agent did not stop: {exc}", file=sys.stderr)
 
 
 def cmd_cleanup(args: argparse.Namespace) -> int:
@@ -467,17 +500,29 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
     if args.all:
         node = EvoNode({"run_id": "all", "node": "evo", "model": "mock"}, RunDir(Path("/nonexistent")))
         runs = [RunDir(p) for p in sorted(runs_root().glob("*")) if (p / "run.json").exists()]
+        for rd in runs:
+            try:
+                state = rd.load()
+            except ValueError as exc:
+                print(f"tc-run: {rd.path.name}: run.json not read: {exc}", file=sys.stderr)
+                continue
+            if state.get("node") == "evo":
+                _end_live(rd)
+                ops.end_tunnel(state)
         result, removed, left, detail = ops.cleanup(None, None, node, None)
         if result == "clean":           # nothing with the label is left on the node, so every unproven run is settled
             for rd in runs:
-                state = rd.load()
+                state, _ = records.load(rd)
                 if (state.get("cleanup") or {}).get("result") == "unproven" and state.get("node") == "evo":
+                    records.note(state)
                     ops.cleanup(state, rd, make_node(state, rd), state["run_id"])
                     rd.save(state)
     else:
         rd = RunDir.for_id(args.run_id)
         if rd.exists():
-            state = rd.load()
+            _end_live(rd)
+            state, _ = records.load(rd)
+            records.note(state)
             result, removed, left, detail = ops.cleanup(state, rd, make_node(state, rd), args.run_id)
             rd.save(state)
         else:

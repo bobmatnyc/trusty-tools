@@ -41,17 +41,25 @@ fake upstream for `live`, the real Bedrock for `fake-upstream`, and a signer tha
 never acceptance: `metrics.json` `run.accepted` is `false`, and `run.json`/`measurements.json` say
 `upstream: fake`.
 
-`stop` runs `tc_run/stops.py` `end_run`: `session.cancel`, save `patch.diff`, remove the coding, forwarder and
-test containers, end the tunnel, clear the run's socket path, record `stop` in `run.json`. The driver runs the
+`stop` runs `tc_run/stops.py` `end_run`: end the tunnel and forwarder ssh, so no paid model call can start
+during the slower steps, then `session.cancel`, save `patch.diff`, remove the coding, forwarder and test containers, clear the run's socket path, record `stop` in `run.json`. The driver runs the
 same function itself when the tunnel ssh or the forwarder exits, when the signer stops, refuses on budget or
-deadline, or dies, at the run deadline, when boot fails, when no reply to `task.run` comes
+deadline, dies, or its log cannot be read, at the run deadline, when boot fails, when no reply to `task.run` comes
 within 60 s (`stop.by` is `no-reply`), on the first task and on a follow-up, and when events can no longer be read or
-recorded, e.g. on a full disk (`stop.by` is `events`; calls and totals are then `unknown`). In those last two cases
-the driver cuts the model link before the cancel and the patch, so no new paid call can start.
+recorded, e.g. on a full disk (`stop.by` is `events`; calls and totals are then `unknown`).
+`teardown` and `cleanup` of a live run go through it too (`stop.by` is `operator`). With no live agent, `stop`, `teardown`
+and `cleanup` end the run's own tunnel before they remove anything.
 A failure during a stop (e.g. a full disk) is listed in `run.json` `stop.errors` and never prevents the removal; an
-old `metrics.json` that cannot be replaced is renamed `metrics.stale.json`. A second stop during a stop returns the
+old `metrics.json` or `measurements.json` that cannot be replaced is renamed `*.stale.json`. A second stop during a stop returns the
 first one's record. Each stop has its own test in
 `tests/test_stops.py`, `tests/test_live_fixes.py`, `tests/test_flow.py`, `tests/test_no_reply.py` or `tests/test_event_loss.py`. After a stop, `finalize` tests the saved patch.
+
+When the agent died before it could record the run's end (a disk that stayed full, a kill), the next `status`, `watch`,
+`stop`, `finalize`, `teardown` or `cleanup <run-id>` marks the run incomplete (`tc_run/records.py`): the running task becomes
+`failed`, `events_lost` in `run.json` says why, and calls, latency, tokens and cost are `unknown`. Every one of these verbs
+prints `records incomplete: <why>` on stderr for such a run, and `status` also prints `records=incomplete: <why>`. If the mark
+cannot be saved, the verb says so and exits 1. The agent is taken for dead only when its pid is gone or the lock it holds
+on the run directory is free, so a busy or hung agent is left alone.
 
 `--pm-max-turns` (#14192, default 1000) is sent as `max_turns` on every `task.run` and kept in `run.json` as
 `pm_max_turns`. The default is meant never to be reached: the budget or the deadline ends the run first. It covers
