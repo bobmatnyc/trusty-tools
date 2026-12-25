@@ -11,6 +11,8 @@
 
 use std::collections::BTreeSet;
 
+use super::super::ingest::window_split::split_at_window;
+use super::window_split_10481::{roots, tokenizer, WINDOW};
 use super::*;
 use crate::core::chunk_id::ChunkIdShapes;
 use crate::core::chunker::chunk_ast;
@@ -72,6 +74,13 @@ fn chunk_ids(file: &str, content: &str) -> Vec<String> {
     ids
 }
 
+/// The ids the real window split gives the chunks of `file`.
+fn window_ids(file: &str, content: &str) -> Vec<String> {
+    let chunks = chunk_ast(file, content).0;
+    let (windows, _, _) = split_at_window(&tokenizer(), WINDOW, &roots(), chunks);
+    windows.into_iter().map(|c| c.id).collect()
+}
+
 fn files(file: &str) -> PathSelection {
     PathSelection::Files(BTreeSet::from([file.to_string()]))
 }
@@ -131,8 +140,8 @@ async fn a_scoped_search_returns_named_document_chunks_on_a_migrated_index() {
     }
 }
 
-/// Every extension `chunk_document` names, so a new one cannot be missed by
-/// the suffix rule while the chunker keeps writing ids without an end line.
+/// Every extension `chunk_document` handles today. The list is by hand: a new
+/// document extension needs a row here, and nothing fails without it.
 #[test]
 #[serial_test::parallel]
 fn every_document_extension_matches_its_own_ids_after_m005() {
@@ -180,9 +189,22 @@ fn near_misses() -> Vec<String> {
         ("docs/guide.md::Docstring::notes.md", md),
         ("docs/guide.md::Docstring::old.toml", toml),
         ("docs/guide.md:9.md", md),
+        // A name that is only an extension.
+        ("Cargo.toml::Constant::.md", md),
+        ("docs/guide.md::Docstring::.toml", toml),
     ] {
         ids.extend(chunk_ids(file, content));
     }
+    // Unnamed chunks of a longer path, with the `::dup::` and `::sub::` tails.
+    let one_line = format!("[{}]", ["1"; 60].join(", "));
+    let dups = window_ids("Cargo.toml::Constant::data.json", &one_line);
+    let dup = "Cargo.toml::Constant::data.json:1:1::dup::1";
+    assert!(dups.iter().any(|id| id == dup), "setup: {dups:?}");
+    let subs = chunk_ids("Cargo.toml::Constant::big.rs", &"// line\n".repeat(250));
+    let sub = "Cargo.toml::Constant::big.rs:1:250::sub::1";
+    assert!(subs.iter().any(|id| id == sub), "setup: {subs:?}");
+    ids.extend(dups);
+    ids.extend(subs);
     ids.extend(
         [
             // Outdated: a `.rs` id with no end line, under a lookalike path.
@@ -190,6 +212,7 @@ fn near_misses() -> Vec<String> {
             // Outdated or foreign kinds: these chunkers never write them.
             "Cargo.toml::Function::f::5",
             "docs/guide.md::Constant::k::5",
+            "Cargo.toml::Constant::data.json:1:1::dup::1::sub::2",
             // Not a whole suffix.
             "Cargo.toml::Constant::k::5:9",
             "Cargo.toml::Constant::k::",
@@ -205,18 +228,17 @@ fn near_misses() -> Vec<String> {
 #[serial_test::parallel]
 fn lookalike_paths_and_outdated_ids_stay_rejected_after_m005() {
     let shapes = ChunkIdShapes::NewOnly;
+    let mut accepted = Vec::new();
     for id in near_misses() {
         for file in ["Cargo.toml", "docs/guide.md"] {
-            assert!(
-                !matches_chunk_id(&id, Some(file), &[], shapes),
-                "{file} matched {id}"
-            );
-            assert!(
-                !files(file).selects_chunk_id(&id, shapes),
-                "{file} selected {id}"
-            );
+            if matches_chunk_id(&id, Some(file), &[], shapes)
+                || files(file).selects_chunk_id(&id, shapes)
+            {
+                accepted.push(format!("{file} took {id}"));
+            }
         }
     }
+    assert!(accepted.is_empty(), "{accepted:#?}");
     // A kind that carries an end line today, in the file it would belong to.
     for (file, id) in [
         ("src/lib.rs", "src/lib.rs::Function::f::5"),
