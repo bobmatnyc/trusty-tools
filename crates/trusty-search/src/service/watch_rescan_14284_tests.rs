@@ -639,3 +639,25 @@ async fn one_retry_timer_serves_every_root_watch_of_an_index() {
     let handed = rx_b.try_recv().ok();
     assert_eq!(handed, Some(WatchEvent::Rescan), "a loop stopped mid-pass");
 }
+
+/// Why: every query starts a failed root again, and each failed start armed a
+/// rescan of every root on the healthy loop. Red before the repair.
+/// What: one live loop's gate on the index, then a start that fails because
+/// its root is missing. `request` answers `true` only with nothing armed.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_failed_root_start_leaves_no_rescan_outstanding() {
+    let fx = two_files().await;
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel::<WatchEvent>();
+    let healthy = RescanGate::for_index(tx, &fx.tracker);
+    let started = spawn_watch_loop(
+        &fx.root.with_file_name("not-mounted"),
+        fx.id.clone(),
+        Arc::clone(&fx.indexer),
+        fx.tracker.clone(),
+        Arc::new(crate::core::file_events::FileEventFeed::new()),
+    );
+    assert!(started.is_err(), "a missing root must fail to start");
+    assert!(healthy.request(), "the failed start armed a rescan");
+}
