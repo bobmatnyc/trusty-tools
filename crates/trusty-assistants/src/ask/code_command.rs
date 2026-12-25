@@ -37,6 +37,8 @@ pub(super) async fn turn(
 /// Why: #12453 — the owner ruled that every assistant reaches Trusty Code for
 /// coding tasks, through the same scoped and logged tools a model turn uses,
 /// so the command proposes or reads and never approves or dispatches.
+/// #14124: except `architect`, which is relay-only; the engine refuses it
+/// before this runs.
 /// What: `None` for any other question. For an origin other than the owner's
 /// two channels, a non-`Ask` kind, or a registry without the tool, a refusal.
 /// Otherwise `/code` calls `propose_handoff` with target `tc` and replies

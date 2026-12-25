@@ -1159,4 +1159,9 @@ attachments, delegated approvals or history replay. A pending reply can be
 checked with `/reply` in the original thread. Stopping the wait does not
 withdraw a delivered message. Delivery receipts are saved in that thread.
 Only local same-origin or authenticated owner requests can start a relay.
+Architect is reached only through this relay (#14124). Without
+`TA_ARCHITECT_ROOT` the server refuses the message with "relay not
+configured"; it never asks the model. `/code` and `/code-status`, a request
+form answer and the documents page are refused too. The assistant stays in
+the picker.
 The bridge itself does not call a model or bill an additional TA inference.

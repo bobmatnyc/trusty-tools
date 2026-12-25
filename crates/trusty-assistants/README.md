@@ -79,6 +79,11 @@ daemon (`ta ask-daemon <instance>`), which takes about 10 s; during that start
 asks reuse the running daemon and print no progress line. The daemon exits
 when idle. Each turn is appended to `~/trusty-agents/<id>/stores/ask-turns.jsonl`.
 
+The instance `architect` is reached only through the Architect chat's relay
+(#14124). `ta ask`, `/code`, the console ask route (409 `relay_only`), MCP
+`chat` and `post_decision`, and scheduled plan posts refuse it before a daemon
+starts. `ta list` still names it.
+
 Exit codes of `ta ask-daemon <instance>` (#13116): 0 when idle, when another
 daemon already serves the instance, or when the instance has a recorded stop
 (the refusal is on stderr, nothing is bound); 1 when the stop marker is

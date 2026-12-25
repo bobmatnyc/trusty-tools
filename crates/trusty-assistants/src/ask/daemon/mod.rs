@@ -321,6 +321,11 @@ pub enum AskDaemonError {
     #[error("{0}")]
     Stopped(String),
 
+    /// #14124: the instance is reached only through the Architect relay; no
+    /// daemon is started or asked.
+    #[error("{}", crate::assistants::instance::RELAY_ONLY_REFUSAL)]
+    RelayOnly,
+
     /// The trusty-agents data directory could not be resolved.
     #[error("cannot resolve the trusty-agents data directory: {0}")]
     DataDir(String),

@@ -396,9 +396,8 @@ class ChatHandler(BaseHTTPRequestHandler):
             raise BadRequest(HTTPStatus.BAD_REQUEST, "live mode needs question text; attachments are not sent")
         if "kind" in body and body["kind"] != ASK_KIND_DIGEST:  # #13525: the console takes digest alone
             raise BadRequest(HTTPStatus.BAD_REQUEST, f'kind must be "{ASK_KIND_DIGEST}" or absent')
-        # A direct coding command belongs to the normal scoped ask engine, never the fleet inbox.
-        if architect_chat.configured(assistant.id) and text.split(maxsplit=1)[0] not in ("/code", "/code-status"):
-            body = dict(body, kind="architect-direct")
+        if assistant.id == architect_chat.ARCHITECT:  # #14124: check_turn admitted it; the relay alone answers
+            body = dict(body, kind=architect_chat.KIND)
         return thread_routes.start_turn(self.server, assistant, body, text, atts)  # #12617: every turn has a thread
 
     def _post_brief(self, assistant: Assistant, body: dict[str, Any]) -> dict[str, Any]:
@@ -430,7 +429,7 @@ class ChatHandler(BaseHTTPRequestHandler):
         try:
             if self.server.backend is None:  # #12617: both emitters strip the thread-name line
                 turn_stream.emit_script(self, assistant, turn_id)
-            elif architect_chat.configured(assistant.id) and assistant.kind_of(turn_id) == "architect-direct":
+            elif assistant.id == architect_chat.ARCHITECT:  # #14124: never the model; the relay refuses for itself
                 turn_stream.emit_architect(self, assistant, turn_id)
             else:  # #13070: a valid owner token picks the console's tailnet listener
                 backend = self.server.owner_route.pick(self.headers, self.server.backend, turn_id)

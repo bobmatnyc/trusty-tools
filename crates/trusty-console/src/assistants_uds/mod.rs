@@ -262,6 +262,11 @@ pub fn daemon_hint(id: &InstanceId) -> String {
     )
 }
 
+/// The instance the console never dials: only the Architect relay reaches it
+/// (`assistants/instance.rs` `RELAY_ONLY_ID`, #14124).
+/// Test: `tests::the_mirrored_constants_match_the_source`.
+pub const RELAY_ONLY_ID: &str = "architect";
+
 /// The file whose existence means an instance is stopped
 /// (`trusty-assistants/src/lifecycle/mod.rs` `STOPPED_FILE`, #12453).
 /// Test: `tests::the_mirrored_constants_match_the_source`.

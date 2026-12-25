@@ -96,11 +96,12 @@ class ArchitectTests(ChatCase):
             self.assertEqual(events[0][0], "failure")
             tool.assert_not_called()
 
-    def test_code_uses_scoped_ask_for_every_assistant(self):
+    def test_code_uses_scoped_ask_for_every_assistant_but_architect(self):
+        # See #14124: Architect is refused in test_code_commands_are_refused_before_a_turn.
         backend = self.srv.backend
         backend.ask.return_value = console_backend.Answer("Check your owner session.", owner=False)
         with patch.object(architect_chat, "relay") as relay:
-            for name in backend.list_ids.return_value:
+            for name in [n for n in backend.list_ids.return_value if n != "architect"]:
                 for command in ("/code fix a test", "/code-status key1"):
                     with self.subTest(name=name, command=command):
                         turn = self.turn(name, command)
@@ -112,7 +113,7 @@ class ArchitectTests(ChatCase):
                         self.assertEqual(ask.kwargs["thread"], turn["thread"]["id"])
                         self.assertNotIn("kind", ask.kwargs)
             relay.assert_not_called()
-            self.assertEqual(backend.ask.call_count, 12)
+            self.assertEqual(backend.ask.call_count, 10)
 
     def test_mention_is_still_advisory(self):
         with patch.object(architect_chat, "relay", return_value=("ok", None)) as relay:

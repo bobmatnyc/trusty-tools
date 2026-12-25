@@ -23,28 +23,56 @@ _LOCK = threading.Lock()
 _WAITING: dict[str, threading.Event] = {}
 
 
+# See #14124: only the relay reaches this assistant; every other path refuses it.
+ARCHITECT = "architect"
+KIND = "architect-direct"
+RELAY_ONLY = "Architect takes direct messages only, so nothing was sent. Send your message in the Architect chat."
+NOT_CONFIGURED = ("Architect relay not configured on this chat server, so nothing was sent. "
+                  "Set up the relay, then send your message in the Architect chat.")
+NO_CODE = ("Architect does not take /code or /code-status, so nothing was sent. Send a plain message in the "
+           "Architect chat, or use the command with another assistant.")
+
+
 def configured(aid):
-    return aid == "architect" and bool(os.environ.get("TA_ARCHITECT_ROOT"))
+    return aid == ARCHITECT and bool(os.environ.get("TA_ARCHITECT_ROOT"))
+
+
+def check_indirect(aid, kind=None):
+    """Refuse a turn or ask for Architect that is not a relay turn. Other assistants pass.
+
+    Test: ``test_architect_chat.ArchitectTests.test_a_request_form_answer_is_refused_and_changes_nothing``,
+    ``test_architect_chat.ArchitectTests.test_the_docs_page_cannot_ask_architect``.
+    """
+    if aid == ARCHITECT and kind != KIND:
+        raise WorkspaceError(HTTPStatus.CONFLICT, RELAY_ONLY)
 
 
 def check_turn(handler, aid, body):
     """Refuse an Architect turn from a non-local page without the owner token, or one that is not plain text.
 
+    See #14124: also one with no relay configured (never the model instead), and a coding command.
     Raises ``WorkspaceError``, which ``server.do_POST`` answers with its status. Other assistants pass.
-    Test: ``test_architect_chat.ArchitectTests.test_allowed_remote_origin_needs_owner_token``.
+    Test: ``test_architect_chat.ArchitectTests.test_allowed_remote_origin_needs_owner_token``,
+    ``test_architect_chat.ArchitectTests.test_an_unconfigured_relay_refuses_and_never_asks_the_model``,
+    ``test_architect_chat.ArchitectTests.test_code_commands_are_refused_before_a_turn``.
     """
-    if not configured(aid):  # See #12453: moved from server.do_POST
+    if aid != ARCHITECT:  # See #12453: moved from server.do_POST
         return
     port = handler.server.server_address[1]
     local = (f"http://127.0.0.1:{port}", f"http://localhost:{port}")
     if handler.headers.get("Origin") not in local and not owner_route.has_owner_token(
             handler.headers, handler.server.owner_route.token_file):
         raise WorkspaceError(HTTPStatus.FORBIDDEN, "Open Architect on the local Mac or a paired owner device.")
+    if not configured(aid):
+        raise WorkspaceError(HTTPStatus.CONFLICT, NOT_CONFIGURED)
     if "device_inference" in body or "kind" in body or body.get("attachments"):
         raise WorkspaceError(HTTPStatus.BAD_REQUEST, "Architect accepts direct text messages only.")
     text = body.get("text")
     if not isinstance(text, str) or len(text) > 3700:
         raise WorkspaceError(HTTPStatus.BAD_REQUEST, "Please keep Architect messages within 3,700 characters.")
+    # #14124: the relay-only assistant is the one exception to "every assistant reaches Trusty Code".
+    if text.split(maxsplit=1)[:1] in (["/code"], ["/code-status"]):
+        raise WorkspaceError(HTTPStatus.CONFLICT, NO_CODE)
 
 
 def call(tool, args):
@@ -73,6 +101,11 @@ def cancel(turn):
 
 
 def relay(assistant, turn):
+    # See #14124: a stored turn that lost its kind, or a relay switched off since the post.
+    if assistant.kind_of(turn) != KIND:
+        raise BackendError(RELAY_ONLY)
+    if not configured(assistant.id):
+        raise BackendError(NOT_CONFIGURED)
     stop = threading.Event()
     with _LOCK:
         _WAITING[turn] = stop
