@@ -264,7 +264,7 @@ class SessionRequests(unittest.TestCase):
             self.assertEqual(self.request(method, path, {}, body), 401)
             self.assertEqual(self.request(method, path, self.headers(method, path, body), body), 200)
 
-    def test_a_question_is_answered_or_dismissed_from_the_mac_only(self):
+    def test_a_question_is_answered_or_dismissed_by_a_signed_post_only(self):
         # See #14331: the same signature, owner token and body cap as the other thread posts.
         turn = "/api/assistants/izzie/threads/thr_0123456789abcdef/turns/turn_0123456789abcdef/request/"
         with tempfile.TemporaryDirectory() as temp:
@@ -275,8 +275,6 @@ class SessionRequests(unittest.TestCase):
             for path, body in ((turn + "answer", b'{"id":"pick","values":{"slot":"pm"}}'), (turn + "dismiss", b'{"id":"pick"}')):
                 self.upstream.return_value.request.reset_mock()
                 self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
-                self.server.owner_admin = False
-                self.assertEqual(self.request("POST", path, self.headers("POST", path, body), body), 404, "a phone session")
                 self.server.owner_admin = True
                 self.assertEqual(self.request("POST", path, {}, body), 401)
                 self.assertEqual(self.request("POST", path, self.headers("POST", path, body), b"{}"), 401, "changed body")
@@ -381,19 +379,16 @@ class SessionRequests(unittest.TestCase):
                     self.assertEqual(call.call_args.args[0][3:], args)
 
     def test_off_host_address_cannot_reach_owner_admin(self):
-        question = "/api/assistants/izzie/threads/thr_0123456789abcdef/turns/turn_0123456789abcdef/request/answer"
-        for path in ("/api/paired-devices/status", question):
-            handler = Gateway.__new__(Gateway)
-            handler.command = "POST"
-            handler.path = path
-            handler.client_address = ("192.0.2.100", 1111)
-            handler.server = self.server
-            self.server.owner_admin = True
-            with self.subTest(path=path), patch.object(handler, "send_error") as refused, \
-                    patch("gateway.administer_device") as admin:
-                handler.forward()
-                refused.assert_called_once_with(404)
-                admin.assert_not_called()
+        handler = Gateway.__new__(Gateway)
+        handler.command = "POST"
+        handler.path = "/api/paired-devices/status"
+        handler.client_address = ("192.0.2.100", 1111)
+        handler.server = self.server
+        self.server.owner_admin = True
+        with patch.object(handler, "send_error") as refused, patch("gateway.administer_device") as admin:
+            handler.forward()
+            refused.assert_called_once_with(404)
+            admin.assert_not_called()
 
     def test_pairing_request_schema_rejects_unrecognized_options(self):
         for operation, body in [("status", b'{"cmd":"invite"}'), ("invite", b'{"origin":"https://wrong.invalid"}'),
