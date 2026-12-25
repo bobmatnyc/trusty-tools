@@ -257,7 +257,8 @@ fn lookalike_paths_and_outdated_ids_stay_rejected_after_m005() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn batch_remove_sweeps_orphaned_document_vectors_and_spares_near_misses() {
-    let selections: [(&str, fn(&str) -> PathSelection); 2] = [("files", files), ("prefix", prefix)];
+    type Select = fn(&str) -> PathSelection;
+    let selections: [(&str, Select); 2] = [("files", files), ("prefix", prefix)];
     for (label, select) in selections {
         let dir = tempfile::tempdir().expect("tempdir");
         let store: Arc<dyn VectorStore> = Arc::new(UsearchStore::new(DIM).expect("usearch new"));
