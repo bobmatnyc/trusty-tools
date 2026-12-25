@@ -57,7 +57,7 @@ pub(crate) use surface::{
     ExactContext, ExactPalaces, SurfaceQuery, recall_window, recall_window_cold,
     recall_window_pooled, recall_windows_across,
 };
-pub use switch::EXACT_LOOKUP_ENV;
 pub(super) use switch::switch_from_env;
+pub use switch::{EXACT_LOOKUP_ENV, exact_lookup_configured};
 #[cfg(feature = "server")]
-pub(crate) use {matcher::locate, note::recount_shown, switch::exact_lookup_configured};
+pub(crate) use {matcher::locate, note::recount_shown};

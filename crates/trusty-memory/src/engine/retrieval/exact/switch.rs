@@ -18,11 +18,11 @@ pub const EXACT_LOOKUP_ENV: &str = "TRUSTY_MEMORY_EXACT_LOOKUP";
 
 /// Whether [`EXACT_LOOKUP_ENV`] turns exact lookup on in this process.
 ///
-/// Why: the daemon and the prompt hook are two processes. Both decide here, so
-/// one setting can never mean two things.
+/// Why: the daemon, the prompt hook and trusty-mpm are separate processes. All
+/// decide here, so one setting can never mean two things.
 /// Test: `only_a_clear_yes_turns_the_switch_on`,
 /// `a_failed_search_is_said_only_with_the_switch_on`.
-pub(crate) fn exact_lookup_configured() -> bool {
+pub fn exact_lookup_configured() -> bool {
     parse(std::env::var(EXACT_LOOKUP_ENV).ok().as_deref())
 }
 

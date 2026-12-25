@@ -1046,6 +1046,7 @@ trusty_memory::engine::retrieval::apply_relevance_floor	fn	NARROW	no consumer ou
 trusty_memory::engine::retrieval::dedup_extend	fn	NARROW	no consumer outside the library	A4
 trusty_memory::engine::retrieval::embed_chunks	fn	KEEP	tests/chunked_embed_9275.rs	A4
 trusty_memory::engine::retrieval::exact_literals	fn	KEEP	#14232 stage 1 exact lookup; its callers (recall tools, trusty-mpm) move to it in stage 2	A4
+trusty_memory::engine::retrieval::exact_lookup_configured	fn	KEEP	#14232 stage 2; trusty-mpm session memory reads the switch in its own process	A4
 trusty_memory::engine::retrieval::expand_query	fn	NARROW	no consumer outside the library	A4
 trusty_memory::engine::retrieval::list_drawers_in_wing	fn	NARROW	no consumer outside the library	A4
 trusty_memory::engine::retrieval::next_refill_window	fn	NARROW	no consumer outside the library	A4

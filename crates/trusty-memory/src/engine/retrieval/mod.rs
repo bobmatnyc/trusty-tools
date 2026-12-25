@@ -122,13 +122,13 @@ pub use handle::PalaceHandle;
 pub use exact::{
     CheckedPalaces, CheckedRecall, EXACT_LOOKUP_ENV, ExactMatch, LiteralCount, MatchedIn,
     PalaceTextSearch, RecallHit, RecallRequest, TextIndexReport, TextIndexState, TextSearchReason,
-    TextSearchReport, TextSearchState, exact_literals, recall_with_report,
+    TextSearchReport, TextSearchState, exact_literals, exact_lookup_configured, recall_with_report,
     recall_with_report_across_palaces,
 };
 #[cfg(feature = "server")]
 pub(crate) use exact::{
-    ExactContext, ExactPalaces, SurfaceQuery, exact_lookup_configured, locate, recall_window,
-    recall_window_cold, recall_window_pooled, recall_windows_across, recount_shown,
+    ExactContext, ExactPalaces, SurfaceQuery, locate, recall_window, recall_window_cold,
+    recall_window_pooled, recall_windows_across, recount_shown,
 };
 #[cfg(feature = "server")]
 pub(crate) use superseded_edges::resolved_edges;

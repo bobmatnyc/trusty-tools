@@ -29,6 +29,7 @@ mod chat_action_protocol;
 mod conv_lock;
 mod delegate;
 mod health;
+mod recall_block;
 
 use conv_lock::ConvLocks;
 
@@ -258,47 +259,6 @@ impl SessionManagerAgent {
     /// Test: `delegate_tests.rs` (with a mock resolver), `delegate_degraded_*`.
     fn runtime_ref(&self) -> Option<&AgentRuntime> {
         self.runtime.as_ref()
-    }
-
-    /// Recall SM-palace context for the delegation loop's DECOMPOSE prompt (SM-4).
-    ///
-    /// Why: INTAKE recalls relevant prior goals/outcomes/decisions to inform
-    /// DECOMPOSE (§3.4 phase 1). This mirrors the chat turn's best-effort recall
-    /// but is exposed to the [`delegate`] submodule. Recall is always best-effort:
-    /// a missing palace, the feature being off, or a recall error degrades to "no
-    /// recall" rather than failing the loop.
-    /// What: under `sm-memory`, runs the palace recall and joins hit contents;
-    /// returns `None` on no-hits/error/unavailable. Without the feature, `None`.
-    /// Test: `delegate_tests.rs` (no-palace path returns a usable decision).
-    #[cfg(feature = "sm-memory")]
-    async fn delegate_recall(&self, runtime: &AgentRuntime, message: &str) -> Option<String> {
-        let memory = runtime.memory.as_ref()?;
-        match memory.recall(message).await {
-            Ok(hits) if !hits.is_empty() => {
-                let joined = hits
-                    .iter()
-                    // #7466: `Drawer::content` is a private field behind the
-                    // `content()` accessor (#5902 keeps the digest in agreement).
-                    .map(|h| h.drawer.content().trim())
-                    .filter(|c| !c.is_empty())
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                (!joined.trim().is_empty()).then_some(joined)
-            }
-            _ => None,
-        }
-    }
-
-    /// No-memory build: delegation recall is always absent.
-    ///
-    /// Why: without the `sm-memory` feature the palace is not compiled in, so the
-    /// delegation loop composes its DECOMPOSE prompt with no recall — and must
-    /// still work.
-    /// What: always returns `None`.
-    /// Test: `delegate_tests.rs` (default build).
-    #[cfg(not(feature = "sm-memory"))]
-    async fn delegate_recall(&self, _runtime: &AgentRuntime, _message: &str) -> Option<String> {
-        None
     }
 }
 

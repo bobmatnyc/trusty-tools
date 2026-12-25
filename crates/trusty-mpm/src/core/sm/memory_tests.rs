@@ -31,6 +31,52 @@ fn sm_memory() -> (SmMemory, TempDir) {
     (mem, dir)
 }
 
+impl SmMemory {
+    /// Turn exact lookup on or off without touching the environment (#14232).
+    pub(crate) fn with_exact_lookup(mut self, on: bool) -> Self {
+        self.exact_lookup = on;
+        self
+    }
+
+    /// Make every later recall fail: drop the open handle and spoil the file
+    /// that reopening the palace reads first (#14232).
+    pub(crate) fn break_palace(&self) {
+        self.registry.remove(self.palace_id());
+        let metadata = self
+            .data_root
+            .join(self.palace_id.as_str())
+            .join("palace.json");
+        std::fs::write(metadata, b"not json").expect("spoil palace.json");
+    }
+}
+
+/// Why (#14232): the caller must learn what the search for a number checked,
+/// and only when this process has the switch on.
+/// What: the same question with the switch on and off, plain and deep. Off, no
+/// report comes back and the fact is still found.
+/// Test: this is the test.
+#[tokio::test]
+async fn recall_reports_the_exact_lookup_only_with_the_switch_on() {
+    let (mem, _dir) = sm_memory();
+    mem.remember("The login rework of last week closes issue #5290 for good")
+        .await
+        .expect("remember");
+
+    for on in [true, false] {
+        let mem = mem.clone().with_exact_lookup(on);
+        for found in [
+            mem.recall("what closed #5290?").await.expect("recall"),
+            mem.recall_deep("what closed #5290?")
+                .await
+                .expect("recall_deep"),
+        ] {
+            assert_eq!(found.hits.len(), 1, "switch {on}: {found:?}");
+            let counted = found.text_search.map(|r| r.exact[0].found);
+            assert_eq!(counted, on.then_some(Some(1)), "switch {on}");
+        }
+    }
+}
+
 /// Read `created_at` out of a palace's `palace.json`.
 ///
 /// Why: `created_at` is the field `create_palace` destroys when it is reached
@@ -209,10 +255,11 @@ async fn ensure_palace_falls_back_to_open_when_palace_already_exists() {
     let hits = second
         .recall("what marker did the first SM write")
         .await
-        .expect("recall from second instance");
+        .expect("recall from second instance")
+        .hits;
     assert!(
         hits.iter()
-            .any(|h| h.drawer.content().contains("TOCTOU_MARKER")),
+            .any(|h| h.result.drawer.content().contains("TOCTOU_MARKER")),
         "second SM must open the EXISTING palace (seeing prior content), not a fresh one; got {hits:?}"
     );
 }
@@ -233,10 +280,12 @@ async fn remember_then_recall_round_trips() {
     let hits = mem
         .recall("who does the session manager delegate work to")
         .await
-        .expect("recall");
+        .expect("recall")
+        .hits;
 
     assert!(
         hits.iter().any(|h| h
+            .result
             .drawer
             .content()
             .contains("delegates all engineering work")),
@@ -259,11 +308,12 @@ async fn recall_deep_round_trips() {
     let hits = mem
         .recall_deep("what discipline did we adopt for tickets")
         .await
-        .expect("recall_deep");
+        .expect("recall_deep")
+        .hits;
 
     assert!(
         hits.iter()
-            .any(|h| h.drawer.content().contains("worktree-per-ticket")),
+            .any(|h| h.result.drawer.content().contains("worktree-per-ticket")),
         "recall_deep must surface the remembered SM fact; got {hits:?}"
     );
 }
@@ -279,10 +329,10 @@ async fn note_stores_short_fact() {
     // Short enough to trip the min-token gate on the plain `remember` path.
     mem.note("Goal: ship SM-4").await.expect("note short fact");
 
-    let hits = mem.recall("what is the goal").await.expect("recall");
+    let hits = mem.recall("what is the goal").await.expect("recall").hits;
     assert!(
         hits.iter()
-            .any(|h| h.drawer.content().contains("ship SM-4")),
+            .any(|h| h.result.drawer.content().contains("ship SM-4")),
         "note must store a short curated fact retrievable via recall; got {hits:?}"
     );
 }
@@ -316,20 +366,24 @@ async fn recall_is_scoped_to_sm_palace() {
         .expect("remember in other palace");
 
     // SM recall must NOT see the other palace's marker.
-    let sm_hits = sm.recall("secret marker").await.expect("sm recall");
+    let sm_hits = sm.recall("secret marker").await.expect("sm recall").hits;
     assert!(
         sm_hits
             .iter()
-            .all(|h| !h.drawer.content().contains("OTHER_PALACE_SECRET")),
+            .all(|h| !h.result.drawer.content().contains("OTHER_PALACE_SECRET")),
         "SM recall must never surface another palace's content; got {sm_hits:?}"
     );
 
     // The other palace's recall must NOT see the SM marker.
-    let other_hits = other.recall("secret marker").await.expect("other recall");
+    let other_hits = other
+        .recall("secret marker")
+        .await
+        .expect("other recall")
+        .hits;
     assert!(
         other_hits
             .iter()
-            .all(|h| !h.drawer.content().contains("SM_PALACE_SECRET")),
+            .all(|h| !h.result.drawer.content().contains("SM_PALACE_SECRET")),
         "non-SM recall must never surface SM content; got {other_hits:?}"
     );
 }
@@ -364,10 +418,11 @@ async fn data_survives_fresh_construction() {
     let hits = reopened
         .recall("which SM ticket merged to main")
         .await
-        .expect("recall after restart");
+        .expect("recall after restart")
+        .hits;
     assert!(
         hits.iter()
-            .any(|h| h.drawer.content().contains("SM-3 merged to main")),
+            .any(|h| h.result.drawer.content().contains("SM-3 merged to main")),
         "remembered data must survive a fresh SmMemory construction; got {hits:?}"
     );
 }
@@ -524,10 +579,11 @@ async fn a_read_only_open_recalls_while_a_writer_holds_the_palace() {
     let hits = reader
         .recall("which marker did the daemon write")
         .await
-        .expect("recall from a held palace");
+        .expect("recall from a held palace")
+        .hits;
     assert!(
         hits.iter()
-            .any(|h| h.drawer.content().contains("HELD_PALACE_MARKER")),
+            .any(|h| h.result.drawer.content().contains("HELD_PALACE_MARKER")),
         "a read-only open of a held palace must recall its content"
     );
 
@@ -538,10 +594,11 @@ async fn a_read_only_open_recalls_while_a_writer_holds_the_palace() {
     let hits = reader
         .recall("which marker did the daemon write")
         .await
-        .expect("recall after a reopen of a held palace");
+        .expect("recall after a reopen of a held palace")
+        .hits;
     assert!(
         hits.iter()
-            .any(|h| h.drawer.content().contains("HELD_PALACE_MARKER")),
+            .any(|h| h.result.drawer.content().contains("HELD_PALACE_MARKER")),
         "a reopen of a held palace must recall its content"
     );
     std::fs::write(dir.path().join("release"), b"").expect("release the writer");
@@ -724,10 +781,11 @@ fn daemon_not_running_sm_serve_still_recalls() {
         .expect("runtime");
     let hits = runtime
         .block_on(serve.recall("which marker did the daemon write"))
-        .expect("recall with no daemon running");
+        .expect("recall with no daemon running")
+        .hits;
     assert!(
         hits.iter()
-            .any(|h| h.drawer.content().contains("DAEMON_9659_MARKER")),
+            .any(|h| h.result.drawer.content().contains("DAEMON_9659_MARKER")),
         "tm sm serve must recall the daemon's fact with no daemon running"
     );
 

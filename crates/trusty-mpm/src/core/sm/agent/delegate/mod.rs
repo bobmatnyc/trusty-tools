@@ -315,7 +315,7 @@ impl SessionManagerAgent {
                 }
             })?;
 
-        let recall = self.delegate_recall(runtime, message).await;
+        let recall = self.recall_block(runtime, message).await;
         // #9011: no harness docs fails the decision, naming `tm content install`.
         let system =
             decision_system_prompt().map_err(|e| DelegationError::Degraded(e.to_string()))?;
