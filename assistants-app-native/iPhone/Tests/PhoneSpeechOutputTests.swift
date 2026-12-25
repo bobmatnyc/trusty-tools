@@ -13,6 +13,9 @@ private final class NoGateway: URLProtocol, @unchecked Sendable {
 
 /// Accepts one made-up turn and streams the start of its reply; the test decides how the stream ends.
 private final class BrokenReplyGateway: URLProtocol, @unchecked Sendable {
+    static let firstText = "1 is first. 2 is sec"
+    /// The text received before the break.
+    static let text = OSAllocatedUnfairLock(initialState: firstText)
     private static let stream = OSAllocatedUnfairLock<BrokenReplyGateway?>(initialState: nil)
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -27,12 +30,13 @@ private final class BrokenReplyGateway: URLProtocol, @unchecked Sendable {
             client?.urlProtocolDidFinishLoading(self)
         } else if path.contains("/chat/stream/") {
             Self.stream.withLock { $0 = self }
+            let text = Self.text.withLock { $0 }
             answer("text/event-stream", """
             event: progress
             data: {"state":"reply_received"}
 
             event: chunk
-            data: {"text":"1 is first. 2 is sec"}
+            data: {"text":"\(text)"}
 
 
             """)
@@ -246,6 +250,62 @@ private final class BrokenReplyGateway: URLProtocol, @unchecked Sendable {
             sending.cancel()
             chat.disconnect()
         }
+    }
+
+    /// `PhoneVoice` keeps this private; true means that it does not listen.
+    private func isWaiting(_ chat: PhoneVoiceChat) -> Bool? {
+        Mirror(reflecting: chat.voice).descendant("waiting") as? Bool
+    }
+
+    /// A spoken question whose reply has streamed no full sentence yet.
+    private func makeChatWithAFragment(_ source: MadeUpSource, _ player: MadeUpPlayer) async -> (PhoneVoiceChat, ChatStore) {
+        let (chat, store) = makeChat(source, player, gateway: BrokenReplyGateway.self)
+        store.messages[key] = []
+        BrokenReplyGateway.text.withLock { $0 = "1 is fir" }
+        defer { BrokenReplyGateway.text.withLock { $0 = BrokenReplyGateway.firstText } }
+        chat.voice.onUtterance?("A question")
+        await until("the first text arrives") { store.messages[key]?.last?.text == "1 is fir" }
+        chat.progress(store: store, key: key) // The view calls this on each text change.
+        XCTAssertEqual(chat.reply.turn, "t1")
+        XCTAssertFalse(chat.speaking)
+        XCTAssertEqual(isWaiting(chat), true)
+        return (chat, store)
+    }
+
+    func testStopBeforeTheFirstSentenceSpeaksNothing() async {
+        let source = MadeUpSource([:]), player = MadeUpPlayer()
+        let (chat, store) = await makeChatWithAFragment(source, player)
+        await store.stop(key)
+        XCTAssertTrue(store.stopping.contains(key))
+        BrokenReplyGateway.breakOff()
+        await until("the turn ends") { !store.busy.contains(key) }
+        await settle()
+        XCTAssertFalse(chat.speaking)
+        XCTAssertEqual(source.requests, [])
+        await until("the microphone is live again") { isWaiting(chat) == false && !chat.speaking }
+        XCTAssertNil(chat.heldTurn)
+
+        store.messages[key] = [Message(id: "t2", fromUser: false, text: Self.text, replyTurnID: "t2")]
+        chat.read("t2", store: store, key: key)
+        await until("a later turn is spoken") { player.order == [1000, 2000, 3000] }
+        XCTAssertEqual(source.requests, Self.sentences)
+        await settle()
+        player.playAll()
+        await until("the later turn ends") { !chat.speaking }
+        chat.disconnect()
+    }
+
+    func testAReplyThatBreaksOffWithVoiceModeOffSpeaksNothing() async {
+        let source = MadeUpSource([:]), player = MadeUpPlayer()
+        let (chat, store) = await makeChatWithAFragment(source, player)
+        chat.voice.stop() // An audio interruption ends in this call.
+        BrokenReplyGateway.breakOff()
+        await until("the turn ends") { !store.busy.contains(key) }
+        await settle()
+        XCTAssertFalse(chat.speaking)
+        XCTAssertEqual(source.requests, [])
+        XCTAssertEqual(player.order, [])
+        chat.disconnect()
     }
 
     func testTheNextSentenceIsRequestedWhileEarlierAudioStillPlays() async throws {
