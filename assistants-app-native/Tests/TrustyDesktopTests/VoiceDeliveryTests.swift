@@ -59,6 +59,10 @@ private struct ThreadComposer: View {
 private final class TurnTransport: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var turnStatus = 200
     nonisolated(unsafe) static var turns = 0
+    nonisolated(unsafe) static var histories = 0
+    /// Keeps the reply stream open after its first words.
+    nonisolated(unsafe) static var holdStream = false
+    nonisolated(unsafe) static var streamHeld = false
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
@@ -73,12 +77,19 @@ private final class TurnTransport: URLProtocol, @unchecked Sendable {
             code = 200
             type = "text/event-stream"
             text = "event: chunk\ndata: {\"text\":\"Hello\"}\n\nevent: done\ndata: {}\n\n"
+        } else if path.hasSuffix("/chat/cancel/v") {
+            code = 200
+            text = #"{"turn_id":"v","state":"cancelling"}"#
+        } else if path.hasSuffix("/threads/t") {
+            Self.histories += 1
         }
+        let held = Self.holdStream && type == "text/event-stream"
+        if held { text = "event: chunk\ndata: {\"text\":\"Hello\"}\n\n" }
         let response = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: "HTTP/1.1",
                                        headerFields: ["Content-Type": type])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(text.utf8))
-        client?.urlProtocolDidFinishLoading(self)
+        if held { Self.streamHeld = true } else { client?.urlProtocolDidFinishLoading(self) }
     }
     override func stopLoading() {}
 }
@@ -307,6 +318,44 @@ private final class TurnTransport: URLProtocol, @unchecked Sendable {
         }
         XCTAssertEqual(TurnTransport.turns, 0)
         XCTAssertEqual(emptied.messages[one]?.count, 0)
+    }
+
+    /// Without the `closed` check, the history read on the invalidated session can end the test process.
+    func testALockAfterStopReadsNoHistoryAndKeepsTheDraft() async throws {
+        TurnTransport.turnStatus = 200
+        TurnTransport.histories = 0
+        TurnTransport.streamHeld = false
+        TurnTransport.holdStream = true
+        defer { TurnTransport.holdStream = false }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [TurnTransport.self]
+        let gate = SessionGate()
+        defer { gate.lock() }
+        gate.start(NativeSession(port: 1, signer: .init(), challenge: "stop", process: Process(),
+                                 input: Pipe().fileHandleForWriting, configuration: configuration), owner: "sample-key")
+        let store = try XCTUnwrap(gate.store)
+        store.messages[one] = []
+        store.drafts[one] = "Sent words"
+        let key = one
+        let sending = Task { await store.send(key) }
+        defer { sending.cancel() }
+        for _ in 0..<250 where !TurnTransport.streamHeld { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(TurnTransport.streamHeld, "the reply stream is open")
+        store.drafts[one] = "Next words"
+
+        await store.stop(one)
+        XCTAssertTrue(store.stopping.contains(one), "the server answered cancelling")
+        XCTAssertTrue(store.busy.contains(one), "the stream is still open")
+
+        gate.lock()
+        XCTAssertTrue(store.stopping.contains(one), "the lock comes before the stream ends")
+        for _ in 0..<250 where store.busy.contains(one) { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertFalse(store.busy.contains(one))
+        XCTAssertFalse(store.stopping.contains(one))
+        XCTAssertNil(store.phase[one])
+        XCTAssertEqual(TurnTransport.histories, 0)
+        XCTAssertFalse(store.errors[one, default: ""].contains("verify the final reply"), "no history read was tried")
+        XCTAssertEqual(gate.draftBox.drafts[one], "Next words")
     }
 
     private func pressMicrophone(_ mic: DesktopDictation, in window: NSWindow) {

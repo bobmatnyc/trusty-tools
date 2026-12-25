@@ -502,7 +502,8 @@ final class ChatStore {
             replyCutShort?(turn, messages[key]?.last(where: { $0.id == turn })?.text ?? "")
         }
         #endif
-        if stopping.contains(key), let turn = activeTurns[key] {
+        // #13703: a lock can end a stopped reply; its session takes no more requests.
+        if !closed, stopping.contains(key), let turn = activeTurns[key] {
             do {
                 let history = try await api.history(key)
                 messages[key] = history.turns.flatMap(\.messages)
