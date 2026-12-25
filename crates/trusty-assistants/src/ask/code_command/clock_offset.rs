@@ -4,9 +4,10 @@
 //! give a wrong time or name no day.
 //! What: [`answer`] takes a message only when the whole of it is one offset
 //! from one clock time; any other word leaves the message to the model. The
-//! answer is clock arithmetic: it names the day relative to the given time,
-//! and says that no daylight saving change is counted, since the message
-//! gives no date. A message naming a date or a zone is therefore not taken.
+//! answer is clock arithmetic: it names the day relative to the given time.
+//! The message gives no date, so an answer whose span touches the hours in
+//! which clocks change says that no such change is counted
+//! ([`meets_clock_change`]). A message naming a date or a zone is not taken.
 //!
 //! | Message | Answer |
 //! |---|---|
@@ -29,8 +30,13 @@ const HOUR: i64 = 60;
 const NOON: i64 = 12 * HOUR;
 const DAY: i64 = 24 * HOUR;
 
-/// What closes every answer: the message names no date and no zone.
-const CLOCK_ONLY: &str = "This counts clock time only, not a daylight saving change.";
+/// The hours in which clocks change, 01:00 to 03:00, both ends included.
+/// A zone that changes at another hour gets no [`CLOCK_ONLY`] sentence.
+const CHANGE_START: i64 = HOUR;
+const CHANGE_END: i64 = 3 * HOUR;
+
+/// What closes an answer whose span [`meets_clock_change`].
+const CLOCK_ONLY: &str = " This counts clock time only, not a daylight saving change.";
 
 /// `30 minutes`, `2 h` or `1 hour and 30 minutes`.
 const DURATION: &str = concat!(
@@ -127,12 +133,17 @@ pub(in crate::ask) fn answer(text: &str, pending: bool) -> Option<String> {
     let back = matches!(part("dir", "op")?, "before" | "earlier than" | "minus");
     let minutes = minutes_of(duration)?;
     let (start, style) = clock_of(at)?;
-    let (time, day) = shifted(start, style, if back { -minutes } else { minutes })?;
+    let offset = if back { -minutes } else { minutes };
+    let (time, day) = shifted(start, style, offset)?;
     let side = if back { "before" } else { "after" };
     // The time and the duration are repeated, so a misread request shows.
     let at = written(start, style);
+    // An open time can be meant in either half of the day.
+    let change = meets_clock_change(start, offset)
+        || (style == Style::Open && meets_clock_change((start + NOON) % DAY, offset));
+    let note = if change { CLOCK_ONLY } else { "" };
     Some(format!(
-        "{time} {day}. That is {duration} {side} {at}. {CLOCK_ONLY}"
+        "{time} {day}. That is {duration} {side} {at}.{note}"
     ))
 }
 
@@ -199,6 +210,19 @@ fn shifted(start: i64, style: Style, offset: i64) -> Option<(String, String)> {
         n => format!("{n} days later"),
     };
     Some((written(time, style), day))
+}
+
+/// Whether the span from `start` to `start + offset` touches 01:00 to 03:00
+/// on any day, by an end or by passing through.
+/// Test: `crate::ask::tests::clock_offset_tests::a_span_that_ends_in_the_change_hours_says_so`,
+/// `crate::ask::tests::clock_offset_tests::a_span_through_the_change_hours_says_so`,
+/// `crate::ask::tests::clock_offset_tests::a_span_outside_the_change_hours_says_nothing`.
+fn meets_clock_change(start: i64, offset: i64) -> bool {
+    let first = start.min(start + offset);
+    let last = start.max(start + offset);
+    // The day of the first 03:00 at or after `first`.
+    let day = -(CHANGE_END - first).div_euclid(DAY);
+    last >= day * DAY + CHANGE_START
 }
 
 /// `time`, in minutes since midnight, as `style` writes it.

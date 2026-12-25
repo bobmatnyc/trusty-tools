@@ -37,8 +37,7 @@ async fn before_midnight_is_answered_without_the_model() {
         let (answer, requests) = asked(question).await;
         assert_eq!(
             answer,
-            "23:40 on the previous day. That is 30 minutes before 00:10. \
-             This counts clock time only, not a daylight saving change."
+            "23:40 on the previous day. That is 30 minutes before 00:10."
         );
         assert_eq!(requests, 0);
     }
@@ -152,10 +151,56 @@ fn the_time_and_the_day_are_calculated() {
     ] {
         let got = answer(question, false).unwrap_or_default();
         assert!(got.starts_with(expected), "{question}: {got}");
-        assert!(got.contains("not a daylight saving change"), "{got}");
     }
     let got = answer("45 minutes after 11:30 p.m.", false).unwrap_or_default();
     assert!(got.contains("That is 45 minutes after 11:30 pm."), "{got}");
+}
+
+/// Whether the answer to `question` says that no clock change is counted.
+fn notes_clock_change(question: &str) -> bool {
+    let got = answer(question, false).unwrap_or_else(|| panic!("{question}: not taken"));
+    got.ends_with(" This counts clock time only, not a daylight saving change.")
+}
+
+#[test]
+fn a_span_that_ends_in_the_change_hours_says_so() {
+    for question in [
+        "2 hours after 23:30",
+        "2 hours before 03:30",
+        "30 minutes after 02:15",
+        // The first and the last minute.
+        "30 minutes after 00:30",
+        "30 minutes before 03:30",
+        // No am/pm: it can be 3:30 at night.
+        "1 hour before 3:30",
+    ] {
+        assert!(notes_clock_change(question), "{question}");
+    }
+}
+
+#[test]
+fn a_span_through_the_change_hours_says_so() {
+    for question in [
+        "6 hours after 23:00",
+        "4 hours before 04:30",
+        "24 hours after 12:00 pm",
+    ] {
+        assert!(notes_clock_change(question), "{question}");
+    }
+}
+
+#[test]
+fn a_span_outside_the_change_hours_says_nothing() {
+    for question in [
+        "30 minutes before 00:10",
+        "30 minutes after 23:50",
+        "29 minutes after 00:30",
+        "29 minutes before 03:30",
+        "30 minutes after 2:15 pm",
+        "20 hours after 03:30",
+    ] {
+        assert!(!notes_clock_change(question), "{question}");
+    }
 }
 
 #[test]
