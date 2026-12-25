@@ -20,7 +20,7 @@ use std::time::Duration;
 /// Wall time per vector-lane sub-step, summed over the searches one query ran.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct VectorSplit {
-    /// Waiting for the tombstone set and the graph read lock.
+    /// Waiting for a search slot (#10193), the tombstone set and the graph read lock.
     pub lock_wait: Duration,
     /// The usearch traversal (FFI), including page faults on an mmap view.
     pub traverse: Duration,

@@ -319,8 +319,8 @@ impl UsearchStore {
         })?;
         let size = index.size();
         if index.capacity() < size {
-            index
-                .reserve(size.max(1))
+            // #10193: keep the slot count.
+            super::hnsw_tuning::reserve_with_slots(index, size.max(1))
                 .map_err(|e| anyhow!("usearch reserve after in-memory rebuild failed: {e}"))?;
         }
         tracing::error!(

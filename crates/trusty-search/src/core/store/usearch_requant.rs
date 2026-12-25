@@ -281,8 +281,8 @@ pub(super) fn new_rebuild_index(
         multi: false,
     })
     .map_err(|e| anyhow!("usearch Index::new for rebuild at {label} failed: {e}"))?;
-    rebuilt
-        .reserve(n.max(1).min(hnsw_max_elements()))
+    // #10193: a rebuilt index replaces the live one, so it needs its slot count.
+    super::hnsw_tuning::reserve_with_slots(&rebuilt, n.max(1).min(hnsw_max_elements()))
         .map_err(|e| anyhow!("usearch reserve for rebuild at {label} failed: {e}"))?;
     Ok(rebuilt)
 }

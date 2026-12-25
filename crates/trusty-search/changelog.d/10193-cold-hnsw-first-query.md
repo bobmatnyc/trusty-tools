@@ -11,7 +11,9 @@ Fixed
   with `partial_reason`; chat context says it holds keyword matches only
   (`context_partial`, also when the context search fails); and the text
   output of `trusty-search query`, `typeahead` and the lane verbs prints a
-  `partial:` line. `query` and the lane verbs print no such line for an index
+  `partial:` line. One index runs at most 16 traversals at a time, abandoned
+  ones included; a query that gets no slot by the deadline answers the same
+  way. `query` and the lane verbs print no such line for an index
   whose vector lane is off by configuration when no query embed ran; a
   graph-stage (`kg`) query on a `skip_vector` index still embeds, so it can
   print `partial:` when the embed misses. Known gaps: `trusty-search monitor

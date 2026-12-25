@@ -97,6 +97,9 @@ impl VectorStore for UsearchStore {
         // #12108: lap each sub-step so a cold query says where its time went.
         let mut split = VectorSplit::default();
         let started = Instant::now();
+        // #10193: a usearch slot, taken before any lock and held to the end of
+        // the traversal even when the caller gives up.
+        let slot = Arc::clone(&self.search_slots).acquire_owned().await?;
         // #10303: read before the graph lock (lock order).
         let tombstoned = self.has_tombstones().await;
         // #10193: owned guards, so the traversal can run on the blocking pool.
@@ -121,6 +124,7 @@ impl VectorStore for UsearchStore {
         // leaves this closure running to the end of the traversal; it then
         // drops both read guards, so a queued writer waits at most that long.
         let (matches, traverse) = tokio::task::spawn_blocking(move || {
+            let _slot = slot; // #10193: freed on return, error or panic.
             let traverse_at = Instant::now();
             let matches = match &live_keys {
                 Some(key_to_id) => index.filtered_search(&query[..], count, |key: usearch::Key| {
@@ -202,6 +206,8 @@ impl VectorStore for UsearchStore {
         // #12108: the same split as `search`; the key map is read once, so
         // its lock wait counts as graph lock wait.
         let started = Instant::now();
+        // #10193: the same slot rule as `search`; both share the one limit.
+        let slot = Arc::clone(&self.search_slots).acquire_owned().await?;
         // #10193: owned guards and owned filter data, so the traversal and the
         // key mapping run on the blocking pool; see `search` for what happens
         // to the guards when the caller gives up.
@@ -216,6 +222,7 @@ impl VectorStore for UsearchStore {
         let path_prefix = path_prefix.map(str::to_owned);
         let repos = repos.to_vec();
         let (hits, traverse, map) = tokio::task::spawn_blocking(move || -> Result<_> {
+            let _slot = slot; // #10193: freed on return, error or panic.
             let traverse_at = Instant::now();
             // `key_to_id` resolves to chunk ids, not bare file paths — use
             // `matches_chunk_id` (see `path_match` module docs for why the
@@ -557,8 +564,8 @@ impl VectorStore for UsearchStore {
             if new_cap > max_elem {
                 new_cap = max_elem;
             }
-            index
-                .reserve(new_cap)
+            // #10193: keep the slot count.
+            super::hnsw_tuning::reserve_with_slots(&index, new_cap)
                 .map_err(|e| anyhow!("usearch reserve grow failed: {e}"))?;
         }
         for &key in &existing {
