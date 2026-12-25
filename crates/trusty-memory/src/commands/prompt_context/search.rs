@@ -18,6 +18,10 @@ pub(super) const NO_ANSWER: &str = "Memory search did not answer this turn.";
 /// others; a pasted log can hold thousands.
 const MOST_SENT: usize = 200;
 
+/// Most bytes of the daemon's note the hook prints, a quarter of the
+/// injection's limit. The note on eight names of the longest kind fits.
+const NOTE_BYTES: usize = super::INJECTION_BYTE_CAP / 4;
+
 /// The outcome of the hook's memory search.
 #[derive(Debug, Default)]
 pub(super) struct MemorySearch {
@@ -110,12 +114,15 @@ pub(super) struct HeldBack {
 
 /// The line about the search, or `None` when there is nothing to say.
 ///
-/// Test: `the_line_counts_what_the_filters_held_back`.
+/// What: a note above [`NOTE_BYTES`] is cut with `…`, so that no daemon can
+/// leave the memories without room (#14232).
+/// Test: `the_line_counts_what_the_filters_held_back`,
+/// `a_very_long_note_never_empties_the_block`.
 pub(super) fn search_line(search: &MemorySearch, held: HeldBack) -> Option<String> {
     if search.unanswered {
         return Some(NO_ANSWER.to_string());
     }
-    let mut parts: Vec<String> = search.note.iter().cloned().collect();
+    let mut parts: Vec<String> = search.note.iter().map(|note| short_note(note)).collect();
     if held.by_filter > 0 {
         let n = held.by_filter;
         parts.push(format!(
@@ -129,6 +136,15 @@ pub(super) fn search_line(search: &MemorySearch, held: HeldBack) -> Option<Strin
         ));
     }
     (!parts.is_empty()).then(|| parts.join(" "))
+}
+
+/// `note`, at most [`NOTE_BYTES`] long.
+fn short_note(note: &str) -> String {
+    if note.len() <= NOTE_BYTES {
+        return note.to_string();
+    }
+    let room = NOTE_BYTES - '\u{2026}'.len_utf8();
+    format!("{}\u{2026}", &note[..note.floor_char_boundary(room)])
 }
 
 /// Put `line` above `body`.

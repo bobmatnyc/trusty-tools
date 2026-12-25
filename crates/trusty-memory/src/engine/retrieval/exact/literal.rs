@@ -35,6 +35,23 @@ pub(super) enum LiteralKind {
     Name(NameKind),
 }
 
+/// Longest name that is looked up, in bytes. A pasted key or a line of
+/// minified code is longer; it is named as skipped (#14232).
+pub(super) const MAX_NAME_BYTES: usize = 128;
+
+/// Bytes of a skipped text that the answer names it by.
+const SHORT_BYTES: usize = 40;
+
+/// `text` as the answer names it when it was not looked up: cut with `…` when
+/// it is longer than [`SHORT_BYTES`] and too long to look up.
+/// Test: `a_very_long_token_is_skipped_and_named_in_short`.
+pub(super) fn named_in_short(text: &str) -> String {
+    if text.len() <= MAX_NAME_BYTES {
+        return text.to_string();
+    }
+    format!("{}\u{2026}", &text[..text.floor_char_boundary(SHORT_BYTES)])
+}
+
 /// One literal of a question.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Literal {

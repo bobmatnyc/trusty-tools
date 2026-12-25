@@ -6,7 +6,7 @@
 //! recall design; [`Question::with_supplied`] takes the literals from a caller.
 //! Test: `a_question_yields_its_literals_in_order`.
 
-use super::literal::{Literal, classify_name, is_plain_number};
+use super::literal::{Literal, MAX_NAME_BYTES, classify_name, is_plain_number, named_in_short};
 use super::number::{NumberForm, is_tracker_word, number_form};
 
 /// Most literals one question may look up.
@@ -31,7 +31,8 @@ const TRIM: &[char] = &[
 pub(super) struct Question {
     /// At most [`MAX_LITERALS`], in question order, without duplicates.
     pub(super) literals: Vec<Literal>,
-    /// Literals past the limit, and supplied ones that name nothing.
+    /// Literals past the limit, names too long to look up (cut short here),
+    /// and supplied entries that name nothing.
     pub(super) skipped: Vec<String>,
     /// Whether nothing but literals and filler words was asked.
     pub(super) literal_only: bool,
@@ -47,8 +48,8 @@ impl Question {
     /// Read the literals of `question`, all of them, then keep the first eight.
     /// Test: `a_question_yields_its_literals_in_order`.
     pub(super) fn parse(question: &str) -> Self {
-        let (literals, literal_only) = read(question);
-        Self::limited(literals, Vec::new(), literal_only)
+        let found = read(question);
+        Self::limited(found.literals, &found.too_long, found.literal_only)
     }
 
     /// Look up `supplied` instead of the question's own literals.
@@ -65,26 +66,27 @@ impl Question {
         let mut literals: Vec<Literal> = Vec::new();
         let mut unusable = Vec::new();
         for entry in supplied {
-            let (mut own, _) = read(entry);
+            let mut own = read(entry);
             if own.is_empty() {
-                (own, _) = read(&format!("`{}`", entry.trim()));
+                own = read(&format!("`{}`", entry.trim()));
             }
             if own.is_empty() {
                 unusable.push(entry.clone());
             }
+            unusable.extend(own.too_long);
             // #14232: an entry can hold more than one literal.
-            for literal in own {
+            for literal in own.literals {
                 push_new(&mut literals, literal);
             }
         }
-        let (_, literal_only) = read(question);
-        Self::limited(literals, unusable, literal_only)
+        let literal_only = read(question).literal_only;
+        Self::limited(literals, &unusable, literal_only)
     }
 
-    fn limited(mut literals: Vec<Literal>, unusable: Vec<String>, literal_only: bool) -> Self {
+    fn limited(mut literals: Vec<Literal>, unusable: &[String], literal_only: bool) -> Self {
         let over = literals.split_off(literals.len().min(MAX_LITERALS));
         let mut skipped: Vec<String> = over.into_iter().map(|l| l.shown).collect();
-        skipped.extend(unusable);
+        skipped.extend(unusable.iter().map(|text| named_in_short(text)));
         Self {
             literal_only: literal_only && !literals.is_empty(),
             literals,
@@ -95,9 +97,14 @@ impl Question {
 
 /// Every literal of `question` as the answer names it, without the limit.
 ///
-/// Test: `a_question_yields_its_literals_in_order`.
+/// What: a name too long to look up comes last and whole, so the recall it is
+/// supplied to can tell that it is too long, and names it as skipped.
+/// Test: `a_question_yields_its_literals_in_order`,
+/// `a_very_long_token_is_skipped_and_named_in_short`.
 pub(super) fn literal_texts(question: &str) -> Vec<String> {
-    read(question).0.into_iter().map(|l| l.shown).collect()
+    let found = read(question);
+    let shown = found.literals.into_iter().map(|l| l.shown);
+    shown.chain(found.too_long).collect()
 }
 
 fn push_new(literals: &mut Vec<Literal>, literal: Literal) {
@@ -106,20 +113,40 @@ fn push_new(literals: &mut Vec<Literal>, literal: Literal) {
     }
 }
 
+/// What one text holds, without the limit of eight.
+struct Found {
+    literals: Vec<Literal>,
+    /// Names longer than [`MAX_NAME_BYTES`], whole.
+    too_long: Vec<String>,
+    /// Whether the text holds nothing else but filler words.
+    literal_only: bool,
+}
+
+impl Found {
+    fn is_empty(&self) -> bool {
+        self.literals.is_empty() && self.too_long.is_empty()
+    }
+}
+
 /// All literals of `question`, and whether it holds nothing else.
-fn read(question: &str) -> (Vec<Literal>, bool) {
+fn read(question: &str) -> Found {
     let (mut found, rest) = take_issue_numbers(question);
     let tokens: Vec<(usize, Token<'_>)> = words(&rest)
         .map(|(at, raw)| (at, trim_token(raw)))
         .filter(|(_, t)| !t.text.is_empty())
         .collect();
     let alone = found.is_empty() && tokens.len() == 1;
-    let mut numbers = Vec::new();
+    let (mut numbers, mut too_long) = (Vec::new(), Vec::new());
     let mut other = false;
     let mut previous = "";
     for (at, token) in &tokens {
         if let Some(kind) = classify_name(token.text, token.quoted, alone) {
-            found.push((*at, Literal::name(token.text, kind)));
+            // #14232: one pasted token must not fill the answer's note.
+            if token.text.len() > MAX_NAME_BYTES {
+                too_long.push(token.text.to_string());
+            } else {
+                found.push((*at, Literal::name(token.text, kind)));
+            }
         } else if is_plain_number(token.text) {
             numbers.push((*at, Literal::number(token.text)));
         } else if !is_filler(token.text, previous) {
@@ -137,7 +164,11 @@ fn read(question: &str) -> (Vec<Literal>, bool) {
     for (_, literal) in found {
         push_new(&mut literals, literal);
     }
-    (literals, literal_only)
+    Found {
+        literals,
+        too_long,
+        literal_only,
+    }
 }
 
 fn is_filler(token: &str, previous: &str) -> bool {
