@@ -433,7 +433,8 @@ fn a_staged_row_keeps_its_surface_and_cost_unknown_marker() {
     let root = tempfile::tempdir().expect("temp root");
     let compiled = root
         .path()
-        .join("project/.trusty-mpm/sessions/m1/INSTRUCTIONS-COMPILED.md");
+        .join("project/.trusty-mpm")
+        .join("sessions/m1/INSTRUCTIONS-COMPILED.md");
     let ledger = root.path().join("ledger.jsonl");
     stage_row(root.path(), &compiled, &staged_row("m1"));
     let path = pending_row_path_in(root.path(), &compiled);
