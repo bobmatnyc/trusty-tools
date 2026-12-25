@@ -242,6 +242,20 @@ describe('day separators', () => {
     expect(rows[1].querySelector('[data-testid="turn-origin"]')).toBeNull();
   });
 
+  // #12800: a check's result names the check; a failure reads as one; neither ever proposes a plan.
+  test('a routine check shows its name and result, a failed one says so, and neither gives a card', async () => {
+    const run = (failed, answer) => ({ at: '2026-11-20T10:00:00Z', question: 'Routine check "New post"', answer, origin: 'scheduled', plan: 'c1', check: { title: 'New post', failed } });
+    const turns = [run(false, scheduleAnswer(DAILY_BLOCK, '2 new messages')), run(true, 'This check failed: no answer in 30 s.')];
+    const fake = await open({ turns: ({ id }) => [200, turnsBody(id, { turns })] });
+    expect(texts('turn-check')).toEqual(['Routine check · New post', 'Routine check failed · New post']);
+    expect(all('turn-check').map((el) => el.classList.contains('failed'))).toEqual([false, true]);
+    expect(texts('turn-answer')).toEqual(['2 new messages', 'This check failed: no answer in 30 s.']);
+    expect(all('turn-question')).toHaveLength(0);
+    expect(all('turn-origin')).toHaveLength(0);
+    expect(all('schedule-card')).toHaveLength(0);
+    expect(fake.calls.filter((c) => c.route.startsWith('plan'))).toHaveLength(0);
+  });
+
   test('an answered ask joins today\'s group without a second separator', async () => {
     await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [{ at: new Date().toISOString(), question: 'q', answer: 'a' }] })] });
     type('later');
