@@ -216,6 +216,30 @@ class KillTest(NodeCase):
     def gone(self, pid):
         self.assertTrue(wait_until(lambda: not pid_alive(pid)), f"pid {pid} still lives")
 
+    def test_start_returns_when_its_agent_ends_before_a_session(self):
+        """A killed agent, or a stop from another shell, makes no session: `start` waited for one until `--wait-s`."""
+        for how in ("SIGKILL", "tc-run stop"):
+            with self.subTest(how=how):
+                shutil.rmtree(self.runs, True)
+                self.new_node()
+                (self.evo / "hold").write_text("before git init")
+                start = subprocess.Popen([str(TC_RUN), *self.start_args("--wait-s", "60")], stdout=subprocess.PIPE,
+                                         stderr=subprocess.PIPE, text=True)
+                self.assertTrue(wait_until((self.evo / "held").exists))
+                (self.rd,) = [RunDir(p) for p in self.runs.iterdir()]
+                run_id, pid = self.rd.path.name, self.rd.load()["agent_pid"]
+                if how == "SIGKILL":
+                    os.kill(pid, signal.SIGKILL)
+                else:
+                    self.assertEqual(self.verb("stop", run_id)[0], 0)
+                out, err = start.communicate(timeout=WAIT_S)
+                self.assertEqual((start.returncode, out.strip()), (1, run_id), err)
+                self.assertIn("start failed: ", err)
+                self.assertNotIn("no session after", err)
+                (self.evo / "go").touch()
+                self.assertEqual(self.verb("teardown", run_id)[0], 0)
+                self.assert_nothing_left()
+
     def test_a_signal_to_the_agent_ends_the_run(self):
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             with self.subTest(sig=sig.name):

@@ -280,19 +280,20 @@ def cmd_start(args: argparse.Namespace) -> int:
         print(f"tc-run: start refused: {refused}", file=sys.stderr)
         return 1
     with open(rd.agent_log, "ab") as log:
-        subprocess.Popen([sys.executable, "-I", str(TC_RUN), "_agent", str(rd.path)],
-                         stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
-                         close_fds=True)
+        agent = subprocess.Popen([sys.executable, "-I", str(TC_RUN), "_agent", str(rd.path)],
+                                 stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
+                                 close_fds=True)
     deadline = time.monotonic() + args.wait_s
     while time.monotonic() < deadline:
         time.sleep(0.2)
+        ended = agent.poll() is not None        # #14192: read before run.json, which then has its last word
         cur = rd.load()
         if cur.get("session_id"):
             print(run_id)
             return 0
-        if cur.get("node_status") == "failed":
+        if ended or cur.get("node_status") == "failed":
             print(run_id)
-            print(f"tc-run: start failed: {cur.get('node_error')}", file=sys.stderr)
+            print(f"tc-run: start failed: {cur.get('node_error') or 'the agent ended; see agent.log'}", file=sys.stderr)
             return 1
     print(run_id)
     print(f"tc-run: no session after {args.wait_s:.0f}s; see {rd.agent_log}", file=sys.stderr)
