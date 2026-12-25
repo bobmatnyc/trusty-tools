@@ -409,7 +409,8 @@ fn unescape(raw: &str) -> Parsed<String> {
 const MAX_REFERENCE_DIGITS: usize = 8;
 
 /// The character `&{entity};` stands for.
-/// Test: `super::tests::agent_env_tests::a_file_that_cannot_be_carried_over_stops_the_install`.
+/// Test: `super::tests::agent_env_tests::a_file_that_cannot_be_carried_over_stops_the_install`,
+/// `super::tests::agent_env_tests::a_reference_with_too_many_digits_stops_the_install`.
 fn entity_char(entity: &str) -> Option<char> {
     match entity {
         "lt" => return Some('<'),

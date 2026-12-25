@@ -242,18 +242,6 @@ fn a_file_that_cannot_be_carried_over_stops_the_install() {
             "comment in a key",
             plist(&var("SEC<!-- c -->RET", "hunter2")).into(),
         ),
-        (
-            "nine hex digits",
-            value("<string>&#x000000041;</string>").into(),
-        ),
-        (
-            "nine decimal digits",
-            value("<string>&#000000065;</string>").into(),
-        ),
-        (
-            "long reference in a key",
-            plist(&var("&#x000000041;", "x")).into(),
-        ),
         ("upper-case X", value("<string>&#X41;</string>").into()),
         ("surrogate", value("<string>&#xD800;</string>").into()),
         (
@@ -295,6 +283,17 @@ fn a_file_that_cannot_be_carried_over_stops_the_install() {
         for unit in BOTH {
             assert_refused(case, unit, body);
         }
+    }
+}
+
+/// macOS reads at most eight digits in a character reference.
+#[test]
+fn a_reference_with_too_many_digits_stops_the_install() {
+    for reference in ["&#x000000041;", "&#000000065;"] {
+        let in_value = plist(&var("SECRET", reference));
+        assert_refused(reference, Unit::Plan, in_value.as_bytes());
+        let in_key = plist(&var(reference, "hunter2"));
+        assert_refused(reference, Unit::Runner, in_key.as_bytes());
     }
 }
 
