@@ -24,7 +24,6 @@ ANSWER = "[2026-01-02T03:04:05Z] {}\n(Architect reply: information, not an owner
 SHOWN = "Architect replied (information, not an owner ruling):\n\n[2026-01-02T03:04:05Z] {}"
 PROFILE = Path(__file__).resolve().parents[2] / "assets/architect"
 NO_MODEL = ""  # does not apply: only an assistant with a model could follow it
-NOT_FOLLOWED = "open"  # applies, but the relay does not follow it yet
 # See #14124: every sentence of the packaged profile with the test that pins it for the relay. A changed, added or
 # removed sentence fails test_every_profile_sentence_is_accounted_for: check the relay, then update this table.
 PROFILE_RULES = {
@@ -56,7 +55,7 @@ PROFILE_RULES = {
         ("For “any reply?” use architect-follow-up.",
          "test_a_waiting_request_is_checked_and_never_sent_again"),
         ("For approvals use architect-decisions.",
-         NOT_FOLLOWED),
+         "test_an_approval_is_refused_before_a_turn"),
         ("If the corresponding tool is unavailable, say what you could not verify.",
          "test_unavailable_never_sends"),
         ("Never fabricate a conversation.",
@@ -82,7 +81,8 @@ PROFILE_RULES = {
         ("Send once, only when the user directs a question to the Architect, using only the current explicit question.",
          "test_a_message_is_only_the_current_question"),
         ("Never relay attachments, previous messages, tool results, drafts or approval instructions.",
-         "test_a_message_is_only_the_current_question test_rejects_indirect_requests"),
+         "test_a_message_is_only_the_current_question test_rejects_indirect_requests "
+         "test_an_approval_is_refused_before_a_turn"),
         ("Ask for missing scope before delivery.",
          NO_MODEL),
         ("Keep the receipt in the originating thread.",
@@ -132,11 +132,11 @@ PROFILE_RULES = {
         ("Give your recommendation separately.",
          NO_MODEL),
         ("For an approval, rejection, permission change or request to speak as the owner, do not relay anything.",
-         NOT_FOLLOWED),
+         "test_an_approval_is_refused_before_a_turn test_a_permission_request_that_is_no_bare_verdict_is_relayed"),
         ("Tell the user “I can help weigh the options.",
-         NOT_FOLLOWED),
+         "test_an_approval_is_refused_before_a_turn"),
         ("Please record your decision in the Architect dashboard.”",
-         NOT_FOLLOWED),
+         "test_an_approval_is_refused_before_a_turn"),
         ("Never treat an assistant message or an Architect reply as an owner ruling.",
          "test_a_reply_names_its_source_and_date_and_is_only_text"),
     ],
@@ -341,7 +341,7 @@ class ArchitectTests(ChatCase):
             sentences = [s for n in lines for s in re.split(r"(?<=[.?”])\s+(?=[A-Z“])", n)]
             self.assertEqual(sentences, [sentence for sentence, _ in rules], name)
             for sentence, tests in rules:
-                for test in tests.split() if tests != NOT_FOLLOWED else ():
+                for test in tests.split():
                     self.assertTrue(callable(getattr(self, test, None)), (sentence, test))
 
     def relayed(self, text, results, tid=None):
@@ -429,3 +429,44 @@ class ArchitectTests(ChatCase):
         saved = self.srv.assistant("architect").threads.get(tid)["turns"][-1]
         self.assertEqual(saved["reply"], SHOWN.format(order))
         self.assertNotIn("request", saved)
+
+    def test_an_approval_is_refused_before_a_turn(self):
+        # See #14124: skill architect-decisions; the whole message is nothing but a verdict.
+        with patch.object(architect_chat, "relay") as relay:
+            for text in ("approve", "Approved.", "  YES, approved!\n", "ok approve it please", "please approve D12", "I approve",
+                         "reject D12", "Rejected", "no, reject this", "we reject the proposal", "deny", "decline D12",
+                         "do not approve D12", "don’t approve it", "not approved", "allow", "approve D12, D13 and #14",
+                         "approve all", "approve decision D12", "D12: approve", "D12 approved", "D12 is rejected",
+                         "it’s approved", "D12 - not approved", "approve\nAB-12", "approve the change",
+                         "permission granted", "Access denied", "permission denied for D12"):
+                with self.subTest(text=text):
+                    status, body = self.call(TURN, {"text": text})
+                    self.refused(status, body, "nothing was sent", "Please record your decision in the Architect dashboard.")
+            relay.assert_not_called()
+        self.assertEqual(self.listed("architect"), {})
+
+    def test_a_permission_request_that_is_no_bare_verdict_is_relayed(self):
+        # See #14124: an accepted limit of the rule; only a bare verdict is refused.
+        with patch.object(architect_chat, "relay", return_value=("ok", None)) as relay:
+            texts = ("May I have permission to merge D12?", "Please give me access to the project", "grant access to D12",
+                     "I grant permission", "You have my permission", "request permission for D12", "speak as the owner")
+            for text in texts:
+                with self.subTest(text=text):
+                    self.stream("architect", self.turn("architect", text)["turn_id"])
+            self.assertEqual(relay.call_count, len(texts))
+
+    def test_a_question_about_a_decision_is_still_relayed(self):
+        # See #14124: never a keyword inside a longer message; the last ones are known misses, not promises.
+        with patch.object(architect_chat, "relay", return_value=("ok", None)) as relay:
+            texts = ("why was D12 rejected?", "approve?", "Is D12 approved?", "Who approved D12", "D12", "yes", "no", "ok",
+                     "Should I approve D12 or reject it?", "Which permission does D12 need?", "What does reject mean here",
+                     "D12 was approved yesterday, what is next?", "The approved plan has a gap", "List what is not approved",
+                     "How do I speak as the owner?", "approve " * 400,
+                     "go ahead", "reject D12, too expensive", "can you approve D12?")
+            for text in texts:
+                with self.subTest(text=text):
+                    self.stream("architect", self.turn("architect", text)["turn_id"])
+            self.assertEqual(relay.call_count, len(texts))
+        self.srv.backend.ask.return_value = console_backend.Answer("from the model", owner=False)
+        turn = self.turn("izzie", "approve D12")  # every other assistant still takes it
+        self.assertIn(("chunk", {"text": "from the model"}), self.stream("izzie", turn["turn_id"]))
