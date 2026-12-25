@@ -61,15 +61,15 @@ class ConcurrentRunsTest(unittest.TestCase):
         self.runs.mkdir()
         bin_dir = self.tmp / "bin"
         bin_dir.mkdir()
-        (bin_dir / "ssh").write_text(f'#!/bin/sh\nexec "{sys.executable}" -I "{FAKE_SSH}" "$@"\n')
         self.docker_log = self.tmp / "docker.log"
         (bin_dir / "docker").write_text(f'#!/bin/sh\necho "$@" >> "{self.docker_log}"\nexit 97\n')
-        for f in bin_dir.iterdir():
-            f.chmod(0o755)
+        (bin_dir / "docker").chmod(0o755)
+        (bin_dir / "ssh").symlink_to(HERE / "fake_bin" / "ssh")
         self.evo = self.tmp / "evo.json"
         self.ssh_log = self.tmp / "ssh.log"
         env = mock.patch.dict(os.environ, {
             "PATH": f"{bin_dir}:{os.environ['PATH']}", "TC_RUNS_DIR": str(self.runs), "FAKE_SSH_MODE": "evo",
+            "FAKE_PYTHON": sys.executable, "FAKE_SSH_PROGRAM": str(FAKE_SSH),
             "FAKE_NODE_STATE": str(self.evo), "FAKE_SSH_LOG": str(self.ssh_log), "FAKE_NODE_HOME": NODE_HOME})
         env.start()
         self.addCleanup(env.stop)

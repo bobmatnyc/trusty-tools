@@ -205,7 +205,7 @@ class LiveFilesTest(unittest.TestCase):
                           ("python:3.12-slim", "not python:3.12[.N]-slim pinned by a sha256 digest")):
             with self.subTest(base=base):
                 (tmp / "Dockerfile").write_text(f"FROM {base}\n")
-                proc = subprocess.run([str(tmp / "build.sh")], capture_output=True, text=True, timeout=30)
+                proc = subprocess.run(["bash", str(tmp / "build.sh")], capture_output=True, text=True, timeout=30)
                 self.assertEqual(proc.returncode, 2, proc.stderr)
                 self.assertIn(why, proc.stderr)
 

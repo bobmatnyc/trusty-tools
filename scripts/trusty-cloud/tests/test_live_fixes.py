@@ -215,18 +215,10 @@ class ContainerDeadlineTests(unittest.TestCase):
 
     def start_sh(self, env, *args):
         tmp = tmpdir(self, "tcs")
-        ok = tmp / "landlock-ok"
-        ok.write_text("#!/bin/sh\nexit 0\n")
-        stand = tmp / "timeout"
-        stand.write_text('#!/bin/sh\necho "timeout $*"\n')
-        tcode = tmp / "tcode"
-        tcode.write_text('#!/bin/sh\necho "tcode $*"\n')
-        for f in (ok, stand, tcode):
-            f.chmod(0o755)
         script = tmp / "start.sh"
-        script.write_text(START_SH.read_text().replace("/opt/trusty-cloud/landlock-check", str(ok)))
+        script.write_text(START_SH.read_text().replace("/opt/trusty-cloud/landlock-check", "/usr/bin/true"))
         return subprocess.run(["/bin/sh", str(script), *args], capture_output=True, text=True, timeout=30,
-                              env={"PATH": f"{tmp}:/usr/bin:/bin", **env})
+                              env={"PATH": f"{HERE / 'fake_start_bin'}:/usr/bin:/bin", **env})
 
     def test_start_sh_runs_tcode_under_timeout_with_the_driver_values(self):
         proc = self.start_sh({"TC_DEADLINE_S": "1795", "TC_KILL_GRACE_S": "10"})
@@ -257,12 +249,11 @@ class UnreachableEvoTests(unittest.TestCase):
         self.runs.mkdir()
         bin_dir = self.tmp / "bin"
         bin_dir.mkdir()
-        ssh = bin_dir / "ssh"
-        ssh.write_text(f'#!/bin/sh\nexec "{sys.executable}" -I "{FAKE_SSH}" "$@"\n')
-        ssh.chmod(0o755)
+        (bin_dir / "ssh").symlink_to(HERE / "fake_bin" / "ssh")
         self.evo = self.tmp / "evo.json"
         self.ssh_log = self.tmp / "ssh.log"
         self.env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "TC_RUNS_DIR": str(self.runs),
+                    "FAKE_PYTHON": sys.executable, "FAKE_SSH_PROGRAM": str(FAKE_SSH),
                     "FAKE_NODE_STATE": str(self.evo), "FAKE_SSH_LOG": str(self.ssh_log)}
         patch_env = mock.patch.dict(os.environ, self.env)
         patch_env.start()

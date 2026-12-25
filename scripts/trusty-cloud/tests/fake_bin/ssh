@@ -1,0 +1,4 @@
+#!/bin/sh
+# #14192: the tests' `ssh`: runs $FAKE_SSH_PROGRAM. One committed file, not one written per test: macOS scans every
+# new program file before its first run, and that scan can stall for minutes (185 s on 2026-12-25).
+exec "$FAKE_PYTHON" -I "$FAKE_SSH_PROGRAM" "$@"

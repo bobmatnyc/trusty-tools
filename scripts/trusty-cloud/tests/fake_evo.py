@@ -2,7 +2,7 @@
 
 Why: a stop must leave nothing behind whatever moment it comes at, so the fake must be able to leave something.
 What: `$FAKE_EVO` is a directory. `state.json` lists the containers (with the pid of their process) and the node
-directories; `pids` gets a line per process, `steps` a line per command. A `docker run` lives until its process
+directories; `pids` gets a line (pid, time) per process, `steps` a line per command. A `docker run` lives until its process
 ends or `rm -f` kills it; killing the ssh alone does not end it, as on a real node. `hold` ("before <text>" or
 "after <text>") blocks the first command that holds the text there, after making `held`, until `go` exists. With `late`, the coding
 container first shows up after the next listing. With `stuck`, `rm -f` removes nothing.
@@ -38,7 +38,7 @@ def node():
 
 def note_pid(pid):
     with open(ROOT / "pids", "a") as pids:
-        pids.write(f"{pid}\n")
+        pids.write(f"{pid} {time.time()}\n")
 
 
 def hold(text, side):
@@ -53,12 +53,13 @@ def run_container(words):
     name = words[words.index("--name") + 1]
     forwarder = name.endswith("-fwd")
     argv = [sys.executable, "-c", FORWARDER] if forwarder else json.loads(os.environ["FAKE_EVO_SERVE"])
-    # Docker's daemon knows a container before it runs, so a SIGTERM to this ssh waits until the container is listed.
+    # Docker's daemon knows a container before it runs: no command sees a running one that is not listed (the lock),
+    # and a SIGTERM to this ssh waits until it is.
     ended = []
     signal.signal(signal.SIGTERM, lambda *_: ended.append(1))
-    child = subprocess.Popen(argv, start_new_session=True)
-    note_pid(child.pid)
     with node() as state:
+        child = subprocess.Popen(argv, start_new_session=True)
+        note_pid(child.pid)
         state["late" if (ROOT / "late").exists() and not forwarder else "containers"][name] = child.pid
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
     if ended:

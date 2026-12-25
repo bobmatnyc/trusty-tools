@@ -9,10 +9,12 @@ Test: this file.
 # #14192: stop paths.
 
 import contextlib
+import fcntl
 import io
 import json
 import os
 import re
+import select
 import shutil
 import signal
 import subprocess
@@ -50,22 +52,31 @@ def wait_until(predicate, limit=WAIT_S):
     return bool(predicate())
 
 
+def same_process(pid, seen):
+    """Whether `pid` is alive and still the process noted at `seen` (epoch): a Mac reuses a pid after some minutes."""
+    if not pid_alive(pid):
+        return False
+    age = subprocess.run(["ps", "-o", "etime=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    days, _, clock = age.rpartition("-")
+    seconds = sum(int(part) * 60 ** n for n, part in enumerate(reversed(clock.split(":")))) if clock else 0
+    return bool(age) and time.time() - int(days or 0) * 86400 - seconds < seen + 3
+
+
 class NodeCase(unittest.TestCase):
     """A run over the fake node."""
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="tcp", dir="/tmp"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.repo, self.runs, bin_dir = self.tmp / "repo", self.tmp / "runs", self.tmp / "bin"
+        self.repo, self.runs = self.tmp / "repo", self.tmp / "runs"
         self.repo.mkdir()
-        bin_dir.mkdir()
         git("init", "-q", cwd=self.repo)
         git("-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "base",
             "--allow-empty", cwd=self.repo)
-        (bin_dir / "ssh").write_text(f'#!/bin/sh\nexec "{sys.executable}" -I "{HERE / "fake_evo.py"}" "$@"\n')
-        (bin_dir / "ssh").chmod(0o755)
         (self.tmp / "signer.jsonl").write_text(json.dumps({"event": "start", "upstream_fake": True}) + "\n")
-        env = mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}", "TC_RUNS_DIR": str(self.runs)})
+        env = mock.patch.dict(os.environ, {
+            "PATH": f"{HERE / 'fake_bin'}:{os.environ['PATH']}", "TC_RUNS_DIR": str(self.runs),
+            "FAKE_PYTHON": sys.executable, "FAKE_SSH_PROGRAM": str(HERE / "fake_evo.py")})
         env.start()
         self.addCleanup(env.stop)
         self.new_node()
@@ -85,7 +96,8 @@ class NodeCase(unittest.TestCase):
 
     def pids(self, evo=None):
         path = (evo or self.evo) / "pids"
-        return [p for p in map(int, path.read_text().split()) if pid_alive(p)] if path.exists() else []
+        rows = [row.split() for row in path.read_text().splitlines()] if path.exists() else []
+        return [int(pid) for pid, seen in rows if same_process(int(pid), float(seen))]
 
     def start_args(self, *extra):
         return ["start", "--node", "evo", "--image", "img:1", "--repo", str(self.repo), "--sha", "HEAD", "--task", "t",
@@ -210,8 +222,9 @@ class KillTest(NodeCase):
         proc = subprocess.run([str(TC_RUN), *self.start_args(*extra)], capture_output=True, text=True, timeout=WAIT_S)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.rd = RunDir(self.runs / proc.stdout.strip())
-        self.state = self.rd.load()
-        self.addCleanup(lambda: pid_alive(self.state["agent_pid"]) and os.kill(self.state["agent_pid"], signal.SIGKILL))
+        self.state, seen = self.rd.load(), time.time()
+        pid = self.state["agent_pid"]
+        self.addCleanup(lambda: same_process(pid, seen) and os.kill(pid, signal.SIGKILL))
 
     def gone(self, pid):
         self.assertTrue(wait_until(lambda: not pid_alive(pid)), f"pid {pid} still lives")
@@ -345,6 +358,43 @@ class LockHeldTest(StopCase):
                          ("events", lambda a: a.lose_events(ValueError("x")))):
             with self.subTest(by=by):
                 self.check(fire, by)
+
+
+class FakeNodeTest(NodeCase):
+    """The fake must not blame tc-run for its own faults, nor touch other processes."""
+
+    def test_a_test_writes_no_program_that_macos_would_scan(self):
+        """See `fake_bin/ssh`: a new file's scan held a `tc-run start` for longer than its test waits."""
+        self.assertEqual(shutil.which("ssh"), str(HERE / "fake_bin" / "ssh"))
+        self.assertEqual([p for p in self.tmp.rglob("*") if p.is_file() and os.access(p, os.X_OK)
+                          and "hooks" not in p.parts], [])
+
+    def test_the_clean_up_leaves_a_process_that_reused_a_noted_pid(self):
+        ours, stranger = (subprocess.Popen(["sleep", "600"]) for _ in range(2))
+        for proc in (ours, stranger):
+            self.addCleanup(proc.wait)
+            self.addCleanup(proc.kill)
+        now = time.time()
+        (self.evo / "pids").write_text(f"{ours.pid} {now}\n{stranger.pid} {now - 60}\n")
+        self.end_processes(self.evo)
+        self.assertEqual(ours.wait(WAIT_S), -signal.SIGKILL)
+        self.assertIsNone(stranger.poll(), "it started a minute after the noted process")
+
+    def test_a_container_is_listed_before_its_first_output(self):
+        """`rm -f` right after the sidecar's start line must find it, as docker does."""
+        with open(self.evo / "lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)        # nobody can be listed now
+            words = ["run", "--name", "c-fwd"]
+            fake = subprocess.Popen([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import fake_evo; "
+                                     f"fake_evo.run_container({words})", str(HERE)], stdout=subprocess.PIPE)
+            self.addCleanup(fake.stdout.close)
+            self.addCleanup(fake.wait)
+            self.addCleanup(fake.kill)
+            self.assertEqual(select.select([fake.stdout], [], [], 2)[0], [], "it runs, and is not listed")
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            self.assertIn(b"start", fake.stdout.readline())
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual(list(self.node_state()["containers"]), ["c-fwd"])
 
 
 class SourceTest(unittest.TestCase):
