@@ -234,7 +234,8 @@ use crate::commands::pm_guard_deny_log::DenyContext;
 use crate::commands::pm_guard_dispatch;
 use crate::commands::pm_guard_enter_worktree;
 use crate::commands::{
-    pm_guard_fanout, pm_guard_profile, pm_guard_resume_worktree, pm_guard_task_ref,
+    hook_rewrite_agent, pm_guard_fanout, pm_guard_profile, pm_guard_resume_worktree,
+    pm_guard_task_ref,
 };
 // #7172: split out of this file to keep it under the 500-SLOC cap; re-exported
 // so every existing `pm_guard::build_pretooluse_*` path still resolves.
@@ -937,7 +938,10 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
             emit(pm_guard_build_lease::deny_response(&refused, &reason).await);
             return Ok(());
         }
-        pm_guard_build_lease::LeaseVerdict::Rewrite(response) => Some(response),
+        // #11034: the same agent name `tm hook` adds, so both emit one command.
+        pm_guard_build_lease::LeaseVerdict::Rewrite(response) => {
+            Some(hook_rewrite_agent::with_agent(response, Some(&payload)))
+        }
         pm_guard_build_lease::LeaseVerdict::None => None,
     };
 

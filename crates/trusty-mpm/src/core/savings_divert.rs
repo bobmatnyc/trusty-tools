@@ -44,14 +44,17 @@
 //! `a_hand_computed_delta_matches_the_row`,
 //! `no_row_when_the_summary_is_not_smaller_than_the_files`,
 //! `divert_row_carries_the_named_technique`,
-//! `no_row_when_the_parent_model_cannot_be_priced`,
+//! `no_row_at_a_zero_rate`,
+//! `an_unpriced_diversion_names_the_worker_cost_and_claims_no_saving`,
 //! `a_fable_parent_session_produces_a_priced_row`,
 //! `a_ledger_write_failure_does_not_fail_the_diversion`,
 //! `parent_model_precedence_table`, `divert_row_names_the_model_source`.
 
 use std::path::Path;
 
-use crate::core::savings::{BYTES_PER_TOKEN, SavingsRow, TECHNIQUE_DIVERT, append_row, now_ts};
+use crate::core::savings::{
+    BYTES_PER_TOKEN, SURFACE_TM, SavingsRow, TECHNIQUE_DIVERT, append_row, now_ts,
+};
 use crate::core::session_model::{
     MODEL_SOURCE_CONFIG_FALLBACK, MODEL_SOURCE_ENV, MODEL_SOURCE_STATUSLINE, read_session_model,
 };
@@ -74,15 +77,17 @@ pub const SESSION_MODEL_ENV: &str = "ANTHROPIC_MODEL";
 /// Why (#6972): the row needs all three — the slug for the `basis` string, the
 /// rate for the arithmetic, and the source so a wrong price is diagnosable
 /// without reproducing the machine's config.
-/// What: `input_per_million` is USD per million input tokens; `source` is one of
-/// the `MODEL_SOURCE_*` constants.
+/// What: `input_per_million` is USD per million input tokens, `None` for a model
+/// with no certain price (#11034); `source` is one of the `MODEL_SOURCE_*`
+/// constants.
 /// Test: `divert_row_names_the_model_source`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParentModel {
     /// The model slug the price table was queried with.
     pub id: String,
-    /// That model's published input rate, USD per million tokens.
-    pub input_per_million: f64,
+    /// That model's published input rate, USD per million tokens, when the
+    /// table has one certain rate for it.
+    pub input_per_million: Option<f64>,
     /// Which of the three sources named [`ParentModel::id`].
     pub source: &'static str,
 }
@@ -108,8 +113,8 @@ pub(crate) const MIN_COST_SAVED_USD: f64 = 1e-6;
 /// `FrameworkPaths::default()` here) is what keeps the writer and the statusline
 /// reader on the SAME root: `tm` resolves `--root` / `TRUSTY_MPM_ROOT` at the
 /// call site, and both the ledger and the #6972 model record hang off it.
-/// What: declines on an empty `session_id`, an unpriceable parent model, or a
-/// non-positive delta; otherwise appends the row to
+/// What: declines on an empty `session_id` or a non-positive delta; otherwise
+/// appends the row to
 /// [`crate::core::savings::savings_log_in`]. Every failure is a `warn!` and a
 /// return — never an error to the caller.
 /// Test: `a_recorded_diversion_folds_into_the_session_total`,
@@ -148,7 +153,7 @@ fn record_divert_with(
     file_bytes: usize,
     summary_bytes: usize,
     worker_cost_usd: f64,
-    price: impl FnOnce() -> Option<ParentModel>,
+    price: impl FnOnce() -> ParentModel,
 ) {
     if session_id.trim().is_empty() {
         tracing::warn!("no parent session id: writing no divert savings row");
@@ -182,17 +187,20 @@ fn record_divert_with(
 /// a positive" rule lives.
 /// What: file tokens FLOOR and summary tokens CEIL, so rounding can only
 /// understate the saving. Declines when the summary is not smaller than the
-/// files, when the parent model cannot be priced, or when the worker cost eats
-/// the whole delta.
+/// files, when the worker cost is not an amount, or when it eats the whole
+/// delta. #11034: with no certain price for the parent model the row keeps its
+/// tokens, is marked `cost_unknown`, and names the worker's own cost in `basis`.
+/// Whether that worker cost ate the saving is then unknown too.
 /// Test: `a_hand_computed_delta_matches_the_row`,
 /// `no_row_when_the_summary_is_not_smaller_than_the_files`,
-/// `no_row_when_the_worker_cost_exceeds_the_saving`.
+/// `no_row_when_the_worker_cost_exceeds_the_saving`,
+/// `an_unpriced_diversion_names_the_worker_cost_and_claims_no_saving`.
 fn divert_row(
     session_id: &str,
     file_bytes: usize,
     summary_bytes: usize,
     worker_cost_usd: f64,
-    price: impl FnOnce() -> Option<ParentModel>,
+    price: impl FnOnce() -> ParentModel,
 ) -> Option<SavingsRow> {
     let file_tokens = (file_bytes as f64 / BYTES_PER_TOKEN).floor() as i64;
     let summary_tokens = (summary_bytes as f64 / BYTES_PER_TOKEN).ceil() as i64;
@@ -206,28 +214,46 @@ fn divert_row(
         );
         return None;
     }
-    let Some(ParentModel {
-        id: model,
-        input_per_million,
-        source,
-    }) = price()
-    else {
+    if !worker_cost_usd.is_finite() || worker_cost_usd < 0.0 {
         tracing::warn!(
             session_id,
-            "the parent session's model is unknown or unpriceable; writing no divert savings row"
-        );
-        return None;
-    };
-    let cost_saved_usd = (tokens_saved as f64 / 1_000_000.0) * input_per_million - worker_cost_usd;
-    if !cost_saved_usd.is_finite() || cost_saved_usd < MIN_COST_SAVED_USD {
-        tracing::debug!(
-            session_id,
-            tokens_saved,
             worker_cost_usd,
-            "the worker cost the whole delta; writing no savings row"
+            "the worker cost is not an amount; writing no savings row"
         );
         return None;
     }
+    let ParentModel {
+        id: model,
+        input_per_million,
+        source,
+    } = price();
+    let (cost_saved_usd, priced) = match input_per_million {
+        Some(rate) => {
+            let cost = (tokens_saved as f64 / 1_000_000.0) * rate - worker_cost_usd;
+            if !cost.is_finite() || cost < MIN_COST_SAVED_USD {
+                tracing::debug!(
+                    session_id,
+                    tokens_saved,
+                    worker_cost_usd,
+                    "the worker cost the whole delta; writing no savings row"
+                );
+                return None;
+            }
+            let basis = format!(
+                "priced at {model} ({source}) input ${rate}/Mtok, less worker \
+                 ${worker_cost_usd:.6}"
+            );
+            (cost, basis)
+        }
+        // #11034: the tokens are real; the money is not known, so not claimed.
+        None => (
+            0.0,
+            format!(
+                "saving not priced: no certain price for {model} ({source}); \
+                 worker cost ${worker_cost_usd:.6}"
+            ),
+        ),
+    };
     Some(SavingsRow {
         ts: now_ts(),
         session_id: session_id.to_string(),
@@ -240,10 +266,11 @@ fn divert_row(
         cost_saved_usd,
         basis: format!(
             "files {file_tokens} tok - summary {summary_tokens} tok, \
-             at {BYTES_PER_TOKEN} B/token, priced at {model} ({source}) input \
-             ${input_per_million}/Mtok, less worker ${worker_cost_usd:.6}"
+             at {BYTES_PER_TOKEN} B/token, {priced}"
         ),
         model_source: source.to_string(),
+        surface: SURFACE_TM.to_string(),
+        cost_unknown: input_per_million.is_none(),
     })
 }
 
@@ -283,7 +310,7 @@ fn choose_parent_model(
 /// Why: the saving is what the parent did not spend, so it is priced at the
 /// parent's rate, never the worker's. The price table is
 /// `trusty_common::inference::pricing` — the one this feature already uses — and
-/// a model it does not know declines the row rather than substituting a guess.
+/// a model it does not know has no rate here, never a guess (#11034).
 /// #13818: that includes Haiku 5.5. Its price depends on the prompt size of each
 /// request, and a saving is not tied to one request.
 /// What: [`choose_parent_model`] over [`SESSION_MODEL_ENV`], the statusline
@@ -292,8 +319,8 @@ fn choose_parent_model(
 /// one `warn!` naming it, because that price is a guess the operator cannot
 /// otherwise see.
 /// Test: `resolve_session_price_agrees_with_the_shared_table`,
-/// `a_session_without_one_certain_price_writes_no_row`.
-pub(crate) fn resolve_session_price(root: &Path, session_id: &str) -> Option<ParentModel> {
+/// `a_session_without_one_certain_price_keeps_its_tokens_with_the_cost_unknown`.
+pub(crate) fn resolve_session_price(root: &Path, session_id: &str) -> ParentModel {
     let (model, source) = choose_parent_model(
         std::env::var(SESSION_MODEL_ENV).ok(),
         read_session_model(root, session_id),
@@ -314,12 +341,11 @@ pub(crate) fn resolve_session_price(root: &Path, session_id: &str) -> Option<Par
              from the config chain, which may not be the model the session runs"
         );
     }
-    let pricing = trusty_common::inference::pricing(&model)?;
-    Some(ParentModel {
+    ParentModel {
+        input_per_million: trusty_common::inference::pricing(&model).map(|p| p.input),
         id: model,
-        input_per_million: pricing.input,
         source,
-    })
+    }
 }
 
 #[cfg(test)]

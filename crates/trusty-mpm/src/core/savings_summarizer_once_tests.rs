@@ -569,6 +569,7 @@ fn large_ledger_write_reads_only_the_key_index() {
             cost_saved_usd: 0.0036,
             basis: format!("fixture {technique}"),
             model_source: String::new(),
+            ..SavingsRow::default()
         })
     };
     let (divert, compress) = (other(TECHNIQUE_DIVERT), other(TECHNIQUE_COMPRESS));

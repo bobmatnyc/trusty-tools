@@ -137,7 +137,7 @@ fn resolves_to_an_executable(program: &str, cwd: &Path) -> bool {
 }
 
 /// A regular file with an execute bit (any file, off Unix).
-fn is_executable_file(path: &Path) -> bool {
+pub(super) fn is_executable_file(path: &Path) -> bool {
     // #13887: a disk read, off the text clock.
     let Ok(meta) = crate::commands::pm_guard_text_clock::outside(|| std::fs::metadata(path)) else {
         return false;

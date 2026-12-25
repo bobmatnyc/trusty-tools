@@ -771,6 +771,9 @@ pub(crate) enum Command {
         /// #11507: the chain marker nonce; `--tool` is then the chain's step spec.
         #[arg(long, conflicts_with = "command")]
         chain: Option<String>,
+        /// #11034: the subagent that made the call, or `main`; `tm hook` sets it.
+        #[arg(long)]
+        agent: Option<String>,
     },
     /// Wait for a condition, in-turn, without blocking past the harness ceiling.
     ///

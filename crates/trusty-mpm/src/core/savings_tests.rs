@@ -31,6 +31,7 @@ fn row(session: &str, tokens: i64, usd: f64) -> SavingsRow {
         cost_saved_usd: usd,
         basis: "sources 1000 B - compiled 400 B".to_string(),
         model_source: crate::core::session_model::MODEL_SOURCE_LAUNCH_CONFIG.to_string(),
+        ..SavingsRow::default()
     }
 }
 
@@ -166,6 +167,7 @@ fn zero_fold_is_zero() {
             tokens_before: 0,
             cost_saved_usd: 0.0,
             rows: 4,
+            ..SavingsTotal::default()
         }
         .is_zero()
     );
@@ -175,6 +177,7 @@ fn zero_fold_is_zero() {
             tokens_before: 2,
             cost_saved_usd: 0.0,
             rows: 1,
+            ..SavingsTotal::default()
         }
         .is_zero()
     );
@@ -193,6 +196,7 @@ fn percent_saved_rounds_to_nearest_whole_number() {
             tokens_before: 3,
             cost_saved_usd: 0.01,
             rows: 1,
+            ..SavingsTotal::default()
         }
         .percent_saved(None),
         Some(33)
@@ -203,6 +207,7 @@ fn percent_saved_rounds_to_nearest_whole_number() {
             tokens_before: 20_000,
             cost_saved_usd: 0.05,
             rows: 1,
+            ..SavingsTotal::default()
         }
         .percent_saved(None),
         Some(25)
@@ -231,6 +236,7 @@ fn percent_saved_never_rounds_down_to_zero() {
             tokens_before: 10_000,
             cost_saved_usd: 0.000_01,
             rows: 1,
+            ..SavingsTotal::default()
         }
         .percent_saved(None),
         Some(1)
@@ -249,6 +255,7 @@ fn percent_saved_clamps_a_legacy_mixed_fold() {
             tokens_before: 0,
             cost_saved_usd: 0.01,
             rows: 1,
+            ..SavingsTotal::default()
         }
         .percent_saved(None),
         None
@@ -269,6 +276,7 @@ fn percent_saved_uses_the_session_actual_denominator_when_given() {
         tokens_before: 999_999,
         cost_saved_usd: 0.5,
         rows: 3,
+        ..SavingsTotal::default()
     };
     assert_eq!(total.percent_saved(Some(160_000)), Some(20));
 }
@@ -284,6 +292,7 @@ fn percent_saved_falls_back_to_tokens_before_when_actual_is_unknown() {
         tokens_before: 20_000,
         cost_saved_usd: 0.05,
         rows: 1,
+        ..SavingsTotal::default()
     };
     assert_eq!(total.percent_saved(None), Some(25));
 }
@@ -908,4 +917,103 @@ fn session_row_percents_ignore_other_sessions_and_instruction_rows() {
 fn mean_percent_of_nothing_is_none() {
     assert_eq!(mean_percent(&[]), None);
     assert_eq!(mean_percent(&[20, 30]), Some(25));
+}
+
+/// A pre-#11034 row, with neither `surface` nor `cost_unknown`.
+const OLD_ROW: &str = r#"{"ts":"2026-12-01T00:00:00Z","session_id":"s","technique":"compress","tokens_saved":100,"tokens_before":400,"cost_saved_usd":0.001,"basis":"b","model_source":"statusline"}"#;
+
+/// A new row with a known cost.
+const PRICED_ROW: &str = r#"{"ts":"2026-12-25T00:00:00Z","session_id":"s","technique":"compress","tokens_saved":200,"tokens_before":400,"cost_saved_usd":0.002,"basis":"b","model_source":"statusline","surface":"tm"}"#;
+
+/// A new row whose model has no certain price.
+const UNPRICED_ROW: &str = r#"{"ts":"2026-12-25T00:00:01Z","session_id":"s","technique":"compress","tokens_saved":300,"tokens_before":400,"cost_saved_usd":0.0,"basis":"b","model_source":"statusline","surface":"tm","cost_unknown":true}"#;
+
+/// #11034 (AC3, AC4): one ledger holds old and new rows. The old row reads as
+/// before, the unpriced one adds its tokens and no money, and the rules that
+/// drop a broken row still drop it, marked or not.
+/// Test: itself.
+#[test]
+fn old_and_new_rows_fold_together_and_broken_rows_still_drop() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let alter = |from: &str, to: &str| {
+        let line = UNPRICED_ROW.replace(from, to);
+        assert_ne!(line, UNPRICED_ROW, "{from}");
+        line
+    };
+    let broken = [
+        OLD_ROW.replace("0.001", "0.0"),
+        OLD_ROW.replace("0.001", "-0.001"),
+        OLD_ROW.replace("0.001", "null"),
+        alter(r#""cost_saved_usd":0.0"#, r#""cost_saved_usd":-0.5"#),
+        alter(r#""cost_saved_usd":0.0"#, r#""cost_saved_usd":0.5"#),
+        alter(r#""cost_saved_usd":0.0"#, r#""cost_saved_usd":null"#),
+        alter(r#""tokens_saved":300"#, r#""tokens_saved":-300"#),
+    ];
+    let mut lines = vec![OLD_ROW, PRICED_ROW, UNPRICED_ROW];
+    lines.extend(broken.iter().map(String::as_str));
+    let ledger = ledger_with(&dir, &lines);
+
+    for total in [
+        fold_session(&ledger, "s"),
+        fold_session_per_call(&ledger, "s"),
+        fold_all(&ledger),
+        fold_sessions(&ledger)["s"],
+        try_fold_per_call(&ledger).expect("readable").total,
+    ] {
+        assert_eq!((total.rows, total.tokens_saved), (3, 600), "{total:?}");
+        assert_eq!(total.tokens_before, 1_200);
+        assert!((total.cost_saved_usd - 0.003).abs() < 1e-12, "{total:?}");
+    }
+    assert_eq!(session_row_percents(&ledger, "s"), vec![25, 50, 75]);
+}
+
+/// #11034 AC3: a ledger of old rows folds to exactly what it did before.
+/// Test: itself.
+#[test]
+fn a_ledger_of_old_rows_keeps_its_totals() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let ledger = ledger_with(&dir, &[OLD_ROW, OLD_ROW]);
+    let total = fold_session(&ledger, "s");
+    assert_eq!((total.rows, total.tokens_saved), (2, 200));
+    assert!((total.cost_saved_usd - 0.002).abs() < 1e-12);
+}
+
+/// #11034: an installed tm from before the change reads the same file. It must
+/// parse a new row, and must skip an unpriced one as it skips any zero cost.
+/// What: the producer writes one priced and one unpriced [`SavingsRow`]; the
+/// row shape and skip rule of that older version then read the ledger.
+/// Test: itself.
+#[test]
+fn an_older_tm_parses_new_rows_and_skips_the_unpriced_one() {
+    #[derive(serde::Deserialize)]
+    struct OlderRow {
+        session_id: String,
+        cost_saved_usd: f64,
+    }
+    let dir = tempfile::tempdir().expect("temp dir");
+    for (session, model) in [
+        ("priced", "claude-opus-4-5"),
+        ("unpriced", "claude-opus-5-7"),
+    ] {
+        crate::core::session_model::record_session_model(dir.path(), session, model);
+        crate::core::savings_divert::record_divert(dir.path(), session, 400_000, 4_000, 0.02);
+    }
+    let text = std::fs::read_to_string(savings_log_in(dir.path())).expect("ledger");
+    let written: Vec<bool> = text
+        .lines()
+        .map(|line| {
+            serde_json::from_str::<SavingsRow>(line)
+                .expect("a row")
+                .cost_unknown
+        })
+        .collect();
+    assert_eq!(written, vec![false, true], "{text}");
+
+    let kept: Vec<String> = text
+        .lines()
+        .map(|line| serde_json::from_str::<OlderRow>(line).expect("an older tm parses it"))
+        .filter(|row| row.cost_saved_usd.is_finite() && row.cost_saved_usd > 0.0)
+        .map(|row| row.session_id)
+        .collect();
+    assert_eq!(kept, vec!["priced"], "{text}");
 }
