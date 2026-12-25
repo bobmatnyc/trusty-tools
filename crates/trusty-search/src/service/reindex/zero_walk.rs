@@ -41,9 +41,8 @@ pub(super) enum Stored {
     Delivered(PathBuf),
     /// On disk, but its content is only in the cloud.
     CloudOnly,
-    /// On disk; the policy could not answer. Holds the path.
-    Undecided(String),
-    /// It may exist, and the walk missed it. Holds the path and the reason.
+    /// It may exist, and the walk missed it or the settings check could not
+    /// answer. Holds the path and the reason.
     Unseen(String),
 }
 
@@ -62,10 +61,13 @@ impl Walked {
     /// file on disk that the walk missed.
     /// What: see [`Stored`]. It never opens a cloud-only or a special file: that
     /// starts a download or blocks. A file the walk missed is unseen even when its
-    /// root or folder is back; so is a link that does not resolve. `admits` also answers `Excluded` for a path that is gone, so
-    /// the file must still be there after it (#14284).
+    /// root or folder is back; so is a link that does not resolve, and a file whose
+    /// admission cannot be checked, as in a folder that cannot be listed. `admits`
+    /// also answers `Excluded` for a path that is gone, so the file must still be
+    /// there after it (#14284).
     /// Test: `an_incremental_reindex_with_an_unreadable_subdirectory_keeps_its_files`,
     /// `a_prune_counts_an_admitted_file_the_walk_missed`,
+    /// `a_folder_that_cannot_be_listed_withholds_the_stamps`,
     /// `an_incremental_reindex_keeps_an_evicted_cloud_file_and_stamps`,
     /// `a_second_name_of_a_walked_file_blocks_nothing`,
     /// `an_incremental_reindex_never_opens_an_unwalked_file`.
@@ -87,7 +89,11 @@ impl Walked {
                     return Stored::Delivered(real);
                 }
                 _ => match admits(handle, &path) {
-                    Admission::Undetermined => Stored::Undecided(path.display().to_string()),
+                    // #13873: returned here, because the settings check below
+                    // cannot be trusted when `admits` could not answer.
+                    Admission::Undetermined => {
+                        return unseen("whether the index admits it could not be checked");
+                    }
                     Admission::Excluded if for_key(roots, Path::new(key)).1 == found => {
                         Stored::Removable
                     }
@@ -123,7 +129,7 @@ impl Walked {
                 // off after every model change until every placeholder is
                 // downloaded (Architect ruling); the caller names the files.
                 Stored::CloudOnly => cloud.push(key),
-                Stored::Undecided(why) | Stored::Unseen(why) => return Err(why),
+                Stored::Unseen(why) => return Err(why),
             }
         }
         cloud.sort();
@@ -141,6 +147,8 @@ impl Walked {
 /// cannot be listed, a walk that missed a location is refused and a whole one
 /// passes, since a forced run is the repair of a broken corpus. A check that
 /// does not finish is refused. The caller handles a zero-file walk.
+/// Open limit: a volume lost during a forced reindex, after this check, can
+/// replace the index with a partial one; a new reindex restores it.
 /// Test: `a_forced_reindex_with_an_unreadable_subdirectory_keeps_every_store`,
 /// `a_forced_reindex_beside_a_never_indexed_unreadable_folder_completes`,
 /// `a_forced_reindex_names_the_evicted_cloud_file_it_leaves_out`,
@@ -151,8 +159,6 @@ pub(super) async fn check_forced_walk(
     walk: &WalkResult,
 ) -> Result<(), String> {
     let id = &handle.id.0;
-    let root = super::validate::canonical_walk_root(&handle.root_path);
-    let walked = Walked::new(handle, &root, &walk.files);
     let diag = handle.walk_diagnostics.read().await.clone();
     let roots_read =
         diag.missing_index_roots.is_empty() && primary_root_error(handle).await.is_none();
@@ -160,12 +166,15 @@ pub(super) async fn check_forced_walk(
         let indexer = handle.indexer.read().await;
         (indexer.corpus_store(), indexer.corpus_open_failed)
     };
-    let held = Arc::clone(handle);
+    let (held, files) = (Arc::clone(handle), walk.files.clone());
     let scan = move || -> anyhow::Result<Result<Vec<String>, String>> {
         let Some(corpus) = corpus else {
             anyhow::ensure!(!open_failed, "the corpus did not open");
             return Ok(Ok(Vec::new()));
         };
+        // #13873: resolving the roots can block, so it runs under the deadline.
+        let root = super::validate::canonical_walk_root(&held.root_path);
+        let walked = Walked::new(&held, &root, &files);
         Ok(walked.left_out(&held, corpus.list_indexed_files()?))
     };
     let limit = walk_deadline_from(std::env::var(WALK_DEADLINE_ENV).ok().as_deref());
@@ -174,8 +183,8 @@ pub(super) async fn check_forced_walk(
         Ok(Ok(Ok(cloud))) => {
             let (count, names) = (cloud.len(), cloud.join(", "));
             let report = format!(
-                "this forced reindex leaves out {count} stored file(s) whose content is only in \
-                 the cloud: {names}. Download them, then reindex (#13873)"
+                "a forced reindex, if it completes, leaves out {count} stored file(s) whose \
+                 content is only in the cloud: {names}. Download them, then reindex (#13873)"
             );
             tracing::warn!("reindex[{id}]: {report}");
             handle.walk_diagnostics.write().await.last_walk_error = Some(report);
