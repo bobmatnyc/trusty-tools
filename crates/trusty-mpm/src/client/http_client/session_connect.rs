@@ -40,8 +40,10 @@ impl DaemonClient {
     /// `launch_session_prepares_under_the_pinned_home_before_tmux`,
     /// `launch_session_writes_the_user_tier_under_the_config_dir_9999`,
     /// `launch_session_deploys_under_the_config_dir_launch_reads_12048`,
-    /// `launch_session_refuses_a_malformed_install_toml_12048`.
+    /// `launch_session_refuses_a_malformed_install_toml_12048`,
+    /// `launch_session_bare_shape_in_a_checkout_is_refused`.
     pub async fn launch_session(&self, workdir: &str) -> anyhow::Result<String> {
+        crate::core::harness_root::refuse_bare_shape_in_a_checkout(std::path::Path::new(workdir))?;
         // #8405: the operator's config decides the renderer (see `client_claude_spec`).
         let config_root = crate::core::alt_screen::operator_config_root();
         // #8719: probe first, so an unreachable daemon fails the launch before
@@ -150,8 +152,10 @@ impl DaemonClient {
     /// Test: `connect_session_errors_when_daemon_unreachable`,
     /// `the_tui_connect_launches_on_the_workspace_server_10101`,
     /// `a_live_legacy_record_refuses_the_launch_10101`,
-    /// `the_tui_resumes_a_stopped_holder_10101`.
+    /// `the_tui_resumes_a_stopped_holder_10101`,
+    /// `connect_session_bare_shape_in_a_checkout_is_refused`.
     pub async fn connect_session(&self, workdir: &str) -> anyhow::Result<String> {
+        crate::core::harness_root::refuse_bare_shape_in_a_checkout(std::path::Path::new(workdir))?;
         // #8405: the operator's config decides the renderer (see `client_claude_spec`).
         let config_root = crate::core::alt_screen::operator_config_root();
         // Build the `--append-system-prompt` text so a freshly-started `claude`

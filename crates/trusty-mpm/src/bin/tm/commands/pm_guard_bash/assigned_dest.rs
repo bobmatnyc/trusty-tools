@@ -36,6 +36,7 @@ use crate::commands::pm_guard_bash::{
     MAX_SUBSTITUTION_DEPTH, UnplaceableWrite, split_heredoc_bodies, split_shell_segments_raw,
     tokenize,
 };
+use crate::commands::pm_guard_bash::{body_reading, brace_bodies};
 use crate::commands::pm_guard_trust_anchor_paths::{braced_param, dequote};
 use crate::commands::pm_guard_work_budget::spend;
 
@@ -178,7 +179,8 @@ impl Assigned {
         let (text, _) = split_heredoc_bodies(command);
         let mut inners = Vec::new();
         let mut bound = false;
-        for segment in split_shell_segments_raw(&text) {
+        // #14108: a wrapper in a brace body assigns too.
+        for segment in brace_bodies::with_bodies(&text, split_shell_segments_raw(&text)) {
             let (wrapped, scope) = wrapped_command_scoped(segment.trim());
             let unlexable = matches!(wrapped, WrappedCommand::Unlexable);
             let inner = match wrapped {
@@ -520,7 +522,11 @@ fn read_writes(
     let mut out = Vec::with_capacity(writes.len());
     for mut write in writes {
         assigned.read_directory(&mut write);
-        let extra = assigned.write_readings(&write)?;
+        let extra = match assigned.write_readings(&write) {
+            // #14108: unresolved, so with a body read it refuses nothing.
+            Err(_) if body_reading::reads_bodies() => Vec::new(),
+            extra => extra?,
+        };
         out.push(write);
         out.extend(extra);
     }
@@ -688,9 +694,17 @@ fn is_shell_name(s: &str) -> bool {
 #[path = "assigned_unmodeled.rs"]
 mod unmodeled;
 
+// #13941: the code of `trap` handlers and alias bodies.
+#[path = "assigned_handler.rs"]
+mod handler;
+
 // #13941: zsh glob-qualifier code in the raw command text.
 #[path = "assigned_qualifier.rs"]
 mod qualifier;
+
+// #13941: text that makes zsh read a value as a pattern.
+#[path = "assigned_pattern.rs"]
+mod pattern;
 
 // #13068: which shell text binds `HOME`.
 #[path = "home_binding.rs"]

@@ -107,6 +107,8 @@ pub(crate) mod catchup_host;
 pub(crate) mod catchup_lean;
 #[cfg(test)]
 mod catchup_lean_tests;
+#[cfg(test)]
+mod git_call_options_tests;
 pub(crate) mod resume_verify;
 pub(crate) mod resume_verify_runner;
 pub(crate) mod verify_allowlist;

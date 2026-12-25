@@ -22,6 +22,7 @@ use super::super::build_lease_program::{
     LEADING_KEYWORDS, Word, heavy_program_offset, is_wrapper, subcommand, words,
 };
 use super::super::heredoc::HeredocBodies;
+use super::super::plain_reading;
 use super::super::shell_lex::DASH_C_SHELLS;
 use super::super::split_shell_segments_raw;
 use super::{LeaseRewrite, rewrite_for_lease};
@@ -282,8 +283,10 @@ fn operator_line_feeds_a_shell(line: &str) -> bool {
 
 /// Whether `text`, run as shell source, runs a heavy build: leased or refused.
 pub(super) fn runs_heavy(text: &str, heavy: &Heavy) -> bool {
+    // #14108: in the form of the reading in force.
+    let text = plain_reading::spelled("", text.to_owned());
     !matches!(
-        rewrite_for_lease(text, heavy, "tm build-lease --"),
+        rewrite_for_lease(&text, heavy, "tm build-lease --"),
         LeaseRewrite::None
     )
 }

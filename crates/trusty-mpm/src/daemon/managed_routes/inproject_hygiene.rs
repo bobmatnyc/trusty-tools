@@ -120,10 +120,8 @@ const BASE_PAUSE: Duration = Duration::from_millis(200);
 /// failure; a non-zero EXIT is `Ok` and left for the caller to judge.
 /// Test: `a_wedged_hygiene_fetch_neither_hangs_the_sweep_nor_delays_health`.
 fn git_bounded(base_path: &Path, args: &[&str], budget: Duration) -> Result<BoundedOutput, String> {
-    let mut cmd = trusty_common::git::command();
-    cmd.arg("-C")
-        .arg(base_path)
-        .args(args)
+    let mut cmd = trusty_common::git::command_in(base_path);
+    cmd.args(args)
         // #7965: never wait on a human. Both forms are needed — the first stops
         // git's own prompt, the second stops ssh's.
         .env("GIT_TERMINAL_PROMPT", "0")

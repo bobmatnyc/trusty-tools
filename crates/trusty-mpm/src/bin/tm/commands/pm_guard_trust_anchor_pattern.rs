@@ -33,12 +33,16 @@ use super::{
     Anchors, Placed, Resolved, anchor_reason, has_shell_pattern, place, resolve, starts_with_ci,
     unresolvable_reason,
 };
+use crate::commands::pm_guard_bash::body_reading::reads_bodies;
 
 impl Anchors {
     /// The deny for one written or moved word, or `None`.
     ///
     /// Why/What: see the module doc. Under the question-table rule (#9815)
     /// every word keeps the #8878 path, whose name rule reads patterns itself.
+    /// #14108: with a body read, a word is refused only for its literal
+    /// directory, `judge_writes` placing it in each directory the command
+    /// spells; under the question-table rule its name must fit the table too.
     /// Test: `a_variable_or_glob_target_outside_every_anchor_is_allowed_12419`,
     /// `a_pattern_target_in_an_anchor_directory_is_still_denied_12419`.
     pub(super) fn judge_word(
@@ -48,12 +52,12 @@ impl Anchors {
         home: &Path,
     ) -> Option<String> {
         let at = match pattern_at(word) {
-            Some(at) if self.table_names.is_none() => at,
+            Some(at) if self.reads_patterns() => at,
             _ => return self.judge_placed(word, place(word, base, home, true)),
         };
         // #12419 fix round: a bare variable or glob lands in the working
         // directory; a spelled anchor directory there is not the carve-out.
-        if from_work_dir(word) && self.lands_in_anchor_dir(word) {
+        if !reads_bodies() && from_work_dir(word) && self.lands_in_anchor_dir(word) {
             return Some(anchor_reason(word));
         }
         // #12419: the literal directory decides, not the expansion.
@@ -61,6 +65,8 @@ impl Anchors {
             Some(parent) => (parent, word[parent.len()..].trim_start_matches('/')),
             // A glob in the first segment writes an entry of the cwd.
             None if !word[at..].starts_with(['$', '`']) => (".", word),
+            // #14108: `a$x` is an entry of it too; `$x` may be any path.
+            None if reads_bodies() && at > 0 && from_work_dir(word) => (".", word),
             None => return self.unplaced_verdict(word),
         };
         let Placed::At(path) = place(parent, base, home, true) else {
@@ -68,11 +74,13 @@ impl Anchors {
         };
         let dir = match resolve(&path) {
             Resolved::Path(dir) => dir,
-            Resolved::Unresolvable => return Some(unresolvable_reason(word)),
+            Resolved::Unresolvable => return self.unresolvable(&path, word),
         };
-        let above = self.guarded.iter().any(|g| starts_with_ci(g, &dir));
-        let fenced = self.fence.iter().any(|f| starts_with_ci(&dir, f));
-        if above || fenced {
+        let held = self.holds_anchor(&dir, home);
+        if let Some(names) = &self.table_names {
+            return (held && could_name_table(names, word)).then(|| anchor_reason(word));
+        }
+        if held {
             return Some(anchor_reason(word));
         }
         let last = rest
@@ -125,6 +133,26 @@ impl Anchors {
 }
 
 impl Anchors {
+    /// Whether a word with a glob or expansion is judged by its literal
+    /// directory: not under the question-table rule, unless a body is read.
+    pub(super) fn reads_patterns(&self) -> bool {
+        self.table_names.is_none() || reads_bodies()
+    }
+
+    /// Whether an unknown entry of the resolved `dir` is refused: `dir` is
+    /// above an anchor or inside a fenced tree, and no [`body_home`].
+    pub(super) fn holds_anchor(&self, dir: &Path, home: &Path) -> bool {
+        let above = self.guarded.iter().any(|g| starts_with_ci(g, dir));
+        let fenced = self.fence.iter().any(|f| starts_with_ci(dir, f));
+        fenced || (above && !body_home(dir, home))
+    }
+
+    /// The deny for a target whose `path` does not resolve. #14108: with a
+    /// body read, only when `path` as spelled is an anchor.
+    pub(super) fn unresolvable(&self, path: &Path, spelling: &str) -> Option<String> {
+        (!reads_bodies() || self.is_anchor(path)).then(|| unresolvable_reason(spelling))
+    }
+
     /// Whether the resolved `dir` is an anchor directory: an anchor or a
     /// directory above one, inside a fenced tree, at or under a directory
     /// that holds an anchor (the home itself excepted, which only counts as a
@@ -143,6 +171,15 @@ impl Anchors {
             .is_some_and(|name| name_could_be(name, &[CLAUDE_DIR]));
         above || fenced || under || claude
     }
+}
+
+/// Whether a body is read and `dir` is the home or a directory above it
+/// (#14108): both hold anchors deeper down, and neither is protected itself.
+/// Test: `an_unresolved_name_in_the_home_in_a_body_keeps_its_verdict_14108`.
+pub(super) fn body_home(dir: &Path, home: &Path) -> bool {
+    reads_bodies()
+        && (starts_with_ci(home, dir)
+            || matches!(resolve(home), Resolved::Path(home) if starts_with_ci(&home, dir)))
 }
 
 /// Whether a shell word lands relative to the working directory: it is not

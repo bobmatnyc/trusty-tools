@@ -904,6 +904,27 @@ fn a_record_whose_repository_git_cannot_read_still_refuses_8257() {
     assert_eq!(state.all_delegations()[0].status, DelegationStatus::Running);
 }
 
+// A repository without a `.git` entry is not "no repository" either: tm does not
+// read it, so whether a harness lock names the agent stays unknown.
+#[test]
+fn a_record_whose_cwd_is_in_a_bare_repository_still_refuses() {
+    let dir = tempfile::tempdir().expect("repo cwd");
+    let init = std::process::Command::new("git")
+        .args(["init", "-q", "--bare"])
+        .arg(dir.path())
+        .status()
+        .expect("git init");
+    assert!(init.success());
+    let state = gone_owned_in("a-bare-cwd", dir.path());
+    match repair_delegation(&state, "a-bare-cwd", true) {
+        RepairOutcome::Refused { reason } => {
+            assert!(reason.contains("git could not list"), "{reason}");
+        }
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    assert_eq!(state.all_delegations()[0].status, DelegationStatus::Running);
+}
+
 // #8257 critic R2: a cwd that no longer exists reads `Clear`, as it did before.
 #[test]
 fn a_record_whose_cwd_is_gone_is_repairable_8257() {

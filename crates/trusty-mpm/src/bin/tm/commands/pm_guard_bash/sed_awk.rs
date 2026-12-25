@@ -53,6 +53,21 @@ pub(super) fn sed_is_readonly(segment: &str) -> bool {
     true
 }
 
+/// Whether the PM rule refuses a `sed` segment: it is not [`sed_is_readonly`].
+///
+/// What: #14108 (Architect ruling): with a body read, a `sed` that only edits
+/// its operands in place keeps the verdict 2.0.0 gave it. The trust-anchor
+/// rule reads those operands and refuses a protected one. A script file or a
+/// `w`/`e` command names nothing that rule reads, so it is still refused.
+/// Test: `an_in_place_sed_in_a_body_keeps_its_verdict_14108`.
+pub(super) fn sed_is_refused(segment: &str) -> bool {
+    let edits_operands = super::body_reading::reads_bodies()
+        && !has_unbalanced_quotes(segment)
+        && !sed_has_external_script_flag(segment)
+        && !sed_script_has_write_or_exec(segment);
+    !edits_operands && !sed_is_readonly(segment)
+}
+
 /// Whether an `awk`-family segment is narrowly read-only: no in-place-edit
 /// extension loader, no external `-f`/`--file` program, no `system()` call,
 /// no co-process pipe (via the balanced-quote check), and balanced quotes.

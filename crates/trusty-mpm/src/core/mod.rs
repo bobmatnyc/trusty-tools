@@ -328,6 +328,7 @@ pub mod oauth_token;
 mod pm_prompt_golden_tests;
 // DOC-28 cutover bridge: unified session finder — CUTOVER BRIDGE — remove post-migration (#1762)
 pub mod native_session_finder;
+pub mod old_layout;
 pub mod output_style;
 pub mod output_style_deployer;
 pub mod output_style_tiers;
@@ -419,6 +420,7 @@ pub mod remote_mode;
 // #9776: `origin` remote read and repos-root paths, moved out of `daemon`'s
 // `inproject` so `remote_mode` and `project::resolver` compile without it.
 pub mod git_origin;
+pub mod git_version;
 pub mod repo_paths;
 // #9124: the one helper that strips `user:token@` from a URL before it reaches
 // a log line or an error message.
@@ -551,6 +553,8 @@ pub mod subagent_task_roundtrip;
 pub mod statusline_settings;
 pub mod stray_mcp;
 pub mod tmux;
+/// The start directory of a tmux session, as tmux reads it back unchanged.
+pub(crate) mod tmux_start_dir;
 // #9557: which tmux server a process may reach; a sandbox reaches only its own.
 pub mod tmux_access;
 // #6542: each test binary's private default tmux server; test support only.

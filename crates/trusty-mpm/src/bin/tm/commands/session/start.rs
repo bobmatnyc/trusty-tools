@@ -61,6 +61,8 @@ pub(crate) async fn start_session(
     trusty_mpm::core::claude_sandbox::require_config_dir_for_opt_in()?;
     let path = resolve_dir(dir)?;
     let path = path.canonicalize().unwrap_or(path);
+    // Before `derive_project`, which runs git in `path`.
+    trusty_mpm::core::harness_root::refuse_bare_shape_in_a_checkout(&path)?;
 
     if let Some((_source_id, _workspace, git_root)) = crate::commands::guided::derive_project(&path)
     {
@@ -206,13 +208,20 @@ pub(crate) struct InplacePrompt {
 /// silently litters — and this is the routing point that decides it, so the
 /// check cannot be bypassed by a caller that forgets it.
 /// What: `Ok(())` when [`trusty_mpm::core::harness_root::harness_root_for`]
-/// resolves a checkout for `path`; otherwise an error naming the directory and
-/// telling the operator to run `git init` or `cd` into a repository. Split out
-/// as a named function so the refusal is unit-testable without a daemon.
+/// resolves a checkout for `path`, or `path` is in a bare repository
+/// ([`trusty_mpm::core::harness_root::in_bare_repository`]); otherwise an error
+/// naming the directory and telling the operator to run `git init` or `cd` into
+/// a repository. Split out as a named function so the refusal is unit-testable
+/// without a daemon.
 /// Test: `session_start_refuses_a_non_git_directory`,
-/// `session_start_accepts_a_git_directory`.
+/// `session_start_accepts_a_git_directory`,
+/// `session_start_accepts_a_bare_repository`,
+/// `session_start_refuses_the_separate_git_directory_of_a_checkout`.
 pub(crate) fn refuse_outside_a_git_project(path: &std::path::Path) -> anyhow::Result<()> {
-    if trusty_mpm::core::harness_root::harness_root_for(path).is_some() {
+    // git does not answer in a bare repository, so its files are asked too.
+    if trusty_mpm::core::harness_root::harness_root_for(path).is_some()
+        || trusty_mpm::core::harness_root::in_bare_repository(path)
+    {
         return Ok(());
     }
     anyhow::bail!(

@@ -330,5 +330,12 @@ trusty-mpm	config_dir_deploy_12048::session_start_refuses_a_malformed_install_to
 #
 # Both notes start from 162, so together: 162 - 1 + 1 -> 162.
 #
+# #14108 adds one: trusty-mpm `recorded_commands_are_counted_per_caller`
+# (tests/tm_hook_corpus_counts_14108.rs), `#[ignore = "dev: reads a local
+# corpus named by TM_HOOK_CORPUS"]`. It is a developer measurement: it counts
+# the hooks' verdicts over a local file set of recorded commands, which never
+# enters the repository, so this job cannot run it. It is a new test; no
+# existing test was newly ignored. 162 + 1 -> 163.
+#
 # LOWERING THIS NUMBER IS ALWAYS WELCOME. Raising it is a review decision.
-# UNSELECTED-BASELINE: 162
+# UNSELECTED-BASELINE: 163

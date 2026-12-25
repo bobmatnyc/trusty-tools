@@ -860,3 +860,140 @@ fn unseen_code_leaves_the_inherited_environment_unread_13941() {
         ],
     );
 }
+
+/// #13941: a handler body that takes its code from an expansion may change any
+/// name, so every name the command assigns is unread.
+#[test]
+fn a_handler_body_the_guard_cannot_read_leaves_assigned_names_unread() {
+    let fx = fixture();
+    all_refused(
+        &fx,
+        &[
+            "D=@P; h='D+=/..'; trap $h DEBUG; true; env -C $D tee config.toml",
+            "D=@P; h='D=@H'; trap \"$h\" DEBUG; true; env -C $D tee config.toml",
+            "D=@P; h='D=$D/..'; trap '$h' DEBUG; true; env -C $D tee config.toml",
+            "D=@P; trap \"${h}\" DEBUG; true; env -C $D tee config.toml",
+            "D=@P; trap ': ; $h' DEBUG; true; env -C $D tee config.toml",
+            "D=@P; trap ':;$h' DEBUG; true; env -C $D tee config.toml",
+            "D=@P; trap '$=h' DEBUG; true; env -C $D tee config.toml",
+            "D=@P; trap \"$(cat h)\" DEBUG; true; env -C $D tee config.toml",
+            "D=@P; trap -- \"$h\" DEBUG; true; env -C $D tee config.toml",
+            "D=@P; trap 2>/dev/null \"$h\" DEBUG; true; env -C $D tee config.toml",
+            "D=@P; trap ':\n$h' DEBUG; true; env -C $D tee config.toml",
+            "D=@P; trap '\nD+=/..\n' DEBUG; true; env -C $D tee config.toml",
+        ],
+    );
+}
+
+/// #13941: the shell expands a body in double quotes when it installs it, so a
+/// value that holds shell syntax becomes code.
+#[test]
+fn a_double_quoted_handler_body_with_code_in_a_value_is_unread() {
+    let fx = fixture();
+    all_refused(
+        &fx,
+        &[
+            "D=@P; h='; D+=/..'; trap \": $h\" DEBUG; true; env -C $D tee config.toml",
+            "D=@P; h='; D+=/..'; g=$h; trap \": $g\" DEBUG; true; env -C $D tee config.toml",
+            "D=@P; read h; trap \": $h\" DEBUG; true; env -C $D tee config.toml",
+            "D=@P; trap \": ${h:-x}\" DEBUG; true; env -C $D tee config.toml",
+            "D=@P; trap \": $1\" DEBUG; true; env -C $D tee config.toml",
+        ],
+    );
+}
+
+/// #13941: an alias body is read as a handler body is.
+#[test]
+fn an_alias_body_the_guard_cannot_read_leaves_assigned_names_unread() {
+    let fx = fixture();
+    all_refused(
+        &fx,
+        &[
+            "D=@P; h='D+=/..'; alias up=\"$h\"; up; env -C $D tee config.toml",
+            "D=@P; alias up='$h'; up; env -C $D tee config.toml",
+            "D=@P; h='; D+=/..'; alias up=\": $h\"; up; env -C $D tee config.toml",
+        ],
+    );
+}
+
+/// #13941: a function a handler names changes a name in every spelling of its
+/// body.
+#[test]
+fn a_named_handler_function_change_is_unread() {
+    let fx = fixture();
+    let holder = fx.anchor.parent().expect("parent");
+    std::fs::create_dir_all(holder.join("a/b")).expect("mkdir a/b");
+    all_refused(
+        &fx,
+        &[
+            "D=@H/a/b; f() { D+=/..; }; trap f DEBUG; true; env -C $D tee config.toml",
+            "D=@H/a/b; function f { D+=/..; }; trap f DEBUG; true; env -C $D tee config.toml",
+            "D=@H/a/b; f(){D+=/..}; trap f DEBUG; true; env -C $D tee config.toml",
+            "D=@H/a/b; h='D+=/..'; functions[f]=$h; trap f DEBUG; true; env -C $D tee config.toml",
+        ],
+    );
+}
+
+/// #13941: a handler the guard can read, and a call that installs none, keep
+/// the assigned names read.
+#[test]
+fn ordinary_handlers_keep_their_verdict() {
+    let fx = fixture();
+    all_allowed(
+        &fx,
+        &[
+            "D=@P; tmp=$(mktemp -d); trap 'rm -rf \"$tmp\"' EXIT; env -C $D tee config.toml",
+            "D=@P; tmp=$(mktemp -d); trap \"rm -rf $tmp\" EXIT; env -C $D tee config.toml",
+            "D=@P; tmp=$(mktemp -d); f=$tmp/x; trap \"rm -f $f\" EXIT; env -C $D tee config.toml",
+            "D=@P; cleanup() { rm -f x; }; trap cleanup EXIT; env -C $D tee config.toml",
+            "D=@P; trap 'kill $pid 2>/dev/null' EXIT INT TERM; env -C $D tee config.toml",
+            "D=@P; trap 'echo x >&$fd' EXIT; env -C $D tee config.toml",
+            "D=@P; trap - \"$sig\"; env -C $D tee config.toml",
+            "D=@P; trap '' PIPE; env -C $D tee config.toml",
+            "D=@P; trap INT; env -C $D tee config.toml",
+            "D=@P; trap \"kill $$\" EXIT; env -C $D tee config.toml",
+            "D=@P; trap 'echo \"failed at $LINENO\"' ERR; env -C $D tee config.toml",
+            "D=@P; alias g='git -C \"$repo\"'; env -C $D tee config.toml",
+        ],
+    );
+}
+
+/// #13941: a handler the guard cannot read may change the inherited names too.
+#[test]
+fn an_unread_handler_leaves_the_inherited_environment_unread() {
+    let fx = fixture();
+    all_refused(
+        &fx,
+        &[
+            "trap \"$h\" DEBUG; env -C $PWD/sub tee config.toml",
+            "trap \"$h\" DEBUG; env -C \"$HOME/x\" tee config.toml",
+            "trap \"$h\" DEBUG; env -C ~/x tee config.toml",
+            "trap \"$h\" DEBUG; env -C \"$TMPDIR/x\" tee config.toml",
+        ],
+    );
+}
+
+/// #13941: a value zsh reads as a pattern may hold qualifier code, so every
+/// assigned name and the inherited ones are unread.
+#[test]
+fn a_run_time_pattern_leaves_every_assigned_name_unread() {
+    let fx = fixture();
+    all_refused(
+        &fx,
+        &[
+            "D=@P; print $~q; env -C $D tee config.toml",
+            "D=@P; print ${~q}; env -C $D tee config.toml",
+            "D=@P; setopt globsubst; print $q; env -C $D tee config.toml",
+            "D=@P; emulate sh; print $q; env -C $D tee config.toml",
+            "print $~q; env -C \"$HOME/x\" tee config.toml",
+        ],
+    );
+    all_allowed(
+        &fx,
+        &[
+            "D=@P; [[ $a =~ $re ]]; env -C $D tee config.toml",
+            "D=@P; emulate zsh; env -C $D tee config.toml",
+            "D=@P; set -euo pipefail; env -C $D tee config.toml",
+        ],
+    );
+}

@@ -82,7 +82,7 @@
 //!   `python3 -c "open('/tmp/x.sh','w').write('rm -rf /')"`, or the same
 //!   payload as a heredoc body) and a later segment merely EXECUTES that file
 //!   (`bash /tmp/x.sh`) — neither segment's own tokens carry a delete verb, so
-//!   per-segment scanning ([`split_shell_segments`]) finds nothing to deny.
+//!   per-segment scanning ([`segment_groups`]) finds nothing to deny.
 //!   Pre-existing today via the one-line form above; accepted rather than
 //!   closed (owner ruling, #7190) — closing it needs cross-segment tracking
 //!   of "this path was just written, and a later segment executes it", which
@@ -117,10 +117,8 @@ use super::substitutions::{
     HEREDOC_RUNNERS, Substitution, blank_inert_heredocs, segment_substitutions,
     shell_run_heredoc_bodies,
 };
-use super::{
-    MAX_WRAPPER_DEPTH, PathEnv, resolve_target_path, shell_lex, split_shell_segments,
-    split_shell_segments_raw,
-};
+use super::{MAX_WRAPPER_DEPTH, PathEnv, resolve_target_path, shell_lex, split_shell_segments_raw};
+use super::{body_reading, brace_bodies, segment_groups};
 use crate::commands::hook_rewrite::first_command_token;
 use crate::commands::program_word::resolve_program_word;
 
@@ -185,7 +183,12 @@ pub(crate) fn evaluate_destructive_delete_command(
     command: &str,
     cwd: &Path,
 ) -> Option<DeleteTarget> {
-    classify_destructive_delete_in(command, cwd, &PathEnv::from_process())
+    let judge = || classify_destructive_delete_in(command, cwd, &PathEnv::from_process());
+    // #14108: the worse of what 2.0.0 reads and what the bodies hold.
+    judge()
+        .max(body_reading::in_bodies(command, judge))
+        .max(body_reading::in_operands(command, judge))
+        .max(body_reading::in_groups(command, judge))
 }
 
 /// What a denied delete would destroy, least severe first (#8878).
@@ -430,8 +433,11 @@ fn classify_at_depth(
     let mut effective_cwd = cwd.to_path_buf();
     let mut cwds_seen: Vec<PathBuf> = vec![effective_cwd.clone()];
     let mut judged: HashSet<String> = HashSet::new();
-    for segment in split_shell_segments(command) {
-        let trimmed = segment.trim();
+    let mut directories = segment_groups::Directories::default();
+    for segment in segment_groups::segments(command) {
+        // #14108: a `cd` in a subshell ends with it.
+        directories.place(&segment, &mut effective_cwd);
+        let trimmed = segment.text.trim();
         if trimmed.is_empty() {
             continue;
         }
@@ -558,7 +564,8 @@ fn classify_at_depth(
 /// Test: `denies_a_heredoc_nested_in_a_shell_run_body_or_wrapper_9155`.
 fn nested_commands(command: &str) -> Vec<String> {
     let mut found = shell_run_heredoc_bodies(command);
-    for raw in split_shell_segments_raw(command) {
+    // #14108: a wrapper in a brace body runs too.
+    for raw in brace_bodies::with_bodies(command, split_shell_segments_raw(command)) {
         if let shell_lex::WrappedCommand::Inner(inner) = shell_lex::wrapped_command(raw.trim()) {
             found.push(inner);
         }
