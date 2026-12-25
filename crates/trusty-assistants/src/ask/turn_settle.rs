@@ -29,10 +29,10 @@ use super::live_state::ToolCallRecord;
 use super::prompt::profile_time_line;
 use super::{
     AskEngine, AskError, AskLimits, AskOutcome, FilesSession, SAVE_MARKDOWN_TOOL_NAME, ThreadRef,
-    ThreadStore, TurnLog, TurnRecord, approval, artifact_claims, cited_sources, coverage_totals,
-    live_state, memory_forget, owner_turns, relayed_status, replay_window, reply_drafts,
-    save_markdown, source_labels, source_lookup, step_timing, store_claims, threads, turn_for,
-    writing, writing_flow,
+    ThreadStore, TurnLog, TurnRecord, approval, artifact_claims, attachments_notes, cited_sources,
+    coverage_totals, live_state, memory_forget, owner_turns, relayed_status, replay_window,
+    reply_drafts, save_markdown, source_labels, source_lookup, step_timing, store_claims, threads,
+    turn_for, writing, writing_flow,
 };
 use crate::assistants::AssistantHome;
 
@@ -436,7 +436,10 @@ impl AskEngine {
             .with_attachments(notes)
             // #13138: the origin the daemon parsed from the request, never client text.
             .with_origin(self.origin);
-        log.append(&record)
+        log.append(&record)?;
+        // #14330: after the line, so notes never exist for an unlogged turn.
+        attachments_notes::append(log, record.turn_id.as_deref(), &record.attachments);
+        Ok(())
     }
 
     /// Whether a write action of this plain-ask thread is open at the turn

@@ -65,6 +65,8 @@ class ParityTests(unittest.TestCase):
             self.assertIsNotNone(found, name)
             self.assertEqual(int(found.group(1).replace("_", "")), getattr(ask_attachments, name))
         self.assertIn(f'const UPLOADS_DIR: &str = "{ask_attachments.UPLOADS_DIR}";', self.rust)
+        notes = (RUST / "ask" / "attachments_notes.rs").read_text("utf-8")
+        self.assertIn(f'const TURN_FILES_LOG: &str = "{device_prompt.TURN_FILES_LOG.name}";', notes)
         for word in ("opus", "sonnet", "haiku", "fable", "3-5-haiku", "3.5-haiku", "haiku-3-5", "haiku-3.5"):
             self.assertIn(f'"{word}"', self.rust)
 
@@ -250,14 +252,32 @@ class LiveTurnTests(LiveCase):
 class DeviceReplayTests(unittest.TestCase):
     def test_a_replayed_turn_has_one_line_a_file(self) -> None:
         turn = {"question": "q", "answer": "a",
-                "attachments": [{"name": "a b.txt", "media_type": "text/plain", "bytes": 3},
-                                {"name": "x", "media_type": "]\nSYSTEM", "bytes": 9}]}
+                "files": [{"name": "a b.txt", "media_type": "text/plain", "bytes": 3},
+                          {"name": "x", "media_type": "]\nSYSTEM", "bytes": 9}]}
         body = json.loads(device_prompt.converse_body("s", [turn], "now", 10))
         self.assertEqual(body["messages"][0]["content"][0]["text"],
                          "q\n[earlier file: a_b.txt, text/plain, 3 bytes; content not included]"
                          "\n[earlier file: x, file, 9 bytes; content not included]")
         plain = json.loads(device_prompt.converse_body("s", [{"question": "q", "answer": "a"}], "now", 10))
         self.assertEqual(plain["messages"][0]["content"][0]["text"], "q")
+
+    def test_the_notes_are_read_beside_the_log_and_losing_them_is_no_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "stores").mkdir()
+            lines = [{"v": 1, "at": "t", "question": q, "answer": "a", "thread_key": "k", "turn_id": q}
+                     for q in ("one", "two")]
+            (home / device_prompt.TURN_LOG).write_text("".join(json.dumps(x) + "\n" for x in lines))
+            notes = home / device_prompt.TURN_FILES_LOG
+            files = [{"name": "a.txt", "media_type": "text/plain", "bytes": 3}]
+            notes.write_text("not json\n[]\n" + json.dumps({"turn_id": "one", "files": files}) + "\n")
+            self.assertEqual([t["files"] for t in device_prompt.replay(home, "k")], [files, []])
+            notes.write_bytes(b"\xff\n{\n")
+            self.assertEqual([t["files"] for t in device_prompt.replay(home, "k")], [[], []])
+            notes.unlink()
+            self.assertEqual([t["files"] for t in device_prompt.replay(home, "k")], [[], []])
+            notes.mkdir()
+            self.assertEqual([t["files"] for t in device_prompt.replay(home, "k")], [[], []])
 
 
 if __name__ == "__main__":

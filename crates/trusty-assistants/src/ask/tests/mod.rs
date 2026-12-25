@@ -16,6 +16,7 @@ pub(crate) mod ask_timing_tests;
 // #14330: attached files: the checks, and whole asks that carry them.
 mod attachments_engine_tests;
 pub(crate) mod attachments_input_tests;
+mod attachments_notes_tests;
 // #12869: a catch-up search keeps files holding fewer of its terms.
 mod catch_up_retrieval_tests;
 // #12831: a cited file must exist.

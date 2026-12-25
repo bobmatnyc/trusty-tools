@@ -321,22 +321,3 @@ fn replay_drops_the_naming_request_and_name_line() {
         ]
     );
 }
-
-/// #14330: a turn without files writes no `attachments` key, and a line
-/// written before the field existed still reads; one with files round-trips.
-#[test]
-fn a_line_without_attachments_keeps_its_bytes() {
-    use crate::ask::attachments_input::AttachmentNote;
-    let plain = serde_json::to_string(&TurnRecord::now("q", "a")).unwrap();
-    assert!(!plain.contains("attachments"), "{plain}");
-    let old = r#"{"v":1,"at":"2026-12-01T00:00:00+00:00","question":"q","answer":"a"}"#;
-    let read: TurnRecord = serde_json::from_str(old).unwrap();
-    assert!(read.attachments.is_empty());
-    let with = TurnRecord::now("q", "a").with_attachments(vec![AttachmentNote {
-        name: "a.txt".into(),
-        media_type: "text/plain".into(),
-        bytes: 3,
-    }]);
-    let line = serde_json::to_string(&with).unwrap();
-    assert_eq!(serde_json::from_str::<TurnRecord>(&line).unwrap(), with);
-}

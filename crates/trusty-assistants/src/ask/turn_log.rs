@@ -63,10 +63,10 @@ pub struct TurnRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<AskOrigin>,
     /// #14330: the name, type and size of each file attached to the
-    /// question, never its content; omitted when there is none, so any other
-    /// line keeps its bytes.
-    /// Test: `super::tests::turn_log_tests::a_line_without_attachments_keeps_its_bytes`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// question, never its content. Never on the log line: an older build
+    /// refuses a line with a new field. `attachments_notes` keeps them.
+    /// Test: `super::tests::attachments_notes_tests::the_record_before_this_one_reads_every_line`.
+    #[serde(skip)]
     pub attachments: Vec<AttachmentNote>,
 }
 

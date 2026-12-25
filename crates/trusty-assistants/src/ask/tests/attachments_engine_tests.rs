@@ -87,7 +87,6 @@ async fn a_follow_up_gets_one_line_per_file_and_no_content() {
             .unwrap();
         let turns = TurnLog::for_home(&home).read().unwrap();
         assert_eq!(turns[0].question, QUESTION);
-        assert_eq!(turns[0].attachments.len(), 2);
         let raw = std::fs::read_to_string(TurnLog::for_home(&home).path()).unwrap();
         assert!(!raw.contains(CODE), "{raw}");
 

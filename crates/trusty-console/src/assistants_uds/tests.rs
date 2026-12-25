@@ -365,20 +365,6 @@ fn the_attachment_contract_matches_the_source() {
     assert_eq!(attachments_protocol(&[]), MIN_PROTOCOL_VERSION);
 }
 
-/// #14330: a line noting attached files is a good line, not a skipped one.
-#[test]
-fn a_line_with_attachments_is_kept_not_skipped() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let path = tmp.path().join(TURN_LOG_FILE);
-    let line = json!({
-        "v": 1, "at": "2026-12-01T00:00:00Z", "question": "q", "answer": "a",
-        "attachments": [{ "name": "a.txt", "media_type": "text/plain", "bytes": 3 }]
-    });
-    std::fs::write(&path, format!("{line}\n")).expect("write");
-    let tail = read_tail(&path, 10).expect("read");
-    assert_eq!((tail.turns.len(), tail.skipped), (1, 0));
-}
-
 #[test]
 fn the_turn_record_fields_match_the_source() {
     let (path, text) = source(TURN_LOG);
@@ -394,10 +380,12 @@ fn the_turn_record_fields_match_the_source() {
             "thread_key: Option<String>",
             "turn_id: Option<String>",
             "origin: Option<AskOrigin>",
-            // #14330: name, type and size of each file; never its content.
+            // #14330: held in memory only; no line carries it (below).
             "attachments: Vec<AttachmentNote>"
         ]
     );
+    // #14330: a line for a turn with files has the fields of any other line.
+    assert!(text.contains("#[serde(skip)]\n    pub attachments: Vec<AttachmentNote>,"));
     // See #12453 R2: a line without `turn_id` keeps its old bytes, both ways.
     assert!(text.contains(
         "#[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub turn_id: Option<String>,"

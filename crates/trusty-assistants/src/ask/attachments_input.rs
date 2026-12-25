@@ -121,7 +121,7 @@ impl From<AttachmentName> for String {
     }
 }
 
-/// What the turn log keeps of one attached file: never its content.
+/// What is kept of an earlier turn's file (`attachments_notes`): never its content.
 ///
 /// Test: `super::tests::attachments_engine_tests::a_follow_up_gets_one_line_per_file_and_no_content`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

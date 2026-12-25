@@ -87,6 +87,7 @@ pub mod ask_timing;
 // #14330: the files on a chat message: checks, and the request that carries them.
 pub mod attachments_input;
 mod attachments_llm;
+mod attachments_notes;
 // #13773: deterministic free slots with buffers; reads only.
 pub mod availability;
 // #13773: the free-slot read as a tool, registered with no `[grants]` row.
@@ -596,6 +597,8 @@ impl AskEngine {
         // #11650: `load` moves a corrupt last line aside (and warns) instead of
         // refusing every later ask; mid-file corruption is still an error.
         let mut turns = log.load()?.turns;
+        // #14330: the files earlier turns had; without them the ask still runs.
+        attachments_notes::fill(&log, &mut turns);
         // #12453: a keyed ask replays and recalls only its own thread's turns.
         if let Some(key) = self.thread_key.as_deref() {
             turns.retain(|t| t.thread_key.as_deref() == Some(key));
