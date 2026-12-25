@@ -74,10 +74,12 @@ Only the owner may waive this evidence. The rule for every project is in
 [test-scope.md](../../content/skills/tm-workflow/references/test-scope.md),
 "When the Full Regression Runs".
 
-**SMALL: open question.** Today a SMALL release runs the gate set in its row
-below, and step 4a asks for the full `ci.yml` run on every crate release.
-Whether the full regression, additions included, applies to SMALL is not
-decided.
+**SMALL: a release in the SMALL row of the table below.** A one-crate patch
+release that matches the LARGE row is LARGE, because the larger class wins. For
+a SMALL release, complete green CI at the exact release commit, the full
+`ci.yml` run of [step 4a](#release-steps), counts as the regression run (#14240,
+2026-12-25). No separate full regression run is required. The gate set is in the
+SMALL row.
 
 | Release scale | Gate set |
 |---|---|

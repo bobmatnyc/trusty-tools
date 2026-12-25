@@ -3,7 +3,7 @@
 **Status:** Draft
 **Subsystem:** test gates (GitHub CI and the gate rows on the build hosts)
 **Owner:** owner
-**Last-updated:** 2026-12-24
+**Last-updated:** 2026-12-25
 **Spec ID:** `SPEC-TESTTIERS-01~draft` (DOC-98)
 **Cross-ref:** [#14170](https://github.com/bobmatnyc/trusty-tools/issues/14170); [test ladder](../reference/test-ladder-baseline.md); [CI gates](../reference/ci-gates.md)
 
@@ -15,7 +15,7 @@
 |---|---|---|---|
 | 1 | one PR | GitHub CI: the changed crates and all their transitive dependents. A gate row on a build host, for a one-crate change: the changed crate | GitHub CI: crates outside that set. The gate row: tests of all other crates |
 | 2 | a batch of changes, on the combined commit | GitHub CI, once: the changed crates and all their transitive dependents, and the required checks. The remote run of the batch: only what CI does not run | GitHub CI: crates outside that set. The remote run: everything that CI runs |
-| 3 | nightly on `main`, and before every release | the full workspace, in a fresh full run (a restored Cargo cache is allowed); before a LARGE release, also the plain workspace run and the additions in [release-workflow.md, "Release lane"](../reference/release-workflow.md#dev-lane-and-release-lane) | nightly: the plain workspace run and those additions. Before a LARGE release: nothing. For a SMALL release the scope is an open owner question |
+| 3 | nightly on `main`, and before every release | the full workspace, in a fresh full run (a restored Cargo cache is allowed); before a LARGE release, also the plain workspace run and the additions in [release-workflow.md, "Release lane"](../reference/release-workflow.md#dev-lane-and-release-lane) | nightly: the plain workspace run and those additions. Before a LARGE release: nothing. Before a SMALL release ([section 6](#6-release)): the plain workspace run and those additions |
 
 The shards and doctests exclude `trusty-code-gui`, because it needs WebKit2GTK on Linux. Its clippy and tests run in the separate job `trusty-code-gui clippy` of the same run, with a plain `cargo test`.
 
@@ -35,7 +35,20 @@ A docs-only PR is exempt from `fmt`, `clippy` and the MSRV check in tier 1 ([sec
 
 In a batch (tier 2), a comparison gate between two implementations runs first in the remote run, before the combined CI run starts. A red result stops the batch: no CI run starts (owner order of 2026-12-24, [#14240](https://github.com/bobmatnyc/trusty-tools/issues/14240)). The procedure is in [tm-workflow, "Rollup Merge"](../../content/skills/tm-workflow.md).
 
-In this repository it is the parity gate of `trusty-architect` with the Python scripts it ports. It applies when a member changes `crates/trusty-architect/` or `python/trusty-architect/`. Its tests are `il_parity`, `ledger_fresh`, `dashboard_two_writers` and `ledger_factory_store`. Run them with the gate variable set:
+In this repository it is the ledger comparison (parity) gate of `trusty-architect` with the Python scripts it ports.
+
+It applies when the change since the merge base touches one of these:
+
+- `crates/trusty-architect/**`;
+- a `.py` file under `python/trusty-architect/scripts/`, subfolders included.
+
+The script copies under `crates/trusty-mpm/src/assets/architect/scripts/` are outside this trigger. The trigger counts for changes that start after `scripts/parity_gate_applies.sh` is on `main`.
+
+An unreadable or empty file list counts as yes. When the gate does not apply, the PR text says why.
+
+`scripts/parity_gate_applies.sh <base> <head>` makes this check. It prints `YES` and exits 1, or prints `NO` with the reason and exits 0.
+
+Its tests are `il_parity`, `ledger_fresh`, `dashboard_two_writers` and `ledger_factory_store`. Run them with the gate variable set:
 
 ```bash
 ARCHITECT_PARITY_GATE=1 \
@@ -47,7 +60,7 @@ cargo test -p trusty-architect --test il_parity --test ledger_fresh \
 ```
 
 - With `ARCHITECT_PARITY_GATE` set, a missing input or a writer with no compared case fails ([#14227](https://github.com/bobmatnyc/trusty-tools/pull/14227)). Without it, a test can skip the comparison and still pass. Such a run, the CI run included, is no evidence for this gate.
-- The copies of the scripts bundled in this repository are out of date ([#13518](https://github.com/bobmatnyc/trusty-tools/issues/13518)). They lack the act-gap rule and the rule that a task needs a goal and projects. The gate runs against the current scripts.
+- The script copies bundled in this repository differ from the current scripts ([#13518](https://github.com/bobmatnyc/trusty-tools/issues/13518)). They lack the act-gap rule and the rule that a task needs a goal and projects. For this gate they are report-only: a comparison against them neither passes nor fails the gate. The gate runs against the current scripts.
 - Green means exit 0 and every wanted comparison line, 13 at the time of writing.
 
 `scripts/test_gate.py` does not plan this gate.
@@ -157,7 +170,7 @@ A push to `main` runs no full tests. A break between two merged PRs is found up 
 
 ## 6. Release
 
-A release needs a full run on the exact release commit, started by a manual dispatch. A green push run is not enough. For a LARGE release, the plain `cargo test --workspace --no-fail-fast` run is required too; the full CI run is additional ([#14240](https://github.com/bobmatnyc/trusty-tools/issues/14240), 2026-12-24). Follow [release-workflow.md, step 4a](../reference/release-workflow.md#release-steps).
+A release needs a full run on the exact release commit, started by a manual dispatch. A green push run is not enough. For a SMALL release, as [release-workflow.md, "Release scale"](../reference/release-workflow.md#release-scale-small-or-large) defines it, complete green CI at the exact release commit counts as the regression run. No separate full regression is required. A one-package patch release that the table there classes as LARGE is LARGE ([#14240](https://github.com/bobmatnyc/trusty-tools/issues/14240), 2026-12-25). For a LARGE release, the plain `cargo test --workspace --no-fail-fast` run is required too; the full CI run is additional ([#14240](https://github.com/bobmatnyc/trusty-tools/issues/14240), 2026-12-24). Follow [release-workflow.md, step 4a](../reference/release-workflow.md#release-steps).
 
 ## 7. Miss log
 
