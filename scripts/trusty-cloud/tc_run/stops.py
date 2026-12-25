@@ -96,11 +96,10 @@ def _end_run(agent: "Agent", by: str, reason: str, on_cut: Callable[[], None] | 
 
 
 def remove_all(agent: "Agent") -> tuple[str, str | None]:
-    """Remove the containers, prove it with a listing, clear the link: (result, detail)."""
+    """Remove the containers and the node folder, and prove it with a listing: (result, detail)."""
     cleanup, _, detail = agent.attempt("remove the containers", lambda: prove_removed(agent.node, agent.log),
                                        ("unproven", None, "the removal failed; see stop.errors"))
-    # An unreachable node is not asked again.
-    agent.attempt("end the model link", lambda: agent.end_link(remote=cleanup != "unproven"))
+    agent.attempt("end the model link", agent.end_link)
     return cleanup, detail
 
 

@@ -397,9 +397,9 @@ def cmd_stop(args: argparse.Namespace) -> int:
                 state["teardown"] = {"result": "failed", "leftover": None, "at": state["stop"]["at"]}
         rd.save(state)
         metrics.write(rd, state, rd.read_events(), ops.load_transcript(rd))
-    record = state["stop"]
+    record, left = state["stop"], (state.get("cleanup") or {}).get("detail")
     print(f"stopped:{record['by']} patch_saved:{json.dumps(bool(record.get('patch_saved')))} "
-          f"cleanup:{record.get('cleanup')}")
+          f"cleanup:{record.get('cleanup')}" + (f": {left}" if left else ""))
     return 0 if ended else 1
 
 
@@ -497,10 +497,10 @@ def cmd_cleanup(args: argparse.Namespace) -> int:
                 _end_live(rd)
                 ops.end_tunnel(state)
         result, removed, left, detail = ops.cleanup(None, None, node, None)
-        if result == "clean":           # nothing with the label is left on the node, so every unproven run is settled
+        if result == "clean":           # nothing of any run is left on the node, so every run not proven clean is settled
             for rd in runs:
                 state, _ = records.load(rd)
-                if (state.get("cleanup") or {}).get("result") == "unproven" and state.get("node") == "evo":
+                if (state.get("cleanup") or {}).get("result") in ("unproven", "leftovers") and state.get("node") == "evo":
                     ops.cleanup(state, rd, make_node(state, rd), state["run_id"])
                     rd.save(state)
     else:

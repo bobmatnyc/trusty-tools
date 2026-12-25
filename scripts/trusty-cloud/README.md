@@ -25,7 +25,8 @@ tc-run finalize <run-id>             # patch.diff, separate test step, metrics.j
 tc-run status <run-id>               # run.work_status, node.status, cost.known_usd, stop.by/reason
 tc-run teardown <run-id>             # remove the containers, check the run label is gone
 tc-run cleanup (<run-id> | --all)    # remove whatever carries the run label (any run's with --all); prints
-                                     # removed:, left:, cleanup:clean|leftovers|unproven; records it in the run
+                                     # removed:, left:, cleanup:clean|leftovers|unproven; records it in the run.
+                                     # clean: no container, volume or `tc-runs/` folder of the run is left
 ```
 
 Concurrent runs (#14140): start one signer per run, each with `--port 0` and its own `--log`. `start` takes

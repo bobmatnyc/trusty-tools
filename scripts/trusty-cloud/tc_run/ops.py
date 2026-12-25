@@ -201,7 +201,7 @@ def teardown(state: dict[str, Any], run_dir: RunDir, node: Node) -> str:
     state["node_status"] = "decommissioned" if result == "clean" else "failed"
     state["compute_usd"] = node.compute_usd()
     metrics.write(run_dir, state, run_dir.read_events(), load_transcript(run_dir))
-    return result if not left else f"{result}: {', '.join(left)}"
+    return f"{result}: {detail}" if detail else result
 
 
 def end_without_agent(state: dict[str, Any], node: Node, by: str, remove: Callable[[], Any],
@@ -260,12 +260,12 @@ def record_cleanup(state: dict[str, Any], result: str, by: str, detail: str | No
 
 
 def prove_removed(node: Node, log: Any) -> tuple[str, list[str] | None, str | None]:
-    """Remove the run's containers, then list what still carries its label.
+    """Remove the run's containers and its folder, then list what is left.
 
     Returns (result, leftover, detail): `clean` / `leftovers` when the label check answered, `unproven` with the
     error when a node command failed or timed out (an unreachable node), so the caller still records the stop.
     """
-    result, _, left, detail = removal(node.remove, node.leftovers)
+    result, _, left, detail = removal(lambda: (node.remove(), node.clear_link()), node.leftovers)
     if result == "unproven":
         log(f"cleanup unproven: {detail}")
     return result, left, detail

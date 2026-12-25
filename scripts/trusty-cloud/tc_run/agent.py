@@ -32,7 +32,6 @@ import os
 import queue
 import signal
 import socket
-import subprocess
 import threading
 import time
 import traceback
@@ -271,17 +270,9 @@ class Agent:
         stops.copy_lines(self.forwarder, str(self.rd.path / "forwarder.log"))
         stops.watch_process("forwarder", self.forwarder, self.on_child_exit)
 
-    def end_link(self, remote: bool = True) -> None:
-        """End the tunnel and forwarder ssh this agent started (by their Popen), then clear the socket path.
-
-        `remote=False` (the node did not answer) skips the socket-path removal; `tc-run cleanup` does it later.
-        """
+    def end_link(self) -> None:
+        """End the tunnel and forwarder ssh this agent started (by their Popen)."""
         self.gate.end(*LINKS)
-        if remote and self.node.has_link():
-            try:
-                self.node.clear_link()
-            except (NodeError, OSError, subprocess.TimeoutExpired, RunEnding) as exc:
-                self.log(f"socket path not cleared: {exc}")
 
     def boot(self) -> None:
         """Start the node, check out, run the first task, attach."""

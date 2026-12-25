@@ -5,7 +5,9 @@ What: `$FAKE_EVO` is a directory. `state.json` lists the containers (with the pi
 directories; `pids` gets a line (pid, time) per process, `steps` a line per command. A `docker run` lives until its process
 ends or `rm -f` kills it; killing the ssh alone does not end it, as on a real node. `hold` ("before <text>" or
 "after <text>") blocks the first command that holds the text there, after making `held`, until `go` exists. With `late`, the coding
-container first shows up after the next listing. With `stuck`, `rm -f` removes nothing.
+container first shows up after the next listing. With `stuck`, `rm -f` removes nothing and
+exits 1. `volume` is a volume with the run's label. A command
+that holds the text in `fail` does nothing and exits 255.
 Test: used by `tests.test_stop_paths`.
 """
 # #14192: a fake node with state.
@@ -83,6 +85,15 @@ def docker(words):
                 if pid:
                     with contextlib.suppress(ProcessLookupError):
                         os.kill(pid, signal.SIGKILL)
+        if words[0] == "rm" and (ROOT / "stuck").exists():
+            print("Error response from daemon: cannot remove", file=sys.stderr)
+            return 1
+        if words[:2] == ["volume", "ls"] and (ROOT / "volume").exists():
+            print("volume v1")
+        if words[:2] == ["volume", "rm"]:
+            if (ROOT / "stuck").exists():
+                return 1
+            (ROOT / "volume").unlink()
         if words[0] == "ps":
             for name in state["containers"]:
                 print(f"container {name}")
@@ -95,6 +106,10 @@ def remote(text):
     if text == 'printf %s "$HOME"':
         print("/home/agent", end="")
         return 0
+    if "ls -A" in text:
+        with node() as state:
+            print("".join(f"{Path(d).name}\n" for d in state["dirs"]), end="")
+        return 0
     if text.startswith("cat > "):
         sys.stdin.buffer.read()
         return 0
@@ -104,8 +119,8 @@ def remote(text):
     with node() as state:
         if words[0] == "install":
             state["dirs"].append(words[-1])
-        elif words[0] == "rmdir" and words[-1] in state["dirs"]:
-            state["dirs"].remove(words[-1])
+        elif words[0] == "rmdir":               # a path without `/` starts at the home folder
+            state["dirs"] = [d for d in state["dirs"] if d != os.path.join("/home/agent", words[-1])]
     return 0
 
 
@@ -117,6 +132,9 @@ def main(argv):
     with open(ROOT / "steps", "a") as steps:
         steps.write(f"{count} {text[:110]}\n")
     hold(text, "before")
+    if (ROOT / "fail").exists() and (ROOT / "fail").read_text() in text:
+        print(f"fake node: {text[:40]} failed", file=sys.stderr)
+        return 255
     if text == "tunnel":
         hold(text, "after")
         os.execv("/usr/bin/perl", ["ssh", "-e", "sleep 600", "--", *argv])      # `ps` must show an ssh, as for a real one

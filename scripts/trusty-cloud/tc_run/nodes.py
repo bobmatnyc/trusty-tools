@@ -400,9 +400,11 @@ class EvoNode(Node):
         return gate.start(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err)
 
     def clear_link(self) -> None:
-        if not self.state.get("evo_dir"):
-            return
-        d = self.evo_dir()
+        if self.state.get("evo_dir"):
+            self._remove_folder(self.evo_dir())
+
+    def _remove_folder(self, d: str) -> None:
+        """Only the two files tc-run put there, then the empty folder. `labelled` shows whether it is gone."""
         self.run(self._ssh(["rm", "-f", "--", f"{d}/signer.sock", f"{d}/uds_forward.py"]),
                  timeout=NODE_CMD_TIMEOUT_S, check=False)
         self.run(self._ssh(["rmdir", "--", d]), timeout=NODE_CMD_TIMEOUT_S, check=False)
@@ -469,13 +471,19 @@ class EvoNode(Node):
         return self.labelled(self.run_id)
 
     def labelled(self, run_id: str | None) -> list[str]:
-        """`container <name>` / `volume <name>` for each object with the run label (any run's when None)."""
+        """`container <name>` / `volume <name>` for each object with the run label (any run's when None).
+
+        #14192: and `folder tc-runs/<run id>`, from the node user's home. A listing that fails raises.
+        """
         label = f"label={RUN_LABEL}" if run_id is None else f"label={RUN_LABEL}={run_id}"
         ps = self.run(self._ssh(self._docker("ps", "-a", "--filter", label, "--format", "container {{.Names}}")),
                       timeout=NODE_CMD_TIMEOUT_S).stdout.decode()
         vols = self.run(self._ssh(self._docker("volume", "ls", "--filter", label, "--format", "volume {{.Name}}")),
                         timeout=NODE_CMD_TIMEOUT_S).stdout.decode()
-        return [line.strip() for line in (ps + vols).splitlines() if line.strip()]
+        names = self.run(self._ssh('[ ! -e "$HOME/tc-runs" ] || ls -A "$HOME/tc-runs"'),
+                         timeout=NODE_CMD_TIMEOUT_S).stdout.decode().splitlines()
+        return [line.strip() for line in (ps + vols).splitlines() if line.strip()] + \
+            [f"folder tc-runs/{name}" for name in names if run_id in (None, name)]
 
     def remove_labelled(self, run_id: str | None) -> list[str]:
         """#14140: `tc-run cleanup`: remove by the label, not by name, so a leftover of any shape goes."""
@@ -483,7 +491,9 @@ class EvoNode(Node):
         for kind, cmd in (("container", ["rm", "-f"]), ("volume", ["volume", "rm", "-f"])):
             names = [f.split(" ", 1)[1] for f in found if f.startswith(kind + " ")]
             if names:
-                self.run(self._ssh(self._docker(*cmd, *names)), timeout=NODE_CMD_TIMEOUT_S)
+                self.run(self._ssh(self._docker(*cmd, *names)), timeout=NODE_CMD_TIMEOUT_S, check=False)
+        for folder in [f.split(" ", 1)[1] for f in found if f.startswith("folder ")]:
+            self._remove_folder(folder)
         return found
 
     def compute_usd(self) -> float | None:

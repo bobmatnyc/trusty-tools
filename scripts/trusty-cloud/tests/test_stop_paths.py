@@ -200,6 +200,7 @@ class BootStopTest(NodeCase):
 
     def test_a_removal_that_fails_is_recorded_and_cleanup_finishes_it(self):
         (self.evo / "stuck").touch()
+        (self.evo / "volume").touch()
         self.launch()
         self.assertTrue(wait_until(lambda: self.agent.state.get("session_id")))
         self.ask_stop([])
@@ -207,11 +208,15 @@ class BootStopTest(NodeCase):
         state = self.rd.load()
         self.assertEqual(state["cleanup"]["result"], "leftovers")
         self.assertIn(f"{state['container']}-fwd", state["cleanup"]["detail"])
+        code, out, _ = self.verb("stop", state["run_id"])
+        self.assertIn(f"cleanup:leftovers: container {state['container']}", out)
         code, out, _ = self.verb("cleanup", state["run_id"])
         self.assertEqual((code, "cleanup:leftovers" in out), (1, True), out)
+        self.assertRegex(out, rf"left: .*container {state['container']}.*, volume v1\n")
         (self.evo / "stuck").unlink()
         code, out, _ = self.verb("cleanup", state["run_id"])
         self.assertEqual((code, "cleanup:clean" in out), (0, True), out)
+        self.assertFalse((self.evo / "volume").exists())
         self.assert_nothing_left()
 
 
@@ -252,6 +257,47 @@ class KillTest(NodeCase):
                 (self.evo / "go").touch()
                 self.assertEqual(self.verb("teardown", run_id)[0], 0)
                 self.assert_nothing_left()
+
+    def test_a_folder_that_stays_is_never_clean_and_a_later_cleanup_removes_it(self):
+        """`rmdir`: it fails, so the folder stays. `ls -A`: the listing fails, so what is left is not known."""
+        for verb in ("stop", "teardown", "cleanup"):
+            for agent in ("alive", "killed"):
+                for fail, want in (("rmdir", "leftovers"), ("ls -A", "unproven")):
+                    with self.subTest(verb=verb, agent=agent, fail=fail):
+                        shutil.rmtree(self.runs, True)
+                        self.new_node()
+                        self.start()
+                        if agent == "killed":
+                            os.kill(self.state["agent_pid"], signal.SIGKILL)
+                            self.gone(self.state["agent_pid"])
+                        (self.evo / "fail").write_text(fail)
+                        run_id = self.state["run_id"]
+                        code, out, err = self.verb(verb, run_id)
+                        self.assertEqual(self.rd.load()["cleanup"]["result"], want, out + err)
+                        self.assertNotIn(f"{verb}:clean", out)
+                        self.assertNotIn("cleanup:clean", out)
+                        self.assertIn(f"folder tc-runs/{run_id}" if fail == "rmdir" else "ls -A", out)
+                        if verb != "stop":              # `stop` ended the run; its exit code says that
+                            self.assertEqual(code, 1, out + err)
+                        self.assertIn(self.verb("cleanup", run_id)[0], (1,), "it still fails")
+                        (self.evo / "fail").unlink()
+                        code, out, err = self.verb("cleanup", run_id)
+                        self.assertEqual((code, "cleanup:clean" in out), (0, True), out + err)
+                        self.assertEqual(self.rd.load()["cleanup"]["result"], "clean")
+                        self.assert_nothing_left()
+
+    def test_cleanup_all_removes_a_folder_no_record_names_and_settles_the_run(self):
+        self.start()
+        (self.evo / "fail").write_text("rmdir")
+        self.verb("stop", self.state["run_id"])
+        (self.evo / "fail").unlink()
+        state = self.rd.load()
+        del state["evo_dir"]                            # as after a kill before the first save of it
+        self.rd.save(state)
+        code, out, err = self.verb("cleanup", "--all")
+        self.assertEqual((code, "cleanup:clean" in out), (0, True), out + err)
+        self.assertEqual(self.rd.load()["cleanup"]["result"], "clean")
+        self.assert_nothing_left()
 
     def test_a_signal_to_the_agent_ends_the_run(self):
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
