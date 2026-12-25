@@ -11,6 +11,7 @@ Run: ``python3 -B -m unittest -v test_phone_owner`` from this directory.
 import base64
 from contextlib import closing
 import http.client
+import importlib
 import io
 import json
 import os
@@ -21,6 +22,7 @@ import unittest
 from unittest import mock
 
 import gateway
+import mobile_gateway
 import test_mobile_gateway as harness
 
 TOKEN = harness.OWNER_TOKEN
@@ -60,6 +62,17 @@ class Recording(harness.Upstream):
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = reply
 
 
+def load_chat(case, *names):
+    """Import prototype chat modules with a temporary HOME until ``case`` ends; the folder, then the modules."""
+    folder = tempfile.TemporaryDirectory()
+    case.addCleanup(folder.cleanup)
+    for patcher in (mock.patch.dict(os.environ, {"HOME": folder.name}),
+                    mock.patch.object(sys, "path", [*sys.path, str(CHAT)])):
+        patcher.start()
+        case.addCleanup(patcher.stop)
+    return Path(folder.name), *(importlib.import_module(name) for name in names)
+
+
 class PhoneCase(harness.GatewayHarness):
     def setUp(self):
         Recording.seen = []
@@ -69,6 +82,9 @@ class PhoneCase(harness.GatewayHarness):
         super().setUp()
         self.enroll()
         self.session = self.unlock()
+
+    def grant_workspace(self, allowed):
+        self.store.set_workspace(self.store.devices()[0]["id"], allowed)
 
     def send(self, method, path, body=b"", headers=None):
         """One request; returns the status and everything the phone received, as text."""
@@ -136,7 +152,7 @@ def spellings(path):
 
 class AdminTests(PhoneCase):
     def test_every_admin_route_is_refused_while_the_token_is_in_use(self):
-        self.store.set_workspace(self.store.devices()[0]["id"], True)
+        self.grant_workspace(True)
         self.assertEqual(self.signed("POST", BASE + "/chat/turn")[0], 200)
         self.assertTrue(Recording.seen[0][2] == [TOKEN], "the owner token is in use")
         self.assertFalse(getattr(self.server, "owner_admin", False))
@@ -160,6 +176,81 @@ class AdminTests(PhoneCase):
             with self.subTest(method=method, path=path):
                 self.assertEqual(self.signed(method, path, b"")[0], 404)
         self.assertEqual(Recording.seen, [])
+
+    def test_main_serves_without_the_admin_flag(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        state = Path(folder.name) / "state"
+        enrollment = Path(folder.name) / "enrollment.json"
+        enrollment.write_text(json.dumps(self.store.enrollment))
+        self.addCleanup(os.umask, os.umask(0o077))  # main sets the umask
+        argv = ["mobile_gateway.py", "--state-dir", str(state), "--enrollment", str(enrollment),
+                "--access-log", str(Path(folder.name) / "logs/access.jsonl"), "serve", "--port", "0"]
+        with mock.patch("sys.argv", argv), \
+                mock.patch.object(mobile_gateway.MobileServer, "serve_forever", autospec=True) as serve:
+            mobile_gateway.main()
+        served = serve.call_args.args[0]
+        self.assertFalse(getattr(served, "owner_admin", False), "main opened the Mac-only admin routes")
+        self.assertEqual(served.phone_owner_file, state / "owner-token")
+
+
+# Every ta-chat document write is in exactly one of these two: a new POST_ROUTES entry fails
+# test_every_document_write_is_classified until someone decides whether a phone may use it.
+GRANTED_DOCS = {"save": "/api/docs/block", "append": "/api/docs/append"}  # by workspace operation
+REFUSED_DOCS = {"/api/docs/create", "/api/docs/undo", "/api/docs/ask"}
+# ta-chat exports no list of its other POST routes; these follow server.ChatHandler.do_POST and the
+# serve_post functions it calls. Each is tried with and without the assistant prefix.
+SHARE = "/briefs/brief_0123456789abcdef/share"
+REQUESTS = [f"/threads/thr_0123456789abcdef/turns/{TURN}/request/{action}" for action in ("answer", "dismiss")]
+REFUSED_CHAT = ["/plans", "/clips", "/briefs", SHARE, *REQUESTS, "/chat/attach?name=a.txt"]
+
+
+class ChatRouteTests(PhoneCase):
+    """ta-chat routes that take the owner token and that a phone must not reach."""
+
+    def test_every_document_write_is_classified(self):
+        _, docs = load_chat(self, "doc_write_routes")
+        self.assertEqual(sorted(docs.POST_ROUTES), sorted([*GRANTED_DOCS.values(), *REFUSED_DOCS]))
+
+    def test_owner_routes_of_the_chat_service_are_refused(self):
+        _, docs, server, requests = load_chat(self, "doc_write_routes", "server", "request_routes")
+        self.assertTrue(server.SHARE_RE.fullmatch("/api" + SHARE))
+        for path in REQUESTS:
+            self.assertTrue(requests.REQUEST_PATH_RE.fullmatch("/api" + path))
+        # A phone's own writes are open only under the assistant prefix.
+        bare = [path.replace(BASE, "/api") for method, path in WRITES if method == "POST" and path != BASE + "/threads"]
+        paths = [*docs.POST_ROUTES, *bare, *("/api" + path for path in REFUSED_CHAT),
+                 *(BASE + path for path in REFUSED_CHAT)]
+        self.grant_workspace(True)
+        for path in paths:
+            for spelling in spellings(path):
+                for method in ("GET", "POST"):
+                    with self.subTest(method=method, path=spelling):
+                        self.assertEqual(self.signed(method, spelling, b"")[0], 404)
+        self.assertEqual(self.signed("POST", "/api/threads", b"")[0], 404)  # its GET is a phone route
+        self.assertEqual(Recording.seen, [])
+
+    def test_unlisted_workspace_operations_are_refused_even_with_the_grant(self):
+        body = json.dumps({"root": "notes", "folder": "", "name": "a.md", "path": "a.md", "prompt": "text"}).encode()
+        operations = [path.rsplit("/", 1)[1] for path in sorted(REFUSED_DOCS)] + ["block", "delete"]
+        for allowed in (False, True):
+            self.grant_workspace(allowed)
+            for operation in operations:
+                with self.subTest(operation=operation, grant=allowed):
+                    self.assertEqual(self.signed("POST", "/api/workspace/" + operation, body)[0], 404)
+        self.assertEqual(Recording.seen, [])
+
+    def test_workspace_writes_need_the_grant(self):
+        body = json.dumps({"root": "notes", "path": "a.md", "file_hash": "h", "text": "words"}).encode()
+        for operation, target in GRANTED_DOCS.items():
+            for allowed in (False, True, False):
+                with self.subTest(operation=operation, grant=allowed):
+                    self.grant_workspace(allowed)
+                    Recording.seen.clear()
+                    status = self.signed("POST", "/api/workspace/" + operation, body)[0]
+                    self.assertEqual(status, 200 if allowed else 403)
+                    self.assertEqual([seen[:2] for seen in Recording.seen], [("POST", target)] if allowed else [])
+                    self.assertTrue(all(owner == [TOKEN] for _, _, owner in Recording.seen), "the file's token is sent")
 
 
 class RefusedRequestTests(PhoneCase):
@@ -237,23 +328,14 @@ class RealChatService(PhoneCase):
 
     def setUp(self):
         super().setUp()
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        home = mock.patch.dict(os.environ, {"HOME": folder.name})
-        home.start()
-        self.addCleanup(home.stop)
-        path = mock.patch.object(sys, "path", [*sys.path, str(CHAT)])
-        path.start()
-        self.addCleanup(path.stop)
-        import owner_route
-        import server
+        folder, owner_route, server = load_chat(self, "owner_route", "server")
         quiet = mock.patch.object(server.ChatHandler, "log_message", lambda *_: None)
         quiet.start()
         self.addCleanup(quiet.stop)
-        self.chat_file = Path(folder.name) / "owner-token"
+        self.chat_file = folder / "owner-token"
         self.chat_file.write_text(TOKEN)
         self.chat_file.chmod(0o600)
-        self.backend = server.make_server(port=0, delay=0.0, run_dir=Path(folder.name) / "state")
+        self.backend = server.make_server(port=0, delay=0.0, run_dir=folder / "state")
         self.backend.owner_route = owner_route.OwnerRoute(self.chat_file)
         self.serve(self.backend)
         self.launch()
