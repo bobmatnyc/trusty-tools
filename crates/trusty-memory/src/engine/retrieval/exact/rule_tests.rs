@@ -187,6 +187,21 @@ fn supplied_literals_replace_the_questions_own() {
     assert!(Question::with_supplied("#1234", &[]).literals.is_empty());
 }
 
+/// Every literal of a supplied entry is looked up, or named as skipped.
+#[test]
+fn a_supplied_entry_can_hold_several_literals() {
+    let supplied = ["#5290 and #5291".to_string(), "PalaceHandle #5290".into()];
+    let q = Question::with_supplied("what about them", &supplied);
+    let shown: Vec<_> = q.literals.iter().map(|l| l.shown.as_str()).collect();
+    assert_eq!(shown, ["#5290", "#5291", "PalaceHandle"]);
+    assert!(q.skipped.is_empty(), "{:?}", q.skipped);
+
+    let many: String = (0..10).map(|n| format!("#{} ", 5290 + n)).collect();
+    let q = Question::with_supplied("what about them", &[many]);
+    assert_eq!(q.literals.len(), MAX_LITERALS);
+    assert_eq!(q.skipped, ["#5298", "#5299"]);
+}
+
 #[test]
 fn overlapping_literals_are_all_found() {
     let q = Question::parse("`tools` tools/bm25.rs bm25.rs");
