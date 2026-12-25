@@ -21,6 +21,10 @@ UNAVAILABLE = "Marin is unavailable. Try again shortly."
 INTERRUPTED = "Marin’s audio stream was interrupted. Try reading the reply again."
 
 
+class SpeechRefused(ValueError):
+    """The provider spoke other words than the reply."""
+
+
 def line(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
 
@@ -76,7 +80,7 @@ def render(ws, text):
             if audio is not None:
                 break
         else:
-            raise ValueError("Speech did not match the reply")
+            raise SpeechRefused("Speech did not match the reply")
         for start in range(0, len(audio), 8192):
             yield {"audio": base64.b64encode(audio[start:start + 8192]).decode("ascii")}
 
@@ -132,8 +136,10 @@ def worker(fd):
                     channel.sendall(line(event))
                     produced = True
             channel.sendall(line({"done": True}))
-        except Exception:
-            channel.sendall(line({"error": INTERRUPTED if produced else UNAVAILABLE}))
+        except Exception as error:
+            reason = ("refused" if isinstance(error, SpeechRefused)
+                      else "timed_out" if isinstance(error, TimeoutError) else "worker_failed")
+            channel.sendall(line({"error": INTERRUPTED if produced else UNAVAILABLE, "reason": reason}))
 
 
 def start_worker(channel):
@@ -196,7 +202,35 @@ class PreparedVoice:
         return slot
 
 
+class ClientClosed(Exception):
+    """The client went away; not a server fault."""
+
+
+class WorkerError(OSError):
+    """The worker reported an error; `reason` is its log code."""
+    def __init__(self, reason):
+        super().__init__("Speech worker failed")
+        self.reason = reason if reason in ("refused", "timed_out", "other") else "worker_failed"
+
+
+def log_end(reason, status, started=None, characters=0, frames=0, audio_bytes=0):
+    """One stderr line for a request that ended without complete audio (#14217): codes and counts only."""
+    took = 0 if started is None else round((time.monotonic() - started) * 1000)
+    try:
+        sys.stderr.write(f"speech ended: reason={reason} status={status or '-'} ms={took} "
+                         f"characters={characters} frames={frames} audio_bytes={audio_bytes}\n")
+        sys.stderr.flush()
+    except (AttributeError, OSError, ValueError):
+        pass  # no usable stderr; a log failure must not end the request
+
+
 def response(handler, code, message):
+    """Refuse a request before any speech work, and log it."""
+    log_end("other", code)
+    send_error(handler, code, message)
+
+
+def send_error(handler, code, message):
     body = line({"error": message})
     handler.send_response(code)
     handler.send_header("Content-Type", "application/json")
@@ -204,6 +238,21 @@ def response(handler, code, message):
     handler.send_header("Content-Length", str(len(body)))
     handler.end_headers()
     handler.wfile.write(body)
+
+
+def send_frame(handler, frame, first):
+    try:
+        if first:
+            handler.send_response(200)
+            handler.send_header("Content-Type", "application/x-ndjson")
+            handler.send_header("Cache-Control", "no-store")
+            handler.end_headers()
+        handler.wfile.write(frame)
+        handler.wfile.flush()
+    except TimeoutError:
+        raise  # the client is still there but stopped reading
+    except OSError as error:
+        raise ClientClosed from error
 
 
 def serve(handler, body):
@@ -215,8 +264,10 @@ def serve(handler, body):
     except (KeyError, IndexError, TypeError, ValueError, RecursionError):
         return response(handler, 400, "Supply nonempty text to read aloud.")
 
-    started = False
+    started = done = False
     proc = None
+    begun = time.monotonic()
+    reason, status, frames, audio_bytes = "other", None, 0, 0
     try:
         prepared = getattr(handler.server, "prepared_voice", None)
         relay, proc = (prepared.take() if prepared else None) or open_worker()
@@ -234,7 +285,13 @@ def serve(handler, body):
                     raise TimeoutError
                 readable, writable, _ = select.select([relay, handler.connection], [relay] if pending else [], [], remaining)
                 if handler.connection in readable:
-                    return  # EOF (or unexpected pipelined input) ends this speech request
+                    # EOF (or unexpected pipelined input) ends this speech request.
+                    # A revoked session is shut down here too, and that is not the client.
+                    try:
+                        reason = "client_closed" if handler.may_deliver() else "other"
+                    except Exception:  # noqa: BLE001 - #14217: this check only picks the log code
+                        reason = "other"
+                    return
                 if writable:
                     pending = pending[relay.send(pending):]
                 if relay not in readable:
@@ -250,32 +307,38 @@ def serve(handler, body):
                     if not handler.may_deliver():
                         return
                     if event.get("error"):
-                        raise OSError("Speech worker failed")
-                    if not started:
-                        if not event.get("audio"):
-                            raise OSError("No speech available")
-                        handler.send_response(200)
-                        handler.send_header("Content-Type", "application/x-ndjson")
-                        handler.send_header("Cache-Control", "no-store")
-                        handler.end_headers()
-                        started = True
-                    handler.wfile.write(frame)
-                    handler.wfile.flush()
+                        raise WorkerError(event.get("reason"))
+                    if not started and not event.get("audio"):
+                        raise WorkerError("other")  # the text holds no word to speak
+                    first, started = not started, True
+                    send_frame(handler, frame, first)
+                    status = 200
                     if event.get("done") is True:
+                        done = True
                         return
+                    frames += 1
+                    audio = event.get("audio", "")
+                    audio_bytes += len(audio) * 3 // 4 - audio.count("=")
                     deadline = time.monotonic() + 125
                 if len(buffer) > 32768:
                     raise ValueError("Oversize worker frame")
-    except (OSError, ValueError):
+    except ClientClosed:
+        reason = "client_closed"
+    except (OSError, ValueError) as error:
+        reason = (error.reason if isinstance(error, WorkerError)
+                  else "timed_out" if isinstance(error, TimeoutError) else "worker_failed")
         try:
             if started:
                 handler.wfile.write(line({"error": INTERRUPTED}))
                 handler.wfile.flush()
             else:
-                response(handler, 503, UNAVAILABLE)
+                send_error(handler, 503, UNAVAILABLE)
+                status = 503
         except OSError:
             pass  # the client already closed its end
     finally:
+        if not done:
+            log_end(reason, status, begun, len(text), frames, audio_bytes)
         if proc is not None:
             # Peer EOF releases the worker (including its live provider socket).
             # Give tm time to close the grant before terminating a stuck launcher.
