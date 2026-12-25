@@ -5,6 +5,7 @@
 //! these routes; without them each answers `404`. `ta` owns that data and the
 //! console has no Cargo edge on trusty-assistants (ruling Df0), so each route
 //! runs one `ta settings` verb, as the plan routes run `ta plan`.
+//! #14068 adds the memory browser (`memory_routes`).
 //! What: [`router`] mounts `GET`/`PUT …/{id}/project`, `GET …/{id}/search-indexes`,
 //! `GET …/{id}/skills`, `GET …/{id}/sign-ins` and `GET`/`PATCH
 //! …/assistants/settings/profile`, all behind a gated listener and
@@ -96,6 +97,7 @@ pub(crate) fn router(
             ),
         )
         .merge(super::project_routes::routes(guard.clone())) // #14069
+        .merge(super::memory_routes::routes()) // #14068
         // #14320: one rule over every route above.
         .route_layer(from_fn_with_state(guard.clone(), require_owner_access))
         .route_layer(from_fn(require_gated_listener))
@@ -137,6 +139,23 @@ fn settings_args(
     args
 }
 
+/// Run one verb for a listed instance; its JSON object.
+// #14068: apart from `instance_verb`, for the memory routes' answer check.
+pub(super) async fn instance_value(
+    state: &AppState,
+    raw_id: &str,
+    family: &str,
+    verb: &str,
+    rest: &[(&str, &str)],
+) -> Result<Value, Response> {
+    let (id, root) = listed_instance(state, raw_id).await?;
+    let args = settings_args(family, verb, Some(&id), rest);
+    let bin = state.assistants_ta_bin();
+    run_ta(bin.as_deref(), &root, &args)
+        .await
+        .map_err(|failure| failure_response(Some(&id), family, failure))
+}
+
 /// Run one verb for a listed instance and serve its JSON object.
 async fn instance_verb(
     state: &AppState,
@@ -145,15 +164,9 @@ async fn instance_verb(
     verb: &str,
     rest: &[(&str, &str)],
 ) -> Response {
-    let (id, root) = match listed_instance(state, raw_id).await {
-        Ok(found) => found,
-        Err(resp) => return resp,
-    };
-    let args = settings_args(family, verb, Some(&id), rest);
-    let bin = state.assistants_ta_bin();
-    match run_ta(bin.as_deref(), &root, &args).await {
+    match instance_value(state, raw_id, family, verb, rest).await {
         Ok(value) => Json(value).into_response(),
-        Err(failure) => failure_response(Some(&id), family, failure),
+        Err(response) => response,
     }
 }
 
@@ -332,7 +345,8 @@ fn text<'a>(fields: &'a Map<String, Value>, key: &str) -> Option<Result<&'a str,
 /// message without it.
 ///
 /// What: `stale_revision`, `claimed` and `duplicate` are `409`, `not_found` `404`,
-/// `unavailable` `503`; `invalid`, and a message with no known kind, `400`
+/// `unavailable` `503`; #14068: `palace_missing` is `404`, `palace_refused`
+/// `409`, `timeout` `504`; `invalid`, and a message with no known kind, `400`
 /// (`trusty-assistants/src/settings/mod.rs` `SettingsError`).
 /// Test: `a_stale_revision_is_409`, `a_claimed_folder_is_409`.
 fn refusal_status(message: &str) -> (StatusCode, &'static str, &str) {
@@ -343,8 +357,26 @@ fn refusal_status(message: &str) -> (StatusCode, &'static str, &str) {
         "duplicate" => (StatusCode::CONFLICT, "duplicate", rest), // #14069
         "not_found" => (StatusCode::NOT_FOUND, "not_found", rest),
         "unavailable" => (StatusCode::SERVICE_UNAVAILABLE, "unavailable", rest),
+        // #14068: the memory verbs' refusals.
+        "palace_missing" => (StatusCode::NOT_FOUND, "palace_missing", rest),
+        "palace_refused" => (StatusCode::CONFLICT, "palace_refused", rest),
+        "timeout" => (StatusCode::GATEWAY_TIMEOUT, "timeout", rest),
         "invalid" => (StatusCode::BAD_REQUEST, "invalid", rest),
         _ => (StatusCode::BAD_REQUEST, "refused", message),
+    }
+}
+
+/// What the log says of `failure`.
+///
+/// What: the memory family's exit status only (#14068): its stderr is not
+/// logged, so no memory text can be.
+/// Test: `tests::a_memory_failure_is_logged_without_its_stderr`.
+fn log_detail(family: &str, failure: &TaFailure) -> String {
+    match failure {
+        TaFailure::Failed { code, .. } if family == "memory" => {
+            format!("exit {code:?}, stderr withheld")
+        }
+        other => format!("{other:?}"),
     }
 }
 
@@ -372,7 +404,7 @@ fn failure_response(id: Option<&InstanceId>, family: &str, failure: TaFailure) -
             "ta did not finish in time".to_owned(),
         ),
         TaFailure::Spawn(_) | TaFailure::Failed { .. } | TaFailure::BadOutput(_) => {
-            warn!(instance = instance.unwrap_or("-"), family, failure = ?failure, "assistants: ta settings failed");
+            warn!(instance = instance.unwrap_or("-"), family, failure = %log_detail(family, &failure), "assistants: ta settings failed");
             (
                 StatusCode::BAD_GATEWAY,
                 "ta_failed",
@@ -395,4 +427,20 @@ pub(super) fn log_write(raw_id: Option<&str>, family: &str, response: &Response)
         status = response.status().as_u16(),
         "assistants: config write"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_memory_failure_is_logged_without_its_stderr() {
+        let failure = TaFailure::Failed {
+            code: Some(1),
+            stderr: "remembered text".into(),
+        };
+        let logged = log_detail("memory", &failure);
+        assert!(!logged.contains("remembered"), "{logged}");
+        assert!(log_detail("skills", &failure).contains("remembered"));
+    }
 }

@@ -8,12 +8,13 @@
  * `deletePlan`, `pausePlan` and `resumePlan(id, planId)`. Every call is a
  * same-origin `fetch` with the default credentials mode; `ask` and
  * `createPlan` are JSON `POST`s, whose `Origin` the browser adds.
- * `turns` sends the page's read header (#14320). A non-2xx answer throws `AssistantsApiError` with the status and the body's
+ * `turns` and, for #14068, `memory(id)` and `drawer(id, drawerId)` go through
+ * one read helper that sends the page's read header (#14320). A non-2xx answer throws `AssistantsApiError` with the status and the body's
  * strings. `errorLines(err)` turns one into the lines the page shows.
  * Test: `src/lib/api.test.js`.
  */
 
-import { askUrl, listUrl, planActionUrl, planUrl, plansUrl, turnsUrl } from './base.js';
+import { askUrl, drawerUrl, listUrl, memoryUrl, planActionUrl, planUrl, plansUrl, turnsUrl } from './base.js';
 
 /** What a 429 shows (#11748: the console's ask pool is full). */
 export const BUSY_TEXT = 'assistants busy, try again';
@@ -83,6 +84,9 @@ export function createApi(fetchImpl = (...args) => fetch(...args)) {
     return json;
   }
 
+  // #14320: a same-origin GET carries no Origin, so the page names itself.
+  const ownerRead = (url) => send(url, { method: 'GET', headers: { 'X-TA-Console-Read': '1' } });
+
   const postJson = (url, body) =>
     send(url, {
       method: 'POST',
@@ -92,8 +96,9 @@ export function createApi(fetchImpl = (...args) => fetch(...args)) {
 
   return {
     list: () => send(listUrl(), { method: 'GET' }),
-    // #14320: a same-origin GET carries no Origin, so the page names itself.
-    turns: (id, limit) => send(turnsUrl(id, limit), { method: 'GET', headers: { 'X-TA-Console-Read': '1' } }),
+    turns: (id, limit) => ownerRead(turnsUrl(id, limit)),
+    memory: (id) => ownerRead(memoryUrl(id)),
+    drawer: (id, drawerId) => ownerRead(drawerUrl(id, drawerId)),
     ask: (id, question) => postJson(askUrl(id), { question }),
     // #12866: the plan routes of #12865; the body is sent as given.
     plans: (id) => send(plansUrl(id), { method: 'GET' }),

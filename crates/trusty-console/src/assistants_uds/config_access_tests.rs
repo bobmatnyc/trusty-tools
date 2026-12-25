@@ -23,11 +23,13 @@ use crate::server::{build_router, build_router_with_self_origins};
 use crate::tailnet_peer::{AdmittedBy, OwnMagicDns, guard_loopback};
 
 /// Every configuration read: method, route path, body.
-const CONFIG_READS: [(&str, &str, &str); 7] = [
+const CONFIG_READS: [(&str, &str, &str); 9] = [
     ("GET", "/api/console/assistants/{id}/project", ""),
     ("GET", "/api/console/assistants/{id}/search-indexes", ""),
     ("GET", "/api/console/assistants/{id}/skills", ""),
     ("GET", "/api/console/assistants/{id}/sign-ins", ""),
+    ("GET", "/api/console/assistants/{id}/memory", ""),
+    ("GET", "/api/console/assistants/{id}/memory/{drawer_id}", ""),
     ("GET", "/api/console/assistants/settings/profile", ""),
     ("GET", "/api/console/assistants/settings/projects", ""),
     (
@@ -54,6 +56,13 @@ const OTHER_ROUTES: [&str; 6] = [
     "/api/console/assistants/{id}/plans/{plan_id}/resume",
 ];
 
+/// The path of `route` for instance `id` and one drawer.
+fn fill(route: &str, id: &str) -> String {
+    route
+        .replace("{id}", id)
+        .replace("{drawer_id}", "7b0c1f2e-0000-4000-8000-000000000001")
+}
+
 const HOST: &str = "127.0.0.1:7788";
 const NAME: &str = "node.example.test";
 const PAGE: (&str, &str) = ("x-ta-console-read", "1");
@@ -61,7 +70,11 @@ const PAGE: (&str, &str) = ("x-ta-console-read", "1");
 /// A case whose fake `ta` answers every read with an object.
 fn case() -> Case {
     let case = Case::new();
-    let answer = json!({"projects": [], "marker": "fixture"});
+    // #14068: `state`, `drawers` and `drawer` make it a memory answer too.
+    let answer = json!({
+        "projects": [], "marker": "fixture",
+        "state": "empty", "drawers": [], "drawer": {"content": "fixture"},
+    });
     std::fs::write(case.root.join(".fake-ta/one.json"), answer.to_string()).expect("write");
     case
 }
@@ -112,7 +125,7 @@ async fn assert_reads_refused(host: &str, headers: &[(&str, &str)]) {
     for (method, route, body) in CONFIG_READS {
         let mut answers = Vec::new();
         for id in ["izzie", "ghost"] {
-            let path = route.replace("{id}", id);
+            let path = fill(route, id);
             let (status, cors, reply) = send(&case, method, &path, body, host, headers).await;
             let what = format!("{method} {path} Host {host} {headers:?}: {reply}");
             assert_eq!(status, StatusCode::FORBIDDEN, "{what}");
@@ -130,7 +143,7 @@ async fn assert_reads_refused(host: &str, headers: &[(&str, &str)]) {
 async fn assert_reads_served(host: &str, headers: &[(&str, &str)]) {
     let case = case();
     for (method, route, body) in CONFIG_READS {
-        let path = route.replace("{id}", "izzie");
+        let path = fill(route, "izzie");
         let (status, cors, reply) = send(&case, method, &path, body, host, headers).await;
         assert_eq!(
             status,
@@ -188,7 +201,7 @@ async fn a_proxied_read_needs_an_origin() {
 async fn a_cross_origin_preflight_is_refused() {
     let case = case();
     for (method, route, _) in CONFIG_READS {
-        let path = route.replace("{id}", "izzie");
+        let path = fill(route, "izzie");
         for origin in ["https://evil.example", "null"] {
             let headers = [
                 ("origin", origin),
@@ -276,7 +289,7 @@ async fn a_tailnet_read_by_another_login_is_refused() {
             for proofs in [false, true] {
                 let mut answers = Vec::new();
                 for id in ["izzie", "ghost"] {
-                    let path = route.replace("{id}", id);
+                    let path = fill(route, id);
                     let (status, reply) = tailnet_send(&base, method, &path, body, proofs).await;
                     assert_eq!(status, 403, "{method} {path} as {login}: {reply}");
                     answers.push(reply);
@@ -294,7 +307,7 @@ async fn the_tailnet_owner_reads_the_configuration() {
     let case = case();
     let base = spawn_tailnet(case.state(Some(OWNER)), Whois(Some(OWNER))).await;
     for (method, route, body) in CONFIG_READS {
-        let path = route.replace("{id}", "izzie");
+        let path = fill(route, "izzie");
         let (status, reply) = tailnet_send(&base, method, &path, body, false).await;
         assert_eq!(status, 200, "{method} {path}: {reply}");
         assert_eq!(reply["marker"], "fixture", "{method} {path}");
@@ -327,7 +340,7 @@ async fn assert_histories_refused(host: &str, headers: &[(&str, &str)]) {
     let mut answers = Vec::new();
     for route in HISTORY_READS {
         for id in ["izzie", "ghost", "NOT-AN-ID"] {
-            let path = route.replace("{id}", id);
+            let path = fill(route, id);
             let got = send(&case, "GET", &path, "", host, headers).await;
             let what = format!("{path} Host {host} {headers:?}: {}", got.2);
             assert_eq!(got.0, StatusCode::FORBIDDEN, "{what}");
@@ -345,7 +358,7 @@ async fn assert_histories_refused(host: &str, headers: &[(&str, &str)]) {
 async fn assert_histories_served(host: &str, headers: &[(&str, &str)]) {
     let case = history_case();
     for route in HISTORY_READS {
-        let path = route.replace("{id}", "izzie");
+        let path = fill(route, "izzie");
         let (status, cors, reply) = send(&case, "GET", &path, "", host, headers).await;
         assert_eq!(status, StatusCode::OK, "{path} {headers:?}: {reply}");
         assert!(reply.to_string().contains(HISTORY_MARK), "{path}: {reply}");
@@ -401,7 +414,7 @@ async fn a_tailnet_history_read_by_another_login_is_refused() {
             let mut answers = Vec::new();
             for route in HISTORY_READS {
                 for id in ["izzie", "ghost"] {
-                    let path = route.replace("{id}", id);
+                    let path = fill(route, id);
                     let got = tailnet_send(&base, "GET", &path, "", proofs).await;
                     assert_eq!(got.0, 403, "{path} as {login}: {}", got.1);
                     answers.push(got);
@@ -432,7 +445,7 @@ async fn a_history_read_without_a_whois_identity_is_refused() {
     ));
     for route in HISTORY_READS {
         let req = Request::builder()
-            .uri(route.replace("{id}", "izzie"))
+            .uri(fill(route, "izzie"))
             .header("origin", "http://127.0.0.1:7788")
             .header(PAGE.0, PAGE.1)
             .body(Body::empty())
@@ -451,7 +464,7 @@ async fn the_tailnet_owner_reads_the_histories() {
     let case = history_case();
     let base = spawn_tailnet(case.state(Some(OWNER)), Whois(Some(OWNER))).await;
     for route in HISTORY_READS {
-        let path = route.replace("{id}", "izzie");
+        let path = fill(route, "izzie");
         let (status, reply) = tailnet_send(&base, "GET", &path, "", false).await;
         assert_eq!(status, 200, "{path}: {reply}");
         assert!(reply.to_string().contains(HISTORY_MARK), "{path}: {reply}");

@@ -40,6 +40,9 @@ fn every_refusal_kind_leads_its_message() {
         (SettingsError::Claimed("x".into()), Some("claimed")),
         (SettingsError::Duplicate("x".into()), Some("duplicate")),
         (SettingsError::Unavailable("x".into()), Some("unavailable")),
+        (SettingsError::PalaceMissing("x"), Some("palace_missing")),
+        (SettingsError::PalaceRefused("x"), Some("palace_refused")),
+        (SettingsError::Timeout("x"), Some("timeout")),
         (SettingsError::Failed("x".into()), None),
     ];
     for (error, kind) in cases {

@@ -169,6 +169,29 @@ pub(crate) fn same_palace(a: &str, b: &str) -> bool {
     a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
+/// The supervisor's palace: its name, and the name a rename gives it
+/// (docs/runbooks/trusty-memory-palace-rename.md).
+const SUPERVISOR_PALACES: [&str; 2] = ["supervisor", "architect"];
+
+/// Whether any of `names` is the supervisor's palace or an alias of it.
+///
+/// Why: #14068 — the supervisor is no assistant instance, so
+/// [`ensure_unshared`] does not see its claim. Reads only.
+/// Test: `crate::settings::memory::tests::the_supervisors_palace_is_refused_by_name_and_by_alias`.
+pub(crate) fn is_supervisor_palace(names: &[&str]) -> anyhow::Result<bool> {
+    let registry = palace_registry()?;
+    for supervisor in SUPERVISOR_PALACES {
+        let reached = reached_palace(&registry, supervisor)?;
+        if names
+            .iter()
+            .any(|n| same_palace(n, supervisor) || same_palace(n, &reached))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Refuse `namespace` when another discovered instance also claims it; else
 /// the id of the palace it reaches.
 ///
