@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use hnsw_rs::prelude::{DistCosine, Distance};
-use redb::{ReadableDatabase, ReadableTable};
+use redb::ReadableDatabase;
 
 use super::{HnswStore, HnswStoreError, Result};
 use crate::engine::store::kg_store::{VECTOR_KEYS, VECTORS};

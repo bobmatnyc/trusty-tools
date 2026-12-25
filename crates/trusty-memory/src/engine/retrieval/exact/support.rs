@@ -16,6 +16,7 @@ use crate::engine::retrieval::embedder::shared_embedder;
 use crate::engine::retrieval::handle::PalaceHandle;
 use crate::engine::retrieval::layers::expand_query;
 use crate::engine::retrieval::tests::{init_embedder, make_handle};
+use crate::engine::store::vector::VectorStore;
 
 /// Drawers closer to the question than any drawer a test adds.
 pub(super) const DISTRACTORS: usize = 80;
