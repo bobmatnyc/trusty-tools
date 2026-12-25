@@ -165,6 +165,51 @@ fn unknown_savings_are_null_with_a_count() {
     assert_equals_the_cli(&trend, root);
 }
 
+/// AC1 on #11034's rows: a named caller and an unknown cost change no figure,
+/// by either grouping of the CLI, and both sides count the same unknown rows.
+#[test]
+fn named_and_unpriced_rows_agree_with_the_cli_by_either_grouping() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let root = dir.path();
+    let ts = "2026-11-19T01:00:00Z";
+    append(
+        root,
+        &[
+            row(ts, 10, r#","tokens_saved":5"#),
+            row(
+                ts,
+                100,
+                r#","tokens_saved":60,"surface":"tm","agent":"qa","cost_unknown":true"#,
+            ),
+            row(
+                ts,
+                40,
+                r#","tokens_saved":null,"surface":"tm","agent":"main""#,
+            ),
+        ],
+    );
+    let trend = trend(&SavingsTrendCache::default(), root);
+    let ours = &trend["days"][12]["surfaces"]["tm"];
+    assert_eq!(
+        *ours,
+        json!({"compress_rows": 3, "tokens_compressed": 150, "tokens_saved": 65, "unknown_saved_rows": 1})
+    );
+    for by in [GroupBy::Tool, GroupBy::Subagent] {
+        let report = fold_status(root, by, 14, today());
+        let cli = serde_json::to_value(&report.days[1]).expect("JSON");
+        let groups = cli["groups"].as_object().expect("groups");
+        for key in ["compress_rows", "tokens_compressed", "tokens_saved"] {
+            let sum: u64 = groups.values().filter_map(|g| g[key].as_u64()).sum();
+            assert_eq!(ours[key], sum, "{key}: {cli}");
+        }
+        assert_eq!(cli["cost_unknown_rows"], 1, "{cli}");
+        assert_eq!(
+            cli["unknown_saved_rows"], ours["unknown_saved_rows"],
+            "{cli}"
+        );
+    }
+}
+
 /// Works before and after #11034: no `surface` is tm, a known price gap keeps
 /// its tokens, and a surface that is not a short plain name is not repeated.
 #[test]

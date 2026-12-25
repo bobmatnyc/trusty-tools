@@ -459,3 +459,31 @@ fn a_day_of_only_unknown_costs_still_names_their_count() {
         assert!(!text.contains("(no rows)"), "{text}");
     }
 }
+
+/// #11038: rows that do not say what they saved are counted, by either
+/// grouping, so their day is no plain 0; a stated 0 is not one of them.
+#[test]
+fn rows_with_unknown_savings_are_counted_and_named() {
+    let dir = tempfile::tempdir().expect("tmp");
+    let row = |day: u32, saved: &str| {
+        format!(
+            r#"{{"ts":"2026-11-{day}T09:00:00Z","session_id":"s1","technique":"compress","tokens_before":60{saved},"tool_type":"bash","agent":"qa"}}"#
+        )
+    };
+    let absent = row(19, "");
+    let null = row(19, r#","tokens_saved":null"#);
+    let zero = row(20, r#","tokens_saved":0"#);
+    write(&savings_log_in(dir.path()), &[&absent, &null, &zero]);
+    for by in [GroupBy::Tool, GroupBy::Subagent] {
+        let report = fold_status(dir.path(), by, 2, day("2026-11-20"));
+        let json = serde_json::to_value(&report).expect("json");
+        assert_eq!(json["days"][0]["unknown_saved_rows"], 0, "{json}");
+        assert_eq!(json["days"][1]["unknown_saved_rows"], 2, "{json}");
+        let text = render_text(&report);
+        assert!(
+            text.contains("saved tokens unknown for 2 compress rows"),
+            "{text}"
+        );
+        assert_eq!(text.matches("saved tokens unknown").count(), 1, "{text}");
+    }
+}
