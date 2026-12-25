@@ -2257,7 +2257,10 @@ async fn a_shortened_prompt_still_finds_the_number() {
     let long = format!("{} Closes #5290.", "The build was green again. ".repeat(30));
     for (text, tags) in [
         (long.as_str(), json!([])),
-        ("a raw prompt about #5290 and more", json!(["user-prompt"])),
+        (
+            "a raw prompt about #5290 and what came after it",
+            json!(["user-prompt"]),
+        ),
     ] {
         let args = json!({ "palace": slug, "text": text, "room": "General", "tags": tags });
         crate::tools::dispatch_tool(&state, "memory_remember", args)
@@ -2338,7 +2341,7 @@ async fn a_shortened_prompt_still_finds_an_aged_note_and_a_name() {
         spin_up_test_daemon_with_palace("prompt-ctx-exact-more").await;
     for (text, tags) in [
         (
-            "status: #5290 waits for a second review",
+            "status: #5290 waits for a second review by the team",
             json!(["status", "snapshot"]),
         ),
         (

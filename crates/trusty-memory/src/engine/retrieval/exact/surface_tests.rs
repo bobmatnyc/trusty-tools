@@ -64,7 +64,13 @@ async fn a_holder_that_fell_out_is_weighed_like_the_hits() {
     let full = hits.remove(at).score;
     exact.reweigh(|_| 0.5);
     let placed = exact.place(hits, Some(2.0), 10, &[]);
-    assert_eq!(ids(&placed), [id], "the floor drops every other hit");
+    // The identity row (layer 0, nil id) is exempt from the floor.
+    assert_eq!(
+        ids(&placed),
+        [id, Uuid::nil()],
+        "the floor drops every other hit"
+    );
+    assert_eq!(placed[1].layer, 0);
     assert!((placed[0].score - full * 0.5).abs() < 1e-6);
     assert_eq!(exact.exact_match(id)[0].literal, "#5290");
 }
