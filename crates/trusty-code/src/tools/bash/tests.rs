@@ -353,8 +353,15 @@ async fn a_timeout_returns_the_output_captured_so_far() {
     let content = result.content();
     assert!(result.is_error(), "a timeout stays an error: {content}");
     assert!(content.contains("timed out after 1s"), "{content}");
-    assert!(content.contains("out-before-timeout"), "{content}");
-    assert!(content.contains("err-before-timeout"), "{content}");
+    // The error repeats the command line, so match the rendered sections.
+    assert!(
+        content.contains("stdout:\nout-before-timeout\n"),
+        "{content}"
+    );
+    assert!(
+        content.contains("stderr:\nerr-before-timeout\n"),
+        "{content}"
+    );
     assert!(content.contains("\nsignal: 9\n"), "{content}");
     assert!(
         content.ends_with("exit_code: none\ntimed_out: true"),
