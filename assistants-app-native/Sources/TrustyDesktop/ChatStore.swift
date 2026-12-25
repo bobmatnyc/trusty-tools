@@ -304,6 +304,8 @@ final class ChatStore {
 
     #if os(iOS)
     @ObservationIgnored private(set) var lastDeviceInferenceTurn: [ThreadKey: String] = [:]
+    /// The turn and the text received, when a reply stream ends without a completed reply (#14217).
+    @ObservationIgnored var replyCutShort: (@MainActor (String, String) -> Void)?
     #endif
 
     func send(_ key: ThreadKey, voiceText: String? = nil, onAccepted: ((String) -> Void)? = nil) async {
@@ -478,6 +480,12 @@ final class ChatStore {
             }
         } catch { errors[key] = error.localizedDescription }
 
+        #if os(iOS)
+        // #14217: a failed, cancelled or stopped turn never becomes `completedSpeechTurn`.
+        if completed == nil, let turn = activeTurns[key] {
+            replyCutShort?(turn, messages[key]?.last(where: { $0.id == turn })?.text ?? "")
+        }
+        #endif
         if stopping.contains(key), let turn = activeTurns[key] {
             do {
                 let history = try await api.history(key)

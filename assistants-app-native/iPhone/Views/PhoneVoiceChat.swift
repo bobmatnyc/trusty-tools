@@ -12,12 +12,14 @@ final class PhoneVoiceChat {
     // #13694: sentences queue here as the reply streams; playback starts at the first one.
     @ObservationIgnored let reply = PhoneSpokenReply() // internal for PhoneSpokenReplyTests
     @ObservationIgnored private var target: (store: ChatStore, key: ThreadKey)?
-    @ObservationIgnored private var playbackLive = false
+    /// True from a reply's first audio to its end, also in a gap between sentences (#14217).
+    @ObservationIgnored private(set) var playbackLive = false
 
-    init() {
+    /// `output` is made up in tests (#14217).
+    init(output injected: PhoneSpeechOutput? = nil) {
         let capture = PhoneVoice()
         voice = capture
-        output = PhoneSpeechOutput(engine: capture.engine, player: capture.player)
+        output = injected ?? PhoneSpeechOutput(player: PhoneEnginePlayer(engine: capture.engine, player: capture.player))
         reply.onStart = { [weak self] turn in self?.beginReading(turn) }
     }
 
@@ -86,6 +88,17 @@ final class PhoneVoiceChat {
               let message = store.messages[key]?.last, message.id == turn,
               store.isStreaming(message, in: key) else { return }
         target = (store, key)
+        // #14217: a reply that breaks off closes its queue, so speech ends after the text received.
+        store.replyCutShort = { [weak self, weak store] turn, text in
+            guard let self, let store, self.reply.turn == turn else { return }
+            // #14217: a stopped reply, or one that ends with voice mode off, starts no speech.
+            if !self.speaking, store.stopping.contains(key) || self.voice.mode != .awake {
+                self.stopReading()
+                return
+            }
+            self.reply.finish(turn: turn, text: text)
+            self.syncEcho()
+        }
         reply.progress(turn: turn, text: message.text)
         syncEcho()
     }
@@ -121,6 +134,13 @@ final class PhoneVoiceChat {
                         speechRequested = .now
                         VoiceTiming.mark("tts_request", turn: turn) // #13694
                     }
+                }, prepareNext: {
+                    // #14217: a warm speech worker serves one request, so warm the next sentence's too.
+                    if self.reply.hasMore(turn) { Task { await store.api.prepareSpeech() } }
+                }, onSentenceFailed: { problem in
+                    guard self.generation == id else { return }
+                    self.heldTurn = nil // #14217: show the text that was not spoken.
+                    store.errors[key] = Self.unspoken(problem)
                 }) {
                     firstPCM = .now
                     VoiceTiming.mark("first_pcm", turn: turn)
@@ -156,7 +176,7 @@ final class PhoneVoiceChat {
                 }
             } catch {
                 if !Task.isCancelled, generation == id, store.selection == key {
-                    store.errors[key] = "Voice playback: " + error.localizedDescription
+                    store.errors[key] = Self.unspoken(error)
                 }
             }
             guard generation == id else { return }
@@ -167,6 +187,10 @@ final class PhoneVoiceChat {
             voice.setPlayback(active: false, text: "")
             voice.setWaiting(false)
         }
+    }
+
+    private static func unspoken(_ problem: any Error) -> String {
+        "Voice playback: part of this reply was not spoken. " + problem.localizedDescription
     }
 
     func stopReading() {

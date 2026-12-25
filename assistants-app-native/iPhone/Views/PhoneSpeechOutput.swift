@@ -1,80 +1,90 @@
-import AVFAudio
 import Foundation
 
-/// Streams the gateway's signed 24 kHz PCM into either the conversation's
-/// echo-cancelled graph or a playback-only graph. All graph mutations are serialized.
+/// Why: #14217: a spoken reply must reach its last sentence although the server can need 10 s or more for one.
+/// What: requests a reply's sentences in order and hands their signed 24 kHz PCM to a player. It reads ahead,
+/// so the next sentence is requested while earlier audio still plays. A sentence that fails before any audio is
+/// tried once more; one that fails for good is reported and the next one is spoken.
+/// Test: `PhoneSpeechOutputTests`, `PlaybackOnsetTests`.
 @MainActor
 final class PhoneSpeechOutput {
-    private let engine: AVAudioEngine
-    private let player: AVAudioPlayerNode
-    private let ownsEngine: Bool
-    private let format = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
+    typealias Source = @MainActor (String, @MainActor @Sendable (Data) async throws -> Void) async throws -> Void
+
+    /// Unplayed audio kept on the phone: 60 s of PCM, about 6 MB in the player.
+    static let readAheadFrames = 60 * 24_000
+    /// This many failed sentences in a row end the reply, so a lost connection does not retry for minutes.
+    static let failedSentenceLimit = 3
+
+    private let player: any PhoneSpeechPlayer
+    private let testSource: Source?
+    private let retryPause: @MainActor () async throws -> Void
     private var generation: UUID?
     private var task: Task<Void, Error>?
     private var played: AsyncStream<Void>.Continuation?
     private var scheduledFrames = 0
-    private var paused = false
-    private var activated = false
+    private var playbackStarted = false
+    private var foundSpeech = false
+    private var sentenceHasAudio = false
 
-    init(engine: AVAudioEngine, player: AVAudioPlayerNode) {
-        self.engine = engine
+    /// `source` replaces the gateway in tests; `retryPause` lets them run without waiting.
+    init(player: any PhoneSpeechPlayer, source: Source? = nil,
+         retryPause: @escaping @MainActor () async throws -> Void = { try await Task.sleep(for: .seconds(1)) }) {
         self.player = player
-        ownsEngine = false
-    }
-
-    init() {
-        engine = AVAudioEngine()
-        player = AVAudioPlayerNode()
-        ownsEngine = true
-        engine.attach(player)
-        engine.connect(player, to: engine.mainMixerNode, format: format)
+        testSource = source
+        self.retryPause = retryPause
     }
 
     /// Plays each passage `next` hands out, in order, in one playback generation (#13694).
-    /// The next passage's synthesis starts while earlier audio is still playing.
+    /// `prepareNext` runs when a sentence is requested and again at its first audio.
+    /// Throws after the last audio has played when a sentence was not spoken in full.
     func speak(next: @escaping @MainActor () async -> String?, api: ChatAPI,
                onRequest: @escaping @MainActor () -> Void = {},
-               beforePlay: @escaping @MainActor () -> Void, onSpeechPlayed: @escaping @MainActor (ContinuousClock.Instant) -> Void) async throws {
+               prepareNext: @escaping @MainActor () -> Void = {},
+               onSentenceFailed: @escaping @MainActor (any Error) -> Void = { _ in },
+               beforePlay: @escaping @MainActor () -> Void,
+               onSpeechPlayed: @escaping @MainActor (ContinuousClock.Instant) -> Void) async throws {
         stop()
         try Task.checkCancellation()
         let id = UUID()
         generation = id
         let (events, writer) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         played = writer
-        var playbackStarted = false
-        var foundSpeech = false
+        playbackStarted = false
+        foundSpeech = false
+        let source: Source
+        if let testSource { source = testSource } else {
+            source = { text, receive in try await api.speak(text, receive: receive) }
+        }
         let stream = Task {
-            while let text = await next() {
-                try Task.checkCancellation()
-                guard generation == id else { throw CancellationError() }
-                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            var failure: (any Error)?
+            var failedInRow = 0
+            while failedInRow < Self.failedSentenceLimit, let text = await next() {
+                try check(id)
+                // #14217: the server answers 503 for text without a word, such as "---".
+                guard text.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
                 onRequest()
-                try await api.speak(text) { [self] data in
-                    // Backpressure keeps only about two seconds of PCM in AVAudioEngine.
-                    if scheduledFrames >= 48_000 {
-                        for await _ in events where scheduledFrames < 48_000 { break }
+                prepareNext()
+                let problem = try await request(text, id: id, source: source) { [self] data in
+                    if scheduledFrames >= Self.readAheadFrames {
+                        for await _ in events where scheduledFrames < Self.readAheadFrames { break }
                     }
-                    try Task.checkCancellation()
-                    guard generation == id else { throw CancellationError() }
+                    try check(id)
                     if !playbackStarted { beforePlay(); playbackStarted = true }
-                    guard data.count <= 8192, data.count.isMultiple(of: 2) else {
-                        throw ChatError("Marin sent an invalid audio frame.")
-                    }
-                    if !foundSpeech, let end = Self.signalPrefixBytes(data) {
-                        foundSpeech = true
-                        try enqueue(Data(data.prefix(end)), id: id, playedSpeech: onSpeechPlayed)
-                        if end < data.count {
-                            try enqueue(Data(data.dropFirst(end)), id: id, playedSpeech: nil)
-                        }
-                    } else {
-                        try enqueue(data, id: id, playedSpeech: nil)
-                    }
+                    if !sentenceHasAudio { prepareNext() }
+                    try enqueue(data, id: id, onSpeechPlayed: onSpeechPlayed)
+                    sentenceHasAudio = true
                 }
+                if let problem {
+                    // #14217: one failed sentence no longer drops the rest of the reply.
+                    failure = problem
+                    failedInRow += 1
+                    onSentenceFailed(problem)
+                } else { failedInRow = 0 }
             }
             if scheduledFrames > 0 {
                 for await _ in events where scheduledFrames == 0 { break }
             }
-            try Task.checkCancellation()
+            try check(id)
+            if let failure { throw failure }
         }
         task = stream
         defer { if generation == id { stop() } }
@@ -86,6 +96,43 @@ final class PhoneSpeechOutput {
                 if self?.generation == id { self?.stop() }
             }
         }
+    }
+
+    private func check(_ id: UUID) throws {
+        try Task.checkCancellation()
+        guard generation == id else { throw CancellationError() }
+    }
+
+    /// One sentence. Returns the problem when it failed for good; throws when playback itself ended.
+    /// Audio already handed to the player is never requested again, so no words repeat.
+    private func request(_ text: String, id: UUID, source: Source,
+                         receive: @escaping @MainActor @Sendable (Data) async throws -> Void) async throws -> (any Error)? {
+        sentenceHasAudio = false
+        do {
+            try await attempt(text, id: id, source: source, receive: receive)
+            return nil
+        } catch {
+            try check(id)
+            if error is PhonePlaybackError { throw error }
+            if sentenceHasAudio { return error }
+        }
+        try await retryPause()
+        try check(id)
+        do {
+            try await attempt(text, id: id, source: source, receive: receive)
+            return nil
+        } catch {
+            try check(id)
+            if error is PhonePlaybackError { throw error }
+            return error
+        }
+    }
+
+    private func attempt(_ text: String, id: UUID, source: Source,
+                         receive: @escaping @MainActor @Sendable (Data) async throws -> Void) async throws {
+        try await source(text, receive)
+        try check(id)
+        guard sentenceHasAudio else { throw ChatError("Marin returned no audio.") }
     }
 
     // Reject silence and very low-level leading noise before marking audio played.
@@ -103,46 +150,31 @@ final class PhoneSpeechOutput {
         }
     }
 
-    private func enqueue(_ data: Data, id: UUID, playedSpeech: (@MainActor (ContinuousClock.Instant) -> Void)?) throws {
+    private func enqueue(_ data: Data, id: UUID, onSpeechPlayed: @escaping @MainActor (ContinuousClock.Instant) -> Void) throws {
         guard !data.isEmpty, data.count <= 8192, data.count.isMultiple(of: 2) else {
             throw ChatError("Marin sent an invalid audio frame.")
         }
+        guard !foundSpeech, let end = Self.signalPrefixBytes(data) else {
+            return try schedule(data, id: id, playedSpeech: nil)
+        }
+        foundSpeech = true
+        try schedule(Data(data.prefix(end)), id: id, playedSpeech: onSpeechPlayed)
+        if end < data.count { try schedule(Data(data.dropFirst(end)), id: id, playedSpeech: nil) }
+    }
+
+    private func schedule(_ data: Data, id: UUID, playedSpeech: (@MainActor (ContinuousClock.Instant) -> Void)?) throws {
         let count = data.count / 2
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count)),
-              let target = buffer.floatChannelData?[0] else { throw ChatError("Couldn’t prepare voice playback.") }
-        buffer.frameLength = AVAudioFrameCount(count)
-        data.withUnsafeBytes { bytes in
-            for index in 0..<count {
-                let sample = bytes.loadUnaligned(fromByteOffset: index * 2, as: Int16.self)
-                target[index] = Float(Int16(littleEndian: sample)) / 32768
-            }
-        }
-        if ownsEngine && !engine.isRunning {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .spokenAudio)
-            try session.setActive(true)
-            activated = true
-            try engine.start()
-        }
-        guard engine.isRunning else { throw ChatError("Voice playback was interrupted.") }
         scheduledFrames += count
-        player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { @Sendable [weak self] _ in
-            let playedAt = ContinuousClock.now
-            Task { @MainActor in
-                guard let self, self.generation == id else { return }
-                playedSpeech?(playedAt)
-                self.scheduledFrames -= count
-                self.played?.yield(())
-            }
+        try player.schedule(data) { [weak self] playedAt in
+            guard let self, generation == id else { return }
+            playedSpeech?(playedAt)
+            scheduledFrames -= count
+            played?.yield(())
         }
-        if !paused && !player.isPlaying { player.play() }
     }
 
     func setPaused(_ value: Bool) {
-        paused = value
-        guard generation != nil, engine.isRunning else { return }
-        if value { player.pause() }
-        else if scheduledFrames > 0 { player.play() }
+        player.setPaused(value, apply: generation != nil && (value || scheduledFrames > 0))
     }
 
     func stop() {
@@ -154,13 +186,5 @@ final class PhoneSpeechOutput {
         played = nil
         player.stop()
         scheduledFrames = 0
-        paused = false
-        if ownsEngine {
-            engine.stop()
-            if activated {
-                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-                activated = false
-            }
-        }
     }
 }
