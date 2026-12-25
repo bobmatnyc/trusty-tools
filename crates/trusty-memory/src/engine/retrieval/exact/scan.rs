@@ -57,6 +57,8 @@ pub(super) struct Scan {
     pub(super) plain: Vec<HashSet<Uuid>>,
     /// Live drawers in scope.
     pub(super) live: usize,
+    /// A room of the scope could not be read, so its drawers were not checked.
+    pub(super) rooms_unread: bool,
 }
 
 /// Scan the palace for `literals` within `budget`.
@@ -132,6 +134,7 @@ fn scan_drawers(
     let now = chrono::Utc::now();
     let mut scan = Scan {
         plain: vec![HashSet::new(); literals],
+        rooms_unread: gate.has_unread_rooms(),
         ..Scan::default()
     };
     for drawer in drawers.iter() {

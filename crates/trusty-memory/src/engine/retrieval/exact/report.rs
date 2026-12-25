@@ -39,6 +39,8 @@ pub enum TextSearchReason {
     ScanFailed,
     /// The rooms this recall may read could not be resolved.
     ScopeUnresolved,
+    /// A room row could not be read, so a wing may be missing a room.
+    RoomsUnreadable,
     /// The similarity of the exact matches could not be read.
     SimilarityLookupFailed,
     /// Whether an exact match was replaced could not be read.

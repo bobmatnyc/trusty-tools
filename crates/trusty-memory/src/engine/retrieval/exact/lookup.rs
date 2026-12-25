@@ -157,6 +157,9 @@ pub(super) async fn look_up(l: &Lookup<'_>, embedder: &dyn Embedder) -> Result<E
             });
         }
     };
+    if scan.rooms_unread {
+        report.add_reason(TextSearchReason::RoomsUnreadable);
+    }
     let common = common_literals(&question, &scan);
     let facts = holder_facts(l, vector.as_deref(), &scan, &common, &ranked).await;
     Ok(settle(

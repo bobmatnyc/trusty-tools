@@ -272,15 +272,27 @@ pub fn list_wings(kg: &KnowledgeGraph) -> Result<Vec<WingSummary>> {
 /// room backfill (ADR-0027 T2) registers every observed `room_id` at palace
 /// open, before any query can run against the handle.
 /// Test: `rooms_in_wing_separates_same_named_rooms`.
+#[cfg(test)]
 pub fn rooms_in_wing(kg: &KnowledgeGraph, wing_id: Uuid) -> Result<HashSet<Uuid>> {
-    Ok(kg
+    rooms_in_wing_counting_skipped(kg, wing_id).map(|(ids, _)| ids)
+}
+
+/// [`rooms_in_wing`], and how many room rows could not be read (#14232).
+/// Test: `an_undecodable_room_row_makes_a_wing_search_incomplete`.
+pub(crate) fn rooms_in_wing_counting_skipped(
+    kg: &KnowledgeGraph,
+    wing_id: Uuid,
+) -> Result<(HashSet<Uuid>, usize)> {
+    let (rooms, skipped) = kg
         .store()
-        .list_rooms()
-        .context("list rooms for wing scope")?
+        .list_rooms_counting_skipped()
+        .context("list rooms for wing scope")?;
+    let ids = rooms
         .into_iter()
         .filter(|(_, r)| Uuid::from_bytes(r.wing_id) == wing_id)
         .map(|(id, _)| id)
-        .collect())
+        .collect();
+    Ok((ids, skipped))
 }
 
 /// Resolve `label` to a wing id, creating the wing when absent.

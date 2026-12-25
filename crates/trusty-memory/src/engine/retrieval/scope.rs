@@ -25,12 +25,21 @@
 use crate::engine::excluded_rooms::ExcludedRoomIds;
 use crate::engine::palace::{Drawer, RoomType};
 use crate::engine::store::kg::KnowledgeGraph;
-use crate::engine::store::rooms::resolve_room_filter_id;
-use crate::engine::store::wings::rooms_in_wing;
+use crate::engine::store::rooms::resolve_room_filter;
+use crate::engine::store::wings::rooms_in_wing_counting_skipped;
 use std::collections::HashSet;
 use uuid::Uuid;
 
 use super::handle::PalaceHandle;
+
+/// How well the rooms of a scope could be read (#14232).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScopeRead {
+    All,
+    /// Some room rows could not be decoded, so a room may be missing.
+    SomeRoomsUnread,
+    Failed,
+}
 
 /// Which rooms a read is allowed to see.
 ///
@@ -76,23 +85,30 @@ impl RecallScope {
         self.resolve(kg).0
     }
 
-    /// The room set of [`Self::allowed_room_ids`], and whether it could be
+    /// The room set of [`Self::allowed_room_ids`], and how well it could be
     /// read (#14232): an unreadable wing admits nothing, which exact lookup
     /// must not report as "nothing found".
-    fn resolve(&self, kg: &KnowledgeGraph) -> (Option<HashSet<Uuid>>, bool) {
+    /// Test: `an_undecodable_room_row_makes_a_wing_search_incomplete`.
+    fn resolve(&self, kg: &KnowledgeGraph) -> (Option<HashSet<Uuid>>, ScopeRead) {
         match self {
-            RecallScope::All => (None, true),
+            RecallScope::All => (None, ScopeRead::All),
             RecallScope::Room(room) => {
-                let ids = HashSet::from([resolve_room_filter_id(kg, room)]);
-                (Some(ids), true)
+                let (id, known) = resolve_room_filter(kg, room);
+                let read = if known {
+                    ScopeRead::All
+                } else {
+                    ScopeRead::Failed
+                };
+                (Some(HashSet::from([id])), read)
             }
-            RecallScope::Wing(wing_id) => match rooms_in_wing(kg, *wing_id) {
-                Ok(ids) => (Some(ids), true),
+            RecallScope::Wing(wing_id) => match rooms_in_wing_counting_skipped(kg, *wing_id) {
+                Ok((ids, 0)) => (Some(ids), ScopeRead::All),
+                Ok((ids, _)) => (Some(ids), ScopeRead::SomeRoomsUnread),
                 Err(e) => {
                     // Fail CLOSED — see the module doc. An unresolvable scope
                     // boundary must not widen into an unfiltered read.
                     tracing::warn!(%wing_id, "wing scope unresolvable, admitting nothing: {e:#}");
-                    (Some(HashSet::new()), false)
+                    (Some(HashSet::new()), ScopeRead::Failed)
                 }
             },
         }
@@ -103,9 +119,10 @@ impl RecallScope {
     /// A redb read, like [`Self::allowed_room_ids`]; call it before taking a
     /// drawer or closet guard.
     pub(crate) fn gate(&self, kg: &KnowledgeGraph) -> RoomGate {
-        let (allowed, resolved) = self.resolve(kg);
+        let (allowed, read) = self.resolve(kg);
         let mut gate = RoomGate::new(allowed, kg);
-        gate.resolved &= resolved;
+        gate.resolved &= read != ScopeRead::Failed;
+        gate.rooms_unread = read == ScopeRead::SomeRoomsUnread;
         gate
     }
 }
@@ -127,6 +144,8 @@ pub(crate) struct RoomGate {
     /// #14232: false when a read behind either set failed, so the gate admits
     /// nothing because it knows nothing.
     resolved: bool,
+    /// #14232: a room row of the scope could not be decoded.
+    rooms_unread: bool,
 }
 
 impl RoomGate {
@@ -136,6 +155,7 @@ impl RoomGate {
         Self {
             allowed,
             resolved: !matches!(excluded, ExcludedRoomIds::Unresolved),
+            rooms_unread: false,
             excluded,
         }
     }
@@ -147,12 +167,18 @@ impl RoomGate {
             allowed: None,
             excluded: ExcludedRoomIds::Unresolved,
             resolved: false,
+            rooms_unread: false,
         }
     }
 
     /// Whether every read behind this gate succeeded (#14232).
     pub(crate) fn is_resolved(&self) -> bool {
         self.resolved
+    }
+
+    /// Whether a room of the scope may be missing from this gate (#14232).
+    pub(crate) fn has_unread_rooms(&self) -> bool {
+        self.rooms_unread
     }
 
     /// Whether a drawer in `room_id` may be served.

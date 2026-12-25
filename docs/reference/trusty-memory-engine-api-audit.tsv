@@ -976,6 +976,7 @@ trusty_memory::engine::retrieval::TextSearchReason::DrawersUnreadable	variant	KE
 trusty_memory::engine::retrieval::TextSearchReason::IndexIncomplete	variant	KEEP	member of TextSearchReason	A4
 trusty_memory::engine::retrieval::TextSearchReason::LiteralSkipped	variant	KEEP	member of TextSearchReason	A4
 trusty_memory::engine::retrieval::TextSearchReason::PalaceNotSearched	variant	KEEP	member of TextSearchReason	A4
+trusty_memory::engine::retrieval::TextSearchReason::RoomsUnreadable	variant	KEEP	member of TextSearchReason	A4
 trusty_memory::engine::retrieval::TextSearchReason::ScanFailed	variant	KEEP	member of TextSearchReason	A4
 trusty_memory::engine::retrieval::TextSearchReason::ScanTimedOut	variant	KEEP	member of TextSearchReason	A4
 trusty_memory::engine::retrieval::TextSearchReason::ScopeUnresolved	variant	KEEP	member of TextSearchReason	A4
