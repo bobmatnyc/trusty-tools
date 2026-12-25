@@ -508,6 +508,14 @@ Per-file failures and their record `kind`:
 After a crash, timeout or oversize answer the next file starts a fresh
 worker, and the batch goes on.
 
+A worker that holds more than 64 MB after a document is also replaced: the
+host returns the answer, ends that worker, and starts a fresh one when the
+next document needs it (about 8 ms). This is not a failure and no record
+shows it (#14377). The figure is the physical footprint on macOS, and
+anonymous plus swapped memory (`RssAnon` + `VmSwap`) on Linux. When it
+cannot be read, as on any other system, workers are kept and the host prints
+one warning on stderr, which is `server.log` for the warm server.
+
 On macOS, Linux and other Unix systems a worker also exits by itself within
 a second of its host process dying, SIGKILL included, even while it is stuck
 in a document (#13950, `src/worker/watch.rs`). On other targets a worker
@@ -523,7 +531,7 @@ asks for plain text, still uses it.
 ```toml
 [convert]
 # worker = "/path/to/trusty-summarizer-convert"
-workers = 2                     # worker processes kept, each serves many files
+workers = 2                     # worker processes kept; each serves files until it holds over 64 MB
 timeout_ms = 60000              # per file
 start_timeout_ms = 10000        # worker start-up and hello
 max_output_bytes = 67108864     # one file's answer (the JSON line with its text)

@@ -10,10 +10,12 @@
 //! has a time limit and a response-size limit. A process that crashes, times
 //! out or exceeds the size limit is killed and dropped; the file gets an
 //! [`Error::Worker`] naming the failure, and the next file starts a fresh
-//! process. A healthy process goes back to the pool. #13950: when this
+//! process. A healthy process goes back to the pool, unless it still holds
+//! more than 64 MiB after its answer (`crate::worker::memory`): then it is
+//! ended and the next file starts a fresh one. #13950: when this
 //! process itself is killed, none of that runs; the worker then ends itself
 //! ([`crate::worker::watch`]).
-//! Test: `workers/summarizer-convert/tests/worker.rs`
+//! Test: `workers/summarizer-convert/tests/worker.rs`; `mod tests` here
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -26,6 +28,7 @@ use std::time::{Duration, Instant};
 use crate::config::ConvertConfig;
 use crate::convert::{ConvertInput, Converter, Converters};
 use crate::error::{Error, Result, WorkerFailure};
+use crate::worker::memory::MemoryWatch;
 use crate::worker::proto::{
     BUILD_NAME, CONVERTER_NAME, HOST_CONVERTER_NAME, HOST_MARKDOWN_CONVERTER_NAME, Hello,
     OutputKind, Request, Response, WORKER_BIN, build_of,
@@ -175,6 +178,7 @@ pub struct WorkerConverter {
     freed: Condvar,
     next_id: AtomicU64,
     output: OutputKind,
+    memory: MemoryWatch,
 }
 
 #[derive(Default)]
@@ -216,6 +220,7 @@ impl WorkerConverter {
             freed: Condvar::new(),
             next_id: AtomicU64::new(0),
             output,
+            memory: MemoryWatch::default(),
         }
     }
 
@@ -263,7 +268,7 @@ impl WorkerConverter {
         }
     }
 
-    /// Returns a healthy process to the pool, or forgets a dead one.
+    /// Returns a healthy process to the pool, or forgets an ended one.
     fn release(&self, process: Option<Process>) {
         let mut pool = self.pool.lock().unwrap_or_else(|p| p.into_inner());
         match process {
@@ -297,7 +302,8 @@ impl Converter for WorkerConverter {
         };
         let outcome = process.request(&request, input.bytes, self.timeout());
         let healthy = !matches!(outcome, Err(Error::Worker { .. }));
-        if healthy {
+        // #14377: a worker that kept too much memory is ended, not reused.
+        if healthy && !self.memory.outgrown(process.child.id()) {
             self.release(Some(process));
         } else {
             process.kill();
@@ -641,6 +647,10 @@ enum Waited {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use crate::worker::memory::{RECYCLE_ABOVE, held_bytes};
+    #[cfg(unix)]
+    use std::io;
 
     #[test]
     fn style_labels_are_removed_within_lines() {
@@ -660,5 +670,138 @@ mod tests {
             m.contains("`cargo install --locked trusty-summarizer-convert`"),
             "{m}"
         );
+    }
+
+    /// A converter of one stand-in worker (`tests/fixtures`), which answers
+    /// `<its process id> <document>`, with the threshold and reading given.
+    #[cfg(unix)]
+    fn stand_in(above: u64, held: fn(u32) -> io::Result<u64>) -> WorkerConverter {
+        let worker = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/stand_in_worker.sh"
+        );
+        let config = ConvertConfig {
+            worker: Some(worker.into()),
+            workers: 1,
+            ..ConvertConfig::default()
+        };
+        WorkerConverter {
+            memory: MemoryWatch {
+                above,
+                held,
+                ..MemoryWatch::default()
+            },
+            ..WorkerConverter::new(&config)
+        }
+    }
+
+    /// Converts `doc`, checks the answer and returns the worker's process id.
+    #[cfg(unix)]
+    fn pid_for(converter: &WorkerConverter, doc: &str) -> i32 {
+        let answer = converter
+            .convert(&ConvertInput {
+                path: Path::new("a.html"),
+                bytes: doc.as_bytes(),
+                format: "html",
+            })
+            .unwrap();
+        let (pid, text) = answer.split_once(' ').unwrap();
+        assert_eq!(text, doc);
+        pid.parse().unwrap()
+    }
+
+    #[cfg(unix)]
+    fn is_running(pid: i32) -> bool {
+        // SAFETY: signal 0 sends nothing; it only checks that `pid` exists.
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    /// The real reading against a one-byte threshold. Each process is ended
+    /// and collected before its answer is returned.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a_worker_above_the_threshold_is_replaced_and_its_process_ends() {
+        let converter = stand_in(1, held_bytes);
+        let first = pid_for(&converter, "one");
+        assert!(!is_running(first), "{first} was left running");
+        let second = pid_for(&converter, "two");
+        assert_ne!(first, second);
+        assert!(!is_running(second), "{second} was left running");
+        let pool = converter.pool.lock().unwrap();
+        assert_eq!((pool.live, pool.idle.len()), (0, 0));
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a_worker_below_the_threshold_is_kept() {
+        let converter = stand_in(RECYCLE_ABOVE, held_bytes);
+        let first = pid_for(&converter, "one");
+        assert_eq!(first, pid_for(&converter, "two"));
+        assert!(is_running(first));
+    }
+
+    /// 40 documents that each leave 0.5 MB or more behind, against 8 MB: between
+    /// documents the worker stays at or below it, and serves several of them.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn many_documents_keep_the_idle_worker_at_or_below_the_threshold() {
+        const LIMIT: u64 = 8 << 20;
+        let converter = stand_in(LIMIT, held_bytes);
+        let mut pids = std::collections::BTreeSet::new();
+        for n in 0..40 {
+            pids.insert(pid_for(&converter, "grow"));
+            for idle in &converter.pool.lock().unwrap().idle {
+                let held = held_bytes(idle.child.id()).unwrap();
+                // 64 KiB: the shell may still move after the host's reading.
+                assert!(
+                    held <= LIMIT + (64 << 10),
+                    "{held} bytes after document {n}"
+                );
+            }
+        }
+        assert!((2..40).contains(&pids.len()), "{} workers", pids.len());
+    }
+
+    /// Replacing one slot's worker leaves the other slot's in use.
+    #[cfg(unix)]
+    #[test]
+    fn replacing_one_worker_leaves_the_other_slot_alone() {
+        static BIG: AtomicU64 = AtomicU64::new(0);
+        let mut converter = stand_in(1, |pid| {
+            Ok(2 * u64::from(u64::from(pid) == BIG.load(Ordering::Relaxed)))
+        });
+        converter.limits.workers = 2;
+        let (a, b) = (converter.acquire().unwrap(), converter.acquire().unwrap());
+        let (kept, big) = (a.child.id() as i32, b.child.id() as i32);
+        BIG.store(big as u64, Ordering::Relaxed);
+        converter.release(Some(a));
+        converter.release(Some(b));
+        assert_eq!(pid_for(&converter, "one"), big);
+        assert!(!is_running(big));
+        assert_eq!(pid_for(&converter, "two"), kept);
+        assert!(is_running(kept));
+        assert_eq!(converter.pool.lock().unwrap().live, 1);
+    }
+
+    /// Runs itself again in a child process, whose stderr it reads.
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_figure_keeps_the_worker_and_warns_once() {
+        const CHILD: &str = "TRUSTY_SUMMARIZER_TEST_UNREADABLE";
+        if std::env::var_os(CHILD).is_some() {
+            let converter = stand_in(1, |_| Err(io::Error::other("no figure")));
+            assert_eq!(pid_for(&converter, "one"), pid_for(&converter, "two"));
+            return;
+        }
+        let name = "worker::host::tests::an_unreadable_figure_keeps_the_worker_and_warns_once";
+        let run = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert!(run.status.success(), "{stderr}");
+        let warning = "cannot read the converter worker's memory use (no figure)";
+        assert_eq!(stderr.matches(warning).count(), 1, "{stderr}");
     }
 }
