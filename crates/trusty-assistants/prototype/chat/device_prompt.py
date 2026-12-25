@@ -33,6 +33,7 @@ import datetime as dt
 import fcntl
 import json
 import os
+import re
 import tomllib
 import zoneinfo
 from pathlib import Path
@@ -145,13 +146,29 @@ def replay_limits(home: Path) -> tuple[int, int]:
             chars if isinstance(chars, int) else DEFAULT_MAX_REPLAY_CHARS)
 
 
+def file_lines(turn: dict[str, Any]) -> str:
+    """Rust ``attachment_lines`` (#14330): one line for each file ``turn`` had, never its content.
+
+    Test: ``test_ask_attachments.DeviceReplayTests``.
+    """
+    lines = []
+    for note in turn.get("attachments") or []:
+        if not isinstance(note, dict) or not isinstance(note.get("bytes"), int):
+            continue
+        name = re.sub(r"[^A-Za-z0-9._-]", "_", str(note.get("name", ""))[:64])
+        kind = note.get("media_type")
+        kind = kind if kind in ("image/png", "image/jpeg", "image/webp", "text/plain") else "file"
+        lines.append(f"\n[earlier file: {name}, {kind}, {note['bytes']} bytes; content not included]")
+    return "".join(lines)
+
+
 def replay_window(turns: list[dict[str, Any]], max_turns: int, max_chars: int) -> list[dict[str, Any]]:
     """Rust ``replay_window``: the newest turns whose question and answer characters fit both limits."""
     chars = kept = 0
     for turn in reversed(turns):
         if kept == max_turns:
             break
-        chars += len(turn["question"]) + len(turn["answer"])
+        chars += len(turn["question"]) + len(turn["answer"]) + len(file_lines(turn))
         if chars > max_chars:
             break
         kept += 1
@@ -187,7 +204,7 @@ def converse_body(system: str, window: list[dict[str, Any]], question: str, max_
     """The exact Converse request bytes: system, replayed turns, the question; never ``toolConfig``."""
     messages: list[dict[str, Any]] = []
     for turn in window:
-        messages.append({"role": "user", "content": [{"text": turn["question"]}]})
+        messages.append({"role": "user", "content": [{"text": turn["question"] + file_lines(turn)}]})
         messages.append({"role": "assistant", "content": [{"text": turn["answer"]}]})
     messages.append({"role": "user", "content": [{"text": question}]})
     body = {"system": [{"text": system}], "messages": messages, "inferenceConfig": {"maxTokens": max_tokens}}
