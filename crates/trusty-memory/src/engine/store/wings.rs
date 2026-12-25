@@ -277,7 +277,7 @@ pub fn rooms_in_wing(kg: &KnowledgeGraph, wing_id: Uuid) -> Result<HashSet<Uuid>
     rooms_in_wing_counting_skipped(kg, wing_id).map(|(ids, _)| ids)
 }
 
-/// [`rooms_in_wing`], and how many room rows could not be read (#14232).
+/// The rooms of `wing_id`, and how many room rows could not be read (#14232).
 /// Test: `an_undecodable_room_row_makes_a_wing_search_incomplete`.
 pub(crate) fn rooms_in_wing_counting_skipped(
     kg: &KnowledgeGraph,
@@ -401,7 +401,7 @@ pub async fn rename_wing(kg: &KnowledgeGraph, id: Uuid, new_label: &str) -> Resu
 /// Room population of `wing_id`, counted straight off the store.
 ///
 /// Why: `rename_wing_sync` already holds an `Arc<KgStoreRedb>` and has no
-/// `KnowledgeGraph` to hand, so it cannot call [`rooms_in_wing`].
+/// `KnowledgeGraph` to hand, so it cannot call `rooms_in_wing`.
 #[cfg_attr(not(feature = "server"), allow(dead_code))]
 fn rooms_in_wing_from(store: &Arc<KgStoreRedb>, wing_id: Uuid) -> Result<usize> {
     Ok(store
