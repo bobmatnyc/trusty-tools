@@ -19,7 +19,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tc_run import nodes
+from tc_run import agent, nodes
+from tests import test_stop_paths
 from tests.test_stop_paths import WAIT_S, NodeCase, setUpModule, wait_until  # noqa: F401 - the pinned known_hosts
 
 SIGNER_DIR = Path(__file__).resolve().parent.parent / "signer"
@@ -158,6 +159,63 @@ class EndReportTest(RealSigner, NodeCase):
         proc.wait(WAIT_S)
         code, out, _ = self.verb("status", self.rd.path.name)
         self.assertEqual((code, "signer=ended\n" in out, "fully_decommissioned" in out), (0, True, False), out)
+
+    def kill_container(self, suffix):
+        name = self.agent.state["container"] + suffix
+        os.kill(self.node_state()["containers"][name], signal.SIGKILL)
+
+    def test_each_end_the_agent_detects_reports_the_signer_and_leaves_nothing(self):
+        log = self.tmp / "signer.jsonl"
+        ends = {"tunnel": lambda: os.kill(self.agent.state["tunnel_pid"], signal.SIGKILL),
+                "forwarder": lambda: self.kill_container("-fwd"), "node": lambda: self.kill_container(""),
+                "events": lambda: self.agent.lose_events(OSError("disk full")), "boot": None, "no-reply": None,
+                "signer refuses on budget": lambda: log.open("a").write('{"event": "refused", "refused": "budget_exhausted"}\n'),
+                "signer dies": lambda: (self.proc.kill(), self.proc.wait(WAIT_S))}
+        for path, end in ends.items():
+            with self.subTest(path=path), mock.patch.object(agent, "TASK_REPLY_LIMIT_S",
+                                                            2.0 if path == "no-reply" else agent.TASK_REPLY_LIMIT_S):
+                log.unlink(missing_ok=True)
+                self.proc = self.start_signer(log)
+                self.new_node(**({"FAKE_TCODE_MUTE": "task.run"} if path == "no-reply" else {}))
+                if path == "boot":                      # the tunnel is up by then
+                    no = mock.patch.object(nodes.EvoNode, "wait_socket", side_effect=nodes.NodeError("no socket"))
+                    no.start()
+                    self.addCleanup(no.stop)
+                self.launch()
+                if end:
+                    self.assertTrue(wait_until(lambda: self.agent.booted), "the end of boot")
+                    end()
+                self.thread.join(WAIT_S)
+                self.assertFalse(self.thread.is_alive(), "the agent must end")
+                if path == "boot":
+                    no.stop()
+                self.assert_nothing_left()
+                state = self.rd.load()
+                self.assertEqual((state["stop"]["by"], state["cleanup"]["result"]), (path.split()[0], "clean"))
+                _, out, _ = self.verb("status", self.rd.path.name)
+                if path == "signer dies":
+                    self.assertIn("signer=ended\n", out)
+                else:
+                    self.assertIn("; no tunnel on this host reaches it)\nfully_decommissioned=no", out)
+                    self.assertIn("; no tunnel on this host reaches it)", state["signer"])
+                self.proc.kill()
+                self.proc.wait(WAIT_S)
+
+    def test_after_a_kill_of_the_agent_the_next_verb_reports_the_signer(self):
+        log = self.tmp / "signer.jsonl"
+        log.unlink()
+        self.start_signer(log)
+        for verb in ("stop", "teardown", "cleanup"):
+            with self.subTest(verb=verb):
+                shutil.rmtree(self.runs, True)
+                self.new_node()
+                test_stop_paths.KillTest.start(self)
+                os.kill(self.state["agent_pid"], signal.SIGKILL)
+                test_stop_paths.KillTest.gone(self, self.state["agent_pid"])
+                _, out, _ = self.verb(verb, self.state["run_id"])
+                self.assertIn("; no tunnel on this host reaches it)\nfully_decommissioned=no", out)
+                self.assertIn("; no tunnel on this host reaches it)", self.rd.load()["signer"])
+                self.assert_nothing_left()
 
     def test_an_unknown_signer_keeps_the_run_from_reading_fully_decommissioned(self):
         self.launch()
