@@ -42,6 +42,25 @@ fn csv_utf8_and_shift_jis_become_tables() {
     assert_eq!(c.convert_path(&p, None).unwrap(), SJIS_TABLE);
 }
 
+// #13950: 100 one-cell rows and one 201-cell row, 401 bytes, made a 62 KB
+// table; the output limit now refuses it.
+#[test]
+fn csv_over_the_output_limit_is_refused() {
+    let csv = format!("{}{}\n", "a\n".repeat(100), ",".repeat(200));
+    let mut options = Options::default();
+    options.convert.max_output_bytes = 4096;
+    let c = MarkdownConverter::new(&options);
+    match c.convert_reader(csv.as_bytes(), Some(Format::Csv)) {
+        Ok(md) => panic!("{} bytes of CSV became {} bytes", csv.len(), md.len()),
+        Err(err) => {
+            assert_eq!(err.kind(), "output_too_large", "{err}");
+            assert!(err.to_string().contains("4096-byte"), "{err}");
+        }
+    }
+    let md = c.convert_reader(&b"a\nb,c\n"[..], Some(Format::Csv));
+    assert_eq!(md.unwrap(), "| a |  |\n| --- | --- |\n| b | c |\n");
+}
+
 #[test]
 fn xlsx_follows_the_worker_build() {
     let dir = tempfile::tempdir().unwrap();
