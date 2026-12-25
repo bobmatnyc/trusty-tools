@@ -72,7 +72,7 @@ pub(crate) fn all_tools() -> Vec<ToolDef> {
         },
         ToolDef {
             name: "recall_memories".into(),
-            description: "Semantic search for memories in a palace. Returns {results, text_search?}: the top-k most relevant drawers ranked by similarity to the query. A drawer that holds a number or name of the query exactly is returned with exact_match; text_search.note says how many were found, or that some memories could not be checked.".into(),
+            description: "Semantic search for memories in a palace. Returns {results, text_search?}: the top-k most relevant drawers ranked by similarity to the query. A drawer that holds a number or name of the query exactly is returned with exact_match; text_search.note says how many were found, or that some memories could not be checked. With no text_search in the result, no text search was made.".into(),
             parameters: json!({
                 "type": "object",
                 "properties": {
