@@ -70,9 +70,9 @@ A repeat from the same thread returns the existing plan.\n\
 there are some, in a turn that has no tools. --account is the one connector\n\
 profile it reads; the assistant's config.toml must list it. --select names\n\
 labels, INBOX when absent. The rule may be left out: every 15 minutes. Messages\n\
-from before the plan was added are not reported. A failed check is tried again\n\
-at the next run. `plan edit` changes the rule or the labels and keeps the id;\n\
-a plan with a new rule runs next at that rule's first time from now.\n\
+from before the plan was added, mailing lists and promotions are not reported.\n\
+A failed check is tried again at the next run. `plan edit` changes the rule or the labels\n\
+and keeps the id; a plan with a new rule runs next at that rule's first time from now.\n\
 A refused request (bad rule, zone or flag, unknown assistant or plan) exits 2.\n\
 A due plan posts one thread turn (origin task, key plan_<id>@<slot>) to its\n\
 assistant. install-agent writes the plist with the data dir and\n\

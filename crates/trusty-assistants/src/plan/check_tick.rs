@@ -9,7 +9,7 @@
 //! 1. refuses a stopped assistant, an unknown source and an account the home
 //!    no longer lists, before any mail call;
 //! 2. looks ([`super::check_mail::look`]) within [`LOOK_LIMIT`];
-//! 3. nothing new: settles the slot `done`; no thread, no post;
+//! 3. nothing new, or only list and promotional mail: settles the slot `done`; no thread, no post;
 //! 4. new items: writes a second `fired` record holding the batch, posts one
 //!    turn, and settles.
 //!
@@ -423,7 +423,7 @@ fn settled(plan: &Plan, slot: DateTime<Utc>, at: DateTime<Utc>, end: &End) -> Pl
 fn turn_text(plan: &Plan, spec: &CheckSpec, slot: DateTime<Utc>, items: &[MailItem]) -> String {
     let mut text = format!(
         "Routine check \"{}\" ({}), run for {}.\n\nWhat the owner asked for:\n{}\n\n\
-         New messages since the last check: {}. Each one follows as a data block with its \
+         New direct messages since the last check: {}. Each one follows as a data block with its \
          sender, subject and first words; no message body was read.\n",
         plan.title,
         plan.id,

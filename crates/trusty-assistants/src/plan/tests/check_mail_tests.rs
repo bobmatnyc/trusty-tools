@@ -12,8 +12,8 @@ use super::utc;
 use crate::ask::gw_backend::BackendError;
 use crate::plan::check::{CheckSpec, Position};
 use crate::plan::check_mail::{
-    Look, MAX_ITEMS, MailItem, MailPage, MailSource, TOO_MANY, item_of, look, page_of, query,
-    start_of,
+    Look, MAX_ITEMS, MAX_READS, MailItem, MailPage, MailSource, TOO_MANY, item_of, item_path, look,
+    page_of, query, start_of,
 };
 
 /// A mailbox that answers a search as the service does: received after the
@@ -33,6 +33,7 @@ fn item(n: usize, received_at: DateTime<Utc>) -> MailItem {
         from: "sender@example.com".to_string(),
         subject: format!("subject {n}"),
         snippet: String::new(),
+        left_out: false,
     }
 }
 
@@ -157,6 +158,137 @@ async fn a_backlog_is_reported_oldest_first_over_several_looks() {
     assert_eq!(got, all);
 }
 
+/// Newsletter `n`, received at `received_at`.
+fn newsletter(n: usize, received_at: DateTime<Utc>) -> MailItem {
+    MailItem {
+        left_out: true,
+        ..item(n, received_at)
+    }
+}
+
+/// A full page of newsletters holds up no direct mail: the limit of a turn
+/// counts direct messages only. Past the read limit the next look goes on
+/// behind what this one passed, and nothing is lost or repeated.
+#[tokio::test]
+async fn newsletters_before_a_direct_mail_do_not_hold_it_up() {
+    let start = utc("2027-01-01T09:00:00Z");
+    let now = utc("2027-01-01T09:15:00Z");
+    let from = from("2027-01-01T09:00:00Z");
+    let after = |n: usize| start + TimeDelta::seconds(n as i64);
+    let mut one_page: Vec<MailItem> = (0..100).map(|n| newsletter(n, after(n))).collect();
+    one_page.push(item(100, after(100)));
+    let found = look(&inbox(one_page), &spec(), &from, now)
+        .await
+        .expect("look");
+    assert_eq!(ids(&found), ["m100"]);
+    assert_eq!((found.note.items, found.note.left_out), (1, 100));
+
+    let more = MAX_READS + 50;
+    let mut many: Vec<MailItem> = (0..more).map(|n| newsletter(n, after(n))).collect();
+    many.push(item(more, after(more)));
+    let mail = inbox(many);
+    let first = look(&mail, &spec(), &from, now).await.expect("look");
+    assert!(first.items.is_empty());
+    assert_eq!(first.note.left_out as usize, MAX_READS);
+    let second = look(&mail, &spec(), &first.note.position, now)
+        .await
+        .expect("look");
+    assert_eq!(ids(&second), [format!("m{more}")]);
+    assert_eq!(second.note.left_out, 50);
+    let third = look(&mail, &spec(), &second.note.position, now)
+        .await
+        .expect("look");
+    assert_eq!((third.note.items, third.note.left_out), (0, 0));
+}
+
+/// Newsletters between direct mail take no place in the turn, and a direct
+/// message read past the limit is not passed over.
+#[tokio::test]
+async fn the_limit_of_a_turn_counts_direct_mail_only() {
+    let start = utc("2027-01-01T09:00:00Z");
+    let now = utc("2027-01-01T09:15:00Z");
+    // Even numbers are newsletters, odd ones direct: 25 of each.
+    let mail = inbox(
+        (0..50)
+            .map(|n| match n % 2 {
+                0 => newsletter(n, start + TimeDelta::seconds(n as i64)),
+                _ => item(n, start + TimeDelta::seconds(n as i64)),
+            })
+            .collect(),
+    );
+    let first = look(&mail, &spec(), &from("2027-01-01T09:00:00Z"), now)
+        .await
+        .expect("look");
+    assert_eq!((first.items.len(), first.note.left_out), (MAX_ITEMS, 20));
+    let second = look(&mail, &spec(), &first.note.position, now)
+        .await
+        .expect("look");
+    assert_eq!(ids(&second), ["m041", "m043", "m045", "m047", "m049"]);
+    assert_eq!(second.note.left_out, 5);
+}
+
+/// The owner's ruling of 2026-12-06, through the one classifier. A message it
+/// cannot judge is reported, and a chosen label stands in for the inbox.
+#[test]
+fn the_classifier_decides_which_mail_is_left_out() {
+    let of = |labels: serde_json::Value, header: Option<(&str, &str)>| {
+        let headers: Vec<_> = header
+            .iter()
+            .map(|(name, value)| json!({"name": name, "value": value}))
+            .collect();
+        json!({"id": "m1", "internalDate": "1800000000000", "labelIds": labels,
+            "payload": {"headers": headers}})
+    };
+    let list = Some(("List-Id", "<news.example.com>"));
+    let unsubscribe = Some(("list-unsubscribe", "<https://example.com/u>"));
+    let bare = json!({"id": "m1", "internalDate": "1800000000000"});
+    let odd = Some(("Subject", "Lunch"));
+    let mut unreadable = of(json!(["INBOX"]), list);
+    unreadable["payload"]["headers"] = json!([{"value": "no name"}]);
+    for (name, message, left_out) in [
+        ("mailing list", of(json!(["INBOX"]), list), true),
+        ("newsletter", of(json!(["INBOX"]), unsubscribe), true),
+        (
+            "bulk",
+            of(json!(["INBOX"]), Some(("Precedence", "bulk"))),
+            true,
+        ),
+        (
+            "promotion",
+            of(json!(["INBOX", "CATEGORY_PROMOTIONS"]), None),
+            true,
+        ),
+        ("own sent mail", of(json!(["SENT"]), None), true),
+        ("direct", of(json!(["INBOX", "UNREAD"]), odd), false),
+        ("no header", of(json!(["INBOX"]), None), false),
+        ("no labels and no headers", bare, false),
+        ("unreadable header", unreadable, false),
+        ("filed under a label", of(json!(["Label_7"]), odd), false),
+        ("a list under a label", of(json!(["Label_7"]), list), true),
+    ] {
+        assert_eq!(item_of(&message).expect(name).left_out, left_out, "{name}");
+    }
+}
+
+#[test]
+fn a_message_is_asked_with_the_headers_the_ruling_reads() {
+    let path = item_path("a/b");
+    assert!(
+        path.starts_with("messages/a%2Fb?format=metadata&"),
+        "{path}"
+    );
+    for header in [
+        "From",
+        "Subject",
+        "List-Unsubscribe",
+        "List-Id",
+        "Precedence",
+    ] {
+        let asked = format!("&metadataHeaders={header}");
+        assert_eq!(path.matches(&asked).count(), 1, "{path}");
+    }
+}
+
 /// Fail-open: one message that cannot be read fails the whole look; only one
 /// that is gone is passed over. A listing past the page cap fails too.
 #[tokio::test]
@@ -230,6 +362,7 @@ fn a_message_is_read_without_its_body() {
             from: "Ann <ann@example.com>".to_string(),
             subject: "Lunch".to_string(),
             snippet: "Are you free".to_string(),
+            left_out: false,
         }
     );
     assert_eq!(

@@ -118,12 +118,18 @@ impl Rig {
     }
 
     fn receive(&self, account: &str, id: &str, at: &str, subject: &str) {
+        self.arrives(account, id, at, subject, false);
+    }
+
+    /// One message; `left_out` as the classifier would say.
+    fn arrives(&self, account: &str, id: &str, at: &str, subject: &str, left_out: bool) {
         let item = MailItem {
             id: id.to_string(),
             received_at: utc(at),
             from: "Ann Sender <ann@example.com>".to_string(),
             subject: subject.to_string(),
             snippet: format!("first words of {id}"),
+            left_out,
         };
         let mut mail = self.mail.lock().expect("mail");
         mail.push((account.to_string(), item));
@@ -362,6 +368,56 @@ async fn one_turn_carries_only_the_new_items_as_data() {
     rig.tick(SLOT1).await;
     rig.tick(SLOT2).await;
     assert_eq!(rig.posts().len(), 1);
+}
+
+/// Mailing lists and promotions alone start no turn, no post and no thread;
+/// they are counted and not read again.
+#[tokio::test]
+async fn mail_that_is_left_out_starts_no_turn_and_is_not_read_again() {
+    let rig = Rig::new();
+    let check = rig.check(0, "work").await;
+    rig.arrives("work", "n1", "2027-01-01T00:05:00Z", "Weekly news", true);
+    rig.arrives("work", "n2", "2027-01-01T00:06:00Z", "Big sale", true);
+    let report = rig.tick(SLOT1).await;
+    assert!(report.runs.is_empty() && rig.posts().is_empty());
+    assert!(!rig.homes[0].stores_dir().join("threads").exists());
+    let state = rig.state(0, &check.id).await;
+    assert_eq!(state.last_result, Some(CheckResult::NothingNew));
+    assert_eq!((state.left_out, state.new_items), (2, 0));
+    let view = serde_json::to_value(&state).expect("view");
+    assert_eq!(view["left_out"], 2);
+    rig.tick(SLOT2).await;
+    let reads = ["search work", "get work", "get work", "search work"];
+    assert_eq!(rig.calls(), reads, "not read again");
+}
+
+/// A mix: the turn carries the direct message only, and a failed turn passes
+/// neither, so the direct one comes again.
+#[tokio::test]
+async fn a_mix_keeps_the_direct_mail_until_its_turn_is_done() {
+    let rig = Rig::new();
+    let check = rig.check(0, "work").await;
+    rig.arrives("work", "n1", "2027-01-01T00:05:00Z", "Weekly news", true);
+    rig.receive("work", "m1", "2027-01-01T00:06:00Z", "Lunch?");
+    rig.arrives("work", "n2", "2027-01-01T00:07:00Z", "Big sale", true);
+    rig.ends(End::Failed);
+    rig.tick(SLOT1).await;
+    let state = rig.state(0, &check.id).await;
+    assert!(state.position.seen.is_empty(), "{:?}", state.position);
+    assert_eq!(state.last_result, Some(CheckResult::Failed));
+
+    rig.ends(End::Done);
+    rig.tick(SLOT2).await;
+    let posts = rig.posts();
+    assert_eq!(posts.len(), 2);
+    for (text, _) in &posts {
+        assert!(text.contains("Lunch?"), "{text}");
+        assert!(!text.contains("news") && !text.contains("sale"), "{text}");
+    }
+    let state = rig.state(0, &check.id).await;
+    assert_eq!((state.new_items, state.left_out), (1, 2));
+    rig.tick("2027-01-01T00:45:00Z").await;
+    assert_eq!(rig.posts().len(), 2);
 }
 
 /// Criterion 6: only the account of the setting is read, though the home

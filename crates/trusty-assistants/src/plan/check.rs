@@ -134,8 +134,15 @@ pub enum CheckResult {
 pub struct CheckNote {
     /// Items the turn carried.
     pub items: u32,
+    /// Messages passed over because they are not direct mail to the owner.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub left_out: u32,
     /// The position to continue from. Read only on a `done` record.
     pub position: Position,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// A change made in place by `ta plan edit`; `None` keeps the old value.
@@ -156,6 +163,8 @@ pub struct CheckState {
     pub last_result: Option<CheckResult>,
     /// Items the last reported turn carried.
     pub new_items: u32,
+    /// List and promotional messages the last successful check left out.
+    pub left_out: u32,
     /// The thread of the last reported turn.
     pub last_thread: Option<String>,
     /// The last failure; kept after a later success, with its time.
@@ -176,6 +185,7 @@ impl CheckState {
             last_checked_at: None,
             last_result: None,
             new_items: 0,
+            left_out: 0,
             last_thread: None,
             last_error: None,
             last_error_at: None,
@@ -201,6 +211,7 @@ impl CheckState {
         match (state, note) {
             (RunState::Done, Some(note)) => {
                 self.position = note.position.clone();
+                self.left_out = note.left_out;
                 self.last_result = Some(match note.items {
                     0 => CheckResult::NothingNew,
                     _ => CheckResult::Reported,

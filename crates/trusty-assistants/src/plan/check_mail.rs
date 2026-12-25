@@ -7,7 +7,13 @@
 //! What: [`MailSource`] has a search and a get and nothing else, so no code
 //! here can mark, label, move or send. [`look`] searches the check's labels
 //! from [`Position::after`], drops the ids already reported, and reads
-//! sender, subject and snippet of the oldest [`MAX_ITEMS`] of the rest.
+//! sender, subject and snippet of the rest, oldest first, until it has
+//! [`MAX_ITEMS`] direct messages or has read [`MAX_READS`].
+//!
+//! Which mail is reported: direct mail only, by the owner's ruling of
+//! 2026-12-06 ([`classify_selected`]). A list or promotional message is
+//! counted, passed over with the position, and never reaches the model. A
+//! message that rule cannot judge is reported, so nothing is lost silently.
 //!
 //! What "new" means: received at or after the position and not yet reported.
 //! The first position is the plan's creation, so an old mailbox is never
@@ -26,9 +32,20 @@ use super::check::{CheckNote, CheckSpec, Position};
 use crate::ask::gw_backend::{
     BackendError, accepted, encode_component, require_account, user_client,
 };
+use crate::channels::mail_poll::classify::{SkipReason, Verdict, classify_selected};
 
-/// Most messages one turn carries; the rest come at the next slot.
+/// Most direct messages one turn carries; the rest come at the next slot.
 pub const MAX_ITEMS: usize = 20;
+
+/// Most messages one look reads, left-out ones included.
+///
+/// Why: a look that ran out of time would start from the same newsletters
+/// again at every slot. This many reads fit well inside the look limit, and
+/// what they passed over is recorded, so the next look goes on behind them.
+pub const MAX_READS: usize = 200;
+
+/// Messages read at the same time.
+const READS_AT_ONCE: usize = 20;
 
 /// How far the position stays behind the last complete look.
 pub const OVERLAP: TimeDelta = TimeDelta::hours(1);
@@ -61,6 +78,8 @@ pub struct MailItem {
     pub from: String,
     pub subject: String,
     pub snippet: String,
+    /// Not direct mail: counted, never reported.
+    pub left_out: bool,
 }
 
 /// A mailbox a check can search and read. It has no other operation, and its
@@ -82,7 +101,7 @@ pub trait MailSource: Send + Sync {
 /// What one look found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Look {
-    /// The new messages, oldest first, at most [`MAX_ITEMS`].
+    /// The new direct messages, oldest first, at most [`MAX_ITEMS`].
     pub items: Vec<MailItem>,
     /// What to record once these items are reported.
     pub note: CheckNote,
@@ -153,36 +172,50 @@ pub async fn look(
         .filter(|id| !from.seen.contains(id))
         .cloned()
         .collect();
-    let complete = new.len() <= MAX_ITEMS;
-    let batch = &new[..new.len().min(MAX_ITEMS)];
-    let mut reads = Vec::new();
-    for id in batch {
-        reads.push(mail.get(&spec.account, id));
-    }
     let mut items = Vec::new();
-    for read in futures::future::join_all(reads).await {
-        match read {
-            // `after` was asked one second early.
-            Ok(item) if item.received_at.timestamp() >= from.after.timestamp() => items.push(item),
-            Ok(_) | Err(BackendError::Rejected(404)) => {}
-            Err(e) => return Err(e.to_string()),
+    let mut left_out: u32 = 0;
+    // How many of `new`, from the oldest, this look is done with.
+    let mut passed = 0;
+    for chunk in new[..new.len().min(MAX_READS)].chunks(READS_AT_ONCE) {
+        if items.len() == MAX_ITEMS {
+            break;
+        }
+        let mut reads = Vec::new();
+        for id in chunk {
+            reads.push(mail.get(&spec.account, id));
+        }
+        for read in futures::future::join_all(reads).await {
+            if items.len() == MAX_ITEMS {
+                break;
+            }
+            match read {
+                // `after` was asked one second early.
+                Ok(item) if item.received_at.timestamp() < from.after.timestamp() => {}
+                Ok(item) if item.left_out => left_out += 1,
+                Ok(item) => items.push(item),
+                Err(BackendError::Rejected(404)) => {}
+                Err(e) => return Err(e.to_string()),
+            }
+            passed += 1;
         }
     }
     items.sort_by_key(|item| item.received_at);
+    let complete = passed == new.len();
     let position = match complete {
         true => Position {
             after: from.after.max(now - OVERLAP),
             seen: found,
         },
-        // More waits: the start stays, and what this turn carries is seen.
+        // More waits: the start stays, and what this look passed is seen.
         false => Position {
             after: from.after,
-            seen: from.seen.iter().chain(batch).cloned().collect(),
+            seen: from.seen.iter().chain(&new[..passed]).cloned().collect(),
         },
     };
     Ok(Look {
         note: CheckNote {
             items: u32::try_from(items.len()).unwrap_or(u32::MAX),
+            left_out,
             position,
         },
         items,
@@ -230,12 +263,26 @@ impl MailSource for LiveMail {
     }
 
     async fn get(&self, account: &str, id: &str) -> Result<MailItem, BackendError> {
-        let path = format!(
-            "messages/{}?format=metadata&metadataHeaders=From&metadataHeaders=Subject",
-            encode_component(id)
-        );
-        item_of(&Self::get_json(account, &path).await?)
+        item_of(&Self::get_json(account, &item_path(id)).await?)
     }
+}
+
+/// The GET path of message `id`: labels, snippet and the headers a check
+/// shows or `classify` reads; no body.
+/// Test: `super::tests::check_mail_tests::a_message_is_asked_with_the_headers_the_ruling_reads`.
+pub(super) fn item_path(id: &str) -> String {
+    let mut path = format!("messages/{}?format=metadata", encode_component(id));
+    for header in [
+        "From",
+        "Subject",
+        "List-Unsubscribe",
+        "List-Id",
+        "Precedence",
+    ] {
+        path.push_str("&metadataHeaders=");
+        path.push_str(header);
+    }
+    path
 }
 
 /// The ids and next token of a `messages.list` response; a list without
@@ -264,7 +311,8 @@ pub(super) fn page_of(value: &Value) -> Result<MailPage, BackendError> {
 }
 
 /// The item of a `messages.get` response in `metadata` format.
-/// Test: `super::tests::check_mail_tests::a_message_is_read_without_its_body`.
+/// Test: `super::tests::check_mail_tests::a_message_is_read_without_its_body`,
+/// `super::tests::check_mail_tests::the_classifier_decides_which_mail_is_left_out`.
 pub(super) fn item_of(value: &Value) -> Result<MailItem, BackendError> {
     let text = |key: &str| value.get(key).and_then(Value::as_str);
     let header = |name: &str| {
@@ -293,5 +341,10 @@ pub(super) fn item_of(value: &Value) -> Result<MailItem, BackendError> {
         from: header("From"),
         subject: header("Subject"),
         snippet: text("snippet").unwrap_or_default().to_string(),
+        // Fail towards the owner: mail the rule cannot judge is reported.
+        left_out: !matches!(
+            classify_selected(value),
+            Verdict::Direct | Verdict::Skipped(SkipReason::Malformed)
+        ),
     })
 }

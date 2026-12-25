@@ -293,6 +293,7 @@ async fn an_edit_keeps_the_id_and_the_position() {
         };
         let note = CheckNote {
             items: 0,
+            left_out: 3,
             position: position.clone(),
         };
         let id = check.id.clone();
@@ -322,6 +323,7 @@ async fn an_edit_keeps_the_id_and_the_position() {
         let state = edited.check_state.as_ref().expect("state");
         assert_eq!(state.position, position);
         assert_eq!(state.last_result, Some(CheckResult::NothingNew));
+        assert_eq!(state.left_out, 3);
         assert_eq!(edited.resumed_at, None, "an edit is not a resume");
         let (want, next) = match paused {
             true => (PlanState::Paused, None),
@@ -406,6 +408,7 @@ async fn the_position_moves_only_when_a_slot_is_done() {
     let slot3 = utc("2027-01-01T00:45:00Z");
     let moved = CheckNote {
         items: 2,
+        left_out: 0,
         position: Position {
             after: slot1,
             seen: vec!["m1".to_string(), "m2".to_string()],
