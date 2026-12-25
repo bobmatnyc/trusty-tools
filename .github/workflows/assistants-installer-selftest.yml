@@ -1,0 +1,30 @@
+# #13356: the selftest of scripts/install-trusty-assistants-signed.sh.
+# Stub cargo, tctl, codesign and security in a temp directory: no build, no
+# install, no signing, no secrets.
+# macOS runner: the selftest exits 0 without running a case on any other OS.
+# PR-only and path-filtered, so not a required context (docs/reference/ci-gates.md).
+name: Assistants installer selftest
+on:
+  pull_request:
+    paths:
+      - "scripts/install-trusty-assistants-signed.sh"
+      - "scripts/install_trusty_assistants_signed_selftest.sh"
+      - "crates/trusty-assistants/**"
+      - ".github/workflows/assistants-installer-selftest.yml"
+permissions:
+  contents: read
+concurrency:
+  group: assistants-installer-selftest-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  selftest:
+    name: signed installer selftest
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      # /bin/bash is the 3.2 the installer targets.
+      - name: Installer selftest (#13356)
+        run: /bin/bash scripts/install_trusty_assistants_signed_selftest.sh
