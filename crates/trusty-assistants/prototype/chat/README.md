@@ -136,9 +136,9 @@ Four actions sit inside the same chat screen:
   plans unavailable" with the reason behind a closed toggle. There is no file
   fallback: only `ta` computes a next run and a cadence.
 - **Schedule confirm card** (#13112). When an owner turn's final answer holds
-  one fenced `schedule` JSON block (`{instruction, rule, title?}`, the
-  console's rule shape), a card under the answer shows the instruction, the
-  schedule in plain words, `Times are in <browser zone>`, "Drafts only, never
+  one fenced `schedule` JSON block (`{instruction, rule, title?, tz?}`,
+  the console's rule shape), a card under the answer shows the instruction, the
+  schedule in plain words, `Times are in <zone>`, "Drafts only, never
   sends" when the instruction mails or messages someone (email, mail,
   message, send, forward, notify, DM, text, WhatsApp, SMS, Slack, "post ...
   to", "reply to ..."; not "reply with ..." or "reply only ..."), and Create
@@ -148,10 +148,14 @@ Four actions sit inside the same chat screen:
   paused", "Ran on <time> (plan <id>)", "Missed its run time"), so a reloaded
   card never makes a second plan, and a list that cannot be read keeps Create
   off. Create is off while its POST runs. Create posts `{instruction, rule,
-  title?, tz, origin_thread}` to `POST /api/plans` with the browser's zone and
+  title?, tz, origin_thread}` to `POST /api/plans` with the zone shown and
   the card's thread id; a 400 shows `ta`'s message in the card, and success
   names the new plan's id. A block that does not parse shows a short note; a
-  request for several days a week is refused with a note. A thread whose
+  request for several days a week is refused with a note. The zone is the
+  block's `tz` when the owner named one, else the browser's. A `tz` that is no
+  known zone name (`UTC`, `GMT` or `Area/City`) is refused with a note, never
+  replaced. A plan in another zone is no duplicate: a block with no `tz` names
+  it beside Create ("Already scheduled in UTC (plan <id>)") (#14325). A thread whose
   origin is not `owner` or `branch`, or a turn naming another origin, gets no
   card. The rules repeat the console page's `lib/scheduleBlock.js`.
 - **Scheduled results in their thread** (#13112). Opening a thread reads the

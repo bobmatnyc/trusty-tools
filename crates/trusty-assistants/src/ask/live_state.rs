@@ -583,8 +583,7 @@ fn json_strings(value: &Value, out: &mut String) {
 /// `super::tests::live_state_tests::a_compliant_answer_after_the_engine_read_is_kept_byte_for_byte`,
 /// `super::tests::live_state_tests::every_task_id_in_the_answer_comes_from_this_turns_tool_result`,
 /// `super::tests::live_state_tests::a_non_task_answer_is_left_byte_identical`,
-/// `super::tests::live_state_tests::a_fenced_code_block_is_left_untouched`,
-/// `super::tests::attachments_guard_tests::a_task_id_is_checked_on_a_turn_with_files`.
+/// `super::tests::live_state_tests::a_fenced_code_block_is_left_untouched`.
 pub fn guard_answer(answer: &str, turn: &Turn, question: &str, instructions: &str) -> String {
     let given = format!("{question}\n{instructions}").to_lowercase();
     let mut evidence = given.clone();
