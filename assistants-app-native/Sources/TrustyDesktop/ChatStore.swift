@@ -111,6 +111,9 @@ final class ChatStore {
     private(set) var completedSpeechTurn: [ThreadKey: String] = [:]
     private(set) var latestCompletedTurn: [ThreadKey: String] = [:]
     let draftBox: DraftBox
+    /// #13703: a lock invalidates the session, and starting a request on it raises an exception.
+    @ObservationIgnored private var closed = false
+    func close() { closed = true }
     var drafts: [ThreadKey: String] {
         get { draftBox.drafts }
         set { draftBox.drafts = newValue }
@@ -142,8 +145,6 @@ final class ChatStore {
 
     private var activeTurns: [ThreadKey: String] = [:]
     private(set) var stopping: Set<ThreadKey> = []
-    /// Threads whose running turn the user asked to stop. Unlike `stopping`, a failed request keeps it (#13703).
-    @ObservationIgnored private(set) var stopAsked: Set<ThreadKey> = []
     var phase: [ThreadKey: ReplyPhase] = [:]
     private(set) var started: [ThreadKey: ContinuousClock.Instant] = [:]
     private(set) var turnActivity: [ThreadKey: TurnActivity] = [:]
@@ -301,7 +302,6 @@ final class ChatStore {
 
     func stop(_ key: ThreadKey) async {
         guard let turn = activeTurns[key], stopping.insert(key).inserted else { return }
-        stopAsked.insert(key)
         #if os(iOS)
         replyStopAsked?(turn)
         #endif
@@ -347,13 +347,13 @@ final class ChatStore {
         let original = voiceText ?? drafts[key, default: ""]
         let files = voiceText == nil ? attachments[key] ?? [] : []
         let text = original.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !editingThreads.contains(key), messages[key] != nil, busy.insert(key).inserted else { return nil }
+        guard !closed, !text.isEmpty, !editingThreads.contains(key), messages[key] != nil, busy.insert(key).inserted else { return nil }
         historyGeneration[key, default: 0] += 1
         streamingReplyText[key] = nil
         started[key] = .now
         activity[key] = "Sending"
         phase[key] = .sending
-        defer { turnActivity[key] = nil; started[key] = nil; activity[key] = nil; busy.remove(key); phase[key] = nil; activeTurns[key] = nil; stopping.remove(key); stopAsked.remove(key) }
+        defer { turnActivity[key] = nil; started[key] = nil; activity[key] = nil; busy.remove(key); phase[key] = nil; activeTurns[key] = nil; stopping.remove(key) }
         errors[key] = nil
         do {
             var uploaded: [UploadedAttachment] = []

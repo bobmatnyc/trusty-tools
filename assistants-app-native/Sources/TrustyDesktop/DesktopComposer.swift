@@ -309,8 +309,11 @@ struct DesktopComposer: View {
 
     private func submit() {
         guard importing == 0 else { return }
-        dictation.finishNow()
-        send()
+        // #13703: the last dictated words go with the message.
+        dictation.finish {
+            guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            send()
+        }
         setExpanded(false)
     }
 

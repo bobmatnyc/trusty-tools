@@ -81,6 +81,41 @@ private final class ReachableMac: URLProtocol, @unchecked Sendable {
         XCTAssertEqual(gate.store?.drafts[thread], "Dictated, not sent", "#13703: an app switch keeps unsent words")
     }
 
+    /// #13703: the lock ends the session while Send waits for the last dictated words.
+    func testALockDuringTheSendWaitKeepsTheWordsAndStartsNoRequest() async throws {
+        let invite = try PairingInvitation(URL(string: "trustypair://pair?origin=https://offline.invalid&token=abcdefghijklmnopqrstuv")!)
+        var pair = try PairedMac(invitation: invite, context: LAContext())
+        pair.pendingToken = nil
+        pair.identity = "offline-test"
+        let gate = PhoneGate(loadPair: { pair }, authorize: { _ in }, handshakeConfiguration: {
+            let config = URLSessionConfiguration.ephemeral
+            config.protocolClasses = [ReachableMac.self]
+            return config
+        })
+        await gate.unlock()
+        let store = try XCTUnwrap(gate.store)
+        let key = ThreadKey(assistant: "sample", thread: "thread")
+        store.selection = key
+        store.messages[key] = []
+        store.drafts[key] = "Book"
+        let chat = PhoneVoiceChat()
+        chat.attach(store: store, key: key)
+        chat.voice.simulateRecognition(["a table"], mode: .dictation)
+        let sending = Task { await chat.send(store: store, key: key) }
+        for _ in 0..<100 where !chat.voice.awaitsLastResult { try await Task.sleep(for: .milliseconds(2)) }
+        XCTAssertTrue(chat.voice.awaitsLastResult)
+        gate.lock()
+        await sending.value // At most half a second.
+        XCTAssertEqual(store.messages[key]?.count, 0)
+        XCTAssertNil(store.errors[key], "no request starts on the closed session")
+        chat.disconnect()
+        gate.enteredBackground()
+        await gate.unlock()
+        XCTAssertFalse(try XCTUnwrap(gate.store) === store)
+        XCTAssertEqual(gate.store?.drafts[key], "Book a table")
+        gate.lock()
+    }
+
     /// #13703: held words need an unlock, and another pairing or a forgotten Mac never gets them.
     func testHeldDraftsStayWithTheirPairingAndGoWhenItIsForgotten() async throws {
         func pairing() throws -> PairedMac {

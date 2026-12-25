@@ -49,6 +49,8 @@ class DesktopDictation {
     /// #13703: receives the words however dictation ends; the composer puts them in the message box.
     @ObservationIgnored private var onWords: ((String) -> Void)?
     @ObservationIgnored private var finishing = false
+    /// Runs once, after the last words are delivered.
+    @ObservationIgnored private var onFinished: (() -> Void)?
 
     func toggle(keep: @escaping (String) -> Void) {
         if active {
@@ -123,13 +125,22 @@ class DesktopDictation {
         }
     }
 
+    /// Ends dictation as `finishManualInput` does, then runs `done`; at once when dictation is off (#13703).
+    /// A repeated call during the wait adds nothing.
+    func finish(then done: @escaping () -> Void) {
+        guard active else { done(); return }
+        onFinished = done
+        finishManualInput()
+    }
+
     /// Ends dictation at once with the words heard so far. Does nothing when dictation is off.
     func finishNow() {
         guard active else { return }
         let text = (manualSegments + [manualPartial]).filter { !$0.isEmpty }.joined(separator: " ")
-        let deliver = onWords
+        let deliver = onWords, done = onFinished
         cancel()
         if !text.isEmpty { deliver?(text) }
+        done?()
     }
 
     // These callbacks may run on Speech or realtime audio queues.
@@ -427,6 +438,7 @@ class DesktopDictation {
         recognizer = nil
         request = nil
         onWords = nil
+        onFinished = nil
         manualTimeout?.cancel()
         manualTimeout = nil
         manualPartial = ""

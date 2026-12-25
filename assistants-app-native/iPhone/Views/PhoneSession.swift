@@ -253,6 +253,7 @@ final class NativeSession: Sendable {
         try? FileManager.default.removeItem(at: folder.appending(path: "request"))
         session?.transport.invalidateAndCancel()
         session = nil
+        store?.close()
         store = nil
     }
 }

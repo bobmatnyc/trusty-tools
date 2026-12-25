@@ -39,6 +39,23 @@ private struct GatedComposer: View {
     }
 }
 
+/// Shows the selected thread's composer wired to the real store, as `DesktopView` does.
+private struct ThreadComposer: View {
+    let gate: SessionGate
+    let mic: DesktopDictation
+    var body: some View {
+        if let store = gate.store, let key = store.selection {
+            DesktopComposer(draft: Binding(get: { store.drafts[key, default: ""] }, set: { store.drafts[key] = $0 }),
+                            pointSize: 16,
+                            action: ComposerAction(phase: store.phase[key], stopping: false, canSend: !store.drafts[key, default: ""].isEmpty),
+                            accent: .orange, send: { Task { await store.send(key) } }, stop: {},
+                            dictation: mic).id(key).frame(width: 700)
+        } else {
+            Text("Locked")
+        }
+    }
+}
+
 private final class TurnTransport: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var turnStatus = 200
     nonisolated(unsafe) static var turns = 0
@@ -200,6 +217,96 @@ private final class TurnTransport: URLProtocol, @unchecked Sendable {
             XCTAssertEqual(gate.store?.drafts, [:])
             XCTAssertEqual(gate.store?.attachments.count, 0)
         }
+    }
+
+    private let one = ThreadKey(assistant: "izzie", thread: "t")
+    private let two = ThreadKey(assistant: "izzie", thread: "two")
+
+    /// Dictates "two" after "Typed", presses Return and runs `then` during the wait for the last result.
+    private func pressReturnWhileDictating(_ then: (SilentDictation, SessionGate) throws -> Void) async throws -> ChatStore {
+        func session() -> NativeSession {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.protocolClasses = [TurnTransport.self]
+            return NativeSession(port: 1, signer: .init(), challenge: "return", process: Process(),
+                                 input: Pipe().fileHandleForWriting, configuration: configuration)
+        }
+        TurnTransport.turns = 0
+        TurnTransport.turnStatus = 200
+        let gate = SessionGate()
+        defer { gate.lock() }
+        gate.start(session(), owner: "sample-key")
+        let store = try XCTUnwrap(gate.store)
+        store.messages = [one: [], two: []]
+        store.drafts[one] = "Typed"
+        store.selection = one
+        let mic = SilentDictation()
+        let host = NSHostingView(rootView: ThreadComposer(gate: gate, mic: mic))
+        let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 700, height: 100),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(150))
+        pressMicrophone(mic, in: window)
+        XCTAssertTrue(mic.active)
+        mic.receiveManual("two", final: false)
+        try pressReturn(mic)
+        try then(mic, gate)
+        for _ in 0..<150 where mic.active { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertFalse(mic.active, "the wait has a limit")
+        // Long enough for a second message to show.
+        try await Task.sleep(for: .milliseconds(800))
+        return store
+    }
+
+    private func pressReturn(_ mic: DesktopDictation) throws {
+        let editor = try XCTUnwrap(mic.editor)
+        editor.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: editor.window?.windowNumber ?? 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+            isARepeat: false, keyCode: 36)))
+    }
+
+    func testReturnDuringDictationSendsTheLastWords() async throws {
+        for (last, sent) in [("two words", "Typed two words"), (nil, "Typed two")] as [(String?, String)] {
+            let store = try await pressReturnWhileDictating { mic, _ in
+                if let last { mic.receiveManual(last, final: true) }
+            }
+            XCTAssertEqual(store.messages[one]?.filter(\.fromUser).map(\.text), [sent])
+            XCTAssertEqual(TurnTransport.turns, 1)
+            XCTAssertEqual(store.drafts[one], "")
+        }
+    }
+
+    func testASecondReturnDuringTheWaitSendsNothingExtra() async throws {
+        let store = try await pressReturnWhileDictating { mic, _ in
+            try pressReturn(mic)
+            mic.receiveManual("two words", final: true)
+        }
+        XCTAssertEqual(store.messages[one]?.filter(\.fromUser).map(\.text), ["Typed two words"])
+        XCTAssertEqual(TurnTransport.turns, 1)
+    }
+
+    func testAThreadChangeDuringTheWaitSendsToTheOldThreadOnly() async throws {
+        let store = try await pressReturnWhileDictating { _, gate in gate.store?.selection = two }
+        XCTAssertEqual(store.messages[one]?.filter(\.fromUser).map(\.text), ["Typed two"])
+        XCTAssertEqual(store.messages[two]?.count, 0)
+        XCTAssertEqual(store.drafts[two, default: ""], "")
+        XCTAssertEqual(TurnTransport.turns, 1)
+    }
+
+    func testALockOrAnEmptiedBoxDuringTheWaitSendsNothing() async throws {
+        let locked = try await pressReturnWhileDictating { _, gate in gate.lock() }
+        XCTAssertEqual(TurnTransport.turns, 0)
+        XCTAssertNil(locked.errors[one], "no request starts on the closed session")
+        XCTAssertEqual(locked.drafts[one], "Typed two")
+
+        let emptied = try await pressReturnWhileDictating { mic, gate in
+            mic.receiveManual(" ", final: false)
+            gate.store?.drafts[one] = ""
+        }
+        XCTAssertEqual(TurnTransport.turns, 0)
+        XCTAssertEqual(emptied.messages[one]?.count, 0)
     }
 
     private func pressMicrophone(_ mic: DesktopDictation, in window: NSWindow) {

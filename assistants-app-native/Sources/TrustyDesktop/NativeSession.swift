@@ -132,6 +132,7 @@ final class SessionGate {
         context = nil
         session?.close()
         session = nil
+        store?.close()
         store = nil
         busy = false
         error = nil

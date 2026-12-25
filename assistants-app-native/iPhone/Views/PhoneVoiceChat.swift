@@ -64,6 +64,14 @@ final class PhoneVoiceChat {
     func attach(store: ChatStore, key: ThreadKey) {
         let box = store.draftBox
         voice.onKeep = { box.append($0, to: key) }
+        // #13703: Stop before a turn's first audio silences that turn, whatever happens to the request.
+        store.replyStopAsked = { [weak self] turn in
+            guard let self else { return }
+            if reply.turn != turn { reply.silence(turn) }
+            else if !playbackLive { stopReading() }
+            else { return }
+            if heldTurn == turn { heldTurn = nil } // Show its text.
+        }
         voice.onSpeechEnding = { [weak store] in
             guard let store, store.selection == key else { return }
             Task { await store.api.prepareSpeech() }
@@ -96,20 +104,15 @@ final class PhoneVoiceChat {
               store.isStreaming(message, in: key) else { return }
         target = (store, key)
         // #14217: a reply that breaks off closes its queue, so speech ends after the text received.
-        store.replyCutShort = { [weak self, weak store] turn, text in
-            guard let self, let store, self.reply.turn == turn else { return }
-            // #14217, #13703: a reply the user asked to stop, or one that ends with voice mode off, starts no speech.
-            if !self.playbackLive, store.stopAsked.contains(key) || self.voice.mode != .awake {
+        store.replyCutShort = { [weak self] turn, text in
+            guard let self, self.reply.turn == turn else { return }
+            // #14217: a reply that ends with voice mode off starts no speech.
+            if !self.playbackLive, self.voice.mode != .awake {
                 self.stopReading()
                 return
             }
             self.reply.finish(turn: turn, text: text)
             self.syncEcho()
-        }
-        // #13703: Stop before the first audio also drops a sentence that is already queued.
-        store.replyStopAsked = { [weak self] turn in
-            guard let self, self.reply.turn == turn, self.speaking, !self.playbackLive else { return }
-            self.stopReading()
         }
         reply.progress(turn: turn, text: message.text)
         syncEcho()
