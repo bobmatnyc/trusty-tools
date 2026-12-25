@@ -3,7 +3,7 @@ name: tm-workflow
 description: The single trusty-mpm delivery workflow — phases and gates, the ticketing/workflow/version-control ownership boundary and handoff, worktree and branch discipline, changelog, PR body, review gate, squash-merge, cleanup, and how a project customizes the workflow via CLAUDE.md
 user-invocable: true
 metadata:
-  version: "2.5.1"
+  version: "2.6.0"
 category: pm-workflow
 tags: [workflow, delivery-chain, pr, branch-protection, worktree, changelog, customization, verification-gates, pm-required]
 effort: medium
@@ -136,7 +136,7 @@ resolves here: find the section name in the middle column.
 |---|---|---|
 | Pick the phases a task runs, brief each phase, honour an override | "The 5-Phase Model and Its Dispatch Briefs", "Sprint, then Harden — the Rest of the Doctrine", "Layout ADRs Are Defaults, Not Mandates", "Source Citations" | [references/phases.md](references/phases.md) |
 | Decide whether work is done and which findings block it; judge a non-code deliverable (quoted criteria, evidence map, no proxy targets); do deterministic work deterministically; test declared demo/POC work | "Completion Standard — the Full Text", "Demo and POC Work — Minimal Tests, Named Intentions", "Non-Code Deliverables — Quoted Criteria, Evidence Map, No Proxy Targets", "Deterministic Work" | [references/completion-standard.md](references/completion-standard.md) |
-| Choose how wide a test gate runs at each stage | "Test Scope Widens by Stage" | [references/test-scope.md](references/test-scope.md) |
+| Choose how wide a test gate runs at each stage, and when the full regression runs | "Test Scope Widens by Stage", "When the Full Regression Runs" | [references/test-scope.md](references/test-scope.md) |
 | Provision a worktree, keep the main checkout fresh, isolate a dispatch, clean up after merge | "Worktree Discipline (Mandatory Before Any Source Edit)", including "Keep the main checkout fresh"; "Task-Owned Cleanup" | [references/worktree-discipline.md](references/worktree-discipline.md) |
 | Read another session on this repo; own, check or hand off the merge queue | "Concurrent Sessions on One Repo", "Merge-Queue Ownership — the Procedure" | [references/concurrent-sessions-and-merge-queue.md](references/concurrent-sessions-and-merge-queue.md) |
 | Write the changelog entry a PR owes | "Changelog Requirement (Before Merge)" | [references/changelog.md](references/changelog.md) |
@@ -325,8 +325,10 @@ whenever `<base>` advanced after the merge.
 ## Rollup Merge — Reviewed PRs Land as One
 
 Reviewed PRs waiting for a pin reach main as ONE rollup: one PR, one CI run,
-one remote build gate, one pin (owner ruling). Review stays per PR; only delivery is
-batched.
+one pin (owner ruling). Review stays per PR; only delivery is batched. The CI run
+covers the tests the batch affects plus every required merge check, once. A
+remote run holds only what CI does not run ("CI and the gate" below). A batch owes no full regression run; that belongs to the release
+candidate (`references/test-scope.md`, "When the Full Regression Runs").
 
 **Roles.** The Architect sends the member list in merge order: PR number,
 exact reviewed commit, crate, owner session. One integrator session builds the
@@ -348,7 +350,9 @@ rustdoc link ratchet from rung 3 (#12452).
    conflicting files. Never resolve a member-vs-member conflict and never edit
    member code. A member that fails a local check (line cap, content bump,
    changelog fragment) is left out the same way.
-4. Open one PR, ready for review. The body is the member table: PR, commit,
+4. Where a comparison gate applies, run it now, on the rollup head, and wait
+   for green ("CI and the gate" below).
+5. Open one PR, ready for review. The body is the member table: PR, commit,
    owner, and each left-out member with its reason.
 
 **Local checks before push** are whole-tree and cargo-free: line cap,
@@ -357,11 +361,28 @@ catch failures that appear only in combination: two members together over the
 SLOC cap, or a content member changed after a content tag with no bump member
 in the same rollup.
 
-**CI and the gate.** One CI wait per head. Confirm every required context by
+**CI and the gate.** A comparison gate checks two implementations of the same
+behaviour against each other. Where the batch touches either one, that gate runs
+first in the remote run, before the combined CI run starts. A red result stops
+the batch: start no CI run and report to the Architect. A run that compared
+nothing is not green. This holds for every new rollup head, also after a dropped
+member or a merge of main: run the gate on the new head before you push it. The
+comparison gate is the one exception to the rule below that a remote run repeats
+nothing from CI.
+
+One CI wait per head. Confirm every required context by
 name from `scripts/required-checks.sh` (8 on main, including "CI gate"); a
 duplicate CI run at the same head can hold `mergeStateStatus` BLOCKED until it
-settles. Run one remote build gate per head, only on the Architect's GO, scoped to the
-crates the members touch plus their direct dependents. Wait with one
+settles. A remote run never repeats a test or check that CI runs. It holds only
+what CI does not run, for example:
+
+- a comparison gate between two implementations, always first;
+- ignored or live tests that the members change;
+- another platform or runtime version;
+- the named new tests on their failing commit.
+
+It runs at most once per head, only on the Architect's GO. When CI covers
+everything, there is no remote run. Wait with one
 background loop at a 60 s interval and one blocking wait, not a turn per read.
 A red check: name the failing member from the log, drop it, re-run once; a
 second red goes to the Architect.
@@ -373,7 +394,7 @@ read the resolution, scan the delta, and push once.
 **Landing.** Main requires linear history. The rollup branch holds the member
 merge commits, but it lands as ONE squash commit whose message lists every
 member PR and its reviewed commit; member commits do not land by id. The pin
-ask carries the head, member table, checks and gate result.
+ask carries the head, member table, checks and any remote run's result.
 
 **After the merge,** each owner session closes its member PRs with a pointer to
 the squash commit and moves its issues to Merged. Left-out members go to the

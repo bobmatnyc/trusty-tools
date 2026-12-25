@@ -393,7 +393,7 @@ fn divert_row_names_the_model_source() {
 /// Why (#6972 closure condition 1, end to end): the render writes the record,
 /// the diversion reads it, and the row that lands in the ledger is priced at
 /// Opus rather than the config chain's Sonnet. This is the whole issue in one
-/// assertion — 99,000 tokens at $15/Mtok is $1.485, less the worker's $0.02.
+/// assertion — 99,000 tokens at $5/Mtok is $0.495, less the worker's $0.02.
 /// Test: itself.
 #[test]
 fn a_recorded_opus_session_prices_its_diversion_at_opus() {
@@ -402,15 +402,40 @@ fn a_recorded_opus_session_prices_its_diversion_at_opus() {
 
     let parent = resolve_session_price(dir.path(), "sess-a").expect("opus must price");
     assert_eq!(parent.id, "claude-opus-4-5");
-    assert_eq!(parent.input_per_million, 15.0);
+    assert_eq!(parent.input_per_million, 5.0);
     assert_eq!(parent.source, MODEL_SOURCE_STATUSLINE);
 
     record_divert(dir.path(), "sess-a", 400_000, 4_000, 0.02);
     let total = fold_session(&savings_log_in(dir.path()), "sess-a");
     assert_eq!(total.rows, 1);
     assert!(
-        (total.cost_saved_usd - 1.465).abs() < 1e-9,
+        (total.cost_saved_usd - 0.475).abs() < 1e-9,
         "the row must be priced at Opus, not the config chain: {}",
         total.cost_saved_usd
     );
+}
+
+/// Why (#13818): a Claude version outside the price table took its family's old
+/// price, and the ledger stored it as a measured saving. Haiku 5.5 has two
+/// prices by prompt size, which a savings row does not know, so it writes none.
+/// What: both producers that share `resolve_session_price` leave no ledger.
+/// Test: itself.
+#[test]
+fn a_session_without_one_certain_price_writes_no_row() {
+    for model in ["claude-opus-5-7", "claude-haiku-5-5"] {
+        let dir = tempfile::tempdir().expect("temp dir");
+        crate::core::session_model::record_session_model(dir.path(), "sess-a", model);
+
+        assert_eq!(resolve_session_price(dir.path(), "sess-a"), None, "{model}");
+        record_divert(dir.path(), "sess-a", 400_000, 4_000, 0.0);
+        crate::core::savings_compress::record_compress(
+            dir.path(),
+            "sess-a",
+            "cargo",
+            400_000,
+            4_000,
+            "native_fallback",
+        );
+        assert!(!savings_log_in(dir.path()).exists(), "{model} wrote a row");
+    }
 }

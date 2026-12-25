@@ -60,7 +60,7 @@ use crate::core::session_model::{
 ///
 /// Why (#6959): the row is attributed to the parent session, so it must be
 /// priced at the parent's rate — pricing a diverted Opus read at Haiku's rate
-/// would understate the saving by nearly twenty times. Claude Code exports no
+/// would understate the saving several times over. Claude Code exports no
 /// model variable of its own to a hook child (#6972), so in practice this is
 /// present only when the operator pins a model through it — which is why it
 /// stays the top of the precedence: an explicit pin outranks anything inferred.
@@ -284,12 +284,15 @@ fn choose_parent_model(
 /// parent's rate, never the worker's. The price table is
 /// `trusty_common::inference::pricing` — the one this feature already uses — and
 /// a model it does not know declines the row rather than substituting a guess.
+/// #13818: that includes Haiku 5.5. Its price depends on the prompt size of each
+/// request, and a saving is not tied to one request.
 /// What: [`choose_parent_model`] over [`SESSION_MODEL_ENV`], the statusline
 /// record under `root` (#6972), and the same `resolve_pm_model` chain that
 /// produced the session's own `--model` flag. Landing on the config chain emits
 /// one `warn!` naming it, because that price is a guess the operator cannot
 /// otherwise see.
-/// Test: `resolve_session_price_agrees_with_the_shared_table`.
+/// Test: `resolve_session_price_agrees_with_the_shared_table`,
+/// `a_session_without_one_certain_price_writes_no_row`.
 pub(crate) fn resolve_session_price(root: &Path, session_id: &str) -> Option<ParentModel> {
     let (model, source) = choose_parent_model(
         std::env::var(SESSION_MODEL_ENV).ok(),

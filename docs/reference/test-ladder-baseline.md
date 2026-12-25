@@ -35,8 +35,9 @@ Risk labels map onto the rungs (1–2 Low, 3–4 Normal, 5–6 High).
   ([ci-gates.md](ci-gates.md)).
 - Test tiers and result reuse: [DOC-98](../specs/DOC-98-tiered-testing.md).
 - 🔴 **`cargo test --workspace` is not the default inner-loop proof for a
-  localized change** — it belongs at the publish boundary; a rung-4 PR does not
-  owe one to merge.
+  localized change** — it belongs at the publish boundary; no PR and no
+  ordinary batch owes one to merge (#14240,
+  [test-scope.md](../../content/skills/tm-workflow/references/test-scope.md)).
 - 🔴 **Scope down, never scope away.** A lower rung is a claim about blast radius
   you must be able to prove. Never licence to make a red gate green by deleting,
   `#[ignore]`-ing, `cfg`-gating, `--exclude`-ing, or `--lib`-narrowing coverage.
@@ -75,9 +76,9 @@ was exercised.
 | # | Development proof | PR gate — the command to run | Hardening / release gate |
 |---|---|---|---|
 | 1 | Read the rendered file | `bash scripts/check_sld.sh` && `bash scripts/check_test_pointers.sh` (plus `check_doc_numbers.sh` / `check_line_cap.sh` if those surfaces were touched). No Cargo test by default. | CI required checks only |
-| 2 | Fail-before / pass-after, repeated: `cargo test -p <crate> <test> -- --exact --nocapture` run ~10× | `bash scripts/check_test_pointers.sh` && `cargo fmt` && `cargo fmt --check` && `cargo test -p <crate> --no-fail-fast`; add `-- --test-threads=1` when the flake is isolation-shaped; add `RUST_LOG=warn` once, up front, for any target that spawns a binary and asserts on its stderr | `cargo test --workspace` **only** when shared test infrastructure changed |
-| 3 | One targeted regression test that provably fails before the change | `bash scripts/check_test_pointers.sh` && `cargo fmt` && `cargo fmt --check` && `cargo check -p <crate>` && `cargo clippy -p <crate> -- -D warnings` && `cargo test -p <crate> --no-fail-fast`; add `cargo doc -p <crate> --no-deps` when a doc comment changed or an import was dropped; add `RUST_LOG=warn` once, up front, for any target that spawns a binary and asserts on its stderr | Workspace gate only when release policy requires it |
-| 4 | Targeted regression plus `cargo test -p <lib>` | rung 3 for the library, then `SKIP_UI_BUILD=1 cargo check --workspace` && `cargo test -p <consumer> --no-fail-fast` for **each direct dependent**; add `bash scripts/check_agent_assets.sh` (and `--update` when a deliberately-forked tcode agent's shared source changed) for any change under `content/agents/` | `cargo test --workspace` && `cargo clippy --workspace --all-targets -- -D warnings` at HARDEN/release |
+| 2 | Fail-before / pass-after, repeated: `cargo test -p <crate> <test> -- --exact --nocapture` run ~10× | `bash scripts/check_test_pointers.sh` && `cargo fmt` && `cargo fmt --check` && `cargo test -p <crate> --no-fail-fast`; add `-- --test-threads=1` when the flake is isolation-shaped; add `RUST_LOG=warn` once, up front, for any target that spawns a binary and asserts on its stderr | `cargo test --workspace` at release |
+| 3 | One targeted regression test that provably fails before the change | `bash scripts/check_test_pointers.sh` && `cargo fmt` && `cargo fmt --check` && `cargo check -p <crate>` && `cargo clippy -p <crate> -- -D warnings` && `cargo test -p <crate> --no-fail-fast`; add `cargo doc -p <crate> --no-deps` when a doc comment changed or an import was dropped; add `RUST_LOG=warn` once, up front, for any target that spawns a binary and asserts on its stderr | `cargo test --workspace` at release |
+| 4 | Targeted regression plus `cargo test -p <lib>` | rung 3 for the library, then `SKIP_UI_BUILD=1 cargo check --workspace` && `cargo test -p <consumer> --no-fail-fast` for **each direct dependent**; add `bash scripts/check_agent_assets.sh` (and `--update` when a deliberately-forked tcode agent's shared source changed) for any change under `content/agents/` | `cargo test --workspace` && `cargo clippy --workspace --all-targets -- -D warnings` at release |
 | 5 | Targeted plus failure-path and concurrency tests | rung 4, plus `cargo test -p <crate> --no-fail-fast -- --include-ignored` for gated integration coverage, plus an adversarial review round (`code-critic`) | full workspace, `cargo audit`, and for release tooling `scripts/check-publish-ready.sh <crate>` && `scripts/preflight-publish.sh <crate>` |
 | 6 | Rust crate tests **plus** direct UI/API evidence (curl the route, call the MCP tool, load the page) | rung 3 or 4 for the Rust side, plus `pnpm -C crates/<crate>/ui test` (where the package defines one; otherwise `… build`) and one smoke run of the binary | full product/e2e gate plus `cargo test -- --include-ignored` when hardening |
 
@@ -305,16 +306,15 @@ the merge stage runs changed files *in full*, which is exactly what
 workspace run, `cargo audit`, and `scripts/check-publish-ready.sh` /
 `scripts/preflight-publish.sh`.
 
-**Rung 2's shared-test-infrastructure caveat is the one place merge scope can
-reach the workspace.** Same logic as rung 4's dependents: a change to a shared
-fixture or test harness changes what every test file using it means. When that
-happens the workspace run is a merge obligation, not a deferral to publish — the
-table's "only when shared test infrastructure changed" is the trigger.
+**A rung-2 change to shared test infrastructure widens the merge scope to its
+users.** Same logic as rung 4's dependents: a change to a shared fixture or test
+harness changes what every test file using it means. Run `cargo test -p <crate>
+--no-fail-fast` for each crate whose tests use it. The workspace run stays at
+release.
 
 **`cargo test --workspace` is keyed to the stage, not the rung.** `CLAUDE.md`
 places it at the publish boundary; rungs 4–6 are named there only because they
-are the rungs that reach that boundary. A rung-4 PR does not owe a workspace test
-run to merge.
+are the rungs that reach that boundary. No PR owes a workspace test run to merge.
 
 **The pipeline follows from this.** The CI `Rust tests (pre-publish gate)` job is
 a pre-build / pre-publish gate, not a pre-merge one, and it is not among `main`'s

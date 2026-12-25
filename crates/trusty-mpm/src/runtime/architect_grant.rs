@@ -81,6 +81,38 @@ pub fn issue(root: &Path, spec: &LaunchSpec) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// The framework root whose grant the shim redeems for the spec at `path`.
+///
+/// Why (#13351): a sandboxed client issues the grant inside the sandbox dir,
+/// while its pane can keep the caller's own `HOME`, so `own` does not hold it.
+/// What: `own`, the shim's own root, unless `scope` is a sandbox, `own` holds
+/// no grant for this spec and the sandbox's root holds one. It only picks where
+/// [`redeem`] looks; a launch with no grant is refused as before.
+/// Test: `a_sandboxed_pane_with_the_real_home_redeems_its_architect_grant_13351`.
+pub fn shim_root(
+    path: &Path,
+    own: Option<PathBuf>,
+    scope: &crate::core::launch_home::SandboxScope,
+) -> Option<PathBuf> {
+    if !matches!(scope, crate::core::launch_home::SandboxScope::Root(_)) {
+        return own;
+    }
+    let Ok(spec) = LaunchSpec::verify(path) else {
+        return own;
+    };
+    let holds = |root: &PathBuf| grant_path(root, &spec).is_ok_and(|grant| grant.is_file());
+    if own.as_ref().is_some_and(holds) {
+        return own;
+    }
+    scope
+        .launch_home(None)
+        .ok()
+        .flatten()
+        .map(|home| crate::core::config_base::framework_root_under(&home))
+        .filter(holds)
+        .or(own)
+}
+
 /// Remove the grant for `spec`, best-effort, when its line was never typed.
 pub fn revoke(root: &Path, spec: &LaunchSpec) {
     if let Ok(path) = grant_path(root, spec) {

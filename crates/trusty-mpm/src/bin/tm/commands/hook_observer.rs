@@ -29,8 +29,8 @@ use std::path::Path;
 use serde_json::Value;
 use trusty_agents_common::compress::compress_tool_output;
 use trusty_mpm::core::savings_opportunity::{
-    OpportunityAppend, OpportunityRow, SkipReason, append_opportunity, opportunity_dir_in,
-    tool_type_of,
+    MAIN_AGENT, OpportunityAppend, OpportunityRow, SkipReason, append_opportunity,
+    opportunity_dir_in, tool_type_of,
 };
 
 use trusty_mpm::core::savings_compress_outcome::take_outcome;
@@ -186,6 +186,7 @@ pub(crate) fn opportunity_row(
             scanned,
             would_compress,
         )
+        .with_agent(agent_name(event, payload)) // #10973
         .with_skip_reason(skip_reason(bash, would_compress < returned))
         .with_command_shape(shape),
     )
@@ -233,6 +234,40 @@ fn collect_text(value: &Value, out: &mut String, cap: usize) -> u64 {
         Value::Object(map) => map.values().map(|v| collect_text(v, out, cap)).sum(),
         _ => 0,
     }
+}
+
+/// Longest subagent name a row stores, in characters.
+const AGENT_NAME_MAX: usize = 64;
+
+/// The subagent this event names, for the row's `agent` (#10973).
+///
+/// Why: per-subagent savings need a name, and a guessed one is worse than none.
+/// What: an `Agent`/`Task` call → its `subagent_type`, the agent whose result
+/// it returned. Any other event → its `agent_type`, which Claude Code sends
+/// inside a subagent and on `SubagentStop`. A `PostToolUse` with neither
+/// `agent_type` nor `agent_id` ran on the main thread → [`MAIN_AGENT`].
+/// Otherwise `None`, which readers show as `unknown`.
+/// Test: `a_hook_row_names_the_subagent_its_event_carries`.
+fn agent_name(event: &str, payload: &Value) -> Option<String> {
+    let tool = payload["tool_name"].as_str();
+    let field = match tool {
+        Some("Agent" | "Task") => return clean_name(&payload["tool_input"]["subagent_type"]),
+        _ => &payload["agent_type"],
+    };
+    let main_thread = event == "PostToolUse" && payload.get("agent_id").is_none();
+    clean_name(field).or_else(|| main_thread.then(|| MAIN_AGENT.to_string()))
+}
+
+/// `value` as a non-empty name of at most [`AGENT_NAME_MAX`] printable characters.
+fn clean_name(value: &Value) -> Option<String> {
+    let name: String = value
+        .as_str()?
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(AGENT_NAME_MAX)
+        .collect();
+    (!name.is_empty()).then_some(name)
 }
 
 #[cfg(test)]

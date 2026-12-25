@@ -44,11 +44,8 @@ pub fn resolve_launch_home(
     home: Option<PathBuf>,
 ) -> Result<Option<PathBuf>, String> {
     // #11077: the sandbox flag routes every launch-time write into the sandbox.
-    // #13351: the root computation is shared with [`sandbox_scope_in`].
-    match sandbox_root_in(sandbox, data_override)? {
-        Some(root) => Ok(Some(root.join("home"))),
-        None => Ok(home),
-    }
+    // #13351: one mapping, shared with every caller holding a [`SandboxScope`].
+    sandbox_scope_in(sandbox, data_override).launch_home(home)
 }
 
 /// The sandbox dir `scripts/sandbox_daemon.sh` laid out, from the env passed in.
@@ -138,6 +135,113 @@ impl SandboxScope {
                 }
             }
         }
+    }
+
+    /// The home a launch writes under: `process_home` when `Off`,
+    /// `<root>/home` when `Root` admits it, the reason when `Unresolved` (#13351).
+    ///
+    /// Why: #13351 — the TUI `/launch` and `tm validate --repair` took the
+    /// process home in a sandbox and deployed into the live claude-config.
+    /// What: the mapping [`resolve_launch_home`] (and so
+    /// [`sandbox_launch_home`]) applies, for a scope a caller already holds.
+    /// `Root` answers only once every place a launch writes under that home was
+    /// checked ([`Self::check_home_writes`]), so a caller that asks first
+    /// refuses before any write. Each error is complete: an unknown sandbox
+    /// dir, or the path that leads out.
+    /// Test: `sandboxed_launch_home_is_the_sandbox_home_not_the_process_home`,
+    /// `a_sandbox_home_that_leads_out_is_refused_13351`,
+    /// `a_home_write_that_would_leave_the_sandbox_is_refused_13351`,
+    /// `a_sandboxed_launch_deploys_nothing_under_the_real_home_13351`.
+    pub fn launch_home(&self, process_home: Option<PathBuf>) -> Result<Option<PathBuf>, String> {
+        match self {
+            Self::Off => Ok(process_home),
+            Self::Root(root) => {
+                let home = root.join("home");
+                self.check_home_writes(&home)?;
+                Ok(Some(home))
+            }
+            Self::Unresolved(why) => Err(format!("the sandbox dir is unknown ({why})")),
+        }
+    }
+
+    /// Whether every place a launch writes under `home` stays in the sandbox
+    /// (#13351).
+    ///
+    /// Why: the config base is not `home` itself: `TRUSTY_MPM_CONFIG_DIR` or
+    /// `<home>/.trusty-tools/install.toml` can name a dir outside the sandbox,
+    /// and a link below either can lead out.
+    /// What: resolves the base as the writers do and checks it, the config
+    /// trees and `.claude`, their direct children, and every link in the
+    /// agent, skill and output-style trees prep deploys. A base beside `home`
+    /// but inside the sandbox dir passes. `Err` names the first path that
+    /// leads out; a broken `install.toml` or an unreadable dir is `Err` too.
+    /// Test: `a_home_write_that_would_leave_the_sandbox_is_refused_13351`,
+    /// `a_sandbox_config_dir_beside_home_is_allowed_13351`.
+    fn check_home_writes(&self, home: &Path) -> Result<(), String> {
+        self.check(home)?;
+        let base = crate::core::config_base::try_config_base_under(home)
+            .map_err(|err| format!("the sandbox config dir cannot be resolved: {err}"))?;
+        self.check(&base)?;
+        let fw = crate::core::paths::FrameworkPaths::under_split(&base, home);
+        let claude = home.join(".claude");
+        let config = fw.managed_claude_config_dir();
+        self.check(&home.join(".claude.json"))?;
+        for dir in [
+            &fw.root,
+            &fw.root.join(crate::core::architect_launch::ARCHITECT_DIR),
+            &fw.crate_config_root(),
+            &config,
+            &claude,
+        ] {
+            self.check_tree(dir, false)?;
+        }
+        for dir in [
+            &fw.framework,
+            &fw.user_skills,
+            &fw.agent_deploy,
+            &fw.skill_deploy_dir(),
+            &config.join("output-styles"),
+            &fw.claude_agents,
+            &fw.claude_skills,
+            &claude.join("output-styles"),
+        ] {
+            self.check_tree(dir, true)?;
+        }
+        Ok(())
+    }
+
+    /// `Err` naming `path` when this scope does not admit it (#13351).
+    fn check(&self, path: &Path) -> Result<(), String> {
+        if self.admits(path) {
+            return Ok(());
+        }
+        Err(format!(
+            "{} leads out of the sandbox dir (#13351)",
+            path.display()
+        ))
+    }
+
+    /// [`Self::check`] on `dir` and each link in it, below it too when `deep`.
+    /// A missing `dir` passes; one that cannot be read is an error.
+    fn check_tree(&self, dir: &Path, deep: bool) -> Result<(), String> {
+        self.check(dir)?;
+        let unreadable =
+            |err: std::io::Error| format!("{} cannot be checked: {err}", dir.display());
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => return Err(unreadable(err)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(unreadable)?;
+            let kind = entry.file_type().map_err(unreadable)?;
+            if kind.is_symlink() {
+                self.check(&entry.path())?;
+            } else if deep && kind.is_dir() {
+                self.check_tree(&entry.path(), true)?;
+            }
+        }
+        Ok(())
     }
 
     /// The sandbox-owned Claude config dir: `<root>/home/.trusty-tools/trusty-mpm/claude-config`;
@@ -242,6 +346,89 @@ mod tests {
         let off = sandbox_scope_in(None, Some(data.as_os_str()));
         assert_eq!(off, SandboxScope::Off);
         assert!(off.admits(&live));
+    }
+
+    /// #13351: a `<sandbox>/home` that leads out of the sandbox, or that
+    /// dangles, is refused; a missing plain one is the sandbox home.
+    ///
+    /// Red before the fix: `launch_home` answered `<root>/home` unchecked, so
+    /// a write through it followed the link out.
+    #[cfg(unix)]
+    #[test]
+    fn a_sandbox_home_that_leads_out_is_refused_13351() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let base = std::fs::canonicalize(tmp.path()).expect("canonical");
+        let live = base.join("live");
+        std::fs::create_dir_all(&live).expect("mkdir");
+        for (name, target) in [("out", live.clone()), ("dangling", base.join("missing"))] {
+            let root = base.join(name);
+            std::fs::create_dir_all(&root).expect("mkdir");
+            symlink(target, root.join("home")).expect("symlink");
+            let got = SandboxScope::Root(root).launch_home(Some(live.clone()));
+            assert!(got.is_err(), "{name}: admitted {got:?}");
+        }
+        let fresh = base.join("fresh");
+        let got = SandboxScope::Root(fresh.clone()).launch_home(Some(live));
+        assert_eq!(got, Ok(Some(fresh.join("home"))));
+    }
+
+    /// #13351: a home write that would land outside the sandbox is refused
+    /// whichever step leads out: `install.toml`, a config tree, or a dir or
+    /// file below one. The refusal names the path.
+    ///
+    /// Red before the fix: only `<root>/home` itself was checked.
+    #[cfg(unix)]
+    #[test]
+    fn a_home_write_that_would_leave_the_sandbox_is_refused_13351() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let base = std::fs::canonicalize(tmp.path()).expect("canonical");
+        let live = base.join("live");
+        std::fs::create_dir_all(&live).expect("mkdir");
+        let framework = crate::core::paths::FRAMEWORK_DIR_NAME;
+        let config = ".trusty-tools/trusty-mpm"; // path-literal: allow (#13351 test names the layout)
+        let mut admitted = Vec::new();
+        for (n, link) in [
+            framework.to_owned(),
+            format!("{framework}/architect-launch/launch-grants"),
+            format!("{framework}/framework/skills/tm-doctor"),
+            format!("{config}/launch-specs"),
+            format!("{config}/session-settings"),
+            format!("{config}/claude-config/agents"),
+            format!("{config}/claude-config/skills/tm-doctor/refs"),
+            ".claude".to_owned(),
+            ".claude/output-styles/tm.md".to_owned(),
+            ".claude.json".to_owned(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let root = base.join(format!("sbx-{n}"));
+            let link = root.join("home").join(link);
+            std::fs::create_dir_all(link.parent().expect("parent")).expect("mkdir");
+            symlink(&live, &link).expect("symlink");
+            match SandboxScope::Root(root).launch_home(None) {
+                Err(why) if why.contains(&link.display().to_string()) => {}
+                got => admitted.push((link, got)),
+            }
+        }
+        assert!(admitted.is_empty(), "not refused by name: {admitted:#?}");
+
+        // A link that stays inside, and a broken `install.toml`.
+        let root = base.join("inside");
+        let skills = root.join("home").join(framework).join("skills");
+        std::fs::create_dir_all(root.join("mine")).expect("mkdir");
+        std::fs::create_dir_all(&skills).expect("mkdir");
+        symlink(root.join("mine"), skills.join("mine")).expect("symlink");
+        let scope = SandboxScope::Root(root.clone());
+        assert_eq!(scope.launch_home(None), Ok(Some(root.join("home"))));
+        let tools = root
+            .join("home")
+            .join(trusty_common::install_paths::TOOLS_DIR_NAME);
+        std::fs::create_dir_all(&tools).expect("mkdir");
+        std::fs::write(tools.join("install.toml"), "config_dir = 7\n").expect("write");
+        assert!(scope.launch_home(None).is_err(), "a broken install.toml");
     }
 
     /// #13351: a link whose target does not exist (yet) names a place the check

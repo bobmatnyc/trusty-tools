@@ -15,6 +15,8 @@ mod mask;
 pub mod methods;
 mod names;
 mod reference;
+// #14196: the exact site a header value may go to.
+mod site;
 mod value;
 
 pub use bridge::{BRIDGE_FIELD, BackendChoice, BackendsResponse, BridgeAssertion, BridgeSource};
@@ -27,6 +29,7 @@ pub use names::{
     VaultName,
 };
 pub use reference::{SCHEME, SecretRef};
+pub use site::SiteOrigin;
 pub use value::SecretValue;
 
 #[cfg(test)]

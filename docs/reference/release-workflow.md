@@ -39,16 +39,50 @@ build):
 - The serial `cargo test --no-fail-fast` harness, a release-profile build and
   `cargo install --locked` are the evidence.
 - Nextest-only runs, targeted-only runs and a debug binary are never proof.
+- A LARGE release requires the plain `cargo test --workspace --no-fail-fast` run.
+  The full `ci.yml` run ([step 4a](#release-steps)) at the exact candidate commit
+  is additional and does not replace it. That CI run is nextest over the
+  workspace, plus the doc tests.
+- The release gate also adds what the full `ci.yml` run leaves out:
+  - the ignored and live tests;
+  - the minimum-toolchain (MSRV) check of `trusty-code-gui`, which the CI job
+    excludes; its tests run in their own CI job;
+  - the `python/trusty-architect` suite on Python 3.14, the version its users
+    run; CI runs it on 3.12;
+  - the feature-gated test passes that only the PR job `affected-test` runs:
+    - `cargo test -p trusty-mpm --features sm-memory,manager-memory,memory-test-support --no-fail-fast`;
+    - `cargo test -p trusty-secrets --features cli-backends --no-fail-fast`;
+    - `TRUSTY_OKF_REQUIRE_SANDBOX=1 cargo test -p trusty-okf --features extract-worker --no-fail-fast`,
+      on Linux with bubblewrap. Without the variable, a missing sandbox skips
+      its tests.
+- `affected-test` has two more feature passes, `unrouted-slack-mcp` of
+  `trusty-channels` and `search-feed` of `trusty-okf`. They need no addition:
+  `trusty-assistants` turns both features on in a workspace test build.
 
 ### Release scale: SMALL or LARGE
 
 The larger class wins whenever any condition matches. The scale changes the
 gate set only, not what a release must prove.
 
+🔴 **LARGE: the full regression is green at the exact candidate commit before
+publish** (#14240). It is the plain `cargo test --workspace --no-fail-fast` run,
+the full `ci.yml` run, and the additions listed under "Release lane" above, the
+feature-gated test passes included. The candidate commit is the commit that is
+tagged and published. A changed commit needs a new run, and the squash merge of
+a release PR makes a new commit. Without passing evidence at that commit, do not publish.
+Only the owner may waive this evidence. The rule for every project is in
+[test-scope.md](../../content/skills/tm-workflow/references/test-scope.md),
+"When the Full Regression Runs".
+
+**SMALL: open question.** Today a SMALL release runs the gate set in its row
+below, and step 4a asks for the full `ci.yml` run on every crate release.
+Whether the full regression, additions included, applies to SMALL is not
+decided.
+
 | Release scale | Gate set |
 |---|---|
 | **SMALL**: a patch bump of ONE crate, where every change since its last tag is test ladder rung 1-4, and no other published crate changes version | Rung 4 on the crate: `fmt --check`, `check`, `clippy --all-targets -D warnings`, `test -p <crate> --no-fail-fast`, and `test --no-fail-fast` for each direct dependent. Green PR CI. The cargo-publish preflight (semver, dry run, parity). Post-publish `cargo install --locked`, then one live check against the installed binary. |
-| **LARGE**: a minor or major bump; a multi-crate wave; any rung-5/6 change since the last tag (security, process lifecycle, persistence, release tooling, MCP/HTTP/UI surface); or the trusty-mpm/tm binary itself | Everything in SMALL, plus: `--include-ignored` integration coverage for the crate, a bare `cargo test --workspace --no-fail-fast` publish gate, a code-critic round on the release diff, a pre-publish CI run on the exact tag SHA, and live checks for every rung-5/6 issue in the release before the tag is announced. |
+| **LARGE**: a minor or major bump; a multi-crate wave; any rung-5/6 change since the last tag (security, process lifecycle, persistence, release tooling, MCP/HTTP/UI surface); or the trusty-mpm/tm binary itself | Everything in SMALL, plus: `--include-ignored` integration coverage for the crate, a bare `cargo test --workspace --no-fail-fast` publish gate, the additions listed under "Release lane" above, a code-critic round on the release diff, a pre-publish CI run on the exact tag SHA (additional to the bare workspace run, never instead of it), and live checks for every rung-5/6 issue in the release before the tag is announced. |
 
 The SMALL/LARGE classification above is the current release gate.
 
@@ -157,6 +191,11 @@ The SMALL/LARGE classification above is the current release gate.
    step of phase 1, not after the first red `--check-only` run — evidence:
    identical `prepublish-gate` FAIL across all 7 crates on branch
    `chore/release-trusty-mpm-2026-09-13` at `3951537e2` (2026-09-13).
+4c. 🔴 **Check the green regression result at the release commit by hand before
+   you push a release tag** (#14240). The release scripts and workflows do not
+   yet enforce this in every case. Until they do, push no release tag without
+   that check. A reason in `PREFLIGHT_GATE_UNVERIFIED` is not a waiver; only the
+   owner waives regression evidence.
 5. Create the tag: `git tag <crate-name>-v<version>`.
 6. Push the tag: `git push origin <crate-name>-v<version>`.
 7. Run `scripts/check-publish-ready.sh <crate-name>` (or
@@ -208,6 +247,8 @@ The SMALL/LARGE classification above is the current release gate.
 
 Every numbered build of the iOS app in `assistants-app-native/` goes to internal
 TestFlight. It runs on a Mac with a team in Local.xcconfig; CI has none.
+Today no full regression run is part of these steps. Whether it applies to
+internal TestFlight builds is an open question (#14240).
 
 1. Bump `CURRENT_PROJECT_VERSION` in `assistants-app-native/project.yml` in a
    PR, then run `xcodegen generate` on the release Mac after it merges.

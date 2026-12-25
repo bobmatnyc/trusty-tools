@@ -188,6 +188,29 @@ impl ProjectContext {
     pub fn resolved_config(&self) -> ResolvedConfig {
         config::resolve(self.config.as_ref(), self.machine.as_ref())
     }
+
+    /// Whether this project's vaults are the ones its identity gives (#14196).
+    ///
+    /// What: compares the vaults in force with the ones derived with no
+    /// override, so an override that names the default vault is no change.
+    /// Test: `header_site_grant_needs_the_default_vaults_and_backend`,
+    /// `header_site_settings_that_name_the_defaults_are_accepted`.
+    pub(crate) fn uses_default_vaults(&self) -> bool {
+        ScopeSet::from_identity(&self.identity.owner, &self.identity.repo, None)
+            .is_ok_and(|default| default == self.scopes)
+    }
+
+    /// Whether this project's backend is the account's default one (#14196).
+    ///
+    /// What: false when the project file names a backend, whichever it is, or
+    /// when the one in force is not the default `account`, the account's own
+    /// machine config, gives.
+    /// Test: `header_site_grant_needs_the_default_vaults_and_backend`,
+    /// `header_site_machine_default_backend_is_accepted`.
+    pub(crate) fn uses_default_backend(&self, account: &MachineSecretsConfig) -> bool {
+        let named = self.config.as_ref().is_some_and(|c| c.backend.is_some());
+        !named && self.resolved_config().backend == config::resolve(None, Some(account)).backend
+    }
 }
 
 /// The machine config a request selects its backend from (DOC-74 §6.1).
