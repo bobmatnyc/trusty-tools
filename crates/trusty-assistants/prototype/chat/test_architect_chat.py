@@ -23,6 +23,7 @@ TURN = "/api/assistants/architect/chat/turn"
 RECEIPT, LATER = "queued id=abcdef012345 kind=question", "queued id=0123456789ab kind=question"
 ANSWER = "[2026-01-02T03:04:05Z] {}\n(Architect reply: information, not an owner ruling.)"
 SHOWN = "Architect replied (information, not an owner ruling):\n\n[2026-01-02T03:04:05Z] {}"
+CHECKED = SHOWN.replace("replied (", "replied to “{}” (")
 PROFILE = Path(__file__).resolve().parents[2] / "assets/architect"
 NO_MODEL = ""  # does not apply: only an assistant with a model could follow it
 # See #14124: every sentence of the packaged profile with the test that pins it for the relay. A changed, added or
@@ -68,7 +69,8 @@ PROFILE_RULES = {
         ("Avoid raw logs, tool names and internal IDs unless requested.",
          "test_failed_check_after_delivery_is_not_queued"),
         ("Never imply that a request is complete merely because it was delivered.",
-         "test_a_waiting_request_is_checked_and_never_sent_again"),
+         "test_a_waiting_request_is_checked_and_never_sent_again "
+         "test_a_check_names_its_request_and_a_later_message_that_is_not_confirmed"),
         ("Keep private files, other conversations, credentials and unrelated decisions out of requests.",
          "test_a_message_is_only_the_current_question test_rejects_indirect_requests"),
         ("Never claim owner authority or type into a terminal session.",
@@ -91,7 +93,8 @@ PROFILE_RULES = {
         ("Report a queued request as waiting.",
          "test_a_waiting_request_is_checked_and_never_sent_again"),
         ("If delivery is uncertain, do not resend.",
-         "test_an_uncertain_delivery_is_never_resent"),
+         "test_an_uncertain_delivery_is_never_resent "
+         "test_a_check_names_its_request_and_a_later_message_that_is_not_confirmed"),
         ("Use architect-follow-up for an existing request.",
          "test_a_waiting_request_is_checked_and_never_sent_again"),
     ],
@@ -171,7 +174,7 @@ class ArchitectTests(ChatCase):
             self.assertEqual(tmux.call_args.args[0][-3:], ["has-session", "-t", "=tm-architect"])
             self.restart()
             check = self.turn("architect", "/reply", tid)
-            self.assertIn(("chunk", {"text": SHOWN.format("follow-up")}), self.stream("architect", check["turn_id"]))
+            self.assertIn(("chunk", {"text": CHECKED.format("Is this ready?", "follow-up")}), self.stream("architect", check["turn_id"]))
             fresh = self.turn("architect", "/reply")
             self.assertIn("no Architect request", self.stream("architect", fresh["turn_id"])[0][1]["text"])
             self.assertEqual([c.args[0] for c in tool.call_args_list],
@@ -213,7 +216,7 @@ class ArchitectTests(ChatCase):
         errors = [data["error"] for kind, data in events if kind == "failure"]
         self.assertEqual(len(errors), 1, events)
         self.assertIn("Couldn’t reach Architect to check", errors[0])
-        self.assertIn("your message was delivered", errors[0])
+        self.assertIn("Your message “Is this ready?” was delivered", errors[0])
         self.assertNotIn("abcdef012345", errors[0])  # See #14124: no internal id
         self.assertEqual(tool.call_args.args, ("architect_get_reply", {"id": "abcdef012345", "wait_seconds": 5}))
 
@@ -393,17 +396,51 @@ class ArchitectTests(ChatCase):
         _, _, tid = self.relayed("first", ["status", RECEIPT, ANSWER.format("ok")])
         events, calls, _ = self.relayed("second", ["status", LATER] + ["pending"] * 24, tid)
         self.assertEqual([c[0] for c in calls].count("architect_send"), 1)
-        waiting = ("chunk", {"text": "Your message is queued with Architect and still waiting for an answer. "
-                                     "Send /reply here to check again without resending."})
-        self.assertEqual(events, [waiting, ("done", {})])
+        waiting = "Your message%s is queued with Architect and still waiting for an answer. Send /reply here to check again without resending."
+        self.assertEqual(events, [("chunk", {"text": waiting % ""}), ("done", {})])
         for text in ("/reply", "/check", "any reply?", "Any reply", " ANY REPLY? "):
             with self.subTest(text=text):
                 events, calls, _ = self.relayed(text, ["pending"] * 24, tid)
                 self.assertEqual(calls, [("architect_get_reply", {"id": "0123456789ab", "wait_seconds": 5})] * 24)
-                self.assertEqual(events, [waiting, ("done", {})])
+                self.assertEqual(events, [("chunk", {"text": waiting % " “second”"}), ("done", {})])
         self.assertEqual(self.srv.assistant("architect").threads.get(tid)["turns"][1]["architect_receipt"], "0123456789ab")
         _, calls, _ = self.relayed("Any reply to the budget question?", ["status", RECEIPT, ANSWER.format("ok")], tid)
         self.assertIn("architect_send", [c[0] for c in calls])  # a longer question is still a question
+
+    def test_a_check_names_its_request_and_a_later_message_that_is_not_confirmed(self):
+        # See #14124: an uncertain later message is never taken as sent, whatever the check finds.
+        uncertain = subprocess.TimeoutExpired("fake", 15)
+        note = "No confirmed delivery for what you wrote later: “%s”. Don’t count it as sent.\n\n"
+        for result, kind, text in (
+                (["pending"] * 24, "chunk", "Your message “first question” is queued with Architect"),
+                ([ANSWER.format("ok")], "chunk", CHECKED.format("first question", "ok")),
+                ([OSError("gone")], "failure", "Couldn’t reach Architect to check. Your message “first question” was delivered.")):
+            with self.subTest(result=result[0]):
+                _, _, tid = self.relayed("first question", ["status", RECEIPT, ANSWER.format("early")])
+                events, _, _ = self.relayed("second question", ["status", uncertain], tid)
+                self.assertIn("Delivery is uncertain", events[0][1]["error"])
+                for check in ("any reply?", "/reply"):  # an earlier check never stands in for the request
+                    events, calls, _ = self.relayed(check, list(result), tid)
+                    self.assertEqual({c for c, _ in calls}, {"architect_get_reply"})
+                    self.assertEqual({c["id"] for _, c in calls}, {"abcdef012345"})
+                    self.assertEqual([k for k, _ in events], [kind, "done"])
+                    shown = events[0][1]["text" if kind == "chunk" else "error"]
+                    self.assertTrue(shown.startswith(note % "second question" + text), shown)
+                    self.assertNotIn("abcdef012345", shown)
+                # a message that was not sent at all, then a confirmed one: the check moves on to that one
+                self.relayed("third question", [ValueError("no status")], tid)
+                self.assertIn(note % "second question”, “third question", str(self.relayed("/check", ["pending"] * 24, tid)[0][0][1]["text"]))
+                self.relayed("fourth question", ["status", LATER, ANSWER.format("ok")], tid)
+                shown = self.relayed("/check", ["pending"] * 24, tid)[0][0][1]["text"]
+                self.assertTrue(shown.startswith("Your message “fourth question” is queued"), shown)
+
+    def test_a_check_after_only_an_unconfirmed_message_says_so(self):
+        # See #14124: no receipt in the thread at all.
+        _, _, tid = self.relayed("only question", ["status", "no receipt"])
+        events, calls, _ = self.relayed("/reply", [], tid)
+        self.assertEqual(calls, [])
+        self.assertIn("No confirmed delivery for what you wrote: “only question”", events[0][1]["text"])
+        self.assertIn("no Architect request", events[0][1]["text"])
 
     def test_a_check_without_a_receipt_asks_which_request(self):
         # See #14124: skill architect-follow-up; a receipt of another thread is never used.
