@@ -323,6 +323,11 @@ final class AttachmentImageTests: XCTestCase {
                 XCTAssertEqual(problem { _ = try RawAttachment(name: name, data: svg(link)).prepared() }?.reason, .embedded, link + " as " + name)
             }
         }
+        let linked = svg("data:image/jpeg;base64,AAAA")
+        XCTAssertEqual(problem { _ = try RawAttachment(name: "Site v1.2", data: linked, type: .svg).prepared() }?.reason, .embedded)
+        for name in ["plan.txt", "plan.md", "plan.html", "plan.xml"] {
+            XCTAssertEqual(try RawAttachment(name: name, data: linked, type: .svg).prepared().data, linked, name + " is told by its ending")
+        }
         XCTAssertEqual(problem { _ = try RawAttachment(name: "plan.svgz", data: Data([0x1F, 0x8B, 8, 0])).prepared() }?.reason, .embedded)
         let plain = svg("#shape")
         XCTAssertEqual(try RawAttachment(name: "plan.svg", data: plain).prepared().data, plain)

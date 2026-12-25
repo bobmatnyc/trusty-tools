@@ -68,8 +68,11 @@ struct RawAttachment: Sendable {
             || AttachmentImage.suffixes.contains((name as NSString).pathExtension.lowercased())
     }
 
+    /// The ending decides when it is a drawing's or a text file's; else the declared type does, as for "Site v1.2".
     private static func drawing(_ name: String, _ type: UTType?) -> Bool {
-        ["svg", "svgz"].contains((name as NSString).pathExtension.lowercased()) || (name.isEmpty && type == .svg)
+        let ending = (name as NSString).pathExtension.lowercased()
+        if ["svg", "svgz"].contains(ending) { return true }
+        return type == .svg && !["txt", "md", "markdown", "html", "htm", "xml", "json"].contains(ending)
     }
 
     /// Neither a name's ending nor a type. HTML, Markdown and JSON are told by theirs and never looked into.
