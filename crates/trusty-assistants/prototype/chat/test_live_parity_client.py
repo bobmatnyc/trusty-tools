@@ -5,7 +5,7 @@ were in source; each must keep working now that it is merged with the
 current page.
 What: runs the page's own script under Node against the stand-in DOM of
 ``test_threads_client.py``; fetch answers from its test-only table, and the
-steps below wrap ``fetch`` to hold or fail one call. EventSource is a stub
+steps below wrap ``fetch`` to hold or fail one call. The turn stream is a stub
 whose listeners the test fires. ``ActionRowRuleTests`` reads the declared
 CSS without a browser (the ``test_layout.RuleTests`` approach).
 Skipped when ``node`` is not installed.
@@ -37,7 +37,7 @@ STEPS = r"""
   release(); await tick();
   out.receiving = sendLabel();
   global.fetch = realFetch;
-  fire(sources[sources.length - 1], "done", {}); await tick();
+  await fire(sources[sources.length - 1], "done", {}); await tick();
   out.idle = sendLabel();
   const thread = () => byId.events.children.find((t) => t.dataset.assistant === "uat");
   const evs = () => thread().children.filter((n) => /\bev\b/.test(n.className));
@@ -51,23 +51,22 @@ STEPS = r"""
   byId.text.value = "second"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
   const es3 = sources[sources.length - 1], fold3 = fold(evs().pop());
   out.fold_before = fold3.hidden;
-  fire(es3, "tool", { state: "running" }); fire(es3, "tool", { state: "done" });
+  await fire(es3, "tool", { state: "running" }); await fire(es3, "tool", { state: "done" });
   out.fold_during = { hidden: fold3.hidden, activity: fold3.children[0].dataset.activity };
-  fire(es3, "tool", { state: "running" }); fire(es3, "tool", { state: "done" });
-  fire(es3, "chunk", { text: "Checked twice." }); fire(es3, "done", {}); await tick();
+  await fire(es3, "tool", { state: "running" }); await fire(es3, "tool", { state: "done" });
+  await fire(es3, "chunk", { text: "Checked twice." }); await fire(es3, "done", {}); await tick();
   const sum3 = fold3.children[0];
   out.fold_after = { shown: fold(evs().pop()) === fold3 && !fold3.hidden, activity: sum3.dataset.activity, label: sum3.attrs["aria-label"] };
   // 4. A named tool step, a delegation and a handoff, streamed and then saved.
   const stepsOf = (f) => f.children[1].children.map((li) => li.textContent);
   byId.text.value = "third"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
   const es4 = sources[sources.length - 1], fold4 = fold(evs().pop());
-  fire(es4, "tool", { state: "running", name: "search_docs" });
+  await fire(es4, "tool", { state: "running", name: "search_docs" });
   out.named_running = stepsOf(fold4);
-  fire(es4, "tool", { state: "done", ms: 2000 });
-  const fireIf = (es, k, d) => { if (es.l[k]) fire(es, k, d); }; // an unheard event is dropped, as in a browser
-  fireIf(es4, "delegation", { agent: "research", text: "find the plan" });
-  fireIf(es4, "handoff", { target: "qa" });
-  fire(es4, "chunk", { text: "Handed on." }); fire(es4, "done", {}); await tick();
+  await fire(es4, "tool", { state: "done", ms: 2000 });
+  await fire(es4, "delegation", { agent: "research", text: "find the plan" });
+  await fire(es4, "handoff", { target: "qa" });
+  await fire(es4, "chunk", { text: "Handed on." }); await fire(es4, "done", {}); await tick();
   out.live_steps = { steps: stepsOf(fold4), activity: fold4.children[0].dataset.activity };
   const SAVED = { id: "thr_saved", assistant: "uat", name: "Saved", project: "notes", project_source: "root", parent: null, updated: 9,
     turns: [{ turn_id: "turn_s", text: "saved question", at: 1764864000, attachments: [], reply: "Done.", viz: null, state: "done",

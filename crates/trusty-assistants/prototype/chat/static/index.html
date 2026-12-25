@@ -2592,6 +2592,51 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     }
     streamTurn(aid, turnId, turnThread, started, false, steps);
   }
+  // turn-stream:begin
+  // #14098: a turn's event stream, read with fetch: an EventSource cannot send X-TA-Progress, which turns the live
+  // steps on. A turn is streamed once, so a refused or lost stream is never asked for again: it closes, then calls
+  // onerror. After close() no handler runs.
+  function sseParser(dispatch) {
+    const decoder = new TextDecoder();
+    let rest = "", afterCR = false, type = "", data = [];
+    const line = (s) => {
+      if (!s) { if (data.length) dispatch(type || "message", data.join("\n")); type = ""; data = []; return; }
+      const colon = s.indexOf(":"), field = colon < 0 ? s : s.slice(0, colon); // a comment's field is empty
+      const value = colon < 0 ? "" : s.slice(colon + 1).replace(/^ /, "");
+      if (field === "data") data.push(value); else if (field === "event") type = value;
+    };
+    return (bytes) => {
+      let text = decoder.decode(bytes, { stream: true }); // a character split over two chunks waits for its rest
+      if (!text) return;
+      if (afterCR && text[0] === "\n") text = text.slice(1); // a CRLF split over two chunks is one line end
+      afterCR = text.endsWith("\r");
+      const lines = (rest + text).split(/\r\n|\r|\n/);
+      rest = lines.pop();
+      lines.forEach(line);
+    };
+  }
+  function openTurnStream(url) {
+    const listeners = {}, request = new AbortController();
+    let closed = false;
+    const es = { onopen: null, onerror: null, addEventListener(type, f) { listeners[type] = f; },
+      close() { closed = true; request.abort(); } };
+    // A handler that throws is reported and the stream goes on, as with an EventSource.
+    const call = (f, e) => { if (closed || !f) return; try { f(e); } catch (err) { setTimeout(() => { throw err; }, 0); } };
+    (async () => {
+      try {
+        const r = await fetch(url, { headers: { Accept: "text/event-stream", "X-TA-Progress": "1" }, cache: "no-store", signal: request.signal });
+        if (r.status !== 200 || !/^text\/event-stream\b/i.test(r.headers.get("Content-Type") || "")) throw new Error("not a stream: HTTP " + r.status);
+        call(es.onopen);
+        const reader = r.body.getReader(), feed = sseParser((type, data) => call(listeners[type], { data }));
+        for (let part = await reader.read(); !part.done; part = await reader.read()) feed(part.value);
+      } catch (e) { /* refused, lost or closed: the same end */ }
+      if (closed) return;
+      es.close();
+      if (es.onerror) es.onerror();
+    })();
+    return es;
+  }
+  // turn-stream:end
   // #12453: the one stream path for an owner turn, typed or a request's answer; the caller counted it in flight.
   // #12985: `resume` is a turn found open on a thread read; a stream the server refuses (410: streamed before
   // the reload) or drops is followed through its saved state instead of being called failed.
@@ -2606,7 +2651,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     steps.moveInto(ev); steps.show("wait"); // #14098: the server took the turn
     if (owner().threadId === turnThread) owner().bubbles.set(turnId, bubble); // #12453: for a request it may raise
     let failed = false, opened = false, noted = false;
-    const es = new EventSource(route(turnOwner.get(turnId), "/api/chat/stream/" + encodeURIComponent(turnId)));
+    const es = openTurnStream(route(turnOwner.get(turnId), "/api/chat/stream/" + encodeURIComponent(turnId)));
     const act = (state, detail) => setActivity(turnOwner.get(turnId), state, detail);
     const actState = () => owner().activity && owner().activity.state;
     let settled = false, stopping = false, following = false;

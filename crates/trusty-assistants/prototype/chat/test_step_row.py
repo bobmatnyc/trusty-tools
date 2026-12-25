@@ -99,51 +99,51 @@ STEPS = r"""
   out.no_events = look();
   out.in_entry = thread().children[thread().children.length - 1].children[0].className;
   const es = last();
-  fire(es, "inference", { state: "running", text: "SECRET" });
+  await fire(es, "inference", { state: "running", text: "SECRET" });
   out.thinking = look();
-  fire(es, "inference", { state: "done", ms: 5 });
-  fire(es, "tool", { state: "running", name: "gmail_read", args: "SECRET" });
-  fire(es, "tool", { state: "done", name: "gmail_read", result: "SECRET" });
-  fire(es, "tool", { state: "running", name: "someone@example.com" });
-  fire(es, "tool", { state: "failed", name: "someone@example.com" });
+  await fire(es, "inference", { state: "done", ms: 5 });
+  await fire(es, "tool", { state: "running", name: "gmail_read", args: "SECRET" });
+  await fire(es, "tool", { state: "done", name: "gmail_read", result: "SECRET" });
+  await fire(es, "tool", { state: "running", name: "someone@example.com" });
+  await fire(es, "tool", { state: "failed", name: "someone@example.com" });
   out.failed_step = look();
-  fire(es, "tool", { state: "running", name: "list_open_orders" });
-  fire(es, "delegation", { agent: "SECRET", text: "SECRET" });
+  await fire(es, "tool", { state: "running", name: "list_open_orders" });
+  await fire(es, "delegation", { agent: "SECRET", text: "SECRET" });
   out.order = look();
-  fire(es, "tool", { state: "done", name: "list_open_orders" });
-  fire(es, "chunk", { text: "Answer." });
+  await fire(es, "tool", { state: "done", name: "list_open_orders" });
+  await fire(es, "chunk", { text: "Answer." });
   out.reply = look();
-  fire(es, "done", {}); await tick();
+  await fire(es, "done", {}); await tick();
   out.done = look();
 
   // The fold after the turn: two tools open at once, a failed one, and names that are never shown.
   await send("fold"); await tick();
-  fire(last(), "tool", { state: "running", name: "gmail_read" });
-  fire(last(), "tool", { state: "running", name: "web_search" });
-  fire(last(), "tool", { state: "done", name: "gmail_read", ms: 4000 });
+  await fire(last(), "tool", { state: "running", name: "gmail_read" });
+  await fire(last(), "tool", { state: "running", name: "web_search" });
+  await fire(last(), "tool", { state: "done", name: "gmail_read", ms: 4000 });
   out.one_open = folds().pop();
-  fire(last(), "tool", { state: "failed", name: "web_search", ms: 7000 });
+  await fire(last(), "tool", { state: "failed", name: "web_search", ms: 7000 });
   for (const name of ["host.example.com", "thread_1234567890"]) {
-    fire(last(), "tool", { state: "running", name }); fire(last(), "tool", { state: "done", name });
+    await fire(last(), "tool", { state: "running", name }); await fire(last(), "tool", { state: "done", name });
   }
-  fire(last(), "delegation", { state: "running", agent: "qa", text: "check it" });
-  fire(last(), "delegation", { state: "failed", agent: "qa", text: "check it" });
-  fire(last(), "chunk", { text: "Answer." }); fire(last(), "done", {}); await tick();
+  await fire(last(), "delegation", { state: "running", agent: "qa", text: "check it" });
+  await fire(last(), "delegation", { state: "failed", agent: "qa", text: "check it" });
+  await fire(last(), "chunk", { text: "Answer." }); await fire(last(), "done", {}); await tick();
   out.fold = folds().pop();
 
   // The server ends a lost console ask's open step as ended, then sends the failure.
   await send("console lost"); await tick();
-  fire(last(), "tool", { state: "running", name: "gmail_read" });
-  fire(last(), "tool", { state: "ended", name: "gmail_read" });
-  fire(last(), "failure", { error: "synthetic" }); fire(last(), "done", {}); await tick();
+  await fire(last(), "tool", { state: "running", name: "gmail_read" });
+  await fire(last(), "tool", { state: "ended", name: "gmail_read" });
+  await fire(last(), "failure", { error: "synthetic" }); await fire(last(), "done", {}); await tick();
   out.console_lost_fold = folds().pop();
 
   // Many steps stay in one row.
   await send("second"); await tick();
-  for (let i = 0; i < 30; i++) { fire(last(), "tool", { state: "running", name: "web_search" }); fire(last(), "tool", { state: "done", name: "web_search" }); }
-  fire(last(), "tool", { state: "running", name: "search_docs" });
+  for (let i = 0; i < 30; i++) { await fire(last(), "tool", { state: "running", name: "web_search" }); await fire(last(), "tool", { state: "done", name: "web_search" }); }
+  await fire(last(), "tool", { state: "running", name: "search_docs" });
   out.many = look();
-  fire(last(), "failure", { error: "synthetic" }); fire(last(), "done", {}); await tick();
+  await fire(last(), "failure", { error: "synthetic" }); await fire(last(), "done", {}); await tick();
   out.failed = look();
 
   // Stop, then a saved state: the row says so and goes. A lost stream says it reads the saved reply.
@@ -154,9 +154,9 @@ STEPS = r"""
   for (const how of ["stop", "lost"]) {
     await send(how); await tick();
     turnId = last().url.split("/").pop();
-    fire(last(), "tool", { state: "running", name: "gmail_read" });
+    await fire(last(), "tool", { state: "running", name: "gmail_read" });
     global.fetch = saved("open");
-    if (how === "stop") byId["stop-btn"].onclick(); else last().onerror();
+    if (how === "stop") byId["stop-btn"].onclick(); else await last().drop();
     await tick();
     out[how] = look();
     global.fetch = saved("interrupted");

@@ -28,6 +28,8 @@ import unittest
 import urllib.parse
 from pathlib import Path
 
+from test_stream_reader import STREAM_STUB
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import doc_roots  # noqa: E402
@@ -71,11 +73,7 @@ Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText
   if (clipFail) throw new Error("denied"); copied.push(s); } } }, configurable: true });
 document.body = node("body"); document.execCommand = () => !clipFail;
 global.isSecureContext = true;
-const sources = [];
-global.EventSource = function (url) { this.l = {}; sources.push(this); };
-EventSource.prototype.addEventListener = function (k, f) { this.l[k] = f; };
-EventSource.prototype.close = function () {};
-let turnFail = null; // #12453: set to answer chat/turn with an HTTP error
+""" + STREAM_STUB + r"""let turnFail = null; // #12453: set to answer chat/turn with an HTTP error
 global.fetch = async (url) => {
   if (turnFail && /chat\/turn$/.test(url)) return { ok: false, status: turnFail.status, json: async () => ({ error: turnFail.error }) };
   let body = { mode: "console", backend: "console", default: "uat", assistants: [{ id: "uat", name: "Uat", instructions: "", answering: 0 }] };
@@ -137,11 +135,11 @@ const out = {};
   // A live turn: raw while streaming, rendered once the stream ends.
   byId.text.value = "go"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
   const es = sources[sources.length - 1];
-  es.l.chunk({ data: JSON.stringify({ text: "One **two**.\n\nThree" }) });
+  await fire(es, "chunk", { text: "One **two**.\n\nThree" });
   const live = replies()[replies().length - 1];
   // #12453: the raw text sits in the capped .stream element until the turn ends.
   out.live_streaming = bubbleOf(live).children.map((c) => [c.tagName, c.className, (c.children || []).map((k) => k.tagName)]);
-  es.l.done({ data: "{}" }); await tick();
+  await fire(es, "done", {}); await tick();
   out.live = bubbleOf(live).children.map(shape);
   out.live_actions = actionsOf(live).children.map((c) => c.attrs["aria-label"] || c.className);
   // #12453: failed asks. Each owner message is followed by a transcript line that holds the error.
@@ -154,9 +152,9 @@ const out = {};
   turnFail = { status: 503, error: "assistant not running" };
   await ask("q503"); out.fail_send = after("q503");
   turnFail = null;
-  await ask("qdrop"); sources[sources.length - 1].onerror(); await tick(); out.fail_stream = after("qdrop");
+  await ask("qdrop"); await sources[sources.length - 1].drop(); await tick(); out.fail_stream = after("qdrop");
   await ask("qfail"); const fs2 = sources[sources.length - 1];
-  fs2.l.failure({ data: JSON.stringify({ error: "protocol mismatch" }) }); fs2.l.done({ data: "{}" }); await tick();
+  await fire(fs2, "failure", { error: "protocol mismatch" }); await fire(fs2, "done", {}); await tick();
   out.fail_event = after("qfail");
   let scripts = 0; walk(byId.events, (n) => { if (n.tagName === "script" || n.tagName === "b") scripts++; });
   out.markup_elements = scripts;

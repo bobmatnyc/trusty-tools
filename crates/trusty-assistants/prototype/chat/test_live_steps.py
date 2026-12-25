@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import shutil
 import sys
 import threading
 import unittest
@@ -29,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import console_backend  # noqa: E402
 import live_steps  # noqa: E402
 from test_keepalive import read_events  # noqa: E402
+from test_stream_reader import page_events  # noqa: E402
 from test_threads import ChatCase  # noqa: E402
 
 ANSWER = "STEPS-14098 the answer"
@@ -183,13 +185,19 @@ class StreamTests(ConsoleCase):
         self.assertEqual([n for n, _ in events if n not in ("keepalive",)], ["chunk", "done"])
         self.assertEqual(self.fake.headers_seen, [None])
 
-    def test_a_browser_stream_gets_the_steps_from_its_accept_header(self) -> None:
-        d = self.turn("uat", "a question from the page")
+    def test_a_stream_that_only_accepts_event_stream_is_unchanged(self) -> None:
+        d = self.turn("uat", "a question from a plain event-stream client")
         conn = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=WAIT)
         self.addCleanup(conn.close)
-        # An EventSource sends this Accept and cannot send X-TA-Progress.
         conn.request("GET", f"/api/assistants/uat/chat/stream/{d['turn_id']}", headers={"Accept": "text/event-stream"})
         events = [(name, data) for _, name, data in read_events(conn.getresponse())]
+        self.assertEqual([event for event in events if event[0] != "keepalive"], [("chunk", {"text": ANSWER}), ("done", {})])
+        self.assertEqual(self.fake.headers_seen, [None])
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_the_page_stream_gets_the_steps_from_its_progress_header(self) -> None:
+        d = self.turn("uat", "a question from the page")
+        events = page_events(f"http://127.0.0.1:{self.srv.server_address[1]}/api/assistants/uat/chat/stream/{d['turn_id']}")
         self.assertEqual([name for name, _ in steps_of(events)], ["inference", "inference", "tool", "tool", "inference", "inference"])
         self.assertEqual(self.fake.headers_seen, ["1"])
 
