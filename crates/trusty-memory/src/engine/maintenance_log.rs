@@ -27,13 +27,19 @@
 //! HTTP/UDS route, the health probe, a direct library call, or a maintenance
 //! pass — so a removal can be traced without the client's logs.
 //!
-//! A failed append does not undo the deletion. The full record is logged at
-//! `error` instead, which the default filter keeps. #13235: a handle-level
-//! removal (`forget`, `forget_by`, `forget_for_maintenance`, the split-part
-//! cascade) then returns [`UnauditedRemoval`] rather than plain success, so the
-//! caller learns the drawer is gone and its record is only in the log. The
-//! palace-open TTL sweep has no caller to answer; its record goes to the log
-//! alone. A palace with no data dir (in-memory) logs the record at `warn`.
+//! #14232: a handle-level removal (`forget`, `forget_by`,
+//! `forget_for_maintenance`, the split-part cascade) writes its record FIRST. A
+//! record that cannot be written stops the removal: nothing was removed and the
+//! caller gets an error that says so. This reverses the #13235 choice to
+//! remove, then report the lost record: a client that read that error as
+//! "nothing changed" lost the memory. The price is that nothing can be forgotten
+//! while the journal cannot be written. A record therefore says that a removal
+//! started; one that then failed leaves a record of a drawer that still exists,
+//! and a retry adds a second record.
+//!
+//! The palace-open TTL sweep has no caller to answer and records after its
+//! delete; a record it cannot write is logged at `error`. A palace with no data
+//! dir (in-memory) logs the record at `warn`.
 //! Test: `maintenance_log_tests::dream_dedup_records_the_removed_and_surviving_drawer`,
 //! `maintenance_log_tests::every_maintenance_removal_logs_its_id_and_reason`,
 //! `maintenance_log_tests::a_blocked_journal_removes_nothing`.
@@ -151,69 +157,20 @@ impl std::fmt::Display for DeletionCaller {
     }
 }
 
-/// A drawer was removed, but its audit record could not be journalled (#13235).
+/// One journal line: the removal of one drawer.
 ///
-/// Why: a removal that answers plain success while its record is lost is the
-/// fail-open case #13235 forbids. The drawer cannot be put back at that point,
-/// so the caller gets this error naming what was removed instead.
-/// What: carries ids and metadata only, never drawer content. The full record
-/// is also logged at `error` by [`record`].
-/// Test: `forget_audit_tests::a_forget_with_a_blocked_journal_removes_nothing`,
-/// `maintenance_log_tests::a_blocked_journal_removes_nothing`.
-#[derive(Debug, thiserror::Error)]
-#[error(
-    "drawer {drawer_id} was removed from palace '{palace}' ({reason}, caller {caller}), \
-     but its audit record could not be written to {journal}: {cause}; the full record \
-     is in the daemon log at error level"
-)]
-pub struct UnauditedRemoval {
-    /// Palace id.
-    pub palace: String,
-    /// The removed drawer.
-    pub drawer_id: Uuid,
-    /// Why it was removed.
-    pub reason: DeletionReason,
-    /// Who asked for the removal.
-    pub caller: DeletionCaller,
-    /// The journal file that refused the record.
-    pub journal: String,
-    /// The append failure, as text.
-    pub cause: String,
-}
-
-impl UnauditedRemoval {
-    /// The `UnauditedRemoval` an [`EngineError`] from `forget_by` carries.
-    ///
-    /// Why (#13235): a caller must tell "removed, record lost" apart from a
-    /// failure that removed nothing, so it still finishes its cleanup.
-    /// What: looks through `EngineError::Other`'s internal chain.
-    /// Test: `forget_audit_tests::a_forget_with_a_blocked_journal_removes_nothing`.
-    // #13235: callers are the `server` surface.
-    #[cfg_attr(not(feature = "server"), allow(dead_code))]
-    pub(crate) fn in_engine(e: &EngineError) -> Option<&Self> {
-        EngineError::internal(e).and_then(|i| i.downcast_ref::<Self>())
-    }
-
-    /// The `UnauditedRemoval` an `anyhow` chain carries, directly or inside
-    /// an [`EngineError`] (#13235).
-    // #13235: callers are the `server` surface.
-    #[cfg_attr(not(feature = "server"), allow(dead_code))]
-    pub(crate) fn find(e: &anyhow::Error) -> Option<&Self> {
-        e.downcast_ref::<Self>()
-            .or_else(|| e.downcast_ref::<EngineError>().and_then(Self::in_engine))
-    }
-}
-
-/// One journal line: a drawer a maintenance path deleted.
+/// #14232: it is written before the removal. If the removal then failed, the
+/// line names a drawer that still exists.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MaintenanceDeletion {
-    /// When the deletion was recorded (just after it committed).
+    /// When the removal was recorded: just before it (#14232), and just after it
+    /// for the palace-open sweep.
     pub at: DateTime<Utc>,
     /// Palace id.
     pub palace: String,
-    /// The deleted drawer.
+    /// The drawer to remove. It still exists if the removal failed (#14232).
     pub drawer_id: Uuid,
-    /// The maintenance path that deleted it.
+    /// Why it is removed.
     pub reason: DeletionReason,
     /// The drawer that absorbed or superseded it (dedup, consolidation).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -399,7 +356,7 @@ fn append_line(path: &Path, line: &str) -> Result<()> {
         .with_context(|| format!("append {}", path.display()))
 }
 
-/// Record one maintenance deletion; never drops it silently.
+/// Record a deletion that has no caller to answer; never drops it silently.
 ///
 /// Why/What: see the module doc. Appends to the journal when the palace has a
 /// data dir, and logs the removal at `warn` (#8729). When the append fails, the
@@ -407,76 +364,71 @@ fn append_line(path: &Path, line: &str) -> Result<()> {
 /// #8729: those two lines carry the record as its journal JSON, `drawer` copy
 /// included, so the copy survives a failed append. Every arm reaches the
 /// daemon's log at its default filter.
-/// Test: `maintenance_log_tests::every_maintenance_removal_logs_its_id_and_reason`,
-/// `maintenance_log_tests::a_blocked_journal_removes_nothing`.
+/// Test: `maintenance_log_tests::a_record_without_a_journal_goes_to_the_log`.
 pub fn record(data_dir: Option<&Path>, rec: &MaintenanceDeletion) -> RecordOutcome {
-    try_record(data_dir, rec).unwrap_or(RecordOutcome::LoggedOnly)
-}
-
-/// Record `rec` for a removal that answers a caller (#13235).
-///
-/// Why: [`record`] folds a failed append into [`RecordOutcome::LoggedOnly`],
-/// and a caller that then reports plain success has lost its audit record.
-/// What: [`record`]'s logging, then [`UnauditedRemoval`] when the journal
-/// refused the append. A palace with no data dir has no journal to refuse,
-/// so its `warn` record line is `Ok`.
-/// Test: `forget_audit_tests::a_forget_with_a_blocked_journal_removes_nothing`.
-pub(crate) fn record_audited(data_dir: Option<&Path>, rec: &MaintenanceDeletion) -> Result<()> {
-    try_record(data_dir, rec).map(|_| ()).map_err(|e| {
-        anyhow::Error::new(UnauditedRemoval {
-            palace: rec.palace.clone(),
-            drawer_id: rec.drawer_id,
-            reason: rec.reason,
-            caller: rec.caller.unwrap_or(DeletionCaller::Maintenance),
-            journal: data_dir
-                .map(|d| journal_path(d).display().to_string())
-                .unwrap_or_default(),
-            cause: format!("{e:#}"),
-        })
+    try_record(data_dir, rec).unwrap_or_else(|e| {
+        tracing::error!(
+            palace = %rec.palace, drawer_id = %rec.drawer_id, reason = %rec.reason,
+            survivor_id = ?rec.survivor_id, score = ?rec.score, record = %as_json(rec),
+            "#8732: deletion journal write failed; this line is the record: {e:#}"
+        );
+        RecordOutcome::LoggedOnly
     })
 }
 
-/// [`record`], with a failed append returned after it is logged (#13235).
+/// `rec` as its journal JSON, for a log line that stands in for the journal.
+/// #8729: it keeps the drawer copy, not only the ids.
+fn as_json(rec: &MaintenanceDeletion) -> String {
+    serde_json::to_string(rec).unwrap_or_else(|e| format!("<record not serializable: {e}>"))
+}
+
+/// Record `rec` before the removal it names (#14232).
+///
+/// What: a palace with no data dir has no journal to refuse, so its `warn`
+/// record line is `Ok`. An append that fails is an error that says nothing was
+/// removed; the caller must then remove nothing.
+/// Test: `maintenance_log_tests::a_blocked_journal_removes_nothing`.
+fn record_first(data_dir: Option<&Path>, rec: &MaintenanceDeletion) -> Result<()> {
+    try_record(data_dir, rec).map(|_| ()).map_err(|e| {
+        let journal = data_dir.map(|d| journal_path(d).display().to_string());
+        let caller = rec.caller.unwrap_or(DeletionCaller::Maintenance);
+        anyhow::anyhow!(
+            "nothing was removed: the deletion record of drawer {} in palace '{}' ({}, caller \
+             {caller}) could not be written to {}: {e:#}",
+            rec.drawer_id,
+            rec.palace,
+            rec.reason,
+            journal.unwrap_or_default()
+        )
+    })
+}
+
+/// [`record`], with a failed append returned.
 fn try_record(data_dir: Option<&Path>, rec: &MaintenanceDeletion) -> Result<RecordOutcome> {
-    // #8729: the stand-in record keeps the drawer copy, not only the ids.
-    let as_json =
-        || serde_json::to_string(rec).unwrap_or_else(|e| format!("<record not serializable: {e}>"));
     let Some(dir) = data_dir else {
         tracing::warn!(
             palace = %rec.palace, drawer_id = %rec.drawer_id, reason = %rec.reason,
-            survivor_id = ?rec.survivor_id, score = ?rec.score, record = %as_json(),
+            survivor_id = ?rec.survivor_id, score = ?rec.score, record = %as_json(rec),
             "#8732: maintenance deletion (palace has no data dir; this line is the record)"
         );
         return Ok(RecordOutcome::LoggedOnly);
     };
-    match append(dir, rec, ROTATE_AT_BYTES) {
-        Ok(()) => {
-            // #8729: each removal is logged with its id and reason, not only
-            // counted in the pass summary. #9283: a user forget is already
-            // logged once by its caller (`log_user_forget`); no second line.
-            // #9735: a split removes nothing; `split_oversized` logs it.
-            if !matches!(
-                rec.reason,
-                DeletionReason::UserForget | DeletionReason::SplitOversized
-            ) {
-                tracing::warn!(
-                    palace = %rec.palace, drawer_id = %rec.drawer_id, reason = %rec.reason,
-                    survivor_id = ?rec.survivor_id, score = ?rec.score,
-                    "#8729: maintenance removed drawer {} ({})", rec.drawer_id, rec.reason
-                );
-            }
-            Ok(RecordOutcome::Journaled)
-        }
-        Err(e) => {
-            tracing::error!(
-                palace = %rec.palace, drawer_id = %rec.drawer_id, reason = %rec.reason,
-                survivor_id = ?rec.survivor_id, score = ?rec.score, record = %as_json(),
-                "#8732: maintenance deletion journal write failed; the drawer is \
-                 deleted and this line is the record: {e:#}"
-            );
-            Err(e)
-        }
+    append(dir, rec, ROTATE_AT_BYTES)?;
+    // #8729: each removal is logged with its id and reason, not only
+    // counted in the pass summary. #9283: a user forget is already
+    // logged once by its caller (`log_user_forget`); no second line.
+    // #9735: a split removes nothing; `split_oversized` logs it.
+    if !matches!(
+        rec.reason,
+        DeletionReason::UserForget | DeletionReason::SplitOversized
+    ) {
+        tracing::warn!(
+            palace = %rec.palace, drawer_id = %rec.drawer_id, reason = %rec.reason,
+            survivor_id = ?rec.survivor_id, score = ?rec.score,
+            "#8729: maintenance removal of drawer {} ({})", rec.drawer_id, rec.reason
+        );
     }
+    Ok(RecordOutcome::Journaled)
 }
 
 /// Log one `warn` summary for a pass that deleted `count` drawers.
@@ -527,17 +479,15 @@ pub fn read_journal(data_dir: &Path) -> Result<JournalContents> {
 }
 
 impl PalaceHandle {
-    /// Forget `id` on behalf of a maintenance pass, then record the deletion.
+    /// Record the removal of `id` by a maintenance pass, then forget it.
     ///
     /// Why: a maintenance deletion must leave a trail (#8732); a user's
     /// `forget` must not be reclassified as one, so the two stay separate
     /// entry points.
-    /// What: runs `PalaceHandle::forget_removing`. Only a real delete
-    /// ([`ForgetOutcome::Deleted`]) is recorded; `survivor` carries the
-    /// surviving drawer id and, for dedup, the score. #8729: a failed L1
-    /// snapshot save after the delete is returned only after the record.
-    /// #13235: a journal that refuses the record returns [`UnauditedRemoval`]
-    /// after the delete; the record is in the log at `error`.
+    /// What: runs `PalaceHandle::forget_removing`. Only a drawer that exists is
+    /// recorded; `survivor` carries the surviving drawer id and, for dedup, the
+    /// score. #14232: a journal that refuses the record is an error, and
+    /// nothing was removed.
     /// Test: `maintenance_log_tests::dream_dedup_records_the_removed_and_surviving_drawer`,
     /// `maintenance_log_tests::a_user_forget_writes_a_user_forget_journal_record`,
     /// `maintenance_log_tests::a_failed_snapshot_save_after_the_delete_still_journals_the_copy`,
@@ -550,36 +500,31 @@ impl PalaceHandle {
     ) -> Result<ForgetOutcome> {
         // #9172: `forget_removing`, not `forget`, so a maintenance deletion of
         // a survivor writes this one record rather than two.
-        let (removed, l1_saved) = self.forget_removing(id).await?;
-        let Some(removed) = removed else {
-            l1_saved?;
-            return Ok(ForgetOutcome::NotFound);
+        let journal = |removed: Option<&Drawer>| {
+            let Some(removed) = removed else {
+                return Ok(());
+            };
+            // #8729: the record carries the removed drawer, not only its id.
+            let mut rec = MaintenanceDeletion::new(&self.id, id, reason).with_drawer(removed);
+            if let Some((survivor_id, score)) = survivor {
+                rec = rec.with_survivor(survivor_id, score);
+            }
+            record_first(self.data_dir.as_deref(), &rec)
         };
-        // #8729: the record carries the removed drawer, not only its id.
-        let mut rec = MaintenanceDeletion::new(&self.id, id, reason).with_drawer(&removed);
-        if let Some((survivor_id, score)) = survivor {
-            rec = rec.with_survivor(survivor_id, score);
-        }
-        // #13235: a refused record is reported, not folded into success.
-        let audited = record_audited(self.data_dir.as_deref(), &rec);
-        if audited.is_err() {
-            // #13235: the audit error wins; the L1 failure is logged, not lost.
-            warn_masked(self, id, "L1 snapshot save", &l1_saved);
-        }
-        // #8729: the drawer is gone from redb; its copy is recorded first.
-        audited?;
+        let (removed, l1_saved) = self.forget_removing(id, journal).await?;
         l1_saved?;
-        Ok(ForgetOutcome::Deleted)
+        Ok(match removed {
+            Some(_) => ForgetOutcome::Deleted,
+            None => ForgetOutcome::NotFound,
+        })
     }
 
     /// [`PalaceHandle::forget`], naming who asked for the removal (#13235).
     ///
-    /// Why: the removal record must name its caller, and a removal whose
-    /// record could not be written must not answer plain success.
-    /// What: the forget body, then one record per removed drawer carrying
-    /// `caller` — the drawer itself and every part of a split it heads. A
-    /// refused record returns [`UnauditedRemoval`] after the delete, ahead of
-    /// a failed L1 save or part removal; the drawer stays deleted.
+    /// Why: the removal record must name its caller.
+    /// What: one record per drawer to remove, carrying `caller` — the drawer
+    /// itself and every part of a split it heads — then the forget body.
+    /// #14232: a refused record is an error, and nothing was removed.
     /// Test: `forget_audit_tests::memory_forget_writes_an_audit_record_the_deletions_report_reads_back`,
     /// `forget_audit_tests::a_forget_with_a_blocked_journal_removes_nothing`,
     /// `maintenance_log_tests::a_user_forget_writes_a_user_forget_journal_record`.
@@ -595,23 +540,18 @@ impl PalaceHandle {
 
     /// [`Self::forget_by`]'s `anyhow` body.
     async fn forget_audited(&self, id: Uuid, caller: DeletionCaller) -> Result<ForgetOutcome> {
-        let (removed, l1_saved) = self.forget_removing(id).await?;
-        // #9283: every user forget is journalled, hash only (#9172: a dedup
-        // survivor keeps its copy). #13235: with its caller.
-        let audited = match &removed {
-            Some(drawer) => record_user_forget(self, drawer, caller),
-            None => Ok(()),
-        };
-        // #9735: a split head takes every part with it, each journalled.
-        let parts = self.forget_split_parts(id, caller).await;
-        // #13235: the lost record is the first thing the caller must hear;
-        // the failures it masks are logged, not discarded.
-        if audited.is_err() {
-            warn_masked(self, id, "L1 snapshot save", &l1_saved);
-            warn_masked(self, id, "split-part removal", &parts);
-        }
-        audited?;
-        // #8729: journalled before the L1 error surfaces; the row is gone.
+        let mut parts = Vec::new();
+        let (removed, l1_saved) = self
+            .forget_removing(id, |head| {
+                // #9735: a split head takes every part with it. #14232: all are
+                // recorded before the first removal, also when the head is gone.
+                parts = self.split_parts(id);
+                head.into_iter()
+                    .chain(&parts)
+                    .try_for_each(|drawer| record_user_forget(self, drawer, caller))
+            })
+            .await?;
+        let parts = self.forget_split_parts(&parts).await;
         l1_saved?;
         parts?;
         Ok(if removed.is_some() {
@@ -622,24 +562,7 @@ impl PalaceHandle {
     }
 }
 
-/// Log `result`'s error at `warn` when a lost audit record masks it (#13235).
-///
-/// Why: the audit error is the one a removal returns; an L1 save or split-part
-/// failure behind it would otherwise vanish without a trace.
-/// What: one `warn` line naming the palace, the drawer, the step and the cause.
-/// Test: `forget_audit_tests::a_forget_with_a_blocked_journal_removes_nothing`
-/// runs the path; the line itself is not asserted.
-fn warn_masked(handle: &PalaceHandle, drawer: Uuid, step: &str, result: &Result<()>) {
-    if let Err(e) = result {
-        tracing::warn!(
-            palace = %handle.id,
-            drawer = %drawer,
-            "#13235: {step} failed after the removal; returning the lost audit record instead: {e:#}"
-        );
-    }
-}
-
-/// Record one user forget of `drawer`.
+/// Record one user forget of `drawer`, before it is removed (#14232).
 ///
 /// Why: #9283 — the doctor drawer-count check explains a count drop from this
 /// journal, and a user forget left no line, so every one read as silent loss.
@@ -649,13 +572,12 @@ fn warn_masked(handle: &PalaceHandle, drawer: Uuid, step: &str, result: &Result<
 /// What: When [`names_survivor`] says yes, records
 /// [`DeletionReason::ForgetOfMergedSurvivor`] with the drawer copy; otherwise
 /// records [`DeletionReason::UserForget`] with the content hash only. #13235:
-/// the record names `caller`; without a data dir it is logged at `warn`
-/// (formerly nothing), and a journal that refuses it is [`UnauditedRemoval`].
+/// the record names `caller`; without a data dir it is logged at `warn`.
 /// Test: `maintenance_log_tests::a_user_forget_writes_a_user_forget_journal_record`,
 /// `maintenance_log_tests::forgotten_content_cannot_be_recovered_from_the_journal`,
 /// `dedup_survivor_tests::forgetting_a_dedup_survivor_writes_a_journal_record`,
 /// `forget_audit_tests::a_forget_with_a_blocked_journal_removes_nothing`.
-pub(crate) fn record_user_forget(
+fn record_user_forget(
     handle: &PalaceHandle,
     drawer: &Drawer,
     caller: DeletionCaller,
@@ -673,7 +595,7 @@ pub(crate) fn record_user_forget(
         MaintenanceDeletion::new(&handle.id, drawer.id, DeletionReason::UserForget)
             .with_content_hash_of(drawer)
     };
-    record_audited(dir, &rec.with_caller(caller))
+    record_first(dir, &rec.with_caller(caller))
 }
 
 /// Whether a journal record in `dir` names `drawer` as its survivor.

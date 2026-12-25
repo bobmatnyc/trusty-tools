@@ -67,7 +67,7 @@ pub mod error_codes {
     /// The palace is still opening; retry shortly (#11255) —
     /// [`crate::tools::recall_open::CODE_PALACE_OPENING`].
     pub const PALACE_OPENING: i32 = crate::tools::recall_open::CODE_PALACE_OPENING;
-    /// Removed, audit record lost (#13235) —
+    /// Removed, audit record lost (#13235); #14232: no longer answered —
     /// [`crate::transport::CODE_UNAUDITED_REMOVAL`].
     pub const UNAUDITED_REMOVAL: i32 = -32008;
 }
@@ -189,7 +189,6 @@ impl JsonRpcResponse {
     /// `palace_rename`'s table, including `NOT_FOUND` for a missing source),
     /// `REFUSED` when it carries a palace-format refusal (#9665, the
     /// `is_format_refusal` test `api_error::open_handle` uses),
-    /// `UNAUDITED_REMOVAL` when it carries an `UnauditedRemoval` (#13235),
     /// `INTERNAL_ERROR` otherwise; message = `format!("{e:#}")` always.
     /// Test: `missing_palace_tool_error_is_not_found_on_the_wire`,
     /// `from_anyhow_maps_live_alias_to_refused`,
@@ -219,9 +218,6 @@ impl JsonRpcResponse {
         } else if crate::engine::store::palace_format::is_format_refusal(&e) {
             // #9665: a format refusal no retry can clear answered -32603.
             error_codes::REFUSED
-        } else if crate::engine::maintenance_log::UnauditedRemoval::find(&e).is_some() {
-            // #13235: `memory_forget` removed the drawer and lost its record.
-            error_codes::UNAUDITED_REMOVAL
         } else {
             error_codes::INTERNAL_ERROR
         };

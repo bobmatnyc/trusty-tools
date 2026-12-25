@@ -1,0 +1,4 @@
+Fixed
+
+- A forget whose deletion record cannot be written no longer loses the memory. The daemon now writes the record to `maintenance_deletions.jsonl` before it removes anything, for `memory_forget`, `memory.drawer_delete`, `palace reclaim --apply`, the health probe and the dream passes; for a split memory it writes the records of all parts first. If the record cannot be written, nothing is removed and the error starts with "nothing was removed". So `tm memory import --refresh` tells the truth when it says that nothing changed, and a new run after the repair works. While the journal cannot be written, no memory can be forgotten. If a removal fails after its record was written, `palace deletions` lists a memory that still exists (Refs #14232).
+- While the journal cannot be written, the health probe reports the failed delete and stops adding probe memories after five minutes (Refs #14232).

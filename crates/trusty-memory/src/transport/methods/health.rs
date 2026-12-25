@@ -863,6 +863,23 @@ pub(crate) async fn run_health_round_trip(state: &AppState) -> Result<(), Health
     .await
 }
 
+/// How each probe drawer's text starts; the sentinel's does not.
+const PROBE_PREFIX: &str = "__trusty_memory_healthcheck__ probe ";
+/// A probe drawer this old belongs to no running round-trip (#14232).
+const LEFTOVER_PROBE_AGE: chrono::Duration = chrono::Duration::minutes(5);
+
+/// Remove one probe drawer. #13235: its record names the health probe.
+async fn forget_probe(
+    handle: &crate::engine::retrieval::PalaceHandle,
+    id: Uuid,
+) -> Result<(), HealthProbeError> {
+    let caller = crate::engine::maintenance_log::DeletionCaller::HealthProbe;
+    let removal = handle.forget_by(id, caller).await;
+    removal
+        .map(|_| ())
+        .map_err(|e| HealthProbeError::Delete(format!("{e:#}")))
+}
+
 /// Store-recall-forget core that always cleans up the probe drawer.
 ///
 /// Why: Issue #185 — the cleanup invariant ("the probe drawer is always
@@ -877,8 +894,12 @@ pub(crate) async fn run_health_round_trip(state: &AppState) -> Result<(), Health
 /// result is evaluated after the forget so a missing or errored recall can
 /// never leave a drawer behind. Cleanup errors are reported only when recall
 /// succeeded; otherwise the upstream recall failure is preserved as the root
-/// cause for operators.
-/// Test: `health_probe_cleans_up_on_recall_miss` and
+/// cause for operators. #14232: a delete that failed leaves its probe drawer,
+/// so each round-trip first removes the probe drawers older than
+/// [`LEFTOVER_PROBE_AGE`]; when that fails it stores nothing, so at most
+/// those of the last minutes remain.
+/// Test: `a_blocked_journal_does_not_pile_up_probe_drawers`;
+/// `health_probe_cleans_up_on_recall_miss` and
 /// `health_probe_cleans_up_on_recall_error` exercise both failure modes with
 /// a stubbed recall; `health_probe_cleans_up_on_success` covers the happy path.
 pub(crate) async fn run_health_round_trip_inner<F, Fut>(
@@ -891,12 +912,24 @@ where
             Output = Result<Vec<crate::engine::retrieval::RecallResult>, HealthProbeError>,
         >,
 {
+    // #14232: old probe drawers only, so a concurrent probe keeps its own.
+    let old = chrono::Utc::now() - LEFTOVER_PROBE_AGE;
+    let leftovers: Vec<Uuid> = {
+        let drawers = handle.drawers.read();
+        let left = drawers.iter().filter(|d| d.created_at < old);
+        let left = left.filter(|d| d.content().starts_with(PROBE_PREFIX));
+        left.map(|d| d.id).collect()
+    };
+    for id in leftovers {
+        forget_probe(&handle, id).await?;
+    }
+
     // Content-unique probe phrase. `__trusty_memory_healthcheck__` makes the
     // probe identifiable in logs / drawer dumps if a forget step is ever
     // skipped (e.g. handler panic between store and delete); the UUID
     // guarantees uniqueness across concurrent probes.
     let probe_token = Uuid::new_v4();
-    let probe_content = format!("__trusty_memory_healthcheck__ probe {probe_token}");
+    let probe_content = format!("{PROBE_PREFIX}{probe_token}");
 
     let drawer_id = handle
         .remember(
@@ -916,13 +949,7 @@ where
     // both holes. Cleanup errors are surfaced only when the recall path
     // itself succeeded; otherwise we preserve the upstream recall failure as
     // the root cause for operators.
-    // #13235: the removal record names the health probe as its caller.
-    let delete_result = handle
-        .forget_by(
-            drawer_id,
-            crate::engine::maintenance_log::DeletionCaller::HealthProbe,
-        )
-        .await;
+    let delete_result = forget_probe(&handle, drawer_id).await;
 
     match recall_result {
         Ok(hits) => {
@@ -933,6 +960,5 @@ where
         Err(e) => return Err(e),
     }
 
-    delete_result.map_err(|e| HealthProbeError::Delete(format!("{e:#}")))?;
-    Ok(())
+    delete_result
 }
