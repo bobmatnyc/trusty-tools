@@ -292,6 +292,9 @@ pub(crate) use orchestrator::spawn_claimed_reindex;
 pub(crate) use batch::inprocess_embedder_ever_ready_for_tests;
 #[cfg(test)]
 pub(crate) use batch::reset_inprocess_embedder_flag_for_tests;
+// #13888: the watcher's rescan parks through the same hook.
+#[cfg(test)]
+pub(in crate::service) use corpus_swap::{detach_hook, set_batch_writes_fail};
 #[cfg(test)]
 pub(crate) use guard::ReindexTerminationGuard;
 // Issue #2730: deterministic-rendezvous spawn seam for tests — await the task
@@ -318,6 +321,12 @@ mod tests;
 // #8976: which content hashes a batch commit records.
 #[cfg(test)]
 mod hash_withhold_tests;
+// #13888: a rollback must not leave its hashes in the cache.
+#[cfg(test)]
+mod rollback_hashes_13888_tests;
+// #13894: a rollback must not leave the staged run's chunk map behind.
+#[cfg(test)]
+mod stale_chunks_13894_tests;
 
 // #10738: a force reindex raises the index generation.
 #[cfg(test)]

@@ -212,7 +212,9 @@ pub enum RescanError {
 /// `rescan_reconcile_skips_files_whose_content_did_not_change`,
 /// `rescan_reconcile_keys_files_under_a_symlinked_root_alias`;
 /// #12315 by `a_rescan_records_the_committed_window_ids` and
-/// `a_failed_batch_commit_forgets_the_hash_so_the_next_rescan_readmits`.
+/// `a_failed_batch_commit_forgets_the_hash_so_the_next_rescan_readmits`;
+/// #13896 by
+/// `a_failed_redb_batch_write_fails_the_rescan_and_the_next_one_indexes_the_file`.
 pub async fn reconcile_after_rescan(
     index_id: &IndexId,
     canonical_root: &Path,
@@ -340,7 +342,7 @@ pub(crate) async fn reconcile_with_policy(
     // has not populated it yet, so the FIRST overflow after a daemon restart is
     // already cheap rather than only the second.
     let hashes = crate::service::reindex::hash::hashes_for(index_id);
-    warm_hashes_from_corpus(indexer, &hashes).await;
+    warm_hashes_from_corpus(index_id, indexer, &hashes).await;
 
     // #3049: the reconcile is a writer, so it takes this index's teardown-lock
     // read side for the whole pass, exactly as `handle_modified` does.
@@ -435,27 +437,37 @@ pub(crate) async fn reconcile_with_policy(
         };
         let (added, committed) = {
             let idx = indexer.read().await;
-            let added = idx
-                .index_files_batch_no_rebuild(&payload)
-                .await
-                .map_err(index_err)?;
+            let added = match idx.index_files_batch_no_rebuild(&payload).await {
+                Ok(added) => added,
+                Err(source) => {
+                    track_landed(index_id, &idx, indexed_files, recorded).await;
+                    return Err(index_err(source));
+                }
+            };
             // #12315: the ids the batch committed (windows), not the parse.
             let mut committed = Vec::with_capacity(recorded.len());
             for (key, rel) in recorded {
                 committed.push((key, idx.file_chunk_ids(&rel).await.map_err(index_err)?));
             }
+            // #6570: recorded only after the batch committed, so a failed batch
+            // cannot leave a hash claiming content the index does not hold.
+            // #13888: and before `idx` is released, so a rollback that discards
+            // the batch runs later and clears these hashes too.
+            for (key, fingerprint) in fingerprints {
+                hashes.insert(key, fingerprint);
+            }
             (added, committed)
         };
+        #[cfg(test)]
+        {
+            use crate::service::reindex::detach_hook;
+            detach_hook::at(&index_id.0, detach_hook::Window::RescanCommit).await;
+        }
 
         stats.files_reindexed += payload.len();
         stats.chunks_indexed += added;
         for (key, ids) in committed {
             indexed_files.record(key, ids).await;
-        }
-        // #6570: recorded only after the batch committed, so a failed batch
-        // cannot leave a hash claiming content the index does not hold.
-        for (key, fingerprint) in fingerprints {
-            hashes.insert(key, fingerprint);
         }
     }
 
@@ -498,6 +510,32 @@ pub(crate) async fn reconcile_with_policy(
     Ok(stats)
 }
 
+/// Track the chunks a failed batch left behind.
+///
+/// Why (#13896): a batch redb refused stays in memory. Untracked, a file
+/// deleted before the retry is never swept, and the shutdown flush would write
+/// its chunks to redb.
+/// What: records each file's current chunk ids, as `handle_modified` does for
+/// a failed write. A file with none, or whose ids cannot be read, keeps the
+/// entry it had.
+/// Test: `a_file_deleted_after_a_failed_batch_write_leaves_no_chunk`.
+async fn track_landed(
+    index_id: &IndexId,
+    idx: &CodeIndexer,
+    indexed_files: &IndexedFiles,
+    files: Vec<(PathBuf, String)>,
+) {
+    for (key, rel) in files {
+        match idx.file_chunk_ids(&rel).await {
+            Ok(ids) if !ids.is_empty() => indexed_files.record(key, ids).await,
+            Ok(_) => {}
+            Err(err) => {
+                tracing::warn!(index_id = %index_id, file = %rel, %err, "rescan reconcile: could not read the chunks a failed batch left (#13896)");
+            }
+        }
+    }
+}
+
 /// Populate an empty content-hash cache from the index's durable corpus (#6570).
 ///
 /// Why: the in-process cache is per-daemon-lifetime, and `spawn_reindex` is the
@@ -513,28 +551,39 @@ pub(crate) async fn reconcile_with_policy(
 /// and is correct — the cache is an optimisation whose miss penalty is the old
 /// behaviour.
 ///
-/// Test: `rescan_reconcile_warms_the_hash_cache_from_the_corpus`.
+/// Test: `rescan_reconcile_warms_the_hash_cache_from_the_corpus`,
+/// `a_rollback_while_a_rescan_warms_the_cache_leaves_no_stale_hash`.
 async fn warm_hashes_from_corpus(
+    index_id: &IndexId,
     indexer: &Arc<RwLock<CodeIndexer>>,
     hashes: &dashmap::DashMap<PathBuf, String>,
 ) {
     if !hashes.is_empty() {
         return;
     }
-    let Some(corpus) = indexer.read().await.corpus_store() else {
+    // #13888: held until the hashes are in the cache, so a rollback cannot
+    // discard this corpus between the load and the inserts.
+    let idx = indexer.read().await;
+    let Some(corpus) = idx.corpus_store() else {
         return;
     };
-    match tokio::task::spawn_blocking(move || corpus.load_file_hashes()).await {
+    let loaded = tokio::task::spawn_blocking(move || corpus.load_file_hashes()).await;
+    #[cfg(test)]
+    {
+        use crate::service::reindex::detach_hook;
+        detach_hook::at(&index_id.0, detach_hook::Window::RescanWarm).await;
+    }
+    match loaded {
         Ok(Ok(entries)) => {
             for (path, hash) in entries {
                 hashes.insert(PathBuf::from(path), hash);
             }
         }
         Ok(Err(err)) => {
-            tracing::debug!(%err, "rescan reconcile: no persisted file hashes to warm from");
+            tracing::debug!(index_id = %index_id, %err, "rescan reconcile: no persisted file hashes to warm from");
         }
         Err(err) => {
-            tracing::debug!(%err, "rescan reconcile: file-hash warm task did not complete");
+            tracing::debug!(index_id = %index_id, %err, "rescan reconcile: file-hash warm task did not complete");
         }
     }
 }
