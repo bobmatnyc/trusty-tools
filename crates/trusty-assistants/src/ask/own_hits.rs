@@ -40,6 +40,19 @@ const SHORTENED: &str = "Some hits were left out of this page; a narrower query 
 const UNCHECKED: &str =
     "memory could not be checked, so it is not known whether anything is saved about this";
 
+/// How trusty-memory's note starts to speak of another store (#14232).
+const RULING_ELSEWHERE: &str = "A ruling in another store holds ";
+
+/// The one sentence that can follow it.
+const NOT_LOOKED_UP: &str = " Not looked up: ";
+
+/// Words of a note that is not about the own store alone.
+const FOREIGN_WORDS: &[&str] = &["another store", "store searched", "stores searched"];
+
+/// Said in place of a note that speaks of another store in unknown words.
+const REPORT_UNREADABLE: &str =
+    "What the search for exact matches checked in this store could not be read.";
+
 /// Whether the composed tool `name` returns recall hits to filter.
 /// Test: `super::tests::memory_read_tests::only_reads_named_as_not_hit_lists_skip_the_filter`.
 pub(crate) fn is_hit_list(name: &str) -> bool {
@@ -226,6 +239,9 @@ fn filter_page(held: Held<'_>, page: &mut Value) -> Result<Dropped, &'static str
         return Err(UNCHECKED);
     }
     let returned = kept.len();
+    // #14232: also when nothing was dropped here; the size limit of the daemon
+    // can remove a ruling that the note still names.
+    hold_report(map, &kept);
     map.insert(HITS.into(), Value::Array(kept));
     if dropped != Dropped::default() {
         // #13523: a shortened page is never reported as complete.
@@ -238,6 +254,77 @@ fn filter_page(held: Held<'_>, page: &mut Value) -> Result<Dropped, &'static str
             .all(|h| h["palace_id"].as_str().is_some_and(is_own))
     }));
     Ok(dropped)
+}
+
+/// Hold the `text_search` of `page` to the `kept` own hits (#14232).
+///
+/// Why: the daemon writes the report before the filter runs. It then tells the
+/// assistant that another store holds a ruling, and counts rows as shown that
+/// were removed.
+/// What: drops `palaces`, lowers `shown` to the kept rows that hold the
+/// literal, and rewrites `note` to match. `found` stays: it counts the searched
+/// store. A note that still speaks of another store, in words this module does
+/// not know, is replaced by [`REPORT_UNREADABLE`]. A page without the field,
+/// which is every page with exact lookup off, is not touched.
+/// Test: `tests::no_text_about_another_palace_reaches_the_assistant`,
+/// `tests::shown_counts_only_the_rows_that_remain`,
+/// `tests::a_note_in_unknown_words_about_another_store_is_replaced`.
+fn hold_report(page: &mut Map<String, Value>, kept: &[Value]) {
+    let report = match page.get_mut("text_search") {
+        Some(Value::Object(report)) => report,
+        // Fail closed: a report that cannot be read is not passed on.
+        Some(_) => {
+            page.insert("text_search".into(), json!({ "note": REPORT_UNREADABLE }));
+            return;
+        }
+        None => return,
+    };
+    report.remove("palaces");
+    let mut note = own_note(report.get("note").and_then(Value::as_str).unwrap_or(""));
+    let counts = report.get_mut("exact").and_then(Value::as_array_mut);
+    for count in counts.into_iter().flatten() {
+        let Some(before) = count["shown"].as_u64() else {
+            continue;
+        };
+        let now = before.min(rows_holding(kept, &count["literal"]));
+        if now == before {
+            continue;
+        }
+        if let (Some(found), Some(literal)) = (count["found"].as_u64(), count["literal"].as_str()) {
+            let verb = if found == 1 { "holds" } else { "hold" };
+            let rest = format!(" shown of {found} that {verb} {literal}.");
+            note = note.replacen(&format!("{before}{rest}"), &format!("{now}{rest}"), 1);
+        }
+        count["shown"] = json!(now);
+    }
+    if FOREIGN_WORDS.iter().any(|words| note.contains(words)) {
+        note = REPORT_UNREADABLE.to_string();
+    }
+    report.insert("note".into(), json!(note));
+}
+
+/// `note` without the sentence about rulings of another store.
+///
+/// What: trusty-memory (`engine/retrieval/exact/note.rs`) puts that sentence
+/// after the counts; only the one on skipped literals can follow it. A literal
+/// may hold a full stop, so the sentence ends there and not at the first one.
+fn own_note(note: &str) -> String {
+    let Some((own, ruling)) = note.split_once(RULING_ELSEWHERE) else {
+        return note.to_string();
+    };
+    let skipped = ruling.rfind(NOT_LOOKED_UP).map_or("", |at| &ruling[at..]);
+    format!("{}{skipped}", own.trim_end()).trim().to_string()
+}
+
+/// How many of `kept` hold `literal`. A replaced row is never counted as found,
+/// so it is not counted here.
+fn rows_holding(kept: &[Value], literal: &Value) -> u64 {
+    let holds = |row: &&Value| {
+        let held = row.get("exact_match").and_then(Value::as_array);
+        row.get("superseded").is_none()
+            && held.into_iter().flatten().any(|m| &m["literal"] == literal)
+    };
+    kept.iter().filter(holds).count() as u64
 }
 
 // #13549: kept out of `ask/tests/` so it adds no line to that module's list.

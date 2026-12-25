@@ -42,6 +42,8 @@ impl TextSearchReport {
         }
         if !self.in_rulings.is_empty() {
             let named = self.in_rulings.join(", ");
+            // #14232: trusty-assistants removes this sentence by its words and
+            // its place (`ask/own_hits.rs`); change both together.
             lines.push(format!("A ruling in another store holds {named}."));
         }
         if !self.skipped.is_empty() {

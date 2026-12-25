@@ -362,3 +362,121 @@ fn a_resolved_palace_the_check_did_not_approve_keeps_no_hit() {
     let (page, _) = kept_for(OWN, &resolved_envelope(OWN, json!("A-Notes"), hits));
     assert_eq!(contents(&page), [OWN_FACT], "another case");
 }
+
+/// A page as the daemon sends it with exact lookup on (#14232): `hits`, and a
+/// report with `exact` counts and `note`.
+fn searched(hits: Vec<Value>, exact: Value, note: &str) -> Value {
+    let mut page = resolved_envelope(OWN, json!(OWN), hits);
+    page["text_search"] = json!({
+        "state": "ok", "reasons": [], "exact": exact, "skipped": [],
+        "index": { "state": "off", "missing": 0 }, "note": note,
+    });
+    page
+}
+
+/// `row` marked as holding `literal`.
+fn holding(mut row: Value, literal: &str) -> Value {
+    row["exact_match"] = json!([{ "literal": literal, "matched_in": "content" }]);
+    row
+}
+
+/// What the filter returns on `page` for the unaliased own palace.
+fn own_page(page: &Value) -> Value {
+    kept_for(OWN, page).0
+}
+
+/// Why: #14232 — the filter removed another palace's ruling, but the note still
+/// said that a ruling in another store holds the number.
+/// What: through the bound tool, with the ruling on the page and with it already
+/// cut by the daemon. The own sentence stays, and so does the one on skipped
+/// literals; a literal with a full stop does not end the sentence early.
+#[tokio::test]
+async fn no_text_about_another_palace_reaches_the_assistant() {
+    let none = "No memory in this store holds #5290.";
+    let ruling = "A ruling in another store holds #5290, v1.2.";
+    let skipped = "Not looked up: #7.";
+    for (hits, note, want) in [
+        (true, format!("{none} {ruling}"), none.to_string()),
+        (false, format!("{none} {ruling}"), none.to_string()),
+        (
+            true,
+            format!("{none} {ruling} {skipped}"),
+            format!("{none} {skipped}"),
+        ),
+    ] {
+        let foreign = holding(hit("supervisor", FOREIGN), "#5290");
+        let hits = if hits { vec![foreign] } else { vec![] };
+        let exact = json!([{ "literal": "#5290", "found": 0, "shown": 0 }]);
+        let mut page = searched(hits, exact, &note);
+        page["text_search"]["palaces"] = json!([{ "palace": "supervisor" }]);
+
+        let result = recall_deep(page).await;
+
+        let text = result.content();
+        assert_eq!(page_of(&result)["text_search"]["note"], json!(want));
+        for wrong in ["another store", "ruling", "supervisor", FOREIGN] {
+            assert!(!text.contains(wrong), "`{wrong}` in: {text}");
+        }
+    }
+}
+
+/// Why: #14232 — `shown` must say what the assistant really gets.
+/// What: one own and one foreign row hold the number and the daemon counted
+/// both. A replaced own row is not counted either.
+#[test]
+fn shown_counts_only_the_rows_that_remain() {
+    let mut replaced = holding(hit(OWN, "old"), "#5290");
+    replaced["superseded"] = json!(true);
+    let hits = vec![
+        holding(hit(OWN, OWN_FACT), "#5290"),
+        holding(hit("supervisor", FOREIGN), "#5290"),
+        replaced,
+    ];
+    let exact = json!([{ "literal": "#5290", "found": 2, "shown": 2 }]);
+
+    let page = own_page(&searched(hits, exact, "2 shown of 2 that hold #5290."));
+
+    let report = &page["text_search"];
+    assert_eq!(report["exact"][0]["shown"], json!(1), "{page}");
+    assert_eq!(report["exact"][0]["found"], json!(2), "{page}");
+    assert_eq!(report["note"], json!("1 shown of 2 that hold #5290."));
+}
+
+/// Why: #14232, fail closed — if trusty-memory changes its wording, the new
+/// sentence must not pass.
+#[test]
+fn a_note_in_unknown_words_about_another_store_is_replaced() {
+    for note in [
+        "Another palace: one ruling of another store names #5290.",
+        "No memory in the 3 stores searched holds #5290.",
+    ] {
+        let page = own_page(&searched(vec![], json!([]), note));
+        let said = page["text_search"]["note"].as_str().unwrap_or_default();
+        assert!(said.contains("could not be read"), "{note} -> {said}");
+    }
+    let mut page = searched(vec![], json!([]), "");
+    page["text_search"] = json!("a ruling of another store names #5290");
+    let page = own_page(&page).to_string();
+    assert!(page.contains("could not be read"), "{page}");
+    assert!(!page.contains("another store"), "{page}");
+}
+
+/// Control (#14232): a report about the own store alone passes as it is, also
+/// one of a failed search, and a page without a report gets none.
+#[test]
+fn a_report_about_the_own_store_is_unchanged() {
+    let own = || vec![holding(hit(OWN, OWN_FACT), "#5290")];
+    let exact = json!([{ "literal": "#5290", "found": 1, "shown": 1 }]);
+    let failed = json!([{ "literal": "#5290", "found": null, "shown": 0 }]);
+    for page in [
+        searched(own(), exact, "1 shown of 1 that holds #5290."),
+        searched(
+            vec![],
+            failed,
+            "The search for exact matches did not finish.",
+        ),
+        resolved_envelope(OWN, json!(OWN), own()),
+    ] {
+        assert_eq!(own_page(&page), page);
+    }
+}
