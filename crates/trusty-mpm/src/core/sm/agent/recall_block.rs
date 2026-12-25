@@ -8,6 +8,9 @@
 //! feature it is always `None`.
 //! Test: `recall_block_tests`; end to end in `chat_tests.rs`.
 
+#[cfg(feature = "sm-memory")]
+use trusty_memory::engine::retrieval::exact_lookup_configured;
+
 use super::{AgentRuntime, SessionManagerAgent};
 
 /// The line for a recall that failed. The prompt hook says the same words.
@@ -22,18 +25,25 @@ impl SessionManagerAgent {
     /// What: the contents of the hits, one below the other, and then the `note`
     /// of the exact lookup when the question has a number or name, or when not
     /// everything could be checked. A recall error is logged; with exact lookup
-    /// on it is also one line of the block, without its detail. With it off, a
-    /// recall error or an empty recall gives `None`, as before.
+    /// on it is also one line of the block, without its detail. So is a palace
+    /// that did not open when the agent was built. With it off, a recall error
+    /// or an empty recall gives `None`, as before; so does an agent for which
+    /// no memory is configured.
     /// Test: `chat_includes_recall_when_memory_present`,
     /// `the_block_ends_with_the_note_of_the_exact_lookup`,
-    /// `a_failed_recall_is_one_line_only_with_the_switch_on`.
+    /// `a_failed_recall_is_one_line_only_with_the_switch_on`,
+    /// `a_palace_that_did_not_open_is_one_line_only_with_the_switch_on`.
     #[cfg(feature = "sm-memory")]
     pub(super) async fn recall_block(
         &self,
         runtime: &AgentRuntime,
         message: &str,
     ) -> Option<String> {
-        let memory = runtime.memory.as_ref()?;
+        let Some(memory) = runtime.memory.as_ref() else {
+            // The open failure was logged once, when the agent was built.
+            let say_so = runtime.memory_failed && exact_lookup_configured();
+            return say_so.then(|| NOT_ANSWERED.to_string());
+        };
         match memory.recall(message).await {
             Ok(found) => block_of(&found),
             Err(e) if memory.exact_lookup() => {

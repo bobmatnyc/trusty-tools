@@ -119,6 +119,9 @@ struct AgentRuntime {
     /// `sm-memory` feature; recall is skipped gracefully when absent.
     #[cfg(feature = "sm-memory")]
     memory: Option<SmMemory>,
+    /// `memory` is absent because its palace did not open (#14232).
+    #[cfg(feature = "sm-memory")]
+    memory_failed: bool,
 }
 
 impl SessionManagerAgent {
@@ -163,9 +166,24 @@ impl SessionManagerAgent {
                 resolver,
                 data_root: data_root.into(),
                 memory,
+                memory_failed: false,
             }),
             conv_locks: Arc::new(ConvLocks::new()),
         }
+    }
+
+    /// Say that the memory palace is configured and did not open (#14232).
+    ///
+    /// Why: `memory = None` alone also means "no memory is configured", and
+    /// only a failure may be named in the prompt.
+    /// Test: `a_palace_that_did_not_open_is_one_line_only_with_the_switch_on`.
+    #[cfg(feature = "sm-memory")]
+    #[cfg_attr(not(feature = "daemon"), allow(dead_code))]
+    pub(crate) fn with_failed_memory(mut self) -> Self {
+        if let Some(runtime) = &mut self.runtime {
+            runtime.memory_failed = true;
+        }
+        self
     }
 
     /// Construct an SM agent wired for inference (no-memory build).
