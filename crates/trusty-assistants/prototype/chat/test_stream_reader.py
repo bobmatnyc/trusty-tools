@@ -142,7 +142,7 @@ class ReaderTests(unittest.TestCase):
                            + reader_source() + READER_STEPS)
 
     def test_every_split_of_the_bytes_gives_the_same_events_for_each_line_ending(self) -> None:
-        want = [["open"], ["chunk", '{"text":"caf\u00e9 \u20ac"}'], ["tool", "one\ntwo\n three"], ["done", "\U0001F600"],
+        want = [["open"], ["chunk", '{"text":"caf\u00e9 \u20ac"}'], ["tool", "one\ntwo\n three"], ["done", "\N{GRINNING FACE}"],
                 ["message", ""], ["error"]]  # an event with no data, and one with no blank line after it, are not sent
         for eol in ("lf", "crlf", "cr"):
             self.assertEqual(self.got[eol], [want], eol)
