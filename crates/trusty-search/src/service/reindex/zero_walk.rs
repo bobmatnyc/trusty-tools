@@ -8,112 +8,192 @@
 //! the run through its budget-refusal arm, before any store is touched. The old
 //! index stays searchable. To empty an index on purpose, delete it with
 //! `trusty-search index remove` and register it again.
-//! #13873: [`unseen`] says whether a stored file the walk did not find may be
-//! dropped; the prune asks it per file, and [`check_forced_walk`] refuses a
-//! forced run that would lose one.
+//! #13873: [`Walked::judge`] says whether a stored file may be dropped; the
+//! prune asks it per file, and [`check_forced_walk`] refuses a forced run that
+//! would lose one.
 //! Test: `zero_walk_13768_tests`, `unread_walk_13873_tests`.
 
+use std::collections::HashSet;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::walk_bound::{walk_deadline_from, zero_files_reason, WALK_DEADLINE_ENV};
 use crate::core::bounded_io::run_bounded;
+use crate::core::cloud_file::is_dataless;
 use crate::core::registry::IndexHandle;
 use crate::service::deletion_proof::{for_key, Presence};
+use crate::service::index_admission::{admits, configured_file, Admission};
 use crate::service::walker::WalkResult;
 use crate::service::watch_roots::WatchedRoot;
 
-/// #13873: what an operator can do about a file [`unseen`] keeps.
+/// #13873: what an operator can do about a stored file a reindex keeps.
 pub(super) const WAY_OUT: &str = "Make the location readable, or exclude it with \
-     `exclude_globs`; if an empty index root is intended, remove the index and register it again";
+     `exclude_globs`; delete a dead link; if a root is gone for good or empty on purpose, remove \
+     the index and register it again";
 
-/// The absolute path of stored `key`, and why its file may exist unseen.
-///
-/// Why (#13873): "the stat failed" is not a deletion (ADR-0045).
-/// What: the reason is `None` when the file can be opened, is proven deleted
-/// ([`for_key`]), is absent and under no root of the index, or is left out by
-/// the index's own file filters. A file under a root in `missing`, absent at
-/// walk time, is unseen even when the root is back; a link that does not
-/// resolve is unseen too.
-/// Test: `an_incremental_reindex_with_an_unreadable_subdirectory_keeps_its_files`,
-/// `an_incremental_reindex_with_an_absent_primary_root_keeps_its_files`,
-/// `an_incremental_reindex_keeps_the_file_of_an_unresolved_link`,
-/// `an_excluded_unreadable_folder_blocks_nothing_and_its_files_go`.
-pub(super) fn unseen(
-    handle: &IndexHandle,
-    roots: &[WatchedRoot],
-    missing: &[PathBuf],
-    key: &str,
-) -> (PathBuf, Option<String>) {
-    let (path, found) = for_key(roots, Path::new(key));
-    let why = match found {
-        _ if missing.iter().any(|root| path.starts_with(root)) => {
-            Some("its index root was absent".to_owned())
+/// What a reindex may do with one stored file (#13873).
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Stored {
+    /// Proven deleted, left out by the settings, or absent under no root.
+    Removable,
+    /// The walk delivered this file, or the same file under another name.
+    Delivered(PathBuf),
+    /// On disk, but its content is only in the cloud.
+    CloudOnly,
+    /// On disk; the policy could not answer. Holds the path.
+    Undecided(String),
+    /// It may exist, and the walk missed it. Holds the path and the reason.
+    Unseen(String),
+}
+
+/// The index's roots, and the files one walk delivered (#13873).
+pub(super) struct Walked(Vec<WatchedRoot>, HashSet<PathBuf>);
+
+impl Walked {
+    pub(super) fn new(handle: &IndexHandle, root: &Path, files: &[PathBuf]) -> Self {
+        let roots = WatchedRoot::table(root, &handle.additional_roots);
+        Self(roots, files.iter().cloned().collect())
+    }
+
+    /// Judge the file stored as `key`.
+    ///
+    /// Why: "the stat failed" is not a deletion (ADR-0045), and neither is a
+    /// file on disk that the walk missed.
+    /// What: see [`Stored`]. It never opens a cloud-only or a special file: that
+    /// starts a download or blocks. A file the walk missed is unseen even when its
+    /// root or folder is back; so is a link that does not resolve. `admits` also answers `Excluded` for a path that is gone, so
+    /// the file must still be there after it (#14284).
+    /// Test: `an_incremental_reindex_with_an_unreadable_subdirectory_keeps_its_files`,
+    /// `a_prune_counts_an_admitted_file_the_walk_missed`,
+    /// `an_incremental_reindex_keeps_an_evicted_cloud_file_and_stamps`,
+    /// `a_second_name_of_a_walked_file_blocks_nothing`,
+    /// `an_incremental_reindex_never_opens_an_unwalked_file`.
+    pub(super) fn judge(&self, handle: &IndexHandle, key: &str) -> Stored {
+        let Self(roots, files) = self;
+        let (path, found) = for_key(roots, Path::new(key));
+        let unseen = |why: &str| Stored::Unseen(format!("{}: {why}", path.display()));
+        let verdict = match found {
+            Presence::Deleted => Stored::Removable,
+            Presence::Unproven(why) => unseen(&why),
+            Presence::OnDisk | Presence::Outside => match (path.metadata(), path.canonicalize()) {
+                (Err(e), _) if found == Presence::Outside && e.kind() == ErrorKind::NotFound => {
+                    Stored::Removable
+                }
+                (Err(e), _) => unseen(&e.to_string()),
+                (Ok(meta), _) if is_dataless(&meta) => Stored::CloudOnly,
+                (Ok(meta), _) if !meta.is_file() => Stored::Removable,
+                (_, Ok(real)) if files.contains(&path) || files.contains(&real) => {
+                    return Stored::Delivered(real);
+                }
+                _ => match admits(handle, &path) {
+                    Admission::Undetermined => Stored::Undecided(path.display().to_string()),
+                    Admission::Excluded if for_key(roots, Path::new(key)).1 == found => {
+                        Stored::Removable
+                    }
+                    _ => unseen("the walk did not deliver it"),
+                },
+            },
+        };
+        // The settings can exclude a file that cannot be read.
+        match verdict {
+            Stored::CloudOnly | Stored::Unseen(_) if !configured_file(handle, &path) => {
+                Stored::Removable
+            }
+            verdict => verdict,
         }
-        Presence::Deleted => None,
-        Presence::Unproven(why) => Some(why),
-        Presence::OnDisk => std::fs::File::open(&path).err().map(|e| e.to_string()),
-        Presence::Outside => path.try_exists().err().map(|e| e.to_string()),
-    };
-    let reason = why
-        .filter(|_| crate::service::index_admission::configured_file(handle, &path))
-        .map(|why| format!("{}: {why}", path.display()));
-    (path, reason)
+    }
+
+    /// The stored files a forced run leaves out because they are only in the
+    /// cloud, or `Err(why)` for the first other one it would lose.
+    ///
+    /// What: opens a delivered file, which is regular and local, to see that
+    /// it can be read.
+    /// Test: `a_forced_reindex_with_an_unreadable_stored_file_keeps_every_store`,
+    /// `a_forced_reindex_with_an_evicted_and_an_unreadable_file_is_refused`.
+    fn left_out(&self, handle: &IndexHandle, keys: Vec<String>) -> Result<Vec<String>, String> {
+        let mut cloud = Vec::new();
+        for key in keys {
+            match self.judge(handle, &key) {
+                Stored::Removable => {}
+                Stored::Delivered(path) => {
+                    std::fs::File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                }
+                // #13873: the one exception. Refusing would switch vector search
+                // off after every model change until every placeholder is
+                // downloaded (Architect ruling); the caller names the files.
+                Stored::CloudOnly => cloud.push(key),
+                Stored::Undecided(why) | Stored::Unseen(why) => return Err(why),
+            }
+        }
+        cloud.sort();
+        Ok(cloud)
+    }
 }
 
 /// `Err(reason)` when a forced run would lose stored files it could not see.
 ///
 /// Why (#13873): a forced run stages an empty corpus, so every stored file it
 /// cannot read is gone after the promotion.
-/// What: refuses when a stored file is [`unseen`]; a folder with nothing in the
-/// index does not count. When the stored files cannot be listed, a walk that
-/// missed a location is refused and a whole one passes, since a forced run is
-/// the repair of a broken corpus. A check that does not finish is refused. The
-/// caller handles a zero-file walk.
+/// What: refuses when [`Walked::left_out`] names a file; a folder with nothing
+/// in the index does not count. Cloud-only files do not refuse the run: each
+/// one is named in the log and in `last_walk_error`. When the stored files
+/// cannot be listed, a walk that missed a location is refused and a whole one
+/// passes, since a forced run is the repair of a broken corpus. A check that
+/// does not finish is refused. The caller handles a zero-file walk.
 /// Test: `a_forced_reindex_with_an_unreadable_subdirectory_keeps_every_store`,
-/// `a_forced_reindex_with_an_unreadable_stored_file_keeps_every_store`,
 /// `a_forced_reindex_beside_a_never_indexed_unreadable_folder_completes`,
+/// `a_forced_reindex_names_the_evicted_cloud_file_it_leaves_out`,
+/// `a_forced_check_refuses_files_missed_while_the_primary_root_was_absent`,
 /// `a_forced_reindex_over_an_unlisted_corpus_is_refused_beside_an_unreadable_folder`.
 pub(super) async fn check_forced_walk(
     handle: &Arc<IndexHandle>,
     walk: &WalkResult,
 ) -> Result<(), String> {
-    let missing = missing_roots(handle).await;
-    let root_error = primary_root_error(handle).await;
-    let whole = walk.unreadable == 0 && missing.is_empty() && root_error.is_none();
+    let id = &handle.id.0;
+    let root = super::validate::canonical_walk_root(&handle.root_path);
+    let walked = Walked::new(handle, &root, &walk.files);
+    let diag = handle.walk_diagnostics.read().await.clone();
+    let roots_read =
+        diag.missing_index_roots.is_empty() && primary_root_error(handle).await.is_none();
     let (corpus, open_failed) = {
         let indexer = handle.indexer.read().await;
         (indexer.corpus_store(), indexer.corpus_open_failed)
     };
     let held = Arc::clone(handle);
-    let scan = move || -> anyhow::Result<Option<String>> {
+    let scan = move || -> anyhow::Result<Result<Vec<String>, String>> {
         let Some(corpus) = corpus else {
             anyhow::ensure!(!open_failed, "the corpus did not open");
-            return Ok(None);
+            return Ok(Ok(Vec::new()));
         };
-        let roots = WatchedRoot::table(&held.root_path, &held.additional_roots);
-        let keys = corpus.list_indexed_files()?;
-        Ok(keys
-            .iter()
-            .find_map(|key| unseen(&held, &roots, &missing, key).1))
+        Ok(walked.left_out(&held, corpus.list_indexed_files()?))
     };
     let limit = walk_deadline_from(std::env::var(WALK_DEADLINE_ENV).ok().as_deref());
     let cause = match run_bounded(scan, limit).await {
-        Ok(Ok(None)) => return Ok(()),
-        Ok(Ok(Some(first))) => format!("stored files cannot be read, such as {first}"),
-        Ok(Err(_)) if whole => return Ok(()),
+        Ok(Ok(Ok(cloud))) if cloud.is_empty() => return Ok(()),
+        Ok(Ok(Ok(cloud))) => {
+            let (count, names) = (cloud.len(), cloud.join(", "));
+            let report = format!(
+                "this forced reindex leaves out {count} stored file(s) whose content is only in \
+                 the cloud: {names}. Download them, then reindex (#13873)"
+            );
+            tracing::warn!("reindex[{id}]: {report}");
+            handle.walk_diagnostics.write().await.last_walk_error = Some(report);
+            return Ok(());
+        }
+        Ok(Ok(Err(why))) => format!("stored files cannot be read, such as {why}"),
+        Ok(Err(e)) if roots_read && walk.unreadable == 0 => {
+            tracing::warn!("reindex[{id}]: forced over a corpus that cannot be listed: {e:#}");
+            return Ok(());
+        }
         Ok(Err(e)) => format!("the walk missed a location and stored files are unknown ({e:#})"),
         Err(_) => "the check of the stored files did not finish".to_owned(),
     };
     Err(format!(
-        "{cause}; nothing was replaced, the index keeps its stored chunks. {WAY_OUT} (#13873)"
+        "{cause}; nothing was replaced, the index keeps its stored chunks. {WAY_OUT}. If this \
+         refused the rebuild for a new embedding model, vector search returns when the index is \
+         loaded again (#13873)"
     ))
-}
-
-/// The additional roots that were absent at the last walk (#7434).
-pub(super) async fn missing_roots(handle: &IndexHandle) -> Vec<PathBuf> {
-    let diag = handle.walk_diagnostics.read().await;
-    diag.missing_index_roots.iter().map(PathBuf::from).collect()
 }
 
 /// `Err(reason)` when a walk that found zero files must not replace the index.

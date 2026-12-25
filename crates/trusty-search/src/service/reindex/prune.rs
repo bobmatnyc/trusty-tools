@@ -19,6 +19,7 @@
 //!
 //! Test: see `prune_tests.rs` (loaded as `#[cfg(test)] mod tests`).
 
+use super::zero_walk::{Stored, Walked, WAY_OUT};
 use crate::core::registry::{IndexHandle, IndexId};
 use dashmap::DashMap;
 use std::path::{Path, PathBuf};
@@ -71,7 +72,7 @@ pub(super) struct PruneOutcome {
 ///
 /// What: computes `deleted_files = (files stored in staging corpus) − (walked
 /// file set)` and, for each deleted file:
-///   1. verifies its deletion is proven (#13873, `zero_walk::unseen`), or that
+///   1. verifies its deletion is proven (#13873, `Walked::judge`), or that
 ///      the index's admission policy now EXCLUDES it (#8922),
 ///   2. removes its data from: the staging redb corpus (chunk rows, entity row,
 ///      file-hash entry, all in one transaction — #11087), the in-memory HNSW +
@@ -126,6 +127,8 @@ pub(super) async fn prune_deleted_files_from_staging(
     let Some(corpus) = corpus else {
         return PruneOutcome::default(); // No durable corpus — nothing to prune.
     };
+    // #13873: an unknown file list proves nothing current; withhold the stamps.
+    let (pruned, failed) = (0, 1);
     let indexed_files = match tokio::task::spawn_blocking(move || corpus.list_indexed_files()).await
     {
         Ok(Ok(files)) => files,
@@ -135,7 +138,7 @@ pub(super) async fn prune_deleted_files_from_staging(
                      skipping prune",
                 index_id.0
             );
-            return PruneOutcome::default();
+            return PruneOutcome { pruned, failed };
         }
         Err(e) => {
             tracing::warn!(
@@ -143,7 +146,7 @@ pub(super) async fn prune_deleted_files_from_staging(
                      skipping prune",
                 index_id.0
             );
-            return PruneOutcome::default();
+            return PruneOutcome { pruned, failed };
         }
     };
 
@@ -180,48 +183,18 @@ pub(super) async fn prune_deleted_files_from_staging(
     // #10738: set once the staging corpus carries the prune's bump marker.
     let mut bump_marked = false;
 
-    // #7434: an additional root absent at walk time contributed no files, so
-    // every one of its keys is "unwalked". That is the same evidence an absent
-    // primary root gives, and that one fails closed; so does this — its chunks
-    // are kept until the root is back.
-    let missing_roots = super::zero_walk::missing_roots(handle).await;
-    let roots =
-        crate::service::watch_roots::WatchedRoot::table(canonical_root, &handle.additional_roots);
+    let walked = Walked::new(handle, canonical_root, walked_files);
     // #13873: how many files were kept unseen, and why the first one was.
     let mut kept: Option<(usize, String)> = None;
     for file_path in &deleted_files {
         // SAFETY GUARD (fix 1, #13873): remove a file only when its deletion is
-        // proven or the index's settings exclude it. An unseen one is kept and
-        // counted as a failure, so the run stamps nothing and the next walk
-        // looks again. #7434: an `@root<n>/…` key is judged at its own root.
-        let (absolute, unseen) =
-            super::zero_walk::unseen(handle, &roots, &missing_roots, file_path);
-        if let Some(reason) = unseen {
-            tracing::debug!("reindex[{}]: prune: keeping {reason}", index_id.0);
-            kept.get_or_insert((0, reason)).0 += 1;
-            failed_count += 1;
-            continue;
-        }
-        // #8922: a file still on disk that the walker now excludes is not a
-        // normalisation mismatch — its chunks are pruned. Only an admitted or
-        // undetermined file is kept (#7396: never delete on an uncertain answer).
-        if absolute.exists()
-            && crate::service::index_admission::admits(handle, &absolute)
-                != crate::service::index_admission::Admission::Excluded
-        {
-            tracing::warn!(
-                "reindex[{}]: prune: skipping {} — still exists on disk, \
-                 likely a path-normalisation mismatch; will NOT prune live data",
-                index_id.0,
-                file_path,
-            );
-            continue;
-        }
+        // proven or the index's settings exclude it (#8922).
+        let mut verdict = walked.judge(handle, file_path);
 
         // #10738: a prune removes a path no caller asked to remove (a pushed
         // path not on disk among them); mark staging so its promotion bumps.
         // Fail closed: no marker, no removal; the next walk retries.
-        if !bump_marked {
+        if verdict == Stored::Removable && !bump_marked {
             let corpus = handle.indexer.read().await.corpus_store();
             if let Err(e) = crate::service::index_identity::mark_staging_before_prune(corpus).await
             {
@@ -230,6 +203,24 @@ pub(super) async fn prune_deleted_files_from_staging(
                 break;
             }
             bump_marked = true;
+        }
+        // #13873: asked again directly before the removal, so a volume that
+        // went away since keeps its files.
+        if verdict == Stored::Removable {
+            verdict = walked.judge(handle, file_path);
+        }
+        if verdict != Stored::Removable {
+            tracing::debug!(
+                "reindex[{}]: prune: keeping {file_path}: {verdict:?}",
+                index_id.0
+            );
+            // Only an unseen file is a failure, which withholds the stamps. The
+            // others are on disk (#7396); a cloud folder must still be stamped.
+            if let Stored::Unseen(reason) = verdict {
+                kept.get_or_insert((0, reason)).0 += 1;
+                failed_count += 1;
+            }
+            continue;
         }
         let n = {
             let indexer = handle.indexer.read().await;
@@ -270,8 +261,7 @@ pub(super) async fn prune_deleted_files_from_staging(
 
     if let Some((count, first)) = kept {
         let report = format!(
-            "stored chunks kept for {count} file(s) not proven deleted ({first}). {} (#13873)",
-            super::zero_walk::WAY_OUT
+            "stored chunks kept for {count} file(s) not proven deleted ({first}). {WAY_OUT} (#13873)"
         );
         tracing::warn!("reindex[{}]: prune pass: {report}", index_id.0);
         handle.walk_diagnostics.write().await.last_walk_error = Some(report);
