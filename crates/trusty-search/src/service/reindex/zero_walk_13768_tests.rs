@@ -273,17 +273,42 @@ async fn a_forced_reindex_over_zero_files_completes_on_an_empty_index() {
     assert!(reason.contains("zero files"), "{reason}");
 }
 
-/// Why: a readable root whose files were all deleted is a real deletion, so
-/// the incremental run still prunes (#848).
+/// Why: a readable root whose indexed files were all deleted, but which keeps
+/// another entry, is a real deletion, so the incremental run still prunes
+/// (#848; ruling of 2026-12-20 on #13873).
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::serial]
 async fn an_incremental_reindex_still_prunes_when_every_file_was_deleted() {
     let index = Index::seeded("ts-13768-prune").await;
     index.remove_files();
+    // #13873: a root with no entry at all is kept; see the test below.
+    std::fs::write(index.root.join("other.bin"), [0u8]).expect("write other entry");
     assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
     let after = index.stored().await;
     assert!(after.chunk_ids.is_empty(), "{after:?}");
+}
+
+/// Why: a root with no entry at all may be an unmounted volume, so the
+/// incremental run keeps its files, says so and stamps nothing (ruling of
+/// 2026-12-20 on #13873).
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn an_incremental_reindex_over_an_empty_root_keeps_its_files() {
+    let index = Index::seeded("ts-13873-empty-root").await;
+    let before = index.stored().await;
+    index.remove_files();
+    *index.handle.last_indexed_at.write().await = None;
+    assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
+    let after = index.stored().await;
+    assert_eq!(after.chunk_ids, before.chunk_ids, "#13873: pruned");
+    assert_eq!(after.hashes, before.hashes);
+    assert!(index.handle.last_indexed_at.read().await.is_none());
+    let diag = index.handle.walk_diagnostics.read().await.clone();
+    let reason = diag.last_walk_error.unwrap_or_default();
+    assert!(reason.contains("is empty"), "{reason}");
+    assert!(reason.contains("stored chunks kept"), "{reason}");
 }
 
 /// Why: the root lists, but every indexed file sits in a subdirectory that does
