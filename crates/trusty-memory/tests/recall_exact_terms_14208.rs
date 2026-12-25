@@ -9,12 +9,13 @@
 //! lane is off by default; a fix that needs it must also show that the default
 //! setup finds these terms.
 //! Each query is a term exactly one drawer holds, chosen by seed before any
-//! recall. Identifiers, issue numbers and late mentions are separate tests.
-//! A failure lists, per miss, the drawer's rank in the raw vector search
-//! against the 60 candidates recall takes.
+//! recall. Identifiers, issue numbers and late mentions share one test, because
+//! nextest runs each test in its own process and would build the palace for each.
+//! A failure lists every miss of every group, with the drawer's rank in the raw
+//! vector search against the 60 candidates recall takes.
 //!
-//! These tests FAIL on the code they were written against; that is the bug.
-//! They need the all-MiniLM-L6-v2 model (`FASTEMBED_CACHE_DIR`), and are not
+//! This test FAILS on the code it was written against; that is the bug.
+//! It needs the all-MiniLM-L6-v2 model (`FASTEMBED_CACHE_DIR`), and is not
 //! `#[ignore]`d so the failure stays visible.
 //! Test: this file.
 
@@ -49,7 +50,7 @@ struct Fixture {
     _tmp: TempDir,
 }
 
-/// One palace for every test: loading it embeds every drawer.
+/// One palace for every group: loading it embeds every drawer.
 ///
 /// The text lane is on and complete, so a fix may use it. On the code this was
 /// written against the lane only lifts hits the vector lane already returned.
@@ -114,23 +115,32 @@ async fn vector_rank(f: &Fixture, query: &str, id: Uuid) -> Option<usize> {
         .map(|r| r + 1)
 }
 
-/// Every query of `group` must return its one holder, anywhere in the answer.
+/// The queries of `group` whose one holder is not in the answer, as a report;
+/// `None` when every holder is returned.
 ///
 /// How the holder got there, at which rank and among how many hits is the
-/// fix's choice.
-fn assert_every_holder_is_recalled(group: Group) {
-    let f = fixture();
+/// fix's choice. A failed recall is reported like a miss, so it hides no other.
+fn missed_holders(f: &Fixture, group: Group) -> Option<String> {
     let queries: Vec<_> = f.corpus.queries_of(group).collect();
-    assert!(!queries.is_empty());
+    if queries.is_empty() {
+        return Some(format!("{group:?}: the corpus has no queries"));
+    }
     let mut missed = Vec::new();
     for q in &queries {
         let term = q.text.trim_start_matches('#');
         let text = f.corpus.text_of(&q.gold[0]).expect("gold drawer");
-        assert!(text.contains(term), "the gold drawer must hold {term}");
+        if !text.contains(term) {
+            missed.push(format!("  {:?}: the gold drawer lacks {term}", q.text));
+            continue;
+        }
         let gold = f.ids[&q.gold[0]];
-        let hits =
-            f.rt.block_on(palace::real_memory_recall(&f.state, &q.text))
-                .expect("memory_recall");
+        let hits = match f.rt.block_on(palace::real_memory_recall(&f.state, &q.text)) {
+            Ok(hits) => hits,
+            Err(e) => {
+                missed.push(format!("  {:?}: memory_recall failed: {e:#}", q.text));
+                continue;
+            }
+        };
         if !hits.iter().any(|(id, _)| *id == gold) {
             let rank = f.rt.block_on(vector_rank(f, &q.text, gold));
             let step = match rank {
@@ -140,32 +150,31 @@ fn assert_every_holder_is_recalled(group: Group) {
             missed.push(format!("  {:?}: vector rank {rank:?}: {step}", q.text));
         }
     }
+    (!missed.is_empty()).then(|| {
+        format!(
+            "{group:?}: missed {} of {}\n{}",
+            missed.len(),
+            queries.len(),
+            missed.join("\n")
+        )
+    })
+}
+
+/// Why (#14208): a caller expects the memory that holds the term asked for: a
+/// function or type name, an issue number such as `#5290`, or, as in the live
+/// miss, a number mentioned once in a long memory whose other text sets the
+/// vector.
+#[test]
+fn recall_returns_the_memory_holding_each_exact_term() {
+    let f = fixture();
+    let failed: Vec<String> = [Group::Identifier, Group::IssueNumber, Group::LateMention]
+        .into_iter()
+        .filter_map(|group| missed_holders(f, group))
+        .collect();
     assert!(
-        missed.is_empty(),
-        "memory_recall missed {} of {} {group:?} queries whose exact term one memory of \
-         {DRAWERS} holds; {CANDIDATES} vector candidates are taken today:\n{}",
-        missed.len(),
-        queries.len(),
-        missed.join("\n")
+        failed.is_empty(),
+        "memory_recall missed queries whose exact term one memory of {DRAWERS} holds; \
+         {CANDIDATES} vector candidates are taken today:\n{}",
+        failed.join("\n")
     );
-}
-
-/// Why (#14208): a caller who names a function or type expects the memory
-/// that names it.
-#[test]
-fn recall_returns_the_memory_holding_an_exact_identifier() {
-    assert_every_holder_is_recalled(Group::Identifier);
-}
-
-/// Why (#14208): a caller who asks for `#5290` expects the memory that cites it.
-#[test]
-fn recall_returns_the_memory_holding_an_issue_number() {
-    assert_every_holder_is_recalled(Group::IssueNumber);
-}
-
-/// Why (#14208): the live miss was a number mentioned once in a long memory,
-/// where the rest of the text sets the vector.
-#[test]
-fn recall_returns_a_long_memory_that_mentions_the_number_once() {
-    assert_every_holder_is_recalled(Group::LateMention);
 }
