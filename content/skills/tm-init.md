@@ -165,7 +165,9 @@ newest-first work-context digest for the current project instead;
   regression runs on the exact release candidate commit before publishing, never
   per PR or ordinary batch. See `tm-workflow`, `references/test-scope.md`." For
   a project without versions, the line names when its regression runs; ask the
-  owner.
+  owner. Two questions are open, so ask the owner: whether a small release needs
+  the full run, and whether an internal test build (such as an internal iOS
+  build) counts as publishing.
 - ✅ project registration under `.trusty-mpm/` (via `tm project init`)
 - ❌ never `.claude/agents/`, `.claude/skills/`, `.claude/settings.json`,
   `INSTRUCTIONS.md`, output styles, or `.mcp.json` (those are `tm install`'s job)

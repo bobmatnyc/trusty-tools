@@ -46,13 +46,19 @@ A full regression run is the project's whole test corpus. These rules hold for
 every project (#14240):
 
 1. **Compatible PRs land as a batch.** The batch gets one combined CI run: the
-   tests its changes affect, plus every required merge check. A lock file or
-   toolchain change affects every package, so its CI run covers all of them.
-   `SKILL.md`,
-   "Rollup Merge", holds the procedure.
+   tests its changes affect, plus every required merge check. In the lock file, a
+   version change of the project's own packages affects those packages and their
+   dependents. A toolchain change or a change to an external package affects
+   every package, so the CI run covers all of them. If the test selection cannot
+   tell the two apart, it covers every package. `SKILL.md`, "Rollup Merge",
+   holds the procedure.
 2. **The full regression runs before a version is published.** It runs on the
    exact release candidate commit. Publishing needs passing regression evidence
-   at that commit. A changed commit needs a new run.
+   at that commit. A changed commit needs a new run. Two questions are open; ask
+   the owner, do not assume an answer:
+   - whether a small release needs the full regression run;
+   - whether an internal test build, such as an internal iOS build, counts as
+     publishing.
 3. **No shared regression run on a single PR or an ordinary batch.** A PR still
    runs its own tests at the merging scope above.
 

@@ -136,7 +136,7 @@ A push to `main` runs no full tests. A break between two merged PRs is found up 
 
 ## 6. Release
 
-A release needs a full run on the exact release commit, started by a manual dispatch. A green push run is not enough. Follow [release-workflow.md, step 4a](../reference/release-workflow.md#release-steps).
+A release needs a full run on the exact release commit, started by a manual dispatch. A green push run is not enough. For a LARGE release, the plain `cargo test --workspace --no-fail-fast` run is required too; the full CI run is additional ([#14240](https://github.com/bobmatnyc/trusty-tools/issues/14240), 2026-12-24). Follow [release-workflow.md, step 4a](../reference/release-workflow.md#release-steps).
 
 ## 7. Miss log
 

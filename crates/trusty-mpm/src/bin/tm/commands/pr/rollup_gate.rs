@@ -1,7 +1,7 @@
 //! `tm pr merge`'s rollup gate (#12404).
 //!
 //! Why: owner ruling Dhh — reviewed PRs reach main as ONE rollup (one CI run,
-//! one remote build gate, one pin). `tm pr merge` still merged one PR at a time while
+//! one pin). `tm pr merge` still merged one PR at a time while
 //! other reviewed PRs waited for the same branch.
 //!
 //! What: [`gate`] lists the other open PRs on the base branch and keeps the
@@ -57,7 +57,7 @@ struct Listed {
 /// Decide whether this PR may merge on its own.
 ///
 /// Why (#12404): a single merge while other reviewed PRs wait spends one CI
-/// run, one gate and one pin per PR, which the rollup ruling replaced.
+/// run and one pin per PR, which the rollup ruling replaced.
 /// What: `rollup/*` heads pass; `--allow-single-merge` is
 /// [`RollupGate::Overridden`] with no read; otherwise [`waiting_peers`] on the
 /// view's base, and any waiting PR is a refusal naming them. A view with no
