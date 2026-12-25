@@ -421,3 +421,48 @@ async fn delegate_degraded_without_provider() {
         .expect_err("degraded loop errors gracefully");
     assert!(matches!(err, DelegationError::Degraded(_)));
 }
+
+/// Why (#14232): the delegation loop dropped a recall error without a trace, so
+/// the plan was made as if nothing were remembered.
+/// What: with exact lookup on, the decompose prompt carries the note for a
+/// number no memory holds, and one line after a recall that failed.
+/// Test: this is the test.
+#[cfg(feature = "sm-memory")]
+#[tokio::test]
+async fn the_decompose_prompt_says_what_memory_could_not_answer() {
+    use crate::core::sm::config::SmMemoryConfig;
+    use crate::core::sm::memory::SmMemory;
+    use trusty_memory::engine::retrieval::seed_shared_embedder_with_mock;
+
+    seed_shared_embedder_with_mock();
+    for (broken, want) in [
+        (false, "No memory in this store holds #7777."),
+        (true, "Memory search did not answer this turn."),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let memory = SmMemory::open(tmp.path().join("palace"), &SmMemoryConfig::default())
+            .expect("open SM memory")
+            .with_exact_lookup(true);
+        if broken {
+            memory.break_palace();
+        }
+        let provider = MockChatProvider::new(r#"{"action":"respond","message":"ok"}"#, 0.0);
+        let agent = SessionManagerAgent::with_runtime(
+            enabled_config(),
+            Arc::new(MockResolver::with_provider(provider.clone())),
+            tmp.path().to_path_buf(),
+            Some(memory),
+        );
+        let control: Arc<dyn SessionControl> = Arc::new(MockSessionControl::default());
+        let goals = goal_store(&tmp);
+
+        agent
+            .delegate_goal("finish #7777", &control, &goals)
+            .await
+            .expect("delegation loop runs");
+
+        let request = provider.last_request().expect("a decompose call");
+        let prompt = &request.messages[0].content;
+        assert!(prompt.contains(want), "broken {broken}: {prompt}");
+    }
+}
