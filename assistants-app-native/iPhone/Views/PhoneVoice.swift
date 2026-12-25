@@ -38,7 +38,7 @@ final class PhoneVoice {
     @ObservationIgnored private var turn = PhoneVoiceTurn()
     @ObservationIgnored private var changedAt: ContinuousClock.Instant?
     @ObservationIgnored private var finishingAt: ContinuousClock.Instant?
-    @ObservationIgnored private var captureBegan = ContinuousClock.now
+    @ObservationIgnored private var requestBegan = ContinuousClock.now
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var tapInstalled = false
     @ObservationIgnored private var waiting = false
@@ -196,7 +196,6 @@ final class PhoneVoice {
                 try await startEngine()
                 requesting = false
                 listening = true
-                captureBegan = .now
                 pollTask = Task { [weak self] in
                     while !Task.isCancelled {
                         do { try await Task.sleep(for: .milliseconds(65)) } catch { return }
@@ -274,7 +273,6 @@ final class PhoneVoice {
               mode == .awake || mode == .standby || mode == .dictation else { return }
         startRecognition()
         listening = true
-        captureBegan = .now
     }
 
     private func startRecognitionReplacingTask() {
@@ -284,6 +282,7 @@ final class PhoneVoice {
     }
 
     private func startRecognition() {
+        requestBegan = .now
         guard let recognizer else { return }
         let id = UUID()
         recognitionID = id
@@ -294,7 +293,7 @@ final class PhoneVoice {
         request.taskHint = mode == .standby ? .search : .dictation
         input.activate(request)
         speechTask = recognizer.recognitionTask(with: request) { @Sendable [weak self] result, error in
-            let hypotheses = result?.transcriptions.prefix(5).map(\.formattedString) ?? []
+            let hypotheses = result?.transcriptions.prefix(5).map { PhoneHeard($0) } ?? []
             let final = result?.isFinal == true
             let problem = error as NSError?
             let noSpeech = problem?.domain == "kAFAssistantErrorDomain" && problem?.code == 1110
@@ -302,16 +301,16 @@ final class PhoneVoice {
             Task { @MainActor in
                 guard let self else { return }
                 let preferred = hypotheses.first
-                let text = (self.mode == .standby || self.turn.addressed) ? hypotheses.first(where: { candidate in
+                let heard = (self.mode == .standby || self.turn.addressed) ? hypotheses.first(where: { candidate in
                     var trial = self.turn
-                    return trial.observe(candidate, waiting: self.mode == .standby, final: final)
+                    return trial.observe(candidate.text, waiting: self.mode == .standby, final: final, span: candidate.span)
                 }) ?? preferred : preferred
-                self.received(id: id, text: text, final: final || noSpeech, problem: message)
+                self.received(id: id, text: heard?.text, span: heard?.span, final: final || noSpeech, problem: message)
             }
         }
     }
 
-    private func received(id: UUID, text: String?, final: Bool, problem: String?) {
+    private func received(id: UUID, text: String?, span: ClosedRange<Double>? = nil, final: Bool, problem: String?) {
         guard id == recognitionID, listening || finishingAt != nil else { return }
         if let problem {
             if probing { resumePlayback(); return }
@@ -331,13 +330,14 @@ final class PhoneVoice {
                 onPlaybackStop?()
             }
             let old = turn.words
-            if turn.observe(text, waiting: mode == .standby, final: final), mode == .standby {
+            if turn.observe(text, waiting: mode == .standby, final: final, span: span), mode == .standby {
                 mode = .awake
             }
             if turn.words != old { changedAt = .now }
             partial = PhoneDictationLive.partial(mode: mode, words: turn.words)
         }
         if final {
+            turn.closeRequest() // #14218: a last result without text keeps the words before it.
             if finishingAt != nil { finishTurn(); return }
             if probing { resumePlayback(); return }
             speechTask = nil
@@ -357,8 +357,15 @@ final class PhoneVoice {
         detectsVoice = reading.voiced.map { $0.duration(to: now) < .milliseconds(230) } ?? false
         if let finishingAt {
             if finishingAt.duration(to: now) >= .milliseconds(350) { finishTurn() }
-        } else if mode == .dictation && turn.words.isEmpty && captureBegan.duration(to: now) > .seconds(18) {
-            fail("No clear speech was recognized. Tap the microphone to try again.")
+        } else if mode == .dictation {
+            // #14218: silence never ends dictation. Apple plans for one minute per request, so a new one
+            // takes over before that, in a pause when there is one.
+            let age = requestBegan.duration(to: now)
+            let quiet = reading.voiced.map { $0.duration(to: now) > .milliseconds(700) } ?? true
+            if age > .seconds(58) || (age > .seconds(50) && quiet) {
+                turn.closeRequest()
+                startRecognitionReplacingTask()
+            }
         } else if !turn.words.isEmpty, let changedAt {
             let last = max(changedAt, reading.voiced ?? changedAt)
             if mode == .awake && last.duration(to: now) > .milliseconds(350)
@@ -480,21 +487,50 @@ final class PhoneVoice {
     }
 }
 
+private extension PhoneHeard {
+    /// Partial results often carry no times; then every segment reads zero.
+    init(_ result: SFTranscription) {
+        text = result.formattedString
+        if let first = result.segments.first, let last = result.segments.last {
+            let end = last.timestamp + last.duration
+            if end > 0, end >= first.timestamp { span = first.timestamp...end }
+        }
+    }
+}
+
 #if DEBUG
 /// Test seam (#13703): drives the real recognition and turn-finish path without audio hardware.
 extension PhoneVoice {
     func simulateRecognition(_ hypotheses: [String], mode target: Mode) {
+        simulateResults(hypotheses.map { PhoneHeard(text: $0) }, mode: target)
+    }
+
+    func simulateResults(_ results: [PhoneHeard], mode target: Mode) {
         mode = target
         listening = true
-        for text in hypotheses { received(id: recognitionID, text: text, final: false, problem: nil) }
+        for heard in results {
+            received(id: recognitionID, text: heard.text, span: heard.span, final: false, problem: nil)
+        }
     }
+
+    /// Lets `seconds` pass without speech, then runs one poll.
+    func simulateSilence(seconds: Double) {
+        changedAt = changedAt?.advanced(by: .seconds(-seconds))
+        requestBegan = requestBegan.advanced(by: .seconds(-seconds))
+        poll()
+    }
+
+    var requestAge: Duration { requestBegan.duration(to: .now) }
 
     func simulateTurnEnd() { finishTurn() }
 
     /// True after dictation was ended and before its last result arrived.
     var awaitsLastResult: Bool { finishingAt != nil }
 
-    func simulateLastResult(_ text: String) { received(id: recognitionID, text: text, final: true, problem: nil) }
+    /// Nil text is the "no speech" error or a final result without words.
+    func simulateLastResult(_ text: String?, span: ClosedRange<Double>? = nil) {
+        received(id: recognitionID, text: text, span: span, final: true, problem: nil)
+    }
 
     func simulateFailure() { fail("Voice paused for an audio interruption.") }
 }
