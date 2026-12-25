@@ -183,20 +183,32 @@ trusty-architect-secondary-guard pre-tool --role architect   # PreToolUse hook
 SECONDARY_USERS_DIR=<checkout>/local/users trusty-architect-secondary-guard pre-tool --role pm
 trusty-architect-secondary-guard prompt                      # UserPromptSubmit hook
 echo "$REPLY" | trusty-architect-secondary-guard reply-check --user NAME
+trusty-architect-secondary-guard begin --user NAME --channel KIND --space ID --request-id ID --text TEXT
 ```
 
 `pre-tool` allows at once when `current.json` is absent, and otherwise denies
 on any fault, nonzero exit or timeout (`SECONDARY_GUARD_TIMEOUT`, 4 s). Run it
 from the checkout, or set `SECONDARY_USERS_DIR`; without either it denies.
-`begin` stages one request in `pending.json`; it refuses a blank text, and a
-second `begin` exits 1 while one is staged. The request waits, with no age limit,
-for the prompt that starts with its marker or whose whole text is the staged text.
+`begin` stages one request in `pending.json` and prints the prompt to submit for
+it, as one line: the marker `[SECONDARY USER <name> via <channel> req <id>]`, then
+the text with each whitespace run as one space and control and invisible format
+characters removed. It exits 1, with nothing staged and nothing to submit, for a
+text that is then empty, a request id that is not printable ASCII without spaces
+or `]`, while another request is staged, and when the line cannot be printed. If
+stderr then says that the request may still be staged, remove `pending.json`.
+The Python script's `begin` printed nothing.
 
-A sender must submit `[SECONDARY USER <name> via <channel> req <id>]`, with the
-staged request's id, on one line at the start of the prompt. A wrapped or
-shortened message is then still recognised. A changed message without the marker
-counts as the owner's. A prompt whose marker has another id, or none, leaves the
-request staged and is not the owner's.
+**A sender must submit that line unchanged, and nothing when `begin` fails.** The
+marker identifies the message, so the line is still matched to its request, and is
+never the owner's, when the text after the marker is cut short, re-wrapped or
+Unicode-normalised on the way. The request waits, with no age limit, for a prompt
+that starts with its marker or whose whole text is the staged text. A prompt whose
+marker has another id, or none, leaves the request staged and is not the owner's.
+
+The guard cannot recognise a sender that ignores the line: a message submitted
+without the marker, or with its first characters cut off, is known only by a text
+equal to the staged one apart from whitespace. With any other change it cannot be
+told from an owner prompt.
 `tests/secondary_parity.rs` replays the Python goldens;
 `tests/secondary_fail_closed.rs` covers each write failing.
 

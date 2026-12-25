@@ -4,14 +4,16 @@
 //! marker the hook adds (SPEC SU-18, SU-29), and a turn from the owner ends
 //! any secondary context.
 //! What: [`begin`] stages one message in `pending.json` (tmp file, then
-//! rename, under the users directory's lock). [`on_prompt`] promotes it on its
+//! rename, under the users directory's lock) and answers the prompt to submit
+//! for it; [`unstage`] takes it back. [`on_prompt`] promotes it on its
 //! own prompt: removes `pending.json`, writes `current.json` (15-minute expiry), appends the inbound row to
 //! `<user>/thread.jsonl` and returns the marker plus the fenced, neutralised
 //! text; with nothing staged for this prompt it removes `current.json` and
 //! returns `""`.
 //! Departures (#13879): the script gave the request to whichever prompt came
 //! first, and let a second `begin` replace it; here it waits for its own
-//! prompt, and `begin` refuses a blank text, or while one waits.
+//! prompt, and `begin` refuses a blank text, a request id the marker cannot
+//! carry, or while one waits. The script's `begin` printed nothing.
 //! The script's order is kept: `pending.json` goes first, so a failed
 //! promotion can never tag a later turn of the owner's.
 //! Test: the `begin-*` and `prompt-*` goldens; `begin_leaves_no_pending_when_unwritable`;
@@ -27,7 +29,6 @@ use super::sender;
 use super::text::neutralise;
 use super::time::Stamp;
 use crate::pyjson_load::{PyValue, loads};
-use crate::pystr::collapse_space;
 use crate::pyval::{dumps, get, py_str, type_name};
 
 const CONTEXT_MINUTES: i64 = 15;
@@ -52,17 +53,21 @@ pub(crate) struct Inbound<'a> {
     pub(crate) text: &'a str,
 }
 
-/// `begin(d, user, channel, space, request_id, text, now)`. Of any number of
-/// concurrent calls one stages its request.
+/// `begin(d, user, channel, space, request_id, text, now)`: stages the message
+/// as it came and answers the one line a sender must submit for it
+/// ([`sender::prompt_line`]). Of any number of concurrent calls one stages its
+/// request.
 ///
-/// Test: the `begin-*` goldens, `one_of_many_concurrent_begins_stages_its_request`,
+/// Test: `the_line_begin_prints_is_never_the_owners`, the `begin-*` goldens,
+/// `one_of_many_concurrent_begins_stages_its_request`,
 /// `a_second_request_does_not_displace_a_staged_one`, `a_blank_request_is_refused`.
 ///
 /// # Errors
-/// `GuardError` for a blank text, an unusable registry, an unknown or
+/// `GuardError` for a text with nothing visible in it, a request id the marker
+/// cannot carry, an unusable registry, an unknown or
 /// suspended user or a space that is not one of the user's channels, or while another request is
 /// staged; the `OSError` of the write.
-pub(crate) fn begin(d: &Path, m: &Inbound<'_>, now: Stamp) -> Result<(), PyErr> {
+pub(crate) fn begin(d: &Path, m: &Inbound<'_>, now: Stamp) -> Result<String, PyErr> {
     let users = load_registry(d, true)
         .map_err(|e| guard_error(&format!("cannot stage request: {}", e.repr)))?;
     let Some(u) = users.iter().find(|u| u.name == m.user) else {
@@ -77,9 +82,16 @@ pub(crate) fn begin(d: &Path, m: &Inbound<'_>, now: Stamp) -> Result<(), PyErr> 
         ));
     }
     // #13879: a blank text matches no prompt, so it would take the owner's next one.
-    if collapse_space(m.text).is_empty() {
+    let text = sender::one_line(m.text);
+    if text.is_empty() {
         return Err(guard_error("cannot stage request: the text is blank"));
     }
+    // #13879: made before anything is staged, so a refusal leaves nothing behind.
+    let Some(line) = sender::prompt_line(m.user, m.channel, m.request_id, &text) else {
+        return Err(guard_error(
+            "cannot stage request: the marker cannot carry this user, channel or request id",
+        ));
+    };
     let doc = PyValue::Dict(vec![
         ("request_id".into(), s(m.request_id)),
         ("user".into(), s(m.user)),
@@ -104,6 +116,26 @@ pub(crate) fn begin(d: &Path, m: &Inbound<'_>, now: Stamp) -> Result<(), PyErr> 
             let _ = std::fs::remove_file(&tmp);
         }
         put
+    })?;
+    Ok(line)
+}
+
+/// Why: #13879: a request whose `line` was never printed has no prompt to
+/// wait for, and would refuse every later `begin`.
+/// What: removes `pending.json` when it holds the request `line` is marked
+/// with; one that is gone or another's is left as it is.
+/// Test: `a_line_that_cannot_be_written_takes_its_request_back`.
+///
+/// # Errors
+/// `GuardError` for a record that cannot be read, which stays; the `OSError`
+/// of the lock or the removal.
+pub(crate) fn unstage(d: &Path, line: &str) -> Result<(), PyErr> {
+    let pending = d.join("pending.json");
+    with_dir_lock(d, || match sender::marks_request(&pending, line) {
+        Some(true) => unlink(&pending, false),
+        Some(false) => Ok(()),
+        None if exists(&pending) => Err(guard_error("pending.json cannot be read")),
+        None => Ok(()),
     })
 }
 

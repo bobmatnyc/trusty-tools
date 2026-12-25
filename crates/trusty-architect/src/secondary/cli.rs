@@ -306,7 +306,8 @@ pub fn run_within(
                 text: &value(&a, 5),
             };
             match now(opts).and_then(|t| begin(&d, &m, t)) {
-                Ok(()) => outcome(String::new(), String::new(), 0),
+                // #13879: the prompt to submit, as one line.
+                Ok(line) => outcome(format!("{line}\n"), String::new(), 0),
                 Err(e) if e.class == "GuardError" => {
                     outcome(String::new(), format!("secondary-guard: {}\n", e.text), 1)
                 }

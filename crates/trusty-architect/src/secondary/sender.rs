@@ -18,9 +18,10 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 
 use super::fsio::{decode, read_text};
+use crate::chat::is_cf;
 use crate::hooks::pending_dedupe::SECONDARY_USER;
 use crate::pyjson_load::{PyValue, loads};
-use crate::pystr::{collapse_space, lstrip};
+use crate::pystr::{collapse_space, is_space, lstrip};
 use crate::pyval::get;
 use crate::self_ctx::truthy;
 
@@ -120,14 +121,42 @@ pub(crate) fn staged_for(pending: &Path, prompt: Option<&str>) -> bool {
     let Some(prompt) = prompt else {
         return true;
     };
-    let request = read_text(pending)
-        .ok()
-        .and_then(|t| loads(&t).ok())
-        .and_then(|doc| request_of(&doc));
     // #13879: another secondary user's marker takes no request but its own.
-    request.is_none_or(|(id, text)| {
+    request_in(pending).is_none_or(|(id, text)| {
         marker_id(prompt) == Some(id.as_str()) || text == collapse_space(prompt)
     })
+}
+
+/// Whether the request in `pending` is the one `line` is marked with; `None`
+/// when `pending` holds no complete record.
+pub(crate) fn marks_request(pending: &Path, line: &str) -> Option<bool> {
+    request_in(pending).map(|(id, _)| marker_id(line) == Some(id.as_str()))
+}
+
+fn request_in(pending: &Path) -> Option<(String, String)> {
+    request_of(&loads(&read_text(pending).ok()?).ok()?)
+}
+
+/// `s` as one line that arrives as sent: control and invisible format
+/// characters (Unicode Cc and Cf) removed, whitespace runs one space each.
+pub(crate) fn one_line(s: &str) -> String {
+    let kept = |c: &char| is_space(*c) || !(c.is_control() || is_cf(*c));
+    collapse_space(&s.chars().filter(kept).collect::<String>())
+}
+
+/// Why: #13879: only its marker tells an altered message from the owner's, so
+/// `begin` prints the prompt with the marker in it.
+/// What: the marker of request `id`, then `text`, which [`one_line`] made.
+/// `None` when the marker would not give `id` back: it is not one clean line,
+/// or `id` is not printable ASCII, which no normalisation changes.
+/// Test: `the_line_begin_prints_is_never_the_owners`,
+/// `a_request_id_the_marker_cannot_carry_is_refused`.
+pub(crate) fn prompt_line(user: &str, channel: &str, id: &str, text: &str) -> Option<String> {
+    let marker = format!("{SECONDARY_USER}{user} via {channel} req {id}]");
+    let whole = one_line(&marker) == marker
+        && id.bytes().all(|b| b.is_ascii_graphic())
+        && marker_id(&marker) == Some(id);
+    whole.then(|| format!("{marker} {text}"))
 }
 
 /// The id in a prompt's marker, `[SECONDARY USER <name> via <channel> req <id>]`
@@ -291,6 +320,13 @@ impl Guarded {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_line_drops_control_and_format_characters() {
+        let raw = "\u{feff} a\nb\u{200b}c\u{7}\t\u{1f} d\u{2028}e\u{1b}[0m\u{202e}\r\n";
+        assert_eq!(one_line(raw), "a bc d e[0m");
+        assert_eq!(one_line("\u{200d}\u{0}\n"), "");
+    }
 
     #[test]
     fn pathlib_normalises_like_python() {
