@@ -499,3 +499,80 @@ fn the_size_cap_drops_rows_without_an_exact_match_first() {
         "0 shown of 2 that hold #5290. More."
     );
 }
+
+/// `rows` as the tools send them with exact lookup on: `text_search` counts
+/// each of `literals` as found and shown that many times.
+fn exact_body(rows: Vec<Value>, literals: &[(&str, usize)]) -> Value {
+    let note = |(literal, n): &(&str, usize)| {
+        let verb = if *n == 1 { "holds" } else { "hold" };
+        format!("{n} shown of {n} that {verb} {literal}.")
+    };
+    let count =
+        |(literal, n): &(&str, usize)| json!({ "literal": literal, "found": n, "shown": n });
+    json!({
+        "resolved_palace": "p",
+        "results": rows,
+        "text_search": {
+            "state": "ok",
+            "exact": literals.iter().map(count).collect::<Vec<_>>(),
+            "note": literals.iter().map(note).collect::<Vec<_>>().join(" "),
+        },
+    })
+}
+
+fn holding(mut row: Value, literal: &str) -> Value {
+    row["exact_match"] = json!([{ "literal": literal, "matched_in": "content" }]);
+    row["palace_id"] = json!("p");
+    row
+}
+
+/// Section 3.4 (#14232): each literal keeps one row before any keeps a second,
+/// here nine rows of 8 KB for one number and a last one for another.
+#[test]
+fn the_size_cap_keeps_the_first_row_of_each_literal() {
+    let wide = |n: usize, literal: &str| {
+        let mut row = holding(hit(n, 2), literal);
+        row["content"] = json!(format!("{literal} {}", "x".repeat(8_000)));
+        row
+    };
+    let mut rows: Vec<Value> = (0..9).map(|n| wide(n, "#5290")).collect();
+    rows.push(wide(9, "#7311"));
+    let mut out = exact_body(rows, &[("#5290", 9), ("#7311", 1)]);
+    apply("memory_recall", &json!({}), &mut out).expect("apply");
+
+    let ids = returned_ids(&out, "results");
+    let id = |n: usize| hit(n, 2)["drawer_id"].as_str().expect("id").to_string();
+    assert!(ids.len() < 10, "the cap must bite: {}", ids.len());
+    assert!(measure(&out).expect("size") <= DEFAULT_MAX_BYTES);
+    assert_eq!(ids.first(), Some(&id(0)));
+    assert_eq!(ids.last(), Some(&id(9)), "the only row of #7311");
+    let counts = &out["text_search"]["exact"];
+    assert_eq!(counts[0]["shown"], ids.len() - 1);
+    assert_eq!(counts[1]["shown"], 1);
+    let note = out["text_search"]["note"].as_str().expect("note");
+    assert!(note.ends_with("1 shown of 1 that holds #7311."), "{note}");
+}
+
+/// The only holder is larger than the ceiling: it is returned under the notice
+/// of an oversized answer, also beside identity and essential rows.
+#[test]
+fn a_holder_larger_than_the_ceiling_is_returned() {
+    for baseline in [vec![], vec![hit(0, 0), hit(1, 1)]] {
+        let kept = baseline.len();
+        let mut huge = holding(hit(5, 2), "#5290");
+        huge["content"] = json!(format!("#5290 {}", "x".repeat(DEFAULT_MAX_BYTES + 1)));
+        let mut rows = baseline;
+        rows.push(huge);
+        rows.extend((6..9).map(|n| hit(n, 2)));
+        let mut out = exact_body(rows, &[("#5290", 1)]);
+        apply("memory_recall", &json!({}), &mut out).expect("apply");
+
+        let ids = returned_ids(&out, "results");
+        assert_eq!(ids.len(), kept + 1, "{ids:?}");
+        assert!(ids[kept].ends_with('5'), "{ids:?}");
+        assert_eq!(out["truncated"], true);
+        let notice = out["truncation_notice"].as_str().expect("notice");
+        assert!(notice.contains("exceeds"), "{notice}");
+        assert_eq!(out["text_search"]["note"], "1 shown of 1 that holds #5290.");
+    }
+}
