@@ -2288,6 +2288,14 @@ async fn a_shortened_prompt_still_finds_the_number() {
     assert!(line.contains("1 of them held back here"), "{body}");
     assert!(body.contains("Closes #5290."), "cut around it: {body}");
     assert!(!body.contains("a raw prompt"), "{body}");
+
+    // The backfill report still counts the memory whose preview was cut.
+    let logs = state.data_root.join("logs");
+    let index = crate::commands::backfill_report::log_index::InjectionIndex::scan_dir(&logs);
+    let index = index.expect("scan the hook log");
+    let usual = format::drawer_preview(&long);
+    assert!(!body.contains(&usual), "the preview was cut: {body}");
+    assert_eq!(index.injections_for(&slug, &usual), 1);
 }
 
 /// A dead daemon is not "no memory" (#14232, section 7 "Failures"). With the

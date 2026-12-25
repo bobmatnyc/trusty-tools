@@ -3,7 +3,9 @@
 use serde_json::json;
 
 use super::super::filter::{RecalledDrawer, filter_drawers_by_relevance_floor};
-use super::super::format::{compose_within, preview_with_matches};
+use super::super::format::{
+    compose_within, drawer_bullet, drawer_preview, preview_with_matches, recut_previews,
+};
 use super::super::{DRAWER_PREVIEW_CHARS, INJECTION_BYTE_CAP};
 use super::*;
 
@@ -145,6 +147,27 @@ fn a_preview_is_cut_around_the_match() {
     // Without a match the preview is the one the backfill report expects.
     let usual = super::super::format::drawer_preview(&long);
     assert_eq!(preview_with_matches(&long, &[]), usual);
+}
+
+/// Only a drawer that is shown with another text than its usual preview is
+/// logged, and one that the size limit cut out is not.
+#[test]
+fn a_recut_preview_is_logged_when_it_is_shown() {
+    let long = format!("{}closes #5290 today", "word ".repeat(100));
+    let recut = drawer(&long, 0.5, &["#5290"]);
+    let usual = drawer("short, holds #5290", 0.5, &["#5290"]);
+    let rows = [recut, usual];
+    let whole = compose_within(INJECTION_BYTE_CAP, None, &rows, 0, &[], None);
+    let want = [drawer_preview(&long)];
+    assert_eq!(recut_previews(&rows, &whole), want);
+
+    // The heading and the start of the first bullet, then the limit.
+    let head = whole.find("- ").expect("a bullet");
+    assert!(whole[head..].starts_with(&drawer_bullet(&rows[0])));
+    let cut = compose_within(head + 120, None, &rows, 0, &[], None);
+    assert_eq!(recut_previews(&rows, &cut), want);
+    let cut = compose_within(head + 20, None, &rows, 0, &[], None);
+    assert!(recut_previews(&rows, &cut).is_empty(), "too short to count");
 }
 
 #[test]

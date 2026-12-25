@@ -62,7 +62,7 @@ use filter::{
     filter_drawers_by_deny_tags, filter_drawers_by_project_scope,
     filter_drawers_by_relevance_floor, select_relevant_triples,
 };
-use format::{compose_within, count_facts, drawer_bullet};
+use format::{compose_within, count_facts, drawer_bullet, recut_previews};
 use query::{configured_query_budget, shape_recall_query, warn_if_reshaped};
 use search::{HeldBack, MemorySearch, NO_ANSWER, room_below, search_line, with_line};
 
@@ -457,7 +457,7 @@ async fn build_body(trigger_payload: &str, exact_on: bool) -> String {
         Ok(socket) => socket,
         Err(_) => {
             let body = no_answer_body(trigger_payload, exact_on);
-            log_entry(trigger_payload, &body, 0, start, None);
+            log_entry(trigger_payload, &body, 0, start, None, Vec::new());
             return body;
         }
     };
@@ -576,7 +576,14 @@ async fn build_body(trigger_payload: &str, exact_on: bool) -> String {
     // bulleted facts in the rendered Markdown block. Errors are swallowed
     // inside the logger.
     let facts_count = count_facts(&body);
-    log_entry(trigger_payload, &body, facts_count, start, query_shape);
+    log_entry(
+        trigger_payload,
+        &body,
+        facts_count,
+        start,
+        query_shape,
+        recut_previews(&search.drawers, &block),
+    );
 
     body
 }
@@ -882,7 +889,8 @@ fn palace_slug_from_stdin_cwd(stdin_payload: &str) -> Option<String> {
 /// the hook from completing.
 /// What: constructs a `PromptLogEntry` and writes it via `PromptLogger`.
 /// `query_shape` (#4972) is `None` on the paths that never reached a recall —
-/// no daemon, no HTTP client, no resolved palace.
+/// no daemon, no HTTP client, no resolved palace. `recut` (#14232) is
+/// [`format::recut_previews`].
 /// Test: `prompt_context_logs_attempt_without_daemon`,
 /// `prompt_context_logs_recall_query_shape`.
 fn log_entry(
@@ -891,6 +899,7 @@ fn log_entry(
     facts_count: usize,
     start: Instant,
     query_shape: Option<RecallQueryShape>,
+    recut: Vec<String>,
 ) {
     let logger = PromptLogger::from_env();
     let palace = resolve_palace_for_log(trigger_prompt);
@@ -903,6 +912,7 @@ fn log_entry(
     )
     .with_palace_facts_count(facts_count)
     .with_recall_query(query_shape)
+    .with_recut_previews(recut)
     .with_duration_ms(start.elapsed().as_millis() as u64);
     logger.log(entry);
 }

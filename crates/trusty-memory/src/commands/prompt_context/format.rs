@@ -9,6 +9,7 @@
 
 use super::DRAWER_PREVIEW_CHARS;
 use super::filter::{RawTriple, RecalledDrawer};
+use crate::commands::backfill_report::log_index::MIN_PARTIAL_CHARS;
 use crate::engine::retrieval::locate;
 
 /// Most tags rendered on one drawer's injected preview.
@@ -366,6 +367,32 @@ pub(super) fn preview_with_matches(content: &str, exact: &[String]) -> String {
         preview.push_str(&format!("  _(holds {})_", named.join(", ")));
     }
     preview
+}
+
+/// The usual previews of the drawers that `block` shows with another text.
+///
+/// Why (#14232): the backfill report finds a drawer in the hook log by its
+/// usual preview, and would count one that was cut around a match too low.
+/// What: a drawer counts when its bullet is in `block`, or when the size limit
+/// cut the bullet and left as much as the report needs of a cut one.
+/// Test: `a_recut_preview_is_logged_when_it_is_shown`.
+pub(super) fn recut_previews(drawers: &[RecalledDrawer], block: &str) -> Vec<String> {
+    let last = block.lines().next_back().unwrap_or_default();
+    let tail = last.strip_suffix('…').unwrap_or_default();
+    let long_enough = tail.chars().count() >= MIN_PARTIAL_CHARS + "- ".len();
+    let mut previews = Vec::new();
+    for d in drawers {
+        let usual = drawer_preview(&d.content);
+        if preview_with_matches(&d.content, &d.exact) == usual {
+            continue;
+        }
+        let bullet = drawer_bullet(d);
+        let shown = block.lines().any(|line| line == bullet);
+        if shown || (long_enough && bullet.starts_with(tail)) {
+            previews.push(usual);
+        }
+    }
+    previews
 }
 
 /// [`DRAWER_PREVIEW_CHARS`] characters of `text` with the bytes `at` inside.
