@@ -76,7 +76,7 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " okg ingest <instance> --root <dir> --source-id <id> [--ext …] [--exclude …]\n                        Ingest a document root into an assistant's OKG, no model turn\n  ",
     env!("TA_BIN_NAME"),
-    " plan add|list|pause|resume|delete|tick|run …\n                        Schedule an instruction for an assistant (`plan --help`)\n  ",
+    " plan add|edit|list|pause|resume|delete|tick|run …\n                        Schedule an instruction for an assistant (`plan --help`)\n  ",
     env!("TA_BIN_NAME"),
     " tasks lists|list-new|add|show|edit|done|reopen|cancel|share …\n                        An assistant's native task lists (`tasks --help`)\n  ",
     env!("TA_BIN_NAME"),
@@ -197,7 +197,7 @@ enum Command {
     Tui,
     /// #12453: `okg ingest <instance> …`, a model-free doc-store ingest.
     Okg,
-    /// #12835: `plan add|list|pause|resume|delete …`.
+    /// #12835: `plan add|edit|list|pause|resume|delete …`.
     Plan,
     /// #13437: `tasks lists|list-new|add|show|edit|done|reopen|cancel|share …`.
     Tasks,

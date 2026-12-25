@@ -582,6 +582,38 @@ impl ConfigAccountBinding {
             .map_err(|_| refuse("the assistant's config.toml is malformed"))
     }
 
+    /// Whether this home's `[gworkspace]` table lists `account`, as the
+    /// primary or in `accounts`; refused with the reason when it does not.
+    ///
+    /// Why: #12800 — a check reads exactly the account its own setting names,
+    /// and only while the owner lists that account for the assistant.
+    /// What: reads `config.toml` only; no sign-in is looked up. The refusal
+    /// names the account asked for, never the listed ones.
+    /// Test: `crate::plan::tests::check_tick_tests::an_account_no_longer_listed_is_refused_with_no_mail_call`.
+    pub fn require_listed(&self, account: &str) -> Result<(), BindingError> {
+        let table = self.table()?.unwrap_or_default();
+        let mut listed = table.account.iter().chain(table.accounts.iter().flatten());
+        if !account.trim().is_empty() && listed.any(|a| a.trim() == account) {
+            return Ok(());
+        }
+        let reason = format!("`{account}` is not one of this assistant's mail accounts");
+        Err(binding_refusal(self.assistant(), GWORKSPACE, reason))
+    }
+
+    /// [`Self::require_listed`], and `account` is signed in. No other account
+    /// of the home is looked up (#12800).
+    /// Test: `crate::plan::tests::check_tick_tests::a_listed_account_that_is_signed_out_is_refused`.
+    pub fn require_usable(&self, account: &str) -> Result<(), BindingError> {
+        self.require_listed(account)?;
+        let entry = AccountEntry {
+            provider: GWORKSPACE.to_string(),
+            identity: account.to_string(),
+            credential_ref: None,
+        };
+        check_entry(&entry, self.probe.as_ref())
+            .map_err(|e| binding_refusal(self.assistant(), GWORKSPACE, e.to_string()))
+    }
+
     /// The checked calendar and task-list ids of this home's `[gworkspace]`
     /// table, defaults applied; a bad id refuses with its cause.
     /// Test: `bad_gworkspace_settings_refuse_with_a_cause`.

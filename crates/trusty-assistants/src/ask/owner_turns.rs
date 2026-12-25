@@ -101,6 +101,10 @@ pub enum AskOrigin {
     // text is the target's output, so the turn reads only.
     /// The plan runner reporting a finished handoff: not the owner.
     HandoffFinished,
+    // #12800: posted by the plan runner for a plan with a check.
+    /// A routine check reporting new items: not the owner. In a thread it runs
+    /// with no tool (`super::check_turn`); anywhere else it reads only.
+    Check,
     /// Any value this build does not know: not the owner.
     #[serde(other)]
     Unknown,
