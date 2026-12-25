@@ -158,7 +158,8 @@ pub(super) fn spawn_idle_chunk_eviction_ticker(state: Arc<SearchAppState>) {
                 continue;
             }
             let rss_before = crate::core::memguard::current_rss_mb();
-            let total_evicted = run_idle_eviction_tick(&state, secs).await;
+            let query_idle_secs = super::query_activity::query_idle_evict_secs();
+            let total_evicted = run_idle_eviction_tick(&state, secs, query_idle_secs).await;
             // Issue #3657: per-index eviction above genuinely empties the
             // `chunks`/`bm25`/`entities` maps (no lingering `Arc` holder — see
             // `CodeIndexer::clear_in_memory_chunks` / `clear_bm25_entities`),
@@ -265,7 +266,11 @@ pub(super) fn oldest_idle_first(candidates: &mut [(IndexId, Duration)]) {
 /// Test: `oldest_idle_first_orders_most_idle_index_first_ties_stable`,
 /// `run_idle_eviction_tick_evicts_cheap_index_but_spares_costly_one`,
 /// `run_idle_eviction_tick_is_noop_when_secs_is_zero` in `idle_eviction_tests`.
-async fn run_idle_eviction_tick(state: &Arc<SearchAppState>, base_secs: u64) -> usize {
+async fn run_idle_eviction_tick(
+    state: &Arc<SearchAppState>,
+    base_secs: u64,
+    _query_idle_secs: u64,
+) -> usize {
     if base_secs == 0 {
         return 0;
     }
