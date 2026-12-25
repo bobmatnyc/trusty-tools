@@ -940,7 +940,67 @@ async fn a_path_settles_a_title_tie() {
     assert!(!answer.contains("Which one"), "{answer}");
 }
 
-/// #14319: nobody can answer on a scheduled turn, so the model runs and its
+/// #14319: a request that only holds a tied title is not stopped: the model
+/// gets it, its reply stays, and every match is named after it.
+#[tokio::test]
+async fn another_request_holding_a_tied_title_runs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let drafts = [
+        ("monday.md", "Weekly Review"),
+        ("friday.md", "Weekly Review"),
+    ];
+    let (home, sources) = titled_home(&tmp, &drafts).await;
+    let reply = "Which day suits you?";
+    let llm = Arc::new(Scripted::new(vec![text(reply)]));
+    let answer = ask(
+        &home,
+        &tmp,
+        llm.clone(),
+        "Schedule a call about Weekly Review",
+    )
+    .await;
+    assert_eq!(llm.requests().len(), 1, "the model gets the request");
+    assert!(answer.starts_with(reply), "{answer}");
+    for source in &sources {
+        let path = source.display().to_string();
+        assert_eq!(answer.matches(&path).count(), 1, "{answer}");
+    }
+}
+
+/// #14319: the answer to the question is an ordinary turn. The model gets it
+/// after the question and its list; the engine opens nothing by itself and
+/// leaves the reply as it is.
+#[tokio::test]
+async fn the_answer_to_a_tie_question_reaches_the_model_with_the_list() {
+    for (pick, reply) in [
+        (true, "It is a short piece about a lantern on a quay."),
+        (false, "All right, neither of them."),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (home, sources) = titled_home(&tmp, &TIED).await;
+        let unused = Arc::new(Scripted::new(vec![text("A shorter lantern.")]));
+        let which = ask(&home, &tmp, unused, BY_TITLE).await;
+        assert!(which.contains("Which one do you mean?"), "{which}");
+
+        let choice = match pick {
+            true => sources[1].display().to_string(),
+            false => "none of these".to_string(),
+        };
+        let llm = Arc::new(Scripted::new(vec![text(reply)]));
+        assert_eq!(ask(&home, &tmp, llm.clone(), &choice).await, reply);
+        let requests = llm.requests();
+        let seen: Vec<&str> = requests[0]
+            .messages
+            .iter()
+            .filter_map(|m| m.content.as_deref())
+            .collect();
+        assert!(seen.iter().any(|m| m.contains(&which)), "{seen:?}");
+        assert!(seen.last().is_some_and(|m| m.contains(&choice)), "{seen:?}");
+        assert!(tool_messages(&llm, 0).is_empty(), "nothing is opened");
+    }
+}
+
+/// #14319: nobody can answer on a scheduled turn, so a lookup runs too and its
 /// answer stays, with every tied document named instead of one.
 #[tokio::test]
 async fn a_scheduled_turn_names_every_tied_document() {
@@ -951,7 +1011,7 @@ async fn a_scheduled_turn_names_every_tied_document() {
     let answer = AskEngine::new(home, llm)
         .with_mcp_config(empty_servers(&tmp))
         .with_origin(Some(AskOrigin::Plan))
-        .ask("What does Noon Lantern still need?")
+        .ask(TITLED)
         .await
         .unwrap();
     assert!(answer.starts_with(reply), "{answer}");

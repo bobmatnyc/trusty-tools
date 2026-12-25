@@ -16,7 +16,8 @@
 //! - [`closest_titles`], [`named_title`] and [`editor_link`].
 //! - [`requested_title`] and [`title_match`]: an explicit by-title request
 //!   and the document with exactly that title (#12832 item 11).
-//! - [`same_title`]: every document an equal title leaves open (#14319).
+//! - [`same_title`]: every document an equal title leaves open, and
+//!   [`opens_title`]: a request to open the document of a title (#14319).
 //!
 //! It reads only; it never writes, spawns, connects or walks a folder.
 //! Test: `super::tests::writing_unit_tests`.
@@ -480,6 +481,53 @@ pub fn same_title<'a>(title: &str, question: &str, docs: &'a [Document]) -> Vec<
     let best = out.iter().map(|d| held(d)).max().unwrap_or(0);
     out.retain(|d| held(d) == best);
     out
+}
+
+/// #14319: a verb that asks to see a document, in the imperative position
+/// `source_lookup::builds_or_revises` uses.
+static OPENS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)(?:^|[.!?;:\n]\s*|\b(?:please|you|and|then)\s+)(?:open|show|read|find|locate|display|(?:pull|bring|look)\s+up)\s",
+    )
+    .expect("static regex")
+});
+
+/// #14319: the nouns [`TITLED`] takes for a document.
+const NOUNS: &[&str] = &["draft", "document", "doc", "manuscript", "article", "file"];
+
+/// Whether `question` asks to open the document titled `title`.
+///
+/// Why: #14319 — a title in another request ("Schedule a call about Weekly
+/// Review") must not stop it, so only a phrasing that cannot mean anything
+/// else counts.
+/// What: an [`OPENS`] verb, then only `me`, a determiner, [`OWN_SAVED`]
+/// words, [`NOUNS`] or `titled|called|named`, then the title; and a noun
+/// stands before the title or right after it, or nothing follows it.
+/// Test: `super::tests::writing_unit_tests::only_a_plain_request_opens_a_title`.
+pub fn opens_title(question: &str, title: &str) -> bool {
+    let title = normalize(title);
+    OPENS.find_iter(question).any(|verb| {
+        let rest = normalize(&question[verb.end()..]);
+        let mut rest = rest.as_str();
+        let mut noun = false;
+        loop {
+            if let Some(after) = rest.strip_prefix(title.as_str())
+                && (after.is_empty() || after.starts_with(' '))
+            {
+                let next = after.split_whitespace().next();
+                return noun || next.is_none_or(|word| NOUNS.contains(&word));
+            }
+            let Some((word, tail)) = rest.split_once(' ') else {
+                return false;
+            };
+            let filler = ["me", "the", "my", "our", "titled", "called", "named"];
+            noun |= NOUNS.contains(&word);
+            if !NOUNS.contains(&word) && !OWN_SAVED.contains(&word) && !filler.contains(&word) {
+                return false;
+            }
+            rest = tail;
+        }
+    })
 }
 
 /// The editor link that opens `file`: [`EDITOR_ROUTE`] and the path,

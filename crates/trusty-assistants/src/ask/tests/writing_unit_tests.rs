@@ -11,7 +11,7 @@ use std::path::Path;
 use crate::ask::handoff_claims::{approve_commands, claims, pending_claims};
 use crate::ask::okg_docs::{
     Document, Head, Sources, closest_titles, documents_of, editor_link, has_term, named_title,
-    parse_head, requested_title, same_title, terms,
+    opens_title, parse_head, requested_title, same_title, terms,
 };
 use crate::ask::okg_index::seam;
 use crate::ask::writing::append_note;
@@ -208,6 +208,35 @@ fn equal_titles_stay_open_until_a_path_picks_one() {
         ),
     ] {
         assert_eq!(open(question), want, "{question}");
+    }
+}
+
+/// #14319: only a request that can mean nothing but the document opens it.
+#[test]
+fn only_a_plain_request_opens_a_title() {
+    for question in [
+        "Open my Noon Lantern draft for me.",
+        "Hello. Can you pull up the Noon Lantern document?",
+        "Open my draft The Noon Lantern by title in the editor",
+        "Please show me my old saved draft \"Noon Lantern\" now",
+        "Read Noon Lantern",
+    ] {
+        assert!(opens_title(question, "Noon Lantern"), "{question}");
+    }
+    assert!(opens_title(
+        "Open my draft The Copper Bell Ferry now",
+        "The Copper Bell Ferry"
+    ));
+    for question in [
+        "Schedule a call about Noon Lantern",
+        "Find a time to discuss the Noon Lantern draft",
+        "Show my Noon Lantern tasks",
+        "Remind me to read the Noon Lantern draft",
+        "Did Ana open the Noon Lantern draft?",
+        "Open the Noon Lanterns draft",
+        "Open",
+    ] {
+        assert!(!opens_title(question, "Noon Lantern"), "{question}");
     }
 }
 

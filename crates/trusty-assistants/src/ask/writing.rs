@@ -11,8 +11,9 @@
 //!   the call and its result in the transcript after the question.
 //!   A by-title lookup request ([`lookup_title`], #12832 item 11) is read
 //!   only for the document with exactly that title. #14319: when several
-//!   documents have the title and someone can answer, no search runs and the
-//!   ask ends with [`tie_question`] before the model.
+//!   documents have the title, someone can answer, and the request is a
+//!   lookup, build or revise request, no search runs and the ask ends with
+//!   [`tie_question`] before the model. Any other request runs.
 //!   #13620: the documents are those a search of the assistant's own index
 //!   returns for the question (or the asked title), one head read each;
 //!   no folder is walked. A refused search skips the title steps.
@@ -187,12 +188,14 @@ pub enum TitleRead {
 /// What: see the module docs. A search that fails or passes `bound` is
 /// logged and leaves the transcript alone; the model then runs as before and
 /// [`settle`] still names the document. `can_ask` is false when nobody can
-/// choose (a scheduled or event turn): a tie is then searched by its title,
-/// and [`settle`] names every match.
+/// choose (a scheduled or event turn). Then, and on a request that is no
+/// lookup ([`lookup_title`], [`okg_docs::opens_title`]), build or revise
+/// request, a tie is searched by its title and [`settle`] names every match.
 /// Test: `super::tests::writing_tests::a_title_question_is_answered_with_the_source_path`,
 /// `super::tests::writing_tests::a_failed_title_read_still_names_the_source`,
 /// `super::tests::writing_tests::a_title_tie_asks_which_document_and_opens_none`,
 /// `super::tests::writing_tests::a_scheduled_turn_names_every_tied_document`,
+/// `super::tests::writing_tests::another_request_holding_a_tied_title_runs`,
 /// `super::tests::source_lookup_tests::a_failed_read_of_an_unparsed_title_gives_the_not_found_reply`.
 pub async fn read_titled(
     question: &str,
@@ -215,7 +218,11 @@ pub async fn read_titled(
     let Some(Named { title, all, .. }) = named(asked.as_deref(), question, &docs) else {
         return TitleRead::None;
     };
-    if can_ask && all.len() > 1 {
+    // #14319: a title in any other request never stops it.
+    let wanted = asked.is_some()
+        || source_lookup::builds_or_revises(question)
+        || okg_docs::opens_title(question, title);
+    if can_ask && wanted && all.len() > 1 {
         tracing::info!(
             matches = all.len(),
             "ask: several documents have the title; asked which"
