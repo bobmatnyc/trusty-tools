@@ -62,6 +62,14 @@ old `metrics.json` or `measurements.json` that cannot be replaced is renamed `*.
 first one's record. Each stop has its own test in
 `tests/test_stops.py`, `tests/test_stop_paths.py`, `tests/test_live_fixes.py`, `tests/test_flow.py`, `tests/test_no_reply.py` or `tests/test_event_loss.py`. After a stop, `finalize` tests the saved patch.
 
+The signer is the operator's process, and tc-run never ends it (#14192). It ends at its own deadline (at most 30 min);
+once its budget is spent it signs nothing more, but it lives until that deadline. `stop`, `teardown`, `cleanup <run-id>` and
+`status` read its log and `ps`, and print `signer=ended`, `alive (pid, deadline, whether a tunnel on this host reaches it)`
+or `unknown (why)`; each stop also saves it as `signer` in `run.json`. Unless it is `ended`, an ended run prints
+`fully_decommissioned=no`, whatever `cleanup` and `records` say; the exit code does not change.
+Rule for the operator: start no paid run while an old signer lives. Check with `tc-run status <run-id>` of the last run
+until it prints `signer=ended`. `start` does not check this.
+
 A run's records count as incomplete until the agent has proven them complete (#14192). `run.json` `records.state` starts as
 `open`; only the agent's last save writes `complete`, after tcode's pipe has ended, every line of it was read, every
 event is on disk with no gap in `seq`, and each task's own end came. Otherwise it writes `incomplete` and `why`. When the

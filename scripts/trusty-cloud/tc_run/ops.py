@@ -32,7 +32,7 @@ from typing import Any, Callable
 
 from . import metrics
 from .gate import GRACE_S, Gate
-from .nodes import CHECKOUT_SCRIPT, PATCH_SCRIPT, TREE_SCRIPT, Node, NodeError, not_this_runs_tunnel
+from .nodes import CHECKOUT_SCRIPT, PATCH_SCRIPT, TREE_SCRIPT, Node, NodeError, not_this_runs_tunnel, signer_state
 from .rpc import RpcError, RpcPipe
 from .rundir import RunDir, dump_json, now_iso, pid_alive, remaining_s, write_atomic  # noqa: F401 - re-export
 
@@ -255,6 +255,7 @@ def end_tunnel(state: dict[str, Any]) -> None:
 def record_cleanup(state: dict[str, Any], result: str, by: str, detail: str | None = None) -> None:
     """#14140: whether the run's containers are proven gone: clean, leftovers, or unproven (the node did not answer)."""
     state["cleanup"] = {"result": result, "by": by, "detail": detail, "at": now_iso()}
+    state["signer"] = signer_state(state)
 
 
 def prove_removed(node: Node, log: Any) -> tuple[str, list[str] | None, str | None]:

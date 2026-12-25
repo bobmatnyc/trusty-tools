@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from . import ctl, guard, metrics, ops, records
-from .nodes import EvoNode, LINK_MODELS, NodeError, host_key_opts, make_node, node_host
+from .nodes import EvoNode, LINK_MODELS, NodeError, host_key_opts, last_start, make_node, node_host
 from .rundir import RunDir, new_run_id, now_iso, pid_alive, runs_root
 
 TC_RUN = Path(__file__).resolve().parent.parent / "tc-run"
@@ -186,18 +186,7 @@ def new_state(args: argparse.Namespace, run_id: str) -> dict[str, Any]:
 def check_signer_upstream(path: str, fake: bool) -> dict[str, Any]:
     """#14140: the signer's last `start` line must name the upstream this run needs; a live Ergo run never
     goes to a fake, and a rehearsal never goes to the real Bedrock."""
-    start = None
-    try:
-        with open(path, encoding="utf-8") as f:
-            for line in f:
-                try:
-                    rec = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(rec, dict) and rec.get("event") == "start":
-                    start = rec
-    except FileNotFoundError:
-        pass
+    start = last_start(path) if os.path.exists(path) else None
     if start is None:
         raise UsageError(f"no signer start line in {path}: start the signer first")
     if start.get("upstream_fake") is not fake:
@@ -549,7 +538,7 @@ def main(argv: list[str] | None = None) -> int:
         code = 1
     try:                                                        # #14192: every verb, so a new one cannot forget it
         rd = RunDir.for_id(args.run_id) if getattr(args, "run_id", None) else None
-        return max(code, records.report(rd) if rd and rd.exists() else 0)
+        return max(code, records.report(rd, args.verb) if rd and rd.exists() else 0)
     except (OSError, ValueError) as exc:
         print(f"tc-run: {exc}", file=sys.stderr)
         return 1

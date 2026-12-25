@@ -19,6 +19,7 @@ import time
 from typing import Any
 
 from . import metrics, ops
+from .nodes import signer_state
 from .rundir import RunDir, pid_alive
 
 FORMAT = 2
@@ -129,12 +130,18 @@ def set_metrics_aside(rd: RunDir) -> None:
             os.replace(path, path.with_name(f"{path.stem}.stale.json"))
 
 
-def report(rd: RunDir) -> int:
-    """After every verb: name an incomplete run on stderr; 1 when that is not on disk."""
+def report(rd: RunDir, verb: str) -> int:
+    """After every verb: name an incomplete run on stderr; 1 when that is not on disk. The signer: read again, for the
+    verbs that end or check a run."""
     state, saved = load(rd)
     why = metrics.incomplete(state)
     if why:
         _warn(f"records incomplete: {why}; calls, latency, tokens and cost are unknown")
+    signer = signer_state(state) if verb in ("status", "stop", "teardown", "cleanup") else None
+    if signer:
+        print(f"signer={signer}")
+        if signer != "ended" and state.get("cleanup"):
+            print("fully_decommissioned=no: the signer is not proven ended")
     if why and saved and not (rd.path / "metrics.json").exists() and agent_gone(rd, state):
         saved = _save(rd, state)                # the verb's own mark could not replace the figures
     return 0 if saved else 1

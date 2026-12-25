@@ -37,6 +37,7 @@ Test: `tests.test_nodes`, `tests.test_flow.FlowTest.test_full_rehearsal_flow`,
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import re
@@ -501,13 +502,16 @@ class AwsNode(Node):
             "plan/apply/destroy with the same image and verbs (#14140)")
 
 
+def _ps(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["ps", "-ww", *args], capture_output=True, text=True, timeout=10)
+
+
 def not_this_runs_tunnel(pid: int, evo_dir: str | None) -> str | None:
     """Why `pid` is not this run's tunnel ssh, or `None` when its command forwards `<evo_dir>/signer.sock`."""
     if not evo_dir:
         return "the run recorded no node directory, so its tunnel cannot be told apart"
     try:
-        proc = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
-                              timeout=10)
+        proc = _ps("-o", "command=", "-p", str(pid))
     except (OSError, subprocess.TimeoutExpired) as exc:
         return f"ps failed: {exc}"
     words = proc.stdout.split()
@@ -518,6 +522,46 @@ def not_this_runs_tunnel(pid: int, evo_dir: str | None) -> str | None:
     if not any(w.startswith(f"{evo_dir}/signer.sock:") for w in words):
         return f"it is an ssh, but not the one forwarding {evo_dir}/signer.sock"
     return None
+
+
+def last_start(path: str) -> dict[str, Any] | None:
+    """The last `start` line of a signer's log."""
+    start = None
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(rec, dict) and rec.get("event") == "start":
+                start = rec
+    return start
+
+
+def signer_state(state: dict[str, Any]) -> str | None:
+    """#14192: `ended`, `alive (...)` or `unknown (...)`, from the signer's log and `ps`; `None` for a run without one.
+
+    tc-run never ends the signer: it is the operator's. A live pid may be another process by now, so its command counts.
+    Test: `tests.test_signer_state`.
+    """
+    if state.get("model") not in LINK_MODELS:
+        return None
+    try:
+        start = last_start(state["signer_log"]) or {}
+        rows = _ps("-ax", "-o", "pid=,command=").stdout.splitlines()
+        commands = {int(pid): cmd for pid, cmd in (row.split(None, 1) for row in rows)}
+        if os.getpid() not in commands:
+            raise ValueError("ps does not even list this process")
+        pid, target = int(start["pid"]), f":127.0.0.1:{int(start['port'])}"
+        end = datetime.datetime.fromisoformat(start["time"]) + datetime.timedelta(seconds=start["deadline_s"])
+    except Exception as exc:  # noqa: BLE001 - a stop must go on, and what cannot be read is never `ended`
+        return f"unknown ({type(exc).__name__}: {exc})"
+    if "tc_signer.py" not in commands.get(pid, ""):
+        return "ended"
+    tunnels = [p for p, cmd in commands.items() if any(word.endswith(target) for word in cmd.split())]
+    late = ", which has passed" if end < datetime.datetime.now(datetime.timezone.utc) else ""
+    return (f"alive (pid {pid}, deadline {end.isoformat(timespec='seconds')}{late}; "
+            + (f"tunnel pid {tunnels[0]} still reaches it)" if tunnels else "no tunnel on this host reaches it)"))
 
 
 def check_dir(path: str, run_id: str) -> str:
