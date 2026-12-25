@@ -77,7 +77,7 @@ UNITS = ("zero one two three four five six seven eight nine ten eleven twelve th
 TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
 ORDINALS = {"one": "first", "two": "second", "three": "third", "five": "fifth", "eight": "eighth",
             "nine": "ninth", "twelve": "twelfth"}
-MONEY = {"dollar": ("$", 100), "euro": ("€", 100), "cent": ("$", 1)}
+MONEY = {"dollar": "$", "euro": "€", "cent": "¢"}
 # Large, fractional and signed numbers are outside the simple rule.
 OUTSIDE = set("million billion trillion dozen half halve quarter minus negative".split())
 AMOUNT = re.compile(r"([$€])(0|[1-9][0-9]{0,3})(?:\.([0-9]{2}))?")
@@ -181,10 +181,13 @@ def with_unit(items, index):
     name = unit if value == "1" else str(unit)[:-1] if str(unit).endswith("s") else None
     if kind != "number" or name not in MONEY or not value.isdecimal():
         return (kind, value), index + 1
-    sign, scale = MONEY[name]
-    amount, end = int(value) * scale, index + 2
+    sign, amount, end = MONEY[name], int(value), index + 2
+    if sign == "¢":
+        # "100 cents" is never a dollar: only 1 to 99 cents are money here.
+        return ((sign, amount), end) if 0 < amount < 100 else ((kind, value), index + 1)
+    amount *= 100
     rest = end + (items[end:end + 1] == [(("word", "and"), True)])
-    if scale == 100 and items[end - 1][1] and [item for item, _ in items[rest + 1:rest + 2]] in (
+    if amount and items[end - 1][1] and [item for item, _ in items[rest + 1:rest + 2]] in (
             [("word", "cent")], [("word", "cents")]):
         (kind, cents), spaced = items[rest]
         if kind == "number" and spaced and cents.isdecimal() and 0 < int(cents) < 100:
@@ -212,7 +215,9 @@ def simple_form(text):
         if form and "word" not in (item[0], form[-1][0]):
             raise ValueError("Two numbers without a word between them")
         form.append(item)
-    return form
+    if any(sign == "€" or name in ("euro", "euros", "eur") for sign, name in form):
+        return form  # here "50 cents" may be euro cents, so it is not "$0.50"
+    return [("$", item[1]) if item[0] == "¢" else item for item in form]
 
 
 def same_speech(text, transcript):

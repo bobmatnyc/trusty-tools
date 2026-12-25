@@ -101,6 +101,31 @@ NUMBERS = [
     (("n", -5), "-5", "minus five"), (("n", 1 / 2), "1/2", "one half"), (("n", 1 + 1 / 2), "1 1/2", "1½"),
 ]
 JOINTS = (" ", ", ", "-", " and ", " cups and ")
+# "¢" is cents as such. "50 cents" is also "$0.50", but never a euro amount or 100 cents and more.
+CENTS = [
+    (("¢", 1), "1 cent", "one cent"), (("¢", 50), "50 cents", "fifty cents"),
+    (("¢", 99), "99 cents", "ninety-nine cents"), (("¢", 100), "100 cents", "one hundred cents"),
+    (("¢", 150), "150 cents", "one hundred fifty cents", "one hundred and fifty cents"),
+    (("¢", 1200), "1200 cents", "twelve hundred cents", "one thousand two hundred cents"),
+    (("$", 0.01), "$0.01", "1 cent", "one cent"), (("$", 0.5), "$0.50", "50 cents", "fifty cents"),
+    (("$", 0.99), "$0.99", "99 cents", "ninety-nine cents"),
+    (("€", 0.01), "€0.01"), (("€", 0.5), "€0.50"), (("€", 0.99), "€0.99"),
+    (("$", 0), "$0", "zero dollars"), (("€", 0), "€0", "zero euros"), (("n", 100), "100", "one hundred"),
+    (("$", 1), "$1", "one dollar"), (("€", 1), "€1", "one euro"),
+    (("$", 1.5), "$1.50", "one dollar and fifty cents", "one dollar and 50 cents",
+     "one dollar 50 cents", "one dollar fifty cents"),
+    (("€", 1.5), "€1.50", "one euro and fifty cents", "one euro and 50 cents",
+     "one euro fifty cents", "one euro 50 cents"),
+    (("$", 1.01), "$1.01", "one dollar and one cent", "one dollar and 1 cent",
+     "one dollar one cent", "one dollar 1 cent"),
+    (("€", 1.01), "€1.01", "one euro and one cent", "one euro and 1 cent",
+     "one euro one cent", "one euro 1 cent"),
+    (("$", 1.99), "$1.99", "one dollar and ninety-nine cents", "one dollar and 99 cents",
+     "one dollar ninety-nine cents", "one dollar 99 cents"),
+    (("€", 1.99), "€1.99", "one euro and ninety-nine cents", "one euro and 99 cents",
+     "one euro ninety-nine cents", "one euro 99 cents"),
+    (("$", 12), "$12", "twelve dollars"), (("€", 12), "€12", "twelve euros"),
+]
 
 
 def generated_texts():
@@ -110,10 +135,15 @@ def generated_texts():
     few = [(value, form) for value, form in forms if form in (
         "1", "one", "5", "five", "0.5", "1.5", "one point five", "100", "one hundred", "105", "one hundred and five",
         "$5", "five dollars", "$0.50", "fifty cents", "$5.50", "five dollars and fifty cents")]
-    for value, form in forms:
+    cents = [(number[0], form) for number in CENTS for form in number[1:]]
+    for value, form in forms + cents:
         texts.setdefault(form, set()).add((value,))
-    for size, items, joints in ((2, forms, JOINTS), (3, few, (", ", " and "))):
+        texts.setdefault("an octave is " + form, set()).add((value,))
+    for size, items, joints in ((2, forms, JOINTS), (3, few, (", ", " and ")), (2, cents, (" ", " and "))):
         for parts in itertools.product(items, repeat=size):
+            if any(value[0] == "€" for value, _ in parts) and any(
+                    value[0] == "$" and value[1] < 1 and "cent" in form for value, form in parts):
+                continue  # beside a euro amount, "50 cents" is not "$0.50"
             for joint in joints:
                 texts.setdefault(joint.join(form for _, form in parts), set()).add(tuple(value for value, _ in parts))
     return texts
@@ -125,7 +155,7 @@ def new_accepts(texts):
     A new accept needs an equal simple form, so grouping by that form covers all pairs. A fixed
     sample is also compared pair by pair, without the grouping.
     """
-    singles = [form for number in NUMBERS for form in number[1:]]
+    singles = [form for number in NUMBERS + CENTS for form in number[1:]]
     groups = {None: singles + sorted(texts)[::500]}
     for text in texts:
         with contextlib.suppress(Exception):
@@ -200,6 +230,15 @@ class SpokenNumbers(unittest.TestCase):
         10:30 | ten thirty five
         $5 million | five million dollars
         1 million, 5 | one million five
+        €1 is 100 cents | one euro is one dollar
+        an octave is 1200 cents | an octave is twelve dollars
+        50 cents | zero dollars and fifty cents
+        $0.50 | zero dollars and fifty cents
+        150 cents | $1.50
+        €0.50 | fifty cents
+        $0.50 | fifty euro cents
+        €1 is 50 cents | one euro is $0.50
+        €1 and 50 cents | one euro and $0.50
         1,250 | one thousand two hundred fifty
         5.0 | five
         5' | five
