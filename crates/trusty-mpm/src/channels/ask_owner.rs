@@ -291,6 +291,11 @@ pub fn ask_owner(
     let posted = match env.post(&token, &req.recipient, &text) {
         Ok(posted) => posted,
         Err(SendFailure::Rejected(code)) => return fail(AskError::SendRejected { id, code }),
+        // #13316: a 429 is still "not posted"; ask_owner keeps its code.
+        Err(SendFailure::RateLimited { .. }) => {
+            let code = "http_429".to_owned();
+            return fail(AskError::SendRejected { id, code });
+        }
         Err(SendFailure::Unknown(why)) => return fail(AskError::SendOutcomeUnknown { id, why }),
         Err(SendFailure::Unrecorded(why)) => return fail(AskError::SentUnrecorded { id, why }),
     };
