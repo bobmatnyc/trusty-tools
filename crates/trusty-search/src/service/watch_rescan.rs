@@ -9,7 +9,7 @@
 //!
 //! What: [`reconcile_after_rescan`] re-walks the watched root with the same
 //! walker the reindex pipeline uses, re-indexes every walked file in bounded
-//! batches, drops chunks for tracked files that no longer exist on disk, and
+//! batches, drops every stored file proven deleted, and
 //! rebuilds the symbol graph once at the end. Every failure is returned to the
 //! caller rather than logged and swallowed, so the watch loop can re-arm
 //! instead of advancing as though the tree were back in sync.
@@ -30,22 +30,24 @@
 //! overflow expensive. Measured before this: 22 passes in 48h, each reporting
 //! `files_reindexed=17284 chunks_indexed=183348` on an unchanged tree.
 //!
-//! Two limits are worth stating plainly rather than leaving to be discovered.
+//! The deletion sweep judges every file the index stores, not only those this
+//! process tracked, so the first pass after a restart applies the deletions
+//! made while the daemon was down (#14284). It removes a file only when
+//! [`deletion_proof`] proves it deleted.
+//!
+//! One limit is worth stating plainly rather than leaving to be discovered.
 //! The walk uses [`WalkOptions::default`], so an index registered with
 //! `follow_links: true` does not get its symlinked subtrees reconciled here —
 //! the watch loop is constructed from a `CodeIndexer`, not an `IndexHandle`,
-//! and cannot see that setting. And the deletion sweep only reaches files this
-//! process's watcher indexed; a file indexed by a full reindex and deleted
-//! during the gap is not in [`IndexedFiles`] and survives until the next
-//! reindex prune pass. Both are narrower gaps than the unreconciled state this
-//! module replaces, not new ones it introduces.
+//! and cannot see that setting.
 //!
 //! Test: `crate::service::watch_rescan_tests`.
 //!
 //! [`reconcile_after_rescan`]: crate::service::watch_rescan::reconcile_after_rescan
 //! [`WalkOptions::default`]: crate::service::walker::WalkOptions::default
+//! [`deletion_proof`]: crate::service::deletion_proof
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -57,6 +59,7 @@ use tokio::sync::RwLock;
 use crate::core::indexer::PendingHashes;
 use crate::core::registry::IndexId;
 use crate::core::CodeIndexer;
+use crate::service::deletion_proof::{for_key, Presence};
 use crate::service::indexed_files::IndexedFiles;
 use crate::service::walker::walk_source_files;
 // #7434: the reconcile keys and resolves through the index's root table.
@@ -89,7 +92,7 @@ pub struct RescanStats {
     pub files_reindexed: usize,
     /// Chunks added across every batch.
     pub chunks_indexed: usize,
-    /// Tracked files removed because they no longer exist on disk.
+    /// Stored files removed because they are proven deleted (#14284).
     pub files_removed: usize,
     /// Files the walk found but could not read, so their current contents are
     /// NOT reflected in the index.
@@ -101,6 +104,9 @@ pub struct RescanStats {
     /// exactly the shape this fix exists to eliminate, so the count is carried
     /// out and the watch loop reports a non-zero value at `warn` rather than
     /// letting it disappear into a `debug` line.
+    ///
+    /// #14284: also a stored file whose deletion could not be proven — an
+    /// absent or empty root, an unreadable folder, a failed stat. It is kept.
     pub files_unreadable: usize,
     /// Files the walk read and fingerprinted, whose content was byte-identical
     /// to what the index already holds, so nothing was re-parsed or committed
@@ -116,8 +122,9 @@ pub struct RescanStats {
     /// a walked file's content is sops-encrypted (#8922). A file with no
     /// chunks to drop is not counted.
     pub files_excluded: usize,
-    /// #9230: tracked files whose removal redb refused. Their chunks and
+    /// #9230: files whose removal redb refused. Their chunks and
     /// `IndexedFiles` entry stay, so the retry this forces removes them.
+    /// #14284: plus one when the index's stored files could not be listed.
     pub files_failed: usize,
 }
 
@@ -195,7 +202,7 @@ pub enum RescanError {
 /// reads the content through the office-document-aware extractor, commits the
 /// batch and its content hashes with `index_files_batch_with_hashes`,
 /// and records the ids in `indexed_files` so a later `Removed` event can still
-/// find them. Then removes every tracked file that is absent from disk, and
+/// find them. Then removes every stored file proven deleted (#14284), and
 /// rebuilds the symbol graph once. Unreadable individual files are skipped at
 /// `debug`, matching `watch_loop::handle_modified`; a batch commit failure
 /// aborts the pass with [`RescanError`], and a refused per-file removal is
@@ -214,7 +221,8 @@ pub enum RescanError {
 /// `rescan_reconcile_keys_files_under_a_symlinked_root_alias`;
 /// #12315 by `a_rescan_records_the_committed_window_ids` and
 /// `a_failed_batch_commit_forgets_the_hash_so_the_next_rescan_readmits`;
-/// #14269 by `a_restart_after_a_rescan_reindexes_no_unchanged_file`.
+/// #14269 by `a_restart_after_a_rescan_reindexes_no_unchanged_file`;
+/// #14284 by `an_offline_delete_leaves_nothing_after_one_restart_or_two`.
 pub async fn reconcile_after_rescan(
     index_id: &IndexId,
     canonical_root: &Path,
@@ -457,21 +465,12 @@ pub(crate) async fn reconcile_with_policy(
         tracing::warn!(index_id = %index_id, "rescan reconcile: could not track the unchanged files; will retry (#14269): {err:#}");
     }
 
-    // #7434: an absent ADDITIONAL root walked nothing, which is no evidence its
-    // files were deleted; its keys are kept, as the reindex prune keeps them.
-    // An absent primary keeps the pre-#7434 sweep.
-    let absent: Vec<&Path> = roots
-        .iter()
-        .filter(|r| r.slot().is_some() && !r.canonical().is_dir())
-        .map(WatchedRoot::canonical)
-        .collect();
-    for root in &absent {
-        tracing::warn!(index_id = %index_id, root = %root.display(), "rescan: index root absent; its files are kept, not swept (#7434)");
-    }
+    // #14284: judges every stored file; a root that cannot vouch for its files
+    // (#7434: absent, say) keeps them all.
     let swept = sweep_deleted(
         index_id,
         roots,
-        &absent,
+        &hashes,
         indexer,
         indexed_files,
         &live,
@@ -481,6 +480,7 @@ pub(crate) async fn reconcile_with_policy(
     stats.files_removed = swept.deleted;
     stats.files_excluded += swept.excluded;
     stats.files_failed += swept.failed;
+    stats.files_unreadable += swept.unproven;
 
     if stats.files_reindexed > 0 || stats.files_removed > 0 || stats.files_excluded > 0 {
         // One rebuild for the whole pass — `index_files_batch_with_hashes` and
@@ -597,29 +597,74 @@ async fn drop_file(
 /// What [`sweep_deleted`] removed.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct Swept {
-    /// Tracked files gone from disk.
+    /// Stored files proven deleted.
     deleted: usize,
     /// Tracked files still on disk that the policy now excludes (#8922).
     excluded: usize,
     /// #9230: some removal's rows left redb, so the pass stamps the corpus.
     committed: bool,
-    /// #9230: removals redb refused; each file stays tracked for a retry.
+    /// #9230: removals redb refused; each file stays for a retry.
     failed: usize,
+    /// #14284: files kept because nothing proves them deleted or present.
+    unproven: usize,
 }
 
-/// Drop chunks for tracked files that the walk did not find: files gone from
-/// disk, and files the index's policy now excludes.
+/// Raise the index generation before a pass removes a file it never tracked.
+///
+/// Why (#14284): such a file may be one a client pushed, and the client asked
+/// for no removal. SPEC-OKF-01 §5.6 D1 wants the identity to change then, as
+/// the reindex prune changes it (#10738).
+/// What: a failed raise makes the identity unreadable until one succeeds, so
+/// the removal goes on and no reader sees the old value.
+/// Test: `an_offline_delete_of_a_folder_is_swept_and_raises_the_generation`.
+async fn raise_generation(index_id: &IndexId, indexer: &Arc<RwLock<CodeIndexer>>) {
+    let corpus = indexer.read().await.corpus_store();
+    let id = index_id.0.clone();
+    let raised = tokio::task::spawn_blocking(move || {
+        crate::service::index_identity::bump_with_pending(&id, corpus.as_deref(), "rescan_delete")
+    })
+    .await;
+    if !matches!(raised, Ok(true)) {
+        tracing::warn!(index_id = %index_id, "rescan: the index generation was not raised (#14284)");
+    }
+}
+
+/// Every file the index holds something for: tracked, chunked or hashed.
+///
+/// Why (#14284): the tracker is empty after a restart, and a file with no
+/// chunks has only a hash row.
+/// What: `hashes` is the pass's own read. A failed listing is `Err`, and the
+/// caller then judges the other two sources only.
+async fn stored_files(
+    tracked: &HashSet<PathBuf>,
+    hashes: &HashMap<PathBuf, String>,
+    indexer: &Arc<RwLock<CodeIndexer>>,
+) -> (BTreeSet<PathBuf>, anyhow::Result<()>) {
+    let mut files: BTreeSet<PathBuf> = tracked.iter().chain(hashes.keys()).cloned().collect();
+    let chunked = indexer.read().await.indexed_file_set().await;
+    let listed = chunked.map(|chunked| files.extend(chunked.into_iter().map(PathBuf::from)));
+    (files, listed)
+}
+
+/// Remove stored files that the walk did not find: files proven deleted, and
+/// tracked files the index's policy now excludes.
 ///
 /// Why: an overflow drops deletions as readily as writes, and a deletion that
-/// is never applied leaves a phantom file answering searches forever. #8922:
-/// a file that became excluded — a new `exclude_globs` entry, a narrowed
-/// extension list — answers searches forever the same way.
+/// is never applied leaves a phantom file answering searches forever. #14284:
+/// so does a deletion made while the daemon was down. #8922: a file that
+/// became excluded — a new `exclude_globs` entry, a narrowed extension list —
+/// answers searches forever the same way.
 ///
-/// What: for each tracked path absent from `live`, re-checks the filesystem
-/// before removing anything. A file still on disk is removed only when
-/// `policy` holds and [`crate::service::index_admission::admits`] answers
-/// `Excluded` for it; an `Included` or undetermined answer keeps it (#7396),
-/// and with no policy there is nothing to judge it against.
+/// What: judges each of [`stored_files`] absent from `live` with
+/// [`for_key`]. `Deleted` is removed, and `Unproven` is kept and counted, so
+/// the pass is retried. A file still on disk is removed only when it is
+/// tracked, `policy` holds and [`crate::service::index_admission::admits`]
+/// answers `Excluded`; an `Included` or undetermined answer keeps it (#7396),
+/// and with no policy there is nothing to judge it against. An untracked file
+/// on disk is kept: a client may have pushed it (#14284).
+/// Test: `an_offline_delete_leaves_nothing_after_one_restart_or_two`,
+/// `an_absent_root_removes_nothing_and_is_retried`,
+/// `an_untracked_file_outside_the_walk_is_kept`.
 ///
 /// Caller obligation (#3049): the purge in [`drop_file`] is a durable write
 /// and this function does NOT take the teardown guard — [`reconcile_after_rescan`] holds
@@ -631,7 +676,7 @@ struct Swept {
 async fn sweep_deleted(
     index_id: &IndexId,
     roots: &[WatchedRoot],
-    absent: &[&Path],
+    hashes: &HashMap<PathBuf, String>,
     indexer: &Arc<RwLock<CodeIndexer>>,
     indexed_files: &IndexedFiles,
     live: &HashSet<PathBuf>,
@@ -639,30 +684,50 @@ async fn sweep_deleted(
 ) -> Swept {
     use crate::service::index_admission::{admits, Admission};
     let mut swept = Swept::default();
-    for tracked in indexed_files.paths().await {
-        if live.contains(&tracked) {
-            continue;
-        }
-        // #7434: an `@root<n>/…` key is stat'd at its own root, not the primary.
-        let abs = crate::service::watch_roots::absolute_for_key(roots, &tracked);
-        // #7434: a key under an absent additional root is kept (fail closed).
-        if absent.iter().any(|a| abs.starts_with(a)) {
-            continue;
-        }
-        let on_disk = abs.exists();
-        // #8922: on disk but excluded by the current policy is a removal too.
-        let excluded = on_disk && policy.is_some_and(|h| admits(h, &abs) == Admission::Excluded);
-        if on_disk && !excluded {
-            continue;
+    let tracked: HashSet<PathBuf> = indexed_files.paths().await.into_iter().collect();
+    let (files, listed) = stored_files(&tracked, hashes, indexer).await;
+    if let Err(err) = listed {
+        swept.failed += 1;
+        tracing::warn!(index_id = %index_id, "rescan: could not list the stored files; will retry (#14284): {err:#}");
+    }
+    let mut raised = false;
+    let mut first_unproven: Option<String> = None;
+    for file in files.iter().filter(|file| !live.contains(*file)) {
+        // #7434: an `@root<n>/…` key is judged at its own root, not the primary.
+        let (abs, found) = for_key(roots, file);
+        let excluded = match found {
+            Presence::Deleted => false,
+            Presence::Outside => continue,
+            Presence::Unproven(reason) => {
+                swept.unproven += 1;
+                first_unproven.get_or_insert(reason);
+                continue;
+            }
+            // #8922: on disk but excluded by the current policy is a removal
+            // too. #14284: `admits` also answers `Excluded` for a path that is
+            // gone, so the file must still be there after it.
+            Presence::OnDisk => {
+                let out = tracked.contains(file)
+                    && policy.is_some_and(|h| admits(h, &abs) == Admission::Excluded)
+                    && for_key(roots, file).1 == Presence::OnDisk;
+                if !out {
+                    continue;
+                }
+                true
+            }
+        };
+        if !raised && !tracked.contains(file) {
+            raise_generation(index_id, indexer).await;
+            raised = true;
         }
         let Some((removed, committed)) =
-            drop_file(index_id, indexer, &tracked.display().to_string()).await
+            drop_file(index_id, indexer, &file.display().to_string()).await
         else {
             swept.failed += 1;
             continue;
         };
         swept.committed |= committed;
-        indexed_files.take(&tracked).await;
+        indexed_files.take(file).await;
         if excluded {
             // #8922: counted only when chunks actually left.
             if removed > 0 {
@@ -671,6 +736,9 @@ async fn sweep_deleted(
         } else {
             swept.deleted += 1;
         }
+    }
+    if let Some(reason) = first_unproven {
+        tracing::warn!(index_id = %index_id, files = swept.unproven, %reason, "rescan: files not on disk are kept, because nothing proves them deleted; will retry (#14284)");
     }
     swept
 }

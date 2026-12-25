@@ -292,7 +292,8 @@ async fn an_absent_root_removes_nothing_and_is_retried() {
 }
 
 /// Why: an unmount can leave an empty directory at the mount point, which
-/// looks like a root whose every file was deleted. Red before the fix.
+/// looks like a root whose every file was deleted. The daemon's own
+/// `.trusty-search` folder there changes nothing. Red before the fix.
 /// Test: this test.
 #[tokio::test]
 #[serial_test::parallel]
@@ -303,13 +304,44 @@ async fn an_empty_mount_point_removes_nothing_and_is_retried() {
             fx.restart().await;
         }
         std::fs::rename(&fx.root, fx.root.with_file_name("unmounted")).expect("unmount");
-        std::fs::create_dir(&fx.root).expect("bare mount point");
+        std::fs::create_dir_all(fx.root.join(".trusty-search")).expect("bare mount point");
         assert_keeps_all_and_retries(&fx, &format!("empty root, tracked={tracked}")).await;
         if !tracked {
             remove_live(&fx, &fx.root.join("a.rs")).await;
             assert!(!fx.durable_text("a.rs").is_empty(), "the live delete too");
         }
     }
+}
+
+/// Why: a live delete event whose root is gone is an unmount, not a deletion.
+/// What: tracked files, the production `Removed` step for both, one rescan
+/// armed for them. Added with the fix: it calls the new step.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_live_delete_of_an_unproven_file_defers_to_a_rescan() {
+    let fx = two_files().await;
+    std::fs::rename(&fx.root, fx.root.with_file_name("unmounted")).expect("unmount");
+    let before = stored(&fx);
+    // The armed timer then fires as soon as the test waits for it.
+    tokio::time::pause();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<WatchEvent>();
+    let gate = RescanGate::new(tx);
+    let watched = WatchedRoot::from_pair(&fx.root, &fx.root);
+    for file in ["a.rs", "b.rs"] {
+        crate::service::index_admission::apply_removed(
+            &fx.id,
+            &fx.root.join(file),
+            &watched,
+            &fx.indexer,
+            &fx.tracker,
+            &gate,
+        )
+        .await;
+    }
+    assert_eq!(stored(&fx), before, "an unproven delete removed rows");
+    assert_eq!(rx.recv().await, Some(WatchEvent::Rescan));
+    assert!(rx.try_recv().is_err(), "one rescan covers both");
 }
 
 /// Why: a folder the daemon may not read says nothing about its files. Mode

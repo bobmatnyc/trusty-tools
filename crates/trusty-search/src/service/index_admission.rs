@@ -1,5 +1,6 @@
 //! Shared initial-walk and live-event admission (#7379).
 use crate::core::registry::IndexHandle;
+use crate::service::deletion_proof::{for_event, Presence};
 use crate::service::walker::{self, walk_source_files_with_options, WalkOptions};
 use crate::service::watch_rescan::RescanGate;
 use std::path::{Path, PathBuf};
@@ -589,6 +590,12 @@ pub(crate) async fn apply_modified(
             }
         }
         Admission::Excluded => {
+            // #14284: `admits` answers `Excluded` for a missing path too, and
+            // an unmounted root's files are missing.
+            if let Presence::Unproven(reason) = for_event(watched, path) {
+                defer_to_rescan(index_id, path, &reason, rescan);
+                return;
+            }
             crate::service::watch_loop::handle_removed_in_root(
                 path,
                 index_id,
@@ -610,6 +617,38 @@ pub(crate) async fn apply_modified(
         }
     }
 }
+
+/// Apply a live delete, once the filesystem proves it (#14284).
+///
+/// Why: the watcher reports a path as removed on any failed stat, so an
+/// unmount or a refused folder arrives here looking like a deletion.
+/// What: a proven deletion is removed and an unproven one defers to a rescan.
+/// A path that is back on disk is skipped: its write sends its own event.
+/// Test: `a_live_delete_of_an_unproven_file_defers_to_a_rescan`.
+pub(crate) async fn apply_removed(
+    index_id: &crate::core::registry::IndexId,
+    path: &Path,
+    watched: &crate::service::watch_roots::WatchedRoot,
+    indexer: &std::sync::Arc<tokio::sync::RwLock<crate::core::CodeIndexer>>,
+    indexed_files: &crate::service::IndexedFiles,
+    rescan: &RescanGate,
+) {
+    match for_event(watched, path) {
+        Presence::Deleted => {
+            crate::service::watch_loop::handle_removed_in_root(
+                path,
+                index_id,
+                watched,
+                indexer,
+                indexed_files,
+            )
+            .await;
+        }
+        Presence::Unproven(reason) => defer_to_rescan(index_id, path, &reason, Some(rescan)),
+        Presence::OnDisk | Presence::Outside => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

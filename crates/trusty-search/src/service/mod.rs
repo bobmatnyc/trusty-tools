@@ -105,6 +105,8 @@ pub mod watch_loop;
 pub(crate) mod watch_budget;
 #[cfg(test)]
 mod watch_budget_tests;
+// #14284: whether a stored file is proven deleted, for the rescan and the watcher.
+pub(crate) mod deletion_proof;
 pub mod watch_rescan;
 // #7434: per-root watch identity and state for a multi-root index.
 pub mod watch_roots;
