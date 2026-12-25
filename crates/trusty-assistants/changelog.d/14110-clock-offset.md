@@ -1,0 +1,2 @@
+Fixed
+- A message that asks only for a time some minutes or hours before or after a clock time ("30 minutes before 00:10", "What is 23:50 plus 30 minutes?") is calculated in code and names the day: the same, the previous or the next day. The answer says that it counts clock time only, without a daylight saving change. A message with a date, a zone, two times, no am/pm where the day depends on it, any other request, or a bare reply to the assistant's own question goes to the model as before (#14110).

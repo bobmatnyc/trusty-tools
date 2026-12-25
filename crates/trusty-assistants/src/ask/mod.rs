@@ -744,9 +744,9 @@ impl AskEngine {
         let registry = tool_fence::fenced(live_state::logged_into(tools.registry, calls.clone()));
         // #14330: outermost, so a withheld write is no call of the turn.
         let registry = attachments_writes::withheld(registry, &self.home, attached);
-        // See #12453: `/code` and `/code-status` answer without the model.
+        // See #12453: `/code`, `/code-status` and (#14110) a clock offset need no model.
         if let Some(done) =
-            code_command::turn(self, question, &registry, &calls, slack_offered).await
+            code_command::turn(self, question, window, &registry, &calls, slack_offered).await
         {
             return Ok(done);
         }
