@@ -1,13 +1,16 @@
 """Exercise signed speech and deterministic provider transitions without a credential."""
 import base64
+import contextlib
 from contextlib import closing
 import io
 import itertools
 import json
+import re
 import socket
 import sqlite3
 import threading
 import time
+import unicodedata
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -69,6 +72,252 @@ class Passages(unittest.TestCase):
         ws.recv.side_effect = map(json.dumps, events)
         with self.assertRaisesRegex(ValueError, "did not match"):
             next(marin_speech.render(ws, "Hello."))
+
+
+def main_words(text):
+    """A copy of the rule before #14217: the reference for what was already accepted."""
+    return re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", text).casefold().replace("’", "").replace("'", ""))
+
+
+# Each number's value, digit form and spoken forms, written out by hand.
+NUMBERS = [
+    (("n", 0), "0", "zero"), (("n", 1), "1", "one"), (("n", 3), "3", "three"), (("n", 5), "5", "five"),
+    (("n", 10), "10", "ten"), (("n", 15), "15", "fifteen"), (("n", 20), "20", "twenty"),
+    (("n", 25), "25", "twenty-five", "twenty five"), (("n", 30), "30", "thirty"), (("n", 50), "50", "fifty"),
+    (("n", 100), "100", "one hundred"), (("n", 105), "105", "one hundred five", "one hundred and five"),
+    (("n", 1005), "1005", "one thousand five", "one thousand and five"), (("n", 1030), "1030"),
+    (("n", 1995), "1995", "nineteen ninety-five", "one thousand nine hundred and ninety-five"),
+    (("n", 2025), "2025", "twenty twenty-five", "twenty twenty five", "two thousand twenty-five"), (("n", 2030), "2030", "twenty thirty"),
+    (("n", 0.5), "0.5", "zero point five"), (("n", 1.5), "1.5", "one point five"),
+    (("n", 5.5), "5.5", "five point five"), (("%", 5), "5%", "five percent"), (("%", 15), "15%", "fifteen percent"),
+    (("%", 5.5), "5.5%", "five point five percent"), (("$", 5), "$5", "five dollars"),
+    (("$", 50), "$50", "fifty dollars"), (("$", 105), "$105", "one hundred five dollars",
+     "one hundred and five dollars"),
+    (("$", 0.5), "$0.50", "fifty cents"),
+    (("$", 5.5), "$5.50", "five dollars and fifty cents", "five dollars & fifty cents",
+     "five dollars fifty cents"),
+    (("€", 5), "€5", "EUR 5", "five euros"), (("th", 5), "5th", "fifth"), (("th", 25), "25th", "twenty-fifth", "twenty fifth"),
+    (("t", 630), "10:30", "ten thirty"), (("t", 330), "5:30", "five thirty"), (("t", 305), "5:05", "five oh five"),
+    (("n", -5), "-5", "minus five"), (("n", 1 / 2), "1/2", "one half"), (("n", 1 + 1 / 2), "1 1/2", "1½"),
+]
+JOINTS = (" ", ", ", "-", " and ", " cups and ")
+# "¢" is cents as such. "50 cents" is also "$0.50", but never a euro amount or 100 cents and more.
+CENTS = [
+    (("¢", 1), "1 cent", "one cent"), (("¢", 50), "50 cents", "fifty cents"),
+    (("¢", 99), "99 cents", "ninety-nine cents"), (("¢", 100), "100 cents", "one hundred cents"),
+    (("¢", 150), "150 cents", "one hundred fifty cents", "one hundred and fifty cents"),
+    (("¢", 1200), "1200 cents", "twelve hundred cents", "one thousand two hundred cents"),
+    (("$", 0.01), "$0.01", "1 cent", "one cent"), (("$", 0.5), "$0.50", "50 cents", "fifty cents"),
+    (("$", 0.99), "$0.99", "99 cents", "ninety-nine cents"),
+    (("€", 0.01), "€0.01"), (("€", 0.5), "€0.50"), (("€", 0.99), "€0.99"),
+    (("$", 0), "$0", "zero dollars"), (("€", 0), "€0", "zero euros"), (("n", 100), "100", "one hundred"),
+    (("$", 1), "$1", "one dollar"), (("€", 1), "€1", "one euro"),
+    (("$", 1.5), "$1.50", "one dollar and fifty cents", "one dollar and 50 cents",
+     "one dollar 50 cents", "one dollar fifty cents"),
+    (("€", 1.5), "€1.50", "one euro and fifty cents", "one euro and 50 cents",
+     "one euro fifty cents", "one euro 50 cents"),
+    (("$", 1.01), "$1.01", "one dollar and one cent", "one dollar and 1 cent",
+     "one dollar one cent", "one dollar 1 cent"),
+    (("€", 1.01), "€1.01", "one euro and one cent", "one euro and 1 cent",
+     "one euro one cent", "one euro 1 cent"),
+    (("$", 1.99), "$1.99", "one dollar and ninety-nine cents", "one dollar and 99 cents",
+     "one dollar ninety-nine cents", "one dollar 99 cents"),
+    (("€", 1.99), "€1.99", "one euro and ninety-nine cents", "one euro and 99 cents",
+     "one euro ninety-nine cents", "one euro 99 cents"),
+    (("$", 12), "$12", "twelve dollars"), (("€", 12), "€12", "twelve euros"),
+]
+
+
+def generated_texts():
+    """Map each text of 1 to 3 numbers to every list of values it can mean."""
+    texts = {}
+    forms = [(number[0], form) for number in NUMBERS for form in number[1:]]
+    few = [(value, form) for value, form in forms if form in (
+        "1", "one", "5", "five", "0.5", "1.5", "one point five", "100", "one hundred", "105", "one hundred and five",
+        "$5", "five dollars", "$0.50", "fifty cents", "$5.50", "five dollars and fifty cents")]
+    cents = [(number[0], form) for number in CENTS for form in number[1:]]
+    for value, form in forms + cents:
+        texts.setdefault(form, set()).add((value,))
+        texts.setdefault("an octave is " + form, set()).add((value,))
+    for size, items, joints in ((2, forms, JOINTS), (3, few, (", ", " and ")), (2, cents, (" ", " and "))):
+        for parts in itertools.product(items, repeat=size):
+            if any(value[0] == "€" for value, _ in parts) and any(
+                    value[0] == "$" and value[1] < 1 and "cent" in form for value, form in parts):
+                continue  # beside a euro amount, "50 cents" is not "$0.50"
+            for joint in joints:
+                texts.setdefault(joint.join(form for _, form in parts), set()).add(tuple(value for value, _ in parts))
+    return texts
+
+
+def new_accepts(texts):
+    """Every ordered pair that `same_speech` accepts and the old rule refuses.
+
+    A new accept needs an equal simple form, so grouping by that form covers all pairs. A fixed
+    sample is also compared pair by pair, without the grouping.
+    """
+    singles = [form for number in NUMBERS + CENTS for form in number[1:]]
+    groups = {None: singles + sorted(texts)[::500]}
+    for text in texts:
+        with contextlib.suppress(Exception):
+            groups.setdefault(repr(marin_speech.simple_form(text)), []).append(text)
+    pairs = {pair for group in groups.values() for pair in itertools.permutations(group, 2)}
+    return sorted(pair for pair in pairs if main_words(pair[0]) != main_words(pair[1])
+                  and marin_speech.same_speech(*pair))
+
+
+class SpokenNumbers(unittest.TestCase):
+    """The simple comparison: the usual spoken numbers and nothing that changes a value (#14217)."""
+
+    ACCEPTED = """
+        It costs $5. | it costs five dollars
+        $1 now | one dollar now
+        $5.50 | five dollars and fifty cents
+        $5.50 | five dollars fifty cents
+        $0.50 | fifty cents
+        €5 | five euros
+        EUR 20 each | twenty euros each
+        15% off | fifteen percent off
+        2.5% | two point five per cent
+        9999 | nine thousand nine hundred ninety-nine
+        105 people | one hundred and five people
+        In 1995, yes | in nineteen ninety-five yes
+        1995 | one thousand nine hundred ninety five
+        2005 | two thousand and five
+        2026 | twenty twenty-six
+        1905 | nineteen oh five
+        3.14 | three point one four
+        the 21st day | the twenty-first day
+        at 5:30 pm | at five thirty p.m.
+        5:30pm | five thirty pm
+        9:00 am | nine a.m.
+        9:00 | nine o'clock
+        9:05 | nine oh five
+        salt & pepper | salt and pepper
+        2 + 3 | two plus three
+        5 & 6 | five and six
+        a well-known 5 | a well known five
+    """
+    REFUSED = """
+        $5 | fifty dollars
+        15 | fifty
+        1 1/2 cups | one half cups
+        1 1/2 cups | 1/2 cups
+        1½ cups | one half cups
+        1, 0.5 | 1.5
+        1, 0.5 | one point five
+        $5, $0.50 | $5.50
+        $5, $0.50 | five dollars fifty cents
+        $5 and $0.50 | five dollars and fifty cents
+        20-30 people | 2030 people
+        20-30 | twenty thirty
+        20 5 | twenty five
+        5, 6 | five, six
+        May 5, 2026 | May five, twenty twenty-six
+        20, 5 and 3 | twenty five and three
+        100 $5 | one hundred five dollars
+        100 and 5 | one hundred and five
+        one hundred & five | 105
+        twenty, five | 25
+        10/12 | ten twelve
+        May 5, 2026 | May five twenty twenty six
+        May 20, 26 | may twenty twenty six
+        $5-10 | five to ten dollars
+        -5 | five
+        -5 | minus five
+        5² | fifty two
+        1030 | ten thirty
+        10:30 | 1030
+        10:30 | ten thirty five
+        $5 million | five million dollars
+        1 million, 5 | one million five
+        €1 is 100 cents | one euro is one dollar
+        an octave is 1200 cents | an octave is twelve dollars
+        50 cents | zero dollars and fifty cents
+        $0.50 | zero dollars and fifty cents
+        150 cents | $1.50
+        €0.50 | fifty cents
+        $0.50 | fifty euro cents
+        €1 is 50 cents | one euro is $0.50
+        €1 and 50 cents | one euro and $0.50
+        1,250 | one thousand two hundred fifty
+        5.0 | five
+        5' | five
+        (5) | five
+        $5 | five euros
+        5% | five
+        21st | twenty one
+        $5.5 | five dollars fifty cents
+        007 | seven
+        C++ 5 | c plus plus five
+        5 + -3 | five plus three
+        14:00 | fourteen
+        $5 bill | five dollar bill
+        $5 | $50
+        $450 - 3 nights | $450 three nights
+        5 0.5% | 5.5%
+        2, 0.25 and 3 | 2.25 and 3
+        2 1/2 cups | 212 cups
+        1,000, 5 | 1005
+        .5 | five
+    """
+    # The old rule accepts these, whatever the simple rule says.
+    KEPT = """
+        Hello, world. | hello world
+        $450 - 3 nights | $450, 3 nights
+        $10 - 5 users | $10, 5 users
+        20-30 people | 20 30 people
+        1 1/2 cups | 1 1 2 cups
+        3/4 | 3-4
+        million & 5 | million 5
+    """
+
+    @staticmethod
+    def cases(table):
+        """Every row of `table` in both directions."""
+        rows = [tuple(row.strip().split(" | ")) for row in table.strip().splitlines()]
+        return rows + [(spoken, text) for text, spoken in rows]
+
+    def test_listed_cases(self):
+        for pair in self.cases(self.ACCEPTED):
+            with self.subTest(pair=pair):
+                self.assertNotEqual(*map(main_words, pair))
+                self.assertTrue(marin_speech.same_speech(*pair))
+
+    def test_other_values_and_unlisted_forms_are_refused(self):
+        for pair in self.cases(self.REFUSED):
+            with self.subTest(pair=pair):
+                self.assertFalse(marin_speech.same_speech(*pair))
+
+    def test_old_accepts_stay_accepted(self):
+        for pair in self.cases(self.KEPT):
+            with self.subTest(pair=pair):
+                self.assertEqual(*map(main_words, pair))
+                self.assertTrue(marin_speech.same_speech(*pair))
+
+    def test_new_accepts_have_equal_values(self):
+        texts = generated_texts()
+        accepted = new_accepts(texts)
+        self.assertGreater(len(accepted), 1000)
+        wrong = [pair for pair in accepted if not texts[pair[0]] & texts[pair[1]]]
+        self.assertEqual(wrong[:10], [])
+
+    def test_exception_is_not_equal(self):
+        with patch("marin_speech.simple_form", side_effect=RuntimeError):
+            self.assertFalse(marin_speech.same_speech("$5", "five dollars"))
+            self.assertTrue(marin_speech.same_speech("Hello.", "hello"))
+
+    def test_render_releases_only_matching_numbers(self):
+        def events(transcript):
+            return [{"type": "response.output_audio.delta", "delta": "AAA="},
+                    {"type": "response.done", "response": {"status": "completed", "output": [
+                        {"content": [{"type": "audio", "transcript": transcript}]}]}}]
+
+        ws = MagicMock()
+        ws.recv.side_effect = map(json.dumps, events("It costs five dollars."))
+        self.assertEqual(list(marin_speech.render(ws, "It costs $5.")), [{"audio": "AAA="}])
+        ws.recv.side_effect = map(json.dumps, events("It costs fifty dollars.") * 2)
+        with self.assertRaises(marin_speech.SpeechRefused):
+            list(marin_speech.render(ws, "It costs $5."))
 
 
 class PreparedVoiceTests(unittest.TestCase):

@@ -6,7 +6,7 @@ What: read-only snapshot merged from files the poller and the PMs already write;
 Sources (each reported in `sources` as ok | empty | missing):
   live      inbox/dashboard-live.json   per session state + idle_min
   feed      inbox/dashboard-feed.json   per session ctx_k, out_tokens_1h, agents_active
-  fleet     fleet_names                 session names when live and feed give none: every tmux server, plus inbox/poll-state.json when one cannot be read; session docs (#13273)
+  fleet     fleet_names                 live session names, beside those of live and feed (#14005): every tmux server, plus inbox/poll-state.json when one cannot be read; session docs (#13273)
   sessions  the `sessions` store docs   goal, summary
   items     the `items` store docs      open items with blocks_session -> state stop
   messages  inbox/pm-messages.jsonl     PM -> Architect  (dir "in"), last WINDOW_S
@@ -410,22 +410,36 @@ def doc_diff(doc_id_, now=None):
 # ---- session status: the four labels every surface shows (the owner 2026-10-25 12:02Z) ----
 
 
+class FleetNames(list):
+    """fleet_names' names. `alive`: those with a live session. `tmux`: every live session name, None when some tmux server could not be read (#14005)."""
+    alive, tmux = (), None
+
+
 def fleet_names(session_docs, tmux, poll_state, now=None):
     """Why: nothing on a current install writes dashboard-live.json or dashboard-feed.json, so shown_names needs another source (#13273).
-    What: (names, ok). names = fleet_status's managed sessions minus the Architect; with tmux unknown (None) or partial the `sessions` map of
+    What: (FleetNames, ok). names = fleet_status's managed sessions minus the Architect; with tmux unknown (None) or partial the `sessions` map of
     poll-state.json (the poller's watched panes) adds its names. ok is False when any tmux server could not be read.
     Test: tests/test_dashboard_worktrees.py"""
     polled = (poll_state or {}).get("sessions")
     ok = tmux is not None and not getattr(tmux, "partial", False)
     known = set(tmux or ()) | (set(polled) if not ok and isinstance(polled, dict) else set())
-    return sorted(n for n in fleet_status(session_docs, None, known, None, now)["sessions"] if n != ARCHITECT), ok
+    fleet = fleet_status(session_docs, None, known, None, now)["sessions"]
+    names = FleetNames(sorted(n for n in fleet if n != ARCHITECT))
+    names.alive, names.tmux = [n for n in names if fleet[n]["alive"]], known if ok else None
+    return names, ok
 
 
 def shown_names(live, feed, fallback=()):
     """Why: worktrees are collected only for the sessions build() serves (#12663).
     What: the names of the live file, else of the feed; when both give none, `fallback` (fleet_names), so the fleet still shows (#13273).
+    A file may be old or partial (#14005): the fleet's live sessions are added, and a name the file holds goes once every tmux server was
+    read, none has it and the fleet does not keep it (a session doc changed within GONE_KEEP_S).
     Test: tests/test_dashboard_worktrees.py"""
-    return sorted((live or {}).keys() | (set((feed or {}).get("sessions") or {}) if not live else set())) or sorted(fallback)
+    named = set(live or (feed or {}).get("sessions") or ())
+    if not named:
+        return sorted(fallback)
+    tmux = getattr(fallback, "tmux", None)
+    return sorted({n for n in named if tmux is None or n in tmux or n in fallback} | set(getattr(fallback, "alive", ())))
 
 
 def build(inbox, projects_dir, session_docs, item_docs, now=None, project_cwds=None, roots=None, goal_docs=None, user_state=None, tmux=None, worktrees=None,
@@ -454,8 +468,7 @@ def build(inbox, projects_dir, session_docs, item_docs, now=None, project_cwds=N
     sources["events"] = "ok" if cwds else "missing"
     fb, fb_ok = fleet_names(session_docs, tmux, read_json(os.path.join(inbox, "poll-state.json")), now)
     names = shown_names(live, feed, fb)
-    if not live and not fsess:   # #13273: the names came from fleet_names; an unreadable tmux server is reported, never an empty healthy fleet
-        sources["fleet"] = "ok" if fb_ok else "missing"
+    sources["fleet"] = "ok" if fb_ok else "missing"   # #13273, #14005: an unreadable tmux server is reported, never a healthy fleet that lacks its sessions
     placed = {s for ss in cwds.values() for s in ss}
     for d, ss in name_dirs(projects_dir, [n for n in names if n not in placed], cwds).items():   # no event for it: join by name
         cwds.setdefault(d, []).extend(ss)

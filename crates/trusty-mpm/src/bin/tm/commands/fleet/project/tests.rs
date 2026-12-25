@@ -777,6 +777,11 @@ fn fleet_init_seeds_the_watch_set_pointer_and_no_watch_list() {
         gitignore.lines().any(|l| l == "local/watch.json.lock"),
         "{gitignore}"
     );
+    // #14005: the poller's daily check writes it.
+    assert!(
+        gitignore.lines().any(|l| l == "local/il-check.json"),
+        "{gitignore}"
+    );
     // #11012: `init_with_seed` passes no watch source; `init_full` seeds.
     assert!(!watch::path(&dir).exists());
 }

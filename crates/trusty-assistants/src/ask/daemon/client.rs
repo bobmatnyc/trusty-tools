@@ -403,6 +403,8 @@ pub(super) fn thread_request_line(
         owner_channel: None,
         // #12945: `ta ask` reports no surface.
         client_surface: None,
+        // #14098: `ta ask` reads one reply line, so it asks for no step lines.
+        progress: None,
         reply_feedback: Vec::new(),
     };
     let mut line =

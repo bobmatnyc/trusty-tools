@@ -4,7 +4,7 @@ dashboard_harness.py, #10571; bodies moved verbatim).
 Why: dashboard_harness.py and dashboard_fleet.py both read transcripts and inbox files through the same bounded
 helpers; one module keeps them in one place and keeps both files under the 500-SLOC cap.
 What: WINDOW_S, ACTIVITY_S, IDLE_PARK_MIN, SLOW_TOKENS_1H, TEXT_MAX, TAIL_BYTES; _iso, one_line, tail_lines,
-tail_json and read_json; file_loc (moved here for #13273); encode_cwd and fold_worktree (moved here for #12663); CACHE_TTL_S and HarnessCache (moved here for #10698); ask_tmux, TmuxSessions and is_alive (#13273: every tmux server, found as fleet_poll_io.list_panes finds them). dashboard_harness.py re-exports the names it uses.
+tail_json and read_json; file_loc (moved here for #13273); encode_cwd and fold_worktree (moved here for #12663); CACHE_TTL_S and HarnessCache (moved here for #10698); is_agent_pane and tmux_sessions (#14005: which sessions are an agent's); ask_tmux, TmuxSessions and is_alive (#13273: every tmux server, found as fleet_poll_io.list_panes finds them). dashboard_harness.py re-exports the names it uses.
 Test: tests/test_dashboard_harness.py, tests/test_dashboard_concurrency.py, tests/test_dashboard_worktrees.py
 """
 import importlib.util
@@ -42,16 +42,22 @@ TMUX_GONE = ("no server running", "No such file or directory")   # tmux's stderr
 
 
 class TmuxSessions(set):
-    """Live tmux session names; `partial` is True when some server could not be read, so a missing name may still be live (#13273)."""
+    """Live tmux session names; `partial` is True when some server could not be read, so a missing name may still be live (#13273).
+    `created` maps a name to its session's creation time, 0 when tmux gave none (#14005)."""
     partial = False
+
+    def __init__(self, names=()):
+        super().__init__(names)
+        self.created = {}
 
 
 def ask_tmux(args, run):
     """Why: a PM may run on the default tmux server or on a `tm-ws-*` workspace server (#13273).
     What: one entry per server, the default first: its stdout, "" when the server is gone, None when it could not be read. The servers are
     those of fleet_poll_io.list_panes: TMUX_SOCKET pins one, else the default and every workspace server. They are asked at the same time
-    under one deadline of TMUX_TIMEOUT_S, so stuck servers do not add up. Read-only: callers pass list-* commands.
-    Test: tests/test_dashboard_worktrees.py::TestEveryTmuxServer"""
+    under one deadline of TMUX_TIMEOUT_S, so stuck servers do not add up. Read-only: callers pass list-* commands. `-u`: without a UTF-8
+    locale (a LaunchAgent has none) tmux prints `_` for every tab, so a caller that splits at tabs also counts a row without one as unread.
+    Test: tests/test_dashboard_worktrees.py::TestEveryTmuxServer, tests/test_tmux_without_locale.py"""
     deadline = time.monotonic() + TMUX_TIMEOUT_S
     pinned = os.environ.get("TMUX_SOCKET", "")
     unread, servers = [], [["-S", pinned]] if pinned else [[]]
@@ -63,7 +69,7 @@ def ask_tmux(args, run):
 
     def ask(where):
         try:
-            r = run(["tmux", *where, *args], capture_output=True, text=True, errors="replace", timeout=max(0.1, deadline - time.monotonic()))
+            r = run(["tmux", "-u", *where, *args], capture_output=True, text=True, errors="replace", timeout=max(0.1, deadline - time.monotonic()))
         except (OSError, subprocess.SubprocessError):
             return None
         if r.returncode != 0:
@@ -71,6 +77,40 @@ def ask_tmux(args, run):
         return r.stdout
     with ThreadPoolExecutor(len(servers)) as pool:
         return list(pool.map(ask, servers)) + [None] * len(unread)
+
+
+# #14005: the programs whose pane is an agent's: tm's own names and any `claude*` (as is_claude_command in the tm daemon), codex, tcode,
+# and a bare version number, the process name Claude Code's native build gives itself.
+AGENT_COMMAND = re.compile(r"claude|^(tm|trusty-mpm|tcode|codex)$|^\d+\.\d+\.\d+", re.I)
+
+
+def is_agent_pane(session, command):
+    """The rule for a live agent session (#14005): a tmux session is one when tm made it (its name starts with `tm-`), or when one of its
+    panes runs an agent program (AGENT_COMMAND) in the foreground. A pane at a plain shell, an editor or any other program is none.
+    Test: tests/test_dashboard_agent_sessions.py"""
+    return session.startswith("tm-") or bool(AGENT_COMMAND.search((command or "").strip()))
+
+
+def tmux_sessions(run=subprocess.run):
+    """TmuxSessions: the live agent sessions (is_agent_pane) of every tmux server (ask_tmux), `partial` when one could not be read, `created`
+    their creation times; None when no server could be read. A server that is gone counts as read and empty.
+    The panes are listed only when a name without `tm-` is there to decide."""
+    texts = ask_tmux(["list-sessions", "-F", "#{session_created} #{session_name}"], run)
+    if all(t is None for t in texts):
+        return None
+    created = {}
+    for line in "\n".join(t or "" for t in texts).splitlines():
+        at, name = re.match(r"(?:(\d{9,}) )?(.*)", line.strip()).groups()
+        if name:   # one name on two servers: the newer session's time
+            created[name] = max(created.get(name, 0), int(at or 0))
+    out = TmuxSessions(n for n in created if is_agent_pane(n, ""))
+    if len(out) < len(created):
+        panes = ask_tmux(["list-panes", "-a", "-F", "#{session_name}\t#{pane_current_command}"], run)
+        rows = [line.partition("\t") for t in panes for line in (t or "").splitlines()]
+        out.update(n for n, _, cmd in rows if n in created and is_agent_pane(n, cmd))
+        texts = texts + panes + [None for _, tab, _ in rows if not tab]
+    out.partial, out.created = None in texts, created
+    return out
 
 
 def is_alive(name, tmux, live):

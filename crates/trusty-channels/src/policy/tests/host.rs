@@ -279,6 +279,15 @@ channels:
     assert_eq!(slack.bot_ref(), Some("slack"));
     assert_eq!(slack.app_ref(), Some("slack-app"));
     assert_eq!(slack.kinds().len(), 1, "slack defaults to question only");
+    // #13316: `result` is opt-in at the ceiling, then allowed when listed.
+    assert!(!slack.kinds().contains(&MessageKind::Result));
+    let opted = host(
+        "channels:\n  version: 1\n  slack: { enabled: true, connection: { bot_ref: slack, app_ref: slack-app }, \
+         kinds: [question, result], projects: [/abs] }\n",
+    )
+    .expect("result listed on slack");
+    let slack = opted.channel(Channel::Slack).expect("slack");
+    assert!(slack.kinds().contains(&MessageKind::Result));
     let telegram = ceiling.channel(Channel::Telegram).expect("telegram");
     assert!(!telegram.enabled());
 
