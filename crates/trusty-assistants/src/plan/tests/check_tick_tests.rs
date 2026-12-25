@@ -490,6 +490,32 @@ async fn a_check_reads_its_own_account_only() {
     assert!(!posts[0].0.contains("for the other account"));
 }
 
+/// A renamed home keeps its check: the turn runs in the renamed home, also
+/// when another home has taken the old name.
+#[tokio::test]
+async fn a_renamed_home_keeps_the_result_of_its_check() {
+    let mut rig = Rig::new();
+    let check = rig.check(0, "work").await;
+    rig.receive("work", "m1", "2027-01-01T00:05:00Z", "Lunch?");
+    let root = rig._root.path().to_path_buf();
+    std::fs::rename(root.join("demo-a"), root.join("demo-c")).expect("rename");
+    std::fs::create_dir_all(root.join("demo-a")).expect("a new home");
+    std::fs::write(root.join("demo-a/instructions.md"), "You help.\n").expect("md");
+    rig.homes = homes_under(&root).expect("homes");
+    let ids: Vec<&str> = rig.homes.iter().map(|h| h.id().as_str()).collect();
+    assert_eq!(ids, ["demo-a", "demo-b", "demo-c"]);
+
+    let report = rig.tick(SLOT1).await;
+    assert_eq!(report.runs.len(), 1);
+    let threads = |home: usize| rig.homes[home].stores_dir().join("threads");
+    assert!(!threads(0).exists(), "the result went to another home");
+    assert!(threads(2).exists(), "the owner of the check got no result");
+    assert_eq!(report.runs[0].assistant, "demo-c");
+    assert_eq!(report.runs[0].state, RunState::Done);
+    let state = rig.state(2, &check.id).await;
+    assert_eq!(state.last_result, Some(CheckResult::Reported));
+}
+
 /// Criterion 6: an account taken off the home's list after the save is
 /// refused before any mail call, with a recorded reason.
 #[tokio::test]
