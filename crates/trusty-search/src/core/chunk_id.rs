@@ -343,14 +343,20 @@ pub fn is_valid_suffix_of(file: &str, suffix: &str, shapes: ChunkIdShapes) -> bo
 ///
 /// Why (#3401): the batch-remove sweep deletes what this accepts, so an id that
 /// a longer path such as `a.md::Docstring::b.md` could own is refused.
-/// What: the chunk type must be the one that chunker writes, and the name must
-/// not itself read as `{path with an extension}::{chunk type}::{name}`.
+/// What: the chunk type must be the one that chunker writes, the suffix must
+/// carry no `::dup::` / `::sub::` tail (no document named id has one, but an
+/// unnamed chunk `a.md::Docstring::b.json:1:1::dup::1` does), and the name must
+/// not itself read as `{path with a dot}::{chunk type}::{name}`.
 /// Test: `lookalike_paths_and_outdated_ids_stay_rejected_after_m005`,
 /// `batch_remove_sweeps_orphaned_document_vectors_and_spares_near_misses`.
 fn is_document_named_suffix(file: &str, suffix: &str) -> bool {
     let Some(chunk_type) = document_chunk_type(file) else {
         return false;
     };
+    let (_, dup, sub) = split_tails(suffix);
+    if dup.is_some() || sub.is_some() {
+        return false;
+    }
     let Some((name, start)) = suffix
         .strip_prefix("::")
         .and_then(|s| s.strip_prefix(chunk_type.as_str()))
@@ -373,11 +379,15 @@ fn document_chunk_type(file: &str) -> Option<ChunkType> {
     }
 }
 
-/// `true` when `name` holds `{path with an extension}::{chunk type}::…`, so the
-/// id may belong to a file whose path runs on into `name` (#14263).
+/// `true` when `name` holds `{path}::{chunk type}::…` with a `.` in the path's
+/// last segment, so the id may belong to a file whose path runs on into `name`
+/// (#14263). Not `Path::extension`, which finds none in `.md`.
 fn names_a_longer_path(name: &str) -> bool {
     name.match_indices("::").any(|(at, sep)| {
-        Path::new(&name[..at]).extension().is_some()
+        name[..at]
+            .rsplit('/')
+            .next()
+            .is_some_and(|segment| segment.contains('.'))
             && name[at + sep.len()..]
                 .split_once("::")
                 .is_some_and(|(label, _)| is_chunk_type_label(label))
