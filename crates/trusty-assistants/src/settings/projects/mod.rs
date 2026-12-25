@@ -203,6 +203,19 @@ pub fn set_at(
     action: Action,
     revision: Option<&str>,
 ) -> Result<Value, SettingsError> {
+    set_with_clock(path, assistants_root, action, revision, Utc::now)
+}
+
+// #14120: the seam that lets a test hold the clock still.
+/// [`set_at`], reading the time from `clock` once, under the file lock.
+/// Test: `tests::hide_then_show_at_one_instant_never_repeats_a_revision`.
+fn set_with_clock(
+    path: &Path,
+    assistants_root: &Path,
+    action: Action,
+    revision: Option<&str>,
+    clock: impl FnOnce() -> DateTime<Utc>,
+) -> Result<Value, SettingsError> {
     if matches!(action, Action::Update { .. }) && revision.is_none() {
         return Err(SettingsError::Invalid(format!(
             "`{}` needs the `revision` the list was read at",
@@ -228,7 +241,7 @@ pub fn set_at(
             None => OwnerFile::default(),
             Some(_) => parse(raw)?,
         };
-        let id = action.apply(&mut file, Utc::now())?;
+        let id = action.apply(&mut file, clock())?;
         let text = serde_json::to_string_pretty(&file).map_err(|e| {
             SettingsError::Failed(format!("the owner project list cannot be written: {e}"))
         })? + "\n";
