@@ -86,7 +86,7 @@ fn the_savings_sign_links_to_the_savings_view_of_the_recorded_console() {
         "basis": "fixture", "model_source": "statusline",
     });
     write_file(
-        &home.path().join(".trusty-mpm/usage/savings.jsonl"),
+        &home.path().join(".trusty-mpm/usage/savings.jsonl"), // path-literal: allow (fixture: the ledger in the scratch home)
         &format!("{row}\n"),
     );
 
