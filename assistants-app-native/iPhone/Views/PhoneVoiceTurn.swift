@@ -143,12 +143,16 @@ struct PhoneHeard {
     }
 
     /// True when this text begins with all words of `old`. In an `old` of three words or more,
-    /// one of them may have a new spelling, such as "to" and "two".
+    /// one of them may have a new spelling, such as "to" and "two". After two equal words,
+    /// digits in place of a word also count, whatever follows them.
     func extends(_ old: PhoneHeard) -> Bool {
         let before = old.words, after = words
         guard after.count >= before.count else { return false }
         let changed = zip(before, after).filter { $0 != $1 }
-        guard let (was, now) = changed.first else { return true }
+        guard let index = before.indices.first(where: { before[$0] != after[$0] }) else { return true }
+        let was = before[index], now = after[index]
+        // Words such as "twenty" may turn into digits once more words follow.
+        if index >= 2, now.contains(where: \.isNumber), !was.contains(where: \.isNumber) { return true }
         // `difference` counts the letters that must go or come.
         return changed.count == 1 && before.count >= 3
             && Double(Array(now).difference(from: Array(was)).count) <= 0.4 * Double(was.count + now.count)

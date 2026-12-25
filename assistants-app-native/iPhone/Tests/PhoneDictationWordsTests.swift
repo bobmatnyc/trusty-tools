@@ -232,4 +232,40 @@ import XCTest
             voice.stop()
         }
     }
+
+    func testANumberInDigitsAfterAPauseReplacesItsWords() {
+        for (old, new) in [("set a timer for twenty", "set a timer for 20 minutes"),
+                           ("remind me at five", "remind me at 5 PM to call"),
+                           ("meet at five thirty", "meet at 5:30 tomorrow"),
+                           // The price: a new phrase with the same two first words and then digits.
+                           ("call the bank", "call the 24 hour line")] {
+            XCTAssertEqual(shown(old, pause: 1, new), new)
+            let voice = PhoneVoice()
+            var sent: [String] = []
+            voice.onUtterance = { sent.append($0) }
+            voice.simulateRecognition([old], mode: .awake)
+            voice.simulateSilence(seconds: 1)
+            voice.simulateRecognition([new], mode: .awake)
+            voice.simulateSilence(seconds: 1.4)
+            voice.simulateLastResult(new)
+            XCTAssertEqual(sent, [new], "conversation")
+            voice.stop()
+        }
+    }
+
+    func testAFinalResultThatHoldsBothPiecesRespelledDoesNotDoubleThem() {
+        for (first, second, last) in [
+            ("meet at five thirty", garage, "Meet at 5:30. Call the garage tomorrow."),
+            (table, "wreck a nice beach", "Book a table for two. Recognise speech.")
+        ] {
+            let voice = PhoneVoice()
+            voice.simulateRecognition([first], mode: .dictation)
+            voice.simulateSilence(seconds: 1)
+            voice.simulateRecognition([second], mode: .dictation)
+            voice.simulateSilence(seconds: 1)
+            voice.simulateLastResult(last)
+            XCTAssertEqual(voice.partial, last)
+            voice.stop()
+        }
+    }
 }
