@@ -279,10 +279,12 @@ impl DirProbes for OsProbes {
 }
 
 /// What the caller answered when asked to confirm (#10992).
+///
+/// Why: owner ruling Db4, "Always type the name". What: typed text is the only
+/// answer, so a caller cannot express a skip.
+/// Test: `acquire_refuses_a_mismatched_typed_name`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Confirmation {
-    /// `--yes`.
-    Yes,
     /// The text typed at the prompt.
     Typed(String),
 }
@@ -583,7 +585,7 @@ impl DirDeleteCapability {
     /// Acquire the capability for `plan`, or say why not.
     ///
     /// What, each step failing closed: the typed name must equal
-    /// `plan.confirm_name` (`--yes` skips it); `auth` must answer `Granted`;
+    /// `plan.confirm_name`, always; `auth` must answer `Granted`;
     /// the directory must still be contained; a test process may only remove
     /// inside the temp dir; the session guards run against `input.recheck`'s
     /// fresh list (#11238), refusing when it cannot be read or does not hold
@@ -600,9 +602,9 @@ impl DirDeleteCapability {
         auth: &dyn Authenticator,
         probes: &dyn DirProbes,
     ) -> Result<Self, DirDeleteError> {
-        if let Confirmation::Typed(typed) = confirm
-            && typed.trim() != plan.confirm_name
-        {
+        // #10992: every answer is a typed name, and every one is compared.
+        let Confirmation::Typed(typed) = confirm;
+        if typed.trim() != plan.confirm_name {
             return Err(DirDeleteError::NotConfirmed {
                 expected: plan.confirm_name.clone(),
                 typed: typed.trim().to_string(),
