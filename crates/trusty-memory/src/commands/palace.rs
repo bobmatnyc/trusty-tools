@@ -152,7 +152,8 @@ pub enum PalaceAction {
     /// directory. With jq:
     /// `jq -r '.entries[] | select(.status=="moved") | [.trash_path, .original_path] | @tsv' manifest.json | while IFS=$'\t' read -r t o; do mv -n "$t" "$o"; done`.
     /// In a manifest that holds drawers, `trash_path` is the drawer's JSON
-    /// export, and a `failed` entry's `detail` says whether it was removed;
+    /// export, if one was written. A `failed` entry's `detail` says what is
+    /// known of the drawer: removed, still there, or unknown. To restore it,
     /// re-add its `content` with `trusty-memory note --palace <palace>`, which
     /// gives it a new id.
     Reclaim {

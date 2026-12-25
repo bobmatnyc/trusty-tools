@@ -55,8 +55,8 @@ pub enum EntryStatus {
     /// Left in place: changed, held by the live daemon, or its parent stayed.
     Skipped,
     /// Not completed after an error. A file or directory is left in place.
-    /// #14285: a drawer can be gone; `detail` says what is known, and its
-    /// export at `trash_path` is kept.
+    /// #14285: a drawer can be gone; `detail` says what is known. If its export
+    /// was written, it is at `trash_path`; `detail` then names it.
     Failed,
 }
 
