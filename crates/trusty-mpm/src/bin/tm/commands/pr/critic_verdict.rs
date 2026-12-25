@@ -282,13 +282,9 @@ fn loose_block(line: &str) -> Option<(Verdict, Option<String>)> {
 /// Test: `pr_10724_an_untrusted_approve_does_not_clear_a_head_block`,
 /// `pr_10724_an_untrusted_block_is_ignored_and_an_unknown_one_holds`.
 fn admits(verdict: Verdict, association: &str) -> bool {
-    is_trusted(association) || (verdict == Verdict::Block && association.trim().is_empty())
-}
-
-/// Is `association` a [`TRUSTED`] role?
-pub(crate) fn is_trusted(association: &str) -> bool {
     let role = association.trim();
     TRUSTED.iter().any(|t| role.eq_ignore_ascii_case(t))
+        || (verdict == Verdict::Block && role.is_empty())
 }
 
 /// The sha after `pinned to ` in `tail`, lowercased, when it is 7-40 hex.

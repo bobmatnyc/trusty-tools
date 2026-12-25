@@ -5,7 +5,8 @@
 //! reason and wrong for a batch list.
 //! What: [`read`] takes one `gh pr view`, requires every field, and compares
 //! the entry counts and head with a second read, so a truncated list or a push
-//! between the two is an error. [`judge`] turns the facts into the exclusions
+//! between the two is an error. The checks are asked for by commit sha
+//! ([`read_checks`]), so they cannot belong to another commit. [`judge`] turns the facts into the exclusions
 //! that depend on this PR alone.
 //! Test: `facts_*` and `reason_*` in `tests.rs`.
 
@@ -24,12 +25,19 @@ use super::select::{Candidate, Exclusion, Reason};
 
 /// Every field [`read`] requests, and requires in the answer.
 const FIELDS: &str = "number,state,headRefOid,baseRefName,labels,reviewDecision,mergeCommit,\
-                      statusCheckRollup,comments,reviews";
+                      comments,reviews";
 
-/// The completeness read: list sizes, and the commit the checks belong to.
+/// The completeness read: the list sizes and the head they belong to.
 const COUNTS: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,\
 name:$name){pullRequest(number:$number){headRefOid labels{totalCount} comments{totalCount} \
-reviews{totalCount} commits(last:1){nodes{commit{oid statusCheckRollup{contexts{totalCount}}}}}}}}";
+reviews{totalCount}}}}";
+
+/// One page of the checks of one commit, in the shape `gh pr view` gives them.
+const CHECKS: &str = "query($owner:String!,$name:String!,$oid:GitObjectID!,$after:String){\
+repository(owner:$owner,name:$name){object(oid:$oid){... on Commit{oid statusCheckRollup{\
+contexts(first:100,after:$after){totalCount pageInfo{hasNextPage endCursor} nodes{__typename \
+... on CheckRun{name status conclusion startedAt completedAt} \
+... on StatusContext{context state startedAt:createdAt}}}}}}}}";
 
 #[derive(Debug, Deserialize)]
 struct Label {
@@ -53,7 +61,6 @@ struct View {
     review_decision: Option<String>,
     merge_commit: Option<Oid>,
     // `gh` renders an empty list as `null` for some of these; the counts decide.
-    status_check_rollup: Option<Vec<Value>>,
     comments: Option<Vec<Value>>,
     reviews: Option<Vec<Value>>,
 }
@@ -68,7 +75,7 @@ pub(super) struct Facts {
     changes_requested: bool,
     /// The landing commit, when the PR is merged.
     pub(super) merge_commit: Option<String>,
-    /// The runs on `live_head`; empty when GitHub reports another commit's.
+    /// The runs on `live_head`; empty when it has none.
     rollup: Vec<RollupEntry>,
     critic: VerdictView,
 }
@@ -95,7 +102,7 @@ fn text<'a>(v: &'a Value, key: &str) -> anyhow::Result<&'a str> {
 ///
 /// Test: `facts_a_failed_read_is_an_error`, `facts_a_missing_field_is_an_error`,
 /// `facts_a_truncated_list_is_an_error`, `facts_a_head_that_moves_is_an_error`,
-/// `facts_checks_of_an_older_commit_count_as_absent`.
+/// `facts_checks_come_from_the_scanned_commit`.
 pub(super) fn read<R: GhRunner>(gh: &R, slug: &str, n: u64) -> anyhow::Result<Facts> {
     let num = n.to_string();
     let a = argv(&["pr", "view", &num, "--repo", slug, "--json", FIELDS]);
@@ -118,24 +125,7 @@ pub(super) fn read<R: GhRunner>(gh: &R, slug: &str, n: u64) -> anyhow::Result<Fa
     let (owner, name) = slug
         .split_once('/')
         .with_context(|| format!("`{slug}` is not <owner/repo>"))?;
-    let a = argv(&[
-        "api",
-        "graphql",
-        "-f",
-        &format!("query={COUNTS}"),
-        "-f",
-        &format!("owner={owner}"),
-        "-f",
-        &format!("name={name}"),
-        "-F",
-        &format!("number={n}"),
-    ]);
-    let counts: Value =
-        serde_json::from_str(&gh.run(&a)?.stdout_ok(&a)?).context("cannot parse the count read")?;
-    ensure!(
-        counts.get("errors").is_none(),
-        "the count read reports errors"
-    );
+    let counts = graphql(gh, COUNTS, owner, name, &["-F", &format!("number={n}")])?;
     let pr = counts
         .pointer("/data/repository/pullRequest")
         .context("the count read names no pull request")?;
@@ -143,17 +133,9 @@ pub(super) fn read<R: GhRunner>(gh: &R, slug: &str, n: u64) -> anyhow::Result<Fa
         text(pr, "headRefOid")? == view.head_ref_oid,
         "the head moved while it was read; run the command again"
     );
-    let rollup = view.status_check_rollup.unwrap_or_default();
+    let rollup = read_checks(gh, owner, name, &view.head_ref_oid)?;
     let comments = view.comments.unwrap_or_default();
     let mut reviews = view.reviews.unwrap_or_default();
-    let commit = pr
-        .pointer("/commits/nodes/0/commit")
-        .context("the count read names no head commit")?;
-    let checks = match commit.get("statusCheckRollup") {
-        Some(Value::Null) => 0,
-        Some(r) => count(r, "/contexts/totalCount")?,
-        None => bail!("the count read has no `statusCheckRollup`"),
-    };
     for (what, got, want) in [
         (
             "labels",
@@ -166,17 +148,12 @@ pub(super) fn read<R: GhRunner>(gh: &R, slug: &str, n: u64) -> anyhow::Result<Fa
             count(pr, "/comments/totalCount")?,
         ),
         ("reviews", reviews.len(), count(pr, "/reviews/totalCount")?),
-        ("checks", rollup.len(), checks),
     ] {
         ensure!(
             got == want,
             "read {got} of {want} {what}: the read is incomplete"
         );
     }
-    // #14240: the rollup belongs to the last commit GitHub has processed; a run
-    // on an older commit proves nothing about the head.
-    let on_head = text(commit, "oid")? == view.head_ref_oid;
-
     for c in &comments {
         ensure!(
             c.get("body").is_some_and(Value::is_string),
@@ -197,7 +174,106 @@ pub(super) fn read<R: GhRunner>(gh: &R, slug: &str, n: u64) -> anyhow::Result<Fa
         text(r, "submittedAt")?;
         text(r, "state")?;
     }
-    for c in &rollup {
+    let decision = view.review_decision.as_deref().unwrap_or_default();
+    ensure!(
+        matches!(
+            decision,
+            "" | "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED"
+        ),
+        "unknown reviewDecision `{decision}`"
+    );
+    Ok(Facts {
+        changes_requested: decision == "CHANGES_REQUESTED" || open_change_request(&reviews),
+        critic: serde_json::from_value(json!({
+            "headRefOid": view.head_ref_oid, "comments": comments, "reviews": reviews,
+        }))?,
+        rollup,
+        merge_commit: landing_commit(&view.state, view.merge_commit)?,
+        state: view.state,
+        live_head: view.head_ref_oid,
+        base: view.base_ref_name,
+        labels: view.labels.into_iter().map(|l| l.name).collect(),
+    })
+}
+
+/// Run one GraphQL query against `owner/name`, with `vars` as extra flags.
+fn graphql<R: GhRunner>(
+    gh: &R,
+    query: &str,
+    owner: &str,
+    name: &str,
+    vars: &[&str],
+) -> anyhow::Result<Value> {
+    let (query, owner, name) = (
+        format!("query={query}"),
+        format!("owner={owner}"),
+        format!("name={name}"),
+    );
+    let mut parts = vec!["api", "graphql", "-f", &query, "-f", &owner, "-f", &name];
+    parts.extend(vars);
+    let a = argv(&parts);
+    let v: Value = serde_json::from_str(&gh.run(&a)?.stdout_ok(&a)?)
+        .context("cannot parse a GraphQL answer")?;
+    ensure!(v.get("errors").is_none(), "a GraphQL answer reports errors");
+    Ok(v)
+}
+
+/// Every check on commit `oid`, asked for by that sha.
+///
+/// Why (#14240): `gh pr view` lists the checks of whichever commit is last at
+/// that moment and does not name it, so a push during the read could let an
+/// older commit's green checks count.
+/// What: pages through the commit's own rollup. Each page must name `oid`, and
+/// the entries must add up to GitHub's count.
+/// Test: `facts_checks_come_from_the_scanned_commit`,
+/// `facts_a_truncated_list_is_an_error`, `facts_reads_every_page_of_checks`.
+fn read_checks<R: GhRunner>(
+    gh: &R,
+    owner: &str,
+    name: &str,
+    oid: &str,
+) -> anyhow::Result<Vec<RollupEntry>> {
+    let mut found: Vec<Value> = Vec::new();
+    let mut after = String::new();
+    loop {
+        let sha = format!("oid={oid}");
+        let cursor = format!("after={after}");
+        let mut vars = vec!["-f", &sha];
+        if !after.is_empty() {
+            vars.extend(["-f", &cursor]);
+        }
+        let page = graphql(gh, CHECKS, owner, name, &vars)?;
+        let commit = page
+            .pointer("/data/repository/object")
+            .context("the checks read names no commit")?;
+        ensure!(
+            text(commit, "oid")? == oid,
+            "the checks read answered another commit than {oid}"
+        );
+        let contexts = match commit.get("statusCheckRollup") {
+            // A commit no check has registered on yet.
+            Some(Value::Null) if found.is_empty() => break,
+            Some(r) => r.get("contexts").context("the checks read is cut short")?,
+            None => bail!("the checks read has no `statusCheckRollup`"),
+        };
+        let nodes = contexts.get("nodes").and_then(Value::as_array);
+        let nodes = nodes.context("the checks read has no `nodes`")?;
+        found.extend(nodes.iter().cloned());
+        let more = contexts.pointer("/pageInfo/hasNextPage");
+        let more = more.and_then(Value::as_bool);
+        if more.context("the checks read has no `hasNextPage`")? {
+            ensure!(!nodes.is_empty(), "the checks read gave an empty page");
+            after = text(&contexts["pageInfo"], "endCursor")?.to_string();
+            continue;
+        }
+        let (got, want) = (found.len(), count(contexts, "/totalCount")?);
+        ensure!(
+            got == want,
+            "read {got} of {want} checks: the read is incomplete"
+        );
+        break;
+    }
+    for c in &found {
         // An unfinished run has an empty `conclusion`, so only its key is required.
         match text(c, "__typename")? {
             "CheckRun" => {
@@ -215,30 +291,7 @@ pub(super) fn read<R: GhRunner>(gh: &R, slug: &str, n: u64) -> anyhow::Result<Fa
             other => bail!("unknown check type `{other}`"),
         }
     }
-    let decision = view.review_decision.as_deref().unwrap_or_default();
-    ensure!(
-        matches!(
-            decision,
-            "" | "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED"
-        ),
-        "unknown reviewDecision `{decision}`"
-    );
-    Ok(Facts {
-        changes_requested: decision == "CHANGES_REQUESTED" || open_change_request(&reviews),
-        critic: serde_json::from_value(json!({
-            "headRefOid": view.head_ref_oid, "comments": comments, "reviews": reviews,
-        }))?,
-        rollup: if on_head {
-            serde_json::from_value(Value::Array(rollup))?
-        } else {
-            Vec::new()
-        },
-        merge_commit: landing_commit(&view.state, view.merge_commit)?,
-        state: view.state,
-        live_head: view.head_ref_oid,
-        base: view.base_ref_name,
-        labels: view.labels.into_iter().map(|l| l.name).collect(),
-    })
+    Ok(serde_json::from_value(Value::Array(found))?)
 }
 
 /// Parse a view, refusing one that lacks any requested key.
@@ -259,11 +312,13 @@ fn landing_commit(state: &str, commit: Option<Oid>) -> anyhow::Result<Option<Str
     Ok(Some(oid.context("a merged PR names no merge commit")?))
 }
 
-/// Whether a trusted reviewer's latest decision is CHANGES_REQUESTED.
+/// Whether any reviewer's latest decision is CHANGES_REQUESTED.
 ///
 /// Why: GitHub leaves `reviewDecision` empty on a base branch that requires no
-/// review, as here, so the reviews themselves decide too.
-/// Test: `reason_changes_requested`.
+/// review, as here, so the reviews themselves decide too. #14240: whatever the
+/// reviewer's role is; only a verdict needs a trusted author.
+/// Test: `reason_changes_requested`,
+/// `reason_changes_requested_by_any_reviewer`.
 fn open_change_request(reviews: &[Value]) -> bool {
     let get = |r: &Value, p: &str| {
         let s = r.pointer(p).and_then(Value::as_str);
@@ -275,12 +330,16 @@ fn open_change_request(reviews: &[Value]) -> bool {
         if !matches!(
             state.as_str(),
             "APPROVED" | "CHANGES_REQUESTED" | "DISMISSED"
-        ) || !critic_verdict::is_trusted(&get(r, "/authorAssociation"))
-        {
+        ) {
             continue;
         }
         let at = get(r, "/submittedAt");
-        let slot = latest.entry(get(r, "/author/login")).or_default();
+        // A deleted account has no login; one such review never clears another.
+        let mut who = get(r, "/author/login");
+        if who.is_empty() {
+            who = format!("review {}", get(r, "/id"));
+        }
+        let slot = latest.entry(who).or_default();
         if at >= slot.0 {
             *slot = (at, state == "CHANGES_REQUESTED");
         }

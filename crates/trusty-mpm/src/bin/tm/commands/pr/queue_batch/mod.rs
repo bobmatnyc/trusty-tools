@@ -19,6 +19,7 @@ mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::time::Duration;
 
 use anyhow::Context as _;
 use serde::Serialize;
@@ -28,6 +29,10 @@ use self::select::Selection;
 use super::queue_check::required_contexts;
 use super::{EXIT_OK, GhRunner, repo_slug};
 use crate::cli::PrQueueCheckArgs;
+
+/// How long one `git` or `gh` call may take; a longer one is killed with its
+/// helpers and stops the command (#14240).
+pub(super) const CALL_LIMIT: Duration = Duration::from_secs(120);
 
 /// The `--json` output; the text output renders the same value.
 #[derive(Debug, Serialize)]

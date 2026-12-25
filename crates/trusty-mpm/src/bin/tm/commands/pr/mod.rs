@@ -137,6 +137,8 @@ pub(crate) struct RealGhRunner {
     env: Vec<(String, String)>,
     /// #6668: inherited identity vars removed before `env` is applied.
     unset: Vec<String>,
+    /// #14240: the time one call may take; `None` waits for `gh`.
+    limit: Option<std::time::Duration>,
 }
 
 impl RealGhRunner {
@@ -147,7 +149,14 @@ impl RealGhRunner {
             env: gh_env.vars().to_vec(),
             // #6668: an inherited GH_TOKEN outranks a resolved GH_CONFIG_DIR.
             unset: gh_env.unset_vars().to_vec(),
+            limit: None,
         })
+    }
+
+    /// End every call after `limit`, as an error (#14240).
+    fn with_limit(mut self, limit: std::time::Duration) -> Self {
+        self.limit = Some(limit);
+        self
     }
 }
 
@@ -162,7 +171,11 @@ impl GhRunner for RealGhRunner {
             cmd = cmd.env(k, v);
         }
         // #9750: a binding runs the real gh, not the calling session's shim.
-        let out = trusty_mpm::core::gh_shim_path::bind_gh_path(cmd, &self.env, &self.unset)
+        let cmd = trusty_mpm::core::gh_shim_path::bind_gh_path(cmd, &self.env, &self.unset);
+        if let Some(limit) = self.limit {
+            return run_limited(&cmd, limit);
+        }
+        let out = cmd
             .output_blocking()
             .with_context(|| format!("`gh {}` could not be run", args.join(" ")))?;
         Ok(GhRun {
@@ -171,6 +184,24 @@ impl GhRunner for RealGhRunner {
             stderr: out.stderr,
         })
     }
+}
+
+/// Run `cmd`, killing `gh` and its children after `limit` (#14240).
+///
+/// Test: `gh_a_stalled_call_ends_in_an_error`.
+fn run_limited(
+    cmd: &trusty_common::gh::GhCommand,
+    limit: std::time::Duration,
+) -> anyhow::Result<GhRun> {
+    let mut child = cmd.to_std_command();
+    child.stdin(std::process::Stdio::null());
+    let out = trusty_mpm::core::bounded_proc::run_bounded(child, limit)
+        .map_err(|e| anyhow::anyhow!("`gh {}` {e}", cmd.argv_display()))?;
+    Ok(GhRun {
+        success: out.status.success(),
+        stdout: out.stdout,
+        stderr: out.stderr,
+    })
 }
 
 /// Let the shared cleanup engine spawn `gh` through this module's runner
@@ -331,7 +362,10 @@ async fn run_inner(cmd: PrCmd, daemon: &trusty_mpm::client::DaemonClient) -> any
             }
         }
         PrCmd::QueueCheck(args) => match &args.batch {
-            Some(file) => queue_batch::run(&gh, &args, file),
+            Some(file) => {
+                let gh = gh.with_limit(queue_batch::CALL_LIMIT);
+                queue_batch::run(&gh, &args, file)
+            }
             None => queue_check::run(&gh, &args),
         },
         // #7275: the executor every cleanup trigger shares.

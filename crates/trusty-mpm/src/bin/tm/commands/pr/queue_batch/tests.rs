@@ -54,7 +54,9 @@ fn review(login: &str, state: &str, at: &str) -> Value {
 struct Gh {
     base_sha: String,
     prs: BTreeMap<u64, Value>,
-    /// Overrides in the count read: (PR, JSON pointer, value).
+    /// The checks of a commit, when they differ from the ones in the PR view.
+    checks: BTreeMap<String, Value>,
+    /// Overrides in the GraphQL reads: (PR, JSON pointer, value).
     counts: Vec<(u64, &'static str, Value)>,
     /// Calls whose argv contains this text fail.
     fail: Option<&'static str>,
@@ -69,6 +71,7 @@ impl Gh {
             prs: prs
                 .map(|v| (v["number"].as_u64().expect("number"), v))
                 .collect(),
+            checks: BTreeMap::new(),
             counts: Vec::new(),
             fail: None,
             seen: RefCell::new(Vec::new()),
@@ -83,9 +86,31 @@ impl Gh {
             "reviews": len("reviews"), "commits": {"nodes": [{"commit": {
                 "oid": v["headRefOid"],
                 "statusCheckRollup": {"contexts": len("statusCheckRollup")}}}]}}}}});
+        self.patch(n, &mut out);
+        out
+    }
+
+    fn patch(&self, n: u64, out: &mut Value) {
         for (_, path, value) in self.counts.iter().filter(|c| c.0 == n) {
-            *out.pointer_mut(path).expect("a known count path") = value.clone();
+            if let Some(slot) = out.pointer_mut(path) {
+                *slot = value.clone();
+            }
         }
+    }
+
+    /// The checks of commit `oid`, one per page, from entry `at` on.
+    fn checks_read(&self, oid: &str, at: usize) -> Value {
+        let on = self.prs.iter().find(|(_, v)| v["headRefOid"] == oid);
+        let (n, view) = on.expect("a known head");
+        let all = self.checks.get(oid).unwrap_or(&view["statusCheckRollup"]);
+        let all = all.as_array().cloned().unwrap_or_default();
+        let nodes: Vec<&Value> = all.iter().skip(at).take(1).collect();
+        let mut out = json!({"data": {"repository": {"object": {
+            "oid": oid, "statusCheckRollup": {"contexts": {
+                "totalCount": all.len(), "nodes": nodes,
+                "pageInfo": {"hasNextPage": at + 1 < all.len(),
+                             "endCursor": (at + 1).to_string()}}}}}}});
+        self.patch(*n, &mut out);
         out
     }
 }
@@ -99,6 +124,11 @@ impl GhRunner for Gh {
             REQUIRED.join("\n")
         } else if joined.contains("git/ref/heads/main") {
             self.base_sha.clone()
+        } else if joined.contains("object(oid") {
+            let var = |k: &str| args.iter().find_map(|a| a.strip_prefix(k));
+            let at = var("after=").map_or(Ok(0), str::parse)?;
+            self.checks_read(var("oid=").expect("a commit"), at)
+                .to_string()
         } else if joined.starts_with("api graphql") {
             let n = args.last().and_then(|a| a.strip_prefix("number="));
             let n = n.expect("the number is last").parse()?;
@@ -249,6 +279,21 @@ fn reason_changes_requested() {
         reason_after(|v| v["reviews"] = json!([asked, cleared])),
         None
     );
+}
+
+/// A reviewer with no role on the repository excludes the PR too, although
+/// GitHub leaves `reviewDecision` empty.
+#[test]
+fn reason_changes_requested_by_any_reviewer() {
+    for role in ["NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR"] {
+        let mut asked = review("a", "CHANGES_REQUESTED", "2026-12-01T00:00:00Z");
+        asked["authorAssociation"] = json!(role);
+        assert_eq!(
+            reason_after(|v| v["reviews"] = json!([asked])),
+            Some(Reason::ChangesRequested),
+            "{role}"
+        );
+    }
 }
 
 #[test]
@@ -622,7 +667,9 @@ fn facts_a_failed_read_is_an_error() {
 #[test]
 fn facts_a_missing_field_is_an_error() {
     let whole = good(1, &sha(1));
-    for key in whole.as_object().expect("an object").keys() {
+    let keys = whole.as_object().expect("an object").keys();
+    // The checks come from their own read, covered by the entries below.
+    for key in keys.filter(|k| *k != "statusCheckRollup") {
         let mut v = whole.clone();
         v.as_object_mut().expect("an object").remove(key);
         let gh = Gh::new([]);
@@ -658,7 +705,7 @@ fn facts_a_truncated_list_is_an_error() {
         "/data/repository/pullRequest/labels/totalCount",
         "/data/repository/pullRequest/comments/totalCount",
         "/data/repository/pullRequest/reviews/totalCount",
-        "/data/repository/pullRequest/commits/nodes/0/commit/statusCheckRollup/contexts/totalCount",
+        "/data/repository/object/statusCheckRollup/contexts/totalCount",
     ] {
         let mut gh = Gh::new([good(1, &sha(1))]);
         gh.counts = vec![(1, path, json!(101))];
@@ -666,8 +713,28 @@ fn facts_a_truncated_list_is_an_error() {
         assert!(format!("{err:#}").contains("of 101"), "{err:#}");
     }
     let mut gh = Gh::new([good(1, &sha(1))]);
-    gh.counts = vec![(1, PR, Value::Null)];
-    assert!(facts::read(&gh, "o/r", 1).is_err());
+    for path in [
+        PR,
+        "/data/repository/object",
+        "/data/repository/object/statusCheckRollup/contexts/nodes",
+        "/data/repository/object/statusCheckRollup/contexts/pageInfo/hasNextPage",
+    ] {
+        gh.counts = vec![(1, path, Value::Null)];
+        assert!(facts::read(&gh, "o/r", 1).is_err(), "{path}");
+    }
+}
+
+#[test]
+fn facts_reads_every_page_of_checks() {
+    // The fake serves one check per page, and only the last one is red.
+    let mut v = good(1, &sha(1));
+    v["statusCheckRollup"] = json!([run("CI gate", "SUCCESS"), run("Clippy", "FAILURE")]);
+    let gh = Gh::new([v]);
+    let s = choose(&gh, &[entry(1, json!({}))], &[], &FakeRepo::default());
+    assert_eq!(reasons(&s), [(1, Reason::Red)]);
+    let calls = gh.seen.borrow();
+    let pages = calls.iter().filter(|c| c.join(" ").contains("object(oid"));
+    assert_eq!(pages.count(), 2);
 }
 
 #[test]
@@ -678,16 +745,33 @@ fn facts_a_head_that_moves_is_an_error() {
     assert!(format!("{err:#}").contains("moved"), "{err:#}");
 }
 
+/// A push during the first read: the PR view still carries the older commit's
+/// green checks, and the scanned commit has the same number of checks.
 #[test]
-fn facts_checks_of_an_older_commit_count_as_absent() {
+fn facts_checks_come_from_the_scanned_commit() {
+    for (real, want) in [
+        (
+            json!([run("CI gate", "SUCCESS"), run("Clippy", "FAILURE")]),
+            Reason::Red,
+        ),
+        (
+            json!([run("CI gate", ""), run("Clippy", "")]),
+            Reason::Pending,
+        ),
+        (
+            json!([run("Other", "SUCCESS"), run("More", "SUCCESS")]),
+            Reason::Missing,
+        ),
+    ] {
+        let mut gh = Gh::new([good(1, &sha(1))]);
+        gh.checks.insert(sha(1), real);
+        let s = choose(&gh, &[entry(1, json!({}))], &[], &FakeRepo::default());
+        assert_eq!(reasons(&s), [(1, want)]);
+    }
+    // An answer about another commit is an error, not an exclusion.
     let mut gh = Gh::new([good(1, &sha(1))]);
-    gh.counts = vec![(
-        1,
-        "/data/repository/pullRequest/commits/nodes/0/commit/oid",
-        json!(sha(77)),
-    )];
-    let s = choose(&gh, &[entry(1, json!({}))], &[], &FakeRepo::default());
-    assert_eq!(reasons(&s), [(1, Reason::Missing)]);
+    gh.counts = vec![(1, "/data/repository/object/oid", json!(sha(77)))];
+    assert!(facts::read(&gh, "o/r", 1).is_err());
 }
 
 #[test]
@@ -849,6 +933,62 @@ fn git_a_commit_that_cannot_be_fetched_is_an_error() {
     assert_eq!(snapshot(&r.checkout), before);
 }
 
+/// `origin` stalls for ever: its `packed-refs` is a pipe nobody writes to. A
+/// deadline on this thread stands in for the fixed limit, so the test is short.
+#[cfg(unix)]
+#[test]
+fn git_a_stalled_fetch_ends_and_leaves_no_child() {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    use std::time::{Duration, Instant};
+    use trusty_mpm::core::bounded_proc::with_deadline;
+
+    let r = repos();
+    let pipe = r.checkout.with_file_name("origin").join(".git/packed-refs");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.expect("mkfifo runs").success());
+    let (checkout, main) = (r.checkout.clone(), r.main.clone());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let end = Instant::now() + Duration::from_secs(3);
+        let got = with_deadline(end, || Scratch::open(&checkout, &main, &[]).map(|_| ()));
+        let _ = tx.send(got.map_err(|e| format!("{e:#}")));
+    });
+    let got = rx.recv_timeout(Duration::from_secs(30));
+    // Opening the write end succeeds only while a process still has the pipe
+    // open to read, and lets such a process go on.
+    let held = || {
+        let mut open = std::fs::OpenOptions::new();
+        let open = open.write(true).custom_flags(libc::O_NONBLOCK).open(&pipe);
+        open.is_ok()
+    };
+    let killed_by = Instant::now() + Duration::from_secs(5);
+    let mut left = held();
+    while left && Instant::now() < killed_by {
+        std::thread::sleep(Duration::from_millis(50));
+        left = held();
+    }
+    let err = got.expect("the fetch must end").expect_err("a stall fails");
+    assert!(err.contains("fetch") && err.contains("budget"), "{err}");
+    assert!(!left, "a child still reads from origin");
+}
+
+#[cfg(unix)]
+#[test]
+fn gh_a_stalled_call_ends_in_an_error() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::os::unix::fs::symlink("/bin/sh", dir.path().join("gh")).expect("link");
+    let gh =
+        |script: &str| trusty_common::gh::GhCommand::new(["-c", script]).env("PATH", dir.path());
+    let limit = std::time::Duration::from_millis(500);
+    let started = std::time::Instant::now();
+    let err = super::super::run_limited(&gh("/bin/sleep 60"), limit).expect_err("a stall fails");
+    assert!(format!("{err:#}").contains("budget"), "{err:#}");
+    assert!(started.elapsed().as_secs() < 30);
+    let limit = std::time::Duration::from_secs(30);
+    let ok = super::super::run_limited(&gh("echo out; exit 3"), limit).expect("it ends");
+    assert_eq!((ok.success, ok.stdout.as_str()), (false, "out\n"));
+}
+
 /// `--batch` takes a file and refuses a single PR beside it.
 #[test]
 fn cli_parses_pr_queue_check_batch() {
@@ -956,6 +1096,7 @@ fn run_each_read_failure_gives_no_list() {
         "git/ref/heads",
         "pr view 2",
         "number=3",
+        "oid=",
         "pr view 40",
     ] {
         let (mut gh, path) = fixture(&r);

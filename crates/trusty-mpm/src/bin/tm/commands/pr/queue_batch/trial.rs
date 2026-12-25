@@ -9,10 +9,12 @@
 //! Test: `git_*` in `tests.rs`.
 
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
-use anyhow::{Context as _, bail, ensure};
+use anyhow::{Context as _, anyhow, bail, ensure};
+use trusty_mpm::core::bounded_proc::run_bounded;
 
+use super::CALL_LIMIT;
 use super::input::is_full_sha;
 use super::select::{Merged, Repo};
 
@@ -27,23 +29,27 @@ fn git(dir: &Path, args: &[&str]) -> Command {
     let mut cmd = trusty_common::git::command();
     cmd.args(["--no-optional-locks", "-C"]).arg(dir).args(args);
     trusty_common::git::remove_redirects(&mut cmd);
-    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    cmd.env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null());
     cmd
 }
 
 /// Run `cmd`: its exit code, stdout, and a message naming a failure.
-fn run(mut cmd: Command, what: &str) -> anyhow::Result<(Option<i32>, String, String)> {
-    let out = cmd
-        .output()
-        .with_context(|| format!("`git {what}` could not be run"))?;
-    let stdout = String::from_utf8(out.stdout)
-        .with_context(|| format!("`git {what}` printed text that is not UTF-8"))?;
+///
+/// #14240: past [`CALL_LIMIT`] git and its helpers are killed as one process
+/// group, and the call is an error.
+/// Test: `git_a_stalled_fetch_ends_and_leaves_no_child`.
+fn run(cmd: Command, what: &str) -> anyhow::Result<(Option<i32>, String, String)> {
+    let out = run_bounded(cmd, CALL_LIMIT).map_err(|e| anyhow!("`git {what}` {e}"))?;
+    ensure!(
+        !out.stdout.contains(char::REPLACEMENT_CHARACTER),
+        "`git {what}` printed text that is not UTF-8"
+    );
     let failure = format!(
         "`git {what}` failed ({}): {}",
         out.status,
-        String::from_utf8_lossy(&out.stderr).trim()
+        out.stderr.trim()
     );
-    Ok((out.status.code(), stdout, failure))
+    Ok((out.status.code(), out.stdout, failure))
 }
 
 /// Run `cmd` and require exit 0.
