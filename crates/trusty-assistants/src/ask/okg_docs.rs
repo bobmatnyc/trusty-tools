@@ -483,13 +483,36 @@ pub fn same_title<'a>(title: &str, question: &str, docs: &'a [Document]) -> Vec<
     out
 }
 
-/// #14319: a verb that asks to see a document, in the imperative position
-/// `source_lookup::builds_or_revises` uses.
+/// #14319: what may stand before the verb that opens a request.
+static LEAD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^\s*(?:please,?\s+)?(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?)?")
+        .expect("static regex")
+});
+
+/// `question` from its first word after `please` and `can|could|would|will
+/// you` on (#14319).
+/// Test: `super::tests::writing_unit_tests::only_an_opening_verb_builds_a_title`.
+pub fn request_of(question: &str) -> &str {
+    &question[LEAD.find(question).map_or(0, |lead| lead.end())..]
+}
+
+/// #14319: the end of a sentence; the dot in `v1.2` or `a.md` is none.
+static SENTENCE_END: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[.!?;](?:\s|$)|\n").expect("static regex"));
+
+/// `text` up to the end of its first sentence (#14319).
+/// Test: `super::tests::writing_unit_tests::only_an_opening_verb_builds_a_title`.
+pub fn sentence_of(text: &str) -> &str {
+    &text[..SENTENCE_END
+        .find(text)
+        .map_or(text.len(), |end| end.start())]
+}
+
+/// #14319: a verb that asks to see a document, as the first word of
+/// [`request_of`].
 static OPENS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?i)(?:^|[.!?;:\n]\s*|\b(?:please|you|and|then)\s+)(?:open|show|read|find|locate|display|(?:pull|bring|look)\s+up)\s",
-    )
-    .expect("static regex")
+    Regex::new(r"(?i)^(?:open|show|read|find|locate|display|(?:pull|bring|look)\s+up)\s")
+        .expect("static regex")
 });
 
 /// #14319: the nouns [`TITLED`] takes for a document.
@@ -500,14 +523,16 @@ const NOUNS: &[&str] = &["draft", "document", "doc", "manuscript", "article", "f
 /// Why: #14319 — a title in another request ("Schedule a call about Weekly
 /// Review") must not stop it, so only a phrasing that cannot mean anything
 /// else counts.
-/// What: an [`OPENS`] verb, then only `me`, a determiner, [`OWN_SAVED`]
-/// words, [`NOUNS`] or `titled|called|named`, then the title; and a noun
-/// stands before the title or right after it, or nothing follows it.
+/// What: an [`OPENS`] verb that opens the request, then, in its sentence,
+/// only `me`, a determiner, [`OWN_SAVED`] words, [`NOUNS`] or
+/// `titled|called|named`, then the title; and a noun stands before the title
+/// or right after it, or nothing follows it.
 /// Test: `super::tests::writing_unit_tests::only_a_plain_request_opens_a_title`.
 pub fn opens_title(question: &str, title: &str) -> bool {
     let title = normalize(title);
-    OPENS.find_iter(question).any(|verb| {
-        let rest = normalize(&question[verb.end()..]);
+    let request = request_of(question);
+    OPENS.find(request).is_some_and(|verb| {
+        let rest = normalize(sentence_of(&request[verb.end()..]));
         let mut rest = rest.as_str();
         let mut noun = false;
         loop {

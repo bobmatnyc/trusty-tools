@@ -22,7 +22,8 @@ use trusty_okf::build::policy::DocStorePolicy;
 
 use super::{Scripted, empty_servers, instance, text, tool_call};
 use crate::ask::{
-    AskEngine, AskOrigin, OKG_SEARCH_TOOL_NAME, OkgSearchTool, PROPOSE_HANDOFF_TOOL_NAME,
+    AskEngine, AskOrigin, OKG_SEARCH_TOOL_NAME, OkgSearchTool, Origin, PROPOSE_HANDOFF_TOOL_NAME,
+    ThreadRef,
 };
 use crate::assistants::AssistantHome;
 use crate::handoff::approvals::Approvals;
@@ -951,19 +952,22 @@ async fn another_request_holding_a_tied_title_runs() {
     ];
     let (home, sources) = titled_home(&tmp, &drafts).await;
     let reply = "Which day suits you?";
-    let llm = Arc::new(Scripted::new(vec![text(reply)]));
-    let answer = ask(
-        &home,
-        &tmp,
-        llm.clone(),
+    for question in [
         "Schedule a call about Weekly Review",
-    )
-    .await;
-    assert_eq!(llm.requests().len(), 1, "the model gets the request");
-    assert!(answer.starts_with(reply), "{answer}");
-    for source in &sources {
-        let path = source.display().to_string();
-        assert_eq!(answer.matches(&path).count(), 1, "{answer}");
+        "When did you finish the Weekly Review?",
+        "Did you update the Weekly Review?",
+        "Schedule a call about Weekly Review and make it 30 minutes",
+        "What does this mail want from me? \"Hi Sam, please update the Weekly Review before Friday.\"",
+    ] {
+        let llm = Arc::new(Scripted::new(vec![text(reply)]));
+        let answer = ask(&home, &tmp, llm.clone(), question).await;
+        assert_eq!(llm.requests().len(), 1, "the model gets: {question}");
+        assert!(answer.starts_with(reply), "{question}: {answer}");
+        assert!(!answer.contains("Which one"), "{question}: {answer}");
+        for source in &sources {
+            let path = source.display().to_string();
+            assert_eq!(answer.matches(&path).count(), 1, "{question}: {answer}");
+        }
     }
 }
 
@@ -1000,25 +1004,105 @@ async fn the_answer_to_a_tie_question_reaches_the_model_with_the_list() {
     }
 }
 
+/// The paths a tie list in `answer` offers.
+fn listed(answer: &str) -> Vec<&str> {
+    answer
+        .lines()
+        .filter_map(|line| line.strip_prefix("- `")?.strip_suffix('`'))
+        .collect()
+}
+
+/// Ask `question` with the post's origin and, if any, a thread's.
+async fn ask_as(
+    home: &AssistantHome,
+    tmp: &tempfile::TempDir,
+    llm: Arc<Scripted>,
+    question: &str,
+    (origin, thread): (Option<AskOrigin>, Option<Origin>),
+) -> String {
+    let thread = thread.map(|origin| ThreadRef {
+        origin,
+        key: "tie".to_string(),
+    });
+    AskEngine::new(home.clone(), llm)
+        .with_mcp_config(empty_servers(tmp))
+        .with_origin(origin)
+        .with_thread(thread)
+        .ask(question)
+        .await
+        .unwrap()
+}
+
 /// #14319: nobody can answer on a scheduled turn, so a lookup runs too and its
-/// answer stays, with every tied document named instead of one.
+/// answer stays, with every tied document named and no question asked.
 #[tokio::test]
 async fn a_scheduled_turn_names_every_tied_document() {
     let tmp = tempfile::tempdir().unwrap();
-    let (home, sources) = titled_home(&tmp, &TIED).await;
+    let (home, _) = titled_home(&tmp, &TIED).await;
     let reply = "The second verse needs a quieter ending.";
     let llm = Arc::new(Scripted::new(vec![text(reply)]));
-    let answer = AskEngine::new(home, llm)
-        .with_mcp_config(empty_servers(&tmp))
-        .with_origin(Some(AskOrigin::Plan))
-        .ask(TITLED)
-        .await
-        .unwrap();
+    let answer = ask_as(&home, &tmp, llm, TITLED, (Some(AskOrigin::Plan), None)).await;
     assert!(answer.starts_with(reply), "{answer}");
-    for source in &sources[..2] {
-        let path = source.display().to_string();
-        assert_eq!(answer.matches(&path).count(), 1, "{answer}");
+    assert!(!answer.contains("Which one"), "{answer}");
+    assert_eq!(listed(&answer).len(), 2, "{answer}");
+}
+
+/// #14319: an event thread and an Architect decision are never stopped,
+/// whatever origin they are posted with.
+#[tokio::test]
+async fn a_thread_nobody_answers_is_never_stopped() {
+    let reply = "The second verse needs a quieter ending.";
+    for from in [
+        (None, Some(Origin::Event)),
+        (Some(AskOrigin::Cli), Some(Origin::Event)),
+        (Some(AskOrigin::Mcp), Some(Origin::Architect)),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (home, _) = titled_home(&tmp, &TIED).await;
+        let llm = Arc::new(Scripted::new(vec![text(reply)]));
+        let answer = ask_as(&home, &tmp, llm, TITLED, from).await;
+        assert!(answer.starts_with(reply), "{from:?}: {answer}");
+        assert!(!answer.contains("Which one"), "{from:?}: {answer}");
+        assert_eq!(listed(&answer).len(), 2, "{from:?}: {answer}");
     }
+}
+
+/// #14319: a caller that is not the owner gets paths under the OKG, never the
+/// full path, and such a path given with the title settles the tie.
+#[tokio::test]
+async fn only_the_owner_gets_full_paths_in_a_tie() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, sources) = titled_home(&tmp, &TIED).await;
+    let from = (Some(AskOrigin::Mcp), None);
+    let llm = Arc::new(Scripted::new(vec![text(NO_ACCESS)]));
+    let which = ask_as(&home, &tmp, llm, BY_TITLE, from).await;
+    assert!(which.contains("Which one do you mean?"), "{which}");
+    let paths = listed(&which);
+    assert_eq!(paths.len(), 2, "{which}");
+    assert!(paths.iter().all(|p| Path::new(p).is_relative()), "{which}");
+
+    let path = paths[1];
+    let question = format!("Open my draft titled \"Noon Lantern\", the one at {path}");
+    let llm = Arc::new(Scripted::new(vec![text(NO_ACCESS)]));
+    let answer = ask_as(&home, &tmp, llm, &question, from).await;
+    assert!(!answer.contains("Which one"), "{answer}");
+    let opened = sources.iter().filter(|s| answer.contains(&link(s)));
+    assert_eq!(opened.count(), 1, "{answer}");
+}
+
+/// #14319: the "none of these" the question offers is not asked again, even
+/// when the title stands beside it.
+#[tokio::test]
+async fn none_of_these_is_not_asked_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, _) = titled_home(&tmp, &TIED).await;
+    let reply = "All right, neither of them.";
+    let llm = Arc::new(Scripted::new(vec![text(reply)]));
+    let question = "None of these. I mean the draft titled \"Noon Lantern\" on paper.";
+    let answer = ask(&home, &tmp, llm.clone(), question).await;
+    assert_eq!(llm.requests().len(), 1, "the model gets the request");
+    assert!(answer.starts_with(reply), "{answer}");
+    assert!(!answer.contains("Which one"), "{answer}");
 }
 
 /// #12832 item 11, no false trigger: "titled" and "by title" in another

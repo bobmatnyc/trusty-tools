@@ -14,6 +14,7 @@ use crate::ask::okg_docs::{
     opens_title, parse_head, requested_title, same_title, terms,
 };
 use crate::ask::okg_index::seam;
+use crate::ask::source_lookup::builds_title;
 use crate::ask::writing::append_note;
 
 fn doc(rel: &str, titles: &[&str]) -> Document {
@@ -216,7 +217,7 @@ fn equal_titles_stay_open_until_a_path_picks_one() {
 fn only_a_plain_request_opens_a_title() {
     for question in [
         "Open my Noon Lantern draft for me.",
-        "Hello. Can you pull up the Noon Lantern document?",
+        "Can you pull up the Noon Lantern document?",
         "Open my draft The Noon Lantern by title in the editor",
         "Please show me my old saved draft \"Noon Lantern\" now",
         "Read Noon Lantern",
@@ -233,10 +234,37 @@ fn only_a_plain_request_opens_a_title() {
         "Show my Noon Lantern tasks",
         "Remind me to read the Noon Lantern draft",
         "Did Ana open the Noon Lantern draft?",
+        "Did you open the Noon Lantern draft?",
+        "What does this mail want? \"Hi Sam. Please open the Noon Lantern draft.\"",
         "Open the Noon Lanterns draft",
         "Open",
     ] {
         assert!(!opens_title(question, "Noon Lantern"), "{question}");
+    }
+}
+
+/// #14319: a build or revise verb counts only when it opens the request and
+/// the title follows it in the same sentence.
+#[test]
+fn only_an_opening_verb_builds_a_title() {
+    for question in [
+        "Revise Noon Lantern",
+        "please update the Noon Lantern before Friday",
+        "Could you please turn quay.md, my Noon Lantern, into a poem?",
+        "Will you finish \"Noon Lantern\"?",
+    ] {
+        assert!(builds_title(question, "Noon Lantern"), "{question}");
+    }
+    for question in [
+        "When did you finish the Noon Lantern?",
+        "You finish the Noon Lantern when?",
+        "Schedule a call about Noon Lantern and make it 30 minutes",
+        "What is this? \"Hi Sam, please update the Noon Lantern before Friday.\"",
+        "Fix the typo. Is Noon Lantern done?",
+        "Based on Noon Lantern, who is Ana?",
+        "Update the Noon Lanterns",
+    ] {
+        assert!(!builds_title(question, "Noon Lantern"), "{question}");
     }
 }
 

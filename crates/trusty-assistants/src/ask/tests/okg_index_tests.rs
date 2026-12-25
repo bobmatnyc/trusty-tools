@@ -25,6 +25,7 @@ use crate::ask::okg_index::seam::{self, Backend};
 use crate::ask::okg_index::{NOT_SEARCHED, OkgIndex, TOP_K};
 use crate::ask::okg_search::{OKG_SEARCH_TOOL_NAME, OkgSearchTool};
 use crate::ask::read_saved::{READ_SAVED_MARKDOWN_TOOL_NAME, ReadSavedMarkdownTool};
+use crate::ask::turn_scope::Reader;
 use crate::ask::writing::{self, NOT_SEARCHED_NOTE};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
 use crate::attachments::AttachmentStore;
@@ -101,7 +102,10 @@ async fn before_model(home: &AssistantHome, question: &str) -> (Option<String>, 
         &registry(home),
         &mut transcript,
         Duration::from_secs(5),
-        true,
+        Reader {
+            can_answer: true,
+            owner: true,
+        },
     )
     .await;
     let titled = match read {
@@ -121,7 +125,7 @@ async fn after_model(
 ) -> (String, seam::Counts) {
     let okg = home.okg_dir();
     seam::reset(&okg);
-    let out = writing::settle(answer, question, calls, home).await;
+    let out = writing::settle(answer, question, calls, home, true).await;
     (out, seam::counts(&okg))
 }
 

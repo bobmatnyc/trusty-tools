@@ -13,7 +13,7 @@
 //!   only for the document with exactly that title. #14319: when several
 //!   documents have the title, someone can answer, and the request is a
 //!   lookup, build or revise request, no search runs and the ask ends with
-//!   [`tie_question`] before the model. Any other request runs.
+//!   [`tie_list`] and a question before the model. Any other request runs.
 //!   #13620: the documents are those a search of the assistant's own index
 //!   returns for the question (or the asked title), one head read each;
 //!   no folder is walked. A refused search skips the title steps.
@@ -28,7 +28,7 @@
 //!   document the answer names by neither source path nor editor link gets
 //!   it too; any other keeps the answer, with what it lacks appended as
 //!   above. #14319: with several documents of that title the answer gets
-//!   [`tie_question`] instead of one document's path. When no
+//!   [`tie_list`] instead of one document's path. When no
 //!   `okg_search` of the turn found a file holding every term (each found
 //!   nothing, or only retried with fewer terms), an answer naming a `.md`,
 //!   `.markdown` or `.txt` path that no successful tool result, refused
@@ -62,6 +62,7 @@ use super::read_saved::READ_SAVED_MARKDOWN_TOOL_NAME;
 use super::save_markdown::SAVE_MARKDOWN_TOOL_NAME;
 use super::save_markdown::gated::already_saved;
 use super::source_lookup;
+use super::turn_scope::Reader;
 use crate::assistants::AssistantHome;
 
 /// #13620: the one note a turn gets when its documents could not be searched.
@@ -160,14 +161,20 @@ fn named<'a>(asked: Option<&str>, question: &str, docs: &'a [Document]) -> Optio
     Some(Named { doc, title, all })
 }
 
-/// The question that names each document titled `title` by its path (#14319).
-/// Test: `super::tests::writing_tests::a_title_tie_asks_which_document_and_opens_none`.
-fn tie_question(title: &str, all: &[&Document]) -> String {
-    let mut out = format!("Several documents have the title \"{title}\":\n");
+/// The heading and list that name each document titled `title` (#14319).
+///
+/// What: the owner gets full paths; any other reader gets the path under the
+/// OKG, which [`okg_docs::same_title`] takes as an answer too.
+/// Test: `super::tests::writing_tests::only_the_owner_gets_full_paths_in_a_tie`.
+fn tie_list(title: &str, all: &[&Document], owner: bool) -> String {
+    let mut out = format!("Several documents have the title \"{title}\":");
     for doc in all {
-        out.push_str(&format!("- `{}`\n", doc.source.display()));
+        let path = match owner {
+            true => doc.source.display().to_string(),
+            false => doc.rel.clone(),
+        };
+        out.push_str(&format!("\n- `{path}`"));
     }
-    out.push_str("\nWhich one do you mean? Answer with its path, or say none of these.");
     out
 }
 
@@ -187,15 +194,18 @@ pub enum TitleRead {
 ///
 /// What: see the module docs. A search that fails or passes `bound` is
 /// logged and leaves the transcript alone; the model then runs as before and
-/// [`settle`] still names the document. `can_ask` is false when nobody can
-/// choose (a scheduled or event turn). Then, and on a request that is no
-/// lookup ([`lookup_title`], [`okg_docs::opens_title`]), build or revise
-/// request, a tie is searched by its title and [`settle`] names every match.
+/// [`settle`] still names the document. When `reader` cannot
+/// answer, on a request that is no lookup ([`lookup_title`],
+/// [`okg_docs::opens_title`]), build or revise request
+/// ([`source_lookup::builds_title`]), and on one that starts with the "none of
+/// these" the question offers, a tie is searched by its title and [`settle`]
+/// names every match.
 /// Test: `super::tests::writing_tests::a_title_question_is_answered_with_the_source_path`,
 /// `super::tests::writing_tests::a_failed_title_read_still_names_the_source`,
 /// `super::tests::writing_tests::a_title_tie_asks_which_document_and_opens_none`,
 /// `super::tests::writing_tests::a_scheduled_turn_names_every_tied_document`,
 /// `super::tests::writing_tests::another_request_holding_a_tied_title_runs`,
+/// `super::tests::writing_tests::none_of_these_is_not_asked_again`,
 /// `super::tests::source_lookup_tests::a_failed_read_of_an_unparsed_title_gives_the_not_found_reply`.
 pub async fn read_titled(
     question: &str,
@@ -203,7 +213,7 @@ pub async fn read_titled(
     registry: &ToolRegistry,
     transcript: &mut Transcript,
     bound: Duration,
-    can_ask: bool,
+    reader: Reader,
 ) -> TitleRead {
     // #12832 item 11: a by-title lookup is read by its whole title.
     let asked = lookup_title(question);
@@ -219,15 +229,20 @@ pub async fn read_titled(
         return TitleRead::None;
     };
     // #14319: a title in any other request never stops it.
-    let wanted = asked.is_some()
-        || source_lookup::builds_or_revises(question)
-        || okg_docs::opens_title(question, title);
-    if can_ask && wanted && all.len() > 1 {
+    let start = question.trim_start().to_lowercase();
+    let wanted = !start.starts_with("none of these")
+        && (asked.is_some()
+            || source_lookup::builds_title(question, title)
+            || okg_docs::opens_title(question, title));
+    if reader.can_answer && wanted && all.len() > 1 {
         tracing::info!(
             matches = all.len(),
             "ask: several documents have the title; asked which"
         );
-        return TitleRead::Tied(tie_question(title, &all));
+        return TitleRead::Tied(format!(
+            "{}\n\nWhich one do you mean? Answer with its path, or say none of these.",
+            tie_list(title, &all, reader.owner)
+        ));
     }
     let args = json!({ "query": title });
     let dispatch = registry.dispatch(OKG_SEARCH_TOOL_NAME, args.clone());
@@ -383,13 +398,15 @@ fn has_link(text: &str, link: &str) -> bool {
 /// Why: #12832 criteria 1, 3, 4 and 6 — the source path of a manuscript
 /// asked for by title, its editor link, no invented path after no match,
 /// and no "handed off" without a done record.
-/// What: see the module docs; `calls` are this turn's tool calls.
+/// What: see the module docs; `calls` are this turn's tool calls, `owner` is
+/// [`Reader::owner`].
 /// Test: `super::tests::writing_tests` — the whole module.
 pub async fn settle(
     answer: &str,
     question: &str,
     calls: &[ToolCallRecord],
     home: &AssistantHome,
+    owner: bool,
 ) -> String {
     let mut out = relative_links(answer);
     // #12832 item 11: only a lookup by title may replace the answer.
@@ -402,9 +419,9 @@ pub async fn settle(
     match (asked.as_deref(), named) {
         // #14319: never one of several; the ask may already have ended with it.
         (_, Some(Named { title, all, .. })) if all.len() > 1 => {
-            let which = tie_question(title, &all);
-            if !out.contains(&which) {
-                append_note(&mut out, &which);
+            let list = tie_list(title, &all, owner);
+            if !out.contains(&list) {
+                append_note(&mut out, &list);
             }
         }
         // #13415: a saved file is outside the OKG; its answer stays.
