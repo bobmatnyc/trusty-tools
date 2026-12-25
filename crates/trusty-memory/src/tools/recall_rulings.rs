@@ -31,7 +31,8 @@ use crate::engine::palace::PalaceId;
 use crate::engine::registry::PalaceRegistry;
 use crate::engine::retrieval::{
     ExactContext, ExactMatch, PalaceHandle, RecallResult, RecallScope, SurfaceQuery,
-    TextSearchState, expand_query, recall_window_pooled, retrieve_l2_pooled,
+    TextSearchReason, TextSearchReport, TextSearchState, expand_query, recall_window_pooled,
+    retrieve_l2_pooled,
 };
 use serde::Serialize;
 use uuid::Uuid;
@@ -654,6 +655,16 @@ impl RulingsFold {
     }
 }
 
+/// Whether `report` leaves a memory of its palace unchecked (#14232).
+///
+/// What: a skipped literal does not. The searched palace names the same one as
+/// skipped, and the other literals were looked up.
+/// Test: `nine_numbers_leave_a_healthy_rulings_palace_searched`.
+fn memories_unchecked(report: &TextSearchReport) -> bool {
+    let skipped = TextSearchReason::LiteralSkipped;
+    report.state == TextSearchState::Failed || report.reasons.iter().any(|r| *r != skipped)
+}
+
 /// Merge the rulings leg's outcomes into `results` and report the failures.
 ///
 /// Why: layer 1 marks the hits as grounding rather than a project search hit,
@@ -709,8 +720,7 @@ pub(crate) fn fold_rulings(
             }) => {
                 let report = found.report.as_ref();
                 // No palace: an alias of the target, which was searched.
-                exact_unsure |=
-                    !palace.is_empty() && report.is_none_or(|r| r.state != TextSearchState::Ok);
+                exact_unsure |= !palace.is_empty() && report.is_none_or(memories_unchecked);
                 // #9421: drawer ids are UUIDs, so palaces' maps never collide.
                 superseded.extend(edges);
                 superseded_unverified |= unverified;
