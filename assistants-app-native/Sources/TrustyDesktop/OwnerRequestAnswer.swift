@@ -1,0 +1,63 @@
+import Foundation
+
+/// The turn that carried an answer, once the server has taken it.
+@MainActor private final class PostedTurn { var id: String? }
+
+/// Why: an answer must reach the assistant as it does from the web page (#14331): the server checks it, writes
+/// the owner turn and marks the request in one step, and the app then streams that turn as any other.
+/// What: both functions return the text to show in the question, or nil when there is nothing to say.
+/// `ChatStore.settling` and the stored state let one tap through; the server refuses a second answer (409).
+/// An answer is never a write approval: its text starts with "Answer to request", and the gate takes only a "yes".
+/// Test: `OwnerRequestStoreTests`.
+extension ChatStore {
+    static let answerLost = "The assistant did not get the answer. You can send it again."
+
+    func request(_ turn: String, in key: ThreadKey) -> OwnerRequest? {
+        messages[key]?.first { $0.replyTurnID == turn }?.request
+    }
+
+    func answerRequest(_ turn: String, in key: ThreadKey, with answers: [String: OwnerRequest.Value]) async -> String? {
+        guard let request = self.request(turn, in: key), request.status == .open, !settling.contains(turn) else { return nil }
+        let values = request.complete(answers)
+        if let gap = request.gap(in: values) { return gap.label + " is required" }
+        guard !busy.contains(key), !editingThreads.contains(key) else {
+            return "Not sent: the assistant is busy. Send the answer when its reply ends."
+        }
+        settling.insert(turn)
+        defer { settling.remove(turn) }
+        let taken = PostedTurn()
+        await send(key, voiceText: request.answerText(values), posting: { [self] in
+            let receipt = try await api.answer(key, turn: turn, request: request.id, values: values)
+            taken.id = receipt.turn_id
+            setRequest(receipt.request?.value ?? request.settled(.answered, values: values), of: turn, in: key)
+            return receipt
+        })
+        guard let posted = taken.id else {
+            let reason = errors[key] ?? "TA refused the request."
+            errors[key] = nil
+            let known = await syncRequests(key)
+            // The server may have taken the answer and only its receipt got lost, or the web page answered first.
+            guard self.request(turn, in: key)?.status == .open else { return nil }
+            return known ? "Not sent: " + reason : "Not confirmed: " + reason + " Reload the conversation to see where it stands."
+        }
+        guard latestCompletedTurn[key] != posted else { return nil }
+        // The assistant reads an answer only when its turn streams, so a turn that never opened is
+        // taken back, which opens the question again. An opened stream is left alone.
+        if openedStream[key] != posted { _ = try? await api.stop(posted, in: key) }
+        await syncRequests(key)
+        return self.request(turn, in: key)?.status == .open ? Self.answerLost : nil
+    }
+
+    func dismissRequest(_ turn: String, in key: ThreadKey) async -> String? {
+        guard let request = self.request(turn, in: key), request.status == .open, settling.insert(turn).inserted else { return nil }
+        defer { settling.remove(turn) }
+        do {
+            let saved = try await api.dismiss(key, turn: turn, request: request.id)
+            setRequest(saved ?? request.settled(.dismissed), of: turn, in: key)
+            return nil
+        } catch {
+            await syncRequests(key)
+            return self.request(turn, in: key)?.status == .open ? "Not dismissed: " + error.localizedDescription : nil
+        }
+    }
+}
