@@ -7,11 +7,11 @@ import Foundation
 /// the owner turn and marks the request in one step, and the app then streams that turn as any other.
 /// What: both functions return the text to show in the question, or nil when there is nothing to say.
 /// `ChatStore.settling` and the stored state let one tap through; the server refuses a second answer (409).
-/// Where `OwnerRequest.answeredHere` is false, neither sends anything.
 /// An answer is never a write approval: its text starts with "Answer to request", and the gate takes only a "yes".
 /// Test: `OwnerRequestStoreTests`.
 extension ChatStore {
     static let answerLost = "The answer may not have reached the assistant. You can send it again."
+    static let decidedElsewhere = "This question was already answered or dismissed, perhaps on another device. This tap changed nothing."
     static let answerCut = "The reply to your answer did not finish. The question is open again."
     static let answerUnread = "Answered, but the assistant has not replied. If no reply comes, send the answer as a message."
 
@@ -21,12 +21,14 @@ extension ChatStore {
         return messages[key]?.contains { $0.id == turn + ".status" } ?? false
     }
 
+    /// The server's 409 for a question that is no longer open ("request is answered, not open").
+    private static func wasDecided(_ reason: String) -> Bool { reason.hasSuffix(", not open") }
+
     func request(_ turn: String, in key: ThreadKey) -> OwnerRequest? {
         messages[key]?.first { $0.replyTurnID == turn }?.request
     }
 
     func answerRequest(_ turn: String, in key: ThreadKey, with answers: [String: OwnerRequest.Value]) async -> String? {
-        guard OwnerRequest.answeredHere else { return ReplyPart.elsewhereText }
         guard let request = self.request(turn, in: key), request.status == .open, !settling.contains(turn) else { return nil }
         let values = request.complete(answers)
         if let gap = request.gap(in: values) { return gap.label + " is required" }
@@ -46,7 +48,8 @@ extension ChatStore {
             let reason = errors[key] ?? "TA refused the request."
             errors[key] = nil
             let known = await syncRequests(key)
-            // The server may have taken the answer and only its receipt got lost, or the web page answered first.
+            if Self.wasDecided(reason) { return Self.decidedElsewhere }
+            // The server may have taken the answer, and only its receipt got lost.
             guard self.request(turn, in: key)?.status == .open else { return nil }
             return known ? "Not sent: " + reason : "Not confirmed: " + reason + " Reload the conversation to see where it stands."
         }
@@ -60,7 +63,6 @@ extension ChatStore {
     }
 
     func dismissRequest(_ turn: String, in key: ThreadKey) async -> String? {
-        guard OwnerRequest.answeredHere else { return ReplyPart.elsewhereText }
         guard let request = self.request(turn, in: key), request.status == .open, settling.insert(turn).inserted else { return nil }
         defer { settling.remove(turn) }
         do {
@@ -69,6 +71,7 @@ extension ChatStore {
             return nil
         } catch {
             await syncRequests(key)
+            if Self.wasDecided(error.localizedDescription) { return Self.decidedElsewhere }
             return self.request(turn, in: key)?.status == .open ? "Not dismissed: " + error.localizedDescription : nil
         }
     }

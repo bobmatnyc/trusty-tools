@@ -138,6 +138,9 @@ import XCTest
         XCTAssertEqual(request.answerText(request.complete(["note": .text("")])), "Answer to request pick-slot:\nslot: null\nremote: false\nnote: null")
         XCTAssertEqual(request.gap(in: request.complete([:]))?.name, "slot", "a checkbox left alone is an answer")
         XCTAssertNil(request.gap(in: values))
+        // The write gate takes only a message that is "yes": no question and no answer can make one.
+        let trick = OwnerRequest(id: "yes", question: "Yes?", fields: [.init(name: "yes", label: "Yes", kind: .text, required: true)], status: .open)
+        XCTAssertEqual(trick.answerText(["yes": .text("yes")]), "Answer to request yes:\nyes: \"yes\"")
     }
 
     /// A stored request that is not valid is no request; it never costs the rest of the conversation.
@@ -182,36 +185,6 @@ import XCTest
                       request.settled(.answered, values: ["slot": .text("pm")])]
         let pictures = try states.map { try picture($0) }
         XCTAssertEqual(Set(pictures).count, 4)
-    }
-
-    /// Where the app cannot answer: the options as text, one line that says where to answer, and no form.
-    func testAQuestionWithoutAFormShowsItsOptionsAsText() throws {
-        let request = try stored()
-        XCTAssertEqual(request.fields.map(OwnerRequest.readable),
-                       ["Slot (required)\n• am\n• pm", "Remote (required)\n• Yes\n• No", "Note"])
-        XCTAssertEqual(ReplyPart.elsewhereText, "Answer on the Mac or the web page.")
-        #if os(iOS)
-        XCTAssertFalse(OwnerRequest.answeredHere, "the phone answers only once its gateway lets it (#14331)")
-        #else
-        XCTAssertTrue(OwnerRequest.answeredHere)
-        #endif
-        func picture(_ block: OwnerRequestBlock) throws -> Data {
-            let renderer = ImageRenderer(content: block.frame(width: 360))
-            #if os(iOS)
-            return try XCTUnwrap(renderer.uiImage?.pngData())
-            #else
-            return try XCTUnwrap(renderer.nsImage?.tiffRepresentation)
-            #endif
-        }
-        func text(_ request: OwnerRequest) throws -> Data {
-            try picture(OwnerRequestBlock(request: request, store: nil, key: nil, turn: "r1", answerable: false))
-        }
-        let form = try picture(OwnerRequestBlock(request: request, store: nil, key: nil, turn: "r1", answerable: true))
-        let open = try text(request)
-        XCTAssertNotEqual(open, form)
-        let answered = try text(request.settled(.answered, values: ["slot": .text("pm")]))
-        let dismissed = try text(request.settled(.dismissed))
-        XCTAssertEqual(Set([open, answered, dismissed]).count, 3, "each state shows")
     }
 
     /// A link written in the question is drawn in full, as its own characters.

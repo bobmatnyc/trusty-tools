@@ -53,15 +53,14 @@ private struct RequestCard<Content: View>: View {
 /// One stored question with its form, its answers or its dismissal.
 ///
 /// What: every string of the assistant is set verbatim: no Markdown, no links. The owner's input stays when
-/// the server refuses it. An app that cannot answer shows the fields as text, with no control.
-/// Only Send answer and Dismiss contact the server.
+/// the server refuses it. Only Send answer and Dismiss contact the server. Dismiss closes the question for good and,
+/// as on the web page, asks nothing first; it stands alone at the far end of the last row, away from every choice.
 /// Test: `OwnerRequestTests`.
 struct OwnerRequestBlock: View {
     let request: OwnerRequest
     let store: ChatStore?
     let key: ThreadKey?
     let turn: String
-    var answerable = OwnerRequest.answeredHere
     @State private var answers: [String: OwnerRequest.Value] = [:]
     @State private var note: String?
 
@@ -69,20 +68,22 @@ struct OwnerRequestBlock: View {
         RequestCard {
             Text(verbatim: request.question).accessibilityAddTraits(.isHeader)
             switch request.status {
-            case .open where !answerable:
-                ForEach(request.fields, id: \.name) { Text(verbatim: OwnerRequest.readable($0)) }
-                RequestNote(text: ReplyPart.elsewhereText)
             case .open:
                 ForEach(request.fields, id: \.name) { field($0) }
-                if let note { Text(verbatim: note).font(.callout).foregroundStyle(Foundry.accent) }
+                problem
                 HStack(spacing: 12) {
                     Button("Send answer") { act { await $0.answerRequest(turn, in: $1, with: answers) } }
                         .buttonStyle(.borderedProminent)
+                    Spacer(minLength: 24)
                     Button("Dismiss") { act { await $0.dismissRequest(turn, in: $1) } }
                         .buttonStyle(.bordered)
                 }
+                #if os(iOS)
+                .controlSize(.large)
+                #endif
                 .disabled(store?.settling.contains(turn) != false)
             case .answered:
+                problem
                 RequestNote(text: unread ? ChatStore.answerUnread : "Answered")
                 ForEach(request.fields, id: \.name) { field in
                     VStack(alignment: .leading, spacing: 2) {
@@ -90,9 +91,15 @@ struct OwnerRequestBlock: View {
                         Text(verbatim: shown(request.values?[field.name]))
                     }.accessibilityElement(children: .combine)
                 }
-            case .dismissed: RequestNote(text: "Dismissed")
+            case .dismissed:
+                problem
+                RequestNote(text: "Dismissed")
             }
         }
+    }
+
+    @ViewBuilder private var problem: some View {
+        if let note { Text(verbatim: note).font(.callout).foregroundStyle(Foundry.accent) }
     }
 
     private var unread: Bool {
@@ -115,7 +122,7 @@ struct OwnerRequestBlock: View {
     }
 
     @ViewBuilder private func field(_ field: OwnerRequest.Field) -> some View {
-        let label = field.title
+        let label = field.label + (field.required ? " (required)" : "")
         switch field.kind {
         case .bool:
             Toggle(isOn: Binding { answers[field.name] == .flag(true) } set: { answers[field.name] = .flag($0) }) {

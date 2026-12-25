@@ -49,6 +49,8 @@ private final class RequestServer: URLProtocol, @unchecked Sendable {
                 return (200, "application/json", #"{"turn_id":"turn_a","attachments":[],"thread":\#(Self.thread),"request":\#(Self.request("answered"))}"#)
             }
             if path.hasSuffix("/turns/r1/request/dismiss") {
+                if state.mode == .blocked { return (404, "text/html", "<html></html>") }
+                if state.status != "open" { return (409, "application/json", #"{"error":"request is \#(state.status), not open"}"#) }
                 state.status = "dismissed"
                 return (200, "application/json", #"{"request":\#(Self.request("dismissed")),"thread":\#(Self.thread)}"#)
             }
@@ -83,12 +85,12 @@ private final class RequestServer: URLProtocol, @unchecked Sendable {
     }
 }
 
-/// One loaded conversation with an open question; holds no tests of its own.
-@MainActor class OwnerRequestStoreCase: XCTestCase {
-    fileprivate let key = ThreadKey(assistant: "sample", thread: "t")
-    fileprivate let answers: [String: OwnerRequest.Value] = ["slot": .text("pm")]
+/// An answer goes the web page's way, once, and leaves the message box alone, on the Mac and the phone (#14331).
+@MainActor final class OwnerRequestStoreTests: XCTestCase {
+    private let key = ThreadKey(assistant: "sample", thread: "t")
+    private let answers: [String: OwnerRequest.Value] = ["slot": .text("pm")]
     private var session: NativeSession!
-    fileprivate var store: ChatStore!
+    private var store: ChatStore!
 
     override func setUp() async throws {
         RequestServer.state.withLock { $0 = .init() }
@@ -107,40 +109,10 @@ private final class RequestServer: URLProtocol, @unchecked Sendable {
         XCTAssertEqual(status, .open)
     }
 
-    override func tearDown() async throws { session?.close() }
+    override func tearDown() async throws { session.close() }
 
-    fileprivate var status: OwnerRequest.Status? { store.request("r1", in: key)?.status }
-    fileprivate func mode(_ mode: RequestServer.Mode) { RequestServer.state.withLock { $0.mode = mode } }
-}
-
-/// An app that cannot answer: the iPhone and iPad, until `OwnerRequest.answeredHere` says otherwise (#14331).
-@MainActor final class OwnerRequestElsewhereTests: OwnerRequestStoreCase {
-    override func setUp() async throws {
-        try XCTSkipIf(OwnerRequest.answeredHere, "this app answers")
-        try await super.setUp()
-    }
-
-    func testNothingIsSentAndAnAnswerFromElsewhereShows() async {
-        let answer = await store.answerRequest("r1", in: key, with: answers)
-        let dismissal = await store.dismissRequest("r1", in: key)
-        XCTAssertEqual([answer, dismissal], ["Answer on the Mac or the web page.", "Answer on the Mac or the web page."])
-        XCTAssertTrue(RequestServer.posts("/request/answer").isEmpty)
-        XCTAssertTrue(RequestServer.posts("/request/dismiss").isEmpty)
-        XCTAssertEqual(status, .open)
-        for (saved, shown) in [("answered", OwnerRequest.Status.answered), ("dismissed", .dismissed)] {
-            RequestServer.state.withLock { $0.status = saved }
-            await store.load(key)
-            XCTAssertEqual(status, shown)
-        }
-    }
-}
-
-/// An answer goes the web page's way, once, and leaves the message box alone (#14331).
-@MainActor final class OwnerRequestStoreTests: OwnerRequestStoreCase {
-    override func setUp() async throws {
-        try XCTSkipUnless(OwnerRequest.answeredHere, "answered on the Mac or the web page")
-        try await super.setUp()
-    }
+    private var status: OwnerRequest.Status? { store.request("r1", in: key)?.status }
+    private func mode(_ mode: RequestServer.Mode) { RequestServer.state.withLock { $0.mode = mode } }
 
     func testTheAnswerGoesTheWebPagesWayAndLeavesTheDraftAlone() async throws {
         store.drafts[key] = "Typed"
@@ -176,12 +148,19 @@ private final class RequestServer: URLProtocol, @unchecked Sendable {
         XCTAssertTrue(RequestServer.posts("/request/dismiss").isEmpty)
     }
 
-    /// A question answered on the web page after this conversation was loaded.
-    func testAQuestionAnsweredElsewhereShowsAnswered() async {
-        RequestServer.state.withLock { $0.status = "answered" }
-        let note = await store.answerRequest("r1", in: key, with: answers)
-        XCTAssertNil(note)
-        XCTAssertEqual(status, .answered)
+    /// The Mac, the phone or the web page was first, after this conversation was loaded.
+    func testTheOtherDeviceWasFirst() async {
+        for (saved, shown) in [("answered", OwnerRequest.Status.answered), ("dismissed", .dismissed)] {
+            for dismissing in [false, true] {
+                RequestServer.state.withLock { $0.status = "open" }
+                await store.load(key)
+                RequestServer.state.withLock { $0.status = saved }
+                let note = dismissing ? await store.dismissRequest("r1", in: key) : await store.answerRequest("r1", in: key, with: answers)
+                XCTAssertEqual(note, ChatStore.decidedElsewhere)
+                XCTAssertEqual(status, shown)
+                XCTAssertNil(store.errors[key])
+            }
+        }
         XCTAssertTrue(RequestServer.posts("/stream/turn_a").isEmpty)
     }
 
@@ -246,9 +225,19 @@ private final class RequestServer: URLProtocol, @unchecked Sendable {
         XCTAssertFalse(store.awaitsReply(try XCTUnwrap(store.request("r1", in: key)), in: key))
     }
 
-    func testDismissSendsNoTurn() async {
-        let note = await store.dismissRequest("r1", in: key)
-        XCTAssertNil(note)
+    func testDismissSendsNoTurnAndAFailureCanBeRepeated() async {
+        store.drafts[key] = "Typed"
+        mode(.blocked)
+        let refused = await store.dismissRequest("r1", in: key)
+        XCTAssertEqual(refused, "Not dismissed: TA refused the request.")
+        XCTAssertEqual(status, .open)
+        mode(.normal)
+        async let first = store.dismissRequest("r1", in: key)
+        async let second = store.dismissRequest("r1", in: key)
+        let notes = await [first, second]
+        XCTAssertEqual(notes, [nil, nil])
+        XCTAssertEqual(RequestServer.posts("/request/dismiss").count, 2, "one refused, one for the double tap")
+        XCTAssertEqual(store.drafts[key], "Typed")
         XCTAssertEqual(status, .dismissed)
         XCTAssertEqual(store.messages[key]?.count, 2)
         _ = await store.answerRequest("r1", in: key, with: answers)
