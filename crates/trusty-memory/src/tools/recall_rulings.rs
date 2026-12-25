@@ -709,8 +709,8 @@ pub(crate) fn fold_rulings(
             }) => {
                 let report = found.report.as_ref();
                 // No palace: an alias of the target, which was searched.
-                exact_unsure |= !palace.is_empty()
-                    && report.is_none_or(|r| r.state != TextSearchState::Ok);
+                exact_unsure |=
+                    !palace.is_empty() && report.is_none_or(|r| r.state != TextSearchState::Ok);
                 // #9421: drawer ids are UUIDs, so palaces' maps never collide.
                 superseded.extend(edges);
                 superseded_unverified |= unverified;
