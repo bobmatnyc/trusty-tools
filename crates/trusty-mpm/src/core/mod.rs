@@ -423,6 +423,8 @@ pub mod repo_paths;
 // #9124: the one helper that strips `user:token@` from a URL before it reaches
 // a log line or an error message.
 pub mod remote_url_redact;
+// `tm rules check`: refuses a rule change without a signed approval.
+pub mod rule_gate;
 // #6958: the per-session token-savings ledger every producer appends to, and
 // the instruction/language-compression producer that writes the first row.
 pub mod savings;

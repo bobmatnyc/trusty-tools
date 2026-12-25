@@ -393,6 +393,8 @@ pub(crate) mod repair;
 // #7569: `tm repair savings-ledger` — quarantine the ledger rows #7514 let
 // unit tests append to the operator's own savings ledger.
 pub(crate) mod repair_savings_ledger;
+// `tm rules check`: the signed-approval gate.
+pub(crate) mod rules;
 // #11033: `tm savings status`.
 pub(crate) mod savings_status;
 // #13629: `tm savings record`, the summarizer reader's writer.
