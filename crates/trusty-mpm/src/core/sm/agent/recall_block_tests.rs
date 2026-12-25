@@ -117,8 +117,9 @@ async fn a_failed_recall_is_one_line_only_with_the_switch_on() {
 const CHILD_ROOT_ENV: &str = "TM_14232_SM_ROOT";
 /// The block the child expects: `line` or `nothing`.
 const CHILD_WANT_ENV: &str = "TM_14232_WANT";
-/// The child prints this after its last check. An exit code of 0 is no proof:
-/// a filter that selects no test, and a child without a root, give it too.
+/// The child writes this to stderr after its last check; the session manager's
+/// stdout is for JSON-RPC only. An exit code of 0 is no proof: a filter that
+/// selects no test, and a child without a root, give it too.
 const CHILD_CHECKED: &str = "TM_14232_CHECKED";
 
 /// Why: a palace that did not open when the daemon started was silence for the
@@ -152,11 +153,11 @@ fn a_palace_that_did_not_open_is_one_line_only_with_the_switch_on() {
             .env(EXACT_LOOKUP_ENV, switch)
             .output()
             .expect("run the child");
-        let said = String::from_utf8_lossy(&out.stdout);
+        let said = String::from_utf8_lossy(&out.stderr);
         assert!(
             out.status.success() && said.contains(CHILD_CHECKED),
-            "broken {broken}, switch {switch}: {said}{}",
-            String::from_utf8_lossy(&out.stderr)
+            "broken {broken}, switch {switch}: {}{said}",
+            String::from_utf8_lossy(&out.stdout)
         );
     }
 }
@@ -165,7 +166,7 @@ fn a_palace_that_did_not_open_is_one_line_only_with_the_switch_on() {
 ///
 /// What: returns at once unless `CHILD_ROOT_ENV` names a root. Otherwise builds
 /// the agent as the daemon does, checks its memory block for one question, and
-/// prints `CHILD_CHECKED`.
+/// writes `CHILD_CHECKED` to stderr.
 /// Test: run by `a_palace_that_did_not_open_is_one_line_only_with_the_switch_on`.
 #[tokio::test]
 async fn the_daemon_agent_child() {
@@ -179,7 +180,7 @@ async fn the_daemon_agent_child() {
     let line = std::env::var(CHILD_WANT_ENV).as_deref() == Ok("line");
     assert_eq!(got.as_deref() == Some(NOT_ANSWERED), line, "{got:?}");
     assert!(line || got.is_none_or(|b| !b.contains(NOT_ANSWERED)));
-    println!("{CHILD_CHECKED}");
+    eprintln!("{CHILD_CHECKED}");
 }
 
 /// Memory that is not configured is no failure, whatever the switch says.
