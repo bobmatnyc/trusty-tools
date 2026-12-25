@@ -24,7 +24,12 @@ async fn s1_a_holder_in_another_room_is_not_counted() {
     assert!(!ids(&got).contains(&backend));
     assert_eq!(
         counts(&got),
-        (Some(0), 0, Some(0), "No memory in this room holds #5290.")
+        (
+            Some(0),
+            0,
+            Some(0),
+            "The search found no memory in this room that holds #5290."
+        )
     );
 
     let request = bed.request().in_room(RoomType::Backend);
@@ -47,7 +52,12 @@ async fn s1_a_holder_in_another_wing_is_not_counted() {
     assert!(!ids(&got).contains(&holder));
     assert_eq!(
         counts(&got),
-        (Some(0), 0, Some(0), "No memory in this wing holds #5290.")
+        (
+            Some(0),
+            0,
+            Some(0),
+            "The search found no memory in this wing that holds #5290."
+        )
     );
     let got = bed
         .run(&bed.request().in_wing(garden), Default::default())
@@ -83,6 +93,29 @@ async fn s3_an_expired_holder_is_not_counted() {
     assert!(!ids(&got).contains(&gone));
     assert_eq!(counts(&got).0, Some(0));
     assert_eq!(counts(&got).2, Some(0));
+}
+
+/// The search skips an expired memory and the write-only `prompts` room, so the
+/// note says what the search found, and not that no memory holds the number.
+#[tokio::test]
+async fn the_note_of_a_miss_is_true_for_memories_the_search_skips() {
+    let mut expired = Drawer::new(Uuid::nil(), "closes #5290");
+    expired.expires_at = Some(Utc::now() - Duration::hours(1));
+    let prompts = room_to_uuid(&RoomType::parse("prompts"));
+    let prompt = Drawer::new(prompts, "what closed #5290?");
+    for (case, holder) in [
+        ("expired", Some(expired)),
+        ("prompts room", Some(prompt)),
+        ("missing", None),
+    ] {
+        let mut bed = Bed::new("#5290").await;
+        if let Some(holder) = holder {
+            bed.add_drawer(holder, FAR).await;
+        }
+        let want = "The search found no memory in this store that holds #5290.";
+        let got = bed.ask().await;
+        assert_eq!(counts(&got), (Some(0), 0, Some(0), want), "{case}");
+    }
 }
 
 /// A room row that cannot be decoded may belong to the wing asked for, so a

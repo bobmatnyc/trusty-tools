@@ -389,7 +389,7 @@ async fn the_chat_tool_returns_the_report_beside_the_rows() {
     let out = ask("#5291").await;
     assert_eq!(
         out["text_search"]["note"],
-        "No memory in this store holds #5291."
+        "The search found no memory in this store that holds #5291."
     );
 }
 
@@ -485,6 +485,22 @@ async fn the_chat_returns_the_holder_that_the_vector_search_misses() {
         assert!(context.contains(text), "{palace}: {context}");
         assert!(context.contains("1 shown of 1 that holds"), "{palace}");
     }
+}
+
+/// Why: #14232 — an expired memory or one in the `prompts` room can hold the
+/// number, so a finished search without a match is no proof that none does.
+#[test]
+fn the_memory_recall_tool_names_what_the_text_search_skips() {
+    let tools = crate::tools::tool_definitions();
+    let tools = tools["tools"].as_array().expect("tools");
+    let recall = tools.iter().find(|t| t["name"] == "memory_recall");
+    let text = recall.expect("memory_recall")["description"].as_str();
+    let text = text.expect("a description");
+    assert!(!text.contains("means that no memory holds it"), "{text}");
+    assert!(
+        text.contains("Expired memories and the `prompts` room are not searched."),
+        "{text}"
+    );
 }
 
 /// Why: #14232 — with exact lookup off the model must not take a missing

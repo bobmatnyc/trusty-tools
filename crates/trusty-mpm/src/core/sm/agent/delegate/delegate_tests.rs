@@ -436,7 +436,10 @@ async fn the_decompose_prompt_says_what_memory_could_not_answer() {
 
     seed_shared_embedder_with_mock();
     for (broken, want) in [
-        (false, "No memory in this store holds #7777."),
+        (
+            false,
+            "The search found no memory in this store that holds #7777.",
+        ),
         (true, "Memory search did not answer this turn."),
     ] {
         let tmp = TempDir::new().unwrap();

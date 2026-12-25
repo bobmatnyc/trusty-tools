@@ -9,10 +9,12 @@
 
 use serde_json::Value;
 
-use super::report::TextSearchReason::LiteralSkipped;
+use super::report::TextSearchReason::{LiteralSkipped, PalaceNotSearched};
 use super::report::{LiteralCount, Searched, TextSearchReport, TextSearchState};
 
 const NOT_FINISHED: &str = "The search for exact matches did not finish.";
+/// Every store asked for is empty and none failed (#14232).
+const NOTHING_TO_SEARCH: &str = "There was nothing to search.";
 const NOT_SURE: &str = "No match found, but some memories could not be checked.";
 /// Skipped literals the note names; it counts the rest.
 const MOST_NAMED: usize = 3;
@@ -23,7 +25,17 @@ impl TextSearchReport {
     pub(super) fn write_note(&mut self) {
         let mut lines: Vec<String> = Vec::new();
         match self.state {
-            TextSearchState::Failed => lines.push(NOT_FINISHED.to_string()),
+            TextSearchState::Failed => {
+                // Any other reason is a failure, and stays one in the text.
+                let nothing = self.searched == Searched::Nothing
+                    && self.reasons.iter().all(|r| *r == PalaceNotSearched);
+                let said = if nothing {
+                    NOTHING_TO_SEARCH
+                } else {
+                    NOT_FINISHED
+                };
+                lines.push(said.to_string());
+            }
             TextSearchState::Ok => {
                 lines.extend(self.exact.iter().map(|c| self.checked_line(c)));
             }
@@ -75,10 +87,13 @@ impl TextSearchReport {
             Searched::Store => "in this store".to_string(),
             Searched::Room => "in this room".to_string(),
             Searched::Wing => "in this wing".to_string(),
+            Searched::Nothing => "in any store".to_string(),
             Searched::Stores(1) => "in the 1 store searched".to_string(),
             Searched::Stores(n) => format!("in the {n} stores searched"),
         };
-        let none = format!("No memory {place} holds {literal}.");
+        // #14232: only what the search looked at; expired memories and the
+        // `prompts` room are not searched, and either can hold it.
+        let none = format!("The search found no memory {place} that holds {literal}.");
         let number = literal.trim_start_matches('#');
         match count.plain {
             Some(1) => format!("{none} 1 holds the plain number {number}."),

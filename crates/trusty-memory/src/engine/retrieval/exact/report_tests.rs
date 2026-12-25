@@ -87,19 +87,28 @@ fn the_note_says_what_was_found() {
     }
     assert_eq!(
         report(count(&[], &[], &ids(4))).note,
-        "No memory in this store holds #5290. 4 hold the plain number 5290."
+        "The search found no memory in this store that holds #5290. 4 hold the plain number 5290."
     );
 }
 
 #[test]
 fn nothing_found_is_said_only_when_everything_was_checked() {
     for (searched, want) in [
-        (Searched::Store, "No memory in this store holds #5290."),
-        (Searched::Room, "No memory in this room holds #5290."),
-        (Searched::Wing, "No memory in this wing holds #5290."),
+        (
+            Searched::Store,
+            "The search found no memory in this store that holds #5290.",
+        ),
+        (
+            Searched::Room,
+            "The search found no memory in this room that holds #5290.",
+        ),
+        (
+            Searched::Wing,
+            "The search found no memory in this wing that holds #5290.",
+        ),
         (
             Searched::Stores(3),
-            "No memory in the 3 stores searched holds #5290.",
+            "The search found no memory in the 3 stores searched that holds #5290.",
         ),
     ] {
         let mut r = report(count(&[], &[], &[]));
@@ -197,7 +206,7 @@ fn a_ruling_of_another_store_is_named_apart() {
     assert_eq!(r.exact[0].found, Some(0));
     assert_eq!(
         r.note,
-        "No memory in this store holds #5290. A ruling in another store holds #5290."
+        "The search found no memory in this store that holds #5290. A ruling in another store holds #5290."
     );
 }
 

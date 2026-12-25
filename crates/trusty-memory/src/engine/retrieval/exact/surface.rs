@@ -20,7 +20,7 @@ use super::palaces::PALACES_AT_ONCE;
 use super::place::ExactMatches;
 use super::question::Question;
 use super::recall::ExactMatch;
-use super::report::{TextSearchReason, TextSearchReport};
+use super::report::{Searched, TextSearchReason, TextSearchReport};
 use crate::engine::embed::Embedder;
 use crate::engine::palace::Drawer;
 use crate::engine::retrieval::handle::PalaceHandle;
@@ -284,10 +284,12 @@ impl ExactPalaces {
     ///
     /// What: `failed` names palaces that gave no answer, and `others` says
     /// that more palaces were left out; each makes the state `Partial`. When
-    /// no palace was searched, the state is `Failed` if a report is owed.
+    /// no palace was searched, the state is `Failed` if a report is owed; with
+    /// only empty palaces the note says that there was nothing to search.
     /// Otherwise exact lookup is off everywhere, and so is the context.
     /// Test: `a_palace_not_searched_makes_the_sum_partial`,
-    /// `a_recall_all_whose_every_palace_fails_reports_a_failed_search`.
+    /// `a_recall_all_whose_every_palace_fails_reports_a_failed_search`,
+    /// `a_recall_all_over_empty_stores_says_that_there_was_nothing_to_search`.
     pub(crate) fn finish(mut self, failed: &[String], others: bool) -> ExactContext {
         for palace in failed {
             if !self.not_searched.contains(palace) {
@@ -295,9 +297,16 @@ impl ExactPalaces {
             }
         }
         if self.reports.is_empty() {
+            let nothing = self.not_searched.is_empty() && !others;
             let owed = self.asked.take();
+            let mut report = owed.map(|q| TextSearchReport::of_no_palace(&q, self.not_searched));
+            // #14232: no store failed and none was left out, so all are empty.
+            if nothing && let Some(report) = &mut report {
+                report.searched = Searched::Nothing;
+                report.write_note();
+            }
             return ExactContext {
-                report: owed.map(|q| TextSearchReport::of_no_palace(&q, self.not_searched)),
+                report,
                 ..ExactContext::default()
             };
         }

@@ -122,7 +122,12 @@ fn the_line_stands_above_everything_else() {
 #[test]
 fn a_very_long_note_never_empties_the_block() {
     let one_token = format!("1 shown of 1 that holds {}.", "aB".repeat(4000));
-    let line_of = |n: usize| format!("No memory in this store holds {}. ", "aB".repeat(n / 2));
+    let line_of = |n: usize| {
+        format!(
+            "The search found no memory in this store that holds {}. ",
+            "aB".repeat(n / 2)
+        )
+    };
     // Two bytes for each character, so the cut meets no boundary by luck.
     let accents = "\u{e9}".repeat(6000);
     for note in [

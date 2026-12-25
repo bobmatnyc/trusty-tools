@@ -128,6 +128,9 @@ pub(super) enum Searched {
     Room,
     Wing,
     Stores(usize),
+    /// Every store asked for is empty, and none failed or was left out.
+    #[cfg_attr(not(feature = "server"), allow(dead_code))]
+    Nothing,
 }
 
 /// The report of the text search behind one recall.

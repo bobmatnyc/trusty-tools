@@ -101,7 +101,7 @@ async fn n5_a_longer_number_and_a_plain_number_are_not_exact() {
     assert_eq!(report.exact[0].plain, Some(1));
     assert_eq!(
         report.note,
-        "No memory in this store holds #5290. 1 holds the plain number 5290."
+        "The search found no memory in this store that holds #5290. 1 holds the plain number 5290."
     );
 }
 
@@ -112,7 +112,12 @@ async fn n6_a_number_in_no_drawer_leaves_the_hits_alone() {
     let got = bed.ask().await;
     assert_eq!(
         counts(&got),
-        (Some(0), 0, Some(0), "No memory in this store holds #5290.")
+        (
+            Some(0),
+            0,
+            Some(0),
+            "The search found no memory in this store that holds #5290."
+        )
     );
     let state = got.text_search.as_ref().map(|r| r.state);
     assert_eq!(state, Some(TextSearchState::Ok));

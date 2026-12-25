@@ -57,7 +57,10 @@ async fn the_block_ends_with_the_note_of_the_exact_lookup() {
 
     for (message, note) in [
         ("what closed #5290?", "1 shown of 1 that holds #5290."),
-        ("what closed #7777?", "No memory in this store holds #7777."),
+        (
+            "what closed #7777?",
+            "The search found no memory in this store that holds #7777.",
+        ),
     ] {
         let block = block(&agent, message).await.expect("a block");
         assert_eq!(block.lines().last(), Some(note), "{block}");

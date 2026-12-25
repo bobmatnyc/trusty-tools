@@ -98,7 +98,7 @@ async fn a_number_no_memory_holds_is_said_and_only_then() {
     assert_eq!(out["text_search"]["exact"][0]["found"], 0);
     assert_eq!(
         out["text_search"]["note"],
-        "No memory in this store holds #5290."
+        "The search found no memory in this store that holds #5290."
     );
     // Nine numbers: one is not looked up, which is never silent.
     let nine: Vec<String> = (1..=9).map(|n| format!("#{n}001")).collect();
@@ -148,7 +148,7 @@ async fn a_ruling_in_another_store_that_holds_the_number_is_returned() {
     assert_eq!(out["text_search"]["exact"][0]["found"], 0);
     assert_eq!(
         out["text_search"]["note"],
-        "No memory in this store holds #5290. A ruling in another store holds #5290."
+        "The search found no memory in this store that holds #5290. A ruling in another store holds #5290."
     );
     // Off in the searched palace: the leg ranks as it did before.
     handle(&state, PALACE).set_exact_lookup(false);
