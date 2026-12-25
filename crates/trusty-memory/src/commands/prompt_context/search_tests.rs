@@ -82,6 +82,22 @@ fn the_line_counts_what_the_filters_held_back() {
     );
 }
 
+/// With exact lookup off a failed search is the empty search it always was:
+/// no line, the whole size limit, and the other sections byte for byte.
+#[test]
+fn with_the_switch_off_a_failure_changes_nothing() {
+    let none = HeldBack::default();
+    let on = MemorySearch::failed(true, "refused");
+    assert_eq!(search_line(&on, none).as_deref(), Some(NO_ANSWER));
+    let off = search_line(&MemorySearch::failed(false, "refused"), none);
+    assert_eq!(off, None);
+    let facts = "- a fact\n".repeat(2000);
+    let before = compose_within(INJECTION_BYTE_CAP, Some(&facts), &[], 0, &[], None);
+    let room = room_below(off.as_deref());
+    let block = compose_within(room, Some(&facts), &[], 0, &[], None);
+    assert_eq!(with_line(off.as_deref(), &block), before);
+}
+
 /// The size limit cuts memories, never the line, and the sum stays within it.
 #[test]
 fn the_line_stands_above_everything_else() {

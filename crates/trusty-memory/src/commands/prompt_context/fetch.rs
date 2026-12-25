@@ -13,8 +13,8 @@
 //! duplicates; the third is the folded `memory.kg_all`.
 //!
 //! **No failure ever reaches the user as an error.** The global facts and the
-//! triples degrade to empty. #14232: the recall degrades to one line that says
-//! that the memory search did not answer. This runs inside
+//! triples degrade to empty. #14232: with exact lookup on, the recall degrades
+//! to one line that says that the memory search did not answer. This runs inside
 //! Claude Code's `UserPromptSubmit` hook, so a degraded or absent daemon must
 //! cost the user nothing but the missing context. That is why each helper
 //! keeps its error rather than propagating it, and why the caller passes a
@@ -78,11 +78,11 @@ pub(super) async fn fetch_global_prompt_context(
 /// — the REST route this replaces returned the bare array, so the entries are
 /// read out of `results` here. #14232: `literals` are the numbers and names of
 /// the full prompt, which `prompt` may have lost. An unreachable daemon, a
-/// refusal or an odd answer is [`MemorySearch::unanswered`], which the hook
-/// says in one line. An empty prompt without a literal, and a project that has
+/// refusal or an odd answer is [`MemorySearch::failed`], which the hook says in
+/// one line when exact lookup is on. An empty prompt without a literal, and a project that has
 /// no palace, are an empty search.
 /// Test: `prompt_context_recalls_palace_drawers`,
-/// `a_dead_daemon_is_said_in_one_line`.
+/// `a_failed_search_is_said_only_with_the_switch_on`.
 pub(super) async fn fetch_palace_recall(
     socket: &Path,
     timeout: Duration,
@@ -90,6 +90,7 @@ pub(super) async fn fetch_palace_recall(
     prompt: &str,
     literals: &[String],
     top_k: usize,
+    exact_on: bool,
 ) -> MemorySearch {
     let Some(args) = recall_args(palace, prompt, literals, top_k) else {
         return MemorySearch::default();
@@ -99,13 +100,11 @@ pub(super) async fn fetch_palace_recall(
         // A project without a palace has no memory to search.
         Err(e) if format!("{e:#}").contains(PALACE_ABSENT) => return MemorySearch::default(),
         Err(e) => {
-            tracing::warn!("#14232: prompt-context memory search failed: {e:#}");
-            return MemorySearch::unanswered();
+            return MemorySearch::failed(exact_on, &format!("{e:#}"));
         }
     };
     let Some(entries) = result.get("results").and_then(Value::as_array) else {
-        tracing::warn!("#14232: prompt-context memory search answered without `results`");
-        return MemorySearch::unanswered();
+        return MemorySearch::failed(exact_on, "no `results` in the answer");
     };
     // Only the literals were asked, and this daemon does not look them up: it
     // ranked by meaning alone, on a text that has none.

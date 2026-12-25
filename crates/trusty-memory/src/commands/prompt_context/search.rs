@@ -38,6 +38,22 @@ impl MemorySearch {
         }
     }
 
+    /// The outcome of a search that failed because of `why`.
+    ///
+    /// Why: with exact lookup off the hook prints what it printed before
+    /// #14232, and that was nothing about a failed search.
+    /// What: [`Self::unanswered`] when `exact_on`, else an empty search. The
+    /// caller reads `exact_on` from `exact_lookup_configured`.
+    /// Test: `with_the_switch_off_a_failure_changes_nothing`.
+    pub(super) fn failed(exact_on: bool, why: &str) -> Self {
+        if !exact_on {
+            tracing::debug!("prompt-context memory search failed: {why}");
+            return Self::default();
+        }
+        tracing::warn!("#14232: prompt-context memory search failed: {why}");
+        Self::unanswered()
+    }
+
     /// Read the daemon's `text_search`.
     ///
     /// What: the note is kept when the prompt holds a literal or the state is

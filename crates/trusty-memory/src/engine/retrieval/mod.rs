@@ -127,8 +127,8 @@ pub use exact::{
 };
 #[cfg(feature = "server")]
 pub(crate) use exact::{
-    ExactContext, ExactPalaces, SurfaceQuery, locate, recall_window, recall_window_cold,
-    recall_window_pooled, recall_windows_across, recount_shown,
+    ExactContext, ExactPalaces, SurfaceQuery, exact_lookup_configured, locate, recall_window,
+    recall_window_cold, recall_window_pooled, recall_windows_across, recount_shown,
 };
 #[cfg(feature = "server")]
 pub(crate) use superseded_edges::resolved_edges;

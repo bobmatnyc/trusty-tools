@@ -60,4 +60,4 @@ pub(crate) use surface::{
 pub use switch::EXACT_LOOKUP_ENV;
 pub(super) use switch::switch_from_env;
 #[cfg(feature = "server")]
-pub(crate) use {matcher::locate, note::recount_shown};
+pub(crate) use {matcher::locate, note::recount_shown, switch::exact_lookup_configured};

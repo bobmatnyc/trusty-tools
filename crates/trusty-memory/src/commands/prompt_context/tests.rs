@@ -2290,7 +2290,8 @@ async fn a_shortened_prompt_still_finds_the_number() {
     assert!(!body.contains("a raw prompt"), "{body}");
 }
 
-/// A dead daemon is not "no memory" (#14232, section 7 "Failures").
+/// A dead daemon is not "no memory" (#14232, section 7 "Failures"). With the
+/// switch off the hook prints nothing, as it always did.
 #[tokio::test]
 async fn a_dead_daemon_is_said_in_one_line() {
     let _guard = crate::commands::env_test_lock().lock().await;
@@ -2298,11 +2299,14 @@ async fn a_dead_daemon_is_said_in_one_line() {
     // SAFETY: `env_test_lock()` is held, serialising every env writer in this test binary.
     unsafe { std::env::set_var(trusty_common::DATA_DIR_OVERRIDE_ENV, tmp.path()) };
     let payload = json!({ "cwd": tmp.path().to_string_lossy(), "prompt": "what about it?" });
-    let body = build_injection_body(&payload.to_string()).await;
-    let quiet = build_injection_body("").await;
+    let payload = payload.to_string();
+    let body = build_body(&payload, true).await;
+    let quiet = build_body("", true).await;
+    let off = build_body(&payload, false).await;
     unsafe { std::env::remove_var(trusty_common::DATA_DIR_OVERRIDE_ENV) };
     assert_eq!(body, "Memory search did not answer this turn.\n");
     assert_eq!(quiet, "", "no prompt, no search, no line");
+    assert_eq!(off, "", "with the switch off nothing changes");
 }
 
 /// The body deadline has the same line, and none without a prompt.
@@ -2310,10 +2314,11 @@ async fn a_dead_daemon_is_said_in_one_line() {
 fn a_late_search_is_said_in_one_line() {
     let payload = json!({ "cwd": "/tmp/project-a", "prompt": "what about it?" });
     assert_eq!(
-        no_answer_body(&payload.to_string()),
+        no_answer_body(&payload.to_string(), true),
         "Memory search did not answer this turn.\n"
     );
-    assert_eq!(no_answer_body(""), "");
+    assert_eq!(no_answer_body("", true), "");
+    assert_eq!(no_answer_body(&payload.to_string(), false), "");
 }
 
 /// Cases N7 and I1 of S8 on the prompt hook (#14232): an aged status note and

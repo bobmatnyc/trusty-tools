@@ -16,10 +16,19 @@ use crate::engine::retrieval::handle::PalaceHandle;
 /// it is set: `1`, `true` or `on`.
 pub const EXACT_LOOKUP_ENV: &str = "TRUSTY_MEMORY_EXACT_LOOKUP";
 
+/// Whether [`EXACT_LOOKUP_ENV`] turns exact lookup on in this process.
+///
+/// Why: the daemon and the prompt hook are two processes. Both decide here, so
+/// one setting can never mean two things.
+/// Test: `only_a_clear_yes_turns_the_switch_on`,
+/// `a_failed_search_is_said_only_with_the_switch_on`.
+pub(crate) fn exact_lookup_configured() -> bool {
+    parse(std::env::var(EXACT_LOOKUP_ENV).ok().as_deref())
+}
+
 /// The switch a palace opens with.
 pub(in crate::engine::retrieval) fn switch_from_env() -> Arc<AtomicBool> {
-    let value = std::env::var(EXACT_LOOKUP_ENV).ok();
-    Arc::new(AtomicBool::new(parse(value.as_deref())))
+    Arc::new(AtomicBool::new(exact_lookup_configured()))
 }
 
 /// `true` only for a clear yes; an unknown value is named in the log and off.

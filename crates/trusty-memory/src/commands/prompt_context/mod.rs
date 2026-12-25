@@ -56,7 +56,7 @@ use crate::hook_emit::{HookEventPayload, post_hook_event};
 use crate::prompt_log::{PromptLogEntry, PromptLogger, RecallQueryShape};
 use crate::{HookType, InjectionKind, hook_prompt_excerpt};
 
-use crate::engine::retrieval::{DEFAULT_RELEVANCE_FLOOR, exact_literals};
+use crate::engine::retrieval::{DEFAULT_RELEVANCE_FLOOR, exact_literals, exact_lookup_configured};
 use fetch::{fetch_global_prompt_context, fetch_palace_kg_triples, fetch_palace_recall};
 use filter::{
     filter_drawers_by_deny_tags, filter_drawers_by_project_scope,
@@ -311,12 +311,13 @@ pub async fn handle_prompt_context() -> Result<()> {
 pub(crate) async fn handle_prompt_context_with_payload(trigger_payload: String) -> Result<()> {
     let start = Instant::now();
 
+    let exact_on = exact_lookup_configured();
     // Fetch + compose, hard-capped at BODY_DEADLINE. On timeout nothing of the
-    // body is ready. #14232: say that the memory search did not answer, as the
-    // "no daemon reachable" branch does; silence reads as "no memory".
-    let body = tokio::time::timeout(BODY_DEADLINE, build_injection_body(&trigger_payload))
+    // body is ready. #14232: with exact lookup on, say that the memory search
+    // did not answer; silence reads as "no memory". With it off, print nothing.
+    let body = tokio::time::timeout(BODY_DEADLINE, build_body(&trigger_payload, exact_on))
         .await
-        .unwrap_or_else(|_| no_answer_body(&trigger_payload));
+        .unwrap_or_else(|_| no_answer_body(&trigger_payload, exact_on));
 
     if !body.is_empty() {
         if body.ends_with('\n') {
@@ -342,12 +343,13 @@ pub(crate) async fn handle_prompt_context_with_payload(trigger_payload: String) 
 
 /// The body when the memory search could not run or end (#14232).
 ///
-/// What: the one line, or nothing for a payload without a prompt or a palace,
-/// for which no memory is searched.
-/// Test: `a_late_search_is_said_in_one_line`.
-fn no_answer_body(trigger_payload: &str) -> String {
+/// What: the one line, or nothing: with exact lookup off, and for a payload
+/// without a prompt or a palace, for which no memory is searched.
+/// Test: `a_late_search_is_said_in_one_line`,
+/// `a_failed_search_is_said_only_with_the_switch_on`.
+fn no_answer_body(trigger_payload: &str, exact_on: bool) -> String {
     let asked = !parse_user_prompt(trigger_payload).trim().is_empty();
-    if asked && resolve_palace_slug(trigger_payload).is_some() {
+    if exact_on && asked && resolve_palace_slug(trigger_payload).is_some() {
         with_line(Some(NO_ANSWER), "")
     } else {
         String::new()
@@ -434,17 +436,27 @@ fn exact_rows(drawers: &[filter::RecalledDrawer]) -> usize {
 /// Test: `prompt_context_recalls_palace_drawers`,
 /// `prompt_context_empty_palace_falls_back_to_global`.
 pub(crate) async fn build_injection_body(trigger_payload: &str) -> String {
+    build_body(trigger_payload, exact_lookup_configured()).await
+}
+
+/// [`build_injection_body`] with the switch of exact lookup given.
+///
+/// What: `exact_on` decides only whether a failed search is said. What an
+/// answered search says is the daemon's decision, by the same switch.
+/// Test: `a_dead_daemon_is_said_in_one_line`.
+async fn build_body(trigger_payload: &str, exact_on: bool) -> String {
     let start = Instant::now();
     let user_prompt = parse_user_prompt(trigger_payload);
 
     // 1. Resolve the daemon's socket. #6286 removed the `http_addr` discovery
     //    file this used to read: the path is DERIVED, so an unresolvable data
     //    directory is the only way this fails, and it means the same thing the
-    //    missing file did — nothing to call. #14232: said in one line.
+    //    missing file did — nothing to call. #14232: said in one line
+    //    when exact lookup is on.
     let socket = match crate::transport::uds::socket_path() {
         Ok(socket) => socket,
         Err(_) => {
-            let body = no_answer_body(trigger_payload);
+            let body = no_answer_body(trigger_payload, exact_on);
             log_entry(trigger_payload, &body, 0, start, None);
             return body;
         }
@@ -486,8 +498,15 @@ pub(crate) async fn build_injection_body(trigger_payload: &str) -> String {
             // #14232: numbers and names come from the FULL prompt, which the
             // shaping above may have cut.
             let literals = exact_literals(&user_prompt);
-            let drawers_fut =
-                fetch_palace_recall(&socket, CALL_TIMEOUT, slug, &shaped.text, &literals, top_k);
+            let drawers_fut = fetch_palace_recall(
+                &socket,
+                CALL_TIMEOUT,
+                slug,
+                &shaped.text,
+                &literals,
+                top_k,
+                exact_on,
+            );
             let kg_fut = fetch_palace_kg_triples(&socket, CALL_TIMEOUT, slug);
             let (global_facts, mut search, kg_all) = tokio::join!(global_fut, drawers_fut, kg_fut);
             // Issue #139: drop low-signal drawers (e.g. `claude-session` /
