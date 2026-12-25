@@ -55,7 +55,8 @@ pub(super) fn to_corpus_relative_path(root: &Path, additional: &[PathBuf], path:
 pub(super) struct PruneOutcome {
     /// Deleted files whose chunks left every store.
     pub(super) pruned: usize,
-    /// Deleted files kept for the next walk, plus a failed batched hash delete.
+    /// Unwalked files kept for the next walk: a refused delete, or a deletion
+    /// that is not proven (#13873).
     pub(super) failed: usize,
 }
 
@@ -70,8 +71,7 @@ pub(super) struct PruneOutcome {
 ///
 /// What: computes `deleted_files = (files stored in staging corpus) − (walked
 /// file set)` and, for each deleted file:
-///   1. verifies it DOES NOT exist on disk (disk-existence guard — belt-and-
-///      suspenders against any residual path-normalisation mismatch), or that
+///   1. verifies its deletion is proven (#13873, `zero_walk::unseen`), or that
 ///      the index's admission policy now EXCLUDES it (#8922),
 ///   2. removes its data from: the staging redb corpus (chunk rows, entity row,
 ///      file-hash entry, all in one transaction — #11087), the in-memory HNSW +
@@ -98,7 +98,8 @@ pub(super) struct PruneOutcome {
 /// `disk_existence_guard_skips_live_file` and
 /// `reindex_prunes_a_file_that_became_excluded_and_sops_content` in `prune_tests.rs`;
 /// the refused arm by `a_refused_prune_delete_keeps_the_file_and_withholds_the_stamps`;
-/// an absent additional root by `a_missing_additional_root_keeps_its_chunks`.
+/// an absent additional root by `a_missing_additional_root_keeps_its_chunks`;
+/// an unproven deletion by `unread_walk_13873_tests`.
 pub(super) async fn prune_deleted_files_from_staging(
     handle: &IndexHandle,
     walked_files: &[PathBuf],
@@ -183,37 +184,22 @@ pub(super) async fn prune_deleted_files_from_staging(
     // every one of its keys is "unwalked". That is the same evidence an absent
     // primary root gives, and that one fails closed; so does this — its chunks
     // are kept until the root is back.
-    let missing_roots: Vec<PathBuf> = handle
-        .walk_diagnostics
-        .read()
-        .await
-        .missing_index_roots
-        .iter()
-        .map(PathBuf::from)
-        .collect();
+    let missing_roots = super::zero_walk::missing_roots(handle).await;
+    let roots =
+        crate::service::watch_roots::WatchedRoot::table(canonical_root, &handle.additional_roots);
+    // #13873: how many files were kept unseen, and why the first one was.
+    let mut kept: Option<(usize, String)> = None;
     for file_path in &deleted_files {
-        // SAFETY GUARD (fix 1): before removing anything, confirm the file
-        // is genuinely absent from disk.  Reconstruct the absolute path from
-        // the relative corpus key and the canonical root, then stat it.
-        // If the file STILL EXISTS, the set-difference result is a false
-        // positive caused by a residual path-normalisation mismatch (e.g.
-        // an absolute fallback in `to_corpus_relative_path`).  Do NOT prune
-        // it — log a warn and skip.  This guard can never fire on a truly
-        // deleted file because `PathBuf::exists` returns false for any path
-        // that has no corresponding directory entry (including ENOENT).
-        // #7434: decoded through the root table, so an `@root<n>/…` key is
-        // stat'd and admitted at its own root, not under the primary.
-        let absolute = crate::core::index_roots::resolve_absolute(
-            canonical_root,
-            &handle.additional_roots,
-            file_path,
-        );
-        if missing_roots.iter().any(|m| absolute.starts_with(m)) {
-            tracing::warn!(
-                "reindex[{}]: prune: keeping {file_path} — its index root is absent, so the \
-                 walk is no evidence it was deleted (#7434)",
-                index_id.0,
-            );
+        // SAFETY GUARD (fix 1, #13873): remove a file only when its deletion is
+        // proven or the index's settings exclude it. An unseen one is kept and
+        // counted as a failure, so the run stamps nothing and the next walk
+        // looks again. #7434: an `@root<n>/…` key is judged at its own root.
+        let (absolute, unseen) =
+            super::zero_walk::unseen(handle, &roots, &missing_roots, file_path);
+        if let Some(reason) = unseen {
+            tracing::debug!("reindex[{}]: prune: keeping {reason}", index_id.0);
+            kept.get_or_insert((0, reason)).0 += 1;
+            failed_count += 1;
             continue;
         }
         // #8922: a file still on disk that the walker now excludes is not a
@@ -281,6 +267,15 @@ pub(super) async fn prune_deleted_files_from_staging(
     // #11087: no batched hash delete here any more. Each file's hash row left
     // in its chunks' transaction above; a separate later delete left a
     // committed hash with no chunks when the process exited between the two.
+
+    if let Some((count, first)) = kept {
+        let report = format!(
+            "stored chunks kept for {count} file(s) not proven deleted ({first}). {} (#13873)",
+            super::zero_walk::WAY_OUT
+        );
+        tracing::warn!("reindex[{}]: prune pass: {report}", index_id.0);
+        handle.walk_diagnostics.write().await.last_walk_error = Some(report);
+    }
 
     // Fix 3: aggregate failure report.
     if failed_count > 0 {
