@@ -32,6 +32,7 @@
 //! Test: `tests` (in-process) and `tests/ask_daemon.rs` (the built binary).
 
 pub mod activity;
+mod backlog;
 mod client;
 mod run;
 mod server;
