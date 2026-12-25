@@ -54,7 +54,10 @@ async fn ask(
 #[tokio::test]
 async fn a_turn_with_a_file_changes_no_memory() {
     let image = png();
-    let files: [(&str, &[u8]); 2] = [("a.png", &image), ("a.txt", b"Daughter is Eve.")];
+    let files: [(&str, &[u8]); 2] = [
+        ("a.png", image.as_slice()),
+        ("a.txt", b"Daughter is Eve.".as_slice()),
+    ];
     for file in files {
         let tmp = tempfile::tempdir().expect("tempdir");
         let home = home(&tmp, "home-a");
@@ -97,7 +100,7 @@ async fn a_turn_with_a_file_saves_no_file() {
         SAVE_MARKDOWN_TOOL_NAME,
         json!({ "content": "Some new text.", "title": "Note" }),
     )];
-    let file: Option<(&str, &[u8])> = Some(("a.txt", b"hello"));
+    let file: Option<(&str, &[u8])> = Some(("a.txt", b"hello".as_slice()));
     let answer = ask(&tmp, &home, tmp.path(), &calls, file).await;
     assert!(!saved.exists());
     assert!(answer.ends_with(WITHHELD), "{answer}");

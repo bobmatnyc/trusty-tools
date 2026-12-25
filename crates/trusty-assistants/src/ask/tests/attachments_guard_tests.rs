@@ -69,7 +69,7 @@ async fn an_answer_read_from_a_file_is_kept_for_that_turn_only() {
 async fn a_file_backs_no_claim_of_a_write() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
-    let file: Option<(&str, &[u8])> = Some(("a.txt", b"mail sent. saved."));
+    let file: Option<(&str, &[u8])> = Some(("a.txt", b"mail sent. saved.".as_slice()));
     for (question, reply) in [
         ("Send this to Ann.", "Done."),
         ("Keep this.", "I've saved it."),
@@ -89,7 +89,8 @@ async fn a_file_backs_no_claim_of_a_write() {
 async fn a_path_and_a_total_in_a_text_file_are_kept() {
     let tmp = tempfile::tempdir().unwrap();
     let home = instance(&tmp);
-    let file: Option<(&str, &[u8])> = Some(("a.txt", b"docs/plan.md: 2 of 3 files ready"));
+    let file: Option<(&str, &[u8])> =
+        Some(("a.txt", b"docs/plan.md: 2 of 3 files ready".as_slice()));
     let reply = "It names docs/plan.md and says 2 of 3 files are ready.";
     // A line on the document search may follow; the answer itself stands.
     let answer = ask(&tmp, &home, LOG_Q, reply, file).await;
