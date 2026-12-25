@@ -350,7 +350,9 @@ rustdoc link ratchet from rung 3 (#12452).
    conflicting files. Never resolve a member-vs-member conflict and never edit
    member code. A member that fails a local check (line cap, content bump,
    changelog fragment) is left out the same way.
-4. Open one PR, ready for review. The body is the member table: PR, commit,
+4. Where a comparison gate applies, run it now, on the rollup head, and wait
+   for green ("CI and the gate" below).
+5. Open one PR, ready for review. The body is the member table: PR, commit,
    owner, and each left-out member with its reason.
 
 **Local checks before push** are whole-tree and cargo-free: line cap,
@@ -359,12 +361,22 @@ catch failures that appear only in combination: two members together over the
 SLOC cap, or a content member changed after a content tag with no bump member
 in the same rollup.
 
-**CI and the gate.** One CI wait per head. Confirm every required context by
+**CI and the gate.** A comparison gate checks two implementations of the same
+behaviour against each other. Where the batch touches either one, that gate runs
+first in the remote run, before the combined CI run starts. A red result stops
+the batch: start no CI run and report to the Architect. A run that compared
+nothing is not green. This holds for every new rollup head, also after a dropped
+member or a merge of main: run the gate on the new head before you push it. The
+comparison gate is the one exception to the rule below that a remote run repeats
+nothing from CI.
+
+One CI wait per head. Confirm every required context by
 name from `scripts/required-checks.sh` (8 on main, including "CI gate"); a
 duplicate CI run at the same head can hold `mergeStateStatus` BLOCKED until it
 settles. A remote run never repeats a test or check that CI runs. It holds only
 what CI does not run, for example:
 
+- a comparison gate between two implementations, always first;
 - ignored or live tests that the members change;
 - another platform or runtime version;
 - the named new tests on their failing commit.
