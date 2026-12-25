@@ -133,7 +133,7 @@ class NodeCase(unittest.TestCase):
 
     def stop_at(self, step, side, stops=1):
         """`stops` stops while the node command `step` is held; the command may go on once they are answered."""
-        (self.evo / "hold").write_text(f"{step} {side}")
+        (self.evo / "hold").write_text(f"{side} {step}")
         self.launch()
         self.assertTrue(wait_until((self.evo / "held").exists), f"step {step} was not reached")
         answers = []
@@ -150,19 +150,17 @@ class NodeCase(unittest.TestCase):
 
 
 class BootStopTest(NodeCase):
-    STEPS = ("printf", "install", "cat", "rm -f", "tunnel", "for i in", " run -i ", "-fwd", " exec ")
+    CODER, SIDECAR, CHECKOUT = " run -i ", " run --rm ", "git init"
+    STEPS = ("printf", "install", "cat >", "rm -f", "tunnel", "for i in", CODER, SIDECAR, CHECKOUT)
 
     def test_a_stop_at_every_boot_step_leaves_nothing(self):
-        for step, name in enumerate(self.STEPS, 1):
+        for step in self.STEPS:
             for side in ("before", "after"):
-                if side == "after" and name in (" run -i ", "-fwd"):
+                if side == "after" and step in (self.CODER, self.SIDECAR):
                     continue                            # `after` is that container's end
-                with self.subTest(step=name, side=side):
+                with self.subTest(step=step, side=side):
                     self.new_node()
                     self.stop_at(step, side)
-                    steps = (self.evo / "steps").read_text().splitlines()
-                    # The tunnel and the sidecar run beside the next command, so their order can differ by one.
-                    self.assertTrue(any(name in line for line in steps[max(0, step - 2):step + 1]), steps)
                     self.assert_nothing_left()
                     state = self.rd.load()
                     self.assertEqual((state["stop"]["by"], state["cleanup"]["result"], state["node_status"]),
@@ -170,12 +168,12 @@ class BootStopTest(NodeCase):
 
     def test_a_container_that_appears_after_the_stops_listing_is_removed(self):
         (self.evo / "late").touch()
-        self.stop_at(9, "before")
+        self.stop_at(self.CHECKOUT, "before")
         self.assert_nothing_left()
         self.assertEqual(self.rd.load()["cleanup"]["result"], "clean")
 
     def test_two_stops_at_once_give_one_record(self):
-        first, second = self.stop_at(9, "before", stops=2)
+        first, second = self.stop_at(self.CHECKOUT, "before", stops=2)
         self.assertEqual(first, second)
         self.assert_nothing_left()
 

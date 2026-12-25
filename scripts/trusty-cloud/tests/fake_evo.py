@@ -3,8 +3,8 @@
 Why: a stop must leave nothing behind whatever moment it comes at, so the fake must be able to leave something.
 What: `$FAKE_EVO` is a directory. `state.json` lists the containers (with the pid of their process) and the node
 directories; `pids` gets a line per process, `steps` a line per command. A `docker run` lives until its process
-ends or `rm -f` kills it; killing the ssh alone does not end it, as on a real node. `hold` ("<n> before" or
-"<n> after") blocks the n-th command there, after making `held`, until `go` exists. With `late`, the coding
+ends or `rm -f` kills it; killing the ssh alone does not end it, as on a real node. `hold` ("before <text>" or
+"after <text>") blocks the first command that holds the text there, after making `held`, until `go` exists. With `late`, the coding
 container first shows up after the next listing. With `stuck`, `rm -f` removes nothing.
 Test: used by `tests.test_stop_paths`.
 """
@@ -41,8 +41,9 @@ def note_pid(pid):
         pids.write(f"{pid}\n")
 
 
-def hold(count, side):
-    if (ROOT / "hold").exists() and (ROOT / "hold").read_text() == f"{count} {side}":
+def hold(text, side):
+    want = (ROOT / "hold").read_text().split(" ", 1) if (ROOT / "hold").exists() else ["", ""]
+    if want[0] == side and want[1] in text and not (ROOT / "held").exists():
         (ROOT / "held").touch()
         while not (ROOT / "go").exists():
             time.sleep(0.02)
@@ -108,12 +109,12 @@ def main(argv):
     note_pid(os.getpid())
     with open(ROOT / "steps", "a") as steps:
         steps.write(f"{count} {text[:110]}\n")
-    hold(count, "before")
+    hold(text, "before")
     if text == "tunnel":
-        hold(count, "after")
+        hold(text, "after")
         os.execv("/usr/bin/perl", ["ssh", "-e", "sleep 600", "--", *argv])      # `ps` must show an ssh, as for a real one
     code = remote(text)
-    hold(count, "after")
+    hold(text, "after")
     return code
 
 
