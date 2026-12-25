@@ -523,18 +523,32 @@ async fn reclaim_apply_removal_is_journaled_via_daemon_forget() {
     }
 }
 
-/// Why (#13235): a removal whose audit record was lost reached reclaim as a
-/// generic error, so reclaim deleted the drawer's export as if nothing had
-/// been removed. The drawer was gone and so was its only copy.
+/// Apply `list` with `remover`; returns the report and the first fixture's export.
+fn apply_with(
+    s: &Scene,
+    list: &ReviewedList,
+    remover: &mut dyn FnMut(&str, &str) -> Result<()>,
+) -> (ApplyReport, PathBuf) {
+    let mut env = ApplyEnv {
+        home: Some(&s.home),
+        now_unix: s.now,
+        date: DATE.into(),
+        reviewed_path: PathBuf::from("reviewed.json"),
+        remove_drawer: remover,
+    };
+    let report = apply(&s.root, list, &mut env).expect("apply");
+    let export = format!("busy/kg.redb.drawers/{}.json", s.fixtures[0].id);
+    (report, trash(s).join(export))
+}
+
+/// Why (#14232): a journal that refuses the record stops the removal, so the
+/// drawer is still in the palace and reclaim must not report it removed.
 /// What: blocks the `busy` palace's journal with a directory, then runs the
-/// reviewed apply through the real `memory.drawer_delete` handler, its error
-/// mapped to the wire `RpcError` a daemon client receives. The fixture's
-/// export must stay, and its entry must read removed with a note naming the
-/// lost record.
-/// Test: itself. At 6273890686 the handler answers `-32603`, so reclaim
-/// deletes the export and marks the entry `Failed`.
+/// reviewed apply through the real `memory.drawer_delete` handler. The fixture
+/// stays in the store, its entry reads `Failed` and its export is dropped.
+/// Test: itself.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn reclaim_keeps_the_export_when_the_removal_audit_record_is_lost() {
+async fn reclaim_with_a_blocked_journal_removes_nothing() {
     use crate::engine::maintenance_log::journal_path;
     crate::engine::retrieval::seed_shared_embedder_with_mock();
     let s = scene(1);
@@ -558,40 +572,63 @@ async fn reclaim_keeps_the_export_when_the_removal_audit_record_is_lost() {
                 .context("memory.drawer_delete failed")
         })
     };
-    let mut env = ApplyEnv {
-        home: Some(&s.home),
-        now_unix: s.now,
-        date: DATE.into(),
-        reviewed_path: PathBuf::from("reviewed.json"),
-        remove_drawer: &mut remover,
-    };
-    let report = apply(&s.root, &list, &mut env).expect("apply");
+    let (report, export) = apply_with(&s, &list, &mut remover);
 
-    let fixture = s.fixtures[0].id.to_string();
-    let export = trash(&s)
-        .join("busy/kg.redb.drawers")
-        .join(format!("{fixture}.json"));
+    let fixture = s.fixtures[0].id;
+    let busy = crate::engine::palace::PalaceId::new("busy");
+    let handle = state.registry.open_palace(&state.data_root, &busy);
+    let handle = handle.expect("open busy");
     assert!(
-        export.is_file(),
-        "the drawer is gone, so its export must stay: {}",
+        handle.drawers.read().iter().any(|d| d.id == fixture),
+        "the drawer must stay: {}",
         report.render_text()
     );
+    assert!(!export.exists(), "nothing was removed, so no export stays");
+    let entry = report
+        .entries
+        .iter()
+        .find(|e| e.drawer_id == Some(fixture.to_string()))
+        .expect("the fixture has an entry");
+    assert_eq!(
+        entry.status,
+        EntryStatus::Failed,
+        "{}",
+        report.render_text()
+    );
+    let detail = entry.detail.as_deref().unwrap_or_default();
+    assert!(detail.contains("nothing was removed"), "{detail}");
+}
+
+/// Why (#13235): a daemon that answers `-32008` has removed the drawer, so its
+/// export is the only copy. #14232: this daemon no longer answers it.
+/// What: the remover answers the wire error -32008. The fixture's export must
+/// stay, and its entry must read removed with a note naming the lost record.
+/// Test: itself.
+#[test]
+fn reclaim_keeps_the_export_when_the_removal_audit_record_is_lost() {
+    let s = scene(1);
+    let list = review(&s);
+    let lost = "drawer removed; audit record lost";
+    let mut remover = |_: &str, _: &str| -> Result<()> {
+        Err(RpcError::new(crate::transport::CODE_UNAUDITED_REMOVAL, lost).into())
+    };
+    let (report, export) = apply_with(&s, &list, &mut remover);
+    assert!(export.is_file(), "the only copy: {}", report.render_text());
+    let fixture = s.fixtures[0].id.to_string();
     let entry = report
         .entries
         .iter()
         .find(|e| e.drawer_id.as_deref() == Some(fixture.as_str()))
         .expect("the fixture has an entry");
+    let status = entry.status;
     assert_eq!(
-        entry.status,
+        status,
         EntryStatus::DrawerRemoved,
         "{}",
         report.render_text()
     );
     let detail = entry.detail.as_deref().unwrap_or_default();
-    assert!(
-        detail.contains("audit record"),
-        "the entry must say the record was lost: {detail}"
-    );
+    assert!(detail.contains("audit record"), "{detail}");
 }
 
 /// Why (#13235): the test above builds the wire `RpcError` itself, so it never

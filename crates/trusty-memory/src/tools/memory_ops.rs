@@ -441,7 +441,7 @@ pub(crate) async fn handle_memory_list(state: &AppState, args: Value) -> Result<
 /// lost still runs the log, the BM25 delete and the event, then returns the
 /// `UnauditedRemoval` error.
 /// Test: `tests/bm25_forget_delete.rs::a_forgotten_drawer_leaves_the_lexical_corpus`,
-/// `forget_audit_tests::a_forget_whose_audit_record_cannot_be_written_reports_an_error`,
+/// `forget_audit_tests::a_forget_with_a_blocked_journal_removes_nothing`,
 /// `service::core_tests::a_user_forget_logs_palace_drawer_and_source_once_deleted`,
 /// `service::core_tests::a_user_forget_is_logged_even_when_the_lexical_delete_fails`,
 /// `forget_fails_loudly_when_the_lexical_lane_cannot_confirm_the_delete`,

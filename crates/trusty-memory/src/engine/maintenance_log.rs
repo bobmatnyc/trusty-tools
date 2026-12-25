@@ -36,7 +36,7 @@
 //! alone. A palace with no data dir (in-memory) logs the record at `warn`.
 //! Test: `maintenance_log_tests::dream_dedup_records_the_removed_and_surviving_drawer`,
 //! `maintenance_log_tests::every_maintenance_removal_logs_its_id_and_reason`,
-//! `maintenance_log_tests::a_failed_record_write_logs_the_record_and_still_deletes`.
+//! `maintenance_log_tests::a_blocked_journal_removes_nothing`.
 
 use crate::engine::EngineError;
 use crate::engine::content_hash::{ContentHash, memory_content_hash};
@@ -158,8 +158,8 @@ impl std::fmt::Display for DeletionCaller {
 /// so the caller gets this error naming what was removed instead.
 /// What: carries ids and metadata only, never drawer content. The full record
 /// is also logged at `error` by [`record`].
-/// Test: `forget_audit_tests::a_forget_whose_audit_record_cannot_be_written_reports_an_error`,
-/// `maintenance_log_tests::a_failed_record_write_logs_the_record_and_still_deletes`.
+/// Test: `forget_audit_tests::a_forget_with_a_blocked_journal_removes_nothing`,
+/// `maintenance_log_tests::a_blocked_journal_removes_nothing`.
 #[derive(Debug, thiserror::Error)]
 #[error(
     "drawer {drawer_id} was removed from palace '{palace}' ({reason}, caller {caller}), \
@@ -187,7 +187,7 @@ impl UnauditedRemoval {
     /// Why (#13235): a caller must tell "removed, record lost" apart from a
     /// failure that removed nothing, so it still finishes its cleanup.
     /// What: looks through `EngineError::Other`'s internal chain.
-    /// Test: `forget_audit_tests::a_forget_whose_audit_record_cannot_be_written_reports_an_error`.
+    /// Test: `forget_audit_tests::a_forget_with_a_blocked_journal_removes_nothing`.
     // #13235: callers are the `server` surface.
     #[cfg_attr(not(feature = "server"), allow(dead_code))]
     pub(crate) fn in_engine(e: &EngineError) -> Option<&Self> {
@@ -408,7 +408,7 @@ fn append_line(path: &Path, line: &str) -> Result<()> {
 /// included, so the copy survives a failed append. Every arm reaches the
 /// daemon's log at its default filter.
 /// Test: `maintenance_log_tests::every_maintenance_removal_logs_its_id_and_reason`,
-/// `maintenance_log_tests::a_failed_record_write_logs_the_record_and_still_deletes`.
+/// `maintenance_log_tests::a_blocked_journal_removes_nothing`.
 pub fn record(data_dir: Option<&Path>, rec: &MaintenanceDeletion) -> RecordOutcome {
     try_record(data_dir, rec).unwrap_or(RecordOutcome::LoggedOnly)
 }
@@ -420,7 +420,7 @@ pub fn record(data_dir: Option<&Path>, rec: &MaintenanceDeletion) -> RecordOutco
 /// What: [`record`]'s logging, then [`UnauditedRemoval`] when the journal
 /// refused the append. A palace with no data dir has no journal to refuse,
 /// so its `warn` record line is `Ok`.
-/// Test: `forget_audit_tests::a_forget_whose_audit_record_cannot_be_written_reports_an_error`.
+/// Test: `forget_audit_tests::a_forget_with_a_blocked_journal_removes_nothing`.
 pub(crate) fn record_audited(data_dir: Option<&Path>, rec: &MaintenanceDeletion) -> Result<()> {
     try_record(data_dir, rec).map(|_| ()).map_err(|e| {
         anyhow::Error::new(UnauditedRemoval {
@@ -541,7 +541,7 @@ impl PalaceHandle {
     /// Test: `maintenance_log_tests::dream_dedup_records_the_removed_and_surviving_drawer`,
     /// `maintenance_log_tests::a_user_forget_writes_a_user_forget_journal_record`,
     /// `maintenance_log_tests::a_failed_snapshot_save_after_the_delete_still_journals_the_copy`,
-    /// `maintenance_log_tests::a_failed_record_write_logs_the_record_and_still_deletes`.
+    /// `maintenance_log_tests::a_blocked_journal_removes_nothing`.
     pub(crate) async fn forget_for_maintenance(
         &self,
         id: Uuid,
@@ -581,7 +581,7 @@ impl PalaceHandle {
     /// refused record returns [`UnauditedRemoval`] after the delete, ahead of
     /// a failed L1 save or part removal; the drawer stays deleted.
     /// Test: `forget_audit_tests::memory_forget_writes_an_audit_record_the_deletions_report_reads_back`,
-    /// `forget_audit_tests::a_forget_whose_audit_record_cannot_be_written_reports_an_error`,
+    /// `forget_audit_tests::a_forget_with_a_blocked_journal_removes_nothing`,
     /// `maintenance_log_tests::a_user_forget_writes_a_user_forget_journal_record`.
     pub(crate) async fn forget_by(
         &self,
@@ -627,7 +627,7 @@ impl PalaceHandle {
 /// Why: the audit error is the one a removal returns; an L1 save or split-part
 /// failure behind it would otherwise vanish without a trace.
 /// What: one `warn` line naming the palace, the drawer, the step and the cause.
-/// Test: `forget_audit_tests::a_forget_whose_audit_record_cannot_be_written_reports_an_error`
+/// Test: `forget_audit_tests::a_forget_with_a_blocked_journal_removes_nothing`
 /// runs the path; the line itself is not asserted.
 fn warn_masked(handle: &PalaceHandle, drawer: Uuid, step: &str, result: &Result<()>) {
     if let Err(e) = result {
@@ -654,7 +654,7 @@ fn warn_masked(handle: &PalaceHandle, drawer: Uuid, step: &str, result: &Result<
 /// Test: `maintenance_log_tests::a_user_forget_writes_a_user_forget_journal_record`,
 /// `maintenance_log_tests::forgotten_content_cannot_be_recovered_from_the_journal`,
 /// `dedup_survivor_tests::forgetting_a_dedup_survivor_writes_a_journal_record`,
-/// `forget_audit_tests::a_forget_whose_audit_record_cannot_be_written_reports_an_error`.
+/// `forget_audit_tests::a_forget_with_a_blocked_journal_removes_nothing`.
 pub(crate) fn record_user_forget(
     handle: &PalaceHandle,
     drawer: &Drawer,

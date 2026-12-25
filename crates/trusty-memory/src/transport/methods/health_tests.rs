@@ -482,6 +482,47 @@ async fn health_probe_cleans_up_on_success() {
     );
 }
 
+/// Why (#14232): a blocked journal keeps each probe drawer, so a monitor that
+/// polls would add one drawer per poll.
+/// What: with the journal blocked, the first round-trip reports the failed
+/// delete and leaves its drawer. Once that drawer is old, the next one fails
+/// on it and stores nothing. After the repair both are gone.
+/// Test: this test.
+#[tokio::test]
+async fn a_blocked_journal_does_not_pile_up_probe_drawers() {
+    use crate::engine::maintenance_log::journal_path;
+    let state = test_state();
+    ensure_health_probe_palace(&state).expect("ensure_health_probe_palace");
+    let handle = state
+        .registry
+        .open_palace(&state.data_root, &PalaceId::new(HEALTH_PROBE_PALACE))
+        .expect("open probe palace");
+    let journal = journal_path(&state.data_root.join(HEALTH_PROBE_PALACE));
+    std::fs::create_dir_all(&journal).expect("block the journal");
+    let probe = || {
+        run_health_round_trip_inner(handle.clone(), |h, _query| async move {
+            let drawer = h.drawers.read().last().cloned().expect("the probe drawer");
+            Ok(vec![RecallResult {
+                drawer,
+                score: 1.0,
+                layer: 1,
+            }])
+        })
+    };
+    for round in 1..=2 {
+        let failed = probe().await;
+        assert!(
+            matches!(failed, Err(HealthProbeError::Delete(_))),
+            "round {round}: {failed:?}"
+        );
+        assert_eq!(handle.drawers.read().len(), 1, "round {round}");
+        handle.drawers.write()[0].created_at -= chrono::Duration::minutes(10);
+    }
+    std::fs::remove_dir(&journal).expect("repair the journal");
+    probe().await.expect("healthy again");
+    assert!(handle.drawers.read().is_empty(), "the leftover is gone too");
+}
+
 /// Issue #185 — when recall returns an empty result, the probe drawer is
 /// still deleted before the round-trip surfaces the failure.
 ///

@@ -196,7 +196,7 @@ impl JsonRpcResponse {
     /// `from_anyhow_maps_palace_rename_errors`,
     /// `format_too_new_tool_error_is_refused_on_the_wire`,
     /// `from_anyhow_maps_every_format_refusal_to_refused`,
-    /// `memory_forget_over_rpc_answers_the_unaudited_removal_code`.
+    /// `memory_forget_over_rpc_answers_a_plain_error_for_a_blocked_journal`.
     pub fn from_anyhow(id: Value, e: anyhow::Error) -> Self {
         // #11255: a palace still opening is retryable, with branchable data.
         if let Some(opening) = crate::tools::recall_open::PalaceOpening::find(&e) {
