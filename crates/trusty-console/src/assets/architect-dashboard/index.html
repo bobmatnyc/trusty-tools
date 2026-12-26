@@ -5124,7 +5124,8 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const row = arch.find((s) => s.main) || arch[0];
     if (all && (!row || row.absent)) return { state: "none", error: "", goals: [], apart: [] };
     if (!row || row.error) return { state: "unreadable", error: row ? row.error : "", goals: [], apart: [] };
-    const ids = new Set(records.map((r) => r.id)), hits = new Map();
+    const removed = (r) => r.lifecycle === "removed" || String(r.status || "").toLowerCase() === "removed";
+    const ids = new Set(records.filter((r) => !removed(r)).map((r) => r.id)), hits = new Map();   /* #14005: a removed record is never paired */
     row.goals.forEach((g) => { const t = goalRecordId(g); if (ids.has(t)) hits.set(t, (hits.get(t) || 0) + 1); });
     const goals = row.goals.map((g) => {
       const t = goalRecordId(g), n = hits.get(t) || 0;
@@ -5132,7 +5133,6 @@ html.lib-strip.rd-open body { padding-right: 0; }
     });
     const by = new Map();
     all.forEach((s) => { if (!s.architect) (s.goals || []).forEach((g) => { const m = String(g.maps || "").trim(); if (m) by.set(m, (by.get(m) || []).concat(g.id)); }); });
-    const removed = (r) => r.lifecycle === "removed" || String(r.status || "").toLowerCase() === "removed";
     return { state: "ok", error: "", goals: goals, apart: records.filter((r) => !hits.has(r.id) && !removed(r)).map((r) => ({ id: r.id, by: by.get(r.id) || [] })) };
   }
   /* The goal the page shows: the record's fields under the ledger's. Its id stays the record's, which the controls write to; `ledger` is the

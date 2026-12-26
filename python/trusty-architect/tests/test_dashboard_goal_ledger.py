@@ -52,7 +52,7 @@ def page(body, view=None, records=()):
 
 
 def test_every_rule_has_a_case():
-    assert {c["name"][0] for c in CASES if c["name"][1] == "_"} == set("abcdefgijk")   # h is a change over time: its own test
+    assert {c["name"][0] for c in CASES if c["name"][1] == "_"} == set("abcdefgijkl")   # h is a change over time: its own test
 
 
 @each_case
@@ -100,7 +100,7 @@ def test_done_and_active_are_the_ledger_s_in_the_list_and_at_the_session():
     body = """const ids = (l) => l.map((g) => g.id), s = { id: "S01", name: "tm-one" };
         console.log(JSON.stringify([ids(goalsOf("standing")), ids(allGoalsEff().filter(goalIsDone)), sessionGoals(s).map(goalJumpText), ids(goalsServing(s, allGoalsEff()))]));"""
     assert page(body, *case("g_done")) == [[], ["G05"], ["G05 · ledger ab-G05 (complete)"], []]
-    assert page(body, *case("g_active")) == [["G05", "G06"], [], ["G05 · ledger ab-G05", "G06 · ledger ab-G06"], ["G05", "G06"]]
+    assert page(body, *case("g_active")) == [["G05"], [], ["G05 · ledger ab-G05"], ["G05"]]   # G06's record is removed: not paired
 
 
 @needs_node
