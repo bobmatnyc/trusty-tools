@@ -31,6 +31,7 @@ use trusty_mpm::core::architect_launch::ARCHITECT_EXT;
 use trusty_mpm::core::architect_session::SESSION_EXT;
 
 use crate::commands::env_file_grant::GRANT_EXT;
+use crate::commands::pm_guard_bash::body_reading::reads_bodies;
 use crate::commands::pm_guard_trust_anchor_paths::{braced_param, eq_fold, fold_case};
 
 use super::{Anchors, is_json};
@@ -46,11 +47,15 @@ impl Anchors {
     /// `*.architect-conversation` record or a `*.grant` `tm env` grant (any
     /// case, folded as APFS compares names, #10107), or a `*.json` while
     /// records could be live. #9815: with `table_names` set,
-    /// [`could_name_table`] decides instead.
+    /// [`could_name_table`] decides instead. #14108: `false` with a body read,
+    /// where only a placed target refuses.
     /// Test: `the_launch_record_dir_is_an_anchor`,
     /// `the_architect_is_denied_targets_that_could_name_the_table`,
     /// `egress_unicode_spellings_of_protected_names_are_denied`.
     pub(super) fn could_be(&self, spelling: &str) -> bool {
+        if reads_bodies() {
+            return false;
+        }
         // #9815 (ruling (b)): the question table matches its own names only.
         if let Some(names) = &self.table_names {
             // #13033: a required variable alone is any text to this rule.
@@ -106,7 +111,8 @@ impl Anchors {
     /// `a_variable_or_glob_target_outside_every_anchor_is_allowed_12419`,
     /// `a_required_variable_target_gets_the_plain_variable_verdict_13033`.
     pub(super) fn could_be_unplaced(&self, spelling: &str) -> bool {
-        if self.table_names.is_some() {
+        // #14108: the first answers `false` with a body read.
+        if self.table_names.is_some() || reads_bodies() {
             return self.could_be(spelling);
         }
         // #13033: the presence and taint rules read only a plain variable.

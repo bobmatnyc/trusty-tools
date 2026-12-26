@@ -1,6 +1,7 @@
 # trusty-mpm — documentation
 
-Unified MPM platform — one crate (`crates/trusty-mpm`) with two identically-
+Unified [MPM](https://trustytools.dev/tools/trusty-mpm#mpm--multi-agent-project-manager)
+platform — one crate (`crates/trusty-mpm`) with two identically-
 behaving `[[bin]]` targets, `tm` and `trusty-mpm`. There is no separate
 daemon binary: long-running daemon mode is the `tm daemon` / `trusty-mpm
 daemon` subcommand of that same binary, and the TUI (`tm tui`) and Telegram

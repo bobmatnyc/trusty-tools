@@ -34,6 +34,16 @@ export const GITHUB_URL = 'https://github.com/bobmatnyc/trusty-tools';
 export const SITE_URL = 'https://trustytools.dev';
 
 /**
+ * Why: "MPM" is explained in one place, and prominent mentions link to it.
+ * What: the "MPM — Multi-Agent Project Manager" section of
+ * `src/content/tools/trusty-mpm.md`. The fragment is that heading's slug, so
+ * rewording the heading breaks this link and every markdown link to it.
+ * Test: `flagship/content.corpus.test.ts`, "defines MPM first on the trusty-mpm
+ * page, at the anchor the site links to".
+ */
+export const MPM_DEFINITION_HREF = '/tools/trusty-mpm#mpm--multi-agent-project-manager';
+
+/**
  * Rendered by both `SiteHeader.svelte` and `SiteFooter.svelte`, which is why
  * the list lives here rather than in `+layout.svelte`.
  */

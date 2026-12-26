@@ -3,172 +3,6 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-// NSTextView retains standard macOS editing, undo, dictation and marked-text input.
-final class DraftTextView: NSTextView {
-    var submit: () -> Void = {}
-    var cancelListening: () -> Bool = { false }
-    var focusChanged: (Bool) -> Void = { _ in }
-
-    var importItems: ([DesktopAttachmentSource]) -> Void = { _ in }
-    var importPromises: ([NSFilePromiseReceiver]) -> Bool = { _ in false }
-
-    private static let promiseTypes = NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
-
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        if sender.draggingPasteboard.availableType(from: Self.promiseTypes) != nil { return .copy }
-        return super.draggingEntered(sender)
-    }
-
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        if sender.draggingPasteboard.availableType(from: Self.promiseTypes) != nil { return .copy }
-        return super.draggingUpdated(sender)
-    }
-
-    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        if sender.draggingPasteboard.availableType(from: Self.promiseTypes) != nil { return true }
-        return super.prepareForDragOperation(sender)
-    }
-
-    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        if let receivers = sender.draggingPasteboard.readObjects(forClasses: [NSFilePromiseReceiver.self]) as? [NSFilePromiseReceiver],
-           !receivers.isEmpty { return importPromises(receivers) }
-        return super.performDragOperation(sender)
-    }
-
-    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
-        DesktopAttachmentSource.supportedTypes + super.readablePasteboardTypes
-    }
-
-    override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
-        Self.promiseTypes + DesktopAttachmentSource.supportedTypes + super.acceptableDragTypes
-    }
-
-    override func readSelection(from board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
-        let objects = DesktopAttachmentSource.items(from: board)
-        guard !objects.isEmpty else { return super.readSelection(from: board, type: type) }
-        importItems(objects)
-        return true
-    }
-
-    override func becomeFirstResponder() -> Bool {
-        let accepted = super.becomeFirstResponder()
-        if accepted { focusChanged(true) }
-        return accepted
-    }
-
-    override func resignFirstResponder() -> Bool {
-        let accepted = super.resignFirstResponder()
-        if accepted { focusChanged(false) }
-        return accepted
-    }
-
-    override func keyDown(with event: NSEvent) {
-        let modifiers = event.modifierFlags.intersection([.shift, .option, .command, .control])
-        if event.keyCode == 53, modifiers.isEmpty, !hasMarkedText(), cancelListening() { return }
-        if [36, 76].contains(event.keyCode), !hasMarkedText() {
-            if modifiers.isEmpty || modifiers == .command {
-                if !event.isARepeat { submit() }
-                return
-            }
-            if modifiers == .shift {
-                insertText("\n", replacementRange: selectedRange())
-                return
-            }
-        }
-        super.keyDown(with: event)
-    }
-}
-
-struct DraftEditor: NSViewRepresentable {
-    @Binding var text: String
-    let pointSize: CGFloat
-    let submit: () -> Void
-    let importItems: ([DesktopAttachmentSource]) -> Void
-    let importPromises: ([NSFilePromiseReceiver]) -> Bool
-    let dictation: DesktopDictation
-    let focusChanged: (Bool) -> Void
-    var cancelListening: () -> Bool = { false }
-
-    final class Coordinator: NSObject, NSTextViewDelegate {
-        var owner: DraftEditor
-        // SwiftUI probes several sizes. Measure a separate text container so a
-        // speculative width never moves the live text view or its insertion point.
-        let measurementText = NSTextStorage()
-        let measurementLayout = NSLayoutManager()
-        let measurementContainer = NSTextContainer()
-        var measuredFont: NSFont?
-
-        init(_ owner: DraftEditor) {
-            self.owner = owner
-            super.init()
-            measurementContainer.lineFragmentPadding = 0
-            measurementLayout.addTextContainer(measurementContainer)
-            measurementText.addLayoutManager(measurementLayout)
-        }
-        func textDidChange(_ note: Notification) {
-            guard let editor = note.object as? NSTextView else { return }
-            owner.text = editor.string
-        }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-    func makeNSView(context: Context) -> NSScrollView {
-        let editor = DraftTextView()
-        editor.isRichText = false
-        editor.allowsUndo = true
-        editor.drawsBackground = false
-        editor.textColor = NSColor(Foundry.text)
-        editor.insertionPointColor = NSColor(Foundry.accent)
-        editor.isVerticallyResizable = true
-        editor.isHorizontallyResizable = false
-        editor.autoresizingMask = [.width]
-        editor.textContainer?.widthTracksTextView = true
-        editor.textContainerInset = NSSize(width: 0, height: 3)
-        editor.textContainer?.lineFragmentPadding = 0
-        editor.setAccessibilityLabel("Message assistant")
-        editor.delegate = context.coordinator
-        let scroll = NSScrollView()
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.scrollerStyle = .overlay
-        scroll.documentView = editor
-        return scroll
-    }
-
-    func updateNSView(_ view: NSScrollView, context: Context) {
-        context.coordinator.owner = self
-        guard let editor = view.documentView as? DraftTextView else { return }
-        dictation.editor = editor
-        editor.importPromises = importPromises
-        editor.importItems = importItems
-        editor.submit = submit
-        editor.cancelListening = cancelListening
-        editor.focusChanged = focusChanged
-        let font = DesktopText.native(size: pointSize)
-        if editor.font != font { editor.font = font }
-        if editor.string != text && !editor.hasMarkedText() { editor.string = text }
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
-        let width = proposal.width.flatMap { $0.isFinite ? max(0, $0) : nil } ?? DesktopComposer.maxWidth
-        let measure = context.coordinator
-        let font = DesktopText.native(size: pointSize)
-        if measure.measurementText.string != text || measure.measuredFont != font {
-            measure.measurementText.setAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
-            measure.measuredFont = font
-        }
-        let container = measure.measurementContainer
-        container.containerSize = CGSize(width: max(1, width), height: .greatestFiniteMagnitude)
-        let layout = measure.measurementLayout
-        layout.ensureLayout(for: container)
-        let line = layout.defaultLineHeight(for: font)
-        let bottom = max(layout.usedRect(for: container).maxY, layout.extraLineFragmentRect.maxY)
-        return CGSize(width: width, height: ceil(min(line * 6, max(line, bottom))) + 6)
-    }
-}
-
 enum ComposerAction: Equatable {
     case send(Bool)
     case stop(Bool)
@@ -209,7 +43,8 @@ struct DesktopComposer: View {
     var replyStarted: ContinuousClock.Instant?
     var replyStatus = "Sending"
     var attachments: [DraftAttachment] = []
-    var addAttachments: ([DraftAttachment]) -> Void = { _ in }
+    /// The thread's own queue; it outlives this view.
+    var imports = AttachmentImports { _ in nil }
     var removeAttachment: (UUID) -> Void = { _ in }
     var report: (String) -> Void = { _ in }
     var handsFree: Binding<Bool> = .constant(false)
@@ -221,7 +56,9 @@ struct DesktopComposer: View {
     var speech: ReplySpeech?
     var sendVoice: (String) -> Void = { _ in }
     var dictationChanged: (Bool) -> Void = { _ in }
-    @State private var importing = 0
+    var selection: Binding<NSRange?> = .constant(nil)
+    /// True while the larger centred editor is open; `ComposerStage` places it.
+    var expanded: Binding<Bool> = .constant(false)
     @State private var choosingFiles = false
     @State var dictation = DesktopDictation()
     @State var dialogueMicrophone = DesktopDictation()
@@ -236,51 +73,59 @@ struct DesktopComposer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !attachments.isEmpty {
+            if expanded.wrappedValue {
+                ComposerHeader(title: placeholder.replacingOccurrences(of: "…", with: ""), close: closeEditor)
+                    .padding(.leading, 18).padding(.trailing, 6).padding(.top, 4)
+            }
+            AttachmentNotice(imports: imports).padding(.horizontal, 18).padding(.top, 8)
+            if !attachments.isEmpty || imports.busy {
                 ScrollView(.horizontal) {
                     HStack(spacing: 6) {
                         ForEach(attachments) { item in
                             DesktopAttachmentChip(item: item, remove: { removeAttachment(item.id) }, report: report)
                                 .frame(maxWidth: 200)
                         }
+                        ForEach(imports.items) { item in AttachmentPendingChip { imports.remove(item.id) } }
                     }
                 }.scrollIndicators(.never).padding(.horizontal, 12).padding(.top, 8)
-                Text(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                AttachmentAnimationNote(items: attachments).padding(.horizontal, 18).padding(.top, 3)
+                Text(imports.busy ? "Preparing attachments. You can send when they are ready." : draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                      ? "Add a message. Files stay in this conversation."
-                     : "Files stay in this conversation. The assistant receives your text.")
+                     : "Files stay in this conversation. The assistant receives your text and files.")
                     .font(.caption).foregroundStyle(Foundry.secondary).padding(.horizontal, 18).padding(.top, 3)
             }
             inputRow
         }
-        .frame(maxWidth: .infinity, minHeight: 48)
+        .frame(maxWidth: .infinity, minHeight: 48, maxHeight: expanded.wrappedValue ? .infinity : nil)
         .background {
             RoundedRectangle(cornerRadius: 24).fill(messageActive ? inputAccent.opacity(0.14) : .clear)
         }
-        .background(Foundry.raised, in: RoundedRectangle(cornerRadius: 24))
+        .background {
+            RoundedRectangle(cornerRadius: 24).fill(Foundry.raised)
+                .shadow(color: .black.opacity(expanded.wrappedValue ? 0.25 : 0), radius: 24, y: 8)
+        }
         .overlay { RoundedRectangle(cornerRadius: 24).strokeBorder(messageActive || focused ? inputAccent : Foundry.border) }
         .background {
             if focused {
                 RoundedRectangle(cornerRadius: 27).fill(inputAccent.opacity(0.16)).padding(-3)
             }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(expanded.wrappedValue ? .isModal : [])
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: messageActive)
         .fileImporter(isPresented: $choosingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             do { importItems(try result.get().map(DesktopAttachmentSource.file)) }
-            catch { if (error as NSError).code != NSUserCancelledError { report(error.localizedDescription) } }
+            catch { if (error as NSError).code != NSUserCancelledError { report(AttachmentProblem.text(for: error)) } }
         }
         .onDrop(of: [.fileURL, .image, .pdf, .archive, .movie, .audio], isTargeted: nil) { providers in
             guard !providers.isEmpty else { return false }
-            importBatch(providers.count) {
-                var items = [DraftAttachment]()
-                for provider in providers { items.append(try await DesktopAttachmentSource.loadDrop(provider)) }
-                return items
-            }
+            importBatch(providers.map { provider in { try await DesktopAttachmentSource.loadDrop(provider) } })
             return true
         }
-        .onChange(of: handsFree.wrappedValue) { _, on in if on { dictation.cancel() } }
+        .onChange(of: handsFree.wrappedValue) { _, on in if on { dictation.finishNow() } }
         .onChange(of: dictation.active) { _, active in dictationChanged(active) }
-        .onExitCommand(perform: canCancelListening ? { _ = cancelListening() } : nil)
-        .onDisappear { dictation.cancel(); dictationChanged(false) }
+        .onExitCommand(perform: canCancelListening || expanded.wrappedValue ? { _ = escape() } : nil)
+        .onDisappear { dictation.finishNow(); dictationChanged(false) }
     }
 
     private var voicePlaceholder: String {
@@ -297,8 +142,26 @@ struct DesktopComposer: View {
 
     private func cancelListening() -> Bool {
         guard canCancelListening else { return false }
-        if dictation.active { dictation.cancel() }
+        if dictation.active { dictation.finishNow() }
         else { cancelFromEditor.send() }
+        return true
+    }
+
+    private func setExpanded(_ open: Bool) {
+        guard expanded.wrappedValue != open else { return }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { expanded.wrappedValue = open }
+    }
+
+    private func closeEditor() {
+        setExpanded(false)
+        if let editor = dictation.editor { editor.window?.makeFirstResponder(editor) }
+    }
+
+    /// The first Escape stops listening; the next one closes the editor.
+    private func escape() -> Bool {
+        if cancelListening() { return true }
+        guard expanded.wrappedValue else { return false }
+        closeEditor()
         return true
     }
 
@@ -311,13 +174,14 @@ struct DesktopComposer: View {
     }
 
     private var inputRow: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        ComposerRow(expanded: expanded.wrappedValue, spacing: 8) {
             Button { choosingFiles = true } label: {
                 Image(systemName: "paperclip").foregroundStyle(Foundry.secondary).frame(width: 32, height: 36).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("Attach files").help("Attach files")
             DraftEditor(text: $draft, pointSize: pointSize, submit: { if action == .send(true) { submit() } },
                         importItems: importItems, importPromises: importPromises, dictation: dictation,
-                        focusChanged: { focused = $0 }, cancelListening: cancelListening)
+                        focusChanged: { focused = $0 }, escape: escape,
+                        clicked: { setExpanded(true) }, selection: selection, fills: expanded.wrappedValue)
                 .overlay(alignment: .topLeading) {
                     if messageActive {
                         ComposerWaveform(mic: dictation.capturing ? dictation : dialogueMicrophone,
@@ -331,43 +195,11 @@ struct DesktopComposer: View {
                 }
                 .padding(.vertical, 4)
                 .help("Return to send · Shift-Return for a new line")
-            if !handsFree.wrappedValue {
-                Button {
-                    if !dictation.active { dictationChanged(true) }
-                    dictation.toggle(submit: sendVoice)
-                    dictationChanged(dictation.active)
-                } label: {
-                    Image(systemName: dictation.active ? "mic.fill" : "mic")
-                        .foregroundStyle(dictation.active ? accent : Foundry.secondary)
-                        .frame(width: 34, height: 36).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                    .help(dictation.active ? "Finish and send voice message" : "Speak a message · Sends after a pause")
-                    .accessibilityLabel(dictation.active ? "Finish and send voice message" : "Speak a message · Sends after a pause")
-            }
-            WakeDialogue(enabled: handsFree, muted: muted, wakeOnly: wakeOnly, acceptingMessage: $acceptingMessage, parkVoice: parkVoice, draft: $draft, available: voiceAvailable && importing == 0,
-                         speaking: speaking, speech: speech, submit: sendVoice, report: report, microphone: dialogueMicrophone, cancelFromEditor: cancelFromEditor)
-            if case .stop(let enabled) = action, let replyStarted {
-                ReplyClock(start: replyStarted, status: replyStatus, canStop: enabled,
-                           stopLabel: speaking ? "Stop speaking" : "Stop reply", stop: stop)
-            } else {
-                Button { action.perform(send: submit, stop: stop) } label: {
-                    if case .stop = action {
-                        ZStack {
-                            Circle().strokeBorder(accent.opacity(0.3), lineWidth: 2)
-                            Image(systemName: "stop.fill").font(.system(size: 16)).foregroundStyle(accent)
-                        }.frame(width: 36, height: 36).contentShape(Circle())
-                    } else {
-                        Image(systemName: action.symbol).font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(Foundry.inverse).frame(width: 36, height: 36)
-                            .background(accent, in: Circle())
-                    }
-                }.buttonStyle(.plain)
-                    .accessibilityLabel(speaking ? "Stop speaking" : action.label).help(speaking ? "Stop speaking" : (action.label == "Send" ? "Send message (Return)" : "Stop reply"))
-                    .disabled(!action.isEnabled || (importing > 0 && action == .send(true)))
-            }
+            HStack(alignment: .bottom, spacing: 8) { controls }
         }
         .font(.system(size: 20))
-        .padding(.leading, 18).padding(.trailing, 6).padding(.vertical, 5)
+        .padding(.leading, 18).padding(.trailing, expanded.wrappedValue ? 18 : 6)
+        .padding(.top, 5).padding(.bottom, expanded.wrappedValue ? 14 : 5)
         .overlay(alignment: .bottomLeading) {
             if let issue = dictation.issue {
                 Text(issue).font(.caption).foregroundStyle(Foundry.text)
@@ -377,13 +209,51 @@ struct DesktopComposer: View {
         }
     }
 
+    @ViewBuilder private var controls: some View {
+        if !handsFree.wrappedValue {
+            Button {
+                if !dictation.active { dictationChanged(true) }
+                dictation.toggle(keep: keepWords)
+                dictationChanged(dictation.active)
+            } label: {
+                Image(systemName: dictation.active ? "mic.fill" : "mic")
+                    .foregroundStyle(dictation.active ? accent : Foundry.secondary)
+                    .frame(width: 34, height: 36).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+                .help(dictation.active ? "Finish dictation" : "Dictate into the message box")
+                .accessibilityLabel(dictation.active ? "Finish dictation" : "Dictate into the message box")
+        }
+        WakeDialogue(enabled: handsFree, muted: muted, wakeOnly: wakeOnly, acceptingMessage: $acceptingMessage, parkVoice: parkVoice, draft: $draft, available: voiceAvailable && !imports.busy,
+                     speaking: speaking, speech: speech, submit: sendVoice, report: report, microphone: dialogueMicrophone, cancelFromEditor: cancelFromEditor)
+        if case .stop(let enabled) = action, let replyStarted {
+            ReplyClock(start: replyStarted, status: replyStatus, canStop: enabled,
+                       stopLabel: speaking ? "Stop speaking" : "Stop reply", stop: stop)
+        } else {
+            Button { action.perform(send: submit, stop: stop) } label: {
+                if case .stop = action {
+                    ZStack {
+                        Circle().strokeBorder(accent.opacity(0.3), lineWidth: 2)
+                        Image(systemName: "stop.fill").font(.system(size: 16)).foregroundStyle(accent)
+                    }.frame(width: 36, height: 36).contentShape(Circle())
+                } else {
+                    Image(systemName: action.symbol).font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(Foundry.inverse).frame(width: 36, height: 36)
+                        .background(accent, in: Circle())
+                }
+            }.buttonStyle(.plain)
+                .accessibilityLabel(speaking ? "Stop speaking" : action.label).help(speaking ? "Stop speaking" : (action.label == "Send" ? "Send message (Return)" : "Stop reply"))
+                .disabled(!action.isEnabled || (imports.busy && action == .send(true)))
+        }
+    }
+
     private func importPromises(_ receivers: [NSFilePromiseReceiver]) -> Bool {
         let expected = receivers.reduce(0) { $0 + max(1, $1.fileTypes.count) }
-        guard reserve(expected) else { return false }
+        guard hasRoom(expected) else { return false }
         let directory = FileManager.default.temporaryDirectory.appending(path: "TrustyDrop-" + UUID().uuidString)
         do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700]) }
-        catch { importing -= expected; report(error.localizedDescription); return false }
+        catch { report(AttachmentProblem.text(for: error)); return false }
+        var places = imports.reserve(expected)
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
         var remaining = expected
@@ -391,14 +261,13 @@ struct DesktopComposer: View {
             receiver.receivePromisedFiles(atDestination: directory, options: [:], operationQueue: queue) { url, error in
                 let result = Result {
                     if let error { throw error }
-                    return try DesktopAttachmentSource.file(url).load()
+                    return try RawAttachment(file: url)
                 }
                 Task { @MainActor in
-                    if remaining > 0 { remaining -= 1; importing -= 1 }
-                    switch result {
-                    case .success(let file): addAttachments([file])
-                    case .failure(let issue): report(issue.localizedDescription)
+                    if !places.isEmpty {
+                        imports.fulfil(places.removeFirst()) { try await AttachmentWork.shared.prepare { try result.get() } }
                     }
+                    if remaining > 0 { remaining -= 1 }
                     if remaining == 0 {
                         Task.detached { try? FileManager.default.removeItem(at: directory) }
                     }
@@ -408,38 +277,40 @@ struct DesktopComposer: View {
         // Older drag sources can promise several files with the same type. After acceptance AppKit
         // exposes their actual filenames. Callback deliveries above resume on the main actor after this.
         let actual = receivers.reduce(0) { $0 + max(1, $1.fileNames.count) }
-        importing += actual - expected
+        if actual > expected { places += imports.reserve(actual - expected) }
+        while places.count > actual { imports.remove(places.removeLast()) }
         remaining = actual
         return true
     }
 
     private func importItems(_ sources: [DesktopAttachmentSource]) {
-        importBatch(sources.count) {
-            try await Task.detached { try sources.map { try $0.load() } }.value
-        }
+        importBatch(sources.map { source in { try await AttachmentWork.shared.prepare { try source.raw() } } })
     }
 
-    private func reserve(_ count: Int) -> Bool {
-        guard attachments.count + importing + count <= DraftAttachment.maxCount else {
+    private func hasRoom(_ count: Int) -> Bool {
+        guard attachments.count + imports.items.count + count <= DraftAttachment.maxCount else {
             report("A message can include up to five attachments.")
             return false
         }
-        importing += count
         return true
     }
 
-    private func importBatch(_ count: Int, read: @escaping () async throws -> [DraftAttachment]) {
-        guard reserve(count) else { return }
-        Task {
-            defer { importing -= count }
-            do { addAttachments(try await read()) }
-            catch { report(error.localizedDescription) }
-        }
+    private func importBatch(_ loads: [AttachmentImports.Load]) {
+        guard hasRoom(loads.count) else { return }
+        imports.start(loads)
     }
 
     private func submit() {
-        guard importing == 0 else { return }
-        dictation.cancel()
-        send()
+        guard !imports.busy else { return }
+        // #13703: the last dictated words go with the message.
+        dictation.finish {
+            guard !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            send()
+        }
+        setExpanded(false)
+    }
+
+    private func keepWords(_ words: String) {
+        draft = VoiceDelivery.appending(words, to: draft)
     }
 }

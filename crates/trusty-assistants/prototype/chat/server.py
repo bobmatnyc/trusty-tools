@@ -73,6 +73,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import app_dirs
+import ask_attachments
 import build_id
 import design_assets
 import device_turn
@@ -86,10 +87,11 @@ import thread_names
 import architect_chat
 import thread_routes
 import turn_files
+import turn_post
 import turn_stream
 import usage_report
 from assistants import Assistant, Registry
-from console_backend import ASK_KIND_DIGEST, CONSOLE_PORT, BackendError, ConsoleBackend, check_port
+from console_backend import CONSOLE_PORT, BackendError, ConsoleBackend, check_port
 from origin_guard import check_origin, host_allowed, origin_allowed
 from tool_ledger import ToolLedger
 from workspace import MAX_ATTACHMENT_BYTES, Workspace, WorkspaceError, share_preview
@@ -99,7 +101,6 @@ INDEX_HTML = HERE / "static" / "index.html"
 LOOPBACK = "127.0.0.1"
 DEFAULT_PORT = 47615
 MAX_BODY = 16 * 1024
-MAX_TURN_ATTACHMENTS = 5
 PREFIX_RE = re.compile(r"^/api/assistants/([^/]{1,64})(/.*)$")
 STREAM_RE = re.compile(r"^/api/chat/stream/([A-Za-z0-9_-]{1,64})$")
 SHARE_RE = re.compile(r"^/api/briefs/([A-Za-z0-9_-]{1,64})/share$")
@@ -362,7 +363,7 @@ class ChatHandler(BaseHTTPRequestHandler):
                 body = self._read_json()
                 architect_chat.check_turn(self, assistant.id, body)  # See #12453: raises WorkspaceError
                 device = "device_inference" in body  # a Mac-signed device turn (device_turn.py)
-                begin = self.server.device_turns.begin(self, assistant, body) if device else self._post_turn(assistant, body)
+                begin = self.server.device_turns.begin(self, assistant, body) if device else turn_post.post_turn(self.server, assistant, body)
                 self._json(HTTPStatus.OK, begin)
             elif path == "/api/clips":
                 body = self._read_json()
@@ -382,24 +383,6 @@ class ChatHandler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
         except (BadRequest, WorkspaceError) as e:
             self._json(e.status, {"error": str(e)})
-
-    def _post_turn(self, assistant: Assistant, body: dict[str, Any]) -> dict[str, Any]:
-        text = body.get("text", "")
-        ids = body.get("attachments", [])
-        if not isinstance(ids, list) or len(ids) > MAX_TURN_ATTACHMENTS:
-            raise BadRequest(HTTPStatus.BAD_REQUEST, "attachments must be a short list")
-        atts = assistant.workspace.attachment_meta(str(i) for i in ids)
-        if not isinstance(text, str) or not (text.strip() or atts):
-            raise BadRequest(HTTPStatus.BAD_REQUEST, 'expected {"text": "..."}')
-        if self.server.backend is not None and not text.strip():
-            # The console ask takes a question only; attachments stay local.
-            raise BadRequest(HTTPStatus.BAD_REQUEST, "live mode needs question text; attachments are not sent")
-        if "kind" in body and body["kind"] != ASK_KIND_DIGEST:  # #13525: the console takes digest alone
-            raise BadRequest(HTTPStatus.BAD_REQUEST, f'kind must be "{ASK_KIND_DIGEST}" or absent')
-        # A direct coding command belongs to the normal scoped ask engine, never the fleet inbox.
-        if architect_chat.configured(assistant.id) and text.split(maxsplit=1)[0] not in ("/code", "/code-status"):
-            body = dict(body, kind="architect-direct")
-        return thread_routes.start_turn(self.server, assistant, body, text, atts)  # #12617: every turn has a thread
 
     def _post_brief(self, assistant: Assistant, body: dict[str, Any]) -> dict[str, Any]:
         if body.get("from") == "chat":
@@ -518,6 +501,7 @@ def build(argv: Optional[list[str]] = None) -> tuple[ChatServer, Optional[Path]]
         allow_origins=tuple(args.allow_origin),
         label=args.label,
     )
+    ask_attachments.sweep(args.assistants_dir)  # #14330: copies an earlier run left
     srv.assistants_dir, srv.doc_roots = args.assistants_dir, doc_routes.configure(parser, args.doc_root)
     srv.default_projects = thread_routes.configure(parser, args.default_project)  # #12617
     srv.owner_route = owner_route.configure(parser, args)  # #13070: owner asks to the tailnet console

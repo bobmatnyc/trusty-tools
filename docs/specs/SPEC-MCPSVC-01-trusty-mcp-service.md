@@ -12,7 +12,7 @@
 
 **Status:** Superseded (was: Draft)
 **Subsystem:** trusty-mcp-service (new) — unified native sidecar services / MCP-A gateway
-**Owner:** Engineering (Bob Matsuoka)
+**Owner:** Engineering (owner)
 **Last-updated:** 2026-06-23
 **Spec ID:** `SPEC-MCPSVC-01~draft` … `-07~draft` (DOC-27)
 **Builds on:** `trusty_common::mcp` (JSON-RPC framing, `run_stdio_loop`, `ServiceDescriptor`,
@@ -689,7 +689,7 @@ in-tree module. The alert-path preservation contract (§5.5) is verified by runn
 | OQ-4 | What is the answer/action store TTL and capacity for v1? | Engineering | 15 min / 1 000 entries proposed; adjust based on observed session lengths. |
 | OQ-5 | Should the gworkspace domain expose a `rpc.discover` `ServiceDescriptor` entry at the daemon layer (for unified `rpc.discover` across all trusty daemons)? | Engineering | `trusty_common::mcp::ServiceDescriptor` is the hook; evaluate in WI-1. |
 | OQ-6 | How does the MCP-A `context` primitive interact with `trusty-mpm`'s existing per-workspace settings? | trusty-mpm owner | Needs alignment to avoid conflicting account selectors. |
-| OQ-7 | Should `trusty-mcp-service` publish to crates.io, or remain workspace-internal only? | Bob | trusty-analyze is workspace-only; trusty-common publishes. Decide at WI-7. |
+| OQ-7 | Should `trusty-mcp-service` publish to crates.io, or remain workspace-internal only? | owner | trusty-analyze is workspace-only; trusty-common publishes. Decide at WI-7. |
 
 ---
 

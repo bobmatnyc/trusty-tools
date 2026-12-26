@@ -65,6 +65,7 @@ A refused request (bad rule, zone or flag, unknown assistant or plan) exits 2.\n
 A due plan posts one thread turn (origin task, key plan_<id>@<slot>) to its\n\
 assistant. install-agent writes the plist with the data dir and\n\
 TA_ASSISTANTS_DIR of the live ask agents (--data-dir must match them).\n\
+It keeps other environment variables already in the file and names them.\n\
 With --load it also loads the job: bootstrap when not loaded, nothing when\n\
 loaded from the same plist, bootout then bootstrap when the plist changed\n\
 or --restart is given (the install replaced ta);\n\

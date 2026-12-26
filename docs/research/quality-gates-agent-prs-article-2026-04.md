@@ -4,7 +4,7 @@
 > - **Source article:** "Automating Change Acceptance Without a Human in the
 >   Loop — Quality Gates" (Medium, Apr 2026).
 > - **Author:** Jaroslaw Wasowski.
-> - **Summary provided by:** repo owner (Bob Matsuoka), supplied as a local
+> - **Summary provided by:** repo owner, supplied as a local
 >   file on 2026-07-22, for verification against this repo's actual CI/review
 >   pipeline. The article itself was previously analyzed inference-only
 >   (paywalled, no direct access); this summary is the first verified-source

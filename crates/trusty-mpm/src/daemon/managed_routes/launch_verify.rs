@@ -34,11 +34,10 @@
 //! `TM_MANAGED_SESSION_ID`. Reporting the failure is safe at any budget;
 //! recovering from it is not.
 //!
-//! **Not for `tcode-micro` (#13775).** The probe looks for a `claude` process,
-//! so `record_launch_outcome` never runs it on a `tcode-micro` launch. Plain
-//! `tcode` is still probed, and is marked errored when its pane is live,
-//! because no `claude` ever appears there. A micro launch is judged instead by
-//! the exit marker its launch line prints (`record_micro_outcome`, #13808).
+//! **Not for `tcode-micro` (#13775).** `record_launch_outcome` never runs the
+//! process probe on a `tcode-micro` launch; it judges one by the exit marker
+//! its launch line prints (`record_micro_outcome`, #13808). Plain `tcode` is
+//! probed for a `tcode` process, not `claude` (#13833, `launch_probe.rs`).
 //!
 //! Test: `verify_launch_reports_running_when_the_runtime_comes_up`,
 //! `verify_launch_reports_not_started_when_the_pane_stays_bare`,
@@ -115,21 +114,9 @@ pub(crate) async fn verify_launch(
     attempts: u32,
     interval: Duration,
 ) -> LaunchOutcome {
-    // Ask observability BEFORE spending any of the budget: a driver that cannot
-    // see the session can only ever answer `false`, and 4.5 s of polling to
-    // learn nothing would tax every hermetic test on this path.
-    if !tmux.session_exists(tmux_name) {
-        return LaunchOutcome::Unverifiable;
-    }
-    for attempt in 0..attempts.max(1) {
-        if attempt > 0 {
-            tokio::time::sleep(interval).await;
-        }
-        if tmux.runtime_ready(tmux_name) {
-            return LaunchOutcome::Running;
-        }
-    }
-    LaunchOutcome::NotStarted
+    // #13833: the loop is shared with the `tcode` probe in `launch_probe.rs`.
+    let ready = || tmux.runtime_ready(tmux_name);
+    super::launch_probe::poll_launch(tmux, tmux_name, attempts, interval, ready).await
 }
 
 /// Did the pane's SHELL run the launch line? (#8233 review, defence in depth.)
@@ -335,9 +322,11 @@ async fn record_launch_outcome(
         )
         .await;
     }
-    let outcome = verify_launch(
+    // #13833: probe for the runtime the record names, not always `claude`.
+    let outcome = super::launch_probe::probe_launch(
+        mgr,
         tmux,
-        &record.tmux_name,
+        record,
         RESUME_VERIFY_ATTEMPTS,
         RESUME_VERIFY_INTERVAL,
     )
@@ -1322,5 +1311,77 @@ mod tests {
             "an unobservable driver must cost no polling delay, took {:?}",
             started.elapsed()
         );
+    }
+
+    /// A live pane where `claude` never runs; `tcode` runs when `tcode_up`.
+    struct TcodePaneDriver {
+        tcode_up: bool,
+    }
+
+    impl ManagedTmuxDriver for TcodePaneDriver {
+        fn create_session(&self, _name: &str, _workdir: &str) -> Result<(), ManagedError> {
+            Ok(())
+        }
+        fn kill_session(&self, _name: &str) -> Result<(), ManagedError> {
+            Ok(())
+        }
+        fn send_line(&self, _name: &str, _text: &str) -> Result<(), ManagedError> {
+            Ok(())
+        }
+        fn capture(&self, _name: &str, _lines: usize) -> Result<String, ManagedError> {
+            Ok(String::new())
+        }
+        fn list_sessions(&self) -> Result<Vec<String>, ManagedError> {
+            Ok(vec!["tmpm-probe".to_string()])
+        }
+        fn runtime_ready(&self, _name: &str) -> bool {
+            false
+        }
+        fn harness_ready(&self, _name: &str, harness: &str) -> bool {
+            self.tcode_up && harness == "tcode"
+        }
+    }
+
+    /// #13833: the probe looks for `tcode` in a plain `tcode` pane, never
+    /// `claude`. A live `tcode` is a launch that came up, on the spawn and the
+    /// resume path; a run that already finished with status 0 is too. A pane
+    /// where `tcode` is absent and nothing finished is still errored.
+    #[tokio::test]
+    async fn a_live_plain_tcode_pane_is_not_failed_for_a_missing_claude_process() {
+        use crate::session_manager::ManagedSessionState::Errored;
+        assert_eq!(
+            super::super::launch_probe::runtime_process(crate::runtime::RuntimeKind::Tcode),
+            "tcode"
+        );
+        for (tcode_up, finished, resume, failed) in [
+            (true, false, false, false),
+            (true, false, true, false),
+            (false, true, false, false),
+            (false, false, false, true),
+        ] {
+            let case = format!("tcode up: {tcode_up}, finished: {finished}, resume: {resume}");
+            let dir = tempfile::tempdir().expect("tempdir");
+            let spec_dir = tempfile::tempdir().expect("spec dir");
+            let (mgr, mut record) = manager_with_session(dir.path()).await;
+            record.runtime = crate::runtime::RuntimeKind::Tcode;
+            if finished {
+                let id = record.id.to_string();
+                crate::session_manager::run_finished::record_run_finished(dir.path(), &id, 0)
+                    .await
+                    .expect("record the finish");
+            }
+            let driver = TcodePaneDriver { tcode_up };
+            let spec = Some(spec_dir.path());
+
+            let verdict = if resume {
+                record_resume_outcome_in(&mgr, &driver, &record, dir.path(), spec).await
+            } else {
+                record_spawn_outcome_in(&mgr, &driver, &record, spec).await
+            };
+
+            let after = mgr.get(&record.id).await.expect("record");
+            assert_eq!(verdict.is_some(), failed, "{case}: {verdict:?}");
+            assert_eq!(after.state == Errored, failed, "{case}: {}", after.task);
+        }
     }
 }

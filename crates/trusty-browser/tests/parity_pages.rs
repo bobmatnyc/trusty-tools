@@ -2757,3 +2757,64 @@ async fn page_replace_text_on_an_older_extension_names_the_reload() {
     );
     broker.close().await;
 }
+
+/// #14340: the frame of one `page_type` into a date field named by `ref_`.
+fn type_date(id: &str, ref_: &str) -> String {
+    format!(
+        r#"{{"op":"page_type","lease":"{A_LEASE}","request_id":"{id}","ref":"{ref_}","text":"2026-03-15"}}"#
+    )
+}
+
+/// #14340: an `InvalidValue` keeps its `cause` and the lease and is not
+/// journaled, so a retry reaches the worker; a value reply reaches the agent with
+/// `value` (null for a secret field, then `frame` for a child frame); a value
+/// reply with another field is not a success.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn page_type_into_a_value_field_relays_its_value_and_keeps_the_lease() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    send_json(&mut a, &type_date("v1", "e1")).await;
+    let cause = r#","tab":7,"cause":"below_min""#;
+    refuse_next(&mut worker, "InvalidValue", cause).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        format!(r#"{{"ok":false,"error":"InvalidValue"{cause}}}"#)
+    );
+    let frame = r#""frame":{"id":7,"origin":"https://b.test:8443"}"#;
+    // "v1" again: the refusal was not journaled, so the retry runs.
+    for (id, ref_, result) in [
+        (
+            "v1",
+            "e1",
+            r#""document":"d","value":"2026-03-15""#.to_owned(),
+        ),
+        ("v3", "e1", r#""document":"d","value":null"#.to_owned()),
+        (
+            "v4",
+            "7:22.0",
+            format!(r#""document":"d","value":"2026-03-15",{frame}"#),
+        ),
+    ] {
+        send_json(&mut a, &type_date(id, ref_)).await;
+        answer(&mut worker, &format!("{{{result}}}")).await;
+        assert_eq!(
+            wire(&recv_json(&mut a).await),
+            format!(r#"{{"ok":true,"tab":7,{result}}}"#)
+        );
+    }
+    send_json(&mut a, &type_date("v2", "e1")).await;
+    answer(
+        &mut worker,
+        r#"{"document":"d","value":"x","truncated":true}"#,
+    )
+    .await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"BrowserRefused"}"#
+    );
+    broker.close().await;
+}

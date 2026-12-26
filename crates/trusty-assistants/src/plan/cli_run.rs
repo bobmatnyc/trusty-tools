@@ -18,7 +18,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use super::PlanError;
 use super::agent::{
     AgentSpec, Unit, ask_agent_data_dirs, ask_agent_roots, choose_data_dir, choose_root,
-    install_unit, render_unit_plist, resolve_ta,
+    install_prepared, prepare_unit, resolve_ta,
 };
 use super::cli::{Flags, no_positional, root};
 use super::load::{
@@ -125,7 +125,12 @@ fn agreed_root(home: &std::path::Path) -> Result<std::path::PathBuf> {
 /// when not loaded, nothing when the load stamp matches this plist and `ta`,
 /// bootout and bootstrap when either differs or `--restart` is given); with
 /// `--dry-run` it prints those steps on stderr and runs no launchctl.
-/// Test: `install_agent_writes_the_plist_under_home_only` (`tests/plan_cli.rs`),
+/// #13389: the existing plist is read before anything is written or loaded;
+/// the variables kept from it are printed by name only.
+/// Test: `install_agent_writes_the_plist_under_home_only` (`tests/plan_runner.rs`),
+/// `kept_names_are_printed_and_values_are_not` (`tests/plan_runner.rs`),
+/// `a_kept_credential_is_warned_about_by_name` (`tests/plan_runner.rs`),
+/// `runner_install_agent_keeps_added_variables` (`tests/runner.rs`),
 /// `runner_install_agent_writes_only_its_plist` (`tests/runner.rs`),
 /// `install_agent_load_dry_run_prints_the_steps_and_runs_nothing`
 /// (`tests/plan_runner.rs`), `super::tests::load_tests`.
@@ -173,8 +178,13 @@ pub(crate) fn install_agent_unit(flags: &Flags, unit: Unit) -> Result<()> {
     // #13141: "changed" is against the stamp of the last successful load
     // (plist body and `ta` binary), never the plist on disk, which this run
     // writes before it loads.
-    let rendered = render_unit_plist(&spec, unit);
-    let current = LoadStamp::of(&rendered, &spec.ta)
+    // #13389: an existing plist that cannot be carried over stops here.
+    let prepared = prepare_unit(&spec, unit)?;
+    // #8236: names only, on stderr, in a dry run too.
+    for warning in prepared.credential_warnings() {
+        eprintln!("{warning}");
+    }
+    let current = LoadStamp::of(prepared.body(), &spec.ta)
         .with_context(|| format!("read {}", spec.ta.display()))?;
     let stamp = stamp_path(&spec.home, &unit.label());
     let target = LoadTarget {
@@ -191,12 +201,18 @@ pub(crate) fn install_agent_unit(flags: &Flags, unit: Unit) -> Result<()> {
                 eprintln!("{line}");
             }
         }
-        print!("{rendered}");
+        if let Some(line) = prepared.kept_line() {
+            eprintln!("{line}");
+        }
+        print!("{}", prepared.printable(&spec, unit));
         return Ok(());
     }
-    let path = install_unit(&spec, unit)?;
+    let path = install_prepared(&spec, unit, &prepared)?;
     println!("data dir: {shown}");
     println!("wrote {}", path.display());
+    if let Some(line) = prepared.kept_line() {
+        println!("{line}");
+    }
     if !load {
         println!(
             "not loaded; to start it: launchctl bootstrap gui/$(id -u) {} (or re-run with --load)",

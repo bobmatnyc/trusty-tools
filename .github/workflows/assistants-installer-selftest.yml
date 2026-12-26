@@ -1,0 +1,38 @@
+# #13356: the selftest of scripts/install-trusty-assistants-signed.sh.
+# Stub cargo, tctl, codesign and security in a temp directory: no build, no
+# install, no signing, no secrets.
+# macOS runner: the selftest exits 0 without running a case on any other OS.
+# PR-only and path-filtered, so not a required context (docs/reference/ci-gates.md).
+name: Assistants installer selftest
+on:
+  pull_request:
+    paths:
+      - "scripts/install-trusty-assistants-signed.sh"
+      - "scripts/install_trusty_assistants_signed_selftest.sh"
+      - "crates/trusty-assistants/**"
+      - ".github/workflows/assistants-installer-selftest.yml"
+permissions:
+  contents: read
+concurrency:
+  group: assistants-installer-selftest-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'edited' && github.event.action != 'ready_for_review' }}
+jobs:
+  selftest:
+    name: signed installer selftest
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      # /bin/bash is the 3.2 the installer targets. Its `set -u` with an EXIT
+      # trap exits 0 on an unbound variable, so the final line must be there too.
+      - name: Installer selftest (#13356)
+        run: |
+          set -eo pipefail
+          log="$RUNNER_TEMP/installer-selftest.log"
+          /bin/bash scripts/install_trusty_assistants_signed_selftest.sh 2>&1 | tee "$log"
+          if [ "$(tail -n 1 "$log")" != "install_trusty_assistants_signed_selftest: all cases passed" ]; then
+            echo "::error::the selftest ended without its final 'all cases passed' line"
+            exit 1
+          fi

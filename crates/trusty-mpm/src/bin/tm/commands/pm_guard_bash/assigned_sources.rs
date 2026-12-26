@@ -102,6 +102,13 @@ enum Unresolved {
     QualifierCode,
 }
 
+impl Kinds {
+    /// #13941: whether the guard reads every source of the name.
+    pub(super) fn is_read(&self) -> bool {
+        !(self.opaque || self.input || self.late || self.append_first || self.qualifier)
+    }
+}
+
 impl Unresolved {
     /// The clause naming the cause.
     fn why(self) -> &'static str {
@@ -125,7 +132,8 @@ impl Unresolved {
             Self::QualifierCode => {
                 "may be changed by zsh glob-qualifier code: the command holds `(#q`, or a `(` \
                  whose text before the next `)` holds an `e`, `+` or `$` followed by more text \
-                 (`*(e:'D=x':)`, `*(+f)`, `*($q)`), quoted or not"
+                 (`*(e:'D=x':)`, `*(+f)`, `*($q)`), or it makes zsh read a value as a pattern (a \
+                 `~` flag on an expansion, `GLOB_SUBST`, `emulate`), quoted or not"
             }
             Self::Unbraced => {
                 "is not assigned in this command; to end a shorter name before more letters, \

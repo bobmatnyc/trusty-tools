@@ -43,10 +43,8 @@ fn ensure_repo_rooted_at(path: &Path) -> Result<(), String> {
         return Ok(());
     }
 
-    let mut cmd = trusty_common::git::command();
-    cmd.arg("-C")
-        .arg(path)
-        .args(["rev-parse", "--show-toplevel"]);
+    let mut cmd = trusty_common::git::command_in(path);
+    cmd.args(["rev-parse", "--show-toplevel"]);
     // #12689: bounded; a timeout is `Err`, and in a doctor row `Unknown`.
     let out = crate::core::doctor_bounded::run_git_probe(cmd)
         .map_err(|e| probe_error("rev-parse --show-toplevel", path, &e))?;
@@ -126,11 +124,42 @@ pub fn get_origin_url(path: &Path) -> Result<Option<String>, String> {
     // #4734: the exit code alone cannot separate "no origin remote" from "git
     // never read the repo rooted here" — see `ensure_repo_rooted_at`.
     ensure_repo_rooted_at(path)?;
+    read_origin(trusty_common::git::command_in(path), path)
+}
 
-    let mut cmd = trusty_common::git::command();
-    cmd.arg("-C")
-        .arg(path)
-        .args(["config", "--get", "remote.origin.url"]);
+/// [`get_origin_url`] for the git directory of a bare repository.
+///
+/// Why: git reads a bare repository only when the call names it. Without the
+/// name it reports "no origin", which would pass for an unpinned project.
+/// What: names `git_dir` in both calls. `git config` also reports "no origin"
+/// for a directory that is no repository, so `rev-parse` must first confirm
+/// that git reads one there; any failure is `Err`.
+/// Test: `start_bare_shape_with_an_unproven_account_is_refused`,
+/// `start_bare_shape_that_git_cannot_read_is_refused`.
+pub(crate) fn origin_url_of_bare(git_dir: &Path) -> Result<Option<String>, String> {
+    let named = || {
+        let mut cmd = trusty_common::git::command_in(git_dir);
+        cmd.arg("--git-dir=.");
+        cmd
+    };
+    let mut cmd = named();
+    cmd.args(["rev-parse", "--git-dir"]);
+    let out = crate::core::doctor_bounded::run_git_probe(cmd)
+        .map_err(|e| probe_error("rev-parse --git-dir", git_dir, &e))?;
+    if !out.status.success() {
+        return Err(format!(
+            "git cannot read a repository in '{}': {}",
+            git_dir.display(),
+            out.stderr.trim()
+        ));
+    }
+    read_origin(named(), git_dir)
+}
+
+/// Run `config --get remote.origin.url` on `cmd`, a git call for `path`, and
+/// read its exit code as [`get_origin_url`] documents.
+fn read_origin(mut cmd: std::process::Command, path: &Path) -> Result<Option<String>, String> {
+    cmd.args(["config", "--get", "remote.origin.url"]);
     // #12689: bounded; a timeout is `Err` (never "no origin"), and in a
     // doctor row `Unknown`.
     let out = crate::core::doctor_bounded::run_git_probe(cmd)
@@ -184,8 +213,8 @@ pub fn origin_github_path(
 /// `a_push_url_rewritten_to_ssh_is_never_pinned_for_publish`,
 /// `an_unreadable_origin_refuses_without_proving`.
 pub(crate) fn effective_remote_urls(path: &Path, push: bool) -> Result<Vec<String>, String> {
-    let mut cmd = trusty_common::git::command();
-    cmd.arg("-C").arg(path).args(["remote", "get-url"]);
+    let mut cmd = trusty_common::git::command_in(path);
+    cmd.args(["remote", "get-url"]);
     if push {
         cmd.arg("--push");
     }

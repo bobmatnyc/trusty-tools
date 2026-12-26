@@ -7,7 +7,7 @@ final class NativeSession: Sendable {
     let mobileSession: Bool
     let challenge: String
     let base: URL
-    let transport: URLSession
+    let transport: SessionTransport
 
     init(key: PhoneSigningKey, base: URL, challenge: String, mobile: Bool = false, configuration: URLSessionConfiguration = .ephemeral) {
         signer = key
@@ -17,7 +17,7 @@ final class NativeSession: Sendable {
         let config = configuration
         config.httpShouldSetCookies = false
         config.urlCredentialStorage = nil
-        transport = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+        transport = SessionTransport(configuration: config)
     }
 }
 
@@ -46,13 +46,17 @@ final class NativeSession: Sendable {
         #endif
     }
 
+    /// #13703: unsent words and files outlive the lock that a move to the background causes. Memory only.
+    private var draftBox = DraftBox()
+    /// The public key of the pairing that `draftBox` belongs to; another pairing starts with an empty box.
+    private var draftOwner: String?
     private var session: NativeSession?
     private(set) var opening = false
     var invitation: PairingInvitation?
     var status: String?
     private(set) var paired: PairedMac?
     private var context: LAContext?
-    private var handshake: URLSession?
+    private var handshake: SessionTransport?
     #if targetEnvironment(simulator)
     var useSimulator = true
     #else
@@ -86,7 +90,7 @@ final class NativeSession: Sendable {
                    (1...65535).contains(grant.port), grant.challenge.count == 64 {
                     let session = NativeSession(key: .simulator(key), base: URL(string: "http://127.0.0.1:\(grant.port)/api")!, challenge: grant.challenge)
                     self.session = session
-                    store = ChatStore(api: ChatAPI(session: session), cache: grant.identity.map { ConversationCache(identity: $0) })
+                    store = ChatStore(api: ChatAPI(session: session), cache: grant.identity.map { ConversationCache(identity: $0) }, draftBox: draftBox)
                     store?.warmAfterUnlock()
                     return
                 }
@@ -123,7 +127,7 @@ final class NativeSession: Sendable {
         config.urlCredentialStorage = nil
         config.httpShouldSetCookies = false
         config.timeoutIntervalForRequest = 12
-        let client = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+        let client = SessionTransport(configuration: config)
         handshake = client
         issue = nil
         defer {
@@ -207,7 +211,11 @@ final class NativeSession: Sendable {
             session = connected
             let api = ChatAPI(session: connected)
             guard generation == attempt else { return }
-            store = ChatStore(api: api, cache: localCache)
+            if draftOwner != record.publicKey {
+                draftBox = DraftBox()
+                draftOwner = record.publicKey
+            }
+            store = ChatStore(api: api, cache: localCache, draftBox: draftBox)
             store?.warmAfterUnlock()
         } catch {
             if generation == attempt { session?.transport.invalidateAndCancel(); session = nil; issue = error.localizedDescription }
@@ -220,6 +228,7 @@ final class NativeSession: Sendable {
 
     func forget() {
         lock()
+        draftBox = DraftBox()
         do { try PairedMac.forget(); paired = nil }
         catch { issue = error.localizedDescription }
     }
@@ -244,6 +253,7 @@ final class NativeSession: Sendable {
         try? FileManager.default.removeItem(at: folder.appending(path: "request"))
         session?.transport.invalidateAndCancel()
         session = nil
+        store?.close()
         store = nil
     }
 }

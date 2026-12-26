@@ -298,16 +298,16 @@ fn evaluate_bash_command_allows_dev_null_redirect() {
 }
 
 // ---- #2745 false-positive instance: 2>/dev/null on a read-only multi-line,
-// multi-segment command (Bob's live hotstats-worktree repro, 2026-07-17) ----
+// multi-segment command (Bob's live worktree repro, 2026-07-17) ----
 
 #[test]
-fn evaluate_bash_command_allows_bob_hotstats_dev_null_repro() {
+fn evaluate_bash_command_allows_bob_worktree_dev_null_repro() {
     // Bob's live repro: a `cd` + `echo` + `ls … 2>/dev/null` composed over a
     // newline and `&&` was denied by an older deployed pm_guard binary. The
     // current classifier already treats `2>/dev/null` as a discard sink, not
     // a file write, across the whole (multi-segment, multi-line) command —
     // this locks that behaviour in as a permanent regression test.
-    let cmd = "cd /Users/masa/trusty-mpm-projects/bobmatnyc/trusty-tools/.base/.claude/worktrees/tm-hotstats-product-poc-01\necho \"=== docs tree ===\" && ls docs docs/provenance 2>/dev/null";
+    let cmd = "cd /Users/example/projects/owner-a/project-a/.base/.claude/worktrees/tm-project-b-01\necho \"=== docs tree ===\" && ls docs docs/provenance 2>/dev/null";
     assert_eq!(
         evaluate_bash_command(cmd),
         None,
@@ -513,7 +513,7 @@ fn evaluate_bash_command_allows_bob_git_commit_repro() {
     // because a `>` / `->` inside the single-quoted `-m` body tripped the
     // (then quote-unaware) file-write-redirection scan, compounded by the
     // leading `-C <path>` global flag hiding the `commit` subcommand.
-    let cmd = r#"git -C /Users/masa/trusty-mpm-projects/bobmatnyc/writing commit -q -m 'feat(hyperdev): draft "SDD: When The Spec Becomes Part Of The Code"' -m 'HyperDev deep-dive: the spec IS the code — SDD flips the pipeline so spec > impl'"#;
+    let cmd = r#"git -C /Users/example/projects/owner-a/writing commit -q -m 'feat(hyperdev): draft "SDD: When The Spec Becomes Part Of The Code"' -m 'HyperDev deep-dive: the spec IS the code — SDD flips the pipeline so spec > impl'"#;
     assert_eq!(
         evaluate_bash_command(cmd),
         None,
@@ -2693,4 +2693,107 @@ fn heredoc_density_timings_9720_profile() {
             command.len(),
         );
     }
+}
+
+/// 🔴 #14108: a file change is the answer only when nothing else in the command
+/// is refused, wherever the two stand.
+#[test]
+fn a_refused_program_beside_a_file_change_gives_its_own_reason_14108() {
+    let edits = [
+        "sed -i s/a/b/ f",
+        "awk -i inplace '{print}' f",
+        "patch -p1",
+        "git apply x.patch",
+        "git diff --output=x",
+        "echo a > f",
+    ];
+    for edit in edits {
+        assert_eq!(
+            evaluate_bash_command(edit),
+            Some(SHELL_EDIT_REASON),
+            "{edit}"
+        );
+        for (program, reason) in [
+            ("make all", BUILD_TEST_REASON),
+            ("npm test", BUILD_TEST_REASON),
+            ("curl http://x.test", NETWORK_REASON),
+        ] {
+            for command in [
+                format!("{edit}\n{program}"),
+                format!("{program}\n{edit}"),
+                format!("{edit}\nrepeat 2 {{ {program} }}"),
+                format!("{edit}\n({program})"),
+                format!("{edit}\necho \"$({program})\""),
+            ] {
+                assert_eq!(evaluate_bash_command(&command), Some(reason), "{command:?}");
+            }
+        }
+    }
+    for command in [
+        "sed -i \"$(make)\" f",
+        "git apply \"$(make)\"",
+        "echo \"$(sed -i s/a/b/ f; make all)\"",
+        "cat <<EOF > f\n$(make)\nEOF",
+        "sed \\\n-i s/a/b/ f; make",
+        "make all > f",
+    ] {
+        assert_eq!(
+            evaluate_bash_command(command),
+            Some(BUILD_TEST_REASON),
+            "{command:?}"
+        );
+    }
+}
+
+/// The text behind an opener with no close is judged by its commands; one that
+/// names no refused program stays a file change.
+#[test]
+fn an_unclosed_substitution_is_judged_by_its_commands_14108() {
+    for command in [
+        "echo $(make all",
+        "echo `make all",
+        "echo $(echo $(make all",
+        "echo $(true; make)",
+        "echo $(\nmake\n)",
+    ] {
+        assert_eq!(
+            evaluate_bash_command(command),
+            Some(BUILD_TEST_REASON),
+            "{command:?}"
+        );
+    }
+    for command in [
+        "echo $(ls",
+        "x=$( (ls 2>/dev/null; pwd) | sort )",
+        "x=$(case \"$#\" in\n1) ls;;\nesac)",
+        "x=$(\nls\n)",
+    ] {
+        assert_eq!(
+            evaluate_bash_command(command),
+            Some(SHELL_EDIT_REASON),
+            "{command:?}"
+        );
+    }
+}
+
+/// Fail-open check (#14108): what the guard stops reading is refused for good,
+/// not as a file change a budget allows.
+#[test]
+fn nesting_past_the_cap_is_no_file_change_14108() {
+    use super::substitution_verdicts::CLASSIFY_WORK_REASON;
+    let levels = MAX_SUBSTITUTION_DEPTH + 2;
+    let nested = format!("echo {}ls{}", "$(echo ".repeat(levels), ")".repeat(levels));
+    let work = std::cell::Cell::new(0);
+    let found = evaluate_bash_command_inner(&nested, Walk::new(&work));
+    assert_eq!(found, Some(CLASSIFY_WORK_REASON));
+    assert!(substitutions::heredoc_expansions(&nested_shells(levels)).is_none());
+    let found = evaluate_bash_command_inner(&nested_shells(levels), Walk::new(&work));
+    assert!(found.is_some_and(|reason| reason != SHELL_EDIT_REASON));
+}
+
+/// `levels` here-documents, each run by a shell in the one before.
+fn nested_shells(levels: usize) -> String {
+    let open: String = (0..levels).map(|n| format!("bash <<'E{n}'\n")).collect();
+    let close: String = (0..levels).rev().map(|n| format!("E{n}\n")).collect();
+    format!("{open}ls\n{close}")
 }

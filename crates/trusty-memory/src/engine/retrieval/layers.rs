@@ -41,7 +41,7 @@
 //! until a sweep runs. That is storage, not correctness.
 
 use super::candidates::{ScoreOn, search_live_candidates};
-use super::embedder::shared_embedder;
+use super::embedder::{embed_query, shared_embedder};
 use super::handle::PalaceHandle;
 use super::id_tokens::query_id_tokens;
 use super::scope::{RecallScope, RoomGate};
@@ -143,7 +143,7 @@ fn soft_cap(raw: f32) -> f32 {
 /// What: `total_cmp` on the scores, then the drawer id — a total order, so the
 /// ranking depends on the set of candidates, not on their input order.
 /// Test: `l2_and_l3_rank_tied_drawers_by_id`.
-fn rank_order(a: &RecallResult, b: &RecallResult) -> std::cmp::Ordering {
+pub(super) fn rank_order(a: &RecallResult, b: &RecallResult) -> std::cmp::Ordering {
     b.score
         .total_cmp(&a.score)
         .then_with(|| a.drawer.id.cmp(&b.drawer.id))
@@ -404,13 +404,21 @@ async fn retrieve_l2_on(
     if top_k == 0 {
         return Ok(Vec::new());
     }
-    // #12271: a palace opened before the embedder was ready is checked here.
-    handle.ensure_embedder_identity(embedder);
-    let embeddings = embedder.embed_batch(&[query.to_string()]).await?;
-    let Some(query_vec) = embeddings.into_iter().next() else {
+    let Some(query_vec) = embed_query(handle, embedder, query).await? else {
         return Ok(Vec::new());
     };
+    l2_by_vector(handle, score_on, &query_vec, query, scope, top_k).await
+}
 
+/// L2 for a question that is already embedded (#14232).
+pub(super) async fn l2_by_vector(
+    handle: &PalaceHandle,
+    score_on: ScoreOn,
+    query_vec: &[f32],
+    query: &str,
+    scope: &RecallScope,
+    top_k: usize,
+) -> Result<Vec<RecallResult>> {
     let overfetch = top_k.saturating_mul(3).max(top_k);
 
     // Issue #3274: this used to be a silent no-op (empty if-body) — a
@@ -435,7 +443,7 @@ async fn retrieve_l2_on(
     let mut results = search_live_candidates(
         handle,
         score_on,
-        &query_vec,
+        query_vec,
         overfetch,
         top_k,
         &gate,
@@ -505,13 +513,20 @@ pub(crate) async fn retrieve_l3_scoped(
     if top_k == 0 {
         return Ok(Vec::new());
     }
-    // #12271: a palace opened before the embedder was ready is checked here.
-    handle.ensure_embedder_identity(embedder);
-    let embeddings = embedder.embed_batch(&[query.to_string()]).await?;
-    let Some(query_vec) = embeddings.into_iter().next() else {
+    let Some(query_vec) = embed_query(handle, embedder, query).await? else {
         return Ok(Vec::new());
     };
+    l3_by_vector(handle, &query_vec, query, scope, top_k).await
+}
 
+/// L3 for a question that is already embedded (#14232).
+pub(super) async fn l3_by_vector(
+    handle: &PalaceHandle,
+    query_vec: &[f32],
+    query: &str,
+    scope: &RecallScope,
+    top_k: usize,
+) -> Result<Vec<RecallResult>> {
     // Resolved BEFORE the drawer/closet guards are taken: it is a redb read
     // transaction, and holding those locks across I/O would stall every writer
     // on this palace for its duration (same ordering rule as `retrieve_l2`).
@@ -531,7 +546,7 @@ pub(crate) async fn retrieve_l3_scoped(
     let mut results = search_live_candidates(
         handle,
         ScoreOn::Caller,
-        &query_vec,
+        query_vec,
         fetch,
         top_k,
         &gate,
@@ -667,29 +682,13 @@ pub(crate) async fn recall_scoped(
     // Idle-to-disk: a recall is a genuine user access — reset the idle clock
     // so the idle-evict ticker does not drop an actively-queried palace.
     handle.touch();
+    // #14232: off by default; the exact path is a recall of its own.
+    if handle.exact_lookup_enabled() {
+        return super::exact::recall_checked(handle, embedder, query, scope, top_k, false).await;
+    }
     let expanded = expand_query(query);
-    // #9719: L1 follows the wing scope L2 applies.
-    let mut combined = super::l1::retrieve_l0_l1_scoped(handle, scope);
     let l2 = retrieve_l2_scoped(handle, embedder, &expanded, scope, top_k).await?;
-
-    // Build similarity-score map from L2 results (drawer_id -> score) before
-    // consuming the vec. This lets us re-score L1 entries that happen to be
-    // in the vector search results with their true cosine-similarity score.
-    let sim_scores: HashMap<Uuid, f32> = l2.iter().map(|r| (r.drawer.id, r.score)).collect();
-
-    // Patch L1 entries: replace importance-only scores with similarity scores
-    // where available; apply the penalty coefficient elsewhere (issue #633).
-    rescore_l1_by_similarity(&mut combined, &sim_scores);
-
-    dedup_extend(&mut combined, l2);
-
-    // Re-rank the full merged list by score descending so relevance (not
-    // layer number or raw importance) determines which results surface first.
-    combined.sort_by(|a, b| {
-        b.score
-            .partial_cmp(&a.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    let mut combined = super::l1::merge_lane(handle, scope, l2);
 
     // Issue #877: enforce the top_k contract. L0+L1 can add up to
     // L1_CAP+1 entries before any L2 hits are merged; without this truncation
@@ -761,24 +760,13 @@ pub(crate) async fn recall_deep_scoped(
 ) -> Result<Vec<RecallResult>> {
     // Idle-to-disk: deep recall is also a genuine user access.
     handle.touch();
+    // #14232: as in `recall_scoped`.
+    if handle.exact_lookup_enabled() {
+        return super::exact::recall_checked(handle, embedder, query, scope, top_k, true).await;
+    }
     let expanded = expand_query(query);
-    // #9719: L1 follows the wing scope L3 applies.
-    let mut combined = super::l1::retrieve_l0_l1_scoped(handle, scope);
     let l3 = retrieve_l3_scoped(handle, embedder, &expanded, scope, top_k).await?;
-
-    // Build similarity-score map from L3 results, then re-score L1 entries
-    // so high-importance-but-irrelevant drawers don't dominate (issue #633).
-    let sim_scores: HashMap<Uuid, f32> = l3.iter().map(|r| (r.drawer.id, r.score)).collect();
-    rescore_l1_by_similarity(&mut combined, &sim_scores);
-
-    dedup_extend(&mut combined, l3);
-
-    // Re-rank full list by score descending (relevance-first).
-    combined.sort_by(|a, b| {
-        b.score
-            .partial_cmp(&a.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    let mut combined = super::l1::merge_lane(handle, scope, l3);
 
     // Issue #877: enforce the top_k contract (same as `recall`).
     combined.truncate(top_k);
@@ -804,6 +792,12 @@ pub async fn recall_with_default_embedder(
 ) -> std::result::Result<Vec<RecallResult>, EngineError> {
     // #9278 T3c-2: `Embed` as-is; Q7 would drop a context prefix on it.
     let embedder = shared_embedder().await?;
+    // #14232: a replaced holder is left out here; the scoped callers do it.
+    if handle.exact_lookup_enabled() {
+        return super::exact::recall_listed(handle, embedder.as_ref(), query, top_k, false)
+            .await
+            .map_err(EngineError::from_internal);
+    }
     recall(handle, embedder.as_ref(), query, top_k)
         .await
         .map_err(EngineError::from_internal)
@@ -818,6 +812,12 @@ pub async fn recall_deep_with_default_embedder(
 ) -> std::result::Result<Vec<RecallResult>, EngineError> {
     // #9278 T3c-2: as `recall_with_default_embedder`.
     let embedder = shared_embedder().await?;
+    // #14232: a replaced holder is left out here; the scoped callers do it.
+    if handle.exact_lookup_enabled() {
+        return super::exact::recall_listed(handle, embedder.as_ref(), query, top_k, true)
+            .await
+            .map_err(EngineError::from_internal);
+    }
     recall_deep(handle, embedder.as_ref(), query, top_k)
         .await
         .map_err(EngineError::from_internal)
@@ -871,6 +871,10 @@ pub(crate) async fn recall_across_palaces_reporting(
 ) -> Result<CrossPalaceRecall> {
     if handles.is_empty() || top_k == 0 {
         return Ok(CrossPalaceRecall::default());
+    }
+    // #14232: one guarantee over the merged list, not one for each palace.
+    if handles.iter().any(|h| h.exact_lookup_enabled()) {
+        return super::exact::across_palaces(handles, embedder, query, top_k, deep).await;
     }
 
     // Fan out concurrently. Each future returns (palace_id, Result<Vec<...>>);
