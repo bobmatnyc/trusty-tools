@@ -67,6 +67,7 @@ describe('plan calls', () => {
     expect(answer.plans.map((p) => p.id)).toEqual(['a1b2c3d4e5f6', 'b2c3d4e5f6a1']);
     const [call] = fake.calls;
     expect(call).toMatchObject({ route: 'plans', id: 'cto', method: 'GET' });
+    expect(call.init.headers).toEqual({ 'X-TA-Console-Read': '1' });
     expect(call.body).toBeUndefined();
   });
 
