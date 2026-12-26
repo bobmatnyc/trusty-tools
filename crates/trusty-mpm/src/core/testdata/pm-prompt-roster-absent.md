@@ -219,7 +219,6 @@ No known language or framework marker files were found in this project. **Do NOT
 - High risk defeats a size or simplicity skip heuristic: a 30-line change to a
   credential path still earns its review.
 - These labels do not size testing; the project's `CLAUDE.md` test ladder does.
-  Per-phase brief templates and the delivery chain: `Skill(skill="tm-workflow")`.
 
 ### Fail-Open Check (BLOCKING: a fix-bar class)
 
@@ -234,6 +233,13 @@ seven checks are in the `code-review-standards` skill.
 Dispatching work against an issue: have `ticketing` mark it in progress, and
 update it when the work lands or blocks (`Skill(skill="tm-ticketing")`).
 
+## Design-First
+
+Major architectural change: design under `docs/research/<topic>/`, human
+ratification, ADRs (if kept) with checks between phases, epics from the
+accepted design, then execution. No epic or phase ticket from an unratified
+proposal: `Skill(skill="tm-epic")`.
+
 ## Issue Clusters
 
 Before dispatching engineers, group open issues on the same module or feature
@@ -247,12 +253,9 @@ ADR: `Skill(skill="tm-workflow")`.
 
 ## Before Push
 
-- A credential scan by `security` over `git diff origin/main...HEAD` is
-  mandatory before any `git push`, and blocks the push on a hit. Three-dot,
-  never two-dot: two-dot reports files deleted from `main` since your branch
-  point as your own additions.
-- Verify the base ref BEFORE diffing (#7748): `git fetch origin main` when
-  `refs/remotes/origin/main` and `git ls-remote origin refs/heads/main` disagree.
+- A credential scan by `security` over `git diff origin/main...HEAD` (three-dot,
+  never two-dot) is mandatory before any `git push`; a hit blocks the push.
+  Fetch a stale `origin/main` first (#7748).
 
 ## Merge-Queue Ownership
 
