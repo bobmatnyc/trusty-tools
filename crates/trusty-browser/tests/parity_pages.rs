@@ -12,6 +12,8 @@ mod cancel;
 mod common;
 #[path = "parity_pages/headers.rs"]
 mod headers;
+#[path = "parity_pages/marks.rs"]
+mod marks;
 #[path = "common/secrets.rs"]
 mod secrets;
 

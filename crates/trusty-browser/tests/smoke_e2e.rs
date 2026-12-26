@@ -396,7 +396,11 @@ fn smoke_serve_pair_connect_page_op_shutdown() {
     assert!(status.success(), "serve exited {status}");
     let status = wait_exit(&mut kids.0[1], "worker native-host");
     assert!(status.success(), "worker native-host exited {status}");
-    let ops = worker.join().expect("worker thread");
+    let mut ops = worker.join().expect("worker thread");
+    // #12983: the select and the open name the tab; the clear at the session's end races the broker's own end.
+    let marks = ops.iter().filter(|op| *op == "tab_mark").count();
+    assert!((2..=3).contains(&marks), "{ops:?}");
+    ops.retain(|op| op != "tab_mark");
     assert_eq!(
         ops,
         [
