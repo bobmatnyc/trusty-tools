@@ -187,13 +187,82 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         XCTAssertEqual(store.drafts[one], "1\n2\n3\n4\n5")
     }
 
-    /// The empty editor, a long text and files, each with and without the height of a keyboard. The look is judged from them.
-    func testTheEditorInTheShapesOfTheDevices() async throws {
-        let pad = UIDevice.current.userInterfaceIdiom == .pad
-        let shapes: [(String, CGSize, CGFloat)] = pad
+    /// Name, window and height of a keyboard.
+    private var shapes: [(String, CGSize, CGFloat)] {
+        UIDevice.current.userInterfaceIdiom == .pad
             ? [("portrait", CGSize(width: 820, height: 1180), 360), ("landscape", CGSize(width: 1180, height: 820), 420)]
             : [("se", CGSize(width: 375, height: 667), 260), ("se-landscape", CGSize(width: 667, height: 375), 200),
                ("large", CGSize(width: 440, height: 956), 336), ("large-landscape", CGSize(width: 956, height: 440), 210)]
+    }
+
+    /// The disc of a ready Send button as it is drawn: outside the text only that disc has the plain accent colour,
+    /// because the scrim darkens the chat. SwiftUI gives a unit test no view for the button.
+    private func sendDisc() throws -> CGRect? {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+        let picture = try XCTUnwrap(image.cgImage), width = picture.width, height = picture.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        try pixels.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        let text = try frame().insetBy(dx: -4, dy: -4)
+        var found: CGRect?
+        for y in 0..<height {
+            for x in 0..<width where !text.contains(CGPoint(x: x, y: y)) {
+                let at = (y * width + x) * 4
+                // Foundry.accent in the light look.
+                guard abs(Int(pixels[at]) - 0xb7) < 12, abs(Int(pixels[at + 1]) - 0x41) < 12, abs(Int(pixels[at + 2]) - 0x0e) < 12 else { continue }
+                let point = CGRect(x: x, y: y, width: 1, height: 1)
+                found = found?.union(point) ?? point
+            }
+        }
+        return found
+    }
+
+    func testSendIsSeenAboveTheKeyboardInTheRealChat() async throws {
+        for (shape, size, keyboard) in shapes {
+            for textSize in [DynamicTypeSize.large, .accessibility5] {
+                let store = fixture()
+                store.drafts[one] = String(repeating: "A synthetic sentence for the box. ", count: 40)
+                store.attachments[one] = [DraftAttachment(name: "sample.txt", data: Data([1]))]
+                let host = try await mount(store, textSize: textSize, size: size)
+                let bars = window.safeAreaInsets
+                host.additionalSafeAreaInsets = UIEdgeInsets(top: -bars.top, left: -bars.left, bottom: keyboard - bars.bottom, right: -bars.right)
+                try tapField()
+                try await settle()
+                let what = "\(shape), \(textSize)"
+                let disc = try XCTUnwrap(try sendDisc(), "Send is not drawn, " + what)
+                // 36 points; the arrow of the largest text covers a part of the edge.
+                XCTAssertTrue((28...38).contains(disc.width) && (28...38).contains(disc.height), "Send is cut: \(disc), " + what)
+                XCTAssertGreaterThanOrEqual(disc.minY, 0, "Send is over the top, " + what)
+                XCTAssertLessThanOrEqual(disc.maxY, size.height - keyboard, "Send is under the keyboard, " + what)
+                window.isHidden = true
+            }
+        }
+    }
+
+    /// The notes do not scroll at rest; the row of files in them still does. Sixteen files are more than one message takes,
+    /// so that the row is wider than the box of an iPad too.
+    func testManyFilesCanBeSwipedSidewaysAtRestAndOpened() async throws {
+        let store = fixture()
+        store.attachments[one] = (1...16).map { DraftAttachment(name: "sample-\($0).txt", data: Data([1])) }
+        _ = try await mount(store)
+        func strip() throws -> UIScrollView {
+            func all(_ view: UIView) -> [UIScrollView] { ((view as? UIScrollView).map { [$0] } ?? []) + view.subviews.flatMap(all) }
+            return try XCTUnwrap(all(window).first { !($0 is UITextView) && $0.bounds.height < 100 && $0.contentSize.width > $0.bounds.width + 1 }, "no row of files wider than the box")
+        }
+        XCTAssertTrue(try strip().isScrollEnabled, "the files cannot be swiped at rest")
+        try tapField()
+        try await settle()
+        XCTAssertTrue(try strip().isScrollEnabled, "the files cannot be swiped in the opened editor")
+    }
+
+    /// The empty editor, a long text and files, each with and without the height of a keyboard. The look is judged from them.
+    func testTheEditorInTheShapesOfTheDevices() async throws {
         for (shape, size, keyboard) in shapes {
             for (look, textSize) in [("text", DynamicTypeSize.large), ("largest", .accessibility5)] {
                 for (draft, words, files) in [("empty", "", false), ("files", "", true), ("long", String(repeating: "A synthetic sentence for the box. ", count: 40), true)] {
