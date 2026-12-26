@@ -222,6 +222,64 @@ scripts/sandbox_assistants_console_selftest.sh   # the same pair, checked with c
 its sandbox directory; `--stop-daemon <dir>` stops only the assistant, so the
 page shows the `503` hint, and `--stop <dir>` or Ctrl-C stops both.
 
+### Knowledge tree routes
+
+`POST /api/console/assistants/{id}/okg/<read>` reads one assistant's knowledge
+tree through `ta okg <read> --json` and changes nothing. The same owner rule
+applies. The reads are `POST` because a query, a type and an entry id are your
+content, and a request path is logged. The body is a JSON object of at most
+8 KiB:
+
+| `<read>` | Own fields | Answer |
+|---|---|---|
+| `types` | | the entity types with their counts |
+| `list` | `type`, optional | the entries by title |
+| `suggest` | `query` | typeahead: entries with a title word starting so |
+| `search` | `query` | entries holding every word, with the passage found |
+| `neighbours` | `id` | the relations of one entry, both ways |
+| `show` | `id` | one whole entry: properties, text, relations |
+
+Each also takes `limit` (1 to 200; 50 without it, 10 for `suggest`) and
+`cursor`, the `next_cursor` of the answer before. A query is at most 256
+characters, a type or id 1,024. `-V` and `--version` alone are refused.
+
+```text
+POST /api/console/assistants/izzie/okg/search   {"query": "harbour fees", "limit": 20}
+
+200 {"version": 1, "command": "search", "instance": "izzie",
+     "total": 41, "limit": 20, "next_cursor": "20.0123456789abcdef",
+     "skipped": {"total": 0, "reasons": {}},
+     "items": [{"id": …, "title": …, "type": …, …}]}
+```
+
+The answer is `ta`'s own, at most 1 MiB; `next_cursor` is `null` on the last
+page. `neighbours` adds `entry`. `show` has `entry`, `properties`, `body`,
+`links` and `skipped` instead of `items`; its `next_cursor` asks for the next
+piece of a long text, and its `limit` counts the relations.
+
+A refusal is `{"error": <text>, "kind": <kind>, "instance": <id>}`:
+
+| Status | `kind` | Meaning |
+|---|---|---|
+| 400 | `invalid_input` | a field is missing, unknown or over its limit |
+| 404 | `not_found` | no such entry |
+| 409 | `ambiguous` | several entries have this name; send an id |
+| 409 | `changed` | the cursor does not fit any more; start at the first page |
+| 409 | `superseded` | a newer `suggest` took over; if this is still your newest request, send it again after a short pause |
+| 413 | `too_large` | the body is over 8 KiB |
+| 429 | `busy` | two other reads are running; try again |
+| 500 | `unreadable` | the tree, or the one entry asked for, is damaged or cannot be read; a retry does not help |
+| 502 | `ta_failed` | `ta` crashed or its answer is not usable |
+| 503 | `ta_missing`, `ta_outdated` | no `ta`, or one without these reads: update it |
+| 504 | `timeout` | `ta` ran for 20 s and was stopped |
+
+A bad or unlisted assistant is `400` or `404`, and a request the owner rule
+refuses `403`; these three carry `error` only.
+
+One `suggest` runs at a time in the whole console: a newer one stops the older
+one. The other reads run two at a time. A read whose client goes away is
+stopped. No query, type, entry id or title is logged.
+
 ## Building the UI
 
 The Svelte SPA is built automatically by `build.rs` when `pnpm` is on PATH.

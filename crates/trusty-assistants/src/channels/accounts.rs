@@ -570,7 +570,7 @@ impl ConfigAccountBinding {
     }
 
     /// This home's `[gworkspace]` table; a missing file or table is `None`.
-    fn table(&self) -> Result<Option<GworkspaceConfig>, BindingError> {
+    pub(crate) fn table(&self) -> Result<Option<GworkspaceConfig>, BindingError> {
         let refuse = |reason: &str| binding_refusal(self.assistant(), GWORKSPACE, reason.into());
         let raw = match std::fs::read_to_string(self.home.config_path()) {
             Ok(raw) => raw,
@@ -580,6 +580,20 @@ impl ConfigAccountBinding {
         toml::from_str::<crate::assistants::AssistantHomeConfig>(&raw)
             .map(|config| config.gworkspace)
             .map_err(|_| refuse("the assistant's config.toml is malformed"))
+    }
+
+    /// Whether `account` is signed in on this host; no other account is looked
+    /// up. Whether the home may use it is the caller's question (#12800:
+    /// `crate::plan::check_account`).
+    /// Test: `crate::plan::tests::check_tick_tests::a_listed_account_that_is_signed_out_is_refused`.
+    pub(crate) fn require_signed_in(&self, account: &str) -> Result<(), BindingError> {
+        let entry = AccountEntry {
+            provider: GWORKSPACE.to_string(),
+            identity: account.to_string(),
+            credential_ref: None,
+        };
+        check_entry(&entry, self.probe.as_ref())
+            .map_err(|e| binding_refusal(self.assistant(), GWORKSPACE, e.to_string()))
     }
 
     /// The checked calendar and task-list ids of this home's `[gworkspace]`

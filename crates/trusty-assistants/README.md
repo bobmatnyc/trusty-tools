@@ -79,6 +79,11 @@ daemon (`ta ask-daemon <instance>`), which takes about 10 s; during that start
 asks reuse the running daemon and print no progress line. The daemon exits
 when idle. Each turn is appended to `~/trusty-agents/<id>/stores/ask-turns.jsonl`.
 
+The instance `architect` is reached only through the Architect chat's relay
+(#14124). `ta ask`, `/code`, the console ask route (409 `relay_only`), MCP
+`chat` and `post_decision`, and scheduled plan posts refuse it before a daemon
+starts. `ta list` still names it.
+
 Exit codes of `ta ask-daemon <instance>` (#13116): 0 when idle, when another
 daemon already serves the instance, or when the instance has a recorded stop
 (the refusal is on stderr, nothing is bound); 1 when the stop marker is
@@ -239,6 +244,30 @@ A pending write action (`pa-` id) is declined the same way: `ta decline
 recorded in the instance's `pending_actions.jsonl`; the write never runs,
 and a later `ta approve` of the id is refused. An action that was already
 approved cannot be declined.
+
+## Read an assistant's OKG
+
+`ta okg types|list|suggest|search|neighbours|show <instance> …` reads one
+assistant's knowledge tree (`<home>/okg`) and writes nothing. `--json` prints
+the versioned answer, `--limit` and `--cursor` page it, and each answer counts
+the files it left out. Top-level folders starting with `_` or `.` hold ingest
+state, are not part of the tree and are not counted.
+
+`show <instance> <id>` prints one whole entry: its properties, text, sources
+and relations. A text over 64 KiB is marked as cut; `--cursor` asks for the next
+piece. A property is cut at 16 KiB, and those past 64 KiB in all are left out;
+`properties_total` counts them all.
+
+No reply is over 1 MiB. A page may hold fewer items than `--limit` and then
+leads on with its cursor. An entry shows at most 10 sources and an ambiguous
+link at most 10 candidates, with `sources_total` and `candidates_total`. A
+title, type, label, link, source field or search hit is cut at 2,000 bytes and
+then ends in `…`.
+
+A refused request exits 2, a failed read 1. With `--json` both also print
+`{"version", "error": {"kind", "message"}}`. The kinds are `not_found`,
+`ambiguous` (the text is no id and several entries have it as a name),
+`changed` (the cursor does not fit any more), `invalid_input` and `unreadable`.
 
 ## Where it keeps data
 

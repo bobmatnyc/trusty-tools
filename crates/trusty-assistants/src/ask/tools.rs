@@ -707,6 +707,9 @@ pub(crate) fn scope_for(origin: Option<AskOrigin>) -> ToolScope {
         Some(AskOrigin::ChatOwner) => ToolScope::Full,
         // #12797: a finished handoff's turn carries the target's output.
         Some(AskOrigin::HandoffFinished) => ToolScope::ReadOnly,
+        // #12800: a check turn carries a stranger's text; in a thread it gets
+        // no registry at all (`super::check_turn`).
+        Some(AskOrigin::Check) => ToolScope::ReadOnly,
         Some(AskOrigin::Unknown) => ToolScope::ReadOnly,
     }
 }

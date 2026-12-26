@@ -76,6 +76,12 @@ impl Case {
             .with_assistants_ta_bin(fake_ta().to_path_buf())
     }
 
+    /// What a responder wrote to `$d/<name>`, without the line end (#14392).
+    pub fn note(&self, name: &str) -> Option<String> {
+        let text = std::fs::read_to_string(self.root.join(".fake-ta").join(name)).ok()?;
+        text.strip_suffix('\n').map(str::to_owned)
+    }
+
     /// Every `ta` call's arguments, in call order.
     pub fn calls(&self) -> Vec<Vec<String>> {
         let dir = self.root.join(".fake-ta/calls");

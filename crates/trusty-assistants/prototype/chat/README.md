@@ -54,7 +54,7 @@ Two backends:
   `mock-b`, from `mock_stream.py`, for tests only. They are synthetic chat
   and not real assistants.
 
-Four actions sit inside the same chat screen:
+Five actions sit inside the same chat screen:
 
 - **Attach.** The composer's "+" icon takes one file at a time; a
   drop on the composer or a pasted file or image goes through the same code
@@ -70,7 +70,8 @@ Four actions sit inside the same chat screen:
   JPEG; any other image becomes a PNG, or a JPEG on white when the PNG is over
   3.75 MB. Of an animated GIF, WebP, PNG or AVIF only the first picture is sent,
   and a note under the thread says so. The content decides the type, not the name. Send waits; the "x" on
-  the chip or leaving the thread cancels. An image is refused, never sent as it
+  the chip or leaving the thread cancels; a note by the message field names what
+  leaving cancelled. An image is refused, never sent as it
   is, when it is over 50 MB or 64 megapixels, damaged, still too large, HEIC in a
   browser that cannot read it, camera RAW, TIFF, JPEG 2000 or Photoshop. An SVG
   goes up as text, or is refused when it embeds a picture. A browser with strict
@@ -79,6 +80,13 @@ Four actions sit inside the same chat screen:
   library photo as JPEG and a file from Files unchanged, HEIC included (read in
   WebKit's source, not tested on an iPhone). An image from the document folders
   keeps the 5 MB read limit.
+- **Write in the larger editor (#12453).** A click or tap on the message field
+  opens the same form as a larger editor in the centre of the visible window,
+  clear of a phone keyboard. Escape, the close button or a tap outside closes
+  it, and Send sends and closes it. Focus alone does not open it. Each thread
+  keeps its own unsent text, caret and attachments, in page memory only; a
+  refused send puts them back in the thread they came from. A refused or
+  shortened attachment is named in the open editor as well as in the transcript.
 - **Attach from documents (#12595).** With one or more `--doc-root` folders,
   a folder icon beside the paperclip ("Attach from documents") opens a dialog
   that lists those folders only. Navigate folders, tick one or more files in
@@ -1155,6 +1163,7 @@ the files are written only. No route serves it.
 - `doc_routes.py`: the read-only `/api/docs/` routes and the `--doc-root` flag.
 - `origin_guard.py`: the same-origin rule (`origin_allowed`) and the `Host` rule for every GET (`host_allowed`).
 - `test_app_dirs.py`, `test_server.py`, `test_workspace.py`, `test_live.py`, `test_assistants.py`, `test_status_switch.py`, `test_viz.py`, `test_viz_client.py`, `test_pending_action.py`, `test_pending_action_client.py`, `test_drawer.py`, `test_drawer_client.py`, `test_composer_client.py`, `test_doc_roots.py`, `test_docs_client.py`, `test_get_host.py`, `test_ledger.py`, `test_longform.py`, `test_longform_failures.py`, `test_threads.py`, `test_threads_client.py`, `test_threads_view.py`, `test_stream_reader.py`, `test_requests.py`, `test_request_form.py`, `test_transcript.py`, `test_reply_render.py`, `test_reload.py`: the browser-free tests.
+- `test_editor_browser.py`: the larger editor and per-thread drafts in headless Chrome (skipped without Chrome).
 - `test_layout.py`: composer, drawer, document-picker and reading layout in headless Chrome (skipped without Chrome).
 - `test_photo_prep.py`: the photo conversion, under Node and in Chrome and WebKit.
 - `test_stop_browser.py`: the Stop control in headless Chrome (live and mock), plus a Stop that reaches a finished turn (Node).
@@ -1225,7 +1234,30 @@ session through the advisory MCP inbox. The assistant checks the exact
 session, reads status, sends only the current question with an opaque thread
 reference, then waits for a reply. No pane input, model handoff, digest,
 attachments, delegated approvals or history replay. A pending reply can be
-checked with `/reply` in the original thread. Stopping the wait does not
+checked with `/reply`, `/check` or `any reply?` in the original thread. The answer
+quotes the request it is about, and names a later message of the thread that has
+no confirmed delivery; nothing is sent again. Stopping the wait does not
 withdraw a delivered message. Delivery receipts are saved in that thread.
 Only local same-origin or authenticated owner requests can start a relay.
+Architect is reached only through this relay (#14124). Without
+`TA_ARCHITECT_ROOT` the server refuses the message with "relay not
+configured"; it never asks the model. `/code` and `/code-status`, a request
+form answer and the documents page are refused too. The assistant stays in
+the picker.
 The bridge itself does not call a model or bill an additional TA inference.
+It therefore follows only the rules of the packaged profile
+(`assets/architect`) that need no model, and never sends the profile text. A
+reply is shown with its source and date and never runs anything. `PROFILE_RULES`
+in `test_architect_chat.py` lists every profile sentence with the test that
+pins it, and fails when the profile text changes.
+
+A message that is nothing but a verdict ("approve", "yes, approved", "reject
+D12") is refused before anything is sent or stored, and the user is sent to
+the Architect dashboard (`architect_chat.is_approval`). Every other text is
+relayed: a question ("why was D12 rejected?"), a permission request, and a
+verdict in other words ("go ahead") or with a reason.
+A decision id is `D` and two characters out of the digits and the letters
+without `l` and `o`, in any letter case, with or without a session prefix
+(`Dzz`, `xy-D0z`); `D12`, `#12` and `PR #12` count too, and so do several
+verdicts in one message. A word of that shape reads as an id, so "Dan
+approved" is refused.

@@ -101,6 +101,10 @@ pub enum AskOrigin {
     // text is the target's output, so the turn reads only.
     /// The plan runner reporting a finished handoff: not the owner.
     HandoffFinished,
+    // #12800: posted by the plan runner for a plan with a check.
+    /// A routine check reporting new items: not the owner. In a thread it runs
+    /// with no tool (`super::check_turn`); anywhere else it reads only.
+    Check,
     /// Any value this build does not know: not the owner.
     #[serde(other)]
     Unknown,
@@ -368,6 +372,7 @@ pub(crate) fn owner_part(text: &str) -> &str {
 /// `text` without the naming request and then the request-format note, as
 /// `strip_request` in `prototype/chat/thread_names.py` strips a window ask.
 /// #13309: the claim guard reads only the owner's own words.
+/// #12850: so does the choice of an engine task read.
 /// Test: `super::tests::unbacked_claim_cases_tests::a_window_ask_match_or_count_with_no_call_is_replaced`.
 pub(crate) fn owner_question(text: &str) -> &str {
     let text = owner_part(text);

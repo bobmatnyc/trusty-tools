@@ -1,3 +1,19 @@
+## MPM — Multi-Agent Project Manager
+
+MPM stands for Multi-Agent Project Manager. Trusty MPM is that manager: a
+program you install on your own computer and run with the command `tm`. It
+manages AI coding sessions in Claude Code, across one project or several.
+
+An agent is an AI worker with one kind of task, such as writing code, testing it
+or researching a question. A project-manager session takes what you ask for and
+hands the work to agents like these. Trusty MPM starts the sessions, gives each
+one its instructions, agents and skills, and keeps track of them until they end.
+Its background service writes no code itself: the edits, builds, tests and
+research happen in the sessions it starts.
+
+Trusty MPM is not the Python project claude-mpm. The names are similar, but the
+two share no code. See [Coming from claude-mpm](#coming-from-claude-mpm).
+
 ## Get started
 
 Setup takes two steps. You do not configure anything by hand.

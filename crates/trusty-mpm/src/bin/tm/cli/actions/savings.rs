@@ -82,10 +82,21 @@ pub(crate) enum SavingsRecordKind {
         #[arg(long)]
         returned_tokens: u64,
         /// Input price of the session's model, USD per million tokens.
+        ///
+        /// Default: the price of the model `--session-id` runs, from the
+        /// sources the divert and compress rows use. A model with no known
+        /// price, or an unreadable model record, is an error and writes
+        /// nothing.
+        // #13629: the reader knows neither the model nor its price.
         #[arg(long)]
-        input_per_million: f64,
-        /// Which source named that model.
-        #[arg(long, default_value = "")]
+        input_per_million: Option<f64>,
+        /// Which source named the model `--input-per-million` prices.
+        ///
+        /// Refused without `--input-per-million`: the row then names the
+        /// source the resolver used (env, statusline or config-fallback).
+        // #13629: clap ignores the default value here, so only a given flag
+        // needs the price.
+        #[arg(long, default_value = "", requires = "input_per_million")]
         model_source: String,
         /// The token counts are estimates, not tokenizer counts.
         #[arg(long)]

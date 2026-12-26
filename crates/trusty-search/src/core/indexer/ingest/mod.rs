@@ -549,6 +549,7 @@ impl CodeIndexer {
         // place; before the commit, since freed ids count against the cap. A
         // failed redb delete fails the write here, before the commit, with
         // the old ids still in memory and redb for a retry to find.
+        let replacing = self.mark_replacing(&superseded); // #14411: to the commit
         self.remove_superseded_chunks(&superseded).await?;
 
         // #100: how many of this file's chunks the `TRUSTY_MAX_CHUNKS` cap
@@ -572,6 +573,7 @@ impl CodeIndexer {
             // #9230: a redb write logged at warn is not a commit; never stamp it.
             durable = !timings.corpus_write_failed && (durable || timings.chunks > 0);
         }
+        drop(replacing);
 
         let all_entities = self
             .enrich_with_nlp_entities(file_path, content, &chunk_contents, entities)
@@ -605,7 +607,7 @@ impl CodeIndexer {
         // is committed as completely as the cap allows, and the error says it
         // was not the write the caller asked for.
         if dropped_by_cap > 0 {
-            anyhow::bail!(
+            let refusal = format!(
                 "index '{}' is at its chunk cap ({}): {} of '{file_path}'s chunks were \
                  dropped, so the file is NOT fully indexed. Raise TRUSTY_MAX_CHUNKS and \
                  restart the daemon, or split this root across indexes, then re-send the \
@@ -614,6 +616,7 @@ impl CodeIndexer {
                 self.chunk_cap(), // #6369: report the cap this index enforced
                 dropped_by_cap
             );
+            return Err(outcome::ChunkCapRefusal(refusal).into());
         }
         // #10738: the hash of the bytes these chunks came from, for every writer.
         if matches!(outcome, IndexFileOutcome::Indexed { chunks } if chunks > 0) {

@@ -307,6 +307,8 @@ async fn a_slot_fired_but_never_settled_is_posted_again_with_its_key() {
                 thread: crate::ask::threads::thread_id(Origin::Task, &key),
                 next_run: Some(utc("2027-01-02T09:00:00Z")),
                 skipped: 0,
+                batch: None,
+                check_run: None,
             }])
         })
         .await
@@ -357,6 +359,8 @@ async fn an_unsettled_slot_is_failed_and_counted_when_the_next_slot_fires() {
                 thread: crate::ask::threads::thread_id(Origin::Task, &key_a),
                 next_run: Some(utc("2027-01-01T09:10:00Z")),
                 skipped: 0,
+                batch: None,
+                check_run: None,
             }])
         })
         .await
@@ -809,6 +813,8 @@ async fn crashed_claim(store: &PlanStore, id: &str, slot: DateTime<Utc>) {
                 thread,
                 next_run: Some(slot + chrono::TimeDelta::days(1)),
                 skipped: 0,
+                batch: None,
+                check_run: None,
             }])
         })
         .await

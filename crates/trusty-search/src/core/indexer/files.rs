@@ -599,7 +599,10 @@ impl CodeIndexer {
         match mode {
             // #11087: the hash leaves in the chunks' transaction, so no
             // committed state holds a hash whose chunks are gone.
-            RedbChunkDelete::FailClosed => self.remove_file_rows_and_hash(file_path, &ids).await?,
+            RedbChunkDelete::FailClosed => {
+                let id = crate::core::registry::IndexId::new(self.index_id.as_str());
+                self.remove_file_rows_and_hash(&id, file_path, &ids).await?;
+            }
             #[cfg(test)]
             RedbChunkDelete::WarnOnly => {
                 self.remove_chunks_from_stores(&ids, mode).await?;

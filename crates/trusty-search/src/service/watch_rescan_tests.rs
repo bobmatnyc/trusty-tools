@@ -30,6 +30,10 @@ mod watch_rescan_14269_tests;
 #[path = "watch_rescan_14269_vectors_tests.rs"]
 mod watch_rescan_14269_vectors_tests;
 
+// #14284: a file deleted while the daemon was down, or never tracked.
+#[path = "watch_rescan_14284_tests.rs"]
+mod watch_rescan_14284_tests;
+
 /// The event macOS delivers on a queue overflow.
 ///
 /// `fsevent.rs`'s `translate_flags` builds `EventKind::Other` + `Flag::Rescan`
@@ -290,13 +294,15 @@ async fn rescan_reconcile_drops_files_deleted_during_the_gap() {
     let root = std::fs::canonicalize(dir.path()).expect("canonicalize");
     let (index_id, indexer, tracker) = fixture(&root);
 
+    // #14284: an empty root proves no deletion, so one file stays.
+    std::fs::write(root.join("kept.rs"), "fn kept() {}\n").expect("write");
     let doomed = root.join("doomed.rs");
     std::fs::write(&doomed, "fn gone() {}\n").expect("write");
     reconcile_after_rescan(&index_id, &root, &root, &indexer, &tracker)
         .await
         .expect("seed reconcile succeeds");
     let seeded = indexer.read().await.chunk_count();
-    assert!(seeded > 0, "seed must index the file");
+    assert_eq!(seeded, 2, "seed must index both files");
 
     // The delete the daemon never saw an event for.
     std::fs::remove_file(&doomed).expect("remove");
@@ -308,7 +314,7 @@ async fn rescan_reconcile_drops_files_deleted_during_the_gap() {
     assert_eq!(stats.files_removed, 1, "the deleted file must be swept");
     assert_eq!(
         indexer.read().await.chunk_count(),
-        0,
+        1,
         "its chunks must be gone from the index"
     );
     assert!(

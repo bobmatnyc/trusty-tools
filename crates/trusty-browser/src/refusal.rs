@@ -324,10 +324,14 @@ pub const PAGE_ERRORS: &[&str] = &[
     "LinkInRange",
     "EmbeddedContent",
     "TextDamaged",
+    // #14340: page_type refused a value for a date, time, color or range field; `cause` says why.
+    "InvalidValue",
     // #13486: a document page_timing's observer cannot read.
     crate::pages_timing::OBSERVE_UNSUPPORTED,
     // #13580: a capture whose file could not be written; no file is left.
     crate::pages_netcap::CAPTURE_WRITE_FAILED,
+    // #12440: a hidden tab's read that could not force a frame.
+    crate::pages_frames::NOT_PAINTED,
 ];
 
 /// Broker refusal: a tab's emulation reset failed and is being retried; `select`

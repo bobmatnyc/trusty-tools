@@ -41,6 +41,15 @@ pub fn is_assistant_role(role: &str) -> bool {
     role == ASSISTANT_ROLE
 }
 
+/// The one instance reached only through the Architect relay (#14124).
+/// The console mirrors it: `assistants_uds::RELAY_ONLY_ID`.
+/// Test: `crate::ask::tests::state_tests::a_relay_only_engine_refuses_before_the_model`.
+pub const RELAY_ONLY_ID: &str = "architect";
+
+/// Why an ask to [`RELAY_ONLY_ID`] is refused, and the way in (#14124).
+pub const RELAY_ONLY_REFUSAL: &str = "assistant `architect` is reached only through the Architect relay, \
+     so nothing was sent; send your message in the Architect chat";
+
 /// A validated name for one INSTANCE of the Assistant type.
 ///
 /// Why: this value becomes a single directory name under the assistants root,
@@ -107,6 +116,15 @@ impl AssistantInstanceId {
     /// The id as a string slice. Test: `super::tests::instance_tests::accepts_the_shipped_instance_names`.
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// Whether only the Architect relay may reach this instance (#14124).
+    ///
+    /// Why: the relay lives in the chat server, so every model path must
+    /// refuse by itself. This is not a stop: the instance stays listed.
+    /// Test: `crate::ask::tests::state_tests::an_id_that_only_contains_architect_still_answers`.
+    pub fn is_relay_only(&self) -> bool {
+        self.0 == RELAY_ONLY_ID
     }
 }
 

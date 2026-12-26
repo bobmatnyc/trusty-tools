@@ -12,6 +12,8 @@
 //! (returning `Skipped` if a *completed* claim already exists for that SHA);
 //! `complete`/`release` finalise or drop a claim; stale in-progress claims older
 //! than `DEDUP_STALE_SECS` are treated as abandoned and may be reclaimed.
+//! `record_unknown_post` releases the claim of a posted UNKNOWN and keeps a
+//! count, completing the claim at `MAX_UNKNOWN_POSTS` (#14413).
 //!
 //! Locking (#5064): redb takes an **exclusive** advisory file lock for as long
 //! as its `Database` is alive, so a store held open for a process's lifetime
@@ -47,7 +49,7 @@ use redb::{Database, ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
 
 use super::dedup_open::open_dedup_db_waiting;
-use crate::config::constants::DEDUP_STALE_SECS;
+use crate::config::constants::{DEDUP_STALE_SECS, MAX_UNKNOWN_POSTS};
 
 /// redb table: composite key → serialised `ClaimRecord` (JSON).
 ///
@@ -126,12 +128,32 @@ pub enum ClaimState {
 ///
 /// Why: the store must remember both the lifecycle state and when the claim was
 /// written so stale in-progress claims can be aged out.
-/// What: `state` + a Unix-seconds `updated_at` timestamp.
-/// Test: round-tripped through JSON by every store method.
+/// What: `state` + a Unix-seconds `updated_at` timestamp + the number of UNKNOWN
+/// results posted for the key (#14413), which defaults to 0 so records written
+/// without it still load.
+/// Test: round-tripped through JSON by every store method;
+/// `an_old_format_claim_record_loads_with_a_zero_count`,
+/// `a_reader_without_the_count_still_reads_a_new_record`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ClaimRecord {
     state: ClaimState,
     updated_at: u64,
+    #[serde(default)]
+    unknown_posts: u32,
+}
+
+impl ClaimRecord {
+    /// A record anyone may claim that still carries `unknown_posts` (#14413).
+    ///
+    /// Why: a new `ClaimState` variant would stop an older binary reading the
+    /// record. An in-progress claim from the epoch is stale to every version.
+    fn released(unknown_posts: u32) -> Self {
+        Self {
+            state: ClaimState::InProgress,
+            updated_at: 0,
+            unknown_posts,
+        }
+    }
 }
 
 /// Outcome of a `claim` attempt.
@@ -310,33 +332,33 @@ impl DedupStore {
                 let existing = table
                     .get(key.as_str())
                     .map_err(|e| DedupError::Transaction(e.to_string()))?
-                    .map(|v| v.value().to_string());
+                    .map(|v| parse_record(v.value()))
+                    .transpose()?;
+                // #14413: taking a released or stale claim keeps its count.
+                let unknown_posts = existing.as_ref().map_or(0, |rec| rec.unknown_posts);
 
                 // #5126: three outcomes, not two. A completed record proves a
                 // review ran; a fresh in-progress record proves only that
                 // someone else holds the slot.
                 let decided = match existing {
                     None => ClaimOutcome::Claimed,
-                    Some(raw) => {
-                        let rec: ClaimRecord = serde_json::from_str(&raw)
-                            .map_err(|e| DedupError::Serde(e.to_string()))?;
-                        match rec.state {
-                            ClaimState::Completed => ClaimOutcome::Skipped,
-                            // In-progress: reclaim only if stale (assume abandoned).
-                            ClaimState::InProgress
-                                if now.saturating_sub(rec.updated_at) > DEDUP_STALE_SECS =>
-                            {
-                                ClaimOutcome::Claimed
-                            }
-                            ClaimState::InProgress => ClaimOutcome::InProgressElsewhere,
+                    Some(rec) => match rec.state {
+                        ClaimState::Completed => ClaimOutcome::Skipped,
+                        // In-progress: reclaim only if stale (assume abandoned).
+                        ClaimState::InProgress
+                            if now.saturating_sub(rec.updated_at) > DEDUP_STALE_SECS =>
+                        {
+                            ClaimOutcome::Claimed
                         }
-                    }
+                        ClaimState::InProgress => ClaimOutcome::InProgressElsewhere,
+                    },
                 };
 
                 if decided == ClaimOutcome::Claimed {
                     let rec = ClaimRecord {
                         state: ClaimState::InProgress,
                         updated_at: now,
+                        unknown_posts,
                     };
                     let json = serde_json::to_string(&rec)
                         .map_err(|e| DedupError::Serde(e.to_string()))?;
@@ -377,8 +399,11 @@ impl DedupStore {
     ///
     /// Why: if a review aborts (error, panic-recovery, shutdown) the claim must
     /// be dropped so a later attempt can re-run instead of being suppressed.
-    /// What: removes the record for the key entirely.
-    /// Test: `claim_allows_after_release`.
+    /// What: removes the record for the key entirely, unless it counts posted
+    /// UNKNOWN results (#14413). Such a record stays, released, so the limit
+    /// outlives the abort; a completed one stays completed.
+    /// Test: `claim_allows_after_release`,
+    /// `an_aborted_run_keeps_the_unknown_post_count`.
     pub fn release_blocking(
         &self,
         owner: &str,
@@ -387,22 +412,101 @@ impl DedupStore {
         head_sha: &str,
     ) -> Result<(), DedupError> {
         let key = Self::key(owner, repo, pr, head_sha);
+        self.update_record(&key, |existing| {
+            let kept = existing
+                .filter(|rec| rec.unknown_posts > 0)
+                .map(|rec| match rec.state {
+                    ClaimState::InProgress => ClaimRecord::released(rec.unknown_posts),
+                    ClaimState::Completed => rec,
+                });
+            (kept, ())
+        })
+    }
+
+    /// Count one posted UNKNOWN and settle its claim (#14413).
+    ///
+    /// **Blocking** — see [`DedupStore::record_unknown_post`] for the async form.
+    ///
+    /// Why: an UNKNOWN is not a review, so the commit must stay reviewable, but
+    /// repeated runs must not post it without end.
+    /// What: in one write transaction, adds 1 to the key's count, then releases
+    /// the claim below [`MAX_UNKNOWN_POSTS`] and completes it at the limit. A
+    /// claim already completed stays completed. Returns the new count. On `Err`
+    /// nothing is written, so the caller's in-progress claim still stands.
+    /// Test: `posted_unknowns_complete_the_claim_at_the_limit_across_reopens`,
+    /// `concurrent_claims_of_a_released_claim_have_one_winner`.
+    pub(crate) fn record_unknown_post_blocking(
+        &self,
+        owner: &str,
+        repo: &str,
+        pr: u64,
+        head_sha: &str,
+    ) -> Result<u32, DedupError> {
+        let key = Self::key(owner, repo, pr, head_sha);
+        self.update_record(&key, |existing| {
+            let was_completed = matches!(&existing, Some(r) if r.state == ClaimState::Completed);
+            let posts = existing
+                .map_or(0, |rec| rec.unknown_posts)
+                .saturating_add(1);
+            let next = if was_completed || posts >= MAX_UNKNOWN_POSTS {
+                ClaimRecord {
+                    state: ClaimState::Completed,
+                    updated_at: now_secs(),
+                    unknown_posts: posts,
+                }
+            } else {
+                ClaimRecord::released(posts)
+            };
+            (Some(next), posts)
+        })
+    }
+
+    /// Read, change and write one record in a single write transaction (#14413).
+    ///
+    /// Why: a count read in one transaction and written in another could lose an
+    /// update from a concurrent run.
+    /// What: `change` maps the current record to its replacement (`None` removes
+    /// the key) and a value to return once the transaction has committed.
+    /// Test: `concurrent_claims_of_a_released_claim_have_one_winner`.
+    fn update_record<T>(
+        &self,
+        key: &str,
+        change: impl FnOnce(Option<ClaimRecord>) -> (Option<ClaimRecord>, T),
+    ) -> Result<T, DedupError> {
         self.with_db(|db| {
             let write = db
                 .begin_write()
                 .map_err(|e| DedupError::Transaction(e.to_string()))?;
-            {
+            let out = {
                 let mut table = write
                     .open_table(CLAIMS)
                     .map_err(|e| DedupError::Transaction(e.to_string()))?;
-                table
-                    .remove(key.as_str())
-                    .map_err(|e| DedupError::Transaction(e.to_string()))?;
-            }
+                let existing = table
+                    .get(key)
+                    .map_err(|e| DedupError::Transaction(e.to_string()))?
+                    .map(|v| parse_record(v.value()))
+                    .transpose()?;
+                let (next, out) = change(existing);
+                match next {
+                    Some(rec) => {
+                        let json = serde_json::to_string(&rec)
+                            .map_err(|e| DedupError::Serde(e.to_string()))?;
+                        table
+                            .insert(key, json.as_str())
+                            .map_err(|e| DedupError::Transaction(e.to_string()))?;
+                    }
+                    None => {
+                        table
+                            .remove(key)
+                            .map_err(|e| DedupError::Transaction(e.to_string()))?;
+                    }
+                }
+                out
+            };
             write
                 .commit()
                 .map_err(|e| DedupError::Transaction(e.to_string()))?;
-            Ok(())
+            Ok(out)
         })
     }
 
@@ -419,6 +523,7 @@ impl DedupStore {
         let rec = ClaimRecord {
             state,
             updated_at: now_secs(),
+            unknown_posts: 0, // #14413: a completed claim is never released
         };
         let json = serde_json::to_string(&rec).map_err(|e| DedupError::Serde(e.to_string()))?;
         self.with_db(|db| {
@@ -499,6 +604,18 @@ impl DedupStore {
         spawn_store_op(move || this.release_blocking(&owner, &repo, pr, &sha)).await
     }
 
+    /// Async [`DedupStore::record_unknown_post_blocking`] (#14413).
+    pub(crate) async fn record_unknown_post(
+        self: &Arc<Self>,
+        owner: &str,
+        repo: &str,
+        pr: u64,
+        head_sha: &str,
+    ) -> Result<u32, DedupError> {
+        let (this, owner, repo, sha) = self.owned_args(owner, repo, head_sha);
+        spawn_store_op(move || this.record_unknown_post_blocking(&owner, &repo, pr, &sha)).await
+    }
+
     /// Clone the arguments `spawn_blocking`'s `'static` bound requires.
     fn owned_args(
         self: &Arc<Self>,
@@ -531,6 +648,11 @@ async fn spawn_store_op<T: Send + 'static>(
             "dedup store task did not complete: {join}"
         ))),
     }
+}
+
+/// Decode one stored claim record.
+fn parse_record(raw: &str) -> Result<ClaimRecord, DedupError> {
+    serde_json::from_str(raw).map_err(|e| DedupError::Serde(e.to_string()))
 }
 
 /// Current Unix time in whole seconds (saturating at epoch).
