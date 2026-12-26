@@ -585,8 +585,8 @@ fn an_entry_changed_or_removed_by_hand_is_left_alone() {
     let edited = format!("{}\nMy own note.\n", place.text(&bo));
     place.put(&bo, &edited);
     place.put("mail/2026-06/a1", "---\ntype: Message\n---\nMine.\n");
-    std::fs::remove_file(place.path(&cy)).unwrap();
-    std::fs::remove_file(place.path("mail/2026-06/a2")).unwrap();
+    std::fs::rename(place.path(&cy), place.home.join("gone-1")).unwrap();
+    std::fs::rename(place.path("mail/2026-06/a2"), place.home.join("gone-2")).unwrap();
     let to = [("Bo", "bo@example.org"), ("Cy", "cy@example.org")];
     all.push(vec![mail("d1", 9, 1, &to, "New.")]);
     let counts = place.run(&all);
