@@ -7,9 +7,12 @@
 //! children there for up to four seconds, so a sibling's git had exited while
 //! its pipe stayed open past the 2 s drain wait. Tests that need a healthy git
 //! then failed; the same tests pass at 1,024.
-//! What: lowers the soft limit to [`MAX_TEST_FDS`] before `main`. It never
-//! raises a limit, and it leaves the hard limit alone.
-//! Test: `tests::the_lib_test_binary_runs_under_a_bounded_fd_limit`.
+//! On Linux, sysinfo sets the soft limit to the hard limit once per process, at
+//! its first process listing. The hook makes that happen first, then lowers.
+//! What: lowers the soft limit to [`MAX_TEST_FDS`] before `main`. It leaves no
+//! limit above its starting value, and it leaves the hard limit alone.
+//! Test: `tests::the_lib_test_binary_runs_under_a_bounded_fd_limit`,
+//! `tests::a_sysinfo_process_listing_leaves_the_fd_limit_bounded`.
 
 use std::sync::OnceLock;
 
@@ -37,8 +40,12 @@ fn bound_fd_limit() {
         return;
     };
     START_LIMITS.get_or_init(|| limits);
-    if limits.rlim_cur > MAX_TEST_FDS {
-        limits.rlim_cur = MAX_TEST_FDS;
+    let soft = limits.rlim_cur.min(MAX_TEST_FDS);
+    // #14380: spends sysinfo's one raise here and caps the `/proc` files it keeps
+    // open at half the limit, its own rule. Off Linux it only returns `false`.
+    let raised = sysinfo::set_open_files_limit((soft / 2) as isize);
+    if raised || limits.rlim_cur > soft {
+        limits.rlim_cur = soft;
         // SAFETY: `limits` is a valid `rlimit`; lowering the soft limit needs no
         // privilege. A refusal leaves the old limit, which the test reports.
         unsafe {
