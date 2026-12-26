@@ -1,10 +1,12 @@
 import SwiftUI
 import CoreImage.CIFilterBuiltins
 
-private struct MobileDevice: Decodable, Identifiable, Sendable {
+struct MobileDevice: Decodable, Identifiable, Sendable {
     let id: String
     let fingerprint: String
     let workspace: Bool?
+    /// #14391: may read the assistants' knowledge. An older gateway does not send it.
+    let okg: Bool?
 
     var displayFingerprint: String {
         stride(from: 0, to: min(fingerprint.count, 16), by: 4)
@@ -13,7 +15,7 @@ private struct MobileDevice: Decodable, Identifiable, Sendable {
     }
 }
 
-private struct MobileStatus: Decodable, Sendable {
+struct MobileStatus: Decodable, Sendable {
     let devices: [MobileDevice]
     let pending: [MobileDevice]
 }
@@ -23,7 +25,7 @@ private struct MobileInvite: Decodable, Sendable {
     let expires: TimeInterval
 }
 
-private extension ChatAPI {
+extension ChatAPI {
     func pairingRequest(_ operation: String, id: String? = nil, enabled: Bool? = nil) async throws -> Data {
         struct Fields: Encodable {
             let id: String?
@@ -97,13 +99,9 @@ struct PairedDevicesView: View {
                         Text("Paired devices").font(.headline)
                         ForEach(devices) { device in
                             row(device) {
-                                if let workspace = device.workspace {
-                                    Toggle("Read and edit workspace files", isOn: Binding(
-                                        get: { workspace },
-                                        set: { enabled in
-                                            operate { _ = try await api.pairingRequest("workspace", id: device.id, enabled: enabled) }
-                                        }
-                                    )).toggleStyle(.switch)
+                                VStack(alignment: .trailing, spacing: 6) {
+                                    access("Read and edit workspace files", device.workspace, "workspace", device)
+                                    access("Read knowledge (OKG)", device.okg, "okg", device)
                                 }
                                 Button("Revoke…") { revokeTarget = device }
                             }
@@ -172,6 +170,16 @@ struct PairedDevicesView: View {
             button()
         }
         .padding(10).background(Foundry.raised, in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    /// Hidden when the gateway does not know this access.
+    @ViewBuilder private func access(_ name: String, _ on: Bool?, _ operation: String, _ device: MobileDevice) -> some View {
+        if let on {
+            Toggle(name, isOn: Binding(
+                get: { on },
+                set: { enabled in operate { _ = try await api.pairingRequest(operation, id: device.id, enabled: enabled) } }
+            )).toggleStyle(.switch)
+        }
     }
 
     private func operate(_ action: @escaping @MainActor () async throws -> Void) {

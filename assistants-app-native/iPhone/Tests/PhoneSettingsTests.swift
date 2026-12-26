@@ -123,13 +123,6 @@ private struct SessionView<Content: View>: View {
         }
     }
 
-    func testTheExplorerAsksForNothingAndNamesItsAssistant() async throws {
-        try await mount(NavigationStack { OKGExplorer(assistant: "sample") })
-        XCTAssertEqual(SettingsMac.requests, [])
-        XCTAssertTrue(OKGExplorer.summary("sample").contains("of sample."))
-        XCTAssertTrue(OKGExplorer.summary("sample").contains("cannot read it yet"))
-    }
-
     /// A row that comes up again after its answer must not start the next read.
     func testSignInsAreReadOnce() async throws {
         for refuses in [false, true] {

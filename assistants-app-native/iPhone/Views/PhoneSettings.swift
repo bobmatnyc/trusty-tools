@@ -15,23 +15,37 @@ struct PhoneSettings: View {
     let lock: () -> Void
     let close: () -> Void
     @State private var path: [Page]
+    /// The OKG Explorer stands over the settings: it has its own ways in two columns, which a page of this stack cannot have.
+    @State private var exploring: OKGBrowser?
     @AppStorage("deviceBedrockTextOnly") private var deviceBedrockTextOnly = false
 
-    enum Page: Hashable { case picture, profile, signIns(String), explorer(String) }
+    enum Page: Hashable { case picture, profile, signIns(String) }
 
     init(store: ChatStore, assistant: String?, picture: AvatarPicture, systemSize: DynamicTypeSize, offset: Binding<Int>,
-         path: [Page] = [], lock: @escaping () -> Void, close: @escaping () -> Void) {
+         path: [Page] = [], exploring: OKGBrowser? = nil, lock: @escaping () -> Void, close: @escaping () -> Void) {
         self.store = store
         self.assistant = assistant
         self.picture = picture
         self.systemSize = systemSize
         _offset = offset
         _path = State(initialValue: path)
+        _exploring = State(initialValue: exploring)
         self.lock = lock
         self.close = close
     }
 
     var body: some View {
+        ZStack {
+            settings.opacity(exploring == nil ? 1 : 0).allowsHitTesting(exploring == nil).accessibilityHidden(exploring != nil)
+            if let exploring {
+                OKGExplorer(assistants: store.assistants, browser: exploring, api: store.api, back: { self.exploring = nil }, close: close)
+            }
+        }
+        .foregroundStyle(Foundry.text).tint(Foundry.accent)
+        .dynamicTypeSize(TextSizing.adjusted(systemSize, by: offset))
+    }
+
+    private var settings: some View {
         NavigationStack(path: $path) {
             Form {
                 Section(SettingScope.thisMac.label) {
@@ -55,7 +69,14 @@ struct PhoneSettings: View {
                 }
                 if let assistant {
                     Section {
-                        NavigationLink("OKG Explorer", value: Page.explorer(assistant))
+                        Button { exploring = OKGBrowser(api: store.api, assistant: assistant) } label: {
+                            HStack {
+                                Text("OKG Explorer")
+                                Spacer()
+                                Image(systemName: "chevron.forward").font(.footnote.weight(.semibold))
+                                    .foregroundStyle(Foundry.secondary).accessibilityHidden(true)
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(.plain)
                         NavigationLink("Sign-ins", value: Page.signIns(assistant))
                         if assistant == "izzie" {
                             Toggle("Direct Bedrock (text only, no tools)", isOn: $deviceBedrockTextOnly)
@@ -78,14 +99,11 @@ struct PhoneSettings: View {
                                 Text(SettingScope.assistant(assistant).label)
                             } footer: { Text("Sign in to an account on your Mac.") }
                         }.navigationTitle("Sign-ins")
-                    case .explorer(let assistant): OKGExplorer(assistant: assistant)
                     }
                 }.modifier(SettingsSurface())
             }
             .modifier(SettingsSurface())
         }
-        .foregroundStyle(Foundry.text).tint(Foundry.accent)
-        .dynamicTypeSize(TextSizing.adjusted(systemSize, by: offset))
     }
 }
 
@@ -107,7 +125,7 @@ struct MicrophoneRow: View {
     }
 }
 
-private struct SettingsSurface: ViewModifier {
+struct SettingsSurface: ViewModifier {
     func body(content: Content) -> some View {
         content.scrollContentBackground(.hidden).background(Foundry.canvas).navigationBarTitleDisplayMode(.inline)
     }

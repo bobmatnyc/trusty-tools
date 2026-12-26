@@ -51,7 +51,7 @@ final class PhoneGearEntriesTests: XCTestCase {
         ("lock", "Button(\"Lock session\", systemImage: \"lock\") { close(); lock() }", "PhoneSettings.swift"),
         ("profile", "NavigationLink(\"Profile\", value: Page.profile)", "PhoneSettings.swift"),
         ("chat service", "LabeledContent(\"Chat service\"", "PhoneSettings.swift"),
-        ("OKG Explorer", "NavigationLink(\"OKG Explorer\", value: Page.explorer(assistant))", "PhoneSettings.swift"),
+        ("OKG Explorer", "Button { exploring = OKGBrowser(api: store.api, assistant: assistant) } label: {\nHStack {\nText(\"OKG Explorer\")", "PhoneSettings.swift"),
         ("sign-ins", "NavigationLink(\"Sign-ins\", value: Page.signIns(assistant))", "PhoneSettings.swift"),
         ("Direct Bedrock", "isOn: $deviceBedrockTextOnly)", "PhoneSettings.swift"),
     ]

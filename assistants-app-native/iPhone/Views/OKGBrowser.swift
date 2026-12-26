@@ -1,0 +1,262 @@
+import Foundation
+
+/// The pages of one read. Only the newest question counts: an answer to an older one is dropped.
+/// Test: `PhoneOKGTests`.
+@MainActor @Observable final class OKGList<Item: Decodable & Sendable> {
+    typealias Read = @MainActor (_ cursor: String?) async throws -> OKGPage<Item>
+
+    private(set) var items: [Item] = []
+    private(set) var total = 0
+    private(set) var skipped = 0
+    private(set) var loading = false
+    private(set) var problem: OKGProblem?
+    /// The entries changed between two pages, so the list begins anew.
+    private(set) var restarted = false
+    private var next: String?
+    private var read: Read?
+    @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var turn = 0
+
+    var asked: Bool { read != nil }
+    var hasMore: Bool { next != nil }
+
+    /// A new question. The older items stay until its answer, so that typing does not flicker.
+    func ask(after pause: Duration = .zero, _ read: @escaping Read) {
+        self.read = read
+        restarted = false
+        load(nil, after: pause)
+    }
+
+    /// Goes on after a page that came with another answer.
+    func goOn(from items: [Item], total: Int, next: String?, _ read: @escaping Read) {
+        clear()
+        (self.items, self.total, self.next, self.read) = (items, total, next, read)
+    }
+
+    func more() { if let next, !loading { load(next) } }
+
+    /// From the page that failed.
+    func again() { load(items.isEmpty ? nil : next) }
+
+    func clear() {
+        turn += 1
+        task?.cancel()
+        (task, read, next, problem) = (nil, nil, nil, nil)
+        (items, total, skipped, loading, restarted) = ([], 0, 0, false, false)
+    }
+
+    private func load(_ cursor: String?, after pause: Duration = .zero) {
+        guard let read else { return }
+        turn += 1
+        let mine = turn
+        task?.cancel()
+        loading = true
+        problem = nil
+        task = Task {
+            do {
+                if pause > .zero { try await Task.sleep(for: pause) }
+                let page = try await read(cursor)
+                guard mine == turn else { return }
+                items = cursor == nil ? page.items : items + page.items
+                (total, next, skipped, loading) = (page.total, page.next_cursor, page.skipped.total, false)
+            } catch {
+                guard mine == turn, !(error is CancellationError) else { return }
+                let problem = OKGProblem(error)
+                if problem == .changed, cursor != nil {
+                    (items, next, restarted) = ([], nil, true)
+                    return load(nil)
+                }
+                if cursor == nil { (items, total, next) = ([], 0, nil) }
+                (self.problem, loading) = (problem, false)
+            }
+        }
+    }
+}
+
+/// One entity page: the entry, its text in pieces and its relations.
+@MainActor @Observable final class OKGEntryState {
+    let id: String
+    let title: String
+    private(set) var shown: OKGShown?
+    private(set) var text = ""
+    private(set) var loading = false
+    private(set) var problem: OKGProblem?
+    let links = OKGList<OKGLink>()
+    private var next: String?
+    private var end = 0
+    @ObservationIgnored private let api: ChatAPI
+    @ObservationIgnored private let assistant: String
+    @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var turn = 0
+
+    var hasMoreText: Bool { next != nil }
+
+    init(_ entry: OKGEntry, api: ChatAPI, assistant: String) {
+        (id, title, self.api, self.assistant) = (entry.id, entry.title, api, assistant)
+    }
+
+    func load() { read(nil) }
+    func moreText() { if let next, !loading { read(next) } }
+    func again() { read(shown == nil ? nil : next) }
+
+    func clear() {
+        turn += 1
+        task?.cancel()
+        links.clear()
+        (task, shown, next, problem) = (nil, nil, nil, nil)
+        (text, end, loading) = ("", 0, false)
+    }
+
+    private func read(_ cursor: String?) {
+        turn += 1
+        let mine = turn
+        task?.cancel()
+        loading = true
+        problem = nil
+        task = Task {
+            do {
+                let answer: OKGShown = try await api.okgWithRetry(.show, assistant, .init(id: id, cursor: cursor))
+                guard mine == turn else { return }
+                if cursor == nil {
+                    (shown, text) = (answer, answer.body.text)
+                    let (api, assistant, id) = (api, assistant, id)
+                    links.goOn(from: answer.links.items, total: answer.links.total, next: answer.links.next_cursor) { cursor in
+                        try await api.okgWithRetry(.neighbours, assistant, .init(id: id, cursor: cursor))
+                    }
+                } else if answer.body.from == end {
+                    text += answer.body.text
+                } else { throw OKGProblem.changed }
+                (end, next, loading) = (answer.body.end, answer.next_cursor, false)
+            } catch {
+                guard mine == turn, !(error is CancellationError) else { return }
+                let problem = OKGProblem(error)
+                if problem == .changed, cursor != nil { return read(nil) }
+                (self.problem, loading) = (problem, false)
+            }
+        }
+    }
+}
+
+/// One list of entries: a type, or all of them.
+@MainActor final class OKGTypeState {
+    let type: String?
+    let list = OKGList<OKGEntry>()
+    init(_ type: String?) { self.type = type }
+}
+
+/// One step of the way through the knowledge. Its page lives as long as the step, so the way back finds it as it was.
+enum OKGStep: Hashable {
+    case type(OKGTypeState), entry(OKGEntryState)
+
+    private var object: ObjectIdentifier {
+        switch self {
+        case .type(let state): ObjectIdentifier(state)
+        case .entry(let state): ObjectIdentifier(state)
+        }
+    }
+    static func == (a: Self, b: Self) -> Bool { a.object == b.object }
+    func hash(into hasher: inout Hasher) { hasher.combine(object) }
+
+    var isEntry: Bool { if case .entry = self { true } else { false } }
+
+    @MainActor func clear() {
+        switch self {
+        case .type(let state): state.list.clear()
+        case .entry(let state): state.clear()
+        }
+    }
+}
+
+/// The knowledge of one assistant as far as it was opened (#14391).
+///
+/// Why: it can hold text from the owner's messages, so it is only in memory and ends with the page, the session and the assistant.
+/// What: a list side (types, one type, a search) and the entries opened after it. `clear` ends every read and forgets all.
+/// Test: `PhoneOKGTests`.
+@MainActor @Observable final class OKGBrowser {
+    let assistant: String
+    let types = OKGList<OKGTypeCount>()
+    let suggestions = OKGList<OKGEntry>()
+    let results = OKGList<OKGHit>()
+    @ObservationIgnored private let api: ChatAPI
+
+    var query = "" { didSet { if query != oldValue { typed() } } }
+
+    /// The whole way: at most one type, then entries.
+    var steps: [OKGStep] = [] {
+        didSet { for step in oldValue where !steps.contains(step) { step.clear() } }
+    }
+    /// The way as two columns show it: the type at the left, the entries at the right with the first as their root.
+    var listSteps: [OKGStep] {
+        get { steps.filter { !$0.isEntry } }
+        set { steps = newValue + steps.filter(\.isEntry) }
+    }
+    var firstEntry: OKGStep? { steps.first(where: \.isEntry) }
+    var laterEntries: [OKGStep] {
+        get { Array(steps.filter(\.isEntry).dropFirst()) }
+        set { steps = listSteps + (firstEntry.map { [$0] } ?? []) + newValue }
+    }
+
+    init(api: ChatAPI, assistant: String) { (self.api, self.assistant) = (api, assistant) }
+
+    func start() {
+        guard !types.asked, ChatAPI.offersOKG(assistant) else { return }
+        ask(types, .types)
+    }
+
+    func open(type: String?) {
+        let state = OKGTypeState(type)
+        ask(state.list, .list, .init(type: type))
+        steps = [.type(state)]
+    }
+
+    /// From a list: the way begins anew there.
+    func open(_ entry: OKGEntry) { steps = listSteps + [step(entry)] }
+
+    /// From an entity page: one step deeper.
+    func follow(_ entry: OKGEntry) { steps.append(step(entry)) }
+
+    /// What the gateway takes: at most 256 characters with a letter or digit.
+    var words: String? {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.prefix(256)
+        return text.contains { CharacterSet.alphanumerics.contains($0) } ? String(String.UnicodeScalarView(text)) : nil
+    }
+
+    func search() {
+        guard let words else { return }
+        suggestions.clear()
+        ask(results, .search, .init(query: words))
+    }
+
+    func clear() {
+        steps = []
+        query = ""
+        types.clear()
+        suggestions.clear()
+        results.clear()
+    }
+
+    private func typed() {
+        results.clear()
+        if let words { ask(suggestions, .suggest, .init(query: words), after: .milliseconds(250)) } else { suggestions.clear() }
+    }
+
+    private func step(_ entry: OKGEntry) -> OKGStep {
+        let state = OKGEntryState(entry, api: api, assistant: assistant)
+        state.load()
+        return .entry(state)
+    }
+
+    private func ask<Item>(_ list: OKGList<Item>, _ read: OKGRead, _ fields: OKGFields = .init(), after pause: Duration = .zero) {
+        let (api, assistant) = (api, assistant)
+        list.ask(after: pause) { cursor in
+            var fields = fields
+            fields.cursor = cursor
+            return try await api.okgWithRetry(read, assistant, fields)
+        }
+    }
+
+    /// People first, then the types as the Mac sorts them.
+    static func ordered(_ types: [OKGTypeCount]) -> [OKGTypeCount] {
+        types.filter { OKGWords.isPeople($0.type) } + types.filter { !OKGWords.isPeople($0.type) }
+    }
+}
