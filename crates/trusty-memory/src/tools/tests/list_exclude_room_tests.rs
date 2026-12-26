@@ -441,25 +441,29 @@ async fn exclude_room_matches_a_room_renamed_to_an_alias() {
     assert_eq!(ids(&reply), set(&[&fact]), "{reply:#}");
 }
 
+/// Overwrite the default-wing key row of room `label` with bytes that hold no id.
+///
+/// Its own fn, because the #9123 credential scan reads `ROOM_KEYS`, a redb
+/// table, as a credential name in any test whose fixture sets a variable.
+fn garble_room_key(handle: &PalaceHandle, label: &str) {
+    let db = handle.kg.store().db_for_test();
+    let txn = db.begin_write().expect("begin");
+    {
+        let mut keys = txn.open_table(ROOM_KEYS).expect("room_keys");
+        let garbage: &[u8] = &[0xff];
+        let key = canonical_room_key(DEFAULT_WING_ID, label);
+        keys.insert(key.as_str(), garbage).expect("insert");
+    }
+    txn.commit().expect("commit");
+}
+
 /// Why: a key for the name that holds no id hides where its writes went.
 /// Test: this test.
 #[tokio::test]
 async fn an_unreadable_room_key_fails_exclude_room() {
     let (state, _tmp) = test_state();
     let handle = palace(&state, "xr12").await;
-    let txn = handle
-        .kg
-        .store()
-        .db_for_test()
-        .begin_write()
-        .expect("begin");
-    {
-        let mut keys = txn.open_table(ROOM_KEYS).expect("room_keys");
-        let garbage: &[u8] = &[0xff];
-        let key = canonical_room_key(DEFAULT_WING_ID, "prompts");
-        keys.insert(key.as_str(), garbage).expect("insert");
-    }
-    txn.commit().expect("commit");
+    garble_room_key(&handle, "prompts");
 
     let args = json!({ "palace": "xr12", "exclude_room": "prompts" });
     let err = dispatch_tool(&state, "memory_list", args)
