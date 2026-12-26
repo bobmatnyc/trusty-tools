@@ -84,7 +84,11 @@ fn facet_candidates(entries: &[PersistedIndex], requested: &IndexId) -> Vec<Inde
 pub(super) async fn sibling_to_warm(state: &Arc<SearchAppState>, pin: &IndexId) -> Option<IndexId> {
     let entries = registry_entries(state)?;
     let has_vectors = match state.registry.get(pin) {
-        Some(handle) => can_answer(pin, &handle).await,
+        // Stage and flags only: a busy pin's indexer lock is not waited on.
+        Some(handle) => {
+            let stages = handle.stages.read().await.clone();
+            super::degraded::vector_lane_unavailable(&pin.0, &handle, &stages).is_none()
+        }
         None => entries
             .iter()
             .find(|e| e.id == pin.0)
