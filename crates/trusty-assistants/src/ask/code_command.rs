@@ -1,29 +1,42 @@
 //! Direct coding requests use the same scoped, logged tools as model turns.
 //! Neither command can approve or dispatch work. Only the current question
 //! is parsed, never earlier turns, documents or tool results.
+//! #14110: [`clock_offset`] answers one more closed form without the model.
 use serde_json::{Value, json};
 use trusty_code::tools::{ToolRegistry, ToolResult};
 
 use super::live_state::{self, ToolCalls};
 use super::tools::handoff_status_tool::HANDOFF_STATUS_TOOL_NAME;
-use super::{AskEngine, AskKind, AskOrigin, PROPOSE_HANDOFF_TOOL_NAME, owner_turns, tool_fence};
+use super::{
+    AskEngine, AskKind, AskOrigin, PROPOSE_HANDOFF_TOOL_NAME, TurnRecord, owner_turns, tool_fence,
+};
 
-/// The `/code` early return of `AskEngine::run_turns`: the answer and its turn.
+// #14110: "N minutes before or after a time", with its day.
+pub(super) mod clock_offset;
+
+/// The early return of `AskEngine::run_turns` for a message answered without
+/// the model: the answer and its turn.
 ///
 /// Why: #12453 — moved out of `ask/mod.rs` for the 500-SLOC cap.
-/// What: `None` when [`answer`] does not take the question, so the model
+/// What: #14110 [`clock_offset::reply`] first, over the replayed `window`;
+/// then [`answer`]. `None` when neither takes the question, so the model
 /// runs; otherwise the reply with a turn that read nothing before the model
 /// and records `calls` as they stand.
-/// Test: `super::tests::tools_tests::code_command_proposes_once_and_status_only_reads`.
+/// Test: `super::tests::tools_tests::code_command_proposes_once_and_status_only_reads`,
+/// `super::tests::clock_offset_tests::before_midnight_is_answered_without_the_model`.
 pub(super) async fn turn(
     engine: &AskEngine,
     question: &str,
+    window: &[TurnRecord],
     registry: &ToolRegistry,
     calls: &ToolCalls,
     slack_offered: bool,
 ) -> Option<(String, live_state::Turn)> {
     // See #12453
-    let reply = answer(question, engine.origin, engine.kind, registry).await?;
+    let reply = match clock_offset::reply(engine, question, window) {
+        Some(reply) => reply,
+        None => answer(question, engine.origin, engine.kind, registry).await?,
+    };
     let turn = live_state::Turn {
         engine_read: None,
         calls: calls.snapshot(),
@@ -38,6 +51,8 @@ pub(super) async fn turn(
 /// Why: #12453 — the owner ruled that every assistant reaches Trusty Code for
 /// coding tasks, through the same scoped and logged tools a model turn uses,
 /// so the command proposes or reads and never approves or dispatches.
+/// #14124: except `architect`, which is relay-only; the engine refuses it
+/// before this runs.
 /// What: `None` for any other question. For an origin other than the owner's
 /// two channels, a non-`Ask` kind, or a registry without the tool, a refusal.
 /// Otherwise `/code` calls `propose_handoff` with target `tc` and replies

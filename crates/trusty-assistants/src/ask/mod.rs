@@ -61,6 +61,9 @@
 //!   title read, and the writing answer check: source path, no invented
 //!   path, no "handed off" without a done record (#12832).
 //! - `request_usage` — the per-request usage log, `TA_ASK_USAGE_LOG` (#12518).
+//! - `replay` — [`replay::ReplayHarness`], an offline, side-effect-free
+//!   replay of one recorded ask in a sandbox inside the home (#14169), on a
+//!   model proven local only.
 //! - `save_markdown` — [`SaveMarkdownTool`], the one write: markdown into the
 //!   thread's own file store (#12832); #12795: into a project category, or a
 //!   kept revision restored, only after the owner's yes.
@@ -143,6 +146,8 @@ pub mod propose_handoff;
 pub mod recall;
 // #12453: concept groups for paraphrase recall.
 pub mod recall_concepts;
+// #14169: offline replay of a recorded ask, for shadowing.
+pub mod replay;
 // #12453: goals, commitments and open delegations on every ask.
 pub mod state_block;
 // #12453 M42: trusty-memory reads held to the own palace.
@@ -524,6 +529,7 @@ impl AskEngine {
     /// `tests::engine_tests::paraphrase_recall_never_crosses_into_another_home`,
     /// `tests::engine_tests::an_open_task_from_thirty_turns_back_is_recalled`,
     /// `tests::state_tests::a_stopped_engine_refuses_before_the_model`,
+    /// `tests::state_tests::a_relay_only_engine_refuses_before_the_model`,
     /// `tests::decline_reply_tests::an_owner_decline_reply_declines_and_runs_no_model`.
     pub async fn ask_with_cancel(
         &self,
@@ -548,6 +554,10 @@ impl AskEngine {
         // instance was stopped refuses its next ask.
         // #13112: when the ask was received, before recall and the model call.
         let asked_at = chrono::Utc::now().to_rfc3339();
+        // #14124: `architect` runs no model turn, `/code` included.
+        if self.home.id().is_relay_only() {
+            return Err(AskError::RelayOnly);
+        }
         if let Some(reason) = crate::lifecycle::refusal(&self.home) {
             return Err(AskError::Stopped(reason));
         }
@@ -746,9 +756,9 @@ impl AskEngine {
         let registry = tool_fence::fenced(live_state::logged_into(tools.registry, calls.clone()));
         // #14330: outermost, so a withheld write is no call of the turn.
         let registry = attachments_writes::withheld(registry, &self.home, attached);
-        // See #12453: `/code` and `/code-status` answer without the model.
+        // See #12453: `/code`, `/code-status` and (#14110) a clock offset need no model.
         if let Some(done) =
-            code_command::turn(self, question, &registry, &calls, slack_offered).await
+            code_command::turn(self, question, window, &registry, &calls, slack_offered).await
         {
             return Ok(done);
         }

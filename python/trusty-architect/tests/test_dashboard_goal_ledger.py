@@ -42,13 +42,13 @@ def node(js):
 
 def page(body, view=None, records=()):
     """`body` after the page's own goal functions, with `goals` the store's docs and `ledger` the last GET /api/il answer."""
-    names = ("allGoalsEff", "goalsNow", "kindOf", "effRank", "goalsOf", "parkedGoals", "byRank", "paintLedgerLine", "renderBareGoal", "goalRows")
+    names = ("allGoalsEff", "goalsNow", "kindOf", "goalsOf", "parkedGoals", "byRank", "paintLedgerLine", "renderBareGoal", "goalRows")
     return node("\n".join([
         FAKE, "N.prototype.replaceChildren = function (...cs) { this.children = cs; this._t = ''; };",
-        "const SESSION = false; let ledgerSeen = null; const optimisticRank = new Map(), optimisticKind = new Map(), optimisticGoalPark = new Map(), refRows = new Map();",
+        "const SESSION = false; let ledgerSeen = null; const refRows = new Map();",
         "let goals = %s, ledger = { state: 'ok', view: %s, error: '' };" % (json.dumps(list(records)), json.dumps(view)),
         *[region(n) for n in ("park", "goalPark", "goalDone", "goalLedger", "factory")], *[fn_src(SRC, n) for n in names],
-        *[const(n) for n in ("ledgerGoals", "ledgerKey", "setAside", "shownRank", "goalJumpText", "sessionGoals")], body]))
+        *[const(n) for n in ("ledgerGoals", "ledgerKey", "setAside", "goalJumpText", "sessionGoals")], body]))
 
 
 def test_every_rule_has_a_case():
@@ -109,10 +109,9 @@ def test_h_a_rank_the_ledger_gets_later_is_shown_without_a_reload():
     later = json.loads(json.dumps(view))
     later["sessions"][0]["goals"][0]["rank"] = 4
     body = """const rank = () => goalsOf("standing").map((g) => g.rank), out = [rank()];
-        optimisticRank.set("G05", 1); out.push(rank());                      // what the move buttons leave behind
         ledger = { state: "ok", view: %s, error: "" }; out.push(rank());     // what window.onLedgers does with the next answer
         console.log(JSON.stringify(out));""" % json.dumps(later)
-    assert page(body, view, records) == [[2], [2], [4]]
+    assert page(body, view, records) == [[2], [4]]
 
 
 def test_h_the_page_hands_every_ledger_answer_to_the_goals_section():
@@ -122,7 +121,7 @@ def test_h_the_page_hands_every_ledger_answer_to_the_goals_section():
 
 
 @needs_node
-def test_a_park_asked_for_on_the_page_moves_no_goal_until_the_ledger_has_it():
+def test_a_park_only_the_record_has_moves_no_goal_until_the_ledger_has_it():
     view, records = case("a_")
     records = [dict(records[0], parked={"until": None, "at": "2026-01-01T00:00:00Z", "by": "x", "choice": "owner"})]
     body = "console.log(JSON.stringify([goalsOf('standing').length, parkedGoals().length]));"
@@ -204,9 +203,9 @@ ROW = """Object.defineProperty(N.prototype, "childNodes", { get() { return this.
     const effort = null, tunes = [], priorities = [], sessionRows = new Map(), optimisticTune = new Set();
     function pendingRemoval() { return null; } function bindOpen() {} function idTitle(id, t) { return el("span", "", id + " " + t); }
     function clampBias() { return 0; } function effortSummary() { return el("i"); } function tunePending() { return false; } function briefDoc() { return false; }
-    function goalStatusLine() { return ""; } function effortDetailRows() { return []; } function utc(v) { return txt(v); } function canReorder() { return false; }
+    function goalStatusLine() { return ""; } function effortDetailRows() { return []; } function utc(v) { return txt(v); }
     function addKV(kv, k, v) { const d = new N("dd"); kv.append(d); return d; }
-    function tuneControl() { return el("b"); } function goalDoneControl() { return null; } function briefControl() {} function overflowControl() { return el("b"); }
+    function tuneControl() { return el("b"); } function briefControl() {} function overflowControl() { return el("b"); }
 """
 
 

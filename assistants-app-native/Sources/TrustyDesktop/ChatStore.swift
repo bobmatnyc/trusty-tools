@@ -143,8 +143,13 @@ final class ChatStore {
     private(set) var latestCompletedTurn: [ThreadKey: String] = [:]
     let draftBox: DraftBox
     /// #13703: a lock ends the session, and a request on it can only fail.
-    @ObservationIgnored private var closed = false
-    func close() { closed = true }
+    @ObservationIgnored private(set) var closed = false
+    /// #14391: what must be empty at the lock itself, before any view is told.
+    @ObservationIgnored var atClose: (() -> Void)?
+    func close() {
+        closed = true
+        atClose?()
+    }
     var drafts: [ThreadKey: String] {
         get { draftBox.drafts }
         set { draftBox.drafts = newValue }
@@ -173,6 +178,8 @@ final class ChatStore {
     var busy: Set<ThreadKey> = []
     var errors: [ThreadKey: String] = [:]
     var directoryError: String?
+    /// From the last profile the service returned; the Mac toolbar shows its initials (#14212).
+    var userName: String?
     var creating = false
     var loaded = false
 

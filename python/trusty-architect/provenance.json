@@ -1,6 +1,6 @@
 {
   "export_manifest": "scripts/architect_export_manifest.txt",
-  "export_manifest_sha256": "fc6bd4891a7ce5fe22015452699861b53482ce0f684961f3c09ad91fd2d5ad97",
+  "export_manifest_sha256": "59d1b8eda4219374258ca18114c5a0948a6d2d3cf2a94a1e7f1b2b2c5aaa2a2f",
   "files": {
     "agents/drift-guard.md": "a1dc95370f2ba7c5a0dd22e505556b701c6f331a51c4e2e95fe0ee45cf40b9a6",
     "agents/event-extractor.md": "474a1373fa089e151d239f4f43c6aeb32cbdab362b985ca4db16ef59998ced2a",
@@ -141,7 +141,7 @@
     "scripts/verify_claim_input.py": "a125cbe95d24774801ccd0dbdbcf388f66ff704bcf827511df585c7d398a6133",
     "scripts/watch-apply.py": "fc11a681e07248e52b8f2e111a33aede15c609166f42c9d67a23c36210b94a7a",
     "skills/architect-completion-standard.md": "70343273c49dd1c517cebcb64bf7efe160dfbf09904febee2d0dd26ea904475e",
-    "skills/architect-dashboard.md": "908deda6a43c699d7c2d355c3cb0fbfbb64d33d12b6117915aa49e14abc4b0c7",
+    "skills/architect-dashboard.md": "48d13702a0cf4520c163a7150dc2bc5390f492f0b1d53d9e6b9056cd26f93d5d",
     "skills/architect-drift-check.md": "26a86b0a4ac74bdc255e7dd5c42e5a818b0cb776ccd3f513193f30ec5a400401",
     "skills/architect-github.md": "0a839e6671261dd4999cc65c4f90ab2e782db7f44aecdeab18174ac913c68b3d",
     "skills/architect-host-admin.md": "7362004b8be5aa0384c1b5c55853e5b427fc4bb29a168a51759f354af977f296",
@@ -160,7 +160,7 @@
     "skills/tm-fleet-check.md": "7488f9e8a69ba8817caccecb187002b0f5c951b9d6f867ba761cf16a741ac120",
     "skills/trusty-tools.md": "f28d955fd4041dc05903b36f34ab2d6ef6cf41e912245d5632058a02af658105",
     "templates/CLAUDE.md": "8cbd43884a0083503240583cae8536414f82205c867aeabdddfc9537ad6c004b",
-    "templates/dashboard/index.html": "8e1207e38f196c670f4debf72ef72eb17bd2dca62f77a562bfb2ded3f072268a",
+    "templates/dashboard/index.html": "c33713cf2abda9c8daea1b7232cba5a6c7ba181fb3a0f43db06dd143b92ff486",
     "templates/dashboard/live.html": "b4852c976b53261d378a8a8ca51607520b9cfa22d5610a1aa97c9b8210d64735",
     "templates/dashboard/tokens.css": "6be44d5e4ce51a9cd4a2aee897ae5f3b8bfdb2d1892a2c96a59b171b9441c742",
     "templates/dashboard/vendor/VERSIONS.md": "edb5c404b22baf102e8dc9a6aca0e304f821aaa2790481e20aaa4c780c64d6e0",

@@ -339,6 +339,9 @@ mod root_hijack_tests;
 // #13768: a zero-file walk never empties a populated index.
 #[cfg(test)]
 mod zero_walk_13768_tests;
+// #13873: a reindex drops no stored file it could not see.
+#[cfg(test)]
+mod unread_walk_13873_tests;
 // #7434: the multi-root walk and the per-root corpus-path encoding.
 #[cfg(test)]
 mod multi_root_tests;
