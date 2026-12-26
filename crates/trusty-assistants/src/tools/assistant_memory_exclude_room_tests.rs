@@ -248,6 +248,10 @@ async fn a_forget_past_the_frame_limit_deletes_own_drawers_only() {
         refused(&daemon, &id(n)).await;
     }
     assert_eq!(deletes(&calls), 0);
+    for (_, unknown) in both(&daemon, "memory_forget", json!({ "drawer_id": id(999) })).await {
+        let error = unknown.expect_err("an unknown id");
+        assert!(error.contains("nothing was deleted"), "{error}");
+    }
     let respelled = id(100).replace('-', "").to_uppercase();
     for id in [respelled, id(101), id(102)] {
         forgotten(&daemon, &rows, &id).await;

@@ -325,8 +325,8 @@ pub(super) async fn rpc_outside_prompts(
                 let id = args.get("drawer_id").and_then(Value::as_str).unwrap_or("");
                 anyhow::ensure!(
                     ids.contains(&drawer_key(id)),
-                    "{NOT_IN_PALACE}: it holds no such drawer outside the write-only \
-                     {PROMPTS_ROOM} room, which an assistant never forgets"
+                    "{NOT_IN_PALACE}: no such drawer was found outside the write-only \
+                     {PROMPTS_ROOM} room; nothing was deleted"
                 );
                 return rpc(socket, method, args, timeout).await;
             }
