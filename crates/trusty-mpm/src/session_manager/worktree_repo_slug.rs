@@ -6,8 +6,8 @@
 //! `remote.<name>.gh-resolved` config key, and, when the directory git does not
 //! root a repository at, on whatever enclosing repository a walk up the
 //! filesystem finds. On 2026-09-07 a `tm session prune-worktrees --merged-prs`
-//! run for `1m-consulting/adaptive-crm` resolved against
-//! `hotstats/hotstats-product-poc` — a different registered project on the same
+//! run for `owner-a/project-a` resolved against
+//! `owner-b/project-b` — a different registered project on the same
 //! machine — and the merged-PR gate then reported "no pull request found" for
 //! branches whose pull requests had just merged. Nothing in the argv named a
 //! repository, so nothing in the output could disclose the substitution either.
@@ -47,7 +47,7 @@
 use std::path::Path;
 
 use super::ssh_host_alias::SshHostAliases;
-use super::worktree_registry::registry_root_for;
+use super::worktree_registry::{registry_root_for, registry_stdout};
 use super::worktree_safety::git_stdout;
 
 /// URL schemes whose `owner/repo` tail this module trusts.
@@ -405,7 +405,11 @@ fn slug_from_owning_checkout_remote(
     if same_directory(&root, dir) {
         return Err(missing(dir));
     }
-    let url = remote_url(&root, remote).ok_or_else(|| missing(dir))?;
+    let url = registry_stdout(&root, &["config", "--get", &format!("remote.{remote}.url")])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| missing(dir))?;
     parse_repo_slug(&url, aliases).map_err(|r| refusal(&root, &url, &r))
 }
 

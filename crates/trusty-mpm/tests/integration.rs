@@ -153,6 +153,9 @@ mod tm_hook_pm_guard_live_root_12224;
 // #9720: a `<<`-dense command is judged inside the hook timeout.
 mod tm_hook_pm_guard_architect_8453;
 mod tm_hook_pm_guard_heredoc_density_9720;
+// #14108: one verdict for every spelling of a command, and a local corpus count.
+mod tm_hook_command_forms_14108;
+mod tm_hook_corpus_counts_14108;
 // #13775: the payload of a Trusty Code micro-mode command through the real hook.
 mod tm_hook_pm_guard_micro_13775;
 mod tm_hook_pm_guard_operator_checkouts;

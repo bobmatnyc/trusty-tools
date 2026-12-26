@@ -61,10 +61,8 @@ pub(crate) fn probe_recent_commits(workdir: &str) -> Vec<CommitLine> {
 fn run_git_log(workdir: &str) -> Option<Vec<CommitLine>> {
     // #7171: through the shared entry point so a per-worktree info-box render
     // cannot trigger a background `git maintenance run --auto`.
-    let mut cmd = trusty_common::git::command();
-    cmd.arg("-C")
-        .arg(workdir)
-        .args(["log", "--oneline", "-5", "--format=%h|%cr|%s"]);
+    let mut cmd = trusty_common::git::command_in(std::path::Path::new(workdir));
+    cmd.args(["log", "--oneline", "-5", "--format=%h|%cr|%s"]);
     let spawned = disclaimed_stdout_piped_spawn(cmd).ok()?;
 
     // Watchdog: kill the child after 3 s so it never lingers on a slow FS
