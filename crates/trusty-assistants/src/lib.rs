@@ -57,6 +57,8 @@ pub mod intent;
 // #12453: the user-confirmed stop and the goals/commitments agenda.
 pub mod lifecycle;
 mod okg_ingest_cli;
+// #14392: `ta okg types|list|suggest|search|neighbours`, read-only.
+mod okg_read;
 // #10746 S11: the agent-side KB glue over trusty-okf, moved from the deleted
 // trusty-kb crate (SPEC-OKF-01 §2.7.2).
 pub mod kb;
