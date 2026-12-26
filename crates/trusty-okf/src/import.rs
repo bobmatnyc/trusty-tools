@@ -50,5 +50,8 @@ pub use plan::{
 };
 pub(crate) use report::is_refusal;
 pub use report::{ImportFinding, ImportReport, ItemReport, exit_code};
+// #14392: `bundle::tree` opens its files with the same no-follow walk.
 pub use source::{DocTreeSource, ImportSource, ListEntry, Listing};
+#[cfg(unix)]
+pub(crate) use source::{dir_flags, open_below, read_checked};
 pub use status::{RunStatus, StoreStatus, import_status};

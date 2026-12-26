@@ -204,6 +204,28 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   height: calc(var(--compose-line) + 12px); min-height: calc(var(--compose-line) + 12px); max-height: calc(8 * var(--compose-line) + 12px); }
 /* Chrome draws the placeholder ellipsis only with text-overflow on the textarea too. */
 #text::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* issue 12453: a click on the field opens this same form as a larger editor, centred in the visible viewport.
+   One form and one field, so text, caret, undo and attachments cannot differ. The script sets the --vv values to the visible viewport, which leaves out the phone keyboard. */
+#editor-bar, #editor-scrim, #editor-space { display: none; }
+#editor-scrim.open { display: block; position: fixed; inset: 0; z-index: 59; background: color-mix(in srgb, var(--trusty-content-bg) 70%, transparent); }
+#editor-space.open { display: block; flex: none; }
+#compose.editor { --vv-top: 0px; --vv-height: 100dvh; position: fixed; z-index: 60; left: 50%; top: calc(var(--vv-top) + var(--vv-height) / 2); transform: translate(-50%, -50%);
+  /* Wider than the closed box by this card's padding, so the field inside is as wide as the box was. */
+  width: calc(100vw - var(--side-l) - var(--side-r) + 2 * var(--trusty-space-3)); height: min(max(26rem, var(--vv-height) * .55), calc(var(--vv-height) - 24px)); display: flex; flex-direction: column; padding: var(--trusty-space-3);
+  border: 1.5px solid var(--trusty-border-strong); border-radius: 28px; background: var(--trusty-card-bg); animation: editor-in .16s ease-out; }
+@keyframes editor-in { from { opacity: 0; transform: translate(-50%, -50%) scale(.96); } }
+#compose.editor #editor-bar { display: flex; flex: none; align-items: center; justify-content: space-between; margin: 0 0 var(--trusty-space-2) var(--trusty-space-2); font-weight: 700; }
+#compose.editor #editor-close { width: 44px; height: 44px; padding: 0; justify-content: center; border-radius: 50%; }
+#compose.editor #update-bar, #compose.editor #update-chip { display: none; }
+/* An attachment's refusal or note while the editor covers the transcript, and what leaving a thread cancelled. */
+#editor-note { flex: none; max-height: 30%; overflow-y: auto; margin: 0 var(--trusty-space-2) var(--trusty-space-2); color: var(--trusty-danger); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+#editor-note:empty { display: none; }
+#compose.editor #pending { flex: none; max-height: 30%; overflow-y: auto; }
+#compose.editor #compose-box { flex: 1; min-height: 0; display: grid; grid-template: "text text text text" minmax(0, 1fr) "attach docs . send" auto / auto auto 1fr auto; padding: var(--trusty-space-2); border-radius: 20px; }
+#compose.editor #text { grid-area: text; width: 100%; height: 100% !important; min-height: 0; max-height: none; box-sizing: border-box; line-height: 1.45; }
+#compose.editor #attach-btn { grid-area: attach; } #compose.editor #docs-btn { grid-area: docs; } #compose.editor #send { grid-area: send; }
+@media (pointer: coarse) { #compose.editor #compose-box > .btn { width: 44px; height: 44px; } }
+@media (prefers-reduced-motion: reduce) { #compose.editor { animation: none; } }
 /* Drawer: in the page flow between the history and the composer, never an overlay or a modal. */
 #drawer { max-height: 0; overflow: hidden; transition: max-height .2s ease; background: var(--trusty-surface-raised); }
 #drawer.open { max-height: 40vh; overflow-y: auto; border-top: 1.5px solid var(--trusty-border); }
@@ -433,7 +455,10 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     <div id="plans" data-state=""></div>
   </div>
 </section>
+<div id="editor-space"></div><div id="editor-scrim"></div><!-- #12453: the larger message editor -->
 <form id="compose">
+  <div id="editor-bar"><span id="editor-title">Message</span><button type="button" class="btn btn-ghost" id="editor-close" aria-label="Close editor" title="Close editor (Esc)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div id="editor-note" role="alert"></div>
   <div id="update-bar" role="status" hidden><span>A new version of this page is ready.</span>
     <button type="button" class="btn btn-sm btn-primary" id="update-reload">Reload</button>
     <button type="button" class="btn btn-sm" id="update-later">Later</button>
@@ -1614,6 +1639,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   };
   $("thread-name-edit").oninput = (e) => e.currentTarget.setCustomValidity("");
   function paintThread() {
+    syncDraft(); // #12453: the message box follows the thread on screen
     const v = current && views.get(current);
     const t = v && v.threadInfo;
     if (titleEdit && (titleEdit.aid !== current || titleEdit.id !== (t && t.id))) closeTitleEditor();
@@ -2117,7 +2143,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     if (!v || !v.jobs.length) return;
     const jobs = v.jobs;
     v.jobs = [];
-    jobs.forEach((job) => { job.ctl.abort(); attachFail("attach cancelled: " + job.name + " was not ready when you left the thread", aid); });
+    jobs.forEach((job) => { job.ctl.abort(); leftNote(job.name + " was not ready", aid); });
     if (aid === current) { renderPending(); refreshHeader(); }
   }
 
@@ -2290,7 +2316,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 
   const MAX_ATTACH = 5 * 1024 * 1024; // the server's attach limit
   // #12453 M16: a refused or failed attachment shows in the transcript as well as in More.
-  const attachFail = (msg, aid = current) => { say(msg, aid); if (aid) failNote(view(aid).thread, msg); };
+  const attachFail = (msg, aid = current) => { say(msg, aid); if (aid) failNote(view(aid).thread, msg); editorNote(msg); };
   // The file goes to the chat server's directory; #14330: a live turn sends it to the assistant's model.
   // #12594: the attach icon, a drop on the composer and a pasted file all end here.
   // #14350: one file at a time, so only one picture is decoded at once; Send waits for the last one (v.jobs).
@@ -2301,7 +2327,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     if ($("attach-btn").disabled) { say("attach unavailable while a turn runs", aid); return; }
     const v = view(aid);
     for (const f of files) {
-      const job = { name: f.name, size: f.size, ctl: new AbortController() };
+      const job = { name: f.name, size: f.size, tid: v.threadId, ctl: new AbortController() };
       v.jobs.push(job);
       attachTail = attachTail.then(() => attachOne(aid, v, f, job));
     }
@@ -2324,12 +2350,12 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       const att = await api(aid, "/api/chat/attach?name=" + encodeURIComponent(out.name), null, out, signal)
         .catch((e) => { throw Object.assign(e, { upload: true }); });
       if (signal.aborted) return;
-      v.pending.push(att);
+      addToDraft(aid, job.tid || v.threadId, "", [att]); // #12453: the draft of the thread it was picked in
       say("attached " + out.name + " to " + aid + " (sent with your next message)", aid);
       if (out.animated) {
         const note = el("div", "ev note");
         note.setAttribute("role", "status"); note.textContent = f.name + " is an animation; only its first picture is sent.";
-        v.thread.append(note); scrollEnd(v.thread);
+        v.thread.append(note); scrollEnd(v.thread); editorNote(note.textContent);
       }
     } catch (e) {
       if (signal.aborted) return;
@@ -2441,12 +2467,94 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       try { const f = new File([await (await getOk(docUrl("read", p.root, p.path))).blob()], p.name); f.docRoot = p.root; files.push(f); } // #12617
       catch (e) { attachFail("attach failed: " + p.name + " could not be read: " + e.message); }
     }
-    if (aid !== current || view(aid).threadId !== tid) { attachFail("attach cancelled: the documents were not ready when you left the thread", aid); return; } // #14350
+    if (aid !== current || view(aid).threadId !== tid) { leftNote("the documents were not ready", aid); return; } // #14350
     attachFiles(files);
   };
   // The field grows with its text; the CSS max-height (8 lines) caps it, then it scrolls.
   const fitText = () => { const t = $("text"); t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; paintUpdate(); };
   $("text").addEventListener("input", fitText);
+
+  // #12453: the larger editor is this same form, restyled. A click on the field opens it; focus alone never does.
+  let editorInert = null; // the page parts made inert while it is open, else null
+  function fitEditor() {
+    const vv = window.visualViewport;
+    if (!editorInert || !vv) return;
+    $("compose").style.setProperty("--vv-top", vv.offsetTop + "px");
+    $("compose").style.setProperty("--vv-height", vv.height + "px");
+  }
+  function editorNote(msg, always) { const n = $("editor-note"); if (editorInert || always) n.textContent = [n.textContent, msg].filter(Boolean).join("\n"); }
+  // #14350: by the message field, not in a transcript: opening the next thread redraws that and replaces the status.
+  // It stays until a message is sent or the larger editor closes.
+  function leftNote(what, aid) { const msg = "attach cancelled: " + what + " when you left the thread"; say(msg, aid); editorNote(msg, true); }
+  function openEditor() {
+    if (editorInert) return;
+    const form = $("compose"), space = $("editor-space");
+    space.style.height = form.getBoundingClientRect().height + "px"; space.className = "open"; // the transcript keeps its size and place
+    editorInert = [...document.body.children].filter((e) => e !== form && e !== $("editor-scrim") && e.tagName !== "DIALOG" && !e.inert);
+    editorInert.forEach((e) => { e.inert = true; });
+    $("editor-scrim").className = "open"; form.className = "editor";
+    form.setAttribute("role", "dialog"); form.setAttribute("aria-modal", "true"); form.setAttribute("aria-labelledby", "editor-title");
+    fitEditor();
+  }
+  function closeEditor(refocus) {
+    if (!editorInert) return;
+    const form = $("compose");
+    editorInert.forEach((e) => { e.inert = false; }); editorInert = null; $("editor-note").textContent = "";
+    form.className = $("editor-scrim").className = $("editor-space").className = "";
+    ["role", "aria-modal", "aria-labelledby"].forEach((a) => form.removeAttribute(a));
+    fitText();
+    // On a touch screen the keyboard goes away with the editor.
+    if (matchMedia("(pointer: coarse)").matches) $("text").blur(); else if (refocus) $("text").focus();
+  }
+  $("text").addEventListener("click", openEditor);
+  $("editor-close").onclick = $("editor-scrim").onclick = () => closeEditor(true);
+  $("compose").addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && editorInert && !e.isComposing) { e.preventDefault(); closeEditor(true); }
+  });
+  if (window.visualViewport && window.visualViewport.addEventListener) ["resize", "scroll"].forEach((k) => window.visualViewport.addEventListener(k, fitEditor));
+
+  // #12453: each thread keeps its own unsent text, caret and attachments, in page memory only. Text typed
+  // before a thread has an id moves to the thread that opens; text of a thread that is gone stays in the box.
+  const drafts = new Map(); // "assistant/thread" -> { text, start, end, pending }
+  let draftAid = null, draftKey = null; // whose draft the box holds
+  const keyOf = (aid, tid) => aid + "/" + (tid || "");
+  function mergeDrafts(list) {
+    if (list.length === 1) return list[0];
+    const text = list.map((d) => d.text).filter(Boolean).join("\n");
+    return { text, start: text.length, end: text.length, pending: list.flatMap((d) => d.pending) };
+  }
+  function syncDraft() {
+    const v = current && views.get(current);
+    if (!v) return;
+    const key = keyOf(current, v.threadId), t = $("text");
+    if (key === draftKey) return;
+    if (draftKey !== null) {
+      const old = views.get(draftAid);
+      drafts.set(draftKey, { text: t.value, start: t.selectionStart, end: t.selectionEnd, pending: old ? old.pending : [] });
+      const from = new Set([key, keyOf(current, null), ...(!v.threadId && draftAid === current ? [draftKey] : [])]);
+      const held = [...from].filter((k) => drafts.has(k)).map((k) => drafts.get(k)).filter((d) => d.text || d.pending.length);
+      from.forEach((k) => drafts.delete(k));
+      const d = mergeDrafts(held);
+      v.pending = d.pending;
+      if (t.value !== d.text) { t.value = d.text; t.setSelectionRange(d.start, d.end); fitText(); }
+      renderPending();
+    }
+    draftAid = current; draftKey = key;
+  }
+  // Adds to a thread's draft, on screen or not. Returned text goes before anything typed since.
+  function addToDraft(aid, tid, text, atts) {
+    const v = view(aid), shown = keyOf(aid, tid) === draftKey, t = $("text");
+    if (!shown) {
+      const key = keyOf(aid, tid);
+      drafts.set(key, mergeDrafts([{ text, start: text.length, end: text.length, pending: atts }, ...(drafts.has(key) ? [drafts.get(key)] : [])]));
+      return;
+    }
+    if (text) { t.value = [text, t.value].filter(Boolean).join("\n"); fitText(); }
+    const ids = new Set(v.pending.map((a) => a.id));
+    const fresh = atts.filter((a) => !ids.has(a.id));
+    if (text) v.pending.unshift(...fresh); else v.pending.push(...fresh);
+    renderPending();
+  }
 
   // #12453: a chat deploy or restart serves a new build. Every BUILD_CHECK_MS the page asks the
   // server for its build id; one that differs from the id stamped into this page shows the bar.
@@ -2455,7 +2563,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   const BUILD_CHECK_MS = 30000;
   const builtAs = $("ta-build").content, BUILD = typeof builtAs === "string" ? builtAs : "";
   const upd = { build: "", later: "", armed: false };
-  const typed = () => $("text").value.trim() !== "";
+  const typed = () => [$("text").value, ...[...drafts.values()].map((d) => d.text)].some((x) => x.trim() !== "");
   function paintUpdate() {
     const ready = upd.build !== "", later = ready && upd.later === upd.build;
     $("update-bar").hidden = !ready || later;
@@ -2840,13 +2948,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       steps.end();
       say("send failed: " + e.message, aid); setActivity(aid, "failed", "failed · send: " + e.message);
       failNote(v.thread, "send failed: " + e.message); // #12453: in the transcript, not only in More
-      // #12453: the text and attachments go back into the message box, unless the owner moved on or typed again.
-      if (aid === current && v.threadId === turnThread && !$("text").value) {
-        $("text").value = (kind === "digest" ? DIGEST_PREFIX : "") + text; fitText(); // #13525: as typed
-        const pendingIDs = new Set(v.pending.map((a) => a.id));
-        v.pending.unshift(...atts.filter((a) => !pendingIDs.has(a.id)));
-        renderPending();
-      }
+      // #12453: the text and attachments go back into the message box of the thread they came from.
+      addToDraft(aid, turnThread, (kind === "digest" ? DIGEST_PREFIX : "") + text, atts); // #13525: as typed
       v.submitting = false; v.inflight -= 1; refreshHeader(); renderSelector(); return;
     }
     streamTurn(aid, turnId, turnThread, started, false, steps);
@@ -3176,7 +3279,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const atts = v.pending;
     v.pending = [];
     renderPending();
-    $("text").value = ""; fitText();
+    $("text").value = ""; fitText(); closeEditor(true); $("editor-note").textContent = "";
     const digest = text.startsWith(DIGEST_PREFIX) && text.slice(DIGEST_PREFIX.length).trim(); // #13525
     if (digest) send(current, digest, atts, "digest");
     else send(current, text, atts);

@@ -812,6 +812,54 @@ async fn a_debugger_busy_click_names_the_holder_and_keeps_the_lease() {
     broker.close().await;
 }
 
+/// #12440: a read of a hidden tab that forced no frame is never answered ok.
+/// The worker's `NotPainted` reaches the agent with its `reason` and `next`
+/// and keeps the lease, so the next read reaches the worker; an older
+/// extension's ok read carrying an `unpainted` note is refused the same way,
+/// and its text never reaches the agent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unpainted_read_is_refused_not_painted_and_keeps_the_lease() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    let read = format!(r#"{{"op":"page_read","lease":"{A_LEASE}","include_text":true}}"#);
+    let next = "Call page_read again; the frame may land on a later read. If it still refuses, bring the tab to the front with browser_switch, then read";
+    send_json(&mut a, &read).await;
+    refuse_next(
+        &mut worker,
+        "NotPainted",
+        r#","tab":7,"reason":"timed_out""#,
+    )
+    .await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        format!(
+            r#"{{"ok":false,"error":"NotPainted","tab":7,"reason":"timed_out","next":"{next}"}}"#
+        )
+    );
+    assert_eq!(
+        last_audit(state).get("outcome"),
+        Some(&Json::from("NotPainted"))
+    );
+    send_json(&mut a, &read).await;
+    let fallback = r#"{"document":"d1","origin":"https://example.test","url":"https://example.test/","title":"t","text":"Loading…","elements":[],"truncated":false,"unpainted":"debugger_busy"}"#;
+    answer(&mut worker, fallback).await;
+    let reply = wire(&recv_json(&mut a).await);
+    assert_eq!(
+        reply,
+        format!(r#"{{"ok":false,"error":"NotPainted","reason":"debugger_busy","next":"{next}"}}"#)
+    );
+    send_json(&mut a, &read).await;
+    answer(&mut worker, READ7).await;
+    let ok = recv_json(&mut a).await;
+    assert_eq!(ok.get("ok"), Some(&Json::Bool(true)), "{}", wire(&ok));
+    assert_eq!(ok.get("unpainted"), None);
+    broker.close().await;
+}
+
 /// #12446: a click reply names the path that ran. A script click reaches the
 /// agent with `path` and the refused attach's `holder`, and its `operation`
 /// audit line records both; a trusted click records `path` alone; a holder on a
@@ -2758,6 +2806,67 @@ async fn page_replace_text_on_an_older_extension_names_the_reload() {
     assert_eq!(
         wire(&recv_json(&mut a).await),
         format!(r#"{{"ok":false,"error":"InvalidOperation","next":"{next}"}}"#)
+    );
+    broker.close().await;
+}
+
+/// #14340: the frame of one `page_type` into a date field named by `ref_`.
+fn type_date(id: &str, ref_: &str) -> String {
+    format!(
+        r#"{{"op":"page_type","lease":"{A_LEASE}","request_id":"{id}","ref":"{ref_}","text":"2026-03-15"}}"#
+    )
+}
+
+/// #14340: an `InvalidValue` keeps its `cause` and the lease and is not
+/// journaled, so a retry reaches the worker; a value reply reaches the agent with
+/// `value` (null for a secret field, then `frame` for a child frame); a value
+/// reply with another field is not a success.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn page_type_into_a_value_field_relays_its_value_and_keeps_the_lease() {
+    let dir = state_dir();
+    let state = dir.path();
+    let broker = Broker::start(options(state, Arc::new(At(5000.0)))).expect("start");
+    let mut conns = replay(state, Some("select-reply")).await;
+    let mut a = conns.remove("a").expect("a");
+    let mut worker = conns.remove("worker").expect("worker");
+    send_json(&mut a, &type_date("v1", "e1")).await;
+    let cause = r#","tab":7,"cause":"below_min""#;
+    refuse_next(&mut worker, "InvalidValue", cause).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        format!(r#"{{"ok":false,"error":"InvalidValue"{cause}}}"#)
+    );
+    let frame = r#""frame":{"id":7,"origin":"https://b.test:8443"}"#;
+    // "v1" again: the refusal was not journaled, so the retry runs.
+    for (id, ref_, result) in [
+        (
+            "v1",
+            "e1",
+            r#""document":"d","value":"2026-03-15""#.to_owned(),
+        ),
+        ("v3", "e1", r#""document":"d","value":null"#.to_owned()),
+        (
+            "v4",
+            "7:22.0",
+            format!(r#""document":"d","value":"2026-03-15",{frame}"#),
+        ),
+    ] {
+        send_json(&mut a, &type_date(id, ref_)).await;
+        answer(&mut worker, &format!("{{{result}}}")).await;
+        assert_eq!(
+            wire(&recv_json(&mut a).await),
+            format!(r#"{{"ok":true,"tab":7,{result}}}"#)
+        );
+    }
+    send_json(&mut a, &type_date("v2", "e1")).await;
+    answer(
+        &mut worker,
+        r#"{"document":"d","value":"x","truncated":true}"#,
+    )
+    .await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":false,"error":"BrowserRefused"}"#
     );
     broker.close().await;
 }

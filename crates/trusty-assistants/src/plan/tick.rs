@@ -31,11 +31,14 @@ use serde::Serialize;
 
 use super::PlanError;
 use super::catchup::{Decision, decide};
+use super::check_mail::{LiveMail, MailSource};
+use super::check_tick::{CheckPorts, LOOK_LIMIT, check_home, later, post_error};
 use super::store::{
     PLAN_RECORD_VERSION, Plan, PlanFold, PlanRecord, PlanState, PlanStore, RunState,
 };
 use crate::ask::{Origin, ThreadRef, ThreadStore};
 use crate::assistants::AssistantHome;
+use crate::channels::accounts::ConfigAccountBinding;
 use crate::handoff::notify::{FinishPoster, NotifyPass, TcFinishReader, notify_home};
 
 /// How long a fired, unsettled slot is taken to be in flight before a tick
@@ -81,6 +84,12 @@ pub trait Poster: Send + Sync {
     /// Test: `crate::handoff::tests::notify_tests::the_tick_posts_a_finished_handoff_after_the_plan_slots`.
     async fn notify_finished(&self, _home: &AssistantHome) -> NotifyPass {
         NotifyPass::default()
+    }
+
+    /// What plans with a check need (#12800); a poster without it runs none.
+    /// Test: `super::tests::check_tick_tests::one_turn_carries_only_the_new_items_as_data`.
+    fn checks(&self) -> Option<&dyn CheckPorts> {
+        None
     }
 }
 
@@ -134,6 +143,34 @@ impl Poster for DaemonPoster {
 
     async fn notify_finished(&self, home: &AssistantHome) -> NotifyPass {
         notify_home(home, &self.finish, self).await
+    }
+
+    fn checks(&self) -> Option<&dyn CheckPorts> {
+        Some(self)
+    }
+}
+
+// #12800: the live mailbox, account list and check turn.
+#[async_trait::async_trait]
+impl CheckPorts for DaemonPoster {
+    fn mail(&self) -> &dyn MailSource {
+        &LiveMail
+    }
+
+    fn account_ok(&self, home: &AssistantHome, account: &str) -> Result<(), String> {
+        super::check_account::usable(home, &ConfigAccountBinding::for_home(home), account)
+    }
+
+    async fn post_check(
+        &self,
+        assistant: &str,
+        text: &str,
+        thread: &ThreadRef,
+    ) -> Result<String, String> {
+        let origin = crate::ask::AskOrigin::Check;
+        crate::ask::daemon::post_to_thread(None, assistant, text, thread, origin, &self.launcher)
+            .await
+            .map_err(|e| post_error(&e))
     }
 }
 
@@ -212,16 +249,23 @@ pub fn slot_key(id: &str, slot: DateTime<Utc>) -> String {
 /// The turn text for a claim: a header naming the plan and slot, then the
 /// instruction. Stable per slot, as the repeated-key rule requires.
 fn turn_text(plan: &Plan, slot: DateTime<Utc>) -> String {
-    let local = super::rule::parse_zone(&plan.tz)
+    format!(
+        "Scheduled plan \"{}\" ({}), run for {}.\n\n{}",
+        plan.title,
+        plan.id,
+        slot_local(plan, slot),
+        plan.instruction
+    )
+}
+
+/// `slot` in `plan`'s zone, or in UTC when the zone does not parse.
+pub(super) fn slot_local(plan: &Plan, slot: DateTime<Utc>) -> String {
+    super::rule::parse_zone(&plan.tz)
         .map(|tz| {
             slot.with_timezone(&tz)
                 .to_rfc3339_opts(SecondsFormat::Secs, false)
         })
-        .unwrap_or_else(|_| slot.to_rfc3339_opts(SecondsFormat::Secs, true));
-    format!(
-        "Scheduled plan \"{}\" ({}), run for {local}.\n\n{}",
-        plan.title, plan.id, plan.instruction
-    )
+        .unwrap_or_else(|_| slot.to_rfc3339_opts(SecondsFormat::Secs, true))
 }
 
 /// Whether the daemon finished the turn of `plan`'s `slot` (#13876).
@@ -257,7 +301,8 @@ fn claims_in(
 ) -> (Vec<Claim>, Vec<PlanRecord>) {
     let mut claims = Vec::new();
     let mut records = Vec::new();
-    for plan in fold.live() {
+    // #12800: a plan with a check is `check_tick`'s; it never posts here.
+    for plan in fold.live().filter(|p| p.check.is_none()) {
         let pending = match plan.last_state {
             Some(RunState::Running) => plan.last_slot.zip(plan.last_thread.clone()),
             _ => None,
@@ -283,6 +328,7 @@ fn claims_in(
                     slot,
                     state,
                     error,
+                    check: None,
                 });
             } else if plan.fired_at.is_some_and(|at| now - at > RETRY_AFTER) {
                 // Fired long ago and never settled: post it again under its key.
@@ -298,6 +344,8 @@ fn claims_in(
                     thread: thread.clone(),
                     next_run: plan.next_run,
                     skipped: 0,
+                    batch: None,
+                    check_run: None,
                 });
                 claims.push(Claim {
                     plan: plan.clone(),
@@ -317,6 +365,7 @@ fn claims_in(
                     at: now,
                     count,
                     next_run,
+                    check_run: None,
                 });
                 continue;
             }
@@ -337,6 +386,8 @@ fn claims_in(
             thread: thread.clone(),
             next_run: next,
             skipped: skipped.saturating_add(u32::from(abandoned)),
+            batch: None,
+            check_run: None,
         });
         claims.push(Claim {
             plan: plan.clone(),
@@ -479,34 +530,81 @@ async fn settle(
                 slot: claim.slot,
                 state,
                 error,
+                check: None,
             }])
         })
         .await?;
     Ok(())
 }
 
-/// [`tick_store`] over every home; a home whose store fails is reported in
-/// [`TickReport::errors`] and the others still run. #12797: then each
-/// home's [`Poster::notify_finished`] pass, into [`TickReport::handoffs`]
-/// and [`TickReport::handoff_errors`].
-/// Test: `super::tests::run_tests::run_picks_up_a_plan_added_by_another_writer`,
-/// `crate::handoff::tests::notify_tests::the_tick_posts_a_finished_handoff_after_the_plan_slots`.
+/// One whole tick: [`tick_plans`], then [`tick_checks`], in one report.
+/// Test: `super::tests::check_tick_tests::a_hanging_mail_service_fails_the_look_and_holds_nobody_up`.
 pub async fn tick_homes(
     homes: &[AssistantHome],
     poster: &dyn Poster,
     now: DateTime<Utc>,
 ) -> TickReport {
+    let since = tokio::time::Instant::now();
+    let (mut report, readable) = tick_plans(homes, poster, now).await;
+    let checks = tick_checks(&readable, poster, later(now, since)).await;
+    report.runs.extend(checks.runs);
+    report.errors.extend(checks.errors);
+    report
+}
+
+/// [`tick_store`] over every home; a home whose store fails is reported in
+/// [`TickReport::errors`] and the others still run. #12797: then each
+/// home's [`Poster::notify_finished`] pass, into [`TickReport::handoffs`]
+/// and [`TickReport::handoff_errors`]. Also returns the homes whose store
+/// could be used, for [`tick_checks`].
+/// Test: `super::tests::run_tests::run_picks_up_a_plan_added_by_another_writer`,
+/// `crate::handoff::tests::notify_tests::the_tick_posts_a_finished_handoff_after_the_plan_slots`.
+pub(super) async fn tick_plans<'a>(
+    homes: &'a [AssistantHome],
+    poster: &dyn Poster,
+    now: DateTime<Utc>,
+) -> (TickReport, Vec<&'a AssistantHome>) {
     let mut report = TickReport::default();
+    let mut readable = Vec::new();
     for home in homes {
         let store = PlanStore::for_home(home);
         match tick_store(&store, poster, now).await {
-            Ok(runs) => report.runs.extend(runs),
+            Ok(runs) => {
+                report.runs.extend(runs);
+                readable.push(home);
+            }
             Err(e) => report.errors.push(format!("{}: {e}", home.id())),
         }
         // #12797: a finished handoff's turn, after the home's plan slots.
         let finished = poster.notify_finished(home).await;
         report.handoffs.extend(finished.posted);
         report.handoff_errors.extend(finished.errors);
+    }
+    (report, readable)
+}
+
+/// The due checks of `homes` (#12800), the homes side by side, so a slow
+/// mailbox holds up no other assistant's check. It runs after [`tick_plans`],
+/// so it holds up no ordinary plan either.
+/// Test: `super::tests::check_tick_tests::a_hanging_mail_service_fails_the_look_and_holds_nobody_up`.
+pub(super) async fn tick_checks(
+    homes: &[&AssistantHome],
+    poster: &dyn Poster,
+    now: DateTime<Utc>,
+) -> TickReport {
+    let mut report = TickReport::default();
+    if let Some(ports) = poster.checks() {
+        let mut passes = Vec::new();
+        for home in homes {
+            passes.push(check_home(home, ports, now, LOOK_LIMIT, POST_TIMEOUT));
+        }
+        let passes = futures::future::join_all(passes).await;
+        for (home, pass) in homes.iter().zip(passes) {
+            match pass {
+                Ok(runs) => report.runs.extend(runs),
+                Err(e) => report.errors.push(format!("{}: {e}", home.id())),
+            }
+        }
     }
     report
 }

@@ -3,57 +3,6 @@ import os
 import XCTest
 @testable import Trusty
 
-/// Answers nothing; the speech source in these tests is made up.
-private final class NoGateway: URLProtocol, @unchecked Sendable {
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func startLoading() { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)) }
-    override func stopLoading() {}
-}
-
-/// Accepts one made-up turn and streams the start of its reply; the test decides how the stream ends.
-private final class BrokenReplyGateway: URLProtocol, @unchecked Sendable {
-    static let firstText = "1 is first. 2 is sec"
-    /// The text received before the break.
-    static let text = OSAllocatedUnfairLock(initialState: firstText)
-    private static let stream = OSAllocatedUnfairLock<BrokenReplyGateway?>(initialState: nil)
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func stopLoading() {}
-    override func startLoading() {
-        let path = request.url!.path
-        if path.hasSuffix("/chat/turn") {
-            answer("application/json", #"{"turn_id":"t1","thread":{"id":"thread","assistant":"sample","name":"Sample","project":""}}"#)
-            client?.urlProtocolDidFinishLoading(self)
-        } else if path.contains("/chat/cancel/") {
-            answer("application/json", #"{"turn_id":"t1","state":"cancelling"}"#)
-            client?.urlProtocolDidFinishLoading(self)
-        } else if path.contains("/chat/stream/") {
-            Self.stream.withLock { $0 = self }
-            let text = Self.text.withLock { $0 }
-            answer("text/event-stream", """
-            event: progress
-            data: {"state":"reply_received"}
-
-            event: chunk
-            data: {"text":"\(text)"}
-
-
-            """)
-        } else { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)) }
-    }
-    private func answer(_ type: String, _ body: String) {
-        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": type])!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(body.utf8))
-    }
-    static func breakOff() {
-        let open = stream.withLock { value in defer { value = nil }; return value }
-        guard let open else { return }
-        open.client?.urlProtocol(open, didFailWithError: URLError(.networkConnectionLost))
-    }
-}
-
 @MainActor private final class Flag { var isSet = false }
 
 /// Keeps what it was asked to play. `playAll` stands for the time it takes to hear it.
@@ -295,6 +244,78 @@ private final class BrokenReplyGateway: URLProtocol, @unchecked Sendable {
         chat.disconnect()
     }
 
+    func testStopWhileTheFirstSentenceIsPreparedSpeaksNothing() async {
+        let source = MadeUpSource([Self.sentences[0]: [.held(frames: 100)]]), player = MadeUpPlayer()
+        let (chat, store) = makeChat(source, player, gateway: BrokenReplyGateway.self)
+        store.messages[key] = []
+        chat.voice.onUtterance?("A question")
+        await until("the first text arrives") { store.messages[key]?.last?.text == BrokenReplyGateway.firstText }
+        chat.progress(store: store, key: key) // The view calls this on each text change.
+        await until("sentence 1 is requested") { source.isHolding }
+        XCTAssertTrue(chat.speaking)
+        XCTAssertFalse(chat.playbackLive)
+        await store.stop(key)
+        source.release() // The audio arrives while the server still ends the turn.
+        await settle()
+        XCTAssertTrue(store.busy.contains(key), "the reply has not ended yet")
+        XCTAssertEqual(player.order, [])
+        BrokenReplyGateway.breakOff()
+        await until("the turn ends") { !store.busy.contains(key) }
+        await settle()
+        XCTAssertEqual(player.order, [], "neither the queued sentence nor the rest is spoken")
+        XCTAssertEqual(source.requests, [Self.sentences[0]])
+        await until("the microphone is live again") { isWaiting(chat) == false && !chat.speaking }
+
+        store.messages[key] = [Message(id: "t2", fromUser: false, text: "2 is second.", replyTurnID: "t2")]
+        chat.read("t2", store: store, key: key)
+        await until("a later turn is spoken") { player.order == [2000] }
+        await settle()
+        player.playAll()
+        await until("the later turn ends") { !chat.speaking }
+        chat.disconnect()
+    }
+
+    func testAFailedStopBeforeTheFirstAudioSilencesTheTurn() async {
+        BrokenReplyGateway.stopFails.withLock { $0 = true }
+        defer {
+            BrokenReplyGateway.stopFails.withLock { $0 = false }
+            BrokenReplyGateway.text.withLock { $0 = BrokenReplyGateway.firstText }
+        }
+        // Stop after a fragment reached the voice queue, and Stop before any text did.
+        let cases = [("1 is fir", "st. 2 is sec", true), ("1 is first. 2 is sec", "ond. 3 is th", false)]
+        for (text, rest, queued) in cases {
+            BrokenReplyGateway.text.withLock { $0 = text }
+            let source = MadeUpSource([:]), player = MadeUpPlayer()
+            let (chat, store) = makeChat(source, player, gateway: BrokenReplyGateway.self)
+            store.messages[key] = []
+            chat.voice.onUtterance?("A question")
+            await until("\(text): the first text arrives") { store.messages[key]?.last?.text == text }
+            if queued { chat.progress(store: store, key: key) } // The view calls this on each text change.
+            await store.stop(key)
+            XCTAssertFalse(store.stopping.contains(key), "\(text): the Stop request failed")
+            XCTAssertNil(chat.heldTurn, "\(text): the reply text shows")
+            BrokenReplyGateway.more(rest)
+            await until("\(text): the reply goes on") { store.messages[key]?.last?.text == text + rest }
+            chat.progress(store: store, key: key)
+            await settle()
+            XCTAssertEqual(source.requests, [], text)
+            BrokenReplyGateway.breakOff()
+            await until("\(text): the turn ends") { !store.busy.contains(key) }
+            await settle()
+            XCTAssertEqual(source.requests, [], text)
+            XCTAssertEqual(store.messages[key]?.last?.text, text + rest)
+            await until("\(text): the microphone is live again") { isWaiting(chat) == false && !chat.speaking }
+
+            store.messages[key] = [Message(id: "t2", fromUser: false, text: "2 is second.", replyTurnID: "t2")]
+            chat.read("t2", store: store, key: key)
+            await until("\(text): the next turn is spoken") { player.order == [2000] }
+            await settle()
+            player.playAll()
+            await until("\(text): the next turn ends") { !chat.speaking }
+            chat.disconnect()
+        }
+    }
+
     func testAReplyThatBreaksOffWithVoiceModeOffSpeaksNothing() async {
         let source = MadeUpSource([:]), player = MadeUpPlayer()
         let (chat, store) = await makeChatWithAFragment(source, player)
@@ -306,6 +327,58 @@ private final class BrokenReplyGateway: URLProtocol, @unchecked Sendable {
         XCTAssertEqual(source.requests, [])
         XCTAssertEqual(player.order, [])
         chat.disconnect()
+    }
+
+    func testSendDuringDictationWaitsForTheLastWords() async {
+        // It is here for the gateway, which accepts a turn. The last result arrives late, or never.
+        for (last, sent) in [("a table for two", "Book a table for two"), (nil, "Book a table")] as [(String?, String)] {
+            let (chat, store) = makeChat(MadeUpSource([:]), MadeUpPlayer(), gateway: BrokenReplyGateway.self)
+            store.messages[key] = []
+            store.drafts[key] = "Book"
+            chat.voice.simulateRecognition(["a table"], mode: .dictation)
+            let sending = Task { await chat.send(store: store, key: key) }
+            await until("Send ends the dictation") { chat.voice.awaitsLastResult }
+            XCTAssertFalse(store.busy.contains(key), "nothing is sent before the last words")
+            if let last { chat.voice.simulateLastResult(last) }
+            await until("the reply streams") { store.messages[key]?.last?.text == BrokenReplyGateway.firstText }
+            XCTAssertEqual(store.messages[key]?.first?.text, sent)
+            XCTAssertEqual(store.drafts[key], "")
+            XCTAssertEqual(chat.voice.mode, .off)
+            BrokenReplyGateway.breakOff()
+            await until("the turn ends") { !store.busy.contains(key) }
+            sending.cancel()
+            chat.disconnect()
+        }
+    }
+
+    func testADoubleTapOrAThreadChangeDuringTheSendWaitSendsOneMessageToItsOwnThread() async {
+        let other = ThreadKey(assistant: "sample", thread: "other")
+        for changesThread in [false, true] {
+            let name = changesThread ? "thread change" : "double tap"
+            let (chat, store) = makeChat(MadeUpSource([:]), MadeUpPlayer(), gateway: BrokenReplyGateway.self)
+            store.messages = [key: [], other: []]
+            store.drafts[key] = "Book"
+            chat.voice.simulateRecognition(["a table"], mode: .dictation)
+            var sending = [Task { await chat.send(store: store, key: key) }]
+            await until("\(name): Send ends the dictation") { chat.voice.awaitsLastResult }
+            if changesThread {
+                store.selection = other
+                chat.disconnect() // The view calls this on a thread change.
+            } else {
+                sending.append(Task { await chat.send(store: store, key: key) })
+                await settle()
+                chat.voice.simulateLastResult("a table")
+            }
+            await until("\(name): the reply streams") { store.messages[key]?.last?.text == BrokenReplyGateway.firstText }
+            BrokenReplyGateway.breakOff()
+            await until("\(name): the turn ends") { !store.busy.contains(key) }
+            sending.forEach { $0.cancel() }
+            for task in sending { await task.value }
+            XCTAssertEqual(store.messages[key]?.filter(\.fromUser).map(\.text), ["Book a table"], name)
+            XCTAssertEqual(store.messages[other]?.count, 0, name)
+            XCTAssertEqual(store.drafts.filter { !$0.value.isEmpty }, [:], name)
+            chat.disconnect()
+        }
     }
 
     func testTheNextSentenceIsRequestedWhileEarlierAudioStillPlays() async throws {

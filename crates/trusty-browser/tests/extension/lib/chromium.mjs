@@ -117,6 +117,21 @@ export const OPEN = `async url => {
   return {tab:tab.id, visibility:seen.result[0], text:seen.result[1]};
 }`;
 
+// #12440: a background tab's page_read refuses NotPainted, reason timed_out, when its forced frame outlasts the
+//   2 s bound, as on a slow CI host. `paintedRead` runs `script` with `arg` and reads again only while the reply
+//   is that refusal, at most PAINT_READS times. It returns the last result and every reply, so a caller asserts
+//   on the last one and prints them all; any other reply, a refusal included, ends the loop at once.
+export const PAINT_READS = 10;
+export async function paintedRead(run, script, arg) {
+  const replies = [];
+  let seen;
+  do {
+    seen = await run(script, arg);
+    replies.push(seen.reply);
+  } while (replies.length < PAINT_READS && seen.reply.error === "NotPainted" && seen.reply.reason === "timed_out");
+  return {seen, replies, all:JSON.stringify(replies)};
+}
+
 export async function withChromium(t, fixture, body, {prelude = "", hosts = ["http://127.0.0.1/*"]} = {}) {
   const binary = chromium();
   assert.ok(binary, "no Chromium: run `python -m playwright install chromium` or set TRUSTY_CHROMIUM");
@@ -141,8 +156,8 @@ export async function withChromium(t, fixture, body, {prelude = "", hosts = ["ht
   // node:test does not stop a timed-out test's body; killing the browser fails every pending CDP command,
   // so the body reaches its finally and the process exits instead of hanging on a command never answered.
   // #14102: a browser that hangs does not answer SIGTERM either, so SIGKILL follows.
-  const stop = () => { proc.kill(); setTimeout(() => proc.kill("SIGKILL"), 5000).unref(); };
-  t.signal.addEventListener("abort", stop, {once:true});
+  t.signal.addEventListener("abort", () => setTimeout(() => proc.kill("SIGKILL"), 5000).unref(), {once:true});
+  t.signal.addEventListener("abort", () => proc.kill(), {once:true});
   try {
     const send = pipe(proc);
     const sessionId = await attachWorker(send);
@@ -195,10 +210,9 @@ export async function withChromium(t, fixture, body, {prelude = "", hosts = ["ht
     return await body({run, openPage, restartWorker, url:`http://127.0.0.1:${server.address().port}/`});
   } finally {
     if (proc.pid && proc.exitCode === null && proc.signalCode === null) {
-      await new Promise(done => { proc.once("exit", done); stop(); });
+      await new Promise(done => { proc.once("exit", done); proc.kill(); });
     }
     server.close();
-    // The helpers of a killed browser may still write for a moment.
-    rmSync(work, {recursive:true, force:true, maxRetries:10, retryDelay:100});
+    rmSync(work, {recursive:true, force:true});
   }
 }

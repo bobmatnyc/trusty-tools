@@ -90,12 +90,15 @@ pub const HOST_CONVERTER_NAME: &str = "xberg-1.3.10+w1+t2";
 pub const HOST_CONVERTER_NAME: &str = "xberg-1.4.0+w1+t2";
 
 /// #13950: the host's name for Markdown output ([`OutputKind::Markdown`]),
-/// so Markdown never shares a cache key with plain text.
+/// so Markdown never shares a cache key with plain text. `md<n>` is the version
+/// of the Markdown output alone: a change to it takes a new number here and
+/// leaves [`CONVERTER_NAME`], and so cached plain text, as it was.
+/// #14355: `md2`, HTML keeps the page's content.
 #[cfg(not(feature = "xberg14"))]
-pub const HOST_MARKDOWN_CONVERTER_NAME: &str = "xberg-1.3.10+w1+t2+md1";
+pub const HOST_MARKDOWN_CONVERTER_NAME: &str = "xberg-1.3.10+w1+t2+md2";
 /// The host's Markdown converter name; see the other build's doc above.
 #[cfg(feature = "xberg14")]
-pub const HOST_MARKDOWN_CONVERTER_NAME: &str = "xberg-1.4.0+w1+t2+md1";
+pub const HOST_MARKDOWN_CONVERTER_NAME: &str = "xberg-1.4.0+w1+t2+md2";
 
 /// Names the build a worker's converter name comes from, for the refusal
 /// message: `Xberg 1.3.10 build`, `Xberg 1.4 build`, or `unknown build`.

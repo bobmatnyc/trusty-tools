@@ -9,9 +9,21 @@
 
 The paired device can reconnect over cellular or Wi-Fi while the Mac is awake, online and signed in with the chat service running. Revoke an individual device from **Paired devices**. Pair again after replacing a device or if its biometric key becomes unavailable.
 
+### Photos and files
+
+A chosen, pasted or dropped image is made smaller on the device, saved as a JPEG or PNG, and sent without its location, time and camera data. HEIC is converted. The original file is not changed. The message box shows progress and Send waits; only the X, or deleting the conversation, cancels an item. Otherwise it finishes in its own conversation, also after a lock or in another conversation. If iOS ends the app in the background, unsent text and files are lost. An image that cannot be read, is over 50 MB or is over 64 megapixels is not attached, and a message says why. Of an animation only the first picture is sent, and the message box says so. Other files are sent as they are, up to 5 MB.
+
+A file needs no name. The message box and the sent message show a preview or the kind of file, never its name; VoiceOver reads the name, or the kind, such as “Image attachment”.
+
+### Questions from an assistant
+
+A question in a reply shows as a form in that reply: fill it in and tap **Send answer**, or tap **Dismiss** to close it for good. It works as on the Mac and the web page. The answer goes to the assistant as your next message. A dismissal sends no message. If another device was first, a message says so. An answer never approves a write action. A question that cannot be read shows one line that says so.
+
 ### Voice in the chat composer
 
-Tap the microphone to dictate one message. Pause when finished or tap the microphone again to send. While you speak, the words appear in the composer after any typed draft. The completed text appears in the conversation, and an existing typed draft stays in the composer.
+Tap the message box to open a larger editor in the centre of the screen. Tap the close button or outside it to return; the text and files stay.
+
+Tap the microphone to dictate. The words appear in the message box after any typed text. Pause, or tap the microphone again, to finish. Nothing is sent until you tap Send; only the voice conversation sends by itself.
 
 Tap the waveform button to enable two-way voice while Trusty is open. Say “Hey Trusty” or tap the microphone to start a conversation. Replies appear in the transcript and play in Marin’s voice. Tap the stop square to interrupt playback. The pause control mutes listening, the active microphone returns to wake-word standby, and the waveform button turns voice conversation off. Hands-free mode uses on-device English speech recognition.
 
@@ -36,6 +48,47 @@ A paired device can read three settings in its signed session. It cannot change 
 | `GET /api/console/assistants/{id}/sign-ins` | `instance`, `accounts` (`provider`, `identity`, `state`, `cause`) |
 
 These paths are exact, and every other method and configuration path is refused. A request must use the gateway's own address and carry no `Origin`. A failed read answers `{"error", "kind"}` with fixed text: 503 `unavailable`, or 404 `not_found` when the setting does not exist. The rules are in `NativeSession/phone_reads.py`.
+
+#### Knowledge trees
+
+A paired device can browse, search and open the entries of an assistant's knowledge tree when its switch is on. The switch is separate for each device and off at first. It is turned on at the Mac; the id comes from `mobile_gateway.py devices`:
+
+```sh
+/opt/homebrew/bin/python3 NativeSession/mobile_gateway.py okg <device id> on
+```
+
+`off` closes the trees again, also for a read that is running. A device that is approved anew starts with the switch off.
+
+Each read is `POST /api/console/assistants/{id}/okg/<read>` with a JSON object of at most 8 KiB. All take `limit` (1 to 200) and `cursor`, the `next_cursor` of the answer before.
+
+| `<read>` | Own fields | `items` |
+| --- | --- | --- |
+| `types` | | `type`, `count` |
+| `list` | `type`, optional | entries |
+| `suggest` | `query` | entries |
+| `search` | `query` | entries with `passage` (`field`, `before`, `hit`, `after`) or `null` |
+| `neighbours` | `id` | `label`, `direction`, `state`, `link`, `entry` or `null`, `candidates`, `candidates_total` |
+| `show` | `id` | see below |
+
+Every answer has `version`, `command`, `instance` and `skipped` (`total`, `reasons`). All but `show` have `total`, `limit`, `next_cursor` and `items`; `neighbours` adds `entry`. An entry has `id`, `title`, `type`, `sources` (`source_id`, `kind`, `timestamp`, `trust`) and `sources_total`. `show` has `entry`, `properties` (`name`, `value`, `cut`), `properties_total`, `body` (`text`, `from`, `end`, `total`, `cut`), `links` (`total`, `limit`, `next_cursor`, `items` as in `neighbours`) and `next_cursor` for the next piece of the text. These properties are left out because they name the place or id of a source, also when the owner wrote them: `sources`, `resource`, `source_item_id`, `source_path`, `drive_file_id`, `url`, `thread_id`, `source_revision` and `source_fields`. They can still be part of an entry's `id`, title, links or text: the `id` of an imported file is its path inside the imported folder, and the `id` of an imported mail or Google document contains its thread, message or file id. The properties `from`, `to` and `cc` of a mail entry go to the phone, with the names and mail addresses in them. Because of what is left out, `sources_total` and `properties_total` can be higher than what is shown.
+
+A refusal is `{"error", "kind"}` with fixed text:
+
+| Status | `kind` | What the app does |
+| --- | --- | --- |
+| 403 | `okg_off` | say that the switch is turned on at the Mac |
+| 400 | `invalid_input` | correct the request |
+| 404 | `not_found` | no such entry |
+| 409 | `ambiguous`, `changed` | send an id; start at the first page |
+| 409 | `superseded` | send the newest typeahead again after a short pause |
+| 429 | `busy` | try again |
+| 500 | `unreadable` | the tree or the entry is damaged |
+| 503 | `outdated`, `unavailable` | update the Mac; try later |
+| 401 | `session` | sign in again |
+
+The checks before the switch (address, session, signature, size) answer with a status and no `kind`, as for the settings. An assistant with a dot in its name has no such route, so the app does not offer it. The rules are in `NativeSession/okg_reads.py` and `NativeSession/okg_switch.py`.
+
+#### Access log
 
 It writes one redacted line per request to `~/Library/Logs/Trusty Mobile Gateway/access.jsonl`. Client addresses are shortened to their /24 (IPv4) or /48 (IPv6) network. `NativeSession/mobile_gateway.py log --since 24h` prints the entries as a table.
 

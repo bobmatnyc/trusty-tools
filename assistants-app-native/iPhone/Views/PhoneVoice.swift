@@ -1,71 +1,8 @@
-import Accelerate
 import AVFAudio
 import Foundation
 import Observation
-import os
 import Speech
 import UIKit
-
-/// The render callback never sends PCM buffers or recognition hypotheses to SwiftUI.
-private final class PhoneVoiceInput: @unchecked Sendable {
-    struct Reading { var level: Double = 0; var voiced: ContinuousClock.Instant? }
-    private struct State {
-        var request: SFSpeechAudioBufferRecognitionRequest?
-        var reading = Reading()
-        var gate = PhoneInterruptionGate()
-        var recent: [AVAudioPCMBuffer] = []
-    }
-    private let state = OSAllocatedUnfairLock(uncheckedState: State())
-
-    func receive(_ buffer: AVAudioPCMBuffer) {
-        guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
-        var rms: Float = 0
-        vDSP_rmsqv(samples, vDSP_Stride(buffer.stride), &rms, vDSP_Length(buffer.frameLength))
-        state.withLockUnchecked { entry in
-            if entry.gate.retainForRecognition(rms: rms, seconds: Double(buffer.frameLength) / buffer.format.sampleRate) {
-                if let copy = buffer.copy() as? AVAudioPCMBuffer {
-                    entry.recent.append(copy)
-                    if entry.recent.count > 18 { entry.recent.removeFirst() }
-                }
-            }
-            guard let request = entry.request else { return }
-            request.append(buffer)
-            let value = min(1, max(0, (20 * log10(max(0.00001, Double(rms))) + 58) / 42))
-            entry.reading.level += (value - entry.reading.level) * (value > entry.reading.level ? 0.5 : 0.18)
-            if rms > 0.008 { entry.reading.voiced = .now }
-        }
-    }
-
-    func activate(_ request: SFSpeechAudioBufferRecognitionRequest) {
-        state.withLockUnchecked {
-            for buffer in $0.recent { request.append(buffer) }
-            $0.recent.removeAll(keepingCapacity: true)
-            $0.gate.monitor(false)
-            $0.request = request
-            $0.reading = Reading()
-        }
-    }
-
-    func finish() {
-        state.withLockUnchecked { $0.request?.endAudio(); $0.request = nil }
-    }
-
-    func monitor(_ enabled: Bool) {
-        state.withLockUnchecked {
-            $0.recent.removeAll(keepingCapacity: true)
-            $0.gate.monitor(enabled)
-        }
-    }
-
-    func didPause(tail: Double) {
-        state.withLockUnchecked {
-            $0.recent.removeAll(keepingCapacity: true)
-            $0.gate.didPause(tail: tail)
-        }
-    }
-    var confirmed: Bool { state.withLockUnchecked { $0.gate.confirmed } }
-    var reading: Reading { state.withLockUnchecked { $0.reading } }
-}
 
 @MainActor @Observable
 final class PhoneVoice {
@@ -79,7 +16,10 @@ final class PhoneVoice {
     private(set) var lastUtteranceEnd: ContinuousClock.Instant?
     /// #13703: live dictated words for the composer; empty outside dictation.
     private(set) var partial = ""
+    /// A finished turn of the voice conversation; the only words that may send by themselves.
     @ObservationIgnored var onUtterance: ((String) -> Void)?
+    /// #13703: words that wait for Send: every dictation, and a conversation turn cut short.
+    @ObservationIgnored var onKeep: ((String) -> Void)?
     @ObservationIgnored var onSpeechEnding: (() -> Void)?
     @ObservationIgnored private var preparedAt: ContinuousClock.Instant?
     @ObservationIgnored var onPlaybackPause: ((Bool) -> Void)?
@@ -116,6 +56,17 @@ final class PhoneVoice {
     func finishDictation() {
         guard mode == .dictation else { return }
         if listening { finishInput() } else { stop() }
+    }
+
+    /// Ends dictation and returns once its last words are kept (#14218). `poll` ends it 350 ms after the
+    /// microphone closes; the limit here holds when no poll runs.
+    func endDictation() async {
+        finishDictation()
+        let limit = ContinuousClock.now + .milliseconds(500)
+        while mode == .dictation, ContinuousClock.now < limit {
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
+        }
+        if mode == .dictation { stop() }
     }
 
     func toggleDialogue() {
@@ -155,6 +106,7 @@ final class PhoneVoice {
         waiting = value
         guard engine.isRunning, !playback, !requesting else { return }
         if value {
+            keepWords()
             stopRecognition()
         } else if guardTask == nil {
             listen()
@@ -427,17 +379,19 @@ final class PhoneVoice {
     private func finishTurn() {
         let words = turn.words
         lastUtteranceEnd = input.reading.voiced
-        let continuous = mode == .awake || mode == .standby
+        guard mode == .awake || mode == .standby else { stop(); return }
         stopRecognition()
-        if continuous {
-            if !words.isEmpty {
-                waiting = true
-                onUtterance?(words)
-            } else { listen() }
-        } else {
-            stop()
-            if !words.isEmpty { onUtterance?(words) }
-        }
+        if !words.isEmpty {
+            waiting = true
+            onUtterance?(words)
+        } else { listen() }
+    }
+
+    private func keepWords() {
+        let words = turn.words
+        turn = PhoneVoiceTurn()
+        partial = ""
+        if !words.isEmpty { onKeep?(words) }
     }
 
     /// The voice processor monitors speech activity while its microphone output is muted.
@@ -499,6 +453,7 @@ final class PhoneVoice {
     }
 
     func stop() {
+        keepWords()
         let oldID = captureID
         captureID = UUID()
         startTask?.cancel()
@@ -535,5 +490,12 @@ extension PhoneVoice {
     }
 
     func simulateTurnEnd() { finishTurn() }
+
+    /// True after dictation was ended and before its last result arrived.
+    var awaitsLastResult: Bool { finishingAt != nil }
+
+    func simulateLastResult(_ text: String) { received(id: recognitionID, text: text, final: true, problem: nil) }
+
+    func simulateFailure() { fail("Voice paused for an audio interruption.") }
 }
 #endif

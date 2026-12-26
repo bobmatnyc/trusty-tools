@@ -1,0 +1,2 @@
+Added
+- `ta okg show <instance> <id>` prints one whole entry: its properties, text, sources and relations; a long text comes in pieces with a cursor. With `--json` every refused `ta okg` read names its kind (`not_found`, `ambiguous`, `changed`, `invalid_input` or `unreadable`), lists of sources and link candidates hold at most 10 and carry their total, and no reply is over 1 MiB ([#14392](https://github.com/bobmatnyc/trusty-tools/issues/14392))
