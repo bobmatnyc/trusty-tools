@@ -272,6 +272,8 @@ impl AskEngine {
                 let answer = step_timing::sync("writing_flow", || {
                     writing_flow::settled(&answer, &text, &turn.calls, &self.home, &session)
                 });
+                // #13309: after every guard, so no answer gets two corrections.
+                let answer = self.source_noted(answer, &text, &turn);
                 // See #12453: an unread pending action fails the turn.
                 let saved = save_markdown::saved_names(&turn.calls);
                 let pending = self.with_pending_action(answer, pending_turn, &turn.calls);
@@ -344,6 +346,8 @@ impl AskEngine {
         let answer = step_timing::sync("writing_flow", || {
             writing_flow::settled(&answer, question, &turn.calls, &self.home, &session)
         });
+        // #13309: after every guard, so no answer gets two corrections.
+        let answer = self.source_noted(answer, question, turn);
         let pending = self.with_pending_action(answer, pending_turn, &turn.calls);
         let answer = step_timing::timed("pending_action", pending).await?;
         Ok((answer, slack))

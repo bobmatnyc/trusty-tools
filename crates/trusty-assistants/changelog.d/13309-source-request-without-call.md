@@ -1,0 +1,3 @@
+Fixed
+
+- An ask that requests an act on Drive, a document, mail, the calendar or Slack ("Open the newest file in my Google Drive. Answer yes or no.") and gets an answer with no call to that source now ends with "No Drive lookup ran in this turn.", with the name of the source. After a call that ran and failed the line is "No Drive lookup succeeded in this turn." The answer's own text is kept, and the stored turn holds the line, so a later ask never replays a bare "yes". A request without such an act, a question about ability ("Can you open Drive files?") and a turn with a successful call to that source are unchanged ([#13309](https://github.com/bobmatnyc/trusty-tools/issues/13309)).

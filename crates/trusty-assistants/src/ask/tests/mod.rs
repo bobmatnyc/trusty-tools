@@ -136,6 +136,8 @@ mod tools_tests;
 // #13309: a failed or Slack-qualified plain-ask turn stays out of the turn log.
 mod turn_left_out_tests;
 mod turn_log_tests;
+// #13309: a source request no call served gets one line.
+mod source_calls_tests;
 // #13309: the 2026-12-21 false-match and restated-count cases.
 mod unbacked_claim_cases_tests;
 // #12453: the read-only web search, HTTP stubbed on loopback.
