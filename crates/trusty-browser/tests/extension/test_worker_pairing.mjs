@@ -9,11 +9,12 @@ import vm from "node:vm";
 
 const dir = new URL("../../extension/", import.meta.url);
 const names = ["worker.js", "pages.js", "pages_read.js", "codes.js", "emulation.js", "pages_frames.js", "panel_link.js",
-  "timing.js", "netcapture.js", "pages_text.js"]; // #13486, #13580, #14053
+  "timing.js", "netcapture.js", "pages_text.js", "header_masks.js", "headers.js"]; // #13486, #13580, #14053, #14102
 const [source, ...rest] = await Promise.all(names.map(f => readFile(new URL(f, dir), "utf8")));
 const scripts = {"pages.js":rest[0], "pages_read.js":rest[1], "codes.js":rest[2], "emulation.js":rest[3],
   "pages_frames.js":rest[4], "panel_link.js":rest[5], "timing.js":rest[6], "netcapture.js":rest[7], // #13300, #13486, #13580
-  "pages_text.js":rest[8], "indicator.js":""};
+  "pages_text.js":rest[8], "header_masks.js":rest[9], "headers.js":rest[10], // #14102
+  "indicator.js":""};
 const id = "jabfhcolknbbdajilgpficniedhcfahc";
 const email = "qa@example.org", secret = "a".repeat(64);
 const PAIRED = {pairing:{profile:"5f0c6b1e-2d4a-4c8e-9b7a-1e2f3a4b5c6d", email, key:secret}};

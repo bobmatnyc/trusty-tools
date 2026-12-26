@@ -8,6 +8,10 @@
 //! every frame it sends. No broker, vault or keychain is involved.
 
 mod common;
+#[path = "parity_mcp/headers.rs"]
+mod headers;
+#[path = "common/secrets.rs"]
+mod secrets;
 
 use std::collections::VecDeque;
 use std::fs;
@@ -67,6 +71,15 @@ impl FakeBroker {
         (std::mem::take(&mut s.frames), s.replies.len())
     }
 
+    /// The request frames since the last call.
+    fn take_frames(&self) -> Vec<String> {
+        self.take()
+            .0
+            .into_iter()
+            .map(|(request, _)| request)
+            .collect()
+    }
+
     /// New connections fail from now on, as after Python's `stop()`.
     fn stop(&self) {
         fs::remove_file(&self.path).expect("unlink agent.sock");
@@ -108,8 +121,13 @@ struct Mcp {
 
 impl Mcp {
     fn spawn(args: &[&str]) -> Mcp {
-        let mut child = Command::new(EXE)
-            .args(args)
+        let mut command = Command::new(EXE);
+        command.args(args);
+        Mcp::start(command)
+    }
+
+    fn start(mut command: Command) -> Mcp {
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

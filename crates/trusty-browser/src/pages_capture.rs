@@ -34,6 +34,7 @@ use crate::grants::Grant;
 use crate::leases::JOURNAL_LIMIT;
 use crate::pages::{self, Stop};
 use crate::pages_ops::{Ran, Session, claim_for, hosted, leased, ok_tab, peer_of, renew, send};
+use crate::pages_orphans::Held;
 use crate::pyjson::Json;
 use crate::refusal::{Refusal, request_string};
 
@@ -312,36 +313,40 @@ fn lease_opened(
     Ok((reply, tab, origin))
 }
 
-/// May `owner` close `tab`? The lease token to drop on success, if it holds one.
+/// May `session` close `tab`? The lease token to drop on success, or, for a tab
+/// with no live lease, a claim that keeps other sessions off it until the close ends.
 ///
 /// Why: a tab belongs to the session that opened it, not to whoever leases it
 /// right now; an idle lease expires after a minute, and its opener must still
 /// be able to close it (#12716). What: a live lease of another session refuses
-/// `TabNotLeased`; a tab `opened` by `owner` is closable with or without its own
-/// lease; a tab it did not open refuses `TabNotOpened` when `owner` leases it
+/// `TabNotLeased`; a tab `opened` by `session` is closable with or without its own
+/// lease; a tab it did not open refuses `TabNotOpened` when `session` leases it
 /// (a user tab taken with `browser_select`), else `TabNotLeased`.
 /// Test: `close_tab_closes_an_opened_tab_after_its_lease_expired`,
 /// `close_tab_refuses_a_foreign_tab_with_a_live_or_expired_lease`,
 /// `close_tab_refuses_a_tab_this_session_does_not_lease`,
 /// `close_tab_refuses_a_selected_user_tab_and_closes_an_opened_one` in `tests/parity_pages.rs`.
-fn may_close(
-    core: &Core,
-    owner: &str,
+fn may_close<'a>(
+    core: &'a Core,
+    session: &Session,
     opened: bool,
     generation: &str,
     tab: i64,
-) -> Result<Option<String>, Refusal> {
+) -> Result<(Option<String>, Option<Held<'a>>), Refusal> {
     let now = core.lease_clock.now();
     let mut inner = core.lock();
     let refused = |code| Err(Refusal::new(code).with("tab", tab));
     match inner.active(generation, tab, now) {
         // #11208: another session's live lease is never closed under it.
-        Some(c) if c.owner != owner => refused("TabNotLeased"),
-        Some(c) if opened => Ok(Some(c.token.clone())),
+        Some(c) if c.owner != session.owner => refused("TabNotLeased"),
+        Some(c) if opened => Ok((Some(c.token.clone()), None)),
         // #11208: a leased tab this session did not open (a user tab) never closes.
         Some(_) => refused("TabNotOpened"),
         // #12716: ownership is by opener; an expired lease does not strand the tab.
-        None if opened => Ok(None),
+        None if opened => {
+            let held = Held::new(core, &mut inner, session, (generation, tab), now);
+            Ok((None, Some(held)))
+        }
         None => refused("TabNotLeased"),
     }
 }
@@ -361,12 +366,14 @@ async fn close_tab(
     // #13361: matched by opener key, so a worker restart keeps the link.
     let mine = (opener_key(&peer), tab);
     let opened = session.opened.contains(&mine);
-    let token = may_close(core, &session.owner, opened, &peer.generation, tab)?;
+    let (token, _held) = may_close(core, session, opened, &peer.generation, tab)?;
     if session.journal.len() >= JOURNAL_LIMIT {
         return Err(Refusal::new("SessionFull").into());
     }
+    // #14102: a session that leased the tab meanwhile may have left headers there.
+    crate::headers_op::take_over(core, session, &peer.generation, tab).await?;
     // #12716: `send` keys a claim only to mark it busy or drop it on failure; with no
-    // lease of ours there is nothing to key, and a claim taken mid-flight is not ours.
+    // lease of ours there is nothing to key, and `_held` ends by itself.
     let key = token.as_ref().map(|_| (peer.generation.clone(), tab));
     let args = vec![("tab", Json::Int(tab))];
     let raw = match send(core, grant, key, &peer, "page_close_tab", args).await {

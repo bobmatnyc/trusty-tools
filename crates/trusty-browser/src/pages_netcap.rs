@@ -360,6 +360,8 @@ pub(crate) async fn run(
             Some(Json::Int(n)) => usize::try_from(*n).unwrap_or(0),
             _ => MAX_BODY_BYTES as usize,
         },
+        // #14102: taken before the worker starts, and told of every later set.
+        masks: core.headers.watch(),
     };
     let mut capture = Capture::create(&path, limits)?;
     let raw = send(

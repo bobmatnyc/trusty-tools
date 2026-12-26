@@ -305,6 +305,10 @@ impl Core {
             "grant_end",
             &with(grant.fields(), vec![("outcome", Some(reason.into()))]),
         );
+        // #14102: after the grant left `inner.grants`, so no set can begin under it.
+        if self.headers.end_grant(ident) {
+            self.settle_headers();
+        }
         if let Some(me) = self.this.upgrade() {
             me.notify(inner, &grant, reason);
         }

@@ -15,6 +15,7 @@
 //! `name_value_pairs_and_nested_json_strings_are_masked`,
 //! `non_json_bodies_are_skipped_by_the_broker_pass_alone` in `src/pages_netcap_tests.rs`.
 
+use crate::pages_netcap_masks::CaptureMasks;
 pub use crate::pages_netcap_names::header_denied;
 use crate::pages_netcap_names::{Class, class, plain};
 use crate::pages_netcap_scan::{json_mime, strip_xssi};
@@ -22,6 +23,7 @@ pub use crate::pages_netcap_scan::{redact_url, scrub_text};
 use crate::pyjson::Json;
 use crate::refusal::Refusal;
 use std::borrow::Cow;
+use std::sync::Arc;
 use trusty_common::catchup::secret_scrub::scrub_secret_like;
 
 /// What a redacted value is replaced with.
@@ -51,9 +53,9 @@ const MAX_DEPTH: usize = 100;
 /// Raw body text longer than this is dropped as `too_large` before any scan (R2): twice the largest body.
 pub const SCAN_CAP: usize = 2 * crate::pages_netcap::MAX_BODY_BYTES as usize;
 /// How many JSON-in-a-string layers are parsed and masked (R4).
-const STRING_DEPTH: usize = 3;
+pub(crate) const STRING_DEPTH: usize = 3;
 /// Field names that name a pair object's secret, and the fields holding its value (R4, case-insensitive).
-const NAME_FIELDS: [&str; 9] = [
+pub(crate) const NAME_FIELDS: [&str; 9] = [
     "name", "key", "id", "field", "param", "setting", "label", "header", "k",
 ];
 const VALUE_FIELDS: [&str; 6] = ["value", "val", "v", "data", "text", "content"];
@@ -81,6 +83,8 @@ pub struct Limits {
     pub url_filter: Option<String>,
     /// `max_body_bytes`.
     pub max_body: usize,
+    /// #14102: the `page_headers` names and values this capture hides.
+    pub masks: Arc<CaptureMasks>,
 }
 
 /// Origin plus path of `url`, the part `url_filter` is matched against.
@@ -103,7 +107,7 @@ fn secret_json(name: &str, value: &Json) -> bool {
     }
 }
 
-fn lower_in(name: &str, set: &[&str]) -> bool {
+pub(crate) fn lower_in(name: &str, set: &[&str]) -> bool {
     set.iter().any(|f| name.eq_ignore_ascii_case(f))
 }
 
@@ -392,7 +396,10 @@ fn body(
 /// through [`redact_headers`], both bodies through [`redact_body`],
 /// `body_skipped`, `body_truncated`, `encoded_bytes`,
 /// `started_ms`, `duration_ms` and `failed`. A wrong type is `BrowserRefused`.
-/// Test: `the_broker_pass_alone_strips_a_canary_from_every_place`,
+/// #14102: [`CaptureMasks::entry`] hides the active request headers
+/// before the rules here; it is the second check, after the extension's own.
+/// Test: `an_active_header_is_masked_in_every_place`,
+/// `the_broker_pass_alone_strips_a_canary_from_every_place`,
 /// `the_broker_drops_what_the_request_did_not_ask_for`, `a_redaction_error_leaves_no_file`.
 pub fn entry(
     raw: &Json,
@@ -413,6 +420,11 @@ pub fn entry(
     {
         return Ok(None);
     }
+    // #14102: before every other broker rule, so none here cuts a value and keeps its tail.
+    // The extension's rules ran earlier, so it must mask the values first (see `CaptureMasks`).
+    let masked = limits.masks.entry(raw, counts);
+    let raw = masked.as_ref().unwrap_or(raw);
+    let url = raw.get("url").and_then(Json::as_str).ok_or_else(refused)?;
     let target = raw.get("target").and_then(Json::as_str);
     let target = target.filter(|t| TARGETS.contains(t)).ok_or_else(refused)?;
     let method = short(raw.get("method"), 16, |b| {

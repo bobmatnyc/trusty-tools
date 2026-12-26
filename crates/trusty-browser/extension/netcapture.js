@@ -16,8 +16,11 @@
 //   enabled, detaches the child sessions and ends the turn on every exit path. `fetch` hands the buffer over in
 //   batches, and an entry over one batch in `part` slices; the broker redacts each entry again before it writes.
 //   Top-level code touches no `chrome` API.
-// Test: tests/js/netcapture.test.mjs.
+//   #14102: the exact values of active extra request headers are masked first (header_masks.js), since a rule
+//   here can cut a value and nobody recognises the rest.
+// Test: tests/js/netcapture.test.mjs; #14102: tests/extension/test_header_masks.mjs.
 globalThis.TrustyNetCapture = (() => {
+  const {watch, none} = globalThis.TrustyHeaderMasks;
   const MASK = "[REDACTED]";
   // #13580 R5: a kept body is at most 2 MiB; raw text over SCAN_CAP is dropped unscanned (R2).
   const MAX_WINDOW = 60000, MAX_BODY = 2 * 1024 * 1024, MAX_ENTRIES = 2000, MAX_FILTER = 512;
@@ -135,12 +138,12 @@ globalThis.TrustyNetCapture = (() => {
     .replace(SCHEME, (_, scheme) => `${scheme} ${MASK}`)
     .replace(KEYED, (all, key, sep, value, at, whole) =>
       (whole.startsWith(MASK, at + key.length + sep.length) || !masksText(key, value) ? all : `${key}${sep}${MASK}`));
-  function maskHeaders(headers) {
+  function maskHeaders(headers, masks = none) {
     if (!headers || typeof headers !== "object") return null;
     const out = {};
     for (const [name, value] of Object.entries(headers)) {
-      const text = String(value);
-      out[name] = headerDenied(name) ? MASK : URL_HEADERS.includes(name.toLowerCase()) ? maskUrl(text) : scrubText(text);
+      const text = masks.text(value); // #14102: before every other rule.
+      out[masks.text(name)] = headerDenied(name) ? MASK : URL_HEADERS.includes(name.toLowerCase()) ? maskUrl(text) : scrubText(text);
     }
     return out;
   }
@@ -187,9 +190,11 @@ globalThis.TrustyNetCapture = (() => {
     return extra === undefined && tok(kind) && tok(sub) &&
       ((kind === "application" && sub === "json") || (sub.length > 5 && sub.endsWith("+json")));
   }
+  // #14102: `masks` hides the active header values first, in the parsed body. A value found only in the raw text
+  //   (a repeated key, which parsing drops) makes the parsed body replace the text.
   // {body} redacted, or {skipped}: "not_json" (R1), "too_large" (R2 unscanned, or R5 after masking, never cut) or
   //   "unparsed" (#13580 S10: a JSON body that does not parse within MAX_DEPTH). Unmasked, the text is kept as sent.
-  function maskBody(text, mime, max = MAX_BODY) {
+  function maskBody(text, mime, max = MAX_BODY, masks = none) {
     if (!jsonMime(mime)) return {skipped:"not_json"};
     text = String(text);
     if (bytes(text) > SCAN_CAP) return {skipped:"too_large"};
@@ -198,7 +203,12 @@ globalThis.TrustyNetCapture = (() => {
     let parsed;
     try { parsed = JSON.parse(inner); } catch { return {skipped:"unparsed"}; }
     if (tooDeep(parsed, 1)) return {skipped:"unparsed"};
-    const st = {hits:0}, masked = maskJson(parsed, STRING_DEPTH, st);
+    const st = {hits:0};
+    if (!masks.empty()) {
+      parsed = masks.json(parsed, STRING_DEPTH, tooDeep, st);
+      if (st.hits === 0 && masks.text(inner) !== inner) st.hits += 1;
+    }
+    const masked = maskJson(parsed, STRING_DEPTH, st);
     const out = st.hits === 0 ? inner : JSON.stringify(masked);
     return bytes(out) > max ? {skipped:"too_large"} : {body:out};
   }
@@ -223,10 +233,12 @@ globalThis.TrustyNetCapture = (() => {
   }
 
   // One entry as the contract shapes it, from what the events recorded.
-  function shaped(e) {
-    return {target:e.target, method:e.method, url:maskUrl(e.url), resource_type:e.resource_type ?? null,
-      status:e.status ?? null, status_text:e.status_text ?? null, mime_type:e.mime_type ?? null,
-      request_headers:maskHeaders(e.request_headers), response_headers:maskHeaders(e.response_headers),
+  // #14102: `masks` runs before maskUrl and maskHeaders, on every text the page or its server controls.
+  function shaped(e, masks) {
+    const hide = v => typeof v === "string" ? masks.text(v) : null;
+    return {target:e.target, method:e.method, url:maskUrl(masks.text(e.url)), resource_type:e.resource_type ?? null,
+      status:e.status ?? null, status_text:hide(e.status_text), mime_type:hide(e.mime_type),
+      request_headers:maskHeaders(e.request_headers, masks), response_headers:maskHeaders(e.response_headers, masks),
       request_body:e.request_body ?? null, response_body:e.response_body ?? null, body_skipped:e.body_skipped ?? null,
       body_truncated:Boolean(e.body_truncated), encoded_bytes:Number.isInteger(e.encoded_bytes) ? e.encoded_bytes : null,
       started_ms:Math.max(0, Math.round((e.started ?? 0) * 10) / 10),
@@ -269,6 +281,7 @@ globalThis.TrustyNetCapture = (() => {
     at("claim");
     const turn = await deps.claim(req.tab);
     const run = {grant:req.grant, tab:req.tab, stopped:false, lost:false};
+    const masks = watch(); // #14102: this capture's header values, kept until it ends.
     const tabId = req.tab, sessions = new Map(), byKey = new Map(), early = new Map(), entries = [], pending = [];
     const state = {dropped:0, budget:0, base:null, last:Date.now(), loaded:false, detached:false, page:false,
       ended:false, closed:false};
@@ -295,7 +308,7 @@ globalThis.TrustyNetCapture = (() => {
         if (state.closed) return;
         reads.delete(e);
         if (got?.base64Encoded) { e.body_skipped = "binary"; return; }
-        const out = maskBody(String(got?.body ?? ""), e.mime_type, req.max_body_bytes);
+        const out = maskBody(String(got?.body ?? ""), e.mime_type, req.max_body_bytes, masks);
         if (out.skipped) { e.body_skipped = out.skipped; e.body_truncated ||= out.skipped === "too_large"; return; }
         if (state.budget + out.body.length > BUDGET) { e.body_skipped = "budget"; e.body_truncated = true; return; }
         state.budget += out.body.length;
@@ -307,14 +320,14 @@ globalThis.TrustyNetCapture = (() => {
       if (!WEB.test(url) || filtered(url)) { byKey.set(key, null); return; }
       if (entries.length >= MAX_ENTRIES) { state.dropped += 1; byKey.set(key, null); return; }
       if (state.base === null) state.base = p.timestamp;
-      const e = {target:sid ? sessions.get(sid) ?? "iframe" : "tab", method:String(request.method ?? "GET").toUpperCase().replace(/[^A-Z-]/g, "").slice(0, 16) || "GET",
+      const e = {target:sid ? sessions.get(sid) ?? "iframe" : "tab", method:masks.text(request.method ?? "GET").toUpperCase().replace(/[^A-Z-]/g, "").slice(0, 16) || "GET",
         url, resource_type:p.type ?? null, request_headers:{...(request.headers ?? {}), ...(early.get(key) ?? {})},
         started:since(p.timestamp), t0:p.timestamp, done:false};
       early.delete(key);
       if (req.include_bodies && typeof request.postData === "string") {
         // #13580 R1: a request body follows the response rule: only JSON, by its Content-Type, is kept.
         const type = Object.entries(request.headers ?? {}).find(([k]) => k.toLowerCase() === "content-type")?.[1] ?? "";
-        const out = maskBody(request.postData, type, req.max_body_bytes);
+        const out = maskBody(request.postData, type, req.max_body_bytes, masks);
         if (out.skipped) [e.body_skipped, e.body_truncated] = [out.skipped, out.skipped === "too_large"];
         else e.request_body = out.body;
       }
@@ -360,7 +373,7 @@ globalThis.TrustyNetCapture = (() => {
         Object.assign(e, {encoded_bytes:p.encodedDataLength, duration:(p.timestamp - e.t0) * 1000, done:true});
         body(e, sid || undefined, p.requestId);
       } else if (method === "Network.loadingFailed") {
-        Object.assign(e, {failed:String(p.errorText ?? "failed").slice(0, 128), duration:(p.timestamp - e.t0) * 1000,
+        Object.assign(e, {failed:masks.text(p.errorText ?? "failed").slice(0, 128), duration:(p.timestamp - e.t0) * 1000,
           done:true});
       }
     }
@@ -374,6 +387,7 @@ globalThis.TrustyNetCapture = (() => {
       chrome.debugger.onDetach.addListener(onDetach);
       at("enable");
       await cdp("Network.enable", {});
+      await within(deps.bypass(tabId).catch(() => {}), 1000); // #14102: after every Network.enable.
       if (req.reload || req.until === "navigation") { at("page_enable"); await cdp("Page.enable", {}); state.page = true; }
       at("auto_attach");
       await cdp("Target.setAutoAttach", {autoAttach:true, waitForDebuggerOnStart:false, flatten:true});
@@ -407,16 +421,21 @@ globalThis.TrustyNetCapture = (() => {
             await quiet(cdp("Target.detachFromTarget", {sessionId}));
           }));
           await quiet(cdp("Target.setAutoAttach", {autoAttach:false, waitForDebuggerOnStart:false, flatten:true}));
-          await quiet(cdp("Network.disable", {}));
+          // #14102: active header rules keep Network on, and their service-worker bypass with it.
+          if (!deps.headers(tabId)) await quiet(cdp("Network.disable", {}));
+          await quiet(deps.bypass(tabId));
           if (state.page) await quiet(cdp("Page.disable", {}));
         }
-      } catch (error) { at("teardown"); throw error; } finally { await turn.release(turn.own && !run.lost); }
+      } catch (error) { at("teardown"); throw error; } finally {
+        masks.end(); // #14102: no later value; the ones seen still mask the entries below.
+        await turn.release(turn.own && !run.lost);
+      }
     }
     if (state.detached) throw refuse("BrowserDisconnected", {tab:tabId, reason:"debugger_detached", site:"netcapture.detach"});
     if (run.lost) throw refuse("BrowserDisconnected", {tab:tabId, reason:"debugger_lost", site:"netcapture.lost"});
     if (run.stopped) throw refuse("BrowserDisconnected", {tab:tabId, reason:"capture_cancelled", site:"netcapture.cancel"});
     at("shape");
-    const out = entries.map(shaped);
+    const out = entries.map(e => shaped(e, masks));
     const id = handle();
     if (out.length > 0) {
       held.set(id, {grant:req.grant, tab:tabId, entries:out, timer:setTimeout(() => held.delete(id), KEEP_MS)});

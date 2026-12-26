@@ -184,9 +184,10 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `page_upload` | Sets local files under `--upload-root` on an `<input type=file>`. |
 | `page_downloads` | Lists the newest downloads started from the tab's origin, with path and state. |
 | `page_emulate` | Sets the tab's emulation state: `javascript` (false turns it off), `color_scheme` (`light`, `dark`, or null for none), and `width` x `height` (`0` and `0` reset the viewport). Resets when the lease ends. |
+| `page_headers` | Sets 1 to 4 extra request headers on the leased tab for one exact `origin`; `headers` is a list of `{name, value_ref}`. `value_ref` must be `secret://KEY`; a literal value is refused, and no reply, error or audit line holds a value. The origin must be listed for that key in `secrets.header_sites`. Each call replaces the whole set, and an empty list clears it. See [Extra request headers](#extra-request-headers) for when they end and what they do not cover. |
 | `browser_open_tab` | Opens a background tab at an `https` URL and returns it already leased to this session. |
 | `browser_close_tab` | Closes a tab this session opened with `browser_open_tab`, even after its lease expired. A user tab leased with `browser_select` answers `TabNotOpened`; a tab this session did not open, or one another session now leases, answers `TabNotLeased`. |
-| `browser_close_orphans` | Closes the tabs `browser_tabs` marks `orphaned: true` for this session's own profile. `tabs` limits the call to those ids; an id that is not an orphan is skipped `NotOrphaned`. A tab any session leases is skipped `TabClaimed` and stays open. An orphan leaves the list only when the browser confirms the close. The reply lists `closed` ids and `skipped` entries with `tab` and `reason`. |
+| `browser_close_orphans` | Closes the tabs `browser_tabs` marks `orphaned: true` for this session's own profile. `tabs` limits the call to those ids; an id that is not an orphan is skipped `NotOrphaned`. A tab any session leases is skipped `TabClaimed` and stays open. An orphan leaves the list only when the browser confirms the close. After 60 s the rest is skipped `TimeLimit`; call again for them. The reply lists `closed` ids and `skipped` entries with `tab` and `reason`. |
 | `page_screenshot` | Captures the viewport as a PNG image with a `capture_id` and the viewport metrics. Viewport only. |
 | `page_click_at` | Clicks with a trusted mouse click at an image pixel of a `capture_id`. No hit-test: it can land inside a cross-origin iframe of the leased tab. Dismisses confirm and prompt dialogs. Falls back to a script click at the point as `page_click` does; a script click cannot reach into a cross-origin iframe. |
 | `page_type_at` | Clicks at an image pixel of a `capture_id`, then inserts up to 8192 characters into the focused element as trusted input. No hit-test, as `page_click_at`. |
@@ -195,6 +196,34 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `browser_release` | Releases a lease taken with `browser_select`. |
 
 The `page_capture_network` file's entry schema is in [docs/reference/trusty-browser-capture-schema.md](../../docs/reference/trusty-browser-capture-schema.md).
+
+#### Extra request headers
+
+`page_headers` is for a site, such as a preview deployment, that accepts a test identity only through a request header (#14102).
+
+- **Values.** `secret://KEY` names a key of the project the agent's MCP server runs in. The MCP server asks the secrets service for a one-shot grant that only the broker can use, so a key denied to agents is refused, and the broker reads the value. A refused reference refuses the whole call before the browser hears of it, so it keeps the older set in force, while a refusal from the browser, such as `DebuggerBusy`, removes that set.
+- **Listed sites.** A value goes out only for an origin that you list for its key, in the settings file of your own account. There is no entry for every site. No agent tool changes the list, but any process that runs as the same user can edit the file:
+
+  ```yaml
+  # ~/.trusty-tools/trusty-common/config.yaml
+  secrets:
+    header_sites:
+      acme/web:                              # the project, as owner/repo
+        PREVIEW_IDENTITY:                    # the key
+          - https://preview.example.com      # exact: scheme, host and port
+  ```
+
+  The secrets service checks the list twice: when the MCP server asks for the grant, before any value is read, and again when the broker reads the value. The broker names the same origin that the browser's rule gets, and a grant made for another site or for none opens nothing. A spelling the list could not hold, such as a trailing slash, an upper-case host or `:443`, is refused as `origin_not_exact`, and `http` to another host as `origin_needs_https`, both before any grant. Listed sites work only for a project that uses its default vaults and backend: with its own `vault`, `backend` or `project_vaults` setting, every set is refused with `site_not_listed`.
+- **Several headers.** One refused reference refuses them all: nothing is sent, and the headers already on the tab stay as they were. Every set reads its values again; none is kept for another origin or a later set.
+- **A site taken off the list.** The next set is refused. Headers already on a tab stay until their normal end (see End); clear them with an empty list, or close the tab, to end them at once.
+- **Order.** Set the headers before `page_navigate`, so the first load carries them, and before `page_capture_network`, which holds the debugger they need: a set during a capture answers `DebuggerBusy`. The capture masks the active names and values.
+- **End.** They end on a clear, when the tab closes, and when this session or the grant ends. They do not end with the lease. When another session takes the tab, they are cleared first, and the next reply to the session that set them, a refusal included, names the tab and origin once in `headers_cleared`, with `confirmed: false` when the clear was not confirmed and the browser connection was ended instead, for each tab on it; a clear that is not confirmed refuses the takeover with `HeadersFailed`, `reason` `other_session_headers_not_cleared` and `retryable: true`. They also end when the extension's worker or its connection is lost, or when the user cancels the debugging bar; the agent gets no notice, and the call can be repeated.
+- **Unconfirmed removal.** When Chrome answers neither a change to a tab's headers nor their removal, an earlier set could still take effect. No session, the one that set them included, can then use that tab: `browser_select`, `browser_close_tab` and every other page op on it answer `HeadersFailed`, with a `cause` and a `next` from every op but `page_headers`, and `browser_close_orphans` skips it with reason `HeadersFailed`. Each try checks again: while Chrome has neither answered nor listed the earlier set it only waits for that, otherwise it asks Chrome to remove the headers, and the tab is free once Chrome confirms the removal. The extension also tries by itself every minute. Closing the tab by hand ends the state too. The extension keeps the tab id and its rule ids, no name or value, in its local storage, so the state outlives a lost connection and a restart of its worker, the broker or the browser. Until then the page in the held tab can still send the headers to the origin they were set for, and there is no time limit while Chrome neither lists nor removes the rules. Closing the tab ends it. Other tabs are not affected.
+- **Delay.** When Chrome stops the extension's worker, the headers can stay up to about a minute, until it starts again. They still go to the target origin only.
+- **Not covered.** Requests of a shared worker and WebSocket connections do not carry them.
+- **Same site.** Chrome counts other ports and the subdomains of the host as the same site. A page there, or a frame of the origin nested inside another site's frame within it, can cause requests to the origin that carry the headers. Use them only for a host whose every subdomain you trust.
+- **Echo.** A server that repeats a value in its page can expose it to page text and screenshots.
+- **Errors.** `SecretRefused` with `reason` `site_not_listed` names the `key` and the `origin` to list, or, if it is listed, means that the project has its own vault or backend setting; `secrets_service_too_old` means the running `trusty-secrets` has no site check, so update it. The audit log records the reason, the origin and the header names, never the key or a value. `HeadersUnsupported` needs Chrome 145 or later. `HeadersFailed` means Chrome refused the change; with a `cause`, an earlier set is not confirmed as removed (see Unconfirmed removal). After `BrowserDisconnected` select the tab again and repeat the call: the headers are gone, or the select is refused.
 
 Read-only observe capabilities are specified in [DOC-97](../../docs/specs/DOC-97-trusty-browser-observe-capabilities.md): the timing observer `page_timing` and the network capture `page_capture_network` (section 4.8.1) ship; the click-path explorer and the API crawler are planned.
 
