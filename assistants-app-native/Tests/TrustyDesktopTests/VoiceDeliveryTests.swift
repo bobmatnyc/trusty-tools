@@ -127,6 +127,22 @@ private final class TurnTransport: URLProtocol, @unchecked Sendable {
         }
     }
 
+    /// #14218: the Mac says "starting" until sound arrives, and a last result after 0.9 s still counts.
+    func testALateLastResultIsKeptAndTheStartShows() async throws {
+        let mic = SilentDictation()
+        var kept: [String] = []
+        XCTAssertFalse(mic.starting)
+        mic.beginMessage { kept.append($0) }
+        XCTAssertTrue(mic.starting, "no sound yet")
+        mic.receiveManual("call the", final: false)
+        mic.finishManualInput()
+        XCTAssertFalse(mic.starting)
+        try await Task.sleep(for: .milliseconds(900))
+        mic.receiveManual("call the garage", final: true)
+        XCTAssertEqual(kept, ["call the garage"])
+        XCTAssertFalse(mic.active)
+    }
+
     /// Leaving the conversation mid-utterance fills the box and sends nothing, whichever way it ends.
     func testLeavingInteractiveModeMidUtteranceKeepsTheWordsUnsent() async throws {
         let ways: [(String, (VoiceBox) -> Void)] = [

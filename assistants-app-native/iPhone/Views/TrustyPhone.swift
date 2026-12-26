@@ -100,6 +100,7 @@ struct PhoneChat: View {
         VStack(spacing: 0) { if let thread { chatColumn(phoneInset: 14, fills: editorOpen) { composer(thread) } } }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onAppear { voiceChat.voice.prepare() }
         .onDisappear { voiceChat.disconnect() }
         .onChange(of: store.selection) { voiceChat.disconnect(); editorOpen = false }
         .onChange(of: editing) { if editing { composerActivity += 1 } }
@@ -202,10 +203,14 @@ struct PhoneChat: View {
             !store.busy.contains(key) && !imports.busy && store.messages[key] != nil
         return VStack(alignment: .leading, spacing: 4) {
             if editorOpen { ComposerHeader(title: "Message \(thread.assistant)") { setEditor(false) }.padding(.leading, 8) }
-            if let issue = voice.issue {
+            if let issue = voice.issue ?? voice.note {
                 Text(issue).font(.caption).foregroundStyle(Foundry.secondary).accessibilityLabel(issue)
             }
             AttachmentNotice(imports: imports).padding(.leading, 8)
+            // #14218: also with text in the box, where the placeholder does not show.
+            if voice.sign == .starting, !shown.wrappedValue.isEmpty {
+                Text("Starting microphone…").font(.caption).foregroundStyle(Foundry.secondary).accessibilityHidden(true)
+            }
             if !objects.isEmpty || imports.busy {
                 ScrollView(.horizontal) {
                     HStack {
@@ -236,7 +241,7 @@ struct PhoneChat: View {
                     .id(key)
                     .overlay(alignment: .topLeading) {
                         if shown.wrappedValue.isEmpty && !(capturing && (voice.mode == .dictation || voice.detectsVoice)) {
-                            Text(voice.requesting ? "Starting microphone…" : voice.mode == .standby ? "Say “Hey Trusty”…" : "Message \(thread.assistant)…")
+                            Text(voice.sign == .starting ? "Starting microphone…" : voice.mode == .standby ? "Say “Hey Trusty”…" : "Message \(thread.assistant)…")
                                 .foregroundStyle(.tertiary).lineLimit(1).allowsHitTesting(false)
                         }
                     }
@@ -284,6 +289,7 @@ struct PhoneChat: View {
         .overlay { RoundedRectangle(cornerRadius: 25).stroke(capturing ? Color.green : (editing ? Foundry.accent.opacity(0.65) : Foundry.border), lineWidth: capturing ? 2 : 1) }
         .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
         }
+        .onChange(of: draft.wrappedValue.isEmpty) { _, empty in if empty { voice.clearNote() } }
         .onChange(of: store.completedSpeechTurn[key]) { _, turn in
             voiceChat.read(turn, store: store, key: key)
         }
@@ -338,7 +344,7 @@ struct PhoneChat: View {
                 voiceChat.stopReading()
                 if voice.mode == .awake { voice.standby() } else { voice.wake() }
             } label: {
-                Image(systemName: voice.mode == .awake ? "mic.fill" : "mic").frame(width: 44, height: 44)
+                Image(systemName: voice.mode == .awake && !voice.requesting ? "mic.fill" : "mic").frame(width: 44, height: 44)
             }
             .disabled(voice.mode == .muted)
             .accessibilityLabel(voice.mode == .awake ? "Wait for Hey Trusty" : "Listen now")
@@ -350,9 +356,12 @@ struct PhoneChat: View {
                 if voice.mode == .dictation { voice.finishDictation() } else { voice.dictate() }
                 composerActivity += 1
             } label: {
-                Image(systemName: voice.mode == .dictation ? "mic.fill" : "mic").frame(width: 44, height: 44)
-            }.disabled(!ready || voice.requesting)
-            .accessibilityLabel(voice.mode == .dictation ? "Finish dictation" : "Dictate message")
+                Group {
+                    if voice.sign == .starting || voice.sign == .finishing { ProgressView() }
+                    else { Image(systemName: voice.sign == .listening ? "mic.fill" : "mic") }
+                }.frame(width: 44, height: 44)
+            }.disabled(!ready && voice.mode != .dictation)
+            .accessibilityLabel(PhoneDictationLive.label(voice.sign))
             .accessibilityIdentifier("voiceDictate")
         }
         Button {
@@ -363,10 +372,10 @@ struct PhoneChat: View {
             if voiceChat.dialogue { Task { await store.api.prepareSpeech() } }
             composerActivity += 1
         } label: {
-            InteractiveVoiceIcon(mode: voice.mode, level: voice.listening ? voice.level : 0)
-        }.disabled(voice.requesting || (!ready && !voiceChat.dialogue))
+            InteractiveVoiceIcon(mode: voice.requesting ? .off : voice.mode, level: voice.listening ? voice.level : 0)
+        }.disabled(!ready && !voiceChat.dialogue)
         .accessibilityLabel(voiceChat.dialogue ? "Turn off voice conversation" : "Turn on voice conversation")
-        .accessibilityValue(voice.mode == .standby ? "Waiting for Hey Trusty" : voice.mode == .awake ? "Interactive" : voice.mode == .muted ? "Muted" : "Off")
+        .accessibilityValue(voice.requesting ? "Starting microphone" : voice.mode == .standby ? "Waiting for Hey Trusty" : voice.mode == .awake ? "Interactive" : voice.mode == .muted ? "Muted" : "Off")
         .accessibilityIdentifier("voiceDialogue")
     }
 
@@ -410,7 +419,6 @@ struct PhoneMessage: View {
     var threadKey: ThreadKey? = nil
     let message: Message
     let streaming: Bool
-    @State private var rendered: AttributedString?
     let canBranch: Bool
     let branch: () -> Void
     var body: some View {
@@ -429,17 +437,10 @@ struct PhoneMessage: View {
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 if message.replyTurnID != nil, !streaming { ReplyWork(message: message) }
-                Group {
-                    if !streaming, let rendered { Text(rendered) }
-                    else { Text(verbatim: message.text) }
+                ReplyBody(message: message, streaming: streaming, store: store, key: threadKey) {
+                    PhoneReplyText(text: $0, streaming: streaming)
                 }
                 .font(.body).lineSpacing(4).textSelection(.enabled)
-                .task(id: streaming ? nil : message.text) {
-                    guard !streaming else { rendered = nil; return }
-                    let source = message.text
-                    let formatted = await Self.format(source)
-                    if !Task.isCancelled { rendered = formatted }
-                }
                 if let store, let key = threadKey, let turn = message.replyTurnID, !streaming {
                     HStack(spacing: 0) {
                         Button("Copy reply", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
@@ -460,6 +461,24 @@ struct PhoneMessage: View {
                     Button("Copy reply", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
                 }
             }
+        }
+    }
+}
+
+private struct PhoneReplyText: View {
+    let text: String
+    let streaming: Bool
+    @State private var rendered: AttributedString?
+    var body: some View {
+        Group {
+            if !streaming, let rendered { Text(rendered) }
+            else { Text(verbatim: text) }
+        }
+        .task(id: streaming ? nil : text) {
+            guard !streaming else { rendered = nil; return }
+            let source = text
+            let formatted = await Self.format(source)
+            if !Task.isCancelled { rendered = formatted }
         }
     }
     private nonisolated static func format(_ text: String) async -> AttributedString? {

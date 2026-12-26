@@ -264,6 +264,43 @@ class SessionRequests(unittest.TestCase):
             self.assertEqual(self.request(method, path, {}, body), 401)
             self.assertEqual(self.request(method, path, self.headers(method, path, body), body), 200)
 
+    def test_a_question_is_answered_or_dismissed_by_a_signed_post_only(self):
+        # See #14331: the same signature, owner token and body cap as the other thread posts.
+        turn = "/api/assistants/izzie/threads/thr_0123456789abcdef/turns/turn_0123456789abcdef/request/"
+        with tempfile.TemporaryDirectory() as temp:
+            proof = Path(temp) / "test"
+            proof.write_text("a" * 40)
+            proof.chmod(0o600)
+            self.server.mac_owner_file = proof
+            for path, body in ((turn + "answer", b'{"id":"pick","values":{"slot":"pm"}}'), (turn + "dismiss", b'{"id":"pick"}')):
+                self.upstream.return_value.request.reset_mock()
+                self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
+                self.server.owner_admin = True
+                self.assertEqual(self.request("POST", path, {}, body), 401)
+                self.assertEqual(self.request("POST", path, self.headers("POST", path, body), b"{}"), 401, "changed body")
+                large = dict(self.headers("POST", path), **{"Content-Length": str(1024 * 1024 + 1)})
+                self.assertEqual(self.request("POST", path, large), 400)
+                self.assertEqual(self.request("GET", path, self.headers("GET", path)), 404)
+                self.upstream.return_value.request.assert_not_called()
+                self.assertEqual(self.request("POST", path, self.headers("POST", path, body), body), 200)
+                sent = self.upstream.return_value.request.call_args
+                self.assertEqual((sent.args, sent.kwargs["body"]), (("POST", path), body))
+                self.assertEqual(sent.kwargs["headers"].get("X-TA-Owner-Token"), "a" * 40)
+
+    def test_paths_near_a_questions_answer_stay_refused(self):
+        turn = "/api/assistants/izzie/threads/thr_0123456789abcdef/turns/turn_0123456789abcdef/request/"
+        near = [turn + "answer/x", turn + "answer?x=1", turn + "reopen", turn, turn + "%61nswer", turn + "../name",
+                turn.replace("turn_0123456789abcdef", "") + "answer", turn.replace("turn_0123456789abcdef", "..") + "answer",
+                turn.replace("thr_0123456789abcdef", "") + "answer", turn.replace("thr_0123456789abcdef", "..") + "answer",
+                turn.replace("/request/", "%2Frequest%2F") + "answer", turn.replace("cdef/request", "cde/request") + "answer",
+                turn.replace("cdef/request", "CDEF/request") + "answer", turn.replace("izzie", "a%2Fb") + "answer",
+                turn.replace("/api/assistants/izzie", "/api") + "answer"]
+        self.server.owner_admin = True
+        for path in near:
+            with self.subTest(path=path):
+                self.assertEqual(self.request("POST", path, self.headers("POST", path, b"{}"), b"{}"), 404)
+        self.upstream.assert_not_called()
+
     def test_cancel_is_signed_for_one_specific_turn(self):
         path = "/api/assistants/assistant/chat/cancel/turn_0123456789abcdef"
         signed = self.headers("POST", path, b"{}")

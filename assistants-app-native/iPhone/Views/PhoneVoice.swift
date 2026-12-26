@@ -12,6 +12,8 @@ final class PhoneVoice {
     private(set) var detectsVoice = false
     private(set) var level = 0.0
     private(set) var issue: String?
+    /// Why the last spoken words wait in the message box (#13447).
+    private(set) var note: String?
     private(set) var requesting = false
     private(set) var lastUtteranceEnd: ContinuousClock.Instant?
     /// #13703: live dictated words for the composer; empty outside dictation.
@@ -28,6 +30,15 @@ final class PhoneVoice {
     let engine = AVAudioEngine()
     let player = AVAudioPlayerNode()
     @ObservationIgnored private let input = PhoneVoiceInput()
+    @ObservationIgnored private let microphone: any PhoneMicrophone
+    /// Makes each recognition request; tests note what is appended to it.
+    @ObservationIgnored private let makeRequest: () -> SFSpeechAudioBufferRecognitionRequest
+    @ObservationIgnored private var limitTask: Task<Void, Never>?
+    /// When the last reply ended, until the first turn after it.
+    @ObservationIgnored private var replyEnded: ContinuousClock.Instant? { didSet { echoOver = false } }
+    @ObservationIgnored private var echoOver = false
+    @ObservationIgnored private var firstText: ContinuousClock.Instant?
+    @ObservationIgnored private var inputClosed = false
     @ObservationIgnored private var recognizer: SFSpeechRecognizer?
     @ObservationIgnored private var speechTask: SFSpeechRecognitionTask?
     @ObservationIgnored private var startTask: Task<Void, Never>?
@@ -37,16 +48,29 @@ final class PhoneVoice {
     @ObservationIgnored private var captureID = UUID()
     @ObservationIgnored private var turn = PhoneVoiceTurn()
     @ObservationIgnored private var changedAt: ContinuousClock.Instant?
+    @ObservationIgnored private var heardAt: ContinuousClock.Instant?
     @ObservationIgnored private var finishingAt: ContinuousClock.Instant?
-    @ObservationIgnored private var captureBegan = ContinuousClock.now
+    @ObservationIgnored private var requestBegan = ContinuousClock.now
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
-    @ObservationIgnored private var tapInstalled = false
     @ObservationIgnored private var waiting = false
     @ObservationIgnored private var playback = false
     @ObservationIgnored private var playbackText = ""
     @ObservationIgnored private var probing = false
     @ObservationIgnored private var paused = false
     @ObservationIgnored private var previousMode: Mode = .standby
+
+    init(microphone: (any PhoneMicrophone)? = nil,
+         makeRequest: @escaping () -> SFSpeechAudioBufferRecognitionRequest = { SFSpeechAudioBufferRecognitionRequest() }) {
+        self.microphone = microphone ?? PhoneEngineMicrophone(engine: engine, player: player)
+        self.makeRequest = makeRequest
+    }
+
+    /// When the composer opens: nothing here records, activates audio or asks for permission.
+    func prepare() { microphone.prepare() }
+
+    var sign: PhoneDictationLive.Sign {
+        PhoneDictationLive.sign(mode: mode, requesting: requesting, listening: listening)
+    }
 
     func dictate() {
         if mode == .dictation { finishDictation(); return }
@@ -55,14 +79,20 @@ final class PhoneVoice {
 
     func finishDictation() {
         guard mode == .dictation else { return }
-        if listening { finishInput() } else { stop() }
+        if listening || finishingAt != nil { finishInput() } else { stop() }
     }
 
-    /// Ends dictation and returns once its last words are kept (#14218). `poll` ends it 350 ms after the
-    /// microphone closes; the limit here holds when no poll runs.
+    /// How long a finished input waits for its last result. Dictation ends in the middle of speech, so it gets
+    /// longer. A conversation turn ends after 1.35 s of silence: by then its words are here, and the reply waits.
+    private var lastWordsLimit: Duration { mode == .dictation ? .milliseconds(1200) : .milliseconds(350) }
+    /// The last words are still on their way through the audio buffers when the user taps.
+    private static let closingDelay = Duration.milliseconds(120)
+
+    /// Ends dictation and returns once its last words are kept (#14218). `poll` ends it after `lastWordsLimit`
+    /// at the latest; the limit here holds when no poll runs.
     func endDictation() async {
         finishDictation()
-        let limit = ContinuousClock.now + .milliseconds(500)
+        let limit = ContinuousClock.now + .milliseconds(1500)
         while mode == .dictation, ContinuousClock.now < limit {
             do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
         }
@@ -81,7 +111,7 @@ final class PhoneVoice {
     func wake() {
         if mode == .awake && playback {
             stopPlayback()
-            restartAfterTail()
+            resumeAfterReply()
         } else if mode == .standby && listening {
             mode = .awake
             // Discard standby chatter without closing the audio route.
@@ -89,6 +119,9 @@ final class PhoneVoice {
             startRecognitionReplacingTask()
         } else { start(.awake) }
     }
+
+    /// The box is empty again, so the note about it has done its work.
+    func clearNote() { note = nil }
 
     func standby() { start(.standby) }
 
@@ -104,7 +137,7 @@ final class PhoneVoice {
     func setWaiting(_ value: Bool) {
         guard value != waiting else { return }
         waiting = value
-        guard engine.isRunning, !playback, !requesting else { return }
+        guard microphone.isRunning, !playback, !requesting else { return }
         if value {
             keepWords()
             stopRecognition()
@@ -120,22 +153,24 @@ final class PhoneVoice {
         playback = active
         guardTask?.cancel()
         guardTask = nil
-        guard engine.isRunning, mode == .awake || mode == .standby else { return }
+        guard microphone.isRunning, mode == .awake || mode == .standby else { return }
         if active {
             stopRecognition()
-            engine.inputNode.isVoiceProcessingInputMuted = true
+            microphone.mute(true)
             input.monitor(true)
+            replyEnded = nil
             paused = false
             probing = false
         } else {
             paused = false
             probing = false
-            restartAfterTail()
+            resumeAfterReply()
         }
     }
 
     private func stopPlayback() {
         let shouldStop = playback
+        if shouldStop { replyEnded = .now } // Also for a start that follows at once.
         playback = false
         probing = false
         paused = false
@@ -144,175 +179,140 @@ final class PhoneVoice {
         if shouldStop { onPlaybackStop?() }
     }
 
-    private func restartAfterTail() {
+    /// Listens again at the end of a reply. The microphone is open at once (#13447): it used to stay shut for
+    /// 320 ms, against the last sound of the reply in the room. Now a turn that may be that sound waits for a tap on Send
+    /// (`PhoneReplyEcho`).
+    private func resumeAfterReply() {
         stopRecognition()
         input.monitor(false)
         guardTask?.cancel()
-        guardTask = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(320)) } catch { return }
-            guard let self else { return }
-            self.guardTask = nil
-            if !self.playback {
-                self.engine.inputNode.isVoiceProcessingInputMuted = false
-                if !self.waiting { self.listen() }
-            }
-        }
+        guardTask = nil
+        microphone.mute(false)
+        replyEnded = .now
+        if !waiting { listen() }
     }
 
+    /// The longest wait for an answer to the permission questions, and for the audio start after them.
+    @ObservationIgnored var startLimits = (permission: Duration.seconds(60), audio: Duration.seconds(8)) // Tests shorten it.
+
+    /// #14218: `listening`, the one sign of listening, comes only after the first buffer has arrived.
+    /// Every other way out of a start ends in `issue`.
     private func start(_ target: Mode) {
         stop()
         issue = nil
         requesting = true
         mode = target
-        let id = captureID
+        let id = captureID, tapped = ContinuousClock.now
+        limitStart(startLimits.permission, "Voice needs your permission. Tap the microphone and answer the question.")
         startTask = Task { [weak self] in
             guard let self, captureID == id, !Task.isCancelled else { return }
             do {
-                let allowed: Bool
-                if AVAudioApplication.shared.recordPermission == .granted { allowed = true }
-                else { allowed = await AVAudioApplication.requestRecordPermission() }
+                try await microphone.authorize()
                 guard captureID == id else { return }
-                guard allowed else { throw ChatError("Allow microphone access in Settings to use voice.") }
-                let status = SFSpeechRecognizer.authorizationStatus() == .authorized ? .authorized : await withCheckedContinuation { continuation in
-                    SFSpeechRecognizer.requestAuthorization { @Sendable value in continuation.resume(returning: value) }
+                limitStart(startLimits.audio, "The microphone didn’t start. Try again.")
+                recognizer = try microphone.recognizer(dictation: target == .dictation)
+                input.open()
+                try await microphone.open(id, input: input, ready: { self.startRecognition() }) { [weak self] event in
+                    guard let self, captureID == id else { return }
+                    switch event {
+                    case .speech: if playback, !paused, mode == .awake { pauseForInterruption() }
+                    case .failed(let message): fail(message)
+                    }
                 }
+                try await firstSound()
                 guard captureID == id else { return }
-                guard status == .authorized else { throw ChatError("Allow speech recognition in Settings to use voice.") }
-                #if targetEnvironment(simulator)
-                // Simulator can advertise a healthy input and abort the process
-                // when RemoteIO initializes. Report the limitation before touching it.
-                fail("Use a physical device for live voice. Simulator microphone capture is unavailable.")
-                return
-                #else
-                guard let speech = SFSpeechRecognizer(locale: Locale(identifier: "en-US")), speech.isAvailable else {
-                    throw ChatError("Speech recognition is unavailable. Try again when it’s available.")
-                }
-                if target != .dictation && !speech.supportsOnDeviceRecognition {
-                    throw ChatError("Hands-free voice requires on-device English speech recognition.")
-                }
-                recognizer = speech
-                try await PhoneAudioRoute.shared.activate(for: id)
-                guard captureID == id else { PhoneAudioRoute.shared.release(id); return }
-                try await startEngine()
+                limitTask?.cancel()
                 requesting = false
                 listening = true
-                captureBegan = .now
+                VoiceTiming.mark("tap", turn: nil, at: tapped)
+                VoiceTiming.mark("listening", turn: nil)
+                // Not in a conversation: the microphone could hear the word, and the turn would send itself.
+                if target == .dictation, UIAccessibility.isVoiceOverRunning { UIAccessibility.post(notification: .announcement, argument: "Listening") }
                 pollTask = Task { [weak self] in
                     while !Task.isCancelled {
                         do { try await Task.sleep(for: .milliseconds(65)) } catch { return }
-                        self?.poll()
+                        guard let self else { return }
+                        if microphone.isRunning { poll() } else { fail("The microphone stopped. Tap it to go on.") }
                     }
                 }
-                #endif
             } catch {
                 if captureID == id { fail(error.localizedDescription) }
             }
         }
     }
 
-    private func waitForAudioRoute(_ ready: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(2)
-        while !ready() {
-            try Task.checkCancellation()
-            guard ContinuousClock.now < deadline else {
-                throw ChatError("The microphone route didn’t become ready. Check the selected audio input and try again.")
-            }
-            try await Task.sleep(for: .milliseconds(50))
+    private func limitStart(_ limit: Duration, _ message: String) {
+        let id = captureID
+        limitTask?.cancel()
+        limitTask = Task { [weak self] in
+            do { try await Task.sleep(for: limit) } catch { return }
+            if let self, captureID == id, requesting { fail(message) }
         }
-        try Task.checkCancellation()
     }
 
-    private func startEngine() async throws {
-        let session = AVAudioSession.sharedInstance()
-        try await waitForAudioRoute {
-            session.isInputAvailable && !session.currentRoute.inputs.isEmpty &&
-                session.inputNumberOfChannels > 0 && session.sampleRate > 0
-        }
-        let node = engine.inputNode
-        if !node.isVoiceProcessingEnabled { try node.setVoiceProcessingEnabled(true) }
-        guard node.isVoiceProcessingEnabled else { throw ChatError("Voice processing is unavailable on this audio route.") }
-        if !engine.attachedNodes.contains(player) {
-            engine.attach(player)
-            engine.connect(player, to: engine.mainMixerNode, format: AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1))
-        }
-        // Voice processing may reconfigure the hardware after the session is active.
-        // Check its hardware bus and let the tap negotiate the current output format.
-        try await waitForAudioRoute {
-            let hardware = node.inputFormat(forBus: 0)
-            return hardware.sampleRate > 0 && hardware.channelCount > 0
-        }
-        let id = captureID
-        node.isVoiceProcessingInputMuted = false
-        _ = node.setMutedSpeechActivityEventListener { @Sendable [weak self] event in
-            guard event == .started else { return }
-            Task { @MainActor in
-                guard let self, self.captureID == id, self.playback,
-                      !self.paused, self.mode == .awake else { return }
-                self.pauseForInterruption()
+    /// Waits for sound. Digital silence alone counts after 600 ms: a Bluetooth input sends it while it opens.
+    private func firstSound() async throws {
+        let began = ContinuousClock.now
+        while true {
+            try Task.checkCancellation()
+            let waited = began.duration(to: .now)
+            switch input.arrival {
+            case .signal: return
+            case .silence: if waited >= .milliseconds(600) { return }
+            case .nothing: break
             }
+            guard waited < .seconds(3) else {
+                throw ChatError("No sound arrives from the microphone. Check the selected audio input and try again.")
+            }
+            try await Task.sleep(for: .milliseconds(10))
         }
-        let route = input
-        node.installTap(onBus: 0, bufferSize: 960, format: nil) { @Sendable buffer, _ in route.receive(buffer) }
-        tapInstalled = true
-        // Attach recognition before the first hardware buffer arrives.
-        startRecognition()
-        engine.prepare()
-        try engine.start()
-        let center = NotificationCenter.default
-        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: nil) { @Sendable [weak self] note in
-            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt, raw == AVAudioSession.InterruptionType.began.rawValue else { return }
-            Task { @MainActor in if self?.captureID == id { self?.fail("Voice paused for an audio interruption.") } }
-        })
-        observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: nil) { @Sendable [weak self] note in
-            guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt, raw == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
-            Task { @MainActor in if self?.captureID == id { self?.fail("Audio device disconnected. Tap voice to resume.") } }
-        })
     }
 
     private func listen() {
-        guard engine.isRunning, !waiting || probing, !playback || probing,
+        guard microphone.isRunning, !waiting || probing, !playback || probing,
               mode == .awake || mode == .standby || mode == .dictation else { return }
         startRecognition()
         listening = true
-        captureBegan = .now
     }
 
-    private func startRecognitionReplacingTask() {
+    private func startRecognitionReplacingTask(last: Double? = nil) {
         let previous = speechTask
-        startRecognition()
+        startRecognition(last: last)
         previous?.cancel()
     }
 
-    private func startRecognition() {
-        guard let recognizer else { return }
+    private func startRecognition(last: Double? = nil) {
+        requestBegan = .now
         let id = UUID()
         recognitionID = id
-        let request = SFSpeechAudioBufferRecognitionRequest()
+        let request = makeRequest()
         request.shouldReportPartialResults = true
-        request.requiresOnDeviceRecognition = mode != .dictation || recognizer.supportsOnDeviceRecognition
+        request.requiresOnDeviceRecognition = mode != .dictation || recognizer?.supportsOnDeviceRecognition == true
         request.contextualStrings = ["Hey Trusty", "Hey Trustee"]
         request.taskHint = mode == .standby ? .search : .dictation
-        input.activate(request)
-        speechTask = recognizer.recognitionTask(with: request) { @Sendable [weak self] result, error in
-            let hypotheses = result?.transcriptions.prefix(5).map(\.formattedString) ?? []
+        input.activate(request, id: id, last: last)
+        let input = input
+        speechTask = recognizer?.recognitionTask(with: request) { @Sendable [weak self] result, error in
+            let hypotheses = result?.transcriptions.prefix(5).map { PhoneHeard($0) } ?? []
             let final = result?.isFinal == true
             let problem = error as NSError?
             let noSpeech = problem?.domain == "kAFAssistantErrorDomain" && problem?.code == 1110
             let message = noSpeech ? nil : problem?.localizedDescription
+            input.reported(id, text: hypotheses.contains { !$0.text.isEmpty }, ended: final || problem != nil)
             Task { @MainActor in
                 guard let self else { return }
                 let preferred = hypotheses.first
-                let text = (self.mode == .standby || self.turn.addressed) ? hypotheses.first(where: { candidate in
+                let heard = (self.mode == .standby || self.turn.addressed) ? hypotheses.first(where: { candidate in
                     var trial = self.turn
-                    return trial.observe(candidate, waiting: self.mode == .standby, final: final)
+                    return trial.observe(candidate.text, waiting: self.mode == .standby, final: final, span: candidate.span)
                 }) ?? preferred : preferred
-                self.received(id: id, text: text, final: final || noSpeech, problem: message)
+                self.received(id: id, text: heard?.text, span: heard?.span, final: final || noSpeech, problem: message)
             }
         }
     }
 
-    private func received(id: UUID, text: String?, final: Bool, problem: String?) {
-        guard id == recognitionID, listening || finishingAt != nil else { return }
+    private func received(id: UUID, text: String?, span: ClosedRange<Double>? = nil, final: Bool, problem: String?) {
+        guard id == recognitionID, listening || requesting || finishingAt != nil else { return }
         if let problem {
             if probing { resumePlayback(); return }
             if finishingAt != nil { finishTurn(); return }
@@ -330,19 +330,28 @@ final class PhoneVoice {
                 guardTask = nil
                 onPlaybackStop?()
             }
+            if firstText == nil { firstText = .now }
             let old = turn.words
-            if turn.observe(text, waiting: mode == .standby, final: final), mode == .standby {
+            // #14218: only a pause lets a result start again instead of replacing the text.
+            let paused = heardAt.map { $0.duration(to: .now) >= PhoneVoiceTurn.pause } ?? false
+            heardAt = .now
+            if turn.observe(text, waiting: mode == .standby, final: final, span: span, paused: paused,
+                            reported: requestBegan.duration(to: .now) / .seconds(1)), mode == .standby {
                 mode = .awake
             }
             if turn.words != old { changedAt = .now }
             partial = PhoneDictationLive.partial(mode: mode, words: turn.words)
         }
         if final {
-            if finishingAt != nil { finishTurn(); return }
+            turn.closeRequest() // #14218: a last result without text keeps the words before it.
+            if finishingAt != nil {
+                // The request ended by itself at the tap: a new one hears the last sound that is on its way.
+                if mode == .dictation, !inputClosed, microphone.isRunning { startRecognition() } else { finishTurn() }
+                return
+            }
             if probing { resumePlayback(); return }
             speechTask = nil
-            input.finish()
-            startRecognition()
+            startRecognition() // `input` kept what came since the request ended.
         }
     }
 
@@ -355,10 +364,24 @@ final class PhoneVoice {
         let reading = input.reading
         level = reading.level < 0.02 ? 0 : reading.level
         detectsVoice = reading.voiced.map { $0.duration(to: now) < .milliseconds(230) } ?? false
+        if finishingAt == nil, let replyEnded, !echoOver, replyEnded.duration(to: now) >= PhoneReplyEcho.settled,
+           firstText == nil, reading.loud == nil {
+            echoOver = true
+            startRecognitionReplacingTask(last: 0.6) // All after the reply's tail: a soft word may be in there.
+        }
         if let finishingAt {
-            if finishingAt.duration(to: now) >= .milliseconds(350) { finishTurn() }
-        } else if mode == .dictation && turn.words.isEmpty && captureBegan.duration(to: now) > .seconds(18) {
-            fail("No clear speech was recognized. Tap the microphone to try again.")
+            let waited = finishingAt.duration(to: now)
+            if !inputClosed, waited >= Self.closingDelay { closeInput() }
+            if waited >= lastWordsLimit { finishTurn() }
+        } else if mode == .dictation {
+            // #14218: silence never ends dictation. Apple plans for one minute per request, so a new one
+            // takes over before that, in a pause when there is one.
+            let age = requestBegan.duration(to: now)
+            let quiet = reading.voiced.map { $0.duration(to: now) > .milliseconds(700) } ?? true
+            if age > .seconds(58) || (age > .seconds(50) && quiet) {
+                turn.closeRequest()
+                startRecognitionReplacingTask()
+            }
         } else if !turn.words.isEmpty, let changedAt {
             let last = max(changedAt, reading.voiced ?? changedAt)
             if mode == .awake && last.duration(to: now) > .milliseconds(350)
@@ -373,6 +396,12 @@ final class PhoneVoice {
     private func finishInput() {
         guard finishingAt == nil else { return }
         finishingAt = .now
+        listening = false
+        if mode != .dictation { closeInput() } // Its last 1.35 s are silent.
+    }
+
+    private func closeInput() {
+        inputClosed = true
         input.finish()
     }
 
@@ -380,11 +409,21 @@ final class PhoneVoice {
         let words = turn.words
         lastUtteranceEnd = input.reading.voiced
         guard mode == .awake || mode == .standby else { stop(); return }
+        let reading = input.reading, session = AVAudioSession.sharedInstance()
+        let echo = PhoneReplyEcho.possible(ended: replyEnded, sounded: reading.sounded, loud: reading.loud, text: firstText,
+                                           latency: session.inputLatency + session.ioBufferDuration)
+            || (replyEnded != nil && PhoneReplyEcho.approves(words, after: playbackText))
         stopRecognition()
-        if !words.isEmpty {
+        guard !words.isEmpty else { listen(); return }
+        replyEnded = nil
+        if echo {
+            note = PhoneReplyEcho.note
+            onKeep?(words)
+            listen()
+        } else {
             waiting = true
             onUtterance?(words)
-        } else { listen() }
+        }
     }
 
     private func keepWords() {
@@ -402,7 +441,7 @@ final class PhoneVoice {
         let session = AVAudioSession.sharedInstance()
         let tail = max(0.32, session.outputLatency + session.ioBufferDuration * 2 + 0.18)
         input.didPause(tail: tail)
-        engine.inputNode.isVoiceProcessingInputMuted = false
+        microphone.mute(false)
         guardTask?.cancel()
         guardTask = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(tail + 0.40)) } catch { return }
@@ -427,7 +466,7 @@ final class PhoneVoice {
         probing = false
         paused = false
         stopRecognition()
-        engine.inputNode.isVoiceProcessingInputMuted = true
+        microphone.mute(true)
         input.monitor(true)
         onPlaybackPause?(false)
     }
@@ -442,6 +481,8 @@ final class PhoneVoice {
         changedAt = nil
         preparedAt = nil
         finishingAt = nil
+        inputClosed = false
+        firstText = nil
         listening = false
         level = 0
         detectsVoice = false
@@ -456,23 +497,16 @@ final class PhoneVoice {
         keepWords()
         let oldID = captureID
         captureID = UUID()
+        limitTask?.cancel()
+        limitTask = nil
         startTask?.cancel()
         startTask = nil
         pollTask?.cancel()
         pollTask = nil
         stopPlayback()
         stopRecognition()
-        if tapInstalled {
-            _ = engine.inputNode.setMutedSpeechActivityEventListener(nil)
-            engine.inputNode.isVoiceProcessingInputMuted = false
-            engine.inputNode.removeTap(onBus: 0)
-            input.monitor(false)
-            tapInstalled = false
-        }
-        if engine.isRunning { engine.stop() }
-        observers.forEach(NotificationCenter.default.removeObserver)
-        observers.removeAll()
-        PhoneAudioRoute.shared.release(oldID)
+        input.monitor(false)
+        microphone.close(oldID)
         recognizer = nil
         requesting = false
         waiting = false
@@ -480,21 +514,52 @@ final class PhoneVoice {
     }
 }
 
+private extension PhoneHeard {
+    /// Partial results often carry no times; then every segment reads zero.
+    init(_ result: SFTranscription) {
+        text = result.formattedString
+        if let first = result.segments.first, let last = result.segments.last {
+            let end = last.timestamp + last.duration
+            if end > 0, end >= first.timestamp { span = first.timestamp...end }
+        }
+    }
+}
+
 #if DEBUG
 /// Test seam (#13703): drives the real recognition and turn-finish path without audio hardware.
 extension PhoneVoice {
     func simulateRecognition(_ hypotheses: [String], mode target: Mode) {
+        simulateResults(hypotheses.map { PhoneHeard(text: $0) }, mode: target)
+    }
+
+    func simulateResults(_ results: [PhoneHeard], mode target: Mode) {
         mode = target
         listening = true
-        for text in hypotheses { received(id: recognitionID, text: text, final: false, problem: nil) }
+        for heard in results {
+            received(id: recognitionID, text: heard.text, span: heard.span, final: false, problem: nil)
+        }
     }
+
+    /// Lets `seconds` pass without speech, then runs one poll.
+    func simulateSilence(seconds: Double) {
+        changedAt = changedAt?.advanced(by: .seconds(-seconds))
+        heardAt = heardAt?.advanced(by: .seconds(-seconds))
+        requestBegan = requestBegan.advanced(by: .seconds(-seconds))
+        finishingAt = finishingAt?.advanced(by: .seconds(-seconds))
+        poll()
+    }
+
+    var requestAge: Duration { requestBegan.duration(to: .now) }
 
     func simulateTurnEnd() { finishTurn() }
 
     /// True after dictation was ended and before its last result arrived.
     var awaitsLastResult: Bool { finishingAt != nil }
 
-    func simulateLastResult(_ text: String) { received(id: recognitionID, text: text, final: true, problem: nil) }
+    /// Nil text is the "no speech" error or a final result without words.
+    func simulateLastResult(_ text: String?, span: ClosedRange<Double>? = nil) {
+        received(id: recognitionID, text: text, span: span, final: true, problem: nil)
+    }
 
     func simulateFailure() { fail("Voice paused for an audio interruption.") }
 }
