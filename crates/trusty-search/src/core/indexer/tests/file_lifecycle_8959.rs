@@ -26,7 +26,7 @@ const NEW: &str = "fn walrus_pelican_new() {\n    let marker = 2;\n}\n";
 // #11445: reaches the index-identity file; see IDENTITY_REACHING.
 #[serial_test::parallel]
 async fn index_file_replaces_a_files_prior_chunks() {
-    let idx = make_indexer();
+    let idx = make_indexer().with_memory_words(); // #14194: reads BM25 itself.
     idx.index_file(PATH, OLD).await.expect("first write");
     let old_ids = idx.chunk_ids_for_file(PATH).await;
     assert!(!old_ids.is_empty(), "the fixture must land chunks");

@@ -319,7 +319,8 @@ async fn a_query_on_text_past_the_window_hits_its_window_chunk() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn the_header_is_embedded_but_never_stored() {
-    let r = rig(Some(WINDOW));
+    let mut r = rig(Some(WINDOW));
+    r.indexer = r.indexer.with_memory_words(); // #14194: reads BM25 itself.
     r.indexer
         .index_file("src/a.rs", &long_fn("zebracrossing"))
         .await
