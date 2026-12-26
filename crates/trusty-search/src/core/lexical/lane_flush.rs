@@ -100,9 +100,17 @@ impl LexicalLane {
             return true;
         }
         let _place = WriterPlace::take();
-        match engine.flush() {
+        // #14194: after a panic the changes are in no list any more: rebuild.
+        let flush = std::panic::AssertUnwindSafe(|| engine.flush());
+        let flushed = std::panic::catch_unwind(flush)
+            .unwrap_or_else(|_| Err(FlushError::Broken(anyhow::anyhow!("the flush panicked"))));
+        match flushed {
             Ok(chunks) => {
                 tracing::debug!("index '{}': flushed {chunks} chunks", self.index_id);
+                true
+            }
+            Err(FlushError::Retry(e)) if !self.dir.join("meta.json").exists() => {
+                self.distrust::<()>(engine, format!("the files are gone: {e:#}"));
                 true
             }
             Err(FlushError::Retry(e)) => {
@@ -111,7 +119,10 @@ impl LexicalLane {
                      searchable and are written again later",
                     self.index_id
                 );
-                self.lock().last_error = Some(format!("flush: {e:#}"));
+                let mut inner = self.lock();
+                inner.last_error = Some(format!("flush: {e:#}"));
+                // The flush thread may have ended while this flush ran.
+                self.start_flusher(&mut inner);
                 false
             }
             Err(FlushError::Broken(e)) => {

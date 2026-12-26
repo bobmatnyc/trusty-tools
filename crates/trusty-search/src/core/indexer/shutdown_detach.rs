@@ -31,7 +31,7 @@ impl CodeIndexer {
     /// Test: `a_reconcile_delta_after_the_close_fails_and_does_not_stamp`.
     pub(crate) fn take_corpus_for_shutdown(&mut self) -> Option<Arc<CorpusStore>> {
         self.closed_for_shutdown = true;
-        self.corpus.take()
+        self.take_corpus_store()
     }
 
     /// `Err` once [`Self::take_corpus_for_shutdown`] has run.

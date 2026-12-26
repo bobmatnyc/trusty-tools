@@ -76,7 +76,7 @@ async fn words(
         crate::core::store::path_match::matches_chunk_id(id, prefix, &query.repos, shapes)
     };
     let hits = idx.word_search(&query, 50, Some(&admits), prefix).await;
-    hits.unwrap().into_iter().map(|(id, _)| id).collect()
+    hits.unwrap().0.into_iter().map(|(id, _)| id).collect()
 }
 
 async fn finds(idx: &CodeIndexer, text: &str) -> bool {
@@ -227,4 +227,49 @@ async fn close(mut idx: CodeIndexer) -> bool {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     panic!("the corpus store is still held");
+}
+
+async fn outcome(idx: &CodeIndexer, text: &str) -> super::SearchOutcome {
+    let query = SearchQuery {
+        text: text.to_string(),
+        ..Default::default()
+    };
+    idx.search_with_outcome(&query).await.unwrap()
+}
+
+/// M2: the answer says what this query got, although the index is ready again
+/// before anyone reads it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::parallel]
+async fn an_answer_without_the_word_lane_says_so_after_the_rebuild() {
+    let dir = tempfile::tempdir().unwrap();
+    let idx = seeded(dir.path(), WordEngine::Tantivy).await;
+    let lane = idx.lexical_lane().unwrap();
+    assert!(!outcome(&idx, "authenticate").await.word_lane_degraded);
+    let queue = crate::core::lexical::hold_rebuilds();
+    lane.rebuild_now();
+    while lane.state() != LaneState::Rebuilding {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let during = outcome(&idx, "authenticate").await;
+    drop(queue);
+    wait_ready(&idx).await;
+    assert!(during.word_lane_degraded);
+    assert!(!outcome(&idx, "authenticate").await.word_lane_degraded);
+}
+
+/// M5: a batch redb refuses is in the chunk map only; answers are marked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::parallel]
+async fn a_refused_redb_write_marks_the_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let idx = seeded(dir.path(), WordEngine::Tantivy).await;
+    let chunks = idx.corpus_store().unwrap().load_all_chunks().unwrap();
+    crate::core::corpus::test_support::break_chunks_table(&idx.corpus_store().unwrap()).unwrap();
+    assert!(!idx.commit_corpus_to_redb(&chunks[..1], &[]).await);
+    let query = SearchQuery {
+        text: "authenticate".to_string(),
+        ..Default::default()
+    };
+    assert!(idx.word_search(&query, 5, None, None).await.unwrap().1);
 }

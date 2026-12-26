@@ -14,6 +14,7 @@ use anyhow::Result;
 
 use super::{CodeIndexer, SearchQuery};
 use crate::core::bm25::Bm25Truncation;
+use crate::core::chunker::RawChunk;
 use crate::core::lexical::{LaneStatus, LexicalLane, WordEngine, WordFilter};
 
 /// How long one query waits for the files to be opened; a rebuild is never
@@ -47,24 +48,28 @@ impl CodeIndexer {
     /// The word lane of a search, from the engine in use.
     ///
     /// What: `filter` and `prefix` are the same scope, as the predicate the
-    /// in-memory index runs and as the normalized prefix Tantivy takes.
+    /// in-memory index runs and as the normalized prefix Tantivy takes. The
+    /// flag is `true` when Tantivy gave no answer to this query, or one that
+    /// may hold older words; the in-memory lane reports through
+    /// [`Self::lane_degraded`] instead.
     pub(super) async fn word_search(
         &self,
         query: &SearchQuery,
         want: usize,
         filter: Option<&(dyn Fn(&str) -> bool + Send + Sync)>,
         prefix: Option<&str>,
-    ) -> Result<Vec<(String, f32)>> {
+    ) -> Result<(Vec<(String, f32)>, bool)> {
         let Some(lane) = &self.lexical else {
-            return self.bm25_search(&query.text, want, filter).await;
+            let hits = self.bm25_search(&query.text, want, filter).await?;
+            return Ok((hits, false));
         };
         let scope = WordFilter {
             path_prefix: prefix.map(str::to_string),
             repos: query.repos.clone(),
             shapes: self.chunk_id_shapes(),
         };
-        let hits = lane.search(&query.text, scope, want, OPEN_WAIT).await;
-        Ok(hits.unwrap_or_default())
+        let answer = lane.search(&query.text, scope, want, OPEN_WAIT).await;
+        Ok(answer.map_or((Vec::new(), true), |a| (a.hits, a.stale)))
     }
 
     /// Chunks holding every word of `text`, and the live chunk count.
@@ -74,6 +79,23 @@ impl CodeIndexer {
     ) -> Option<(Vec<String>, usize)> {
         let (ids, live) = lane.containing_all(text, OPEN_WAIT).await?;
         Some((ids, usize::try_from(live).unwrap_or(usize::MAX)))
+    }
+
+    /// redb did not take `chunks`, so Tantivy still has their older words.
+    pub(super) fn mark_words_unsaved(&self, chunks: &[RawChunk]) {
+        if let Some(lane) = &self.lexical {
+            lane.mark_unsaved(chunks.iter().map(|c| c.id.as_str()));
+        }
+    }
+
+    /// No worker of the lane holds a corpus store that was taken out or
+    /// replaced, after at most `bound`. Always true with the in-memory engine.
+    pub(crate) async fn word_readers_gone(lane: Option<Arc<LexicalLane>>, bound: Duration) {
+        if let Some(lane) = lane {
+            if !lane.readers_gone(bound).await {
+                tracing::warn!("the word index still reads the old corpus after {bound:?}");
+            }
+        }
     }
 
     /// Tantivy has no corpus cap, so nothing is ever dropped; cap 0 says so.
