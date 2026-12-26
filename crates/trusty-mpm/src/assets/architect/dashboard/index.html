@@ -405,6 +405,7 @@ footer#key .key-text { flex: 1 1 16rem; min-width: 0; }
 .act-tools .act-btn { flex: 0 0 auto; width: auto; min-height: 32px; padding: 4px 12px; font-size: var(--fs-sm); }
 .act-btn { box-sizing: border-box; white-space: nowrap; flex: 0 0 9rem; width: 9rem; min-height: 36px; padding: 6px 12px; font-size: var(--fs-sm); text-align: center; }
 .goal-row.gparked .title, .goal.gparked .title { color: var(--ink-2); }
+.il-old { opacity: 0.6; }
 .note.bad { color: var(--st-stop-ink); }
 .il-check { margin: 0 0 8px; }
 .il-check ul { margin: 4px 0 0; padding-left: 1.25rem; }
@@ -5408,6 +5409,9 @@ html.lib-strip.rd-open body { padding-right: 0; }
   /* #14005: one line above the lists when the ledger is not there to show. */
   function paintLedgerLine(lg) {
     const p = $("goals-ledger"); p.replaceChildren();
+    if (lg.of && lg.of.view && lg.of.error) {   /* #14005: the answer on screen is an old one */
+      p.hidden = false; p.classList.add("bad"); p.textContent = "Old goal data, not current. " + lg.of.error + "."; return;
+    }
     p.hidden = lg.state === "ok"; p.classList.toggle("bad", lg.state === "unreadable");
     if (lg.state === "loading") p.textContent = "Loading the Architect's ledger\u2026";
     else if (lg.state === "unreadable") p.textContent = "The Architect's Intent Ledger is not readable" + (lg.error ? " (" + lg.error + ")" : "") + ". No goals are shown, because the dashboard's own records may be old.";
@@ -5456,7 +5460,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (!(lg ? lg.shown : goals).length) { $("goals-sum").textContent = "No goals recorded yet. The Architect writes them on its next pass."; return; }
     const top = dir[0];
     const gsum = $("goals-sum"); gsum.textContent = "";
-    addText(gsum, (top ? "Top: " + top.id + " · " + (txt(top.title) || top.id) + (top.status ? " — " + txt(top.status) : "") : std.length + " standing goals") + unassigned);
+    addText(gsum, (lg && lg.state === "ok" && lg.error ? "Old data \u00b7 " : "") + (top ? "Top: " + top.id + " · " + (txt(top.title) || top.id) + (top.status ? " — " + txt(top.status) : "") : std.length + " standing goals") + unassigned);
   }
 
   /* ---------- session controls: activate an idle session, prioritize its work ---------- */
@@ -7440,17 +7444,35 @@ function dailyCheckView(c) {
   }
   /* The Goals section is painted from the same answer. */
   function hand(view, error) { setTimeout(function () { if (window.onLedgers) window.onLedgers(view, error); }, 0); }   // its own task: a paint error there is no bad reply here
+  /* #14005: the last good answer and when it came. A failed poll keeps it for KEEP_MS, always marked old. */
+  var KEEP_MS = 10 * 60 * 1000, good = null;
+  function old(msg, ms) {
+    var min = Math.floor(ms / 60000), age = min < 1 ? "less than 1 min" : min + " min";
+    var why = "The last good answer is " + age + " old; " + msg, was = dailyCheckView(good.data.daily_check);
+    document.getElementById("il-sum").textContent = "Old data. " + why; document.getElementById("n-il").textContent = "!";
+    check({ bad: true, line: "Old data, not current. " + why + ". Last known " + was.line, items: was.items });
+    rows.classList.add("il-old"); hand(good.data, why);
+  }
   function fail(why) {
+    var msg = "GET /api/il: " + (why || "no answer"), ms = good ? Date.now() - good.at : 0;
+    last = "";
+    if (good && ms <= KEEP_MS) { old(msg, ms); return; }
+    good = data = null; dirty = false; rows.classList.remove("il-old");
+    rows.textContent = ""; rows.appendChild(el("p", "empty", "The ledgers are not readable."));
     document.getElementById("il-sum").textContent = "unavailable" + (why ? " (" + why + ")" : ""); document.getElementById("n-il").textContent = "!";   // #11588: an error mark, never a stuck loading mark
     check({ bad: true, line: "Daily ledger check: not known, GET /api/il did not answer.", items: [] });
-    last = ""; hand(null, "GET /api/il: " + (why || "no answer"));
+    hand(null, msg);
   }
   function show(text) {
-    if (text === last) return; last = text;
-    data = JSON.parse(text); var t = data.totals;
-    document.getElementById("n-il").textContent = String(t.sessions);
-    document.getElementById("il-sum").textContent = (t.tasks_open + t.tasks_running) + " tasks · " + (t.items_open + t.items_answered) + " items" + (t.errors ? " · " + t.errors + " unreadable" : "");
-    paint(); check(dailyCheckView(data.daily_check)); hand(data, "");
+    if (text !== last) {
+      var d = JSON.parse(text), t = d.totals;
+      var sum = (t.tasks_open + t.tasks_running) + " tasks · " + (t.items_open + t.items_answered) + " items" + (t.errors ? " · " + t.errors + " unreadable" : "");
+      data = d; last = text; rows.classList.remove("il-old");
+      document.getElementById("n-il").textContent = String(t.sessions);
+      document.getElementById("il-sum").textContent = sum;
+      paint(); check(dailyCheckView(data.daily_check)); hand(data, "");
+    }
+    good = { at: Date.now(), data: data };
   }
   function poll() {
     var x = new XMLHttpRequest(); x.open("GET", "/api/il"); x.timeout = 8000;
