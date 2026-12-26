@@ -6,7 +6,7 @@
 //! uncommitted edit stayed out of the index.
 //! What: [`loaded_or_deferred`] owes the index one non-forced reindex when
 //! that reindex brings the refused change in: a pushed content the file on
-//! disk already holds, a removal of files gone from disk, an unpark. That is
+//! disk already holds, a removal of files proven deleted, an unpark. That is
 //! `reindex_deferred: true`. Any other change is answered `false` and must be
 //! sent again; no refused change is remembered. At most one [`run`] task per
 //! index id waits for the load; it holds no strong state reference between
@@ -16,6 +16,7 @@
 //! index, as it does when a loaded index refuses it.
 //! Test: `deferred_reindex_tests.rs`, `project_park_tests.rs`.
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -29,9 +30,11 @@ use super::router::IndexFileRequest;
 use super::state::SearchAppState;
 use crate::core::index_roots::IndexRoots;
 use crate::core::registry::{IndexHandle, IndexId};
+use crate::service::deletion_proof::{for_key, Presence};
 use crate::service::lazy_loader::RestoreInFlight;
 use crate::service::persistence::{self, PersistedIndex};
 use crate::service::warm_boot::{reprobe::root_answers, volume_probe_timeout};
+use crate::service::watch_roots::WatchedRoot;
 
 /// A change that needs a loaded index.
 #[derive(Clone, Copy)]
@@ -150,13 +153,15 @@ fn persisted_entry(state: &SearchAppState, index_id: &IndexId) -> Option<Persist
 /// applied.
 ///
 /// What: a put needs a file that holds exactly its content. A removal needs
-/// every path it names, or its whole prefix, gone from disk: the walk skips an
-/// unchanged file and keeps its chunks. A path a loaded index would refuse, one
-/// whose state cannot be read, or one under a root that is away is not covered.
+/// [`proven_deleted`] for every path it names, or its whole prefix: the walk
+/// skips an unchanged file and keeps its chunks. A path a loaded index would
+/// refuse, one whose state cannot be read, or one under a root that is away or
+/// empty is not covered.
 /// Test: `pushed_content_that_is_not_on_disk_is_not_promised_14185`,
 /// `a_refused_removal_naming_a_file_on_disk_is_not_promised_14185`,
 /// `a_path_outside_the_index_is_not_promised_14185`,
-/// `a_removal_is_not_promised_while_the_root_is_away_14185`.
+/// `a_removal_is_not_promised_while_the_root_is_away_14185`,
+/// `a_removal_is_not_promised_while_its_root_is_empty_14185`.
 async fn covered(
     state: &SearchAppState,
     index_id: &IndexId,
@@ -180,21 +185,38 @@ async fn covered(
             valid(&req.path) && holds(&roots.resolve_absolute(&req.path), &req.content).await
         }
         Change::Remove(paths) => {
-            for path in paths {
-                let found = tokio::fs::symlink_metadata(roots.resolve_absolute(path)).await;
-                let gone = found.is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
-                if !valid(path) || names_a_whole_root(path) || !gone {
-                    return false;
-                }
-            }
-            true
+            // #14185: the proof reads folders, so it runs off the async workers.
+            let (id, paths) = (index_id.0.clone(), paths.to_vec());
+            let proof = move || proven_deleted(&id, &roots, &paths);
+            tokio::task::spawn_blocking(proof).await.unwrap_or(false)
         }
     }
 }
 
+/// Whether the reindex's own deletion proof answers `Deleted` for every path
+/// in `paths`, each a file or a prefix. Blocking.
+///
+/// What: a deleted folder proves every file under it deleted. The key is
+/// rebuilt from its components, because `file.rs/` fails its stat as a missing
+/// file does. A path a loaded index would refuse is `false`.
+/// Test: `a_removal_is_not_promised_while_its_root_is_empty_14185`,
+/// `a_refused_removal_naming_a_file_on_disk_is_not_promised_14185`.
+fn proven_deleted(index_id: &str, roots: &IndexRoots, paths: &[String]) -> bool {
+    let table = WatchedRoot::table(roots.primary(), roots.additional());
+    paths.iter().all(|path| {
+        // The first key is the stored one; a second is the same file's old key.
+        let keys = remove_keys(index_id, roots, path).unwrap_or_default();
+        keys.first().is_some_and(|key| {
+            let file: PathBuf = Path::new(key).components().collect();
+            // #14185: the prune removes nothing on any other answer (#14432).
+            !names_a_whole_root(key) && for_key(&table, &file).1 == Presence::Deleted
+        })
+    })
+}
+
 /// Whether the file at `path` holds exactly `content`. Compared by length
 /// first, so a large file that differs is never read.
-async fn holds(path: &std::path::Path, content: &str) -> bool {
+async fn holds(path: &Path, content: &str) -> bool {
     let len = tokio::fs::metadata(path).await.map(|m| m.len());
     len.is_ok_and(|len| len == content.len() as u64)
         && tokio::fs::read(path)
