@@ -5,15 +5,15 @@
 //! operation, which writes; [`super::graph::read_graph`] drops a malformed
 //! file without a trace.
 //! What: [`read_tree`] reads every concept file of the bundle in one folder
-//! of a home directory, id-sorted, and counts each path it did not return by
-//! [`SkipReason`]. It takes no lock. The home is opened once, the bundle
+//! of a parent directory, id-sorted, and counts each path it did not return by
+//! [`SkipReason`]. It takes no lock. The parent is opened once, the bundle
 //! folder relative to it, and everything below through that open folder, each
 //! step with `O_NOFOLLOW`: a link is never followed, and a folder swapped for
 //! a link during the read is refused or not noticed, never read.
 //! Folders at the root starting with `_` or `.` hold build machinery and are
 //! not part of the tree, as in [`super::graph::read_graph`].
 //! Test: `tree_reads_concepts_and_counts_every_skip`,
-//! `a_linked_home_or_root_is_refused`,
+//! `a_linked_parent_or_root_is_refused`,
 //! `a_root_swapped_for_a_link_is_never_read`,
 //! `a_subfolder_swapped_for_a_link_is_never_read`.
 
@@ -92,18 +92,18 @@ impl Tree {
     }
 }
 
-/// Read the bundle in the folder `folder` of the directory `home`.
+/// Read the bundle in the folder `folder` of the directory `parent`.
 ///
 /// What: see the module doc. `folder` is one plain name. A missing `folder`
-/// is an empty tree. A missing or unreadable `home`, or an unreadable
+/// is an empty tree. A missing or unreadable `parent`, or an unreadable
 /// `folder`, is [`OkfError::Io`]; either one being a link or not a directory
 /// is [`OkfError::PathEscape`]. Anything below that cannot be read is counted.
 /// Test: `tree_reads_concepts_and_counts_every_skip`,
-/// `a_linked_home_or_root_is_refused`,
+/// `a_linked_parent_or_root_is_refused`,
 /// `a_root_swapped_for_a_link_is_never_read`.
-pub fn read_tree(home: &Path, folder: &str) -> Result<Tree, OkfError> {
+pub fn read_tree(parent: &Path, folder: &str) -> Result<Tree, OkfError> {
     let mut tree = Tree::default();
-    let root = home.join(folder);
+    let root = parent.join(folder);
     if matches!(folder, "" | "." | "..") || folder.contains('/') {
         return Err(OkfError::PathEscape(root));
     }
@@ -112,9 +112,9 @@ pub fn read_tree(home: &Path, folder: &str) -> Result<Tree, OkfError> {
         _ => io_err(path, e.into()),
     };
     let flags = dir_flags() | OFlags::NOFOLLOW;
-    let home_dir = open(home, flags, Mode::empty()).map_err(|e| failed(home, e))?;
-    walk_seam(home);
-    let dir = match openat(&home_dir, folder, flags, Mode::empty()) {
+    let parent_dir = open(parent, flags, Mode::empty()).map_err(|e| failed(parent, e))?;
+    walk_seam(parent);
+    let dir = match openat(&parent_dir, folder, flags, Mode::empty()) {
         Ok(dir) => dir,
         Err(Errno::NOENT) => return Ok(tree),
         Err(e) => return Err(failed(&root, e)),

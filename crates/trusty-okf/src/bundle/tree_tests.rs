@@ -22,7 +22,7 @@ fn write(root: &Path, rel: &str, bytes: &[u8]) {
 #[test]
 fn tree_reads_concepts_and_counts_every_skip() {
     let tmp = tempfile::tempdir().unwrap();
-    let (root, outside) = (tmp.path().join("okg"), tmp.path().join("outside"));
+    let (root, outside) = (tmp.path().join("kb"), tmp.path().join("outside"));
     write(&root, "people/ann.md", b"---\ntype: Person\n---\nHi\n");
     write(&root, "notes/deep/plain.md", b"no frontmatter\n");
     write(&root, "notes/index.md", b"# generated\n");
@@ -41,7 +41,7 @@ fn tree_reads_concepts_and_counts_every_skip() {
     symlink(outside.join("secret.md"), root.join("notes/link.md")).unwrap();
     symlink(&outside, root.join("folder")).unwrap();
 
-    let tree = read_tree(tmp.path(), "okg").unwrap();
+    let tree = read_tree(tmp.path(), "kb").unwrap();
     let ids: Vec<_> = tree.entries.iter().map(|e| e.id.as_str()).collect();
     assert_eq!(ids, ["notes/deep/plain", "people/ann"]);
     let want = [
@@ -54,37 +54,37 @@ fn tree_reads_concepts_and_counts_every_skip() {
     assert_eq!(read_tree(tmp.path(), "absent").unwrap(), Tree::default());
 }
 
-/// Why (#14392): a linked home or bundle folder is another tree.
+/// Why (#14392): a linked parent or bundle folder is another tree.
 /// Test: self-contained.
 #[test]
-fn a_linked_home_or_root_is_refused() {
+fn a_linked_parent_or_root_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let at = |name: &str| tmp.path().join(name);
-    write(&at("other"), "okg/notes/a.md", FOREIGN);
+    write(&at("other"), "kb/notes/a.md", FOREIGN);
     symlink(at("other"), at("linked")).unwrap();
-    std::fs::create_dir(at("home")).unwrap();
-    symlink(at("other/okg"), at("home/okg")).unwrap();
-    for home in ["linked", "home"] {
-        let read = read_tree(&at(home), "okg");
-        assert!(matches!(read, Err(OkfError::PathEscape(_))), "{home}");
+    std::fs::create_dir(at("parent")).unwrap();
+    symlink(at("other/kb"), at("parent/kb")).unwrap();
+    for parent in ["linked", "parent"] {
+        let read = read_tree(&at(parent), "kb");
+        assert!(matches!(read, Err(OkfError::PathEscape(_))), "{parent}");
     }
-    for folder in ["", "..", "okg/notes"] {
+    for folder in ["", "..", "kb/notes"] {
         let read = read_tree(&at("other"), folder);
         assert!(matches!(read, Err(OkfError::PathEscape(_))), "{folder}");
     }
-    let read = read_tree(&at("absent"), "okg");
+    let read = read_tree(&at("absent"), "kb");
     assert!(matches!(read, Err(OkfError::Io { .. })));
 }
 
-/// A home with one own note, and another home with more files, one of them
+/// A parent with one own note, and another parent with more files, one of them
 /// damaged, so a foreign listing would show in the entries or the counts.
-fn two_homes() -> (tempfile::TempDir, PathBuf, PathBuf) {
+fn two_parents() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
     let (own, other) = (tmp.path().join("own"), tmp.path().join("other"));
-    write(&own, "okg/notes/a.md", NOTE);
-    write(&other, "okg/notes/a.md", FOREIGN);
-    write(&other, "okg/notes/b.md", FOREIGN);
-    write(&other, "okg/notes/half.md", b"---\ntitle: Ha");
+    write(&own, "kb/notes/a.md", NOTE);
+    write(&other, "kb/notes/a.md", FOREIGN);
+    write(&other, "kb/notes/b.md", FOREIGN);
+    write(&other, "kb/notes/half.md", b"---\ntitle: Ha");
     (tmp, own, other)
 }
 
@@ -100,30 +100,25 @@ fn read_with_swap(own: &Path, at: PathBuf, folder: PathBuf, target: PathBuf) -> 
             symlink(&target, &folder).unwrap();
         }
     });
-    let read = read_tree(own, "okg");
+    let read = read_tree(own, "kb");
     fail::clear();
     assert!(own.with_file_name("away").exists(), "the swap did not run");
     read.unwrap()
 }
 
-/// Why (#14392 review B1): the home and the bundle folder were checked, then
+/// Why (#14392 review B1): the parent and the bundle folder were checked, then
 /// looked up again by path, so a swap in between showed another tree.
 /// What: swaps each of them right after it is opened and again before the
 /// first file is opened; the opened tree is read, nothing of the other.
 /// Test: self-contained.
 #[test]
 fn a_root_swapped_for_a_link_is_never_read() {
-    for (seam, folder) in [
-        ("", ""),
-        ("okg", "okg"),
-        ("okg", ""),
-        ("okg/notes/a.md", "okg"),
-    ] {
-        let (_tmp, own, other) = two_homes();
+    for (seam, folder) in [("", ""), ("kb", "kb"), ("kb", ""), ("kb/notes/a.md", "kb")] {
+        let (_tmp, own, other) = two_parents();
         // `join("")` would add a trailing slash.
-        let under = |home: &Path, rel: &str| match rel {
-            "" => home.to_path_buf(),
-            rel => home.join(rel),
+        let under = |parent: &Path, rel: &str| match rel {
+            "" => parent.to_path_buf(),
+            rel => parent.join(rel),
         };
         let (at, from) = (under(&own, seam), under(&own, folder));
         let tree = read_with_swap(&own, at, from, under(&other, folder));
@@ -144,17 +139,17 @@ fn a_root_swapped_for_a_link_is_never_read() {
 /// Test: self-contained.
 #[test]
 fn a_subfolder_swapped_for_a_link_is_never_read() {
-    let (_tmp, own, other) = two_homes();
-    let notes = own.join("okg/notes");
-    let tree = read_with_swap(&own, notes.clone(), notes, other.join("okg/notes"));
+    let (_tmp, own, other) = two_parents();
+    let notes = own.join("kb/notes");
+    let tree = read_with_swap(&own, notes.clone(), notes, other.join("kb/notes"));
     assert!(tree.entries.is_empty());
     assert_eq!(tree.skipped, BTreeMap::from([(SkipReason::Link, 1)]));
 
-    let (_tmp, own, other) = two_homes();
-    write(&own, "okg/aaa/first.md", NOTE);
+    let (_tmp, own, other) = two_parents();
+    write(&own, "kb/aaa/first.md", NOTE);
     // `aaa/first.md` is opened first; `notes` is listed but not yet opened.
-    let at = own.join("okg/aaa/first.md");
-    let tree = read_with_swap(&own, at, own.join("okg/notes"), other.join("okg/notes"));
+    let at = own.join("kb/aaa/first.md");
+    let tree = read_with_swap(&own, at, own.join("kb/notes"), other.join("kb/notes"));
     let ids: Vec<_> = tree.entries.iter().map(|e| e.id.as_str()).collect();
     assert_eq!(ids, ["aaa/first"]);
     assert_eq!(tree.skipped, BTreeMap::from([(SkipReason::Link, 1)]));
