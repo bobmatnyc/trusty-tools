@@ -457,6 +457,8 @@ mod tests {
 
     use crate::core::gh_scoped_stub::GhScopedStub;
 
+    /// A test that writes a credential variable is also `#[serial]`: that group,
+    /// not this lock, keeps it out of a live `CredentialSandbox`.
     fn fake_gh_lock() -> std::sync::MutexGuard<'static, ()> {
         crate::core::trusty_tools_config::env_test_lock()
     }
@@ -529,6 +531,7 @@ mod tests {
     /// identity blind to what's active inside it.
     /// Test: itself.
     #[test]
+    #[serial_test::serial]
     fn resolve_for_config_enforced_self_heals_mismatch() {
         let _g = fake_gh_lock();
         let config_dir = tempfile::tempdir().expect("config tempdir");
@@ -560,6 +563,7 @@ mod tests {
     /// wrapper catches it.
     /// Test: itself.
     #[test]
+    #[serial_test::serial]
     fn resolve_for_config_enforced_fails_closed_on_switch_failure() {
         let _g = fake_gh_lock();
         let config_dir = tempfile::tempdir().expect("config tempdir");

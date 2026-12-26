@@ -90,7 +90,7 @@ STEPS = r"""
   out.submitted = { saved: saved5.title, described: saved5.attrs["aria-description"],
     want: "Submitted " + new Date(1764864000 * 1000).toLocaleString() };
   // 6. A send the server refuses puts its text and attachments back into the message box.
-  byId.file.files = [{ name: "a.md", size: 3 }]; byId.file.onchange(); await tick();
+  byId.file.files = [new File(["abc"], "a.md")]; byId.file.onchange(); await tick();
   global.fetch = async (url, opts) => /chat\/turn$/.test(url)
     ? { ok: false, status: 503, json: async () => ({ error: "backend down" }) } : realFetch(url, opts);
   byId.text.value = "lost words"; byId.compose.onsubmit({ preventDefault() {} });
