@@ -55,8 +55,17 @@ is accepted and lost; a request that came first is served, and the run goes on.
 - A removal that is not proven gives `cleanup=unproven` (`leftovers` when the listing still names something) and
   `node.status=failed`; `tc-run cleanup <run-id>` settles it. While the agent has not ended yet, `status` prints
   `cleanup=ending (...)`, never `clean`.
-- A step that fails (no patch, no test result, a full disk) is in `run.json` `stop.errors` and printed as `stop.error=`;
-  the run ends in any case. With a saved patch and no test result, `tc-run finalize` tests it.
+- A patch that cannot be saved (e.g. git fails on the node, or the disk here is full) keeps the run up, as its container
+  has the only copy. The model link stays cut, and every request is refused. `status` prints `patch=NOT SAVED (why)` with
+  what to do, and `cleanup=not started`. The agent tries again every 15 s; once the patch is saved the run ends as usual.
+  At the deadline it tries once more and then removes the container: a patch that still cannot be saved is lost,
+  `stop.by` is `deadline`, and `stop.error=` says so. `stop`, `teardown` and `cleanup` also try once more and remove.
+- Another step that fails (no test result, a full disk) is in `run.json` `stop.errors` and printed as `stop.error=`; the
+  run ends in any case. With a saved patch and no test exit code, `tc-run finalize` runs the test. When that gives no exit
+  code either, e.g. because the node does not answer, it says why and exits 1, and can be run again.
+- A signer that stops, dies, or refuses on budget or deadline while no task runs does not fail the run. The driver cuts the
+  model link, refuses `send` and `follow-up` with the reason, and the run completes as usual, with its test step. While a
+  task runs or is being started, or before the first one, the same event stops the run as failed (`stop.by=signer`).
 - `stop`, `teardown`, the deadline, a signal or a dead node during the automatic test step cuts that step. Then that stop
   is the recorded cause and there is no test result.
 - The signer does not end with the run: the operator ends it (`kill <pid>`, the pid that `status` prints), or its own
@@ -64,7 +73,7 @@ is accepted and lost; a request that came first is served, and the run goes on.
 
 `stop` runs `tc_run/stops.py` `end_run`: end the tunnel and forwarder ssh, so no paid model call can start
 during the slower steps, then `session.cancel`, save `patch.diff`, remove the coding, forwarder and test containers, clear the run's socket path, record `stop` in `run.json`. The driver runs the
-same function itself when the tunnel ssh or the forwarder exits, when the signer stops, refuses on budget or
+same function itself when the tunnel ssh or the forwarder exits, when during a task the signer stops, refuses on budget or
 deadline, dies, or its log cannot be read, at the run deadline (also during boot), when boot fails, when the agent
 gets SIGTERM, SIGINT or SIGHUP (`stop.by` is `signal`), when no reply to `task.run` comes
 within 60 s (`stop.by` is `no-reply`), when a `task.run` reply does not confirm the micro coder
@@ -245,8 +254,10 @@ does not price a turn; `cost_basis` is then `price-table`.
 
 A run with a signer takes its cost from the signer's log instead (#14193, `tc_run/signer_cost.py`, `cost_basis: signer`).
 `model_usd` is the sum of the `cost_usd` of its `call` lines, to 6 decimals. It is `"unknown"` while a call can still be
-missing: while a task runs, and until each call that tcode reported has its line or the signer has stopped with no call in
-flight. `known_usd` holds the sum so far, without the calls booked at their worst case. The log names no role, so
+missing: until the signer has stopped with no call in flight and a spend equal to that sum. The AWS client can leave a
+stalled attempt and try again inside one call of tcode, so tcode's own events do not prove that nothing is open. Until then
+no cost of a role is given and `is_final` is false. A signer that was killed leaves no `stop` line, so the total stays
+`"unknown"`. `known_usd` holds the sum so far, without the calls booked at their worst case. The log names no role, so
 `pm_usd` and `coder_usd` come from matching each call's four token counts to tcode's `llm_responded` events; they are
 `"unknown"`, never 0, when a call cannot be matched. A call that a stop cut is logged after the run's last write, so the
 `status` that prints `signer=ended` writes the final total to `metrics.json`.

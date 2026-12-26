@@ -2,11 +2,13 @@
 
 Why: the signer prices every call it signs; the transcript of a live run often has no price, so its cost read 0.0.
 What: `read` sums the `call` lines between the run's own signer start and the next start. The sum is the run's total only
-when no call can be missing: the signer has stopped with no call in flight, or each call that tcode reported ended well
-and has its line. The log names no role. So a call is matched to tcode's `llm_responded` event by its four token counts;
-equal counts have an equal price, so which of two equal calls is whose does not matter. A role's cost is given only
-when every call that cost something is matched, else both roles are unknown. A failed call has no counts to match, so
-its role is unknown. A role is 0.0 only when tcode reported no call of it.
+when no call can be missing: the signer has stopped with no call in flight, and what it says it spent is that sum. While
+it lives, a call may be open that nobody reported: tcode reports one call when its AWS client left a stalled attempt and
+tried again, and the signer still reads that first attempt. The log names no role. So a call is matched to tcode's
+`llm_responded` event by its four token counts; equal counts have an equal price, so which of two equal calls is whose
+does not matter. A role's cost is given only when every call that cost something is matched, else both roles are
+unknown. A failed call has no counts to match, so its role is unknown. A role is 0.0 only when tcode reported no call
+of it.
 Test: `tests.test_signer_cost`.
 """
 # #14193: signer cost.
@@ -62,6 +64,14 @@ def _lines(path: str, started: str) -> tuple[list[dict[str, Any]], bool] | None:
     return None if found is None else (found, whole)
 
 
+def _usd(text: Any) -> Decimal | None:
+    try:
+        usd = Decimal(text)
+    except (TypeError, ValueError, InvalidOperation):
+        return None
+    return usd if usd.is_finite() and usd >= 0 else None
+
+
 def _roles(calls: list[tuple[tuple[Any, ...], Decimal, bool]], events: list[dict[str, Any]]) -> dict[str, float | None]:
     """Each role's cost; None unless every call that cost something is one of tcode's good calls and the reverse."""
     unknown: dict[str, float | None] = dict.fromkeys(ROLES)
@@ -107,22 +117,15 @@ def read(path: str, started: str, events: list[dict[str, Any]] | None) -> Spend 
             stop = rec
         if rec.get("event") != "call":
             continue
-        try:
-            usd = Decimal(rec["cost_usd"])
-            if not usd.is_finite() or usd < 0:
-                raise ValueError
-        except (KeyError, TypeError, ValueError, InvalidOperation):
+        if (usd := _usd(rec.get("cost_usd"))) is None:
             whole = False
             continue
         # A call with no plain "this is measured" counts as a worst case.
         calls.append((tuple(rec.get(k) for k in SIGNER_TOKENS), usd, rec.get("cost_is_worst_case") is not False))
     usd = sum((c[1] for c in calls), Decimal(0))
-    roles, answered = dict.fromkeys(ROLES), False
+    roles = dict.fromkeys(ROLES)
     if events is not None:
-        ended = [e.get("event") or {} for e in events if e.get("kind") == "llm_responded"]
-        roles = _roles(calls, ended)
-        answered = None not in roles.values() and \
-            len(ended) == sum(e.get("kind") == "llm_requested" for e in events)
-    settled = whole and (answered if stop is None else stop.get("calls_in_flight") == 0)
+        roles = _roles(calls, [e.get("event") or {} for e in events if e.get("kind") == "llm_responded"])
+    settled = whole and stop is not None and stop.get("calls_in_flight") == 0 and _usd(stop.get("spent_usd")) == usd
     return Spend(usd=round(float(usd), 6), measured_usd=round(float(sum((c[1] for c in calls if not c[2]), Decimal(0))), 6),
                  is_worst_case=any(c[2] for c in calls), settled=settled, roles=roles if settled else dict.fromkeys(ROLES))

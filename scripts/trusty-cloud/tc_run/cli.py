@@ -364,11 +364,24 @@ def cmd_finalize(args: argparse.Namespace) -> int:
     msg = ops.finalize(state, rd, make_node(state, rd), None)
     rd.save(state)
     print(msg)
+    if ops.untested(state):                                 # #14187: e.g. the node does not answer; a later try can
+        last = (rd.test_log.read_text(errors="replace").strip().splitlines() or ["test.log is empty"])[-1]
+        print(f"tc-run: the test step gave no exit code: {last}", file=sys.stderr)
+        return 1
     return 0
+
+
+def _patch_held(rd: RunDir) -> str | None:
+    """#14187: why a finished run does not end. From its agent, as run.json cannot be written on a full disk."""
+    try:
+        return ctl.request(rd.ctl_sock, "ping", timeout=5).get("patch_held") if rd.ctl_sock.exists() else None
+    except (OSError, ValueError):
+        return None                             # no agent
 
 
 def cmd_status(args: argparse.Namespace) -> int:
     rd = _existing(args.run_id)
+    held = _patch_held(rd)
     lives = records.agent_lives(rd)             # before the load: an agent that is ending can still change the result
     state, _ = records.load(rd)
     doc = metrics.build(state, rd.read_events(), ops.load_transcript(rd))
@@ -388,6 +401,9 @@ def cmd_status(args: argparse.Namespace) -> int:
             print(f"stop.error={error}")
     print(f"upstream={state.get('upstream') or 'unknown'}{' (rehearsal: never acceptance)' if doc['run']['accepted'] is False and state.get('upstream') == 'fake' else ''}")
     cleanup = (state.get("cleanup") or {}).get("result") or "unknown"
+    if held:
+        print(f"patch={held}")
+        cleanup = "not started (the patch is not saved)"
     print(f"cleanup={'ending (the agent has not ended yet)' if lives and cleanup == 'clean' else cleanup}")
     return 0
 

@@ -71,6 +71,8 @@ def _end_run(agent: "Agent", by: str, reason: str, on_cut: Callable[[], None] | 
     cancelled = agent.attempt("cancel the session", lambda: cancel_session(agent))
     agent.attempt("end the local serve process", agent.node.end_serve)
     patch_saved = agent.attempt("save the patch", lambda: save_patch(agent), False)
+    if not patch_saved and (why := agent.completion.unsaved):
+        agent.completion.note(f"the patch was never saved ({why}), and its container was removed at the end")
     cleanup, detail, left = remove_all(agent)
     record = {"by": by, "reason": reason, "at": now_iso(), "cancel": cancelled, "patch_saved": patch_saved,
               "errors": agent.stop_errors}
@@ -138,14 +140,18 @@ def cancel_session(agent: "Agent") -> str | None:
         return None
 
 
-def save_patch(agent: "Agent") -> bool:
-    """Keep the coder's change before its container goes; finalize reads it back."""
+def save_patch(agent: "Agent", strict: bool = False) -> bool:
+    """Keep the coder's change before its container goes; finalize reads it back. `strict`: a failure is raised."""
+    if agent.completion.patch_saved:
+        return True
     if agent.state.get("finalized_at") and (agent.state.get("patch") or {}).get("bytes") is not None:
         return True                             # #14192: finalize saved it, and tested exactly that patch
     try:
         patch = agent.node.shell(PATCH_SCRIPT, timeout=nodes.NODE_CMD_TIMEOUT_S)
         tree = agent.node.shell(TREE_SCRIPT, timeout=nodes.NODE_CMD_TIMEOUT_S).decode().strip() or None
     except (NodeError, subprocess.TimeoutExpired, OSError) as exc:
+        if strict:
+            raise
         agent.log(f"patch not saved: {exc}")
         return False
     write_atomic(agent.rd.patch, patch)
@@ -171,9 +177,11 @@ class SignerWatch:
         self.path, self.on_stop, self.stop, self.expect_fake = path, on_stop, stop, expect_fake
         self.pid: int | None = None
         self.offset = 0
+        self.at: str | None = None              # when what `check` found happened; None: now
 
     def check(self) -> str | None:
         """One poll: the stop reason, or None while the signer is serving."""
+        before, self.at = self.at, None
         if os.path.exists(self.path):
             with open(self.path, encoding="utf-8") as handle:
                 handle.seek(self.offset)
@@ -185,7 +193,9 @@ class SignerWatch:
                 if reason:
                     return reason
         if self.pid is not None and not pid_alive(self.pid):
+            self.at = before                    # some time after the last look
             return f"signer process {self.pid} is gone"
+        self.at = now_iso()
         return None
 
     def line_reason(self, line: str) -> str | None:
@@ -193,7 +203,7 @@ class SignerWatch:
             rec = json.loads(line)
         except json.JSONDecodeError:
             return None
-        event = rec.get("event")
+        event, self.at = rec.get("event"), rec.get("time")
         if event == "start":
             self.pid = rec.get("pid")
             if rec.get("upstream_fake") is not self.expect_fake:   # #14140: a signer restarted on the other upstream
@@ -210,6 +220,7 @@ class SignerWatch:
             try:
                 reason = self.check()
             except Exception as exc:  # noqa: BLE001 - #14192: unwatched, a signer stop would go unseen
+                self.at = None
                 reason = f"the signer log can no longer be read ({type(exc).__name__}: {exc})"
             if reason:
                 self.on_stop(reason)

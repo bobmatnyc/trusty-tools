@@ -171,9 +171,13 @@ def calls_known(state: dict[str, Any], events: list[dict[str, Any]]) -> bool:
     return bool(state.get("session_id") and events) and not incomplete(state)
 
 
+def has_signer(state: dict[str, Any]) -> bool:
+    return state.get("model") in ("live", "fake-upstream") and bool(state.get("signer_log"))
+
+
 def signer_spend(state: dict[str, Any], events: list[dict[str, Any]]) -> signer_cost.Spend | None:
     """#14193: what the run's signer logged, for a run that has one; its log is outside the run directory."""
-    if state.get("model") not in ("live", "fake-upstream") or not state.get("signer_log"):
+    if not has_signer(state):
         return None
     return signer_cost.read(state["signer_log"], state["times"]["started"], events if calls_known(state, events) else None)
 
@@ -202,10 +206,12 @@ def build(state: dict[str, Any], events: list[dict[str, Any]],
     compute = state.get("compute_usd")
     model_usd = priced = total([pm_usd, coder_usd])
     spend = signer_spend(state, events)
+    settled = spend is not None and spend.settled and work_status(state) != "running"
     if spend:                               # #14193: the signer's price, never a sum of two sources
-        settled = spend.settled and work_status(state) != "running"
         pm_usd, coder_usd = (fig(spend.roles[role] if settled else None) for role in signer_cost.ROLES)
         model_usd, measured = spend.usd if settled else UNKNOWN, [spend.measured_usd]
+    elif has_signer(state):                 # its log cannot be read: a call may be open
+        pm_usd = coder_usd = model_usd = UNKNOWN
     cost_total = total([model_usd, compute])
     budget = state.get("budget_usd")
     teardown = state.get("teardown") or {}
@@ -238,7 +244,8 @@ def build(state: dict[str, Any], events: list[dict[str, Any]],
                  "budget_left_usd": total([budget, -cost_total if cost_total != UNKNOWN else None]),
                  "cost_basis": "signer" if spend else "price-table",
                  "is_worst_case": spend.is_worst_case if spend and (spend.is_worst_case or model_usd != UNKNOWN) else UNKNOWN,
-                 "is_final": teardown.get("result") in ("clean", "leftovers") and compute is not None},
+                 "is_final": teardown.get("result") in ("clean", "leftovers") and compute is not None
+                 and (settled or not has_signer(state))},
         "test": {"command": fig(tr.get("command")), "exit_code": fig(tr.get("exit_code"))},
         "teardown": {"result": fig(teardown.get("result")), "leftover": fig(teardown.get("leftover"))},
         "reconciliation": {"signer_tokens": UNKNOWN, "transcript_tokens": transcript_tokens,

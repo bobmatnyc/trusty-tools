@@ -216,9 +216,9 @@ class Agent:
                 ended["done_seq"] = seq
             for task in self.state["tasks"]:
                 if task["status"] == "running":
-                    task["status"] = metrics.SESSION_TO_WORK.get(status, "failed")
                     task["ended_as"] = status                # #14192: tcode's own word for the cause
-                    task["ended"] = env.get("at") or now_iso()
+                    task["ended"], task["seen"] = env.get("at") or now_iso(), now_iso()      # the node's clock, ours
+                    task["status"] = metrics.SESSION_TO_WORK.get(status, "failed")      # last: `signer_ended` reads both
             self.save()
         self.work(self._after_task)
 
@@ -240,7 +240,7 @@ class Agent:
             self.stop.set()
 
     def on_child_exit(self, name: str, code: int) -> None:
-        if self.ending or self.expect_exit or self.completion.claimed:      # a completed run cuts its link itself
+        if self.ending or self.expect_exit or self.completion.link_done:
             return
         what = {4: " (tunnel down)", 5: " (idle timeout: a silent call was cut)"}.get(code, "") \
             if name == "forwarder" else ""
@@ -248,12 +248,11 @@ class Agent:
         self.auto_stop(name, f"{name} ssh (pid {pid}) exited with code {code}{what}")
 
     def watch_signer(self) -> None:
-        """Stop the run when the signer (same host, its JSON log) stops, refuses on budget/deadline, or dies."""
+        """The signer (same host, its JSON log) stops, refuses on budget/deadline, or dies: the end of a running task."""
         if self.state.get("signer_log"):
-            # A completed run makes no more calls, so its signer may end.
-            stops.SignerWatch(self.state["signer_log"],
-                              lambda r: self.completion.claimed or self.auto_stop("signer", r), self.stop,
-                              expect_fake=self.state.get("upstream") == "fake").start()
+            watch = stops.SignerWatch(self.state["signer_log"], lambda r: self.completion.signer_ended(r, watch.at),
+                                      self.stop, expect_fake=self.state.get("upstream") == "fake")
+            watch.start()
 
     def open_link(self) -> None:
         """Clear this run's stale socket, start the tunnel, wait for the bind, watch the tunnel by pid."""
@@ -381,14 +380,14 @@ class Agent:
     def handle(self, req: dict[str, Any]) -> dict[str, Any]:
         op = req.get("op")
         if op == "ping":
-            return {"ok": True}
+            return {"ok": True, "patch_held": self.completion.held()}
         if op == "shutdown":
             stops.end_run(self, "operator", "tc-run teardown")      # #14192: a run already ended keeps its record
             self.stop.set()
             return {"ok": True}
         if op == "stop":
             return {"ok": True, "result": stops.end_run(self, "operator", "tc-run stop")}
-        with self.completion.request():
+        with self.completion.request(op):
             return self.serve_request(op, req)
 
     def serve_request(self, op: Any, req: dict[str, Any]) -> dict[str, Any]:

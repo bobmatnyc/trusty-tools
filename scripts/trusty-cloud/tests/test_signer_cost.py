@@ -10,9 +10,11 @@ import http.client
 import json
 import shutil
 import tempfile
+import threading
 import unittest
 from decimal import Decimal
 from pathlib import Path
+from unittest import mock
 
 from tc_run import metrics
 from tc_run.rundir import now_iso
@@ -64,12 +66,12 @@ class LogCase(RealSigner, unittest.TestCase):
         self.proc.wait(LIMIT_S)
         return self.rows("stop")[-1]
 
-    def doc(self, **over):
+    def doc(self, transcript=None, **over):
         doc = metrics.build(state(**{
             "model": "live", "signer_log": str(self.log), "compute_usd": 0.0,
             "times": {"started": self.started, "checkout_done": None, "ended": None},
             "tasks": [{"started": self.started, "ended": now_iso(), "status": "done"}], **over}),
-            self.events, {"turns": [turn("pm", 9, 9), turn("coder", 9, 9)]})
+            self.events, transcript or {"turns": [turn("pm", 9, 9), turn("coder", 9, 9)]})
         self.assertEqual(metrics.validate(doc), [])
         return doc
 
@@ -86,6 +88,8 @@ class SignerCostTest(LogCase):
         self.call("pm", (1000, 100, 0, 0))
         self.call("coder", (2000, 200, 500, 30))
         self.call("coder", (1000, 100, 0, 0))                   # the PM's counts: matched, as the price is the same
+        self.assertEqual(self.cost(), ["unknown"] * 4 + [self.logged()], "the signer may still have a call open")
+        spent = self.stop_signer()["spent_usd"]
         doc = self.doc()
         cost, total = doc["cost"], self.logged()
         self.assertGreater(total, 0)
@@ -95,8 +99,48 @@ class SignerCostTest(LogCase):
         self.assertEqual((cost["cost_basis"], cost["is_worst_case"]), ("signer", False))
         self.assertEqual(cost["budget_left_usd"], round(5.0 - total, 6))
         self.assertEqual((doc["reconciliation"]["signer_usd"], doc["reconciliation"]["transcript_usd"]), (total, "unknown"))
-        self.assertEqual(self.stop_signer()["spent_usd"], str(sum(Decimal(r["cost_usd"]) for r in self.rows())))
-        self.assertEqual(self.doc()["cost"], cost, "the signer's end changes nothing")
+        self.assertEqual(Decimal(spent), sum(Decimal(r["cost_usd"]) for r in self.rows()))
+
+    def test_a_retried_call_whose_first_attempt_is_still_open_leaves_every_figure_open(self):
+        """The AWS client left attempt 1, and its retry was answered: tcode reports one good call."""
+        done = {"teardown": {"result": "clean", "leftover": []}}
+        handler, first, go = self.upstream.RequestHandlerClass, [1], threading.Event()
+        self.addCleanup(go.set)
+        post = handler.do_POST
+
+        def stalls(request):
+            if first:
+                first.pop()
+                go.wait(LIMIT_S)
+            post(request)
+
+        with mock.patch.object(handler, "do_POST", stalls):
+            conn = http.client.HTTPConnection("127.0.0.1", self.rows("start")[-1]["port"], timeout=1)
+            conn.request("POST", f"{ERGO}/converse", body(1000), {"content-type": "application/json"})
+            with self.assertRaises(TimeoutError):
+                conn.getresponse()
+            conn.close()
+            self.call("pm", (1000, 100, 0, 0))
+            cost = self.doc(**done)["cost"]
+            self.assertEqual([cost[k] for k in COST], ["unknown"] * 4 + [0.00143])
+            self.assertEqual((cost["is_final"], cost["budget_left_usd"]), (False, "unknown"))
+            go.set()
+            self.assertTrue(wait_until(lambda: len(self.rows()) == 2, LIMIT_S))
+        self.assertIs(self.doc(**done)["cost"]["is_final"], False, "the signer lives")
+        self.stop_signer()
+        cost = self.doc(**done)["cost"]
+        self.assertEqual([cost[k] for k in COST], ["unknown", "unknown"] + [self.logged()] * 3)
+        self.assertIs(cost["is_final"], True)
+
+    def test_a_signer_that_was_killed_or_whose_log_lost_a_line_never_has_a_total(self):
+        self.call("pm", (1000, 100, 0, 0))
+        self.call("pm", (2000, 100, 0, 0))
+        self.stop_signer()
+        rows = self.log.read_text().splitlines(True)
+        for case, kept in (("killed", rows[:-1]), ("lost a call", rows[:1] + rows[2:])):
+            with self.subTest(case=case):
+                self.log.write_text("".join(kept))
+                self.assertEqual(self.cost()[:4], ["unknown"] * 4)
 
     def test_a_call_that_only_the_signer_saw_makes_the_roles_unknown_and_stays_in_the_total(self):
         self.call("pm", (1000, 100, 0, 0))
@@ -169,9 +213,11 @@ class SignerCostTest(LogCase):
     def test_a_log_that_is_gone_is_never_a_cost_of_zero(self):
         self.call("pm", (1000, 100, 0, 0))
         self.log.unlink()
-        cost = self.doc()["cost"]
-        self.assertEqual([cost[k] for k in COST[:4]], ["unknown"] * 4)
-        self.assertEqual(cost["cost_basis"], "price-table")
+        turns = {"turns": [{**turn("pm", 9, 9), "cost_usd": 0.5}, {**turn("coder", 9, 9), "cost_usd": 0.5}]}
+        for transcript in ({"turns": [turn("pm", 9, 9), turn("coder", 9, 9)]}, turns):
+            cost = self.doc(transcript, teardown={"result": "clean", "leftover": []})["cost"]
+            self.assertEqual([cost[k] for k in COST[:4]], ["unknown"] * 4)
+            self.assertEqual((cost["cost_basis"], cost["is_final"]), ("price-table", False))
 
     def test_a_mock_run_reads_no_signer_log(self):
         self.call("pm", (1000, 100, 0, 0))

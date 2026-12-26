@@ -134,7 +134,7 @@ holds a value.
 | `cost.budget_usd`, `cost.budget_left_usd` = budget − total | USD | D | yes |
 | `cost.cost_basis` (of `model_usd`) | `signer`, `price-table` | D | no |
 | `cost.is_worst_case` | bool; S `cost_is_worst_case`, true if any call | S | yes |
-| `cost.is_final` (false while compute is an estimate) | bool | D | no |
+| `cost.is_final` (false while compute is an estimate or a call may be open at the signer) | bool | D | no |
 | `test.command`, `test.exit_code` (last run) | string, int | D runs the test itself | yes |
 | `teardown.result` | `clean`, `leftovers`, `failed` | D | yes |
 | `teardown.leftover` | list of strings; `[]` only after a check found nothing | D | yes |
@@ -157,9 +157,9 @@ holds a value.
 - The signer log has no role. `pm_usd` and `coder_usd` are given when every call
   that cost something matches a `tcode` event by its token counts, and are
   `"unknown"` otherwise, never `0` (#14193).
-- With a signer log, `model_usd` is `"unknown"` until no call can be missing from
-  the log: every call `tcode` reported is matched, or the signer has stopped with
-  no call in flight.
+- With a signer, `model_usd` and the cost per role are `"unknown"` and `is_final`
+  is false until the signer has stopped with no call in flight and a spend equal
+  to the sum of its calls. A retried call can be open without a `tcode` event.
 - When `is_worst_case` is true, `model_usd` and `total_usd` are upper bounds and
   `budget_left_usd` is a lower bound.
 - With no signer log, `cost_basis` is `price-table` and `model_usd` =

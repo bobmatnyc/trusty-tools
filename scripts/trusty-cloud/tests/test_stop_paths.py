@@ -661,11 +661,8 @@ class LockHeldTest(StopCase):
         self.assertNotEqual(getattr(answers[0], "get", lambda _: None)("ok"), True)
 
     def test_every_stop_cause_cuts_the_link_while_a_finalize_runs(self):
-        def signer_stop(_):
-            with open(self.signer_log, "a", encoding="utf-8") as log:
-                log.write('{"event": "stop", "reason": "deadline"}\n')
-
-        for by, fire in (("operator", lambda a: a.handle({"op": "stop"})), ("signer", signer_stop),
+        # The signer's end is no cause here: no task runs (`test_completion.IdleSignerTest`).
+        for by, fire in (("operator", lambda a: a.handle({"op": "stop"})),
                          ("deadline", lambda a: a.enforce_deadline()), ("node", lambda a: a.on_eof(3)),
                          ("forwarder", lambda a: a.forwarder.kill()),
                          ("events", lambda a: a.lose_events(ValueError("x")))):
