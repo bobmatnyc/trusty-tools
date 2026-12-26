@@ -231,7 +231,7 @@ pub(super) enum SkipReason {
 pub(super) enum LaneOutcome {
     /// The index answered within the deadline, with its BM25 truncation
     /// report (#12809; `None` when the durable count was unreadable) and
-    /// whether the answer may miss files being replaced (#5264).
+    /// whether the answer may miss files being replaced (#14411).
     Searched(IndexId, Vec<CodeChunk>, Option<Bm25Truncation>, bool),
     /// The index contributed nothing, for `SkipReason`.
     Skipped(IndexId, SkipReason),
@@ -317,7 +317,7 @@ pub(super) struct SkipTally {
     pub(super) bm25_truncated_ids: Vec<String>,
     /// #12809: chunks the BM25 cap kept out, summed over searched indexes.
     pub(super) bm25_docs_dropped: u64,
-    /// #5264: some searched index was still replacing files at the limit.
+    /// #14411: some searched index was still replacing files at the limit.
     pub(super) index_changing: bool,
 }
 

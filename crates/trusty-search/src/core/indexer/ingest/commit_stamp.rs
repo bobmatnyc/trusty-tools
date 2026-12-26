@@ -154,7 +154,7 @@ impl CodeIndexer {
 
     /// Drop chunk `ids` from every store; `Ok(true)` when they left redb (#9230).
     ///
-    /// Why: tests remove by id; #5264 took the watcher's early delete, its last
+    /// Why: tests remove by id; #14411 took the watcher's early delete, its last
     /// production caller, away.
     /// What: removes fail-closed. A failed redb delete is an `Err` with the
     /// ids still in memory. Empty `ids` is `Ok(false)`.

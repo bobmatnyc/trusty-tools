@@ -1,4 +1,4 @@
-//! #5264: a save seen by the watcher keeps the file's old rows searchable until
+//! #14411: a save seen by the watcher keeps the file's old rows searchable until
 //! its new ones are committed, and keeps them when the embedding fails, which
 //! arms a rescan; a graph id the save replaced takes no result's place.
 

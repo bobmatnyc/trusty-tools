@@ -51,7 +51,7 @@ impl CodeIndexer {
     /// What: walks `all` in rank order, fetching rows one deficit-sized batch
     /// at a time, until `top_k` slots are used. Only an emitted chunk uses one. An
     /// id with no row is counted in `unresolved_corpus` and skipped: the graph
-    /// names a saved file's old ids until its next rebuild (#5264). A row whose
+    /// names a saved file's old ids until its next rebuild (#14411). A row whose
     /// resolved file `filters.file_mode` rejects is skipped, counted in
     /// `mode_filtered`, and frees its slot; it is never returned, because the
     /// mode names the file types the caller asked for. With

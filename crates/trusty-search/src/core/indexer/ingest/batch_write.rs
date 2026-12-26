@@ -101,7 +101,7 @@ impl CodeIndexer {
         } else {
             Some(self.begin_graph_write().await?)
         };
-        let replacing = self.mark_replacing(&superseded); // #5264: to the commit
+        let replacing = self.mark_replacing(&superseded); // #14411: to the commit
         self.remove_superseded_chunks(&superseded).await?;
         #[cfg(test)]
         if TEST_FAIL_BATCH_COMMIT

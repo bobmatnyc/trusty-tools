@@ -540,7 +540,7 @@ pub(crate) async fn global_search_report(
         "bm25_truncated": !skips.bm25_truncated_ids.is_empty(),
         "bm25_docs_dropped": skips.bm25_docs_dropped,
         "bm25_truncated_index_ids": skips.bm25_truncated_ids,
-        // #5264: the fan-out's form of `meta.dropped.index_changing`.
+        // #14411: the fan-out's form of `meta.dropped.index_changing`.
         "index_changing": skips.index_changing,
         // One deadline for the whole fan-out, not a per-index budget.
         "per_index_deadline_ms": per_index_deadline_ms,

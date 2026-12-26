@@ -136,7 +136,7 @@ mod exclude_hold_9059_tests;
 // #9230: every delete path stamps the corpus only when its rows left redb.
 #[cfg(test)]
 mod delete_stamp_9230_tests;
-// #5264: a watcher save keeps the old rows until the new ones are committed.
+// #14411: a watcher save keeps the old rows until the new ones are committed.
 #[cfg(test)]
 mod watch_save_5264_tests;
 // #7434: the same fail-closed delete and stamp, under an additional root.

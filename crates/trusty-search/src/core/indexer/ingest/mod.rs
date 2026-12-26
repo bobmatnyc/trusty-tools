@@ -549,7 +549,7 @@ impl CodeIndexer {
         // place; before the commit, since freed ids count against the cap. A
         // failed redb delete fails the write here, before the commit, with
         // the old ids still in memory and redb for a retry to find.
-        let replacing = self.mark_replacing(&superseded); // #5264: to the commit
+        let replacing = self.mark_replacing(&superseded); // #14411: to the commit
         self.remove_superseded_chunks(&superseded).await?;
 
         // #100: how many of this file's chunks the `TRUSTY_MAX_CHUNKS` cap

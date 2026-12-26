@@ -40,7 +40,7 @@ impl CodeIndexer {
 }
 
 /// `index_file_outcome` refused chunks at the cap (#100). A retry is refused
-/// too, so the watcher arms no rescan for it (#5264).
+/// too, so the watcher arms no rescan for it (#14411).
 /// Test: `a_save_refused_at_the_chunk_cap_arms_no_rescan`.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]

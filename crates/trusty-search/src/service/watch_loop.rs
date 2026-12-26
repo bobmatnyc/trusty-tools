@@ -467,7 +467,7 @@ pub fn watcher_relative_path(canonical_root: &Path, raw_root: &Path, event_path:
 
 /// Re-chunk the file and merge it into the indexer. Chunks of the previous
 /// version stay until the new ones are embedded, then leave with the commit
-/// (#5264).
+/// (#14411).
 ///
 /// Every chunk this function leaves in the corpus is recorded in
 /// `indexed_files`, including on the `index_file` error path — see the comment
@@ -477,7 +477,7 @@ pub fn watcher_relative_path(canonical_root: &Path, raw_root: &Path, event_path:
 /// Test: `partial_commit_at_cap_then_delete_leaves_no_orphan_chunks` and
 /// `partial_commit_at_cap_then_edit_replaces_the_landed_chunk` in
 /// `tests/watcher_chunk_cap_orphans_100.rs`; the #9230 stamp by
-/// `watcher_edit_delete_stamps_only_when_committed`; #5264 by
+/// `watcher_edit_delete_stamps_only_when_committed`; #14411 by
 /// `a_search_while_a_watcher_save_embeds_finds_the_old_rows`,
 /// `a_watcher_save_whose_embedding_fails_keeps_the_old_rows`.
 ///
@@ -515,7 +515,7 @@ pub async fn handle_modified(
 /// primary root that is byte-identical to `watcher_relative_path`. #13137:
 /// returns the typed failure when the file could not be read, so the caller
 /// settles it with `index_admission::settle_read_failure` (a transient one is
-/// deferred to a rescan). #5264: a write that failed is transient too, unless
+/// deferred to a rescan). #14411: a write that failed is transient too, unless
 /// the chunk cap refused it; `None` otherwise.
 /// Test: `modified_file_under_additional_root_updates_its_root_relative_chunks`,
 /// `edit_whose_read_times_out_is_deferred_to_rescan_not_dropped`,
@@ -624,7 +624,7 @@ pub async fn handle_modified_in_root(
     // durable write below races a delete's `remove_dir_all`.
     let _teardown_guard = crate::service::reindex::acquire_index_teardown_read(index_id).await;
 
-    // #5264: only the tracker entry goes now. `index_file_outcome` embeds first,
+    // #14411: only the tracker entry goes now. `index_file_outcome` embeds first,
     // then replaces the stored rows, so a search or a failed embed keeps them.
     let mut old_ids = indexed_files
         .take(&std::path::PathBuf::from(&path_str))
@@ -660,7 +660,7 @@ pub async fn handle_modified_in_root(
         // what the file PARSED into, not what landed. When the two disagree
         // the corpus is the set a removal has to act on, so reading it here
         // cannot leave a real chunk untracked. Error paths that change nothing
-        // (an embed failure, a refused delete) read the old rows back (#5264).
+        // (an embed failure, a refused delete) read the old rows back (#14411).
         // #10209: an unreadable corpus falls back to the old and the parsed ids,
         // a superset of what is stored; removing an id that is not is harmless.
         let landed = idx.file_chunk_ids(&path_str).await.unwrap_or_else(|e| {
@@ -677,7 +677,7 @@ pub async fn handle_modified_in_root(
                 .record(std::path::PathBuf::from(&path_str), landed)
                 .await;
         }
-        // #5264: without a retry the old rows answer until the next save.
+        // #14411: without a retry the old rows answer until the next save.
         return (!err.is::<crate::core::indexer::ChunkCapRefusal>())
             .then(|| crate::core::extract::ReadFailure::Transient(format!("{err:#}")));
     }

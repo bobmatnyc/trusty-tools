@@ -23,7 +23,7 @@ use super::timings::fetch_scoped;
 use super::SearchOutcome;
 use crate::core::indexer::{CodeIndexer, SearchQuery};
 
-/// #5264: how long, and how often, a search waits for replacements to end.
+/// #14411: how long, and how often, a search waits for replacements to end.
 const SETTLE_WAIT: Duration = Duration::from_secs(1);
 const SETTLE_REPEATS: usize = 3;
 
@@ -42,7 +42,7 @@ const SETTLE_REPEATS: usize = 3;
 pub struct SearchDrops {
     /// Fused ids with no row in the corpus, dropped at materialisation.
     /// Non-zero means the chunk was removed while the query ran, or the symbol
-    /// graph has not followed a save yet (#5264).
+    /// graph has not followed a save yet (#14411).
     pub unresolved_corpus: usize,
     /// Chunks deleted because their file type is outside the requested
     /// [`crate::core::indexer::SearchMode`].
@@ -57,7 +57,7 @@ pub struct SearchDrops {
     /// filter; always `0` on the indexer's own return. Non-zero also sets the
     /// existing `meta.stale_index_root` boolean, which this counts.
     pub out_of_root: usize,
-    /// #5264: files were still being replaced when the search stopped waiting,
+    /// #14411: files were still being replaced when the search stopped waiting,
     /// so this answer can miss them. Not a count; `total` leaves it out.
     pub index_changing: bool,
 }
@@ -74,7 +74,7 @@ impl SearchDrops {
 }
 
 impl CodeIndexer {
-    /// One pass of the pipeline, with no wait for a running replacement (#5264).
+    /// One pass of the pipeline, with no wait for a running replacement (#14411).
     pub(super) async fn search_once(
         &self,
         query: &SearchQuery,
@@ -87,7 +87,7 @@ impl CodeIndexer {
 
     /// Run `pass`, again if a replacement of stored entries overlapped it.
     ///
-    /// Why: between a file's delete and its commit no search finds it (#5264).
+    /// Why: between a file's delete and its commit no search finds it (#14411).
     /// What: waits until none runs, runs `pass`, and returns its answer if none
     /// has begun since. Past [`SETTLE_REPEATS`] or [`SETTLE_WAIT`] the answer
     /// carries `index_changing` instead.
