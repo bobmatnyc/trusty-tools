@@ -6,13 +6,16 @@
 <p>Some text of the page.</p>
 <div id="stage"><button id="target" data-target>Under Cancel</button><input id="field" data-target aria-label="Field"></div>
 <button id="full">Full screen</button>
+<button id="starter">Open the dialog</button>
 <script nonce="qa">
   // The targets stand where the test puts them (lib/cancel_under.mjs PLACE), by script: the policy allows no style.
   for (const id of ["target", "field"]) {
     document.getElementById(id).addEventListener("click", e => { document.body.dataset.clicks = (document.body.dataset.clicks || "") + (e.isTrusted ? "" : "untrusted ") + id + ","; });
   }
   full.addEventListener("click", () => stage.requestFullscreen());
+  starter.addEventListener("click", () => cover("dialog"));
   Object.assign(full.style, {position:"fixed", left:"20px", top:"300px"});
+  Object.assign(starter.style, {position:"fixed", left:"200px", top:"300px"});
   // What a page can put over the banner. Each takes the targets along, so that they can be clicked there.
   const dialog = (id, parent) => {
     const made = document.createElement("dialog");
@@ -25,10 +28,10 @@
   window.cover = kind => {
     if (kind === "dialog") dialog("outer", document.body);
     if (kind === "nested") dialog("inner", dialog("outer", document.body));
-    if (kind === "shadow") {
+    if (kind === "shadow" || kind === "open shadow") {
       const box = document.createElement("div");
       document.body.append(box);
-      dialog("hidden", box.attachShadow({mode:"closed"}));
+      dialog("hidden", box.attachShadow({mode:kind === "shadow" ? "closed" : "open"}));
     }
     if (kind === "popover") {
       const over = document.createElement("div");
@@ -39,10 +42,39 @@
       over.showPopover();
     }
   };
+  // A dialog with a half-typed field, and a log of what its own handlers see. `closes`: how a press outside its box
+  // closes it: "any" is the browser's own light dismiss, otherwise the event a site listens for.
+  window.draft = closes => {
+    const made = document.createElement("dialog"), form = document.createElement("form"), field = document.createElement("input");
+    made.id = "draft";
+    form.method = "dialog";
+    field.id = "half";
+    form.append(field);
+    made.append(form);
+    if (closes === "any") made.setAttribute("closedby", "any");
+    else if (closes) made.addEventListener(closes, e => {
+      const box = made.getBoundingClientRect();
+      if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) made.close();
+    });
+    document.body.append(made);
+    made.showModal();
+    field.focus();
+    field.value = "half typed";
+    field.setSelectionRange(2, 6);
+    window.seen = [];
+    for (const type of ["close", "cancel", "input", "change", "submit", "reset", "blur", "focus"]) {
+      made.addEventListener(type, () => seen.push(type), true);
+    }
+  };
+  window.draftState = () => {
+    const made = document.getElementById("draft"), field = document.getElementById("half");
+    return {open:made.open, focused:document.activeElement === field, value:field.value,
+      selection:[field.selectionStart, field.selectionEnd], seen};
+  };
   // Takes away what `cover` made, with everything in it but the targets.
   window.uncover = () => {
     document.body.append(stage);
-    for (const node of [...document.body.children]) if (!["P", "SCRIPT"].includes(node.tagName) && node !== stage && node !== full) node.remove();
+    for (const node of [...document.body.children]) if (!["P", "SCRIPT"].includes(node.tagName) && ![stage, full, starter].includes(node)) node.remove();
     return document.fullscreenElement ? document.exitFullscreen() : null;
   };
   // Everything a page script can try on the marks, and what it could see of them.
