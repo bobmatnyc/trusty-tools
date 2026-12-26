@@ -7,6 +7,8 @@ What: copied beside the frozen modules at record time; it sets `run`'s default b
 `local/rig.json` in the working directory (the sandbox root; none when the file is absent), and the default
 `--state` and `--store-root` to the trial store, as the port's defaults are. Then it runs main() unchanged. Every
 `gh` call reaches the recording's fake.
+With TRUSTY_ARCHITECT_FEEDS_LIVE=1 (#14224, the port's live mode) the defaults are the script's own places under the
+checkout: `inbox/board-feed-state.json` and `local/owner-queue`. The cooldown stamp is read from the sandbox inbox.
 examples/replay_port/tasks_w3d.rs mirrors it as `replay_port board_feed`.
 Usage: driver.py <board_feed.py arguments>
 """
@@ -30,7 +32,10 @@ names = code.co_varnames[:code.co_argcount]
 defaults = list(bf.run.__defaults__)
 defaults[names.index("boards") - (len(names) - len(defaults))] = BOARDS
 bf.run.__defaults__ = tuple(defaults)
-bf.STATE_PATH = os.path.join(SHADOW, "board-feed-state.json")
-ds.DEFAULT_ROOT = os.path.join(SHADOW, "owner-queue")
+LIVE = os.environ.get("TRUSTY_ARCHITECT_FEEDS_LIVE") == "1"
+bf.STATE_PATH = os.path.join(os.path.join(ROOT, "inbox") if LIVE else SHADOW, "board-feed-state.json")
+ds.DEFAULT_ROOT = os.path.join(ROOT, "local", "owner-queue") if LIVE else os.path.join(SHADOW, "owner-queue")
+if hasattr(bf, "gh_limit"):       # absent at the 13d3208646 freeze
+    bf.gh_limit.ROOT = ROOT
 sys.argv[0] = "board_feed.py"
 sys.exit(bf.main())
