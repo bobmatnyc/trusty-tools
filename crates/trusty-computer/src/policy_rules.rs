@@ -9,7 +9,7 @@
 //! `focus_window`, `move_window` and `resize_window` (#11696 Phase B), and
 //! `read_clipboard` and `write_clipboard` (#11696 Phase C), and `quit_app`
 //! (#11696 Phase D), `list_displays` (#13161), `zoom_window` (#13164) and
-//! `scroll_at` (#13163).
+//! `scroll_at` (#13163), and `paste_text` (#13165).
 //! Test: `every_inventory_tool_is_classified`, `verdict_counts_match_the_plan`
 //! in `tests/spike_policy.rs`; `screenshot_rule_is_filter_and_not_default`.
 
@@ -243,7 +243,7 @@ pub static RULES: [Rule; 56] = [
 ];
 
 /// Broker tools: driven through a driver tool, never named to the daemon.
-pub static BROKER_RULES: [Rule; 12] = [
+pub static BROKER_RULES: [Rule; 13] = [
     // #11694: driven as get_window_state with a screenshot; see `crate::screenshot`.
     filter(
         crate::screenshot::SCREENSHOT_TOOL,
@@ -311,5 +311,11 @@ pub static BROKER_RULES: [Rule; 12] = [
         crate::zoom::ZOOM_TOOL,
         "region image of the granted window only; refused as a screenshot is",
         &[pid_in_scope, crate::zoom::zoom_args],
+    ),
+    // #13165: clipboard write, press_key cmd+v, prior clipboard restored; see `crate::paste`.
+    filter(
+        crate::paste::PASTE_TOOL,
+        "plain or RTF paste into the granted window; grant flag clipboard_paste",
+        &[pid_in_scope, crate::paste::paste_args],
     ),
 ];

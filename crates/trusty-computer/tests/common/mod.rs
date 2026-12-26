@@ -182,6 +182,13 @@ struct Shared {
     readback_broken_after_zoom: bool,
     /// #13167: `structuredContent` of every later `verify_state`.
     verify: Option<Value>,
+    /// #14056: the value of a focused text area every snapshot shows; `None`
+    /// is no text area, so neither an AX insert nor a paste lands.
+    text_area: Option<String>,
+    /// #14056: what a `press_key` `cmd+v` inserts into the text area.
+    paste_inserts: Option<String>,
+    /// #14056: a call to this tool finds its session ended.
+    end_session_at: Option<String>,
 }
 
 /// A fake daemon serving NDJSON on a Unix socket.
@@ -209,6 +216,9 @@ impl FakeDaemon {
             zoom_refused: false,
             readback_broken_after_zoom: false,
             verify: None,
+            text_area: None,
+            paste_inserts: None,
+            end_session_at: None,
         }));
         let (state, version_owned) = (Arc::clone(&shared), version.to_owned());
         thread::spawn(move || {
@@ -288,6 +298,23 @@ impl FakeDaemon {
         self.lock().verify = Some(structured);
     }
 
+    /// Show a focused text area holding `value`; a `cmd+v` inserts `pasted` (#14056).
+    pub fn text_area(&self, value: &str, pasted: Option<&str>) {
+        let mut state = self.lock();
+        state.text_area = Some(value.to_owned());
+        state.paste_inserts = pasted.map(str::to_owned);
+    }
+
+    /// The focused text area's value, if there is one (#14056).
+    pub fn text_area_value(&self) -> Option<String> {
+        self.lock().text_area.clone()
+    }
+
+    /// End the session when a call to `tool` arrives (#14056).
+    pub fn end_session_at(&self, tool: &str) {
+        self.lock().end_session_at = Some(tool.to_owned());
+    }
+
     /// The fixture's current state.
     pub fn fixture(&self) -> Option<FixtureState> {
         self.lock().fixture.clone()
@@ -339,6 +366,9 @@ fn answer(req: &Value, shared: &Mutex<Shared>, version: &str) -> Value {
         .and_then(Value::as_str)
         .map(str::to_owned);
     if let Some(session) = session {
+        if state.end_session_at.as_deref() == Some(name) {
+            state.ended.push(session.clone());
+        }
         if name == "start_session" {
             state.ended.retain(|s| *s != session);
         } else if state.ended.contains(&session) {
@@ -408,6 +438,14 @@ fn answer(req: &Value, shared: &Mutex<Shared>, version: &str) -> Value {
             }
             _ => {}
         }
+        if let Some(value) = &state.text_area {
+            // #14056: the focused text area of a text editor.
+            let area = json!({"element_index": 9, "role": "AXTextArea", "value": value,
+                "parent_index": 0, "element_token": "tok-area"});
+            if let Some(elements) = sc["elements"].as_array_mut() {
+                elements.push(area);
+            }
+        }
         return json!({"ok": true, "result": snap});
     }
     if let (true, Some(windows)) = (name == "list_windows", &state.windows) {
@@ -469,6 +507,17 @@ fn answer(req: &Value, shared: &Mutex<Shared>, version: &str) -> Value {
                 .unwrap_or_default();
             let text = format!("{}{add}", fixture.text);
             fixture.set_text(&text);
+        }
+    }
+    // #14056: an AX insert at the pid's focus, or a cmd+v, lands in the text area.
+    let shared = &mut *state;
+    if let Some(area) = shared.text_area.as_mut() {
+        let cmd_v =
+            name == "press_key" && args["key"] == json!("v") && args["modifiers"] == json!(["cmd"]);
+        if name == "type_text" && token.is_none() {
+            area.push_str(args["text"].as_str().unwrap_or_default());
+        } else if let (true, Some(pasted)) = (cmd_v, &shared.paste_inserts) {
+            area.push_str(pasted);
         }
     }
     let mut result = match &state.effect {

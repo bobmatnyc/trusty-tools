@@ -66,6 +66,14 @@ impl<L: Launcher> Inner<L> {
         now: f64,
     ) -> Value {
         let scope = match self.grants.live(grant, now) {
+            // #13166: no daemon restart under a grant handed over to a person.
+            Ok(g) if g.paused => {
+                return self.refuse(
+                    rec,
+                    "grant_paused",
+                    "handed over to a person; wait for resume",
+                );
+            }
             Ok(g) => g.scope,
             Err(e) => return self.refuse(rec, e.code(), &e.to_string()),
         };
