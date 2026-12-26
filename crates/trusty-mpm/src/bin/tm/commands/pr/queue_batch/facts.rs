@@ -6,8 +6,9 @@
 //! What: [`read`] takes one `gh pr view`, requires every field, and compares
 //! the entry counts and head with a second read, so a truncated list or a push
 //! between the two is an error. The checks are asked for by commit sha
-//! ([`read_checks`]), so they cannot belong to another commit. [`judge`] turns the facts into the exclusions
-//! that depend on this PR alone.
+//! ([`read_checks`]), so they cannot belong to another commit. [`from_payload`]
+//! runs the same checks over recorded facts. [`judge`] turns the facts into the
+//! exclusions that depend on this PR alone.
 //! Test: `facts_*` and `reason_*` in `tests.rs`.
 
 use std::collections::BTreeMap;
@@ -45,8 +46,8 @@ struct Label {
 }
 
 #[derive(Debug, Deserialize)]
-struct Oid {
-    oid: String,
+pub(super) struct Oid {
+    pub(super) oid: String,
 }
 
 /// The `gh pr view` payload, after [`parse_view`] proved every key present.
@@ -106,21 +107,9 @@ fn text<'a>(v: &'a Value, key: &str) -> anyhow::Result<&'a str> {
 pub(super) fn read<R: GhRunner>(gh: &R, slug: &str, n: u64) -> anyhow::Result<Facts> {
     let num = n.to_string();
     let a = argv(&["pr", "view", &num, "--repo", slug, "--json", FIELDS]);
-    let view = parse_view(&gh.run(&a)?.stdout_ok(&a)?)?;
-    ensure!(
-        view.number == n,
-        "`gh pr view {n}` answered #{}",
-        view.number
-    );
-    ensure!(
-        is_full_sha(&view.head_ref_oid),
-        "`gh pr view` reported no full head sha"
-    );
-    ensure!(
-        matches!(view.state.as_str(), "OPEN" | "CLOSED" | "MERGED"),
-        "unknown PR state `{}`",
-        view.state
-    );
+    let view = serde_json::from_str(&gh.run(&a)?.stdout_ok(&a)?)
+        .context("cannot parse the `gh pr view` JSON")?;
+    let view = parse_view(n, view)?;
 
     let (owner, name) = slug
         .split_once('/')
@@ -134,8 +123,7 @@ pub(super) fn read<R: GhRunner>(gh: &R, slug: &str, n: u64) -> anyhow::Result<Fa
         "the head moved while it was read; run the command again"
     );
     let rollup = read_checks(gh, owner, name, &view.head_ref_oid)?;
-    let comments = view.comments.unwrap_or_default();
-    let mut reviews = view.reviews.unwrap_or_default();
+    let len = |list: &Option<Vec<Value>>| list.as_ref().map_or(0, Vec::len);
     for (what, got, want) in [
         (
             "labels",
@@ -144,16 +132,39 @@ pub(super) fn read<R: GhRunner>(gh: &R, slug: &str, n: u64) -> anyhow::Result<Fa
         ),
         (
             "comments",
-            comments.len(),
+            len(&view.comments),
             count(pr, "/comments/totalCount")?,
         ),
-        ("reviews", reviews.len(), count(pr, "/reviews/totalCount")?),
+        (
+            "reviews",
+            len(&view.reviews),
+            count(pr, "/reviews/totalCount")?,
+        ),
     ] {
         ensure!(
             got == want,
             "read {got} of {want} {what}: the read is incomplete"
         );
     }
+    assemble(view, rollup)
+}
+
+/// The facts of PR `n` from a recorded payload: `view` as `gh pr view` gives
+/// it, and the checks of its head.
+///
+/// # Errors
+///
+/// Every error [`read`] finds in a payload.
+///
+/// Test: `replay_selects_like_the_live_run`.
+pub(super) fn from_payload(n: u64, view: Value, checks: Vec<Value>) -> anyhow::Result<Facts> {
+    assemble(parse_view(n, view)?, parse_checks(checks)?)
+}
+
+/// Check every entry of a view and turn it into [`Facts`].
+fn assemble(view: View, rollup: Vec<RollupEntry>) -> anyhow::Result<Facts> {
+    let comments = view.comments.unwrap_or_default();
+    let mut reviews = view.reviews.unwrap_or_default();
     for c in &comments {
         ensure!(
             c.get("body").is_some_and(Value::is_string),
@@ -273,6 +284,11 @@ fn read_checks<R: GhRunner>(
         );
         break;
     }
+    parse_checks(found)
+}
+
+/// Parse a list of checks, refusing an entry that lacks a needed field.
+fn parse_checks(found: Vec<Value>) -> anyhow::Result<Vec<RollupEntry>> {
     for c in &found {
         // An unfinished run has an empty `conclusion`, so only its key is required.
         match text(c, "__typename")? {
@@ -294,17 +310,31 @@ fn read_checks<R: GhRunner>(
     Ok(serde_json::from_value(Value::Array(found))?)
 }
 
-/// Parse a view, refusing one that lacks any requested key.
-fn parse_view(stdout: &str) -> anyhow::Result<View> {
-    let v: Value = serde_json::from_str(stdout).context("cannot parse the `gh pr view` JSON")?;
+/// Parse the view of PR `n`, refusing one that lacks any requested key.
+fn parse_view(n: u64, v: Value) -> anyhow::Result<View> {
     for f in FIELDS.split(',') {
         ensure!(v.get(f).is_some(), "`gh pr view` returned no `{f}`");
     }
-    serde_json::from_value(v).context("cannot parse the `gh pr view` JSON")
+    let view: View = serde_json::from_value(v).context("cannot parse the `gh pr view` JSON")?;
+    ensure!(
+        view.number == n,
+        "`gh pr view {n}` answered #{}",
+        view.number
+    );
+    ensure!(
+        is_full_sha(&view.head_ref_oid),
+        "`gh pr view` reported no full head sha"
+    );
+    ensure!(
+        matches!(view.state.as_str(), "OPEN" | "CLOSED" | "MERGED"),
+        "unknown PR state `{}`",
+        view.state
+    );
+    Ok(view)
 }
 
 /// The full landing sha of a merged PR; `None` for any other state.
-fn landing_commit(state: &str, commit: Option<Oid>) -> anyhow::Result<Option<String>> {
+pub(super) fn landing_commit(state: &str, commit: Option<Oid>) -> anyhow::Result<Option<String>> {
     if state != "MERGED" {
         return Ok(None);
     }

@@ -324,6 +324,12 @@ fn repo_arg(cmd: &PrCmd) -> Option<&str> {
 
 /// The fallible body of [`run`], split out so every error leaves one way.
 async fn run_inner(cmd: PrCmd, daemon: &trusty_mpm::client::DaemonClient) -> anyhow::Result<i32> {
+    // #14240: a replay reads recorded facts, so no `gh` exists on this path.
+    if let PrCmd::QueueCheck(args) = &cmd
+        && let Some(recorded) = &args.replay
+    {
+        return queue_batch::run_replay(args, recorded);
+    }
     // #8934: a local-only repo has no remote to push to or open a PR on.
     let mpm = trusty_mpm::core::config::MpmConfig::load_default();
     if let Some(notice) = local_only_skip(&std::env::current_dir()?, repo_arg(&cmd), &mpm) {

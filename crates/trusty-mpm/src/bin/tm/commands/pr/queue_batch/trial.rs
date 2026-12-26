@@ -79,6 +79,38 @@ impl Scratch {
     /// Test: `run_prints_the_same_bytes_and_changes_nothing`,
     /// `git_a_commit_that_cannot_be_fetched_is_an_error`.
     pub(super) fn open(checkout: &Path, base: &str, shas: &[&str]) -> anyhow::Result<Self> {
+        let url = ok(
+            git(checkout, &["remote", "get-url", "origin"]),
+            "remote get-url origin",
+        )?;
+        let scratch = Self::borrow(checkout, base)?;
+        let mut args = vec!["fetch", "--quiet", "--no-tags", url.trim(), base];
+        args.extend(shas);
+        ok(git_bare(scratch.dir.path(), &args), "fetch")?;
+        scratch.require(shas, "is absent after the fetch")?;
+        Ok(scratch)
+    }
+
+    /// [`Scratch::open`] with the commits `checkout` already has, and no fetch.
+    ///
+    /// #14240: a replay reads nothing from GitHub, and `origin` is GitHub.
+    ///
+    /// # Errors
+    ///
+    /// `checkout` is no git checkout, or lacks a commit.
+    ///
+    /// Test: `replay_a_missing_commit_is_an_error`.
+    pub(super) fn open_offline(checkout: &Path, base: &str, shas: &[&str]) -> anyhow::Result<Self> {
+        let scratch = Self::borrow(checkout, base)?;
+        scratch.require(
+            shas,
+            "is not in this checkout, and a replay fetches nothing",
+        )?;
+        Ok(scratch)
+    }
+
+    /// An empty scratch repository that reads the objects of `checkout`.
+    fn borrow(checkout: &Path, base: &str) -> anyhow::Result<Self> {
         let objects = ok(
             git(
                 checkout,
@@ -91,29 +123,25 @@ impl Scratch {
             ),
             "rev-parse",
         )?;
-        let url = ok(
-            git(checkout, &["remote", "get-url", "origin"]),
-            "remote get-url origin",
-        )?;
         let dir = tempfile::tempdir().context("cannot create a scratch directory")?;
         ok(git(dir.path(), &["init", "--quiet", "--bare"]), "init")?;
         let info = dir.path().join("objects/info");
         std::fs::create_dir_all(&info)
             .and_then(|()| std::fs::write(info.join("alternates"), &objects))
             .context("cannot write the scratch alternates")?;
-        let mut args = vec!["fetch", "--quiet", "--no-tags", url.trim(), base];
-        args.extend(shas);
-        ok(git_bare(dir.path(), &args), "fetch")?;
-        let scratch = Self {
+        Ok(Self {
             dir,
             base: base.to_string(),
-        };
-        for sha in std::iter::once(&base).chain(shas) {
-            scratch
-                .git(&["cat-file", "-e", &format!("{sha}^{{commit}}")])
-                .with_context(|| format!("commit {sha} is absent after the fetch"))?;
+        })
+    }
+
+    /// Every commit the merges need is here; `missing` says why one is not.
+    fn require(&self, shas: &[&str], missing: &str) -> anyhow::Result<()> {
+        for sha in std::iter::once(&self.base.as_str()).chain(shas) {
+            self.git(&["cat-file", "-e", &format!("{sha}^{{commit}}")])
+                .with_context(|| format!("commit {sha} {missing}"))?;
         }
-        Ok(scratch)
+        Ok(())
     }
 
     /// A command in the scratch repository, free of the user's configuration:
@@ -187,7 +215,7 @@ impl Repo for Scratch {
                 }
                 let commit = ok(cmd, "commit-tree")?.trim().to_string();
                 ensure!(is_full_sha(&commit), "`git commit-tree` named no commit");
-                Ok(Merged::Clean(commit))
+                Ok(Merged::Clean { commit, tree })
             }
             (Some(1), Some(_)) => Ok(Merged::Conflict(fields.collect())),
             _ => bail!("{failure}"),
