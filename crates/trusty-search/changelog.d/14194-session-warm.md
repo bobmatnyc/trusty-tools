@@ -7,5 +7,6 @@ Added
   which refuses to start on any value but `on` or `off`.
   An index in use keeps its place while a warmed one can give way instead;
   otherwise a warm holds the resident cap back for one sweep at most.
+  With `TRUSTY_LEXICAL_ENGINE=tantivy` a warm also waits for the word index.
   A restore during a warm may start the same embedding backfill as a first
   search. `search.warm.status` reports each id under `session` (Refs #14194).

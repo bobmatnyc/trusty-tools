@@ -5,7 +5,8 @@
 //! (the shared resolver, `warm_corpus`), so a search that arrives midway
 //! joins the same restore or rehydrate and keeps its own deadline.
 //! What: [`spawn`] starts one task per id; each checks the memory ceiling and
-//! the resident cap, loads, rehydrates, starts the embedder and stamps the
+//! the resident cap, loads, rehydrates, waits for the word index of either
+//! engine, starts the embedder and stamps the
 //! index as used. It never reindexes, creates, unparks or evicts anything.
 //! Test: `session_warm_tests.rs`.
 
@@ -173,7 +174,7 @@ fn admit(state: &SearchAppState, id: &IndexId) -> Result<bool, String> {
     Ok(guess)
 }
 
-/// Load, rehydrate, start the embedder, stamp as used.
+/// Load, rehydrate, wait for the word index, start the embedder, stamp as used.
 ///
 /// Test: `a_requested_evicted_index_becomes_resident_without_a_search`,
 /// `a_requested_parked_index_is_restored_without_a_search`,
@@ -189,6 +190,10 @@ async fn make_ready(state: &Arc<SearchAppState>, id: &IndexId) -> Result<(), Ver
     }
     start_embedder_once(state, id, &handle).await;
     crate::core::indexer::warm_corpus_untraced(&handle.indexer)
+        .await
+        .map_err(failed)?;
+    // Files still being opened or rebuilt count as loading.
+    crate::core::indexer::warm_words(&handle.indexer)
         .await
         .map_err(failed)?;
     // #14194: no step above moves the idle clock, so without this the next
@@ -211,7 +216,8 @@ fn error_code(body: &Value) -> String {
 /// polls until that restore ends. With no restore in flight (a stalled volume,
 /// a refused corpus open) it is skipped: retrying is the first search's
 /// decision. A restore that failed is `failed`, here only: the cold entry
-/// stays, so a search makes its own try. Every other refusal (unknown, parked, no embedder) is `skipped`.
+/// stays, so a search makes its own try. Every other refusal (unknown, parked, no
+/// embedder) is `skipped`.
 /// Test: `a_slow_restore_is_loading_then_warmed`,
 /// `unknown_and_failed_ids_say_why_and_do_not_stop_the_other`,
 /// `a_deliberately_parked_index_stays_parked`.

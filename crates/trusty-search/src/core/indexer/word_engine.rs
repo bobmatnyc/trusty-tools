@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
+use tokio::sync::RwLock;
 
 use super::{CodeIndexer, SearchQuery};
 use crate::core::bm25::Bm25Truncation;
@@ -122,6 +123,27 @@ impl CodeIndexer {
         self.lexical
             .is_some()
             .then(|| Bm25Truncation::from_counts(0, 0, 0))
+    }
+}
+
+/// Wait until the word index of a loaded corpus can answer (#14194).
+///
+/// Why: installing the corpus starts the open of the Tantivy files on a thread
+/// of its own, so a session warm that ends with the corpus could report an
+/// index ready while its word index is still being rebuilt.
+/// What: waits for the lane the indexer already has; it makes none. The lock is
+/// not held while waiting. `Ok` at once with the in-memory engine, which
+/// `warm_corpus` fills, and for an index without a durable corpus. The caller
+/// owns any deadline.
+/// Test: `service::server::tests_14194_joint`.
+pub(crate) async fn warm_words(indexer: &RwLock<CodeIndexer>) -> Result<(), String> {
+    let lane = {
+        let guard = indexer.read().await;
+        guard.lexical.clone().filter(|_| guard.corpus.is_some())
+    };
+    match lane {
+        Some(lane) => lane.settled().await.map_err(|e| format!("word index: {e}")),
+        None => Ok(()),
     }
 }
 

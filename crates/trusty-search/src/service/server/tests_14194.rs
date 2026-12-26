@@ -18,7 +18,7 @@ use crate::core::lexical::{hold_rebuilds, LexicalLane, TANTIVY_IDS};
 use crate::core::registry::IndexId;
 
 /// Wait until the word index of `name` is ready; return its status fields.
-async fn ready(state: &Arc<SearchAppState>, name: &str) -> serde_json::Value {
+pub(super) async fn ready(state: &Arc<SearchAppState>, name: &str) -> serde_json::Value {
     let mut body = serde_json::Value::Null;
     for _ in 0..2_000 {
         let status = super::status::index_status_report(state, name).await;
@@ -68,7 +68,7 @@ async fn the_word_index_follows_reindex_park_reload_and_delete() {
     assert!(!files.exists(), "a removed index loses its word files");
 }
 
-async fn lane_of(state: &SearchAppState, name: &str) -> Arc<LexicalLane> {
+pub(super) async fn lane_of(state: &SearchAppState, name: &str) -> Arc<LexicalLane> {
     let handle = state.registry.get(&IndexId::new(name)).expect("loaded");
     let lane = handle.indexer.read().await.lexical_lane().cloned();
     lane.expect("a word index")
@@ -185,7 +185,7 @@ async fn a_queued_rebuild_marks_replies_and_does_not_hold_up_a_park() {
     assert!(!degraded(&state, name).await);
 }
 
-async fn degraded(state: &Arc<SearchAppState>, name: &str) -> bool {
+pub(super) async fn degraded(state: &Arc<SearchAppState>, name: &str) -> bool {
     let query = serde_json::from_value(serde_json::json!({ "text": "park_probe_13216" }));
     let reply = super::search::search_report(state, name, query.unwrap()).await;
     let reply = reply.unwrap_or_else(|(s, b)| panic!("search refused with {s}: {b}"));

@@ -375,6 +375,37 @@ impl LexicalLane {
         self.open_engine()
     }
 
+    /// Wait until the lane is ready, however long an open or a rebuild takes;
+    /// `Err` when it failed or was closed.
+    ///
+    /// Why: a session warm is over only when a search would get word hits.
+    /// What: starts an open that is due, as a query does, and waits for it. A
+    /// failure keeps no retry pause: the next search tries at once, as it would
+    /// without the warm.
+    /// Test: `service::server::tests_14194_joint`.
+    pub(crate) async fn settled(self: &Arc<Self>) -> Result<(), String> {
+        let mut state = self.state.subscribe();
+        self.open_if_due(&mut self.lock());
+        loop {
+            let busy = |s: &LaneState| matches!(s, LaneState::Opening | LaneState::Rebuilding);
+            drop(state.wait_for(|s| !busy(s)).await);
+            // A reopen passes through `Closed`; only the state seen under the
+            // lock counts.
+            let mut inner = self.lock();
+            let now = *self.state.borrow();
+            match now {
+                LaneState::Ready => return Ok(()),
+                LaneState::Opening | LaneState::Rebuilding => {}
+                LaneState::Closed => return Err("closed before it was ready".to_string()),
+                LaneState::Failed => {
+                    inner.retry_at = None;
+                    let why = inner.last_error.clone();
+                    return Err(why.unwrap_or_else(|| "it could not be opened".to_string()));
+                }
+            }
+        }
+    }
+
     /// Run `query` off the async threads. `None` means the word lane has no
     /// answer now, which the caller reports with its own answer; never an error.
     async fn ask<T: Send + 'static>(
