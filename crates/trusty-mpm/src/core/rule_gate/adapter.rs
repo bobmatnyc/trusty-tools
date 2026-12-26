@@ -6,9 +6,10 @@
 //! fresh temporary folder and starts `adapter_command` there, with the tree's
 //! path as last argument. The adapter reads one JSON line per input on stdin
 //! and prints one JSON line per result. It gets a cleared environment and no
-//! inherited handle. When it ends, or at the time limit, its process group is
-//! killed. This is not a sandbox: the code runs with the caller's rights, and
-//! a child that starts its own process group stays.
+//! inherited handle. When it ends, at the time limit, or when a signal stops
+//! the check, its process group is killed. This is not a sandbox: the code runs
+//! with the caller's rights, and a child that starts its own process group
+//! stays.
 //! Test: this file's unit tests; `an_adapter_that_hangs_is_killed_with_its_children`.
 
 use std::collections::BTreeMap;
@@ -25,6 +26,7 @@ use super::error::{GateError, tool};
 use super::host;
 use super::policy::{Input, Ruleset};
 use super::policy_files::PolicyFiles;
+use super::stop;
 
 /// The most one adapter run may print.
 const MAX_OUTPUT: u64 = 16 * 1024 * 1024;
@@ -137,6 +139,7 @@ fn results(stdout: &str, count: usize) -> Result<Vec<i64>, GateError> {
 /// Write one new file under `root`. An existing file is an error: two paths
 /// that differ only in case would otherwise overwrite each other.
 fn write_file(root: &Path, path: &str, bytes: &[u8], executable: bool) -> Result<(), GateError> {
+    stop::proceed()?;
     let io = |e: std::io::Error| tool(format!("cannot write {path}: {e}"));
     let target = root.join(path);
     if let Some(parent) = target.parent() {

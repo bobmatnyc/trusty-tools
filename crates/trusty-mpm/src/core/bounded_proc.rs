@@ -148,7 +148,7 @@ impl std::fmt::Display for BoundedError {
 /// What [`run_bounded_raw`] does beyond the time limit; the default is nothing.
 ///
 /// Test: `a_group_ends_with_its_leader_only_when_asked`,
-/// `output_over_the_limit_is_reported`.
+/// `output_over_the_limit_is_reported`, `a_stop_ends_the_run_at_any_moment`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RawRules {
     /// Stop reading a stream after this many bytes and set `overflow`.
@@ -156,6 +156,9 @@ pub struct RawRules {
     /// Kill what is left of the process group when the child ends, and wait
     /// until it is gone.
     pub end_group: bool,
+    /// Asked before the spawn and at every poll after it; `true` ends the run
+    /// as a passed deadline does, with [`BoundedError::TimedOut`].
+    pub stop: Option<fn() -> bool>,
 }
 
 /// [`BoundedOutput`] with the streams as raw bytes.
@@ -347,6 +350,9 @@ pub fn run_bounded_raw(
     let Some(budget) = clamp_to_deadline(budget) else {
         return Err(BoundedError::TimedOut);
     };
+    if rules.stop.is_some_and(|stop| stop()) {
+        return Err(BoundedError::TimedOut);
+    }
     // #6867: BEFORE the spawn — a group cannot be joined retroactively.
     isolate_process_group(&mut cmd);
     // #10083: a socket tm is mid-creating must not reach the probe child.
@@ -422,7 +428,7 @@ fn supervise(
     // #7652 critic round 2: an errored wait leaves the loop without reaching
     // the deadline; `?` hands it to the caller's group kill like the timeout.
     while !has_exited(child).map_err(BoundedError::Wait)? {
-        if Instant::now() >= deadline {
+        if Instant::now() >= deadline || rules.stop.is_some_and(|stop| stop()) {
             return Err(BoundedError::TimedOut);
         }
         std::thread::sleep(pause);

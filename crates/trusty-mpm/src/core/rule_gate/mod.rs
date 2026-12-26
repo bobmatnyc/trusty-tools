@@ -21,6 +21,7 @@ mod policy;
 mod policy_files;
 mod record;
 mod signature;
+mod stop;
 mod verdict;
 
 use std::path::{Path, PathBuf};
@@ -28,6 +29,7 @@ use std::time::Duration;
 
 pub use error::{EXIT_REFUSED, EXIT_TOOL_ERROR, GateError, Refusal};
 pub use record::{Admission, RECORD_FILE, ResultRow, remove as remove_record};
+pub use stop::{finish, stop_on_signals};
 
 use error::{refuse, tool};
 use verdict::Side;
@@ -77,6 +79,7 @@ pub fn signers_root(home: &Path) -> PathBuf {
 pub fn check(request: &CheckRequest) -> Result<Admission, GateError> {
     record::remove(&request.policy)?;
     let judged = judge(request).and_then(|admission| {
+        stop::proceed()?;
         record::write(&request.policy, &admission)?;
         Ok(admission)
     });

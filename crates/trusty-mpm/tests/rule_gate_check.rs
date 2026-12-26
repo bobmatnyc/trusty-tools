@@ -625,6 +625,209 @@ fn an_adapter_that_hangs_is_killed_with_its_children() {
     assert!(!runs(pid.trim()), "the child {pid} still runs");
 }
 
+/// Wait until `done` gives a value; fail after 60 s.
+#[cfg(unix)]
+#[track_caller]
+fn until<T>(what: &str, mut done: impl FnMut() -> Option<T>) -> T {
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        if let Some(value) = done() {
+            return value;
+        }
+        assert!(Instant::now() < end, "not in time: {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The id and program of each child of process `parent`.
+#[cfg(unix)]
+fn children(parent: u32) -> Vec<(i32, String)> {
+    let out = Command::new("ps")
+        .args(["-A", "-o", "pid=", "-o", "ppid=", "-o", "comm="])
+        .output()
+        .expect("ps runs");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let pid = words.next()?.parse().ok()?;
+            (words.next()? == parent.to_string()).then(|| (pid, words.collect()))
+        })
+        .collect()
+}
+
+/// A running `tm rules check` that a failed test does not leave behind.
+#[cfg(unix)]
+struct Checking {
+    tm: std::process::Child,
+    /// Process groups to kill when the test fails.
+    groups: Vec<i32>,
+}
+
+#[cfg(unix)]
+impl Checking {
+    /// Start the check with its temporary folders under `<fixture>/tmp`.
+    fn start(fx: &Fixture, candidate: &str, stdout: Stdio) -> Self {
+        use std::os::unix::process::CommandExt as _;
+        std::fs::create_dir_all(fx.path("tmp")).expect("mkdir");
+        let stderr = std::fs::File::create(fx.path("stderr")).expect("create");
+        let mut cmd = common::tm_command_in(&fx.path("home"));
+        cmd.env("TMPDIR", fx.path("tmp"))
+            .current_dir(fx.path("repo"))
+            .args(["rules", "check", "--project", "parcels", "--policy"])
+            .arg(fx.path("policy"))
+            .args(["--candidate", candidate])
+            .stdout(stdout)
+            .stderr(stderr);
+        // SAFETY: `signal` is async-signal-safe. The test may itself run with
+        // these signals ignored, and tm keeps that.
+        unsafe {
+            cmd.pre_exec(|| {
+                for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+                    libc::signal(signal, libc::SIG_DFL);
+                }
+                Ok(())
+            });
+        }
+        Self {
+            tm: cmd.spawn().expect("tm starts"),
+            groups: Vec::new(),
+        }
+    }
+
+    /// Send `signal` twice, as an impatient person does.
+    fn signal(&self, signal: i32) {
+        let pid = i32::try_from(self.tm.id()).expect("a pid");
+        for _ in 0..2 {
+            // SAFETY: `tm` is our own child and is not reaped yet.
+            assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
+        }
+    }
+
+    /// Wait for the end of tm; it must be the tool error of a stopped check.
+    #[track_caller]
+    fn is_stopped_by(&mut self, fx: &Fixture, signal: i32) {
+        let status = until("tm ends", || self.tm.try_wait().expect("wait"));
+        assert_eq!(status.code(), Some(2), "signal {signal}: {status}");
+        assert_eq!(
+            fx.read("stderr").trim_end(),
+            format!("ERROR: the check was stopped by signal {signal}")
+        );
+        assert!(!fx.record().exists(), "signal {signal}: a record survived");
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Checking {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            return;
+        }
+        let running = children(self.tm.id()).into_iter().map(|(pid, _)| pid);
+        self.groups.extend(running);
+        let _ = self.tm.kill();
+        let _ = self.tm.wait();
+        for group in &self.groups {
+            // SAFETY: each is a group the gate made for a child of this test.
+            unsafe { libc::killpg(*group, libc::SIGKILL) };
+        }
+    }
+}
+
+/// The adapter and its child hang; the adapter has already written a record.
+#[cfg(unix)]
+#[test]
+fn a_stopped_check_leaves_nothing_behind() {
+    let fx = Fixture::new();
+    let started = fx.path("started");
+    fx.write(
+        "repo/src/surcharge.sh",
+        &format!(
+            "sleep 300 &\necho '{{}}' > '{record}'\n\
+             echo \"$$ $! $1\" > '{started}.part'\nmv '{started}.part' '{started}'\nwait\n{RULE}",
+            record = fx.record().display(),
+            started = started.display(),
+        ),
+    );
+    let candidate = fx.commit();
+    for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        let _ = std::fs::remove_file(&started);
+        let mut check = Checking::start(&fx, &candidate, Stdio::null());
+        let line = until("the adapter hangs", || {
+            std::fs::read_to_string(&started).ok()
+        });
+        let mut words = line.trim().splitn(3, ' ');
+        let mut word = || words.next().expect("three words").to_owned();
+        let (adapter, child, tree) = (word(), word(), PathBuf::from(word()));
+        check.groups.push(adapter.parse().expect("a pid"));
+        assert!(runs(&adapter) && runs(&child) && tree.is_dir());
+        assert!(fx.record().exists(), "the adapter wrote a record");
+
+        check.signal(signal);
+        check.is_stopped_by(&fx, signal);
+        until("both processes end", || {
+            (!runs(&adapter) && !runs(&child)).then_some(())
+        });
+        let folder = tree.parent().expect("the adapter's folder");
+        assert!(!folder.exists(), "signal {signal}: the folder survived");
+    }
+}
+
+/// A named pipe in place of a commit makes git wait forever.
+#[cfg(unix)]
+#[test]
+fn a_stopped_check_ends_its_git() {
+    let fx = Fixture::new();
+    let id = &fx.baseline;
+    let object = fx.path(&format!("repo/.git/objects/{}/{}", &id[..2], &id[2..]));
+    std::fs::remove_file(&object).expect("remove the commit object");
+    let made = Command::new("mkfifo").arg(&object).status();
+    assert!(made.expect("mkfifo runs").success());
+
+    let mut check = Checking::start(&fx, id, Stdio::null());
+    let tm = check.tm.id();
+    let git = until("git hangs", || {
+        children(tm)
+            .into_iter()
+            .find(|(_, program)| program.ends_with("git"))
+            .map(|(pid, _)| pid)
+    });
+    check.groups.push(git);
+    check.signal(libc::SIGTERM);
+    check.is_stopped_by(&fx, libc::SIGTERM);
+    until("git ends", || (!runs(&git.to_string())).then_some(()));
+}
+
+/// The record is written and tm waits to print `PASS` into a full pipe.
+#[cfg(unix)]
+#[test]
+fn a_stop_during_the_answer_is_not_a_pass() {
+    use std::io::{Read as _, Write as _};
+    use std::os::fd::AsRawFd as _;
+    let fx = Fixture::new();
+    let (mut reader, mut writer) = std::io::pipe().expect("pipe");
+    let fd = writer.as_raw_fd();
+    // SAFETY: `fd` is our own open pipe, and no one else uses it yet.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    assert_eq!(
+        unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) },
+        0
+    );
+    for size in [4096, 1] {
+        while writer.write(&vec![b'.'; size]).is_ok() {}
+    }
+    assert_eq!(unsafe { libc::fcntl(fd, libc::F_SETFL, flags) }, 0);
+
+    let mut check = Checking::start(&fx, &fx.baseline, writer.into());
+    until("the record", || fx.record().exists().then_some(()));
+    check.signal(libc::SIGTERM);
+    // Nothing outside tm shows that its handler ran: give it a moment.
+    std::thread::sleep(Duration::from_millis(200));
+    let mut printed = Vec::new();
+    reader.read_to_end(&mut printed).expect("read");
+    check.is_stopped_by(&fx, libc::SIGTERM);
+}
+
 /// The candidate's code sees none of the caller's variables.
 #[test]
 fn the_adapter_gets_a_cleared_environment() {

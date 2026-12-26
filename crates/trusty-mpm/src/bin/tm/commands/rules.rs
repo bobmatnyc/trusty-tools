@@ -5,7 +5,7 @@
 //! directory. Exit 0 prints `PASS ...` on stdout, exit 1 prints one
 //! `REFUSE check <n>: ...` line per finding on stderr, exit 2 prints
 //! `ERROR: ...` on stderr. A pass that cannot be printed is an error and
-//! leaves no record.
+//! leaves no record; so is a check that SIGINT, SIGTERM or SIGHUP stops.
 //! Test: this file's unit tests; `tests/rule_gate_check.rs`.
 
 use std::io::{self, Write as _};
@@ -19,14 +19,18 @@ use crate::cli::{RulesAction, RulesCheckArgs};
 pub(crate) fn run(action: RulesAction) -> anyhow::Result<()> {
     let RulesAction::Check(args) = action;
     let policy = args.policy.clone();
-    let printed = answer(args, dirs::home_dir(), std::env::current_dir()).and_then(|record| {
-        // `println!` panics on a closed stdout.
-        writeln!(io::stdout(), "{}", record.pass_line()).map_err(|e| {
-            let removed = rule_gate::remove_record(&policy);
-            let error = GateError::Tool(format!("cannot print the result: {e}"));
-            removed.err().unwrap_or(error)
+    let printed = rule_gate::remove_record(&policy)
+        .and_then(|()| rule_gate::stop_on_signals(&policy))
+        .and_then(|()| answer(args, dirs::home_dir(), std::env::current_dir()))
+        .and_then(|record| {
+            // `println!` panics on a closed stdout.
+            writeln!(io::stdout(), "{}", record.pass_line()).map_err(|e| {
+                let removed = rule_gate::remove_record(&policy);
+                let error = GateError::Tool(format!("cannot print the result: {e}"));
+                removed.err().unwrap_or(error)
+            })
         })
-    });
+        .and_then(|()| rule_gate::finish(&policy));
     match printed {
         Ok(()) => Ok(()),
         Err(e) => {
