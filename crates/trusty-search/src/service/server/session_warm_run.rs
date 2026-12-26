@@ -168,6 +168,7 @@ fn admit(state: &SearchAppState, id: &IndexId) -> Result<bool, String> {
         super::session_warm_room::check_room(state, id)?;
     }
     let guess = super::session_warm_room::is_speculative(state, id);
+    session.allow_deferral(&id.0);
     session.loading(&id.0, None);
     Ok(guess)
 }

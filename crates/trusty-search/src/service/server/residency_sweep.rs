@@ -163,7 +163,7 @@ async fn run_residency_sweep_tick_at(
         .into_iter()
         .partition(|e| grace_candidate(state, e, &pinned, now, now_unix));
     let grace_parks = to_park.len();
-    // #14194: a session warm never costs an index in use its place.
+    // #14194: a session warm may hold back one sweep, never a second one.
     to_park.extend(super::session_warm_room::ids_to_park(
         state, rest, cap, &pinned,
     ));

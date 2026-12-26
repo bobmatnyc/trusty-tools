@@ -5,5 +5,7 @@ Added
   list (at most 2); the daemon adds the vector sibling of an index without
   vectors. Off by default: set `TRUSTY_SESSION_WARM=on` for the daemon,
   which refuses to start on any value but `on` or `off`.
+  An index in use keeps its place while a warmed one can give way instead;
+  otherwise a warm holds the resident cap back for one sweep at most.
   A restore during a warm may start the same embedding backfill as a first
   search. `search.warm.status` reports each id under `session` (Refs #14194).

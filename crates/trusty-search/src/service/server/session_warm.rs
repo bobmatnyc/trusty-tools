@@ -117,6 +117,8 @@ pub(crate) struct SessionWarm {
     /// Warmed on a guess and not known to be used since; the residency sweep
     /// parks these before an index in use.
     unused: Mutex<HashMap<String, WarmedAt>>,
+    /// Ids whose current warm has used its one residency-sweep deferral.
+    deferred: Mutex<HashSet<String>>,
     pub(super) admission: Mutex<()>,
     pub(super) slots: Arc<Semaphore>,
 }
@@ -128,6 +130,7 @@ impl Default for SessionWarm {
             rows: Mutex::new(BTreeMap::new()),
             embed: Mutex::new(EmbedKick::default()),
             unused: Mutex::new(HashMap::new()),
+            deferred: Mutex::new(HashSet::new()),
             admission: Mutex::new(()),
             slots: Arc::new(Semaphore::new(SESSION_WARM_CONCURRENCY)),
         }
@@ -195,6 +198,25 @@ impl SessionWarm {
             row.reason = reason;
             row.started_at.get_or_insert_with(Instant::now);
         }
+    }
+
+    fn deferred(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.deferred.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A new warm of `id` was admitted: it may defer one residency sweep.
+    pub(super) fn allow_deferral(&self, id: &str) {
+        self.deferred().remove(id);
+    }
+
+    /// May the current warm of `id` still defer a residency sweep?
+    pub(super) fn may_defer(&self, id: &str) -> bool {
+        !self.deferred().contains(id)
+    }
+
+    /// The warms of `ids` have had their one deferral.
+    pub(super) fn spend_deferrals(&self, ids: Vec<String>) {
+        self.deferred().extend(ids);
     }
 
     /// Record a warm that was a guess, begun at `started_unix` and ending now.
