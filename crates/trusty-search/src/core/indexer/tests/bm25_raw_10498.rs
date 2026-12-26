@@ -171,10 +171,10 @@ async fn ranking_is_byte_identical_to_the_pre_change_snapshot_on(on: TestEngine)
         ),
     ];
     let mut snapshot = String::new();
-    for (text, want_intent) in queries {
+    for (text, want_intent) in &queries {
         assert_eq!(
             QueryClassifier::classify_with_domain(text, &[]),
-            want_intent,
+            *want_intent,
             "fixture: {text:?} must keep its intent"
         );
         snapshot.push_str(&format!("# {want_intent:?}\n"));
@@ -192,7 +192,7 @@ async fn ranking_is_byte_identical_to_the_pre_change_snapshot_on(on: TestEngine)
         WordEngine::Tantivy => {
             assert_ranking_holds(&snapshot);
             let mut again = String::new();
-            for (text, want_intent) in queries {
+            for (text, want_intent) in &queries {
                 again.push_str(&format!("# {want_intent:?}\n"));
                 for hit in idx.search(&query(text)).await.expect("search") {
                     again.push_str(&format!("{} {:08x}\n", hit.id, hit.score.to_bits()));
