@@ -6,13 +6,14 @@
 //   With TB_SHOTS=DIR it also writes banner-names.png there, a picture of the marks to look at.
 // Run: node --test --test-concurrency=1 crates/trusty-browser/tests/extension/test_banner_names_live.mjs
 // Test: `the page cannot find, select or measure the names, and a screen reader gets them`,
+//   `a page narrower than the banner cuts the line and leaves the button whole`,
 //   `no font of the page is asked for the letters of a name`, `the marks go when the tab is released`.
 import assert from "node:assert/strict";
 import {writeFile} from "node:fs/promises";
 import {createServer} from "node:http";
 import {join} from "node:path";
 import test from "node:test";
-import {FIXTURE, PAGE, PRELUDE, button, cases, read, worked} from "./lib/cancel_live.mjs";
+import {FIXTURE, PAGE, PRELUDE, button, cancelled, capture, cases, line, read, worked} from "./lib/cancel_live.mjs";
 import {ASK} from "./lib/cancel_under.mjs";
 import {sleep, withChromium} from "./lib/chromium.mjs";
 
@@ -22,13 +23,12 @@ const mark = async (run, tab, client, project, on = true) => {
   assert.equal(reply.ok, true, JSON.stringify(reply));
   await sleep(300); // The drawing is not waited for.
 };
-// The banner's label, its canvas as text, and how many of its pixels are drawn; only the extension's world reaches them.
+// The banner's label, and whether Chrome refuses to read its canvas back; only the extension's world reaches them.
 const DRAWN = `async tab => (await chrome.scripting.executeScript({target:{tabId:tab}, func:() => {
   const root = chrome.dom.openOrClosedShadowRoot(trustyOverlay.host), line = root.querySelector("canvas");
-  const {data} = line.getContext("2d").getImageData(0, 0, line.width, line.height);
-  return {label:root.querySelector(".banner").getAttribute("aria-label"), picture:line.toDataURL(),
-    pixels:data.filter((v, i) => i % 4 === 3 && v > 128).length, last:Math.max(...Array.from(data, (v, i) => i % 4 === 3 && v ? (i >> 2) % line.width : 0)),
-    width:line.width};
+  let refused = null;
+  try { line.getContext("2d").getImageData(0, 0, 1, 1); } catch (error) { refused = error.name; }
+  return {label:root.querySelector(".banner").getAttribute("aria-label"), refused};
 }}))[0].result`;
 // Where a page's own hit test meets the marks, and all else it can measure of them.
 const MEASURE = `async tab => (await chrome.scripting.executeScript({target:{tabId:tab}, world:"MAIN", func:() => {
@@ -48,23 +48,25 @@ const TREE = `async tab => {
 }`;
 
 test("the page cannot find, select or measure the names, and a screen reader gets them", {timeout:90000}, t =>
-  withChromium(t, FIXTURE, async ({run, url}) => {
-    const each = cases(t), {tab} = await worked(run, url);
+  withChromium(t, FIXTURE, async browser => {
+    const {run, url} = browser, each = cases(t), {tab} = await worked(run, url);
     await button(run, tab, "the bare page");
-    const plain = await run(DRAWN, tab);
+    const plain = await line(browser, tab, url);
     await mark(run, tab, CLIENT, PROJECT);
-    const named = await run(DRAWN, tab);
+    const named = {...await line(browser, tab, url), ...await run(DRAWN, tab)};
     await each.run("drawn", async () => {
       assert.equal(named.label, `Trusty Browser is controlling this tab · ${CLIENT} is working in ${PROJECT}`);
-      assert.ok(plain.pixels > 500 && named.pixels > 500, `${plain.pixels} and ${named.pixels} pixels`);
-      assert.notEqual(named.picture, plain.picture);
+      // The page's policy allows no style and no image. The user sees the names all the same.
+      assert.equal(named.refused, "SecurityError", "Chrome lets the canvas be read back");
+      assert.ok(plain.pixels > 300 && named.pixels > 300, `${plain.pixels} and ${named.pixels} pixels`);
+      assert.notEqual(named.png, plain.png);
     });
     await each.run("search and selection", async () => {
-      const control = "Some text of the page", none = [CLIENT, PROJECT, CLIENT.slice(0, 4), PROJECT.slice(-6), "is working in", "trusty-browser"];
+      const control = "Some text of the page", none = [CLIENT, PROJECT, CLIENT.slice(0, 4), PROJECT.slice(-6), "controlling this tab"];
       const seen = await run(PAGE, {tab, call:"attack", arg:[control, ...none]});
       assert.equal(seen.finds[control].found, true, "the search itself");
       for (const text of none) assert.deepEqual([seen.finds[text].found, seen.finds[text].selection], [false, ""], `the page finds: ${text}`);
-      assert.doesNotMatch(seen.selected + seen.text, /zebra|quartz|working/);
+      assert.doesNotMatch(seen.selected + seen.text, /zebra|quartz/);
     });
     await each.run("a screen reader", async () => {
       const {names, data} = await run(TREE, tab);
@@ -76,7 +78,7 @@ test("the page cannot find, select or measure the names, and a screen reader get
       const looks = [];
       for (const [client, project] of [[CLIENT, PROJECT], ["a", "b"], ["W".repeat(64), "W".repeat(64)], [null, null], ["<b>x</b>", "\u05e2\u05d1\u05e8\u05d9\u05ea"]]) {
         await mark(run, tab, client, project);
-        const {last, width} = await run(DRAWN, tab);
+        const {last, width} = await line(browser, tab, url);
         assert.ok(last < width - 1, `drawn past the line: ${client}`);
         looks.push(await run(MEASURE, tab));
       }
@@ -85,6 +87,19 @@ test("the page cannot find, select or measure the names, and a screen reader get
       for (const look of looks) assert.deepEqual(look, looks[0]);
     });
     each.end();
+  }, {prelude:PRELUDE}));
+
+test("a page narrower than the banner cuts the line and leaves the button whole", {timeout:60000}, t =>
+  withChromium(t, FIXTURE, async browser => {
+    const {run} = browser, url = browser.url + "?narrow", {tab, document} = await worked(run, url);
+    const set = await run(ASK, {op:"page_emulate", tab, javascript:true, color_scheme:null, width:300, height:600});
+    assert.equal(set.ok, true, JSON.stringify(set));
+    await mark(run, tab, CLIENT, PROJECT);
+    const at = await button(run, tab, "a narrow page"), {box} = await line(browser, tab, url);
+    t.diagnostic(`narrow page: button ${JSON.stringify(at)}, line ${JSON.stringify(box)}`);
+    assert.ok(box.width > 100 && box.x >= 0 && box.x + box.width <= at.left, "the line and the button overlap");
+    assert.ok(at.width > 40 && at.left + at.width <= 300, "the button is cut");
+    await cancelled(t, browser, {ask:capture(tab, document), tab, url, what:"a narrow page"});
   }, {prelude:PRELUDE}));
 
 test("no font of the page is asked for the letters of a name", {timeout:60000}, async t => {

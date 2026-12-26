@@ -55,27 +55,38 @@ test("one press cancels once and reaches no page element, however the page close
     each.end();
   }, {prelude:PRELUDE}));
 
-// `gap`: from the first release to the second press. The page's own button lies under Cancel.
-test("a double-click cancels once and its second press reaches no page element", {timeout:120000}, t =>
+// `gap`: from the first release to the second press. The page's own button lies under Cancel. `free`: the page closes the
+//   dialog under the press, and Chrome then gives it the second one; the run prints what arrived.
+const TWICE = [[null, 0], [null, 120], [null, 350], ["shadow", 120], [null, 120, {zoom:1.25}], ["full screen", 120], ["reopens", 120, {free:true}]];
+const LANDED = `async tab => (await chrome.scripting.executeScript({target:{tabId:tab}, world:"MAIN", func:() => landed}))[0].result`;
+const CLEAR = `async tab => { await chrome.scripting.executeScript({target:{tabId:tab}, world:"MAIN", func:() => { landed.length = 0; }}); }`;
+test("a double-click cancels once and its second press reaches no page element", {timeout:180000}, t =>
   withChromium(t, FIXTURE, async browser => {
     const {run, press} = browser, each = cases(t);
-    for (const [kind, gap] of [[null, 0], [null, 120], [null, 350], ["shadow", 120]]) await each.run(`${kind ?? "the bare page"}, ${gap} ms`, async () => {
-      const url = `${browser.url}?${kind}${gap}`, {tab, document} = await worked(run, url);
+    for (const [kind, gap, {zoom = 1, free = false} = {}] of TWICE) await each.run(`${kind ?? "the bare page"}, ${gap} ms, zoom ${zoom}`, async () => {
+      const url = `${browser.url}?${encodeURIComponent(kind)}${gap}${zoom}`, {tab, document} = await worked(run, url);
+      await run("([tab, zoom]) => chrome.tabs.setZoom(tab, zoom)", [tab, zoom]);
+      if (zoom !== 1) await sleep(500);
       const under = async () => {
-        if (kind) await run(PAGE, {tab, call:"cover", arg:kind});
+        if (kind === "full screen") { await press(url, {x:30, y:305}); await sleep(500); }
+        else if (kind === "reopens") await run(PAGE, {tab, call:"reopen"});
+        else if (kind) await run(PAGE, {tab, call:"cover", arg:kind});
         const {x, y} = await button(run, tab, "before the press");
         // In a closed root the page's button cannot be placed from outside; the click then lands on the dialog's side.
         await run(PLACE, {tab, id:"target", x, y});
+        await run(CLEAR, tab);
       };
       const at = await cancelled(t, browser, {ask:capture(tab, document), tab, url, what:`${gap} ms`, how:{twice:gap}, before:under});
       await sleep(600);
       assert.equal(await run(BUTTON, tab), null, "the marks stay after the double-click");
-      const landed = `async tab => (await chrome.scripting.executeScript({target:{tabId:tab}, world:"MAIN", func:() => landed}))[0].result`;
-      assert.deepEqual(await run(landed, tab), [], "the second press reached the page");
+      const reached = await run(LANDED, tab);
+      t.diagnostic(`${kind ?? "the bare page"}, ${gap} ms, zoom ${zoom}: the page got ${JSON.stringify(reached)}`);
+      if (!free) assert.deepEqual(reached, [], "the second press reached the page");
       // The control: the same press, once the marks are gone, does reach it.
       await press(url, at);
       await sleep(300);
-      assert.equal((await run(landed, tab)).length, 1, "nothing of the page lies there");
+      assert.equal((await run(LANDED, tab)).length, reached.length + 1, "nothing of the page lies there");
+      await run("([tab, zoom]) => chrome.tabs.setZoom(tab, zoom)", [tab, 1]);
       await handBack(run, tab);
     });
     each.end();

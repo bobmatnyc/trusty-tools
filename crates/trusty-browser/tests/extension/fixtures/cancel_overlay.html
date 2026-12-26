@@ -93,6 +93,11 @@
       if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) draft.close();
     });
   };
+  // The page closes the dialog at any press outside it and opens it again at once.
+  window.reopen = () => {
+    window.draft("pointerdown");
+    draft.addEventListener("close", () => setTimeout(() => { if (draft.isConnected && !draft.open) draft.showModal(); }, 50));
+  };
   window.draftState = () => ({open:draft.isConnected && draft.open, focused:document.activeElement === half, value:half.value,
     selection:[half.selectionStart, half.selectionEnd], seen, landed});
   // Takes away what `cover` made, with everything in it but the targets.
@@ -100,6 +105,70 @@
     document.body.append(stage);
     for (const node of [...document.body.children]) if (!["P", "SCRIPT"].includes(node.tagName) && ![stage, full, starter].includes(node)) node.remove();
     return document.fullscreenElement ? document.exitFullscreen() : null;
+  };
+  // HTML in canvas: the page takes the marks, or its own element they are in, into a canvas of its own and copies them.
+  // `text` goes the same way in the control, which is built like the banner: a canvas in a closed root. `standing`: for
+  // so many ms the page takes the marks back at each frame and copies again, whatever else happens to them.
+  const COLORS = {brown:[183, 65, 14], white:[255, 255, 255]};
+  window.copy = async ({within, text, standing = 0}) => {
+    const canvas = document.createElement("canvas"), pen = canvas.getContext("2d");
+    if (typeof pen.drawElementImage !== "function") return {api:false};
+    const moved = within ? document.getElementById(within) : document.documentElement.lastElementChild;
+    const host = (within ? moved : document.documentElement).lastElementChild; // The extension takes it back within 250 ms.
+    const control = document.createElement("div"), line = document.createElement("canvas"), ink = line.getContext("2d");
+    Object.assign(control.style, {width:"400px", height:"16px", background:"rgb(183, 65, 14)"});
+    Object.assign(line, {width:400, height:16});
+    ink.font = "600 12px system-ui, sans-serif";
+    ink.fillStyle = "#FFFFFF";
+    ink.fillText(text, 0, 12);
+    control.attachShadow({mode:"closed"}).append(line);
+    canvas.setAttribute("content", "drawable");
+    Object.assign(canvas, {width:innerWidth, height:innerHeight});
+    Object.assign(canvas.style, {position:"fixed", left:"0", top:"0"});
+    for (const node of [control, moved]) node.setAttribute("drawable", "");
+    document.body.append(canvas);
+    canvas.append(control);
+    const put = () => {
+      if (host !== moved && host.parentNode !== moved) moved.append(host);
+      if (moved.parentNode !== canvas) canvas.append(moved);
+    };
+    const painted = () => new Promise(done => {
+      const late = setTimeout(() => done(false), 1000);
+      canvas.addEventListener("paint", () => { clearTimeout(late); done(true); }, {once:true});
+      canvas.requestPaint?.();
+    });
+    const look = node => {
+      pen.clearRect(0, 0, canvas.width, canvas.height);
+      try { pen.drawElementImage(node, 0, 0); } catch (error) { return {error:String(error)}; }
+      const {data} = pen.getImageData(0, 0, canvas.width, canvas.height), out = {hash:5381, brown:0, white:0, line:0};
+      for (let i = 0; i < data.length; i += 4) {
+        out.hash = (Math.imul(out.hash, 33) ^ (data[i] << 24 | data[i + 1] << 16 | data[i + 2] << 8 | data[i + 3])) >>> 0;
+        for (const [name, color] of Object.entries(COLORS)) {
+          if (color.every((v, n) => Math.abs(data[i + n] - v) < 3) && data[i + 3] > 250) {
+            out[name]++;
+            // The banner's line is left of the button; the control's is at the left edge.
+            if (name === "white" && (i / 4) % canvas.width < canvas.width / 2 + 150) out.line++;
+          }
+        }
+      }
+      return out;
+    };
+    const answer = {api:true, tries:0, rounds:0, seen:[]};
+    do {
+      put();
+      answer.painted = await painted();
+      Object.assign(answer, {control:look(control), marks:look(moved)});
+    } while ((answer.marks.error || !answer.marks.brown) && ++answer.tries < 5);
+    for (const end = performance.now() + standing; performance.now() < end; answer.rounds++) {
+      put();
+      await painted();
+      const {hash, line, brown, error} = look(moved), key = JSON.stringify({hash, line, brown, error});
+      if (!answer.seen.includes(key)) answer.seen.push(key);
+    }
+    (within ? document.body : document.documentElement).append(moved);
+    if (host !== moved) moved.append(host);
+    canvas.remove();
+    return answer;
   };
   // Everything a page script can try on the marks, and what it could see of them.
   window.attack = texts => {
