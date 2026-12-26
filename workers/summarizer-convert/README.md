@@ -59,7 +59,9 @@ and the release build use; the pin is not a minimum.
 ## Protocol
 
 The worker writes one hello line, then answers one request per document
-until stdin closes. On macOS, Linux and other Unix systems it also exits
+until stdin closes. The host ends a worker that holds more than 64 MB after
+an answer and starts another for the next document (#14377). On macOS,
+Linux and other Unix systems a worker also exits
 within a second of its host dying, even during a conversion: it watches for
 its stdout losing its reader. The hello names the converter build, the protocol
 version and the outputs served:
