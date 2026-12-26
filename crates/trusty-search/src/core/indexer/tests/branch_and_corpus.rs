@@ -36,6 +36,10 @@ fn make_branch_query(text: &str, files: Vec<String>, boost: f32) -> SearchQuery 
 // #11445: reaches the index-identity file; see IDENTITY_REACHING.
 #[serial_test::parallel]
 async fn test_branch_boost_applied_to_matching_chunks() {
+    on_both(test_branch_boost_applied_to_matching_chunks_on).await;
+}
+
+async fn test_branch_boost_applied_to_matching_chunks_on(on: TestEngine) {
     // Why: chunks whose file is in `branch_files` must out-rank otherwise
     // equivalent chunks. We use two files with the same BM25-relevant
     // content so the baseline ranking is a stable tie broken by the boost.
@@ -43,19 +47,25 @@ async fn test_branch_boost_applied_to_matching_chunks() {
     // run a query with `branch_files=[on-branch path]`, assert the
     // on-branch chunk ranks first and carries `on_branch: true`.
     // Test: this test.
-    let idx = make_indexer();
-    idx.add_chunk(raw(
-        "src/on.rs:1:1",
-        "src/on.rs",
-        "fn authenticate(user: &str) -> bool { true }",
-    ))
+    let idx = on.indexer(make_indexer()).await;
+    on.add(
+        &idx,
+        raw(
+            "src/on.rs:1:1",
+            "src/on.rs",
+            "fn authenticate(user: &str) -> bool { true }",
+        ),
+    )
     .await
     .unwrap();
-    idx.add_chunk(raw(
-        "src/off.rs:1:1",
-        "src/off.rs",
-        "fn authenticate(user: &str) -> bool { true }",
-    ))
+    on.add(
+        &idx,
+        raw(
+            "src/off.rs:1:1",
+            "src/off.rs",
+            "fn authenticate(user: &str) -> bool { true }",
+        ),
+    )
     .await
     .unwrap();
 
@@ -120,24 +130,34 @@ async fn test_branch_boost_clamped_to_3x() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_on_branch_set_correctly() {
+    on_both(test_on_branch_set_correctly_on).await;
+}
+
+async fn test_on_branch_set_correctly_on(on: TestEngine) {
     // Why: every returned chunk must carry an accurate `on_branch` flag so
     // clients can highlight branch work in UI without re-doing the lookup.
     // What: index two chunks, query with branch_files=[one], assert each
     // result's flag matches set membership.
     // Test: this test.
-    let idx = make_indexer();
-    idx.add_chunk(raw(
-        "src/on.rs:1:1",
-        "src/on.rs",
-        "fn authenticate() -> bool { true }",
-    ))
+    let idx = on.indexer(make_indexer()).await;
+    on.add(
+        &idx,
+        raw(
+            "src/on.rs:1:1",
+            "src/on.rs",
+            "fn authenticate() -> bool { true }",
+        ),
+    )
     .await
     .unwrap();
-    idx.add_chunk(raw(
-        "src/off.rs:1:1",
-        "src/off.rs",
-        "fn authenticate() -> bool { true }",
-    ))
+    on.add(
+        &idx,
+        raw(
+            "src/off.rs:1:1",
+            "src/off.rs",
+            "fn authenticate() -> bool { true }",
+        ),
+    )
     .await
     .unwrap();
 
@@ -167,24 +187,34 @@ async fn test_on_branch_set_correctly() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_no_boost_when_branch_files_absent() {
+    on_both(test_no_boost_when_branch_files_absent_on).await;
+}
+
+async fn test_no_boost_when_branch_files_absent_on(on: TestEngine) {
     // Why: a vanilla query with no branch context must not pay any branch
     // overhead and must report `on_branch: false` on every result.
     // What: run the baseline search query and confirm scores match the
     // pre-#122 behavior (i.e. on_branch is always false, no panic).
     // Test: this test.
-    let idx = make_indexer();
-    idx.add_chunk(raw(
-        "src/auth.rs:1:5",
-        "src/auth.rs",
-        "fn authenticate(user: &str, password: &str) -> bool { true }",
-    ))
+    let idx = on.indexer(make_indexer()).await;
+    on.add(
+        &idx,
+        raw(
+            "src/auth.rs:1:5",
+            "src/auth.rs",
+            "fn authenticate(user: &str, password: &str) -> bool { true }",
+        ),
+    )
     .await
     .unwrap();
-    idx.add_chunk(raw(
-        "src/render.rs:1:3",
-        "src/render.rs",
-        "fn render_ui_components() { /* svelte */ }",
-    ))
+    on.add(
+        &idx,
+        raw(
+            "src/render.rs:1:3",
+            "src/render.rs",
+            "fn render_ui_components() { /* svelte */ }",
+        ),
+    )
     .await
     .unwrap();
 
@@ -1264,18 +1294,28 @@ fn test_merge_grep_lane_appends_new_ids() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_archive_downrank_demotes_deprecated_chunks() {
+    on_both(test_archive_downrank_demotes_deprecated_chunks_on).await;
+}
+
+async fn test_archive_downrank_demotes_deprecated_chunks_on(on: TestEngine) {
     // Why: chunks whose file path matches an archive keyword (here: "legacy")
     // should be demoted below comparable clean-path chunks via the post-MMR
     // archive pass, and their `archive_reason` field should be populated.
-    let idx = make_indexer();
-    idx.add_chunk(raw("live", "src/auth.rs", "fn authenticate_user_xyz() {}"))
-        .await
-        .unwrap();
-    idx.add_chunk(raw(
-        "old",
-        "src/legacy/auth_old.rs",
-        "fn authenticate_user_xyz_old() {}",
-    ))
+    let idx = on.indexer(make_indexer()).await;
+    on.add(
+        &idx,
+        raw("live", "src/auth.rs", "fn authenticate_user_xyz() {}"),
+    )
+    .await
+    .unwrap();
+    on.add(
+        &idx,
+        raw(
+            "old",
+            "src/legacy/auth_old.rs",
+            "fn authenticate_user_xyz_old() {}",
+        ),
+    )
     .await
     .unwrap();
     let results = idx
@@ -1328,10 +1368,17 @@ async fn test_archive_downrank_demotes_deprecated_chunks() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_exclude_archived_drops_archive_chunks() {
-    let idx = make_indexer();
-    idx.add_chunk(raw("live", "src/auth.rs", "fn authenticate_user_xyz() {}"))
-        .await
-        .unwrap();
+    on_both(test_exclude_archived_drops_archive_chunks_on).await;
+}
+
+async fn test_exclude_archived_drops_archive_chunks_on(on: TestEngine) {
+    let idx = on.indexer(make_indexer()).await;
+    on.add(
+        &idx,
+        raw("live", "src/auth.rs", "fn authenticate_user_xyz() {}"),
+    )
+    .await
+    .unwrap();
     // One archived chunk per path convention the issue enumerates. Each
     // contains the query token so it would otherwise rank in the result set.
     for (id, path) in [
@@ -1341,7 +1388,7 @@ async fn test_exclude_archived_drops_archive_chunks() {
         ("a4", "src/old/auth.rs"),
         ("a5", "src/.archive/auth.rs"),
     ] {
-        idx.add_chunk(raw(id, path, "fn authenticate_user_xyz_old() {}"))
+        on.add(&idx, raw(id, path, "fn authenticate_user_xyz_old() {}"))
             .await
             .unwrap();
     }
@@ -1388,10 +1435,14 @@ async fn test_exclude_archived_drops_archive_chunks() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_archive_downrank_skips_clean_chunks() {
+    on_both(test_archive_downrank_skips_clean_chunks_on).await;
+}
+
+async fn test_archive_downrank_skips_clean_chunks_on(on: TestEngine) {
     // Why: a chunk with no archive signals must not receive an
     // `archive_reason`, and its score must be unchanged by the downrank pass.
-    let idx = make_indexer();
-    idx.add_chunk(raw("clean", "src/main.rs", "fn run_main() {}"))
+    let idx = on.indexer(make_indexer()).await;
+    on.add(&idx, raw("clean", "src/main.rs", "fn run_main() {}"))
         .await
         .unwrap();
     let results = idx
@@ -1411,14 +1462,18 @@ async fn test_archive_downrank_skips_clean_chunks() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_search_result_preserves_line_numbers() {
+    on_both(test_search_result_preserves_line_numbers_on).await;
+}
+
+async fn test_search_result_preserves_line_numbers_on(on: TestEngine) {
     // Why: issue #75 requires every search result to carry start_line and
     // end_line. They are already on RawChunk; this guards against a future
     // regression where the materializer drops them.
-    let idx = make_indexer();
+    let idx = on.indexer(make_indexer()).await;
     let mut chunk = raw("a", "src/a.rs", "fn alpha_qwerty_unique() {}");
     chunk.start_line = 42;
     chunk.end_line = 50;
-    idx.add_chunk(chunk).await.unwrap();
+    on.add(&idx, chunk).await.unwrap();
     let results = idx
         .search(&SearchQuery {
             text: "alpha_qwerty_unique".to_string(),
@@ -1448,40 +1503,47 @@ async fn test_search_result_preserves_line_numbers() {
 /// file (`.json`) — all containing the literal token "alpha_qwerty" so
 /// every chunk matches the same query.
 /// Test: used by every `test_mode_filter_*` test below.
-async fn seed_mode_filter_corpus(idx: &CodeIndexer) {
-    idx.add_chunk(raw(
-        "src:1",
-        "src/lib.rs",
-        "fn alpha_qwerty() -> bool { true }",
-    ))
+async fn seed_mode_filter_corpus(on: &TestEngine, idx: &CodeIndexer) {
+    on.add(
+        idx,
+        raw("src:1", "src/lib.rs", "fn alpha_qwerty() -> bool { true }"),
+    )
     .await
     .unwrap();
-    idx.add_chunk(raw(
-        "doc:1",
-        "docs/intro.md",
-        "# alpha_qwerty\nDocumentation about alpha_qwerty.",
-    ))
+    on.add(
+        idx,
+        raw(
+            "doc:1",
+            "docs/intro.md",
+            "# alpha_qwerty\nDocumentation about alpha_qwerty.",
+        ),
+    )
     .await
     .unwrap();
-    idx.add_chunk(raw(
-        "named:1",
-        "LICENSE",
-        "MIT licence text mentioning alpha_qwerty.",
-    ))
+    on.add(
+        idx,
+        raw(
+            "named:1",
+            "LICENSE",
+            "MIT licence text mentioning alpha_qwerty.",
+        ),
+    )
     .await
     .unwrap();
-    idx.add_chunk(raw(
-        "cfg:1",
-        "Cargo.toml",
-        "[package]\nname = \"alpha_qwerty\"",
-    ))
+    on.add(
+        idx,
+        raw("cfg:1", "Cargo.toml", "[package]\nname = \"alpha_qwerty\""),
+    )
     .await
     .unwrap();
-    idx.add_chunk(raw(
-        "data:1",
-        "fixtures/alpha.json",
-        "{\"name\": \"alpha_qwerty\"}",
-    ))
+    on.add(
+        idx,
+        raw(
+            "data:1",
+            "fixtures/alpha.json",
+            "{\"name\": \"alpha_qwerty\"}",
+        ),
+    )
     .await
     .unwrap();
 }
@@ -1489,12 +1551,16 @@ async fn seed_mode_filter_corpus(idx: &CodeIndexer) {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_mode_filter_code_returns_only_source() {
+    on_both(test_mode_filter_code_returns_only_source_on).await;
+}
+
+async fn test_mode_filter_code_returns_only_source_on(on: TestEngine) {
     // Why: code mode (the default) must return strictly source-code
     // extensions for genuinely code-shaped intents. Prose docs, named
     // docs, configs, and data files must be dropped from results
     // entirely — not merely demoted.
-    let idx = make_indexer();
-    seed_mode_filter_corpus(&idx).await;
+    let idx = on.indexer(make_indexer()).await;
+    seed_mode_filter_corpus(&on, &idx).await;
     // Issue #2203: query is `where is alpha_qwerty`, classified `Usage`
     // by the `usage_re` pattern (`where is`) — a code-shaped intent NOT
     // in the Code→All upgrade set, so the hard file-type filter still
@@ -1537,11 +1603,15 @@ async fn test_mode_filter_code_returns_only_source() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_mode_filter_text_returns_only_prose_and_named_docs() {
+    on_both(test_mode_filter_text_returns_only_prose_and_named_docs_on).await;
+}
+
+async fn test_mode_filter_text_returns_only_prose_and_named_docs_on(on: TestEngine) {
     // Why: text mode must return only prose extensions and path-based
     // named docs (README*, LICENSE*, CHANGELOG*, …). Source, config,
     // and data files must be excluded.
-    let idx = make_indexer();
-    seed_mode_filter_corpus(&idx).await;
+    let idx = on.indexer(make_indexer()).await;
+    seed_mode_filter_corpus(&on, &idx).await;
     let q = SearchQuery {
         text: "alpha_qwerty".to_string(),
         top_k: 20,
@@ -1578,10 +1648,14 @@ async fn test_mode_filter_text_returns_only_prose_and_named_docs() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_mode_filter_data_returns_only_structured_data() {
+    on_both(test_mode_filter_data_returns_only_structured_data_on).await;
+}
+
+async fn test_mode_filter_data_returns_only_structured_data_on(on: TestEngine) {
     // Why: data mode must return only structured-data / config / schema
     // files. Source and prose must be excluded.
-    let idx = make_indexer();
-    seed_mode_filter_corpus(&idx).await;
+    let idx = on.indexer(make_indexer()).await;
+    seed_mode_filter_corpus(&on, &idx).await;
     let q = SearchQuery {
         text: "alpha_qwerty".to_string(),
         top_k: 20,
@@ -1617,10 +1691,14 @@ async fn test_mode_filter_data_returns_only_structured_data() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_mode_filter_all_returns_everything() {
+    on_both(test_mode_filter_all_returns_everything_on).await;
+}
+
+async fn test_mode_filter_all_returns_everything_on(on: TestEngine) {
     // Why: `all` mode is the escape hatch — no file-type filter applies.
     // Every seeded chunk must appear in results.
-    let idx = make_indexer();
-    seed_mode_filter_corpus(&idx).await;
+    let idx = on.indexer(make_indexer()).await;
+    seed_mode_filter_corpus(&on, &idx).await;
     let q = SearchQuery {
         text: "alpha_qwerty".to_string(),
         top_k: 20,
