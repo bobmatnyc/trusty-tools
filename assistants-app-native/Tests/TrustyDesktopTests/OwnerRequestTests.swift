@@ -165,26 +165,33 @@ import XCTest
 
     // MARK: What is drawn
 
-    private func image(_ message: Message, width: CGFloat = 360) throws -> Data {
-        let view = ReplyBody(message: message, streaming: false) { Text(verbatim: $0) }.frame(width: width)
-        let renderer = ImageRenderer(content: view)
-        renderer.scale = 1
+    /// The size is a sure measure. The image data is not: it can differ between two drawings of the same view.
+    private func height(_ view: some View, width: CGFloat = 160) -> CGFloat {
+        let renderer = ImageRenderer(content: view.frame(width: width))
         #if os(iOS)
-        return try XCTUnwrap(renderer.uiImage?.pngData())
+        return renderer.uiImage?.size.height ?? 0
         #else
-        return try XCTUnwrap(renderer.nsImage?.tiffRepresentation)
+        return renderer.nsImage?.size.height ?? 0
         #endif
     }
 
     func testEachStateLooksDifferentAndAnAnsweredQuestionShowsItsValues() throws {
         let request = try stored()
-        func picture(_ request: OwnerRequest) throws -> Data {
-            try image(Message(id: "r1", fromUser: false, text: fence, replyTurnID: "r1", request: request))
+        func drawn(_ request: OwnerRequest, width: CGFloat = 160) -> CGFloat {
+            let message = Message(id: "r1", fromUser: false, text: fence, replyTurnID: "r1", request: request)
+            return height(ReplyBody(message: message, streaming: false) { Text(verbatim: $0) }, width: width)
         }
-        let states = [request, request.settled(.dismissed), request.settled(.answered, values: ["slot": .text("am")]),
-                      request.settled(.answered, values: ["slot": .text("pm")])]
-        let pictures = try states.map { try picture($0) }
-        XCTAssertEqual(Set(pictures).count, 4)
+        func answered(_ values: [String: OwnerRequest.Value], width: CGFloat = 160) -> CGFloat {
+            drawn(request.settled(.answered, values: values), width: width)
+        }
+        let open = drawn(request), dismissed = drawn(request.settled(.dismissed)), blank = answered([:])
+        XCTAssertGreaterThan(dismissed, 0)
+        XCTAssertGreaterThan(blank, dismissed, "an answered question lists its fields")
+        XCTAssertGreaterThan(open, blank, "an open question has its form and its buttons")
+        // Every stored value is drawn: a long one takes more lines, and "Yes" takes fewer than "(left blank)".
+        let long = OwnerRequest.Value.text(String(repeating: "a long answer ", count: 20))
+        for name in ["slot", "note"] { XCTAssertGreaterThan(answered([name: long]), blank, name) }
+        XCTAssertLessThan(answered(["remote": .flag(true)], width: 80), answered([:], width: 80), "remote")
     }
 
     /// The question was open again after a cut reply, and then another device closed it.
@@ -201,15 +208,10 @@ import XCTest
 
     /// A link written in the question is drawn in full, as its own characters.
     func testTheQuestionIsPlainText() throws {
-        func height(_ question: String) -> CGFloat {
+        func drawn(_ question: String) -> CGFloat {
             let request = OwnerRequest(id: "a", question: question, fields: [.init(name: "n", label: "L", kind: .text, required: false)], status: .dismissed)
-            let renderer = ImageRenderer(content: OwnerRequestBlock(request: request, store: nil, key: nil, turn: "r1").frame(width: 160))
-            #if os(iOS)
-            return renderer.uiImage?.size.height ?? 0
-            #else
-            return renderer.nsImage?.size.height ?? 0
-            #endif
+            return height(OwnerRequestBlock(request: request, store: nil, key: nil, turn: "r1"))
         }
-        XCTAssertGreaterThan(height("[Open](https://example.com/a/rather/long/address)"), height("Open"))
+        XCTAssertGreaterThan(drawn("[Open](https://example.com/a/rather/long/address)"), drawn("Open"))
     }
 }
