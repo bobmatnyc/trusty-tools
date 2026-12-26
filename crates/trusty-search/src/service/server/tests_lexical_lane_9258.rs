@@ -16,13 +16,17 @@ use serde_json::{json, Value};
 use super::search::search_report;
 use super::search_global::{global_search_report, GlobalSearchRequest};
 use super::SearchAppState;
+use crate::core::indexer::test_engines::{on_both, TestEngine};
 use crate::core::indexer::{LexicalLaneDefaults, SearchQuery};
 
 const INDEX: &str = "lex-9258";
 
 /// One `=>` chunk only a content scan finds, eight `widget` chunks BM25 finds,
 /// and an `HNSW` / `HNSWINDEX` pair: BM25 finds the first, only a scan the second.
-async fn state_with(defaults: LexicalLaneDefaults) -> (Arc<SearchAppState>, tempfile::TempDir) {
+async fn state_with(
+    on: &TestEngine,
+    defaults: LexicalLaneDefaults,
+) -> (Arc<SearchAppState>, tempfile::TempDir) {
     use crate::core::embed::{Embedder, MockEmbedder};
     use crate::core::indexer::CodeIndexer;
     use crate::core::registry::{IndexHandle, IndexId, IndexRegistry, StageStatus};
@@ -31,8 +35,12 @@ async fn state_with(defaults: LexicalLaneDefaults) -> (Arc<SearchAppState>, temp
     let tmp = tempfile::tempdir().expect("tempdir");
     let embedder: Arc<dyn Embedder> = Arc::new(MockEmbedder::new(16));
     let store: Arc<dyn VectorStore> = Arc::new(UsearchStore::new(16).expect("usearch"));
-    let indexer = CodeIndexer::new(INDEX, tmp.path())
-        .with_components(Arc::clone(&embedder), Arc::clone(&store));
+    let indexer = on
+        .indexer(
+            CodeIndexer::new(INDEX, tmp.path())
+                .with_components(Arc::clone(&embedder), Arc::clone(&store)),
+        )
+        .await;
     let mut chunks = vec![(
         "src/arrow.rs:1:1".to_string(),
         "src/arrow.rs".to_string(),
@@ -56,15 +64,17 @@ async fn state_with(defaults: LexicalLaneDefaults) -> (Arc<SearchAppState>, temp
         "let HNSWINDEX = 2;".to_string(),
     ));
     for (id, file, content) in &chunks {
-        indexer
-            .add_chunk(super::tests_dropped_results::drop_test_chunk(
+        on.add(
+            &indexer,
+            super::tests_dropped_results::drop_test_chunk(
                 id,
                 file,
                 content,
                 crate::core::chunker::ChunkType::Code,
-            ))
-            .await
-            .expect("add chunk");
+            ),
+        )
+        .await
+        .expect("add chunk");
     }
     let registry = IndexRegistry::new();
     let handle = IndexHandle::bare(
@@ -112,7 +122,11 @@ const FALLBACK: &str = "fallback:ripgrep";
 #[tokio::test]
 #[serial_test::parallel]
 async fn ripgrep_lane_off_drops_fallback_hits() {
-    let (state, _tmp) = state_with(LexicalLaneDefaults::default()).await;
+    on_both(ripgrep_lane_off_drops_fallback_hits_on).await;
+}
+
+async fn ripgrep_lane_off_drops_fallback_hits_on(on: TestEngine) {
+    let (state, _tmp) = state_with(&on, LexicalLaneDefaults::default()).await;
     let on = search(&state, "=>", json!({}))
         .await
         .expect("default query");
@@ -132,7 +146,11 @@ async fn ripgrep_lane_off_drops_fallback_hits() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn lexical_limit_caps_the_lexical_lane() {
-    let (state, _tmp) = state_with(LexicalLaneDefaults::default()).await;
+    on_both(lexical_limit_caps_the_lexical_lane_on).await;
+}
+
+async fn lexical_limit_caps_the_lexical_lane_on(on: TestEngine) {
+    let (state, _tmp) = state_with(&on, LexicalLaneDefaults::default()).await;
     let all = search(&state, "widget", json!({})).await.expect("default");
     assert_eq!(
         reasons(&all).len(),
@@ -152,10 +170,17 @@ async fn lexical_limit_caps_the_lexical_lane() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn config_defaults_apply_when_the_query_is_silent() {
-    let (state, _tmp) = state_with(LexicalLaneDefaults {
-        ripgrep_fallback: false,
-        lexical_limit: Some(2),
-    })
+    on_both(config_defaults_apply_when_the_query_is_silent_on).await;
+}
+
+async fn config_defaults_apply_when_the_query_is_silent_on(on: TestEngine) {
+    let (state, _tmp) = state_with(
+        &on,
+        LexicalLaneDefaults {
+            ripgrep_fallback: false,
+            lexical_limit: Some(2),
+        },
+    )
     .await;
     let arrow = search(&state, "=>", json!({})).await.expect("arrow");
     assert!(!reasons(&arrow).iter().any(|r| r == FALLBACK), "{arrow}");
@@ -170,10 +195,17 @@ async fn config_defaults_apply_when_the_query_is_silent() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn explicit_query_values_override_config_defaults() {
-    let (state, _tmp) = state_with(LexicalLaneDefaults {
-        ripgrep_fallback: false,
-        lexical_limit: Some(2),
-    })
+    on_both(explicit_query_values_override_config_defaults_on).await;
+}
+
+async fn explicit_query_values_override_config_defaults_on(on: TestEngine) {
+    let (state, _tmp) = state_with(
+        &on,
+        LexicalLaneDefaults {
+            ripgrep_fallback: false,
+            lexical_limit: Some(2),
+        },
+    )
     .await;
     let arrow = search(&state, "=>", json!({ "ripgrep_fallback": true }))
         .await
@@ -188,7 +220,11 @@ async fn explicit_query_values_override_config_defaults() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn an_invalid_lexical_limit_is_rejected_not_clamped() {
-    let (state, _tmp) = state_with(LexicalLaneDefaults::default()).await;
+    on_both(an_invalid_lexical_limit_is_rejected_not_clamped_on).await;
+}
+
+async fn an_invalid_lexical_limit_is_rejected_not_clamped_on(on: TestEngine) {
+    let (state, _tmp) = state_with(&on, LexicalLaneDefaults::default()).await;
     for bad in [0usize, crate::core::indexer::MAX_LEXICAL_LIMIT + 1] {
         let (status, body) = search(&state, "widget", json!({ "lexical_limit": bad }))
             .await
@@ -210,10 +246,13 @@ async fn an_invalid_lexical_limit_is_rejected_not_clamped() {
         .expect_err("the fan-out refuses it too");
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    let (state, _tmp) = state_with(LexicalLaneDefaults {
-        ripgrep_fallback: true,
-        lexical_limit: Some(0),
-    })
+    let (state, _tmp) = state_with(
+        &on,
+        LexicalLaneDefaults {
+            ripgrep_fallback: true,
+            lexical_limit: Some(0),
+        },
+    )
     .await;
     let (status, body) = search(&state, "widget", json!({}))
         .await
@@ -249,7 +288,11 @@ fn ids(body: &Value) -> Vec<String> {
 #[tokio::test]
 #[serial_test::parallel]
 async fn ripgrep_lane_off_drops_the_definition_grep_lane() {
-    let (state, _tmp) = state_with(LexicalLaneDefaults::default()).await;
+    on_both(ripgrep_lane_off_drops_the_definition_grep_lane_on).await;
+}
+
+async fn ripgrep_lane_off_drops_the_definition_grep_lane_on(on: TestEngine) {
+    let (state, _tmp) = state_with(&on, LexicalLaneDefaults::default()).await;
     let on = search(&state, "HNSW", json!({})).await.expect("lane on");
     assert_eq!(on["intent"], "Definition", "{on}");
     assert!(ids(&on).iter().any(|i| i == HNSW_SCAN_ONLY), "{on}");
@@ -269,7 +312,11 @@ async fn ripgrep_lane_off_drops_the_definition_grep_lane() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn ripgrep_lane_off_drops_the_exact_match_lane() {
-    let (state, _tmp) = state_with(LexicalLaneDefaults::default()).await;
+    on_both(ripgrep_lane_off_drops_the_exact_match_lane_on).await;
+}
+
+async fn ripgrep_lane_off_drops_the_exact_match_lane_on(on: TestEngine) {
+    let (state, _tmp) = state_with(&on, LexicalLaneDefaults::default()).await;
     let q = "widget \"=>\"";
     let on = search(&state, q, json!({})).await.expect("lane on");
     assert_ne!(on["intent"], "Definition", "{on}");

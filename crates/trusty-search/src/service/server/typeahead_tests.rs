@@ -19,6 +19,7 @@ use trusty_common::embedder::MockEmbedder;
 use super::typeahead::{typeahead_report, TypeaheadParams};
 use super::SearchAppState;
 use crate::core::embed::Embedder;
+use crate::core::indexer::test_engines::{on_both, TestEngine};
 use crate::core::indexer::{CodeIndexer, TypeaheadHit};
 use crate::core::registry::{IndexHandle, IndexId, IndexRegistry};
 use crate::core::store::{UsearchStore, VectorStore};
@@ -33,6 +34,7 @@ use crate::core::store::{UsearchStore, VectorStore};
 /// wraps everything in `SearchAppState`.
 /// Test: called by every `#[tokio::test]` below.
 async fn make_state_with_index(
+    on: &TestEngine,
     index_id: &str,
 ) -> (
     Arc<SearchAppState>,
@@ -43,8 +45,12 @@ async fn make_state_with_index(
     let dim: usize = 16;
     let embedder: Arc<dyn Embedder> = Arc::new(MockEmbedder::new(dim));
     let store: Arc<dyn VectorStore> = Arc::new(UsearchStore::new(dim).expect("usearch"));
-    let indexer = CodeIndexer::new(index_id, tmp.path())
-        .with_components(Arc::clone(&embedder), Arc::clone(&store));
+    let indexer = on
+        .indexer(
+            CodeIndexer::new(index_id, tmp.path())
+                .with_components(Arc::clone(&embedder), Arc::clone(&store)),
+        )
+        .await;
     let indexer_arc = Arc::new(tokio::sync::RwLock::new(indexer));
     let registry = IndexRegistry::new();
     let handle = IndexHandle::bare(
@@ -68,7 +74,11 @@ async fn make_state_with_index(
 #[tokio::test]
 #[serial_test::parallel]
 async fn typeahead_empty_query_returns_empty_list() {
-    let (state, _idx, _tmp) = make_state_with_index("empty-q-idx").await;
+    on_both(typeahead_empty_query_returns_empty_list_on).await;
+}
+
+async fn typeahead_empty_query_returns_empty_list_on(on: TestEngine) {
+    let (state, _idx, _tmp) = make_state_with_index(&on, "empty-q-idx").await;
 
     let params = TypeaheadParams {
         q: String::new(),
@@ -90,7 +100,11 @@ async fn typeahead_empty_query_returns_empty_list() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn typeahead_whitespace_query_returns_empty_list() {
-    let (state, _idx, _tmp) = make_state_with_index("ws-q-idx").await;
+    on_both(typeahead_whitespace_query_returns_empty_list_on).await;
+}
+
+async fn typeahead_whitespace_query_returns_empty_list_on(on: TestEngine) {
+    let (state, _idx, _tmp) = make_state_with_index(&on, "ws-q-idx").await;
 
     let params = TypeaheadParams {
         q: "   ".to_string(),
@@ -111,7 +125,11 @@ async fn typeahead_whitespace_query_returns_empty_list() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn typeahead_limit_clamped_to_max() {
-    let (state, idx_arc, _tmp) = make_state_with_index("clamp-idx").await;
+    on_both(typeahead_limit_clamped_to_max_on).await;
+}
+
+async fn typeahead_limit_clamped_to_max_on(on: TestEngine) {
+    let (state, idx_arc, _tmp) = make_state_with_index(&on, "clamp-idx").await;
 
     // Index several functions so the search engine has results.
     {
@@ -147,7 +165,11 @@ async fn typeahead_limit_clamped_to_max() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn typeahead_respects_smaller_limit() {
-    let (state, idx_arc, _tmp) = make_state_with_index("small-limit-idx").await;
+    on_both(typeahead_respects_smaller_limit_on).await;
+}
+
+async fn typeahead_respects_smaller_limit_on(on: TestEngine) {
+    let (state, idx_arc, _tmp) = make_state_with_index(&on, "small-limit-idx").await;
 
     {
         let idx = idx_arc.read().await;
@@ -186,7 +208,11 @@ async fn typeahead_respects_smaller_limit() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn typeahead_lexical_returns_hits_with_required_fields() {
-    let (state, idx_arc, _tmp) = make_state_with_index("fields-idx").await;
+    on_both(typeahead_lexical_returns_hits_with_required_fields_on).await;
+}
+
+async fn typeahead_lexical_returns_hits_with_required_fields_on(on: TestEngine) {
+    let (state, idx_arc, _tmp) = make_state_with_index(&on, "fields-idx").await;
 
     {
         let idx = idx_arc.read().await;
@@ -234,7 +260,11 @@ async fn typeahead_lexical_returns_hits_with_required_fields() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn typeahead_unknown_index_returns_404() {
-    let (state, _idx, _tmp) = make_state_with_index("real-idx").await;
+    on_both(typeahead_unknown_index_returns_404_on).await;
+}
+
+async fn typeahead_unknown_index_returns_404_on(on: TestEngine) {
+    let (state, _idx, _tmp) = make_state_with_index(&on, "real-idx").await;
 
     let params = TypeaheadParams {
         q: "fn".to_string(),
@@ -277,9 +307,13 @@ fn classify_source_covers_all_known_match_reasons() {
 #[serial_test::parallel]
 #[ignore = "loads the ONNX embedder; run by the pre-publish ignored-tests gate"]
 async fn typeahead_blended_mode_returns_results_tagged_by_source() {
+    on_both(typeahead_blended_mode_returns_results_tagged_by_source_on).await;
+}
+
+async fn typeahead_blended_mode_returns_results_tagged_by_source_on(on: TestEngine) {
     use crate::core::indexer::typeahead::TypeaheadMode;
 
-    let (state, idx_arc, _tmp) = make_state_with_index("blended-idx").await;
+    let (state, idx_arc, _tmp) = make_state_with_index(&on, "blended-idx").await;
 
     {
         let idx = idx_arc.read().await;
@@ -324,10 +358,14 @@ async fn typeahead_blended_mode_returns_results_tagged_by_source() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn typeahead_blended_keeps_the_hybrid_ranking_and_lexical_tags() {
+    on_both(typeahead_blended_keeps_the_hybrid_ranking_and_lexical_tags_on).await;
+}
+
+async fn typeahead_blended_keeps_the_hybrid_ranking_and_lexical_tags_on(on: TestEngine) {
     use crate::core::embedder_identity::EmbedderIdentity;
     use crate::core::indexer::typeahead::TypeaheadMode;
 
-    let (state, idx_arc, _tmp) = make_state_with_index("blended-hybrid-idx").await;
+    let (state, idx_arc, _tmp) = make_state_with_index(&on, "blended-hybrid-idx").await;
     {
         let idx = idx_arc.read().await;
         for (path, content) in [
@@ -405,6 +443,10 @@ impl Embedder for FailingQueryEmbedder {
 #[tokio::test]
 #[serial_test::parallel]
 async fn typeahead_blended_with_a_failed_query_embed_returns_text_lane_rows() {
+    on_both(typeahead_blended_with_a_failed_query_embed_returns_text_lane_rows_on).await;
+}
+
+async fn typeahead_blended_with_a_failed_query_embed_returns_text_lane_rows_on(on: TestEngine) {
     use crate::core::chunker::{ChunkType, RawChunk};
     use crate::core::indexer::typeahead::TypeaheadMode;
     use crate::core::indexer::ParsedBatch;
@@ -413,7 +455,9 @@ async fn typeahead_blended_with_a_failed_query_embed_returns_text_lane_rows() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let store: Arc<dyn VectorStore> = Arc::new(UsearchStore::new(8).expect("usearch"));
     let embedder: Arc<dyn Embedder> = Arc::new(FailingQueryEmbedder);
-    let indexer = CodeIndexer::new(ID, tmp.path()).with_components(embedder, store);
+    let indexer = on
+        .indexer(CodeIndexer::new(ID, tmp.path()).with_components(embedder, store))
+        .await;
     // The chunk is committed without a vector, so indexing needs no embed.
     let chunk = RawChunk {
         id: "src/needle.rs:1:1".into(),

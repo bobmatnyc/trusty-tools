@@ -12,6 +12,7 @@
 //! Test: this module.
 
 use super::*;
+use crate::core::indexer::test_engines::{on_both, TestEngine};
 
 /// `RawChunk` builder for the drop-reporting tests below.
 ///
@@ -86,6 +87,12 @@ pub(super) fn drop_test_query(
 #[tokio::test]
 #[serial_test::parallel]
 async fn search_handler_meta_reports_rows_dropped_when_the_corpus_has_no_matching_row() {
+    on_both(search_handler_meta_reports_rows_dropped_when_the_corpus_has_no_matching_row_on).await;
+}
+
+async fn search_handler_meta_reports_rows_dropped_when_the_corpus_has_no_matching_row_on(
+    on: TestEngine,
+) {
     use crate::core::embed::{Embedder, MockEmbedder};
     use crate::core::indexer::CodeIndexer;
     use crate::core::registry::{IndexHandle, IndexId, IndexRegistry, StageStatus};
@@ -104,17 +111,23 @@ async fn search_handler_meta_reports_rows_dropped_when_the_corpus_has_no_matchin
         .await
         .expect("seed orphan vector");
 
-    let indexer = CodeIndexer::new("drop-corpus-test", tmp.path())
-        .with_components(Arc::clone(&embedder), Arc::clone(&store));
-    indexer
-        .add_chunk(drop_test_chunk(
+    let indexer = on
+        .indexer(
+            CodeIndexer::new("drop-corpus-test", tmp.path())
+                .with_components(Arc::clone(&embedder), Arc::clone(&store)),
+        )
+        .await;
+    on.add(
+        &indexer,
+        drop_test_chunk(
             "src/real.rs:1:2",
             "src/real.rs",
             "fn alpha_qwerty() -> bool { true }",
             crate::core::chunker::ChunkType::Code,
-        ))
-        .await
-        .expect("add real chunk");
+        ),
+    )
+    .await
+    .expect("add real chunk");
 
     let registry = IndexRegistry::new();
     let handle = IndexHandle::bare(
@@ -170,6 +183,12 @@ async fn search_handler_meta_reports_rows_dropped_when_the_corpus_has_no_matchin
 #[tokio::test]
 #[serial_test::parallel]
 async fn search_handler_meta_reports_rows_dropped_by_the_mode_and_docstring_filters() {
+    on_both(search_handler_meta_reports_rows_dropped_by_the_mode_and_docstring_filters_on).await;
+}
+
+async fn search_handler_meta_reports_rows_dropped_by_the_mode_and_docstring_filters_on(
+    on: TestEngine,
+) {
     use crate::core::embed::{Embedder, MockEmbedder};
     use crate::core::indexer::CodeIndexer;
     use crate::core::registry::{IndexHandle, IndexId, IndexRegistry};
@@ -180,8 +199,12 @@ async fn search_handler_meta_reports_rows_dropped_by_the_mode_and_docstring_filt
     let dim = 16;
     let embedder: Arc<dyn Embedder> = Arc::new(MockEmbedder::new(dim));
     let store: Arc<dyn VectorStore> = Arc::new(UsearchStore::new(dim).expect("usearch"));
-    let indexer = CodeIndexer::new("drop-mode-test", tmp.path())
-        .with_components(Arc::clone(&embedder), Arc::clone(&store));
+    let indexer = on
+        .indexer(
+            CodeIndexer::new("drop-mode-test", tmp.path())
+                .with_components(Arc::clone(&embedder), Arc::clone(&store)),
+        )
+        .await;
 
     for (id, file, content, chunk_type) in [
         (
@@ -203,8 +226,7 @@ async fn search_handler_meta_reports_rows_dropped_by_the_mode_and_docstring_filt
             crate::core::chunker::ChunkType::Docstring,
         ),
     ] {
-        indexer
-            .add_chunk(drop_test_chunk(id, file, content, chunk_type))
+        on.add(&indexer, drop_test_chunk(id, file, content, chunk_type))
             .await
             .expect("add chunk");
     }
