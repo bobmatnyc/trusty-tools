@@ -16,7 +16,7 @@ spec_refs:
 **Status:** Draft
 **Spec ID:** `SPEC-UNIVAGENT-01~draft` … `SPEC-UNIVAGENT-06~draft` (DOC-65)
 **Subsystem:** `trusty-mpm` — bundled agent catalog (`crates/trusty-mpm/src/assets/agents/`), delegation roster (`crates/trusty-mpm/src/core/delegation_authority.rs`), language scoping (`crates/trusty-mpm/src/core/manifest/project_lang.rs`); consumed identically by `trusty-code` (`crates/trusty-code/src/assets/mod.rs`) and referenced by `trusty-agents`' sub-agent tier (ADR-0024)
-**Owner:** Engineering (trusty-mpm) / Bob Matsuoka
+**Owner:** Engineering (trusty-mpm) / owner
 **Last-updated:** 2026-08-08
 **DOC-N claim:** `DOC-65`, scan-before-claim per [DOC-38 §4.1](./spec-linked-documentation.md), verified free on `origin/main` (`d6e13326`): no filename or self-label claim under `docs/specs/**` (highest cataloged is `DOC-64`, README's own "next free" hint says `DOC-65`); no open pull requests at all (`gh pr list --state open` → empty); `scripts/check_doc_numbers.sh` clean (96 docs / 90 claims, 0 violations) before this file is added.
 **Builds on:** [ADR-0025](../adr/0025-collapse-agent-and-skill-tier-hierarchies.md) and its 2026-08-03 addendum ("Manifest-Based Project Configuration and the Four-Category Agent Model", §B1–B6) — the deployment/sourcing/precedence model this document maps its catalog onto, cited not restated. [DOC-61](./DOC-61-canonical-agent-standard.md) — the compose-chain source format (`extends:` inheritance, frontmatter merge, per-product builders) every agent cataloged here is built from, cited not restated. `content/instructions/sections/agent-delegation.md` — the hand-authored routing prose this document formalizes into a governed spec artifact without duplicating its table.

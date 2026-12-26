@@ -47,7 +47,13 @@ pub(super) fn runs_qualifier_code(command: &str) -> bool {
         .filter(|body| !body.expands)
         .map(|body| body.span)
         .collect();
-    let text = blank_spans(command, &literal);
+    holds_qualifier_code(&blank_spans(command, &literal))
+}
+
+/// Whether `text` holds a qualifier list with a code shape: the reading of
+/// [`runs_qualifier_code`] past its here-document step. #13972 calls it on
+/// text with the quoted parentheses hidden (`live_text.rs`).
+pub(super) fn holds_qualifier_code(text: &str) -> bool {
     if text.contains("(#q") {
         return true;
     }

@@ -12,6 +12,7 @@
 //! fallback and needs no separate wire test.
 
 use crate::engine::palace::PalaceId;
+use crate::engine::store::VectorStore;
 use serde_json::json;
 
 /// Build a fresh `AppState` rooted in an ephemeral tempdir.
@@ -137,7 +138,7 @@ async fn chat_kg_assert_refreshes_prompt_cache() {
     seed_palace(&state, "chatassert");
     let args = json!({
         "palace_id": "chatassert",
-        "subject": "masa",
+        "subject": "operator",
         "predicate": "has_convention",
         "object": "always branch off a freshly fetched origin/main",
     })
@@ -169,7 +170,7 @@ async fn chat_kg_assert_reports_tier_s_refusal_without_writing() {
     let over_long = "x".repeat(crate::prompt_facts::TIER_S_MAX_OBJECT_CHARS + 1);
     let args = json!({
         "palace_id": "chatreject",
-        "subject": "masa",
+        "subject": "operator",
         "predicate": "has_convention",
         "object": over_long,
     })
@@ -186,7 +187,7 @@ async fn chat_kg_assert_reports_tier_s_refusal_without_writing() {
         .registry
         .get(&PalaceId::new("chatreject"))
         .expect("palace handle");
-    let stored = handle.kg.query_active("masa").await.expect("query");
+    let stored = handle.kg.query_active("operator").await.expect("query");
     assert!(
         stored.is_empty(),
         "refused write reached storage: {stored:?}"
@@ -259,7 +260,9 @@ async fn chat_recall_surfaces_rank_a_ruling_above_a_stale_snapshot() {
     };
 
     let args = json!({ "palace_id": "chatrank", "query": query }).to_string();
-    let rows = super::tools::execute_tool("recall_memories", &args, &state).await;
+    let out = super::tools::execute_tool("recall_memories", &args, &state).await;
+    // #14232: the tool answers an object; the rows moved under `results`.
+    let rows = out["results"].clone();
     let args = json!({ "q": query }).to_string();
     let all = super::tools::execute_tool("memory_recall_all", &args, &state).await;
     // #9299: the chat recall_all answers an object; its hits sit in `results`.
@@ -349,4 +352,166 @@ async fn chat_context_says_a_stalled_palace_is_still_opening() {
         "context: {context}"
     );
     assert!(waited < CHAT_QUEUE_BOUND, "waited {waited:?}");
+}
+
+/// A palace with one drawer that holds `#5290` and exact lookup on (#14232).
+async fn exact_chat_state(name: &str) -> (crate::AppState, String) {
+    let state = test_state();
+    seed_palace(&state, name);
+    let zero = chrono::Duration::zero();
+    remember_aged(&state, name, "a note about the garden", &[], zero).await;
+    let id = remember_aged(&state, name, "closes #5290", &[], zero).await;
+    state
+        .registry
+        .open_palace(&state.data_root, &PalaceId::new(name))
+        .expect("open palace")
+        .set_exact_lookup(true);
+    (state, id)
+}
+
+/// Why (#14232): the bare list could not say that a number was not found.
+#[tokio::test]
+async fn the_chat_tool_returns_the_report_beside_the_rows() {
+    let (state, id) = exact_chat_state("chatexact").await;
+    let ask = async |query: &str| {
+        let args = json!({ "palace_id": "chatexact", "query": query }).to_string();
+        super::tools::execute_tool("recall_memories", &args, &state).await
+    };
+    let out = ask("#5290").await;
+    assert_eq!(out["results"][0]["drawer_id"], json!(id), "{out:#}");
+    let held = &out["results"][0]["exact_match"][0];
+    assert_eq!(
+        *held,
+        json!({ "literal": "#5290", "matched_in": "content" })
+    );
+    assert_eq!(out["text_search"]["state"], "ok");
+    assert_eq!(out["text_search"]["note"], "1 shown of 1 that holds #5290.");
+    let out = ask("#5291").await;
+    assert_eq!(
+        out["text_search"]["note"],
+        "The search found no memory in this store that holds #5291."
+    );
+}
+
+#[tokio::test]
+async fn the_chat_context_ends_with_the_note() {
+    let (state, _) = exact_chat_state("chatnote").await;
+    let context = super::handler::recall_context(&state, "chatnote", "#5290").await;
+    assert!(context.contains(") closes #5290\n"), "{context}");
+    assert!(
+        context.ends_with("- (memory search: 1 shown of 1 that holds #5290.)\n"),
+        "{context}"
+    );
+    let context = super::handler::recall_context(&state, "chatnote", "the garden").await;
+    assert!(!context.contains("memory search"), "{context}");
+}
+
+/// Section 7 "Failures": each one reaches the chat with its state and note,
+/// also when the question has no number.
+#[test]
+fn every_failure_reaches_the_chat_tool_and_the_context() {
+    use crate::engine::retrieval::{TextSearchReason as R, TextSearchReport};
+    use crate::service::core_recall::RankedRecall;
+    for (reason, state) in [
+        (R::DrawersUnreadable, "partial"),
+        (R::SimilarityLookupFailed, "partial"),
+        (R::SupersessionLookupFailed, "partial"),
+        (R::PalaceNotSearched, "partial"),
+        (R::IndexIncomplete, "partial"),
+        (R::ScanTimedOut, "failed"),
+        (R::ScanFailed, "failed"),
+    ] {
+        let mut report = TextSearchReport::default();
+        report.add_reason(reason);
+        let note = report.note.clone();
+        assert!(!note.is_empty(), "{reason:?} has a note");
+        let ranked = RankedRecall {
+            text_search: Some(report),
+            ..RankedRecall::default()
+        };
+        let out = super::tools::recall_answer(&ranked);
+        assert_eq!(out["text_search"]["state"], state, "{reason:?}");
+        assert_eq!(out["text_search"]["note"], json!(note), "{reason:?}");
+        let context = super::handler::context_lines(&ranked);
+        assert_eq!(context, format!("- (memory search: {note})\n"));
+    }
+    let off = super::tools::recall_answer(&RankedRecall::default());
+    assert_eq!(off, json!({ "results": [] }), "nothing is claimed when off");
+}
+
+/// Case S8 (#14232) on the chat tool and the chat context: the holder of the
+/// term has the lowest similarity of all and is still in the answer.
+#[tokio::test]
+async fn the_chat_returns_the_holder_that_the_vector_search_misses() {
+    let long = format!("{} Closes #5290.", "The build was green again. ".repeat(40));
+    let status = "status: #5290 waits for a second review";
+    let name = "the sort after fuse_bm25_into_recall uses the drawer id";
+    let none: &[&str] = &[];
+    let aged: &[&str] = &["status", "snapshot"];
+    for (palace, query, text, tags, days) in [
+        ("chat-n1", "#5290", long.as_str(), none, 0),
+        ("chat-n7", "#5290", status, aged, 60),
+        ("chat-i1", "fuse_bm25_into_recall", name, none, 0),
+    ] {
+        let state = test_state();
+        seed_palace(&state, palace);
+        let id = PalaceId::new(palace);
+        let handle = state.registry.open_palace(&state.data_root, &id);
+        let handle = handle.expect("open palace");
+        handle.set_exact_lookup(true);
+        let embedder = crate::engine::retrieval::shared_embedder().await;
+        let embedder = embedder.expect("embedder");
+        let vectors = embedder.embed_batch(&[query.to_string()]).await;
+        let near = vectors.expect("embed").remove(0);
+        for n in 0..40 {
+            let note = format!("garden note {}", "x".repeat(n + 1));
+            let zero = chrono::Duration::zero();
+            let near_id = remember_aged(&state, palace, &note, &[], zero).await;
+            let near_id = near_id.parse().expect("uuid");
+            let written = handle.vector_store.upsert(near_id, near.clone()).await;
+            written.expect("pin near");
+        }
+        let age = chrono::Duration::days(days);
+        let holder = remember_aged(&state, palace, text, tags, age).await;
+        let away = near.iter().map(|x| -x).collect();
+        let holder_id = holder.parse().expect("uuid");
+        let written = handle.vector_store.upsert(holder_id, away).await;
+        written.expect("pin far");
+
+        let args = json!({ "palace_id": palace, "query": query, "top_k": 5 }).to_string();
+        let out = super::tools::execute_tool("recall_memories", &args, &state).await;
+        assert_eq!(out["results"][0]["drawer_id"], json!(holder), "{palace}");
+        let context = super::handler::recall_context(&state, palace, query).await;
+        assert!(context.contains(text), "{palace}: {context}");
+        assert!(context.contains("1 shown of 1 that holds"), "{palace}");
+    }
+}
+
+/// Why: #14232 — an expired memory or one in the `prompts` room can hold the
+/// number, so a finished search without a match is no proof that none does.
+#[test]
+fn the_memory_recall_tool_names_what_the_text_search_skips() {
+    let tools = crate::tools::tool_definitions();
+    let tools = tools["tools"].as_array().expect("tools");
+    let recall = tools.iter().find(|t| t["name"] == "memory_recall");
+    let text = recall.expect("memory_recall")["description"].as_str();
+    let text = text.expect("a description");
+    assert!(!text.contains("means that no memory holds it"), "{text}");
+    assert!(
+        text.contains("Expired memories and the `prompts` room are not searched."),
+        "{text}"
+    );
+}
+
+/// Why: #14232 — with exact lookup off the model must not take a missing
+/// `text_search` for "no memory holds the number".
+#[test]
+fn the_recall_tool_says_what_a_missing_text_search_means() {
+    let tools = super::tools::all_tools();
+    let recall = tools.iter().find(|t| t.name == "recall_memories");
+    let text = &recall.expect("recall_memories").description;
+    assert!(
+        text.contains("With no text_search in the result, no text search was made"),
+        "{text}"
+    );
 }

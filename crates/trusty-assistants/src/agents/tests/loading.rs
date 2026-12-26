@@ -487,6 +487,47 @@ fn bundled_agents_dir() -> PathBuf {
     crate::test_env::bundled_agents_dir()
 }
 
+/// Heading of the section that binds a persona to its one user. The base
+/// assistant has no such section.
+const OWNER_SECTION: &str = "## About the owner";
+
+/// The owner's names found in `text`, in any case: the nickname, and the
+/// surname, which also covers the full name. Split so this file holds neither.
+fn owner_names_in(text: &str) -> Vec<&'static str> {
+    let text = text.to_lowercase();
+    [concat!("ma", "sa"), concat!("matsu", "oka")]
+        .into_iter()
+        .filter(|name| text.contains(name))
+        .collect()
+}
+
+/// Why: the persona files are public; they say "the owner", never a name.
+/// What: reads each file raw, because `by_name` never loads the flat
+/// `izzie.toml` that the `izzie/` package shadows, and lists every offender.
+/// Test: itself.
+#[test]
+fn bundled_persona_files_do_not_name_the_owner() {
+    let offenders: Vec<_> = [
+        "izzie.toml",
+        "izzie/agent.toml",
+        "izzie/persona.md",
+        "izzie/events/gmail.md",
+        "personal-assistant.toml",
+    ]
+    .into_iter()
+    .filter(|file| {
+        let path = bundled_agents_dir().join(file);
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        !owner_names_in(&text).is_empty()
+    })
+    .collect();
+    assert!(
+        offenders.is_empty(),
+        "persona files must say \"the owner\": {offenders:?}"
+    );
+}
+
 #[test]
 fn base_assistant_package_is_generic_default_and_curated() {
     // #3054: The base `assistant` agent must load from its directory-package
@@ -576,7 +617,8 @@ fn base_assistant_package_is_generic_default_and_curated() {
     );
     // The persona body must not bind to a specific user.
     assert!(
-        !cfg.system_prompt.content.contains("Masa"),
+        owner_names_in(&cfg.system_prompt.content).is_empty()
+            && !cfg.system_prompt.content.contains(OWNER_SECTION),
         "base assistant persona must not bind to a specific user"
     );
     assert!(
@@ -595,7 +637,7 @@ fn izzie_overlay_package_parses_with_personal_deltas() {
     // `by_name("izzie")` returned the package UNMERGED the whole time; the
     // asserts below were written against that broken state and are updated
     // here to match the now-correct merged behavior). The overlay must
-    // carry its personal deltas (display name, personal skills, Masa-bound
+    // carry its personal deltas (display name, personal skills, owner-bound
     // persona body) AND the base's generic tools/skills/guardrail prose via
     // real `extends` union/concatenation.
     let _guard = ENV_LOCK.blocking_lock();
@@ -622,7 +664,9 @@ fn izzie_overlay_package_parses_with_personal_deltas() {
         skills.iter().any(|s| s == "gworkspace-gmail"),
         "overlay must inherit the base's generic skills via extends union"
     );
-    assert!(cfg.system_prompt.content.contains("Masa"));
+    // The base has no such section, so this text can only come from izzie's
+    // own persona.md.
+    assert!(cfg.system_prompt.content.contains(OWNER_SECTION));
     // The base's persona body is concatenated in base-first, ahead of
     // izzie's own personal deltas.
     assert!(

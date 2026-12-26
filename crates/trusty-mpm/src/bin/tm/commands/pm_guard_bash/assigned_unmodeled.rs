@@ -55,6 +55,14 @@ pub(super) struct Unmodeled {
     loop_names: BTreeSet<String>,
     /// #13941: a `source` / `.` file runs, which may assign any name.
     sourced: bool,
+    /// #13972: a `source` / `.` of [`Self::sourced`] whose word is one word to
+    /// the shell, not the tail of a quoted one.
+    source_runs: bool,
+    /// #13972: a trap or alias body in command position that the guard
+    /// cannot prove leaves the directory as it was (`unseen_dir.rs`).
+    handler_unseen: bool,
+    /// #13972: an `eval` in command position runs text the guard may not read.
+    eval: bool,
 }
 
 /// The builtins that declare or empty the names after them.
@@ -79,11 +87,16 @@ fn bare(word: &str) -> &str {
 }
 
 impl Unmodeled {
-    /// Read one line's `words`.
-    pub(super) fn note(&mut self, words: &[String]) {
+    /// Read one line's `words`; `marks` is each word with its quoted
+    /// characters read as `\u{1}` ([`line_marks`]), when the line lexes.
+    pub(super) fn note(&mut self, words: &[String], marks: Option<&[String]>) {
         for (at, raw) in words.iter().enumerate() {
             let word = bare(raw);
             let rest = &words[at + 1..];
+            // #13972 fix round 2: a word whose every `;&|)` is quoted (`"(A3d)."`)
+            // is one word to the shell, so its tail is no command.
+            let op = |w: &str| w.contains([';', '&', '|', ')']);
+            let own = !op(raw) || marks.and_then(|m| m.get(at)).is_none_or(|m| op(m));
             // #13887: a function body runs once per call, with no `do`.
             if raw.contains("()")
                 || (raw == "(" && rest.first().is_some_and(|w| w.starts_with(')')))
@@ -93,14 +106,27 @@ impl Unmodeled {
             // #13941: `${NAME:=word}` assigns wherever the word sits.
             self.note_default_assignments(raw);
             // #13941: a `source` / `.` file runs text the guard never reads.
-            self.sourced |= sources_a_file(words, at);
+            if sources_a_file(words, at) {
+                self.sourced = true;
+                // #13972: unseen code, whatever its operand.
+                self.source_runs |= own;
+            }
+            // #13972: AC6 counts an `eval` as unseen code.
+            self.eval |= own && runs_in_command_position(words, at, &["eval"]);
+            let handler = own && runs_in_command_position(words, at, &["trap", "alias"]);
             match word {
                 "cd" | "pushd" | "popd" => self.dir_changed = true,
                 // #13941: a handler runs before each command or at each signal.
                 "trap" => {
+                    // #13972: `trap - NAME` resets the trap; it has no body.
+                    let first = rest.iter().find(|w| *w != "--");
+                    let reset = first.is_some_and(|w| w == "-");
                     let mut operands = rest.iter().filter(|w| !w.starts_with('-'));
                     if let Some(body) = operands.next() {
                         self.note_body(body);
+                        // #13972: a handler body that may change directory.
+                        self.handler_unseen |=
+                            handler && !reset && !unseen::handler_body_is_clear(body);
                     }
                 }
                 // #13941: an alias body runs at each use of its name; a body may
@@ -109,6 +135,8 @@ impl Unmodeled {
                     for operand in rest.iter().take_while(|w| !is_operator_token(w)) {
                         if let Some((_, body)) = operand.split_once('=') {
                             self.note_body(body);
+                            // #13972: an alias body that may change directory.
+                            self.handler_unseen |= handler && !unseen::handler_body_is_clear(body);
                         }
                     }
                 }
@@ -148,7 +176,7 @@ impl Unmodeled {
             in_loop: true,
             ..Self::default()
         };
-        inner.note(&words);
+        inner.note(&words, line_marks(body, &words).as_deref());
         for word in &words {
             let Some((left, _)) = bare(word).split_once('=') else {
                 continue;
@@ -395,13 +423,21 @@ fn is_operator_token(word: &str) -> bool {
 /// `a_redirect_before_a_source_word_is_skipped_13941`,
 /// `ordinary_trap_alias_and_dot_words_keep_their_verdict_13941`.
 fn sources_a_file(words: &[String], at: usize) -> bool {
+    runs_in_command_position(words, at, &[".", "source"])
+}
+
+/// #13972: whether `words[at]` is one of `names` in command position, read as
+/// [`sources_a_file`] reads `.` and `source`; it marks a `trap`, `alias` or
+/// `eval` that runs, and not one that is an operand (`grep trap f`).
+/// Test: `a_trap_word_as_an_operand_keeps_its_verdict_13972`.
+fn runs_in_command_position(words: &[String], at: usize, names: &[&str]) -> bool {
     let raw = words[at].as_str();
     let (glued, tail) = match raw.rfind([';', '&', '|', ')']) {
         Some(cut) => (true, &raw[cut + 1..]),
         None => (false, raw),
     };
     let word = tail.trim_start_matches(['(', '{']);
-    if !matches!(word, "." | "source") {
+    if !names.contains(&word) {
         return false;
     }
     let opened = glued || word.len() < tail.len();
@@ -447,3 +483,17 @@ fn sources_a_file(words: &[String], at: usize) -> bool {
         || repeated
         || previous.is_none_or(|before| boundary(before) || prefix(before))
 }
+
+/// #13972 fix round 2: `words` (the [`super::line_words`] of `line`) with
+/// each quoted character read as `\u{1}`, or `None` when `line` does not lex
+/// to the same words both ways.
+pub(super) fn line_marks(line: &str, words: &[String]) -> Option<Vec<String>> {
+    let (lexed, marks) = unseen::words_and_marks(line)?;
+    (lexed == words).then_some(marks)
+}
+
+// #13972: whether unseen code may move where a relative write lands.
+#[path = "unseen_dir.rs"]
+mod unseen;
+pub(crate) use unseen::{UnseenReads, names_read_past, unseen_order};
+pub(super) use unseen::{live_lines, marks_of};

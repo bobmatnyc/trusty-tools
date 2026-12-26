@@ -149,8 +149,11 @@ impl UsageLog {
     /// model call already happened, and an error here could trigger a retry.
     /// The index is spent either way, so a lost line shows as a gap. A lost
     /// metered row is also counted in [`LOST_METERED`] and written as a
-    /// `{"lost": n}` row ahead of the next good row to the same ledger.
+    /// `{"lost": n}` row ahead of the next good row to the same ledger. Only
+    /// the metered ledger gets a missing folder created: it is the home's own
+    /// `stores/`, while a study path is the caller's.
     /// Test: `tests::request_usage_tests::a_failed_write_answers_and_leaves_an_index_gap`,
+    /// `tests::request_usage_tests::a_home_without_a_stores_folder_records_every_request`,
     /// `tests::request_usage_tests::a_lost_metered_write_is_counted_on_the_next_good_write`,
     /// `tests::request_usage_tests::a_metered_row_stamps_at_with_six_fraction_digits`.
     fn record(&self, model: &str, usage: &Usage) {
@@ -194,7 +197,10 @@ impl UsageLog {
             text.push('\n');
         }
         text.push_str(&row.to_string());
-        match self.append(text) {
+        // #14364: a fresh home can have no `stores/` yet; the turn log makes
+        // it only after the model has answered.
+        let folder = self.path.parent().map_or(Ok(()), std::fs::create_dir_all);
+        match folder.and_then(|()| self.append(text)) {
             Ok(()) => {
                 counts.remove(&self.path);
             }

@@ -25,6 +25,9 @@ use trusty_console::server::{AppState, build_router, guard_loopback_listener};
 /// Stands for the listener's own origin.
 pub const SELF: &str = "self";
 
+/// Stands for no `Origin` and the console page's read header (#14320).
+pub const PAGE: &str = "page";
+
 /// The fake `ta`, written once before any case spawns a process.
 pub fn fake_ta() -> &'static Path {
     static BIN: OnceLock<(tempfile::TempDir, PathBuf)> = OnceLock::new();
@@ -95,7 +98,8 @@ impl Case {
     }
 }
 
-/// `method uri` with `body` and `origin` on the loopback listener.
+/// `method uri` with `body` and `origin` ([`SELF`], [`PAGE`] or a literal) on
+/// the loopback listener.
 pub async fn call(
     state: AppState,
     method: &str,
@@ -113,7 +117,9 @@ pub async fn call(
         .uri(uri)
         .header("host", host.clone())
         .header("content-type", "application/json");
-    if let Some(origin) = origin {
+    if origin == Some(PAGE) {
+        req = req.header("x-ta-console-read", "1");
+    } else if let Some(origin) = origin {
         let origin = if origin == SELF {
             format!("http://{host}")
         } else {

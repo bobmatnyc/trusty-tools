@@ -3,11 +3,12 @@
 use super::dream::{DreamConfig, Dreamer};
 use super::maintenance_log::{
     DeletionCaller, DeletionReason, MAINTENANCE_LOG_ROTATED_FILENAME, MaintenanceDeletion,
-    RecordOutcome, UnauditedRemoval, append, journal_path, read_journal, record,
+    RecordOutcome, append, journal_path, read_journal, record,
 };
 use super::palace::{Drawer, Palace, PalaceId, RoomType};
 use super::retrieval::{ForgetOutcome, PalaceHandle, seed_shared_embedder_with_mock};
-use super::store::kg::KnowledgeGraph;
+use super::store::kg::{KnowledgeGraph, Triple};
+use super::store::kg_redb::BatchWriteOp;
 use chrono::{Duration, Utc};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -266,43 +267,124 @@ async fn forgotten_content_cannot_be_recovered_from_the_journal() {
     );
 }
 
-/// Why (Fail-Open Check): a journal that cannot be written must not undo the
-/// deletion, and must not lose the record either — it goes to the log at
-/// `error`, which the daemon's default `warn` filter keeps. #13235: the pass
-/// is told, through `UnauditedRemoval`, instead of reading plain success.
+/// Everything a removal can change for drawer `id`: its row, its vectors, its
+/// open facts, its in-memory row and the L1 snapshot file.
+async fn state_of(
+    handle: &PalaceHandle,
+    data_dir: &Path,
+    id: Uuid,
+) -> (Option<String>, bool, usize, Option<String>, Option<Vec<u8>>) {
+    let json = |d: Drawer| serde_json::to_string(&d).unwrap();
+    let in_memory = handle.drawers.read().iter().find(|d| d.id == id).cloned();
+    let facts = handle.kg.query_active(&format!("drawer:{id}")).await;
+    (
+        handle.kg.load_drawer(id).unwrap().map(json),
+        handle
+            .vector_store
+            .chunk_shapes()
+            .unwrap()
+            .contains_key(&id),
+        facts.unwrap().len(),
+        in_memory.map(json),
+        std::fs::read(data_dir.join("l1_cache.json")).ok(),
+    )
+}
+
+/// Remember one drawer and open one fact about it.
+async fn remember_with_fact(handle: &PalaceHandle) -> Uuid {
+    let text = "the staging rollback needs two approvals";
+    let id = handle
+        .remember(text.into(), RoomType::General, vec![], 0.5)
+        .await
+        .unwrap();
+    let fact = Triple {
+        subject: format!("drawer:{id}"),
+        predicate: "mentions".into(),
+        object: "rollback".into(),
+        valid_from: Utc::now(),
+        valid_to: None,
+        confidence: 1.0,
+        provenance: None,
+    };
+    handle.kg.assert(fact).await.unwrap();
+    id
+}
+
+/// Why (#14232): a removal whose record could not be written still removed the
+/// drawer, and a client that read the error as "nothing changed" lost it.
+/// What: with a directory where the journal file belongs, a user forget and a
+/// maintenance removal each answer an error that says nothing was removed, and
+/// change nothing. One `error` line names the refused record, without the
+/// drawer's text. The drawer is still there after a reopen, and a removal after
+/// the repair works and is recorded once.
 #[tokio::test]
-async fn a_failed_record_write_logs_the_record_and_still_deletes() {
-    let (_dir, data_dir, handle) = open_palace("broken-journal");
-    // A directory where the journal file belongs makes every append fail.
-    std::fs::create_dir_all(journal_path(&data_dir)).unwrap();
+async fn a_blocked_journal_removes_nothing() {
+    for maintenance in [false, true] {
+        let (dir, data_dir, handle) = open_palace("broken-journal");
+        let id = remember_with_fact(&handle).await;
+        let before = state_of(&handle, &data_dir, id).await;
+        assert!(
+            before.0.is_some() && before.1 && before.2 >= 1,
+            "{before:?}"
+        );
+        std::fs::create_dir_all(journal_path(&data_dir)).unwrap();
+
+        let (log, _guard) = capture_warn();
+        let survivor = Some((Uuid::new_v4(), Some(0.97)));
+        let err = if maintenance {
+            let reason = DeletionReason::DreamDedup;
+            let removal = handle.forget_for_maintenance(id, reason, survivor);
+            removal.await.map_err(|e| format!("{e:#}"))
+        } else {
+            handle.forget(id).await.map_err(|e| format!("{e:#}"))
+        }
+        .expect_err("a removal without its record is an error");
+        assert_eq!(state_of(&handle, &data_dir, id).await, before, "{err}");
+        assert!(err.contains("nothing was removed"), "{err}");
+        assert!(err.contains(&id.to_string()), "{err}");
+        let log = log.text();
+        let errors: Vec<&str> = log.lines().filter(|l| l.contains("ERROR")).collect();
+        assert_eq!(errors.len(), 1, "{log}");
+        // An unreadable journal makes a user forget a survivor's (#9172).
+        let reason = match maintenance {
+            true => "dream_dedup",
+            false => "forget_of_merged_survivor",
+        };
+        let cause = journal_path(&data_dir).display().to_string();
+        for needle in ["broken-journal", &id.to_string(), reason, &cause] {
+            assert!(errors[0].contains(needle), "missing {needle}: {log}");
+        }
+        assert!(!log.contains("staging rollback"), "memory text: {log}");
+
+        drop(handle);
+        let handle = PalaceHandle::open(&palace_at(dir.path(), "broken-journal")).unwrap();
+        assert!(handle.drawers.read().iter().any(|d| d.id == id), "reopened");
+        std::fs::remove_dir(journal_path(&data_dir)).unwrap();
+        assert_eq!(handle.forget(id).await.unwrap(), ForgetOutcome::Deleted);
+        assert_eq!(read_journal(&data_dir).unwrap().records.len(), 1);
+    }
+}
+
+/// [`record`] has no caller to answer, so the whole record goes to the log at
+/// `error`, which the daemon's default filter keeps, `drawer` copy included.
+#[test]
+fn a_record_without_a_journal_goes_to_the_log() {
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(journal_path(dir.path())).unwrap();
+    let doomed = Drawer::new(Uuid::new_v4(), "a drawer dedup will remove");
     let survivor = Uuid::new_v4();
-    let mut doomed = Drawer::new(Uuid::new_v4(), "a drawer dedup will remove");
-    doomed.importance = 0.4;
-    let doomed_id = doomed.id;
-    handle.add_drawer(doomed);
+    let palace = PalaceId::new("broken-journal");
+    let rec = MaintenanceDeletion::new(&palace, doomed.id, DeletionReason::DreamDedup)
+        .with_drawer(&doomed)
+        .with_survivor(survivor, Some(0.97));
 
     let (log, _guard) = capture_warn();
-    let err = handle
-        .forget_for_maintenance(
-            doomed_id,
-            DeletionReason::DreamDedup,
-            Some((survivor, Some(0.97))),
-        )
-        .await
-        .expect_err("#13235: an unaudited removal is not plain success");
-
-    let unaudited = err
-        .downcast_ref::<UnauditedRemoval>()
-        .unwrap_or_else(|| panic!("not an UnauditedRemoval: {err:#}"));
-    assert_eq!(unaudited.drawer_id, doomed_id);
-    assert_eq!(unaudited.reason, DeletionReason::DreamDedup);
-    assert_eq!(unaudited.caller, DeletionCaller::Maintenance);
-    assert!(handle.drawers.read().iter().all(|d| d.id != doomed_id));
+    assert_eq!(record(Some(dir.path()), &rec), RecordOutcome::LoggedOnly);
     let text = log.text();
     for needle in [
         "ERROR",
         "broken-journal",
-        &doomed_id.to_string(),
+        &doomed.id.to_string(),
         &survivor.to_string(),
         "dream_dedup",
         "0.97",
@@ -311,9 +393,38 @@ async fn a_failed_record_write_logs_the_record_and_still_deletes() {
     ] {
         assert!(text.contains(needle), "missing {needle} in {text}");
     }
+}
 
-    let rec = MaintenanceDeletion::new(&handle.id, doomed_id, DeletionReason::DreamPrune);
-    assert_eq!(record(Some(&data_dir), &rec), RecordOutcome::LoggedOnly);
+/// Why (#14232): the record comes first, so a delete that then fails leaves a
+/// record of a drawer that still exists. That must stay an error, and a retry
+/// must work.
+/// What: the redb delete runs past its budget. The drawer is whole and named
+/// by one record; the retry removes it and adds a second record.
+#[tokio::test]
+async fn a_delete_that_fails_after_its_record_keeps_the_drawer() {
+    let (_dir, data_dir, handle) = open_palace("failed-delete");
+    let id = remember_with_fact(&handle).await;
+    let before = state_of(&handle, &data_dir, id).await;
+    let hooks = handle.kg.redb_store().test_hooks();
+    *hooks.txn_budget.lock().unwrap() = Some(std::time::Duration::from_millis(300));
+    *hooks.after_batch_op.lock().unwrap() = Some(Arc::new(|op: &BatchWriteOp| {
+        if matches!(op, BatchWriteOp::DeleteDrawer(_)) {
+            std::thread::sleep(std::time::Duration::from_millis(900));
+        }
+    }));
+    let err = handle.forget(id).await.expect_err("the delete fails");
+    *hooks.after_batch_op.lock().unwrap() = None;
+    *hooks.txn_budget.lock().unwrap() = None;
+
+    assert_eq!(state_of(&handle, &data_dir, id).await, before, "{err:#}");
+    let named = |n: usize| {
+        let records = read_journal(&data_dir).unwrap().records;
+        let ids: Vec<Uuid> = records.iter().map(|r| r.drawer_id).collect();
+        assert_eq!(ids, vec![id; n]);
+    };
+    named(1);
+    assert_eq!(handle.forget(id).await.unwrap(), ForgetOutcome::Deleted);
+    named(2);
 }
 
 /// Why (#8729): the L1 snapshot save runs after the redb delete. Its error

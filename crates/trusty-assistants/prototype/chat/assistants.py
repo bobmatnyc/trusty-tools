@@ -127,6 +127,12 @@ class Assistant:
         with self._lock:
             return self._turns[turn_id]["text"]
 
+    def attachments_of(self, turn_id: str) -> list[dict[str, Any]]:
+        """#14330: the turn's files as ``{id, name, size}``; empty for none or an unknown turn."""
+        with self._lock:
+            turn = self._turns.get(turn_id)
+            return [] if turn is None else list(turn["attachments"])
+
     def claim_turn(self, turn_id: str) -> Optional[str]:
         """Mark a turn streamed; return None on success, else an error code."""
         with self._lock:

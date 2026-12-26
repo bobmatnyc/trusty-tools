@@ -4,7 +4,8 @@ import App from './App.svelte';
 import { BUSY_TEXT, createApi } from './lib/api.js';
 import { dayLabel, timeOfDay, toDate } from './lib/day.js';
 import { DAILY_BLOCK, fakeConsole, scheduleAnswer, turnsBody } from './lib/fake.js';
-import { MULTI_DAY, NOT_UNDERSTOOD } from './lib/scheduleBlock.js';
+import { MULTI_DAY, NOT_UNDERSTOOD, parseSchedule, zoneRefused } from './lib/scheduleBlock.js';
+import ScheduleCard from './ScheduleCard.svelte';
 
 let target;
 let app;
@@ -310,6 +311,72 @@ describe('schedule card', () => {
     expect(q('schedule-create')).toBeNull();
   });
 
+  // See #14325: the card and Create use the zone the owner named. The London dates are the days around its
+  // 2027-03-28 clock change: the zone's name is posted, never an offset, so 16:00 is 16:00 in London on both.
+  test.each([
+    ['UTC', { kind: 'weekly', weekday: 'fri', at: '16:00' }, 'Every Friday at 16:00'],
+    ['Europe/London', { kind: 'once', at: '2027-03-27T16:00' }, 'Once, on 2027-03-27 at 16:00'],
+    ['Europe/London', { kind: 'once', at: '2027-03-29T16:00' }, 'Once, on 2027-03-29 at 16:00'],
+  ])('a block naming %s shows and posts that zone (%o)', async (tz, rule, when) => {
+    const named = scheduleAnswer({ instruction: 'Check the build', rule, tz });
+    const fake = await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith({ answer: named })] })] });
+    expect(q('schedule-when')?.textContent).toBe(when);
+    expect(q('schedule-zone').textContent).toBe(`Times are in ${tz}`);
+    q('schedule-create').click();
+    await settle();
+    expect(creates(fake).map((c) => c.body)).toEqual([{ instruction: 'Check the build', rule, tz }]);
+  });
+
+  // See #14325: a 16:00 UTC plan exists and the owner says "make that 16:00 my time".
+  describe('an equal plan held in some zone, on a card in America/New_York', () => {
+    const asked = { instruction: 'Check the build', rule: { kind: 'weekly', weekday: 'fri', at: '16:00' } };
+    const openCard = async (tz, extra = {}) => {
+      const fake = fakeConsole({ plans: () => [200, { plans: [{ id: 'p1', state: 'active', ...asked, tz }] }] });
+      const schedule = parseSchedule(scheduleAnswer({ ...asked, ...extra }));
+      app = mount(ScheduleCard, { target, props: { api: createApi(fake.fetchImpl), instance: 'cto', schedule, zone: 'America/New_York' } });
+      await settle();
+      return fake;
+    };
+
+    test('UTC: the card names the plan and its zone, and Create posts the zone shown', async () => {
+      const fake = await openCard('UTC');
+      expect(q('schedule-zone').textContent).toBe('Times are in America/New_York');
+      expect(q('schedule-exists')).toBeNull();
+      expect(q('schedule-elsewhere')?.textContent).toBe('Already scheduled in UTC (plan p1)');
+      q('schedule-create').click();
+      await settle();
+      expect(creates(fake).map((c) => c.body)).toEqual([{ ...asked, tz: 'America/New_York' }]);
+    });
+
+    test('another name of the zone shown: already scheduled, no Create', async () => {
+      await openCard('US/Eastern');
+      expect(q('schedule-exists')?.textContent).toBe('Already scheduled (plan p1)');
+      expect(q('schedule-elsewhere')).toBeNull();
+      expect(q('schedule-create')).toBeNull();
+    });
+
+    test('a block that names its zone offers Create with no such line', async () => {
+      await openCard('UTC', { tz: 'America/New_York' });
+      expect(q('schedule-elsewhere')).toBeNull();
+      expect(q('schedule-create').disabled).toBe(false);
+    });
+
+    test('markup in the zone is drawn as text', async () => {
+      await openCard('<img src=x>');
+      expect(q('schedule-elsewhere')?.textContent).toBe('Already scheduled in <img src=x> (plan p1)');
+      expect(target.querySelector('img')).toBeNull();
+    });
+  });
+
+  test('a block naming an unknown zone shows why, no card and no Create', async () => {
+    const named = scheduleAnswer({ ...DAILY_BLOCK, tz: 'Mars/Base' });
+    const fake = await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith({ answer: named })] })] });
+    expect(texts('schedule-note')).toEqual([zoneRefused('Mars/Base')]);
+    expect(q('schedule-card')).toBeNull();
+    expect(q('schedule-create')).toBeNull();
+    expect(creates(fake)).toHaveLength(0);
+  });
+
   test('an instruction with no messages shows no drafts note', async () => {
     const quiet = { instruction: 'Check the build', rule: { kind: 'hourly' } };
     await open({ turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith({ answer: scheduleAnswer(quiet) })] })] });
@@ -352,7 +419,7 @@ describe('schedule card', () => {
       [held('paused'), 'Already scheduled, paused (plan done1)'],
     ]) {
       const fake = await open({
-        turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith()] })],
+        turns: ({ id }) => [200, turnsBody(id, { turns: [turnWith({ answer: scheduleAnswer({ ...DAILY_BLOCK, tz: 'UTC' }) })] })],
         plans: () => [200, { plans: [plan] }],
       });
       expect(q('schedule-exists')?.textContent).toBe(want);

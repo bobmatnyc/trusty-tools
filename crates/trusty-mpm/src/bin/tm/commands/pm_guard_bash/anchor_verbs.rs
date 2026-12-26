@@ -19,10 +19,12 @@
 //! `chmod`/`chown`/`chgrp` operand ([`AnchorWrite::Delete`], #11463), and a
 //! `cd`/`pushd`/`popd` ([`AnchorWrite::DirChange`]) or a wrapper's directory
 //! option ([`AnchorWrite::ProgramDir`]), after
-//! which the caller cannot place a relative path. A verb segment that will not
-//! tokenize, and a Q2 write run by `xargs` (which appends operands the guard
-//! never sees), is an [`UnplaceableWrite`]; the one exception is `xargs cp -t
-//! DIR` / `install -t DIR`, which is [`AnchorWrite::IntoUnnamed`].
+//! which the caller cannot place a relative path. #13972: a command that runs
+//! code the guard does not read ends with an [`AnchorWrite::Unseen`] mark. A
+//! verb segment that will not tokenize, and a Q2 write run by `xargs` (which
+//! appends operands the guard never sees), is an [`UnplaceableWrite`]; the
+//! one exception is `xargs cp -t DIR` / `install -t DIR`, which is
+//! [`AnchorWrite::IntoUnnamed`].
 //! Option values: a short option whose value differs between GNU and BSD
 //! (`install -S`, `sed -l`) is read as taking none. A misread value only adds
 //! an operand; consuming a word that is not a value would drop the destination.
@@ -37,7 +39,8 @@
 use super::bash_tokens::{RedirectRole, redirect_role, tokenize};
 use super::heredoc::split_heredoc_bodies;
 use super::write_targets::{
-    UnplaceableWrite, input_redirect, segment_write_targets, write_segments_map,
+    UnplaceableWrite, input_redirect, segment_program_targets, segment_redirect_targets,
+    write_segments_map,
 };
 // #13078: the program past a `case` arm or body keyword, shared with the boundary.
 use super::write_verbs::{lead_program_word, program_lead};
@@ -81,10 +84,18 @@ pub(crate) enum AnchorWrite {
         dirs: Vec<String>,
         /// The directory has a value that `dirs` leaves out.
         unread: bool,
+        /// #13972 fix round: how many of the writes after this one the
+        /// wrapped program makes; a redirect is the shell's own.
+        program: usize,
     },
     /// An `rm`, `rmdir` or `unlink` operand (#8454): a glob in it deletes
     /// entries of its literal parent.
     Delete(String),
+    /// #13972: code the guard does not read runs (a sourced file, zsh
+    /// glob-qualifier code, a `cd` or source in a trap or alias body), so a
+    /// relative path may start in another directory (`unseen_dir.rs`). It
+    /// writes nothing.
+    Unseen,
 }
 
 // The directory `env -C` or `sudo -D` runs its program in.
@@ -127,42 +138,104 @@ pub(super) enum Verb {
 /// `a_variable_destination_resolving_to_an_anchor_is_refused_t8m`.
 pub(crate) fn anchor_writes(command: &str) -> Result<Vec<AnchorWrite>, UnplaceableWrite> {
     // #12419: read with quoted here-document prose blanked.
-    assigned::with_assigned_readings(command, written_writes(command)?)
+    let writes = assigned::with_assigned_readings(command, written_writes(command)?)?;
+    Ok(with_unseen(command, writes))
+}
+
+/// `writes`, and an [`AnchorWrite::Unseen`] mark when it writes something
+/// and `command` runs code the guard does not read (#13972).
+///
+/// What: the mark takes the place of the first segment that runs unseen code
+/// ([`segment_anchor_writes`] leaves a placeholder there), so only the writes
+/// after it are judged with an unknown working directory (Architect ruling
+/// 12-22 04:19Z). It goes first when the order cannot be trusted
+/// ([`assigned::unseen_order`]) or no placeholder was left.
+/// Test: `a_write_before_unseen_code_keeps_its_verdict_13972`,
+/// `a_write_before_unseen_code_in_a_loop_is_refused_13972`.
+fn with_unseen(command: &str, writes: Vec<AnchorWrite>) -> Vec<AnchorWrite> {
+    let placeholder = |write: &AnchorWrite| matches!(write, AnchorWrite::Unseen);
+    let at = writes.iter().position(placeholder);
+    let mut writes: Vec<AnchorWrite> = writes.into_iter().filter(|w| !placeholder(w)).collect();
+    if writes.iter().all(AnchorWrite::moves_only) {
+        return writes;
+    }
+    match assigned::unseen_order(command) {
+        Some(ordered) => {
+            let at = at.filter(|_| ordered).unwrap_or(0).min(writes.len());
+            writes.insert(at, AnchorWrite::Unseen);
+        }
+        // #13972 fix round 2: a segment ran unseen code the whole-command
+        // read missed (a lifted body's `$(. f; …)`); fail closed.
+        None if at.is_some() => writes.insert(0, AnchorWrite::Unseen),
+        None => {}
+    }
+    writes
 }
 
 impl AnchorWrite {
     /// Whether this writes nothing and only names a directory.
     pub(crate) fn moves_only(&self) -> bool {
-        matches!(self, Self::DirChange(_) | Self::ProgramDir { .. })
+        matches!(
+            self,
+            Self::DirChange(_) | Self::ProgramDir { .. } | Self::Unseen
+        )
     }
 
     /// [`anchor_writes`] as the presence, taint and question-table rules
     /// read `command` (#13033): a script argument a `for` name takes is a reading too.
     /// Test: `an_unread_destination_needs_a_grant_13033`.
     pub(crate) fn with_arguments(command: &str) -> Result<Vec<Self>, UnplaceableWrite> {
-        assigned::with_argument_readings(command, written_writes(command)?)
+        let writes = assigned::with_argument_readings(command, written_writes(command)?)?;
+        // #13972: the same mark as [`anchor_writes`].
+        Ok(with_unseen(command, writes))
     }
 }
 
 /// [`anchor_writes`] with no assigned-variable readings: the words as written.
 fn written_writes(command: &str) -> Result<Vec<AnchorWrite>, UnplaceableWrite> {
-    write_segments_map(command, &segment_anchor_writes)
+    // #13972: one set of answers for the walk, so no text is read per level.
+    let unseen = assigned::UnseenReads::default();
+    write_segments_map(command, &|segment| segment_anchor_writes(segment, &unseen))
 }
 
 /// [`anchor_writes`] for ONE segment.
-fn segment_anchor_writes(segment: &str) -> Result<Vec<AnchorWrite>, UnplaceableWrite> {
-    let mut out: Vec<AnchorWrite> = segment_write_targets(segment)?
+fn segment_anchor_writes(
+    segment: &str,
+    unseen: &assigned::UnseenReads,
+) -> Result<Vec<AnchorWrite>, UnplaceableWrite> {
+    // #13972: the shell's redirects come before a wrapper's directory, and
+    // every write its program makes (`tee`, a git option, a verb) after it.
+    let mut out: Vec<AnchorWrite> = segment_redirect_targets(segment)
         .into_iter()
         .map(AnchorWrite::File)
         .collect();
+    let mut writes: Vec<AnchorWrite> = segment_program_targets(segment)?
+        .into_iter()
+        .map(AnchorWrite::File)
+        .collect();
+    writes.extend(program_writes(segment)?);
     // Read whatever the program is, so a wrapped shell string is placed too.
     if let Ok(argv) = tokenize(&split_heredoc_bodies(segment).0) {
         let dirs = program_dir::program_dirs(&argv).into_iter();
         out.extend(dirs.map(|dir| AnchorWrite::ProgramDir {
             unread: dir.is_none(),
             dirs: dir.into_iter().collect(),
+            // #13972 fix round: the writes this wrapper's directory places.
+            program: writes.len(),
         }));
     }
+    out.extend(writes);
+    // #13972: where unseen code first runs; `with_unseen` puts the mark here.
+    // The segment's own writes open before its code runs.
+    if unseen.first_in(segment) {
+        out.push(AnchorWrite::Unseen);
+    }
+    Ok(out)
+}
+
+/// The writes the program of ONE segment makes, past any wrapper.
+fn program_writes(segment: &str) -> Result<Vec<AnchorWrite>, UnplaceableWrite> {
+    let mut out = Vec::new();
     let Some((argv, at)) = program_argv(segment)? else {
         return Ok(out);
     };
@@ -183,9 +256,17 @@ fn segment_anchor_writes(segment: &str) -> Result<Vec<AnchorWrite>, UnplaceableW
         // #8433: each operand is written; `-s`'s value is read as one too.
         Verb::Truncate => out.extend(delete_operands(&args).map(AnchorWrite::File)),
         // #11463: judged like a delete, so a glob is judged by its literal
-        // parent (`chmod +x scripts/*.sh` stays allowed). The mode word is
-        // judged too; it names no anchor.
-        Verb::Chmod => out.extend(delete_operands(&args).map(AnchorWrite::Delete)),
+        // parent (`chmod +x scripts/*.sh` stays allowed). #13972: a `chmod`
+        // mode word (`755`, `u+x`) names no file, so it is not judged.
+        Verb::Chmod => {
+            let chmod = matches!(program_name(&argv[at]), "chmod" | "gchmod");
+            let mut operands = delete_operands(&args).peekable();
+            if chmod && !args.iter().any(|a| a.starts_with("--reference")) {
+                // The mode word, when the first operand is one.
+                let _ = operands.next_if(|word| is_chmod_mode(word));
+            }
+            out.extend(operands.map(AnchorWrite::Delete));
+        }
         Verb::Sed => out.extend(
             sed_edits(&args)
                 .unwrap_or_default()
@@ -449,6 +530,20 @@ fn delete_operands(args: &[String]) -> impl Iterator<Item = String> + '_ {
     })
 }
 
+/// Whether `word` is a `chmod` mode: octal digits, or comma-separated
+/// symbolic clauses (`u+x`, `go-w`, `a=r,u+w`, `+X`) (#13972).
+/// Test: `a_chmod_mode_word_is_not_a_write_operand_13972`.
+fn is_chmod_mode(word: &str) -> bool {
+    if !word.is_empty() && word.len() <= 5 && word.bytes().all(|b| (b'0'..=b'7').contains(&b)) {
+        return true;
+    }
+    !word.is_empty()
+        && word.split(',').all(|clause| {
+            let ops = clause.trim_start_matches(['u', 'g', 'o', 'a']);
+            ops.starts_with(['+', '-', '=']) && ops.chars().all(|c| "+-=rwxXstugo".contains(c))
+        })
+}
+
 /// The writes a `cp`/`mv`/`ln`/`install` segment makes.
 ///
 /// What: `-t DIR`/`--target-directory` makes every operand a source into
@@ -600,4 +695,6 @@ pub(super) fn sed_edits(args: &[String]) -> Option<Vec<String>> {
 // A destination spelled through a variable the command assigns.
 #[path = "assigned_dest.rs"]
 mod assigned;
-pub(crate) use assigned::{Assigned, assigned_write_readings, mktemp_value, opaque_dest};
+pub(crate) use assigned::{
+    Assigned, assigned_write_readings, mktemp_value, names_read_past, opaque_dest,
+};
