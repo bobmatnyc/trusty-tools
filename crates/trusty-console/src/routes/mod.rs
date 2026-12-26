@@ -39,6 +39,8 @@ pub mod metrics;
 pub mod origin_guard;
 #[cfg(test)]
 mod origin_guard_tests;
+// #11038: `GET /api/console/savings`, trusty-mpm's `savings_trend` MCP tool.
+pub mod savings;
 pub mod sessions;
 pub mod verdict;
 

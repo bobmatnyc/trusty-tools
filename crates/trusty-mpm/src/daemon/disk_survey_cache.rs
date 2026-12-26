@@ -54,6 +54,9 @@ pub(crate) struct DiskResources {
     /// ledger is the per-project worktree disk record.
     pub(crate) worktree_ingest:
         std::sync::Arc<crate::daemon::services::worktree_ledger_ingest::IngestTracker>,
+    /// #11038: the savings trend aggregate, here because `DaemonState`'s own
+    /// file is at the line cap.
+    pub(crate) savings_trend: std::sync::Arc<crate::core::savings_trend::SavingsTrendCache>,
 }
 
 impl DiskResources {
@@ -125,6 +128,7 @@ impl Default for DiskResources {
             index: std::sync::Arc::new(Mutex::new(DirSizeIndex::new())),
             surveys: std::sync::Arc::default(),
             worktree_ingest: std::sync::Arc::default(),
+            savings_trend: std::sync::Arc::default(),
         }
     }
 }

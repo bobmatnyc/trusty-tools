@@ -154,6 +154,15 @@ pub trait OrchestratorBackend: Send + Sync {
         group_by: Option<&str>,
     ) -> Result<Value, String>;
 
+    /// Back `savings_trend` (#11038): the savings per day over `days` days.
+    ///
+    /// Why: the console and terminal views show the trend from the aggregate
+    /// the daemon keeps, not from the ledger.
+    /// What: `days` is 1 to 14, checked by the caller; returns
+    /// [`crate::core::savings_trend::SavingsTrend`] as JSON.
+    /// Test: `dispatch_savings_trend_tool` in the `tests` module.
+    async fn savings_trend(&self, days: u32) -> Result<Value, String>;
+
     // ── #7522: the reference-key secrets tool ────────────────────────────────
 
     /// Back `secrets_get_ref`: the `secret://` reference for `key` in `project`.
@@ -779,6 +788,11 @@ async fn dispatch_tool_call<B: OrchestratorBackend>(
             let group_by = args.get("group_by").and_then(Value::as_str);
             backend.disk_survey(project, budget_seconds, group_by).await
         }
+        // #11038: the savings trend, from the daemon's aggregate.
+        "savings_trend" => match crate::core::savings_trend::trend_days(args.get("days")) {
+            Ok(days) => backend.savings_trend(days).await,
+            Err(e) => Err(e),
+        },
         // #7522: references only, resolved on demand.
         "secrets_get_ref" => match (required_str(&args, "project"), required_str(&args, "key")) {
             (Ok(project), Ok(key)) => backend.secrets_get_ref(&project, &key).await,

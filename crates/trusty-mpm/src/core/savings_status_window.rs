@@ -12,8 +12,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use chrono::NaiveDate;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
+use crate::core::folded_file::LineFold;
 use crate::core::savings_opportunity::{
     OpportunityRow, SkipReason, TOOL_TYPE_BASH, opportunity_dir_in,
 };
@@ -63,7 +64,7 @@ pub fn window_totals(report: &StatusReport) -> WindowTotals {
 ///
 /// Why: the switch is an environment variable of the hook process, which the
 /// doctor's own environment does not show; the hook's rows do.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", content = "as_of", rename_all = "snake_case")]
 pub enum RewriteState {
     /// The hook considered Bash calls for the rewrite on this day.
@@ -74,15 +75,55 @@ pub enum RewriteState {
     Unknown,
 }
 
+/// What one day's Bash rows say about the rewrite (#11038).
+///
+/// Why: `tm doctor` reads a day file whole and the savings trend reads only
+/// its new rows; both must judge a row the same way.
+/// What: a Bash row marked `rewrite_off` counts as off; `heavy_build` and
+/// `unknown` occur either way and count for neither; any other reason is a
+/// decision only an enabled rewrite makes.
+/// Test: `the_newest_day_with_evidence_decides_the_rewrite_state`,
+/// `the_rewrite_state_and_the_partial_day_come_from_the_hook_rows`.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct RewriteEvidence {
+    on: u64,
+    off: u64,
+}
+
+impl LineFold for RewriteEvidence {
+    fn line(&mut self, line: &str) {
+        let Ok(row) = serde_json::from_str::<OpportunityRow>(line) else {
+            return;
+        };
+        if row.tool_type != TOOL_TYPE_BASH {
+            return;
+        }
+        match row.skip_reason {
+            SkipReason::RewriteOff => self.off += 1,
+            SkipReason::HeavyBuild | SkipReason::Unknown => {}
+            _ => self.on += 1,
+        }
+    }
+}
+
+impl RewriteEvidence {
+    /// The state `day` shows, `None` without evidence. The larger count wins
+    /// and a tie is on, so doubt keeps the doctor's warning.
+    pub(crate) fn state(&self, day: &str) -> Option<RewriteState> {
+        match (self.on, self.off) {
+            (0, 0) => None,
+            (on, off) if off > on => Some(RewriteState::Off(day.to_string())),
+            _ => Some(RewriteState::On(day.to_string())),
+        }
+    }
+}
+
 /// The rewrite state on the newest day, up to `end`, whose rows show it.
 ///
-/// What: reads day files backwards for at most `days` days. A Bash row marked
-/// `rewrite_off` counts as off; `heavy_build` and `unknown` occur either way
-/// and count for neither; any other reason is a decision only an enabled
-/// rewrite makes. The larger count wins and a tie is on, so doubt keeps the
-/// warning. A day with no such row, or no readable file, is passed over. Keep
-/// `days` to the days the caller judges: older evidence would hide a hook that
-/// has stopped firing.
+/// What: reads day files backwards for at most `days` days and judges each by
+/// its `RewriteEvidence`. A day with no such row, or no readable file, is
+/// passed over. Keep `days` to the days the caller judges: older evidence would
+/// hide a hook that has stopped firing.
 /// Test: `the_newest_day_with_evidence_decides_the_rewrite_state`.
 pub fn rewrite_state(root: &Path, end: NaiveDate, days: u32) -> RewriteState {
     let dir = opportunity_dir_in(root);
@@ -94,22 +135,12 @@ pub fn rewrite_state(root: &Path, end: NaiveDate, days: u32) -> RewriteState {
         let Ok(bytes) = std::fs::read(dir.join(format!("{day}.jsonl"))) else {
             continue;
         };
-        let (mut on, mut off) = (0_u64, 0_u64);
-        for row in String::from_utf8_lossy(&bytes)
-            .lines()
-            .filter_map(|l| serde_json::from_str::<OpportunityRow>(l).ok())
-            .filter(|r| r.tool_type == TOOL_TYPE_BASH)
-        {
-            match row.skip_reason {
-                SkipReason::RewriteOff => off += 1,
-                SkipReason::HeavyBuild | SkipReason::Unknown => {}
-                _ => on += 1,
-            }
+        let mut evidence = RewriteEvidence::default();
+        for line in String::from_utf8_lossy(&bytes).lines() {
+            evidence.line(line);
         }
-        match (on, off) {
-            (0, 0) => {}
-            (on, off) if off > on => return RewriteState::Off(day),
-            _ => return RewriteState::On(day),
+        if let Some(state) = evidence.state(&day) {
+            return state;
         }
     }
     RewriteState::Unknown

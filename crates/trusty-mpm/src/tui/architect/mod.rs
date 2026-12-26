@@ -114,15 +114,16 @@ pub struct Due {
 }
 
 /// One source's refresh clock: whether a fetch is out, and when it started.
+// #11038: the Savings view of the home screen keeps the same clock.
 #[derive(Debug, Clone, Copy, Default)]
-struct Clock {
-    in_flight: bool,
-    last: Option<Instant>,
+pub(in crate::tui) struct Clock {
+    pub(in crate::tui) in_flight: bool,
+    pub(in crate::tui) last: Option<Instant>,
 }
 
 impl Clock {
     /// Whether a fetch should start now; marks it in flight when so.
-    fn due(&mut self, now: Instant) -> bool {
+    pub(in crate::tui) fn due(&mut self, now: Instant) -> bool {
         let stale = self
             .last
             .is_none_or(|t| now.saturating_duration_since(t) >= REFRESH);

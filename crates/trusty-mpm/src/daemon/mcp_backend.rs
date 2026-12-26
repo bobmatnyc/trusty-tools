@@ -554,6 +554,18 @@ impl OrchestratorBackend for StateBackend {
         crate::daemon::mcp_disk::disk_survey(&self.state, project, budget_seconds, group_by).await
     }
 
+    /// Back `savings_trend` (#11038) — see [`crate::core::savings_trend`].
+    async fn savings_trend(&self, days: u32) -> Result<Value, String> {
+        let cache = self.state.savings_trend();
+        let root = self.state.framework_root().to_path_buf();
+        // Blocking pool: a refresh reads files under the aggregate's lock.
+        tokio::task::spawn_blocking(move || {
+            cache.answer(&root, days, chrono::Utc::now().date_naive())
+        })
+        .await
+        .map_err(|_| "savings_trend: the reader stopped".to_owned())?
+    }
+
     /// Back `secrets_get_ref` (#7522) — see [`crate::secrets_client::get_ref`].
     #[cfg(unix)]
     async fn secrets_get_ref(&self, project: &str, key: &str) -> Result<Value, String> {

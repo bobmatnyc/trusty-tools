@@ -17,12 +17,33 @@ use crate::core::session_model::MODEL_SOURCE_STATUSLINE;
 
 /// A price stand-in: Sonnet's published input rate, as the shared table carries
 /// it. Used so the arithmetic below is hand-checkable.
-fn sonnet_price() -> Option<ParentModel> {
-    Some(ParentModel {
+fn sonnet_price() -> ParentModel {
+    ParentModel {
         id: "claude-sonnet-4-6".to_string(),
-        input_per_million: 3.0,
+        input_per_million: Some(3.0),
         source: MODEL_SOURCE_STATUSLINE,
-    })
+    }
+}
+
+/// [`record_compress`] with a stand-in price and no agent, so the decline and
+/// write branches need no configured model and no env mutation (#5544).
+fn record_compress_with(
+    root: &Path,
+    session_id: &str,
+    tool_name: &str,
+    bytes_before: usize,
+    bytes_after: usize,
+    compression_path: &str,
+    price: impl FnOnce() -> ParentModel,
+) {
+    record_tagged_with(
+        root,
+        session_id,
+        (tool_name, None, None),
+        (bytes_before, bytes_after),
+        compression_path,
+        price,
+    );
 }
 
 /// Why: the hand-computed delta is the whole claim. 400,000 bytes of gate output
@@ -108,14 +129,6 @@ fn no_row_without_a_session_id() {
     assert!(!savings_log_in(dir.path()).exists());
 }
 
-/// Why: an unpriceable model must decline rather than substitute a guessed rate
-/// — the same rule the divert producer holds.
-/// Test: itself.
-#[test]
-fn no_row_when_the_session_model_cannot_be_priced() {
-    assert!(compress_row("sess-a", 400_000, 40_000, "rtk_binary", || None).is_none());
-}
-
 /// Why: proves the whole write path — one run, one row, folding back under the
 /// session it was keyed by.
 /// Test: itself.
@@ -192,7 +205,7 @@ fn a_chain_step_row_carries_its_tool_and_the_chain_fields() {
     record_tagged_with(
         dir.path(),
         "sess-c",
-        ("cargo test", Some(chain)),
+        ("cargo test", None, Some(chain)),
         (400_000, 40_000),
         "native_fallback",
         sonnet_price,
@@ -407,5 +420,84 @@ fn a_compress_row_never_stores_a_path_or_pattern() {
     assert_eq!(names, ["ls", "grep", "ls", "grep"], "{text}");
     for name in &names {
         assert!(!name.contains('/') && !name.contains("secret"), "{name}");
+    }
+}
+
+/// #11034 AC1: every compress row names the surface that wrote it, a plain run
+/// and a chain step alike.
+/// Test: itself.
+#[test]
+fn every_compress_row_carries_the_tm_surface() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    crate::core::session_model::record_session_model(dir.path(), "sess-a", "claude-opus-4-5");
+    record_compress_with(
+        dir.path(),
+        "sess-a",
+        "cargo test",
+        400_000,
+        40_000,
+        "rtk_binary",
+        sonnet_price,
+    );
+    record_compress_step(
+        dir.path(),
+        "sess-a",
+        "git diff",
+        (400_000, 40_000),
+        "native_fallback",
+        ChainTag {
+            shape: "cd ; git diff",
+            steps: 2,
+        },
+        None,
+    );
+    let text = std::fs::read_to_string(savings_log_in(dir.path())).expect("ledger");
+    assert_eq!(text.lines().count(), 2, "{text}");
+    for line in text.lines() {
+        let row: serde_json::Value = serde_json::from_str(line).expect("json");
+        assert_eq!(row["surface"], "tm", "{line}");
+    }
+}
+
+/// #11034 AC5: a name is bounded, and an odd one reads as unknown.
+/// Test: itself.
+#[test]
+fn row_agent_bounds_the_name_and_refuses_odd_characters() {
+    assert_eq!(
+        row_agent(" rust-engineer ").as_deref(),
+        Some("rust-engineer")
+    );
+    assert_eq!(row_agent("plugin:qa_1").as_deref(), Some("plugin:qa_1"));
+    assert_eq!(row_agent(&"a".repeat(500)), Some("a".repeat(64)));
+    for odd in ["", "   ", "a\nb", "a\"b", "$(x)", "`x`", "a;b", "\u{e9}"] {
+        assert_eq!(row_agent(odd), None, "{odd:?}");
+    }
+}
+
+/// #11034 AC5: only a missing `agent_id` on a tool call means the main session.
+/// Test: itself.
+#[test]
+fn only_a_call_without_an_agent_id_is_the_main_session() {
+    use serde_json::json;
+    for (payload, may_be_main, expected) in [
+        (json!({}), true, Some("main")),
+        (json!({"agent_type": "pm"}), true, Some("main")),
+        (json!({"agent_id": ""}), true, Some("main")),
+        (json!({}), false, None),
+        (json!({"agent_type": "qa"}), false, Some("qa")),
+        (
+            json!({"agent_id": "a", "agent_type": "qa"}),
+            true,
+            Some("qa"),
+        ),
+        (json!({"agent_id": "a"}), true, None),
+        (json!({"agent_id": 7}), true, None),
+        (json!({"agent_id": "a", "agent_type": "main"}), true, None),
+    ] {
+        assert_eq!(
+            caller_agent(&payload, may_be_main).as_deref(),
+            expected,
+            "{payload} may_be_main={may_be_main}"
+        );
     }
 }

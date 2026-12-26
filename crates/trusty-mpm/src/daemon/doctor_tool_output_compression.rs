@@ -24,7 +24,9 @@
 use std::path::Path;
 
 use crate::core::doctor::{CheckStatus, DoctorCheck};
-use crate::core::savings::{BYTES_PER_TOKEN, PerCallFold, savings_log_in, try_fold_per_call};
+use crate::core::savings::{
+    BYTES_PER_TOKEN, PerCallFold, cost_unknown_phrase, savings_log_in, try_fold_per_call,
+};
 use crate::core::savings_status_window::{RewriteState, rewrite_state};
 
 /// The check's name, asserted on by the tests and by `tm doctor --json`.
@@ -106,12 +108,17 @@ fn build_check(fold: Result<PerCallFold, String>, rewrite: &RewriteState) -> Doc
     let tokens = fold.total.tokens_saved;
     let bytes = (tokens as f64 * BYTES_PER_TOKEN) as u64;
     let last = fold.last_ts.as_deref().unwrap_or("unknown");
+    // #11034: said only when a row has no price, so the usual line is unchanged.
+    let unknown = match fold.total.cost_unknown_rows as u64 {
+        0 => String::new(),
+        n => format!("; {}", cost_unknown_phrase(n, "row")),
+    };
     DoctorCheck::new(
         NAME,
         CheckStatus::Ok,
         format!(
             "tool-output compression ACTIVE: {rows} compress/divert rows, \
-             {tokens} tokens (~{bytes} B) saved, last row {last}",
+             {tokens} tokens (~{bytes} B) saved, last row {last}{unknown}",
             rows = fold.total.rows
         ),
     )
@@ -134,6 +141,7 @@ mod tests {
             cost_saved_usd: 0.02,
             basis: "fixture".to_string(),
             model_source: "statusline".to_string(),
+            ..SavingsRow::default()
         }
     }
 
@@ -258,6 +266,31 @@ mod tests {
             "{}",
             check.message
         );
+    }
+
+    /// #11034 AC4: an unpriced row counts, and the finding says its cost is
+    /// unknown.
+    #[test]
+    fn a_row_with_an_unknown_cost_is_counted_and_named() {
+        let dir = tempfile::tempdir().expect("temp root");
+        let ledger = savings_log_in(dir.path());
+        append_row(&ledger, &row(TECHNIQUE_COMPRESS, "2026-12-24T10:00:00Z")).expect("append");
+        let mut unpriced =
+            serde_json::to_value(row(TECHNIQUE_COMPRESS, "2026-12-24T11:00:00Z")).expect("json");
+        unpriced["cost_saved_usd"] = serde_json::json!(0.0);
+        unpriced["cost_unknown"] = serde_json::json!(true);
+        append_row(&ledger, &unpriced).expect("append");
+
+        let check = check_tool_output_compression(dir.path());
+
+        assert_eq!(check.status, CheckStatus::Ok);
+        for part in [
+            "2 compress/divert rows",
+            "2400 tokens",
+            "cost unknown for 1 row",
+        ] {
+            assert!(check.message.contains(part), "{part}: {}", check.message);
+        }
     }
 
     /// An absent ledger is the ordinary state on a fresh install, and reads the

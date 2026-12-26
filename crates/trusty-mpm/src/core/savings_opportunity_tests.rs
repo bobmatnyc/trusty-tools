@@ -104,11 +104,13 @@ fn a_tagged_compress_row_still_folds_as_a_saving() {
         cost_saved_usd: 0.01,
         basis: "b".to_string(),
         model_source: String::new(),
+        ..SavingsRow::default()
     };
     let tagged = TaggedSavingsRow {
         row: &row,
         tool_type: TOOL_TYPE_BASH,
         tool_name: "git diff",
+        agent: None,
         chain_shape: None,
         steps: None,
     };

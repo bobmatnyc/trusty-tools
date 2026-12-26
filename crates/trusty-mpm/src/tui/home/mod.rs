@@ -18,6 +18,8 @@ pub mod machine_cards;
 pub mod metrics_uds;
 pub mod probe;
 pub mod render;
+// #11038: the 14-day compression savings trend.
+pub mod savings;
 pub mod services;
 pub mod state;
 
@@ -41,6 +43,9 @@ mod machine_tests;
 // #10908: `console_metrics` over UDS against stub sockets.
 #[cfg(test)]
 mod metrics_uds_tests;
+// #11038: the Savings view over stub sockets and as text.
+#[cfg(test)]
+mod savings_tests;
 // #10908: `by_*` breakdowns as nested tables in the service view. The file
 // sits outside `home/`: a `/home/` path segment trips the OPERATOR_PATH leak
 // guard, and the baseline only shrinks.
@@ -48,7 +53,7 @@ mod metrics_uds_tests;
 #[path = "../metrics_table_tests.rs"]
 mod metrics_table_tests;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyEventKind};
@@ -64,7 +69,8 @@ use state::{HomeAction, HomeState, MetricsUpdate, View, handle_key};
 pub const HEALTH_INTERVAL: Duration = Duration::from_secs(5);
 /// The deadline on one health probe.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
-/// The deadline on one `console_metrics` fetch, spawn included.
+/// The deadline on one `console_metrics` fetch, spawn included, and on one
+/// `savings_trend` call.
 pub const METRICS_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the loop waits for a key before redrawing.
 const KEY_POLL: Duration = Duration::from_millis(50);
@@ -125,6 +131,8 @@ pub async fn run_tui_entry(
 /// `architect::REFRESH`, over the daemon socket.
 /// #10942: two more tasks poll `console.machine_status` and `console.history`
 /// over the console socket for the MACHINE STATUS cards.
+/// #11038: while the Savings view is open, a fetch task asks the daemon for the
+/// trend every `architect::REFRESH`.
 /// Test: the pure pieces are unit-tested; this loop is exercised by the
 /// smoke run.
 pub async fn run_home(
@@ -151,6 +159,8 @@ pub async fn run_home(
         HEALTH_INTERVAL,
     );
 
+    let (savings_tx, mut savings_rx) = mpsc::channel::<savings::SavingsUpdate>(4);
+
     let mut terminal = crate::tui::terminal::enter()?;
     let _guard = TerminalGuard;
     let mut state = HomeState::default();
@@ -167,6 +177,16 @@ pub async fn run_home(
         }
         while let Ok(update) = machine_rx.try_recv() {
             state.machine.apply(update);
+        }
+        while let Ok(update) = savings_rx.try_recv() {
+            state.savings.apply(update);
+        }
+        // #11038: off the UI loop, like every other fetch here.
+        if state.view == View::Savings {
+            let socket = client.socket_path().map(Path::to_path_buf);
+            state
+                .savings
+                .refresh(Instant::now(), socket, &savings_tx, METRICS_TIMEOUT);
         }
         // #10966: one task per source, each sending its own result, so the
         // Live tracker never waits on a slow dashboard fetch.

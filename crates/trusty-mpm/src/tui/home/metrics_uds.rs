@@ -41,13 +41,39 @@ pub async fn fetch_uds_metrics(
         MetricsSource::Uds(method) => (method, json!({})),
         MetricsSource::UdsMcpDispatch => (
             MPM_MCP_DISPATCH,
-            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                   "params": {"name": CONSOLE_METRICS_METHOD, "arguments": {}}}),
+            tool_call(CONSOLE_METRICS_METHOD, json!({})),
         ),
         MetricsSource::Stdio(binary, _) => {
             return Err(format!("{binary} serves console_metrics over stdio only"));
         }
     };
+    let body = uds_result(socket, method, params, deadline).await?;
+    match source {
+        MetricsSource::UdsMcpDispatch => mcp_report(&body),
+        _ => {
+            serde_json::from_value(body).map_err(|e| format!("{method} answer did not decode: {e}"))
+        }
+    }
+}
+
+/// The MCP request [`MPM_MCP_DISPATCH`] carries for one tool call.
+pub(super) fn tool_call(tool: &str, arguments: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+           "params": {"name": tool, "arguments": arguments}})
+}
+
+/// One framed `method` call over `socket`, bounded by `deadline`: its result,
+/// or the failure in words.
+///
+/// #11038: split from [`fetch_uds_metrics`] for the Savings view.
+/// Test: `a_uds_metrics_error_answer_is_unavailable_with_its_reason`,
+/// `the_trend_comes_over_the_socket_and_each_failure_has_words`.
+pub(super) async fn uds_result(
+    socket: &Path,
+    method: &str,
+    params: Value,
+    deadline: Duration,
+) -> Result<Value, String> {
     let request = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
     let sent = tokio::time::timeout(
         deadline,
@@ -65,15 +91,9 @@ pub async fn fetch_uds_metrics(
             error.code, error.message
         ));
     }
-    let body = response
+    response
         .result
-        .ok_or_else(|| format!("{method} answered no result"))?;
-    match source {
-        MetricsSource::UdsMcpDispatch => mcp_report(&body),
-        _ => {
-            serde_json::from_value(body).map_err(|e| format!("{method} answer did not decode: {e}"))
-        }
-    }
+        .ok_or_else(|| format!("{method} answered no result"))
 }
 
 /// The report inside one MCP response envelope.

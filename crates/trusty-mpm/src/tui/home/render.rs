@@ -3,8 +3,9 @@
 //! Why (#10491): drawing reads `&HomeState` only — it never probes, spawns or
 //! awaits — so a slow service can never stall a frame.
 //! What: [`render`] dispatches on [`View`]: the console look
-//! ([`super::console`], #10966), a service view, or the Architect view
-//! (#10966); [`service_lines`] is the pure text builder of the service view.
+//! ([`super::console`], #10966), a service view, the Architect view (#10966)
+//! or the Savings view (#11038); [`service_lines`] is the pure text builder of
+//! the service view.
 //! Test: `home_render_draws_every_service_row`, `service_view_shows_unavailable_metrics`.
 
 use crate::tui::theme::palette;
@@ -26,8 +27,10 @@ use crate::tui::architect::render::ARCHITECT_HINT;
 
 /// Footer on the home screen.
 pub const HOME_HINT: &str =
-    "[↑↓] select  [Enter] open  [i] info  [a] architect  [v] live  [q] quit";
-/// Footer on a service view.
+    // #11038: 70 columns, so `[q] quit` stays whole on every screen it was
+    // whole on before; the arrow keys go unnamed for it.
+    "[Enter] open  [i] info  [a] architect  [v] live  [s] savings  [q] quit";
+/// Footer on a service view and on the Savings view.
 pub const SERVICE_HINT: &str = "[Esc] home  [q] quit";
 /// Most metrics lines a service view lists.
 const MAX_METRIC_LINES: usize = 40;
@@ -61,6 +64,12 @@ pub fn render(frame: &mut Frame, state: &HomeState) {
             render_header(frame, header);
             crate::tui::architect::render::render(frame, body, &state.architect);
             ARCHITECT_HINT
+        }
+        // #11038
+        View::Savings => {
+            render_header(frame, header);
+            super::savings::render(frame, body, &state.savings);
+            SERVICE_HINT
         }
     };
     frame.render_widget(

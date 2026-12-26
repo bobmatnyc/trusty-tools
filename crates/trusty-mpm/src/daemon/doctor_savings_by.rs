@@ -221,7 +221,7 @@ mod tests {
         assert_eq!(data["totals"]["groups"]["a"]["opportunity_rows"], 1);
     }
 
-    /// #10973: no `compress` row names a subagent. Named groups say so, and
+    /// #10973: the one `compress` row here has no name. Named groups say so, and
     /// `unknown` is printed even when it is not among the largest groups.
     #[test]
     fn unassignable_savings_read_as_unknown_in_the_message_and_data() {

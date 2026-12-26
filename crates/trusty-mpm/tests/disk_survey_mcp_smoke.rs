@@ -67,7 +67,7 @@ fn fleet(home: &Path) -> PathBuf {
 }
 
 /// A `tm daemon` that is killed when this value drops, pass or panic.
-struct Daemon(Child);
+pub(crate) struct Daemon(Child);
 
 impl Drop for Daemon {
     fn drop(&mut self) {
@@ -77,7 +77,7 @@ impl Drop for Daemon {
 }
 
 /// Send one JSON-RPC frame to the daemon socket and read the one-line answer.
-fn socket_call(socket: &Path, method: &str, params: Value) -> Option<Value> {
+pub(crate) fn socket_call(socket: &Path, method: &str, params: Value) -> Option<Value> {
     use std::io::{BufRead as _, Write as _};
     let mut stream = std::os::unix::net::UnixStream::connect(socket).ok()?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(120)));
@@ -95,7 +95,7 @@ fn socket_call(socket: &Path, method: &str, params: Value) -> Option<Value> {
 /// secret reaches the daemon (#9121) — plus a data-dir override under `home`,
 /// so the socket path is known. #6288 S3a: the daemon has no TCP port; it is
 /// reached on its socket only.
-fn spawn_daemon(home: &Path, repos_root: &Path) -> (Daemon, PathBuf) {
+pub(crate) fn spawn_daemon(home: &Path, repos_root: &Path) -> (Daemon, PathBuf) {
     let data = home.join("data");
     let child = common::daemon_command(home, repos_root)
         .env("TRUSTY_DATA_DIR_OVERRIDE", &data)

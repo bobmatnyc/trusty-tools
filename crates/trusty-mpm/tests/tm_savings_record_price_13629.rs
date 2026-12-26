@@ -150,6 +150,7 @@ fn a_caller_price_and_label_are_written_unchanged() {
             "tokens_before": 1000,
             "basis": "read: full 1000 tok - returned 200 tok, priced at $3 per Mtok input",
             "model_source": "caller",
+            "surface": "tm", // #11034
             "kind": "read",
             "doc_version": "sha256-aaaa",
             "form": "summary",

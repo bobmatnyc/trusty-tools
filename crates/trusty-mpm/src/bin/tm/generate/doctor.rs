@@ -427,7 +427,7 @@ pub(crate) const DOCTOR_CHECKS: &[(&str, &str)] = &[
     ),
     (
         "savings_by_subagent",
-        "The `savings_by_tool` figures per subagent, as the hook event named it: `main` is the main thread, `unknown` a row with no name (every row from before issue #10973), and `<name> (Agent result)` the dispatching call's result, which overlaps `<name>`. No `compress` row names a subagent, so a named group reads `saved unknown` (`null` in the JSON) and `unknown`, always printed, carries the whole figure; no compressed share is given. `Ok` with `PARTIAL` and the dropped share when the 8 MiB day cap cut a day, with every figure that misses rows printed as `>=`; `Warn` naming the error when a ledger cannot be read. Tokens only, never a price. Never `Fail`. Read-only (issue #10973).",
+        "The `savings_by_tool` figures per subagent, as the hook event named it: `main` is the main thread, `unknown` a row with no name (every row from before issue #10973), and `<name> (Agent result)` the dispatching call's result, which overlaps `<name>`. A group no `compress` row names reads `saved unknown` (`null` in the JSON); `unknown`, always printed, carries what has no name; no compressed share is given. `Ok` with `PARTIAL` and the dropped share when the 8 MiB day cap cut a day, with every figure that misses rows printed as `>=`; `Warn` naming the error when a ledger cannot be read. Tokens only, never a price. Never `Fail`. Read-only (issue #10973).",
     ),
 ];
 

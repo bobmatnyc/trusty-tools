@@ -179,6 +179,8 @@ pub(crate) mod hook_session_taint;
 pub(crate) mod hook_post;
 // #11674: the SubagentStop ledger task round-trip check.
 pub(crate) mod hook_rewrite;
+// #11034: the subagent name a compressing rewrite hands to `tm compress`.
+pub(crate) mod hook_rewrite_agent;
 pub(crate) mod subagent_task_hook;
 // D60: the one chained form the compression rewrite accepts, `cd <dir> && <cmd>`.
 pub(crate) mod hook_rewrite_cd;
