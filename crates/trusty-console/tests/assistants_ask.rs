@@ -417,6 +417,83 @@ async fn ask_with_a_bad_client_surface_is_400_and_never_dials() {
     assert!(!seen.to_string().to_lowercase().contains(MARKER), "{seen}");
 }
 
+/// #14330: upload names go to the daemon at protocol 7, which a daemon
+/// without them refuses; that refusal is a visible failure, not an answer.
+#[tokio::test]
+async fn ask_forwards_attachments_at_protocol_7() {
+    let name = "att_0123456789abcdef-shot 1.png";
+    let body = json!({
+        "question": "look", "thread_id": "thr_0123456789abcdef", "attachments": [name]
+    })
+    .to_string();
+    let fx = Fixture::new(&["izzie"]);
+    let reply = reply_line(&json!({
+        "protocol": 7, "daemon_pid": 1, "outcome": "answer", "answer": "seen"
+    }));
+    let daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, reply);
+    let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(
+        daemon.await.expect("daemon task").request,
+        json!({
+            "protocol": 7, "question": "look", "files_session": "thr_0123456789abcdef",
+            "origin": "chat", "attachments": [name]
+        })
+    );
+
+    let fx = Fixture::new(&["izzie"]);
+    let old = reply_line(&json!({
+        "protocol": 4, "daemon_pid": 1, "outcome": "error", "kind": "protocol_mismatch",
+        "message": "the client speaks protocol 7, this daemon speaks 1 to 5"
+    }));
+    let _daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, old);
+    let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{got}");
+    assert_eq!(got["kind"], "protocol_mismatch", "{got}");
+}
+
+/// #14330: names that are not upload names, too many of them, and files on
+/// an ask that cannot carry them are refused before any dial.
+#[tokio::test]
+async fn ask_with_bad_attachments_is_400_and_never_dials() {
+    let good = "att_0123456789abcdef-a.txt";
+    let session = "thr_0123456789abcdef";
+    let fx = Fixture::new(&["izzie"]);
+    for body in [
+        json!({ "question": "q", "attachments": [good] }),
+        json!({ "question": "q", "thread_id": session, "attachments": [good], "kind": "digest" }),
+        json!({ "question": "q", "thread_id": session, "attachments": vec![good; 6] }),
+        json!({ "question": "q", "thread_id": session, "attachments": ["/etc/hosts"] }),
+        json!({ "question": "q", "thread_id": session,
+                "attachments": ["att_0123456789abcdef-../../x"] }),
+        json!({ "question": "q", "thread_id": session, "attachments": ["notes.txt"] }),
+    ] {
+        // No daemon listens, so a dial would be 503.
+        let (status, got) = post_ask(fx.state(), "izzie", &body.to_string(), Some(ORIGIN)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {got}");
+        assert!(got.to_string().contains("attachments"), "{got}");
+    }
+}
+
+/// #14330: a file the daemon refuses is `422` with the daemon's reason.
+#[tokio::test]
+async fn ask_with_a_refused_file_is_422_with_the_reason() {
+    let fx = Fixture::new(&["izzie"]);
+    let reply = reply_line(&json!({
+        "protocol": 7, "daemon_pid": 1, "outcome": "error", "kind": "attachment",
+        "message": "a.pdf: PDF files are not supported"
+    }));
+    let _daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, reply);
+    let body = json!({
+        "question": "q", "thread_id": "thr_0123456789abcdef",
+        "attachments": ["att_0123456789abcdef-a.pdf"]
+    });
+    let (status, got) = post_ask(fx.state(), "izzie", &body.to_string(), Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{got}");
+    assert_eq!(got["kind"], "attachment", "{got}");
+    assert_eq!(got["error"], "a.pdf: PDF files are not supported", "{got}");
+}
+
 /// #12453: a malformed window-thread key is refused before any dial.
 #[tokio::test]
 async fn ask_with_a_bad_thread_key_is_400() {
@@ -479,6 +556,37 @@ async fn ask_to_a_stopped_instance_is_409_and_never_dials() {
 
     let running = fake_daemon(&fx.socket("other"), Duration::ZERO, answer("still here"));
     let (status, body) = post_ask(fx.state(), "other", &question("q"), Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["answer"], "still here");
+    running.await.expect("daemon task");
+}
+
+/// #14124: `architect` is `409` `relay_only`, refused before its socket is
+/// dialed even though a daemon serves it; another instance answers.
+#[tokio::test]
+async fn ask_to_the_relay_only_instance_is_409_and_never_dials() {
+    let fx = Fixture::new(&["architect", "izzie"]);
+    let served = fake_daemon(
+        &fx.socket("architect"),
+        Duration::ZERO,
+        answer("must not answer"),
+    );
+    for text in ["marker question", "/code marker question"] {
+        let (status, body) = post_ask(fx.state(), "architect", &question(text), Some(ORIGIN)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["kind"], "relay_only", "{body}");
+        assert_eq!(body["instance"], "architect");
+        let error = body["error"].as_str().unwrap_or("");
+        assert!(error.contains("Architect relay"), "{body}");
+        assert!(error.contains("Architect chat"), "{body}");
+        assert!(!body.to_string().contains("marker question"), "{body}");
+        assert!(!error.contains('/'), "a path leaked: {body}");
+    }
+    assert!(!served.is_finished(), "the architect socket was dialed");
+    served.abort();
+
+    let running = fake_daemon(&fx.socket("izzie"), Duration::ZERO, answer("still here"));
+    let (status, body) = post_ask(fx.state(), "izzie", &question("q"), Some(ORIGIN)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["answer"], "still here");
     running.await.expect("daemon task");

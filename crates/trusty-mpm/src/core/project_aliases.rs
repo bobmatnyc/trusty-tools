@@ -403,8 +403,8 @@ pub fn main_checkout_root(path: &Path) -> Option<PathBuf> {
 /// covers the same detection cases for unit tests.
 pub(crate) fn git_dir_differs_from_common(path: &Path) -> Option<bool> {
     let run = |arg: &str| -> Option<String> {
-        std::process::Command::new("git")
-            .args(["-C", &path.to_string_lossy(), "rev-parse", arg])
+        trusty_common::git::command_in(path)
+            .args(["rev-parse", arg])
             .output()
             .ok()
             .filter(|o| o.status.success())

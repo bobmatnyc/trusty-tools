@@ -278,7 +278,7 @@ pub fn derive_github_path(dir: &Path) -> Option<GithubPath> {
 /// `origin_read_ignores_an_inherited_git_dir_11217`.
 fn origin_remote_url(dir: &Path) -> Option<String> {
     // #13137: bounded at PROBE_TIMEOUT; a stalled git is "no origin", with a warn.
-    origin_remote_url_from(Command::new("git"), dir, crate::git::PROBE_TIMEOUT)
+    origin_remote_url_from(crate::git::command(), dir, crate::git::PROBE_TIMEOUT)
         .inspect_err(|e| {
             tracing::warn!(
                 root = %dir.display(),

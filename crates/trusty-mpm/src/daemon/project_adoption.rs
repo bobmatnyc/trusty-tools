@@ -186,7 +186,10 @@ fn adopt_pre_existing_worktrees(state: &Arc<DaemonState>, project: &Project) -> 
 /// What: refuses on a scratch framework root (a test process, #6348), then runs
 /// [`crate::session_manager::worktree_marker_migration::migrate_registered_projects`]
 /// over the orphan-GC's repos root and the adopted anchors on a blocking thread,
-/// awaited by a small task that logs the tally or a panic (`JoinError`).
+/// awaited by a small task that logs the tally or a panic (`JoinError`). Before
+/// that pass it logs [`crate::core::git_version::notice`] when git is too old,
+/// and [`crate::core::old_layout::notice`] for each project that still has the
+/// old layout.
 /// Test: the pass itself is `the_fleet_pass_migrates_every_tree_and_excludes_once`.
 pub(crate) fn spawn_startup_marker_migration(state: &Arc<DaemonState>) {
     if let Some(reason) = crate::daemon::host_state_refusal(state) {
@@ -203,6 +206,14 @@ pub(crate) fn spawn_startup_marker_migration(state: &Arc<DaemonState>) {
     };
     let adopted = crate::project::adopted_anchors_under(state.framework_root());
     let pass = tokio::task::spawn_blocking(move || {
+        if let Some(text) = crate::core::git_version::notice() {
+            tracing::warn!("{text}");
+        }
+        // Told once per project and daemon start; the pass skips that layout.
+        // `tm doctor` prints the steps.
+        for project in crate::core::old_layout::projects_with_old_layout(&repos_root, &adopted) {
+            tracing::warn!("{}", crate::core::old_layout::notice(&project));
+        }
         crate::session_manager::worktree_marker_migration::migrate_registered_projects(
             &repos_root,
             &adopted,

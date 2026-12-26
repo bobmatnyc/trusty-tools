@@ -1376,13 +1376,13 @@ What follows:
   storage) is an *auth* question. It is the one place a real web-vs-desktop difference may
   surface — and it surfaces as an **identity-model** question (Q3), not a capability split.
 
-**Owner: Bob. → RESOLVED 2026-07-16.**
+**Owner: owner. → RESOLVED 2026-07-16.**
 
 **Q3 — Auth / multi-user.** Wholly unaddressed by the proposal. 7a's header renders
 "**OAuth login**" and 7a's GitHub-URL card says private repos "use your **connected
 token**" — implying an identity model that does not exist. Single-operator is assumed
 throughout this spec (§1.3) and stated as a non-goal, but if the SPA is served over a
-network, "no auth" is a decision, not a default. **Owner: Bob.**
+network, "no auth" is a decision, not a default. **Owner: owner.**
 
 **Q4 — Is the IDE half (10a) in scope at all?** Principle 8 routes agent artifacts to
 the **activity viewer, not the tree** — and PDF §7 restates it ("not the IDE"). 11a/11b
@@ -1393,7 +1393,7 @@ is literal find (§4.7). **Recommendation: defer 10a entirely; ⌘K find can att
 activity viewer.** If deferred, principle 7's gutter attribution (AC-8.4) loses its
 only home and should be re-scoped to the 10f/11b diff view — which already renders
 `Auth Agent · edited 2m ago` and a **"WHAT DROVE THIS"** panel. Notably, **10f/11b
-already deliver the core bet's payoff without the IDE.** **Owner: Bob.**
+already deliver the core bet's payoff without the IDE.** **Owner: owner.**
 
 **Q5 — Goal-slot write conflicts.** `session.set_goal` is **last-write-wins** with no
 version/CAS (`session/protocol_goals.rs`). A model write can silently clobber an

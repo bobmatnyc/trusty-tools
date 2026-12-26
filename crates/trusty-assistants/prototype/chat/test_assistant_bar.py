@@ -42,6 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_assistants import MockCase  # noqa: E402
 from test_layout import chrome  # noqa: E402
+from test_stream_reader import STREAM_STUB  # noqa: E402
 from test_threads_client import HARNESS as BASE_HARNESS  # noqa: E402
 
 PAGE = Path(__file__).resolve().parent / "static" / "index.html"
@@ -360,6 +361,7 @@ class ContrastTests(unittest.TestCase):
 # A stand-in fetch for the frame: five assistants and, for each, one saved thread.
 STUB = r"""
 (function () {
+""" + STREAM_STUB + r"""
   const A = __ASSISTANTS__, PICK = __PICK__, THEME = __THEME__;
   const para = "The plan for this week keeps the review on Tuesday and moves the release check to Thursday, after the fixture data is refreshed. ";
   // #12453: a code block whose one line is wider than the column; it must keep the full column.
@@ -390,8 +392,7 @@ STUB = r"""
     return json({ error: "not in the stand-in" }, 404);
   };
   // Each stream is kept so the probe can fire its events (chunk, failure, done, error).
-  window.__streams = [];
-  window.EventSource = function () { this.l = {}; this.addEventListener = (k, f) => { this.l[k] = f; }; this.close = () => {}; window.__streams.push(this); };
+  window.__streams = sources; window.__fire = fire;
   addEventListener("load", () => setTimeout(() => {
     if (THEME) document.documentElement.dataset.theme = THEME;
     if (PICK) document.querySelector('[role="menuitemradio"][data-aid="' + PICK + '"]').click();
@@ -450,13 +451,14 @@ async function stream(id) {
   const last = () => [...d.querySelectorAll(".thread:not([hidden]) .ev.assistant .bubble")].pop();
   const state = () => { const b = last(), s = b.querySelector(":scope > .stream"); return { lines: lines(b), cls: b.parentElement.className,
     kids: [...b.children].map((c) => c.className), w: s ? s.getBoundingClientRect().width : null, bubble_w: b.getBoundingClientRect().width }; };
+  const fire = w.__fire;
   let es = await send("stream check");
-  es.l.chunk({ data: JSON.stringify({ text: PROSE }) }); await sleep(50);
+  await fire(es, "chunk", { text: PROSE }); await sleep(50);
   const streaming = state();
-  es.l.failure({ data: JSON.stringify({ error: "backend down" }) }); es.l.done({}); await sleep(300);
+  await fire(es, "failure", { error: "backend down" }); await fire(es, "done", {}); await sleep(300);
   const failed = state();
   es = await send("again");
-  es.l.chunk({ data: JSON.stringify({ text: PROSE }) }); es.onerror();
+  await fire(es, "chunk", { text: PROSE }); await es.drop();
   // #13125: the server still runs the turn; the clock jumps past FOLLOW_MS (240 s) so the stream-error re-read stops.
   const realNow = w.Date.now; w.Date.now = () => realNow() + 241000;
   await sleep(300); w.Date.now = realNow;

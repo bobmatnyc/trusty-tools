@@ -77,6 +77,23 @@ pub(super) async fn stopped_refusal(home: PathBuf, id: &InstanceId) -> Option<Re
     Some((StatusCode::CONFLICT, Json(body)).into_response())
 }
 
+/// The `409` for the relay-only `architect`, or `None` for any other instance.
+///
+/// Why: #14124 — the engine's own refusal would reach the caller as a `502`.
+/// Test: `ask_to_the_relay_only_instance_is_409_and_never_dials` (`tests/assistants_ask.rs`).
+pub(super) fn relay_only_refusal(id: &InstanceId) -> Option<Response> {
+    if id.as_str() != super::RELAY_ONLY_ID {
+        return None;
+    }
+    let body = json!({
+        "error": "this assistant is reached only through the Architect relay, so nothing was sent; \
+                  send your message in the Architect chat",
+        "kind": "relay_only",
+        "instance": id,
+    });
+    Some((StatusCode::CONFLICT, Json(body)).into_response())
+}
+
 /// The listed instances under `root`, or a `500` naming the read failure.
 pub(super) fn instances_or_500(root: &std::path::Path) -> Result<Vec<InstanceId>, Response> {
     list_instances(root).map_err(|e| {
@@ -110,6 +127,7 @@ pub async fn list_handler(State(state): State<AppState>) -> Response {
 
 /// `GET /api/console/assistants/{id}/turns?limit=N` — the newest turns.
 ///
+/// #14320: the route is behind `write_guard::require_owner_access`.
 /// What: the id is validated before any filesystem access (`400` naming the
 /// rule). An id `ta list` does not name is `404` with `available`. Otherwise
 /// `{"instance","order":"oldest_first","limit","total","skipped","truncated","turns"}`,

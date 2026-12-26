@@ -8,22 +8,34 @@
 //! What: [`rule`] parses the six rule forms and computes the next run as a
 //! UTC instant in an IANA zone; [`store`] keeps `<home>/stores/plans.jsonl`,
 //! append-only and folded per plan id, with the lock taken per operation;
-//! [`cli`] is `ta plan add|list|pause|resume|delete`. #12836: [`tick`]
+//! [`cli`] is `ta plan add|edit|list|pause|resume|delete`. #12836: [`tick`]
 //! posts each due slot once, [`run`] is the long-lived runner and [`agent`]
 //! its macOS launchd agent; #13293: [`watch`] wakes the runner on a store
 //! change. #12837: [`catchup`] decides what a late tick
-//! runs.
+//! runs. #12800: a plan may carry a check ([`check`]): [`check_tick`] looks
+//! for new mail ([`check_mail`]) and starts a turn only when there is some.
 //! Test: `tests` — the whole module; `tests/plan_cli.rs` drives
 //! the built binary.
 
 // #12836: the launchd agent, the runner verbs, the loop and the tick.
 pub mod agent;
+// #13389: the variables a reinstall keeps.
+mod agent_env;
 // #12837: the missed-run rule.
 pub mod catchup;
+// #12800: the optional check of a plan, its mail look and its tick.
+pub mod check;
+mod check_account;
+mod check_cli;
+pub mod check_mail;
+pub mod check_tick;
 pub mod cli;
 pub(crate) mod cli_run;
 // #13141: load the written agent into launchd, once.
 pub mod load;
+// #12800: `ta plan edit`, in place.
+mod edit;
+mod record;
 pub mod rule;
 pub mod run;
 pub mod store;
@@ -87,6 +99,10 @@ pub enum PlanError {
     /// with the live ask agents'.
     #[error("{0}")]
     DataDir(String),
+    /// #12800: a check cannot be saved as asked (its source, account, labels
+    /// or rule), or an edit does not fit the plan.
+    #[error("{0}")]
+    Check(String),
 }
 
 impl PlanError {

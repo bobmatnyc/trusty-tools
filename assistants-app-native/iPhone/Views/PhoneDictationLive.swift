@@ -1,6 +1,6 @@
 import Foundation
 
-/// Why: #13703 shows dictated words in the composer while the user speaks, without writing the typed draft.
+/// Why: #13703 shows dictated words in the composer while the user speaks, before they join the draft.
 /// What: pure rules for the live partial, the composer's display text and the composer waveform.
 /// Test: `PhoneDictationLiveTests`.
 enum PhoneDictationLive {
@@ -11,8 +11,7 @@ enum PhoneDictationLive {
 
     /// The composer text: the typed draft first, then the live dictated words.
     static func composerText(draft: String, partial: String) -> String {
-        if partial.isEmpty { return draft }
-        return draft.isEmpty ? partial : draft + " " + partial
+        VoiceDelivery.appending(partial, to: draft)
     }
 
     /// The composer accepts typing only when no live dictated words show.

@@ -15,6 +15,7 @@
 	 */
 	import CommandBlock from './CommandBlock.svelte';
 	import { prerequisite, type Audience } from '$lib/install/audiences';
+	import { MPM_DEFINITION_HREF } from '$lib/site';
 
 	let { audience }: { audience: Audience } = $props();
 
@@ -29,6 +30,14 @@
 <div class="min-w-0">
 	<p class="eyebrow">{audience.tagline} · {audience.binary}</p>
 	<p class="mt-3 max-w-3xl text-foundry-secondary">{audience.lede}</p>
+	{#if audience.id === 'trusty-mpm'}
+		<p class="mt-3 max-w-3xl text-foundry-secondary">
+			New to it?
+			<a href={MPM_DEFINITION_HREF} class="text-foundry-primary underline underline-offset-2"
+				>What MPM is</a
+			>
+		</p>
+	{/if}
 
 	<h3 class="mt-8 font-display text-lg font-semibold">Before you start</h3>
 	<ul class="mt-3 flex flex-col gap-2">

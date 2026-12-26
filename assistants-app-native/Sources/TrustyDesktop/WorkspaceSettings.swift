@@ -1,5 +1,42 @@
 import SwiftUI
 
+/// #14212: which assistants or device a setting applies to.
+enum SettingScope: Equatable {
+    case allAssistants, thisMac, project, assistant(String)
+
+    #if os(macOS)
+    private static let device = "This Mac"
+    #else
+    private static let device = "This device"
+    #endif
+
+    var label: String {
+        switch self {
+        case .allAssistants: "All assistants"
+        case .thisMac: Self.device
+        case .project: "One project and its assigned assistants"
+        case .assistant(let name): "Only " + name
+        }
+    }
+}
+
+struct SettingHeader: View {
+    let title: String
+    let scope: SettingScope?
+
+    var body: some View {
+        #if os(macOS)
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+            Spacer()
+            if let scope { Text(scope.label).font(.caption).foregroundStyle(Foundry.secondary) }
+        }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+        #else
+        Text(title)
+        #endif
+    }
+}
+
 struct WorkspaceSettings: View {
     let store: ChatStore
     let close: () -> Void
@@ -13,10 +50,16 @@ struct WorkspaceSettings: View {
     @State private var lockAfterClosing = false
     @State private var chosenAssistant: String?
     private var activeAssistant: String? {
+        #if os(macOS)
+        // #14212: an assistant without a thread has no selection but is still the active one.
+        chosenAssistant ?? store.activeAssistant ?? service?.default
+        #else
         chosenAssistant ?? store.selection?.assistant ?? service?.default
+        #endif
     }
     #if os(macOS)
     @State private var showingDevices = false
+    @State private var showingUsage = false
     #endif
 
     @ViewBuilder var body: some View {
@@ -25,6 +68,7 @@ struct WorkspaceSettings: View {
             profile.opacity(showingDevices ? 0 : 1).allowsHitTesting(!showingDevices).accessibilityHidden(showingDevices)
             if showingDevices { PairedDevicesView(api: store.api) { showingDevices = false } }
         }
+        .sheet(isPresented: $showingUsage) { DesktopUsage(api: store.api) }
         #else
         profile
         #endif
@@ -35,8 +79,16 @@ struct WorkspaceSettings: View {
             WorkspaceHeader(title: "Account settings", close: { leave(locking: false) }) { EmptyView() }
             Divider()
             Form {
-                ProfileSettings(api: store.api, dirty: $dirtyProfile, busy: $profileBusy)
-                Section("Chat service") {
+                ProfileSettings(api: store.api, dirty: $dirtyProfile, busy: $profileBusy) { store.userName = $0 }
+                #if os(macOS)
+                Section {
+                    Button("Usage costs") { showingUsage = true }
+                } header: { SettingHeader(title: "Usage", scope: .allAssistants) }
+                Section {
+                    ConversationTextSize()
+                } header: { SettingHeader(title: "Text size", scope: .thisMac) }
+                #endif
+                Section {
                     if let service {
                         LabeledContent("Assistant directory", value: "Available")
                         if let label = service.label, !label.isEmpty {
@@ -48,8 +100,8 @@ struct WorkspaceSettings: View {
                     } else {
                         ProgressView("Checking connection…")
                     }
-                }
-                Section("Sign-ins") {
+                } header: { SettingHeader(title: "Chat service", scope: .allAssistants) }
+                Section {
                     if let activeAssistant {
                         let options = Set(store.assistants + [activeAssistant]).sorted()
                         Picker("Assistant", selection: Binding(get: { activeAssistant }, set: { chosenAssistant = $0 })) {
@@ -57,8 +109,8 @@ struct WorkspaceSettings: View {
                         }
                         AssistantSignIns(api: store.api, assistant: activeAssistant).id(activeAssistant)
                     }
-                }
-                Section("Devices and security") {
+                } header: { SettingHeader(title: "Sign-ins", scope: activeAssistant.map(SettingScope.assistant)) }
+                Section {
                     #if os(macOS)
                     Button("Paired devices") { showingDevices = true }
                     #endif
@@ -66,7 +118,7 @@ struct WorkspaceSettings: View {
                         Button("Lock session", systemImage: "lock") { leave(locking: true) }
                             .disabled(profileBusy)
                     }
-                }
+                } header: { SettingHeader(title: "Devices and security", scope: .thisMac) }
 
             }
             .formStyle(.grouped).scrollContentBackground(.hidden)
@@ -108,6 +160,7 @@ private struct ProfileSettings: View {
     let api: ChatAPI
     @Binding var dirty: Bool
     @Binding var busy: Bool
+    let named: (String) -> Void
     @State private var original: TAProfile?
     @State private var fields: [TAProfile.Field: String] = [:]
     @State private var problem: String?
@@ -117,7 +170,7 @@ private struct ProfileSettings: View {
     @State private var loading = false
 
     var body: some View {
-        Section("User info") {
+        Section {
             if original != nil {
                 ForEach(TAProfile.Field.allCases, id: \.self) { field in
                     LabeledContent(field.title) {
@@ -153,7 +206,7 @@ private struct ProfileSettings: View {
                 Text(problem).font(.callout).foregroundStyle(.secondary)
                 if original == nil { Button("Retry profile") { revision += 1 } }
             }
-        }
+        } header: { SettingHeader(title: "User info", scope: .allAssistants) }
         .disabled(busy || loading)
         .task(id: revision) {
             loading = true
@@ -170,6 +223,7 @@ private struct ProfileSettings: View {
 
     private func replace(with result: TAProfile) {
         original = result
+        named(result.name)
         fields = result.fields
         dirty = false
         problem = nil
@@ -192,7 +246,6 @@ struct AssistantSignIns: View {
     let assistant: String
     @State private var accounts: [TASignIns.Account]?
     @State private var problem: String?
-    @State private var revision = 0
 
     var body: some View {
         Group {
@@ -212,18 +265,20 @@ struct AssistantSignIns: View {
                 }
             } else if let problem {
                 Text(problem).foregroundStyle(.secondary)
-                Button("Retry sign-ins") { revision += 1 }
-            } else { ProgressView("Checking accounts…") }
+                Button("Retry sign-ins") { self.problem = nil }
+            } else {
+                // The read belongs to this row alone: on the group it would start again with each new row.
+                ProgressView("Checking accounts…").task { await read() }
+            }
         }
-        .task(id: revision) {
-            do {
-                problem = nil
-                let result = try await api.signIns(assistant)
-                try Task.checkCancellation()
-                accounts = result.accounts
-                problem = nil
-            } catch { if !Task.isCancelled { problem = error.localizedDescription } }
-        }
+    }
+
+    private func read() async {
+        do {
+            let result = try await api.signIns(assistant)
+            try Task.checkCancellation()
+            accounts = result.accounts
+        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
     }
 }
 

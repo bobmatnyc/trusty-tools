@@ -4,6 +4,13 @@ import UniformTypeIdentifiers
 enum AssetTab: String, CaseIterable, Identifiable {
     case assistants = "Assistants", projects = "Projects", threads = "Threads", media = "Media"
     var id: Self { self }
+    /// The phone's gateway serves threads and files, and no assistant or project settings (#14212).
+    static let browsers: [Self] = [.threads, .media]
+    #if os(macOS)
+    static let first = Self.assistants
+    #else
+    static let first = Self.threads
+    #endif
     var symbol: String {
         switch self {
         case .assistants: "person.2"

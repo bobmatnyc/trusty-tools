@@ -325,8 +325,8 @@ fn the_shipped_history_is_pinned_so_an_asset_edit_trips() {
         ),
         (
             "architect-dashboard",
-            // #9457: `fleet init` names when it starts the dashboard on macOS.
-            "908deda6a43c699d7c2d355c3cb0fbfbb64d33d12b6117915aa49e14abc4b0c7",
+            // #14005: goals change in the session chat, not on the page.
+            "48d13702a0cf4520c163a7150dc2bc5390f492f0b1d53d9e6b9056cd26f93d5d",
         ),
         (
             "trusty-tools",

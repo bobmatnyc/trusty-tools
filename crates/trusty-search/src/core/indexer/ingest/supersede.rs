@@ -20,6 +20,8 @@
 //! `concurrent_writes_to_one_path_keep_only_the_last_version` in
 //! `indexer::tests::file_lifecycle_8959`.
 
+use std::sync::atomic::Ordering::SeqCst;
+
 use anyhow::Result;
 
 use crate::core::chunker::RawChunk;
@@ -61,6 +63,9 @@ pub(crate) struct PathWriteLocks {
     stripes: Vec<tokio::sync::Mutex<()>>,
     /// #10738: path writes finished, counted as each guard drops.
     released: std::sync::atomic::AtomicU64,
+    /// #14411: replacements begun and ended; none runs while they are equal.
+    replace_started: std::sync::atomic::AtomicU64,
+    replace_finished: std::sync::atomic::AtomicU64,
 }
 
 impl Default for PathWriteLocks {
@@ -70,6 +75,8 @@ impl Default for PathWriteLocks {
                 .map(|_| tokio::sync::Mutex::new(()))
                 .collect(),
             released: std::sync::atomic::AtomicU64::new(0),
+            replace_started: Default::default(),
+            replace_finished: Default::default(),
         }
     }
 }
@@ -77,13 +84,21 @@ impl Default for PathWriteLocks {
 impl PathWriteLocks {
     /// Lock the stripe that `path` hashes to.
     pub(crate) async fn lock(&self, path: &str) -> PathWriteGuard<'_> {
+        self.lock_stripe(Self::stripe_of(path)).await
+    }
+
+    /// The stripe index `path` hashes to.
+    fn stripe_of(path: &str) -> usize {
         use std::hash::{Hash as _, Hasher as _};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         path.hash(&mut hasher);
-        let stripe = usize::try_from(hasher.finish() % PATH_LOCK_STRIPES as u64).unwrap_or(0);
+        usize::try_from(hasher.finish() % PATH_LOCK_STRIPES as u64).unwrap_or(0)
+    }
+
+    async fn lock_stripe(&self, stripe: usize) -> PathWriteGuard<'_> {
         PathWriteGuard {
             _stripe: self.stripes[stripe].lock().await,
-            released: &self.released,
+            released: Some(&self.released),
         }
     }
 }
@@ -97,15 +112,28 @@ impl PathWriteLocks {
 /// Test: `a_write_and_a_delete_in_the_carryover_window_stop_the_run`.
 pub(crate) struct PathWriteGuard<'a> {
     _stripe: tokio::sync::MutexGuard<'a, ()>,
-    released: &'a std::sync::atomic::AtomicU64,
+    /// `None` once the holder said it wrote nothing (#14284).
+    released: Option<&'a std::sync::atomic::AtomicU64>,
+}
+
+impl PathWriteGuard<'_> {
+    /// Release the stripe without counting a write (#14284).
+    ///
+    /// Why: a delete of a file the index does not hold takes the lock to look,
+    /// changes nothing, and must not stop a running incremental reindex.
+    /// Test: `a_live_delete_of_an_unknown_file_does_not_stop_a_reindex`.
+    pub(crate) fn release_unwritten(mut self) {
+        self.released = None;
+    }
 }
 
 impl Drop for PathWriteGuard<'_> {
     fn drop(&mut self) {
         // #10738: counted while the stripe is still held, before the caller's
         // indexer guard can drop, so a swap under the write lock sees it.
-        self.released
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if let Some(released) = self.released {
+            released.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
     }
 }
 
@@ -130,6 +158,26 @@ impl CodeIndexer {
     /// Test: `concurrent_puts_to_one_path_store_the_hash_of_the_committed_chunks`.
     pub(crate) async fn lock_path_for_write(&self, path: &str) -> PathWriteGuard<'_> {
         self.path_write_locks.lock(path).await
+    }
+
+    /// Take the write lock of every path in `paths` (#14269).
+    ///
+    /// Why: a batch write must exclude `index_file` on each of its files from
+    /// the hash forget to the hash save, as `index_file` excludes itself.
+    /// What: locks each distinct stripe once, in index order, so two batches
+    /// cannot deadlock. A caller must hold no path lock already.
+    /// Test: `a_rescan_batch_waits_for_another_writer_of_the_same_file`.
+    pub(super) async fn lock_paths_for_write<'p>(
+        &self,
+        paths: impl Iterator<Item = &'p str>,
+    ) -> Vec<PathWriteGuard<'_>> {
+        let stripes: std::collections::BTreeSet<usize> =
+            paths.map(PathWriteLocks::stripe_of).collect();
+        let mut guards = Vec::with_capacity(stripes.len());
+        for stripe in stripes {
+            guards.push(self.path_write_locks.lock_stripe(stripe).await);
+        }
+        guards
     }
 
     /// Live-corpus writes finished on this indexer since it was built (#10738).
@@ -163,6 +211,24 @@ impl CodeIndexer {
     pub(crate) fn admit_live_write(&self) -> Result<LiveWriteGuard<'_>> {
         self.refuse_if_corpus_detached()?;
         Ok(self.count_live_write())
+    }
+
+    /// Mark a replacement as running, from the delete to the commit, until the
+    /// guard drops (#14411). `None` when `removed` is empty: nothing can be missed.
+    /// Test: `a_search_during_a_save_still_finds_the_file`.
+    pub(crate) fn mark_replacing(&self, removed: &[String]) -> Option<LiveWriteGuard<'_>> {
+        let locks = &self.path_write_locks;
+        (!removed.is_empty()).then(|| {
+            locks.replace_started.fetch_add(1, SeqCst);
+            LiveWriteGuard(&locks.replace_finished)
+        })
+    }
+
+    /// How many replacements have begun, or `None` while one runs (#14411).
+    pub(crate) fn replacements_settled(&self) -> Option<u64> {
+        // `finished` first: it never passes `started`, so equal means idle.
+        let finished = self.path_write_locks.replace_finished.load(SeqCst);
+        Some(self.path_write_locks.replace_started.load(SeqCst)).filter(|s| *s == finished)
     }
 
     /// Chunk ids the corpus holds for `file_path` that `fresh` does not reuse.
@@ -228,6 +294,7 @@ impl CodeIndexer {
         // #10209: a rehydrate that read these rows must not publish them
         // back after they leave, so the delete waits for it to finish.
         let _fence = self.rehydrate_write_fence().await;
+        let _replacing = self.mark_replacing(ids); // #14411
         self.try_delete_chunks_from_redb(ids).await?;
         self.drop_chunk_ids_from_memory(ids).await;
         Ok(())
@@ -249,10 +316,12 @@ impl CodeIndexer {
     /// `a_prune_fault_inside_the_delete_txn_keeps_rows_and_hash_11087`.
     pub(crate) async fn remove_file_rows_and_hash(
         &self,
+        index_id: &crate::core::registry::IndexId,
         file_path: &str,
         ids: &[String],
     ) -> Result<()> {
         let _fence = self.rehydrate_write_fence().await; // #10209
+        let _replacing = self.mark_replacing(ids); // #14411
         #[cfg(test)]
         if TEST_FAIL_CHUNK_DELETE
             .lock()
@@ -262,7 +331,7 @@ impl CodeIndexer {
         }
         if let Some(corpus) = self.corpus.clone() {
             // #11087: the forget seam fails the one transaction after its
-            // removes and before its commit, as `try_delete_file_rows_from_redb`.
+            // removes and before its commit (#9236).
             #[cfg(test)]
             let fail_in_txn = crate::service::reindex::hash::TEST_FAIL_FORGET_HASH
                 .lock()
@@ -283,8 +352,7 @@ impl CodeIndexer {
         }
         self.drop_chunk_ids_from_memory(ids).await;
         self.entities.write().await.remove(file_path);
-        let id = crate::core::registry::IndexId::new(self.index_id.as_str());
-        crate::service::reindex::hash::hashes_for(&id).remove(std::path::Path::new(file_path));
+        crate::service::reindex::hash::hashes_for(index_id).remove(std::path::Path::new(file_path));
         Ok(())
     }
 
@@ -311,44 +379,5 @@ impl CodeIndexer {
             .await
             .map_err(|e| anyhow::anyhow!("redb chunk delete task failed: {e}"))?
             .map_err(|e| e.context("redb chunk delete"))
-    }
-
-    /// Delete a file's chunk `ids` and its file-hash row in one redb commit.
-    ///
-    /// What: `CorpusStore::delete_file_rows` on a blocking worker. Runs with
-    /// empty `ids` too, so the hash row still goes. No corpus wired is `Ok`.
-    /// The #8959 chunk-delete seam refuses before redb; the #9236 forget seam
-    /// fails inside the transaction, before its commit.
-    pub(crate) async fn try_delete_file_rows_from_redb(
-        &self,
-        ids: &[String],
-        file: &str,
-    ) -> Result<()> {
-        #[cfg(test)]
-        if TEST_FAIL_CHUNK_DELETE
-            .lock()
-            .is_ok_and(|f| f.contains(&self.index_id))
-        {
-            anyhow::bail!("injected redb chunk delete failure (#8959 test seam)");
-        }
-        let Some(corpus) = self.corpus.clone() else {
-            return Ok(());
-        };
-        #[cfg(test)]
-        let fail_in_txn = crate::service::reindex::hash::TEST_FAIL_FORGET_HASH
-            .lock()
-            .is_ok_and(|f| f.contains(&self.index_id));
-        let (ids, file) = (ids.to_vec(), file.to_string());
-        // #11096: chunks and hash leave in one transaction, or neither does.
-        tokio::task::spawn_blocking(move || {
-            #[cfg(test)]
-            if fail_in_txn {
-                return corpus.delete_file_rows_failing_before_commit(&ids, &file);
-            }
-            corpus.delete_file_rows(&ids, &file)
-        })
-        .await
-        .map_err(|e| anyhow::anyhow!("redb file rows delete task failed: {e}"))?
-        .map_err(|e| e.context("redb file rows delete"))
     }
 }

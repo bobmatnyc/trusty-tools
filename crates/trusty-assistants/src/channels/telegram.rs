@@ -269,7 +269,7 @@ mod tests {
             provider: "telegram".into(),
             event_type: "message.private".into(),
             ts: "2026-09-11T00:00:00Z".into(),
-            from: Some("Masa".into()),
+            from: Some("Dana".into()),
             subject: None,
             snippet: Some("Move the 3pm".into()),
             included: true,

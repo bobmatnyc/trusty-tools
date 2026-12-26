@@ -84,7 +84,13 @@ mod tests {
         writer.write_all(b"unread").unwrap();
         assert!(!reader_is_gone(writer.as_raw_fd()));
         drop(reader);
-        assert!(reader_is_gone(writer.as_raw_fd()));
+        // #14377: a process another test starts at the same moment can hold
+        // a copy of the reader until it runs its program or ends.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !reader_is_gone(writer.as_raw_fd()) {
+            assert!(std::time::Instant::now() < until, "closed reader not seen");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
 
         let file = tempfile::tempfile().unwrap();
         assert!(!reader_is_gone(file.as_raw_fd()));

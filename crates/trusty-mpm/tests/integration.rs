@@ -155,6 +155,9 @@ mod tm_hook_pm_guard_live_root_12224;
 // #9720: a `<<`-dense command is judged inside the hook timeout.
 mod tm_hook_pm_guard_architect_8453;
 mod tm_hook_pm_guard_heredoc_density_9720;
+// #14108: one verdict for every spelling of a command, and a local corpus count.
+mod tm_hook_command_forms_14108;
+mod tm_hook_corpus_counts_14108;
 // #13775: the payload of a Trusty Code micro-mode command through the real hook.
 mod tm_hook_pm_guard_micro_13775;
 mod tm_hook_pm_guard_operator_checkouts;
@@ -207,6 +210,8 @@ mod tm_hook_completion_evidence_10575;
 // #11431: the shadow minimal pm-guard never blocks.
 mod tm_hook_pm_guard_shadow_11431;
 mod tm_ls_state_colors;
+// #13629: `tm savings record read` priced from the session's own model.
+mod tm_savings_record_price_13629;
 // #9621: `tm secrets exec` on a fake socket, and live on a real server.
 mod tm_secrets_exec;
 mod tm_secrets_exec_live;

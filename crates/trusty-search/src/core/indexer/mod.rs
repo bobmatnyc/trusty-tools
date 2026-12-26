@@ -133,6 +133,7 @@ pub(crate) use helpers::{
 pub use corpus_fault::CorpusReadUnavailable;
 pub use delete_close::IndexDeleted;
 // #8976: what one `index_file` write did, reported by `POST /index-file`.
+pub(crate) use ingest::outcome::ChunkCapRefusal;
 pub use ingest::outcome::IndexFileOutcome;
 // #8976: the failed-remove fault seam for `service::reindex::hash_withhold_tests`.
 #[cfg(test)]
@@ -146,6 +147,9 @@ pub(crate) use batch_remove::{BatchRemoveCounts, BatchRemoveError};
 // #8959: the failed-redb-delete fault seam for `tests::file_lifecycle_8959`.
 #[cfg(test)]
 pub(crate) use ingest::supersede::TEST_FAIL_CHUNK_DELETE;
+// #14269: the failed-batch-commit seam for `watch_rescan_14269_tests`.
+#[cfg(test)]
+pub(crate) use ingest::batch_write::TEST_FAIL_BATCH_COMMIT;
 // #9230: a real redb chunk-write failure for `service::reindex::hash_withhold_tests`.
 #[cfg(test)]
 pub(crate) use tests::incremental_stamp_9230::break_chunk_writes;
@@ -179,6 +183,8 @@ pub use search::timings::{QueryPhase, SearchTimings};
 pub use search::SearchOutcome;
 pub use typeahead::{TypeaheadHit, TypeaheadMode, TypeaheadResponse};
 pub(crate) use types::ChunkSnapshot;
+// #14269: the rescan's hashes that wait for a vector snapshot.
+pub(crate) use ingest::pending_hashes::PendingHashes;
 pub use types::{CodeChunk, CommitTimings, ParsedBatch, SearchMode, SearchQuery, SearchStage};
 
 /// Record "now" on an index's idle clock ([`CodeIndexer::touch_activity`]).

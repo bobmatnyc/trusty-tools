@@ -107,6 +107,8 @@ mod corpus_fault;
 mod deferred_commit_8761;
 // #12064: the deferred-embed plan owes what the corpus holds.
 mod deferred_corpus_12064;
+// #14263: document chunks stay in scope after M005.
+mod doc_chunk_scope_14263;
 mod embed_pool_routing;
 // #9284: chunks cut at the embedder window are counted and warned on.
 mod embed_window_9284;
@@ -126,6 +128,8 @@ mod path_filter_search;
 mod persist_compact_9450;
 mod persist_root_8438;
 mod persistence_and_search;
+// #14284: a removal takes the entity row in the chunks' transaction.
+mod purge_one_txn_14284;
 mod ranking_and_modes;
 // #13406: the semantic stage ranks on vector similarity alone.
 mod semantic_vector_only_13406;

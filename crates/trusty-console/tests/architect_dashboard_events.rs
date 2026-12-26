@@ -128,6 +128,54 @@ async fn silence_carries_a_heartbeat() {
     }
 }
 
+/// The frame that stands for whatever a full queue dropped.
+const RESYNC: &str = "data: {\"coll\":\"*\",\"id\":\"\",\"version\":0}\n\n";
+/// The events a client's queue holds: `QUEUE_MAX` in trusty-architect.
+const QUEUE: usize = 256;
+
+/// Adds the collection `burst`, documents `B000` on, in one rename, so one
+/// scan reports them all. Returns the last id, quoted as a frame carries it.
+fn burst(store: &Path, count: usize) -> String {
+    let staged = store.join(".burst");
+    std::fs::create_dir(&staged).expect("mkdir");
+    for n in 0..count {
+        write_doc(&staged, &format!("B{n:03}"), 1);
+    }
+    std::fs::rename(&staged, store.join("burst")).expect("rename");
+    format!("\"B{:03}\"", count - 1)
+}
+
+/// Reads to the burst's `last` event or a resync, and returns that frame.
+async fn last_or_resync(body: &mut Body, last: &str) -> String {
+    loop {
+        let next = frame(body).await;
+        if next == RESYNC || next.contains(last) {
+            return next;
+        }
+    }
+}
+
+/// Waits until `live` has heard every write; returns the frame that ended
+/// the burst for it.
+///
+/// Why: a resync can replace the burst's last event, and nothing follows it
+/// (#14273). A resync can also come early, so it proves nothing by itself.
+/// What: after `last` or a resync, writes one more document and waits for
+/// its own event. That event cannot be dropped: a burst under two queues long
+/// leaves less than a queue behind its one resync.
+/// Test: `a_resync_in_place_of_the_last_event_does_not_end_the_wait`.
+async fn hears_every_write(live: &mut Body, store: &Path, last: &str) -> String {
+    let heard = async {
+        let end = last_or_resync(live, last).await;
+        write_doc(&store.join("burst"), "AFTER", 1);
+        while !frame(live).await.contains("\"AFTER\"") {}
+        end
+    };
+    tokio::time::timeout(LIMIT, heard)
+        .await
+        .expect("the live client hears the last write")
+}
+
 /// Item 3: a body nobody reads finds one resync, and the other client had
 /// every event's effect meanwhile.
 #[tokio::test]
@@ -135,21 +183,28 @@ async fn an_unread_stream_gets_one_resync_and_holds_up_no_one() {
     let rig = Rig::new().await;
     let mut stalled = open(&rig.app, &rig.host).await;
     let mut live = open(&rig.app, &rig.host).await;
-    // 300 documents in one rename: more than a queue holds, in one scan.
-    let staged = rig.store.join(".burst");
-    std::fs::create_dir(&staged).expect("mkdir");
-    for n in 0..300 {
-        write_doc(&staged, &format!("B{n:03}"), 1);
-    }
-    std::fs::rename(&staged, rig.store.join("burst")).expect("rename");
-    let last = async { while !frame(&mut live).await.contains("\"B299\"") {} };
-    tokio::time::timeout(LIMIT, last)
+    // More than a queue holds, in one scan.
+    let last = burst(&rig.store, 300);
+    hears_every_write(&mut live, &rig.store, &last).await;
+    assert_eq!(frame(&mut stalled).await, RESYNC);
+}
+
+/// #14273: the interleaving that hung the test above, forced. The live
+/// client reads nothing until the whole burst is published, so its queue is
+/// full when the last event comes and a resync takes that event's place.
+#[tokio::test]
+async fn a_resync_in_place_of_the_last_event_does_not_end_the_wait() {
+    let rig = Rig::new().await;
+    let mut live = open(&rig.app, &rig.host).await;
+    // Subscribed second, so an event it has read is already in `live`'s
+    // queue. Only the last event can overflow it, so its resync is that too.
+    let mut observer = open(&rig.app, &rig.host).await;
+    let last = burst(&rig.store, QUEUE + 1);
+    tokio::time::timeout(LIMIT, last_or_resync(&mut observer, &last))
         .await
-        .expect("the live client hears the last write");
-    assert_eq!(
-        frame(&mut stalled).await,
-        "data: {\"coll\":\"*\",\"id\":\"\",\"version\":0}\n\n"
-    );
+        .expect("the burst is published");
+    let end = hears_every_write(&mut live, &rig.store, &last).await;
+    assert_eq!(end, RESYNC, "the last event was not replaced");
 }
 
 /// Item 4: the server drops the subscription when the client goes, long

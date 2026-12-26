@@ -19,6 +19,7 @@ import fcntl
 import importlib.util
 import json
 import os
+import re
 import secrets
 import sys
 import tempfile
@@ -400,6 +401,14 @@ class PromptTests(unittest.TestCase):
         for sentence in ("You cannot change a scheduled task.",
                          "To edit one, propose a new one and ask the owner to delete the old one."):
             self.assertIn(sentence, device_prompt.SCHEDULE_BLOCK)
+
+    # #14325: the two copies are one text, so a zone rule changed in one place fails here.
+    def test_the_schedule_block_is_the_rust_text(self) -> None:
+        rust = (Path(__file__).resolve().parents[2] / "src" / "ask" / "prompt.rs").read_text(encoding="utf-8")
+        literal = rust.split('const SCHEDULE_BLOCK: &str = "', 1)[1].split('";\n', 1)[0]
+        text = re.sub(r"\\\n\s*", "", literal).replace(r"\"", '"').replace(r"\n", "\n")
+        self.assertEqual(device_prompt.SCHEDULE_BLOCK, text)
+        self.assertIn('add a top-level "tz" with its IANA name', text)
 
     def test_the_time_line_matches_the_rust_format(self) -> None:
         now = dt.datetime(2026, 12, 9, 18, 59, tzinfo=dt.timezone(dt.timedelta(hours=-5)))

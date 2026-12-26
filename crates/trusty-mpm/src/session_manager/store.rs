@@ -17,7 +17,7 @@ use tracing::{debug, warn};
 
 use super::decision::keep_newer_decision;
 use super::json_file;
-use super::record::{ManagedSessionId, ManagedSessionState, SessionRecord};
+use super::record::{ManagedSessionId, ManagedSessionState, SessionRecord, StopCause};
 use super::store_integrity::{StoreIntegrity, validate};
 
 /// Keep a stored parent link against a copy that carries none (#10476).
@@ -30,6 +30,35 @@ use super::store_integrity::{StoreIntegrity, validate};
 fn keep_parent_link(incoming: &mut SessionRecord, stored: Option<&SessionRecord>) {
     if incoming.parent_session_id.is_none() {
         incoming.parent_session_id = stored.and_then(|s| s.parent_session_id);
+    }
+}
+
+/// Keep a stored run end ([`StopCause::is_run_end`]) against a stale copy (#13833).
+///
+/// Why: `tm __run-finished` writes the finish fact from the pane, often from
+/// another process. A setter that read the record before that write and
+/// upserts its copy afterwards would erase it, and the sweep would run the
+/// finished task again.
+/// What: a stored run end is kept against `Unexpected` in any state: a lost
+/// tmux server after the run ended cut nothing off, and a new run clears the
+/// cause before it starts. It is kept against `None` only when the state is
+/// the same, because a resume clears the cause and changes the state. A
+/// `Deliberate` stop passes as is.
+/// Test: `a_stale_upsert_keeps_a_completed_run`,
+/// `an_observed_stop_never_replaces_a_completed_run`,
+/// `a_stale_upsert_keeps_a_run_that_ended_in_error`.
+fn keep_run_end(incoming: &mut SessionRecord, stored: Option<&SessionRecord>) {
+    let Some(stored) = stored else {
+        return;
+    };
+    // #13833: `Unexpected` never replaces a run's own end, whatever the state.
+    let keeps = match incoming.stop_cause {
+        Some(StopCause::Unexpected) => true,
+        None => incoming.state == stored.state,
+        Some(_) => false,
+    };
+    if keeps && stored.stop_cause.is_some_and(StopCause::is_run_end) {
+        incoming.stop_cause = stored.stop_cause;
     }
 }
 
@@ -414,15 +443,18 @@ impl SessionStore {
     /// whole-record writer cannot restore a claimed decision or erase a newer
     /// one. Decision writers use [`Self::upsert_decision`] instead.
     /// #10476: a copy with no parent keeps the stored parent link
-    /// ([`keep_parent_link`]).
+    /// ([`keep_parent_link`]). #13833: a stale copy or an observed stop keeps
+    /// a stored run end ([`keep_run_end`]).
     /// Test: `store_upsert_and_get`, `store_upsert_preserves_concurrent_write`,
     /// `a_send_in_flight_cannot_restore_a_claimed_decision`,
-    /// `a_stale_upsert_keeps_the_stored_parent_link`.
+    /// `a_stale_upsert_keeps_the_stored_parent_link`,
+    /// `a_stale_upsert_keeps_a_completed_run`.
     pub async fn upsert(&mut self, mut record: SessionRecord) -> Result<(), StoreError> {
         self.reload_if_changed().await?;
         let key = record.id.to_string();
         keep_newer_decision(&mut record, self.data.sessions.get(&key));
         keep_parent_link(&mut record, self.data.sessions.get(&key));
+        keep_run_end(&mut record, self.data.sessions.get(&key)); // #13833
         self.put(key, record);
         self.save().await
     }
@@ -476,6 +508,7 @@ impl SessionStore {
             let key = record.id.to_string();
             keep_newer_decision(&mut record, self.data.sessions.get(&key)); // #9841
             keep_parent_link(&mut record, self.data.sessions.get(&key));
+            keep_run_end(&mut record, self.data.sessions.get(&key)); // #13833
             self.put(key, record);
         }
         self.save().await

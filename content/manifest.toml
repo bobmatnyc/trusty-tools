@@ -168,7 +168,7 @@ version = "0.1.0"
 
 [[member]]
 path = "agents/ticketing.md"
-version = "0.2.0"
+version = "0.3.0"
 
 [[member]]
 path = "agents/trusty-agents/agents/assistant/persona.md"
@@ -180,11 +180,11 @@ version = "0.1.0"
 
 [[member]]
 path = "agents/trusty-agents/agents/izzie/events/gmail.md"
-version = "0.1.0"
+version = "0.1.1"
 
 [[member]]
 path = "agents/trusty-agents/agents/izzie/persona.md"
-version = "1.0.0"
+version = "1.1.0"
 
 [[member]]
 path = "agents/trusty-agents/agents/izzie/skills/metro-north/instructions.md"
@@ -240,7 +240,7 @@ version = "0.3.0"
 
 [[member]]
 path = "agents/trusty-code/ticketing.md"
-version = "0.1.0"
+version = "0.2.0"
 
 [[member]]
 path = "agents/trusty-code/version-control.md"
@@ -248,7 +248,7 @@ version = "0.1.0"
 
 [[member]]
 path = "agents/trusty-code/web-qa.md"
-version = "0.3.1"
+version = "0.4.0"
 
 [[member]]
 path = "agents/typescript-engineer.md"
@@ -264,7 +264,7 @@ version = "0.2.0"
 
 [[member]]
 path = "agents/web-qa.md"
-version = "0.3.1"
+version = "0.4.0"
 
 [[member]]
 path = "agents/web-ui-engineer.md"
@@ -636,7 +636,7 @@ version = "0.1.0"
 
 [[member]]
 path = "skills/tm-epic.md"
-version = "0.1.0"
+version = "0.2.0"
 
 [[member]]
 path = "skills/tm-estimation.md"
