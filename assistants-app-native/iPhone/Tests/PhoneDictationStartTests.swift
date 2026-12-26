@@ -397,7 +397,7 @@ private final class NotedRequest: SFSpeechAudioBufferRecognitionRequest {
     override func endAudio() { ended = true }
 }
 
-@MainActor private final class MadeUpMicrophone: PhoneMicrophone {
+@MainActor final class MadeUpMicrophone: PhoneMicrophone {
     var isRunning = false
     var refusal: String?, failure: String?
     var holdsPermission = false, holdsOpen = false

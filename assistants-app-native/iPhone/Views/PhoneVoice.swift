@@ -15,6 +15,8 @@ final class PhoneVoice {
     /// Why the last spoken words wait in the message box (#13447).
     private(set) var note: String?
     private(set) var requesting = false
+    /// The microphone records. `requesting` lasts longer, until the first sound arrives (#14218).
+    private(set) var capturing = false
     private(set) var lastUtteranceEnd: ContinuousClock.Instant?
     /// #13703: live dictated words for the composer; empty outside dictation.
     private(set) var partial = ""
@@ -212,7 +214,7 @@ final class PhoneVoice {
                 limitStart(startLimits.audio, "The microphone didn’t start. Try again.")
                 recognizer = try microphone.recognizer(dictation: target == .dictation)
                 input.open()
-                try await microphone.open(id, input: input, ready: { self.startRecognition() }) { [weak self] event in
+                try await microphone.open(id, input: input, ready: { self.capturing = true; self.startRecognition() }) { [weak self] event in
                     guard let self, captureID == id else { return }
                     switch event {
                     case .speech: if playback, !paused, mode == .awake { pauseForInterruption() }
@@ -509,6 +511,7 @@ final class PhoneVoice {
         microphone.close(oldID)
         recognizer = nil
         requesting = false
+        capturing = false
         waiting = false
         mode = .off
     }

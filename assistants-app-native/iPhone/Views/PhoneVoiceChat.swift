@@ -15,9 +15,9 @@ final class PhoneVoiceChat {
     /// True from a reply's first audio to its end, also in a gap between sentences (#14217).
     @ObservationIgnored private(set) var playbackLive = false
 
-    /// `output` is made up in tests (#14217).
-    init(output injected: PhoneSpeechOutput? = nil) {
-        let capture = PhoneVoice()
+    /// `output` and `voice` are made up in tests (#14217, #14218).
+    init(output injected: PhoneSpeechOutput? = nil, voice made: PhoneVoice? = nil) {
+        let capture = made ?? PhoneVoice()
         voice = capture
         output = injected ?? PhoneSpeechOutput(player: PhoneEnginePlayer(engine: capture.engine, player: capture.player))
         reply.onStart = { [weak self] turn in self?.beginReading(turn) }
@@ -34,7 +34,7 @@ final class PhoneVoiceChat {
     /// conversation has closed the microphone.
     var microphoneOn: Bool {
         switch voice.mode {
-        case .dictation, .standby, .awake: !voice.requesting
+        case .dictation, .standby, .awake: voice.capturing || !voice.requesting // #14218: also before the first sound.
         case .off, .muted: false
         }
     }
