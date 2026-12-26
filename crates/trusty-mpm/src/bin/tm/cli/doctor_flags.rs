@@ -101,7 +101,7 @@ pub struct DoctorFlags {
     /// Sweep the project tier of stranded bundled AGENT copies, and the shared
     /// agent dir of orphans the bundle dropped. DRY RUN unless `--yes`.
     ///
-    /// Why (#6649, owner ruling 2026-09-02): the `asset_tier` probe reports a
+    /// Why (#6649, owner ruling): the `asset_tier` probe reports a
     /// tm-owned agent in a project's own `.claude/agents/` and, being
     /// read-only, leaves it there. For agents the project tier OUTRANKS the
     /// canonical one, so that copy is not merely stale — it is the copy that
