@@ -264,6 +264,7 @@ fn folded(path: &str) -> String {
 fn folded_name(name: &str) -> String {
     name.nfkd()
         .filter(|c| !is_hidden(*c))
+        .flat_map(char::to_lowercase) // U+1E9E has no upper-case form of its own
         .flat_map(char::to_uppercase)
         .flat_map(char::to_lowercase)
         .nfkd()
@@ -417,6 +418,7 @@ mod tests {
             ("src/Rule.py", "SRC/rule.PY"),
             ("src/caf\u{e9}", "src/cafe\u{301}"),
             ("src/stra\u{df}e", "src/STRASSE"),
+            ("src/cla\u{1e9e}", "src/class"),
             ("src/ru\u{200c}le", "src/rule"),
         ] {
             assert_eq!(folded(one), folded(other), "{one} {other}");
