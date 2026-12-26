@@ -1531,12 +1531,14 @@ TrustyPages.commands = deps => {
   //   whose image it discards: Chrome draws a frame for it without activating the tab or focusing its window,
   //   and the frame runs the page's animation-frame callbacks. A JPEG at quality 1 with no clip is the cheapest
   //   form of the capture page_screenshot already takes (a clip would set a device-metrics override). Bounded at
-  //   PAINT_WAIT, claim included; it never refuses. Returns null after a frame, else why none was forced:
-  //   "debugger_busy" (the attach was refused), "timed_out" or "capture_failed". The turn ends, detaching an
-  //   attachment of its own, before it returns or, after a timeout, once the claim resolves.
+  //   PAINT_WAIT, claim included; it never throws. Returns null after a frame, else why none was forced:
+  //   "debugger_busy" (the attach was refused), "timed_out" or "capture_failed"; page_read then refuses
+  //   NotPainted (#12440). The turn ends, detaching an attachment of its own, before it returns or, after a
+  //   timeout, once the claim resolves.
   // Test: tests/js/pages.test.mjs `a read of a hidden tab forces one frame before it reads`,
   //   `a read of a visible tab never attaches the debugger`,
-  //   `a read of a hidden tab whose debugger is busy still reads and names why`; real Chromium in
+  //   `a read of a hidden tab that forces no frame refuses NotPainted and never reads`,
+  //   `a read whose frame capture hangs refuses NotPainted after the bound and detaches`; real Chromium in
   //   tests/extension/test_streamed_read.mjs.
   const PAINT_WAIT = 2000;
   async function painted(tabId) {
@@ -1578,13 +1580,14 @@ TrustyPages.commands = deps => {
     page_tab:req => probe(req.tab),
     async page_read(req) {
       await landed(req.tab);
-      // #12440: a hidden tab draws one frame first, so a streamed swap waiting on a frame has run; a read that
-      //   could not force one still reads and says why in `unpainted`.
+      // #12440: a hidden tab draws one frame first, so a streamed swap waiting on a frame has run. A read that
+      //   could not force one refuses NotPainted with the `reason`: its DOM may still hold a loading fallback,
+      //   so it is never answered ok.
       const unpainted = await hidden(req.tab) ? await painted(req.tab) : null;
-      const noted = out => unpainted ? {...out, unpainted} : out;
+      if (unpainted) throw refuse("NotPainted", {tab:req.tab, reason:unpainted});
       const options = {scope_ref:req.scope_ref, max_chars:req.max_chars, viewport_only:req.viewport_only,
         include_text:req.include_text};
-      if (FRAME_REF.test(req.scope_ref ?? "")) return noted(await frameScoped(req, "read", "scope_ref", options));
+      if (FRAME_REF.test(req.scope_ref ?? "")) return frameScoped(req, "read", "scope_ref", options);
       // #11301: an unscoped read also reads the granted cross-origin child frames, which share half the budget.
       const plan = req.scope_ref === null ? await framesOf(req.tab) : null;
       const many = plan !== null && (plan.frames.length > 0 || plan.denied.length > 0);
@@ -1601,9 +1604,9 @@ TrustyPages.commands = deps => {
       await deps.remember(req.tab, result.origin);
       const base = {document:hit.documentId, origin:result.origin, url:result.url, title:result.title,
         text:result.text, elements:result.elements, truncated:result.truncated};
-      if (!many || hit.documentId !== plan.top.documentId) return noted(base);
-      return noted(await withFrames(req, base, plan, "read", {scope_ref:null, max_chars:Math.max(1, share),
-        viewport_only:req.viewport_only, include_text:req.include_text}, 500, budget));
+      if (!many || hit.documentId !== plan.top.documentId) return base;
+      return withFrames(req, base, plan, "read", {scope_ref:null, max_chars:Math.max(1, share),
+        viewport_only:req.viewport_only, include_text:req.include_text}, 500, budget);
     },
     // #11357: a read like page_read, of matches only.
     async page_find(req) {

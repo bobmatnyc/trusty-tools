@@ -25,15 +25,17 @@ final class NativeSession: Sendable {
     var store: ChatStore?
     var issue: String?
     private(set) var localCache: ConversationCache?
+    let picture: AvatarPicture
     private var unlockedKey: PhoneSigningKey?
     private var attemptedAutomaticUnlock = false
     private let loadPair: () throws -> PairedMac?
     private let authorize: @MainActor (LAContext) async throws -> Void
     private let handshakeConfiguration: () -> URLSessionConfiguration
 
-    init(loadPair: @escaping () throws -> PairedMac? = PairedMac.load,
+    init(picture: AvatarPicture = AvatarPicture(), loadPair: @escaping () throws -> PairedMac? = PairedMac.load,
          authorize: @escaping @MainActor (LAContext) async throws -> Void = PhoneGate.authenticate,
          handshakeConfiguration: @escaping () -> URLSessionConfiguration = { .ephemeral }) {
+        self.picture = picture
         self.loadPair = loadPair
         self.authorize = authorize
         self.handshakeConfiguration = handshakeConfiguration
@@ -231,6 +233,7 @@ final class NativeSession: Sendable {
         draftBox = DraftBox()
         do { try PairedMac.forget(); paired = nil }
         catch { issue = error.localizedDescription }
+        do { try picture.remove() } catch { issue = error.localizedDescription }
     }
 
     func enteredBackground() {

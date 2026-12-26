@@ -419,32 +419,28 @@ Homebrew below is the alternative when you want one binary and nothing else.
 
 ### With Homebrew
 
-Installs individual trusty-* binaries via package manager. First, add the tap:
+Installs individual trusty-* binaries via package manager. Homebrew refuses to
+load a formula from a third-party tap until you trust it, so add the tap, trust
+the formula, then install it:
 
 ```bash
 brew tap bobmatnyc/trusty
-```
-
-Then install any published binary you need:
-
-```bash
-brew install trusty-analyze
-brew install trusty-audit
-brew install trusty-code
-brew install trusty-console
-brew install trusty-git-analytics
-brew install trusty-installer
-brew install trusty-memory
+brew trust --formula bobmatnyc/trusty/trusty-mpm
 brew install trusty-mpm
-brew install trusty-review
-brew install trusty-search
 ```
+
+For another published binary, use its name in place of `trusty-mpm` in both of
+the last two commands: `trusty-analyze`, `trusty-audit`, `trusty-code`,
+`trusty-console`, `trusty-git-analytics`, `trusty-installer`, `trusty-memory`,
+`trusty-review` or `trusty-search`.
 
 `trusty-audit` and `trusty-git-analytics` are built in
 [bobmatnyc/trusty-git-analytics](https://github.com/bobmatnyc/trusty-git-analytics),
 not in this repo.
 
-Or combine into a single command:
+Or combine into a single command. An install by full name trusts the formulae it
+names ([Homebrew Tap Trust](https://docs.brew.sh/Tap-Trust)), so this form has no
+separate trust step:
 
 ```bash
 brew install bobmatnyc/trusty/trusty-search \

@@ -108,6 +108,15 @@ pub const OWNER_PROTOCOL_VERSION: u32 = 5;
 /// Test: `tests::attachments_tests::files_need_their_protocol_a_session_and_a_plain_ask`.
 pub const ATTACHMENTS_PROTOCOL_VERSION: u32 = 7;
 
+/// The version a routine check's turn is sent at (#12800). Version 6 is the
+/// status request ([`STATUS_PROTOCOL_VERSION`]), 7 is attachments (#14330).
+///
+/// Why: a daemon of an older build reads the origin `check` as unknown and
+/// would run the turn with its read-only tools, a web search among them. At
+/// this version it refuses instead, and the check fails and is tried again.
+/// Test: `tests::origin_tests::a_check_turn_is_refused_by_an_older_daemon`.
+pub const CHECK_PROTOCOL_VERSION: u32 = 8;
+
 /// The oldest version this daemon accepts. A request without a kind is sent
 /// at this version, so a running daemon of an older build still answers it.
 /// Test: `tests::a_request_without_a_usage_log_is_unchanged_on_the_wire`.

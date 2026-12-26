@@ -451,30 +451,42 @@ test("a read of a visible tab never attaches the debugger", async () => {
   }
 });
 
-test("a read of a hidden tab whose debugger is busy still reads and names why", async () => {
-  const {f, req} = await readHidden();
-  f.tabs.get(7).busy = true;
-  const r = await f.command("page_read", req);
-  assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(r.result.unpainted, "debugger_busy");
-  assert.equal(r.result.text, "private page text");
-  assert.equal(shots(f).length, 0);
+// #12440: a hidden tab with no forced frame may still show its loading fallback, so the read refuses NotPainted
+//   with the reason and never runs pageInspect; it used to answer ok with the fallback text and an `unpainted` note.
+test("a read of a hidden tab that forces no frame refuses NotPainted and never reads", async () => {
+  for (const reason of ["debugger_busy", "capture_failed"]) {
+    const {f, req} = await readHidden();
+    if (reason === "debugger_busy") f.tabs.get(7).busy = true;
+    else {
+      const cmd = f.chrome.debugger.sendCommand;
+      f.chrome.debugger.sendCommand = async (d, method, params) => {
+        if (method === "Page.captureScreenshot") throw new Error("Unable to capture screenshot");
+        return cmd(d, method, params);
+      };
+    }
+    const r = await f.command("page_read", req);
+    assert.deepEqual(plain(r), {id:r.id, ok:false, error:"NotPainted", tab:7, reason}, reason);
+    assert.equal(f.ran.filter(x => x.func === "pageInspect").length, 0, reason);
+    assert.ok(!JSON.stringify(r).includes("private page text"), reason);
+    assert.equal(cdpSteps(f).at(-1) ?? "detach", "detach", reason);
+  }
 });
 
-test("a read whose frame capture hangs reads after the bound and detaches", async () => {
+test("a read whose frame capture hangs refuses NotPainted after the bound and detaches", async () => {
   const {f, req} = await readHidden();
   f.tabs.get(7).hang = "Page.captureScreenshot";
   const pending = f.native.onMessage.fire({id:"slow", op:"page_read", email, ...req});
   await settle();
   assert.equal(f.ran.filter(r => r.func === "pageInspect").length, 0);
+  // The fake clock fires the 2 s bound; no wall-clock wait.
   const [key, bound] = [...f.timers].findLast(([, t]) => t.ms === 2000);
   f.timers.delete(key);
   bound.fn();
   await pending;
   await settle();
   const r = plain(f.sent.findLast(m => m.id === "slow"));
-  assert.equal(r.result.unpainted, "timed_out", JSON.stringify(r));
-  assert.equal(r.result.text, "private page text");
+  assert.deepEqual(r, {id:"slow", ok:false, error:"NotPainted", tab:7, reason:"timed_out"}, JSON.stringify(r));
+  assert.equal(f.ran.filter(x => x.func === "pageInspect").length, 0);
   assert.equal(f.cdp.at(-1).method, "detach");
   f.tabs.get(7).release();
   await settle();

@@ -96,6 +96,7 @@ pub(crate) fn router(
             ),
         )
         .merge(super::project_routes::routes(guard.clone())) // #14069
+        .merge(super::okg_routes::routes()) // #14392
         // #14320: one rule over every route above.
         .route_layer(from_fn_with_state(guard.clone(), require_owner_access))
         .route_layer(from_fn(require_gated_listener))

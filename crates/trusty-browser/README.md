@@ -109,7 +109,11 @@ guesses.
 include `OutOfScope`, `TabNotFound`, `PermissionNeeded`, `DocumentChanged`,
 `NavigationPending`, `StaleElement`, `NotEditable`, `NotTypable`, `NotSelectable`,
 `NoSuchOption`, `Obscured`, `DebuggerBusy`, `NoHistory`, `NotDraggable`,
-`InvalidUrl`, `InvalidRequest`, `BrowserDisconnected` and `OutcomeUnknown`.
+`InvalidUrl`, `NotPainted`, `InvalidRequest`, `BrowserDisconnected` and `OutcomeUnknown`.
+`NotPainted` answers a `page_read` of a background tab that drew no frame
+within 2 s, so its page may still show a loading fallback. It names a
+`reason` (`timed_out`, `debugger_busy` or `capture_failed`) and a `next`
+step: read again, or bring the tab to the front with `browser_switch`.
 `InvalidUrl` names its `policy` (`https_or_loopback_http`: https on any host,
 http only on 127.0.0.1 or localhost) and a `next` step that allows the origin.
 `DebuggerBusy` names its `holder` (`trusty-browser`, `extension-frame` for a
@@ -163,7 +167,7 @@ The mode you use with a profile connected in the popup. No code is needed.
 | `browser_tabs` | Lists the tabs this grant may address, with page access, origin and title. A tab an ended session opened and left open carries `orphaned: true`; the broker keeps that list in memory, so a broker restart forgets it. |
 | `browser_select` | Leases a tab by id for this session without focusing it. |
 | `browser_switch` | Brings the leased tab to the front and focuses its window. |
-| `page_read` | Reads the page as elements with refs. Options: `scope_ref`, `viewport_only`, `include_text`, `max_chars` (1000 to 250000). Lists `[onclick]`, `tabindex>=0` and `cursor:pointer` elements with `hint:"clickable"`, and marks entries `hidden` (`aria-hidden`, `inert`, `opacity`, `clipped`) or `covered:true`. |
+| `page_read` | Reads the page as elements with refs. Options: `scope_ref`, `viewport_only`, `include_text`, `max_chars` (1000 to 250000). Lists `[onclick]`, `tabindex>=0` and `cursor:pointer` elements with `hint:"clickable"`, and marks entries `hidden` (`aria-hidden`, `inert`, `opacity`, `clipped`) or `covered:true`. A background tab draws one frame first; when it cannot, the read refuses `NotPainted`. |
 | `page_find` | Finds elements by `role`, `name` or `text`; each match names its nearest list, row, dialog, form, navigation or main. |
 | `page_click` | Clicks an element ref with a trusted mouse click. `dialog` answers a confirm, prompt or beforeunload dialog. When Chrome refuses the debugger with `DebuggerBusy` holder `extension-frame` or `unknown`, it falls back to a page-script click (`isTrusted` false); the reply's `path` says `trusted` or `script`. |
 | `page_hover` | Moves the pointer onto an element so menus and tooltips open. |

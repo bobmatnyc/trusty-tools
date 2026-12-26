@@ -126,9 +126,26 @@ impl SkipReason {
 /// `missing_headers_classify_on_labels_alone`,
 /// `malformed_input_is_skipped_never_direct`.
 pub(crate) fn classify(message: &Value) -> Verdict {
+    verdict(message, true)
+}
+
+/// [`classify`] for mail found under labels the owner chose for a routine
+/// check (#12800).
+///
+/// Why: a chosen label stands in for the inbox. A mail filter may file direct
+/// mail under it without `INBOX`, and [`SkipReason::NotInInbox`] would then
+/// leave out everything the owner asked for.
+/// What: every rule of [`classify`] but that one, in the same order.
+/// Test: `crate::plan::tests::check_mail_tests::the_classifier_decides_which_mail_is_left_out`.
+pub(crate) fn classify_selected(message: &Value) -> Verdict {
+    verdict(message, false)
+}
+
+/// The one rule set behind [`classify`] and [`classify_selected`].
+fn verdict(message: &Value, needs_inbox: bool) -> Verdict {
     match read_shape(message) {
         None => Verdict::Skipped(SkipReason::Malformed),
-        Some(shape) => match first_rule(&shape) {
+        Some(shape) => match first_rule(&shape, needs_inbox) {
             Some(reason) => Verdict::Skipped(reason),
             None => Verdict::Direct,
         },
@@ -172,7 +189,7 @@ fn read_header(entry: &Value) -> Option<(&str, &str)> {
 }
 
 /// The first skip rule that matches, in the order [`classify`] documents.
-fn first_rule(shape: &Shape<'_>) -> Option<SkipReason> {
+fn first_rule(shape: &Shape<'_>, needs_inbox: bool) -> Option<SkipReason> {
     let has_label = |wanted: &str| shape.labels.contains(&wanted);
     let has_header = |wanted: &str| {
         shape
@@ -186,7 +203,7 @@ fn first_rule(shape: &Shape<'_>) -> Option<SkipReason> {
     if has_label(DRAFT) {
         return Some(SkipReason::Draft);
     }
-    if !has_label(INBOX) {
+    if needs_inbox && !has_label(INBOX) {
         return Some(SkipReason::NotInInbox);
     }
     for (label, reason) in TABS {

@@ -57,7 +57,13 @@ pub fn terms(query: &str) -> Vec<String> {
 /// `noon` does not match `afternoon`.
 /// Test: `super::tests::writing_unit_tests::a_term_matches_only_at_a_word_start`.
 pub fn has_term(text: &str, term: &str) -> bool {
-    text.match_indices(term).any(|(i, _)| {
+    term_starts(text, term).next().is_some()
+}
+
+/// Every byte offset where the [`has_term`] rule finds `term` (#14392).
+/// Test: `super::tests::writing_unit_tests::a_term_matches_only_at_a_word_start`.
+pub(crate) fn term_starts<'a>(text: &'a str, term: &'a str) -> impl Iterator<Item = usize> + 'a {
+    text.match_indices(term).map(|(i, _)| i).filter(move |&i| {
         !text[..i]
             .chars()
             .next_back()

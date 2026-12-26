@@ -55,6 +55,9 @@ _ROUTES = [
     ("POST", r"/api/usage", "/api/usage", "read"),
     ("GET", r"/api/console/assistants/settings/profile", "/api/console/assistants/settings/profile", "read"),
     ("GET", r"/api/console/assistants/([A-Za-z0-9_-]{1,64})/sign-ins", "/api/console/assistants/{a}/sign-ins", "read"),
+    # #14392: the phone's reads of a knowledge tree; a POST because the body is content.
+    ("POST", r"/api/console/assistants/([A-Za-z0-9_-]{1,64})/okg/(types|list|suggest|search|neighbours|show)",
+     "/api/console/assistants/{a}/okg/{op}", "read"),
     ("GET", rf"/api/assistants/({_SEG})/projects", "/api/assistants/{a}/projects", "read"),
     ("GET", rf"/api/assistants/({_SEG})/threads/{_SEG}", "/api/assistants/{a}/threads/{thread}", "read"),
     ("GET", rf"/api/assistants/({_SEG})/chat/stream/{_SEG}", "/api/assistants/{a}/chat/stream/{stream}", "read"),

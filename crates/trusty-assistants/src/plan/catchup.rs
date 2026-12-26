@@ -116,6 +116,8 @@ pub(super) fn resume_records(
         id: plan.id.clone(),
         at: now,
         next_run: next,
+        edit: None,
+        check_run: None,
     }];
     let due = Plan {
         state: PlanState::Active,
@@ -130,6 +132,7 @@ pub(super) fn resume_records(
             at: now,
             count,
             next_run,
+            check_run: None,
         });
     }
     Ok(records)

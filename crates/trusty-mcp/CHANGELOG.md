@@ -4,10 +4,17 @@ All notable changes to `trusty-mcp` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); this crate uses
 independent semantic versioning per the workspace convention.
 
-This crate has not cut a release yet — everything written so far is pending in
-`changelog.d/` and lands in the first released section (issue #4476).
+Unreleased changes are pending in `changelog.d/` and land in the next released
+section (issue #4476).
 
 ---
+
+## [0.2.6] — 2026-12-26
+
+### Changed
+
+- `reqwest` is now optional, behind a new `daemon-bridge` feature that is on by default and compiles `daemon_bridge` and `single_flight`. A consumer that needs only the JSON-RPC wire types sets `default-features = false` and links no HTTP client. Default-featured consumers see no change (#13964)
+- A consumer with `default-features = false` no longer gets the daemon bridge, which 0.2.5 compiled for it. The missing paths are the `trusty_mcp::daemon_bridge` and `trusty_mcp::single_flight` modules and the root re-exports `trusty_mcp::ensure_daemon_up`, `trusty_mcp::DaemonBridgeConfig`, `trusty_mcp::ensure_daemon_up_single_flight` and `trusty_mcp::StartLock`. Add `features = ["daemon-bridge"]` to keep them. The `daemon-bridge-json-rpc` feature does not turn them on. This is a known deviation from Cargo's SemVer guidance, which advises against moving existing public items behind a feature in a compatible release (#13964)
 
 ## [0.2.5] — 2026-12-06
 
