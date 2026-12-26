@@ -100,7 +100,7 @@ impl Fixture {
                 "-c",
                 "user.name=toy",
                 "-c",
-                "user.email=toy@example.invalid",
+                "user.email=toy@example.com",
             ])
             .args([
                 "-c",
