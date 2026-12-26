@@ -17,6 +17,11 @@ Docs: the [tool page](../../docs/trusty-markdown/README.md) and the
 | JSON | UTF-8 text, passed through unchanged (a UTF-8 BOM is dropped) |
 | Markdown, plain text | Passed through |
 
+An HTML page converts to its body only: title, meta, canonical and base tags
+add nothing to the output, and a page with no body text fails with
+`no_text_extracted`. Code blocks keep every line, and `<br>` is a Markdown
+hard line break (two spaces).
+
 The format comes from `--format`, else the file extension, else (for stdin
 or a file with no extension) the bytes: `%PDF-`, an Office ZIP (`word/`,
 `ppt/`, `xl/` parts), HTML, or JSON; anything else is text. CSV is never
@@ -48,8 +53,10 @@ whose worker converts XLSX (the `xberg14` build) sends it to the worker.
 This crate never links Xberg. Worker formats go to the separate
 `trusty-summarizer-convert` process through `trusty_summarizer::WorkerConverter`
 (its process pool, time limit and output-size limit), so a parser crash or
-hang fails one document. The worker is found the way the summarizer finds it:
-`--worker`, then `$TRUSTY_SUMMARIZER_CONVERT`, then beside the executable,
+hang fails one document. A worker that holds more than 64 MB after a
+document is replaced before the next one, so a long `trusty-markdown mcp`
+session does not grow with every document (#14377). The worker is found the
+way the summarizer finds it: `--worker`, then `$TRUSTY_SUMMARIZER_CONVERT`, then beside the executable,
 then `PATH`. A missing worker fails worker formats with `worker_missing`,
 and the message names the install command,
 `cargo install --locked trusty-summarizer-convert`; CSV, JSON and text

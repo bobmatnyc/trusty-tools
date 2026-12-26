@@ -16,6 +16,8 @@
 //! - [`closest_titles`], [`named_title`] and [`editor_link`].
 //! - [`requested_title`] and [`title_match`]: an explicit by-title request
 //!   and the document with exactly that title (#12832 item 11).
+//! - [`same_title`]: every document an equal title leaves open, and
+//!   [`opens_title`]: a request to open the document of a title (#14319).
 //!
 //! It reads only; it never writes, spawns, connects or walks a folder.
 //! Test: `super::tests::writing_unit_tests`.
@@ -434,7 +436,7 @@ pub fn requested_title(question: &str) -> Option<String> {
     (!title.is_empty()).then(|| title.to_string())
 }
 
-/// The document with a title equal to `title` once both are [`normalize`]d,
+/// The first document with a title equal to `title` once both are [`normalize`]d,
 /// and that title; a one-word title counts (#12832 item 11, Architect
 /// ruling: only on the explicit by-title form, which is this caller).
 /// Test: `super::tests::writing_tests::a_one_word_title_is_looked_up_only_on_the_by_title_form`.
@@ -443,6 +445,114 @@ pub fn title_match<'a>(title: &str, docs: &'a [Document]) -> Option<(&'a Documen
     docs.iter()
         .flat_map(|d| d.titles.iter().map(move |t| (d, t.as_str())))
         .find(|(_, t)| !want.is_empty() && normalize(t) == want)
+}
+
+/// The documents of `docs` titled `title` (compared [`normalize`]d), one per
+/// source file, less those `question` rules out.
+///
+/// Why: #14319 — the first of several equal titles was taken silently.
+/// What: when `question` holds the source path, OKG path or file name of
+/// some of them, only those with the longest such path stay, so a path from
+/// the list settles the tie and a file name two folders share does not.
+/// Test: `super::tests::writing_unit_tests::equal_titles_stay_open_until_a_path_picks_one`.
+pub fn same_title<'a>(title: &str, question: &str, docs: &'a [Document]) -> Vec<&'a Document> {
+    let want = normalize(title);
+    let mut out: Vec<&Document> = Vec::new();
+    for doc in docs {
+        if doc.titles.iter().any(|t| normalize(t) == want)
+            && !out.iter().any(|d| d.source == doc.source)
+        {
+            out.push(doc);
+        }
+    }
+    let held = |doc: &Document| {
+        let file = doc.source.file_name().unwrap_or_default();
+        [
+            doc.source.display().to_string(),
+            doc.rel.clone(),
+            file.to_string_lossy().into_owned(),
+        ]
+        .iter()
+        .filter(|path| question.contains(path.as_str()))
+        .map(String::len)
+        .max()
+        .unwrap_or(0)
+    };
+    let best = out.iter().map(|d| held(d)).max().unwrap_or(0);
+    out.retain(|d| held(d) == best);
+    out
+}
+
+/// #14319: what may stand before the verb that opens a request.
+static LEAD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^\s*(?:please,?\s+)?(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?)?")
+        .expect("static regex")
+});
+
+/// `question` from its first word after `please` and `can|could|would|will
+/// you` on (#14319).
+/// Test: `super::tests::writing_unit_tests::only_an_opening_verb_builds_a_title`.
+pub fn request_of(question: &str) -> &str {
+    &question[LEAD.find(question).map_or(0, |lead| lead.end())..]
+}
+
+/// #14319: the end of a sentence; the dot in `v1.2` or `a.md` is none.
+static SENTENCE_END: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[.!?;](?:\s|$)|\n").expect("static regex"));
+
+/// `text` up to the end of its first sentence (#14319).
+/// Test: `super::tests::writing_unit_tests::only_an_opening_verb_builds_a_title`.
+pub fn sentence_of(text: &str) -> &str {
+    &text[..SENTENCE_END
+        .find(text)
+        .map_or(text.len(), |end| end.start())]
+}
+
+/// #14319: a verb that asks to see a document, as the first word of
+/// [`request_of`].
+static OPENS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(?:open|show|read|find|locate|display|(?:pull|bring|look)\s+up)\s")
+        .expect("static regex")
+});
+
+/// #14319: the nouns [`TITLED`] takes for a document.
+const NOUNS: &[&str] = &["draft", "document", "doc", "manuscript", "article", "file"];
+
+/// Whether `question` asks to open the document titled `title`.
+///
+/// Why: #14319 — a title in another request ("Schedule a call about Weekly
+/// Review") must not stop it, so only a phrasing that cannot mean anything
+/// else counts.
+/// What: an [`OPENS`] verb that opens the request, then, in its sentence,
+/// only `me`, a determiner, [`OWN_SAVED`] words, [`NOUNS`] or
+/// `titled|called|named`, then the title; and a noun stands before the title
+/// or right after it, or nothing follows it.
+/// Test: `super::tests::writing_unit_tests::only_a_plain_request_opens_a_title`.
+pub fn opens_title(question: &str, title: &str) -> bool {
+    let title = normalize(title);
+    let request = request_of(question);
+    OPENS.find(request).is_some_and(|verb| {
+        let rest = normalize(sentence_of(&request[verb.end()..]));
+        let mut rest = rest.as_str();
+        let mut noun = false;
+        loop {
+            if let Some(after) = rest.strip_prefix(title.as_str())
+                && (after.is_empty() || after.starts_with(' '))
+            {
+                let next = after.split_whitespace().next();
+                return noun || next.is_none_or(|word| NOUNS.contains(&word));
+            }
+            let Some((word, tail)) = rest.split_once(' ') else {
+                return false;
+            };
+            let filler = ["me", "the", "my", "our", "titled", "called", "named"];
+            noun |= NOUNS.contains(&word);
+            if !NOUNS.contains(&word) && !OWN_SAVED.contains(&word) && !filler.contains(&word) {
+                return false;
+            }
+            rest = tail;
+        }
+    })
 }
 
 /// The editor link that opens `file`: [`EDITOR_ROUTE`] and the path,

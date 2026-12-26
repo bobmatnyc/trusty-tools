@@ -67,6 +67,10 @@ The owner and repository come from the `origin` git remote, which must be a
 the project vault first, then the owner vault. If the scope cannot be
 determined, the call fails. It never guesses.
 
+A project directory must belong to an ordinary git checkout: a clone, a linked
+worktree or a submodule, or a directory inside one. Its root is the nearest
+directory with a `.git` entry.
+
 A checkout with no `origin` remote names its identity in its own
 `.git/config`: `git config --local trusty.secrets.repo <owner>/<repo>`. Only
 the local value counts, never a global or system one, and an `origin`

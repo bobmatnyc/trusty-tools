@@ -173,6 +173,36 @@ fn harness_root_maps_a_base_clone_back_to_the_project() {
 }
 
 #[test]
+fn harness_root_of_an_old_base_clone_without_a_project_checkout_is_the_project() {
+    // The first form of that layout had no `.git` in the project itself.
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let source = tmp.path().join("source");
+    init_repo(&source);
+    let project = tmp.path().join("proj");
+    std::fs::create_dir_all(&project).unwrap();
+    let base = project.join(".base");
+    git(
+        &source,
+        &["clone", "--bare", "-q", ".", base.to_str().unwrap()],
+    );
+    let wt = base.join(".worktrees").join("s1");
+    git(
+        &base,
+        &[
+            "--git-dir=.",
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feat",
+            wt.to_str().unwrap(),
+        ],
+    );
+    let resolved = harness_root_for(&wt).expect("the worktree resolves");
+    assert_eq!(canon(&resolved), canon(&project));
+}
+
+#[test]
 fn harness_root_for_a_non_bare_repo_named_base_is_itself() {
     // #4841 review (HIGH): the `.base` rewrite is about trusty-mpm's own BARE
     // provisioning clone. An ORDINARY repository that merely happens to be

@@ -13,6 +13,7 @@
 //! it into a `no_text_extracted` record. #13950: a request with
 //! `output: markdown` gets Xberg's Markdown renderer instead, answered with
 //! status `markdown` and no `[table ...]` blocks (Markdown renders tables).
+//! #14355: HTML to Markdown is the one exception, see `html_markdown`.
 //! Test: `workers/summarizer-convert/tests/worker.rs`
 
 mod tables;
@@ -23,7 +24,8 @@ use std::process::ExitCode;
 use trusty_summarizer::worker::proto::{Hello, OutputKind, Request, Response, WORKER_BIN};
 use trusty_summarizer::worker::watch::exit_when_host_is_gone;
 use xberg::core::config::{ExtractInput, ExtractionConfig, OutputFormat};
-use xberg::{ImageExtractionConfig, XbergError};
+use xberg::extraction::convert_html_to_markdown;
+use xberg::{ConversionOptions, ImageExtractionConfig, XbergError};
 
 /// Format name to MIME type, for the formats this worker converts.
 const FORMATS: &[(&str, &str)] = &[
@@ -75,6 +77,30 @@ fn error_kind(e: &XbergError) -> &'static str {
     }
 }
 
+/// Why (#14355): `xberg::extract` changes a page's content after converting it.
+/// Its last step reads any line above a line of only `-` or `=` as a heading,
+/// in a code block too, and head metadata comes back as broken front matter.
+/// What: calls the converter `xberg::extract` itself calls, with metadata off
+/// and without that last step. The converter already writes `#` headings,
+/// trims line ends and puts blank lines around headings. Bytes that are not
+/// UTF-8 become U+FFFD, as in `xberg::extract`.
+/// Test: `html_metadata_stays_out_of_markdown`,
+/// `html_with_only_a_title_is_no_text_extracted`,
+/// `html_code_keeps_every_line`, `html_structure_converts_to_exact_markdown`
+fn html_markdown(bytes: &[u8]) -> Result<String, XbergError> {
+    let mut options = ConversionOptions {
+        extract_metadata: false,
+        ..ConversionOptions::default()
+    };
+    // Xberg's own default: drop navigation and other page chrome.
+    options.preprocessing.enabled = true;
+    convert_html_to_markdown(
+        &String::from_utf8_lossy(bytes),
+        Some(options),
+        Some(OutputFormat::Markdown),
+    )
+}
+
 fn convert(
     rt: &tokio::runtime::Runtime,
     cfg: &ExtractionConfig,
@@ -93,8 +119,15 @@ fn convert(
             format!("the worker does not convert `{}`", req.format),
         );
     };
-    let input = ExtractInput::from_bytes(bytes, *mime, Some(format!("input.{ext}")));
     let markdown = req.output == OutputKind::Markdown;
+    // #14355: not through `xberg::extract`, which rewrites the converted text.
+    if markdown && *mime == "text/html" {
+        return match html_markdown(&bytes) {
+            Ok(text) => Response::Markdown { id, text },
+            Err(e) => fail(error_kind(&e), e.to_string()),
+        };
+    }
+    let input = ExtractInput::from_bytes(bytes, *mime, Some(format!("input.{ext}")));
     // Spec PR #2: a PDF's page markers place its tables; see `tables`.
     // #13950: Markdown renders tables itself, so it takes neither.
     let own_cfg;

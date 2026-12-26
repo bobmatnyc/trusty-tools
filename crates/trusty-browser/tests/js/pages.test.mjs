@@ -522,3 +522,32 @@ test("page_replace_text relays a refusal with its own fields only", async () => 
   t.byFunc = {pageReplaceText:() => null};
   assert.equal((await f.command("page_replace_text", {grant, ...RANGE})).error, "OutcomeUnknown");
 });
+
+// #14340: a value field (date, time, color, range) answers with the value it holds, or a cause token.
+test("page_type relays a value field reply and an InvalidValue cause, and refuses an unproven one", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  const t = f.tabs.get(7);
+  const reply = async result => {
+    t.byFunc = {pageKeys:result};
+    const req = {grant, tab:7, document:"doc-7", ref:"1.0", text:"2026-03-15"};
+    const {id, email:_, ...rest} = await f.command("page_type", req);
+    return plain(rest);
+  };
+  const unknown = reason => ({ok:false, error:"OutcomeUnknown", reason, site:"inject.value"});
+  assert.deepEqual(await reply({ok:true, native:true, value:"2026-03-15"}),
+    {ok:true, result:{document:"doc-7", value:"2026-03-15"}, tab:7});
+  // A secret field never echoes its value, even when the page sent one.
+  assert.deepEqual(await reply({ok:true, native:true, secret:true, value:"2026-03-15"}),
+    {ok:true, result:{document:"doc-7", value:null}, tab:7});
+  assert.deepEqual(await reply({error:"InvalidValue", cause:"below_min", value:"stray"}),
+    {ok:false, error:"InvalidValue", tab:7, cause:"below_min"});
+  for (const cause of ["too_late", "Below_min", undefined, 3]) {
+    assert.deepEqual(await reply({error:"InvalidValue", cause}), unknown("cause_unknown"), String(cause));
+  }
+  assert.deepEqual(await reply({ok:true, native:true}), unknown("value_unreported"));
+  assert.deepEqual(await reply({ok:true, native:true, value:5}), unknown("value_unreported"));
+  assert.deepEqual(await reply({error:"ValueUnconfirmed"}), unknown("value_unconfirmed"));
+  // The text path never forwards a value.
+  assert.deepEqual(await reply({ok:true, value:"stray"}), {ok:true, result:{document:"doc-7"}, tab:7});
+});

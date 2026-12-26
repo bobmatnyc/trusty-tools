@@ -45,7 +45,7 @@
 //! fully intact worktrees. Callers decide what a `None` means in their own
 //! direction of safety — [`enumerate_registered_worktrees_in`] treats it as "no
 //! candidates from this anchor" (nothing is proposed for deletion), while
-//! `git_worktree_list_agrees` keeps its long-standing best-effort `true`.
+//! `git_worktree_list_agrees` answers `false`, which keeps the tree.
 //!
 //! Test: `worktree_registry_tests`.
 
@@ -55,18 +55,6 @@ use std::path::{Path, PathBuf};
 use super::git_ceiling::bounded_git_output;
 use super::worktree_safety::git_command;
 use super::worktree_scope::WorktreeScope;
-
-/// The bare-clone checkout trusty-mpm provisions alongside a managed project.
-///
-/// Why: a managed project has at most TWO git checkouts that can own a worktree
-/// registry — the project checkout itself and the `.base` clone
-/// `inproject::create_session_worktree` creates. Naming the segment
-/// once keeps [`enumerate_registered_worktrees_in`] from repeating the literal.
-/// This is NOT a worktree-location guess: it names a CHECKOUT to interrogate,
-/// and git then reports where that checkout's worktrees actually live.
-/// What: `".base"`.
-/// Test: `enumerate_finds_worktree_registered_to_base_clone`.
-pub(crate) const BASE_CLONE_DIRNAME: &str = ".base";
 
 /// One worktree exactly as `git worktree list --porcelain` reports it (#4207).
 ///
@@ -413,6 +401,47 @@ fn probe_registry_root(anchor: &Path) -> std::io::Result<Option<PathBuf>> {
     }
 }
 
+/// Does `dir` have the shape of a git directory while holding no `.git` entry?
+///
+/// Why: tm's git calls refuse to work in such a directory unless the call names
+/// it, and that refusal looks like "no repository". Callers use the shape to
+/// name a repository they mean, or to not read the refusal as an absence.
+/// What: a file-system check only: `HEAD` together with `objects/` and `refs/`,
+/// or with the `commondir` file of a git directory that shares them.
+/// Test: `a_leftover_below_a_bare_clone_is_kept`,
+/// `a_worktree_of_a_bare_clone_and_its_branch_are_removed`.
+pub(crate) fn is_bare_shaped(dir: &Path) -> bool {
+    let present = |name: &str| dir.join(name).symlink_metadata().is_ok();
+    !present(".git")
+        && present("HEAD")
+        && (present("commondir") || (present("objects") && present("refs")))
+}
+
+/// [`git_command`] in a root that [`registry_root_for`] answered.
+///
+/// Why: that root is the shared git directory itself when it is not called
+/// `.git`, and git works there only when the call names it.
+/// What: `--git-dir=.` ahead of `args` for such a root, because git resolves it
+/// after `-C`; the plain command for a checkout. `root` must come from
+/// [`registry_root_for`]: git named it through a worktree's own `.git` entry.
+/// Test: `a_worktree_of_a_bare_clone_and_its_branch_are_removed`.
+pub(crate) fn registry_command(root: &Path, args: &[&str]) -> std::process::Command {
+    if !is_bare_shaped(root) {
+        return git_command(root, args);
+    }
+    let mut cmd = git_command(root, &["--git-dir=."]);
+    cmd.args(args);
+    cmd
+}
+
+/// The output of [`registry_command`], under [`git_stdout`]'s contract.
+///
+/// [`git_stdout`]: super::worktree_safety::git_stdout
+/// Test: `a_worktree_of_a_bare_clone_and_its_branch_are_removed`.
+pub(crate) fn registry_stdout(root: &Path, args: &[&str]) -> Result<String, String> {
+    super::worktree_safety::command_stdout(registry_command(root, args), args)
+}
+
 /// Every worktree git registers for the repository that owns `anchor` (#4207).
 ///
 /// Why: `git worktree list` is the registry. Asking it directly is what makes
@@ -467,17 +496,16 @@ fn worktree_list_output(anchor: &Path) -> std::io::Result<std::process::Output> 
 /// #3971 follow-up were all "we missed a location" fixes). Asking git removes
 /// the category: a worktree is discovered because it is REGISTERED, wherever
 /// it sits.
-/// What: for each `<repos_root>/<owner>/<repo>/`, interrogates the two
-/// checkouts trusty-mpm actually provisions — `<repo>` and
-/// `<repo>/.base` — but only after confirming (via [`registry_root_for`]) that
+/// What: for each `<repos_root>/<owner>/<repo>/`, interrogates the checkout
+/// trusty-mpm provisions, `<repo>`, but only after confirming (via
+/// [`registry_root_for`]) that
 /// the anchor IS that repository's root. That confirmation is load-bearing:
 /// without it, `git -C <non-repo>` walks UP the filesystem and would report an
 /// unrelated enclosing repository's worktrees. Records that are bare, main,
 /// already prunable, or git-`locked` are dropped, as is any worktree failing
 /// the [`scan_from_anchor`] containment rule. Results are canonicalized (so
 /// they compare cleanly against the canonicalized active-session set) and
-/// returned sorted and de-duplicated, since both anchors may report the same
-/// worktree.
+/// returned sorted and de-duplicated.
 ///
 /// # Containment is a POSITIVE assertion, not a denylist (#4224 review, HIGH)
 ///
@@ -497,8 +525,8 @@ fn worktree_list_output(anchor: &Path) -> std::io::Result<std::process::Output> 
 /// project directory whose registry named it. That is an assertion the path IS
 /// inside a tree trusty-mpm provisions and manages, which is an invariant of
 /// the WRITE side: `provisioner::workspace` only ever creates worktrees beneath
-/// `<repos_root>/<owner>/<repo>/` (in the checkout, in its `.base` clone, or in
-/// an agent runtime's directory inside either). It is deliberately NOT a list
+/// `<repos_root>/<owner>/<repo>/` (in the checkout, or in an agent runtime's
+/// directory inside it). It is deliberately NOT a list
 /// of blessed path shapes — any depth and any directory name inside the project
 /// qualifies, so the "we forgot a location" bug class this PR deletes (#3649,
 /// #3971) stays deleted. And it is not a denylist of known operator paths: an
@@ -544,7 +572,7 @@ fn worktree_list_output(anchor: &Path) -> std::io::Result<std::process::Output> 
 /// i.e. actually reclaimable — candidates unchanged at 3. The narrowing costs
 /// no reclaim capability; it only removes reach the sweep never needed.
 /// Test: `enumerate_finds_worktree_at_an_unwalked_location`,
-/// `enumerate_finds_worktree_registered_to_base_clone`,
+/// `enumerate_ignores_a_worktree_registered_to_the_old_clone`,
 /// `enumerate_ignores_plain_directory_that_is_not_a_worktree`,
 /// `enumerate_excludes_the_main_checkout`,
 /// `enumerate_excludes_worktrees_outside_the_repos_root`,
@@ -705,7 +733,7 @@ pub(crate) struct ScannedWorktree {
     pub admission: Admission,
 }
 
-/// Every worktree BOTH managed anchors register under `repos_root`, admitted
+/// Every worktree the managed checkouts register under `repos_root`, admitted
 /// or not (#4288).
 ///
 /// Why: this is [`enumerate_registered_worktrees_in`] with the `continue`
@@ -713,9 +741,10 @@ pub(crate) struct ScannedWorktree {
 /// instead of inheriting enumeration's blind spot. Sharing one traversal is
 /// the point — a second, parallel enumerator is exactly the drift that let the
 /// pre-#4207 five-shape walk disagree with itself.
-/// What: for each `<repos_root>/<owner>/<repo>/`, interrogates `<repo>` and
-/// `<repo>/.base` (each only after [`registry_root_for`] confirms the anchor
-/// IS that repository's root), and returns one [`ScannedWorktree`] per
+/// What: for each `<repos_root>/<owner>/<repo>/`, interrogates `<repo>`
+/// (only after [`registry_root_for`] confirms the anchor IS that repository's
+/// root; the old `<repo>/.base` clone is not read), and returns one
+/// [`ScannedWorktree`] per
 /// porcelain record, deduplicated on (path, registry root) and sorted.
 /// Test: `scan_reports_the_excluded_set_with_reasons`,
 /// `scan_reports_both_registries_for_the_same_path_prefix`.
@@ -833,10 +862,8 @@ fn scan_registry_until(
             let Ok(canonical_project) = std::fs::canonicalize(&repo_path) else {
                 continue;
             };
-            for anchor in [repo_path.clone(), repo_path.join(BASE_CLONE_DIRNAME)] {
-                complete &=
-                    scan_from_anchor(&anchor, &canonical_root, &canonical_project, &mut found);
-            }
+            complete &=
+                scan_from_anchor(&repo_path, &canonical_root, &canonical_project, &mut found);
         }
     }
     complete &= scan_adopted_checkouts(adopted, &canonical_root, &mut found, stop)?;
@@ -875,8 +902,8 @@ pub(crate) fn scan_registered_worktrees_in(
 /// adopted anchor can only ADD rows for paths nothing else produced.
 /// What: skips an anchor that lies inside `canonical_root` (the walk already
 /// covers it) and any path already present in `found`; otherwise interrogates
-/// the checkout and its `.base` clone exactly as the walk does, with the
-/// checkout itself as BOTH the containment root and the bounding project.
+/// the checkout exactly as the walk does, with the checkout itself as BOTH the
+/// containment root and the bounding project.
 /// Test: `scan_admits_a_worktree_under_an_adopted_checkout`,
 /// `scan_ignores_an_adopted_checkout_inside_the_repos_root`,
 /// `scan_does_not_duplicate_a_repeated_adopted_checkout`.
@@ -902,17 +929,12 @@ fn scan_adopted_checkouts(
         }
         let already: BTreeSet<PathBuf> = found.iter().map(|(p, _, _)| p.clone()).collect();
         let mut fresh: BTreeSet<(PathBuf, PathBuf, ScannedKey)> = BTreeSet::new();
-        for anchor in [
-            canonical_checkout.clone(),
-            canonical_checkout.join(BASE_CLONE_DIRNAME),
-        ] {
-            complete &= scan_from_anchor(
-                &anchor,
-                &canonical_checkout,
-                &canonical_checkout,
-                &mut fresh,
-            );
-        }
+        complete &= scan_from_anchor(
+            &canonical_checkout,
+            &canonical_checkout,
+            &canonical_checkout,
+            &mut fresh,
+        );
         // Guard 2: never restate a path some earlier anchor already attributed.
         for row in fresh {
             if !already.contains(&row.0) {
@@ -941,7 +963,7 @@ struct ScannedKey {
 
 /// Record every worktree registered at `anchor`, with its admission verdict.
 ///
-/// Why: extracted so [`scan_registered_worktrees`]' two anchors share one rule
+/// Why: extracted so [`scan_registered_worktrees`]' walk and adopted anchors share one rule
 /// rather than duplicating the root-confirmation, filtering, and containment
 /// logic — the duplication that let the old walk's five shapes drift apart
 /// from each other.
@@ -1091,6 +1113,10 @@ fn admission_for(
         Admission::Admitted
     }
 }
+
+#[cfg(test)]
+#[path = "worktree_named_root_tests.rs"]
+mod worktree_named_root_tests;
 
 #[cfg(test)]
 #[path = "worktree_registry_tests.rs"]

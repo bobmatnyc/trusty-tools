@@ -150,6 +150,19 @@ class SessionParity(unittest.TestCase):
         self.assertEqual(scripted_run(self.native), expected)
         self.assertEqual(scripted_run(self.prototype), expected)
 
+    def test_speech_comparison_matches(self):
+        native, prototype = self.native.gateway.marin_speech, self.prototype.gateway.marin_speech
+        for name in ("UNITS", "TENS", "ORDINALS", "MONEY", "OUTSIDE", "AMOUNT", "PLAIN", "ORDINAL", "CLOCK"):
+            with self.subTest(name=name):
+                self.assertEqual(getattr(native, name), getattr(prototype, name))
+        for name in ("spoken_words", "cardinals", "simple_pieces", "spoken_number", "with_unit",
+                     "simple_form", "same_speech", "render_passage"):
+            with self.subTest(function=name):
+                self.assertEqual(shape(getattr(native, name).__code__), shape(getattr(prototype, name).__code__))
+        self.assertEqual(native.number_phrases(), prototype.number_phrases())
+        self.assertTrue(prototype.same_speech("It costs $5.", "it costs five dollars"))
+        self.assertFalse(prototype.same_speech("It costs $5.", "it costs fifty dollars"))
+
 
 if __name__ == "__main__":
     unittest.main()

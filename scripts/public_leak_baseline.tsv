@@ -3,6 +3,10 @@
 # ARCH_ID rows for tests/fixtures/ledger_steps_dash/{gen.py,golden.json} and tests/ledger_dash_cycle.rs
 # (trusty-architect, #12301): the ar-T24 and ar-T99 ids are synthetic test task ids. The pinned
 # task regex needs the ar- prefix, and that prefixed path is the behaviour under test.
+# HOSTNAME rows raised for 2.0.2 in trusty-common changelog.d, src/credentials/dotenv.rs
+# and trusty-mpm src/core/old_layout.rs: each new hit is the file name `.env.local` in prose, not a host.
+# EMAIL rows raised for 2.0.2 in trusty-mpm pm_guard_bash/tmux_kill_server_tests.rs and
+# pm_guard_min/rules_tests.rs: each new hit is the git@github.com SSH remote form, not an address.
 .claude/skills/cargo-publish/SKILL.md	RULING_DATED	3
 .github/workflows/capabilities-drift.yml	RULING_DATED	1
 .github/workflows/ci.yml	ARCH_ID	2
@@ -265,6 +269,7 @@ crates/trusty-common/CHANGELOG.md	OPERATOR_PATH	1
 crates/trusty-common/CHANGELOG.md	RULING_DATED	3
 crates/trusty-common/Cargo.toml	HOSTNAME	5
 crates/trusty-common/Cargo.toml	RULING_DATED	1
+crates/trusty-common/changelog.d/14108-0-71-5-changed.md	HOSTNAME	1
 crates/trusty-common/contracts.json	BRIEF_PATH	1
 crates/trusty-common/src/bin_resolve.rs	OPERATOR_PATH	7
 crates/trusty-common/src/catchup/git.rs	EMAIL	1
@@ -288,7 +293,7 @@ crates/trusty-common/src/credentials/authority.rs	HOSTNAME	1
 crates/trusty-common/src/credentials/bounded_store.rs	HOSTNAME	7
 crates/trusty-common/src/credentials/bounded_store/tests.rs	HOSTNAME	2
 crates/trusty-common/src/credentials/dotenv.rs	EMAIL	4
-crates/trusty-common/src/credentials/dotenv.rs	HOSTNAME	56
+crates/trusty-common/src/credentials/dotenv.rs	HOSTNAME	58
 crates/trusty-common/src/credentials/mod.rs	HOSTNAME	3
 crates/trusty-common/src/credentials/redact.rs	HOSTNAME	4
 crates/trusty-common/src/credentials/resolver.rs	HOSTNAME	9
@@ -607,7 +612,7 @@ crates/trusty-mpm/src/bin/tm/commands/pm_guard_bash/tests.rs	EVO_HOST	2
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_bash/tests.rs	OPERATOR_PATH	3
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_bash/tmux_exact_target.rs	RULING_DATED	3
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_bash/tmux_exact_target_tests.rs	RULING_DATED	4
-crates/trusty-mpm/src/bin/tm/commands/pm_guard_bash/tmux_kill_server_tests.rs	EMAIL	1
+crates/trusty-mpm/src/bin/tm/commands/pm_guard_bash/tmux_kill_server_tests.rs	EMAIL	2
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_bash/worktree_remove.rs	RULING_DATED	3
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_bash/worktree_remove_ancestry_tests.rs	EMAIL	1
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_bash/worktree_remove_rechecks.rs	RULING_DATED	1
@@ -619,7 +624,7 @@ crates/trusty-mpm/src/bin/tm/commands/pm_guard_kuzu_store_tests.rs	OPERATOR_PATH
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_kuzu_store_tests.rs	RULING_DATED	2
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_min/facts_tests.rs	OPERATOR_PATH	2
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_min/replay_tests.rs	EMAIL	1
-crates/trusty-mpm/src/bin/tm/commands/pm_guard_min/rules_tests.rs	EMAIL	4
+crates/trusty-mpm/src/bin/tm/commands/pm_guard_min/rules_tests.rs	EMAIL	5
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_min/shadow_tests.rs	EMAIL	2
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_secret_brackets_tests.rs	HOSTNAME	1
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_secret_fp_10548_tests.rs	HOSTNAME	2
@@ -756,6 +761,7 @@ crates/trusty-mpm/src/core/mcp_session_env_tests.rs	EMAIL	3
 crates/trusty-mpm/src/core/mcp_test/tests.rs	EVO_HOST	1
 crates/trusty-mpm/src/core/memory_import/tests.rs	EVO_HOST	1
 crates/trusty-mpm/src/core/model_inject.rs	OPERATOR_PATH	3
+crates/trusty-mpm/src/core/old_layout.rs	HOSTNAME	1
 crates/trusty-mpm/src/core/output_style.rs	RULING_DATED	1
 crates/trusty-mpm/src/core/output_style_floor.rs	RULING_DATED	1
 crates/trusty-mpm/src/core/output_style_floor_tests.rs	RULING_DATED	1
