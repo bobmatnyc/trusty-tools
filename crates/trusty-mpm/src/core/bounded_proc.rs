@@ -243,7 +243,7 @@ pub fn run_bounded(cmd: Command, budget: Duration) -> Result<BoundedOutput, Boun
 /// `run_bounded_reports_a_pipe_held_open_after_exit`,
 /// `run_bounded_kills_the_pipe_holder_it_reports_held_open`.
 pub fn run_bounded_with_input(
-    mut cmd: Command,
+    cmd: Command,
     input: Option<Vec<u8>>,
     budget: Duration,
 ) -> Result<BoundedOutput, BoundedError> {
@@ -252,6 +252,21 @@ pub fn run_bounded_with_input(
     let Some(budget) = clamp_to_deadline(budget) else {
         return Err(BoundedError::TimedOut);
     };
+    run_clamped(cmd, input, budget)
+}
+
+/// [`run_bounded_with_input`] for a caller that already applied
+/// [`clamp_to_deadline`] to `budget` (#14380).
+///
+/// Why: here `TimedOut` always means a child was started and killed. A second
+/// clamp could refuse the call after the caller's own clamp let it through, and
+/// the caller could not tell that refusal from a kill.
+/// Test: `a_started_call_that_exceeds_its_limit_logs_exactly_one_warn`.
+pub(crate) fn run_clamped(
+    mut cmd: Command,
+    input: Option<Vec<u8>>,
+    budget: Duration,
+) -> Result<BoundedOutput, BoundedError> {
     // #6867: BEFORE the spawn — a group cannot be joined retroactively.
     isolate_process_group(&mut cmd);
     // #10083: a socket tm is mid-creating must not reach the probe child.

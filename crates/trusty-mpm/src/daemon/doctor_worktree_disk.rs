@@ -10,7 +10,7 @@
 //! disposable.
 //!
 //! What: one `worktree_disk` check driven by
-//! [`crate::session_manager::worktree_reclaim_sweep::survey_with_index`], which
+//! [`crate::session_manager::worktree_reclaim_sweep::survey_scanned`], which
 //! is read-only — this probe opens no destructive path and never removes
 //! anything.
 //!
@@ -30,11 +30,15 @@
 //! `an_unobservable_tmux_still_hides_the_same_worktree`.
 
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::core::doctor::{CheckStatus, DoctorCheck};
+use crate::session_manager::prune_progress::PruneCancel;
 use crate::session_manager::worktree_ownership::AgentDelegationState;
 use crate::session_manager::worktree_reclaim::{LiveClaims, PrIndex, ReclaimSurvey};
-use crate::session_manager::worktree_reclaim_sweep::{SurveyBudget, survey_with_index};
+use crate::session_manager::worktree_reclaim_sweep::{SurveyBudget, survey_scanned};
+use crate::session_manager::worktree_registry::scan_registry;
 
 /// Wall-clock budget for the survey this probe runs.
 ///
@@ -72,11 +76,18 @@ const SURVEY_TIMEOUT_GRACE: std::time::Duration = std::time::Duration::from_secs
 // the same code.
 use crate::disk::human_bytes;
 
+/// How the row opens when the time limit stopped the registry scan (#14380).
+const SCAN_INCOMPLETE: &str =
+    "scan incomplete — the time limit passed before every project's worktrees were listed";
+
 /// The pure verdict for [`check_worktree_disk`], separated for hermetic tests.
 ///
 /// Why: the branch logic is the part worth pinning, and pinning it must not
 /// require a real repos root, a real `gh`, or a terabyte of fixtures.
 /// What:
+/// - the time limit stopped the registry SCAN → `Unknown`, "scan incomplete",
+///   ahead of every other verdict: unlisted worktrees are in no figure below, so
+///   none of them is a total and an empty list is not an empty workspace (#14380);
 /// - no worktrees at all → `Ok`;
 /// - every worktree's pull-request state indeterminate → `Unknown`, because a
 ///   survey that resolved nothing has not established the workspace is healthy;
@@ -104,10 +115,19 @@ use crate::disk::human_bytes;
 /// `worktree_disk_check_is_unknown_when_no_pr_state_resolved`,
 /// `worktree_disk_check_is_unknown_when_the_walk_is_incomplete`,
 /// `worktree_disk_check_never_prints_a_partial_sum_as_a_total`,
+/// `worktree_disk_check_never_reports_an_incomplete_scan_as_a_total`,
 /// `worktree_disk_check_is_ok_when_nothing_is_reclaimable`.
 fn build_worktree_disk_check(survey: &ReclaimSurvey) -> DoctorCheck {
     let total = survey.candidates.len();
     if total == 0 {
+        if survey.scan_incomplete {
+            // #14380: nothing was listed because nothing was read in time.
+            return DoctorCheck::new(
+                "worktree_disk",
+                CheckStatus::Unknown,
+                format!("{SCAN_INCOMPLETE}, and none was listed; total disk use UNKNOWN (#14380)"),
+            );
+        }
         return DoctorCheck::new(
             "worktree_disk",
             CheckStatus::Ok,
@@ -134,6 +154,16 @@ fn build_worktree_disk_check(survey: &ReclaimSurvey) -> DoctorCheck {
                 survey.unmeasured,
                 SURVEY_TIMEOUT.as_secs()
             ),
+        )
+    } else if survey.scan_incomplete {
+        // #14380: everything listed was measured, but the list itself is short.
+        (
+            format!(
+                "total disk use UNKNOWN — at least {} measured across the {total} \
+                 worktree(s) listed",
+                human_bytes(survey.total_bytes)
+            ),
+            String::new(),
         )
     } else {
         (
@@ -189,6 +219,30 @@ fn build_worktree_disk_check(survey: &ReclaimSurvey) -> DoctorCheck {
         ));
     }
     let window = clauses;
+    let reclaim = if survey.reclaimable > 0 {
+        format!(
+            "; {} across {} of {} worktree(s) measured sits on \
+             branches whose pull request already merged and holds no uncommitted or \
+             unpushed work — reclaim with `tm session prune-worktrees \
+             --merged-prs`",
+            human_bytes(survey.reclaimable_bytes),
+            survey.reclaimable_measured,
+            survey.reclaimable
+        )
+    } else {
+        String::new()
+    };
+    if survey.scan_incomplete {
+        // #14380: before every verdict below, all of which read the list as whole.
+        return DoctorCheck::new(
+            "worktree_disk",
+            CheckStatus::Unknown,
+            format!(
+                "{SCAN_INCOMPLETE}, so worktrees may be missing here; \
+                 {measured}{undercount}{reclaim}{window} (#14380)"
+            ),
+        );
+    }
     if survey.pr_state_unknown + survey.lookup_failed == total {
         return DoctorCheck::new(
             "worktree_disk",
@@ -205,15 +259,7 @@ fn build_worktree_disk_check(survey: &ReclaimSurvey) -> DoctorCheck {
         return DoctorCheck::new(
             "worktree_disk",
             CheckStatus::Warn,
-            format!(
-                "{measured}{undercount}; {} across {} of {} worktree(s) measured sits on \
-                 branches whose pull request already merged and holds no uncommitted or \
-                 unpushed work — reclaim with `tm session prune-worktrees \
-                 --merged-prs`{window} (#2919)",
-                human_bytes(survey.reclaimable_bytes),
-                survey.reclaimable_measured,
-                survey.reclaimable
-            ),
+            format!("{measured}{undercount}{reclaim}{window} (#2919)"),
         );
     }
     if survey.unmeasured > 0 {
@@ -242,8 +288,8 @@ fn build_worktree_disk_check(survey: &ReclaimSurvey) -> DoctorCheck {
 /// bytes, and never noticed a terabyte.
 /// What: [`check_worktree_disk_with_index`] against the real `gh`-backed
 /// pull-request index, mirroring
-/// [`crate::session_manager::worktree_reclaim_sweep::survey`] over
-/// `survey_with_index`. `active` is the claim set
+/// [`crate::session_manager::worktree_reclaim_sweep::survey_scanned`]'s index
+/// seam. `active` is the claim set
 /// [`crate::session_manager::SessionManager::workspace_claims`] produced, taken
 /// whole so its liveness travels with it (#7259).
 /// Test: `worktree_disk_check_is_ok_without_a_repos_root`.
@@ -270,7 +316,7 @@ pub(super) async fn check_worktree_disk(
 /// which a hermetic test has neither the network nor the repository for — and
 /// "is this worktree reclaimable?" is exactly the question a stale claim
 /// changes the answer to, so the claim wiring cannot be pinned without it. The
-/// same seam `survey_with_index` exists for, one layer up.
+/// same seam `survey_scanned` takes, one layer up.
 /// What: runs the read-only survey on a blocking thread (it shells out and
 /// walks the filesystem) under [`SURVEY_TIMEOUT`], then renders it with
 /// [`build_worktree_disk_check`]. A missing or absent `repos_root` is `Ok` —
@@ -278,7 +324,8 @@ pub(super) async fn check_worktree_disk(
 /// panicked or timed-out survey is `Unknown`, never `Ok`: a probe that learned
 /// nothing must not read healthy.
 /// Test: `a_dead_sessions_org_level_claim_no_longer_hides_orphaned_disk`,
-/// `an_unobservable_tmux_still_hides_the_same_worktree`.
+/// `an_unobservable_tmux_still_hides_the_same_worktree`,
+/// `worktree_14380_a_scan_stuck_past_the_ceiling_reports_scan_incomplete`.
 async fn check_worktree_disk_with_index<F>(
     repos_root: Option<&Path>,
     active: &LiveClaims,
@@ -335,6 +382,10 @@ where
     // #12689: every `git`/`gh` child the survey starts is killed by the time
     // the outer timeout fires, so no child holds the blocking task past it.
     let child_deadline = std::time::Instant::now() + outer;
+    // #14380: read by the outer-timeout arm, which gets no survey to ask. It
+    // fires at the instant the last git call is killed, so it often wins.
+    let scan_complete = Arc::new(AtomicBool::new(false));
+    let scan_done = Arc::clone(&scan_complete);
     let joined = tokio::time::timeout(
         outer,
         // #5661: a REPORT-only probe with no delegation registry to consult, so
@@ -350,15 +401,19 @@ where
             // reclaimable rather than everything.
             let keep_list = crate::core::trusty_tools_config::load_disk_keep_list();
             crate::core::bounded_proc::with_deadline(child_deadline, || {
-                survey_with_index(
-                    &root,
+                let scan = scan_registry(&root, &adopted);
+                scan_done.store(scan.complete, Ordering::Release);
+                survey_scanned(
+                    scan,
                     &active,
                     &index_for,
                     &|_| AgentDelegationState::Unknown,
                     budget,
                     false,
                     &keep_list,
-                    &adopted,
+                    // #7889: the landed-content probe fetches; never from here.
+                    None,
+                    &PruneCancel::never(),
                 )
             })
         }),
@@ -378,8 +433,13 @@ where
             "worktree_disk",
             CheckStatus::Unknown,
             format!(
-                "worktree disk survey exceeded its {}s ceiling ({}s classify + {}s \
+                "{}worktree disk survey exceeded its {}s ceiling ({}s classify + {}s \
                  measure + {}s subprocess grace) — disk state undetermined (#2919)",
+                if scan_complete.load(Ordering::Acquire) {
+                    String::new()
+                } else {
+                    format!("{SCAN_INCOMPLETE} (#14380); ")
+                },
                 (SURVEY_TIMEOUT + SURVEY_TIMEOUT + SURVEY_TIMEOUT_GRACE).as_secs(),
                 SURVEY_TIMEOUT.as_secs(),
                 SURVEY_TIMEOUT.as_secs(),

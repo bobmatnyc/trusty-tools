@@ -62,8 +62,7 @@ use super::worktree_reclaim_branch::{
     OnceProof, cleanup_reclaimed_branch, deletion_proof, own_pr_gate,
 };
 use super::worktree_registry::{
-    ScannedWorktree, list_registered_worktrees, scan_registered_worktrees,
-    scan_registered_worktrees_in,
+    RegistryScan, ScannedWorktree, list_registered_worktrees, scan_registered_worktrees_in,
 };
 use super::worktree_removal_integrity::identity_refusal;
 use super::worktree_safety::inspect_dirt;
@@ -139,7 +138,7 @@ impl SurveyBudget {
 ///
 /// Why: the read-only half of this feature, and the only half anything
 /// automatic runs. It opens no destructive path.
-/// What: enumerates via [`scan_registered_worktrees`] (git-authoritative,
+/// What: enumerates via [`scan_registered_worktrees_in`] (git-authoritative,
 /// ADR-0023), builds ONE [`PrIndex`] per registry root, and runs [`classify`].
 /// When `per_branch_fallback` is set, [`resolve_with_index`] adds the targeted
 /// per-branch lookup a truncated index cannot answer — without that, no
@@ -154,6 +153,9 @@ impl SurveyBudget {
 // #7357 adds `adopted` to an already-wide signature. Grouping the seven into a
 // struct would rewrite every one of this module's ~20 call sites for no change
 // in what any of them pass.
+// #14380: production reaches the engine through `survey_scanned`; this
+// scan-and-survey shape is what the tests drive.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn survey_with_index(
     repos_root: &Path,
@@ -197,6 +199,7 @@ pub(crate) fn survey_with_index(
 /// [`classify_with_landed_content`].
 /// Test: `worktree_7889_classify_admits_a_landed_tree_with_no_pull_request`,
 /// `survey_reports_a_merged_worktree_as_reclaimable`.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn survey_with_landed_content(
     repos_root: &Path,
@@ -210,7 +213,7 @@ pub(crate) fn survey_with_landed_content(
     landed_content: LandedContentProbe<'_>,
 ) -> ReclaimSurvey {
     survey_scanned(
-        scan_registered_worktrees(repos_root, adopted),
+        scan_registered_worktrees_in(repos_root, adopted, &WorktreeScope::all()),
         in_use,
         index_for,
         agent_state,
@@ -222,15 +225,16 @@ pub(crate) fn survey_with_landed_content(
     )
 }
 
-/// [`survey_with_landed_content`] over an already-scanned worktree list (#8782).
+/// The survey over an already-scanned worktree list (#8782).
 ///
 /// Why: the reclaim loop scans ONCE, bounded by its scope, and hands the same
 /// list to the landing-ref refresh and to this survey, so the two cannot see
-/// different sets.
+/// different sets. The doctor row scans first too, so it can say whether the
+/// scan finished when the survey never returns (#14380).
 /// Test: `a_project_scope_admits_only_that_projects_worktrees`.
 #[allow(clippy::too_many_arguments)]
-fn survey_scanned(
-    scanned: Vec<ScannedWorktree>,
+pub(crate) fn survey_scanned(
+    scan: RegistryScan,
     in_use: &LiveClaims,
     index_for: &dyn Fn(&Path) -> PrIndex,
     agent_state: AgentStateProbe<'_>,
@@ -243,8 +247,8 @@ fn survey_scanned(
 ) -> ReclaimSurvey {
     let mut indexes: BTreeMap<PathBuf, PrIndex> = BTreeMap::new();
     let mut candidates = Vec::new();
-    let total = scanned.len();
-    for (n, scanned) in scanned.into_iter().enumerate() {
+    let total = scan.rows.len();
+    for (n, scanned) in scan.rows.into_iter().enumerate() {
         let past_deadline = budget.classify.is_some_and(|d| Instant::now() >= d);
         if past_deadline || cancel.stop_requested() {
             // #2919: fail closed. A candidate we ran out of time to inspect is
@@ -331,7 +335,7 @@ fn survey_scanned(
     let measure_deadline = budget.measure.map(|d| Instant::now() + d);
     cancel.progress(|| format!("merged-PR pass: measuring {} worktree(s)", candidates.len()));
     measure_reclaimable_first(&mut candidates, measure_deadline, cancel);
-    ReclaimSurvey::from_candidates(candidates)
+    ReclaimSurvey::from_candidates(candidates, scan.complete)
 }
 
 /// Measure bytes, spending the budget on the RECLAIMABLE worktrees first
@@ -760,13 +764,13 @@ pub(crate) fn reclaim_scoped_with_cancel(
     // #7965's demotion rather than before it, so a pass demoted to `Report` by
     // an unanswerable claim probe mutates no refs either.
     // #8782: one scoped scan feeds both the refresh and the survey.
-    let scanned = scan_registered_worktrees_in(repos_root, adopted, scope);
+    let scan = scan_registered_worktrees_in(repos_root, adopted, scope);
     // #7619: a cancelled pass fetches nothing.
     if mode == ReclaimMode::Remove && !cancel.stop_requested() {
-        refresh_repositories(&scanned);
+        refresh_repositories(&scan.rows);
     }
     let survey = survey_scanned(
-        scanned,
+        scan,
         &initial,
         probes.index_for,
         probes.agent_state,

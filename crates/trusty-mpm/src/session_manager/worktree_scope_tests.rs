@@ -81,6 +81,7 @@ fn a_project_scope_admits_only_that_projects_worktrees() {
     let adopted = vec![b.repo.clone()];
     let paths = |scope: &WorktreeScope| -> Vec<PathBuf> {
         scan_registered_worktrees_in(&a.repos_root, &adopted, scope)
+            .rows
             .into_iter()
             .map(|s| s.path)
             .collect()
@@ -135,6 +136,7 @@ fn an_allowlist_admits_only_listed_paths() {
     let only = vec![listed.to_string_lossy().into_owned()];
     let scope = WorktreeScope::from_request(None, Some(&only)).expect("scope");
     let scanned: Vec<PathBuf> = scan_registered_worktrees_in(&fx.repos_root, &[], &scope)
+        .rows
         .into_iter()
         .map(|s| s.path)
         .collect();
@@ -349,6 +351,7 @@ fn a_per_pass_allowlist_bounds_each_pass_by_its_own_rows() {
     .expect("scope");
     let paths = |scope: &WorktreeScope| -> Vec<PathBuf> {
         scan_registered_worktrees_in(&fx.repos_root, &[], scope)
+            .rows
             .into_iter()
             .map(|s| s.path)
             .collect()

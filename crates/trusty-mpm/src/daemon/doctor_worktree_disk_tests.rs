@@ -19,6 +19,7 @@ use crate::session_manager::worktree_git_fixture::GitWorktreeFixture;
 use crate::session_manager::worktree_reclaim::{
     BranchPrState, ReclaimCandidate, ReclaimGate, ReclaimVerdict,
 };
+use crate::session_manager::worktree_reclaim_sweep::survey_with_index;
 use crate::session_manager::{SessionManager, tests::make_active_test_record};
 
 /// Build a survey holding `candidates`, with the totals derived the same way
@@ -522,4 +523,152 @@ async fn a_partial_worktree_disk_walk_is_a_bounded_unknown_naming_what_was_not_m
             assert!(msg.contains("UNDETERMINED"), "slow={slow}: {msg}");
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// #14380 — the time limit stops the registry scan itself
+// ---------------------------------------------------------------------------
+
+/// The row a survey of `repos_root` and `adopted` renders when every git call
+/// must end by `deadline`: the probe's own composition, on this thread.
+fn row_with_git_deadline(
+    repos_root: &Path,
+    adopted: &[PathBuf],
+    deadline: std::time::Instant,
+) -> DoctorCheck {
+    let survey = crate::core::bounded_proc::with_deadline(deadline, || {
+        survey_with_index(
+            repos_root,
+            &LiveClaims::foreign(Vec::new()),
+            &|_: &Path| merged_index("session/disk-14380", 14380),
+            &|_| AgentDelegationState::Unknown,
+            SurveyBudget::default(),
+            false,
+            &Default::default(),
+            adopted,
+        )
+    });
+    build_worktree_disk_check(&survey)
+}
+
+/// Assert the row for a scan the time limit stopped: `Unknown`, named as
+/// incomplete, and carrying no figure worded as the total.
+fn assert_scan_incomplete(check: &DoctorCheck) {
+    let msg = &check.message;
+    assert_eq!(check.status, CheckStatus::Unknown, "{msg}");
+    assert!(msg.contains("scan incomplete"), "{msg}");
+    assert!(
+        !msg.contains("no git-registered worktrees"),
+        "unread projects are not an empty workspace: {msg}"
+    );
+}
+
+/// 🔴 #14380: worktrees listed before the limit are a part of the workspace.
+/// Even with every one measured and one reclaimable, the row is `Unknown` and
+/// its figure a floor; the reclaim command is still named.
+#[test]
+fn worktree_disk_check_never_reports_an_incomplete_scan_as_a_total() {
+    for reclaimable in [true, false] {
+        let (pr, verdict) = if reclaimable {
+            (
+                BranchPrState::Merged { pr: 7 },
+                ReclaimVerdict::Reclaimable { pr: 7 },
+            )
+        } else {
+            (
+                BranchPrState::Open { pr: 7 },
+                ReclaimVerdict::blocked(ReclaimGate::PrState, "PR #7 is still open"),
+            )
+        };
+        let mut s = survey_of(vec![candidate(Some(4 << 30), pr, verdict)]);
+        s.scan_incomplete = true;
+        let check = build_worktree_disk_check(&s);
+        assert_scan_incomplete(&check);
+        let msg = &check.message;
+        assert!(
+            msg.contains("total disk use UNKNOWN — at least 4.0 GiB"),
+            "{msg}"
+        );
+        assert!(!msg.contains("4.0 GiB across 1 worktree(s);"), "{msg}");
+        assert_eq!(msg.contains("--merged-prs"), reclaimable, "{msg}");
+    }
+}
+
+/// Replace `repo`'s `HEAD` with a FIFO nobody writes, so every git command
+/// there blocks until it is killed.
+#[cfg(unix)]
+fn wedge_git_in(repo: &Path) {
+    let head = repo.join(".git/HEAD");
+    std::fs::remove_file(&head).expect("remove HEAD");
+    nix::unistd::mkfifo(&head, nix::sys::stat::Mode::S_IRWXU).expect("mkfifo HEAD");
+}
+
+/// 🔴 #14380: the deadline has passed before any project is read, so the list
+/// is empty. An empty list from an unread workspace is not "no worktrees".
+#[test]
+fn worktree_14380_an_expired_deadline_reports_scan_incomplete_not_ok() {
+    let fx = GitWorktreeFixture::new();
+    fx.add_worktree("disk-14380");
+    let check = row_with_git_deadline(&fx.repos_root, &[], std::time::Instant::now());
+    assert_scan_incomplete(&check);
+}
+
+/// 🔴 #14380: the limit passes while git is reading the LAST project, so the
+/// list holds the first project only.
+///
+/// What: adopted checkouts are always scanned after the repos root, so the
+/// wedged one is last. Its git never answers; the deadline ends it. A machine
+/// too slow to finish the first project gives the same row.
+#[cfg(unix)]
+#[test]
+fn worktree_14380_a_limit_passing_in_the_last_project_reports_scan_incomplete() {
+    let first = GitWorktreeFixture::new();
+    first.add_worktree("disk-14380");
+    let last = GitWorktreeFixture::new();
+    last.add_worktree("disk-14380-last");
+    wedge_git_in(&last.repo);
+    let check = row_with_git_deadline(
+        &first.repos_root,
+        std::slice::from_ref(&last.repo),
+        std::time::Instant::now() + std::time::Duration::from_secs(4),
+    );
+    assert_scan_incomplete(&check);
+}
+
+/// 🔴 #14380: the same through the probe's entry point, whose outer timeout
+/// fires at the instant the last git call is killed. Whichever of the two
+/// answers, the row names the scan as incomplete.
+#[cfg(unix)]
+#[tokio::test]
+async fn worktree_14380_a_scan_stuck_past_the_ceiling_reports_scan_incomplete() {
+    let fx = GitWorktreeFixture::new();
+    fx.add_worktree("disk-14380");
+    wedge_git_in(&fx.repo);
+    let check = check_worktree_disk_with_index(
+        Some(&fx.repos_root),
+        &LiveClaims::foreign(Vec::new()),
+        |_: &Path| merged_index("session/disk-14380", 14380),
+        &[],
+    )
+    .await;
+    assert_scan_incomplete(&check);
+}
+
+/// #14380: a git that answered with an error is not a git the time limit
+/// stopped. A project git cannot read does not make the scan incomplete.
+#[test]
+fn worktree_14380_a_genuine_git_failure_is_not_scan_incomplete() {
+    let root = TempDir::new().expect("tempdir");
+    std::fs::create_dir_all(root.path().join("owner/not-a-repo")).expect("plain directory");
+    std::fs::create_dir_all(root.path().join("owner/broken/.git")).expect("broken checkout");
+    let deleted = root.path().join("deleted-checkout");
+    // Far enough away that only git's own answers decide the row.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    let check = row_with_git_deadline(root.path(), &[deleted], deadline);
+    assert_eq!(check.status, CheckStatus::Ok, "{}", check.message);
+    assert!(
+        !check.message.contains("scan incomplete"),
+        "{}",
+        check.message
+    );
 }
