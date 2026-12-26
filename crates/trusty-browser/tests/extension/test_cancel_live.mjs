@@ -133,7 +133,8 @@ test("a press works over a dialog, a nested one, one in a closed shadow root, a 
       await run(PAGE, {tab, call:"uncover"});
       const gone = Date.now(), back = await button(run, tab, kind + ", taken away");
       t.diagnostic(`${kind}, taken away: the marks were pressable in ${back.home} after ${Date.now() - gone} ms`);
-      assert.equal(back.home, "html");
+      // `uncover` keeps #stage, so after full screen the marks are still in it, where a press reaches the button.
+      assert.equal(back.home, kind === "fullscreen" ? "stage" : "html");
       assert.equal(await run(BLOCKED, tab), false);
     });
     each.end();
