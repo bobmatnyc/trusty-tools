@@ -292,3 +292,59 @@ fn a_sweep_keeps_a_wedged_tree_and_reclaims_the_next() {
         .unwrap_or_else(|| panic!("the wedged tree is reported as kept: {outcome:?}"));
     assert!(is_timed_out(&kept.reason), "reason: {}", kept.reason);
 }
+
+/// Run `f` and return every tracing line it logged on this thread.
+fn logged<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
+    use tracing_subscriber::layer::SubscriberExt;
+    crate::test_support::enable_event_capture();
+    let buffer = trusty_common::log_buffer::LogBuffer::new(64);
+    let subscriber = tracing_subscriber::registry().with(
+        trusty_common::log_buffer::LogBufferLayer::new(buffer.clone()),
+    );
+    let out = tracing::subscriber::with_default(subscriber, f);
+    (out, buffer.tail(64))
+}
+
+/// How many of `lines` were logged at `level`.
+fn at_level(lines: &[String], level: &str) -> usize {
+    lines.iter().filter(|l| l.contains(level)).count()
+}
+
+/// 🔴 #14380 REGRESSION: a call refused because its deadline had already passed
+/// starts no process, so it logs no WARN about a killed one. The caller still
+/// gets the timeout.
+#[test]
+fn a_call_refused_past_its_deadline_logs_at_debug_and_still_times_out() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let marker = dir.path().join("started");
+    let mut cmd = Command::new("touch");
+    cmd.arg(&marker);
+    let (out, lines) = logged(|| {
+        crate::core::bounded_proc::with_deadline(Instant::now(), || super::bounded_git_output(cmd))
+    });
+
+    let err = out.expect_err("a refused call is an error, never an empty success");
+    assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+    assert!(err.to_string().contains("timed out after"), "{err}");
+    assert!(is_timed_out(&err.to_string()), "{err}");
+    assert!(!marker.exists(), "a refused call must start nothing");
+    assert_eq!(at_level(&lines, "WARN"), 0, "{lines:?}");
+    assert_eq!(at_level(&lines, "DEBUG"), 1, "{lines:?}");
+}
+
+/// #14380: a process that starts and outlives its limit is one WARN.
+#[test]
+fn a_started_call_that_exceeds_its_limit_logs_exactly_one_warn() {
+    let mut cmd = Command::new("sleep");
+    cmd.arg("30");
+    let (out, lines) = logged(|| {
+        with_git_ceiling(Duration::from_millis(200), || {
+            super::bounded_git_output(cmd)
+        })
+    });
+
+    let err = out.expect_err("a killed call is an error");
+    assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+    assert!(is_timed_out(&err.to_string()), "{err}");
+    assert_eq!(at_level(&lines, "WARN"), 1, "{lines:?}");
+}
