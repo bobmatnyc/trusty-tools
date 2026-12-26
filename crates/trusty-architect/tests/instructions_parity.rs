@@ -11,8 +11,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::Value;
-use trusty_architect::FakeClock;
 use trusty_architect::instructions::{Options, intake_line, run};
+use trusty_architect::{Clock, FakeClock};
+
+mod open_cases;
+
+/// The list of steps not compared with Python (`fixtures/open_cases/`).
+const OPEN: &str = "14222-instructions";
+/// The listed case whose recording is out of date, not absent.
+const SWAPPED: &str = "missing-sources-text";
 
 fn goldens() -> Value {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/instructions/goldens.json");
@@ -132,6 +139,28 @@ fn opts<'a>(w: &World, g: &Value, env: &'a dyn Fn(&str) -> Option<String>) -> Op
     }
 }
 
+/// Named difference, "missing sources text": the golden predates the script's
+/// `ed5ef9b910`, which reworded this one refusal. The port prints
+/// [`NO_SOURCES`] (copied from the script, not a recording), so this text is
+/// listed as [`SWAPPED`] and not counted as compared. Once the goldens are
+/// recorded again (README there) no step holds it and the entry is dead.
+const NO_SOURCES_RECORDED: &str =
+    "instructions: an instruction needs at least one cited source (IN-6)\n";
+const NO_SOURCES: &str = "instructions: missing field sources: an instruction needs at least one cited source (IN-6); run `instructions.py create --help` for the spec and an example\n";
+
+/// Whether the recorded stderr of `step` is the out-of-date text.
+fn is_swapped(step: &Value) -> bool {
+    step["stderr"] == NO_SOURCES_RECORDED
+}
+
+/// The stderr the port owes golden `step`.
+fn want_stderr(step: &Value) -> String {
+    if is_swapped(step) {
+        return NO_SOURCES.to_owned();
+    }
+    step["stderr"].as_str().expect("err").to_owned()
+}
+
 /// Runs golden step `n` on `w`; the difference from the golden, if any.
 fn play(w: &World, o: &Options<'_>, n: usize, step: &Value) -> Option<String> {
     if let Some(argv) = step["argv"].as_array() {
@@ -148,7 +177,7 @@ fn play(w: &World, o: &Options<'_>, n: usize, step: &Value) -> Option<String> {
         let want = (
             step["code"].as_i64().expect("code"),
             step["stdout"].as_str().expect("out").to_owned(),
-            step["stderr"].as_str().expect("err").to_owned(),
+            want_stderr(step),
         );
         return (got != want)
             .then(|| format!("step {n} {:?}\n  want {want:?}\n  got  {got:?}", argv));
@@ -216,6 +245,77 @@ fn instructions_steps_match_python_goldens() {
         diffs.len(),
         diffs.join("\n")
     );
+    // Command lines and hook lines whose whole output is a recording.
+    let compared = steps(&goldens())
+        .iter()
+        .filter(|s| !s["argv"].is_null() || !s["line"].is_null())
+        .filter(|s| !is_swapped(s))
+        .count();
+    assert_eq!(compared, 83, "steps compared with Python");
+}
+
+/// What a step does, in the form the goldens and the generator share.
+fn shape(step: &Value) -> Value {
+    // The generator lists a command as its bare argument list.
+    if step.is_array() {
+        return serde_json::json!(["argv", step]);
+    }
+    ["argv", "write", "remove", "copy"]
+        .into_iter()
+        .find(|k| !step[*k].is_null())
+        .map_or_else(
+            || serde_json::json!(["line"]),
+            |k| serde_json::json!([k, step[k]]),
+        )
+}
+
+/// #14222: prints the steps not compared with Python, and keeps their list
+/// true: the goldens hold every generator step but the listed ones, in order.
+#[test]
+fn instructions_open_cases_are_exactly_the_unrecorded_steps() {
+    let open = open_cases::load(OPEN);
+    open_cases::announce(&open);
+    let g = goldens();
+    let recorded: Vec<Value> = steps(&g).iter().map(shape).collect();
+    let made = open_cases::generator_cases("instructions/gen_goldens.py");
+    let made: Vec<(&str, Value)> = made
+        .as_array()
+        .expect("steps")
+        .iter()
+        .map(|s| (s[0].as_str().unwrap_or(""), shape(&s[1])))
+        .collect();
+    for c in &open {
+        let of_case: Vec<&Value> = made
+            .iter()
+            .filter(|(n, _)| *n == c.name)
+            .map(|(_, s)| s)
+            .collect();
+        assert!(!of_case.is_empty(), "{}: no such generator step", c.name);
+        assert!(
+            c.name == SWAPPED || !of_case.iter().all(|s| recorded.contains(s)),
+            "{} has a recording: delete its line",
+            c.name
+        );
+    }
+    let listed = |name: &str| open.iter().any(|c| c.name == name);
+    assert_eq!(
+        steps(&g).iter().filter(|s| is_swapped(s)).count(),
+        usize::from(listed(SWAPPED)),
+        "{SWAPPED} is listed exactly while its recorded text is out of date"
+    );
+    let owed: Vec<&Value> = made
+        .iter()
+        .filter(|(n, _)| *n == SWAPPED || !listed(n))
+        .map(|(_, s)| s)
+        .collect();
+    for (n, want) in owed.iter().enumerate() {
+        assert_eq!(
+            recorded.get(n),
+            Some(*want),
+            "generator step {n} is neither recorded here nor listed"
+        );
+    }
+    assert_eq!(recorded.len(), owed.len(), "a recorded step has no source");
 }
 
 #[test]
@@ -569,4 +669,254 @@ fn instructions_draft_is_rolled_back_when_the_store_write_fails() {
     );
     let index = std::fs::read_to_string(adr.join("INDEX.md")).unwrap_or_default();
     assert!(!index.contains("[0001]"), "no INDEX row: {index:?}");
+}
+
+/// #14222: every golden step a writer verb refuses leaves each file as it was.
+/// `instructions_steps_match_python_goldens` compares the exit codes.
+#[test]
+fn instructions_refused_golden_steps_leave_every_file_unchanged() {
+    let g = goldens();
+    let w = World::new(&g);
+    let env = |k: &str| w.env(k);
+    let o = opts(&w, &g, &env);
+    let mut refused = std::collections::BTreeSet::new();
+    for (n, step) in steps(&g).iter().enumerate() {
+        let verb = step["argv"][0].as_str().unwrap_or("");
+        let writer = !matches!(verb, "" | "next" | "show" | "verify" | "check" | "intake");
+        let before = (writer && step["code"] != 0).then(|| w.snapshot());
+        let _ = play(&w, &o, n, step);
+        if let Some(before) = before {
+            assert_eq!(before, w.snapshot(), "step {n} {verb} changed a file");
+            refused.insert(verb);
+        }
+    }
+    assert_eq!(
+        refused.into_iter().collect::<Vec<_>>(),
+        [
+            "adr-link",
+            "amend",
+            "apply-action",
+            "create",
+            "dispose",
+            "reclassify",
+            "supersede"
+        ],
+        "each writer verb is refused at least once"
+    );
+}
+
+/// The uuid of the turn [`add_turn`] writes.
+const ADDED: &str = "00000000-0000-4000-8000-0000000000aa";
+
+/// Appends one made-up user turn to the world's transcript; returns its ref.
+fn add_turn(w: &World, g: &Value, content: &str, compact: bool) -> String {
+    let s1 = g["s1"].as_str().expect("s1");
+    let file = w.path(&format!("transcripts/{{PROJ}}/{s1}.jsonl"));
+    let mut body = std::fs::read_to_string(&file).expect("transcript");
+    let row = serde_json::json!({
+        "type": "user", "uuid": ADDED, "timestamp": "2026-01-16T12:30:00Z", "sessionId": s1,
+        "isCompactSummary": compact, "message": {"role": "user", "content": content},
+    });
+    body.push_str(&format!("{row}\n"));
+    std::fs::write(&file, body).expect("transcript");
+    format!("claude:{s1}#{ADDED}")
+}
+
+/// #14222: `create` refuses a source with an unknown channel or role, and one
+/// that cites the harness's compaction summary: exit 2 (the script's
+/// `Refused`), no file changed. No recording yet: `gen_goldens.py` holds the steps.
+#[test]
+fn instructions_source_refusals_leave_every_file_unchanged() {
+    let g = goldens();
+    let words = "Always keep the build log beside the change it belongs to.";
+    for (channel, role, compact, want) in [
+        (
+            "slack",
+            "origin",
+            false,
+            "source 1: cite.channel 'slack' must be one of chat, pane, dashboard, palace",
+        ),
+        (
+            "chat",
+            "boss",
+            false,
+            "source 1: role 'boss' must be one of origin, sharpens, confirms",
+        ),
+        ("chat", "origin", true, "s1: owner_turn: compaction summary"),
+    ] {
+        let w = World::new(&g);
+        let r = add_turn(&w, &g, words, compact);
+        let spec = serde_json::json!({
+            "title": "Build logs", "text": words, "scope": "fleet",
+            "applies_when": "every build", "can_be_marked_done": false,
+            "sources": [{"cite": {"channel": channel, "ref": r, "ts": "2026-01-16T12:30:00Z"},
+                         "quote": words, "role": role}],
+        });
+        let before = w.snapshot();
+        let spec = spec.to_string();
+        let args = ["create", "--json", spec.as_str()].map(str::to_owned);
+        let out = run_in(&w, &g, &args);
+        assert_eq!(out.code, 2, "{channel} {role} {compact}: {out:?}");
+        assert!(out.stderr.contains(want), "{out:?}");
+        assert_eq!(before, w.snapshot(), "{channel} {role} {compact}");
+    }
+}
+
+/// #14222: a pasted shell transcript holding a `?` is no question, so
+/// `dispose` files it (the script's `SHELL_TURN`). No recording yet:
+/// `gen_goldens.py` holds the step.
+#[test]
+fn instructions_dispose_files_a_shell_transcript() {
+    let g = goldens();
+    let w = seeded(&g);
+    let shell = "<bash-input>lint --all</bash-input>\n<bash-stdout>no findings; rerun with --fix?</bash-stdout>";
+    let r = add_turn(&w, &g, shell, false);
+    let args = [
+        "dispose",
+        r.as_str(),
+        "--as",
+        "throwaway",
+        "--note",
+        "shell output",
+    ]
+    .map(str::to_owned);
+    let out = run_in(&w, &g, &args);
+    assert_eq!(
+        (out.code, out.stdout.as_str()),
+        (0, "{\"disposed\": 1}\n"),
+        "{out:?}"
+    );
+    let rows =
+        std::fs::read_to_string(w.path("local/instructions/dispositions.jsonl")).expect("rows");
+    let last: Value = serde_json::from_str(rows.lines().last().expect("a row")).expect("json");
+    assert_eq!(last["ref"], r.as_str());
+}
+
+/// `instructions.py`'s `Ctx.lock()`: append-open, then a blocking `LOCK_EX`.
+/// It holds the lock until a stdin line, then registers a code under it.
+const PY_HOLDS: &str = r#"
+import fcntl, sys
+f = open(sys.argv[1], "a")
+fcntl.flock(f, fcntl.LOCK_EX)
+print("held", flush=True)
+sys.stdin.readline()
+with open(sys.argv[2], "a", encoding="utf-8") as r:
+    r.write('{"id": "IN00ee", "title": "Held", "scope": "fleet", "created": "2026-01-18T00:00:00Z"}\n')
+f.close()
+"#;
+
+/// Probes the lock without waiting, then waits for it and prints the registry.
+const PY_WAITS: &str = r#"
+import fcntl, sys
+f = open(sys.argv[1], "a")
+try:
+    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    print("free", flush=True)
+except BlockingIOError:
+    print("busy", flush=True)
+    fcntl.flock(f, fcntl.LOCK_EX)
+with open(sys.argv[2], encoding="utf-8") as r:
+    print(r.read(), end="", flush=True)
+"#;
+
+/// Starts `script` on the world's lock and registry; fails without python3.
+fn python(w: &World, script: &str) -> std::process::Child {
+    use std::process::{Command, Stdio};
+    let dir = w.path("local/instructions");
+    std::fs::create_dir_all(&dir).expect("dir");
+    Command::new("python3")
+        .args(["-I", "-c", script])
+        .arg(dir.join(".lock"))
+        .arg(dir.join("registry.jsonl"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("this test needs python3 on PATH to prove the shared lock")
+}
+
+/// #14222: `create` waits while Python holds `instructions/.lock`, and then
+/// sees the code Python registered under it.
+#[test]
+fn instructions_create_waits_for_python() {
+    use std::io::{BufRead, BufReader, Write};
+    let g = goldens();
+    let w = World::new(&g);
+    let args = golden_args(&w, &g, "create");
+    let mut py = python(&w, PY_HOLDS);
+    let mut line = String::new();
+    BufReader::new(py.stdout.take().expect("stdout"))
+        .read_line(&mut line)
+        .expect("read");
+    assert_eq!(line, "held\n");
+    let out = std::thread::scope(|s| {
+        let create = s.spawn(|| run_in(&w, &g, &args));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!create.is_finished(), "create ran past Python's lock");
+        let mut stdin = py.stdin.take().expect("stdin");
+        stdin.write_all(b"go\n").expect("release");
+        create.join().expect("create")
+    });
+    assert!(py.wait().expect("python").success());
+    assert_eq!(out.code, 0, "{out:?}");
+    assert!(out.stdout.contains("\"code\": \"IN00ef\""), "{out:?}");
+}
+
+/// A clock whose first reading reports `entered` and then waits for `go`.
+struct HeldClock {
+    now: f64,
+    entered: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    go: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl Clock for HeldClock {
+    fn now_unix(&self) -> f64 {
+        if let Some(tx) = self.entered.lock().expect("entered").take() {
+            tx.send(()).expect("the test waits");
+            // A dropped sender (a failed test) releases the writer too.
+            let _ = self.go.lock().expect("go").recv();
+        }
+        self.now
+    }
+
+    fn sleep(&self, _: std::time::Duration) {}
+}
+
+/// #14222: Python waits while `create` holds `instructions/.lock`, and then
+/// reads the row `create` registered. The clock stops `create` at its first
+/// time stamp, which it takes under the lock; Python's probe proves that.
+#[test]
+fn python_waits_for_instructions_create() {
+    use std::io::{BufRead, BufReader, Read};
+    use std::sync::{Mutex, mpsc};
+    let g = goldens();
+    let w = World::new(&g);
+    let args = golden_args(&w, &g, "create");
+    let (out, first, rest) = std::thread::scope(|s| {
+        let (entered, inside) = mpsc::channel();
+        let (release, go) = mpsc::channel();
+        let (w, g, args) = (&w, &g, &args);
+        let create = s.spawn(move || {
+            let env = |k: &str| w.env(k);
+            let mut o = opts(w, g, &env);
+            o.clock = Arc::new(HeldClock {
+                now: o.clock.now_unix(),
+                entered: Mutex::new(Some(entered)),
+                go: Mutex::new(go),
+            });
+            run(args, &mut std::io::empty(), &o)
+        });
+        inside.recv().expect("create reached its first time stamp");
+        let mut py = python(w, PY_WAITS);
+        let mut lines = BufReader::new(py.stdout.take().expect("stdout"));
+        let (mut first, mut rest) = (String::new(), String::new());
+        lines.read_line(&mut first).expect("read");
+        release.send(()).expect("release");
+        let out = create.join().expect("create");
+        lines.read_to_string(&mut rest).expect("registry");
+        assert!(py.wait().expect("python").success(), "{first}{rest}");
+        (out, first, rest)
+    });
+    assert_eq!(first, "busy\n", "Python took a lock `create` should hold");
+    assert_eq!(out.code, 0, "{out:?}");
+    assert!(rest.starts_with("{\"id\": \"IN0000\""), "{rest}");
 }

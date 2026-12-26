@@ -39,8 +39,15 @@ fn short_question(t: &str) -> bool {
     t.contains('?') && t.split(is_space).filter(|w| !w.is_empty()).count() >= 3
 }
 
-/// `is_question(text)`: a `?`, or an interrogative first word.
+/// A pasted shell transcript (a `!` command and its output), never a question.
+const SHELL_TURN: [&str; 2] = ["<bash-input>", "<bash-stdout>"];
+
+/// `is_question(text)`: a `?`, or an interrogative first word; never a [`SHELL_TURN`].
 fn is_question(t: &str) -> bool {
+    // #14222: `!` output holding a `?` can be disposed, as in the script.
+    if SHELL_TURN.iter().any(|w| lstrip(t).starts_with(w)) {
+        return false;
+    }
     let words = [
         "what", "why", "how", "is", "are", "did", "do", "does", "can", "should", "where", "when",
         "who",
