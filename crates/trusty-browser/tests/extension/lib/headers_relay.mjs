@@ -6,8 +6,8 @@
 // What: prints {"listed","unlisted"}, the two origins, then answers each line of stdin with one line:
 //   {"command"} runs a broker command on the open tab; {"go"} loads that URL there and tells the header it carried.
 //   Ends, and removes the browser and its profile, when stdin closes. A start over 55 s, or a line over 30 s (or the
-//   milliseconds given as an argument), stops the browser and ends with exit code 1. That end takes up to 15 s
-//   (`closeBrowser`: 10 s and 5 s), so the Rust side waits 75 s for a line.
+//   milliseconds given as an argument), stops the browser and ends with exit code 1. That end takes up to 20 s
+//   (SIGKILL after 5 s, then `closeBrowser`: 10 s and 5 s), so the Rust side waits 80 s for a line.
 // Run: the Rust test starts it; under lib/, so `node --test tests/extension/*.mjs` does not.
 // Test: `a browser that hangs is stopped, and the relay ends`.
 import {createServer} from "node:http";

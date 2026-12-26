@@ -147,8 +147,8 @@ impl Browser {
     }
 
     async fn hear(&mut self) -> Json {
-        // The relay's longest limit, 55 s for the start, and up to 15 s to end the browser.
-        let line = tokio::time::timeout(Duration::from_secs(75), self.lines.next_line());
+        // The relay's worst case is 75 s: 55 s for the start, 5 s and 15 s to end the browser.
+        let line = tokio::time::timeout(Duration::from_secs(80), self.lines.next_line());
         let line = line
             .await
             .expect("in time")

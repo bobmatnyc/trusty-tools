@@ -2,7 +2,8 @@
 // Why: the fake Chrome of test_headers.mjs only claims what a session rule and a service-worker bypass do.
 // What: a loopback server answers `/data` with the header it received. A page there registers a service worker that
 //   answers `/data` itself, so the server's answer proves the bypass. The worker sets the header, the tab loads and
-//   fetches, then an emulation reset and a network capture run; a second tab never carries it, and a clear ends it.
+//   fetches, then an emulation reset, a network capture and a page_read of the tab, which is hidden, run; a second
+//   tab never carries it, and a clear ends it: no request of any page carries it from then on.
 //   Then a new set is in force when the worker is stopped: the next worker finds its two rules and removes them
 //   before it asks for the native port, and a load carries nothing. The mark it kept of that set goes with the first
 //   page op. Two facts the marks rest on (#14102 N1): Chrome answers a removal after a set asked for before it, and
@@ -15,7 +16,7 @@ import assert from "node:assert/strict";
 import {createServer} from "node:http";
 import test from "node:test";
 import {fileURLToPath} from "node:url";
-import {OPEN, sleep, withChromium} from "./lib/chromium.mjs";
+import {OPEN, paintedRead, sleep, withChromium} from "./lib/chromium.mjs";
 
 const FIXTURE = fileURLToPath(new URL("fixtures/streamed_fallback.html", import.meta.url));
 const NAME = "x-preview-invented", VALUE = "invented value 14102";
@@ -37,6 +38,14 @@ const REGISTER = `async tabId => {
 }`;
 const DATA = `async tabId => (await chrome.scripting.executeScript({target:{tabId}, world:"MAIN",
   func:async () => (await fetch("/data", {cache:"no-store"})).text()}))[0].result`;
+// A page_read of a tab, with what it read under: the tab hidden, and the headers' use of the debugger attachment.
+const READ = `async tab => {
+  const holds = TrustyEmulation.headers(tab);
+  const [seen] = await chrome.scripting.executeScript({target:{tabId:tab}, func:() => document.visibilityState});
+  const reply = await (${ASK})({op:"page_read", tab, document:null, scope_ref:null, max_chars:50000, viewport_only:false,
+    include_text:true});
+  return {reply, holds, visibility:seen.result};
+}`;
 // Runs before worker.js in every worker: what it found, and whether a removal had finished when it connected.
 const PRELUDE = `{
   const dnr = chrome.declarativeNetRequest, update = dnr.updateSessionRules.bind(dnr);
@@ -72,11 +81,12 @@ const FREED = `async tab => {
 const DOCUMENT = `async tabId => (await chrome.scripting.executeScript({target:{tabId}, func:() => 0}))[0].documentId`;
 
 test("the header reaches one tab through a service worker until it is cleared or the worker restarts", {timeout:120000}, async t => {
-  const loads = [];
+  const loads = [], sent = [];
   const server = createServer((req, res) => {
     const got = req.headers[NAME] ?? "none";
     const [type, body] = req.url === "/sw.js" ? ["text/javascript", SERVICE_WORKER]
       : req.url === "/data" ? ["text/plain", got] : ["text/html", "<title>page</title>ready"];
+    sent.push(got);
     if (req.url.startsWith("/page")) loads.push(got);
     res.writeHead(200, {"Content-Type":type, "Cache-Control":"no-store"});
     res.end(body);
@@ -102,10 +112,32 @@ test("the header reaches one tab through a service worker until it is cleared or
         until:"window", include_bodies:false, url_filter:null, max_body_bytes:1000, reload:false});
       assert.equal(capture.ok, true, JSON.stringify(capture));
       assert.equal(await run(DATA, tab), VALUE, "after a capture");
+      // #12440: a hidden tab's read forces a frame through the debugger, on the attachment the headers hold.
+      const {replies, all} = await paintedRead(async (script, arg) => {
+        const seen = await run(script, arg);
+        assert.deepEqual([seen.holds, seen.visibility], [true, "hidden"], "the read proves nothing about a held, hidden tab");
+        return seen;
+      }, READ, tab);
+      for (const {ok, error, reason, result} of replies) {
+        if (ok) assert.match(result.text, /ready/, all);
+        else {
+          assert.equal(error, "NotPainted", all);
+          assert.ok(["debugger_busy", "timed_out", "capture_failed"].includes(reason), all);
+        }
+      }
+      t.diagnostic(`the read of the hidden tab: ${replies.map(r => r.ok ? "content" : r.reason).join(", ")}`);
+      assert.equal(await run(DATA, tab), VALUE, "after a read of the hidden tab");
+      const loaded = loads.length;
+      assert.equal((await run(ASK, {op:"page_reload", tab})).ok, true);
+      assert.deepEqual(loads.slice(loaded), [VALUE], "a load after a read of the hidden tab");
       assert.deepEqual((await run(ASK, {op:"page_headers", tab, origin:null, headers:[]})).result, {active:0});
+      const cleared = sent.length;
       await run(ASK, {op:"page_reload", tab});
       assert.equal(loads.at(-1), "none");
       assert.deepEqual(await run("() => chrome.declarativeNetRequest.getSessionRules()"), []);
+      assert.notEqual(await run(DATA, tab), VALUE, "a fetch after the clear");
+      assert.ok(sent.length > cleared, "no request reached the server after the clear");
+      assert.deepEqual(sent.slice(cleared).filter(got => got !== "none"), [], "a request after the clear");
       const order = await run(ORDER, tab);
       assert.deepEqual([order.answers, order.left], [["set", "removed"], 0], "a removal overtook the set before it");
       assert.match(order.closed, /^No tab with id/);
