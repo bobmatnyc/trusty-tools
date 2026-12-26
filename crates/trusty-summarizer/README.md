@@ -610,15 +610,17 @@ cargo test --locked --manifest-path workers/summarizer-convert/Cargo.toml --no-f
 The release archive must carry both binaries side by side, so a release
 install converts PDF and Office files with no further step (`workers/summarizer-convert/tests/release_layout.rs` pins that layout).
 Install both binaries into one directory, so the CLI finds the worker beside
-itself. `trusty-summarizer-convert` is not on crates.io yet, and crates.io does
-not yet carry this trusty-summarizer version
-([#13966](https://github.com/bobmatnyc/trusty-tools/issues/13966)), so install
-both from a checkout, at the repository root:
+itself. From crates.io (Rust 1.94 or later):
 
 ```sh
-cargo install --locked --path crates/trusty-summarizer
-cargo install --locked --path workers/summarizer-convert
+cargo install --locked trusty-summarizer trusty-summarizer-convert
 ```
+
+The worker must match the CLI: after an upgrade, install both again, and
+restart running MCP sessions that convert documents.
+
+The crates publish in this order: trusty-mcp 0.2.6, trusty-summarizer 0.3.0,
+`trusty-summarizer-convert`, then trusty-markdown 0.6.0.
 
 This build links Xberg 1.3.10 with no `excel` feature, so XLSX gets
 `unsupported_format`. The `xberg14` feature names a former Xberg 1.4 build

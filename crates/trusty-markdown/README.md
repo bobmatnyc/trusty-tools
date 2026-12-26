@@ -7,6 +7,22 @@ subcommand is the MCP stdio server. Issue: #13950.
 Docs: the [tool page](../../docs/trusty-markdown/README.md) and the
 [roadmap](../../docs/roadmap/trusty-markdown.md).
 
+## Install
+
+Install the CLI and the converter worker side by side (Rust 1.94 or later):
+
+```sh
+cargo install --locked trusty-markdown trusty-summarizer-convert
+```
+
+The worker must match the release: after an upgrade, install both again, and
+restart running MCP sessions. A library user adds `trusty-markdown = "0.6"`
+and installs the worker the same way:
+`cargo install --locked trusty-summarizer-convert`.
+
+The crates publish in this order: trusty-mcp 0.2.6, trusty-summarizer 0.3.0,
+`trusty-summarizer-convert`, then trusty-markdown 0.6.0.
+
 ## Formats
 
 | Input | How it is converted |
@@ -64,11 +80,7 @@ way the summarizer finds it: `--worker`, then `$TRUSTY_SUMMARIZER_CONVERT`, then
 then `PATH`. A missing worker fails worker formats with `worker_missing`,
 and the message names the install command,
 `cargo install --locked trusty-summarizer-convert`; CSV, JSON and text
-still convert. The worker is not on crates.io yet, so that command does not
-work until the release
-([#13970](https://github.com/bobmatnyc/trusty-tools/issues/13970)). Until
-then, run `cargo install --locked --path workers/summarizer-convert` in a
-checkout.
+still convert.
 
 Markdown is an opt-in field of the worker request (`output: markdown`). The
 summarizer never sets it, so its plain output and its request lines are

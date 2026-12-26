@@ -23,5 +23,6 @@ trusty-common	trusty-common	tickets-mcp	src/bin/tickets_mcp.rs	tickets	no	-	-	-
 trusty-connectors	trusty-connectors	okf-adapter-gdocs	src/bin/okf-adapter-gdocs.rs	-	no	-	-	-
 trusty-connectors	trusty-connectors	okf-adapter-gmail	src/bin/okf-adapter-gmail.rs	-	no	-	-	-
 trusty-gworkspace	trusty-gworkspace	trusty-gworkspace-mcp	src/bin/trusty-gworkspace-mcp.rs	-	no	-	-	-
+trusty-markdown	trusty-markdown	trusty-markdown	src/bin/trusty-markdown.rs	-	no	-	-	-
 trusty-publish-guard	trusty-publish-guard	publish-guard	src/main.rs	-	no	-	-	-
 trusty-sld-lint	trusty-sld-lint	sld-lint	src/main.rs	-	no	-	-	-

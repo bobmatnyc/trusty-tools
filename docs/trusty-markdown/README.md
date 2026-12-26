@@ -66,16 +66,13 @@ trusty-markdown mcp --root /path/to/docs [--root /other/dir]
 
 ## Install
 
-The crates.io release is pending
-([#13970](https://github.com/bobmatnyc/trusty-tools/issues/13970)); there is
-no published version yet. Build from a checkout:
-
 ```
-cargo build --release -p trusty-markdown
+cargo install --locked trusty-markdown trusty-summarizer-convert
 ```
 
-The worker formats also need a built `trusty-summarizer-convert` on one of
-the paths above.
+This installs the converter and the matching worker side by side; it needs
+Rust 1.94 or later. After an upgrade, install both again and restart running
+MCP sessions.
 
 ## Compared with MarkItDown
 
