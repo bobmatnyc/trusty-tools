@@ -73,6 +73,7 @@ impl<L: Launcher> Inner<L> {
             return self.refuse(rec, e.code(), &e.to_string());
         }
         self.snaps.clear();
+        self.ax_bases.clear();
         self.scope_ready = false;
         match self.supervisor.restart(scope) {
             Ok(_) => {

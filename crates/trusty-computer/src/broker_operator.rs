@@ -287,6 +287,7 @@ impl<L: Launcher> Broker<L> {
         let revoked = inner.grants.revoke_all();
         inner.journals.clear();
         inner.snaps.clear();
+        inner.ax_bases.clear();
         inner.lease.clear();
         inner.scope_ready = false;
         let stopped = inner.supervisor.stop();
@@ -497,6 +498,7 @@ impl<L: Launcher> Inner<L> {
         now: f64,
     ) -> Value {
         self.journals.remove(id);
+        self.ax_bases.remove(id);
         self.consent.drop_codes(id);
         let moved = self.lease.drop_grant(id, now);
         rec.insert("grant".into(), json!(id));
