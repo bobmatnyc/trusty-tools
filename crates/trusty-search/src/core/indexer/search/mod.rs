@@ -216,7 +216,7 @@ impl CodeIndexer {
             .results)
     }
 
-    async fn search_with_outcome_vec(
+    pub(crate) async fn search_with_outcome_vec(
         &self,
         query: &SearchQuery,
         query_vector: Option<PrecomputedQueryVector<'_>>,

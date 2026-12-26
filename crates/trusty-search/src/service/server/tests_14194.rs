@@ -185,6 +185,83 @@ async fn a_queued_rebuild_marks_replies_and_does_not_hold_up_a_park() {
     assert!(!degraded(&state, name).await);
 }
 
+/// A chat model that answers one word.
+struct Echo;
+
+#[async_trait::async_trait]
+impl trusty_common::ChatProvider for Echo {
+    fn name(&self) -> &str {
+        "echo"
+    }
+    fn model(&self) -> &str {
+        "echo"
+    }
+    async fn chat_stream(
+        &self,
+        _messages: Vec<trusty_common::ChatMessage>,
+        _tools: Vec<trusty_common::ToolDef>,
+        tx: tokio::sync::mpsc::Sender<trusty_common::ChatEvent>,
+    ) -> anyhow::Result<()> {
+        let word = trusty_common::ChatEvent::Delta("yes".to_string());
+        tx.send(word).await.map_err(|e| anyhow::anyhow!("{e}"))
+    }
+}
+
+/// What the replies other than `search.query` say of the word lane: all-index
+/// search (its ids, and `partial`), typeahead and chat.
+async fn other_replies(state: &Arc<SearchAppState>, name: &str) -> [serde_json::Value; 4] {
+    let word = "park_probe_13216";
+    let all = serde_json::from_value(serde_json::json!({ "query": word })).unwrap();
+    let all = super::search_global::global_search_report(state, all).await;
+    let all = all.unwrap_or_else(|(s, b)| panic!("all-index search refused with {s}: {b}"));
+    let ahead = serde_json::from_value(serde_json::json!({ "q": word })).unwrap();
+    let ahead = super::typeahead::typeahead_report(state, name, ahead).await;
+    let ahead = ahead.unwrap_or_else(|(s, b)| panic!("typeahead refused with {s}: {b}"));
+    let ahead = serde_json::to_value(&ahead).unwrap();
+    let chat = serde_json::json!({ "index_id": name, "message": word });
+    let chat = crate::service::ui::chat_report(state, serde_json::from_value(chat).unwrap());
+    let chat = chat.await;
+    let chat = chat.unwrap_or_else(|(s, b)| panic!("chat refused with {s}: {b}"));
+    let field = |body: &serde_json::Value, key: &str| body.get(key).cloned().unwrap_or_default();
+    [
+        field(&all, "word_lane_degraded_index_ids"),
+        field(&all, "partial"),
+        field(&ahead, "word_lane_degraded"),
+        field(&chat, "word_lane_degraded"),
+    ]
+}
+
+/// Why: only `search.query` carried the flag. All-index search, typeahead and
+/// chat read the same search and dropped it, so an index without its word
+/// lane looked like one that holds no match.
+/// What: during a rebuild each of them says so; before and after it none does.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial_test::serial]
+async fn every_reply_without_the_word_lane_says_so() {
+    use serde_json::{json, Value};
+    let _data = IsolatedDataDir::new();
+    let name = "word-index-replies-14194";
+    TANTIVY_IDS.lock().unwrap().push(name.to_string());
+    let state = mock_state().await;
+    let provider: Arc<dyn trusty_common::ChatProvider> = Arc::new(Echo);
+    assert!(state.chat_provider.set(Some(provider)).is_ok(), "setup");
+    let (_root, _entry, _handle) = staged_swap_index(&state, name).await;
+    let whole = [Value::Null, json!(false), Value::Null, Value::Null];
+
+    ready(&state, name).await;
+    assert_eq!(other_replies(&state, name).await, whole, "before");
+
+    let queue = tokio::task::spawn_blocking(hold_rebuilds).await.unwrap();
+    lane_of(&state, name).await.rebuild_now();
+    let without = [json!([name]), json!(true), json!(true), json!(true)];
+    assert_eq!(other_replies(&state, name).await, without, "during");
+
+    drop(queue);
+    ready(&state, name).await;
+    assert_eq!(other_replies(&state, name).await, whole, "after");
+}
+
 pub(super) async fn degraded(state: &Arc<SearchAppState>, name: &str) -> bool {
     let query = serde_json::from_value(serde_json::json!({ "text": "park_probe_13216" }));
     let reply = super::search::search_report(state, name, query.unwrap()).await;
