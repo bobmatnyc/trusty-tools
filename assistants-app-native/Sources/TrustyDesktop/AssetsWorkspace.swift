@@ -44,7 +44,7 @@ struct AssetsWorkspace: View {
     let openCanvas: (WorkspaceFile) -> Void
     let close: () -> Void
 
-    @State private var tab = AssetTab.assistants
+    @State private var tab = AssetTab.first
     @State private var showAccount = false
     @State private var editingAssistant: String?
     @State private var editingSection: AssistantSection?
@@ -235,11 +235,11 @@ struct AssetsWorkspace: View {
                         .buttonStyle(.borderless).accessibilityLabel("Back to chat")
                     Spacer()
                     Button { revision += 1 } label: { Image(systemName: "arrow.clockwise") }
-                        .buttonStyle(.borderless).accessibilityLabel("Refresh configuration")
+                        .buttonStyle(.borderless).accessibilityLabel("Refresh")
                 }
-                Text("Settings").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                Picker("Configuration", selection: $tab) {
-                    ForEach(AssetTab.allCases) { Text($0.rawValue).tag($0) }
+                Text("Threads and files").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                Picker("Show", selection: $tab) {
+                    ForEach(AssetTab.browsers) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.segmented).labelsHidden()
                 searchBox
             }.padding(.horizontal, 18).padding(.vertical, 12)

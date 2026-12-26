@@ -114,29 +114,27 @@ private struct ProfilePage: View {
 }
 
 /// Rows that need one read: a wait, the rows, or the reason and a retry. A failed read shows no older value.
-private struct LoadedRows<Value: Sendable, Rows: View>: View {
+private struct LoadedRows<Value, Rows: View>: View {
     let waiting: String
     let read: @MainActor () async throws -> Value
     @ViewBuilder let rows: (Value) -> Rows
     @State private var value: Value?
     @State private var problem: String?
-    @State private var attempt = 0
 
     var body: some View {
-        Group {
-            if let value { rows(value) }
-            else if let problem {
-                Text(problem).foregroundStyle(Foundry.secondary)
-                Button("Try again") { attempt += 1 }
-            } else { ProgressView(waiting) }
-        }
-        .task(id: attempt) {
-            (value, problem) = (nil, nil)
-            do {
-                let result = try await read()
-                try Task.checkCancellation()
-                value = result
-            } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+        if let value { rows(value) }
+        else if let problem {
+            Text(problem).foregroundStyle(Foundry.secondary)
+            Button("Try again") { self.problem = nil }
+        } else {
+            // The read belongs to this row alone: on a group it would start again with each new row.
+            ProgressView(waiting).task {
+                do {
+                    let result = try await read()
+                    try Task.checkCancellation()
+                    value = result
+                } catch { if !Task.isCancelled { problem = error.localizedDescription } }
+            }
         }
     }
 }

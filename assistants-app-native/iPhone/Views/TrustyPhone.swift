@@ -17,17 +17,15 @@ struct TrustyMark: View {
 
 struct PhoneChat: View {
     @Bindable var store: ChatStore
-    let systemSize: DynamicTypeSize
-    @Binding var offset: Int
     let assets: () -> Void
     let settings: () -> Void
+    let picture: AvatarPicture
     @Environment(\.horizontalSizeClass) private var widthClass
     @State private var showThreads = false
     @State private var editing = false
     @State private var editorOpen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var composerActivity = 0
-    @AppStorage("deviceBedrockTextOnly") private var deviceBedrockTextOnly = false
     @State private var voiceChat = PhoneVoiceChat()
     @State private var pickerKey: ThreadKey?
     @State private var pickingFiles = false
@@ -37,18 +35,15 @@ struct PhoneChat: View {
     var body: some View {
         ComposerStage(expanded: editorOpen, restingWidth: composerWidth) {
         VStack(spacing: 0) {
-            HStack {
-                WorkspaceMenu(assets: assets, settings: settings) {
-                    Button("Conversations", systemImage: "bubble.left.and.bubble.right") {
-                        editing = false
-                        showThreads = true
-                    }
-                    if thread?.assistant == "izzie" {
-                        Toggle("Direct Bedrock (text only, no tools)", isOn: $deviceBedrockTextOnly)
-                    }
-                }
-                TextSizeMenu(systemSize: systemSize, offset: $offset)
-                Spacer()
+            HStack(spacing: 0) {
+                WorkspaceMenu(conversations: {
+                    editing = false
+                    showThreads = true
+                }, files: {
+                    editing = false
+                    assets()
+                })
+                Spacer(minLength: 4)
                 Menu {
                     ForEach(store.assistants, id: \.self) { agent in
                         Button {
@@ -67,18 +62,24 @@ struct PhoneChat: View {
                     HStack(spacing: 8) {
                         TrustyMark(size: 24)
                         Text(thread?.assistant ?? store.defaultAgent ?? "Trusty Assistants")
-                            .font(.system(.headline, design: .serif, weight: .semibold)).lineLimit(1)
+                            .font(.system(.headline, design: .serif, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
                         Image(systemName: "chevron.down").font(.caption2)
                     }.frame(minHeight: 44)
                 }.accessibilityLabel("Choose assistant").disabled(store.creating || store.assistants.isEmpty)
-                Spacer()
+                Spacer(minLength: 4)
                 Button {
                     editing = false
                     if let agent = thread?.assistant ?? store.defaultAgent { Task { await store.create(agent) } }
                 } label: {
                     Image(systemName: "square.and.pencil").frame(width: 44, height: 44)
                 }.accessibilityLabel("New thread").disabled((thread?.assistant ?? store.defaultAgent) == nil || store.creating)
+                PhoneGear(avatar: store.userAvatar, picture: picture.image) {
+                    editing = false
+                    settings()
+                }
             }
+            // Larger symbols would leave their 44 points and push the avatar out of a narrow window.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .foregroundStyle(Foundry.text).padding(.horizontal, 12)
             Divider()
             if let problem = store.directoryError {
@@ -103,6 +104,7 @@ struct PhoneChat: View {
         .onDisappear { voiceChat.disconnect() }
         .onChange(of: store.selection) { voiceChat.disconnect(); editorOpen = false }
         .onChange(of: editing) { if editing { composerActivity += 1 } }
+        .task(id: store.directoryError == nil) { picture.load(); await store.loadUserName() }
         .task { await store.loadDirectory() }
         .task(id: store.busy) { await store.monitorRequests() }
         .task(id: store.selection) {

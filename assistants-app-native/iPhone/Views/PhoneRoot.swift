@@ -10,8 +10,9 @@ struct PhoneRoot: View {
     var body: some View {
         Group {
             if let store = gate.store {
-                WorkspaceShell(store: store, lock: { gate.lock() }) { assets, settings in
-                    PhoneChat(store: store, systemSize: systemSize, offset: $offset, assets: assets, settings: settings)
+                WorkspaceShell(store: store, picture: gate.picture, systemSize: systemSize, offset: $offset,
+                               lock: { gate.lock() }) { assets, settings in
+                    PhoneChat(store: store, assets: assets, settings: settings, picture: gate.picture)
                 }
             } else if let cache = gate.localCache {
                 OfflineConversations(cache: cache, gate: gate)
