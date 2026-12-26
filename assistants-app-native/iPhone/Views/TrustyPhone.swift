@@ -224,7 +224,7 @@ struct PhoneChat: View {
                         ForEach(imports.items) { item in AttachmentPendingChip { imports.remove(item.id) } }
                     }
                 }.scrollIndicators(.hidden)
-                .environment(\.isScrollEnabled, true) // #14464: not the value of the notes around it, which stand still at rest
+                .sharpAtTheEdges()
                 AttachmentAnimationNote(items: objects)
                 Text(imports.busy ? "Preparing attachments. You can send when they are ready." : draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                      ? "Add a message. Files are saved with this conversation."
@@ -232,7 +232,7 @@ struct PhoneChat: View {
                     .font(.caption).foregroundStyle(Foundry.secondary)
             }
             }.frame(maxWidth: .infinity, alignment: .leading) }
-            .scrollBounceBehavior(.basedOnSize).scrollDisabled(!editorOpen)
+            .scrollBounceBehavior(.basedOnSize).scrollDisabled(!editorOpen).sharpAtTheEdges()
             .layoutValue(key: ComposerColumn.Part.self, value: .notes)
             }
             ComposerRow(expanded: editorOpen, spacing: 4, fits: true) {

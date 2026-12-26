@@ -32,14 +32,30 @@ struct PhoneDraftEditor: UIViewRepresentable {
             return [UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escapePressed))]
         }
         private var shownHeight: CGFloat = 0
-        /// The opened editor changes its height while the text is typed and when the keyboard comes; the caret stays in sight.
+        /// The opened editor changes its height while the text grows and when the keyboard comes; the caret stays in sight.
         override func layoutSubviews() {
             super.layoutSubviews()
             guard bounds.height != shownHeight else { return }
             shownHeight = bounds.height
-            guard escape != nil else { return }
-            contentOffset.y = min(contentOffset.y, max(0, contentSize.height - bounds.height))
-            if isFirstResponder { scrollRangeToVisible(selectedRange) }
+            showCaret()
+        }
+        /// Now, and once more when the size of a long text is known. #14464: `scrollRangeToVisible` during a layout left the text where it was.
+        func showCaret() {
+            scrollToCaret()
+            Task { [weak self] in self?.scrollToCaret() }
+        }
+        private func scrollToCaret() {
+            guard escape != nil else { return } // At rest the text view scrolls by itself, as before.
+            var top = contentOffset.y, end = contentSize.height
+            if isFirstResponder, let place = selectedTextRange?.end {
+                let caret = caretRect(for: place)
+                guard caret.maxY.isFinite else { return }
+                // The size of the text may still be the one before the last lines.
+                if caret.maxY > end + caret.height / 2 { end = caret.maxY }
+                top = max(min(top, caret.minY), caret.maxY - bounds.height)
+            }
+            top = max(0, min(top, end - bounds.height))
+            if top != contentOffset.y { setContentOffset(CGPoint(x: contentOffset.x, y: top), animated: false) }
         }
         @objc private func escapePressed() { escape?() }
         override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
@@ -71,7 +87,11 @@ struct PhoneDraftEditor: UIViewRepresentable {
         func textViewDidChangeSelection(_ view: UITextView) {
             if restore == nil { owner.selection.wrappedValue = view.selectedRange }
         }
-        func textViewDidChange(_ view: UITextView) { owner.text = view.text }
+        func textViewDidChange(_ view: UITextView) {
+            owner.text = view.text
+            // At its full height the editor does not change its size for a pasted text.
+            if owner.fills { (view as? Editor)?.showCaret() }
+        }
         func textViewDidBeginEditing(_ view: UITextView) { owner.editing = true }
         func textViewDidEndEditing(_ view: UITextView) { owner.editing = false }
     }

@@ -102,7 +102,9 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         try await settle()
         XCTAssertTrue(original.isFirstResponder)
         // Three lines, not a fixed large size: the owner found the old one too big.
-        XCTAssertGreaterThan(try frame().height, resting.height)
+        // On a narrow phone the two lines take three at rest, because the buttons stand beside them.
+        if window.bounds.width > 380 { XCTAssertGreaterThan(try frame().height, resting.height) }
+        XCTAssertGreaterThanOrEqual(try frame().height, resting.height)
         XCTAssertEqual(try frame().height, try line() * 3, accuracy: 2)
         XCTAssertGreaterThan(try frame().width, resting.width)
         XCTAssertEqual(try frame().midX, window.bounds.midX, accuracy: 2)
@@ -129,11 +131,15 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
 
     private func line() throws -> CGFloat { try XCTUnwrap(try field().font).lineHeight }
 
-    /// Whether the caret stands in the part of the text that is shown.
-    private func caretIsSeen() throws -> Bool {
-        let view = try field()
-        let caret = view.caretRect(for: try XCTUnwrap(view.selectedTextRange).end)
-        return caret.minY >= view.bounds.minY - 2 && caret.maxY <= view.bounds.maxY + 2
+    /// The caret stands in the part of the text that is shown.
+    private func seesCaret(_ what: String, line: UInt = #line) async throws {
+        let view = try field(), end = try XCTUnwrap(view.selectedTextRange).end
+        func seen() -> Bool { view.caretRect(for: end).minY >= view.bounds.minY - 2 && view.caretRect(for: end).maxY <= view.bounds.maxY + 2 }
+        // The system may scroll with an animation.
+        for _ in 0..<10 where !seen() { try await Task.sleep(for: .milliseconds(50)) }
+        let caret = view.caretRect(for: end)
+        XCTAssertTrue(seen(),
+                      "\(what): caret \(caret.minY) to \(caret.maxY), shown \(view.bounds.minY) to \(view.bounds.maxY), text \(view.contentSize.height)", line: line)
     }
 
     func testTheEditorGrowsWithTheTextAndThenScrollsWithTheCaretInSight() async throws {
@@ -147,17 +153,24 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         try await settle()
         XCTAssertEqual(try frame().height, try line() * 5, accuracy: 2)
         XCTAssertEqual(original.contentOffset.y, 0, accuracy: 1, "a text that fits is shown from its first line")
-        XCTAssertTrue(try caretIsSeen())
-        for row in 6...80 { original.insertText("\nline \(row)") }
+        try await seesCaret("five lines")
+        // As a person types: the box is laid out after each line, on the way to its full height and beyond.
+        for row in 6...36 {
+            original.insertText("\nline \(row)")
+            try await Task.sleep(for: .milliseconds(50))
+            try await seesCaret("line \(row) typed")
+        }
+        // As a paste: many lines before the next layout.
+        original.insertText((37...80).map { "\nline \($0)" }.joined())
         try await settle()
+        try await seesCaret("pasted")
         let most = try frame().height
         XCTAssertLessThan(most, original.contentSize.height, "the text scrolls")
         XCTAssertLessThan(most, window.bounds.height * 0.75)
-        XCTAssertTrue(try caretIsSeen())
         host.additionalSafeAreaInsets.bottom = 336
         try await settle()
         XCTAssertLessThan(try frame().height, most)
-        XCTAssertTrue(try caretIsSeen(), "the keyboard makes the box smaller")
+        try await seesCaret("the keyboard makes the box smaller")
         XCTAssertTrue(try field() === original)
     }
 
@@ -195,11 +208,11 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
                ("large", CGSize(width: 440, height: 956), 336), ("large-landscape", CGSize(width: 956, height: 440), 210)]
     }
 
-    /// The disc of a ready Send button as it is drawn: outside the text only that disc has the plain accent colour,
-    /// because the scrim darkens the chat. SwiftUI gives a unit test no view for the button.
-    private func sendDisc() throws -> CGRect? {
+    /// How many pixels of a colour are drawn in an area, and the frame around them. SwiftUI gives a unit test
+    /// no view for a button or a label.
+    private func drawn(_ colour: [Int], within limit: Int, scale: CGFloat, in area: CGRect, except: CGRect = .null) throws -> (count: Int, frame: CGRect?) {
         let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
+        format.scale = scale
         let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
         let picture = try XCTUnwrap(image.cgImage), width = picture.width, height = picture.height
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
@@ -209,18 +222,56 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
                                                   space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
             context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
         }
-        let text = try frame().insetBy(dx: -4, dy: -4)
-        var found: CGRect?
-        for y in 0..<height {
-            for x in 0..<width where !text.contains(CGPoint(x: x, y: y)) {
+        var found: CGRect?, count = 0
+        for y in max(0, Int(area.minY * scale))..<min(height, Int(area.maxY * scale)) {
+            for x in max(0, Int(area.minX * scale))..<min(width, Int(area.maxX * scale)) {
                 let at = (y * width + x) * 4
-                // Foundry.accent in the light look.
-                guard abs(Int(pixels[at]) - 0xb7) < 12, abs(Int(pixels[at + 1]) - 0x41) < 12, abs(Int(pixels[at + 2]) - 0x0e) < 12 else { continue }
-                let point = CGRect(x: x, y: y, width: 1, height: 1)
+                guard abs(Int(pixels[at]) - colour[0]) < limit, abs(Int(pixels[at + 1]) - colour[1]) < limit, abs(Int(pixels[at + 2]) - colour[2]) < limit else { continue }
+                let point = CGRect(x: CGFloat(x) / scale, y: CGFloat(y) / scale, width: 1 / scale, height: 1 / scale)
+                guard !except.contains(point.origin) else { continue }
+                count += 1
                 found = found?.union(point) ?? point
             }
         }
-        return found
+        return (count, found)
+    }
+
+    /// The disc of a ready Send button: outside the text only that disc has the plain Foundry.accent, because the scrim darkens the chat.
+    private func sendDisc() throws -> CGRect? {
+        let text = try frame().insetBy(dx: -4, dy: -4)
+        return try drawn([0xb7, 0x41, 0x0e], within: 12, scale: 1, in: window.bounds, except: text).frame
+    }
+
+    /// The row of files: the scroll view inside the one of the notes.
+    private func strip() throws -> UIScrollView {
+        func all(_ view: UIView) -> [UIScrollView] { ((view as? UIScrollView).map { [$0] } ?? []) + view.subviews.flatMap(all) }
+        return try XCTUnwrap(all(window).first { !($0 is UITextView) && $0.bounds.height < 100 && notes(around: $0) != nil }, "no row of files")
+    }
+
+    private func notes(around view: UIView) -> UIScrollView? {
+        var next = view.superview
+        while let one = next {
+            if let found = one as? UIScrollView { return found }
+            next = one.superview
+        }
+        return nil
+    }
+
+    /// The system blurs a scroll view at the top of the window; the files beside the X were a grey smear.
+    func testTheFilesAreSharpInEveryShape() async throws {
+        for (shape, size, keyboard) in shapes {
+            let store = fixture()
+            store.attachments[one] = [DraftAttachment(name: "sample.txt", data: Data([1]))]
+            let host = try await mount(store, size: size)
+            let bars = window.safeAreaInsets
+            host.additionalSafeAreaInsets = UIEdgeInsets(top: -bars.top, left: -bars.left, bottom: keyboard - bars.bottom, right: -bars.right)
+            try tapField()
+            try await settle()
+            let row = try strip(), files = row.convert(row.bounds, to: window)
+            // Foundry.text in the light look. Sharp, the mark and its word have over 700 such pixels; blurred, none.
+            XCTAssertGreaterThan(try drawn([0x2b, 0x1c, 0x12], within: 40, scale: 3, in: files).count, 200, "the files are blurred, " + shape)
+            window.isHidden = true
+        }
     }
 
     func testSendIsSeenAboveTheKeyboardInTheRealChat() async throws {
@@ -251,13 +302,9 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         let store = fixture()
         store.attachments[one] = (1...16).map { DraftAttachment(name: "sample-\($0).txt", data: Data([1])) }
         _ = try await mount(store)
-        func strip() throws -> UIScrollView {
-            func all(_ view: UIView) -> [UIScrollView] { ((view as? UIScrollView).map { [$0] } ?? []) + view.subviews.flatMap(all) }
-            return try XCTUnwrap(all(window).first { !($0 is UITextView) && $0.bounds.height < 100 && $0.contentSize.width > $0.bounds.width + 1 }, "no row of files wider than the box")
-        }
+        XCTAssertGreaterThan(try strip().contentSize.width, try strip().bounds.width + 1, "the row is not wider than the box")
         XCTAssertTrue(try strip().isScrollEnabled, "the files cannot be swiped at rest")
-        let around = sequence(first: try strip() as UIView, next: \.superview).dropFirst().compactMap { $0 as? UIScrollView }.first
-        XCTAssertFalse(try XCTUnwrap(around).isScrollEnabled, "the notes stand still at rest")
+        XCTAssertFalse(try XCTUnwrap(notes(around: try strip())).isScrollEnabled, "the notes stand still at rest")
         try tapField()
         try await settle()
         XCTAssertTrue(try strip().isScrollEnabled, "the files cannot be swiped in the opened editor")

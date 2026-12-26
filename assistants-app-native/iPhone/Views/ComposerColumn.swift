@@ -68,3 +68,10 @@ struct ComposerColumn: Layout {
         part.row?.place(at: CGPoint(x: bounds.minX, y: top), proposal: .init(width: width, height: share.row))
     }
 }
+
+extension View {
+    /// #14464: from iOS 26 a scroll view near the top of the window blurs its edge, and the files beside the X could not be read.
+    @ViewBuilder func sharpAtTheEdges() -> some View {
+        if #available(iOS 26.0, *) { scrollEdgeEffectHidden(true, for: .all) } else { self }
+    }
+}
