@@ -14,8 +14,10 @@ use super::cli::escaped;
 
 /// One whole reply, its line end included.
 pub(super) const MAX_REPLY: usize = 1024 * 1024;
-/// The items of one page. A single item is at most 11 entries of
-/// [`MAX_LISTED`] sources, well below this.
+/// The items of one page. The largest single item is a neighbour: 11 entries
+/// with [`MAX_LISTED`] sources each, about 270 KiB. This holds while every
+/// text of an item is cut at [`MAX_FIELD`] or at a number of characters; only
+/// an id is whole, and the file system limits a path.
 pub(super) const MAX_ITEMS: usize = 640 * 1024;
 /// One piece of an entry's body.
 pub(super) const MAX_BODY: usize = 64 * 1024;

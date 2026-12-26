@@ -13,7 +13,9 @@ use super::cli::{Common, ReadVerb, refusal, render};
 use super::links::{Direction, LinkState, Neighbour};
 use super::page::{MAX_LIMIT, Page};
 use super::query::Field;
-use super::size::{MAX_BODY, MAX_ITEMS, MAX_LISTED, MAX_REPLY, prefix, printed_len};
+use super::size::{
+    MAX_BODY, MAX_FIELD, MAX_ITEMS, MAX_LISTED, MAX_REPLY, MAX_VALUE, prefix, printed_len,
+};
 use super::{Answer, Entry, Okg, OkgReadError, RefusalKind};
 
 fn write(root: &Path, rel: &str, text: &str) {
@@ -917,4 +919,69 @@ fn show_text_marks_a_cut_body() {
     .unwrap();
     assert!(rest.contains(&format!(" to {total} of {total}\n")));
     assert!(!rest.contains("--cursor"));
+}
+
+/// Why (#14392 review): the marks on the last letter of a hit belong to it. A
+/// body with 550,000 of them made a hit over 1 MiB, and no page size got past
+/// that entry.
+/// What: a page of one item leads through both entries; the long hit is cut.
+/// Test: itself.
+#[test]
+fn a_hit_with_many_marks_does_not_block_the_pages() {
+    let root = two_trees();
+    let tree = root.path().join("alpha/okg");
+    let marks = "\u{301}".repeat(550_000);
+    for (id, title, body) in [("a", "A", marks.as_str()), ("b", "B", " end")] {
+        let text = format!("---\ntype: Note\ntitle: {title}\n---\nwide{body}\n");
+        write(&tree, &format!("marks/{id}.md"), &text);
+    }
+    let (mut seen, mut hits, mut cursor) = (Vec::new(), Vec::new(), None::<String>);
+    for _ in 0..2 {
+        let verb = ReadVerb::Search {
+            common: Common {
+                limit: Some(1),
+                ..common("alpha", true, cursor.as_deref())
+            },
+            text: vec!["wide".to_string()],
+        };
+        let answer: Value = serde_json::from_str(&render(root.path(), &verb).unwrap()).unwrap();
+        assert_eq!(answer["total"], 2);
+        let item = &answer["items"][0];
+        seen.push(item["id"].as_str().unwrap().to_string());
+        hits.push(item["passage"]["hit"].as_str().unwrap().to_string());
+        cursor = answer["next_cursor"].as_str().map(str::to_string);
+    }
+    assert_eq!(seen, ["marks/a", "marks/b"]);
+    assert_eq!(cursor, None);
+    assert!(hits[0].starts_with("wide\u{301}") && hits[0].ends_with('…'));
+    assert!(printed_len(&hits[0]) <= MAX_FIELD + 2);
+    assert_eq!(hits[1], "wide");
+}
+
+/// Why (#14392 review): `null` for a value the file does have is wrong, and so
+/// is "cut" for one that is whole.
+/// Test: itself.
+#[test]
+fn a_property_has_the_value_of_the_file() {
+    let root = two_trees();
+    let (fits, over) = ("y".repeat(MAX_VALUE), "y".repeat(MAX_VALUE + 1));
+    let text = format!(
+        "---\nratio: .nan\nmany: [.inf, -.inf, 1.5, {{1: .nan}}]\nnone: null\n\
+         fits: {fits}\nover: {over}\n---\n"
+    );
+    write(&root.path().join("alpha/okg"), "notes/values.md", &text);
+    let shown = open(&root, "alpha").show("notes/values", &all()).unwrap();
+    let got: Vec<_> = shown
+        .properties
+        .into_iter()
+        .map(|p| (p.value, p.cut))
+        .collect();
+    assert_eq!(got[0], (json!(".nan"), false));
+    assert_eq!(
+        got[1],
+        (json!([".inf", "-.inf", 1.5, {"1": ".nan"}]), false)
+    );
+    assert_eq!(got[2], (json!(null), false));
+    assert_eq!(got[3], (json!(fits), false));
+    assert!(got[4].1 && got[4].0.as_str().unwrap().ends_with('…'));
 }

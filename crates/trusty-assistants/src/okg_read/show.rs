@@ -137,12 +137,9 @@ fn properties(front: &Value) -> (Vec<Property>, usize) {
 }
 
 fn property(key: &Value, value: &Value) -> Property {
-    let yaml = |v: &Value| serde_yaml::to_string(v).unwrap_or_default();
-    let name = key.as_str().map_or_else(|| yaml(key), str::to_string);
-    // YAML allows keys JSON has no form for; such a value is shown as YAML.
-    let value =
-        serde_json::to_value(value).unwrap_or_else(|_| serde_json::Value::String(yaml(value)));
-    let cut = printed_len(&value) > MAX_VALUE;
+    let value = json(value);
+    // The two quotes of a string are not part of its text.
+    let cut = printed_len(&value) > MAX_VALUE + 2;
     let value = if cut {
         let text = value.as_str().map(str::to_string);
         clip(&text.unwrap_or_else(|| value.to_string()), MAX_VALUE).into()
@@ -150,8 +147,31 @@ fn property(key: &Value, value: &Value) -> Property {
         value
     };
     Property {
-        name: clip(name.trim_end(), MAX_FIELD),
+        name: clip(&key_text(key), MAX_FIELD),
         value,
         cut,
     }
+}
+
+/// `value` as JSON; what JSON has no form for (`.nan`, `.inf`, a key that is
+/// no string) as its YAML text.
+/// Test: `super::tests::a_property_has_the_value_of_the_file`.
+fn json(value: &Value) -> serde_json::Value {
+    match value {
+        Value::Number(n) if !n.is_finite() => n.to_string().into(),
+        Value::Sequence(list) => list.iter().map(json).collect(),
+        Value::Mapping(map) => map.iter().map(|(k, v)| (key_text(k), json(v))).collect(),
+        Value::Tagged(t) => [(t.tag.to_string(), json(&t.value))].into_iter().collect(),
+        plain => serde_json::to_value(plain).unwrap_or_default(),
+    }
+}
+
+fn key_text(key: &Value) -> String {
+    key.as_str().map_or_else(
+        || {
+            let yaml = serde_yaml::to_string(key).unwrap_or_default();
+            yaml.trim_end().to_string()
+        },
+        str::to_string,
+    )
 }

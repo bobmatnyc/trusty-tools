@@ -249,11 +249,15 @@ the files it left out. Top-level folders starting with `_` or `.` hold ingest
 state, are not part of the tree and are not counted.
 
 `show <instance> <id>` prints one whole entry: its properties, text, sources
-and relations. A long text is marked as cut; `--cursor` asks for the next piece.
+and relations. A text over 64 KiB is marked as cut; `--cursor` asks for the next
+piece. A property is cut at 16 KiB, and those past 64 KiB in all are left out;
+`properties_total` counts them all.
 
 No reply is over 1 MiB. A page may hold fewer items than `--limit` and then
 leads on with its cursor. An entry shows at most 10 sources and an ambiguous
-link at most 10 candidates, with `sources_total` and `candidates_total`.
+link at most 10 candidates, with `sources_total` and `candidates_total`. A
+title, type, label, link, source field or search hit is cut at 2,000 bytes and
+then ends in `…`.
 
 A refused request exits 2, a failed read 1. With `--json` both also print
 `{"version", "error": {"kind", "message"}}`. The kinds are `not_found`,
