@@ -122,6 +122,21 @@ test("a set whose debugger never attaches is refused at the Cancel, and a late a
     assert.equal(w.attached.has(7), true);
   }, "headers.js", "await job.wait(held);", "await held;"));
 
+test("a debugger that attaches just after the Cancel of a set is given back", () => guarded(async options => {
+  const w = await connected(options), step = gate();
+  w.stall.attach = step.wait;
+  void w.port().onMessage.fire({id:"stuck", op:"page_headers", email:"qa@example.org", grant:"g-1", tab:7, origin:ORIGIN,
+    headers:[{name:"X-B", value:VALUE}]});
+  await settle();
+  await press(w);
+  await settle();
+  // No time has passed, so the attach is not one that emulation.js gave up on.
+  delete w.stall.attach;
+  step.open();
+  await settle();
+  assert.deepEqual([w.order.includes("attach"), w.attached.has(7), w.ctx.TrustyEmulation.held(7)], [true, false, false]);
+}, "headers.js", "job.dead && queued", "false && queued"));
+
 test("a set waiting for the tab to be free is stopped by a Cancel, and a set after it is refused", async () => {
   const w = await connected({local:{header_tabs:{7:[4, 5]}}}), step = gate();
   w.stall.remove = step.wait;
