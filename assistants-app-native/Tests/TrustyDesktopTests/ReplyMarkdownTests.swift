@@ -57,7 +57,7 @@ enum ReplyMarkdownSample {
 /// 2. Heading: 1 to 6 `#`, then a space and text; closing `#` after a space go. Rule: 3 or more of one of - * _, also right below text.
 /// 3. List markers: `-`, `*`, `•`, or digits with `.` or `)`, then a space and text. `+` is no marker, and a line that starts with `+` ends an item.
 /// 4. A bullet shows as `•`; if its text starts with a digit or currency sign, also after * _ ` ~, the written `-` or `*` shows.
-/// 5. Numbers show as written ("01.", "4)"). While every number so far is "1", they count up; from the first other number on, they stay as written.
+/// 5. Numbers always show as written ("01.", "4)"); "1. 1. 1." shows 1, 1, 1.
 /// 6. In a paragraph, only a bullet or the number 1 starts a list. Two spaces more than the marker's indent belong to its item.
 /// 7. A quote needs a space, `>` or the line end after `>`. If `> ` and a digit or currency sign start it, all its lines stay text.
 /// 8. Code stays as written up to its closing fence or the end; the text after the opening marks shows when it has more than one word.
@@ -118,7 +118,7 @@ final class ReplyMarkdownTests: XCTestCase {
         XCTAssertEqual(blocks("1. a\n  - b\n\n2) c"), [.list([
             ReplyItem(marker: "1.", blocks: [.paragraphs(["a"]), .list([item("•", "b")])]), item("2)", "c"),
         ])])
-        XCTAssertEqual(blocks("1. a\n1. b\n1. c"), [.list([item("1.", "a"), item("2.", "b"), item("3.", "c")])])
+        XCTAssertEqual(blocks("1. a\n1. b\n1. c"), [.list([item("1.", "a"), item("1.", "b"), item("1.", "c")])])
         XCTAssertEqual(blocks("3. a\n7. b"), [.list([item("3.", "a"), item("7.", "b")])])
         XCTAssertEqual(blocks("- a\n\nafter"), [.list([item("•", "a")]), .paragraphs(["after"])])
     }
@@ -133,10 +133,8 @@ final class ReplyMarkdownTests: XCTestCase {
             guard case .list(let items)? = blocks(numbers.map { $0 + " x" }.joined(separator: "\n")).first else { return [] }
             return items.map(\.marker)
         }
-        for written in [["1.", "2.", "2.", "4."], ["01.", "02."], ["01.", "1."], ["2)", "2)"]] { XCTAssertEqual(markers(written), written) }
-        // What has been shown does not change when the next item arrives.
-        XCTAssertEqual(markers(["1.", "1."]), ["1.", "2."])
-        XCTAssertEqual(markers(["1.", "1.", "2.", "1."]), ["1.", "2.", "2.", "1."])
+        for written in [["1.", "2.", "2.", "4."], ["01.", "02."], ["01.", "1."], ["2)", "2)"],
+                        ["1.", "1.", "1."], ["1.", "1.", "2."]] { XCTAssertEqual(markers(written), written) }
     }
 
     func testARunningQuoteMayHoldFigures() {

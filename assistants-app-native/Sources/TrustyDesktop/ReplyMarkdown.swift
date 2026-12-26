@@ -99,17 +99,10 @@ enum ReplyMarkdown {
     /// item, because models often indent less than CommonMark asks.
     private static func items(_ lines: [Substring], _ i: inout Int, _ end: Int, depth: Int) -> [ReplyItem] {
         var items: [ReplyItem] = []
-        var ones = 0
         while i < end, !isRule(lines[i]), let marker = Marker(lines[i]) {
-            var shown = marker.written
-            if marker.number != nil {
-                // "1. 1. 1." counts up, any other number stays as written. An item's number depends only on the
-                // items above it, so it never changes when more of the list arrives.
-                if shown.dropLast() == "1", ones >= 0 {
-                    ones += 1
-                    shown = "\(ones)\(shown.suffix(1))"
-                } else { ones = -1 }
-            } else if !startsWithFigure(marker.text.drop { "*_`~".contains($0) }) { shown = "•" }
+            // Numbers stay as written, and so does a sign before a figure.
+            let asWritten = marker.number != nil || startsWithFigure(marker.text.drop { "*_`~".contains($0) })
+            let shown = asWritten ? marker.written : "•"
             var inner = [marker.text]
             var strip = marker.width
             i += 1
