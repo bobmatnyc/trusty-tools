@@ -15,10 +15,11 @@
 
 use crate::engine::palace::RoomType;
 use crate::engine::room_identity::{
-    DEFAULT_WING_ID, canonical_room_key, mint_room_id, room_to_uuid,
+    DEFAULT_WING_ID, canonical_room_key, default_wing_key, mint_room_id, room_to_uuid,
 };
 use crate::engine::store::kg::{KgError, KnowledgeGraph};
 use crate::engine::store::rooms::RoomRecord;
+use anyhow::{Result, ensure};
 use std::collections::HashSet;
 use uuid::Uuid;
 
@@ -102,6 +103,43 @@ impl ExcludedRoomIds {
     }
 }
 
+/// The ids of every room named `name` in one palace, in any wing (#14324).
+///
+/// Why: a drawer stores only `room_id`, and one name has another id per wing.
+/// What: the registry rows whose label matches `name` as a `room` filter reads
+/// it (trimmed, any case, built-in aliases), plus the two ids a drawer of an
+/// unregistered room can carry. A registered row's own label always wins, so an
+/// id collision never excludes another room. A registry that cannot be read in
+/// full is an error: the caller could not know what it left out.
+/// Test: `named_ids_cover_every_wing_and_spare_other_rooms`,
+/// `exclude_room_holds_in_every_wing`,
+/// `an_unreadable_room_row_fails_exclude_room`.
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
+pub(crate) fn room_ids_named(kg: &KnowledgeGraph, name: &str) -> Result<HashSet<Uuid>> {
+    let (rooms, skipped) = kg.store().list_rooms_counting_skipped()?;
+    ensure!(
+        skipped == 0,
+        "{skipped} room record(s) could not be read, so the room {name:?} cannot be left out reliably"
+    );
+    Ok(ids_named(&rooms, name))
+}
+
+/// The projection behind [`room_ids_named`].
+#[cfg_attr(not(feature = "server"), allow(dead_code))]
+fn ids_named(rooms: &[(Uuid, RoomRecord)], name: &str) -> HashSet<Uuid> {
+    let room = RoomType::parse(name.trim());
+    let key = default_wing_key(&room);
+    let mut ids = HashSet::from([room_to_uuid(&room), mint_room_id(&key)]);
+    for (id, record) in rooms {
+        if canonical_room_key(DEFAULT_WING_ID, &record.label) == key {
+            ids.insert(*id);
+        } else {
+            ids.remove(id);
+        }
+    }
+    ids
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,6 +177,25 @@ mod tests {
         let minted = mint_room_id(&canonical_room_key(DEFAULT_WING_ID, "prompts"));
         assert!(excluded.contains(fold), "the legacy fold id");
         assert!(excluded.contains(minted), "the default-wing minted id");
+    }
+
+    /// #14324: the name matches in any wing, by alias too; an id another room is
+    /// registered under stays readable even when it equals a derived id.
+    #[test]
+    fn named_ids_cover_every_wing_and_spare_other_rooms() {
+        let (first, second, docs) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
+        let fold = room_to_uuid(&RoomType::parse("prompts"));
+        let rooms = vec![
+            (first, record("prompts", DEFAULT_WING_ID)),
+            (second, record("Prompts", Uuid::from_u128(7))),
+            (docs, record("Documentation", DEFAULT_WING_ID)),
+            (fold, record("Backend", DEFAULT_WING_ID)),
+        ];
+        let ids = ids_named(&rooms, " PROMPTS ");
+        assert!(ids.contains(&first) && ids.contains(&second), "{ids:?}");
+        assert!(!ids.contains(&docs) && !ids.contains(&fold), "{ids:?}");
+        assert!(ids_named(&rooms, " docs ").contains(&docs));
+        assert!(ids_named(&[], "prompts").contains(&fold), "unregistered");
     }
 
     /// #9389 error arm: an unreadable registry must not fail open.
