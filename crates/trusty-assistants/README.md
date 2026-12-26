@@ -274,6 +274,9 @@ months = 12                    # the window, 1 to 600; optional
   than one, any listed hash counts. The entries stay as they are, and a person
   among them changes only when a new mail names them.
 - An own address also stands for its `+tag` forms.
+- An entry whose title is only an address has `name_status: unknown` until a
+  mail names the person. A role mailbox (`info@`, `support@`) has the type
+  `Mailbox`; one with a personal name stays a `Person`.
 
 ## Read an assistant's OKG
 
