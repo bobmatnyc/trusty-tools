@@ -475,6 +475,7 @@ fn an_unlisted_site_names_the_key_and_the_origin() {
         r#""key":"OPEN_KEY""#,
         &format!(r#""origin":"{SITE}""#),
         "secrets.header_sites",
+        "its own vault or backend setting",
     ] {
         assert!(text.contains(part), "{part}: {text}");
     }

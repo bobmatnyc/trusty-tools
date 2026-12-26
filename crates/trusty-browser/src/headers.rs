@@ -80,9 +80,10 @@ pub(crate) const MAX_HEADERS: usize = 4;
 const MAX_NAME: usize = 64;
 /// Longest header value, in bytes.
 const MAX_VALUE: usize = 8 * 1024;
-/// What the agent tells the user when a site is not listed.
+/// What the agent tells the user when a site is not listed, or the project has
+/// its own vault or backend setting: the server refuses both with one kind.
 // #14102: no home path, which is wrong where the config directory is another one.
-const LIST_NEXT: &str = "ask the user to list this origin for this key in secrets.header_sites of the trusty-common/config.yaml of their own account, then repeat the call";
+const LIST_NEXT: &str = "ask the user to list this origin for this key in secrets.header_sites of the trusty-common/config.yaml of their own account, then repeat the call; if it is listed already, the project has its own vault or backend setting, and header sites work only with the default ones";
 /// What the agent tells the user when the secrets service has no site check.
 const UPDATE_NEXT: &str =
     "ask the user to update trusty-secrets: the running version cannot check the site";
