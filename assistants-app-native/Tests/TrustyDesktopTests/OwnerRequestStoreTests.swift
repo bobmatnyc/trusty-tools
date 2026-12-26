@@ -109,7 +109,13 @@ private final class RequestServer: URLProtocol, @unchecked Sendable {
         XCTAssertEqual(status, .open)
     }
 
-    override func tearDown() async throws { session.close() }
+    override func tearDown() async throws {
+        #if os(iOS)
+        session.transport.invalidateAndCancel()
+        #else
+        session.close()
+        #endif
+    }
 
     private var status: OwnerRequest.Status? { store.request("r1", in: key)?.status }
     private func mode(_ mode: RequestServer.Mode) { RequestServer.state.withLock { $0.mode = mode } }
@@ -135,8 +141,9 @@ private final class RequestServer: URLProtocol, @unchecked Sendable {
     }
 
     func testADoubleTapAndAReloadSendOneAnswer() async {
-        async let first = store.answerRequest("r1", in: key, with: answers)
-        async let second = store.answerRequest("r1", in: key, with: answers)
+        let chat = store!, thread = key, values = answers // `async let` must not carry the test case along.
+        async let first = chat.answerRequest("r1", in: thread, with: values)
+        async let second = chat.answerRequest("r1", in: thread, with: values)
         _ = await (first, second)
         XCTAssertEqual(RequestServer.posts("/request/answer").count, 1)
         await store.load(key)
@@ -236,8 +243,9 @@ private final class RequestServer: URLProtocol, @unchecked Sendable {
         XCTAssertEqual(unknown?.hasPrefix("Not confirmed: "), true, "neither the receipt nor the saved state came")
         XCTAssertEqual(status, .open)
         mode(.normal)
-        async let first = store.dismissRequest("r1", in: key)
-        async let second = store.dismissRequest("r1", in: key)
+        let chat = store!, thread = key // `async let` must not carry the test case along.
+        async let first = chat.dismissRequest("r1", in: thread)
+        async let second = chat.dismissRequest("r1", in: thread)
         let notes = await [first, second]
         XCTAssertEqual(notes, [nil, nil])
         XCTAssertEqual(RequestServer.posts("/request/dismiss").count, 3, "one refused, one offline, one for the double tap")
