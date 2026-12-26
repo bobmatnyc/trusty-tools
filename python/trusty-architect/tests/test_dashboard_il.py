@@ -168,6 +168,16 @@ class TestDbatgStore(Fixture):
             out[s["session"]] = s
         return out
 
+    def test_a_folder_that_holds_only_a_lock_is_no_ledger(self):
+        for name, files in (("tm-locked", [".lock"]), ("tm-empty", []), ("tm-half", [".lock", "state.json.tmp"])):
+            d = os.path.join(self.b, ".trusty-mpm", "dbatg", name)
+            os.makedirs(d)
+            for f in files:
+                open(os.path.join(d, f), "w").close()
+        view = dil.aggregate(self.projects, self.sched, self.arch, NOW)
+        got = {r["session"]: r["error"] for r in view["sessions"] if r["session"] in ("tm-locked", "tm-empty", "tm-half")}
+        self.assertEqual(got, {"tm-empty": "state.json missing", "tm-half": "state.json missing"})
+
     def test_a_dbatg_ledger_is_a_row_whatever_names_its_project(self):
         put(self.arch, dbatg_state("ax"), "tm-arch-two", "dbatg")
         put(self.b, dbatg_state("bx", goals=[goal("bx", 1)], tasks=[task("bx", 1)]), "tm-beta-two", "dbatg")
