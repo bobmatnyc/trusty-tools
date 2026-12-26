@@ -8,6 +8,7 @@
 //! needed: both indexes are `lexical_only`.
 //! Test: `cargo test -p trusty-search --test integration session_warm_tantivy_14194::`.
 
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::Stdio;
@@ -59,9 +60,12 @@ async fn poll(
     }
 }
 
-fn lists_both(answer: &Value) -> bool {
-    let text = answer["indexes"].to_string();
-    text.contains("smoke-own") && text.contains("smoke-other")
+/// Both indexes are registered and neither is loaded: the daemon lists a loaded
+/// index in `indexes` and a cold one in `parked`.
+fn parks_both(answer: &Value) -> bool {
+    let rows = answer["parked"].as_array().into_iter().flatten();
+    let parked: BTreeSet<_> = rows.filter_map(|r| r["id"].as_str()).collect();
+    answer["indexes"] == json!([]) && parked == BTreeSet::from(["smoke-other", "smoke-own"])
 }
 
 fn own_row(status: &Value) -> Value {
@@ -126,7 +130,7 @@ async fn serve_warms_only_its_own_index_with_both_switches_on() {
         h["embedder"].is_string() && h["embedder"] != "initializing"
     })
     .await;
-    poll(&client, "search.indexes.list", json!({}), lists_both).await;
+    poll(&client, "search.indexes.list", json!({}), parks_both).await;
     let status = client.call("search.warm.status", json!({})).await;
     let status = status.expect("warm status");
     assert_eq!(status["session"]["session_warm"], "on");
