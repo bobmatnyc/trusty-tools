@@ -188,7 +188,7 @@ enum OKGStep: Hashable {
     let suggestions = OKGList<OKGEntry>()
     let results = OKGList<OKGHit>()
     private(set) var ended = false
-    @ObservationIgnored private let api: ChatAPI
+    @ObservationIgnored let api: ChatAPI
     @ObservationIgnored private let session: ChatStore?
 
     var query = "" { didSet { if query != oldValue { typed() } } }

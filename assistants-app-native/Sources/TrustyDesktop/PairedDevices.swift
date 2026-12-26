@@ -5,23 +5,27 @@ struct MobileDevice: Decodable, Identifiable, Sendable {
     let id: String
     let fingerprint: String
     let workspace: Bool?
-    /// #14391: may read the assistants' knowledge. An older gateway does not send it.
-    let okg: Bool?
+    /// #14438: the assistants whose knowledge it may read. An older gateway does not send it; its one switch for all is not shown.
+    let okg_assistants: [String]?
 
     struct Access: Equatable, Identifiable {
         let name: String
         let operation: String
+        var assistant: String?
         let on: Bool
         var note: String?
-        var id: String { operation }
+        var id: String { operation + "/" + (assistant ?? "") }
     }
 
-    static let okgNote = "This device can browse and open what every assistant knows, including text from your messages and files."
-
-    /// The switches of this device: only what the gateway sends.
-    var access: [Access] {
-        [("Read and edit workspace files", "workspace", workspace), ("Read knowledge (OKG)", "okg", okg)]
-            .compactMap { name, operation, on in on.map { Access(name: name, operation: operation, on: $0, note: operation == "okg" ? Self.okgNote : nil) } }
+    /// The switches of this device: only what the gateway sends. A name that is on is shown also when no assistant has it any more.
+    func access(_ assistants: [String]) -> [Access] {
+        let files = workspace.map { Access(name: "Read and edit workspace files", operation: "workspace", on: $0) }
+        guard let okg_assistants else { return [files].compactMap(\.self) }
+        let names = assistants.filter(ChatAPI.offersOKG)
+        return [files].compactMap(\.self) + (names + okg_assistants.filter { !names.contains($0) }).map {
+            Access(name: "Read knowledge (OKG): \($0)", operation: "okg", assistant: $0, on: okg_assistants.contains($0),
+                   note: "This device can browse and open what \($0) knows, including text from your messages and files.")
+        }
     }
 
     var displayFingerprint: String {
@@ -42,15 +46,16 @@ private struct MobileInvite: Decodable, Sendable {
 }
 
 extension ChatAPI {
-    func pairingRequest(_ operation: String, id: String? = nil, enabled: Bool? = nil) async throws -> Data {
+    func pairingRequest(_ operation: String, id: String? = nil, assistant: String? = nil, enabled: Bool? = nil) async throws -> Data {
         struct Fields: Encodable {
             let id: String?
+            let assistant: String?
             let enabled: Bool?
         }
         var request = URLRequest(url: session.base.appending(path: "paired-devices/\(operation)"),
                                  cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 125)
         request.httpMethod = "POST"
-        request.httpBody = try JSONEncoder().encode(Fields(id: id, enabled: enabled))
+        request.httpBody = try JSONEncoder().encode(Fields(id: id, assistant: assistant, enabled: enabled))
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let (data, response) = try await session.transport.data(for: session.signed(request))
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
@@ -62,6 +67,7 @@ extension ChatAPI {
 
 struct PairedDevicesView: View {
     let api: ChatAPI
+    let assistants: [String]
     let dismiss: () -> Void
     @State private var devices: [MobileDevice] = []
     @State private var pending: [MobileDevice] = []
@@ -116,11 +122,11 @@ struct PairedDevicesView: View {
                         ForEach(devices) { device in
                             row(device) {
                                 VStack(alignment: .trailing, spacing: 6) {
-                                    ForEach(device.access) { access in
+                                    ForEach(device.access(assistants)) { access in
                                         Toggle(access.name, isOn: Binding(
                                             get: { access.on },
                                             set: { enabled in
-                                                operate { _ = try await api.pairingRequest(access.operation, id: device.id, enabled: enabled) }
+                                                operate { _ = try await api.pairingRequest(access.operation, id: device.id, assistant: access.assistant, enabled: enabled) }
                                             }
                                         )).toggleStyle(.switch)
                                         if let note = access.note {

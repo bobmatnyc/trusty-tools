@@ -206,7 +206,7 @@ enum OKGProblem: Error, Equatable {
 
     var detail: String {
         switch self {
-        case .off: "On your Mac, open Paired Devices and turn on “Read knowledge (OKG)” for this device. Then try again."
+        case .off: "On your Mac, open Paired Devices and turn on “Read knowledge (OKG)” for the assistant. Then try again."
         case .session: "Lock the session in the settings, then unlock it."
         case .noEntry: "It was moved or deleted on your Mac. Go back to the list."
         case .ambiguous: "Go back and open the entry from a list."
@@ -222,9 +222,15 @@ enum OKGProblem: Error, Equatable {
 }
 
 extension ChatAPI {
-    /// Only these assistants have the routes; the gateway answers 404 for any other name.
-    static func offersOKG(_ assistant: String) -> Bool {
-        assistant != "settings" && assistant.wholeMatch(of: /[A-Za-z0-9_-]{1,64}/) != nil
+    /// Those of `assistants` whose switch for this device is on (#14438); throws when the Mac did not tell.
+    /// What: a `show` without an id. The gateway asks the switch first and then refuses the request, so no knowledge is read.
+    func allowedOKG(_ assistants: [String]) async throws -> [String] {
+        var allowed: [String] = []
+        for assistant in assistants where Self.offersOKG(assistant) {
+            do { let _: OKGShown = try await okg(.show, assistant, .init()) } catch OKGProblem.off { continue } catch OKGProblem.unexpected {}
+            allowed.append(assistant)
+        }
+        return allowed
     }
 
     /// What: one answer for exactly this read and assistant, or an `OKGProblem`; `CancellationError` when it was ended.

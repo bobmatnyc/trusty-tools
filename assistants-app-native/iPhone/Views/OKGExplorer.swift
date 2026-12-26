@@ -14,6 +14,9 @@ struct OKGExplorer: View {
     let close: () -> Void
     @State private var browser: OKGBrowser
     @State private var inactive = false
+    /// #14438: whose switch for this device is on; `nil` until the Mac told.
+    @State private var allowed: [String]?
+    @State private var checks = 0
     @Environment(\.dynamicTypeSize) private var textSize
 
     init(assistants: [String], browser: OKGBrowser, back: @escaping () -> Void, close: @escaping () -> Void) {
@@ -27,7 +30,7 @@ struct OKGExplorer: View {
         ZStack {
             Foundry.canvas.ignoresSafeArea()
             // Taken away, not popped: a page that slides out would still show its title.
-            if !browser.ended { columns.opacity(inactive ? 0 : 1).accessibilityHidden(inactive) }
+            if !browser.ended { columns.task(id: checks) { await check() }.opacity(inactive ? 0 : 1).accessibilityHidden(inactive) }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in inactive = true }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in inactive = false }
@@ -52,7 +55,7 @@ struct OKGExplorer: View {
     }
 
     private func home(done: (() -> Void)?) -> some View {
-        OKGHome(browser: browser, assistants: assistants.filter(ChatAPI.offersOKG), choose: choose)
+        OKGHome(browser: browser, assistants: allowed ?? [], noneAllowed: allowed == [] && assistants.contains(where: ChatAPI.offersOKG), choose: choose) { checks += 1 }
             .modifier(OKGSurface(title: "OKG Explorer", done: done))
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Settings", action: back) } }
             .navigationDestination(for: OKGStep.self) { page($0, done: done) }
@@ -78,6 +81,10 @@ struct OKGExplorer: View {
         }
     }
 
+    private func check() async {
+        if let found = try? await browser.api.allowedOKG(assistants), !Task.isCancelled { allowed = found }
+    }
+
     private func choose(_ assistant: String) {
         if assistant != browser.assistant { browser = browser.change(to: assistant) }
     }
@@ -97,8 +104,11 @@ private struct OKGSurface: ViewModifier {
 /// The search field over the types, the entries that fit while typing, or the results.
 private struct OKGHome: View {
     @Bindable var browser: OKGBrowser
+    /// Only those the Mac allows.
     let assistants: [String]
+    let noneAllowed: Bool
     let choose: (String) -> Void
+    let check: () -> Void
     @FocusState private var typing: Bool
 
     var body: some View {
@@ -106,7 +116,8 @@ private struct OKGHome: View {
             if ChatAPI.offersOKG(browser.assistant) { field }
             List {
                 if !ChatAPI.offersOKG(browser.assistant) {
-                    Section { OKGNotice(title: "Not available for \(browser.assistant)", detail: "Choose another assistant.") }
+                    if noneAllowed { Section { OKGNotice(problem: .off, again: check) } }
+                    else { Section { OKGNotice(title: "Not available for \(browser.assistant)", detail: "Choose another assistant.") } }
                     picker
                 } else if browser.results.asked {
                     Section("Results") {
@@ -178,7 +189,7 @@ private struct OKGHome: View {
                     typeRow("All entries", symbol: "list.bullet", count: found.reduce(0) { $0 + $1.count }, type: nil)
                 }
             }
-            OKGListEnd(list: list, waiting: "Loading types…", empty: "\(browser.assistant) has no knowledge yet.")
+            OKGListEnd(list: list, asked: check, waiting: "Loading types…", empty: "\(browser.assistant) has no knowledge yet.")
         } header: { Text("Browse") } footer: {
             if list.skipped > 0 { Text(list.skipped == 1 ? "1 file can’t be shown." : "\(list.skipped) files can’t be shown.") }
         }
@@ -243,12 +254,13 @@ private struct OKGRows<Item: Decodable & Sendable, Row: View>: View {
 /// The state of a list in words: loading, a problem, empty, or that there is more.
 struct OKGListEnd<Item: Decodable & Sendable>: View {
     let list: OKGList<Item>
+    var asked: () -> Void = {}
     let waiting: String
     let empty: String
 
     var body: some View {
         switch list.state {
-        case .problem(let problem): OKGNotice(problem: problem) { list.again() }
+        case .problem(let problem): OKGNotice(problem: problem) { list.again(); asked() }
         case .loading: ProgressView(list.items.isEmpty ? waiting : "Loading…")
         case .empty: Text(empty).foregroundStyle(Foundry.secondary)
         case .waiting, .complete: EmptyView()

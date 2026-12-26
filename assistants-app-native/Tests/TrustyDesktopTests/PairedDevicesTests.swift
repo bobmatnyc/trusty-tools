@@ -29,26 +29,30 @@ private final class PairingTransport: URLProtocol, @unchecked Sendable {
     }
 }
 
-/// Why: a device reads the assistants' knowledge only after its switch was turned on here (#14391).
+/// Why: a device reads an assistant's knowledge only after the switch for both was turned on here (#14391, #14438).
 /// What: the state from the gateway and the request of the switch. The row itself needs a look at the Mac app.
 /// Test: this file.
 final class PairedDevicesTests: XCTestCase {
     func testTheKnowledgeSwitchFollowsTheGateway() throws {
-        let status = #"{"devices":[{"id":"a","fingerprint":"f","workspace":true,"okg":false},{"id":"b","fingerprint":"f","okg":true},{"id":"c","fingerprint":"f"}],"pending":[]}"#
+        let status = #"{"devices":[{"id":"a","fingerprint":"f","workspace":true,"okg_assistants":[]},{"id":"b","fingerprint":"f","okg_assistants":["second","gone"]},{"id":"c","fingerprint":"f","okg":true}],"pending":[]}"#
         let devices = try JSONDecoder().decode(MobileStatus.self, from: Data(status.utf8)).devices
         let files = MobileDevice.Access(name: "Read and edit workspace files", operation: "workspace", on: true)
-        func knowledge(_ on: Bool) -> MobileDevice.Access { .init(name: "Read knowledge (OKG)", operation: "okg", on: on, note: "This device can browse and open what every assistant knows, including text from your messages and files.") }
-        XCTAssertEqual(devices.map(\.access), [[files, knowledge(false)], [knowledge(true)], []], "off, on, and hidden for an older gateway")
+        func knowledge(_ name: String, _ on: Bool) -> MobileDevice.Access { .init(name: "Read knowledge (OKG): " + name, operation: "okg", assistant: name, on: on, note: "This device can browse and open what \(name) knows, including text from your messages and files.") }
+        let shown = devices.map { $0.access(["sample", "second", "has.dot"]) }
+        XCTAssertEqual(shown[0], [files, knowledge("sample", false), knowledge("second", false)], "all off")
+        XCTAssertEqual(shown[1], [knowledge("sample", false), knowledge("second", true), knowledge("gone", true)], "one on, and one that is on without an assistant")
+        XCTAssertEqual(shown[2], [], "an older gateway's switch for all is not shown")
+        XCTAssertEqual(Set(shown[1].map(\.id)).count, 3)
     }
 
-    @MainActor func testTheSwitchSendsTheDeviceAndItsNewState() async throws {
+    @MainActor func testTheSwitchSendsTheDeviceTheAssistantAndItsNewState() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [PairingTransport.self]
         let session = NativeSession(port: 1, signer: .init(), challenge: "pairing", process: Process(),
                                     input: Pipe().fileHandleForWriting, configuration: configuration)
         defer { session.close() }
         let id = String(repeating: "a", count: 64)
-        _ = try await ChatAPI(session: session).pairingRequest("okg", id: id, enabled: true)
-        XCTAssertEqual(PairingTransport.seen, "POST /api/paired-devices/okg enabled=1 id=" + id)
+        _ = try await ChatAPI(session: session).pairingRequest("okg", id: id, assistant: "sample", enabled: true)
+        XCTAssertEqual(PairingTransport.seen, "POST /api/paired-devices/okg assistant=sample enabled=1 id=" + id)
     }
 }

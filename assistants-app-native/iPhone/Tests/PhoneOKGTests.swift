@@ -265,6 +265,23 @@ private struct ExplorerSessionView<Content: View>: View {
         }
     }
 
+    /// #14438: the Explorer offers what this returns.
+    func testOnlyAssistantsTheMacAllowsAreOffered() async throws {
+        let names = ["sample", "second", "has.dot", "third"], api = Self.api()
+        let gateway: @Sendable (Set<String>) -> OKGMac.Answer = { on in
+            { request in on.contains { request.path.contains("/\($0)/") } ? OKGMac.refusal(400, "invalid_input") : OKGMac.refusal(403, "okg_off") }
+        }
+        for (on, offered) in [(["third", "sample"], ["sample", "third"]), ([], [])] as [(Set<String>, [String])] {
+            OKGMac.reset(gateway(on))
+            let found = try await api.allowedOKG(names)
+            XCTAssertEqual(found, offered)
+            XCTAssertEqual(OKGMac.requests.map(\.path), ["sample", "second", "third"].map { "/api/console/assistants/\($0)/okg/show" })
+            XCTAssertEqual(Set(OKGMac.requests.map(\.raw)), ["{}"], "a request that reads nothing")
+        }
+        OKGMac.reset { _ in OKGMac.refusal(503, "unavailable") }
+        do { _ = try await api.allowedOKG(names); XCTFail("unknown is not none") } catch { XCTAssertEqual(error as? OKGProblem, .unavailable) }
+    }
+
     func testEveryProblemHasItsOwnText() {
         XCTAssertEqual(OKGProblem.off.title(device: "iPad"), "Turn on OKG for this iPad at your Mac")
         let all: [OKGProblem] = [.off, .session, .noEntry, .ambiguous, .changed, .superseded, .busy, .damaged, .outdated, .noQuery, .unavailable, .unreachable, .unexpected]
@@ -477,7 +494,7 @@ private struct ExplorerSessionView<Content: View>: View {
         made.makeKeyAndVisible()
         window = made
         try await wait("the page reads the types") { !browser.types.items.isEmpty }
-        XCTAssertEqual(OKGMac.requests.map(\.path), ["/api/console/assistants/sample/okg/types"])
+        XCTAssertEqual(OKGMac.requests.map(\.path).filter { !$0.hasSuffix("/show") }, ["/api/console/assistants/sample/okg/types"])
         browser.open(try sample("people/river-stone", "River Stone"))
         let state = try entry(browser.steps.last)
         browser.query = "river"

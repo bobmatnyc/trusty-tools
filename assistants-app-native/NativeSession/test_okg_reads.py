@@ -100,7 +100,7 @@ class OkgCase(phone.ReadCase):
         for verb in BODIES:
             self.reply(BASE + verb, console_answer(verb))
         self.device = self.store.devices()[0]["id"]
-        okg_switch.turn(self.store, self.device, True)
+        okg_switch.turn(self.store, self.device, "writer", True)
 
     def ask(self, verb, body=None, extra=None):
         """One signed read: status, everything received, and the JSON answer or None."""
@@ -152,7 +152,7 @@ class AllowedTests(OkgCase):
 
 class RefusalTests(OkgCase):
     def test_a_device_without_the_switch_is_told_so_and_reads_nothing(self):
-        okg_switch.turn(self.store, self.device, False)
+        okg_switch.turn(self.store, self.device, "writer", False)
         self.grant_workspace(True)  # the switch for files opens no tree
         for verb in BODIES:
             with self.subTest(verb=verb):
@@ -160,6 +160,24 @@ class RefusalTests(OkgCase):
                 self.assertEqual(self.ask(verb, b"x")[2]["kind"], "okg_off")
         self.assertEqual(Console.seen, [])
         self.assertEqual(self.read("GET", phone.PROFILE)[0], 200)
+
+    def test_a_switch_opens_no_other_assistant(self):
+        other = "/api/console/assistants/izzie/okg/"
+        for verb, fields_sent in BODIES.items():
+            self.reply(other + verb, console_answer(verb))
+            for body in (json.dumps(fields_sent).encode(), b"{}"):
+                with self.subTest(verb=verb, body=body):
+                    status, received, text = self.read("POST", other + verb, body)
+                    self.assertEqual((status, json.loads(text)["kind"]), (403, "okg_off"), received)
+        self.assertEqual(Console.seen, [])
+        self.assertEqual(self.ask("types")[0], 200)
+
+    def test_an_empty_show_tells_the_app_whether_the_switch_is_on(self):
+        """The app asks this for each assistant (``ChatAPI.allowedOKG``); it must cost no read."""
+        self.assertEqual(self.ask("show", b"{}")[2]["kind"], "invalid_input")
+        okg_switch.turn(self.store, self.device, "writer", False)
+        self.assertEqual(self.ask("show", b"{}")[2]["kind"], "okg_off")
+        self.assertEqual(Console.seen, [])
 
     def test_no_valid_session_signature_or_address_reads_nothing(self):
         for verb, fields_sent in BODIES.items():
@@ -198,7 +216,8 @@ class RefusalTests(OkgCase):
         self.assertEqual(Console.seen, [])
 
     def test_a_device_revoked_or_switched_off_during_the_read_gets_no_data(self):
-        for change, wanted in ((lambda: okg_switch.turn(self.store, self.device, False), 403),
+        okg_switch.turn(self.store, self.device, "izzie", True)  # stays on, and does not count here
+        for change, wanted in ((lambda: okg_switch.turn(self.store, self.device, "writer", False), 403),
                                (lambda: self.store.revoke(self.device), 401)):
             with self.subTest(wanted=wanted), mock.patch.object(mobile_gateway.MobileServer, "service_actions"):
                 Console.seen.clear()
@@ -209,7 +228,7 @@ class RefusalTests(OkgCase):
                 self.assertNotIn("rich", received)
                 self.assertEqual(Console.seen[-1][1], BASE + "show")
                 if wanted == 403:
-                    okg_switch.turn(self.store, self.device, True)
+                    okg_switch.turn(self.store, self.device, "writer", True)
 
     def test_every_other_method_and_path_is_refused(self):
         exact = [BASE + verb for verb in BODIES]
@@ -317,7 +336,7 @@ class LogTests(OkgCase):
                 self.reply(BASE + verb, SECRET.encode(), 500)
                 self.assertEqual(self.ask(verb)[0], 503)
                 sent += [(BASE + verb, 200), (BASE + verb, 503)]
-            okg_switch.turn(self.store, self.device, False)
+            okg_switch.turn(self.store, self.device, "writer", False)
             self.assertEqual(self.ask("list")[0], 403)
             sent.append((BASE + "list", 403))
             deadline = time.monotonic() + 5
