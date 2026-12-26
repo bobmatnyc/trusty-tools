@@ -197,8 +197,9 @@ pub fn render_markdown() -> String {
          `tm hook --pm-guard` (the Architect's in exec form), `tm hook --egress-guard` and \
          `tm hook --pm-guard-shadow`. A subagent runs under its parent session's hooks. \
          `[pm_guard] enabled = false` removes only `--pm-guard`; the shadow guard still \
-         enforces GP-006 (its rule 1), GP-055 and the shared-temp wildcard check of GP-005 in \
-         every session.\n\n\
+         enforces GP-006 (its rule 1) and GP-055 in every session, and the shared-temp wildcard \
+         check of GP-005 in every session that sets none of `TRUSTY_MPM_DISABLE_HOOKS`, \
+         `TRUSTY_MPM_DIVERT_WORKER` and `TRUSTY_MPM_PM_UNRESTRICTED=1`.\n\n\
          In a PM or agent Claude Code session a guard that fails (it panics, errors, or, in a \
          release build, has not decided 8 s after it starts) lets the call run, and the hook \
          entry sets no `onFailure`, so a hook timeout or a `tm` binary that is missing or cannot \

@@ -6,8 +6,8 @@
 //! Owner ruling D0u (#10690) takes rule 1, the trust-anchor rule, out of
 //! that: it enforces in every mode, shadow included, and its denies are
 //! recorded.
-//! What: [`pm_guard_shadow`] reads one `PreToolUse` payload and [`decide`]s
-//! it. A rule-1 hit, or any failure to reach a rule-1 answer (unreadable or
+//! What: [`pm_guard_shadow`] reads one `PreToolUse` payload and [`decide_in`]
+//! judges it. A rule-1 hit, or any failure to reach a rule-1 answer (unreadable or
 //! oversized stdin, non-JSON, no tool name, no home dir, a panic in rule 1),
 //! is a refusal: one JSON line is appended to `~/.trusty-mpm/guard/shadow.jsonl`
 //! and the prefixed `permissionDecision: "deny"` is printed. Rules 2, 3 and 5
@@ -97,9 +97,9 @@ pub(crate) enum Outcome {
 ///
 /// Why: rules 2, 3 and 5 are still in shadow; rule 1 enforces (#10690, D0u),
 /// and so do the two full-guard checks of [`Outcome::RefuseShared`].
-/// What: silences the panic message, reads stdin (bounded), runs [`decide`]
-/// under `catch_unwind` — a panic is a refusal — then records the line and,
-/// on [`Outcome::Refuse`], prints the `tm pm-guard:` deny for policy
+/// What: silences the panic message, reads stdin (bounded), runs
+/// [`decide_in`] under `catch_unwind` — a panic is a refusal — then records the
+/// line and, on [`Outcome::Refuse`], prints the `tm pm-guard:` deny for policy
 /// `trust-anchor-write`. A failed log write never changes the decision.
 /// Test: `an_r1_write_is_refused_and_recorded`, `an_r1_write_is_refused_and_a_malformed_call_too`.
 pub(crate) fn pm_guard_shadow() {
@@ -111,7 +111,10 @@ pub(crate) fn pm_guard_shadow() {
         .is_ok();
     let home = dirs::home_dir();
     let outcome = catch_unwind(AssertUnwindSafe(|| {
-        decide(read.then_some(&raw[..]), home.as_deref(), &live_env)
+        // #13814: read once here, so no rule below reads the environment for it.
+        let opted_out = hooks_disabled() || pm_unrestricted();
+        let raw = read.then_some(&raw[..]);
+        decide_in(raw, home.as_deref(), &live_env, opted_out)
     }))
     .unwrap_or_else(|_| Outcome::Refuse(error_line("panic", &raw)));
     let (line, refusal) = match outcome {
@@ -207,14 +210,16 @@ fn error_line(kind: &str, raw: &[u8]) -> Value {
 /// observe-only hit → [`Outcome::Record`]; none, or a panic there → allow.
 /// A line is `{ts, session_id, tool, rule, fact, sha256, unparsed, profile,
 /// enforced}`; the command text itself is never logged, only its SHA-256.
+/// `opted_out` lifts the #13814 check only ([`wildcard_delete`]).
 /// Test: `an_r1_write_is_refused_and_recorded`,
 /// `every_rule1_error_arm_refuses`, `no_stdin_or_no_home_refuses`,
 /// `observe_only_rules_record_and_allow`,
 /// `a_wildcard_check_with_no_command_is_recorded_and_allowed_13814`.
-pub(crate) fn decide(
+pub(crate) fn decide_in(
     raw: Option<&[u8]>,
     home: Option<&Path>,
     make_env: &dyn Fn(&Value, &Path) -> GuardEnv,
+    opted_out: bool,
 ) -> Outcome {
     let refuse = |kind: &str| Outcome::Refuse(error_line(kind, raw.unwrap_or_default()));
     let Some(raw) = raw else {
@@ -269,7 +274,12 @@ pub(crate) fn decide(
         rule: guard_policy::DESTRUCTIVE_DELETE.rule,
         fact,
     };
-    match wildcard_delete(tool, input, &env.cwd, &shared_temp_wildcard_refusal) {
+    let verdict = if opted_out {
+        Ok(None)
+    } else {
+        wildcard_delete(tool, input, &env.cwd, &shared_temp_wildcard_refusal)
+    };
+    match verdict {
         Ok(None) => {}
         Ok(Some(reason)) => {
             let hit = wildcard(json!({ "policy": guard_policy::DESTRUCTIVE_DELETE.id }));
@@ -295,6 +305,19 @@ pub(crate) fn decide(
         Some(hit) => Outcome::Record(line(hit, unparsed, false)),
         None => Outcome::Allow,
     }
+}
+
+/// [`decide_in`] for a caller with no opt-out, whatever this process's
+/// environment holds (#13814).
+///
+/// Test: `a_wildcard_check_with_no_command_is_recorded_and_allowed_13814`.
+#[cfg(test)]
+pub(crate) fn decide(
+    raw: Option<&[u8]>,
+    home: Option<&Path>,
+    make_env: &dyn Fn(&Value, &Path) -> GuardEnv,
+) -> Outcome {
+    decide_in(raw, home, make_env, false)
 }
 
 /// The recorded line of a call [`decide`] judged, or `None` when it allowed.
@@ -344,8 +367,8 @@ fn name_kill(tool: &str, input: &Value, payload: &Value) -> Option<String> {
 /// What: a `Bash` command judged by `rule`, the full guard's own function, over
 /// the same readings. It binds the PM, the Architect and every subagent. The
 /// opt-outs that lift it in the full guard ([`hooks_disabled`],
-/// [`pm_unrestricted`]) lift it here. `Err` is `no_command` (no string
-/// command) or `panic`; the caller allows both.
+/// [`pm_unrestricted`]) lift it here: [`decide_in`] skips this then. `Err` is
+/// `no_command` (no string command) or `panic`; the caller allows both.
 /// Test: `shadow_refuses_a_wildcard_delete_with_the_full_guard_off_13814`,
 /// `both_guards_exempt_the_same_callers_13814`,
 /// `a_panic_in_the_wildcard_check_never_refuses_13814`.
@@ -355,7 +378,7 @@ fn wildcard_delete(
     cwd: &Path,
     rule: &dyn Fn(&str, &Path) -> Option<String>,
 ) -> Result<Option<String>, &'static str> {
-    if tool != "Bash" || hooks_disabled() || pm_unrestricted() {
+    if tool != "Bash" {
         return Ok(None);
     }
     let command = input["command"].as_str().ok_or("no_command")?;
