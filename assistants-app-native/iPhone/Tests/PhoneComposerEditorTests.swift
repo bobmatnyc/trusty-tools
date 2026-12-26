@@ -149,6 +149,26 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         XCTAssertEqual(try field().selectedRange, NSRange(location: 5, length: 5))
     }
 
+    /// #14350: a photo in work is not lost when the thread changes or the chat closes, as a lock or Settings does.
+    func testAFileInWorkSurvivesAThreadChangeAndAClosedChat() async throws {
+        let store = fixture()
+        _ = try await mount(store)
+        var open = false
+        store.draftBox.imports(one).start([{
+            while !open { try await Task.sleep(for: .milliseconds(10)) }
+            return DraftAttachment(name: "photo.jpg", data: Data([1]))
+        }])
+        try await settle()
+        store.selection = two
+        try await settle()
+        window.rootViewController = UIViewController()
+        try await settle()
+        open = true
+        for _ in 0..<100 where store.draftBox.importing { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(store.attachments[one]?.map(\.name), ["photo.jpg"])
+        XCTAssertNil(store.attachments[two])
+    }
+
     func testTheEditorRendersInLightDarkAndLargeText() async throws {
         for (name, style, size) in [("light", UIUserInterfaceStyle.light, DynamicTypeSize.large), ("dark", .dark, .large),
                                     ("large-text", .light, .accessibility2)] {

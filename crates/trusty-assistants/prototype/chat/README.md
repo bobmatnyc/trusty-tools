@@ -70,7 +70,8 @@ Five actions sit inside the same chat screen:
   JPEG; any other image becomes a PNG, or a JPEG on white when the PNG is over
   3.75 MB. Of an animated GIF, WebP, PNG or AVIF only the first picture is sent,
   and a note under the thread says so. The content decides the type, not the name. Send waits; the "x" on
-  the chip or leaving the thread cancels. An image is refused, never sent as it
+  the chip or leaving the thread cancels; a note by the message field names what
+  leaving cancelled. An image is refused, never sent as it
   is, when it is over 50 MB or 64 megapixels, damaged, still too large, HEIC in a
   browser that cannot read it, camera RAW, TIFF, JPEG 2000 or Photoshop. An SVG
   goes up as text, or is refused when it embeds a picture. A browser with strict

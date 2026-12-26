@@ -151,7 +151,7 @@ struct SessionView: View {
             return "Wait for active requests to finish before relaunching."
         }
         // #13703: drafts held behind a lock are also lost by a relaunch.
-        if gate.draftBox.drafts.values.contains(where: { !$0.isEmpty })
+        if gate.draftBox.importing || gate.draftBox.drafts.values.contains(where: { !$0.isEmpty })
             || gate.draftBox.attachments.values.contains(where: { !$0.isEmpty }) {
             return "Send or clear your drafts before relaunching."
         }

@@ -4,6 +4,7 @@ import SwiftUI
 ///
 /// Why: the phone and the Mac drop their `ChatStore` when they lock; unsent words must outlive that.
 /// What: one in-memory box that a new store can take over. Nothing here is written to disk.
+/// Files still being prepared finish here too, in their own thread (#14350).
 /// Test: `testDraftsOutliveTheirStore`, `testLockKeepsUnsentWordsAndFilesForTheSameEnrollmentOnly`.
 @MainActor @Observable
 final class DraftBox {
@@ -14,6 +15,35 @@ final class DraftBox {
 
     func selection(_ key: ThreadKey) -> Binding<NSRange?> {
         Binding(get: { self.selections[key] }, set: { self.selections[key] = $0 })
+    }
+
+    @ObservationIgnored private var queues: [ThreadKey: AttachmentImports] = [:]
+    var importing: Bool { queues.values.contains { $0.busy } }
+
+    func imports(_ key: ThreadKey) -> AttachmentImports {
+        if let queue = queues[key] { return queue }
+        let queue = AttachmentImports { [weak self] in self?.add([$0], to: key) }
+        queues[key] = queue
+        return queue
+    }
+
+    /// The reason when the files are not added.
+    func add(_ files: [DraftAttachment], to key: ThreadKey) -> String? {
+        guard attachments[key, default: []].count + imports(key).items.count + files.count <= DraftAttachment.maxCount else {
+            return "You can attach up to five files to a message."
+        }
+        if let invalid = files.first(where: { $0.data.isEmpty || $0.data.count > DraftAttachment.maxBytes }) {
+            return invalid.label + " must be nonempty and no larger than 5 MB."
+        }
+        attachments[key, default: []].append(contentsOf: files)
+        return nil
+    }
+
+    /// The thread is deleted.
+    func discard(_ key: ThreadKey) {
+        queues.removeValue(forKey: key)?.cancelAll()
+        drafts[key] = nil
+        attachments[key] = nil
     }
 
     /// Adds spoken words after any text already in the thread's box.

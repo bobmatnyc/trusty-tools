@@ -125,22 +125,7 @@ final class ChatStore {
 
     func addAttachments(_ files: [DraftAttachment], to key: ThreadKey) {
         guard !files.isEmpty else { return }
-        guard attachments[key, default: []].count + files.count <= DraftAttachment.maxCount else {
-            errors[key] = "You can attach up to five files to a message."
-            return
-        }
-        if let invalid = files.first(where: { $0.data.isEmpty || $0.data.count > DraftAttachment.maxBytes }) {
-            errors[key] = invalid.name + " must be nonempty and no larger than 5 MB."
-            return
-        }
-        if let invalid = files.first(where: { $0.name.isEmpty || $0.name.utf8.count > 255 ||
-            $0.name.contains("/") || $0.name.contains("\\") ||
-            $0.name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) }) {
-            errors[key] = "Choose a shorter filename without path separators or control characters for " + invalid.name
-            return
-        }
-        attachments[key, default: []].append(contentsOf: files)
-        errors[key] = nil
+        errors[key] = draftBox.add(files, to: key)
     }
 
     private var activeTurns: [ThreadKey: String] = [:]
@@ -257,8 +242,7 @@ final class ChatStore {
         historyGeneration[key, default: 0] += 1
         threads.removeAll { $0.key == key }
         if selection == key { selection = threads.first { $0.assistant == key.assistant }?.key }
-        drafts[key] = nil
-        attachments[key] = nil
+        draftBox.discard(key)
         errors[key] = nil
         messages[key] = []
         saveMessages(key)
@@ -394,6 +378,7 @@ final class ChatStore {
             if voiceText == nil, drafts[key] == original { drafts[key] = "" }
             let sentIDs = Set(files.map(\.id))
             attachments[key]?.removeAll { sentIDs.contains($0.id) }
+            draftBox.imports(key).notice = nil
             activity[key] = "Accepted"
             phase[key] = .waiting
             let turn = receipt.turn_id

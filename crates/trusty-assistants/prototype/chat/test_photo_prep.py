@@ -42,7 +42,8 @@ MOVING_WEBP = "UklGRoQAAABXRUJQVlA4WAoAAAACAAAAAwAAAwAAQU5JTQYAAAAAAAAAAABBTk1GK
 RULES = HARNESS[: HARNESS.index("const uploads = [];")] + r"""
 const PLACE = "__PLACE__";
 const uploads = [], posts = [];
-let made = 0, hold = null, down = false;
+const threads = [];
+let made = 0, reads = 0, hold = null, down = false;
 global.fetch = async (url, opts) => {
   const m = /assistants\/(\w+)\/chat\/attach\?name=([^&]+)$/.exec(url);
   let body = { mode: "console", backend: "fixture", default: "uat",
@@ -53,10 +54,11 @@ global.fetch = async (url, opts) => {
     const name = decodeURIComponent(m[2]);
     uploads.push({ aid: m[1], name, type: opts.body.type, text: Buffer.from(await opts.body.arrayBuffer()).toString("latin1").slice(0, 200), same: opts.body === sent, signal: !!opts.signal });
     body = { id: "att" + uploads.length, name, size: opts.body.size };
-  } else if (/\/api\/threads$/.test(url) && opts && opts.method === "POST") {
+  } else if (/\/uat\/threads$/.test(url) && opts && opts.method === "POST") {
     made += 1;
-    body = { id: "thr_" + String(made).repeat(16), assistant: "uat", name: "t", turn_count: 0, turns: [], updated: made, created: made };
-  } else if (url.startsWith("/api/threads")) body = { threads: [], projects: [] };
+    body = { id: "thr_" + String(made).repeat(16), assistant: "uat", name: "t", turn_count: 0, turns: [], updated: made, created: made }; threads.push(body);
+  } else if (/\/uat\/threads\/thr_\d+$/.test(url)) { reads += 1; body = threads.find((t) => url.endsWith(t.id));
+  } else if (url.startsWith("/api/threads")) body = { threads, projects: [] };
   else if (/chat\/history$/.test(url)) body = { turns: [] };
   else if (/chat\/turn$/.test(url)) { posts.push(JSON.parse(opts.body)); body = { turn_id: "T1", attachments: [] }; }
   return { ok: true, status: 200, json: async () => body };
@@ -159,14 +161,23 @@ const out = {};
   $("pending").children[before]?.children.at(-1).onclick(); await tick();
   release?.(); await tick();
   out.removed = { uploaded: uploads.slice(u0).map((u) => u.name), send: $("send").disabled, chips: chips().slice(before) };
-  // A new thread, then another assistant, while a picture is decoded; the late result lands nowhere.
-  for (const [key, leave] of [["thread", fresh], ["assistant", async () => { $("assistant").onclick({ target: { closest: () => ({ dataset: { aid: "two" } }) } }); await tick(); }]]) {
+  // A new thread, a saved one (drawn from the snapshot, then from the server) and another assistant, while a picture
+  // is decoded; the late result lands nowhere and the note is there after the new thread is drawn.
+  const saved = async () => {
+    $("menu-btn").onclick(); await tick(); $("tab-threads").onclick();
+    const all = (n) => [n, ...n.children.flatMap(all)], r = reads;
+    all($("threads-list")).filter((n) => n.className === "trow").at(-1).onclick(); await tick();
+    out.server_drew = reads > r;
+  };
+  for (const [key, leave] of [["thread", fresh], ["saved", saved], ["assistant", async () => { $("assistant").onclick({ target: { closest: () => ({ dataset: { aid: "two" } }) } }); await tick(); }]]) {
     const u = uploads.length, c = chips().length;
     pick(new File([jpeg(640, 480)], "late.jpg")); await tick();
     const during = chips().length - c;
     await leave(); release?.(); await tick();
-    out[key] = { during, uploaded: uploads.length - u, late: chips().filter((x) => x.includes("late.jpg")).length, send: $("send").disabled, note: notes().some((n) => n.includes("late.jpg")) };
+    out[key] = { during, uploaded: uploads.length - u, late: chips().filter((x) => x.includes("late.jpg")).length, send: $("send").disabled, note: $("editor-note").textContent };
+    if (key !== "assistant") $("editor-note").textContent = "";
   }
+  $("text").value = "next"; $("compose").onsubmit({ preventDefault() {} }); out.sent_note = $("editor-note").textContent; await tick();
   // The same while the converted picture is on its way to the server.
   photo.decode = decode;
   $("assistant").onclick({ target: { closest: () => ({ dataset: { aid: "uat" } }) } }); await tick();
@@ -301,10 +312,12 @@ class PhotoRulesTests(unittest.TestCase):
         self.assertEqual((r["uploaded"], r["send"], len(r["chips"])), (["two.txt"], False, 1))
 
     def test_leaving_the_thread_cancels_and_no_late_result_lands_in_another(self) -> None:
-        for key in ("thread", "assistant"):
+        for key in ("thread", "saved", "assistant"):
             self.assertEqual({k: self.got[key][k] for k in ("during", "uploaded", "late", "send")},
                              {"during": 1, "uploaded": 0, "late": 0, "send": False}, key)
-        self.assertTrue(self.got["assistant"]["note"], "the cancelled photo left no note")
+            self.assertEqual(self.got[key]["note"], "attach cancelled: late.jpg was not ready when you left the thread", key)
+        self.assertTrue(self.got["server_drew"])
+        self.assertEqual(self.got["sent_note"], "", "a sent message leaves the old note standing")
         self.assertEqual(self.got["upload_late"], 0)
 
 
