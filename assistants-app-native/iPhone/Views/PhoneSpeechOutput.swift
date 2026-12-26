@@ -2,8 +2,8 @@ import Foundation
 
 /// Why: #14217: a spoken reply must reach its last sentence although the server can need 10 s or more for one.
 /// What: requests a reply's sentences in order and hands their signed 24 kHz PCM to a player. It reads ahead,
-/// so the next sentence is requested while earlier audio still plays. A sentence that fails is not tried again, as
-/// the server did that already: the first one is reported and the next sentence is spoken.
+/// so the next sentence is requested while earlier audio still plays. A sentence whose
+/// connection failed before any audio is tried once more. One that fails for good is reported and the next is spoken.
 /// Test: `PhoneSpeechOutputTests`, `PlaybackOnsetTests`.
 @MainActor
 final class PhoneSpeechOutput {
@@ -14,6 +14,8 @@ final class PhoneSpeechOutput {
 
     private let player: any PhoneSpeechPlayer
     private let testSource: Source?
+    private let retryPause: @MainActor () async throws -> Void
+    private var timedOutTwice = false
     private var generation: UUID?
     private var task: Task<Void, Error>?
     private var played: AsyncStream<Void>.Continuation?
@@ -22,10 +24,12 @@ final class PhoneSpeechOutput {
     private var foundSpeech = false
     private var sentenceHasAudio = false
 
-    /// `source` replaces the gateway in tests.
-    init(player: any PhoneSpeechPlayer, source: Source? = nil) {
+    /// `source` replaces the gateway in tests; `retryPause` lets them run without waiting.
+    init(player: any PhoneSpeechPlayer, source: Source? = nil,
+         retryPause: @escaping @MainActor () async throws -> Void = { try await Task.sleep(for: .seconds(1)) }) {
         self.player = player
         testSource = source
+        self.retryPause = retryPause
     }
 
     /// Plays each passage `next` hands out, in order, in one playback generation (#13694).
@@ -46,6 +50,7 @@ final class PhoneSpeechOutput {
         played = writer
         playbackStarted = false
         foundSpeech = false
+        timedOutTwice = false
         let source: Source
         if let testSource { source = testSource } else {
             source = { text, receive in try await api.speak(text, receive: receive) }
@@ -53,7 +58,7 @@ final class PhoneSpeechOutput {
         let stream = Task {
             var failure: (any Error)?
             var failedInRow = 0
-            while failedInRow < UnspokenReply.failureLimit, let text = await next() {
+            while failedInRow < UnspokenReply.failureLimit, !timedOutTwice, let text = await next() {
                 try check(id)
                 // #14217: the server answers 503 for text without a word, such as "---".
                 guard text.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
@@ -81,7 +86,7 @@ final class PhoneSpeechOutput {
             }
             try check(id)
             if let failure {
-                let gaveUp = failedInRow == UnspokenReply.failureLimit || !playbackStarted
+                let gaveUp = failedInRow == UnspokenReply.failureLimit || timedOutTwice || !playbackStarted
                 throw ChatError(gaveUp ? UnspokenReply.rest(begun: playbackStarted, failure) : UnspokenReply.part)
             }
         }
@@ -97,23 +102,38 @@ final class PhoneSpeechOutput {
         }
     }
 
+    /// A closed session cancels its requests.
+    private static let signedOut: Set<URLError.Code> = [.cancelled, .userAuthenticationRequired, .userCancelledAuthentication]
+
     private func check(_ id: UUID) throws {
         try Task.checkCancellation()
         guard generation == id else { throw CancellationError() }
     }
 
     /// One sentence. Returns the problem when it was not spoken in full; throws when playback itself ended.
+    /// Only a connection that failed gets a second try: the server tries a refused passage again itself.
+    /// Audio already handed to the player is never requested again, so no words repeat.
     private func request(_ text: String, id: UUID, source: Source,
                          receive: @escaping @MainActor @Sendable (Data) async throws -> Void) async throws -> (any Error)? {
         sentenceHasAudio = false
-        do {
-            try await source(text, receive)
+        var first: URLError?
+        while true {
+            do {
+                try await source(text, receive)
+                try check(id)
+                return sentenceHasAudio ? nil : ChatError("Marin returned no audio.")
+            } catch {
+                try check(id)
+                if error is PhonePlaybackError { throw error }
+                guard !sentenceHasAudio, let lost = error as? URLError, !Self.signedOut.contains(lost.code) else { return error }
+                if let first {
+                    timedOutTwice = first.code == .timedOut && lost.code == .timedOut
+                    return lost
+                }
+                first = lost
+            }
+            try await retryPause()
             try check(id)
-            return sentenceHasAudio ? nil : ChatError("Marin returned no audio.")
-        } catch {
-            try check(id)
-            if error is PhonePlaybackError { throw error }
-            return error
         }
     }
 

@@ -34,7 +34,7 @@ import XCTest
 
 /// A speech source under the test's control. Each sentence's audio carries its own sample value.
 @MainActor private final class MadeUpSource {
-    enum Answer { case audio(frames: Int), held(frames: Int), fails, breaksOff }
+    enum Answer { case audio(frames: Int), held(frames: Int), fails, lost(URLError.Code), breaksOff }
     private let answers: [String: [Answer]]
     private(set) var requests: [String] = []
     private var held: CheckedContinuation<Void, Never>?
@@ -59,6 +59,7 @@ import XCTest
             await withCheckedContinuation { held = $0 }
             try await send(value, frames, receive)
         case .fails: throw ChatError("Made-up failure.")
+        case .lost(let code): throw URLError(code)
         case .breaksOff:
             try await send(value, 100, receive)
             throw ChatError("Made-up break.")
@@ -118,16 +119,18 @@ import XCTest
                                               challenge: "made-up", configuration: config))
     }
 
-    private func makeOutput(_ source: MadeUpSource, _ player: MadeUpPlayer) -> PhoneSpeechOutput {
-        PhoneSpeechOutput(player: player, source: { try await source.speak($0, receive: $1) })
+    private func makeOutput(_ source: MadeUpSource, _ player: MadeUpPlayer,
+                            pause: @escaping @MainActor () async throws -> Void = {}) -> PhoneSpeechOutput {
+        PhoneSpeechOutput(player: player, source: { try await source.speak($0, receive: $1) }, retryPause: pause)
     }
 
     private func makeChat(_ source: MadeUpSource, _ player: MadeUpPlayer,
-                          gateway: URLProtocol.Type = NoGateway.self) -> (PhoneVoiceChat, ChatStore) {
+                          gateway: URLProtocol.Type = NoGateway.self,
+                          pause: @escaping @MainActor () async throws -> Void = {}) -> (PhoneVoiceChat, ChatStore) {
         let store = ChatStore(api: makeAPI(gateway))
         store.selection = key
         store.messages[key] = [Message(id: "t1", fromUser: false, text: Self.text, replyTurnID: "t1")]
-        let chat = PhoneVoiceChat(output: makeOutput(source, player))
+        let chat = PhoneVoiceChat(output: makeOutput(source, player, pause: pause))
         chat.attach(store: store, key: key)
         chat.voice.simulateRecognition([], mode: .awake)
         return (chat, store)
@@ -441,6 +444,75 @@ import XCTest
         await until("the reply ends") { !chat.speaking }
         XCTAssertEqual(store.errors[key]?.contains("was not spoken"), true)
         chat.disconnect()
+    }
+
+    func testAShortDropDoesNotEndTheReply() async throws {
+        let passages = (1...5).map { "\($0) is here." }
+        let source = MadeUpSource(Dictionary(uniqueKeysWithValues: passages.map {
+            ($0, [.lost(.networkConnectionLost), .audio(frames: 100)])
+        })), player = MadeUpPlayer()
+        var pauses = 0, messages = 0
+        let run = speak(passages, makeOutput(source, player, pause: { pauses += 1 }), failed: { messages += 1 })
+        await until("every sentence is spoken") { player.order == [1000, 2000, 3000, 4000, 5000] }
+        await settle()
+        player.playAll()
+        try await outcome(run, source).get()
+        XCTAssertEqual(pauses, 5, "one wait before each second try")
+        XCTAssertEqual(messages, 0)
+    }
+
+    func testARefusalOrASignOutIsNotTriedAgain() async {
+        for answer in [MadeUpSource.Answer.fails, .lost(.cancelled), .lost(.userAuthenticationRequired)] {
+            let source = MadeUpSource([Self.sentences[1]: [answer, .audio(frames: 100)]]), player = MadeUpPlayer()
+            var pauses = 0
+            let run = speak(Self.sentences, makeOutput(source, player, pause: { pauses += 1 }))
+            await until("\(answer): sentence 3 is spoken") { player.order.last == 3000 }
+            await settle()
+            player.playAll()
+            if case .success = await outcome(run, source) { XCTFail("\(answer): the user must see it") }
+            XCTAssertEqual(source.requests, Self.sentences, "\(answer)")
+            XCTAssertEqual(pauses, 0, "\(answer)")
+        }
+    }
+
+    func testAServerThatDoesNotAnswerIsAskedTwice() async {
+        let passages = (1...6).map { "\($0) is here." }
+        let away = MadeUpSource(Dictionary(uniqueKeysWithValues: passages.map { ($0, [.lost(.timedOut)]) }))
+        if case .failure(let error) = await outcome(speak(passages, makeOutput(away, MadeUpPlayer())), away) {
+            XCTAssertEqual(error.localizedDescription, UnspokenReply.rest(begun: false, URLError(.timedOut)))
+        } else { XCTFail("the user must see it") }
+        XCTAssertEqual(away.requests, [passages[0], passages[0]])
+
+        // One time-out alone does not end the reply. Three lost sentences do, each after its second try.
+        let source = MadeUpSource(Dictionary(uniqueKeysWithValues: passages.map { ($0, [.lost(.timedOut), .lost(.networkConnectionLost)]) }))
+        if case .success = await outcome(speak(passages, makeOutput(source, MadeUpPlayer())), source) { XCTFail("the user must see it") }
+        XCTAssertEqual(source.requests, passages.prefix(3).flatMap { [$0, $0] })
+    }
+
+    func testStopDuringTheWaitBeforeTheSecondTryEndsEverything() async {
+        let ends: [(String, @MainActor (PhoneVoiceChat) -> Void)] = [
+            ("stop", { $0.stopReading() }),
+            ("question", { $0.voice.onUtterance?("A new question") }),
+            ("disconnect", { $0.disconnect() }) // A lock and a thread change.
+        ]
+        for (name, end) in ends {
+            let source = MadeUpSource([Self.sentences[1]: [.lost(.networkConnectionLost), .audio(frames: 100)]]), player = MadeUpPlayer()
+            var wait: CheckedContinuation<Void, Never>?
+            // This wait ignores cancellation, so the check after it is tested too.
+            let (chat, store) = makeChat(source, player, pause: { await withCheckedContinuation { wait = $0 } })
+            chat.read("t1", store: store, key: key)
+            await until("\(name): the wait begins") { wait != nil }
+            XCTAssertTrue(chat.speaking, name)
+            end(chat)
+            XCTAssertFalse(chat.speaking, name)
+            XCTAssertFalse(chat.playbackLive, name)
+            XCTAssertEqual(player.unplayed, 0, name)
+            wait?.resume()
+            await settle()
+            XCTAssertEqual(source.requests, Array(Self.sentences.prefix(2)), "\(name): no second try")
+            XCTAssertEqual(player.order, [1000], name)
+            chat.disconnect()
+        }
     }
 
     func testTheMessageComesOnceAndThreeFailuresMustBeInARow() async {
