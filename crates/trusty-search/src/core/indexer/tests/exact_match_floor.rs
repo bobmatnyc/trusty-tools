@@ -39,13 +39,13 @@ const CONCEPTUAL_PROSE: &str = "reclaims idle caches on a bounded ticker";
 /// shares the query's tokens, so BM25 splits the compound identifier into
 /// common words and scores the decoys above the single chunk that carries the
 /// literal. Test: every test in this module.
-async fn fixture() -> CodeIndexer {
-    let idx = make_indexer();
+async fn fixture(on: &TestEngine) -> CodeIndexer {
+    let idx = on.indexer(make_indexer()).await;
     // The two ground-truth chunks. Both are LONG and carry their literal
     // exactly once — the real shape the spike measured (a 26-line function
     // containing the string one time). BM25 length normalisation is what then
     // ranks the short, dense decoys below above them.
-    idx.add_chunk(raw(
+    on.add(&idx, raw(
         "truth:l1",
         "src/core/savings_sidecar.rs",
         "fn warn_no_fold_once(total: u64, staged: u64, cache: &Cache, clock: &Clock) -> Result<()> {\n\
@@ -64,7 +64,7 @@ async fn fixture() -> CodeIndexer {
     ))
     .await
     .unwrap();
-    idx.add_chunk(raw(
+    on.add(&idx, raw(
         "truth:l3",
         "src/bin/tm/commands/statusline/savings.rs",
         "fn render_savings_segment(total: &SavingsTotal, theme: &Theme, width: usize) -> String {\n\
@@ -88,11 +88,14 @@ async fn fixture() -> CodeIndexer {
     .iter()
     .enumerate()
     {
-        idx.add_chunk(raw(
-            &format!("decoy:l1:{i}"),
-            &format!("src/decoys/prose_{i}.rs"),
-            text,
-        ))
+        on.add(
+            &idx,
+            raw(
+                &format!("decoy:l1:{i}"),
+                &format!("src/decoys/prose_{i}.rs"),
+                text,
+            ),
+        )
         .await
         .unwrap();
     }
@@ -106,40 +109,54 @@ async fn fixture() -> CodeIndexer {
     .iter()
     .enumerate()
     {
-        idx.add_chunk(raw(
-            &format!("decoy:l3:{i}"),
-            &format!("src/decoys/render_{i}.rs"),
-            text,
-        ))
+        on.add(
+            &idx,
+            raw(
+                &format!("decoy:l3:{i}"),
+                &format!("src/decoys/render_{i}.rs"),
+                text,
+            ),
+        )
         .await
         .unwrap();
     }
     // A prose doc chunk carrying CONCEPTUAL_PROSE verbatim. #7675 round 2: an
     // unquoted multi-word phrase must not float this chunk over the code the
     // semantic lane judged relevant, however exactly the sentence matches.
-    idx.add_chunk(raw(
-        "doc:prose",
-        "docs/notes/rollout.md",
-        "## Rollout notes\n\nThe daemon reclaims idle caches on a bounded ticker \
+    on.add(
+        &idx,
+        raw(
+            "doc:prose",
+            "docs/notes/rollout.md",
+            "## Rollout notes\n\nThe daemon reclaims idle caches on a bounded ticker \
          so a quiet host shrinks back to its durable baseline.\n",
-    ))
+        ),
+    )
     .await
     .unwrap();
     // Extra identifiers for the property check, one declaration each.
     for (i, name) in PROPERTY_IDENTS.iter().enumerate() {
-        idx.add_chunk(raw(
-            &format!("ident:{i}"),
-            &format!("src/idents/mod_{i}.rs"),
-            &format!("fn {name}(input: &str) -> usize {{ input.len() }}"),
-        ))
+        on.add(
+            &idx,
+            raw(
+                &format!("ident:{i}"),
+                &format!("src/idents/mod_{i}.rs"),
+                &format!("fn {name}(input: &str) -> usize {{ input.len() }}"),
+            ),
+        )
         .await
         .unwrap();
         // One call site each, so the declaration has to beat a usage.
-        idx.add_chunk(raw(
-            &format!("ident:{i}:use"),
-            &format!("src/idents/caller_{i}.rs"),
-            &format!("let n = {name}(text); let m = {name}(other); tracing::debug!(\"{name}\");"),
-        ))
+        on.add(
+            &idx,
+            raw(
+                &format!("ident:{i}:use"),
+                &format!("src/idents/caller_{i}.rs"),
+                &format!(
+                    "let n = {name}(text); let m = {name}(other); tracing::debug!(\"{name}\");"
+                ),
+            ),
+        )
         .await
         .unwrap();
     }
@@ -176,6 +193,10 @@ fn query(text: &str, top_k: usize) -> SearchQuery {
 // #11445: reaches the index-identity file; see IDENTITY_REACHING.
 #[serial_test::parallel]
 async fn l1_literal_phrase_ranks_the_verbatim_occurrence_first() {
+    on_both(l1_literal_phrase_ranks_the_verbatim_occurrence_first_on).await;
+}
+
+async fn l1_literal_phrase_ranks_the_verbatim_occurrence_first_on(on: TestEngine) {
     // Why: spike lookup L1 — the default `search` returned ten irrelevant rows
     // for a string that occurs verbatim in exactly one chunk. #7675. This
     // fixture reproduces the TOP-HIT half of that (the spike's other measured
@@ -184,7 +205,7 @@ async fn l1_literal_phrase_ranks_the_verbatim_occurrence_first() {
     // rank 1 here, and against `origin/main` a decoy takes it.
     // What: the literal-carrying chunk must be result #1.
     // Test: this test.
-    let idx = fixture().await;
+    let idx = fixture(&on).await;
     let results = idx
         .search(&query(&format!("\"{L1_LITERAL}\""), 1))
         .await
@@ -200,11 +221,15 @@ async fn l1_literal_phrase_ranks_the_verbatim_occurrence_first() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn l3_compound_identifier_ranks_its_declaration_first() {
+    on_both(l3_compound_identifier_ranks_its_declaration_first_on).await;
+}
+
+async fn l3_compound_identifier_ranks_its_declaration_first_on(on: TestEngine) {
     // Why: spike lookup L3 — BM25 split `render_savings_segment` into common
     // words and the top hit was an adjacent-but-wrong impl block. #7675.
     // What: the declaring chunk must be result #1.
     // Test: this test.
-    let idx = fixture().await;
+    let idx = fixture(&on).await;
     let results = idx.search(&query(L3_IDENT, 1)).await.unwrap();
     assert!(!results.is_empty(), "L3 must return results");
     assert_eq!(
@@ -217,11 +242,15 @@ async fn l3_compound_identifier_ranks_its_declaration_first() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn every_literal_carrying_chunk_outranks_every_chunk_without_it() {
+    on_both(every_literal_carrying_chunk_outranks_every_chunk_without_it_on).await;
+}
+
+async fn every_literal_carrying_chunk_outranks_every_chunk_without_it_on(on: TestEngine) {
     // Why: the fix is a FLOOR, not a boost — no chunk lacking the literal may
     // sit above one carrying it, however high its semantic score. #7675.
     // What: scans the ranked page for an inversion.
     // Test: this test.
-    let idx = fixture().await;
+    let idx = fixture(&on).await;
     let results = idx.search(&query("is_trusted", 10)).await.unwrap();
     let mut seen_miss = false;
     for r in &results {
@@ -243,11 +272,15 @@ async fn every_literal_carrying_chunk_outranks_every_chunk_without_it() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn exact_hit_outside_top_k_is_promoted_into_the_results() {
+    on_both(exact_hit_outside_top_k_is_promoted_into_the_results_on).await;
+}
+
+async fn exact_hit_outside_top_k_is_promoted_into_the_results_on(on: TestEngine) {
     // Why: the floor can only rank what survives `take(top_k)`; in L1 the
     // literal-carrying chunk was outside that window entirely. #7675.
     // What: `top_k: 1` still returns the literal-carrying chunk.
     // Test: this test.
-    let idx = fixture().await;
+    let idx = fixture(&on).await;
     let results = idx
         .search(&query(&format!("\"{L1_LITERAL}\""), 2))
         .await
@@ -263,6 +296,10 @@ async fn exact_hit_outside_top_k_is_promoted_into_the_results() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn conceptual_ranking_is_unchanged_by_the_floor() {
+    on_both(conceptual_ranking_is_unchanged_by_the_floor_on).await;
+}
+
+async fn conceptual_ranking_is_unchanged_by_the_floor_on(on: TestEngine) {
     // Why: requirement 2 of #7675 — a query with no verbatim occurrence in the
     // corpus must rank exactly as it did before. The floor's whole gate is
     // `extract_exact_literal` + a corpus hit, so proving the gate declines is
@@ -274,7 +311,7 @@ async fn conceptual_ranking_is_unchanged_by_the_floor() {
     // lane picked. Both ranked orders equal the order the same pipeline
     // produces with the floor provably inert.
     // Test: this test.
-    let idx = fixture().await;
+    let idx = fixture(&on).await;
     for conceptual in [
         "where is the statusline savings segment rendered",
         CONCEPTUAL_PROSE,
@@ -314,6 +351,10 @@ async fn conceptual_ranking_is_unchanged_by_the_floor() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn an_unquoted_phrase_earns_no_literal_even_when_it_occurs_verbatim() {
+    on_both(an_unquoted_phrase_earns_no_literal_even_when_it_occurs_verbatim_on).await;
+}
+
+async fn an_unquoted_phrase_earns_no_literal_even_when_it_occurs_verbatim_on(on: TestEngine) {
     // Why: round-2 HIGH. An unquoted multi-word phrase used to earn the floor
     // under a hit cap alone, so a distinctive prose sentence occurring once in
     // a CHANGELOG line took rank 1 from every semantically-relevant chunk.
@@ -321,7 +362,7 @@ async fn an_unquoted_phrase_earns_no_literal_even_when_it_occurs_verbatim() {
     // What: the phrase extracts nothing; the same words quoted extract a
     // `Quoted` literal that DOES floor the doc chunk carrying them.
     // Test: this test.
-    let idx = fixture().await;
+    let idx = fixture(&on).await;
     assert!(
         extract_exact_literal(CONCEPTUAL_PROSE).is_none(),
         "an unquoted phrase must not earn the floor"
@@ -349,6 +390,10 @@ async fn an_unquoted_phrase_earns_no_literal_even_when_it_occurs_verbatim() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn hybrid_top_one_agrees_with_lexical_for_every_planted_identifier() {
+    on_both(hybrid_top_one_agrees_with_lexical_for_every_planted_identifier_on).await;
+}
+
+async fn hybrid_top_one_agrees_with_lexical_for_every_planted_identifier_on(on: TestEngine) {
     // Why: the property #7675 asks for — for every identifier planted in the
     // corpus, the default hybrid `search` must land on the same file:line that
     // `search_lexical` does. Before the floor, three of the spike's nine
@@ -357,7 +402,7 @@ async fn hybrid_top_one_agrees_with_lexical_for_every_planted_identifier() {
     // of the definition/use tie planted per identifier, which the previous
     // sample-with-replacement LCG neither guaranteed nor checked.
     // Test: this test.
-    let idx = fixture().await;
+    let idx = fixture(&on).await;
     let mut checked: Vec<&str> = Vec::new();
     for name in PROPERTY_IDENTS {
         let hybrid = idx.search(&query(name, 5)).await.unwrap();
@@ -491,25 +536,35 @@ fn extract_exact_literal_reads_the_query_shapes() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn a_filename_query_floors_the_chunks_of_that_file() {
+    on_both(a_filename_query_floors_the_chunks_of_that_file_on).await;
+}
+
+async fn a_filename_query_floors_the_chunks_of_that_file_on(on: TestEngine) {
     // Why: ripgrep finds `session_mcp_scope.rs` trivially; the identifier gate
     // rejected it outright because of the dot. Round-2 MEDIUM. #7675.
     // What: the floor matches the chunk's path basename first; since the
     // 2026-10-26 owner ruling a chunk MENTIONING the filename is floored too,
     // after the file itself (#7675).
     // Test: this test.
-    let idx = make_indexer();
-    idx.add_chunk(raw(
-        "file:target",
-        "src/service/session_mcp_scope.rs",
-        "fn apply_scope(project: &Project) -> Result<()> { Ok(()) }",
-    ))
+    let idx = on.indexer(make_indexer()).await;
+    on.add(
+        &idx,
+        raw(
+            "file:target",
+            "src/service/session_mcp_scope.rs",
+            "fn apply_scope(project: &Project) -> Result<()> { Ok(()) }",
+        ),
+    )
     .await
     .unwrap();
-    idx.add_chunk(raw(
-        "file:mention",
-        "src/docs/notes.rs",
-        "// see session_mcp_scope.rs for the scope rules",
-    ))
+    on.add(
+        &idx,
+        raw(
+            "file:mention",
+            "src/docs/notes.rs",
+            "// see session_mcp_scope.rs for the scope rules",
+        ),
+    )
     .await
     .unwrap();
     let lit = extract_exact_literal("session_mcp_scope.rs").expect("filename");
@@ -538,6 +593,10 @@ async fn a_filename_query_floors_the_chunks_of_that_file() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn a_common_basename_is_capped_and_does_not_bury_the_relevant_file() {
+    on_both(a_common_basename_is_capped_and_does_not_bury_the_relevant_file_on).await;
+}
+
+async fn a_common_basename_is_capped_and_does_not_bury_the_relevant_file_on(on: TestEngine) {
     // Why: round-3 HIGH — `Filename` had no analogue of the deleted
     // `PHRASE_HIT_CAP`, so `occurrences_of` floored every chunk of every file
     // sharing a basename, unbounded. A basename as common as `mod.rs` (510
@@ -551,22 +610,28 @@ async fn a_common_basename_is_capped_and_does_not_bury_the_relevant_file() {
     // deterministic regardless of fused-lane scoring — must still include the
     // differently-named chunk, proving the capped promotion does not drop it.
     // Test: this test.
-    let idx = make_indexer();
+    let idx = on.indexer(make_indexer()).await;
     let flood = FILENAME_HIT_CAP + 4;
     for i in 0..flood {
-        idx.add_chunk(raw(
-            &format!("flood:{i}"),
-            &format!("src/gen/mod_{i}/mod.rs"),
-            &format!("fn handler_{i}(input: &str) -> usize {{ input.len() }}"),
-        ))
+        on.add(
+            &idx,
+            raw(
+                &format!("flood:{i}"),
+                &format!("src/gen/mod_{i}/mod.rs"),
+                &format!("fn handler_{i}(input: &str) -> usize {{ input.len() }}"),
+            ),
+        )
         .await
         .unwrap();
     }
-    idx.add_chunk(raw(
-        "relevant:other",
-        "src/core/other_module.rs",
-        "fn distinct_helper() {}",
-    ))
+    on.add(
+        &idx,
+        raw(
+            "relevant:other",
+            "src/core/other_module.rs",
+            "fn distinct_helper() {}",
+        ),
+    )
     .await
     .unwrap();
 
@@ -611,6 +676,10 @@ async fn a_common_basename_is_capped_and_does_not_bury_the_relevant_file() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn a_path_shaped_query_returns_its_file_first() {
+    on_both(a_path_shaped_query_returns_its_file_first_on).await;
+}
+
+async fn a_path_shaped_query_returns_its_file_first_on(on: TestEngine) {
     // Why: round-3 "must be true" — a multi-segment path query disambiguates
     // a common basename on purpose, and the cap must keep its exact match
     // first rather than truncate it away behind weaker basename-only hits in
@@ -620,19 +689,25 @@ async fn a_path_shaped_query_returns_its_file_first() {
     // That one must rank first (the deterministic ordering this round adds:
     // exact path-suffix match before bare-basename-only match).
     // Test: this test.
-    let idx = make_indexer();
-    idx.add_chunk(raw(
-        "path:target",
-        "crates/trusty-search/src/core/indexer/search/exact.rs",
-        "fn exact_match_lane() {}",
-    ))
+    let idx = on.indexer(make_indexer()).await;
+    on.add(
+        &idx,
+        raw(
+            "path:target",
+            "crates/trusty-search/src/core/indexer/search/exact.rs",
+            "fn exact_match_lane() {}",
+        ),
+    )
     .await
     .unwrap();
-    idx.add_chunk(raw(
-        "path:decoy",
-        "crates/trusty-other/src/render/exact.rs",
-        "fn unrelated() {}",
-    ))
+    on.add(
+        &idx,
+        raw(
+            "path:decoy",
+            "crates/trusty-other/src/render/exact.rs",
+            "fn unrelated() {}",
+        ),
+    )
     .await
     .unwrap();
 
@@ -674,23 +749,33 @@ async fn a_path_shaped_query_returns_its_file_first() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn an_issue_reference_floors_its_verbatim_occurrence() {
+    on_both(an_issue_reference_floors_its_verbatim_occurrence_on).await;
+}
+
+async fn an_issue_reference_floors_its_verbatim_occurrence_on(on: TestEngine) {
     // Why: `#7675` fails every identifier rule on its leading hash, yet it is
     // exactly the kind of literal a caller reaches for ripgrep with. #7675.
     // What: the reference is matched verbatim and does not hit `#76750`.
     // Test: this test.
-    let idx = make_indexer();
-    idx.add_chunk(raw(
-        "issue:hit",
-        "src/core/a.rs",
-        "// #7675: the exact-match floor lives here\nfn floor() {}",
-    ))
+    let idx = on.indexer(make_indexer()).await;
+    on.add(
+        &idx,
+        raw(
+            "issue:hit",
+            "src/core/a.rs",
+            "// #7675: the exact-match floor lives here\nfn floor() {}",
+        ),
+    )
     .await
     .unwrap();
-    idx.add_chunk(raw(
-        "issue:longer",
-        "src/core/b.rs",
-        "// #76750 is a different issue entirely\nfn other() {}",
-    ))
+    on.add(
+        &idx,
+        raw(
+            "issue:longer",
+            "src/core/b.rs",
+            "// #76750 is a different issue entirely\nfn other() {}",
+        ),
+    )
     .await
     .unwrap();
     let lit = extract_exact_literal("#7675").expect("issue ref");
@@ -715,6 +800,10 @@ async fn an_issue_reference_floors_its_verbatim_occurrence() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn an_archived_duplicate_ranks_below_the_live_definition() {
+    on_both(an_archived_duplicate_ranks_below_the_live_definition_on).await;
+}
+
+async fn an_archived_duplicate_ranks_below_the_live_definition_on(on: TestEngine) {
     // Why: round-2 HIGH. `apply_archive_downrank` multiplies a stale chunk's
     // score, and `apply_floor` then overwrote that score — so a deprecated
     // duplicate of a declaration could take rank 1 from the live one, inside
@@ -722,7 +811,7 @@ async fn an_archived_duplicate_ranks_below_the_live_definition() {
     // What: two chunks declare the same identifier; the archived one must sort
     // second under the floor.
     // Test: this test.
-    let idx = make_indexer();
+    let idx = on.indexer(make_indexer()).await;
     let body =
         "fn resolve_scope_root(p: &Path) -> Option<PathBuf> { p.parent().map(Path::to_owned) }";
     // `archive::classify` reads the path, so a `legacy/` directory is the
@@ -731,10 +820,10 @@ async fn an_archived_duplicate_ranks_below_the_live_definition() {
     // chunks are declarations with one occurrence and no branch preference, so
     // without the archive key in the sort this assertion fails, which is what
     // it did against 64f1718e6.
-    idx.add_chunk(raw("arch:z_live", "src/core/scope.rs", body))
+    on.add(&idx, raw("arch:z_live", "src/core/scope.rs", body))
         .await
         .unwrap();
-    idx.add_chunk(raw("arch:a_archived", "legacy/core/scope.rs", body))
+    on.add(&idx, raw("arch:a_archived", "legacy/core/scope.rs", body))
         .await
         .unwrap();
     let results = idx.search(&query("resolve_scope_root", 5)).await.unwrap();
@@ -754,13 +843,17 @@ async fn an_archived_duplicate_ranks_below_the_live_definition() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn the_postings_candidate_path_and_the_full_scan_agree() {
+    on_both(the_postings_candidate_path_and_the_full_scan_agree_on).await;
+}
+
+async fn the_postings_candidate_path_and_the_full_scan_agree_on(on: TestEngine) {
     // Why: the postings prefilter replaces an O(corpus) content scan, so it is
     // only sound if it finds exactly what the scan would. #7675.
     // What: the same identifier through the lane (postings-driven, because the
     // BM25 corpus covers every chunk) and through a direct content scan of the
     // fixture must name the same chunk ids.
     // Test: this test.
-    let idx = fixture().await;
+    let idx = fixture(&on).await;
     let lit = extract_exact_literal(L3_IDENT).expect("identifier");
     let re = literal_regex(&lit).expect("regex");
     let lane = idx
@@ -815,6 +908,10 @@ fn literal_regex_anchors_an_identifier_at_word_boundaries() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn tied_filename_hits_are_ordered_by_lane_score_not_chunk_id() {
+    on_both(tied_filename_hits_are_ordered_by_lane_score_not_chunk_id_on).await;
+}
+
+async fn tied_filename_hits_are_ordered_by_lane_score_not_chunk_id_on(on: TestEngine) {
     // Why: #7775 HIGH. A `Filename` hit's only ordering signals are the
     // path-suffix tier and an occurrence count that is always 1, so every file
     // sharing a basename tied and the key fell through to chunk id.
@@ -827,23 +924,29 @@ async fn tied_filename_hits_are_ordered_by_lane_score_not_chunk_id() {
     // tie-break sits strictly BELOW the tier: a worse-scored exact suffix match
     // still outranks a better-scored basename-only one.
     // Test: this test.
-    let idx = make_indexer();
+    let idx = on.indexer(make_indexer()).await;
     let flood = FILENAME_HIT_CAP + 4;
     for i in 0..flood {
-        idx.add_chunk(raw(
-            &format!("lib:{i:02}"),
-            &format!("crates/decoy_{i}/src/lib.rs"),
-            &format!("fn decoy_{i}() {{}}"),
-        ))
+        on.add(
+            &idx,
+            raw(
+                &format!("lib:{i:02}"),
+                &format!("crates/decoy_{i}/src/lib.rs"),
+                &format!("fn decoy_{i}() {{}}"),
+            ),
+        )
         .await
         .unwrap();
     }
     // `lib:zz` sorts after every `lib:NN`, so chunk-id order puts it past the cap.
-    idx.add_chunk(raw(
-        "lib:zz",
-        "crates/target/src/lib.rs",
-        "fn the_one_the_other_lanes_ranked() {}",
-    ))
+    on.add(
+        &idx,
+        raw(
+            "lib:zz",
+            "crates/target/src/lib.rs",
+            "fn the_one_the_other_lanes_ranked() {}",
+        ),
+    )
     .await
     .unwrap();
 
@@ -909,6 +1012,12 @@ async fn tied_filename_hits_are_ordered_by_lane_score_not_chunk_id() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn every_file_carrying_an_identifier_survives_overlapping_chunks_of_one_file() {
+    on_both(every_file_carrying_an_identifier_survives_overlapping_chunks_of_one_file_on).await;
+}
+
+async fn every_file_carrying_an_identifier_survives_overlapping_chunks_of_one_file_on(
+    on: TestEngine,
+) {
     // Why: #7675 / #10203 parity probe — overlapping chunks of ONE file (a
     // parent impl chunk and its child fn chunks, 89-811 and 89-188) all carry
     // the literal, so they filled the floored page and pushed other files'
@@ -919,7 +1028,7 @@ async fn every_file_carrying_an_identifier_survives_overlapping_chunks_of_one_fi
     // appear; the declaration must still rank first.
     // Test: this test.
     const IDENT: &str = "planted_recall_ident";
-    let idx = make_indexer();
+    let idx = on.indexer(make_indexer()).await;
     let file = "src/core/planted.rs";
     let children: Vec<String> = (0..6)
         .map(|i| {
@@ -937,13 +1046,13 @@ async fn every_file_carrying_an_identifier_survives_overlapping_chunks_of_one_fi
     );
     parent.start_line = 1;
     parent.end_line = 8;
-    idx.add_chunk(parent).await.unwrap();
+    on.add(&idx, parent).await.unwrap();
     for (i, body) in children.iter().enumerate() {
         let mut child = raw(&format!("a_child_{i}"), file, body);
         child.start_line = 2 + i;
         child.end_line = 2 + i;
         child.parent_chunk_id = Some("a_parent".to_string());
-        idx.add_chunk(child).await.unwrap();
+        on.add(&idx, child).await.unwrap();
     }
     let others = [
         "src/service/socket.rs",
@@ -952,11 +1061,14 @@ async fn every_file_carrying_an_identifier_survives_overlapping_chunks_of_one_fi
         "docs/notes.md",
     ];
     for (i, other) in others.iter().enumerate() {
-        idx.add_chunk(raw(
-            &format!("z_other_{i}"),
-            other,
-            &format!("// see {IDENT} for the rule\nfn unrelated_{i}() {{}}"),
-        ))
+        on.add(
+            &idx,
+            raw(
+                &format!("z_other_{i}"),
+                other,
+                &format!("// see {IDENT} for the rule\nfn unrelated_{i}() {{}}"),
+            ),
+        )
         .await
         .unwrap();
     }
@@ -987,36 +1099,45 @@ const NAMED_FILE: &str = "src/core/session_mcp_scope.rs";
 ///
 /// Why: the decoys share every BM25 token of `session_mcp_scope.rs` without
 /// the literal, so only the floor can rank a mention above them.
-async fn filename_fixture(chunks: usize, mentions: usize) -> CodeIndexer {
-    let idx = make_indexer();
+async fn filename_fixture(on: &TestEngine, chunks: usize, mentions: usize) -> CodeIndexer {
+    let idx = on.indexer(make_indexer()).await;
     for i in 0..chunks {
-        idx.add_chunk(raw(
-            &format!("named:{i:02}"),
-            NAMED_FILE,
-            &format!("fn scope_step_{i}(project: &Project) -> Result<()> {{ Ok(()) }}"),
-        ))
+        on.add(
+            &idx,
+            raw(
+                &format!("named:{i:02}"),
+                NAMED_FILE,
+                &format!("fn scope_step_{i}(project: &Project) -> Result<()> {{ Ok(()) }}"),
+            ),
+        )
         .await
         .unwrap();
     }
     for i in 0..mentions {
-        idx.add_chunk(raw(
-            &format!("mention:{i:02}"),
-            &format!("src/other/user_{i}.rs"),
-            &format!(
-                "fn unrelated_work_{i}(input: &str) -> usize {{\n\
+        on.add(
+            &idx,
+            raw(
+                &format!("mention:{i:02}"),
+                &format!("src/other/user_{i}.rs"),
+                &format!(
+                    "fn unrelated_work_{i}(input: &str) -> usize {{\n\
                  // the rules live in session_mcp_scope.rs\n\
                  input.len()\n}}"
+                ),
             ),
-        ))
+        )
         .await
         .unwrap();
     }
     for i in 0..12 {
-        idx.add_chunk(raw(
-            &format!("decoy:{i:02}"),
-            &format!("src/decoy/session_{i}.rs"),
-            "// session mcp scope rs session mcp scope rs session mcp scope",
-        ))
+        on.add(
+            &idx,
+            raw(
+                &format!("decoy:{i:02}"),
+                &format!("src/decoy/session_{i}.rs"),
+                "// session mcp scope rs session mcp scope rs session mcp scope",
+            ),
+        )
         .await
         .unwrap();
     }
@@ -1045,12 +1166,16 @@ async fn filename_lane_ids(idx: &CodeIndexer, want: usize) -> Vec<(String, bool)
 #[tokio::test]
 #[serial_test::parallel]
 async fn a_filename_querys_named_file_stays_first_when_content_hits_exist() {
+    on_both(a_filename_querys_named_file_stays_first_when_content_hits_exist_on).await;
+}
+
+async fn a_filename_querys_named_file_stays_first_when_content_hits_exist_on(on: TestEngine) {
     // Why: owner ruling 2026-10-26 (#7675) — content matches join a filename
     // query, and the file it names must keep rank 1.
     // What: three chunks of the named file, five files mentioning it, and
     // token-dense decoys; the default `search` must put the named file first.
     // Test: this test.
-    let idx = filename_fixture(3, 5).await;
+    let idx = filename_fixture(&on, 3, 5).await;
     let results = idx
         .search(&query("session_mcp_scope.rs", 10))
         .await
@@ -1068,13 +1193,17 @@ async fn a_filename_querys_named_file_stays_first_when_content_hits_exist() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn a_filename_querys_content_hits_rank_after_every_path_hit() {
+    on_both(a_filename_querys_content_hits_rank_after_every_path_hit_on).await;
+}
+
+async fn a_filename_querys_content_hits_rank_after_every_path_hit_on(on: TestEngine) {
     // Why: owner ruling 2026-10-26 (#7675) — ripgrep lists every file that
     // mentions `session_mcp_scope.rs`; the floor dropped them all (7 of 7 in
     // the #10203 A/B). They must appear, below every path hit.
     // What: the lane returns the path hits, then the content hits; the page
     // carries every mentioning file, each one below every named-file chunk.
     // Test: this test.
-    let idx = filename_fixture(3, 5).await;
+    let idx = filename_fixture(&on, 3, 5).await;
     let lane = filename_lane_ids(&idx, 40).await;
     let flags: Vec<bool> = lane.iter().map(|(_, content)| *content).collect();
     assert_eq!(
@@ -1117,13 +1246,17 @@ async fn a_filename_querys_content_hits_rank_after_every_path_hit() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn a_filename_querys_content_hits_are_capped_apart_from_its_path_hits() {
+    on_both(a_filename_querys_content_hits_are_capped_apart_from_its_path_hits_on).await;
+}
+
+async fn a_filename_querys_content_hits_are_capped_apart_from_its_path_hits_on(on: TestEngine) {
     // Why: owner ruling 2026-10-26 (#7675) — content hits take their own cap,
     // `FILENAME_CONTENT_HIT_CAP`, and must never cost a path hit its slot.
     // What: more named-file chunks than `FILENAME_HIT_CAP` and more mentioning
     // files than `FILENAME_CONTENT_HIT_CAP`; each cap holds on its own, and
     // the path-hit count matches a corpus with no mentions at all.
     // Test: this test.
-    let flooded = filename_fixture(FILENAME_HIT_CAP + 2, FILENAME_CONTENT_HIT_CAP + 3).await;
+    let flooded = filename_fixture(&on, FILENAME_HIT_CAP + 2, FILENAME_CONTENT_HIT_CAP + 3).await;
     let lane = filename_lane_ids(&flooded, 100).await;
     let path = lane.iter().filter(|(_, content)| !content).count();
     let content = lane.iter().filter(|(_, content)| *content).count();
@@ -1137,7 +1270,7 @@ async fn a_filename_querys_content_hits_are_capped_apart_from_its_path_hits() {
         "path hits come first, got {lane:?}"
     );
 
-    let unmentioned = filename_fixture(FILENAME_HIT_CAP + 2, 0).await;
+    let unmentioned = filename_fixture(&on, FILENAME_HIT_CAP + 2, 0).await;
     let baseline = filename_lane_ids(&unmentioned, 100).await;
     assert_eq!(
         baseline.len(),
@@ -1149,12 +1282,16 @@ async fn a_filename_querys_content_hits_are_capped_apart_from_its_path_hits() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn a_filename_query_with_no_content_hits_returns_only_its_path_hits() {
+    on_both(a_filename_query_with_no_content_hits_returns_only_its_path_hits_on).await;
+}
+
+async fn a_filename_query_with_no_content_hits_returns_only_its_path_hits_on(on: TestEngine) {
     // Why: owner ruling 2026-10-26 (#7675) — with nothing mentioning the file,
     // a filename query must behave exactly as before the ruling.
     // What: the lane returns only the named file's chunks, through the
     // postings prefilter, and `search` still ranks the named file first.
     // Test: this test.
-    let idx = filename_fixture(3, 0).await;
+    let idx = filename_fixture(&on, 3, 0).await;
     let lit = extract_exact_literal("session_mcp_scope.rs").expect("filename");
     let re = literal_regex(&lit).expect("regex");
     let lane = idx

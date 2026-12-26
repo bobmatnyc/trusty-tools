@@ -397,27 +397,40 @@ async fn wait_for_incremental_persist_drain_returns_immediately_when_idle() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_search_integration_returns_relevant_chunk_first() {
-    let idx = make_indexer();
+    on_both(test_search_integration_returns_relevant_chunk_first_on).await;
+}
 
-    idx.add_chunk(raw(
-        "src/auth.rs:1:5",
-        "src/auth.rs",
-        "fn authenticate(user: &str, password: &str) -> bool { true }",
-    ))
+async fn test_search_integration_returns_relevant_chunk_first_on(on: TestEngine) {
+    let idx = on.indexer(make_indexer()).await;
+
+    on.add(
+        &idx,
+        raw(
+            "src/auth.rs:1:5",
+            "src/auth.rs",
+            "fn authenticate(user: &str, password: &str) -> bool { true }",
+        ),
+    )
     .await
     .unwrap();
-    idx.add_chunk(raw(
-        "src/render.rs:1:3",
-        "src/render.rs",
-        "fn render_ui_components() { /* svelte */ }",
-    ))
+    on.add(
+        &idx,
+        raw(
+            "src/render.rs:1:3",
+            "src/render.rs",
+            "fn render_ui_components() { /* svelte */ }",
+        ),
+    )
     .await
     .unwrap();
-    idx.add_chunk(raw(
-        "src/db.rs:1:4",
-        "src/db.rs",
-        "struct Database { conn: String }",
-    ))
+    on.add(
+        &idx,
+        raw(
+            "src/db.rs:1:4",
+            "src/db.rs",
+            "struct Database { conn: String }",
+        ),
+    )
     .await
     .unwrap();
 
@@ -473,13 +486,17 @@ async fn test_query_cache_skips_embedder_on_repeat() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_search_with_no_embedder_falls_back_to_bm25() {
+    on_both(test_search_with_no_embedder_falls_back_to_bm25_on).await;
+}
+
+async fn test_search_with_no_embedder_falls_back_to_bm25_on(on: TestEngine) {
     // Indexer without `with_components` → embedder/store None → BM25-only.
-    let idx = CodeIndexer::new("bm25-only", "/tmp/test");
+    let idx = on.indexer(CodeIndexer::new("bm25-only", "/tmp/test")).await;
     // We can't call add_chunk's vector path, but no embedder means it skips.
-    idx.add_chunk(raw("f.rs:1:1", "f.rs", "fn authenticate() {}"))
+    on.add(&idx, raw("f.rs:1:1", "f.rs", "fn authenticate() {}"))
         .await
         .unwrap();
-    idx.add_chunk(raw("g.rs:1:1", "g.rs", "fn unrelated() {}"))
+    on.add(&idx, raw("g.rs:1:1", "g.rs", "fn unrelated() {}"))
         .await
         .unwrap();
 
@@ -498,11 +515,15 @@ async fn test_search_with_no_embedder_falls_back_to_bm25() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_remove_chunk_ids_removes_from_results() {
-    let idx = make_indexer();
-    idx.add_chunk(raw("a:1:1", "a.rs", "fn authenticate() {}"))
+    on_both(test_remove_chunk_ids_removes_from_results_on).await;
+}
+
+async fn test_remove_chunk_ids_removes_from_results_on(on: TestEngine) {
+    let idx = on.indexer(make_indexer()).await;
+    on.add(&idx, raw("a:1:1", "a.rs", "fn authenticate() {}"))
         .await
         .unwrap();
-    idx.add_chunk(raw("b:1:1", "b.rs", "fn other_thing() {}"))
+    on.add(&idx, raw("b:1:1", "b.rs", "fn other_thing() {}"))
         .await
         .unwrap();
     // #9212: `remove_chunk` is gone; the fail-closed id removal replaces it.
@@ -525,54 +546,64 @@ async fn test_remove_chunk_ids_removes_from_results() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_kg_expansion_marks_neighbours_with_hybrid_kg() {
+    on_both(test_kg_expansion_marks_neighbours_with_hybrid_kg_on).await;
+}
+
+async fn test_kg_expansion_marks_neighbours_with_hybrid_kg_on(on: TestEngine) {
     // Build a corpus where "login_handler" calls "authenticate".
     // Query for "authenticate" with Usage intent so KG expansion fires;
     // login_handler should appear via KG with match_reason "hybrid+kg".
     //
     // Use BM25-only mode (no embedder) so the vector lane can't pull
     // login_handler in as a near-neighbour and dilute the test signal.
-    let idx = CodeIndexer::new("kg-test", "/tmp/test");
+    let idx = on.indexer(CodeIndexer::new("kg-test", "/tmp/test")).await;
     // Caller's *body* deliberately omits the literal token "authenticate"
     // so BM25 / vector lanes won't surface it directly — its only path into
     // the result set is via KG expansion from the authenticate chunk.
-    idx.add_chunk(RawChunk {
-        id: "h:1".to_string(),
-        file: "h.rs".to_string(),
-        start_line: 1,
-        end_line: 3,
-        content: "fn login_handler() { /* dispatch to verifier */ }".to_string(),
-        function_name: Some("login_handler".to_string()),
-        language: Some("rust".to_string()),
-        chunk_type: crate::core::chunker::ChunkType::Function,
-        calls: vec!["authenticate".to_string()],
-        inherits_from: Vec::new(),
-        chunk_depth: 0,
-        parent_chunk_id: None,
-        child_chunk_ids: Vec::new(),
-        nlp_keywords: Vec::new(),
-        nlp_code_refs: Vec::new(),
-        virtual_terms: Vec::new(),
-    })
+    on.add(
+        &idx,
+        RawChunk {
+            id: "h:1".to_string(),
+            file: "h.rs".to_string(),
+            start_line: 1,
+            end_line: 3,
+            content: "fn login_handler() { /* dispatch to verifier */ }".to_string(),
+            function_name: Some("login_handler".to_string()),
+            language: Some("rust".to_string()),
+            chunk_type: crate::core::chunker::ChunkType::Function,
+            calls: vec!["authenticate".to_string()],
+            inherits_from: Vec::new(),
+            chunk_depth: 0,
+            parent_chunk_id: None,
+            child_chunk_ids: Vec::new(),
+            nlp_keywords: Vec::new(),
+            nlp_code_refs: Vec::new(),
+            virtual_terms: Vec::new(),
+        },
+    )
     .await
     .unwrap();
-    idx.add_chunk(RawChunk {
-        id: "a:1".to_string(),
-        file: "a.rs".to_string(),
-        start_line: 1,
-        end_line: 1,
-        content: "fn authenticate() {}".to_string(),
-        function_name: Some("authenticate".to_string()),
-        language: Some("rust".to_string()),
-        chunk_type: crate::core::chunker::ChunkType::Function,
-        calls: Vec::new(),
-        inherits_from: Vec::new(),
-        chunk_depth: 0,
-        parent_chunk_id: None,
-        child_chunk_ids: Vec::new(),
-        nlp_keywords: Vec::new(),
-        nlp_code_refs: Vec::new(),
-        virtual_terms: Vec::new(),
-    })
+    on.add(
+        &idx,
+        RawChunk {
+            id: "a:1".to_string(),
+            file: "a.rs".to_string(),
+            start_line: 1,
+            end_line: 1,
+            content: "fn authenticate() {}".to_string(),
+            function_name: Some("authenticate".to_string()),
+            language: Some("rust".to_string()),
+            chunk_type: crate::core::chunker::ChunkType::Function,
+            calls: Vec::new(),
+            inherits_from: Vec::new(),
+            chunk_depth: 0,
+            parent_chunk_id: None,
+            child_chunk_ids: Vec::new(),
+            nlp_keywords: Vec::new(),
+            nlp_code_refs: Vec::new(),
+            virtual_terms: Vec::new(),
+        },
+    )
     .await
     .unwrap();
 
@@ -615,45 +646,55 @@ async fn test_kg_expansion_marks_neighbours_with_hybrid_kg() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_kg_expansion_disabled_by_expand_graph_false() {
-    let idx = make_indexer();
-    idx.add_chunk(RawChunk {
-        id: "h:1".to_string(),
-        file: "h.rs".to_string(),
-        start_line: 1,
-        end_line: 1,
-        content: "fn caller() { target(); }".to_string(),
-        function_name: Some("caller".to_string()),
-        language: Some("rust".to_string()),
-        chunk_type: crate::core::chunker::ChunkType::Function,
-        calls: vec!["target".to_string()],
-        inherits_from: Vec::new(),
-        chunk_depth: 0,
-        parent_chunk_id: None,
-        child_chunk_ids: Vec::new(),
-        nlp_keywords: Vec::new(),
-        nlp_code_refs: Vec::new(),
-        virtual_terms: Vec::new(),
-    })
+    on_both(test_kg_expansion_disabled_by_expand_graph_false_on).await;
+}
+
+async fn test_kg_expansion_disabled_by_expand_graph_false_on(on: TestEngine) {
+    let idx = on.indexer(make_indexer()).await;
+    on.add(
+        &idx,
+        RawChunk {
+            id: "h:1".to_string(),
+            file: "h.rs".to_string(),
+            start_line: 1,
+            end_line: 1,
+            content: "fn caller() { target(); }".to_string(),
+            function_name: Some("caller".to_string()),
+            language: Some("rust".to_string()),
+            chunk_type: crate::core::chunker::ChunkType::Function,
+            calls: vec!["target".to_string()],
+            inherits_from: Vec::new(),
+            chunk_depth: 0,
+            parent_chunk_id: None,
+            child_chunk_ids: Vec::new(),
+            nlp_keywords: Vec::new(),
+            nlp_code_refs: Vec::new(),
+            virtual_terms: Vec::new(),
+        },
+    )
     .await
     .unwrap();
-    idx.add_chunk(RawChunk {
-        id: "t:1".to_string(),
-        file: "t.rs".to_string(),
-        start_line: 1,
-        end_line: 1,
-        content: "fn target() {}".to_string(),
-        function_name: Some("target".to_string()),
-        language: Some("rust".to_string()),
-        chunk_type: crate::core::chunker::ChunkType::Function,
-        calls: Vec::new(),
-        inherits_from: Vec::new(),
-        chunk_depth: 0,
-        parent_chunk_id: None,
-        child_chunk_ids: Vec::new(),
-        nlp_keywords: Vec::new(),
-        nlp_code_refs: Vec::new(),
-        virtual_terms: Vec::new(),
-    })
+    on.add(
+        &idx,
+        RawChunk {
+            id: "t:1".to_string(),
+            file: "t.rs".to_string(),
+            start_line: 1,
+            end_line: 1,
+            content: "fn target() {}".to_string(),
+            function_name: Some("target".to_string()),
+            language: Some("rust".to_string()),
+            chunk_type: crate::core::chunker::ChunkType::Function,
+            calls: Vec::new(),
+            inherits_from: Vec::new(),
+            chunk_depth: 0,
+            parent_chunk_id: None,
+            child_chunk_ids: Vec::new(),
+            nlp_keywords: Vec::new(),
+            nlp_code_refs: Vec::new(),
+            virtual_terms: Vec::new(),
+        },
+    )
     .await
     .unwrap();
 
@@ -687,45 +728,55 @@ async fn test_kg_expansion_disabled_by_expand_graph_false() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn search_semantic_stage_skips_kg_expansion() {
-    let idx = make_indexer();
-    idx.add_chunk(RawChunk {
-        id: "h:1".to_string(),
-        file: "h.rs".to_string(),
-        start_line: 1,
-        end_line: 1,
-        content: "fn caller() { /* dispatch */ }".to_string(),
-        function_name: Some("caller".to_string()),
-        language: Some("rust".to_string()),
-        chunk_type: crate::core::chunker::ChunkType::Function,
-        calls: vec!["target".to_string()],
-        inherits_from: Vec::new(),
-        chunk_depth: 0,
-        parent_chunk_id: None,
-        child_chunk_ids: Vec::new(),
-        nlp_keywords: Vec::new(),
-        nlp_code_refs: Vec::new(),
-        virtual_terms: Vec::new(),
-    })
+    on_both(search_semantic_stage_skips_kg_expansion_on).await;
+}
+
+async fn search_semantic_stage_skips_kg_expansion_on(on: TestEngine) {
+    let idx = on.indexer(make_indexer()).await;
+    on.add(
+        &idx,
+        RawChunk {
+            id: "h:1".to_string(),
+            file: "h.rs".to_string(),
+            start_line: 1,
+            end_line: 1,
+            content: "fn caller() { /* dispatch */ }".to_string(),
+            function_name: Some("caller".to_string()),
+            language: Some("rust".to_string()),
+            chunk_type: crate::core::chunker::ChunkType::Function,
+            calls: vec!["target".to_string()],
+            inherits_from: Vec::new(),
+            chunk_depth: 0,
+            parent_chunk_id: None,
+            child_chunk_ids: Vec::new(),
+            nlp_keywords: Vec::new(),
+            nlp_code_refs: Vec::new(),
+            virtual_terms: Vec::new(),
+        },
+    )
     .await
     .unwrap();
-    idx.add_chunk(RawChunk {
-        id: "t:1".to_string(),
-        file: "t.rs".to_string(),
-        start_line: 1,
-        end_line: 1,
-        content: "fn target() {}".to_string(),
-        function_name: Some("target".to_string()),
-        language: Some("rust".to_string()),
-        chunk_type: crate::core::chunker::ChunkType::Function,
-        calls: Vec::new(),
-        inherits_from: Vec::new(),
-        chunk_depth: 0,
-        parent_chunk_id: None,
-        child_chunk_ids: Vec::new(),
-        nlp_keywords: Vec::new(),
-        nlp_code_refs: Vec::new(),
-        virtual_terms: Vec::new(),
-    })
+    on.add(
+        &idx,
+        RawChunk {
+            id: "t:1".to_string(),
+            file: "t.rs".to_string(),
+            start_line: 1,
+            end_line: 1,
+            content: "fn target() {}".to_string(),
+            function_name: Some("target".to_string()),
+            language: Some("rust".to_string()),
+            chunk_type: crate::core::chunker::ChunkType::Function,
+            calls: Vec::new(),
+            inherits_from: Vec::new(),
+            chunk_depth: 0,
+            parent_chunk_id: None,
+            child_chunk_ids: Vec::new(),
+            nlp_keywords: Vec::new(),
+            nlp_code_refs: Vec::new(),
+            virtual_terms: Vec::new(),
+        },
+    )
     .await
     .unwrap();
     let q = SearchQuery {
@@ -760,49 +811,61 @@ async fn search_semantic_stage_skips_kg_expansion() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn search_graph_stage_forces_kg_expansion_on_definition_query() {
+    on_both(search_graph_stage_forces_kg_expansion_on_definition_query_on).await;
+}
+
+async fn search_graph_stage_forces_kg_expansion_on_definition_query_on(on: TestEngine) {
     // BM25-only mode so the vector lane can't pull `caller` into the
     // result set as a near-neighbour and mask the KG expansion signal we
     // are testing. The body of `caller` deliberately omits the literal
     // token "target" so its only path into the result set is via KG.
-    let idx = CodeIndexer::new("graph-stage-force", "/tmp/test");
-    idx.add_chunk(RawChunk {
-        id: "h:1".to_string(),
-        file: "h.rs".to_string(),
-        start_line: 1,
-        end_line: 1,
-        content: "fn caller() { /* dispatch to function */ }".to_string(),
-        function_name: Some("caller".to_string()),
-        language: Some("rust".to_string()),
-        chunk_type: crate::core::chunker::ChunkType::Function,
-        calls: vec!["target".to_string()],
-        inherits_from: Vec::new(),
-        chunk_depth: 0,
-        parent_chunk_id: None,
-        child_chunk_ids: Vec::new(),
-        nlp_keywords: Vec::new(),
-        nlp_code_refs: Vec::new(),
-        virtual_terms: Vec::new(),
-    })
+    let idx = on
+        .indexer(CodeIndexer::new("graph-stage-force", "/tmp/test"))
+        .await;
+    on.add(
+        &idx,
+        RawChunk {
+            id: "h:1".to_string(),
+            file: "h.rs".to_string(),
+            start_line: 1,
+            end_line: 1,
+            content: "fn caller() { /* dispatch to function */ }".to_string(),
+            function_name: Some("caller".to_string()),
+            language: Some("rust".to_string()),
+            chunk_type: crate::core::chunker::ChunkType::Function,
+            calls: vec!["target".to_string()],
+            inherits_from: Vec::new(),
+            chunk_depth: 0,
+            parent_chunk_id: None,
+            child_chunk_ids: Vec::new(),
+            nlp_keywords: Vec::new(),
+            nlp_code_refs: Vec::new(),
+            virtual_terms: Vec::new(),
+        },
+    )
     .await
     .unwrap();
-    idx.add_chunk(RawChunk {
-        id: "t:1".to_string(),
-        file: "t.rs".to_string(),
-        start_line: 1,
-        end_line: 1,
-        content: "fn target() {}".to_string(),
-        function_name: Some("target".to_string()),
-        language: Some("rust".to_string()),
-        chunk_type: crate::core::chunker::ChunkType::Function,
-        calls: Vec::new(),
-        inherits_from: Vec::new(),
-        chunk_depth: 0,
-        parent_chunk_id: None,
-        child_chunk_ids: Vec::new(),
-        nlp_keywords: Vec::new(),
-        nlp_code_refs: Vec::new(),
-        virtual_terms: Vec::new(),
-    })
+    on.add(
+        &idx,
+        RawChunk {
+            id: "t:1".to_string(),
+            file: "t.rs".to_string(),
+            start_line: 1,
+            end_line: 1,
+            content: "fn target() {}".to_string(),
+            function_name: Some("target".to_string()),
+            language: Some("rust".to_string()),
+            chunk_type: crate::core::chunker::ChunkType::Function,
+            calls: Vec::new(),
+            inherits_from: Vec::new(),
+            chunk_depth: 0,
+            parent_chunk_id: None,
+            child_chunk_ids: Vec::new(),
+            nlp_keywords: Vec::new(),
+            nlp_code_refs: Vec::new(),
+            virtual_terms: Vec::new(),
+        },
+    )
     .await
     .unwrap();
 
@@ -871,11 +934,17 @@ async fn test_entity_exact_match_finds_chunk() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_entity_exact_match_struct_ranks_first() {
+    on_both(test_entity_exact_match_struct_ranks_first_on).await;
+}
+
+async fn test_entity_exact_match_struct_ranks_first_on(on: TestEngine) {
     // Issue #20: indexing a Rust snippet with `struct FooBar` and querying
     // "FooBar" must surface that chunk at rank 1 via the synthetic BM25
     // injection. We use BM25-only mode so the vector lane can't dilute
     // the signal with a near-neighbour.
-    let idx = CodeIndexer::new("ent-rank-1", "/tmp/test");
+    let idx = on
+        .indexer(CodeIndexer::new("ent-rank-1", "/tmp/test"))
+        .await;
     idx.index_file(
         "src/types.rs",
         "pub struct FooBar { pub x: u32 }\n\nfn unrelated() { let _ = 1; }\n",
@@ -914,8 +983,14 @@ async fn test_entity_exact_match_struct_ranks_first() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_entity_exact_match_bare_word_ranks_first_under_keyword() {
+    on_both(test_entity_exact_match_bare_word_ranks_first_under_keyword_on).await;
+}
+
+async fn test_entity_exact_match_bare_word_ranks_first_under_keyword_on(on: TestEngine) {
     use crate::core::classifier::{QueryClassifier, QueryIntent};
-    let idx = CodeIndexer::new("ent-rank-9027", "/tmp/test");
+    let idx = on
+        .indexer(CodeIndexer::new("ent-rank-9027", "/tmp/test"))
+        .await;
     idx.index_file(
         "src/types.rs",
         "pub struct Widget { pub x: u32 }\n\nfn unrelated() { let _ = 1; }\n",
@@ -1067,11 +1142,15 @@ async fn test_similar_by_embedding_excludes_seed() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_index_files_batch_indexes_all_chunks_once() {
+    on_both(test_index_files_batch_indexes_all_chunks_once_on).await;
+}
+
+async fn test_index_files_batch_indexes_all_chunks_once_on(on: TestEngine) {
     // Bulk-indexing two files should leave the corpus with the same chunks
     // as if we'd called index_file twice, but issue exactly one symbol-graph
     // rebuild and one batched embed call (we can't observe the latter
     // directly without a counter, but we can assert correctness end-to-end).
-    let idx = make_indexer();
+    let idx = on.indexer(make_indexer()).await;
     let files = vec![
         (
             "src/a.rs".to_string(),
@@ -1111,9 +1190,15 @@ async fn test_index_files_batch_empty_input_is_noop() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_index_files_batch_bm25_only_mode() {
+    on_both(test_index_files_batch_bm25_only_mode_on).await;
+}
+
+async fn test_index_files_batch_bm25_only_mode_on(on: TestEngine) {
     // No embedder/store wired — the batch path must still populate the
     // corpus and BM25 must still find chunks.
-    let idx = CodeIndexer::new("bm25-batch", "/tmp/test");
+    let idx = on
+        .indexer(CodeIndexer::new("bm25-batch", "/tmp/test"))
+        .await;
     let files = vec![(
         "x.rs".to_string(),
         "fn authenticate() {}\nfn other() {}\n".to_string(),
@@ -1152,6 +1237,10 @@ async fn test_index_files_batch_bm25_only_mode() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn search_uses_domain_terms_when_provided() {
+    on_both(search_uses_domain_terms_when_provided_on).await;
+}
+
+async fn search_uses_domain_terms_when_provided_on(on: TestEngine) {
     use crate::core::classifier::{QueryClassifier, QueryIntent};
 
     // First, confirm the generic classifier *can't* route the bare phrase
@@ -1169,8 +1258,12 @@ async fn search_uses_domain_terms_when_provided() {
         "baseline: plain classifier must treat the rezo phrase as Unknown"
     );
 
-    let idx =
-        CodeIndexer::new("domain-test", "/tmp/domain").with_domain_terms(vec!["rezo".to_string()]);
+    let idx = on
+        .indexer(
+            CodeIndexer::new("domain-test", "/tmp/domain")
+                .with_domain_terms(vec!["rezo".to_string()]),
+        )
+        .await;
     idx.index_file("api.rs", "fn rezo_handler() {}\nfn other() {}\n")
         .await
         .expect("index_file ok");
