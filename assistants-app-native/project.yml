@@ -21,6 +21,9 @@ targets:
       - Sources/TrustyDesktop/LocalIdentifiers.swift
       - Sources/TrustyDesktop/ChatStore.swift
       - Sources/TrustyDesktop/ReplyFeedback.swift
+      - Sources/TrustyDesktop/OwnerRequest.swift
+      - Sources/TrustyDesktop/OwnerRequestAnswer.swift
+      - Sources/TrustyDesktop/OwnerRequestView.swift
       - Sources/TrustyDesktop/VoiceDelivery.swift
       - Sources/TrustyDesktop/ComposerStage.swift
       - Sources/TrustyDesktop/RequestSigning.swift
@@ -83,6 +86,8 @@ targets:
       - Tests/TrustyDesktopTests/AttachmentImageTests.swift
       - Tests/TrustyDesktopTests/AttachmentImportsTests.swift
       - Tests/TrustyDesktopTests/AttachmentMarkTests.swift
+      - Tests/TrustyDesktopTests/OwnerRequestTests.swift
+      - Tests/TrustyDesktopTests/OwnerRequestStoreTests.swift
     dependencies:
       - target: Trusty
     configFiles:
