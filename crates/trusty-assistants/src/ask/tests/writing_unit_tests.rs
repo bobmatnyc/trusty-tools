@@ -235,6 +235,53 @@ fn an_exact_path_counts_more_than_a_file_name() {
     }
 }
 
+/// #14319: an exact path does not pick its document when the message also
+/// names another one by its folder or path. A folder both lie in, and a word
+/// of the title, name no other document.
+#[test]
+fn a_named_folder_keeps_the_tie_open() {
+    let docs = [
+        doc("a/noon.md", &["Noon Lantern"]),
+        doc("lantern/noon.md", &["Noon Lantern"]),
+        doc("noon.md", &["Noon Lantern"]),
+    ];
+    for (question, want) in [
+        (
+            "Open Noon Lantern, the noon.md in folder a",
+            &["a/noon.md", "noon.md"][..],
+        ),
+        (
+            "Open Noon Lantern, noon.md and not a/noon.md",
+            &["a/noon.md", "noon.md"][..],
+        ),
+        ("Open Noon Lantern, the noon.md in okg", &["noon.md"][..]),
+        ("Open Noon Lantern at /okg/noon.md", &["noon.md"][..]),
+    ] {
+        let all = same_title("Noon Lantern", question, &docs);
+        let open: Vec<&str> = all.iter().map(|d| d.rel.as_str()).collect();
+        assert_eq!(open, want, "{question}");
+    }
+}
+
+/// #14319: an unquoted `by title:` title ends where the next sentence starts;
+/// a mark inside it does not cut it, and quotes end it for certain.
+#[test]
+fn a_by_title_title_ends_where_the_next_sentence_starts() {
+    for (asked, want) in [
+        ("Dr. Smith Notes", "Dr. Smith Notes"),
+        ("Vol. 2 Notes. Give me the link.", "Vol. 2 Notes"),
+        ("Why? Notes. Give me the link.", "Why? Notes"),
+        ("Notes of Dr. Smith", "Notes of Dr. Smith"),
+        ("\"Dr. Smith Notes\". Give me the link.", "Dr. Smith Notes"),
+        ("Noon Lantern. Give me the link.", "Noon Lantern"),
+        ("Noon. Lantern oil is low", "Noon"),
+        ("Noon. Give me the link.", "Noon"),
+    ] {
+        let title = requested_title(&format!("Open my draft by title: {asked}"));
+        assert_eq!(title.as_deref(), Some(want), "{asked}");
+    }
+}
+
 /// #14319: a mark inside the title ends no sentence; every other mark does,
 /// also one that stands where the title has a plain space.
 #[test]

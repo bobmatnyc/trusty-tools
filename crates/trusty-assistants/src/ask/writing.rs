@@ -153,7 +153,7 @@ struct Named<'a> {
 /// by-title lookup, else the longest title the question holds.
 fn named<'a>(asked: Option<&str>, question: &str, docs: &'a [Document]) -> Option<Named<'a>> {
     let (_, title) = match asked {
-        Some(asked) => okg_docs::title_match(asked, docs),
+        Some(asked) => okg_docs::asked_title(asked, question, docs),
         None => okg_docs::named_title(question, docs),
     }?;
     let all = okg_docs::same_title(title, question, docs);
