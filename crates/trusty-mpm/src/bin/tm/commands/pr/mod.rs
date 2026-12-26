@@ -317,6 +317,7 @@ fn repo_arg(cmd: &PrCmd) -> Option<&str> {
         PrCmd::Open(args) => args.repo.as_deref(),
         PrCmd::Merge(args) => args.repo.as_deref(),
         PrCmd::QueueCheck(args) => args.repo.as_deref(),
+        PrCmd::BatchBuild(_) => None,
         PrCmd::Cleanup(args) => args.repo.as_deref(),
         PrCmd::Watch(args) => watch::repo_arg(args),
     }
@@ -334,8 +335,9 @@ async fn run_inner(cmd: PrCmd, daemon: &trusty_mpm::client::DaemonClient) -> any
     let mpm = trusty_mpm::core::config::MpmConfig::load_default();
     if let Some(notice) = local_only_skip(&std::env::current_dir()?, repo_arg(&cmd), &mpm) {
         // #14240: a skipped batch read is a failed read, never an exit 0.
-        let batch = matches!(&cmd, PrCmd::QueueCheck(args) if args.batch.is_some());
-        anyhow::ensure!(!batch, "--batch needs GitHub: {notice}");
+        let batch = matches!(&cmd, PrCmd::BatchBuild(_))
+            || matches!(&cmd, PrCmd::QueueCheck(args) if args.batch.is_some());
+        anyhow::ensure!(!batch, "a merge batch needs GitHub: {notice}");
         println!("{notice}");
         return Ok(EXIT_OK);
     }
@@ -374,6 +376,10 @@ async fn run_inner(cmd: PrCmd, daemon: &trusty_mpm::client::DaemonClient) -> any
             }
             None => queue_check::run(&gh, &args),
         },
+        PrCmd::BatchBuild(args) => {
+            let gh = gh.with_limit(queue_batch::CALL_LIMIT);
+            queue_batch::rollup::run(&gh, &args)
+        }
         // #7275: the executor every cleanup trigger shares.
         PrCmd::Cleanup(args) => cleanup::run(&args, daemon).await,
         PrCmd::Watch(args) => watch::run(&gh, &args),

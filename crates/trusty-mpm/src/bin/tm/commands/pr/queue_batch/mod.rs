@@ -13,6 +13,7 @@
 mod facts;
 mod input;
 mod replay;
+pub(crate) mod rollup;
 mod select;
 mod trial;
 
@@ -36,6 +37,9 @@ use crate::cli::PrQueueCheckArgs;
 /// helpers and stops the command (#14240).
 pub(super) const CALL_LIMIT: Duration = Duration::from_secs(120);
 
+/// Marks a member that was admitted on a WARN, in both text outputs.
+const WARN_MARK: &str = " (WARN; the input file says no HIGH is open)";
+
 /// What an output describes; only a `live` one may be built (#14240).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -58,6 +62,9 @@ struct Report<'a> {
     mode: Mode,
     #[serde(skip_serializing_if = "Option::is_none")]
     replay: Option<Replay<'a>>,
+    /// `owner/repo`; a replay reads no repository and names none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repo: Option<&'a str>,
     base: &'a str,
     base_sha: &'a str,
     members: Vec<Member<'a>>,
@@ -71,6 +78,8 @@ struct Member<'a> {
     head: &'a str,
     /// The tree with this member merged onto the ones before it.
     tree: &'a str,
+    /// Admitted on a WARN, because the input file says no HIGH is open.
+    on_warn: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -87,12 +96,14 @@ impl<'a> Report<'a> {
         base_sha: &'a str,
         entries: &'a BTreeMap<u64, Entry>,
         selection: &'a Selection,
+        facts: &BTreeMap<u64, facts::Facts>,
     ) -> Self {
         let head = |n: &u64| entries.get(n).map_or("", |e| e.head.as_str());
         let members = selection.members.iter().enumerate();
         Self {
             mode: Mode::Live,
             replay: None,
+            repo: None,
             base,
             base_sha,
             members: members
@@ -101,6 +112,7 @@ impl<'a> Report<'a> {
                     number: *n,
                     head: head(n),
                     tree: &selection.trees[n],
+                    on_warn: facts.get(n).is_some_and(facts::Facts::on_warn),
                 })
                 .collect(),
             excluded: selection
@@ -132,7 +144,11 @@ impl<'a> Report<'a> {
         out += &format!("base {} {}\n", self.base, self.base_sha);
         out += &format!("batch: {} PR(s)\n", self.members.len());
         for m in &self.members {
-            out += &format!("{} #{} {} tree {}\n", m.position, m.number, m.head, m.tree);
+            out += &format!("{} #{} {} tree {}", m.position, m.number, m.head, m.tree);
+            if m.on_warn {
+                out += WARN_MARK;
+            }
+            out += "\n";
         }
         out += &format!("excluded: {} PR(s)\n", self.excluded.len());
         for e in &self.excluded {
@@ -145,6 +161,8 @@ impl<'a> Report<'a> {
 /// The facts of one round: read from GitHub, or recorded (#14240).
 #[derive(Debug)]
 struct Round {
+    /// `owner/repo` of a live run.
+    repo: Option<String>,
     base_sha: String,
     required: Vec<String>,
     prs: BTreeMap<u64, facts::Facts>,
@@ -221,6 +239,7 @@ fn report<R: GhRunner>(
         landings.insert(n, landing.with_context(|| format!("merge-after PR #{n}"))?);
     }
     let round = Round {
+        repo: Some(slug),
         base_sha,
         required,
         prs,
@@ -283,7 +302,8 @@ fn decide(
     let selection = select::select(&prs, &landed, base_sha, &scratch)?;
     scratch.close()?;
 
-    let mut report = Report::new(&args.base, base_sha, entries, &selection);
+    let mut report = Report::new(&args.base, base_sha, entries, &selection, &round.prs);
+    report.repo = round.repo.as_deref();
     if let Some(assumed) = &round.assumed {
         report.mode = Mode::Replay;
         report.replay = Some(Replay {

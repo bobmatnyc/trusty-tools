@@ -2,6 +2,8 @@
 //! facts; the `git_*` and `run_*` tests use throwaway local repositories. No
 //! test needs a network.
 
+mod build;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -133,6 +135,8 @@ impl GhRunner for Gh {
             let n = args.last().and_then(|a| a.strip_prefix("number="));
             let n = n.expect("the number is last").parse()?;
             self.count_read(n).to_string()
+        } else if joined.starts_with("repo view") {
+            "o/r".to_string()
         } else if joined.starts_with("pr view") {
             self.prs[&args[2].parse::<u64>()?].to_string()
         } else {
@@ -906,6 +910,52 @@ fn git_trial_merges() {
     ));
 }
 
+/// `* merge=union` in the user's attributes file, or in the user's template for
+/// a new repository, would merge `two` onto `one` without a conflict. The build
+/// merges through the same `Scratch`.
+///
+/// The variables that name the two files belong to the process, so the test runs
+/// itself again with them set.
+#[cfg(unix)]
+#[test]
+fn git_user_attributes_and_templates_do_not_change_a_merge() {
+    const AGAIN: &str = "TM_TEST_UNION_ATTRIBUTES";
+    if std::env::var_os(AGAIN).is_some() {
+        let (r, gh, batch, facts) = recorded_round();
+        let live = report(&gh, &args(false), &batch, &r.checkout).expect("runs");
+        let replay = replay_report(&args(false), &batch, &facts, &r.checkout).expect("replays");
+        for text in [live, replay] {
+            assert!(text.contains("text conflict: conflicts in f.txt"), "{text}");
+        }
+        return;
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    for path in ["git/attributes", "template/info/attributes"] {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
+        std::fs::write(path, "* merge=union\n").expect("write");
+    }
+    let (_, module) = module_path!().split_once("::").expect("a crate name");
+    let name = format!("{module}::git_user_attributes_and_templates_do_not_change_a_merge");
+    for (key, value) in [
+        ("XDG_CONFIG_HOME", dir.path().to_path_buf()),
+        ("GIT_TEMPLATE_DIR", dir.path().join("template")),
+    ] {
+        let mut again = std::process::Command::new(std::env::current_exe().expect("this test"));
+        again.args([name.as_str(), "--exact", "--nocapture"]);
+        let out = again
+            .env(AGAIN, "1")
+            .env(key, value)
+            .output()
+            .expect("runs");
+        let text = String::from_utf8_lossy(&out.stdout);
+        // Exactly one test ran, so a wrong name cannot pass.
+        let passed = out.status.success() && text.contains("1 passed");
+        let errors = String::from_utf8_lossy(&out.stderr);
+        assert!(passed, "{key}: {text}{errors}");
+    }
+}
+
 #[test]
 fn git_reads_ancestry_and_changed_paths() {
     let r = repos();
@@ -1215,6 +1265,8 @@ fn replay_selects_like_the_live_run() {
     assert_eq!(text, format!("{head}assumed: 0 fact(s)\n{list}"));
 
     let mut want: Value = serde_json::from_str(&live_json).expect("JSON");
+    assert_eq!(want["repo"], json!("o/r"));
+    want.as_object_mut().expect("an object").remove("repo");
     want["mode"] = json!("replay");
     want["replay"] = json!({"warning": replay::WARNING, "assumed_count": 0, "assumed": []});
     assert_eq!(serde_json::from_str::<Value>(&json).expect("JSON"), want);
@@ -1381,7 +1433,112 @@ fn replay_accepts_the_help_example() {
     let round = replay::parse(&help[from..to], &entries).expect("the example parses");
     let assumed = round.assumed.expect("a replay");
     let names: Vec<&str> = assumed.iter().map(|a| a.fact).collect();
-    assert_eq!(names, ["required_checks", "labels"]);
+    assert_eq!(
+        names,
+        ["required_checks", "labels", "review_decision", "base"]
+    );
+}
+
+/// A word GitHub does not define is an error that names the PR, the field and
+/// the accepted words; the selection itself would skip it.
+#[test]
+fn replay_refuses_an_unknown_word_in_every_closed_field() {
+    let mut pr = good(1, &sha(1));
+    pr["reviews"] = json!([review("a", "APPROVED", "2026-12-01T00:00:00Z")]);
+    let mut landed = good(40, &sha(40));
+    landed["state"] = json!("MERGED");
+    landed["mergeCommit"] = json!({"oid": sha(41)});
+    let gh = Gh::new([pr, landed]);
+    let entries = file(&[entry(1, json!({"merge_after": 40}))]);
+    let entries = input::parse(&entries).expect("valid input");
+    let mut whole = record(&gh, &[1]);
+    let status = json!({"__typename": "StatusContext", "context": "scan", "state": "SUCCESS",
+                        "startedAt": "2026-12-01T00:00:00Z"});
+    let checks = whole["prs"][0]["checks"]["value"].as_array_mut();
+    checks.expect("checks").push(status);
+    replay::parse(&whole.to_string(), &entries).expect("the whole file parses");
+
+    for (at, word, field, accepted) in [
+        ("/prs/0/state/value", "OPENED", "state", "CLOSED"),
+        (
+            "/prs/0/review_decision/value",
+            "CHANGE_REQUESTED",
+            "review_decision",
+            "CHANGES_REQUESTED",
+        ),
+        (
+            "/prs/0/reviews/value/0/state",
+            "CHANGE_REQUESTED",
+            "reviews.state",
+            "CHANGES_REQUESTED",
+        ),
+        (
+            "/prs/0/reviews/value/0/authorAssociation",
+            "ADMIN",
+            "reviews.authorAssociation",
+            "OWNER",
+        ),
+        (
+            "/prs/0/comments/value/0/authorAssociation",
+            "owner",
+            "comments.authorAssociation",
+            "OWNER",
+        ),
+        (
+            "/prs/0/checks/value/0/status",
+            "DONE",
+            "checks.status",
+            "COMPLETED",
+        ),
+        (
+            "/prs/0/checks/value/0/conclusion",
+            "FAILED",
+            "checks.conclusion",
+            "FAILURE",
+        ),
+        (
+            "/prs/0/checks/value/2/state",
+            "FAILED",
+            "checks.state",
+            "FAILURE",
+        ),
+        (
+            "/prs/0/checks/value/0/__typename",
+            "Run",
+            "__typename",
+            "CheckRun",
+        ),
+        ("/landings/0/state/value", "LANDED", "state", "MERGED"),
+    ] {
+        let mut bad = whole.clone();
+        *bad.pointer_mut(at).expect("the field") = json!(word);
+        let err = replay::parse(&bad.to_string(), &entries).expect_err(at);
+        let err = format!("{err:#}");
+        let pr = if at.starts_with("/prs") { "#1" } else { "#40" };
+        for part in [pr, field, accepted] {
+            assert!(err.contains(part), "{at}: `{part}` is not in: {err}");
+        }
+    }
+}
+
+#[test]
+fn run_shows_an_admission_on_a_warn() {
+    let r = repos();
+    let (mut gh, path) = fixture(&r);
+    let one = &r.heads[0];
+    let warned = gh.prs.get_mut(&1).expect("PR 1");
+    warned["comments"] = json!([comment("WARN", one)]);
+    let entries = json!([{"number": 1, "head": one, "no_open_high": true},
+                         {"number": 3, "head": r.heads[2]}]);
+    std::fs::write(&path, json!({"prs": entries}).to_string()).expect("write");
+    let text = report(&gh, &args(false), &path, &r.checkout).expect("runs");
+    let lines: Vec<&str> = text.lines().filter(|l| l.contains("WARN")).collect();
+    assert_eq!(lines.len(), 1, "{text}");
+    assert!(lines[0].starts_with("1 #1 "), "{text}");
+    let json = report(&gh, &args(true), &path, &r.checkout).expect("runs");
+    let v: Value = serde_json::from_str(&json).expect("JSON");
+    assert_eq!(v["members"][0]["on_warn"], json!(true));
+    assert_eq!(v["members"][1]["on_warn"], json!(false));
 }
 
 /// `--replay` needs `--batch`, and has no repository to read from.

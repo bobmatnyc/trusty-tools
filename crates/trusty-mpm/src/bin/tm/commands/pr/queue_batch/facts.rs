@@ -414,6 +414,16 @@ pub(super) fn base_tip<R: GhRunner>(gh: &R, slug: &str, base: &str) -> anyhow::R
     Ok(sha)
 }
 
+impl Facts {
+    /// Whether the verdict at the head is a WARN, which only `no_open_high` in
+    /// the input file admits (#14240).
+    ///
+    /// Test: `run_shows_an_admission_on_a_warn`.
+    pub(super) fn on_warn(&self) -> bool {
+        critic_verdict::latest_on_head(&self.critic) == Some(Verdict::Warn)
+    }
+}
+
 /// Judge one PR on its own facts, at the scanned sha.
 ///
 /// What: every reason that holds, in table order; [`Candidate::new`] keeps the
