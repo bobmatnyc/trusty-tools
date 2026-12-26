@@ -799,3 +799,85 @@ fn no_state_root_refuses_the_launch_12077() {
         .expect_err("no state root refuses");
     assert!(matches!(err, ProvisionError::StateRoot), "{err}");
 }
+
+/// `fx`'s launch from `cwd`, a folder outside the repos root.
+fn provision_outside(fx: &Fx, cwd: &Path) -> Result<LaunchSettings, ProvisionError> {
+    provision_settings_at(&CarrierInputs {
+        cwd,
+        repos_root: &fx.repos,
+        state_root: &fx.state,
+        claude_json_dir: Some(&fx.claude),
+        profile: SessionProfile::Pm,
+        hooks: None,
+    })
+}
+
+/// #14431: a launch in a bare repository outside the repos root ran without
+/// the owner layer and without a message.
+#[test]
+fn a_launch_in_a_bare_repository_applies_the_owner_policy_14431() {
+    let fx = Fx::new(USER);
+    fx.owner("[mcp]\ndeny = [\"heygen\"]\n");
+    let bare = fx.claude.with_file_name("tool.git");
+    let url = "https://github.com/acme/tool.git";
+    for args in [
+        &["init", "-q", "--bare"][..],
+        &["remote", "add", "origin", url],
+    ] {
+        let status = std::process::Command::new("git")
+            .arg(format!("--git-dir={}", bare.display()))
+            .args(args)
+            .status()
+            .expect("run git");
+        assert!(status.success(), "git {args:?} failed");
+    }
+    let settings = provision_outside(&fx, &bare).expect("the launch provisions");
+    assert_eq!(
+        body_of(&settings)["deniedMcpServers"],
+        json!([{"serverName": "heygen"}])
+    );
+}
+
+/// A folder outside the repos root whose `.git` file leads nowhere.
+fn unreadable_checkout(fx: &Fx) -> PathBuf {
+    let broken = fx.claude.with_file_name("broken");
+    std::fs::create_dir_all(&broken).unwrap();
+    std::fs::write(broken.join(".git"), "gitdir: /nonexistent/14431\n").unwrap();
+    broken
+}
+
+/// #14431, Fail-Open Check: when git cannot read the repository and an owner
+/// file exists, the launch is refused instead of running without the policy.
+#[test]
+fn a_launch_whose_owner_git_cannot_tell_is_refused_14431() {
+    let fx = Fx::new(USER);
+    fx.owner("[mcp]\ndeny = [\"heygen\"]\n");
+    let err = provision_outside(&fx, &unreadable_checkout(&fx)).expect_err("must refuse");
+    let text = err.to_string();
+    assert!(text.contains("Refusing the launch"), "{text}");
+    assert!(text.contains(".trusty-mpm-owner.toml exists"), "{text}");
+    assert!(!fx.settings_dir().exists(), "nothing written");
+}
+
+/// #14431: with no owner file on the host there is no policy to miss, so the
+/// launch goes ahead and the notice names git's reason.
+#[test]
+fn an_unknown_owner_launches_with_a_notice_when_no_owner_file_exists_14431() {
+    let fx = Fx::new(USER);
+    let launch = provision_outside(&fx, &unreadable_checkout(&fx)).expect("it launches");
+    let notice = launch.notice.unwrap_or_default();
+    assert!(notice.contains("cannot tell which owner"), "{notice}");
+    assert!(notice.contains("`git rev-parse"), "{notice}");
+}
+
+/// #14431, Fail-Open Check: a repos root that cannot be listed does not prove
+/// that no owner file exists, so the launch is refused.
+#[test]
+fn an_unknown_owner_is_refused_when_the_repos_root_cannot_be_listed_14431() {
+    let mut fx = Fx::new(USER);
+    let broken = unreadable_checkout(&fx);
+    fx.repos = fx.claude.with_file_name("a-file");
+    std::fs::write(&fx.repos, "not a directory").unwrap();
+    let err = provision_outside(&fx, &broken).expect_err("must refuse");
+    assert!(err.to_string().contains("cannot read"), "{err}");
+}

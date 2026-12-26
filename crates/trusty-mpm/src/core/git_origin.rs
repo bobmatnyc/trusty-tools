@@ -156,6 +156,18 @@ pub(crate) fn origin_url_of_bare(git_dir: &Path) -> Result<Option<String>, Strin
     read_origin(named(), git_dir)
 }
 
+/// The `origin` URL of the repository git finds from `dir`.
+///
+/// Why: [`get_origin_url`] requires a work tree where `.git` is, and a folder
+/// whose `.git` is bare has none, though its origin is readable (#14431).
+/// What: the plain read. The caller has already established that git reads the
+/// nearest repository (`harness_root::try_harness_root_for`).
+/// Test: `every_bare_layout_belongs_to_its_origin_owner_14431`.
+pub(crate) fn origin_url_from(dir: &Path) -> Result<Option<String>, String> {
+    let cmd = crate::session_manager::worktree_safety::git_command(dir, &[]);
+    read_origin(cmd, dir)
+}
+
 /// Run `config --get remote.origin.url` on `cmd`, a git call for `path`, and
 /// read its exit code as [`get_origin_url`] documents.
 fn read_origin(mut cmd: std::process::Command, path: &Path) -> Result<Option<String>, String> {
