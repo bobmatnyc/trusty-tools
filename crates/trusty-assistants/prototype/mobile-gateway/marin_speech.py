@@ -20,9 +20,17 @@ TM = Path.home() / ".cargo/bin/tm"
 SPEECH_KEY = "OPENAI_API_KEY=OPENAI.OPENAI-TRUSTY-ASSISTANTS-SPEECH"
 UNAVAILABLE = "Marin is unavailable. Try again shortly."
 INTERRUPTED = "Marin’s audio stream was interrupted. Try reading the reply again."
+PART_UNSPOKEN = "Marin left out part of this reply. Read it in the chat."
 
 
-class SpeechRefused(ValueError):
+# Synthesis ended without matching audio; `reason` is its log code.
+class SpeechFailure(ValueError):
+    def __init__(self, message, reason="refused"):
+        super().__init__(message)
+        self.reason = reason
+
+
+class SpeechRefused(SpeechFailure):
     """The provider spoke other words than the reply."""
 
 
@@ -38,7 +46,7 @@ def passages(text, limit=600):
         window = text[offset:offset + limit]
         split = window.rfind("\n\n")
         if split <= 0:
-            endings = list(re.finditer(r"(?<=[.!?。！？])\s+", window))
+            endings = list(re.finditer(r"(?<=[.!?。！？])(?<!\bDr\.)\s+", window))
             split = endings[-1].start() if endings else window.rfind(" ")
         if split <= 0:
             split = limit
@@ -53,14 +61,20 @@ def passages(text, limit=600):
 @contextmanager
 def provider_connection():
     # Import only in the short-lived worker that has received the speech grant.
+    from websockets.exceptions import ConnectionClosed, InvalidHandshake
     from websockets.sync.client import connect
 
-    with connect("wss://api.openai.com/v1/realtime?model=" + MODEL,
-                 additional_headers={"Authorization": "Bearer " + os.environ["OPENAI_API_KEY"]},
-                 open_timeout=12, close_timeout=1) as ws:
-        if json.loads(ws.recv(timeout=10)).get("type") != "session.created":
-            raise ValueError("No realtime session")
-        yield ws
+    try:
+        with connect("wss://api.openai.com/v1/realtime?model=" + MODEL,
+                     additional_headers={"Authorization": "Bearer " + os.environ["OPENAI_API_KEY"]},
+                     open_timeout=12, close_timeout=1) as ws:
+            if json.loads(ws.recv(timeout=10)).get("type") != "session.created":
+                raise SpeechFailure("No realtime session", "provider_error")
+            yield ws
+    except ConnectionClosed as error:
+        raise SpeechFailure("The provider closed the stream", "cut_stream") from error
+    except InvalidHandshake as error:
+        raise SpeechFailure("The provider refused the connection", "provider_error") from error
 
 
 def synthesize(text):
@@ -84,6 +98,8 @@ AMOUNT = re.compile(r"([$€])(0|[1-9][0-9]{0,3})(?:\.([0-9]{2}))?")
 PLAIN = re.compile(r"((?:0|[1-9][0-9]{0,3})(?:\.[0-9]+)?)(%?)")
 ORDINAL = re.compile(r"([1-9][0-9]{0,3})(?:st|nd|rd|th)")
 CLOCK = re.compile(r"([1-9]|1[0-2]):([0-5][0-9])")
+AFTERNOON = re.compile(r"\b((?:at|by|until|from|before|after|since) )(1[3-9]|2[0-3])(:[0-5][0-9])"
+                       r"(?![\w:]|[-–.,][0-9]| ?[ap]\.?m\b)", re.IGNORECASE)
 
 
 def cardinals(n):
@@ -107,7 +123,8 @@ def number_phrases():
         head, space, last = cardinals(n)[0].rpartition(" ")
         last = ORDINALS.get(last) or (last[:-1] + "ieth" if last.endswith("y") else last + "th")
         known[head + space + last] = ("ordinal", str(n))
-    known.update({f"{UNITS[n]} hundred": ("number", f"{n}00") for n in range(11, 20)})
+    known.update({f"{UNITS[n // 100]} hundred{tail}": ("number", str(n)) for n in range(1100, 2000)
+                  for tail in ([f"{joint}{cardinals(n % 100)[0]}" for joint in (" ", " and ")] if n % 100 else [""])})
     # Hours stop at 12 and year pairs start at 13, so "ten thirty" is only a time.
     for first in range(1, 21):
         for second in range(1, 60 if first < 13 else 100):
@@ -235,18 +252,68 @@ def same_speech(text, transcript):
         return False
 
 
+# "1,250" as "1250"; a list, a decimal comma or a larger number stays as it is.
+def ungrouped(text):
+    return re.sub(r"(?<![\w.,])([1-9]),([0-9]{3})(?!\w|,[0-9])", r"\1\2", text)
+
+
+# Why: a correct reading of "at 14:00" was refused (#14217).
+# What: writes out the few forms with one certain reading: the label of a web link, "Dr." before a name but
+# not after one ("Elm Dr."), and 13:00 to 23:59 after a word that makes it a time (not "16:10" as a ratio).
+# Test: `test_certain_readings`, `test_uncertain_readings_are_refused`
+def certain_form(passage):
+    text = re.sub(r"(?<!!)\[([^\[\]]+)\]\(https?://[^\s()]+\)", r"\1", passage)
+    text = re.sub(r"(^|[,;:.!?] |(?<!\w)[a-z]+ )Dr\.(?= [A-Z])", r"\1Doctor", text)
+    return AFTERNOON.sub(lambda time: f"{time[1]}{int(time[2]) - 12}{time[3]} pm", text)
+
+
+# Whether the transcript speaks `passage`, as written or in its certain form.
+def same_reading(passage, transcript):
+    return same_speech(passage, transcript) or same_speech(ungrouped(certain_form(passage)), ungrouped(transcript))
+
+
+def speech_passages(text):
+    # Verify a short opening phrase first. Subsequent passages can be longer
+    # because the phone is already playing the opening audio.
+    text = text.strip()
+    if not text:
+        return
+    boundary = re.search(r"[.!?。！？,;:](?<!\bDr\.)(?=\s)", text[:80])
+    if boundary:
+        end = boundary.end()
+    elif len(text) > 80:
+        end = text.rfind(" ", 0, 80)
+        if end <= 0:
+            end = 80
+    else:
+        end = len(text)
+    yield text[:end]
+    yield from passages(text[end:], limit=240)
+
+
+# Why: one refused passage ended the whole request after its first clause (#14217).
+# What: yields audio frames in order, and {"skipped": n} where n refused passages are left out. A passage gets one
+# more try first. Nothing is yielded before there is audio. `SpeechRefused` is raised when no audio follows the
+# last refusal, so a missing end is never silent.
+# Test: `test_refused_passage_does_not_end_the_request`, `test_refused_last_passage_ends_with_an_error`
 def render(ws, text):
-    for passage in passages(text, limit=240):
+    produced, skipped = False, 0
+    for passage in speech_passages(text):
         if not spoken_words(passage):
             continue
-        for attempt in range(2):
-            audio = render_passage(ws, passage)
-            if audio is not None:
-                break
-        else:
-            raise SpeechRefused("Speech did not match the reply")
+        audio = render_passage(ws, passage) or render_passage(ws, passage)
+        if audio is None:
+            skipped += 1
+            if produced:
+                yield {"skipped": 1}
+            continue
+        if skipped and not produced:
+            yield {"skipped": skipped}
+        produced, skipped = True, 0
         for start in range(0, len(audio), 8192):
             yield {"audio": base64.b64encode(audio[start:start + 8192]).decode("ascii")}
+    if skipped:
+        raise SpeechRefused("Speech did not match the reply")
 
 
 def render_passage(ws, passage):
@@ -265,15 +332,19 @@ def render_passage(ws, passage):
         if event["type"] == "response.output_audio.delta":
             audio.extend(base64.b64decode(event["delta"], validate=True))
         elif event["type"] == "error":
-            raise ValueError("Provider refused speech")
+            raise SpeechFailure("Provider refused speech", "provider_error")
         elif event["type"] == "response.done":
             response = event["response"]
-            if response["status"] != "completed" or not audio or len(audio) % 2:
-                raise ValueError("Speech incomplete")
+            if response["status"] == "incomplete" or len(audio) % 2:
+                raise SpeechFailure("Speech incomplete", "cut_stream")
+            if response["status"] != "completed":
+                raise SpeechFailure("Speech failed", "provider_error")
+            if not audio:
+                raise SpeechFailure("Speech without audio", "empty_audio")
             transcripts = [part.get("transcript") for item in response.get("output", [])
                            for part in item.get("content", []) if part.get("type") in ("audio", "output_audio")]
             if transcripts and all(isinstance(t, str) and t.strip() for t in transcripts):
-                if same_speech(passage, " ".join(transcripts)):
+                if same_reading(passage, " ".join(transcripts)):
                     return audio
             return None
 
@@ -301,7 +372,7 @@ def worker(fd):
                     produced = True
             channel.sendall(line({"done": True}))
         except Exception as error:
-            reason = ("refused" if isinstance(error, SpeechRefused)
+            reason = (error.reason if isinstance(error, SpeechFailure)
                       else "timed_out" if isinstance(error, TimeoutError) else "worker_failed")
             channel.sendall(line({"error": INTERRUPTED if produced else UNAVAILABLE, "reason": reason}))
 
@@ -370,19 +441,23 @@ class ClientClosed(Exception):
     """The client went away; not a server fault."""
 
 
+REASONS = ("refused", "timed_out", "provider_error", "empty_audio", "cut_stream", "other")
+
+
 class WorkerError(OSError):
     """The worker reported an error; `reason` is its log code."""
     def __init__(self, reason):
         super().__init__("Speech worker failed")
-        self.reason = reason if reason in ("refused", "timed_out", "other") else "worker_failed"
+        self.reason = reason if reason in REASONS else "worker_failed"
 
 
-def log_end(reason, status, started=None, characters=0, frames=0, audio_bytes=0):
+def log_end(reason, status, started=None, characters=0, frames=0, audio_bytes=0, skipped=0):
     """One stderr line for a request that ended without complete audio (#14217): codes and counts only."""
     took = 0 if started is None else round((time.monotonic() - started) * 1000)
     try:
         sys.stderr.write(f"speech ended: reason={reason} status={status or '-'} ms={took} "
-                         f"characters={characters} frames={frames} audio_bytes={audio_bytes}\n")
+                         f"characters={characters} frames={frames} audio_bytes={audio_bytes}"
+                         + (f" skipped={skipped}" if skipped else "") + "\n")
         sys.stderr.flush()
     except (AttributeError, OSError, ValueError):
         pass  # no usable stderr; a log failure must not end the request
@@ -431,7 +506,7 @@ def serve(handler, body):
     started = done = False
     proc = None
     begun = time.monotonic()
-    reason, status, frames, audio_bytes = "other", None, 0, 0
+    reason, status, frames, audio_bytes, skipped = "other", None, 0, 0, 0
     try:
         prepared = getattr(handler.server, "prepared_voice", None)
         relay, proc = (prepared.take() if prepared else None) or open_worker()
@@ -472,14 +547,18 @@ def serve(handler, body):
                         return
                     if event.get("error"):
                         raise WorkerError(event.get("reason"))
-                    if not started and not event.get("audio"):
+                    if not started and not event.get("audio") and not event.get("skipped"):
                         raise WorkerError("other")  # the text holds no word to speak
                     first, started = not started, True
                     send_frame(handler, frame, first)
                     status = 200
                     if event.get("done") is True:
-                        done = True
+                        done, reason = True, "passages_skipped"
                         return
+                    if event.get("skipped"):
+                        # Only audio extends the deadline, so refusals in a row stay bounded.
+                        skipped += event["skipped"]
+                        continue
                     frames += 1
                     audio = event.get("audio", "")
                     audio_bytes += len(audio) * 3 // 4 - audio.count("=")
@@ -493,7 +572,7 @@ def serve(handler, body):
                   else "timed_out" if isinstance(error, TimeoutError) else "worker_failed")
         try:
             if started:
-                handler.wfile.write(line({"error": INTERRUPTED}))
+                handler.wfile.write(line({"error": PART_UNSPOKEN if reason == "refused" else INTERRUPTED}))
                 handler.wfile.flush()
             else:
                 send_error(handler, 503, UNAVAILABLE)
@@ -501,8 +580,8 @@ def serve(handler, body):
         except OSError:
             pass  # the client already closed its end
     finally:
-        if not done:
-            log_end(reason, status, begun, len(text), frames, audio_bytes)
+        if not done or skipped:
+            log_end(reason, status, begun, len(text), frames, audio_bytes, skipped)
         if proc is not None:
             # Peer EOF releases the worker (including its live provider socket).
             # Give tm time to close the grant before terminating a stuck launcher.
