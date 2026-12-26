@@ -52,7 +52,7 @@ def page(body, view=None, records=()):
 
 
 def test_every_rule_has_a_case():
-    assert {c["name"][0] for c in CASES if c["name"][1] == "_"} == set("abcdefgijkl")   # h is a change over time: its own test
+    assert {c["name"][0] for c in CASES if c["name"][1] == "_"} == set("abcdefgijklm")   # h is a change over time: its own test
 
 
 @each_case
@@ -70,6 +70,7 @@ def test_the_page_maps_the_goals_by_the_rules(case):
     assert {g["id"]: g["record"] for g in got["goals"] if g["record"]} == want["record"]
     assert {g["id"]: g["clash"] for g in got["goals"] if g["clash"]} == want["clash"]
     assert {a["id"]: a["by"] for a in got["apart"]} == want["apart"]
+    assert [a["id"] for a in got["apart"] if a.get("parked")] == want["parked"]
 
 
 def case(name):
@@ -276,3 +277,18 @@ def test_a_ledger_change_redraws_the_graph_and_the_treemap(name):
 def test_the_projects_view_says_when_a_tmux_server_could_not_be_read():
     assert 'data.sources.fleet === "missing"' in SRC
     assert '(unread ? "A tmux server could not be read, so a live session may be missing here. " : "")' in SRC
+
+
+@needs_node
+def test_a_parked_record_without_a_ledger_goal_is_on_the_parked_tab_and_says_so():
+    view, records = case("m_")
+    got = page(ROW + fn_src(SRC, "renderGoal") + const("apartRest") + """
+        const rows = goalRows(parkedGoals(), "standing");
+        console.log(JSON.stringify([parkedGoals().map((g) => g.id), apartRest().map((g) => g.id),
+          rows.map((r) => r.find((n) => n.tagName === "span" && /chip/.test(n.className)).map((n) => n.textContent)),
+          rows.map((r) => [/ gparked/.test(r.className), r.find((n) => n.tagName === "b").length])]));""", view, records)
+    assert got[0] == ["G08", "G0c", "G0d"] and got[1] == ["G09", "G0e"]
+    assert [[c for c in chips if "parked" in c or c == "not in the ledger"] for chips in got[2]] == [
+        ["not in the ledger", "parked"], ["not in the ledger", "parked until unparked"], ["not in the ledger", "parked"]]
+    assert got[3] == [[True, 1]] * 3   # dimmed; the only control left is the menu, no effort buttons
+    assert "const apartL = lg ? apartRest() : [];" in fn_src(SRC, "renderGoals")

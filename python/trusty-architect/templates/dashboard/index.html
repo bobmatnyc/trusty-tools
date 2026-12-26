@@ -5119,6 +5119,11 @@ html.lib-strip.rd-open body { padding-right: 0; }
      are a clash and get no record. apart: the records no goal points to; `by` names the goals of other sessions whose `maps` does.
      il_check.shown_goals() is the same rule for the daily check; tests/fixtures/dashboard/goal_ledger_cases.json holds the cases of both. */
   function goalRecordId(g) { return String(g.maps || "").trim() || String(g.id).split("-").pop(); }
+  /* #14005: a record no ledger goal points to still says whether it is parked. */
+  function recordParked(r) {
+    const is = (w) => r.lifecycle === w || String(r.status || "").toLowerCase() === w;
+    return !is("done") && (!!(r.parked && typeof r.parked === "object") || is("parked"));
+  }
   function goalView(view, records) {
     const all = view && Array.isArray(view.sessions) ? view.sessions : null, arch = (all || []).filter((s) => s.architect);
     const row = arch.find((s) => s.main) || arch[0];
@@ -5133,7 +5138,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     });
     const by = new Map();
     all.forEach((s) => { if (!s.architect) (s.goals || []).forEach((g) => { const m = String(g.maps || "").trim(); if (m) by.set(m, (by.get(m) || []).concat(g.id)); }); });
-    return { state: "ok", error: "", goals: goals, apart: records.filter((r) => !hits.has(r.id) && !removed(r)).map((r) => ({ id: r.id, by: by.get(r.id) || [] })) };
+    return { state: "ok", error: "", goals: goals, apart: records.filter((r) => !hits.has(r.id) && !removed(r)).map((r) => ({ id: r.id, by: by.get(r.id) || [], parked: recordParked(r) })) };
   }
   /* The goal the page shows: the record's fields under the ledger's. Its id stays the record's, which the controls write to; `ledger` is the
      ledger's id. A goal without a record is `bare`: shown by its ledger id, without controls. */
@@ -5148,7 +5153,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (!ledgerSeen || ledgerSeen.docs !== goals || ledgerSeen.of !== ledger) {
       const v = goalView(ledger.view, goals), rec = new Map(goals.map((r) => [r.id, r]));
       ledgerSeen = { docs: goals, of: ledger, state: ledger.state === "loading" ? "loading" : v.state, error: ledger.error || v.error, shown: v.goals.map((g) => shownGoal(g, rec.get(g.record))),
-        apart: v.apart.map((a) => Object.assign({}, rec.get(a.id), { rank: null, by: a.by })) };
+        apart: v.apart.map((a) => Object.assign({}, rec.get(a.id), { rank: null, by: a.by, parkedRecord: a.parked })) };
     }
     return ledgerSeen;
   }
@@ -5204,10 +5209,11 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const sum = el("summary");
     sum.appendChild(idTitle(g.id, txt(g.title)));
     if (rmDoc) sum.appendChild(el("span", "chip rmp", "removal pending"));
-    const parkedG = goalParked(g), doneG = goalIsDone(g);
+    const parkedG = goalParked(g) || !!g.parkedRecord, doneG = goalIsDone(g);
     if (doneG) sum.appendChild(el("span", "chip", "complete"));
     if (g.ledger && g.ledger !== g.id) sum.appendChild(el("span", "chip", g.ledger));
     if (g.by && g.by.length) sum.appendChild(el("span", "chip", "linked by " + g.by.join(", ")));
+    if (g.parkedRecord) sum.appendChild(el("span", "chip", "not in the ledger"));
     if (kind === "factory") sum.appendChild(el("span", "chip factory-chip", "Factory"));
     if (setAside(g)) sum.appendChild(el("span", "chip park-chip", goalParkText(g) || "parked"));   /* #14005: the ledger says whether; the record may add until when */
     if (g.rank != null && g.rank !== "") sum.appendChild(el("span", "chip rank", "rank " + txt(g.rank)));
@@ -5363,14 +5369,15 @@ html.lib-strip.rd-open body { padding-right: 0; }
   const KIND_SUFFIX = { directed: "gd", factory: "gf", standing: "gs" };
   function errFor(kind) { return $("err-" + KIND_SUFFIX[kind]); }
   /* #14005: the ledger's status and rank are the ones shown. */
-  const setAside = (g) => (g.ledger ? g.status === "parked" : goalParked(g));
+  const setAside = (g) => (g.ledger ? g.status === "parked" : g.parkedRecord !== undefined ? g.parkedRecord : goalParked(g));
+  const apartRest = () => (SESSION ? [] : goalsNow().apart.filter((g) => !g.parkedRecord));
   function goalsOf(kind) {   /* the open goals with a record; `bare` ones have no kind */
     return allGoalsEff().filter((g) => !g.bare && kindOf(g) === kind && !setAside(g) && !goalIsDone(g))   /* parked goals leave the open lists and the top-goal line */
       .sort((a, b) => byRank(a, b) || a.id.localeCompare(b.id));
   }
   function parkedGoals() {   /* parked goals keep their rank; soonest wake date first, "until I unpark" last */
     const until = (g) => txt(g.parked && g.parked.until) || "\uffff";
-    return allGoalsEff().filter((g) => setAside(g) && !goalIsDone(g))
+    return allGoalsEff().concat(SESSION ? [] : goalsNow().apart).filter((g) => setAside(g) && !goalIsDone(g))
       .sort((a, b) => until(a).localeCompare(until(b)) || byRank(a, b) || a.id.localeCompare(b.id));
   }
   /* Priorities: the owner's order and focus rulings under a goal (P<hex>) */
@@ -5427,7 +5434,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const doneL = allGoalsEff().filter(goalIsDone).sort((a, b) => txt(b.done_at).localeCompare(txt(a.done_at)) || a.id.localeCompare(b.id));
     fillList($("list-gc"), goalRows(doneL), "No completed goals.");
     $("n-gc").textContent = String(doneL.length);
-    const apartL = lg ? lg.apart : [];
+    const apartL = lg ? apartRest() : [];
     fillList($("list-gn"), goalRows(apartL), "Every record has a goal in the ledger.");
     $("n-gn").textContent = String(apartL.length);
     $("sub-gn").hidden = !apartL.length;
