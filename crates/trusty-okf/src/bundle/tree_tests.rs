@@ -51,6 +51,10 @@ fn tree_reads_concepts_and_counts_every_skip() {
         (SkipReason::Link, 2),
     ];
     assert_eq!(tree.skipped, BTreeMap::from(want));
+    // Neither the deleted entry nor a badly named file or a link.
+    let unread: Vec<&str> = tree.unread.iter().map(String::as_str).collect();
+    let want = ["notes/binary", "notes/empty", "notes/half", "notes/yaml"];
+    assert_eq!(unread, want);
     assert_eq!(read_tree(tmp.path(), "absent").unwrap(), Tree::default());
 }
 
