@@ -104,9 +104,10 @@ import XCTest
                 SettingsMac.reset()
                 let store = SettingsMac.store(rows: 3)
                 let picture = look.name == "light" ? AvatarPicture(file: folder.appending(path: "none.jpg")) : photo
+                let voice = PhoneVoiceChat()
                 var open: (() -> Void)?
-                let host = try await show(WorkspaceShell(store: store, picture: picture, systemSize: look.size, offset: .constant(0), lock: {}) { files, settings in
-                    PhoneChat(store: store, assets: files, settings: settings, picture: picture).onAppear { open = settings }
+                let host = try await show(WorkspaceShell(store: store, picture: picture, voiceChat: voice, systemSize: look.size, offset: .constant(0), lock: {}) { files, settings in
+                    PhoneChat(store: store, assets: files, settings: settings, picture: picture, voiceChat: voice).onAppear { open = settings }
                 }, place, look)
                 // The stub Mac has no list of threads; its warning does not belong in the picture.
                 store.directoryError = nil
@@ -116,6 +117,10 @@ import XCTest
                 try await Task.sleep(for: .milliseconds(1500))
                 XCTAssertNotNil(host.presentedViewController)
                 try save("settings-\(place.name)-\(look.name)")
+                voice.voice.simulateRecognition(["water"], mode: .dictation)
+                try await Task.sleep(for: .milliseconds(400))
+                try save("microphone-\(place.name)-\(look.name)")
+                voice.disconnect()
             }
         }
     }

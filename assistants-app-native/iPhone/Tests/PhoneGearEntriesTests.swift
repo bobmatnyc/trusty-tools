@@ -42,8 +42,10 @@ final class PhoneGearEntriesTests: XCTestCase {
         ("the chat passes them on", "PhoneChat(store: store, assets: assets, settings: settings,", "PhoneRoot.swift"),
         ("the settings page shows the settings", """
         .sheet(isPresented: shows(.settings)) {
-                        PhoneSettings(store: store,
+                        sheet(PhoneSettings(store: store,
         """, "WorkspaceShell.swift"),
+        ("the files page", "sheet(assets).interactiveDismissDisabled()", "WorkspaceShell.swift"),
+        ("both sheets say that the microphone is on", "MicrophoneRow(voiceChat: voiceChat)\ncontent", "WorkspaceShell.swift"),
         ("picture", "NavigationLink(value: Page.picture)", "PhoneSettings.swift"),
         ("text size", "TextSizeRow(systemSize:", "PhoneSettings.swift"),
         ("lock", "Button(\"Lock session\", systemImage: \"lock\") { close(); lock() }", "PhoneSettings.swift"),

@@ -10,10 +10,7 @@ struct PhoneRoot: View {
     var body: some View {
         Group {
             if let store = gate.store {
-                WorkspaceShell(store: store, picture: gate.picture, systemSize: systemSize, offset: $offset,
-                               lock: { gate.lock() }) { assets, settings in
-                    PhoneChat(store: store, assets: assets, settings: settings, picture: gate.picture)
-                }
+                PhoneWorkspace(store: store, gate: gate, systemSize: systemSize, offset: $offset)
             } else if let cache = gate.localCache {
                 OfflineConversations(cache: cache, gate: gate)
             } else {
@@ -66,6 +63,22 @@ struct PhoneRoot: View {
         .onChange(of: phase, initial: true) { _, next in
             if next == .background { gate.enteredBackground() }
             if next == .active { Task { await gate.unlock() } }
+        }
+    }
+}
+
+/// One unlocked session. It holds the voice, because the sheets over the chat show that the microphone is on.
+private struct PhoneWorkspace: View {
+    let store: ChatStore
+    let gate: PhoneGate
+    let systemSize: DynamicTypeSize
+    @Binding var offset: Int
+    @State private var voiceChat = PhoneVoiceChat()
+
+    var body: some View {
+        WorkspaceShell(store: store, picture: gate.picture, voiceChat: voiceChat, systemSize: systemSize, offset: $offset,
+                       lock: { gate.lock() }) { assets, settings in
+            PhoneChat(store: store, assets: assets, settings: settings, picture: gate.picture, voiceChat: voiceChat)
         }
     }
 }

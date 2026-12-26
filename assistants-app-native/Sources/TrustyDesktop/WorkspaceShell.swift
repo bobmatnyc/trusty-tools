@@ -5,6 +5,7 @@ struct WorkspaceShell<Chat: View>: View {
     let store: ChatStore
     #if os(iOS)
     let picture: AvatarPicture
+    let voiceChat: PhoneVoiceChat
     let systemSize: DynamicTypeSize
     @Binding var offset: Int
     #endif
@@ -21,6 +22,15 @@ struct WorkspaceShell<Chat: View>: View {
     private func shows(_ wanted: Page) -> Binding<Bool> {
         Binding { page == wanted } set: { if !$0, page == wanted { page = .chat } }
     }
+
+    private func sheet(_ content: some View) -> some View {
+        VStack(spacing: 0) {
+            MicrophoneRow(voiceChat: voiceChat)
+            content
+        }
+        .background(Foundry.canvas).foregroundStyle(Foundry.text).tint(Foundry.accent)
+        .dynamicTypeSize(textSize).presentationSizing(.page)
+    }
     #endif
 
     var body: some View {
@@ -35,13 +45,12 @@ struct WorkspaceShell<Chat: View>: View {
             // #14212: sheets over the chat, which stays as it is: its place, its draft, a running reply or dictation.
             conversation
                 .sheet(isPresented: shows(.settings)) {
-                    PhoneSettings(store: store, assistant: store.selection?.assistant ?? store.defaultAgent, picture: picture,
-                                  systemSize: systemSize, offset: $offset, lock: lock) { page = .chat }
+                    sheet(PhoneSettings(store: store, assistant: store.selection?.assistant ?? store.defaultAgent, picture: picture,
+                                        systemSize: systemSize, offset: $offset, lock: lock) { page = .chat })
                 }
                 .sheet(isPresented: shows(.assets)) {
                     // No swipe down: an edited file could be open.
-                    assets.background(Foundry.canvas).foregroundStyle(Foundry.text).tint(Foundry.accent)
-                        .dynamicTypeSize(textSize).presentationSizing(.page).interactiveDismissDisabled()
+                    sheet(assets).interactiveDismissDisabled()
                 }
             #endif
         }

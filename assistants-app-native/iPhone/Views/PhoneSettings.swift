@@ -86,7 +86,23 @@ struct PhoneSettings: View {
         }
         .foregroundStyle(Foundry.text).tint(Foundry.accent)
         .dynamicTypeSize(TextSizing.adjusted(systemSize, by: offset))
-        .presentationSizing(.page)
+    }
+}
+
+/// Stands above a sheet that covers the message box and its microphone sign.
+struct MicrophoneRow: View {
+    let voiceChat: PhoneVoiceChat
+
+    var body: some View {
+        if voiceChat.microphoneOn {
+            HStack {
+                Label("Microphone is on", systemImage: "mic.fill").accessibilityElement(children: .combine)
+                Spacer()
+                Button("Stop") { voiceChat.stopListening() }.frame(minWidth: 44, minHeight: 44)
+                    .accessibilityLabel("Stop listening").accessibilityIdentifier("phone.stopListening")
+            }
+            .padding(.horizontal, 18).padding(.vertical, 4).background(Foundry.raised)
+        }
     }
 }
 

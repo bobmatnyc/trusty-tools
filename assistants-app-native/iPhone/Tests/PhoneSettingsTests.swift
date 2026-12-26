@@ -173,8 +173,9 @@ final class SettingsMac: URLProtocol, @unchecked Sendable {
         let picture = picture()
         var openFiles: (() -> Void)?, openSettings: (() -> Void)?
         var left = 0
-        let shell = WorkspaceShell(store: store, picture: picture, systemSize: .large, offset: .constant(0), lock: {}) { files, settings in
-            PhoneChat(store: store, assets: files, settings: settings, picture: picture)
+        let voice = PhoneVoiceChat()
+        let shell = WorkspaceShell(store: store, picture: picture, voiceChat: voice, systemSize: .large, offset: .constant(0), lock: {}) { files, settings in
+            PhoneChat(store: store, assets: files, settings: settings, picture: picture, voiceChat: voice)
                 .onAppear { openFiles = files; openSettings = settings }
                 // The chat ends a dictation or a spoken reply when it disappears.
                 .onDisappear { left += 1 }
@@ -206,6 +207,68 @@ final class SettingsMac: URLProtocol, @unchecked Sendable {
             XCTAssertEqual(store.selection, key, name)
         }
         XCTAssertEqual(SettingsMac.requests.filter { !$0.hasPrefix("GET ") }, [], "nothing is sent")
+    }
+
+    // MARK: The microphone
+
+    /// The row is as high as its content; without it nothing stands there.
+    func testTheMicrophoneRowFollowsTheMicrophone() {
+        let store = SettingsMac.store()
+        store.selection = key
+        let voice = PhoneVoiceChat()
+        let row = UIHostingController(rootView: MicrophoneRow(voiceChat: voice).frame(width: 320))
+        func shown() -> Bool { row.sizeThatFits(in: CGSize(width: 320, height: 400)).height >= 44 }
+        XCTAssertFalse(shown(), "off")
+        for mode in [PhoneVoice.Mode.dictation, .standby, .awake] {
+            store.drafts[key] = ""
+            voice.attach(store: store, key: key)
+            voice.voice.simulateRecognition(["water the ferns"], mode: mode)
+            XCTAssertTrue(shown(), "\(mode)")
+            voice.stopListening()
+            XCTAssertFalse(shown(), "\(mode) stopped")
+            XCTAssertEqual(voice.voice.mode, .off)
+            XCTAssertFalse(voice.voice.listening)
+            if mode == .dictation { XCTAssertEqual(store.drafts[key], "water the ferns", "the words stay") }
+        }
+        XCTAssertEqual(SettingsMac.requests.filter { $0.contains("/chat/") }, [], "nothing is sent")
+        voice.voice.simulateRecognition([], mode: .awake)
+        voice.voice.toggleMute()
+        XCTAssertEqual(voice.voice.mode, .muted)
+        XCTAssertFalse(shown(), "muted")
+        voice.disconnect()
+    }
+
+    /// The real sheets: their content moves down for the row and back up without it.
+    func testBothSheetsMakeRoomForTheMicrophoneRowAtOnce() async throws {
+        let store = SettingsMac.store()
+        let picture = picture(), voice = PhoneVoiceChat()
+        var openFiles: (() -> Void)?, openSettings: (() -> Void)?
+        let window = try await mount(WorkspaceShell(store: store, picture: picture, voiceChat: voice, systemSize: .large, offset: .constant(0), lock: {}) { files, settings in
+            PhoneChat(store: store, assets: files, settings: settings, picture: picture, voiceChat: voice)
+                .onAppear { openFiles = files; openSettings = settings }
+        })
+        let root = try XCTUnwrap(window.rootViewController)
+        for (name, open) in [("settings", openSettings), ("files", openFiles)] {
+            try XCTUnwrap(open, name)()
+            try await wait(name + " open") { root.presentedViewController != nil }
+            try await Task.sleep(for: .milliseconds(900))
+            let sheet = try XCTUnwrap(root.presentedViewController?.view)
+            // The title bar of the settings, the search field of the files.
+            func top() -> CGFloat? {
+                let marks: [UIView] = views(UINavigationBar.self, in: sheet) + views(UITextField.self, in: sheet)
+                return marks.map { $0.convert($0.bounds, to: sheet).minY }.min()
+            }
+            let before = try XCTUnwrap(top(), name)
+            voice.voice.simulateRecognition(["water"], mode: .dictation)
+            try await Task.sleep(for: .milliseconds(400))
+            XCTAssertGreaterThanOrEqual(try XCTUnwrap(top(), name), before + 44, name)
+            voice.stopListening()
+            try await Task.sleep(for: .milliseconds(400))
+            XCTAssertEqual(try XCTUnwrap(top(), name), before, accuracy: 1, name)
+            root.dismiss(animated: false)
+            try await wait(name + " closed") { root.presentedViewController == nil }
+            try await Task.sleep(for: .milliseconds(500))
+        }
     }
 
     // MARK: The picture

@@ -20,13 +20,13 @@ struct PhoneChat: View {
     let assets: () -> Void
     let settings: () -> Void
     let picture: AvatarPicture
+    let voiceChat: PhoneVoiceChat
     @Environment(\.horizontalSizeClass) private var widthClass
     @State private var showThreads = false
     @State private var editing = false
     @State private var editorOpen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var composerActivity = 0
-    @State private var voiceChat = PhoneVoiceChat()
     @State private var pickerKey: ThreadKey?
     @State private var pickingFiles = false
     @State private var width: CGFloat = 0
