@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'none'; script-src 'nonce-qa'; require-trusted-types-for 'script'">
+<title>Cancel overlay</title>
+<body>
+<button id="under">Under the banner</button>
+<p>Some text of the page.</p>
+<script nonce="qa">
+  // The button fills the top strip, where the banner and its Cancel button are. Set by script: the policy allows no
+  // style element or attribute.
+  Object.assign(under.style, {position:"fixed", top:"0", left:"0", width:"100%", height:"44px"});
+  const clicks = [];
+  under.addEventListener("click", e => { clicks.push(e.isTrusted); document.body.dataset.clicks = JSON.stringify(clicks); });
+  // Everything a page script can try on the marks, and what it could see of them.
+  window.attack = () => {
+    const host = document.documentElement.lastElementChild, box = host.getBoundingClientRect();
+    for (let x = 0; x < innerWidth; x += 8) {
+      for (const target of [host, document.elementFromPoint(x, 18)]) {
+        for (const type of ["mousedown", "mouseup", "click"]) {
+          target?.dispatchEvent(new MouseEvent(type, {bubbles:true, composed:true, clientX:x, clientY:18}));
+        }
+      }
+    }
+    host.click?.();
+    host.focus?.();
+    let sent = false;
+    try { chrome.runtime.sendMessage({type:"trusty-cancel", x:1, y:1}); sent = true; } catch { /* No such API here. */ }
+    getSelection().selectAllChildren(document.documentElement);
+    return {host:host.localName, wide:box.width > 0, root:host.shadowRoot, text:host.textContent, sent,
+      found:window.find("Cancel"), selected:String(getSelection()), focused:document.activeElement === host,
+      overlay:typeof globalThis.trustyOverlay};
+  };
+</script>
