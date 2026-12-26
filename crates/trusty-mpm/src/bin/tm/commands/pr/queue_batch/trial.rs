@@ -33,6 +33,15 @@ fn git(dir: &Path, args: &[&str]) -> Command {
     cmd
 }
 
+/// [`git`] in the bare repository `dir` itself, named with `--git-dir`.
+///
+/// #14240: `trusty_common::git` sets `safe.bareRepository=explicit`, so git
+/// refuses a bare repository that only `-C` points at.
+/// Test: `git_trial_merges`.
+fn git_bare(dir: &Path, args: &[&str]) -> Command {
+    git(dir, &[&["--git-dir=."][..], args].concat())
+}
+
 /// Run `cmd`: its exit code, stdout, and a message naming a failure.
 ///
 /// #14240: past [`CALL_LIMIT`] git and its helpers are killed as one process
@@ -94,7 +103,7 @@ impl Scratch {
             .context("cannot write the scratch alternates")?;
         let mut args = vec!["fetch", "--quiet", "--no-tags", url.trim(), base];
         args.extend(shas);
-        ok(git(dir.path(), &args), "fetch")?;
+        ok(git_bare(dir.path(), &args), "fetch")?;
         let scratch = Self {
             dir,
             base: base.to_string(),
@@ -110,7 +119,7 @@ impl Scratch {
     /// A command in the scratch repository, free of the user's configuration:
     /// a merge or diff setting there must not change the answer.
     fn command(&self, args: &[&str]) -> Command {
-        let mut cmd = git(self.dir.path(), args);
+        let mut cmd = git_bare(self.dir.path(), args);
         cmd.env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_ATTR_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
