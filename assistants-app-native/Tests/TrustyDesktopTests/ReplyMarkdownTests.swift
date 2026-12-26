@@ -38,6 +38,10 @@ enum ReplyMarkdownSample {
     | Soil | **12** | two bags, delivered |
     | Rope | 3 | `a|b` |
 
+    | Plant | Bed | Light in the morning | Light in the evening | Water each week | Remarks for the helper |
+    |---|---|---|---|---|---|
+    | Tomatoes | south wall | full sun from eight | half shade | three cans | tie them up when they lean |
+
     > Plant after the last frost.
     > Not before.
 
@@ -56,11 +60,12 @@ enum ReplyMarkdownSample {
 /// 1. A line break stays. Neighbouring paragraphs are divided by a blank line. A fence starts with 3 or more of ` or ~.
 /// 2. Heading: 1 to 6 `#`, then a space and text; closing `#` after a space go. Rule: 3 or more of one of - * _, also right below text.
 /// 3. List markers: `-`, `*`, `•`, or digits with `.` or `)`, then a space and text. `+` is no marker, and a line that starts with `+` ends an item.
-/// 4. A bullet shows as `•`; if its text starts with a digit or currency sign, also after * _ ` ~, the written `-` or `*` shows.
-/// 5. Numbers always show as written ("01.", "4)"); "1. 1. 1." shows 1, 1, 1.
+/// 4. Every marker shows as written, in its own column: `-`, `*`, `•`, "01.", "4)". Never a bullet for a `-`.
+/// 5. Numbers are never counted: "1. 1. 1." shows 1, 1, 1.
 /// 6. In a paragraph, only a bullet or the number 1 starts a list. Two spaces more than the marker's indent belong to its item.
-/// 7. A quote needs a space, `>` or the line end after `>`. If `> ` and a digit or currency sign start it, all its lines stay text.
-/// 8. Code stays as written up to its closing fence or the end; the text after the opening marks shows when it has more than one word.
+/// 7. A quote starts with `> `, then, after any * _ ` ~, a letter or quotation mark; any other run of `>` lines stays text. A running quote
+///    takes each line with a space, `>` or the line end after its `>`.
+/// 8. Code stays as written up to its closing fence or the end; the text after the opening marks always shows as a small label.
 /// 9. Table: a row with `|`, then a `|---|` line with as many cells. `\|` and `|` in inline code are text. A wide table scrolls sideways.
 /// 10. From a line that starts with "Pending action " on, everything is verbatim. While arriving, a last line of marks only waits.
 final class ReplyMarkdownTests: XCTestCase {
@@ -88,7 +93,7 @@ final class ReplyMarkdownTests: XCTestCase {
             case .verbatim: "verbatim"
             }
         }
-        XCTAssertEqual(kinds, ["h2", "p2", "rule", "h3", "list5", "h4", "table3", "quote", "code", "p1"])
+        XCTAssertEqual(kinds, ["h2", "p2", "rule", "h3", "list5", "h4", "table3", "table2", "quote", "code", "p1"])
     }
 
     func testHeadingsLoseTheirMarksAndKeepTheirLevel() {
@@ -102,7 +107,7 @@ final class ReplyMarkdownTests: XCTestCase {
 
     func testOrdinaryTextIsNotTakenForMarks() {
         for text in ["#tag", "C# is a language", "#123 is open", "####### seven", "-5 degrees", "-- a remark", "— a dash", "--",
-                     "1.5 litres", "2+2", ">5 people", ">= 5 items", ">$100", "> 5 people", "> €5\n> or more", "a\n> 5\n> b", "+ 5", "in\n1986. We moved", "a | b", "*so* it is", "x\ny"] { plain(text) }
+                     "1.5 litres", "2+2", ">5 people", ">= 5 items", ">$100", "> 5 people", "> €5\n> or more", "a\n> 5\n> b", "+ 5", "> -5 degrees\n> at night", "> **5** a day", "> - 5", "> [x]", ">\n> x", ">word", "in\n1986. We moved", "a | b", "*so* it is", "x\ny"] { plain(text) }
     }
 
     func testRulesStandAlsoRightBelowText() {
@@ -112,20 +117,21 @@ final class ReplyMarkdownTests: XCTestCase {
 
     func testListsKeepNestingParagraphsAndNumbers() {
         XCTAssertEqual(blocks("- one\n  - inner\n- two\n\n  more\nend"), [.list([
-            ReplyItem(marker: "•", blocks: [.paragraphs(["one"]), .list([item("•", "inner")])]),
-            ReplyItem(marker: "•", blocks: [.paragraphs(["two", "more\nend"])]),
+            ReplyItem(marker: "-", blocks: [.paragraphs(["one"]), .list([item("-", "inner")])]),
+            ReplyItem(marker: "-", blocks: [.paragraphs(["two", "more\nend"])]),
         ])])
         XCTAssertEqual(blocks("1. a\n  - b\n\n2) c"), [.list([
-            ReplyItem(marker: "1.", blocks: [.paragraphs(["a"]), .list([item("•", "b")])]), item("2)", "c"),
+            ReplyItem(marker: "1.", blocks: [.paragraphs(["a"]), .list([item("-", "b")])]), item("2)", "c"),
         ])])
         XCTAssertEqual(blocks("1. a\n1. b\n1. c"), [.list([item("1.", "a"), item("1.", "b"), item("1.", "c")])])
         XCTAssertEqual(blocks("3. a\n7. b"), [.list([item("3.", "a"), item("7.", "b")])])
-        XCTAssertEqual(blocks("- a\n\nafter"), [.list([item("•", "a")]), .paragraphs(["after"])])
+        XCTAssertEqual(blocks("- a\n\nafter"), [.list([item("-", "a")]), .paragraphs(["after"])])
     }
 
     func testSignsBeforeFiguresStay() {
         XCTAssertEqual(blocks("Balance: 100\n- 20\n+ 5"), [.paragraphs(["Balance: 100"]), .list([item("-", "20")]), .paragraphs(["+ 5"])])
-        XCTAssertEqual(blocks("* $5\n- **20** less\n- a 5"), [.list([item("*", "$5"), item("-", "**20** less"), item("•", "a 5")])])
+        XCTAssertEqual(blocks("* $5\n- **20** less\n- EUR 250\n• a"),
+                       [.list([item("*", "$5"), item("-", "**20** less"), item("-", "EUR 250"), item("•", "a")])])
     }
 
     func testNumbersStayAsWritten() {
@@ -138,19 +144,23 @@ final class ReplyMarkdownTests: XCTestCase {
     }
 
     func testARunningQuoteMayHoldFigures() {
+        for first in ["one", "*one*", "\"one\"", "“one”", "Één"] {
+            XCTAssertEqual(blocks("> " + first), [.quote([.paragraphs([first])])], first)
+        }
         XCTAssertEqual(blocks("> Costs:\n> 5 a day\n>\n> $6"), [.quote([.paragraphs(["Costs:\n5 a day", "$6"])])])
+        XCTAssertEqual(blocks("> one\n>= 5"), [.quote([.paragraphs(["one"])]), .paragraphs([">= 5"])])
     }
 
-    func testMoreThanALanguageNameShowsAboveTheCode() {
+    func testTheWordsAfterAFenceShow() {
         XCTAssertEqual(blocks("```sh save this file\nx\n```"), [.code("x", note: "sh save this file")])
-        XCTAssertEqual(blocks("``` sh \nx\n```"), [.code("x")])
+        XCTAssertEqual(blocks("``` sh \nx\n```"), [.code("x", note: "sh")])
     }
 
     func testCodeIsNotChanged() {
         let code = "# x\n---\n- y **z**\n\n  | a |"
-        XCTAssertEqual(blocks("```sh\n\(code)\n```\nafter"), [.code(code), .paragraphs(["after"])])
+        XCTAssertEqual(blocks("```sh\n\(code)\n```\nafter"), [.code(code, note: "sh"), .paragraphs(["after"])])
         XCTAssertEqual(blocks("~~~\n```\n~~~"), [.code("```")])
-        XCTAssertEqual(blocks("- a\n  ```\n  x\n    y\n  ```"), [.list([ReplyItem(marker: "•", blocks: [.paragraphs(["a"]), .code("x\n  y")])])])
+        XCTAssertEqual(blocks("- a\n  ```\n  x\n    y\n  ```"), [.list([ReplyItem(marker: "-", blocks: [.paragraphs(["a"]), .code("x\n  y")])])])
         XCTAssertEqual(blocks("```\nopen"), [.code("open")])
         plain("Use `---` and ```# x``` here")
         XCTAssertEqual(String(ReplyInline.formatted("Use `**a**` here").characters), "Use **a** here")
@@ -159,7 +169,7 @@ final class ReplyMarkdownTests: XCTestCase {
     func testTablesAndQuotes() {
         XCTAssertEqual(blocks("a | b\n--|:-:\n1 | `x|y`\nafter"), [.table([["a", "b"], ["1", "`x|y`"]]), .paragraphs(["after"])])
         XCTAssertEqual(blocks("| a\\|b | |\n|---|---|"), [.table([["a|b", ""]])])
-        XCTAssertEqual(blocks("> one\n> - two\n>> deep"), [.quote([.paragraphs(["one"]), .list([item("•", "two")]), .quote([.paragraphs(["deep"])])])])
+        XCTAssertEqual(blocks("> one\n> - two\n>> deep"), [.quote([.paragraphs(["one"]), .list([item("-", "two")]), .quote([.paragraphs(["deep"])])])])
     }
 
     func testAPendingActionStaysAsReceived() {
@@ -216,7 +226,7 @@ final class ReplyMarkdownTests: XCTestCase {
                               ("a `co", "a `co`"), ("`x ** y` z", "`x ** y` z"), ("2 ** 3", "2 ** 3"), ("**a** b", "**a** b")] {
             XCTAssertEqual(arriving(text), [.paragraphs([shown])], text)
         }
-        XCTAssertEqual(arriving("- a **b"), [.list([item("•", "a **b**")])])
+        XCTAssertEqual(arriving("- a **b"), [.list([item("-", "a **b**")])])
         XCTAssertEqual(arriving("```\na **b"), [.code("a **b")])
     }
 

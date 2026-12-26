@@ -46,7 +46,7 @@ private struct ReplyBlockView: View {
         case .verbatim(let text): Text(verbatim: text)
         case .code(let text, note: let note):
             VStack(alignment: .leading, spacing: 6) {
-                if !note.isEmpty { Text(verbatim: note).foregroundStyle(Foundry.secondary) }
+                if !note.isEmpty { Text(verbatim: note).font(.caption).foregroundStyle(Foundry.secondary) }
                 Text(verbatim: text)
             }
                 .font(ReplyFont.code(size: size)).lineSpacing(2)
@@ -64,14 +64,13 @@ private struct ReplyBlockView: View {
 
     private func list(_ items: [ReplyItem]) -> some View {
         // The widest marker sets one text edge for all items.
-        let widest = items.map(\.marker).max { $0.count < $1.count } ?? ""
+        let widest = items.map(\.marker).max { $0.count < $1.count } ?? "" // Digits and signs have about one width each.
         return VStack(alignment: .leading, spacing: 6) {
             ForEach(items.indices, id: \.self) { i in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(verbatim: widest).hidden()
                         .overlay(alignment: .trailing) { Text(verbatim: items[i].marker).foregroundStyle(Foundry.secondary) }
                         .monospacedDigit().fixedSize()
-                        .accessibilityHidden(items[i].marker == "•")
                     ReplyBlocks(blocks: items[i].blocks)
                 }
             }

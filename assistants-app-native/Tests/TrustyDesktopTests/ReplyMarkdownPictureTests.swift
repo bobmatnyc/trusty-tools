@@ -11,14 +11,14 @@ import XCTest
 /// arriving. Writes PNGs to `TA_REPLY_PICTURES` or the temporary directory (printed), and attaches them on iOS.
 /// Checks what a picture can tell: the two states are the same, and larger text takes more height.
 @MainActor final class ReplyMarkdownPictureTests: XCTestCase {
-    private func image(streaming: Bool, scheme: ColorScheme, large: Bool = false) throws -> CGImage {
+    private func image(streaming: Bool, scheme: ColorScheme, large: Bool = false, wide: Bool = false) throws -> CGImage {
         #if os(iOS)
-        let width: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 820 : 390
+        let width: CGFloat = wide ? 1500 : UIDevice.current.userInterfaceIdiom == .pad ? 820 : 390
         let page = PhoneMessage(message: Message(id: "sample", fromUser: false, text: ReplyMarkdownSample.text),
                                 streaming: streaming, canBranch: false, branch: {})
             .dynamicTypeSize(large ? .accessibility3 : .large)
         #else
-        let width: CGFloat = 760, size = DesktopText.pointSize(step: large ? 6 : 0)
+        let width: CGFloat = wide ? 1500 : 760, size = DesktopText.pointSize(step: large ? 6 : 0)
         let page = ReplyTextView(text: ReplyMarkdownSample.text, streaming: streaming)
             .font(Font(DesktopText.native(size: size))).environment(\.replyTextSize, size)
             .lineSpacing(DesktopText.extraLeading(size: size, multiple: 1.6))
@@ -58,6 +58,8 @@ import XCTest
             XCTAssertEqual(saved.dataProvider?.data as Data?, arriving.dataProvider?.data as Data?, name)
             let large = try image(streaming: false, scheme: scheme, large: true)
             try save(large, name + "-large")
+            // A picture may leave a table that scrolls empty; here every table fits.
+            try save(try image(streaming: false, scheme: scheme, wide: true), name + "-wide")
             XCTAssertEqual(large.width, saved.width)
             XCTAssertGreaterThan(large.height, saved.height)
         }
