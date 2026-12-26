@@ -636,3 +636,22 @@ fn a_failed_git_read_is_not_no_repository_14431() {
     std::fs::create_dir(plain.join(".git")).unwrap();
     assert_eq!(try_harness_root_for(&plain), Ok(None));
 }
+
+/// #14431: git answers for the outer repository when the inner `.git` is
+/// damaged; that answer is an error, and the outer one itself is not.
+#[test]
+fn a_damaged_repository_inside_another_is_an_error_14431() {
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let outer = tmp.path().join("outer");
+    let inner = outer.join("inner");
+    init_repo(&outer);
+    init_repo(&inner);
+    std::fs::remove_file(inner.join(".git").join("HEAD")).unwrap();
+
+    let why = try_harness_root_for(&inner).expect_err("git read the outer repository");
+    assert!(why.contains("inner/.git"), "{why}");
+    let root = try_harness_root_for(&outer)
+        .unwrap()
+        .expect("the outer one");
+    assert_eq!(canon(&root), canon(&outer));
+}

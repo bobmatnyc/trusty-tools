@@ -172,7 +172,7 @@ pub const UNMANAGED_SESSION_SCOPE: &str = "local";
 /// `harness_root_for_a_submodule_is_the_submodule_checkout`,
 /// `harness_root_for_a_separate_git_dir_checkout_is_the_working_tree`.
 pub fn harness_root_for(dir: &Path) -> Option<PathBuf> {
-    try_harness_root_for(dir).ok().flatten()
+    resolve_root(dir).ok().flatten()
 }
 
 /// [`harness_root_for`], with a failed git read kept apart from "no repository".
@@ -180,10 +180,53 @@ pub fn harness_root_for(dir: &Path) -> Option<PathBuf> {
 /// Why: a launch skips the owner policy where there is no repository, so a
 /// failure that reads the same way drops the policy in silence (#14431).
 /// What: `Ok(None)` only when the files show no repository at or above `dir`;
-/// `Err` with the reason when they show one that git did not read.
+/// `Err` with the reason when they show one that git did not read, also when
+/// git passed over it and answered for a repository further up.
 /// Test: `a_failed_git_read_is_not_no_repository_14431`,
-/// `a_bare_repository_inside_a_checkout_has_no_root_14431`.
+/// `a_bare_repository_inside_a_checkout_has_no_root_14431`,
+/// `a_damaged_repository_inside_another_is_an_error_14431`.
 pub(crate) fn try_harness_root_for(dir: &Path) -> Result<Option<PathBuf>, String> {
+    let root = resolve_root(dir)?;
+    if root.is_some() {
+        require_nearest_repository(dir)?;
+    }
+    Ok(root)
+}
+
+/// Require that git answers for the nearest repository at or above `dir`.
+///
+/// Why: git walks past a damaged `.git` directory without a word and answers
+/// for the repository around it, whose owner is another one (#14431, #4734).
+/// What: `Err` when the nearest `.git` that may hold a repository is not a file
+/// and the git directory git reports is neither it nor below it. Git itself
+/// stops at a `.git` file.
+/// Test: `a_damaged_repository_inside_another_is_an_error_14431`.
+fn require_nearest_repository(dir: &Path) -> Result<(), String> {
+    let folder = launch_folder(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+    let Some(holder) = folder.ancestors().find(|a| may_hold_a_checkout(a)) else {
+        return Ok(());
+    };
+    let dot_git = holder.join(".git");
+    if dot_git.is_file() {
+        return Ok(());
+    }
+    let read = git_rev_parse_path(dir, "--git-dir")?;
+    let real = |p: &Path| {
+        p.canonicalize()
+            .map_err(|e| format!("cannot read {}: {e}", p.display()))
+    };
+    if real(&read)?.starts_with(real(&dot_git)?) {
+        return Ok(());
+    }
+    Err(format!(
+        "git cannot read {} and answered for {} instead",
+        dot_git.display(),
+        read.display()
+    ))
+}
+
+/// The root git and the files give for `dir`; see [`harness_root_for`].
+fn resolve_root(dir: &Path) -> Result<Option<PathBuf>, String> {
     let common_dir = match git_rev_parse_path(dir, "--git-common-dir") {
         Ok(common_dir) => common_dir,
         // #14431: git also exits 128 for a repository it does not read.

@@ -59,10 +59,13 @@ pub enum Outcome {
     /// The cwd belongs to no owner.
     NoOwner,
     /// #14431: git could not read the repository the cwd is in, so its owner is
-    /// not known. A launch refuses; this is never [`Outcome::NoOwner`].
+    /// not known. This is never [`Outcome::NoOwner`].
     Unresolved {
         /// Why git gave no answer.
         reason: String,
+        /// Why a policy could be missed: a launch refuses. `None` when no owner
+        /// file exists: a launch goes ahead with a notice.
+        at_risk: Option<String>,
     },
     /// The owner has no file: the layer is off. `retained` is a last-good
     /// record still on disk, reported but never used.
@@ -134,7 +137,10 @@ pub fn resolve(inputs: &OwnerInputs<'_>) -> OwnerResolution {
     let owner = match owner::owner_for(inputs.cwd, inputs.repos_root) {
         Ok(Some(owner)) => owner,
         Ok(None) => return ownerless(Outcome::NoOwner),
-        Err(reason) => return ownerless(Outcome::Unresolved { reason }),
+        Err(reason) => {
+            let at_risk = owner::policy_at_risk(inputs.repos_root);
+            return ownerless(Outcome::Unresolved { reason, at_risk });
+        }
     };
     let file = owner_file_path(inputs.repos_root, &owner);
     let outcome = match resolve_chain(inputs.repos_root, &owner) {

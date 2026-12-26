@@ -27,7 +27,8 @@ use super::schema::is_owner_name;
 /// `a_depth_one_directory_has_no_owner`,
 /// `a_checkout_outside_the_tree_belongs_to_its_origin_owner`,
 /// `a_directory_outside_the_tree_with_no_origin_has_no_owner`,
-/// `a_bare_repository_and_its_worktree_belong_to_their_origin_owner_14431`,
+/// `every_bare_layout_belongs_to_its_origin_owner_14431`,
+/// `a_damaged_repository_never_takes_the_owner_around_it_14431`,
 /// `a_repository_git_cannot_read_is_an_error_not_ownerless_14431`.
 pub fn owner_for(cwd: &Path, repos_root: &Path) -> Result<Option<String>, String> {
     let found = crate::core::harness_root::try_harness_root_for(cwd);
@@ -56,7 +57,7 @@ pub fn owner_for(cwd: &Path, repos_root: &Path) -> Result<Option<String>, String
     if found?.is_none() {
         return Ok(None);
     }
-    let Some(gh) = origin_url(cwd, &root)?
+    let Some(gh) = origin_url(cwd)?
         .and_then(|url| trusty_common::github_path::parse_github_path(&url))
         .filter(|gh| is_owner_name(&gh.owner))
     else {
@@ -72,20 +73,52 @@ pub fn owner_for(cwd: &Path, repos_root: &Path) -> Result<Option<String>, String
     Ok(Some(on_disk.unwrap_or(gh.owner)))
 }
 
-/// The `origin` URL of the repository `cwd` is in, whose checkout is `root`.
+/// The `origin` URL of the repository `cwd` is in.
 ///
-/// Why: git reports "no origin" for a bare repository the call does not name,
-/// so `root` cannot be asked when it is one (#14431).
-/// What: a bare repository by name; a `root` with a `.git` entry directly;
-/// otherwise through `cwd`, a worktree that shares the configuration.
-/// Test: `a_bare_repository_and_its_worktree_belong_to_their_origin_owner_14431`.
-fn origin_url(cwd: &Path, root: &Path) -> Result<Option<String>, String> {
-    use crate::core::git_origin::{get_origin_url, origin_url_of_bare};
+/// Why: git reports "no origin" for a bare repository the call does not name
+/// (#14431).
+/// What: a bare repository by name; any other through `cwd`, which also works
+/// in a worktree of a bare clone and in a folder whose `.git` is bare.
+/// Test: `every_bare_layout_belongs_to_its_origin_owner_14431`.
+fn origin_url(cwd: &Path) -> Result<Option<String>, String> {
+    use crate::core::git_origin::{origin_url_from, origin_url_of_bare};
     match crate::core::harness_root::bare_git_dir_outside_a_checkout(cwd) {
         Some(git_dir) => origin_url_of_bare(&git_dir),
-        None if root.join(".git").symlink_metadata().is_ok() => get_origin_url(root),
-        None => get_origin_url(cwd),
+        None => origin_url_from(cwd),
     }
+}
+
+/// Why an owner policy could be missed on this host, or `None` when none can.
+///
+/// Why: an unknown owner matters only when some owner has a policy (#14431).
+/// What: `Some` names the first owner file directly below a folder of
+/// `repos_root`, or the read that failed. `None` only when every folder was
+/// read and holds none, or `repos_root` does not exist.
+/// Test: `a_launch_whose_owner_git_cannot_tell_is_refused_14431`,
+/// `an_unknown_owner_launches_with_a_notice_when_no_owner_file_exists_14431`,
+/// `an_unknown_owner_is_refused_when_the_repos_root_cannot_be_listed_14431`.
+pub(super) fn policy_at_risk(repos_root: &Path) -> Option<String> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+
+    let failed =
+        |path: &Path, e: std::io::Error| Some(format!("cannot read {}: {e}", path.display()));
+    let entries = match std::fs::read_dir(repos_root) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == NotFound => return None,
+        Err(e) => return failed(repos_root, e),
+    };
+    for entry in entries {
+        let file = match entry {
+            Ok(entry) => entry.path().join(super::schema::OWNER_FILE),
+            Err(e) => return failed(repos_root, e),
+        };
+        match file.symlink_metadata() {
+            Ok(_) => return Some(format!("{} exists", file.display())),
+            Err(e) if matches!(e.kind(), NotFound | NotADirectory) => {}
+            Err(e) => return failed(&file, e),
+        }
+    }
+    None
 }
 
 /// `path` canonicalized, or as given when it cannot be.
