@@ -10,7 +10,7 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
-/// Why: a tap on the message box opens a larger centred editor (#12453) that must not lose or hide the draft.
+/// Why: a tap on the message box opens a centred editor (#12453) that must not lose or hide the draft.
 /// What: hosts the real `PhoneChat` with synthetic threads; a bottom safe-area inset stands in for the keyboard.
 /// Test: this file. The images go to the app's temporary folder and the test's attachments.
 @MainActor final class PhoneComposerEditorTests: XCTestCase {
@@ -36,16 +36,18 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         return store
     }
 
-    private func mount(_ store: ChatStore, style: UIUserInterfaceStyle = .light, textSize: DynamicTypeSize = .large) async throws -> UIHostingController<AnyView> {
+    private func mount(_ store: ChatStore, style: UIUserInterfaceStyle = .light, textSize: DynamicTypeSize = .large, size: CGSize? = nil) async throws -> UIHostingController<AnyView> {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let chat = PhoneChat(store: store, assets: {}, settings: {}, picture: AvatarPicture(file: .temporaryDirectory.appending(path: "none.jpg")),
                              voiceChat: PhoneVoiceChat())
             .dynamicTypeSize(textSize).foregroundStyle(Foundry.text).background(Foundry.canvas).tint(Foundry.accent)
         let host = UIHostingController(rootView: AnyView(chat))
         window = UIWindow(windowScene: scene)
+        if let size { window.frame = CGRect(origin: .zero, size: size) }
         window.overrideUserInterfaceStyle = style
         window.rootViewController = host
         window.makeKeyAndVisible()
+        if let size { window.frame = CGRect(origin: .zero, size: size) }
         try await settle()
         return host
     }
@@ -99,7 +101,9 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         try tapField()
         try await settle()
         XCTAssertTrue(original.isFirstResponder)
-        XCTAssertGreaterThan(try frame().height, 120)
+        // Three lines, not a fixed large size: the owner found the old one too big.
+        XCTAssertGreaterThan(try frame().height, resting.height)
+        XCTAssertEqual(try frame().height, try line() * 3, accuracy: 2)
         XCTAssertGreaterThan(try frame().width, resting.width)
         XCTAssertEqual(try frame().midX, window.bounds.midX, accuracy: 2)
         original.selectedRange = NSRange(location: 6, length: 9)
@@ -108,7 +112,7 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         host.additionalSafeAreaInsets.bottom = 336
         try await settle()
         let raised = try frame()
-        XCTAssertGreaterThan(raised.height, 60)
+        XCTAssertGreaterThanOrEqual(raised.height, try line() * 3 - 1)
         XCTAssertLessThan(raised.maxY + 50, window.bounds.height - 336, "text and Send stay above the keyboard")
         host.additionalSafeAreaInsets.bottom = 0
 
@@ -123,12 +127,105 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         XCTAssertEqual(store.attachments[one]?.count, 1)
     }
 
+    private func line() throws -> CGFloat { try XCTUnwrap(try field().font).lineHeight }
+
+    /// Whether the caret stands in the part of the text that is shown.
+    private func caretIsSeen() throws -> Bool {
+        let view = try field()
+        let caret = view.caretRect(for: try XCTUnwrap(view.selectedTextRange).end)
+        return caret.minY >= view.bounds.minY - 2 && caret.maxY <= view.bounds.maxY + 2
+    }
+
+    func testTheEditorGrowsWithTheTextAndThenScrollsWithTheCaretInSight() async throws {
+        let store = fixture()
+        let host = try await mount(store)
+        let original = try field()
+        try tapField()
+        try await settle()
+        XCTAssertEqual(try frame().height, try line() * 3, accuracy: 2, "empty")
+        original.insertText("one\ntwo\nthree\nfour\nfive")
+        try await settle()
+        XCTAssertEqual(try frame().height, try line() * 5, accuracy: 2)
+        XCTAssertEqual(original.contentOffset.y, 0, accuracy: 1, "a text that fits is shown from its first line")
+        XCTAssertTrue(try caretIsSeen())
+        for row in 6...80 { original.insertText("\nline \(row)") }
+        try await settle()
+        let most = try frame().height
+        XCTAssertLessThan(most, original.contentSize.height, "the text scrolls")
+        XCTAssertLessThan(most, window.bounds.height * 0.75)
+        XCTAssertTrue(try caretIsSeen())
+        host.additionalSafeAreaInsets.bottom = 336
+        try await settle()
+        XCTAssertLessThan(try frame().height, most)
+        XCTAssertTrue(try caretIsSeen(), "the keyboard makes the box smaller")
+        XCTAssertTrue(try field() === original)
+    }
+
+    func testUndoAndSelectionOutliveEveryChangeOfTheSize() async throws {
+        let store = fixture()
+        store.attachments[one] = [DraftAttachment(name: "notes.txt", data: Data([1]))]
+        _ = try await mount(store)
+        let original = try field(), file = store.attachments[one]?.first?.id
+        original.insertText("first")
+        try await settle()
+        try tapField()
+        try await settle()
+        original.insertText("\n2\n3\n4\n5\n6")
+        try await settle()
+        let undo = try XCTUnwrap(original.undoManager)
+        for _ in 0..<10 where undo.canUndo { undo.undo() }
+        try await settle()
+        XCTAssertEqual(original.text, "", "all that was typed, at rest and opened, can be taken back")
+        XCTAssertEqual(store.drafts[one], "")
+        original.insertText("1\n2\n3\n4\n5")
+        original.selectedRange = NSRange(location: 2, length: 3)
+        original.escape?()
+        try await settle()
+        XCTAssertTrue(try field() === original)
+        XCTAssertEqual(original.selectedRange, NSRange(location: 2, length: 3))
+        XCTAssertEqual(store.attachments[one]?.first?.id, file)
+        XCTAssertEqual(store.drafts[one], "1\n2\n3\n4\n5")
+    }
+
+    /// The empty editor, a long text and files, each with and without the height of a keyboard. The look is judged from them.
+    func testTheEditorInTheShapesOfTheDevices() async throws {
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let shapes: [(String, CGSize, CGFloat)] = pad
+            ? [("portrait", CGSize(width: 820, height: 1180), 360), ("landscape", CGSize(width: 1180, height: 820), 420)]
+            : [("se", CGSize(width: 375, height: 667), 260), ("se-landscape", CGSize(width: 667, height: 375), 200),
+               ("large", CGSize(width: 440, height: 956), 336), ("large-landscape", CGSize(width: 956, height: 440), 210)]
+        for (shape, size, keyboard) in shapes {
+            for (look, textSize) in [("text", DynamicTypeSize.large), ("largest", .accessibility5)] {
+                for (draft, words, files) in [("empty", "", false), ("files", "", true), ("long", String(repeating: "A synthetic sentence for the box. ", count: 40), true)] {
+                    let store = fixture()
+                    store.drafts[one] = words
+                    if files { store.attachments[one] = [DraftAttachment(name: "sample.txt", data: Data([1]))] }
+                    let host = try await mount(store, textSize: textSize, size: size)
+                    // The bars of the simulator are not those of the shape.
+                    let bars = window.safeAreaInsets
+                    host.additionalSafeAreaInsets = UIEdgeInsets(top: -bars.top, left: -bars.left, bottom: -bars.bottom, right: -bars.right)
+                    try tapField()
+                    try await settle()
+                    for (name, inset) in [("", CGFloat(0)), ("-keyboard", keyboard)] {
+                        host.additionalSafeAreaInsets.bottom = inset - bars.bottom
+                        try await settle()
+                        let shown = try frame(), what = "\(shape)-\(look)-\(draft)\(name)"
+                        XCTAssertGreaterThanOrEqual(shown.minY, 0, what)
+                        XCTAssertLessThanOrEqual(shown.maxY, size.height - inset, what)
+                        try snapshot("shape-" + what)
+                    }
+                    window.isHidden = true
+                }
+            }
+        }
+    }
+
     func testTheOpenEditorIsWiderThanTheBoxOnEveryScreen() {
         for (width, inset) in [(320, nil), (390, nil), (440, nil), (932, nil), (507, 32), (744, 64), (820, 64), (1024, 64), (1376, 64)] as [(CGFloat, CGFloat?)] {
             let rest = CGSize(width: PhoneChat.composerWidth(in: width, padInset: inset), height: 66)
             let open = ComposerStage.openSize(resting: rest, window: CGSize(width: width, height: 800))
             XCTAssertGreaterThan(open.width, rest.width, "\(width)")
-            XCTAssertGreaterThan(open.height, rest.height * 3, "\(width)")
+            XCTAssertEqual(open.height, 440, accuracy: 0.1, "the most it grows to is the size it always had, \(width)")
             XCTAssertLessThanOrEqual(open.width, width - 2 * ComposerStage.margin)
         }
     }
@@ -197,7 +294,7 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
             try snapshot(name + "-closed")
             try tapField()
             try await settle()
-            XCTAssertGreaterThan(try frame().height, 90, name)
+            XCTAssertGreaterThanOrEqual(try frame().height, try line() * 3 - 1, name) // As high as its text, not a fixed 90.
             try snapshot(name + "-open")
             host.additionalSafeAreaInsets.bottom = 336
             try await settle()

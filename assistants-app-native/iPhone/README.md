@@ -21,7 +21,7 @@ A question in a reply shows as a form in that reply: fill it in and tap **Send a
 
 ### Voice in the chat composer
 
-Tap the message box to open a larger editor in the centre of the screen. Tap the close button or outside it to return; the text and files stay.
+Tap the message box to open an editor in the centre of the screen. It starts with three lines and grows with the text; a long text scrolls in it. Tap the close button or outside it to return; the text and files stay.
 
 Tap the microphone to dictate. The words appear in the message box after any typed text. Pause, or tap the microphone again, to finish. Nothing is sent until you tap Send; only the voice conversation sends by itself.
 

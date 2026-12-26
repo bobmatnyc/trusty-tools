@@ -14,8 +14,9 @@ struct PhoneDraftEditor: UIViewRepresentable {
     /// #13703: read-only while live dictation words show, so typed keys are never dropped.
     var readOnly = false
     var selection: Binding<NSRange?> = .constant(nil)
-    /// The opened editor fills the height it is given; at rest the field grows to six lines.
+    /// The opened editor fills the height it is given and asks for its text, `openLines` at least; at rest it grows to six lines.
     var fills = false
+    static let openLines: CGFloat = 3
     /// A tap in the text. Focus set by the app does not call it.
     var tapped: () -> Void = {}
     /// Escape on a hardware keyboard.
@@ -29,6 +30,16 @@ struct PhoneDraftEditor: UIViewRepresentable {
         override var keyCommands: [UIKeyCommand]? {
             guard escape != nil else { return super.keyCommands }
             return [UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escapePressed))]
+        }
+        private var shownHeight: CGFloat = 0
+        /// The opened editor changes its height while the text is typed and when the keyboard comes; the caret stays in sight.
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard bounds.height != shownHeight else { return }
+            shownHeight = bounds.height
+            guard escape != nil else { return }
+            contentOffset.y = min(contentOffset.y, max(0, contentSize.height - bounds.height))
+            if isFirstResponder { scrollRangeToVisible(selectedRange) }
         }
         @objc private func escapePressed() { escape?() }
         override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
@@ -99,9 +110,10 @@ struct PhoneDraftEditor: UIViewRepresentable {
     }
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: Editor, context: Context) -> CGSize? {
         guard let width = proposal.width else { return nil }
-        if fills, let height = proposal.height, height.isFinite { return CGSize(width: width, height: height) }
         let line = uiView.font?.lineHeight ?? 20
+        if fills, let height = proposal.height, height.isFinite { return CGSize(width: width, height: max(ceil(line), height)) }
         let height = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        if fills { return CGSize(width: width, height: ceil(max(line * Self.openLines, height))) }
         return CGSize(width: width, height: ceil(min(line * 6, max(line, height))))
     }
 }
