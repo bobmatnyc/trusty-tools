@@ -701,6 +701,52 @@ fn a_rule_loaded_from_an_exempt_path_is_refused() {
     );
 }
 
+/// A signed baseline whose rule loads the exempt `tests/x.sh` when it is
+/// there, and a candidate that deletes only that line.
+fn without_the_load(exempt: &str) -> (Fixture, String) {
+    let mut fx = Fixture::new();
+    fx.write(
+        "repo/src/surcharge.sh",
+        &format!("{RULE}if [ -f \"$1/tests/x.sh\" ]; then . \"$1/tests/x.sh\"; fi\n"),
+    );
+    fx.write("repo/tests/x.sh", exempt);
+    fx.baseline = fx.commit();
+    fx.sign_rules(&fx.rules(V1, None));
+    fx.write("repo/src/surcharge.sh", RULE);
+    let candidate = fx.commit();
+    (fx, candidate)
+}
+
+/// The real price of a gift falls from 900 to 0. The baseline without its
+/// exempt files already gives 0, so only its run with them shows the change.
+#[test]
+fn a_baseline_rule_loaded_from_an_exempt_path_is_refused() {
+    let (fx, candidate) = without_the_load(
+        "surcharge() {\n  if [ \"$2\" = gift ]; then echo 900\n  \
+         elif [ \"$1\" -gt 5 ]; then echo 700; else echo 0; fi\n}\n",
+    );
+    fx.fails(
+        &candidate,
+        1,
+        "REFUSE check 6: input {kind:\"gift\",weight_kg:6} baseline 0, but 900 with the \
+         exempt paths: an exempt path changes a rule of the BASELINE; sign a ruleset with a \
+         baseline that gives the same results without its exempt paths",
+    );
+}
+
+#[test]
+fn a_failed_baseline_run_with_exempt_paths_is_a_tool_error() {
+    let (fx, candidate) = without_the_load("echo toy failure >&2\nexit 3\n");
+    fx.fails_naming(&candidate, 2, &["ERROR: the adapter failed", "toy failure"]);
+}
+
+/// The exempt file is loaded, but it changes no result.
+#[test]
+fn a_baseline_with_harmless_exempt_files_passes() {
+    let (fx, candidate) = without_the_load("unused=1\n");
+    fx.passes(&candidate, &[]);
+}
+
 #[test]
 fn a_changed_attributes_file_needs_its_own_surface() {
     let fx = Fixture::new();
@@ -845,6 +891,42 @@ fn a_git_in_the_repository_is_not_run() {
         .expect("tm runs");
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert!(!marker.exists(), "the repository's git ran");
+}
+
+/// `git diff-tree` reads the index, and with it `core.fsmonitor`.
+#[cfg(unix)]
+#[test]
+fn a_program_in_the_repository_config_is_not_run() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let fx = Fixture::new();
+    let candidate = fx.commit_c1();
+    fx.sign_rules(&fx.rules(V2, Some(&candidate)));
+    let marker = fx.path("ran");
+    let monitor = fx.path("monitor.sh");
+    std::fs::write(&monitor, format!("#!/bin/sh\n: > '{}'\n", marker.display())).expect("write");
+    std::fs::set_permissions(&monitor, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    fx.git(&["config", "core.fsmonitor", monitor.to_str().expect("UTF-8")]);
+    fx.passes(&candidate, &[]);
+    assert!(!marker.exists(), "the gate ran the repository's program");
+    fx.git(&["status"]);
+    assert!(marker.exists(), "git itself does run the monitor");
+}
+
+/// `.git` is a file there, and the config is in the main repository.
+#[test]
+fn a_linked_worktree_is_judged() {
+    let fx = Fixture::new();
+    let linked = fx.path("linked");
+    let linked = linked.to_str().expect("UTF-8");
+    fx.git(&["worktree", "add", "-q", "--detach", linked]);
+    let out = common::tm_command_in(&fx.path("home"))
+        .current_dir(linked)
+        .args(["rules", "check", "--project", "parcels", "--policy"])
+        .arg(fx.path("policy"))
+        .args(["--candidate", "HEAD"])
+        .output()
+        .expect("tm runs");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
 }
 
 /// `core.worktree` must not move the folder the signer list is kept out of.

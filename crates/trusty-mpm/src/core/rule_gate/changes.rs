@@ -188,16 +188,16 @@ pub fn judge_paths(
     Ok(exempt)
 }
 
-/// The raw files of `commit`; exempt paths only with `with_exempt`.
+/// The raw files of `commit`, exempt paths included and marked.
 ///
 /// What: a symlink or submodule among them is refused, because the gate does
-/// not write it and the adapter would not see it.
+/// not write it and the adapter would not see it. An exempt one is refused in
+/// either commit, because each of them also runs with its exempt files.
 /// Test: `a_link_or_submodule_in_the_tree_is_refused`.
 pub fn tree_files(
     repo: &Repo,
     surfaces: &Surfaces,
     commit: &str,
-    with_exempt: bool,
 ) -> Result<Vec<TreeFile>, GateError> {
     let bad = || tool("git ls-tree printed an unknown format");
     let out = repo.read(&["ls-tree", "-r", "-z", "--full-tree", commit], None)?;
@@ -207,9 +207,6 @@ pub fn tree_files(
         let head = std::str::from_utf8(&entry[..tab]).map_err(|_| bad())?;
         let path = plain_path(&entry[tab + 1..])?;
         let exempt = surfaces.mode(path) == Some(Mode::Exempt);
-        if exempt && !with_exempt {
-            continue;
-        }
         let words: Vec<&str> = head.split(' ').collect();
         let [mode, _kind, id] = words[..] else {
             return Err(bad());

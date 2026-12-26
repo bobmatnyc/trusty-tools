@@ -7,13 +7,13 @@ It uses no model, no daemon and no network.
 ## What it does not do
 
 - **It is not a sandbox.** The adapter runs candidate code with your user rights. That code can read the policy folder, the examples and your files, and it can print false results. It can also write and delete files, the policy folder and the record included, use the network, and find your real home folder.
-- **Candidate code can keep running.** The gate ends the adapter's process group. A child that starts its own process group escapes, and it can write a record later.
+- **Candidate code can keep running.** The gate ends the adapter's process group. A child that starts its own process group escapes, and it can write a record later. It can also affect a later check: it can change the signer list, the object store and the programs the gate uses.
 - **A record alone proves nothing.** Decide on the exit code of the command, never on `admission.json` alone.
 - **It protects nothing against an agent of the same user.** Such an agent can edit the signer list, set `HOME`, run a different binary, or skip the command.
 - It judges only the inputs in the examples and scenarios.
 - It does not show that the artifact was built from the candidate. The record is not signed.
 - An older signed ruleset that has not expired can be put back.
-- It trusts the repository's object store. Git does not compare a stored object with its id when it reads it, and the gate does not either. Run `git fsck` first when you do not trust the store.
+- It trusts the repository's object store. Git does not compare a stored object with its id when it reads it, and the gate does not either. With a forged object store, a pass can name a commit whose real content was never judged. Run `git fsck` first when you do not trust the store. Its result holds only until candidate code runs again.
 
 ## Command
 
@@ -103,17 +103,19 @@ The gate stops at the first check that fails and lists every finding of that che
 | 3 | A candidate that does not descend from the baseline, a changed path in no surface, a symlink or a submodule in either tree, a changed `.gitattributes` without a surface for exactly that path |
 | 4 | A changed locked path |
 | 5 | A signed example whose result is not the expected one |
-| 6 | A result that differs from the baseline and has no signed example, a `head` that is not the candidate, or a result that an exempt path changes |
+| 6 | A result that differs from the baseline and has no signed example, a `head` that is not the candidate, or a result that an exempt path changes, in the baseline or in the candidate |
 
 Renames are not followed: the old path and the new path are both judged.
 
 A `.gitattributes` file can change what a checkout or an archive contains, and the gate does not see that. To accept such a change, add a surface whose glob is that path, for example `src/.gitattributes`.
 
-An unchanged symlink or submodule in an exempt path of the baseline is ignored; in the candidate it is refused, because the gate cannot run with it.
+A symlink or submodule in an exempt path is refused in both trees, because the gate cannot run with it. This also holds when it is unchanged.
+
+The gate runs no program that the repository's git config names. A repository, or a linked worktree's main repository, that belongs to another user is a tool error (exit 2).
 
 ## Adapter
 
-The gate starts `adapter_command` for the baseline, then for the candidate, both without the exempt paths. If the candidate has exempt paths, it runs a third time with them, and every result must stay the same. Each run has its own temporary folder with mode 0700.
+The gate starts `adapter_command` for the baseline, then for the candidate, both without the exempt paths. Then it runs the baseline again with its exempt paths, and the candidate again with its own. Every result must stay the same. A commit without exempt paths gets no second run, so there are two to four runs. A check can take four times the limit below, about eight minutes, plus the time for git. Each run has its own temporary folder with mode 0700.
 
 - The working directory holds a copy of `adapter/`.
 - The last argument is the absolute path of the commit's files.
@@ -129,7 +131,7 @@ A non-zero exit, a missing, repeated or extra line, or a result that is not a wh
 
 - `--project` picks the signer list and must equal the signed `project`. Otherwise a ruleset could choose a list that holds another key.
 - Exempt paths are removed before the adapter runs. Rule code that is moved into an exempt path cannot run, so the check does not pass.
-- The candidate also runs with its exempt paths. Rule code that loads an exempt file only when it exists would otherwise pass here and act differently in the real checkout. `changed_exempt` in the record lists the exempt paths that changed.
+- Both commits also run with their exempt paths. Rule code that loads an exempt file only when it exists would otherwise pass here and act differently in the real checkout. If the baseline is the cause, the refusal says so: sign a ruleset with a baseline that gives the same results without its exempt paths. `changed_exempt` in the record lists the exempt paths that changed.
 
 ## Sign a ruleset
 

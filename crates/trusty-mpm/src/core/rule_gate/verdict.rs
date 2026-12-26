@@ -9,6 +9,13 @@ use super::policy::{Input, Ruleset};
 use super::policy_files::PolicyFiles;
 use super::record::ResultRow;
 
+/// One of the two commits the gate compares.
+#[derive(Debug, Clone, Copy)]
+pub enum Side {
+    Baseline,
+    Candidate,
+}
+
 /// Every input to run and every result a signed example fixes.
 #[derive(Debug)]
 pub struct Plan {
@@ -121,9 +128,19 @@ impl Plan {
     /// The second half of check 6: the exempt files must change no result.
     ///
     /// Why: rule code that loads an exempt file when it is there gives one
-    /// result to the gate and another one in the real checkout.
-    /// Test: `a_rule_loaded_from_an_exempt_path_is_refused`.
-    pub fn judge_exempt(&self, without: &[i64], with: &[i64]) -> Result<(), GateError> {
+    /// result to the gate and another one in the real checkout. In the baseline
+    /// it hides a change: the old result of the gate was never the real one.
+    /// Test: `a_rule_loaded_from_an_exempt_path_is_refused`,
+    /// `a_baseline_rule_loaded_from_an_exempt_path_is_refused`.
+    pub fn judge_exempt(&self, side: Side, without: &[i64], with: &[i64]) -> Result<(), GateError> {
+        let (side, advice) = match side {
+            Side::Candidate => ("candidate", ""),
+            Side::Baseline => (
+                "baseline",
+                " of the BASELINE; sign a ruleset with a baseline that gives \
+                 the same results without its exempt paths",
+            ),
+        };
         let findings: Vec<String> = self
             .inputs
             .iter()
@@ -131,8 +148,8 @@ impl Plan {
             .filter(|(_, (without, with))| without != with)
             .map(|(input, (without, with))| {
                 format!(
-                    "input {input} candidate {without}, but {with} with the exempt paths: \
-                     an exempt path changes a rule"
+                    "input {input} {side} {without}, but {with} with the exempt paths: \
+                     an exempt path changes a rule{advice}"
                 )
             })
             .collect();

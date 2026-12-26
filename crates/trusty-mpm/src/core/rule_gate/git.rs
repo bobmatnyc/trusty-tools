@@ -5,8 +5,10 @@
 //! folder could each show the gate something else than the commit holds.
 //! What: [`Repo`] runs plumbing commands of a `git` from a fixed folder, with
 //! a cleared environment and no config beyond the repository's own. Replace
-//! refs, grafts, the commit-graph, `core.worktree` and every transport are
-//! off. Blob bytes come from `git cat-file`, which applies no filter.
+//! refs, grafts, the commit-graph, `core.worktree`, the file-system monitor
+//! and every transport are off, so no program the repository's config names is
+//! run. Blob bytes come from `git cat-file`, which applies no filter.
+//! [`Repo::open`] refuses a repository of another user before git reads it.
 //!
 //! The gate trusts the object store: git does not compare a loose object with
 //! its id when it reads it, and neither does the gate. `git fsck` does.
@@ -28,6 +30,64 @@ const MAX_OUTPUT: u64 = 512 * 1024 * 1024;
 pub struct Repo {
     program: PathBuf,
     top: PathBuf,
+    /// The checked git folder: git is not left to find another one.
+    git_dir: PathBuf,
+}
+
+/// The git folder of the work tree `top`, and every folder and file whose
+/// owner decides whose repository this is.
+///
+/// What: `.git` is a folder, or in a linked worktree a file that names one.
+/// That folder's `commondir` names the main one, which holds the config.
+/// Test: `a_linked_worktree_names_all_its_folders`.
+fn git_folders(top: &Path) -> Result<(PathBuf, Vec<PathBuf>), GateError> {
+    let read = |path: &Path| {
+        std::fs::read_to_string(path)
+            .map_err(|e| tool(format!("cannot read {}: {e}", path.display())))
+    };
+    let resolve = |path: PathBuf| {
+        path.canonicalize()
+            .map_err(|e| tool(format!("cannot resolve {}: {e}", path.display())))
+    };
+    let entry = top.join(".git");
+    let git_dir = if entry.is_dir() {
+        resolve(entry.clone())?
+    } else {
+        let text = read(&entry)?;
+        let target = text
+            .strip_prefix("gitdir: ")
+            .ok_or_else(|| tool(format!("{} names no git folder", entry.display())))?;
+        resolve(top.join(target.trim_end_matches(['\n', '\r'])))?
+    };
+    let mut owned = vec![top.to_owned(), entry, git_dir.clone()];
+    let common = git_dir.join("commondir");
+    if common.exists() {
+        let target = read(&common)?;
+        owned.push(resolve(
+            git_dir.join(target.trim_end_matches(['\n', '\r'])),
+        )?);
+    }
+    Ok((git_dir, owned))
+}
+
+/// Refuse a path of the repository that belongs to somebody else.
+///
+/// Why: git makes this check itself, but not when `GIT_DIR` is set.
+/// Test: `a_repository_of_another_user_is_refused`.
+fn owned_by(path: &Path, user: u32) -> Result<(), GateError> {
+    use std::os::unix::fs::MetadataExt as _;
+    let owner = path
+        .symlink_metadata()
+        .map_err(|e| tool(format!("cannot read {}: {e}", path.display())))?
+        .uid();
+    if owner == user {
+        return Ok(());
+    }
+    Err(tool(format!(
+        "{} belongs to user {owner}, not to you ({user}): \
+         the gate does not read a repository of another user",
+        path.display()
+    )))
 }
 
 fn failed(what: &str, out: &Ended) -> GateError {
@@ -39,7 +99,8 @@ impl Repo {
     ///
     /// What: the nearest folder at or above `dir` with a `.git` entry. Git is
     /// not asked, because `core.worktree` would change its answer.
-    /// Test: `a_moved_work_tree_setting_is_ignored`.
+    /// Test: `a_moved_work_tree_setting_is_ignored`,
+    /// `a_linked_worktree_is_judged`.
     pub fn open(dir: &Path) -> Result<Self, GateError> {
         let dir = dir
             .canonicalize()
@@ -48,9 +109,14 @@ impl Repo {
             .ancestors()
             .find(|folder| folder.join(".git").exists())
             .ok_or_else(|| tool("not inside a git work tree"))?;
+        let (git_dir, owned) = git_folders(top)?;
+        // SAFETY: `geteuid` has no preconditions and cannot fail.
+        let user = unsafe { libc::geteuid() };
+        owned.iter().try_for_each(|path| owned_by(path, user))?;
         Ok(Self {
             program: host::program("git")?,
             top: top.to_owned(),
+            git_dir,
         })
     }
 
@@ -65,12 +131,15 @@ impl Repo {
             .env("GIT_GRAFT_FILE", "/dev/null")
             // A partial clone would fetch a missing object: no network here.
             .env("GIT_ALLOW_PROTOCOL", "none")
+            .env("GIT_NO_LAZY_FETCH", "1")
             .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_DIR", self.top.join(".git"))
+            .env("GIT_DIR", &self.git_dir)
             .env("GIT_WORK_TREE", &self.top)
             .current_dir(&self.top)
             // A commit-graph file can claim other parents than the commit has.
             .args(["-c", "core.commitGraph=false"])
+            // `git diff-tree` reads the index and would start this program.
+            .args(["-c", "core.fsmonitor=false"])
             .args(args)
             .stdin(std::process::Stdio::null());
         let verb = args.first().copied().unwrap_or_default();
@@ -168,11 +237,44 @@ mod tests {
         assert!(split_blob(b"ab tree 1\nx\n", "ab").is_none());
     }
 
+    /// A linked worktree by hand: `tree/.git` -> `main/worktrees/t` -> `main`.
+    #[test]
+    fn a_linked_worktree_names_all_its_folders() {
+        let dir = host::private_dir().expect("folder");
+        let root = dir.path().canonicalize().expect("resolve");
+        let (tree, main) = (root.join("tree"), root.join("main"));
+        let linked = main.join("worktrees/t");
+        std::fs::create_dir_all(&linked).expect("mkdir");
+        std::fs::create_dir(&tree).expect("mkdir");
+        std::fs::write(tree.join(".git"), "gitdir: ../main/worktrees/t\n").expect("write");
+        std::fs::write(linked.join("commondir"), "../..\n").expect("write");
+        let (git_dir, owned) = git_folders(&tree).expect("folders");
+        assert_eq!(git_dir, linked);
+        assert_eq!(owned, [tree.clone(), tree.join(".git"), linked, main]);
+
+        std::fs::write(tree.join(".git"), "x\n").expect("write");
+        let error = git_folders(&tree).expect_err("refused");
+        assert!(error.to_string().contains("names no git folder"), "{error}");
+    }
+
+    /// Tests cannot make a file of a second user, so the user is a parameter.
+    #[test]
+    fn a_repository_of_another_user_is_refused() {
+        use std::os::unix::fs::MetadataExt as _;
+        let dir = host::private_dir().expect("folder");
+        let me = dir.path().metadata().expect("metadata").uid();
+        owned_by(dir.path(), me).expect("mine");
+        let error = owned_by(dir.path(), me + 1).expect_err("refused");
+        assert_eq!(error.exit_code(), 2);
+        assert!(error.to_string().contains("another user"), "{error}");
+    }
+
     #[test]
     fn an_option_is_not_a_commit_name() {
         let repo = Repo {
             program: PathBuf::from("/nonexistent/git"),
             top: PathBuf::from("/"),
+            git_dir: PathBuf::from("/nonexistent"),
         };
         for name in ["", "--all", "-h"] {
             assert_eq!(repo.commit(name).expect_err("refused").exit_code(), 2);

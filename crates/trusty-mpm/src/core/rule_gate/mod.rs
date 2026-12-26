@@ -30,6 +30,7 @@ pub use error::{EXIT_REFUSED, EXIT_TOOL_ERROR, GateError, Refusal};
 pub use record::{Admission, RECORD_FILE, ResultRow, remove as remove_record};
 
 use error::{refuse, tool};
+use verdict::Side;
 
 /// How long one adapter run may take.
 pub const ADAPTER_TIMEOUT: Duration = Duration::from_secs(120);
@@ -124,15 +125,19 @@ fn judge(request: &CheckRequest) -> Result<Admission, GateError> {
         let limit = request.adapter_timeout;
         adapter::run(&rules, &files, tree, with_exempt, plan.inputs(), limit)
     };
-    let before = run(
-        &changes::tree_files(&repo, &surfaces, &baseline, false)?,
-        false,
-    )?;
-    let tree = changes::tree_files(&repo, &surfaces, &candidate, true)?;
-    let after = run(&tree, false)?;
+    let old_tree = changes::tree_files(&repo, &surfaces, &baseline)?;
+    let before = run(&old_tree, false)?;
+    let new_tree = changes::tree_files(&repo, &surfaces, &candidate)?;
+    let after = run(&new_tree, false)?;
     plan.judge(&before, &after, &candidate, rules.head.as_deref())?;
-    if tree.iter().any(|file| file.exempt) {
-        plan.judge_exempt(&after, &run(&tree, true)?)?;
+    // Both sides: a baseline that needs an exempt file shows a false old result.
+    for (side, tree, without) in [
+        (Side::Baseline, &old_tree, &before),
+        (Side::Candidate, &new_tree, &after),
+    ] {
+        if tree.iter().any(|file| file.exempt) {
+            plan.judge_exempt(side, without, &run(tree, true)?)?;
+        }
     }
 
     Ok(Admission::new(
