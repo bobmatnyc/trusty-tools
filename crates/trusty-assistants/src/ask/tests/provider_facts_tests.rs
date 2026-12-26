@@ -452,7 +452,10 @@ async fn the_ask_path_uses_provider_facts_only_with_a_bound_account() {
     // #13772: read as the bound account; a promo still answers review.
     assert_eq!(decision(&*bound, "msg-1").await, "review");
     let seen = calls.lock().expect("calls").clone();
-    assert_eq!(seen, [json!({ "account": ACCT_A, "message_id": "msg-1" })]);
+    assert_eq!(
+        seen,
+        [json!({ "account": ACCT_A, "message_id": "msg-1", "raw": true })]
+    );
 
     let none = facts_for(&loaded, unbound(), "izzie");
     assert_eq!(decision(&*none, "msg-1").await, "review");
@@ -461,6 +464,50 @@ async fn the_ask_path_uses_provider_facts_only_with_a_bound_account() {
         1,
         "an unbound source read mail"
     );
+}
+
+/// The gworkspace read tool as it answers since #14446: Gmail's own JSON on
+/// `raw: true`, else the decoded text with no body parts.
+struct DecodingRead(Value);
+
+#[async_trait]
+impl ToolExecutor for DecodingRead {
+    fn name(&self) -> &str {
+        static NAME: std::sync::LazyLock<String> =
+            std::sync::LazyLock::new(|| composed_name(GWORKSPACE_SERVER, READ_MESSAGE_TOOL));
+        &NAME
+    }
+    fn schema(&self) -> Value {
+        json!({ "type": "function", "function": { "name": self.name(),
+                "parameters": { "type": "object" } } })
+    }
+    async fn execute(&self, args: Value) -> ToolResult {
+        let mut msg = self.0.clone();
+        if args["raw"] != true {
+            msg["payload"] = json!({ "headers": msg["payload"]["headers"] });
+            msg["unencoded_text"] = json!("Spring sale");
+        }
+        ToolResult::ok(msg.to_string())
+    }
+}
+
+/// #14446: the archive check still reads the whole message, also one far over
+/// the size a model is sent: every part is read, so the preview is complete.
+#[tokio::test]
+async fn the_archive_check_reads_the_whole_message_after_the_decode() {
+    let mut mail = gmail_promo();
+    let html = format!("<p>{}</p>", "sale ".repeat(20 * 1024));
+    let html = json!({ "mimeType": "text/html", "body": { "data": URL_SAFE_NO_PAD.encode(html) } });
+    mail["payload"]["parts"]
+        .as_array_mut()
+        .expect("parts")
+        .push(html);
+    assert!(mail.to_string().len() > crate::ask::tool_fence::MAX_TOOL_RESULT_BYTES);
+    let mut loaded = ToolRegistry::new();
+    loaded.register(Arc::new(DecodingRead(mail)));
+    let source = facts_for(&loaded, bound_to(ACCT_A), "izzie");
+    let facts = source.facts("msg-1").await.expect("facts");
+    assert_eq!(facts.preview, Preview::Complete);
 }
 
 /// An approve runner over the synthetic mailbox that counts its runs.
