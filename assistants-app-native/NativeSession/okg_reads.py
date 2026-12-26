@@ -30,8 +30,10 @@ CURSOR = r"[0-9]{1,20}\.[0-9a-f]{16}"
 WORD = r"[a-z_]{1,32}"
 # Left out: ``item_id`` and ``resource``, which can be a message id, an address or a path on the Mac.
 SOURCE_FIELDS = ("source_id", "kind", "timestamp", "trust")
-# The same values as properties of an entry.
-HIDDEN_PROPERTIES = {"sources", "resource", "source_item_id"}
+# The names under which ingest and import write the same values as properties of an entry. The
+# revision of a mail is its message id; ``source_fields`` holds set-aside values under any name.
+HIDDEN_PROPERTIES = {"sources", "resource", "source_item_id", "source_path", "drive_file_id", "url", "thread_id",
+                     "source_revision", "source_fields"}
 SWITCHED_OFF = (403, "okg_off", "On your Mac, open Paired Devices and allow this device to read knowledge.")
 OUTDATED = (503, "outdated", "Update Trusty Assistants on your Mac.")
 # (status, kind) of the console's refusals the phone can act on: (status, kind, text) for the phone.

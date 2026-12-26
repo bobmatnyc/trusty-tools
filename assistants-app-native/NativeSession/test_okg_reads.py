@@ -24,6 +24,9 @@ from test_phone_reads import Local as FakeService
 SECRET = phone.SECRET
 BASE = "/api/console/assistants/writer/okg/"
 CURSOR = "20.0123456789abcdef"
+# Every property in which ingest or import writes a source's path, item id, thread id or address.
+SOURCE_PROPERTIES = ("sources", "resource", "source_item_id", "source_path", "drive_file_id", "url", "thread_id",
+                     "source_revision", "source_fields")
 BODIES = {
     "types": {}, "list": {"type": "person", "limit": 20}, "suggest": {"query": "har"},
     "search": {"query": "Hafengeb\u00fchr", "cursor": CURSOR}, "neighbours": {"id": "people/one"},
@@ -72,8 +75,7 @@ def console_answer(verb):
         row["path"] = SECRET
     if verb == "show":
         data["body"]["path"] = SECRET
-        data["properties"] += [{"name": name, "value": [SECRET], "cut": False}
-                               for name in ("sources", "resource", "source_item_id")]
+        data["properties"] += [{"name": name, "value": [SECRET], "cut": False} for name in SOURCE_PROPERTIES]
     return data
 
 
@@ -124,6 +126,14 @@ class AllowedTests(OkgCase):
                 self.assertNotIn(SECRET, received)
                 self.assertIn("no-store", received)
                 self.assertNotIn("\\u", received)
+
+    def test_no_property_with_the_place_or_id_of_a_source_goes_out(self):
+        for name in SOURCE_PROPERTIES:
+            with self.subTest(name=name):
+                data = fields("show")
+                data["properties"].append({"name": name, "value": SECRET, "cut": False})
+                self.reply(BASE + "show", data)
+                self.assertEqual(self.ask("show")[2]["properties"], fields("show")["properties"])
 
     def test_the_upstream_request_is_a_fixed_post_without_the_owner_token(self):
         self.owner_file.unlink()  # a read needs no token file
