@@ -33,7 +33,8 @@ use super::save_markdown::SAVE_MARKDOWN_TOOL_NAME;
 use super::service_directory::SERVICE_DIRECTORY_TOOL_NAME;
 use crate::untrusted::TOOL_RESULT_FENCE;
 
-/// The most bytes of one tool result the model is sent (#14446): about 18,000 tokens, so four fit the smallest window an ask assumes (128,000) beside a 30,000-token prompt.
+/// The most bytes of one tool result the model is sent (#14446): about 18,000 tokens of English prose, so four fit the smallest window an ask assumes (128,000) beside a 30,000-token prompt.
+/// Base64, dense JSON and CJK text take more tokens. The limit is per result: nothing limits the sum of parallel calls.
 /// Test: `super::tests::tool_fence_tests::a_result_at_the_limit_is_unchanged_and_one_byte_more_is_cut`.
 pub const MAX_TOOL_RESULT_BYTES: usize = 72 * 1024;
 
