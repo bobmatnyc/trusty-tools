@@ -100,6 +100,19 @@ pub fn read_session_model(root: &Path, session_id: &str) -> Option<String> {
     )
 }
 
+/// [`read_session_model`] that reports an unreadable record as an error.
+///
+/// Why/What: see [`crate::core::session_record::try_read_session_record`]
+/// (#13629).
+/// Test: `an_unreadable_record_is_an_error_and_an_absent_one_is_not`.
+pub fn try_read_session_model(root: &Path, session_id: &str) -> std::io::Result<Option<String>> {
+    crate::core::session_record::try_read_session_record(
+        root,
+        crate::core::session_record::KIND_MODEL,
+        session_id,
+    )
+}
+
 /// Remember the model `session_id` is running, writing only when it changed.
 ///
 /// Why: this runs on Claude Code's hot render path, where an unconditional write
