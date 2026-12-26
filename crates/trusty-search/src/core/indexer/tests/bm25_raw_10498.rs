@@ -203,15 +203,37 @@ async fn ranking_is_byte_identical_to_the_pre_change_snapshot_on(on: TestEngine)
     }
 }
 
+/// #14194: the files whose chunks answer each query of the ranking test, from
+/// what the query and the chunks say. Their order among themselves is open.
+const LEADERS: &[(&str, &[&str])] = &[
+    // The one chunk that declares `Database`.
+    ("Definition", &["src/db.rs"]),
+    // No chunk calls `authenticate`. These two carry the word in their name;
+    // the others do not hold it.
+    ("Usage", &["src/auth.rs", "src/session.rs"]),
+    // `authenticate` takes a password, `authenticate_session` calls `check`,
+    // and `UserAccount` stores the password hash. No other chunk speaks of a
+    // password or a check.
+    (
+        "Conceptual",
+        &["src/auth.rs", "src/session.rs", "src/user.rs"],
+    ),
+    // The one chunk with the TODO and with `retry`.
+    ("BugDebt", &["src/pay.rs"]),
+    // The query is the exact name of one function. `authenticate_session` is
+    // another function that only contains the word.
+    ("Keyword", &["src/auth.rs"]),
+    // The one chunk about payments, retries and five times.
+    ("Unknown", &["src/pay.rs"]),
+];
+
 /// Ids and scores of one answer, in order.
 type Page = Vec<(String, f32)>;
 
 /// #14194: a ranking without BM25's score bits.
 ///
 /// What: for every query the page holds the chunks of [`SNAPSHOT`], each once,
-/// by falling score, and the same chunk is first where one chunk alone matches
-/// the query best. `Usage`, `Conceptual` and `Keyword` have two near-equal
-/// chunks, whose order is the engine's choice.
+/// by falling score, and the chunks of [`LEADERS`] hold its first places.
 fn assert_ranking_holds(snapshot: &str) {
     let pages = |text: &str| {
         let mut pages: Vec<(String, Page)> = Vec::new();
@@ -229,8 +251,12 @@ fn assert_ranking_holds(snapshot: &str) {
     };
     let (got, want) = (pages(snapshot), pages(SNAPSHOT));
     assert_eq!(got.len(), want.len(), "one page per query:\n{snapshot}");
-    for ((intent, got), (want_intent, want)) in got.iter().zip(&want) {
+    assert_eq!(got.len(), LEADERS.len(), "leaders for every query");
+    for (((intent, got), (want_intent, want)), (led_intent, leaders)) in
+        got.iter().zip(&want).zip(LEADERS)
+    {
         assert_eq!(intent, want_intent);
+        assert_eq!(intent, led_intent);
         let ids = |page: &Page| {
             let mut ids: Vec<String> = page.iter().map(|(id, _)| id.clone()).collect();
             ids.sort();
@@ -241,8 +267,11 @@ fn assert_ranking_holds(snapshot: &str) {
             got.windows(2).all(|w| w[0].1 >= w[1].1),
             "{intent}: not in score order:\n{snapshot}"
         );
-        if ["Definition", "BugDebt", "Unknown"].contains(&intent.as_str()) {
-            assert_eq!(got[0].0, want[0].0, "{intent}: best chunk:\n{snapshot}");
+        for (id, _) in &got[..leaders.len()] {
+            assert!(
+                leaders.iter().any(|file| id.starts_with(file)),
+                "{intent}: {id} is above a chunk of {leaders:?}:\n{snapshot}"
+            );
         }
     }
 }
