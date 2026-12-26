@@ -270,7 +270,8 @@ class ConsoleBackend:
     def ask(self, question: str, instance: str = INSTANCE, key: Optional[str] = None,
             thread_key: Optional[str] = None, thread: Optional[str] = None,
             kind: Optional[str] = None, on_activity: Optional[Callable[[Any], None]] = None,
-            reply_feedback: Optional[list[tuple[str, bool]]] = None) -> str:
+            reply_feedback: Optional[list[tuple[str, bool]]] = None,
+            attachments: Optional[list[str]] = None) -> str:
         """One question to ``instance``; the final answer text, or ``BackendError``.
 
         With ``key``, ``cancel(key)`` from another thread stops it: ``Cancelled`` (#12453 I7).
@@ -284,7 +285,9 @@ class ConsoleBackend:
         #14098: with ``on_activity`` the ask sends ``X-TA-Progress: 1`` and each step ``activity`` object of
         the console's ``application/x-ndjson`` answer goes to ``on_activity`` as it arrives; the final line's
         ``status`` and ``body`` are then read as the plain answer is. Without it the request is unchanged.
-        Test: ``test_thread_key.py``, ``test_write_tools.AskOwnerTests``, ``test_draft_dialog.AskDraftsTests``,
+        #14330: ``attachments``, upload names of ``thread`` (``ask_attachments.staged``), go in the body as
+        ``attachments``; none leaves the body unchanged. A console without them answers 400, a failure.
+        Test: ``test_ask_attachments.LiveTurnTests``, ``test_thread_key.py``, ``test_write_tools.AskOwnerTests``, ``test_draft_dialog.AskDraftsTests``,
         ``test_live_steps.BackendStepTests``.
         """
         path = f"/api/console/assistants/{check_instance(instance)}/ask"
@@ -299,6 +302,8 @@ class ConsoleBackend:
             if kind != ASK_KIND_DIGEST:
                 raise BackendError(f"bad ask kind {kind!r}: only {ASK_KIND_DIGEST!r}")
             payload["kind"] = kind
+        if attachments:
+            payload["attachments"] = attachments
         body = self._call("POST", path, payload, ASK_TIMEOUT, key, on_activity)
         answer = body.get("answer")
         files = body.get("files", [])
@@ -313,10 +318,11 @@ class ConsoleBackend:
             drafts = None
         return Answer(answer, files, owner if isinstance(owner, bool) else None, drafts)  # #13193, #13525
 
-    def turns(self, limit: int = 50, instance: str = INSTANCE) -> list[dict[str, str]]:
+    def turns(self, limit: int = 50, instance: str = INSTANCE) -> list[dict[str, Any]]:
         """The newest turns of ``instance``, oldest first, as ``{at, question, answer}``.
 
         #13112: a turn's ``origin`` and ``plan`` are kept when they are strings (a scheduled run).
+        #12800: so is a routine check's ``check``, ``{title, failed}``.
         """
         path = f"/api/console/assistants/{check_instance(instance)}/turns?limit={int(limit)}"
         body = self._call("GET", path, None, TURNS_TIMEOUT)
@@ -327,7 +333,10 @@ class ConsoleBackend:
         for t in turns:
             if not isinstance(t, dict) or not all(isinstance(t.get(k), str) for k in ("at", "question", "answer")):
                 raise BackendError("console turns: a turn is not {at, question, answer}")
-            kept = {k: t[k] for k in ("origin", "plan") if isinstance(t.get(k), str)}
+            kept: dict[str, Any] = {k: t[k] for k in ("origin", "plan") if isinstance(t.get(k), str)}
+            check = t.get("check")
+            if isinstance(check, dict) and isinstance(check.get("title"), str) and isinstance(check.get("failed"), bool):
+                kept["check"] = {"title": check["title"], "failed": check["failed"]}
             out.append({"at": t["at"], "question": t["question"], "answer": t["answer"], **kept})
         return out
 

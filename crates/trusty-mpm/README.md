@@ -62,8 +62,11 @@ cargo install --git https://github.com/bobmatnyc/trusty-tools --tag trusty-mpm-v
 
 ### With Homebrew (recommended)
 
+Homebrew refuses to load a formula from a third-party tap until you trust it.
+
 ```bash
 brew tap bobmatnyc/trusty
+brew trust --formula bobmatnyc/trusty/trusty-mpm
 brew install trusty-mpm
 ```
 

@@ -141,3 +141,54 @@ pub fn always(result: Value) -> impl Fn(&str, Value) -> MockFuture + Send + Sync
         Box::pin(async move { Ok(result) })
     }
 }
+
+/// `reply`, a `memory_list` answer to `params`, cut as the daemon cuts it.
+///
+/// Why: #14051 — a mock that answered every row hid a truncated lookup.
+/// What: mirrors `apply` in crates/trusty-memory/src/tools/byte_cap.rs, which
+/// is private there: over 48 KiB of JSON (or `params.max_bytes`) only the
+/// longest prefix of whole `drawers` that fits is kept, at least one, and the
+/// reply says so with `truncated`, `returned`, `withheld` and a notice.
+/// `full: true` lifts the ceiling. A reply with no `drawers`, or one that
+/// already carries `truncated`, is unchanged.
+/// Test: `crate::tools::assistant_memory::daemon::prompts_room_tests::the_mock_cuts_a_reply_at_the_daemons_ceiling`.
+pub fn byte_capped(params: &Value, mut reply: Value) -> Value {
+    let Some(rows) = reply["drawers"].as_array().cloned() else {
+        return reply;
+    };
+    if reply.get("truncated").is_some() {
+        return reply;
+    }
+    reply["truncated"] = Value::Bool(false);
+    let ceiling = params["max_bytes"].as_u64().unwrap_or(48 * 1024) as usize;
+    let full = params["full"] == Value::Bool(true);
+    if full || rows.is_empty() || reply.to_string().len() <= ceiling {
+        return reply;
+    }
+    reply["truncated"] = Value::Bool(true);
+    reply["drawers"] = Value::Null;
+    let total = rows.len();
+    let cut = |keep: usize| {
+        let mut out = reply.clone();
+        let withheld = total - keep;
+        out["drawers"] = Value::Array(rows[..keep].to_vec());
+        out["returned"] = Value::from(keep);
+        out["withheld"] = Value::from(withheld);
+        out["truncation_notice"] = Value::from(format!(
+            "{withheld} of {total} drawers were withheld to keep this response under {ceiling} \
+             bytes; a smaller `limit`, a `room`/`wing`/`tag` filter, or `full: true` retrieves \
+             the rest."
+        ));
+        out
+    };
+    let (mut lo, mut hi) = (1, total);
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if cut(mid).to_string().len() <= ceiling {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    cut(lo)
+}

@@ -477,6 +477,7 @@ trusty-console crates/trusty-assistants/src/cli.rs
 trusty-console crates/trusty-assistants/src/handoff/ledger.rs
 trusty-console crates/trusty-assistants/src/handoff/mod.rs
 trusty-console crates/trusty-assistants/src/lifecycle/mod.rs
+trusty-console crates/trusty-assistants/src/plan/check.rs
 trusty-console crates/trusty-assistants/src/plan/cli.rs
 trusty-console crates/trusty-assistants/src/plan/mod.rs
 trusty-console crates/trusty-assistants/src/plan/rule.rs
@@ -489,6 +490,7 @@ trusty-console crates/trusty-secrets/src
 trusty-crate-contracts crates/trusty-analyze/tests/support/fake_search.rs
 trusty-installer crates/trusty-architect/Cargo.toml
 trusty-installer crates/trusty-summarizer/Cargo.toml
+trusty-markdown crates/trusty-summarizer/tests/fixtures/stand_in_worker.sh
 trusty-mcp crates/trusty-analyze/src/service/rpc.rs
 trusty-mcp crates/trusty-memory/src/transport/uds.rs
 trusty-mcp crates/trusty-search/src/service/rpc/streams.rs

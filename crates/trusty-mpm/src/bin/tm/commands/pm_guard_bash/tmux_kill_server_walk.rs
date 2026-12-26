@@ -37,6 +37,7 @@ use super::super::super::architect_pane_parse::{quote_escaped_semicolons, tmux_h
 use super::super::super::command_substitutions;
 use super::super::super::floor_d4::{Segment, grammar_prefix, program_positions, segments};
 use super::super::super::heredoc::{HeredocBodies, blank_spans};
+use super::super::super::plain_reading;
 use super::super::super::shell_lex::{QuoteScan, WrappedCommand, wrapped_command};
 use super::readers::{reader_is_safe, sed_prints_only};
 use super::{ServerEnv, judge_hit, names_whole_server_kill, socket};
@@ -144,6 +145,8 @@ impl<'a> Walk<'a> {
             // #10665 (ruling Dac): a fleet kill in `sh -c '…'` or `eval` text
             // is still a tmux command the guard reads.
             if let Some(inner) = shell_text(&argv, &positions) {
+                // #14108: in the form of the reading in force.
+                let inner = plain_reading::spelled("", inner);
                 self.judge(&inner, depth + 1)?;
                 continue;
             }

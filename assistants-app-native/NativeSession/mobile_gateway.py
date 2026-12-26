@@ -33,6 +33,8 @@ from gateway import (
 )
 import access_log
 import marin_speech
+import okg_reads
+import okg_switch
 import phone_reads
 # #13125: session rules live in mobile_sessions.py, shared with the prototype gateway.
 from mobile_sessions import NONCE, Sessions
@@ -313,6 +315,9 @@ class MobileGateway(access_log.AccessLogged, Gateway):
         # #14339: the phone's read-only settings; Gateway.forward keeps its own for the Mac.
         if phone_reads.matches(self.command, self.path):
             return phone_reads.serve(self)
+        # #14392: the phone's reads of a knowledge tree.
+        if okg_reads.matches(self.command, self.path):
+            return okg_reads.serve(self)
         if self.command == "POST" and self.path == "/api/speech/prepare":
             if self.headers.get("Transfer-Encoding") or self.headers.get("Content-Length", "0") != "0":
                 return self.send_error(400)
@@ -472,9 +477,10 @@ def main():
     for cmd in ("approve", "revoke"):
         commands.add_parser(cmd).add_argument("id")
     commands.add_parser("log").add_argument("--since", default="24h", help="90s, 15m, 24h or 7d")
-    capability = commands.add_parser("workspace")
-    capability.add_argument("id")
-    capability.add_argument("mode", choices=["on", "off"])
+    for name in ("workspace", "okg"):  # #14392: okg opens the knowledge trees to one device
+        capability = commands.add_parser(name)
+        capability.add_argument("id")
+        capability.add_argument("mode", choices=["on", "off"])
     args = cli.parse_args()
     if args.cmd == "log":
         try:
@@ -493,12 +499,15 @@ def main():
     elif args.cmd == "pending":
         result = store.pending()
     elif args.cmd == "devices":
-        result = store.devices()
+        result = okg_switch.mark(store, store.devices())
     elif args.cmd == "status":
-        result = {"devices": store.devices(), "pending": store.pending()}
+        result = {"devices": okg_switch.mark(store, store.devices()), "pending": store.pending()}
     elif args.cmd == "workspace":
         store.set_workspace(args.id, args.mode == "on")
         result = {"id": args.id, "workspace": args.mode == "on"}
+    elif args.cmd == "okg":
+        okg_switch.turn(store, args.id, args.mode == "on")
+        result = {"id": args.id, "okg": args.mode == "on"}
     elif args.cmd == "revoke":
         if not store.revoke(args.id):
             cli.exit(1, "Device is not enrolled.\n")

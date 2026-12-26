@@ -51,6 +51,13 @@ TEXTS = [
     # #14325: known, unknown, offset, abbreviated, blank, null, non-text and over-long zones.
     *(fence({"instruction": INSTR, "rule": {"kind": "daily", "at": "08:00"}, "tz": tz})
       for tz in ("UTC", " Europe/London ", "Mars/Base", "+05:00", "Etc/GMT+5", "EST", "utc", "", None, 5, "Z" * 80)),
+    # #12800: a check: valid, default label, unknown key, null, no account, blank label, no label.
+    *(fence({"instruction": INSTR, "rule": {"kind": "every", "secs": 900}, "check": check})
+      for check in ({"source": "email", "account": " work ", "selection": ["News", "INBOX"]},
+                    {"source": "email", "account": "work"}, {"source": "email", "account": "work", "tools": ["x"]}, None,
+                    {"source": "email"}, {"source": "email", "account": "work", "selection": [" "]},
+                    {"source": "email", "account": "work", "selection": []})),
+    fence({"instruction": INSTR, "rule": {"kind": "every", "secs": 900}}),
     fence({"instruction": "Check mail every weekday", "rule": {"kind": "daily", "at": "08:00"}}),
     fence('{"instruction": '),
     fence({"instruction": INSTR, "rule": {"kind": "hourly"}}) + "\n" + fence({"instruction": INSTR, "rule": {"kind": "hourly"}}),
@@ -74,7 +81,9 @@ DAILY = {"kind": "daily", "at": "08:00"}
 PLANS = [{"id": "p1", "state": "active", "instruction": INSTR, "rule": {"kind": "weekly", "weekday": "fri", "at": "17:00"}, "tz": "UTC"},
          {"id": "p2", "state": "paused", "instruction": INSTR, "rule": DAILY, "tz": "UTC"},
          {"id": "p3", "state": "deleted", "instruction": INSTR, "rule": {"kind": "monthly", "day": 31, "at": "09:00"}, "tz": "UTC"},
-         {"id": "p4", "state": "complete", "instruction": INSTR, "rule": {"kind": "every", "secs": 5400}, "tz": "UTC"}]
+         {"id": "p4", "state": "complete", "instruction": INSTR, "rule": {"kind": "every", "secs": 5400}, "tz": "UTC"},
+         {"id": "p5", "state": "active", "instruction": INSTR, "rule": {"kind": "every", "secs": 900}, "tz": "UTC",
+          "check": {"source": "email", "account": "work", "selection": ["INBOX", "News"]}}]
 # What each surface says for a held plan (#13112): one per state, a run time in its zone, a bad zone, no slot.
 FOUND = [{"id": "a", "state": "active"}, {"id": "b", "state": "paused"},
          {"id": "c", "state": "complete", "tz": "America/New_York", "last_slot": "2027-01-05T14:00:00Z"},
@@ -91,7 +100,7 @@ const pick = (re) => { const m = code.match(re); if (!m) throw new Error("not fo
 // The page's schedule section and the two helpers it reads, evaluated alone.
 const section = pick(/const SCHED_RULES[\s\S]*?(?=\n  const schedOf)/);
 const helpers = pick(/const FENCE_OPEN = [^\n]*/) + "\n" + pick(/const ownValue = [^\n]*/);
-const inline = new Function(helpers + "\n" + section + "\nreturn { parseSchedule, describeRule, mentionsMessages, findScheduled, findElsewhere, scheduledStatus, stripSchedule };")();
+const inline = new Function(helpers + "\n" + section + "\nreturn { parseSchedule, describeCheck, CHECK_ONLY: SCHED_CHECK_ONLY, describeRule, mentionsMessages, findScheduled, findElsewhere, scheduledStatus, stripSchedule };")();
 (async () => {
   const shared = await import(pathToFileURL(mod).href);
   const side = (lib) => ({
@@ -102,6 +111,8 @@ const inline = new Function(helpers + "\n" + section + "\nreturn { parseSchedule
   const out = { inline: side(inline), shared: side(shared) };
   const describe = (lib) => out.shared.parse.filter((s) => s && s.ok).map((s) => lib.describeRule(s.plan.rule));
   out.inline.describe = describe(inline); out.shared.describe = describe(shared);
+  const check = (lib) => [lib.CHECK_ONLY, ...out.shared.parse.filter((s) => s && s.ok && s.plan.check).map((s) => lib.describeCheck(s.plan.check))]; // #12800
+  out.inline.check = check(inline); out.shared.check = check(shared);
   const hit = (lib, find, zone) => out.shared.parse.filter((s) => s && s.ok).map((s) => (lib[find](JSON.parse(plans), s.plan, s.plan.tz || zone) || {}).id || null);
   const match = (lib) => hit(lib, "findScheduled", "Etc/UTC"); // #14325: the plans are in UTC, under its other name
   for (const [side, lib] of [["inline", inline], ["shared", shared]]) {
@@ -174,6 +185,21 @@ class ParserParityTests(unittest.TestCase):
             self.assertEqual(self.got[side]["where"][-1], "Already scheduled in UTC (plan h)", side)
         for key in ("elsewhere", "where"):
             self.assertEqual(self.got["inline"][key], self.got["shared"][key], key)
+
+    # See #12800: a check is read whole or not at all, and only a plan with the same check holds it.
+    def test_a_check_is_kept_whole_or_refused_on_both_sides(self) -> None:
+        at = next(i for i, t in enumerate(TEXTS) if '"check"' in t)
+        for side in ("inline", "shared"):
+            got = self.got[side]["parse"][at:at + 8]
+            self.assertEqual([s["ok"] for s in got], [True, True, False, False, False, False, False, True], side)
+            self.assertEqual(got[0]["plan"]["check"], {"source": "email", "account": "work", "selection": ["News", "INBOX"]})
+            self.assertEqual(got[1]["plan"]["check"]["selection"], ["INBOX"])
+            plans = [s["plan"] for s in self.got[side]["parse"] if s and s["ok"]]
+            held = [m for p, m in zip(plans, self.got[side]["match"]) if p["rule"] == {"kind": "every", "secs": 900}]
+            self.assertEqual(held, ["p5", None, None], side)
+            self.assertEqual(self.got[side]["check"][1:], ["Looks for new email in account work, labels News, INBOX",
+                                                          "Looks for new email in account work, label INBOX"], side)
+        self.assertEqual(self.got["inline"]["check"], self.got["shared"]["check"])
 
     def test_an_array_time_is_not_understood_on_either_side(self) -> None:
         for side in ("inline", "shared"):

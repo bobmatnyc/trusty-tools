@@ -162,21 +162,9 @@ details[open] > summary > .chev::before { content: "▾"; }
 .item.faded b { font-weight: 400; }
 .item.urgent > summary { box-shadow: inset 3px 0 0 var(--sess-owner); }
 .item.sess.inactive > summary { box-shadow: inset 3px 0 0 var(--sess-blocked); }
-/* Goal reordering: a compact grip (move up, drag handle, move down) at the right of each goal row */
 .goal-row { display: flex; gap: 4px; align-items: flex-start; min-width: 0; }
 .goal-row > details { flex: 1 1 auto; min-width: 0; }
-.grip { display: flex; flex-direction: row; align-items: center; gap: 2px; flex: none; padding-top: 4px; }
-.mv { font: inherit; font-size: var(--fs-xs); line-height: 1; width: 28px; height: 28px; padding: 0; border: 1px solid var(--line); background: var(--surface-1); color: var(--ink-2); border-radius: var(--r-sm); cursor: pointer; }
-.mv:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
-.mv:disabled { opacity: 0.35; cursor: default; }
-.handle { width: 28px; height: 28px; display: grid; place-items: center; font-size: var(--fs-lg); color: var(--ink-2); border-radius: var(--r-sm); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-.handle:hover { background: var(--accent-soft); color: var(--accent); }
-.handle.off { opacity: 0.35; cursor: default; }
-.goal-row.dragging { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
-.goal-row.dragging .handle { cursor: grabbing; color: var(--accent); }
-body.is-dragging { user-select: none; -webkit-user-select: none; cursor: grabbing; }
-.reorder-note { margin: 0 0 4px; }
-.reorder-err { margin-bottom: 4px; }
+.goal-err { margin-bottom: 4px; }
 .item.prio > summary { padding: 5px 4px; min-height: 30px; }
 .item.prio .title { font-size: var(--fs-sm); }
 .sub.prios > summary { padding-left: 0; }
@@ -220,7 +208,7 @@ body.is-dragging { user-select: none; -webkit-user-select: none; cursor: grabbin
 .rm-confirm { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: var(--fs-sm); }
 .gactions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
 .gactions .gact { display: contents; }
-.gactions .gact .cancel-form, .gactions .gact .note { flex: 1 1 100%; }
+.gactions .gact .note { flex: 1 1 100%; }
 .gactions .rm, .gactions .read-btn { min-height: 30px; }
 .tune { display: inline-flex; align-items: center; gap: 0; }
 .tune-lbl { font-size: var(--fs-xs); color: var(--ink-2); margin-right: 6px; }
@@ -238,8 +226,6 @@ body.is-dragging { user-select: none; -webkit-user-select: none; cursor: grabbin
 .amenu-item:disabled { opacity: 0.55; cursor: default; }
 .item.rm-pending .title { text-decoration: line-through; }
 .chip.rmp { color: var(--st-slow-ink); border-color: var(--st-slow-ink); background: color-mix(in srgb, var(--st-slow) var(--st-soft), var(--surface-1)); }
-.drop-ph { height: 3px; margin: 2px 0 2px 14px; background: var(--accent); border-radius: var(--r-sm); }
-.sub.drop-target { outline: 2px dashed var(--accent); outline-offset: -2px; background: var(--accent-soft); }
 /* Steps checklist */
 .tsteps { margin: 0; padding-left: 1.5rem; display: grid; gap: 3px; font-size: var(--fs-sm); }
 .tstep.done { color: var(--ink-2); text-decoration: line-through; }
@@ -486,7 +472,7 @@ button, summary, .opt { touch-action: manipulation; }
 .step-hit input[type=checkbox] { margin: 0; }
 /* Touch targets: 44 px minimum on phones and on any coarse pointer */
 @media (max-width: 600px), (pointer: coarse) {
-  .btn, .rm, .opt, .cp, .jump, .mv, .handle, .step-hit, .tap { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
+  .btn, .rm, .opt, .cp, .jump, .step-hit, .tap { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
   .opt { display: grid; justify-content: stretch; align-items: start; }
   .item > summary, .sub > summary, .sec > summary { min-height: 44px; }
   .item.prio > summary { min-height: 44px; }
@@ -514,7 +500,6 @@ button, summary, .opt { touch-action: manipulation; }
   .row input, .other input, .cancel-form input, .fb-form input, .fb-form select, .step-note-form input { flex: 1 1 100%; }
   .goal-row { flex-wrap: wrap; }
   .goal-row > details { flex: 1 1 100%; }
-  .grip { flex: 1 1 100%; justify-content: flex-end; padding-top: 0; }
   .cbar { margin-left: 0; padding-right: 0; }
   .cbar input[type=search] { flex: 1 1 100%; }
   .sub > .rows, .sub > .note, .sub > .err { margin-left: 0; }
@@ -1246,31 +1231,30 @@ html.lib-strip.rd-open body { padding-right: 0; }
   <details class="sec" id="sec-goals" data-cat="goals">
     <summary><span class="chev" aria-hidden="true"></span><h2>Goals</h2><span class="count" id="n-goals">·</span><span class="sec-sum" id="goals-sum">Loading…</span></summary>
     <div class="sec-body">
+      <p class="note" id="goals-chat">Goals change in the session chat: ask there to rank, park or complete a goal.</p>
       <p class="note" id="goals-ledger" role="status" data-arch-only hidden></p>
       <p class="note bad" id="goals-check" role="status" data-arch-only hidden></p>
       <details class="sub" id="sub-gd" data-sub="directed">
         <summary><span class="chev" aria-hidden="true"></span><h3>Directed</h3><span class="n" id="n-gd">·</span></summary>
         <p class="note pool-note" data-arch-only id="pool-gd"></p>
-        <p class="note reorder-note" id="note-gd" hidden></p>
-        <div class="err reorder-err" id="err-gd" role="status"></div>
+        <div class="err goal-err" id="err-gd" role="status"></div>
         <div class="rows" id="list-gd"><p class="empty">Loading…</p></div>
       </details>
       <details class="sub" id="sub-gf" data-sub="factory">
         <summary><span class="chev" aria-hidden="true"></span><h3>Factory</h3><span class="n" id="n-gf">·</span></summary>
         <p class="note" id="note-gf">Factory goals link a project's factory sessions to its work board. Work enters from the board on the Architect's intake.</p>
-        <div class="err reorder-err" id="err-gf" role="status"></div>
+        <div class="err goal-err" id="err-gf" role="status"></div>
         <div class="rows" id="list-gf"><p class="empty">Loading…</p></div>
       </details>
       <details class="sub" id="sub-gs" data-sub="standing">
         <summary><span class="chev" aria-hidden="true"></span><h3>Standing</h3><span class="n" id="n-gs">·</span></summary>
         <p class="note pool-note" data-arch-only id="pool-gs"></p>
-        <p class="note reorder-note" id="note-gs" hidden></p>
-        <div class="err reorder-err" id="err-gs" role="status"></div>
+        <div class="err goal-err" id="err-gs" role="status"></div>
         <div class="rows" id="list-gs"><p class="empty">Loading…</p></div>
       </details>
       <details class="sub" id="sub-gc" data-sub="completed" hidden>
         <summary><span class="chev" aria-hidden="true"></span><h3>Completed</h3><span class="n" id="n-gc">·</span></summary>
-        <div class="err reorder-err" id="err-gc" role="status"></div>
+        <div class="err goal-err" id="err-gc" role="status"></div>
         <div class="rows" id="list-gc"><p class="empty">Loading…</p></div>
       </details>
       <details class="sub" id="sub-gp" data-sub="parked" hidden>
@@ -2280,13 +2264,12 @@ html.lib-strip.rd-open body { padding-right: 0; }
   const $ = (id) => document.getElementById(id);
   let db = null, readOnly = false;
   let removals = [], userCap = null;
-  const optimisticKind = new Map();   /* goal id -> kind set by this viewer's move, until the store echoes it */
   const progress = new Map();         /* item id -> step_progress doc */
   const optimisticSteps = new Map();  /* item id -> {steps, updated} written by this viewer, until the store echoes it */
   const noteOpen = new Set(), noteDrafts = new Map();
   const confirmRm = new Set();        /* goal ids showing the inline "Confirm / Cancel" step */
   const optimisticRm = new Map();     /* goal id -> removal doc id written by this viewer, until the store echoes it */
-  let accounts = [], items = [], meta = null, settings = null, optimisticState = null, goals = [], sessions = [], fleet = null, wtMap = {}, wtFormer = [], wtEntries = [], wtState = "loading", priorities = [], reorders = [];
+  let accounts = [], items = [], meta = null, settings = null, optimisticState = null, goals = [], sessions = [], fleet = null, wtMap = {}, wtFormer = [], wtEntries = [], wtState = "loading", priorities = [];
   /* BEGIN loadState */
   /* #11588: a list shows no count and no empty text until its collection's first snapshot lands (the owner); a failed first load shows "!" and an error, never 0. */
   const loaded = {}, loadFailed = {};
@@ -2303,9 +2286,6 @@ html.lib-strip.rd-open body { padding-right: 0; }
     return msg;
   }
   /* END loadState */
-  const optimisticRank = new Map();   /* goal id -> rank written by this viewer, until the store echoes it */
-  const localReorderAt = {};          /* kind -> ISO time of this viewer's last reorder */
-  let savingOrder = false, drag = null, renderPending = false;
   let offlineMsg = "";
 
   /* ---------- helpers: every field is optional, every value is rendered as text ---------- */
@@ -5094,7 +5074,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const bias = clampBias(g.effort_bias);
     [["less", "\u2212", "Less effort"], ["more", "+", "More effort"]].forEach((p) => {
       const b = el("button", "rm", p[1]); b.type = "button"; b.setAttribute("aria-label", p[2] + " for goal " + g.id); b.title = p[2];
-      b.disabled = !canReorder() || tuning.has(g.id) || (p[0] === "more" ? bias >= BIAS_MAX : bias <= -BIAS_MAX);
+      b.disabled = !canWriteGoals() || tuning.has(g.id) || (p[0] === "more" ? bias >= BIAS_MAX : bias <= -BIAS_MAX);
       b.addEventListener("click", (ev) => { if (tuneTrusted(ev)) tuneEffort(g, p[0], kind); });
       box.appendChild(b);
     });
@@ -5102,7 +5082,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   }
   async function tuneEffort(g, direction, kind) {
     const err = errFor(kind); err.textContent = "";
-    if (!canReorder() || tuning.has(g.id)) return;
+    if (!canWriteGoals() || tuning.has(g.id)) return;
     tuning.add(g.id); render();
     try {
       let by = ""; try { by = userCap && typeof userCap.name === "string" ? userCap.name : ""; } catch (_) {}
@@ -5120,20 +5100,9 @@ html.lib-strip.rd-open body { padding-right: 0; }
 
   /* ---------- goal park: set a goal aside; sessions link both ways ---------- */
   /* BEGIN goalPark */
-  const GOAL_PARK_CHOICES = PARK_CHOICES.concat([["unparked", "Until I unpark"]]);
   function goalRemoved(g) { return !!g && (g.lifecycle === "removed" || txt(g.status).toLowerCase() === "removed"); }   /* lifecycle after migration; status "removed" on unmigrated docs */
   function goalStatusLine(g) { return g && (g.status_line != null ? g.status_line : g.status); }
   function goalParked(g) { return !!(g && g.parked && typeof g.parked === "object"); }   /* until may be null: parked until the owner unparks */
-  /* The write a goal Park button makes. park_ack null tells the Architect there is a change to acknowledge. */
-  function goalParkPatch(choice, by, now) {
-    const at = now.toISOString();
-    const until = choice === "unparked" ? null : parkUntil(PARK_CHOICES.some((x) => x[0] === choice) ? choice : "tomorrow", now);
-    return { lifecycle: "parked", parked: { until: until, choice: "owner", at: at, by: String(by == null ? "" : by) }, park_ack: null, updated: at };
-  }
-  function goalUnparkPatch(by, now) {
-    const at = now.toISOString();
-    return { lifecycle: "active", parked: null, park_ack: null, unparked_at: at, unparked_by: String(by == null ? "" : by), updated: at };
-  }
   function goalParkText(g) { return !goalParked(g) ? "" : g.parked.until ? "parked until " + parkDate(g.parked.until) : "parked until unparked"; }
   function goalSessionNames(g) { return Array.isArray(g && g.sessions) ? g.sessions.map(txt).filter(Boolean) : []; }
   /* Unparked, live goals whose sessions list names this session (by tmux name or row id). */
@@ -5143,7 +5112,6 @@ html.lib-strip.rd-open body { padding-right: 0; }
   }
   function parkConfirmText(name, deps) { return txt(name) + " serves " + deps.map((g) => g.id + " " + (txt(g.title) || g.id)).join(", ") + ". Park it anyway?"; }
   /* END goalPark */
-  const optimisticGoalPark = new Map();   /* goal id -> parked object (or null) written by this viewer, until the store echoes it */
   /* BEGIN goalLedger */
   /* #14005: the Architect's Intent Ledger decides the Goals section; a dashboard record (collection goals) only adds the rest: sessions, brief, kind.
      goalView: `view` is the GET /api/il reply (null: none could be read), `records` the goal docs. state: ok; none (no Architect ledger);
@@ -5187,36 +5155,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   const ledgerKey = () => { if (SESSION) return null; const n = goalsNow(); return [n.state, n.error, n.shown, n.apart]; };   /* without the reply's ages, which change on every poll */
   const ledgerGoals = () => (SESSION ? [] : goalsNow().shown);
   /* In session mode the store is itself built from the session's ledger, so its docs are shown as they are. */
-  function allGoalsEff() { return (SESSION ? goals.filter((g) => !goalRemoved(g)) : ledgerGoals()).map((g) => withPark(g, optimisticGoalPark)); }
-  async function parkGoal(g, patch, kind) {
-    const err = errFor(kind); err.textContent = "";
-    optimisticGoalPark.set(g.id, patch.parked);
-    render();
-    let ok = false;
-    try {
-      const ref = db.collection("goals").doc(g.id);
-      let opts;
-      try { const snap = await ref.get(); if (snap && snap.version != null) opts = { if_version: snap.version }; } catch (_) {}
-      await ref.update(patch, opts);
-      ok = true;
-    } catch (e) {
-      if (e && e.code === "invalid_argument") readOnly = true;
-      err.textContent = "Could not save the park change: " + (e && e.message ? e.message : "unknown error") + ". Tell the Architect in the terminal.";
-    }
-    if (!ok) { optimisticGoalPark.delete(g.id); render(); }
-    return ok;
-  }
-  function goalParkControl(g, kind) {
-    if (goalParked(g)) {
-      const b = el("button", "rm", "Unpark"); b.type = "button"; b.disabled = !canReorder();
-      b.setAttribute("aria-label", "Unpark goal " + g.id);
-      b.addEventListener("click", () => { b.disabled = true; parkGoal(g, goalUnparkPatch(userName(), new Date()), kind); });
-      return b;
-    }
-    return actionMenu("Park \u25BE", "Park goal " + g.id + " until", GOAL_PARK_CHOICES.map((c) => ({
-      label: c[1], aria: "Park goal " + g.id + ": " + c[1], disabled: !canReorder(),
-      run: () => parkGoal(g, goalParkPatch(c[0], userName(), new Date()), kind) })), "");
-  }
+  function allGoalsEff() { return SESSION ? goals.filter((g) => !goalRemoved(g)) : ledgerGoals(); }
   /* A small button that opens a menu of actions. Closes on Escape, an outside click, or focus leaving it; one menu is open at a time. */
   let openMenu = null;
   function closeMenu(refocus) {
@@ -5253,89 +5192,9 @@ html.lib-strip.rd-open body { padding-right: 0; }
   }
 
   /* BEGIN goalDone */
-  /* Mark a goal complete. A directed or factory goal gets lifecycle "done" with done_at, done_by and an optional note; a standing goal never does. Every open task of the goal closes in the same all-or-nothing batch, each pinned with if_version; decisions and asks under it are listed in the confirm step and left alone. Reopening the goal does not reopen the tasks. */
   function goalIsDone(g) { return !!g && (g.lifecycle === "done" || String(g.status == null ? "" : g.status).toLowerCase() === "done"); }
-  function goalCanComplete(g, kind) { return kind !== "standing" && !goalIsDone(g); }
-  function goalDonePatch(note, by, nowIso) {
-    const p = { lifecycle: "done", parked: null, done_at: nowIso, done_by: String(by == null ? "" : by), done_ack: null, updated: nowIso };
-    const n = String(note == null ? "" : note).trim();
-    if (n) p.done_note = n;
-    return p;
-  }
-  function goalReopenPatch(by, nowIso) { return { lifecycle: "active", done_ack: null, reopened_at: nowIso, reopened_by: String(by == null ? "" : by), updated: nowIso }; }
-  /* The open items that cite the goal, split into tasks (closed with it) and decisions or asks (left alone). */
-  function goalOpenWork(goalId, list, isTask) {
-    const mine = list.filter((i) => i.goal === goalId && i.status === "open");
-    return { tasks: mine.filter(isTask), others: mine.filter((i) => !isTask(i)) };
-  }
-  /* The batch: the goal first, then each task; versions maps a doc id to the version read just before. */
-  function goalDoneOps(g, tasks, versions, note, by, nowIso) {
-    const ops = [{ op: "update", collection: "goals", id: g.id, data: goalDonePatch(note, by, nowIso), if_version: versions[g.id] }];
-    tasks.forEach((t) => ops.push({ op: "update", collection: "items", id: t.id,
-      data: { status: "done", done_at: nowIso, done_by: String(by == null ? "" : by), outcome: "Closed with goal " + g.id, updated: nowIso }, if_version: versions[t.id] }));
-    return ops;
-  }
   /* END goalDone */
-  const goalDoneOpen = new Set();   /* goal ids showing the confirm step */
-  const isTaskItem = (i) => { try { return askKind(i) === "T"; } catch (_) { return false; } };
-  async function completeGoal(g, note, kind) {
-    const err = errFor(kind); err.textContent = "";
-    const work = goalOpenWork(g.id, items, isTaskItem);
-    try {
-      if (!db || typeof db.batch !== "function") throw new Error("this view cannot close a goal and its tasks together");
-      const versions = {};
-      const refs = [["goals", g.id]].concat(work.tasks.map((t) => ["items", t.id]));
-      for (const r of refs) { try { const snap = await db.collection(r[0]).doc(r[1]).get(); if (snap && snap.version != null) versions[r[1]] = snap.version; } catch (_) {} }
-      await db.batch(goalDoneOps(g, work.tasks, versions, note, userName(), new Date().toISOString()));
-      goalDoneOpen.delete(g.id);
-    } catch (e) {
-      if (e && e.code === "invalid_argument") readOnly = true;
-      err.textContent = "Could not mark " + g.id + " complete: " + (e && e.message ? e.message : "unknown error") + ". Nothing was changed.";
-    }
-    render();
-  }
-  async function reopenGoal(g, kind) {
-    const err = errFor(kind); err.textContent = "";
-    try {
-      const ref = db.collection("goals").doc(g.id);
-      let opts;
-      try { const snap = await ref.get(); if (snap && snap.version != null) opts = { if_version: snap.version }; } catch (_) {}
-      await ref.update(goalReopenPatch(userName(), new Date().toISOString()), opts);
-    } catch (e) { err.textContent = "Could not reopen " + g.id + ": " + (e && e.message ? e.message : "unknown error") + "."; }
-    render();
-  }
-  function goalDoneControl(g, kind) {
-    const row = el("div", "gact gdone-row");
-    if (goalIsDone(g)) {
-      row.appendChild(el("span", "note", "Completed " + utc(g.done_at) + (g.done_by ? " by " + txt(g.done_by) : "") + (g.done_note ? " — " + txt(g.done_note) : "") + ". Its tasks were closed with it."));
-      const b = el("button", "rm", "Reopen"); b.type = "button"; b.disabled = !canReorder(); b.setAttribute("aria-label", "Reopen goal " + g.id + " (its tasks stay done)");
-      b.addEventListener("click", () => { b.disabled = true; reopenGoal(g, kind); });
-      row.appendChild(b);
-      return row;
-    }
-    if (!goalCanComplete(g, kind) || !canReorder()) return null;
-    if (!goalDoneOpen.has(g.id)) {
-      const b = el("button", "rm", "Complete"); b.type = "button"; b.setAttribute("aria-label", "Mark goal " + g.id + " complete");
-      b.addEventListener("click", () => { claimForm("gdone", g.id); goalDoneOpen.add(g.id); render(); });
-      row.appendChild(b);
-      return row;
-    }
-    const work = goalOpenWork(g.id, items, isTaskItem), ids = (l) => l.map((i) => i.id).join(", ");
-    const f = el("form", "cancel-form");
-    f.appendChild(el("p", "line", "Mark " + g.id + " complete? This also closes " + work.tasks.length + " open task" + (work.tasks.length === 1 ? "" : "s") + (work.tasks.length ? " (" + ids(work.tasks) + ")" : "") + "."));
-    if (work.others.length) f.appendChild(el("p", "line", "Still open and left alone: " + ids(work.others) + "."));
-    const inp = el("input"); inp.type = "text"; inp.id = "gdone-note-" + g.id; inp.placeholder = "Note (optional)"; inp.setAttribute("aria-label", "Note for completing " + g.id);
-    const kept = recall(formStash, "gdone", g.id); if (kept) inp.value = kept;
-    const yes = el("button", "btn", "Confirm complete"); yes.type = "submit";
-    const no = el("button", "btn ghost", "Back"); no.type = "button";
-    no.addEventListener("click", () => { goalDoneOpen.delete(g.id); render(); });
-    f.append(inp, yes, no);
-    f.addEventListener("submit", (ev) => { ev.preventDefault(); yes.disabled = true; no.disabled = true; completeGoal(g, inp.value, kind); });
-    row.appendChild(f);
-    return row;
-  }
-
-  function renderGoal(g, i, n, kind) {
+  function renderGoal(g, kind) {
     const d = el("details", "item goal");
     d.dataset.pid = g.id;
     const rmDoc = pendingRemoval(g.id);
@@ -5401,20 +5260,17 @@ html.lib-strip.rd-open body { padding-right: 0; }
       bindOpen(sub, "goal-prios:" + g.id, true);
       body.appendChild(sub);
     }
-    /* One wrapping action bar: effort, complete, briefing, park, overflow (move, remove). */
+    /* One wrapping action bar: effort, briefing, overflow (remove). Rank, park and done change in the session chat (#14005). */
     const bar = el("div", "gactions");
     if (!SESSION && !parkedG && !doneG && kind !== "factory") bar.appendChild(tuneControl(g, kind));
-    const dc = !rmDoc ? goalDoneControl(g, kind) : null;
-    if (dc) bar.appendChild(dc);
+    if (doneG && !rmDoc) addText(bar.appendChild(el("div", "gact")).appendChild(el("span", "note")), "Completed " + utc(g.done_at) + (g.done_by ? " by " + txt(g.done_by) : "") + (g.done_note ? " — " + txt(g.done_note) : "") + ". Its tasks were closed with it.");
     if (!rmDoc && !doneG) briefControl(bar, g, bar, kind);
-    if (canReorder() && !rmDoc && !doneG) bar.appendChild(goalParkControl(g, kind));
     if (!doneG) bar.appendChild(overflowControl(g, kind, rmDoc));
     if (bar.childNodes.length) body.appendChild(bar);
     d.appendChild(body);
     const row = el("div", "goal-row" + (setAside(g) ? " gparked" : ""));
     row.dataset.id = g.id;
     row.appendChild(d);
-    if (canReorder() && n > 1) row.appendChild(gripFor(g, i, n, kind, row));
     return row;
   }
 
@@ -5436,11 +5292,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     d.append(sum, body);
     return d;
   }
-  /* The rows of one list by rank; the move buttons count only the rows that have them. */
-  function goalRows(list, kind) {
-    const linked = list.filter((g) => !g.bare);
-    return list.map((g) => (g.bare ? renderBareGoal(g) : renderGoal(g, linked.indexOf(g), linked.length, kind)));
-  }
+  function goalRows(list, kind) { return list.map((g) => (g.bare ? renderBareGoal(g) : renderGoal(g, kind || kindOf(g)))); }
 
   /* ---------- goal removal (owner): writes a goal_removals request doc; the goal doc itself is never touched ---------- */
   /* The open request for a goal: a stored goal_removals doc with status new, else this viewer's own just-written one. */
@@ -5449,16 +5301,10 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (doc) return doc;
     return optimisticRm.has(goalId) ? { id: optimisticRm.get(goalId), goal: goalId, status: "new" } : null;
   }
-  /* The "\u22EF" menu: move to the other list (not for factory or parked goals) and Remove. While a removal is pending or being confirmed, removeControl's inline state shows instead. */
+  /* The "\u22EF" menu: Remove. While a removal is pending or being confirmed, removeControl's inline state shows instead. */
   function overflowControl(g, kind, rmDoc) {
     if (rmDoc || confirmRm.has(g.id)) return removeControl(g, kind, rmDoc);
-    const items = [];
-    if (!goalParked(g) && kind !== "factory") {
-      const to = kind === "standing" ? "directed" : "standing";
-      items.push({ label: "Move to " + to, disabled: !canReorder() || savingOrder,
-        run: () => commitMove(g.id, kind, to, goalsOf(to).map((x) => x.id).concat(g.id)) });
-    }
-    items.push({ label: "Remove\u2026", aria: "Remove goal " + g.id, danger: true, disabled: !canReorder(), run: () => { confirmRm.add(g.id); render(); } });
+    const items = [{ label: "Remove\u2026", aria: "Remove goal " + g.id, danger: true, disabled: !canWriteGoals(), run: () => { confirmRm.add(g.id); render(); } }];
     return actionMenu("\u22EF", "More actions for goal " + g.id, items, "more");
   }
   function removeControl(g, kind, rmDoc) {
@@ -5466,7 +5312,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const err = () => errFor(kind);
     if (rmDoc) {
       box.appendChild(el("span", "note", "Removal requested. The Architect records it on its next pass."));
-      const undo = el("button", "rm", "Undo"); undo.type = "button"; undo.disabled = !canReorder() || !rmDoc.id;
+      const undo = el("button", "rm", "Undo"); undo.type = "button"; undo.disabled = !canWriteGoals() || !rmDoc.id;
       undo.addEventListener("click", () => { undo.disabled = true; cancelRemoval(g, kind, rmDoc); });
       box.appendChild(undo);
     } else if (confirmRm.has(g.id)) {
@@ -5505,212 +5351,28 @@ html.lib-strip.rd-open body { padding-right: 0; }
     render();
   }
 
-  /* ---------- goal reordering (owner): pointer drag for touch and mouse, buttons for keyboard ---------- */
-  function canReorder() { return !!db && !readOnly; }
+  /* ---------- goal lists ---------- */
+  function canWriteGoals() { return !!db && !readOnly; }
   /* BEGIN factory */
   /* Goal kinds directed | standing | factory; anything else counts as directed. */
   function goalKind(k) { return k === "standing" || k === "factory" ? k : "directed"; }
   /* The board link target: http(s) URLs only, else "". */
   function boardHref(board) { const u = board && typeof board.url === "string" ? board.url.trim() : ""; return /^https?:\/\//i.test(u) ? u : ""; }
   /* END factory */
-  function kindOf(g) { return goalKind(optimisticKind.has(g.id) ? optimisticKind.get(g.id) : g.kind); }
+  function kindOf(g) { return goalKind(g.kind); }
   const KIND_SUFFIX = { directed: "gd", factory: "gf", standing: "gs" };
-  function listFor(kind) { return $("list-" + KIND_SUFFIX[kind]); }
   function errFor(kind) { return $("err-" + KIND_SUFFIX[kind]); }
-  function effRank(g) { return optimisticRank.has(g.id) ? optimisticRank.get(g.id) : g.rank; }
-  /* #14005: the ledger's status and rank are the ones shown; a rank or park the page asked for shows once the ledger has it. */
+  /* #14005: the ledger's status and rank are the ones shown. */
   const setAside = (g) => (g.ledger ? g.status === "parked" : goalParked(g));
-  const shownRank = (g) => (g.ledger ? g.rank : effRank(g));
-  function goalsOf(kind) {   /* the goals the controls act on: `bare` ones have no record to write to */
-    return allGoalsEff().filter((g) => !g.bare && kindOf(g) === kind && !setAside(g) && !goalIsDone(g))   /* parked goals leave the reorder lists and the top-goal line */
-      .map((g) => Object.assign({}, g, { rank: shownRank(g) }))
+  function goalsOf(kind) {   /* the open goals with a record; `bare` ones have no kind */
+    return allGoalsEff().filter((g) => !g.bare && kindOf(g) === kind && !setAside(g) && !goalIsDone(g))   /* parked goals leave the open lists and the top-goal line */
       .sort((a, b) => byRank(a, b) || a.id.localeCompare(b.id));
   }
   function parkedGoals() {   /* parked goals keep their rank; soonest wake date first, "until I unpark" last */
     const until = (g) => txt(g.parked && g.parked.until) || "\uffff";
-    return allGoalsEff().filter((g) => setAside(g) && !goalIsDone(g)).map((g) => Object.assign({}, g, { rank: shownRank(g) }))
+    return allGoalsEff().filter((g) => setAside(g) && !goalIsDone(g))
       .sort((a, b) => until(a).localeCompare(until(b)) || byRank(a, b) || a.id.localeCompare(b.id));
   }
-  function rowIds(list) { return Array.from(list.children).filter((r) => r.classList.contains("goal-row")).map((r) => r.dataset.id); }
-
-  function gripFor(g, i, n, kind, row) {
-    const grip = el("div", "grip");
-    const up = el("button", "mv", "▲"); up.type = "button"; up.id = "up-" + g.id;
-    up.setAttribute("aria-label", "Move " + g.id + " up");
-    up.disabled = i === 0;
-    up.addEventListener("click", () => moveBy(kind, g.id, -1));
-    const handle = el("div", "handle" + (savingOrder ? " off" : ""), "⠿");
-    handle.title = "Drag to reorder";
-    handle.setAttribute("aria-hidden", "true");
-    if (pendingRemoval(g.id)) { handle.classList.add("off"); handle.title = "Removal pending"; }
-    else handle.addEventListener("pointerdown", (e) => startDrag(e, kind, row, handle));
-    const down = el("button", "mv", "▼"); down.type = "button"; down.id = "down-" + g.id;
-    down.setAttribute("aria-label", "Move " + g.id + " down");
-    down.disabled = i === n - 1;
-    down.addEventListener("click", () => moveBy(kind, g.id, 1));
-    grip.append(up, handle, down);
-    return grip;
-  }
-
-  function moveBy(kind, id, delta) {
-    if (savingOrder) return;
-    const order = rowIds(listFor(kind));
-    const i = order.indexOf(id), j = i + delta;
-    if (i < 0 || j < 0 || j >= order.length) return;
-    order[i] = order[j]; order[j] = id;
-    commitOrder(kind, order);
-  }
-
-  function startDrag(e, kind, row, handle) {
-    if (savingOrder || drag || !canReorder()) return;
-    if (e.pointerType === "mouse" && e.button !== 0) return;
-    e.preventDefault();
-    try { handle.setPointerCapture(e.pointerId); } catch (_) {}
-    drag = { kind, row, id: row.dataset.id, target: null, ph: null, list: row.parentElement, pointerId: e.pointerId, before: rowIds(row.parentElement).join(",") };
-    row.classList.add("dragging");
-    document.body.classList.add("is-dragging");
-    window.addEventListener("pointermove", onDragMove, { passive: false });
-    window.addEventListener("pointerup", onDragEnd);
-    window.addEventListener("pointercancel", onDragCancel);
-  }
-  function onDragMove(e) {
-    if (!drag || e.pointerId !== drag.pointerId) return;
-    e.preventDefault();
-    const y = e.clientY, list = drag.list, row = drag.row;
-    /* Over the other list's block (header, rows or empty note): show a drop marker there and leave this list alone. */
-    const other = drag.kind === "standing" ? "directed" : "standing";
-    const osub = $(other === "standing" ? "sub-gs" : "sub-gd"), orect = osub.getBoundingClientRect();
-    if (y >= orect.top && y <= orect.bottom) {
-      const tl = listFor(other);
-      if (!drag.ph) drag.ph = el("div", "drop-ph");
-      drag.target = other; osub.classList.add("drop-target");
-      const rows = Array.from(tl.children).filter((r) => r.classList.contains("goal-row"));
-      const at = rows.find((r) => { const b = r.getBoundingClientRect(); return y < b.top + b.height / 2; });
-      tl.insertBefore(drag.ph, at || null);
-      return;
-    }
-    if (drag.target) { drag.target = null; if (drag.ph) drag.ph.remove(); osub.classList.remove("drop-target"); }
-    /* Move the neighbours, never the dragged row itself: removing it from the document would drop the pointer capture. */
-    let prev = row.previousElementSibling;
-    while (prev && prev.classList.contains("goal-row")) {
-      const r = prev.getBoundingClientRect();
-      if (y >= r.top + r.height / 2) break;
-      list.insertBefore(prev, row.nextSibling);
-      prev = row.previousElementSibling;
-    }
-    let next = row.nextElementSibling;
-    while (next && next.classList.contains("goal-row")) {
-      const r = next.getBoundingClientRect();
-      if (y <= r.top + r.height / 2) break;
-      list.insertBefore(next, row);
-      next = row.nextElementSibling;
-    }
-    const edge = 56, vh = window.innerHeight || document.documentElement.clientHeight;
-    if (y < edge) window.scrollBy(0, -14); else if (y > vh - edge) window.scrollBy(0, 14);
-  }
-  function endDrag() {
-    window.removeEventListener("pointermove", onDragMove);
-    window.removeEventListener("pointerup", onDragEnd);
-    window.removeEventListener("pointercancel", onDragCancel);
-    document.body.classList.remove("is-dragging");
-    const d = drag; drag = null;
-    if (d) {
-      d.row.classList.remove("dragging");
-      if (d.target) {
-        d.targetOrder = Array.from(listFor(d.target).children).map((r) => (r === d.ph ? d.id : r.classList.contains("goal-row") ? r.dataset.id : null)).filter(Boolean);
-      }
-      if (d.ph) d.ph.remove();
-      $("sub-gd").classList.remove("drop-target"); $("sub-gs").classList.remove("drop-target");
-    }
-    return d;
-  }
-  function onDragEnd(e) {
-    if (!drag || e.pointerId !== drag.pointerId) return;
-    const d = endDrag();
-    if (d.target) { commitMove(d.id, d.kind, d.target, d.targetOrder); return; }
-    const order = rowIds(d.list);
-    if (order.join(",") !== d.before) commitOrder(d.kind, order);
-    else if (renderPending) render();
-  }
-  function onDragCancel(e) {
-    if (!drag || e.pointerId !== drag.pointerId) return;
-    endDrag();
-    render();
-  }
-
-  async function commitOrder(kind, order) {
-    if (!canReorder() || savingOrder) return;
-    const byId = new Map(goalsOf(kind).map((g) => [g.id, g]));
-    const at = new Date().toISOString();
-    const changes = order.map((id, i) => ({ id, rank: i + 1 })).filter((c) => byId.has(c.id) && byId.get(c.id).rank !== c.rank);
-    const err = errFor(kind); err.textContent = "";
-    if (!changes.length) { render(); return; }
-    changes.forEach((c) => optimisticRank.set(c.id, c.rank));
-    const prevAt = localReorderAt[kind];
-    localReorderAt[kind] = at;
-    savingOrder = true;
-    render();
-    try {
-      for (const c of changes) {
-        await db.collection("goals").doc(c.id).update({ rank: c.rank, rank_set_by: "owner", rank_set_at: at });
-      }
-      await db.collection("goal_reorders").add({ kind, order: order.slice(), at, status: "new" });
-    } catch (e) {
-      changes.forEach((c) => optimisticRank.delete(c.id));
-      if (prevAt) localReorderAt[kind] = prevAt; else delete localReorderAt[kind];
-      err.textContent = "Could not save the new order: " + (e && e.message ? e.message : "unknown error") + ". Tell the Architect the order you want in the terminal.";
-    }
-    savingOrder = false;
-    render();
-  }
-
-  /* Moves a goal between Directed and Standing: sets its kind, re-ranks both lists 1..n, then records one goal_reorders doc with moved {goal, from, to}. */
-  async function commitMove(id, from, to, orderTo) {
-    if (!canReorder() || savingOrder || pendingRemoval(id) || from === to) { render(); return; }
-    const at = new Date().toISOString();
-    const orderFrom = goalsOf(from).map((g) => g.id).filter((x) => x !== id);
-    const byId = new Map(goals.map((g) => [g.id, Object.assign({}, g, { rank: effRank(g) })]));
-    const changes = [];
-    orderTo.forEach((gid, i) => { const g = byId.get(gid); if (g && (gid === id || g.rank !== i + 1)) changes.push({ id: gid, rank: i + 1 }); });
-    orderFrom.forEach((gid, i) => { const g = byId.get(gid); if (g && g.rank !== i + 1) changes.push({ id: gid, rank: i + 1 }); });
-    const errs = [errFor(from), errFor(to)]; errs.forEach((x) => { x.textContent = ""; });
-    const prevRank = new Map(changes.map((c) => [c.id, optimisticRank.has(c.id) ? optimisticRank.get(c.id) : undefined]));
-    const prevAt = { from: localReorderAt[from], to: localReorderAt[to] };
-    changes.forEach((c) => optimisticRank.set(c.id, c.rank));
-    optimisticKind.set(id, to);
-    localReorderAt[from] = at; localReorderAt[to] = at;
-    savingOrder = true;
-    render();
-    try {
-      for (const c of changes) {
-        const patch = { rank: c.rank, rank_set_by: "owner", rank_set_at: at };
-        if (c.id === id) patch.kind = to;
-        await db.collection("goals").doc(c.id).update(patch);
-      }
-      await db.collection("goal_reorders").add({ kind: to, order: orderTo.slice(), at, status: "new", moved: { goal: id, from: from, to: to } });
-    } catch (e) {
-      changes.forEach((c) => { if (prevRank.get(c.id) === undefined) optimisticRank.delete(c.id); else optimisticRank.set(c.id, prevRank.get(c.id)); });
-      optimisticKind.delete(id);
-      if (prevAt.from) localReorderAt[from] = prevAt.from; else delete localReorderAt[from];
-      if (prevAt.to) localReorderAt[to] = prevAt.to; else delete localReorderAt[to];
-      const msg = "Could not move " + id + ": " + (e && e.message ? e.message : "unknown error") + ". Tell the Architect the move you want in the terminal.";
-      errs.forEach((x) => { x.textContent = msg; });
-    }
-    savingOrder = false;
-    render();
-  }
-
-  function reorderNote(kind, noteId) {
-    let latest = localReorderAt[kind] || "";
-    reorders.forEach((r) => { if (r.kind === kind && typeof r.at === "string" && r.at > latest) latest = r.at; });
-    const note = $(noteId);
-    const applied = latest && meta && meta.updated && new Date(txt(meta.updated)) > new Date(latest);
-    if (latest && !applied) {
-      note.textContent = "Reordered by you " + utc(latest) + ". The Architect applies it on its next pass.";
-      note.hidden = false;
-    } else note.hidden = true;
-  }
-
   /* Priorities: the owner's order and focus rulings under a goal (P<hex>) */
   function renderPriority(p) {
     const d = el("details", "item prio");
@@ -5755,24 +5417,22 @@ html.lib-strip.rd-open body { padding-right: 0; }
     $("pool-gd").textContent = poolText("Directed", effort.pools.directed); $("pool-gs").textContent = poolText("Standing", effort.pools.standing);
     const unassigned = !SESSION && effort.unassigned.n > 0 ? " · Unassigned spend " + effAmt(effort.unassigned.n, effort.unassigned.unit) : "";
     fillList($("list-gd"), goalRows(dir, "directed"), "No directed goals recorded yet.");
-    fillList($("list-gs"), std.map((g, i, a) => renderGoal(g, i, a.length, "standing")), "No standing goals recorded yet.");
-    fillList($("list-gf"), fac.map((g) => renderGoal(g, 0, 1, "factory")), "No factory goals recorded yet.");   /* n=1: factory goals have no reorder grip */
+    fillList($("list-gs"), goalRows(std, "standing"), "No standing goals recorded yet.");
+    fillList($("list-gf"), goalRows(fac, "factory"), "No factory goals recorded yet.");
     $("n-gf").textContent = String(fac.length);
     const parkedL = parkedGoals();
-    fillList($("list-gp"), parkedL.map((g) => (g.bare ? renderBareGoal(g) : renderGoal(g, 0, 1, kindOf(g)))), "No parked goals.");
+    fillList($("list-gp"), goalRows(parkedL), "No parked goals.");
     $("n-gp").textContent = String(parkedL.length);
     $("sub-gp").hidden = !parkedL.length;
     const doneL = allGoalsEff().filter(goalIsDone).sort((a, b) => txt(b.done_at).localeCompare(txt(a.done_at)) || a.id.localeCompare(b.id));
-    fillList($("list-gc"), doneL.map((g) => (g.bare ? renderBareGoal(g) : renderGoal(g, 0, 1, kindOf(g)))), "No completed goals.");
+    fillList($("list-gc"), goalRows(doneL), "No completed goals.");
     $("n-gc").textContent = String(doneL.length);
     const apartL = lg ? lg.apart : [];
-    fillList($("list-gn"), apartL.map((g) => renderGoal(g, 0, 1, kindOf(g))), "Every record has a goal in the ledger.");
+    fillList($("list-gn"), goalRows(apartL), "Every record has a goal in the ledger.");
     $("n-gn").textContent = String(apartL.length);
     $("sub-gn").hidden = !apartL.length;
     Object.assign(nl("goals"), { directed: dir, factory: fac, standing: std, parked: parkedL, completed: doneL, apart: apartL });
     $("sub-gc").hidden = !doneL.length;
-    reorderNote("directed", "note-gd");
-    reorderNote("standing", "note-gs");
     $("n-gd").textContent = String(dir.length);
     $("n-gs").textContent = String(std.length);
     $("n-goals").textContent = String(dir.length + fac.length + std.length);   /* open goals: parked and completed are tabs of their own */
@@ -6628,7 +6288,6 @@ html.lib-strip.rd-open body { padding-right: 0; }
   const formStash = new Map();
   const formSlots = [
     { kind: "cancel", keys: () => Array.from(cancelOpen), ids: (k) => ["cancel-note-" + k], take: (k) => { const i = $("cancel-note-" + k); return i ? i.value : ""; }, close: (k) => cancelOpen.delete(k) },
-    { kind: "gdone", keys: () => Array.from(goalDoneOpen), ids: (k) => ["gdone-note-" + k], take: (k) => { const i = $("gdone-note-" + k); return i ? i.value : ""; }, close: (k) => goalDoneOpen.delete(k) },
     { kind: "wd", keys: () => Array.from(wontDoOpen.keys()), ids: (k) => ["wd-note-" + k], take: (k) => wontDoOpen.get(k), close: (k) => wontDoOpen.delete(k) },
     { kind: "fb", keys: () => Array.from(feedbackOpen.keys()), ids: (k) => ["fb-note-" + k], take: (k) => feedbackOpen.get(k), close: (k) => feedbackOpen.delete(k) },
     { kind: "pconf", keys: () => Array.from(parkConfirm.keys()), ids: (k) => ["pconf-park-" + k], close: (k) => parkConfirm.delete(k) },
@@ -6714,8 +6373,6 @@ html.lib-strip.rd-open body { padding-right: 0; }
   /* data: a store snapshot or poll asked for it; a viewer action calls render() and always rebuilds. */
   function render(data) {
     hold.settle();   /* a waiting update lands here once its input is closed or its time is up */
-    if (drag) { renderPending = true; return; }   /* never rebuild the list under a finger */
-    renderPending = false;
     const defer = !!data && listsBusy(document);
     listsDeferred = defer;
     const fields = Array.from(document.querySelectorAll(".wrap input[id], .wrap textarea[id]")), drafts = captureDrafts(fields), typed = typedIds(fields);
@@ -6723,7 +6380,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const caret = active && document.activeElement.selectionStart != null ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
     const sx = window.scrollX, sy = window.scrollY;
     renderHeader();
-    const prog = [...progress], J = (...a) => JSON.stringify([view, bar, readOnly, loaded, loadFailed, meta].concat(a, [...optimisticRank], [...optimisticKind], [...optimisticRm], [...optimisticSteps]));
+    const prog = [...progress], J = (...a) => JSON.stringify([view, bar, readOnly, loaded, loadFailed, meta].concat(a, [...optimisticRm], [...optimisticSteps]));
     const want = (name, key, fn) => { if (!defer) listSkip.build(name, key, !data, fn); };   /* keys are recorded on every build, so a later data refresh compares with what is shown */
     const keepRows = new Map(refRows);   /* a skipped list keeps its rows, so its in-page links still resolve */
     buildRefs();
@@ -6734,7 +6391,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
       want("worktrees", J(wtEntries, wtFormer, wtState, sessions, fleet), renderWorktrees);
       want("accounts", J(accounts, items), renderAccounts);
     }
-    want("goals", J(goals, ledgerKey(), items, sessions, fleet, prog, removals, tunes, reorders, priorities, wtMap, wtEntries, wtState, [...optimisticCmd], [...optimisticTune]), renderGoals);
+    want("goals", J(goals, ledgerKey(), items, sessions, fleet, prog, removals, tunes, priorities, wtMap, wtEntries, wtState, [...optimisticCmd], [...optimisticTune]), renderGoals);
     keepRows.forEach((r, k) => { if (!refRows.has(k) && r.isConnected) refRows.set(k, r); });
     if (window.scrollX !== sx || window.scrollY !== sy) window.scrollTo(sx, sy);   /* a rebuild never moves the page */
     if (window.navView) window.navView.render();
@@ -6745,9 +6402,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     restoreStashed();
     paintHold();
     if (active) {
-      let a = $(active);
-      /* a goal moved to the top or bottom disables the button just used: keep focus on its other move button */
-      if (a && a.disabled && /^(up|down)-/.test(active)) a = $(active.replace(/^(up|down)-/, (m, d) => (d === "up" ? "down-" : "up-")));
+      const a = $(active);
       if (a && !a.disabled && a !== document.activeElement) try { a.focus({ preventScroll: true }); if (caret && a.id === active && a.setSelectionRange) a.setSelectionRange(caret[0], caret[1]); } catch (_) {}
     }
   }
@@ -6782,7 +6437,6 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (SEEN_ENABLED) setTimeout(seenOpen, 4000);   /* a store that never answers must not hold the frame back */
     db.collection("goals").onSnapshot(live(got("goals", (snap) => {
       goals = rows(snap); trackDocs("goals", goals);
-      goals.forEach((g) => { if (optimisticRank.has(g.id) && g.rank === optimisticRank.get(g.id)) optimisticRank.delete(g.id); if (optimisticKind.has(g.id) && g.kind === optimisticKind.get(g.id)) optimisticKind.delete(g.id); });
     })), stopped("goal list", "goals"));
     db.collection("step_progress").onSnapshot(live((snap) => {
       progress.clear();
@@ -6795,7 +6449,6 @@ html.lib-strip.rd-open body { padding-right: 0; }
       optimisticRm.forEach((_, gid) => { if (removals.some((r) => txt(r.goal) === gid && r.status === "new")) optimisticRm.delete(gid); });
     }), () => {});
     if (!SESSION) db.collection("effort_tunes").onSnapshot(live((snap) => { tunes = rows(snap); optimisticTune.forEach((gid) => { if (tunePending(tunes, gid)) optimisticTune.delete(gid); }); }), () => {});
-    db.collection("goal_reorders").orderBy("at", "desc").limit(20).onSnapshot(live((snap) => { reorders = rows(snap); }), () => {});
     if (!SESSION) {
       /* Live tmux truth for the Sessions count and the four statuses; the server asks `tmux ls` (cached 15 s). */
       const pollFleet = () => fetch("/api/fleet", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d) => {

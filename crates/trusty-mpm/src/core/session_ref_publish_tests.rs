@@ -502,7 +502,7 @@ fn publish_ls_remote_fetch_and_push_apply_the_pinned_env() {
     let second = publish_session_ref_as(&pinned, Some(USER)).expect("ls-remote + fetch + push");
     assert_eq!(second.parent.as_deref(), Some(first.commit.as_str()));
     assert_eq!(
-        git_ok(&fx.remote, &["rev-parse", &second.ref_name]),
+        git_ok(&fx.remote, &["--git-dir=.", "rev-parse", &second.ref_name]),
         second.commit
     );
 }

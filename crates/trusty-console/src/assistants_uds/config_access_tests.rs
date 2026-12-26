@@ -23,7 +23,7 @@ use crate::server::{build_router, build_router_with_self_origins};
 use crate::tailnet_peer::{AdmittedBy, OwnMagicDns, guard_loopback};
 
 /// Every configuration read: method, route path, body.
-const CONFIG_READS: [(&str, &str, &str); 9] = [
+const CONFIG_READS: [(&str, &str, &str); 15] = [
     ("GET", "/api/console/assistants/{id}/project", ""),
     ("GET", "/api/console/assistants/{id}/search-indexes", ""),
     ("GET", "/api/console/assistants/{id}/skills", ""),
@@ -37,21 +37,50 @@ const CONFIG_READS: [(&str, &str, &str); 9] = [
         "/api/console/assistants/settings/projects",
         r#"{"id":"prj_1"}"#,
     ),
+    // #14392
+    ("POST", "/api/console/assistants/{id}/okg/types", "{}"),
+    (
+        "POST",
+        "/api/console/assistants/{id}/okg/list",
+        r#"{"type":"person"}"#,
+    ),
+    (
+        "POST",
+        "/api/console/assistants/{id}/okg/suggest",
+        r#"{"query":"ca"}"#,
+    ),
+    (
+        "POST",
+        "/api/console/assistants/{id}/okg/search",
+        r#"{"query":"harbour"}"#,
+    ),
+    (
+        "POST",
+        "/api/console/assistants/{id}/okg/neighbours",
+        r#"{"id":"people/one"}"#,
+    ),
+    (
+        "POST",
+        "/api/console/assistants/{id}/okg/show",
+        r#"{"id":"people/one"}"#,
+    ),
 ];
 
-/// The history reads. Each answer to [`history_case`] holds [`HISTORY_MARK`].
-const HISTORY_READS: [&str; 2] = [
+/// The history reads and the plan list (#12800). Each answer to
+/// [`history_case`] holds [`HISTORY_MARK`].
+const HISTORY_READS: [&str; 3] = [
     "/api/console/assistants/{id}/turns",
     "/api/console/assistants/{id}/handoffs",
+    "/api/console/assistants/{id}/plans",
 ];
 
 /// The assistants paths with their own rules (`ask_route::router`): the ask,
-/// the plans and the instance list.
+/// the plan writes and the instance list.
 const OTHER_ROUTES: [&str; 6] = [
     "/api/console/assistants",
     "/api/console/assistants/{id}/ask",
-    "/api/console/assistants/{id}/plans",
     "/api/console/assistants/{id}/plans/{plan_id}",
+    "/api/console/assistants/{id}/plans/{plan_id}/edit",
     "/api/console/assistants/{id}/plans/{plan_id}/pause",
     "/api/console/assistants/{id}/plans/{plan_id}/resume",
 ];
@@ -71,11 +100,15 @@ const PAGE: (&str, &str) = ("x-ta-console-read", "1");
 fn case() -> Case {
     let case = Case::new();
     // #14068: `state`, `drawers` and `drawer` make it a memory answer too.
+    // #14392: the okg routes check the version and the instance of an answer.
     let answer = json!({
-        "projects": [], "marker": "fixture",
+        "projects": [], "marker": "fixture", "version": 1, "instance": "izzie",
         "state": "empty", "drawers": [], "drawer": {"content": "fixture"},
     });
-    std::fs::write(case.root.join(".fake-ta/one.json"), answer.to_string()).expect("write");
+    // The fake `ta` prints `list.json` for `okg list` and `one.json` otherwise.
+    for file in ["one.json", "list.json"] {
+        std::fs::write(case.root.join(".fake-ta").join(file), answer.to_string()).expect("write");
+    }
     case
 }
 
@@ -317,7 +350,7 @@ async fn the_tailnet_owner_reads_the_configuration() {
 /// The text every served history in [`history_case`] holds.
 const HISTORY_MARK: &str = "history-fixture";
 
-/// A case whose `izzie` has one turn and one handoff.
+/// A case whose `izzie` has one turn, one handoff and one plan.
 fn history_case() -> Case {
     let case = Case::new();
     let stores = case.root.join("izzie/stores");
@@ -329,6 +362,8 @@ fn history_case() -> Case {
         "kind": "intent", "v": 1, "key": "k1", "at": at, "target": "tc", "task": HISTORY_MARK,
     });
     std::fs::write(stores.join("handoffs.jsonl"), format!("{intent}\n")).expect("write");
+    let list = json!({"plans": [{"id": "p1", "title": HISTORY_MARK}]});
+    std::fs::write(case.root.join(".fake-ta/list.json"), list.to_string()).expect("write");
     case
 }
 
@@ -352,6 +387,7 @@ async fn assert_histories_refused(host: &str, headers: &[(&str, &str)]) {
     for (what, got) in answers {
         assert_eq!(got, want, "{what}");
     }
+    assert!(case.verbs().is_empty(), "ta ran: {:?}", case.verbs());
 }
 
 /// Assert each history read with `host` and `headers` is served.

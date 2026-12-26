@@ -33,12 +33,16 @@ import datetime as dt
 import fcntl
 import json
 import os
+import re
 import tomllib
 import zoneinfo
 from pathlib import Path
 from typing import Any, Optional
 
 TURN_LOG = Path("stores") / "ask-turns.jsonl"
+TURN_FILES_LOG = Path("stores") / "ask-turn-files.jsonl"  # Rust attachments_notes (#14330)
+MAX_TURN_FILES_READ = 1024 * 1024
+MAX_FILES_PER_TURN = 5
 DEVICE_ORIGIN = "device-reported"
 MAX_INSTRUCTIONS_BYTES = 256 * 1024
 DEFAULT_MAX_REPLAY_TURNS = 20  # src/ask/config.rs
@@ -150,17 +154,57 @@ def replay_limits(home: Path) -> tuple[int, int]:
             chars if isinstance(chars, int) else DEFAULT_MAX_REPLAY_CHARS)
 
 
+def file_lines(turn: dict[str, Any]) -> str:
+    """Rust ``attachment_lines`` (#14330): one line for each file ``turn`` had, never its content.
+
+    Test: ``test_ask_attachments.DeviceReplayTests``.
+    """
+    lines = []
+    for note in turn.get("files") or []:
+        if not isinstance(note, dict) or not isinstance(note.get("bytes"), int):
+            continue
+        name = re.sub(r"[^A-Za-z0-9._-]", "_", str(note.get("name", ""))[:64])
+        kind = note.get("media_type")
+        kind = kind if kind in ("image/png", "image/jpeg", "image/webp", "text/plain") else "file"
+        lines.append(f"\n[earlier file: {name}, {kind}, {note['bytes']} bytes; content not included]")
+    return "".join(lines)
+
+
 def replay_window(turns: list[dict[str, Any]], max_turns: int, max_chars: int) -> list[dict[str, Any]]:
     """Rust ``replay_window``: the newest turns whose question and answer characters fit both limits."""
     chars = kept = 0
     for turn in reversed(turns):
         if kept == max_turns:
             break
-        chars += len(turn["question"]) + len(turn["answer"])
+        chars += len(turn["question"]) + len(turn["answer"]) + len(file_lines(turn))
         if chars > max_chars:
             break
         kept += 1
     return turns[len(turns) - kept:]
+
+
+def file_notes(home: Path) -> dict[str, list[Any]]:
+    """Rust ``attachments_notes::fill`` (#14330): the file notes of earlier turns, by turn id.
+
+    What: a file that is absent, unreadable, not a regular file or has bad lines costs only those
+    notes; it never fails a turn. Test: ``test_ask_attachments.DeviceReplayTests``.
+    """
+    try:
+        fd = os.open(home / TURN_FILES_LOG, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(fd, "rb") as f:
+            f.seek(max(0, os.fstat(fd).st_size - MAX_TURN_FILES_READ))
+            raw = f.read(MAX_TURN_FILES_READ)
+    except OSError:
+        return {}
+    notes: dict[str, list[Any]] = {}
+    for line in raw.split(b"\n"):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rec, dict) and isinstance(rec.get("turn_id"), str) and isinstance(rec.get("files"), list):
+            notes[rec["turn_id"]] = rec["files"][:MAX_FILES_PER_TURN]
+    return notes
 
 
 def replay(home: Path, thread_key: str) -> list[dict[str, Any]]:
@@ -175,6 +219,7 @@ def replay(home: Path, thread_key: str) -> list[dict[str, Any]]:
     except OSError as e:
         raise PromptError(f"the turn log is unreadable: {type(e).__name__}") from None
     turns = []
+    notes = file_notes(home)
     for line in raw.split(b"\n"):
         if not line.strip():
             continue
@@ -184,6 +229,7 @@ def replay(home: Path, thread_key: str) -> list[dict[str, Any]]:
             continue  # a partial last line: the Rust loader quarantines it on its next ask
         if isinstance(rec, dict) and rec.get("thread_key") == thread_key \
                 and isinstance(rec.get("question"), str) and isinstance(rec.get("answer"), str):
+            rec["files"] = notes.get(rec["turn_id"], []) if isinstance(rec.get("turn_id"), str) else []
             turns.append(rec)
     return replay_window(turns, *replay_limits(home))
 
@@ -192,7 +238,7 @@ def converse_body(system: str, window: list[dict[str, Any]], question: str, max_
     """The exact Converse request bytes: system, replayed turns, the question; never ``toolConfig``."""
     messages: list[dict[str, Any]] = []
     for turn in window:
-        messages.append({"role": "user", "content": [{"text": turn["question"]}]})
+        messages.append({"role": "user", "content": [{"text": turn["question"] + file_lines(turn)}]})
         messages.append({"role": "assistant", "content": [{"text": turn["answer"]}]})
     messages.append({"role": "user", "content": [{"text": question}]})
     body = {"system": [{"text": system}], "messages": messages, "inferenceConfig": {"maxTokens": max_tokens}}
