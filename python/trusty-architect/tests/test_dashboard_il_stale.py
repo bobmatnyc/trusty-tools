@@ -118,3 +118,31 @@ def test_a_read_from_before_the_sleep_changes_nothing_after_a_newer_answer():
 def test_a_running_clock_and_a_hidden_page_start_no_read():
     got, = scenario('(now = 5000, reply = "open", clock(), document.visibilityState = "hidden", listeners.visibilitychange(), seen())')
     assert got["open"] == 0 and not got["old"], got
+
+
+NEWER = [200, json.dumps(dict(BODY, totals=dict(BODY["totals"], sessions=7)))]
+
+
+@needs_node
+@pytest.mark.parametrize("failure", [None, [500, ""]])
+def test_a_clock_set_back_hides_no_later_answer_or_failure(failure):
+    _, answered, failed = scenario("at(70, %s), at(10, %s), at(10.5, %s)" % (json.dumps(GOOD), json.dumps(NEWER), json.dumps(failure)))
+    assert (answered["count"], answered["old"], answered["handed"]) == ("7", False, [True, ""]), answered
+    assert failed["old"] and failed["checkBad"] and failed["handed"][0] is True and "less than 1 min old" in failed["sum"], failed
+
+
+@needs_node
+def test_a_clock_set_back_leaves_the_age_unknown_and_marks_the_data_for_ten_more_minutes():
+    _, back, kept, gone = scenario('(now = 4200000, reply = %s, clock(), seen()), wake(10, "clock"), at(19, null), at(21, null)'
+                                   % json.dumps(GOOD))
+    for got in (back, kept):
+        assert got["old"] and got["checkBad"] and "of unknown age" in got["sum"] and got["handed"][0] is True, got
+    assert gone["handed"][0] is False and gone["sum"].startswith("unavailable"), gone
+
+
+@needs_node
+def test_a_negative_age_counts_as_old():
+    _, failed = scenario("at(70, %s), at(10, null)" % json.dumps(GOOD))
+    *_, crossed = scenario('at(70, "open"), arrive(0, 10, %s)' % json.dumps(GOOD))
+    for got in (failed, crossed):
+        assert got["old"] and got["checkBad"] and "of unknown age" in got["sum"], got

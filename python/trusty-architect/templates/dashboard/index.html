@@ -7444,18 +7444,22 @@ function dailyCheckView(c) {
   }
   /* The Goals section is painted from the same answer. */
   function hand(view, error) { setTimeout(function () { if (window.onLedgers) window.onLedgers(view, error); }, 0); }   // its own task: a paint error there is no bad reply here
-  /* #14005: the last good answer and when it was asked for. It is marked old after a failed read or past FRESH_MS, and dropped past KEEP_MS. */
-  var FRESH_MS = 60 * 1000, KEEP_MS = 10 * 60 * 1000, good = null;
+  /* #14005: the last good answer and when it was asked for. It is marked old after a failed read or past FRESH_MS, and dropped past KEEP_MS.
+     Reads are ordered by a counter. A clock set back makes the age unknown: marked old, dropped KEEP_MS after that was seen. */
+  var FRESH_MS = 60 * 1000, KEEP_MS = 10 * 60 * 1000, good = null, asked = 0, heard = 0;
+  function unsure() { good.lost = true; good.at = Date.now(); }
+  function since() { if (Date.now() < good.at) unsure(); return Date.now() - good.at; }
+  function stale() { return since() > FRESH_MS || good.lost; }
   function old(msg, ms) {
-    var min = Math.floor(ms / 60000), age = min < 1 ? "less than 1 min" : min + " min";
-    var why = "The last good answer is " + age + " old; " + msg, was = dailyCheckView(good.data.daily_check);
+    var min = Math.floor(ms / 60000), age = good.lost ? "of unknown age" : (min < 1 ? "less than 1 min" : min + " min") + " old";
+    var why = "The last good answer is " + age + "; " + msg, was = dailyCheckView(good.data.daily_check);
     document.getElementById("il-sum").textContent = "Old data. " + why; document.getElementById("n-il").textContent = "!";
     check({ bad: true, line: "Old data, not current. " + why + ". Last known " + was.line, items: was.items });
     rows.classList.add("il-old"); hand(good.data, why);
   }
-  function fail(why, sent) {
-    if (good && sent < good.at) return;   // #14005: a newer read has answered
-    var msg = "GET /api/il: " + (why || "no answer"), ms = good ? Date.now() - good.at : 0;
+  function fail(why, read) {
+    if (read < heard) return;   // #14005: a newer read has answered
+    var msg = "GET /api/il: " + (why || "no answer"), ms = good ? since() : 0;
     last = "";
     if (good && ms <= KEEP_MS) { old(msg, ms); return; }
     good = data = null; dirty = false; rows.classList.remove("il-old");
@@ -7464,7 +7468,7 @@ function dailyCheckView(c) {
     check({ bad: true, line: "Daily ledger check: not known, GET /api/il did not answer.", items: [] });
     hand(null, msg);
   }
-  function show(text, sent) {
+  function show(text, sent, read) {
     if (text !== last) {
       var d = JSON.parse(text), t = d.totals;
       var sum = (t.tasks_open + t.tasks_running) + " tasks · " + (t.items_open + t.items_answered) + " items" + (t.errors ? " · " + t.errors + " unreadable" : "");
@@ -7473,21 +7477,21 @@ function dailyCheckView(c) {
       document.getElementById("il-sum").textContent = sum;
       paint(); check(dailyCheckView(data.daily_check)); hand(data, "");
     }
-    good = { at: sent, data: data };
-    if (Date.now() - sent > FRESH_MS) fail("the answer came late");   // #14005: asked before a sleep
+    good = { at: sent, data: data }; heard = read;
+    if (stale()) fail("the answer came late");   // #14005: asked before a sleep or a clock change
   }
   function poll() {
-    if (good && Date.now() - good.at > FRESH_MS) fail("waiting for an answer");   // #14005: say so before the read ends
-    var x = new XMLHttpRequest(), sent = Date.now(); x.open("GET", "/api/il"); x.timeout = 8000;
-    x.onload = function () { if (good && sent < good.at) return; if (x.status === 200) { try { show(x.responseText, sent); } catch (_) { fail("bad reply"); } } else fail(x.status); };
-    x.onerror = x.ontimeout = function () { fail("", sent); };
+    if (good && stale()) fail("waiting for an answer");   // #14005: say so before the read ends
+    var x = new XMLHttpRequest(), sent = Date.now(), read = ++asked; x.open("GET", "/api/il"); x.timeout = 8000;
+    x.onload = function () { if (read < heard) return; if (x.status === 200) { try { show(x.responseText, sent, read); } catch (_) { fail("bad reply"); } } else fail(x.status); };
+    x.onerror = x.ontimeout = function () { fail("", read); };
     x.send();
   }
   sec.open = true;   /* heading row hidden: the header session picker selects; the ledger rows always show */
   poll(); setInterval(poll, 30000);
-  /* #14005: a sleep stops the timers and may fire no event, so a jump of the wall clock starts a read. */
+  /* #14005: a sleep stops the timers and may fire no event, so a jump of the wall clock, either way, starts a read. */
   var ticked = Date.now();
-  setInterval(function () { var now = Date.now(), slept = now - ticked > 10000; ticked = now; if (slept) poll(); }, 1000);
+  setInterval(function () { var now = Date.now(), back = now < ticked, slept = now - ticked > 10000; ticked = now; if (back && good) unsure(); if (back || slept) poll(); }, 1000);
   document.addEventListener("visibilitychange", function () { if (document.visibilityState !== "hidden") poll(); });
   window.addEventListener("pageshow", function (e) { if (e.persisted) poll(); });
 })();
