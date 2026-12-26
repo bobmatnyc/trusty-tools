@@ -13,11 +13,12 @@
 //   `a new reply scrolls into view when the list is at the bottom`.
 import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
-import {cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from "node:fs";
+import {cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync} from "node:fs";
 import {createServer} from "node:http";
 import {homedir, tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
+import {closeBrowser} from "./cleanup.mjs";
 
 const EXTENSION = fileURLToPath(new URL("../../../extension/", import.meta.url));
 
@@ -132,7 +133,9 @@ export async function paintedRead(run, script, arg) {
   return {seen, replies, all:JSON.stringify(replies)};
 }
 
-export async function withChromium(t, fixture, body, {prelude = "", hosts = ["http://127.0.0.1/*"]} = {}) {
+// `limit` is how long the browser and its helpers may take to exit, in ms, before the test fails (#14416).
+export async function withChromium(t, fixture, body,
+  {prelude = "", hosts = ["http://127.0.0.1/*"], limit = 10000} = {}) {
   const binary = chromium();
   assert.ok(binary, "no Chromium: run `python -m playwright install chromium` or set TRUSTY_CHROMIUM");
   const work = mkdtempSync(join(tmpdir(), "trusty-browser-chromium-"));
@@ -152,12 +155,15 @@ export async function withChromium(t, fixture, body, {prelude = "", hosts = ["ht
     // every network request waits on it and the fixture tab never loads. These keep the profile's keys local.
     "--use-mock-keychain", "--password-store=basic", `--disable-extensions-except=${extension}`,
     `--load-extension=${extension}`, ...(process.platform === "linux" ? ["--no-sandbox"] : []), "about:blank"];
-  const proc = spawn(binary, args, {stdio:["ignore", "ignore", "ignore", "pipe", "pipe"]});
+  // #14416: detached makes the browser lead a process group, by which closeBrowser finds its helpers.
+  const proc = spawn(binary, args, {detached:true, stdio:["ignore", "ignore", "ignore", "pipe", "pipe"]});
   // node:test does not stop a timed-out test's body; killing the browser fails every pending CDP command,
   // so the body reaches its finally and the process exits instead of hanging on a command never answered.
-  // #14102: a browser that hangs does not answer SIGTERM either, so SIGKILL follows.
+  // #14102: a browser that hangs does not answer SIGTERM either, so SIGKILL follows. The signal also
+  //   aborts after a test that passed, but then closeBrowser has ended the browser or reported it.
   t.signal.addEventListener("abort", () => setTimeout(() => proc.kill("SIGKILL"), 5000).unref(), {once:true});
   t.signal.addEventListener("abort", () => proc.kill(), {once:true});
+  let failed = false;
   try {
     const send = pipe(proc);
     const sessionId = await attachWorker(send);
@@ -208,11 +214,17 @@ export async function withChromium(t, fixture, body, {prelude = "", hosts = ["ht
       return runIn(await attachWorker(send));
     };
     return await body({run, openPage, restartWorker, url:`http://127.0.0.1:${server.address().port}/`});
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
-    if (proc.pid && proc.exitCode === null && proc.signalCode === null) {
-      await new Promise(done => { proc.once("exit", done); proc.kill(); });
-    }
     server.close();
-    rmSync(work, {recursive:true, force:true});
+    try {
+      await closeBrowser(proc, work, limit);
+    } catch (error) {
+      // #14416: the test's own error, or its timeout, is what the runner reports; the cleanup error is printed.
+      if (!failed && !t.signal.aborted) throw error;
+      console.error(`${t.name}: the cleanup failed too: ${error.message}`);
+    }
   }
 }
