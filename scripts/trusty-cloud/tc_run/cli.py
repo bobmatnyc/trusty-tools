@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from . import ctl, guard, metrics, ops
-from .nodes import EvoNode, LINK_MODELS, NodeError, host_key_opts, make_node, node_host
+from .nodes import EvoNode, LINK_MODELS, NodeError, check_evo_start, make_node
 from .rundir import RunDir, new_run_id, now_iso, pid_alive, runs_root
 
 TC_RUN = Path(__file__).resolve().parent.parent / "tc-run"
@@ -77,8 +77,7 @@ def _parser() -> argparse.ArgumentParser:
                    help="forwarder idle timeout in seconds: the client timeout of a silent call (default 300)")
     s.add_argument("--region", default="us-east-1")
     s.add_argument("--image", default=os.environ.get("TC_IMAGE"), help="coding image (or $TC_IMAGE)")
-    s.add_argument("--test-image", help="builder/test image; required for --node evo, where the test runs "
-                   "only in a container of it (--node local runs the test on this host)")
+    s.add_argument("--test-image", help="builder/test image; required for --node evo, not used by --node local")
     s.add_argument("--cpus", help="container CPU limit, e.g. 2")
     s.add_argument("--memory", help="container memory limit, e.g. 4g")
     s.add_argument("--deadline-min", type=float, default=MAX_DEADLINE_MIN,
@@ -127,12 +126,9 @@ def new_state(args: argparse.Namespace, run_id: str) -> dict[str, Any]:
         raise UsageError(f"--model {args.model} needs --signer-url")
     if args.node == "evo" and not args.image:
         raise UsageError("--node evo needs --image (or $TC_IMAGE), e.g. trusty-cloud-node:<sha12>")
-    if args.node == "evo" and not (args.test_image or "").strip():  # #14140: over plain ssh a stop left the test running
-        raise UsageError("--node evo needs --test-image, e.g. trusty-cloud-test:<short> (see README.md, 'Test image')")
     if args.node == "evo":
         try:
-            host_key_opts()                                     # #14140: no pinned node host key, no run
-            node_host()                                         # #14140: no $TC_NODE_HOST, no run
+            check_evo_start(args.test_image)                    # #14140: no test image, host key or host, no run
         except NodeError as exc:
             raise UsageError(str(exc)) from None
     if args.node == "evo" and args.model in LINK_MODELS:
