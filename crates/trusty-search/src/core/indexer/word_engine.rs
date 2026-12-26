@@ -15,6 +15,7 @@ use anyhow::Result;
 use super::{CodeIndexer, SearchQuery};
 use crate::core::bm25::Bm25Truncation;
 use crate::core::chunker::RawChunk;
+use crate::core::corpus::CorpusStore;
 use crate::core::lexical::{LaneStatus, LexicalLane, WordEngine, WordFilter};
 
 /// How long one query waits for the files to be opened; a rebuild is never
@@ -38,8 +39,26 @@ impl CodeIndexer {
         self.lexical.as_ref().map(|lane| lane.status())
     }
 
+    /// Install `corpus` and let the word index follow it; returns the store it
+    /// replaced.
+    ///
+    /// Why: a store installed without its lane leaves an open index that hears
+    /// of no change, so answers miss new words and match removed ones.
+    /// What: the only place that puts a store into `self.corpus`. `None`
+    /// installs nothing and leaves the lane as the detach left it.
+    /// Test: `a_swap_quarantine_recovery_brings_the_word_index_back`,
+    /// `a_boot_quarantine_recovery_opens_the_word_index`.
+    pub(super) fn install_corpus(
+        &mut self,
+        corpus: Option<Arc<CorpusStore>>,
+    ) -> Option<Arc<CorpusStore>> {
+        let previous = std::mem::replace(&mut self.corpus, corpus);
+        self.attach_lexical();
+        previous
+    }
+
     /// Let the word index follow the corpus that is attached now.
-    pub(super) fn attach_lexical(&self) {
+    fn attach_lexical(&self) {
         if let (Some(lane), Some(corpus)) = (&self.lexical, &self.corpus) {
             lane.attach(corpus);
         }

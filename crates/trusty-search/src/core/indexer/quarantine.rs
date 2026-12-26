@@ -485,7 +485,7 @@ impl CodeIndexer {
         }
         // #10738: bump unless the reopened corpus carries the stored identity.
         crate::service::index_identity::reconcile_on_attach(&self.index_id, &corpus);
-        self.corpus = Some(corpus);
+        self.install_corpus(Some(corpus)); // #14194: the word index follows too.
         match self.load_chunks_from_redb().await {
             Ok(chunks) => {
                 self.corpus_ever_wired = true;
@@ -493,7 +493,7 @@ impl CodeIndexer {
                 Ok(chunks)
             }
             Err(e) => {
-                self.corpus = None;
+                self.take_corpus_store(); // #14194: detaches the word index too.
                 self.corpus_open_failure = Some(CorpusOpenFailure::Unclassified);
                 tracing::error!(
                     index_id = %self.index_id,

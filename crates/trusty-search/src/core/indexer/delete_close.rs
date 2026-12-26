@@ -84,13 +84,12 @@ impl CodeIndexer {
     /// Why: a delete that cannot close the corpus abandons itself with nothing
     /// changed (the #3049 shape), so the index keeps serving.
     /// What: restores `corpus` exactly as it was taken and clears `deleted`.
-    /// Assigns the field directly rather than through `set_corpus_store`, which
+    /// Uses `install_corpus` rather than `set_corpus_store`, which
     /// would also clear a #4122 quarantine the detach never touched.
     /// Test: `a_corpus_still_referenced_elsewhere_abandons_the_delete`.
     pub(crate) fn reattach_after_abandoned_delete(&mut self, corpus: Option<Arc<CorpusStore>>) {
-        self.corpus = corpus;
+        self.install_corpus(corpus); // #14194
         self.deleted = false;
-        self.attach_lexical(); // #14194
     }
 
     /// Whether a delete has started closing this indexer's files. #8664: read

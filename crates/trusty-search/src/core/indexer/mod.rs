@@ -1265,9 +1265,7 @@ impl CodeIndexer {
         // #10738: bump unless the corpus carries the stored identity, so a
         // failed bump is retried at the next attach, across a restart.
         crate::service::index_identity::reconcile_on_attach(&self.index_id, &corpus);
-        self.corpus = Some(corpus);
-        // #14194: the word index follows this store from now on.
-        self.attach_lexical();
+        self.install_corpus(Some(corpus));
         // #7920: from here on, `corpus == None` means detached, not legacy.
         self.corpus_ever_wired = true;
         self.clear_corpus_open_failure();
@@ -1286,9 +1284,7 @@ impl CodeIndexer {
     ) -> Option<Arc<crate::core::corpus::CorpusStore>> {
         // #7920: see `set_corpus_store`.
         self.corpus_ever_wired = true;
-        let previous = self.corpus.replace(corpus);
-        self.attach_lexical(); // #14194
-        previous
+        self.install_corpus(Some(corpus))
     }
 
     /// Take the durable corpus store out of the indexer, leaving `None`
