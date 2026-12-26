@@ -19,8 +19,13 @@
 //! enforces in every mode, with the full guard's own reason ([`name_kill`]).
 //! A panic in that name-kill check allows the call: guards fail permissive
 //! (owner ruling 12-02), as the full guard's floor does. See #12505.
+//! #13814 (owner ruling Dqu): GP-005's shared-temp wildcard check enforces in
+//! every mode too, for every caller the full guard binds with it
+//! ([`wildcard_delete`]); no other GP-005 check does. It fails permissive like
+//! GP-055, and a failure there is recorded.
 //! Test: `shadow_tests.rs`, `enforce_tests.rs`, `replay_tests.rs`,
-//! `tests/tm_hook_pm_guard_shadow_11431.rs`.
+//! `tests/tm_hook_pm_guard_shadow_11431.rs`,
+//! `tests/tm_hook_pm_guard_shared_temp_13814.rs`.
 
 mod binding;
 mod facts;
@@ -42,10 +47,14 @@ use trusty_mpm::core::config::MpmConfig;
 use trusty_mpm::core::guard_policy;
 use trusty_mpm::core::session_profile;
 
+use crate::commands::misc::hooks_disabled;
 use crate::commands::pm_guard_bash::kill_server::name_kill::{
     PROCESS_NAME_KILL_RULE, evaluate_name_kill,
 };
+use crate::commands::pm_guard_bash::plain_reading;
+use crate::commands::pm_guard_bash::worktree_remove::live_root_removal::shared_temp_wildcard::shared_temp_wildcard_refusal;
 use crate::commands::pm_guard_fanout::caller_is_subagent;
+use crate::commands::pm_guard_floor::pm_unrestricted;
 use crate::commands::pm_guard_response::build_pm_guard_deny_response;
 use crate::commands::pm_guard_trust_anchor::TRUST_ANCHOR_RULE;
 
@@ -68,18 +77,26 @@ const ALLOW_PATH: &str = ".trusty-mpm/guard/shadow.toml";
 pub(crate) enum Outcome {
     /// No rule fired: exit 0, print nothing.
     Allow,
-    /// An observe-only rule (2, 3, 5) fired: record the line, then allow.
+    /// An observe-only rule (2, 3, 5) fired, or the #13814 check could not
+    /// judge: record the line, then allow.
     Record(Value),
     /// Rule 1 fired, or its decision failed: record the line, print a deny.
     Refuse(Value),
-    /// #12505: GP-055 fired for a subagent: record `line`, print `reason`.
-    /// The reason names the command, so it is never written to the log.
-    RefuseNameKill { line: Value, reason: String },
+    /// A full-guard rule that enforces here too fired: GP-055 (#12505) or
+    /// GP-005's shared-temp wildcard check (#13814). Record `line`, print
+    /// `reason` under `rule`'s policy. The reason names the command, so it is
+    /// never written to the log.
+    RefuseShared {
+        rule: &'static str,
+        line: Value,
+        reason: String,
+    },
 }
 
 /// The hook entry point; always exits 0, prints a deny only on a refusal.
 ///
-/// Why: rules 2, 3 and 5 are still in shadow; rule 1 enforces (#10690, D0u).
+/// Why: rules 2, 3 and 5 are still in shadow; rule 1 enforces (#10690, D0u),
+/// and so do the two full-guard checks of [`Outcome::RefuseShared`].
 /// What: silences the panic message, reads stdin (bounded), runs [`decide`]
 /// under `catch_unwind` — a panic is a refusal — then records the line and,
 /// on [`Outcome::Refuse`], prints the `tm pm-guard:` deny for policy
@@ -104,8 +121,8 @@ pub(crate) fn pm_guard_shadow() {
             let reason = refusal_reason(&line);
             (line, Some((TRUST_ANCHOR_RULE, reason)))
         }
-        // #12505: labelled GP-055, as the full guard's floor deny is.
-        Outcome::RefuseNameKill { line, reason } => (line, Some((PROCESS_NAME_KILL_RULE, reason))),
+        // #12505, #13814: labelled as the full guard's own deny is.
+        Outcome::RefuseShared { rule, line, reason } => (line, Some((rule, reason))),
     };
     // #10690: the deny goes out before the log write, so a log path that
     // stalls or fails can never turn a refusal into a timeout-allow.
@@ -192,7 +209,8 @@ fn error_line(kind: &str, raw: &[u8]) -> Value {
 /// enforced}`; the command text itself is never logged, only its SHA-256.
 /// Test: `an_r1_write_is_refused_and_recorded`,
 /// `every_rule1_error_arm_refuses`, `no_stdin_or_no_home_refuses`,
-/// `observe_only_rules_record_and_allow`.
+/// `observe_only_rules_record_and_allow`,
+/// `a_wildcard_check_with_no_command_is_recorded_and_allowed_13814`.
 pub(crate) fn decide(
     raw: Option<&[u8]>,
     home: Option<&Path>,
@@ -240,8 +258,33 @@ pub(crate) fn decide(
             rule: PROCESS_NAME_KILL_RULE,
             fact: json!({ "policy": "GP-055" }),
         };
-        let line = line(hit, unparsed, true);
-        return Outcome::RefuseNameKill { line, reason };
+        return Outcome::RefuseShared {
+            rule: PROCESS_NAME_KILL_RULE,
+            line: line(hit, unparsed, true),
+            reason,
+        };
+    }
+    // #13814: the shared-temp wildcard check enforces here for every caller.
+    let wildcard = |fact: Value| Hit {
+        rule: guard_policy::DESTRUCTIVE_DELETE.rule,
+        fact,
+    };
+    match wildcard_delete(tool, input, &env.cwd, &shared_temp_wildcard_refusal) {
+        Ok(None) => {}
+        Ok(Some(reason)) => {
+            let hit = wildcard(json!({ "policy": guard_policy::DESTRUCTIVE_DELETE.id }));
+            return Outcome::RefuseShared {
+                rule: hit.rule,
+                line: line(hit, unparsed, true),
+                reason,
+            };
+        }
+        // Owner ruling 12-02: a check that cannot judge allows, on the record.
+        Err(kind) => {
+            let policy = guard_policy::DESTRUCTIVE_DELETE.id;
+            let hit = wildcard(json!({ "policy": policy, "error": kind }));
+            return Outcome::Record(line(hit, unparsed, false));
+        }
     }
     let observed = facts.and_then(|f| {
         catch_unwind(AssertUnwindSafe(|| rules::observed(&f, &env)))
@@ -266,7 +309,7 @@ pub(crate) fn judge(
     match decide(Some(raw), Some(home), make_env) {
         Outcome::Allow => None,
         Outcome::Record(line) | Outcome::Refuse(line) => Some(line),
-        Outcome::RefuseNameKill { line, .. } => Some(line),
+        Outcome::RefuseShared { line, .. } => Some(line),
     }
 }
 
@@ -293,6 +336,35 @@ fn name_kill(tool: &str, input: &Value, payload: &Value) -> Option<String> {
         .flatten()
 }
 
+/// The GP-005 shared-temp wildcard refusal, `None` to allow, or `Err` naming
+/// why the check could not judge (#13814).
+///
+/// Why: the full `--pm-guard` refuses `rm -f /tmp/abc-*`, which deletes other
+/// sessions' files, but `[pm_guard] enabled = false` turned that off.
+/// What: a `Bash` command judged by `rule`, the full guard's own function, over
+/// the same readings. It binds the PM, the Architect and every subagent. The
+/// opt-outs that lift it in the full guard ([`hooks_disabled`],
+/// [`pm_unrestricted`]) lift it here. `Err` is `no_command` (no string
+/// command) or `panic`; the caller allows both.
+/// Test: `shadow_refuses_a_wildcard_delete_with_the_full_guard_off_13814`,
+/// `both_guards_exempt_the_same_callers_13814`,
+/// `a_panic_in_the_wildcard_check_never_refuses_13814`.
+fn wildcard_delete(
+    tool: &str,
+    input: &Value,
+    cwd: &Path,
+    rule: &dyn Fn(&str, &Path) -> Option<String>,
+) -> Result<Option<String>, &'static str> {
+    if tool != "Bash" || hooks_disabled() || pm_unrestricted() {
+        return Ok(None);
+    }
+    let command = input["command"].as_str().ok_or("no_command")?;
+    catch_unwind(AssertUnwindSafe(|| {
+        plain_reading::judge(command, |reading| rule(reading, cwd))
+    }))
+    .map_err(|_| "panic")
+}
+
 /// One log line for a [`Hit`].
 fn log_line(
     payload: &Value,
@@ -317,7 +389,7 @@ fn log_line(
         "sha256": hex::encode(Sha256::digest(subject.as_bytes())),
         "unparsed": unparsed,
         "profile": if env.architect { "architect" } else { "pm" },
-        // #10690: rule 1 refuses; the other rules only record.
+        // #10690: rule 1, GP-055 and the #13814 check refuse; the rest record.
         "enforced": enforced,
     })
 }

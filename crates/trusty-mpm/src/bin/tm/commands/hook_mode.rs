@@ -45,7 +45,8 @@ pub(crate) async fn run(
     } else if pm_guard {
         // #10600: a guard that panics or errors denies instead of exiting non-zero.
         crate::commands::pm_guard_refusal::run(url, started).await
-    // #11431: never relays to the daemon; only rule 1 blocks (#10690).
+    // #11431: never relays to the daemon; rule 1 (#10690), GP-055 (#12505) and
+    // GP-005's shared-temp wildcard check (#13814) block.
     } else if pm_guard_shadow {
         crate::commands::pm_guard_min::pm_guard_shadow();
         Ok(())

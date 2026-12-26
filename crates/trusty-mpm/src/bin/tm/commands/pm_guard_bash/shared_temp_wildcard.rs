@@ -1,4 +1,4 @@
-//! `tm hook --pm-guard` — no wildcard delete under a shared temp root (#13814).
+//! No wildcard delete under a shared temp root (#13814).
 //!
 //! Why: on 12-14 three agents in three sessions cleaned up with
 //! `rm -f /tmp/<prefix>-*` or `rm -rf /var/folders/*/*/T/tmp.*`. A shared temp
@@ -10,12 +10,16 @@
 //! `/var/folders/<x>/<y>/T` with any `<x>` and `<y>`, globs included. `rm`'s
 //! own flags are skipped the way the destructive-delete rule skips them, so
 //! `-f`, `-rf`, `-fr` and `--force` read alike.
+//! Where it runs: `tm hook --pm-guard` (through `delete_refusal`) and the
+//! always-on `tm hook --pm-guard-shadow` (through `pm_guard_min`), so
+//! `[pm_guard] enabled = false` does not switch it off (owner ruling Dqu).
 //! Residual, stated rather than hidden: `/private/tmp` and
 //! `/private/var/folders` (the macOS real paths) are not built forms; a quoted
 //! glob is read as one; `find /tmp -name 'x*' -delete`, a glob held in a
 //! variable and a delete inside a script are not judged.
 //! Test: `shared_temp_wildcard_tests.rs`; end to end,
-//! `pm_guard_refuses_a_wildcard_delete_under_a_shared_temp_root_13814`.
+//! `pm_guard_refuses_a_wildcard_delete_under_a_shared_temp_root_13814` and
+//! `shadow_refuses_a_wildcard_delete_with_the_full_guard_off_13814`.
 
 use std::path::{Component, Path};
 

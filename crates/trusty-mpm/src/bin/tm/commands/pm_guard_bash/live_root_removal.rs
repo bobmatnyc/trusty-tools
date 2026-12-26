@@ -30,9 +30,9 @@
 mod rm_targets;
 #[path = "live_root_removal_vars.rs"]
 mod vars;
-// #13814: a wildcard delete under a shared temp root.
+// #13814: a wildcard delete under a shared temp root; `pm_guard_min` runs it too.
 #[path = "shared_temp_wildcard.rs"]
-mod shared_temp_wildcard;
+pub(crate) mod shared_temp_wildcard;
 
 use std::path::{Path, PathBuf};
 

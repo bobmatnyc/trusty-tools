@@ -1,0 +1,2 @@
+Security
+- `tm hook --pm-guard-shadow`, the guard that `[pm_guard] enabled = false` does not remove, now refuses an `rm` with a wildcard directly under a shared temp root (`rm -f /tmp/abc-*`, `rm -rf /var/folders/*/*/T/tmp.*`) with the same GP-005 reason as `--pm-guard`, and records the refusal without the command text. The other delete rules still run only in `--pm-guard` ([#13814](https://github.com/bobmatnyc/trusty-tools/issues/13814))

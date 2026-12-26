@@ -87,7 +87,8 @@ pub static UNCLASSIFIABLE_COMMAND: GuardPolicy = policy(
 pub static DESTRUCTIVE_DELETE: GuardPolicy = policy(
     "GP-005",
     "destructive-delete",
-    "No delete of a filesystem root, home, the repo root, a .git directory or a worktree root.",
+    // #13814: only the wildcard check also runs in the always-on guard.
+    "No delete of a filesystem root, home, the repo root, a .git directory or a worktree root, and no `rm` with a wildcard directly under a shared temp root (`/tmp` or `/var/folders/<x>/<y>/T`, #13814). `tm hook --pm-guard` refuses all of them; `tm hook --pm-guard-shadow` refuses only the shared-temp wildcard.",
     "#4031",
     ALL,
     true,
