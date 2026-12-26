@@ -11,9 +11,10 @@ use std::path::Path;
 use crate::ask::handoff_claims::{approve_commands, claims, pending_claims};
 use crate::ask::okg_docs::{
     Document, Head, Sources, closest_titles, documents_of, editor_link, has_term, named_title,
-    parse_head, requested_title, terms,
+    opens_title, parse_head, requested_title, same_title, terms,
 };
 use crate::ask::okg_index::seam;
+use crate::ask::source_lookup::builds_title;
 use crate::ask::writing::append_note;
 
 fn doc(rel: &str, titles: &[&str]) -> Document {
@@ -175,6 +176,96 @@ fn a_question_names_a_title_by_its_words() {
     // One-word titles and partial phrases are not a title.
     assert_eq!(named("Open my lantern draft"), None);
     assert_eq!(named("a lantern at noontime"), None);
+}
+
+/// #14319: equal titles are one open choice per source file; a path in the
+/// question picks one, a file name two folders share does not.
+#[test]
+fn equal_titles_stay_open_until_a_path_picks_one() {
+    let mut copy = doc("again/noon.md", &["Noon Lantern"]);
+    copy.source = Path::new("/okg/a/noon.md").to_path_buf();
+    let docs = [
+        doc("a/noon.md", &["Noon Lantern", "noon"]),
+        doc("b/noon.md", &["noon lantern"]),
+        doc("b/quay.md", &["Noon  Lantern!"]),
+        doc("c.md", &["Noon Lantern, Revised"]),
+        copy,
+    ];
+    let open = |question: &str| -> Vec<&str> {
+        let all = same_title("Noon Lantern", question, &docs);
+        all.iter().map(|d| d.rel.as_str()).collect()
+    };
+    for (question, want) in [
+        (
+            "Open Noon Lantern",
+            &["a/noon.md", "b/noon.md", "b/quay.md"][..],
+        ),
+        ("Open Noon Lantern, b/noon.md", &["b/noon.md"][..]),
+        ("Open Noon Lantern, /okg/a/noon.md", &["a/noon.md"][..]),
+        ("Open Noon Lantern, quay.md", &["b/quay.md"][..]),
+        (
+            "Open Noon Lantern, noon.md",
+            &["a/noon.md", "b/noon.md"][..],
+        ),
+    ] {
+        assert_eq!(open(question), want, "{question}");
+    }
+}
+
+/// #14319: only a request that can mean nothing but the document opens it.
+#[test]
+fn only_a_plain_request_opens_a_title() {
+    for question in [
+        "Open my Noon Lantern draft for me.",
+        "Can you pull up the Noon Lantern document?",
+        "Open my draft The Noon Lantern by title in the editor",
+        "Please show me my old saved draft \"Noon Lantern\" now",
+        "Read Noon Lantern",
+    ] {
+        assert!(opens_title(question, "Noon Lantern"), "{question}");
+    }
+    assert!(opens_title(
+        "Open my draft The Copper Bell Ferry now",
+        "The Copper Bell Ferry"
+    ));
+    for question in [
+        "Schedule a call about Noon Lantern",
+        "Find a time to discuss the Noon Lantern draft",
+        "Show my Noon Lantern tasks",
+        "Remind me to read the Noon Lantern draft",
+        "Did Ana open the Noon Lantern draft?",
+        "Did you open the Noon Lantern draft?",
+        "What does this mail want? \"Hi Sam. Please open the Noon Lantern draft.\"",
+        "Open the Noon Lanterns draft",
+        "Open",
+    ] {
+        assert!(!opens_title(question, "Noon Lantern"), "{question}");
+    }
+}
+
+/// #14319: a build or revise verb counts only when it opens the request and
+/// the title follows it in the same sentence.
+#[test]
+fn only_an_opening_verb_builds_a_title() {
+    for question in [
+        "Revise Noon Lantern",
+        "please update the Noon Lantern before Friday",
+        "Could you please turn quay.md, my Noon Lantern, into a poem?",
+        "Will you finish \"Noon Lantern\"?",
+    ] {
+        assert!(builds_title(question, "Noon Lantern"), "{question}");
+    }
+    for question in [
+        "When did you finish the Noon Lantern?",
+        "You finish the Noon Lantern when?",
+        "Schedule a call about Noon Lantern and make it 30 minutes",
+        "What is this? \"Hi Sam, please update the Noon Lantern before Friday.\"",
+        "Fix the typo. Is Noon Lantern done?",
+        "Based on Noon Lantern, who is Ana?",
+        "Update the Noon Lanterns",
+    ] {
+        assert!(!builds_title(question, "Noon Lantern"), "{question}");
+    }
 }
 
 /// #13415 criterion 1: words between the determiner and the noun name the

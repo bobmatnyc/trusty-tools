@@ -259,7 +259,8 @@ impl AskEngine {
                     live_state::guard_answer(&answer, &turn, &text, instructions)
                 });
                 // #12832: as in a plain ask.
-                let settle = writing::settle(&answer, &text, &turn.calls, &self.home);
+                let owner = self.reader().owner; // #14319
+                let settle = writing::settle(&answer, &text, &turn.calls, &self.home, owner);
                 let answer = step_timing::timed("writing_settle", settle).await;
                 // #12832, #12841: as in a plain ask.
                 // #13178: the owner's request is read too.
@@ -325,7 +326,8 @@ impl AskEngine {
         let answer = step_timing::sync("guard_answer", || {
             live_state::guard_answer(answer, turn, question, instructions)
         });
-        let settle = writing::settle(&answer, question, &turn.calls, &self.home);
+        let owner = self.reader().owner; // #14319
+        let settle = writing::settle(&answer, question, &turn.calls, &self.home, owner);
         let answer = step_timing::timed("writing_settle", settle).await;
         let (answer, slack) = step_timing::sync("settle_turn_saves", || {
             settled_saves(
