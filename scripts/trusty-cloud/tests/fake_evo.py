@@ -7,7 +7,7 @@ ends or `rm -f` kills it; killing the ssh alone does not end it, as on a real no
 "after <text>") blocks the first command that holds the text there, after making `held`, until `go` exists. With `late`, the coding
 container first shows up after the next listing. With `stuck`, `rm -f` removes nothing and
 exits 1. `volume` is a volume with the run's label. A command
-that holds the text in `fail` does nothing and exits 255.
+that holds the text in `fail` does nothing and exits 255. `slow` ("<seconds> <text>") delays each command that holds the text.
 Test: used by `tests.test_stop_paths`.
 """
 # #14192: a fake node with state.
@@ -144,6 +144,10 @@ def main(argv):
     if (ROOT / "fail").exists() and (ROOT / "fail").read_text() in text:
         print(f"fake node: {text[:40]} failed", file=sys.stderr)
         return 255
+    if (ROOT / "slow").exists():
+        seconds, slow = (ROOT / "slow").read_text().split(" ", 1)
+        if slow in text:
+            time.sleep(float(seconds))
     if text == "tunnel":
         hold(text, "after")
         os.execv("/usr/bin/perl", ["ssh", "-e", "sleep 600", "--", *argv])      # `ps` must show an ssh, as for a real one

@@ -8,6 +8,7 @@ Test: this file.
 """
 # #14187: completion.
 
+import datetime
 import errno
 import json
 import os
@@ -20,10 +21,10 @@ import types
 import unittest
 from unittest import mock
 
-from tc_run import cli, completion, ctl, ops, stops
+from tc_run import cli, completion, ctl, nodes, ops, stops
 from tc_run.agent import Agent
 from tc_run.gate import RunEnding
-from tc_run.rundir import now_iso
+from tc_run.rundir import now_iso, now_utc, parse_iso
 from tests import test_stop_paths
 from tests.test_signer_state import RealSigner
 from tests.test_stop_paths import NodeCase, RealAgentCase, setUpModule, wait_until  # noqa: F401 - the known_hosts
@@ -470,6 +471,98 @@ class UnsavedPatchTest(CompletionCase):
                 state = self.assert_completed(["done"])
                 self.assertEqual((state["stop"]["patch_saved"], state["test_run"]["exit_code"], state["node_error"]),
                                  (True, 0, None))
+
+
+class SlowPatchTest(CompletionCase):
+    """A patch command that takes longer than one node command may (#14472)."""
+
+    def saving(self):
+        """The automatic end is in its first try to save the patch."""
+        self.thread.start()
+        steps = self.evo / "steps"
+        self.assertTrue(wait_until(lambda: steps.exists() and "git diff" in steps.read_text(), LIMIT_S))
+
+    def assert_not_saved_yet(self):
+        said = self.status()
+        self.assertRegex(said.get("patch", ""), r"^NOT SAVED \(the save that began at \S+ has not ended\)")
+        self.assertEqual(said["cleanup"], "not started (the patch is not saved)")
+        self.assertNotIn("stop.by", said)
+        self.assertIsNotNone(self.agent.tunnel.poll(), "the model link is cut before the save")
+        self.assertIsNotNone(self.agent.forwarder.poll())
+
+    def test_a_patch_slower_than_one_node_command_is_saved_and_the_run_ends_as_usual(self):
+        self.launch()
+        self.agent.state["deadline_s"] = 40
+        (self.evo / "slow").write_text("5 git diff")
+        with mock.patch.object(nodes, "NODE_CMD_TIMEOUT_S", 3.0):
+            self.saving()
+            self.join()
+        state = self.assert_completed(["done"])
+        self.assertEqual((state["stop"]["patch_saved"], state["stop"]["errors"], state["test_run"]["exit_code"]),
+                         (True, [], 0))
+        self.assertTrue(self.rd.patch.read_bytes())
+        self.assertEqual((self.evo / "steps").read_text().count("git diff"), 1, "the first try had the time it needs")
+        self.assert_nothing_left()
+
+    def test_status_says_during_a_slow_save_that_the_patch_is_not_saved(self):
+        self.launch()
+        (self.evo / "hold").write_text("before git diff")
+        self.saving()
+        self.assert_not_saved_yet()
+        self.assertIn("NOT SAVED (", self.ask("send", text="x")["error"])
+        (self.evo / "go").touch()
+        self.join()
+        self.assertNotIn("patch", self.status())
+        self.assertIs(self.assert_completed(["done"])["stop"]["patch_saved"], True)
+
+    def test_a_patch_command_that_never_returns_is_lost_at_the_deadline_and_the_node_is_empty_before_it(self):
+        self.launch()
+        (self.evo / "slow").write_text("600 git diff")
+        self.saving()
+        self.assert_not_saved_yet()
+        begun = (now_utc() - datetime.timedelta(seconds=106)).isoformat()
+        with self.agent.lock:                           # 14 s are left; the deadline's stop comes 12 s before the end
+            self.agent.state["times"]["started"], self.agent.state["deadline_s"] = begun, 120
+        self.join()
+        state = self.rd.load()
+        self.assertEqual((state["stop"]["by"], state["stop"]["patch_saved"], state["node_status"],
+                          state["cleanup"]["result"]), ("deadline", False, "failed", "clean"))
+        self.assertIn("the patch was never saved (", self.status()["stop.error"])
+        used = (parse_iso(state["cleanup"]["at"]) - parse_iso(state["times"]["started"])).total_seconds()
+        self.assertLess(used, state["deadline_s"], "the last try left no time for the removal")
+        self.assert_nothing_left()
+
+    def test_every_stop_cuts_a_slow_save_and_tries_once_more(self):
+        for by, fire in (("operator", lambda: self.verb("stop", self.rd.path.name)),
+                         ("operator", lambda: self.verb("teardown", self.rd.path.name)),
+                         ("operator", lambda: self.verb("cleanup", self.rd.path.name)),
+                         ("deadline", lambda: self.agent.enforce_deadline()),
+                         ("signal", lambda: self.agent.on_signal(signal.SIGTERM, None)),
+                         ("node", lambda: self.agent.on_eof(3))):
+            with self.subTest(by=by):
+                self.launch()
+                (self.evo / "hold").write_text("before git diff")       # the first try only
+                self.saving()
+                begun = time.monotonic()
+                self.assertTrue(self.agent.lock.acquire(timeout=5), "a slow save holds the agent's lock")
+                self.agent.lock.release()
+                fire()
+                self.join()
+                self.assertLess(time.monotonic() - begun, 30, "the stop waited for the save")
+                state = self.rd.load()
+                self.assertEqual((state["stop"]["by"], state["stop"]["patch_saved"], state["stop"]["errors"],
+                                  state["cleanup"]["result"]), (by, True, [], "clean"))
+                self.assertTrue(self.rd.patch.read_bytes())
+                self.assert_nothing_left()
+
+    def test_which_limit_a_save_has(self):
+        """The automatic end: until the deadline's stop. A stop: 60 s, and after an automatic end half the lead stays."""
+        for claimed, strict, left, want in ((True, True, 1000, 940), (True, True, 61, 1), (True, False, 1000, 60),
+                                            (True, False, 60, 30), (True, False, 5, 1), (False, False, 60, 60)):
+            with self.subTest(claimed=claimed, strict=strict, left=left), \
+                    mock.patch.object(stops, "remaining_s", lambda _, left=left: left):
+                agent = types.SimpleNamespace(state={"deadline_s": 1800}, completion=types.SimpleNamespace(claimed=claimed))
+                self.assertEqual(stops.save_limit_s(agent, strict), want)
 
 
 class IdleSignerTest(CompletionCase):

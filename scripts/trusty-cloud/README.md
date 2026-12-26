@@ -47,8 +47,8 @@ A run ends by itself when its work is done (#14187, `tc_run/completion.py`). Aft
 or cancelled) it waits `--follow-up-wait-s` (default 60 s, at most 600 s, `0` for none). Each `send`, `follow-up`,
 `cancel` or `finalize` in that time is served and starts the wait again; the run deadline bounds all of it. Then the driver
 cuts the model link, saves the patch, runs the test step, writes `metrics.json`, and removes everything, in that order.
-From the start of that end every further request is refused with "the run is complete and is ending by itself", so none
-is accepted and lost; a request that came first is served, and the run goes on.
+From the start of that end every further request is refused with "the run is complete and is ending by itself", or, until
+the patch is saved, with the `NOT SAVED` text below, so none is accepted and lost; a request that came first is served, and the run goes on.
 
 - `status` prints `stop.by=completion` and `cleanup=clean`, and `metrics.json` has `teardown.result: clean`. No `finalize`
   or `teardown` is needed; both still work and write nothing.
@@ -57,9 +57,15 @@ is accepted and lost; a request that came first is served, and the run goes on.
   `cleanup=ending (...)`, never `clean`.
 - A patch that cannot be saved (e.g. git fails on the node, or the disk here is full) keeps the run up, as its container
   has the only copy. The model link stays cut, and every request is refused. `status` prints `patch=NOT SAVED (why)` with
-  what to do, and `cleanup=not started`. The agent tries again every 15 s; once the patch is saved the run ends as usual.
+  what to do, and `cleanup=not started`; it does so also while the first try is still running. The agent tries again 15 s
+  after a try that failed; once the patch is saved the run ends as usual.
   At the deadline it tries once more and then removes the container: a patch that still cannot be saved is lost,
   `stop.by` is `deadline`, and `stop.error=` says so. `stop`, `teardown` and `cleanup` also try once more and remove.
+- How long saving the patch may take (#14472, `stops.save_limit_s`). The automatic end: until the deadline's stop, which
+  comes min(60 s, deadline/10) before the deadline. Any stop cuts that try at once, and its own last try starts from
+  nothing: at most 60 s for each of its two commands, and never into the second half of that lead, which is for the removal
+  (30 s of a 30 min run). So a patch that a stop cuts and that needs longer than that is lost. A stop while no automatic
+  end has begun, e.g. during a task, has 60 s for each command, also at the deadline.
 - Another step that fails (no test result, a full disk) is in `run.json` `stop.errors` and printed as `stop.error=`; the
   run ends in any case. With a saved patch and no test exit code, `tc-run finalize` runs the test. When that gives no exit
   code either, e.g. because the node does not answer, it says why and exits 1, and can be run again.

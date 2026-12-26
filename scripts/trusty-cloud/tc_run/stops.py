@@ -32,11 +32,11 @@ import threading
 from typing import TYPE_CHECKING, Any, Callable
 
 from . import nodes
-from .nodes import PATCH_SCRIPT, TREE_SCRIPT, NodeError
+from .nodes import PATCH_SCRIPT, TREE_SCRIPT, NodeError, driver_lead_s
 from .ops import prove_removed, record_cleanup, save_mock_requests
 from .records import set_metrics_aside
 from .rpc import RpcError
-from .rundir import now_iso, pid_alive, write_atomic
+from .rundir import now_iso, pid_alive, remaining_s, write_atomic
 
 if TYPE_CHECKING:
     from .agent import Agent
@@ -140,6 +140,19 @@ def cancel_session(agent: "Agent") -> str | None:
         return None
 
 
+def save_limit_s(agent: "Agent", strict: bool) -> float:
+    """How long the next command of `save_patch` may take (#14472).
+
+    The automatic end (`strict`) has until the deadline's stop, which comes `driver_lead_s` before the deadline. A stop's
+    try has `NODE_CMD_TIMEOUT_S`; after an automatic end it also leaves half of that lead for the removal.
+    Test: `tests.test_completion.SlowPatchTest`.
+    """
+    if not strict and not agent.completion.claimed:
+        return nodes.NODE_CMD_TIMEOUT_S
+    left, lead = remaining_s(agent.state), driver_lead_s(agent.state)
+    return max(1.0, left - lead if strict else min(nodes.NODE_CMD_TIMEOUT_S, left - lead / 2))
+
+
 def save_patch(agent: "Agent", strict: bool = False) -> bool:
     """Keep the coder's change before its container goes; finalize reads it back. `strict`: a failure is raised."""
     if agent.completion.patch_saved:
@@ -147,8 +160,8 @@ def save_patch(agent: "Agent", strict: bool = False) -> bool:
     if agent.state.get("finalized_at") and (agent.state.get("patch") or {}).get("bytes") is not None:
         return True                             # #14192: finalize saved it, and tested exactly that patch
     try:
-        patch = agent.node.shell(PATCH_SCRIPT, timeout=nodes.NODE_CMD_TIMEOUT_S)
-        tree = agent.node.shell(TREE_SCRIPT, timeout=nodes.NODE_CMD_TIMEOUT_S).decode().strip() or None
+        patch = agent.node.shell(PATCH_SCRIPT, timeout=save_limit_s(agent, strict))
+        tree = agent.node.shell(TREE_SCRIPT, timeout=save_limit_s(agent, strict)).decode().strip() or None
     except (NodeError, subprocess.TimeoutExpired, OSError) as exc:
         if strict:
             raise
@@ -157,6 +170,7 @@ def save_patch(agent: "Agent", strict: bool = False) -> bool:
     write_atomic(agent.rd.patch, patch)
     with agent.lock:
         agent.state["patch"] = {"tree": tree, "bytes": len(patch)}
+    agent.completion.unsaved = None             # #14472: a stop saved it after it had cut the automatic end's try
     save_mock_requests(agent.state, agent.rd, agent.node)  # #14140: before the container goes
     return True
 
