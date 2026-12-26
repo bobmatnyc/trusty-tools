@@ -217,22 +217,31 @@ impl StorageLayout {
             // #8438: never `create_dir_all` — that recreated a deleted root.
             Self::Colocated => colocated_dir_under_existing_root(index_id, root_path),
             Self::DataDir => {
-                // #8438: creates the data dir itself before the guard runs;
-                // see the doc comment above.
-                let base = persistence::data_dir()?;
-                let dir = base
-                    .join("indexes")
-                    .join(persistence::sanitize_id_for_path(index_id));
-                refuse_write_under_root(index_id, root_path, &base, &dir)?;
-                // #8499: creating a store is a new placement, whether a
-                // registration, a warm boot or a lazy restore asks for it.
-                if !dir.is_dir() {
-                    refuse_data_dir_store_in_work_tree(index_id, root_path)?;
-                }
+                let dir = Self::data_dir_target(index_id, root_path)?;
                 std::fs::create_dir_all(&dir).context("create per-index data dir")?;
                 Ok(dir)
             }
         }
+    }
+
+    /// The guarded directory of [`Self::DataDir`], not yet created.
+    ///
+    /// Test: `guard_refuses_a_data_dir_that_resolves_into_the_repo`,
+    /// `guard_refuses_word_files_in_the_repo_unless_colocated`.
+    pub(crate) fn data_dir_target(index_id: &str, root_path: &Path) -> Result<PathBuf> {
+        // #8438: creates the data dir itself before the guard runs; see the
+        // doc comment of `storage_dir`.
+        let base = persistence::data_dir()?;
+        let dir = base
+            .join("indexes")
+            .join(persistence::sanitize_id_for_path(index_id));
+        refuse_write_under_root(index_id, root_path, &base, &dir)?;
+        // #8499: creating a store is a new placement, whether a
+        // registration, a warm boot or a lazy restore asks for it.
+        if !dir.is_dir() {
+            refuse_data_dir_store_in_work_tree(index_id, root_path)?;
+        }
+        Ok(dir)
     }
 
     /// `storage_dir(..)/<name>`.

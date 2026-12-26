@@ -18,6 +18,7 @@ use crate::core::bm25::Bm25Truncation;
 use crate::core::chunker::RawChunk;
 use crate::core::corpus::CorpusStore;
 use crate::core::lexical::{LaneStatus, LexicalLane, WordEngine, WordFilter};
+use crate::service::storage_layout::StorageLayout;
 
 /// How long one query waits for the files to be opened; a rebuild is never
 /// waited for. The same bound as the query's rehydrate wait (#10193).
@@ -59,10 +60,24 @@ impl CodeIndexer {
     }
 
     /// Let the word index follow the corpus that is attached now.
+    ///
+    /// Why: from here on the word files are needed. They go to the data dir,
+    /// so an index that is not colocated gets them under the same #8438 and
+    /// #8499 rules as its other files.
+    /// What: a refused data dir leaves the lane failed, with the reason; every
+    /// search then reports its word lane degraded.
+    /// Test: `guard_refuses_word_files_in_the_repo_unless_colocated`.
     fn attach_lexical(&self) {
-        if let (Some(lane), Some(corpus)) = (&self.lexical, &self.corpus) {
-            lane.attach(corpus);
+        let (Some(lane), Some(corpus)) = (&self.lexical, &self.corpus) else {
+            return;
+        };
+        if self.storage_layout == StorageLayout::DataDir {
+            if let Err(e) = StorageLayout::data_dir_target(&self.index_id, &self.root_path) {
+                lane.refuse(format!("{e:#}"));
+                return;
+            }
         }
+        lane.attach(corpus);
     }
 
     /// The word lane of a search, from the engine in use.

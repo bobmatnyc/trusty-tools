@@ -142,7 +142,8 @@ impl LexicalLane {
         })
     }
 
-    /// The lane the daemon's setting asks for: `None` with `memory`.
+    /// The lane the daemon's setting asks for: `None` with `memory`. Creates
+    /// no file and no directory.
     pub(crate) fn from_setting(index_id: &str) -> Option<Arc<Self>> {
         #[cfg(test)]
         let on = TANTIVY_IDS
@@ -153,7 +154,8 @@ impl LexicalLane {
         if !on && super::word_engine() == super::WordEngine::Memory {
             return None;
         }
-        match crate::service::persistence::index_data_dir(index_id) {
+        // #14194: only the path; `attach` is where the files are first needed.
+        match crate::service::persistence::index_data_dir_path(index_id) {
             Ok(dir) => Some(Self::new(index_id, super::owner::word_dir(&dir, index_id))),
             Err(e) => {
                 tracing::error!(
@@ -507,6 +509,19 @@ impl LexicalLane {
         self.close(&mut inner);
         drop(inner);
         super::owner::release(self);
+    }
+
+    /// The files must not be made, for `reason`: no query and no write tries
+    /// again; the next [`Self::attach`] does.
+    pub(crate) fn refuse(&self, reason: String) {
+        tracing::error!(
+            "index '{}': no Tantivy word index: {reason}; search answers from the other \
+             lanes and reports the word lane degraded",
+            self.index_id
+        );
+        self.discard();
+        self.lock().last_error = Some(reason);
+        self.state.send_replace(LaneState::Failed);
     }
 
     /// Another lane took over this one's directory. It opens again only when
