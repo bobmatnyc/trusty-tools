@@ -119,7 +119,13 @@ impl LexicalLane {
 
     /// The lane the daemon's setting asks for: `None` with `memory`.
     pub(crate) fn from_setting(index_id: &str) -> Option<Arc<Self>> {
-        if super::word_engine() == super::WordEngine::Memory {
+        #[cfg(test)]
+        let on = TANTIVY_IDS
+            .lock()
+            .is_ok_and(|ids| ids.iter().any(|i| i == index_id));
+        #[cfg(not(test))]
+        let on = false;
+        if !on && super::word_engine() == super::WordEngine::Memory {
             return None;
         }
         match crate::service::persistence::index_data_dir(index_id) {
@@ -432,6 +438,11 @@ impl LexicalLane {
         drop(self.dir_lock.lock().unwrap_or_else(PoisonError::into_inner));
     }
 }
+
+/// Indexes that use Tantivy in a test. The setting is process-wide, so setting
+/// it for real would switch every test that runs beside this one.
+#[cfg(test)]
+pub(crate) static TANTIVY_IDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 #[cfg(test)]
 impl LexicalLane {
