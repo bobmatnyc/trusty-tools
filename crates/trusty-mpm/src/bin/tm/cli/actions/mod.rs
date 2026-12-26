@@ -115,7 +115,8 @@ pub(crate) use optimizer::{CliCompressionLevel, OptimizerAction};
 pub(crate) use overseer::OverseerAction;
 pub(crate) use paths::PathsAction;
 pub(crate) use pr::{
-    PrCleanupArgs, PrCmd, PrMergeArgs, PrOpenArgs, PrQueueCheckArgs, PrWatchArgs, PrWatchCmd,
+    PrBatchBuildArgs, PrCleanupArgs, PrCmd, PrMergeArgs, PrOpenArgs, PrQueueCheckArgs, PrWatchArgs,
+    PrWatchCmd,
 };
 pub(crate) use presence::{DevicesAction, PresenceAction};
 pub(crate) use project::ProjectAction;

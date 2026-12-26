@@ -2,7 +2,7 @@
 
 **Status:** approved by the owner on 2026-12-25 on [#14206](https://github.com/bobmatnyc/trusty-tools/issues/14206): exact lookup first, shown against today's search before it ships, and turned on only with the owner's word; the text index is measured and stays off (epic [#14205](https://github.com/bobmatnyc/trusty-tools/issues/14205), bug [#14232](https://github.com/bobmatnyc/trusty-tools/issues/14232))
 **Date:** 2026-12-24, revised after independent review
-**Target:** trusty-mpm 2.1.0
+**Target:** Trusty Memory's own next version (1.2.0, section 10), when ready, for bug #14232; trusty-mpm 2.4.0 for epic #14205
 
 ## Page one: for the owner
 
@@ -143,7 +143,7 @@ The first text hit therefore ties or beats the first vector hit. The 1%, the 10 
 | Warm-up | yes | yes |
 | trusty-mpm session and portfolio memory | yes, in the engine | **no**; they open the palace themselves |
 
-**Open gap:** the text index cannot reach the last row in 2.1. If it is ever turned on, move those callers to the daemon first. Exact lookup has no such gap.
+**Open gap:** the text index cannot reach the last row in the first release. If it is ever turned on, move those callers to the daemon first. Exact lookup has no such gap.
 
 For cross-palace recall, scans run on the blocking pool, at most 4 at a time. `found` is the sum over the palaces searched, with drawer ids counted once. A palace that was not searched makes the state `partial`.
 

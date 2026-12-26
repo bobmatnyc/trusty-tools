@@ -1,0 +1,3 @@
+Added
+
+- `page_type` sets a `date`, `time`, `datetime-local`, `month`, `week`, `color` or `range` input from its HTML value format, for example `2026-03-15`. It sets the value through the native setter and dispatches `input` then `change`, so a React-controlled field keeps it. The reply carries `value`, what the field holds after the page handled the events, so a page that reverts the value is seen; a secret field answers `value: null`. A value the field would refuse answers the new `InvalidValue` refusal with `cause` `malformed`, `below_min`, `above_max` or `step_mismatch`, keeps the lease and fires no event. Reload the extension to pick up the change (#14340).

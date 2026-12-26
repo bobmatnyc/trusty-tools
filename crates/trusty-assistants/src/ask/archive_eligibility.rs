@@ -30,6 +30,8 @@ pub mod facts_records;
 pub mod provider_facts;
 // #13772: the transaction state the provider facts carry.
 mod transactions;
+// #14391: the sent-mail import reads HTML mails the same way.
+pub(crate) use transactions::html_text;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

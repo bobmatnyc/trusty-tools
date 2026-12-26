@@ -115,8 +115,8 @@ fn tracked_scaffold_paths(project_dir: &Path) -> Option<BTreeSet<String>> {
     if !project_dir.join(".git").exists() {
         return None;
     }
-    let mut cmd = std::process::Command::new("git");
-    cmd.arg("-C").arg(project_dir).args([
+    let mut cmd = trusty_common::git::command_in(project_dir);
+    cmd.args([
         "ls-files",
         "--",
         ".claude/agents",

@@ -46,13 +46,14 @@ use serde_json::Value;
 use trusty_mpm::core::project_aliases::worktree_root;
 use trusty_mpm::daemon::delegation_routes::TREE_HOLDERS_MARKER;
 
+use super::checkout_questions::Questions;
 use super::main_checkout::{
-    git_verb_targets_with_tail, head_move_deny_reason, main_checkout_head_move, starts_a_head_move,
+    git_verb_targets_with_tail, head_move_deny_reason, main_checkout_head_moves, starts_a_head_move,
 };
 use super::{PathEnv, shell_groups, unresolved_target};
 use crate::commands::pm_guard_deny_log::DenyContext;
 // #10641: each refusal names its policy id.
-use crate::commands::pm_guard_dispatch::{self, SHARED_TREE_ROUTE, SharedTreeReply};
+use crate::commands::pm_guard_dispatch::{self, SharedTreeReply};
 use crate::commands::pm_guard_floor::ArchitectGate;
 use crate::commands::pm_guard_refusal::refuse;
 use trusty_mpm::core::guard_policy;
@@ -184,15 +185,14 @@ pub(crate) fn linked_head_move_verdict(
 /// Why: `pm_guard.rs` sits at the 500-SLOC cap, so its call site is one
 /// statement, as for [`deny_linked_worktree_head_move`].
 /// What: the Architect is exempt (#8878 D5). A command
-/// [`main_checkout_head_move`] cannot place is denied without a daemon query
+/// [`main_checkout_head_moves`] cannot place is denied without a daemon query
 /// (#9127). A placed one is denied when the daemon names another live writer,
 /// asked under the checkout root and the resolved directory (#5769); a daemon
 /// that cannot answer allows. On a deny, audits it, prints it, returns `true`.
 /// Test: `main_checkout_head_move_refuses_an_eval_it_cannot_place`;
 /// end to end in `tests/tm_hook_pm_guard.rs`.
 pub(crate) async fn deny_main_checkout_head_move(
-    url: &str,
-    session_id: &str,
+    questions: &mut Questions<'_>,
     payload: &Value,
     (command, cwd): (&str, &Path),
     architect: &ArchitectGate<'_>,
@@ -200,21 +200,28 @@ pub(crate) async fn deny_main_checkout_head_move(
     if architect.is_architect() {
         return false;
     }
-    let reason = match main_checkout_head_move(command, cwd) {
-        None => return false,
-        Some(Err(reason)) => reason,
-        Some(Ok((verb, target, root))) => {
-            let keys = [root.as_path(), target.as_path()];
-            let (live, _) =
-                pm_guard_dispatch::live_shared_tree_writers_in(url, session_id, &keys, payload)
-                    .await;
-            if live.is_empty() {
-                return false;
+    let mut deny = None;
+    match main_checkout_head_moves(command, cwd) {
+        Err(reason) => deny = Some(reason),
+        // #14108: every checkout the command moves is asked about.
+        Ok(moves) => {
+            for (verb, target, root) in moves {
+                let keys = [root.as_path(), target.as_path()];
+                deny = match questions.writers_in(&keys, payload).await {
+                    Ok((live, _)) if live.is_empty() => None,
+                    Ok((live, _)) => Some(head_move_deny_reason(&verb, &root, &live)),
+                    Err(unasked) => Some(unasked),
+                };
+                if deny.is_some() {
+                    break;
+                }
             }
-            head_move_deny_reason(&verb, &root, &live)
         }
+    }
+    let Some(reason) = deny else {
+        return false;
     };
-    let refused = DenyContext::from_payload(url, payload);
+    let refused = DenyContext::from_payload(questions.url, payload);
     refuse(&refused, &guard_policy::HEAD_MOVE, &reason).await;
     true
 }
@@ -227,18 +234,17 @@ pub(crate) async fn deny_main_checkout_head_move(
 /// Test: `pm_guard_denies_a_reset_keep_into_a_live_agents_worktree` in
 /// `tests/tm_hook_pm_guard.rs`.
 pub(crate) async fn deny_linked_worktree_head_move(
-    url: &str,
-    session_id: &str,
+    questions: &mut Questions<'_>,
     payload: &Value,
     (command, cwd, subagent): (&str, &Path, bool),
     architect: &ArchitectGate<'_>,
 ) -> bool {
-    let deny = linked_worktree_head_move_deny(url, session_id, command, cwd, payload, subagent);
+    let deny = linked_worktree_head_move_deny(questions, command, cwd, payload, subagent);
     // #8878 D5: the process-bound Architect is exempt.
     let Some(reason) = deny.await.filter(|_| !architect.is_architect()) else {
         return false;
     };
-    let refused = DenyContext::from_payload(url, payload);
+    let refused = DenyContext::from_payload(questions.url, payload);
     refuse(&refused, &guard_policy::LINKED_WORKTREE_HEAD_MOVE, &reason).await;
     true
 }
@@ -251,8 +257,7 @@ pub(crate) async fn deny_linked_worktree_head_move(
 /// Test: the pure halves below; `pm_guard_denies_a_reset_keep_into_a_live_agents_worktree`
 /// in `tests/tm_hook_pm_guard.rs` runs the binary.
 pub(crate) async fn linked_worktree_head_move_deny(
-    url: &str,
-    session_id: &str,
+    questions: &mut Questions<'_>,
     command: &str,
     cwd: &Path,
     payload: &Value,
@@ -263,7 +268,7 @@ pub(crate) async fn linked_worktree_head_move_deny(
             LinkedHeadMoveCheck::Deny(reason) => return Some(reason),
             LinkedHeadMoveCheck::Query(mv) => mv,
         };
-        let live = tree_holders_or_deny(url, session_id, &[&mv.root, &mv.target], payload).await;
+        let live = tree_holders_or_deny(questions, &[&mv.root, &mv.target], payload).await;
         if let Some(reason) = linked_head_move_verdict(&mv, live.as_deref().map_err(String::as_str))
         {
             return Some(reason);
@@ -274,31 +279,19 @@ pub(crate) async fn linked_worktree_head_move_deny(
 
 /// Who holds any of `dirs`, counting every session, failing CLOSED.
 ///
-/// Why: `live_shared_tree_writers_in` is fail-open and scoped to other
+/// Why: [`Questions::writers_in`] is fail-open and scoped to other
 /// sessions (#6797); a parked worktree needs neither. Both keys are asked for
 /// the reason #5769 gave the main-checkout rule — a record may be stamped at the
 /// tree root or at the directory the command resolved.
 /// What: stops at the first non-empty answer; the first failure is `Err`,
-/// read by [`tree_holders_in`].
+/// read by [`tree_holders_in`], as is a question there was no time for.
 async fn tree_holders_or_deny(
-    url: &str,
-    session_id: &str,
+    questions: &mut Questions<'_>,
     dirs: &[&Path],
     payload: &Value,
 ) -> Result<Vec<String>, String> {
-    let mut marked = payload.clone();
-    if let Some(object) = marked.as_object_mut() {
-        object.insert(TREE_HOLDERS_MARKER.to_string(), Value::Bool(true));
-    }
-    let mut asked: Vec<&Path> = Vec::with_capacity(dirs.len());
     for dir in dirs {
-        if asked.contains(dir) {
-            continue;
-        }
-        asked.push(dir);
-        let reply =
-            pm_guard_dispatch::post_shared_tree(url, session_id, dir, &marked, SHARED_TREE_ROUTE);
-        let live = tree_holders_in(reply.await)?;
+        let live = tree_holders_in(questions.ask(true, dir, payload).await?)?;
         if !live.is_empty() {
             return Ok(live);
         }

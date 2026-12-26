@@ -39,6 +39,8 @@ pub enum Kind {
     OptListStr,
     /// `list[int] | None` (#12977).
     OptListInt,
+    /// `list[dict]` (#14102); the tool checks the items.
+    ListObject,
 }
 
 /// A field's default; [`Default::Required`] has none.
@@ -202,6 +204,11 @@ fn coerce(f: &Field, v: &Json, issues: &mut Vec<Issue>) -> Option<Json> {
             }
             ok.then(|| v.clone())
         }
+        // #14102: only `page_headers` has one, and it never shows this error's text.
+        Kind::ListObject => match v {
+            Json::Array(_) => Some(v.clone()),
+            _ => fail("list_type", "Input should be a valid list"),
+        },
         // #12977: each item is a pydantic lax int, located `<field>.<index>`.
         Kind::OptListInt => {
             let Json::Array(items) = v else {

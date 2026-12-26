@@ -5,7 +5,7 @@ Why: dashboard_harness.py passed the 500-SLOC cap; the status mapping, the tmux 
 cohesive block.
 What: collect_messages, resolve_target, dir_mtime, architect_state, map_state, the four STATUSES with
 session_status and fleet_status (POLLER, the Architect's own poller session, is never a managed session),
-tmux_sessions, the factory task helpers, and the session worktree list (pane_cwds, parse_worktrees,
+tmux_sessions (from dashboard_harness_base), the factory task helpers, and the session worktree list (pane_cwds, parse_worktrees,
 collect_worktrees: read-only `git worktree list --porcelain`, one row per worktree of a session's repository; session_sid_dirs, session_agent_ids and
 agent_worktrees: the rows that are agent-<id> worktrees of the session's own subagents, read from events.jsonl ids and the subagents dirs;
 earlier_agent_worktrees: those still on disk of sessions no shown row owns, per repository, with owner and last event time;
@@ -24,7 +24,7 @@ import time
 from datetime import datetime, timezone
 
 from dashboard_harness_base import (
-    ACTIVITY_S, IDLE_PARK_MIN, SLOW_TOKENS_1H, WINDOW_S, TmuxSessions, _iso, ask_tmux, encode_cwd, fold_worktree, is_alive, one_line, tail_json)
+    ACTIVITY_S, IDLE_PARK_MIN, SLOW_TOKENS_1H, WINDOW_S, _iso, ask_tmux, encode_cwd, fold_worktree, is_alive, one_line, tail_json, tmux_sessions)
 
 
 def collect_messages(inbox, now):
@@ -100,15 +100,6 @@ ARCHITECT = os.environ.get("ARCHITECT_SESSION") or "tm-architect"   # #13273: na
 POLLER = os.environ.get("ARCHITECT_POLL_SESSION") or f"{ARCHITECT}-poll"
 PAUSED_DOC = ("parked", "refreshing")   # doc states meaning "deliberately held, session alive"
 GONE_KEEP_S = 24 * 3600            # a session doc whose tmux session is gone stays listed (inactive) this long
-def tmux_sessions(run=subprocess.run):
-    """TmuxSessions: the live session names of every tmux server (ask_tmux), `partial` when one could not be read; None when none could.
-    A server that is gone counts as read and empty."""
-    texts = ask_tmux(["list-sessions", "-F", "#{session_name}"], run)
-    if all(t is None for t in texts):
-        return None
-    out = TmuxSessions(x.strip() for t in texts for x in (t or "").splitlines() if x.strip())
-    out.partial = None in texts
-    return out
 
 
 def session_status(doc_state, alive, raw=None, agents_running=False):
@@ -132,7 +123,7 @@ def _iso_epoch(v):
 
 
 def fleet_status(session_docs, goal_docs, tmux, live, now=None):
-    """{"sessions": {name: {status, alive, managed}}, "count", "inactive"}. Managed = a live `tm-*` tmux session (the poller excluded), plus a
+    """{"sessions": {name: {status, alive, managed}}, "count", "inactive"}. Managed = a live agent session (tmux_sessions; the poller excluded), plus a
     session doc with no live tmux session that changed within GONE_KEEP_S (a session that just ended stays visible as inactive, then retires).
     With tmux unknown (None) or partial a name also counts as alive when the poller's live file reports it. goal_docs is unused and kept for callers.
     Test: scripts/test_dashboard_status.py"""
@@ -142,7 +133,7 @@ def fleet_status(session_docs, goal_docs, tmux, live, now=None):
     names = set(docs) | set(live) | (tmux or set())
     out = {}
     for n in sorted(names):
-        if not n.startswith("tm-") or n == POLLER:
+        if n == POLLER:   # #14005: a name without `tm-` counts like any other
             continue
         alive = is_alive(n, tmux, live)
         doc = docs.get(n) or {}
@@ -178,9 +169,16 @@ def pane_cwds(run=subprocess.run):
     """{tmux session: pane_current_path} from `list-panes -a` on every tmux server (ask_tmux); the active pane of the active window wins, else
     the first pane; a name on two servers keeps the first server's. {} when tmux cannot be asked. Read-only: list-panes changes nothing."""
     out = {}
-    for text in ask_tmux(["list-panes", "-a", "-F", "#{session_name}\t#{window_active}#{pane_active}\t#{pane_current_path}"], run):
-        out = {**_active_paths(text or ""), **out}
+    for paths in server_cwds(run)[0]:
+        out = {**paths, **out}
     return out
+
+
+def server_cwds(run=subprocess.run):
+    """([pane_cwds of each tmux server on its own], whether every server's answer was read), so one name on two servers keeps both
+    directories (#14005). An answer with a row without a tab was not read."""
+    texts = ask_tmux(["list-panes", "-a", "-F", "#{session_name}\t#{window_active}#{pane_active}\t#{pane_current_path}"], run)
+    return [_active_paths(t or "") for t in texts], all(t is not None and all("\t" in line for line in t.splitlines()) for t in texts)
 
 
 def _active_paths(text):

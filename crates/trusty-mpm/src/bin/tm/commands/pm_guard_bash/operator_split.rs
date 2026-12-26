@@ -50,7 +50,8 @@ enum Ctx {
 /// Why: the guard's rules read `shlex` words; a word with an operator glued to
 /// it is a name the shell never uses, so the rule that compares it misses.
 /// What: a bash-faithful scan. Outside quotes and substitutions, a redirection
-/// (`>`, `>>`, `>|`, `>&`, `<`, `<<`, `<<-`, `<<<`, `<&`, `<>`, `&>`, `&>>`, and the `|` clobber forms)
+/// (`>`, `>>`, `>|`, `>&`, `>>&`, `<`, `<<`, `<<-`, `<<<`, `<&`, `<>`, `&>`,
+/// `&>>`, and the `|` clobber forms)
 /// starts a new word unless the text before it is an fd number (`2>`) or a
 /// `{name}`; its target stays glued to it, the shape `shlex` already gives
 /// `cmd >out`. A control operator (`;`, `;;`, `&`, `&&`, `|`, `||`, `|&`) is
@@ -267,6 +268,10 @@ impl<'a> Scanner<'a> {
             // #11262: every clobber spelling `is_clobber_bar` knows keeps its
             // `|`, so it is never cut as a pipe.
             ("&>>|", Op::Redirect),
+            // #14108: zsh appends both outputs with these; the mark of its
+            // third spelling, `>>&!`, stays on the word.
+            (">>&|", Op::Redirect),
+            (">>&", Op::Redirect),
             (">>|", Op::Redirect),
             (">&|", Op::Redirect),
             ("&>|", Op::Redirect),

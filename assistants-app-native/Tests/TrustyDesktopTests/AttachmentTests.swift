@@ -42,6 +42,8 @@ private final class AttachmentTransport: URLProtocol, @unchecked Sendable {
             } else {
                 text = #"{"id":"att_b","name":"b","size":1}"#
             }
+        case let p where p.hasSuffix("/aW1hZ2UuanBn"): // image.jpg
+            text = #"{"id":"att_c","name":"image.jpg","size":1}"#
         case let p where p.hasSuffix("/threads"):
             text = #"{"id":"t","assistant":"izzie","name":"Test","project":"Inbox"}"#
         case let p where p.hasSuffix("/chat/turn"):
@@ -100,6 +102,26 @@ private final class AttachmentTransport: URLProtocol, @unchecked Sendable {
         XCTAssertEqual(json["attachments"] as? [String], ["att_a", "att_b"])
         XCTAssertEqual(json["text"] as? String, "Look here")
         XCTAssertEqual(json["thread_id"] as? String, "t")
+    }
+
+    /// #14329: no name is no reason to refuse a file.
+    func testAnItemWithoutANameAttachesAndSends() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [AttachmentTransport.self]
+        let session = NativeSession(port: 1, signer: .init(), challenge: "unnamed", process: Process(),
+                                    input: Pipe().fileHandleForWriting, configuration: configuration)
+        defer { session.close() }
+        let store = ChatStore(api: .init(session: session))
+        let key = ThreadKey(assistant: "izzie", thread: "t")
+        store.messages[key] = []
+        store.drafts[key] = "Look here"
+        store.addAttachments([.init(name: "", data: Data([0x61]), type: .jpeg)], to: key)
+        XCTAssertNil(store.errors[key])
+        XCTAssertEqual(store.attachments[key]?.count, 1)
+        await store.send(key)
+        XCTAssertNil(store.errors[key])
+        XCTAssertEqual(store.messages[key]?.first?.attachmentNames, ["image.jpg"])
+        XCTAssertEqual(store.messages[key]?.first?.attachmentNames.map { AttachmentKind.label(name: $0) }, ["Image attachment"])
     }
 
     func testNewRootCanSendBeforeItsFirstHistoryRefresh() async throws {

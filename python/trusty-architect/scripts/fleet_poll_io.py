@@ -68,7 +68,8 @@ def log(msg, dry_run=False):
 def tmux(*args, server=None):
     # #8928: `server` names a workspace's private server (`tmux -L <server>`).
     where = ["-L", server] if server else (["-S", P.SOCKET] if P.SOCKET else [])
-    cmd = ["tmux", *where, *args]
+    # #14005: -u, or tmux prints `_` for every tab when the locale is not UTF-8.
+    cmd = ["tmux", "-u", *where, *args]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -130,9 +131,12 @@ def is_architect_pane(p):
 
 
 def _rows(out, server):
+    """The panes of one server's answer. #14005: a row without a tab is an answer that could not be read, never an empty server."""
     panes = []
     for line in out.splitlines():
         parts = line.split("\t")
+        if len(parts) == 1:
+            raise P.TmuxError(f"list-panes: a row without a tab: {line[:80]!r}")
         if len(parts) == 4:
             pane = dict(zip(("session", "pane", "cmd", "active"), parts))
             if server:

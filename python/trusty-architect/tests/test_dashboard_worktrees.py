@@ -28,6 +28,7 @@ sys.path.insert(0, HERE)
 import dashboard_fleet as fl  # noqa: E402
 import dashboard_harness as dh  # noqa: E402
 import dashboard_harness_base as dh_base  # noqa: E402
+import dashboard_projects as dp  # noqa: E402
 import dashboard_store as ds  # noqa: E402
 from test_dashboard_store import serve  # noqa: E402
 
@@ -373,7 +374,7 @@ class TestAgentAttribution(unittest.TestCase):
 
 
 class TestHarnessCollectsOnlyShownSessions(unittest.TestCase):
-    """#12663: GET /api/harness runs git only for the sessions the snapshot shows, so a hidden tm-* pane (the poller's) spends none of the budget."""
+    """#12663: GET /api/harness runs git only for the sessions the snapshot shows, so a hidden tm-* pane (the Architect's poller) spends none of the budget."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -383,7 +384,7 @@ class TestHarnessCollectsOnlyShownSessions(unittest.TestCase):
         os.makedirs(inbox)
         os.makedirs(proj)
         json.dump({"tm-a": {"state": "idle", "idle_min": 1}}, open(os.path.join(inbox, "dashboard-live.json"), "w"))
-        self.dirs = {n: os.path.join(t, n) for n in ("tm-a", "tm-a-poll")}
+        self.dirs = {n: os.path.join(t, n) for n in ("tm-a", fl.POLLER)}
         for d in self.dirs.values():
             os.makedirs(d)
         page = os.path.join(t, "index.html")
@@ -408,7 +409,7 @@ class TestHarnessCollectsOnlyShownSessions(unittest.TestCase):
     def test_a_hidden_session_runs_no_git(self):
         snap = self.harness(5)
         self.assertEqual([s["name"] for s in snap["sessions"]], ["tm-a"])
-        self.assertEqual(self.asked, [self.dirs["tm-a"]])   # nothing is asked for tm-a-poll
+        self.assertEqual(self.asked, [self.dirs["tm-a"]])   # nothing is asked for the poller
         self.assertEqual(len(snap["sessions"][0]["worktrees"]), 5)
         self.assertFalse(snap["worktrees_partial"])
 
@@ -468,18 +469,58 @@ class TestShownNamesFallback(unittest.TestCase):
         self.assertEqual(snap["sessions"], [])
         self.assertEqual(snap["sources"]["fleet"], "missing")
 
-    def test_present_files_stay_authoritative(self):
+    def write(self, name, body):
+        with open(os.path.join(self.inbox, name), "w") as f:
+            json.dump(body, f)
+
+    def rows(self, tmux, sdocs=()):
+        """({name: (raw_state, status)}, sources.fleet) of build() with these live tmux sessions."""
+        snap = dh.build(self.inbox, self.proj, list(sdocs), [], now=1792576800, tmux=tmux)
+        return {s["name"]: (s["raw_state"], s["status"]) for s in snap["sessions"]}, snap["sources"].get("fleet")
+
+    def test_a_partial_file_hides_no_live_session_and_keeps_its_own_values(self):   # #14005
+        for name, body in (("dashboard-live.json", {"tm-a": {"state": "working", "idle_min": 0}}),
+                           ("dashboard-feed.json", {"sessions": {"tm-a": {"live_state": "working"}}})):
+            with self.subTest(file=name):
+                self.write(name, body)
+                self.assertEqual(self.rows({"tm-a", "tm-b", ARCH, fl.POLLER}), ({"tm-a": ("working", "working"), "tm-b": (None, "waiting")}, "ok"))
+                os.remove(os.path.join(self.inbox, name))
+
+    def test_an_old_file_hides_no_live_session_and_brings_no_ended_one_back(self):   # #14005
+        docs = [{"name": "tm-ended", "updated": "2026-10-21T09:00:00Z"}]   # ended an hour ago; the file does not name it
+        for name, body in (("dashboard-live.json", {"tm-old": {"state": "working", "idle_min": 0}}),
+                           ("dashboard-feed.json", {"sessions": {"tm-old": {"live_state": "working"}}})):
+            with self.subTest(file=name):
+                self.write(name, body)
+                self.assertEqual(self.rows({"tm-a"}, docs), ({"tm-a": (None, "waiting")}, "ok"))
+                self.assertEqual(self.rows(set(), docs), ({}, "ok"))   # tmux was read and runs nothing
+                os.remove(os.path.join(self.inbox, name))
+
+    def test_a_named_session_that_just_ended_stays_inactive_while_its_doc_is_recent(self):   # #14005
+        self.write("dashboard-live.json", {"tm-a": {"state": "idle"}, "tm-b": {"state": "idle"}})
+        docs = [{"name": "tm-b", "updated": "2026-10-21T09:00:00Z"}]
+        self.assertEqual({n: v[1] for n, v in self.rows({"tm-a"}, docs)[0].items()}, {"tm-a": "waiting", "tm-b": "inactive"})
+
+    def test_a_file_s_names_stay_when_a_server_or_tmux_itself_cannot_be_read(self):   # #14005
+        self.write("dashboard-live.json", {"tm-a": {"state": "idle"}})
+        some = dh_base.TmuxSessions({"tm-b"})
+        some.partial = True
+        self.assertEqual(self.rows(some), ({"tm-a": ("idle", "waiting"), "tm-b": (None, "waiting")}, "missing"))
+        self.assertEqual(self.rows(None), ({"tm-a": ("idle", "waiting")}, "missing"))
+
+    def test_a_file_s_names_stand_beside_a_plain_list_and_the_live_sessions_are_added(self):
         self.assertEqual(dh.shown_names({"tm-x": {}}, None, ["tm-a"]), ["tm-x"])
         self.assertEqual(dh.shown_names(None, {"sessions": {"tm-y": {}}}, ["tm-a"]), ["tm-y"])
         self.assertEqual(dh.shown_names({}, {"sessions": {}}, ["tm-a"]), ["tm-a"])
         json.dump({"tm-x": {"state": "idle", "idle_min": 1}}, open(os.path.join(self.inbox, "dashboard-live.json"), "w"))
         snap = dh.build(self.inbox, self.proj, [], [], now=1792576800, tmux={"tm-a", "tm-x"})
-        self.assertEqual([s["name"] for s in snap["sessions"]], ["tm-x"])
-        self.assertNotIn("fleet", snap["sources"])
+        self.assertEqual([s["name"] for s in snap["sessions"]], ["tm-a", "tm-x"])   # #14005: was ["tm-x"], with tm-a hidden
+        self.assertEqual(snap["sources"]["fleet"], "ok")
 
 
 FAKE_TMUX = """#!/bin/sh
 server=default
+[ "$1" = -u ] && shift
 case "$1" in -L|-S) server=$(basename "$2"); shift 2 ;; esac
 echo "$server $1" >> "$FAKE_TMUX/asked"
 [ -e "$FAKE_TMUX/$server.stuck" ] && exec sleep 30
@@ -557,6 +598,13 @@ class TestEveryTmuxServer(unittest.TestCase):
         self.server(WS2, "tm-web")
         self.assertEqual(self.harness(), ({n: ("waiting", 5) for n in ("tm-a", "tm-both", "tm-pm", "tm-web")}, "ok"))
 
+    def test_a_file_that_misses_a_session_on_a_second_server_hides_it_from_neither_the_list_nor_git(self):   # #14005
+        self.server("default", "tm-a")
+        self.server(WS, "tm-pm")
+        with open(os.path.join(self.inbox, "dashboard-live.json"), "w") as f:
+            json.dump({"tm-a": {"state": "idle"}, "tm-old": {"state": "working"}}, f)
+        self.assertEqual(self.harness(), ({n: ("waiting", 5) for n in ("tm-a", "tm-pm")}, "ok"))
+
     def test_a_server_that_is_gone_or_has_no_sessions_is_not_a_failure(self):
         for err in ("no server running on /x/default", "error connecting to /x/default (No such file or directory)"):
             self.put("default.error", err + "\n")
@@ -619,6 +667,53 @@ class TestEveryTmuxServer(unittest.TestCase):
         with mock.patch.dict(os.environ, {"TMUX_SOCKET": "/x/own.sock"}):
             names = fl.tmux_sessions()
         self.assertEqual((names, names.partial, self.asked()), ({"tm-own"}, False, {"own.sock"}))
+
+    def panes(self, server, *rows):
+        """`server` lists one Projects-view pane per (session, project directory)."""
+        self.put(f"{server}.list-panes", "".join(f"{n}\t@1\t%1\t{os.path.join(self.t, d)}\tclaude\t0\t1792576800\n" for n, d in rows))
+
+    def projects(self):
+        """({project: session names}, sources.fleet) of the Projects view over two registered checkouts, with its default panes source."""
+        for d in ("web", "api"):
+            os.makedirs(os.path.join(self.t, d), exist_ok=True)
+        view = dp.ProjectsView(lambda: [{"name": d, "path": os.path.join(self.t, d)} for d in ("web", "api")], dict, lifecycle=dict, arch_dir=self.t)
+        out = view.get({})
+        return {p["id"]: [s["name"] for s in p["sessions"]] for p in out["projects"]}, out.get("sources", {}).get("fleet")
+
+    def test_projects_view_lists_the_sessions_of_every_server(self):   # #13310, #14005
+        self.panes("default", ("tm-web", "web"), ("tm-both", "web"))
+        self.listen(WS)
+        self.panes(WS, ("tm-api", "api"), ("tm-both", "api"))
+        self.assertEqual(self.projects(), ({"web": ["tm-both", "tm-web"], "api": ["tm-api", "tm-both"]}, "ok"))
+        self.assertEqual(self.asked(), {"default", WS})
+
+    def test_projects_view_with_the_default_server_alone(self):
+        self.panes("default", ("tm-web", "web"))
+        self.assertEqual(self.projects(), ({"web": ["tm-web"], "api": []}, "ok"))
+        self.assertEqual(self.asked(), {"default"})
+
+    def test_projects_view_reports_an_unreadable_server_and_hides_no_other(self):
+        for bad, seen in ((WS, {"web": ["tm-web"], "api": []}), ("default", {"web": [], "api": ["tm-api"]})):
+            with self.subTest(unreadable=bad):
+                self.panes("default", ("tm-web", "web"))
+                if not os.path.exists(os.path.join(self.socks, WS)):
+                    self.listen(WS)
+                self.panes(WS, ("tm-api", "api"))
+                self.put(f"{bad}.error", "server exited unexpectedly\n")
+                self.assertEqual(self.projects(), (seen, "missing"))
+                os.remove(os.path.join(self.fake, f"{bad}.error"))
+
+    def test_projects_view_without_tmux_is_unread_and_without_a_server_is_empty(self):
+        self.assertEqual(self.projects(), ({"web": [], "api": []}, "ok"))   # tmux answers "no server running"
+        with mock.patch.dict(os.environ, {"PATH": self.fake}):   # no tmux on PATH
+            self.assertEqual(self.projects(), ({"web": [], "api": []}, "missing"))
+
+    def test_projects_view_asks_only_a_pinned_server(self):
+        self.panes("default", ("tm-web", "web"))
+        self.panes("own.sock", ("tm-own", "api"))
+        with mock.patch.dict(os.environ, {"TMUX_SOCKET": "/x/own.sock"}):
+            self.assertEqual(self.projects(), ({"web": [], "api": ["tm-own"]}, "ok"))
+        self.assertEqual(self.asked(), {"own.sock"})
 
     def test_a_partial_answer_keeps_the_live_file_s_word_for_the_unread_server(self):
         tmux = dh_base.TmuxSessions({"tm-pm"})

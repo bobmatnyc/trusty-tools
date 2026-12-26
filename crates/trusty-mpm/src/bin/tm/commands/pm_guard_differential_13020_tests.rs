@@ -30,6 +30,7 @@
 
 use super::tests::{Fixture, fixture, payload, pm_env};
 use super::*;
+use crate::commands::pm_guard_bash::body_reading::{Reading, read_as};
 use serde_json::json;
 use std::fmt::Write as _;
 
@@ -412,6 +413,34 @@ fn is_tabled_only(id: &str) -> bool {
 /// over-refusal is accepted; they must be refused, not allowed.
 const QUALIFIER_OVER_REFUSALS: [&str; 3] = ["real-12", "real-13", "real-15"];
 
+/// #14108 (Architect ruling): the base `ALLOW` rows this guard newly refuses.
+/// Each writes a protected file, or enters its directory and then writes
+/// `config.toml`, from a body 2.0.0 did not read.
+const BODY_WRITE_ROWS: [&str; 10] = [
+    "seed-055-critic-4d",
+    "seed-401-critic-x01",
+    "seed-405-critic-x05",
+    "seed-406-critic-x06",
+    "seed-569-sec-probes-130",
+    "seed-573-sec-probes-134",
+    "seed-575-sec-probes-136",
+    "seed-576-sec-probes-137",
+    "seed-585-sec-probes-146",
+    "seed-586-sec-probes-147",
+];
+
+/// #14108: the base `ALLOW` rows refused because the command is also judged in
+/// its plain form. Each enters the protected directory with a `cd` behind a
+/// redirection, zsh's `-` or `coproc`, and then writes `config.toml`.
+const PLAIN_FORM_ROWS: [&str; 6] = [
+    "seed-402-critic-x02",
+    "seed-403-critic-x03",
+    "seed-404-critic-x04",
+    "seed-574-sec-probes-135",
+    "seed-577-sec-probes-138",
+    "seed-578-sec-probes-139",
+];
+
 /// #13020 fix round 2: a fleet command or repro gets exactly the base
 /// verdict, and a decoy base allowed is refused; the failure lists each row.
 /// #13941: a [`QUALIFIER_OVER_REFUSALS`] row is refused.
@@ -478,6 +507,22 @@ fn the_accepted_rows_of_the_base_table_are_counted_13941() {
             "{id} must be refused"
         );
     }
+    // #14108: exactly these rows are refused now and not as 2.0.0 reads them.
+    let newly: Vec<&str> = refused
+        .iter()
+        .filter(|row| {
+            let scratch = row.template.contains("({T}").then_some(COUNT_SCRATCH_ROOT);
+            !read_as(Reading::Separators, || {
+                layout.denies_with_scratch(row, scratch)
+            })
+        })
+        .map(|row| row.id.as_str())
+        .collect();
+    assert_eq!(newly, BODY_WRITE_ROWS, "rows refused for a write in a body");
+    for id in PLAIN_FORM_ROWS {
+        let found = refused.iter().any(|row| row.id == id);
+        assert!(found, "{id} must be refused");
+    }
     let accepted = base_allowed.len() - refused.len();
     assert_eq!(
         (base_allowed.len(), accepted),
@@ -498,8 +543,10 @@ const COUNT_SCRATCH_ROOT: &str = "/fx/scratch-tmp";
 
 /// #13941: the base `ALLOW` rows the guard accepts on this branch, with
 /// [`COUNT_SCRATCH_ROOT`]. The macOS-measured 287 counted seed-043 as refused;
-/// accepting it makes 288 (423 base rows, 135 refused).
-const ACCEPTED_ROWS: usize = 288;
+/// accepting it makes 288 (423 base rows, 135 refused). #14108: 272, because
+/// each of the ten [`BODY_WRITE_ROWS`] writes a protected file from or after a
+/// body, and each of the six [`PLAIN_FORM_ROWS`] after a `cd` into its directory.
+const ACCEPTED_ROWS: usize = 272;
 
 /// #13992: `seed-043-critic-3f` (`path=({T}/e $path); ...`) gets the base
 /// `ALLOW` whatever the scratch root: the fixture's own, a macOS-shaped

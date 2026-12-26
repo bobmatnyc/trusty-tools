@@ -12,10 +12,12 @@
 //! `get_prompt_context` and `memory_recall` — so the REST routes were
 //! duplicates; the third is the folded `memory.kg_all`.
 //!
-//! **Every one still degrades to empty on any failure.** This runs inside
+//! **No failure ever reaches the user as an error.** The global facts and the
+//! triples degrade to empty. #14232: with exact lookup on, the recall degrades
+//! to one line that says that the memory search did not answer. This runs inside
 //! Claude Code's `UserPromptSubmit` hook, so a degraded or absent daemon must
 //! cost the user nothing but the missing context. That is why each helper
-//! swallows its error rather than propagating it, and why the caller passes a
+//! keeps its error rather than propagating it, and why the caller passes a
 //! sub-second budget.
 //!
 //! Test: `prompt_context_recalls_palace_drawers`,
@@ -28,12 +30,16 @@ use serde_json::{Value, json};
 
 use super::EMPTY_PLACEHOLDER;
 use super::filter::{RawTriple, RecalledDrawer};
+use super::search::{MemorySearch, recall_args};
 
 /// How many triples to pull before filtering them in memory.
 ///
 /// The filter is a substring scan over subjects, so 200 keeps it cheap while
 /// covering any palace whose ambient facts are worth injecting at all.
 const KG_TRIPLE_LIMIT: u64 = 200;
+
+/// How the daemon's refusal names a palace that does not exist (#9751).
+const PALACE_ABSENT: &str = "palace not found";
 
 /// Fetch the global prompt-context block (workspace hot facts).
 ///
@@ -70,40 +76,54 @@ pub(super) async fn fetch_global_prompt_context(
 /// context injection.
 /// What: calls `memory_recall`, which answers `{palace, query, results: [...]}`
 /// — the REST route this replaces returned the bare array, so the entries are
-/// read out of `results` here. An empty prompt, a refusal, or an unreachable
-/// daemon all yield an empty vec.
-/// Test: `prompt_context_recalls_palace_drawers`.
+/// read out of `results` here. #14232: `literals` are the numbers and names of
+/// the full prompt, which `prompt` may have lost. An unreachable daemon, a
+/// refusal or an odd answer is [`MemorySearch::failed`], which the hook says in
+/// one line when exact lookup is on. An empty prompt without a literal, and a project that has
+/// no palace, are an empty search.
+/// Test: `prompt_context_recalls_palace_drawers`,
+/// `a_failed_search_is_said_only_with_the_switch_on`.
 pub(super) async fn fetch_palace_recall(
     socket: &Path,
     timeout: Duration,
     palace: &str,
     prompt: &str,
+    literals: &[String],
     top_k: usize,
-) -> Vec<RecalledDrawer> {
-    if prompt.is_empty() {
-        return Vec::new();
-    }
-    let Ok(result) = crate::client::call_at(
-        socket,
-        "memory_recall",
-        json!({ "palace": palace, "query": prompt, "top_k": top_k }),
-        timeout,
-    )
-    .await
-    else {
-        return Vec::new();
+    exact_on: bool,
+) -> MemorySearch {
+    let Some(args) = recall_args(palace, prompt, literals, top_k) else {
+        return MemorySearch::default();
+    };
+    let result = match crate::client::call_at(socket, "memory_recall", args, timeout).await {
+        Ok(result) => result,
+        // A project without a palace has no memory to search.
+        Err(e) if format!("{e:#}").contains(PALACE_ABSENT) => return MemorySearch::default(),
+        Err(e) => {
+            return MemorySearch::failed(exact_on, &format!("{e:#}"));
+        }
     };
     let Some(entries) = result.get("results").and_then(Value::as_array) else {
-        return Vec::new();
+        return MemorySearch::failed(exact_on, "no `results` in the answer");
     };
-    entries
+    // Only the literals were asked, and this daemon does not look them up: it
+    // ranked by meaning alone, on a text that has none.
+    if prompt.trim().is_empty() && result.get("text_search").is_none() {
+        return MemorySearch::default();
+    }
+    let drawers = entries
         .iter()
         .filter_map(RecalledDrawer::from_recall_entry)
         // Drop the synthetic L0 identity drawer — it leaks the palace bootstrap
         // message, which is noise in the injection.
         .filter(|d| d.layer.unwrap_or(0) > 0)
         .take(top_k)
-        .collect()
+        .collect();
+    MemorySearch {
+        drawers,
+        unanswered: false,
+        note: MemorySearch::note_of(&result),
+    }
 }
 
 /// Fetch active KG triples from the palace.

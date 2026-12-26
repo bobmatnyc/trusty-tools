@@ -2,7 +2,7 @@
 
 Covers: aggregation over fixture datg stores (the Architect plus two sessions, one legacy and one per-PM directory),
 de-duplication of a project reached by both the schedule and the project allowlist, the JSON shape, a missing or corrupt
-state.json as a per-session error row (endpoint stays 200), the endpoint refusing non-GET and a bad Host, session mode
+state.json as a per-session error row (#14005: also the `tm dbatg` store, and a session with a ledger in both stores) (endpoint stays 200), the endpoint refusing non-GET and a bad Host, session mode
 not exposing the endpoint, the aggregator never writing, the page carrying the section gated to the architect, and an
 unscheduled Architect row named by ARCHITECT_SESSION (default tm-architect).
 Run: python3 -m unittest scripts/test_dashboard_il.py
@@ -49,8 +49,8 @@ def item(code, n, status="open", kind="question"):
             "opts": [], "answer": "yes" if status == "answered" else "", "outcome": "", "esc": None}
 
 
-def put(project, st, sub=None):
-    d = os.path.join(project, ".trusty-mpm", "datg", *([sub] if sub else []))
+def put(project, st, sub=None, store="datg"):
+    d = os.path.join(project, ".trusty-mpm", store, *([sub] if sub else []))
     os.makedirs(d, exist_ok=True)
     p = os.path.join(d, "state.json")
     with open(p, "w") as f:
@@ -151,6 +151,107 @@ class TestAggregate(Fixture):
         self.assertEqual(snap(), before)
 
 
+def dbatg_state(code, **kw):
+    """A ledger as `tm dbatg init` writes it: `schema` first, no `session` until the first session record."""
+    st = {"schema": 1, **state(code, **kw), "v": 0}
+    del st["session"]
+    return st
+
+
+class TestDbatgStore(Fixture):
+    """#14005: the ledgers `tm dbatg` keeps under .trusty-mpm/dbatg/<session>/."""
+
+    def rows(self):
+        out = {}
+        for s in self.agg()["sessions"]:
+            self.assertNotIn(s["session"], out)      # one row per session
+            out[s["session"]] = s
+        return out
+
+    def test_a_dbatg_ledger_is_a_row_whatever_names_its_project(self):
+        put(self.arch, dbatg_state("ax"), "tm-arch-two", "dbatg")
+        put(self.b, dbatg_state("bx", goals=[goal("bx", 1)], tasks=[task("bx", 1)]), "tm-beta-two", "dbatg")
+        put(self.c, dbatg_state("gx"), "tm-gamma", "dbatg")
+        self.write_sched([{"name": "tm-gamma", "project": self.c, "code": "gx"}])   # scheduled, dbatg only: not "missing"
+        rows = self.rows()
+        self.assertTrue(rows["tm-arch-two"]["architect"])
+        b = rows["tm-beta-two"]
+        self.assertEqual((b["store"], b["schema"], b["code"], b["error"], b["v"]), ("dbatg", 1, "bx", None, 0))
+        self.assertEqual([g["id"] for g in b["goals"]], ["bx-G01"])
+        self.assertEqual((b["written_at"], b["age_s"], b["stale"]), ("", None, False))   # no session record yet
+        self.assertEqual((rows["tm-gamma"]["store"], rows["tm-gamma"]["error"]), ("dbatg", None))
+        self.assertEqual(rows["tm-beta"]["store"], "datg")
+
+    def test_a_session_in_both_stores_is_one_row_from_dbatg_that_names_the_other(self):
+        old = put(self.b, state("be", goals=[goal("be", 1)]), "tm-beta")
+        put(self.b, dbatg_state("bn", goals=[goal("bn", 1)]), "tm-beta", "dbatg")
+        r = self.rows()["tm-beta"]
+        self.assertEqual((r["store"], r["code"], [g["id"] for g in r["goals"]]), ("dbatg", "bn", ["bn-G01"]))
+        self.assertEqual(r["other_ledgers"], [{"store": "datg", "state_path": old, "written_at": "2026-10-21T08:11Z", "error": None}])
+
+    def test_dbatg_also_outranks_the_legacy_single_file(self):
+        put(self.a, dbatg_state("an"), "tm-alpha", "dbatg")
+        r = self.rows()["tm-alpha"]
+        self.assertEqual((r["store"], [o["store"] for o in r["other_ledgers"]]), ("dbatg", ["datg"]))
+
+    def test_an_unreadable_dbatg_ledger_is_an_error_not_a_fallback(self):
+        text = json.dumps(dbatg_state("bn"))
+        for bad, want in ((text[:40], "unreadable"), ("[]", "bad shape"), (json.dumps(dict(dbatg_state("bn"), schema="1")), "bad shape"),
+                          (json.dumps(dict(dbatg_state("bn"), schema=2)), "schema 2"), (" " * (dil.MAX_STATE + 1), "too large")):
+            put(self.b, bad, "tm-beta", "dbatg")
+            r = self.rows()["tm-beta"]
+            self.assertIn(want, r["error"] or "")
+            self.assertEqual((r["goals"], [o["store"] for o in r["other_ledgers"]]), ([], ["datg"]))
+
+    def test_a_dbatg_directory_without_state_json(self):
+        for sub in ("tm-beta", "tm-lost"):
+            os.makedirs(os.path.join(self.b, ".trusty-mpm", "dbatg", sub))
+        rows = self.rows()
+        self.assertIn("missing", rows["tm-lost"]["error"])
+        self.assertEqual((rows["tm-beta"]["store"], rows["tm-beta"]["error"]), ("datg", None))   # the ledger that exists counts
+        self.assertIn("missing", rows["tm-beta"]["other_ledgers"][0]["error"])
+
+    def test_a_dbatg_root_that_cannot_be_listed_is_an_error_row(self):
+        os.makedirs(os.path.join(self.c, ".trusty-mpm"))
+        with open(os.path.join(self.c, ".trusty-mpm", "dbatg"), "w") as f:
+            f.write("a file where the directory belongs")
+        self.projects["gamma-proj"] = self.c
+        self.assertIn("unreadable", self.rows()["gamma-proj"]["error"])
+
+    def test_a_uuid_folder_and_the_old_single_file_are_marked_unnamed(self):
+        put(self.b, dbatg_state("bu"), "0a1b2c3d-1111-4222-8333-0123456789ab", "dbatg")
+        rows = self.rows()
+        self.assertEqual({n: r["unnamed"] for n, r in rows.items()},
+                         {"tm-architect": True, "tm-alpha": True, "tm-beta": False, "0a1b2c3d-1111-4222-8333-0123456789ab": True})
+        self.assertIsNone(rows["0a1b2c3d-1111-4222-8333-0123456789ab"]["error"])
+
+    def test_the_architect_s_main_ledger_is_its_own_name_s_readable_or_not(self):
+        def main():
+            return [(r["session"], bool(r["error"]), r["absent"]) for r in self.agg()["sessions"] if r["main"]]
+        put(self.arch, dbatg_state("ax"), "tm-arch-two", "dbatg")
+        self.assertEqual(main(), [("tm-architect", False, False)])
+        os.remove(os.path.join(self.arch, ".trusty-mpm", "datg", "state.json"))
+        self.assertEqual(main(), [("tm-arch-two", False, False)])           # its own is gone: the readable one
+        put(self.arch, "{cut", "tm-architect", "dbatg")
+        self.assertEqual(main(), [("tm-architect", True, False)])           # damaged: never replaced by another
+
+    def test_an_architect_without_any_ledger_store_is_absent_and_a_lost_file_is_not(self):
+        path = os.path.join(self.arch, ".trusty-mpm", "datg", "state.json")
+        os.remove(path)
+        row = self.agg()["sessions"][0]
+        self.assertEqual((row["architect"], row["main"], row["absent"], row["error"]), (True, True, False, "state.json missing"))
+        os.rmdir(os.path.dirname(path))
+        self.assertTrue(self.agg()["sessions"][0]["absent"])
+
+    def test_a_goal_carries_its_maps_field(self):
+        put(self.b, dbatg_state("bn", goals=[dict(goal("bn", 1), maps=" G0b ")]), "tm-beta", "dbatg")
+        self.assertEqual(self.rows()["tm-beta"]["goals"][0]["maps"], "G0b")
+
+    def test_the_other_readers_of_discover_still_get_datg_alone(self):
+        put(self.b, dbatg_state("bn"), "tm-beta", "dbatg")
+        self.assertEqual({m["store"] for m in dil.discover(self.projects, self.sched, self.arch)}, {"datg"})
+
+
 class TestEndpoint(ServerCase):
     def setUp(self):
         super().setUp()
@@ -164,7 +265,8 @@ class TestEndpoint(ServerCase):
         status, body = self.call("GET", "/api/il")
         self.assertEqual(status, 200)
         j = json.loads(body)
-        self.assertEqual(set(j), {"generated_at", "totals", "sessions"})
+        self.assertEqual(set(j), {"generated_at", "totals", "sessions", "daily_check"})
+        self.assertEqual((j["daily_check"]["status"], j["daily_check"]["age_s"]), ("never", None))
         self.assertEqual([s["session"] for s in j["sessions"]], ["tm-architect", "tm-alpha", "tm-beta"])
         self.assertTrue({"session", "code", "architect", "error", "written_at", "age_s", "goals", "items", "tasks", "counts"} <= set(j["sessions"][0]))
         for m in ("POST", "PUT", "DELETE"):

@@ -28,6 +28,8 @@ import unittest
 from pathlib import Path
 from typing import Any, Iterator
 
+from test_stream_reader import STREAM_STUB
+
 PAGE = Path(__file__).resolve().parent / "static" / "index.html"
 
 HARNESS = r"""
@@ -62,11 +64,7 @@ global.window = global;
 Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: async () => {} } }, configurable: true });
 document.body = node("body"); document.execCommand = () => true;
 global.isSecureContext = true;
-const sources = [];
-global.EventSource = function (url) { this.url = url; this.l = {}; sources.push(this); };
-EventSource.prototype.addEventListener = function (k, f) { this.l[k] = f; };
-EventSource.prototype.close = function () {};
-
+""" + STREAM_STUB + r"""
 // The server model: synthetic fixtures only.
 const copy = (x) => JSON.parse(JSON.stringify(x));
 const SLOT = { name: "slot", label: "Slot", kind: "choice", choices: ["morning", "after <i>noon</i>"], required: true };
@@ -189,7 +187,7 @@ async function fieldsFlow() {
   byId.text.value = "plain"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
   let es = sources[sources.length - 1];
   Object.assign(byTurn("T1"), { state: "failed", error: "assistant stopped" }); // #13125: the error re-reads the saved turn
-  es.onerror(); await tick(); await tick();
+  await es.drop(); await tick(); await tick();
   out.g3_plain = { reply: bubbleOf(replies()[replies().length - 1]).textContent, fails: fails(), cancels: cancels(), status: byId.status.textContent,
     send_disabled: byId.send.disabled, activity: byId.activity.dataset.state };
   let seen = fails().length;
@@ -200,27 +198,27 @@ async function fieldsFlow() {
   out.g6 = { post: lastPost(), owner: ownerTexts().slice(-1)[0] };
   es = sources[sources.length - 1];
   byTurn("TA").state = "done";
-  es.l.chunk({ data: JSON.stringify({ text: "thanks" }) }); es.l.done({ data: "{}" }); await tick(); await tick();
+  await fire(es, "chunk", { text: "thanks" }); await fire(es, "done", {}); await tick(); await tick();
   out.g6.block = ser(blockOf(1));
   out.g10_list = listInfo(); // the page re-counted after the turn: g1 and g4 open, g3 malformed
   // G3 (2): the stream errors, but the server finished the answer turn.
   ctl(3, "Word").value = "yes"; await submit(3);
   es = sources[sources.length - 1]; byTurn("TA2").state = "done"; byTurn("TA2").reply = "noted";
-  es.onerror(); await tick(); await tick();
+  await es.drop(); await tick(); await tick();
   out.g3_done = { block: ser(blockOf(3)), fails: newFails(), cancels: cancels(), status: byId.status.textContent, activity: byId.activity.dataset.state };
   // G3 (1): the stream errors on an answer turn the server never claimed; G2's names reach the payload.
   ctl(0, "one").checked = true; ctl(0, "Q field").value = "qv"; ctl(0, "A0 field").value = "av";
   await submit(0);
   out.g2_post = lastPost();
   es = sources[sources.length - 1];
-  es.onerror(); await tick(); await tick();
+  await es.drop(); await tick(); await tick();
   out.g3_open = { block: ser(blockOf(0)), values: [ctl(0, "one").checked, ctl(0, "Q field").value, ctl(0, "A0 field").value],
     fails: newFails(), cancels: cancels(), list: listInfo(), send_disabled: byId.send.disabled, model: byTurn("g1").request.status };
   // G3: the cancel call itself fails.
   cancelMode = "reject"; const answers = posts.length; await submit(0);
   out.g3_reject = { answered_again: posts.length > answers };
   es = sources[sources.length - 1];
-  es.onerror(); await tick(); await tick();
+  await es.drop(); await tick(); await tick();
   Object.assign(out.g3_reject, { block: ser(blockOf(0)), fails: newFails() });
   console.log(JSON.stringify(out));
 }
@@ -236,30 +234,30 @@ async function streamFlow() {
   const NEW = { id: "next-one", question: "Next step?", fields: [{ name: "go", label: "Go ahead?", kind: "bool", required: false }] };
   // H1 and H2 (3): a never-opened answer stream; the cancel reply says interrupted; the thread read after it fails.
   let es = await word(0, "one");
-  threadReject = true; es.onerror(); await tick(); await tick(); threadReject = false;
+  threadReject = true; await es.drop(); await tick(); await tick(); threadReject = false;
   out.h1 = { block: ser(blockOf(0)), value: ctl(0, "Word").value, list: listInfo(), screen: byId.events.textContent, cancels: cancels(), fails: fails() };
   // H2 (1): the stream opened, then dropped; the server still runs the turn, and completes it later.
-  es = await word(1, "two"); es.onopen(); es.l.chunk({ data: JSON.stringify({ text: "Boo" }) });
-  es.onerror(); await tick(); await tick();
+  es = await word(1, "two"); await es.open(); await fire(es, "chunk", { text: "Boo" });
+  await es.drop(); await tick(); await tick();
   out.h2_running = { block: ser(blockOf(1)), cancels: cancels(), activity: byId.activity.dataset.state };
   Object.assign(byTurn("TA2"), { state: "done", reply: "Booked for the morning." });
   await button(1, "rq-check").onclick(); await tick(); await tick();
   out.h2_done = { block: ser(blockOf(1)), reply: last().textContent, cancels: cancels(), activity: byId.activity.dataset.state };
   // H2 (2): the stream opened, then dropped; the turn ended failed and the server reopened the request.
-  es = await word(2, "three"); es.onopen();
+  es = await word(2, "three"); await es.open();
   byTurn("TA3").state = "failed"; reopen("s3");
-  es.onerror(); await tick(); await tick();
+  await es.drop(); await tick(); await tick();
   out.h2_failed = { block: ser(blockOf(2)), value: ctl(2, "Word").value, cancels: cancels(), list: listInfo(), fails: fails() };
   // H3 (a): a never-opened stream; the cancel reply says done, and the reply raised a new request.
   es = await word(3, "four");
   Object.assign(byTurn("TA4"), { state: "done", reply: fence(NEW), request: Object.assign(copy(NEW), { status: "open" }) });
-  es.onerror(); await tick(); await tick();
+  await es.drop(); await tick(); await tick();
   out.h3_cancel = { block: ser(blockOf(3)), raised: lastBlock() ? ser(lastBlock()) : null, reply: last().textContent,
     list: listInfo(), cancels: cancels(), fails: fails() };
   // H3 (b): an opened stream drops; the read finds the turn done, and its reply raised a new request.
-  es = await word(4, "five"); es.onopen();
+  es = await word(4, "five"); await es.open();
   Object.assign(byTurn("TA5"), { state: "done", reply: fence(NEW), request: Object.assign(copy(NEW), { status: "open" }) });
-  es.onerror(); await tick(); await tick();
+  await es.drop(); await tick(); await tick();
   out.h3_opened = { block: ser(blockOf(4)), raised: lastBlock() ? ser(lastBlock()) : null, reply: last().textContent,
     list: listInfo(), cancels: cancels(), fails: fails() };
   console.log(JSON.stringify(out));
@@ -286,7 +284,7 @@ async function streamFlow() {
   out.p9.turn_posted = posts.filter((p) => /chat\/turn$/.test(p.url)).map((p) => p.body.text);
   let es = sources[sources.length - 1];
   Object.assign(byTurn("T1"), { state: "done", reply: "ok" });
-  es.l.chunk({ data: JSON.stringify({ text: "ok" }) }); es.l.done({ data: "{}" }); await tick(); await tick();
+  await fire(es, "chunk", { text: "ok" }); await fire(es, "done", {}); await tick(); await tick();
   out.p9.send_after = byId.send.disabled;
   // P5: the page's own required check sends nothing.
   await submit(0); out.p5_empty = snap(0);
@@ -310,7 +308,7 @@ async function streamFlow() {
   es = sources[sources.length - 1];
   if (byTurn("TA")) byTurn("TA").state = "failed";
   byTurn("r1").request = Object.assign(copy(R1), { status: "open" });
-  es.l.failure({ data: JSON.stringify({ error: "ask daemon busy" }) }); es.l.done({ data: "{}" }); await tick(); await tick();
+  await fire(es, "failure", { error: "ask daemon busy" }); await fire(es, "done", {}); await tick(); await tick();
   out.p8 = snap(0); out.p8.list = listInfo(); out.p8.send_disabled = byId.send.disabled;
   // P6: dismiss r7, refused then accepted.
   const thread = byId.events.children[byId.events.children.length - 1];
@@ -323,7 +321,7 @@ async function streamFlow() {
   es = sources[sources.length - 1];
   const NEW = { id: "new-one", question: "Ship it?", fields: [copy(REMOTE)] };
   Object.assign(byTurn("T2") || {}, { state: "done", reply: fence(NEW), request: Object.assign(copy(NEW), { status: "open" }) });
-  es.l.chunk({ data: JSON.stringify({ text: fence(NEW) }) }); es.l.done({ data: "{}" }); await tick(); await tick();
+  await fire(es, "chunk", { text: fence(NEW) }); await fire(es, "done", {}); await tick(); await tick();
   out.arrive = { last: bubbleOf(replies()[replies().length - 1]).children.map(ser), list: listInfo() };
   const ids = []; walk(byId.events, (n) => { if (n.id) ids.push(n.id); });
   out.ids = ids;

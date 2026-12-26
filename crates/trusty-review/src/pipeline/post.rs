@@ -9,7 +9,7 @@
 //!
 //! What: `finalize_review` applies the effective-dry-run formula; when live it
 //! resolves a token through the dual-mode auth abstraction and posts a PR review
-//! comment, marking the dedup claim complete; when dry it writes the JSON/MD log.
+//! comment and settles the dedup claim; when dry it writes the JSON/MD log.
 //! Every GitHub / dedup error is logged and swallowed — a post failure must
 //! never crash a review (fail-safe), and falls back to leaving the result
 //! flagged dry-run.
@@ -33,7 +33,7 @@ use crate::{
         AuthStrategy, GithubClient, GithubError, RunMode,
         posting::{GITHUB_API, ReviewPostError, post_pr_review_at},
     },
-    models::{Finding, ReviewResult},
+    models::{Finding, ReviewResult, Verdict},
     pipeline::{
         output::{print_review_result, write_review_log},
         trigger::{TriggerDecision, effective_dry_run},
@@ -275,7 +275,7 @@ pub(crate) fn count_unverified(findings: &[Finding]) -> usize {
 /// Context the runner passes to `finalize_review` for the post path.
 ///
 /// Why: posting needs the PR coordinates, the run mode (to select the auth
-/// strategy), and the optional dedup store (to mark the claim complete); bundling
+/// strategy), and the optional dedup store (to settle the claim); bundling
 /// them avoids a long argument list.
 /// What: a plain owned bundle; `dedup` is `None` when dedup is disabled.
 /// Test: used by the runner; the post path itself is `#[ignore]` integration.
@@ -292,7 +292,7 @@ pub struct PostContext<'a> {
     pub head_sha: &'a str,
     /// Run mode selecting the auth strategy (CLI=PAT/`gh`, Serve=App).
     pub run_mode: RunMode,
-    /// Optional dedup store to mark the claim complete on a successful post.
+    /// Optional dedup store whose claim is settled on a successful post.
     pub dedup: Option<&'a Arc<DedupStore>>,
 }
 
@@ -305,8 +305,8 @@ pub struct PostContext<'a> {
 /// it, so posting unkeyed leaves the run with no defence against a duplicate on
 /// re-run (#6062). On `Post`, resolves a token
 /// through the auth abstraction and posts a PR review comment (setting
-/// `posted=true`, `dry_run=false` and marking the dedup claim complete on
-/// success); on `LogOnly` (or any post failure) writes the dry-run log. A
+/// `posted=true`, `dry_run=false` and settling the dedup claim on success, see
+/// `settle_claim_after_post`); on `LogOnly` (or any post failure) writes the dry-run log. A
 /// failed post releases the claim when no comment can exist (#9348).  Prints
 /// the result to STDOUT when `print_result` is set.  Never returns an error —
 /// failures degrade to a logged dry-run.  Also syncs `findings_count` to
@@ -433,24 +433,7 @@ pub(crate) async fn finalize_review_at(
                         verdict = %result.verdict,
                         "review posted live to GitHub PR"
                     );
-                    // Mark the dedup claim complete so retries are suppressed.
-                    if let Some(store) = post_ctx.dedup
-                        && !post_ctx.head_sha.is_empty()
-                        && let Err(e) = store
-                            .complete(
-                                post_ctx.owner,
-                                post_ctx.repo,
-                                post_ctx.pr,
-                                post_ctx.head_sha,
-                            )
-                            .await
-                    {
-                        // #5064: the comment is already posted, so there is
-                        // nothing left to fail closed on. The InProgress claim
-                        // still suppresses redelivery until it ages out, but an
-                        // operator needs to see this, so it is an error.
-                        error!("dedup complete() failed after a live post: {e}");
-                    }
+                    settle_claim_after_post(&mut result, &post_ctx).await;
                 }
                 Err(failure) => {
                     // Fail-safe: posting failed → fall back to a dry-run log so
@@ -479,6 +462,44 @@ pub(crate) async fn finalize_review_at(
     }
 
     result
+}
+
+/// Settle the dedup claim of a review that was just posted (#14413).
+///
+/// Why: a posted UNKNOWN used to complete the claim, so its commit was never
+/// reviewed again.
+/// What: a posted UNKNOWN releases the claim until `MAX_UNKNOWN_POSTS` of them
+/// were posted for the commit, then completes it. Any other verdict completes
+/// it. When the UNKNOWN count cannot be written, the reason is added to
+/// `result.error` and the claim stays in progress until it ages out, so nothing
+/// posts again at once.
+/// Test: `posted_unknown_releases_its_claim_and_a_second_run_reviews`,
+/// `repeated_drain_passes_post_unknown_at_most_three_times`,
+/// `a_failed_release_after_a_posted_unknown_is_reported`.
+async fn settle_claim_after_post(result: &mut ReviewResult, ctx: &PostContext<'_>) {
+    let Some(store) = ctx.dedup.filter(|_| !ctx.head_sha.is_empty()) else {
+        return;
+    };
+    let (owner, repo, pr, sha) = (ctx.owner, ctx.repo, ctx.pr, ctx.head_sha);
+    if result.verdict == Verdict::Unknown {
+        match store.record_unknown_post(owner, repo, pr, sha).await {
+            Ok(posts) => info!(owner, repo, pr, posts, "posted UNKNOWN counted"),
+            Err(e) => {
+                error!("dedup claim not released after a posted UNKNOWN: {e}");
+                append_error(
+                    result,
+                    &format!("posted UNKNOWN, but its dedup claim could not be released: {e}"),
+                );
+            }
+        }
+        return;
+    }
+    // #5064: the comment is already posted, so there is nothing left to fail
+    // closed on. The InProgress claim still suppresses redelivery until it ages
+    // out, but an operator needs to see this, so it is an error.
+    if let Err(e) = store.complete(owner, repo, pr, sha).await {
+        error!("dedup complete() failed after a live post: {e}");
+    }
 }
 
 /// Add `reason` to `result.error`, after any reason already there (#14133).

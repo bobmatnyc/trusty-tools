@@ -75,3 +75,18 @@ fn allows_concrete_and_non_temp_deletes_13814() {
 fn private_tmp_is_not_a_built_form_13814() {
     assert_eq!(verdict("rm -f /private/tmp/abc-*"), None);
 }
+
+/// #14108: this rule reads no body, so a `cd` in one that may never run does
+/// not move the delete out of the temp root. 2.0.0 refuses each row.
+#[test]
+fn a_cd_in_a_body_lifts_no_refusal_14108() {
+    for command in [
+        "repeat 0 { cd /wt }; rm -rf *",
+        "f() { cd /wt }; rm -rf *",
+        "trap 'cd /wt' EXIT; rm -rf *",
+        "if false; then cd /wt; fi; rm -rf *",
+    ] {
+        let refused = shared_temp_wildcard_refusal_in(command, Path::new("/tmp"), &env());
+        assert!(refused.is_some(), "`{command}` must be refused");
+    }
+}

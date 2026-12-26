@@ -113,6 +113,8 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
                 // A Python ValueError (a malformed worker origin) closes the session.
                 Err(Stop::Close) => break,
             };
+            // #14102: outside the journal and the audit, so a retry does not repeat it.
+            let response = core.headers.tell(session.id, response);
             if write_frame(&mut writer, &response).await.is_err() {
                 break;
             }
@@ -125,6 +127,10 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
         let mut inner = core.lock();
         inner.sessions.retain(|s| s.id != session.id);
         core.close_session(&mut inner, &session.grant, session.id);
+        // #14102: after the session left the list, so no set can begin for it.
+        if core.headers.end_session(session.id) {
+            core.settle_headers();
+        }
         // #12716: the tabs it opened stay open; later sessions see them as orphaned.
         crate::pages_orphans::record(&mut inner, &session.opened);
         let held: Vec<_> = inner
@@ -228,12 +234,15 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
     } else {
         None
     };
+    // #14102: a valid page_headers call names its origin and header names, never a value.
+    let (site, names) = crate::headers_op::audited(name, request);
     let admitted = line(
         &grant,
         vec![
             ("op", Some(name.into())),
             ("outcome", Some("admitted".into())),
-            ("origin", target),
+            ("origin", target.or_else(|| site.clone())),
+            ("headers", names.clone()),
         ],
     );
     core.record("operation", &admitted)?;
@@ -265,12 +274,16 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
                 ("op", Some(name.into())),
                 ("outcome", Some(exc.code.as_str().into())),
                 ("tab", seen),
+                // #14102: which rule refused a header value, so an unlisted site reads from the log.
+                ("reason", crate::headers_op::refused(&exc)),
                 // #11808: the child a refused frame action had resolved.
                 ("frames", crate::pages_frames::refusal_hosts(&exc.details)),
                 // #12438: the debugger holder a refused click named, so an incident reads from the log.
                 ("holder", debugger_holder(&exc)),
                 // #12438: the click step it reached, so a stall reads from the log.
                 ("stage", click_stage(&exc)),
+                ("origin", site),
+                ("headers", names),
             ];
             core.audit.best_effort("operation", &line(&after, extra));
             if !after.active && exc.code != "OutcomeUnknown" {
@@ -307,6 +320,7 @@ async fn dispatch(core: &Arc<Core>, session: &mut Session, request: &Json) -> Re
             "holder",
             click_path(&reply).and(reply.get("holder").cloned()),
         ),
+        ("headers", names),
     ];
     if core.audit.write("operation", &line(&after, extra)).is_err() {
         // The op ran but is unrecorded: end the grant and release no result.

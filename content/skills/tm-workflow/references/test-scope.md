@@ -15,8 +15,9 @@ high-risk contracts, not simply for an engineer-to-QA handoff.
 - **Developing** is the inner loop: the targeted test that proves the change,
   re-run as you edit. Nothing wider is owed while the code is still moving.
 - **Merging** defaults to whole affected test files. Every test
-  file the diff touched runs in full — including the cases you did not edit, and
-  any normally-skipped test that lives in one of those files. A change to a
+  file the diff touched runs in full, including the cases you did not edit. A
+  normally-skipped test is not owed merely because it lives in one of those
+  files; "Ignored tests on a high-risk change" below says which must run. A change to a
   public interface or to shared test infrastructure alters what a dependent
   package's test files mean, so those files count as changed even though the
   diff never opened them.
@@ -29,6 +30,12 @@ high-risk contracts, not simply for an engineer-to-QA handoff.
     alone missed a consumer whose test asserted a fixed row count (#7750).
 - **Publishing** is the only stage that owes the whole corpus, plus whatever
   release gates the project defines. The next section says when it runs.
+
+**Ignored (skipped-by-default) tests on a high-risk change** (#14240,
+2026-12-25). Before a high-risk PR merges, only the ignored tests that check the
+changed behaviour must run. A test that merely runs a changed line does not
+count. The reviewer names those tests, or states that there are none. The PR
+lists the ignored tests that did not run.
 
 This is the two-phase doctrine at finer grain: developing is SPRINT; merging and
 publishing are two different widths inside HARDEN, and merging is the narrower.
@@ -60,9 +67,14 @@ every project (#14240):
    complete green CI at the exact release commit counts as that run; no separate full regression is
    needed (#14240, 2026-12-25). A patch release that has such a change is
    treated as a large release and needs the full run. A project may define more
-   cases as large. One question is open; ask the owner, do not assume an
-   answer: whether an internal test build, such as an internal iOS build, counts
-   as publishing.
+   cases as large. A large release also runs the full set of ignored tests on
+   that commit. For a patch release of one package with no high-risk change, they
+   need not run; the release notes list that package's ignored tests that did not run.
+   The full set means every ignored test that checks something. Helpers,
+   measurements and demos are not part of it. Each paid test is either run or
+   listed as not run, and its cost goes to the owner first. An internal
+   test build (a build for internal testers only) is not a publish and needs no
+   regression run (#14240, 2026-12-25).
 3. **No shared regression run on a single PR or an ordinary batch.** A PR still
    runs its own tests at the merging scope above.
 

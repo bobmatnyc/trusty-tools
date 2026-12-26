@@ -153,6 +153,12 @@ pub use vault_blob::BlobFallback;
 #[path = "config_scope_tests.rs"]
 mod config_scope_tests;
 #[cfg(test)]
+#[path = "git_checkout_tests.rs"]
+pub(crate) mod git_checkout_tests;
+#[cfg(all(test, unix))]
+#[path = "git_origin_tests.rs"]
+pub(crate) mod git_origin_tests;
+#[cfg(test)]
 #[path = "index_tests.rs"]
 mod index_tests;
 #[cfg(test)]
