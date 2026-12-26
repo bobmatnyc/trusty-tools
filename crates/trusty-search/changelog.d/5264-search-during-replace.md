@@ -5,4 +5,5 @@ Fixed
   up to 1 second and 3 repeats. If files are still being replaced then, the
   answer says so in `meta.dropped.index_changing`; the all-index search uses a
   top-level `index_changing`. `grep`, `search_similar`, typeahead and the UI
-  chat do not report this (Refs #5264).
+  chat neither wait nor report this. A failed or cancelled commit still leaves
+  the file missing until the retry (Refs #5264).

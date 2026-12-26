@@ -18,8 +18,10 @@
 use std::future::Future;
 use std::time::{Duration, Instant};
 
+use super::embed_degrade::PrecomputedQueryVector;
+use super::timings::fetch_scoped;
 use super::SearchOutcome;
-use crate::core::indexer::CodeIndexer;
+use crate::core::indexer::{CodeIndexer, SearchQuery};
 
 /// #5264: how long, and how often, a search waits for replacements to end.
 const SETTLE_WAIT: Duration = Duration::from_secs(1);
@@ -72,6 +74,17 @@ impl SearchDrops {
 }
 
 impl CodeIndexer {
+    /// One pass of the pipeline, with no wait for a running replacement (#5264).
+    pub(super) async fn search_once(
+        &self,
+        query: &SearchQuery,
+        query_vector: Option<PrecomputedQueryVector<'_>>,
+    ) -> anyhow::Result<SearchOutcome> {
+        // #10193: one short rehydrate wait per query, shared by every lane.
+        let search = fetch_scoped(self.run_search(query, query_vector)); // #11964
+        self.with_query_rehydrate_deadline(search).await
+    }
+
     /// Run `pass`, again if a replacement of stored entries overlapped it.
     ///
     /// Why: between a file's delete and its commit no search finds it (#5264).
@@ -111,7 +124,7 @@ impl CodeIndexer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::indexer::{SearchQuery, SearchStage, TEST_FAIL_CHUNK_DELETE};
+    use crate::core::indexer::{SearchStage, TEST_FAIL_CHUNK_DELETE};
     use crate::core::{corpus::CorpusStore, embed::MockEmbedder, store::UsearchStore};
     use std::{future::poll_fn, pin::Pin, sync::Arc, task::Poll};
 
@@ -157,13 +170,13 @@ mod tests {
         let mut save = Box::pin(idx.index_file("src/a.rs", NEW));
         run_into_gap(&idx, save.as_mut()).await;
         let q = query();
-        let mut search = Box::pin(idx.search(&q));
+        let mut search = Box::pin(idx.search_with_drops(&q));
         let early = tokio::time::timeout(Duration::from_millis(200), &mut search).await;
         let hits = match early {
             Ok(answered_in_the_gap) => answered_in_the_gap,
             Err(_) => tokio::join!(search, save).0,
         };
-        assert_eq!(hits.expect("search").len(), 1, "the file was lost");
+        assert_eq!(hits.expect("search").0.len(), 1, "the file was lost");
     }
 
     #[tokio::test]
@@ -171,11 +184,11 @@ mod tests {
     async fn a_save_that_begins_and_ends_within_a_search_is_noticed() {
         let (idx, _dir) = indexed("settle-within").await;
         let q = query();
-        let mut search = Box::pin(idx.search(&q));
+        let mut search = Box::pin(idx.search_with_drops(&q));
         // The lanes have ranked the old chunk; its redb read is under way.
         assert!(pending(search.as_mut()).await, "the search did not pause");
         idx.index_file("src/a.rs", NEW).await.expect("second save");
-        let hits = search.await.expect("search");
+        let (hits, _) = search.await.expect("search");
         let lines: Vec<usize> = hits.iter().map(|c| c.start_line).collect();
         assert_eq!(lines, [4], "answered from the old state");
     }
