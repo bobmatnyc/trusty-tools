@@ -51,6 +51,19 @@ fn readable_map(state: &SearchAppState) -> Option<ProjectMap> {
     }
 }
 
+/// Is `index_id` parked on purpose? `Err` when the map cannot be read.
+///
+/// Why (#14194): a request by id is served while the map is unreadable, since
+/// someone asked for it. A session warm is a guess and must not load an index
+/// that may be parked.
+/// Test: `an_unreadable_project_map_skips_the_warm`.
+pub(super) fn is_parked_strict(state: &SearchAppState, index_id: &str) -> Result<bool, String> {
+    match load_map(state) {
+        Ok(map) => Ok(map.is_some_and(|m| m.is_parked(index_id))),
+        Err(e) => Err(format!("the project map could not be read: {e}")),
+    }
+}
+
 /// The id each group `key` answers with under `map` (#9169).
 ///
 /// Why: a pin can name an orphaned, parked or deleted id; the canonical id a

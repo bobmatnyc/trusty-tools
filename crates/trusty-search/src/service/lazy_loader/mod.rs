@@ -840,4 +840,24 @@ mod tests {
             "the root_path is what the roots.toml scrub needs"
         );
     }
+
+    /// Why: a session warm's failed restore must leave the id loadable (#14194).
+    /// What: under the mark `mark_failed` raises the flag and keeps the entry;
+    /// after the mark is dropped it latches as before.
+    /// Test: this test.
+    #[test]
+    fn a_mark_during_a_warm_restore_keeps_the_cold_entry() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let store = ColdIndexStore::new();
+        store.register_cold_entries(vec![mk_entry("w", None, None)]);
+        let id = IndexId::new("w".to_string());
+        let flag = std::sync::Arc::new(AtomicBool::new(false));
+        let mark = store.begin_warm_restore(&id, std::sync::Arc::clone(&flag));
+        store.mark_failed(&id);
+        assert!(flag.load(Ordering::Relaxed));
+        assert!(store.contains(&id) && !store.is_failed(&id));
+        drop(mark);
+        store.mark_failed(&id);
+        assert!(store.is_failed(&id) && !store.contains(&id));
+    }
 }

@@ -82,7 +82,7 @@ mod types;
 mod warm;
 // #14194: which word index is used; Tantivy only when the setting asks for it.
 mod word_engine;
-pub(crate) use warm::warm_corpus;
+pub(crate) use warm::{warm_corpus, warm_corpus_untraced};
 
 pub(crate) use ingest::deferred::VectorCoverage;
 /// #10294: the per-wave deferred-embed driver `service::reindex` runs.

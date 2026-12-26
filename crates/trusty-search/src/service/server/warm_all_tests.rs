@@ -340,6 +340,7 @@ fn warm_config_prefers_the_request_over_the_defaults() {
     let cfg = WarmConfig::resolve(&WarmStartRequest {
         window_secs: Some(90),
         concurrency: Some(0),
+        ..Default::default()
     })
     .expect("a valid request");
     assert_eq!(cfg.window, Duration::from_secs(90));
@@ -355,6 +356,7 @@ fn warm_config_clamps_concurrency_to_the_cap() {
     let cfg = WarmConfig::resolve(&WarmStartRequest {
         window_secs: None,
         concurrency: Some(10_000),
+        ..Default::default()
     })
     .expect("a large concurrency is clamped, not refused");
     assert_eq!(cfg.concurrency, MAX_WARM_CONCURRENCY);
@@ -374,6 +376,7 @@ async fn a_warm_window_past_the_cap_is_refused_with_400() {
         Some(WarmStartRequest {
             window_secs: Some(u64::MAX),
             concurrency: None,
+            ..Default::default()
         }),
     )
     .expect_err("refused");
