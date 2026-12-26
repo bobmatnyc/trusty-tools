@@ -35,7 +35,7 @@ async fn a_swap_quarantine_recovery_brings_the_word_index_back() {
         async { answer.await.map(|a| (a.hits.len(), a.stale)) }
     };
     ready().await;
-    assert_eq!(found("alpha_10738").await, Some((1, false)));
+    assert_eq!(found("alpha").await, Some((1, false)));
 
     let tmp = begin(&handle, false).await;
     let holder = CorpusStore::open(&live).expect("hold the live corpus");
@@ -57,6 +57,6 @@ async fn a_swap_quarantine_recovery_brings_the_word_index_back() {
         .await
         .expect("write after the recovery");
     drop(indexer);
-    assert_eq!(found("omega_10738").await, Some((1, false)), "new words");
-    assert_eq!(found("alpha_10738").await, Some((0, false)), "old words");
+    assert_eq!(found("omega").await, Some((1, false)), "new words");
+    assert_eq!(found("alpha").await, Some((0, false)), "old words");
 }
