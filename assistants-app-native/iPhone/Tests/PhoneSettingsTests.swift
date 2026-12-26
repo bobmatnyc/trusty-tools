@@ -56,6 +56,15 @@ final class SettingsMac: URLProtocol, @unchecked Sendable {
     }
 }
 
+@MainActor @Observable private final class OpenSession { var open = true }
+
+/// Shows its content while the session is open, as `PhoneRoot` does.
+private struct SessionView<Content: View>: View {
+    let session: OpenSession
+    @ViewBuilder let content: () -> Content
+    var body: some View { if session.open { content() } else { Text("Locked") } }
+}
+
 /// Why: the gear must offer only what the phone can do, and closing it must give the chat back as it was (#14212, #14391).
 /// What: hosts the real shell, chat and settings with a stub Mac.
 /// Test: this file. The look is in `PhoneSettingsPictureTests`; VoiceOver needs a hand check.
@@ -236,6 +245,31 @@ final class SettingsMac: URLProtocol, @unchecked Sendable {
         XCTAssertEqual(voice.voice.mode, .muted)
         XCTAssertFalse(shown(), "muted")
         voice.disconnect()
+    }
+
+    /// A lock takes the chat away while the settings stand over it.
+    func testTheEndOfTheSessionEndsADictationBehindTheSettings() async throws {
+        let store = SettingsMac.store(), session = OpenSession()
+        let picture = picture(), voice = PhoneVoiceChat()
+        var openSettings: (() -> Void)?
+        let window = try await mount(SessionView(session: session) {
+            WorkspaceShell(store: store, picture: picture, voiceChat: voice, systemSize: .large, offset: .constant(0), lock: {}) { files, settings in
+                PhoneChat(store: store, assets: files, settings: settings, picture: picture, voiceChat: voice)
+                    .onAppear { openSettings = settings }
+            }
+        })
+        let root = try XCTUnwrap(window.rootViewController)
+        voice.attach(store: store, key: key)
+        voice.voice.simulateRecognition(["water the ferns"], mode: .dictation)
+        try XCTUnwrap(openSettings)()
+        try await wait("settings open") { root.presentedViewController != nil }
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertEqual(voice.voice.mode, .dictation, "the open settings end nothing")
+        session.open = false
+        try await wait("the dictation ends") { voice.voice.mode == .off }
+        XCTAssertFalse(voice.microphoneOn)
+        XCTAssertEqual(store.drafts[key], "water the ferns")
+        try await wait("the settings close") { root.presentedViewController == nil }
     }
 
     /// The real sheets: their content moves down for the row and back up without it.

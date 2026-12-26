@@ -98,10 +98,11 @@ struct MicrophoneRow: View {
             HStack {
                 Label("Microphone is on", systemImage: "mic.fill").accessibilityElement(children: .combine)
                 Spacer()
-                Button("Stop") { voiceChat.stopListening() }.frame(minWidth: 44, minHeight: 44)
+                Button { voiceChat.stopListening() } label: { Text("Stop").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
                     .accessibilityLabel("Stop listening").accessibilityIdentifier("phone.stopListening")
             }
             .padding(.horizontal, 18).padding(.vertical, 4).background(Foundry.raised)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1) // As the header: it takes room from every page.
         }
     }
 }
