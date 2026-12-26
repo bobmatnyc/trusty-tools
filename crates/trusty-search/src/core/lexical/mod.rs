@@ -28,6 +28,8 @@ mod tests;
 mod tests_lane;
 
 pub use filter::WordFilter;
+#[cfg(test)]
+pub(crate) use lane::TANTIVY_IDS;
 pub use lane::{LaneState, LaneStatus, LexicalLane};
 
 /// Changed chunk id -> new document text, or `None` when it was deleted.

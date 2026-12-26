@@ -249,6 +249,9 @@ mod tests_13392;
 // #13216: a park closes the corpus or rolls back.
 #[cfg(test)]
 mod tests_13216;
+// #14194: the Tantivy word index through reindex, park, delete and shutdown.
+#[cfg(test)]
+mod tests_14194;
 // #12819: a corpus open past its timeout gives the index back when it returns.
 #[cfg(test)]
 mod tests_12819;
