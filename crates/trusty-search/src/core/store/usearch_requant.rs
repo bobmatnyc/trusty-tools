@@ -226,7 +226,8 @@ impl UsearchStore {
         // it on the blocking pool so it never pins a runtime worker (#1746).
         tokio::task::spawn_blocking(move || -> Result<(Index, usize)> {
             let rebuilt = new_rebuild_index(dim, quantization, keys.len(), &label)?;
-            let missing = copy_vectors(&source, &rebuilt, &keys, dim, &label, &path, &fault)?;
+            let missing =
+                copy_vectors(&source, &rebuilt, &keys, dim, &label, &path, &fault)?.missing;
             Ok((rebuilt, missing))
         })
         .await
@@ -254,7 +255,8 @@ pub(super) fn rebuild_threads(keys: usize) -> usize {
         return 1;
     }
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    (cores / 2).clamp(1, 8)
+    // #14095: a sweep of the live graph must fit the slots kept for it.
+    (cores / 2).clamp(1, super::search_slots::SWEEP_SLOTS)
 }
 
 /// An empty index sized for `n` vectors at `quantization`, tuned like
@@ -281,14 +283,12 @@ pub(super) fn new_rebuild_index(
         multi: false,
     })
     .map_err(|e| anyhow!("usearch Index::new for rebuild at {label} failed: {e}"))?;
-    rebuilt
-        .reserve(n.max(1).min(hnsw_max_elements()))
-        .map_err(|e| anyhow!("usearch reserve for rebuild at {label} failed: {e}"))?;
+    super::search_slots::reserve(&rebuilt, n.max(1).min(hnsw_max_elements()))?;
     Ok(rebuilt)
 }
 
 /// Copy every vector `keys` names from `source` into `rebuilt` under the same
-/// key; returns the count `source` could not return.
+/// key; returns what it could not copy or link.
 /// Test: `tests/vector_quant_default_6822.rs::backfill_converts_an_f32_index_to_f16_and_keeps_recall`.
 fn copy_vectors(
     source: &Index,
@@ -298,7 +298,7 @@ fn copy_vectors(
     label: &str,
     path: &str,
     fault: &RebuildFault,
-) -> Result<usize> {
+) -> Result<BuildCounts> {
     add_parallel(
         rebuilt,
         keys.len(),
@@ -326,8 +326,17 @@ fn copy_vectors(
 /// or `None` when the source has no vector for it.
 pub(super) type ReadItem<'a> = dyn Fn(usize, &mut [f32]) -> Result<Option<u64>> + Sync + 'a;
 
+/// What a rebuild could not do (#14095).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct BuildCounts {
+    /// Items the source had no vector for.
+    pub(super) missing: usize,
+    /// Keys the final sweep still found stranded.
+    pub(super) stranded: usize,
+}
+
 /// Add items `0..n` of `read` to `rebuilt` on [`rebuild_threads`] threads;
-/// returns the count `read` had no vector for. `fault` runs before each add.
+/// returns the count `read` had no vector for and the count left stranded. `fault` runs before each add.
 /// The first read, add or fault error stops every thread and is returned.
 /// Every build then sweeps for stranded nodes (#9450).
 /// Test: `super::tests_9450::a_failed_rebuild_leaves_the_old_index_serving`.
@@ -339,7 +348,7 @@ pub(super) fn add_parallel(
     path: &str,
     fault: &RebuildFault,
     read: &ReadItem<'_>,
-) -> Result<usize> {
+) -> Result<BuildCounts> {
     let missing = AtomicUsize::new(0);
     let abort = AtomicBool::new(false);
     let first_error: Mutex<Option<anyhow::Error>> = Mutex::new(None);
@@ -378,6 +387,10 @@ pub(super) fn add_parallel(
         return Err(e);
     }
     // #9450: a build can strand a node; the sweep re-links any, on every build.
-    super::usearch_relink::relink_stranded(rebuilt, n, dim, threads, label, path, read)?;
-    Ok(missing.into_inner())
+    let relinked =
+        super::usearch_relink::relink_stranded(rebuilt, n, dim, threads, label, path, read)?;
+    Ok(BuildCounts {
+        missing: missing.into_inner(),
+        stranded: relinked.left(),
+    })
 }

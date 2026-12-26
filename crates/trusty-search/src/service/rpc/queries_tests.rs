@@ -122,8 +122,15 @@ const CORPUS: [(&str, &str, Option<&str>, &str); 4] = [
 
 /// The registry every fixture serves, plus the embedder it was built with.
 async fn planted_registry(root: &std::path::Path) -> (IndexRegistry, Arc<dyn Embedder>) {
+    planted_registry_over(root, Arc::new(UsearchStore::new(DIM).expect("usearch"))).await
+}
+
+/// [`planted_registry`] over a store the test keeps.
+async fn planted_registry_over(
+    root: &std::path::Path,
+    store: Arc<dyn VectorStore>,
+) -> (IndexRegistry, Arc<dyn Embedder>) {
     let embedder: Arc<dyn Embedder> = Arc::new(MockEmbedder::new(DIM));
-    let store: Arc<dyn VectorStore> = Arc::new(UsearchStore::new(DIM).expect("usearch"));
     let indexer =
         CodeIndexer::new(INDEX, root).with_components(Arc::clone(&embedder), Arc::clone(&store));
     for (id, file, name, content) in CORPUS {
@@ -728,4 +735,63 @@ async fn search_semantic_on_a_lexical_only_index_is_permanent_over_the_socket() 
     handle.stages.write().await.semantic.status = StageStatus::InProgress;
     let err = rpc_err(&rpc, queries::METHOD_QUERY, request).await;
     assert_eq!(err.code, CODE_UNAVAILABLE, "{err}");
+}
+
+/// Why: #14338 — an index whose vector graph a failed snapshot open emptied
+/// must tell the caller what to do, on every method that reads vectors.
+/// What: empties the planted store's graph, then checks the core's body and
+/// the socket's message (which the MCP tools relay) for the forced reindex.
+/// Red without the fix: every method answers 200.
+/// Test: this function IS the test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn a_lost_vector_graph_names_the_forced_reindex_on_every_vector_method() {
+    use crate::core::registry::StageStatus;
+
+    let store = Arc::new(UsearchStore::new(DIM).expect("usearch"));
+    let root = std::path::Path::new(ABSENT_ROOT);
+    let (registry, embedder) = planted_registry_over(root, store.clone()).await;
+    let (state, rpc) = fixture_with(SearchAppState::new(registry)).await;
+    state.install_embedder(embedder).await;
+    let handle = state.registry.get(&IndexId::new(INDEX)).expect("planted");
+    {
+        let mut stages = handle.stages.write().await;
+        stages.lexical.status = StageStatus::Ready;
+        stages.semantic.status = StageStatus::Ready;
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    let snapshot = dir.path().join("hnsw.usearch");
+    store.save_to(&snapshot).await.expect("save");
+    std::fs::remove_file(&snapshot).expect("remove the snapshot");
+    assert!(!store.demote_to_view().await.expect("demote"));
+
+    let hybrid = serde_json::json!({ "text": TERM });
+    let semantic = serde_json::json!({ "text": TERM, "stage": "semantic" });
+    let similar = serde_json::json!({ "file": "src/auth.rs", "function": TERM, "top_k": 3 });
+    let typeahead = serde_json::json!({ "q": "auth", "mode": "blended" });
+    let bodies = [
+        search_report(&state, INDEX, params(hybrid.clone())).await,
+        search_report(&state, INDEX, params(semantic.clone())).await,
+        search_similar_report(&state, INDEX, params(similar.clone())).await,
+        typeahead_report(&state, INDEX, params(typeahead.clone()))
+            .await
+            .map(|r| serde_json::json!(r)),
+    ];
+    for answer in bodies {
+        let (_, body) = answer.expect_err("a query over a lost graph answered");
+        assert!(body.to_string().contains("--force"), "{body}");
+    }
+
+    let scoped = |body| serde_json::json!({ "index_id": INDEX, "body": body });
+    let mut typeahead = typeahead;
+    typeahead["index_id"] = serde_json::json!(INDEX);
+    for (method, request) in [
+        (queries::METHOD_QUERY, scoped(hybrid)),
+        (queries::METHOD_QUERY, scoped(semantic)),
+        (queries::METHOD_SIMILAR, scoped(similar)),
+        (queries::METHOD_TYPEAHEAD, typeahead),
+    ] {
+        let err = rpc_err(&rpc, method, request).await;
+        assert!(err.message.contains("--force"), "{method}: {err}");
+    }
 }

@@ -107,7 +107,9 @@ fn f16_near_duplicate_groups_converge() {
         );
     }
 
-    let relinked = relink_stranded(&index, n, BLOBS.dim, 4, "f16", "test", &read).expect("relink");
+    let relinked = relink_stranded(&index, n, BLOBS.dim, 4, "f16", "test", &read)
+        .expect("relink")
+        .relinked;
     let after = find_stranded(&index, n, BLOBS.dim, 4, &read).expect("find");
     let dups = after.iter().filter(|&&(_, k)| k >= first_dup).count();
     eprintln!(
@@ -120,7 +122,9 @@ fn f16_near_duplicate_groups_converge() {
         after.len(),
         &after[..after.len().min(10)]
     );
-    let again = relink_stranded(&index, n, BLOBS.dim, 4, "f16", "test", &read).expect("relink");
+    let again = relink_stranded(&index, n, BLOBS.dim, 4, "f16", "test", &read)
+        .expect("relink")
+        .relinked;
     assert_eq!(
         again, 0,
         "a converged corpus re-links nothing on the next sweep"

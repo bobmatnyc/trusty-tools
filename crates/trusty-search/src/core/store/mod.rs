@@ -12,6 +12,8 @@ mod hnsw_tuning;
 // #12108: the cold vector-lane split the search log reports.
 pub(crate) mod path_match;
 pub(crate) mod search_split;
+// #14095: queries and the live-graph sweep share usearch's search slots.
+mod search_slots;
 // #2936: reaps staging files a SIGKILLed process left behind. Its own file so
 // `usearch_store.rs` stays under the 500-SLOC production cap.
 mod staging_reap;
@@ -68,6 +70,16 @@ mod usearch_reconcile;
 // Issue #4707: snapshot-adoption recovery for the #1711 guard. Kept in its own
 // file so `usearch_store.rs` stays under the 500-SLOC production cap.
 mod usearch_recover;
+// #14095: end-of-build repair of the live graph.
+#[cfg(test)]
+mod build_repair_14095_tests;
+// #14095: a sweep beside full query load, and writes during the last sweep.
+#[cfg(test)]
+mod repair_races_14095_tests;
+// #14338: queries after a failed open emptied the graph.
+#[cfg(test)]
+mod lost_graph_14338_tests;
+mod usearch_build_repair;
 // #9450: reachability sweep after a parallel rebuild.
 mod usearch_relink;
 // #6822: the in-place scalar-precision backfill. Its own file so
