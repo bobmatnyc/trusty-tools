@@ -198,6 +198,10 @@ private struct SessionView<Content: View>: View {
         transcript.setContentOffset(CGPoint(x: 0, y: transcript.contentSize.height / 3), animated: false)
         try await Task.sleep(for: .milliseconds(700))
         let place = transcript.contentOffset.y
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertEqual(transcript.contentOffset.y, place, "the layout is settled before anything opens")
+        func measures() -> String { "content \(transcript.contentSize.height), window \(transcript.bounds.height), insets \(transcript.adjustedContentInset)" }
+        let before = measures()
 
         for (name, open) in [("settings", openSettings), ("files", openFiles)] {
             try XCTUnwrap(open, name)()
@@ -209,7 +213,7 @@ private struct SessionView<Content: View>: View {
             XCTAssertEqual(left, 0, name)
             XCTAssertTrue(views(PhoneDraftEditor.Editor.self, in: root.view).first === editor, name)
             XCTAssertEqual(editor.text, "A half written question", name)
-            XCTAssertEqual(transcript.contentOffset.y, place, accuracy: 1, name)
+            XCTAssertEqual(transcript.contentOffset.y, place, accuracy: 1, "\(name); before: \(before); now: \(measures())")
             XCTAssertEqual(store.drafts[key], "A half written question", name)
             XCTAssertEqual(store.attachments[key]?.map(\.name), ["garden.txt"], name)
             XCTAssertEqual(store.busy, [key], name)
@@ -220,13 +224,16 @@ private struct SessionView<Content: View>: View {
 
     // MARK: The microphone
 
-    /// The row is as high as its content; without it nothing stands there.
+    /// The row is as high as its content; without it nothing stands there. Each look is a new view: one outside a window
+    /// does not follow a change. That the row in the open sheets follows is `testBothSheetsMakeRoomForTheMicrophoneRowAtOnce`.
     func testTheMicrophoneRowFollowsTheMicrophone() {
         let store = SettingsMac.store()
         store.selection = key
         let voice = PhoneVoiceChat()
-        let row = UIHostingController(rootView: MicrophoneRow(voiceChat: voice).frame(width: 320))
-        func shown() -> Bool { row.sizeThatFits(in: CGSize(width: 320, height: 400)).height >= 44 }
+        func shown() -> Bool {
+            UIHostingController(rootView: MicrophoneRow(voiceChat: voice).frame(width: 320))
+                .sizeThatFits(in: CGSize(width: 320, height: 400)).height >= 44
+        }
         XCTAssertFalse(shown(), "off")
         for mode in [PhoneVoice.Mode.dictation, .standby, .awake] {
             store.drafts[key] = ""
