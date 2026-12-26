@@ -156,6 +156,26 @@ impl KgStoreRedb {
         Ok(out)
     }
 
+    /// Every registered wing's id, its row not decoded (#14324).
+    ///
+    /// Why: a write can land in a wing whose row does not decode, which
+    /// [`Self::list_wings`] skips.
+    /// Test: `exclude_room_covers_an_unregistered_room_of_another_wing`.
+    #[cfg_attr(not(feature = "server"), allow(dead_code))]
+    pub(crate) fn wing_ids(&self) -> Result<Vec<Uuid>> {
+        let rtx = self.db().begin_read().context("begin wing_ids txn")?;
+        let table = rtx.open_table(WINGS).context("open wings table")?;
+        let mut out = Vec::new();
+        for entry in table.iter().context("iter wings")? {
+            let (k, _) = entry.context("read wings row")?;
+            let id = Uuid::from_slice(k.value()).context("wing id could not be read")?;
+            if !id.is_nil() {
+                out.push(id); // nil is reserved: schema marker
+            }
+        }
+        Ok(out)
+    }
+
     /// Apply a wing rename ATOMICALLY: row, new key, and old-key retirement.
     ///
     /// Why: all three effects must land or none of them. Splitting them across

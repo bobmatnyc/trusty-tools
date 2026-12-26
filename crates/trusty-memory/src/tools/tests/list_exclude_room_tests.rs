@@ -9,7 +9,11 @@
 use super::*;
 use crate::engine::palace::RoomType;
 use crate::engine::retrieval::{PalaceHandle, RememberOptions};
-use crate::engine::store::kg_store::ROOMS;
+use crate::engine::room_identity::{
+    DEFAULT_WING_ID, canonical_room_key, mint_room_id, room_to_uuid,
+};
+use crate::engine::store::backfill_rooms;
+use crate::engine::store::kg_store::{ROOM_KEYS, ROOMS};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -313,4 +317,153 @@ async fn an_unreadable_room_row_fails_exclude_room() {
         ids(&list(&state, json!({ "palace": "xr6" })).await).len(),
         1
     );
+}
+
+async fn garden(state: &AppState, palace: &str) -> Uuid {
+    let args = json!({ "palace": palace, "label": "garden" });
+    let made = dispatch_tool(state, "wing_create", args)
+        .await
+        .expect("wing_create");
+    Uuid::parse_str(made["wing_id"].as_str().expect("wing_id")).expect("uuid")
+}
+
+/// The room id drawer `id` carries.
+fn room_of(handle: &PalaceHandle, id: &str) -> Uuid {
+    let drawers = handle.drawers.read();
+    let found = drawers.iter().find(|d| d.id.to_string() == id);
+    found.expect("drawer").room_id
+}
+
+/// Move drawer `id` to `room`, as a write whose registry call failed stores it.
+fn put_in(handle: &PalaceHandle, id: &str, room: Uuid) {
+    let mut drawers = handle.drawers.write();
+    let found = drawers.iter_mut().find(|d| d.id.to_string() == id);
+    found.expect("drawer").room_id = room;
+}
+
+/// Write a prompt in `wing`, rename its room by id, write another prompt, and
+/// check that `exclude_room` still leaves both out.
+async fn check_rename(state: &AppState, name: &str, handle: &PalaceHandle, wing: Option<Uuid>) {
+    let fact = write(handle, "a backend fact", "Backend", None, 0.3, None).await;
+    let first = write(handle, "the first prompt", "prompts", wing, 0.9, None).await;
+    let room = room_of(handle, &first);
+    let args = json!({ "palace": name, "room": room.to_string(), "new_label": "old prompts" });
+    dispatch_tool(state, "room_rename", args)
+        .await
+        .expect("room_rename");
+    let second = write(handle, "the second prompt", "prompts", wing, 0.9, None).await;
+    assert_eq!(room_of(handle, &second), room, "the write goes back");
+
+    let reply = list(state, json!({ "palace": name, "exclude_room": "prompts" })).await;
+    assert_eq!(ids(&reply), set(&[&fact]), "{reply:#}");
+}
+
+/// Why: a rename changes the label, but the next write to `prompts` mints the
+/// same id and lands in the renamed room.
+/// Test: this test.
+#[tokio::test]
+async fn exclude_room_holds_after_the_room_is_renamed() {
+    let (state, _tmp) = test_state();
+    let handle = palace(&state, "xr7").await;
+    check_rename(&state, "xr7", &handle, None).await;
+}
+
+/// Why: a rename in a non-default wing leaves that wing's old key in place, so
+/// writes to `prompts` keep going to the renamed room.
+/// Test: this test.
+#[tokio::test]
+async fn exclude_room_holds_after_a_rename_in_another_wing() {
+    let (state, _tmp) = test_state();
+    let handle = palace(&state, "xr8").await;
+    let wing = garden(&state, "xr8").await;
+    check_rename(&state, "xr8", &handle, Some(wing)).await;
+}
+
+/// `exclude_room` leaves out a prompt stored under the unregistered id `room`,
+/// before and after a backfill labels that id `unresolved-*`.
+async fn check_fallback(state: &AppState, name: &str, handle: &PalaceHandle, room: Uuid) {
+    let fact = write(handle, "a backend fact", "Backend", None, 0.3, None).await;
+    let prompt = write(handle, "a stored prompt", "Backend", None, 0.9, None).await;
+    put_in(handle, &prompt, room);
+    let args = json!({ "palace": name, "exclude_room": "prompts" });
+    assert_eq!(ids(&list(state, args.clone()).await), set(&[&fact]));
+
+    let drawers = handle.drawers.read().clone();
+    backfill_rooms(&handle.kg, &drawers).expect("backfill");
+    let row = handle
+        .kg
+        .store()
+        .get_room(room)
+        .expect("read")
+        .expect("row");
+    assert!(!row.resolved, "{row:?}");
+    assert_eq!(ids(&list(state, args).await), set(&[&fact]), "{row:?}");
+}
+
+/// Why: a default-wing write that cannot reach the registry stores the prompt
+/// under the legacy fold id, which a later open labels `unresolved-*`.
+/// Test: this test.
+#[tokio::test]
+async fn exclude_room_covers_a_fold_id_the_backfill_could_not_name() {
+    let (state, _tmp) = test_state();
+    let handle = palace(&state, "xr9").await;
+    let fold = room_to_uuid(&RoomType::parse("prompts"));
+    check_fallback(&state, "xr9", &handle, fold).await;
+}
+
+/// Why: in another wing the same failure leaves the id minted for that wing.
+/// Test: this test.
+#[tokio::test]
+async fn exclude_room_covers_an_unregistered_room_of_another_wing() {
+    let (state, _tmp) = test_state();
+    let handle = palace(&state, "xr10").await;
+    let wing = garden(&state, "xr10").await;
+    let minted = mint_room_id(&canonical_room_key(wing, "prompts"));
+    check_fallback(&state, "xr10", &handle, minted).await;
+}
+
+/// Why: `docs` parses to the built-in Documentation room, but a rename stores
+/// `docs` as a label of its own; the name means both.
+/// Test: this test.
+#[tokio::test]
+async fn exclude_room_matches_a_room_renamed_to_an_alias() {
+    let (state, _tmp) = test_state();
+    let handle = palace(&state, "xr11").await;
+    write(&handle, "a manual page", "misc", None, 0.5, None).await;
+    write(&handle, "a documentation page", "docs", None, 0.5, None).await;
+    let fact = write(&handle, "a backend fact", "Backend", None, 0.5, None).await;
+    let args = json!({ "palace": "xr11", "room": "misc", "new_label": "docs" });
+    dispatch_tool(&state, "room_rename", args)
+        .await
+        .expect("room_rename");
+
+    let reply = list(&state, json!({ "palace": "xr11", "exclude_room": "docs" })).await;
+    assert_eq!(ids(&reply), set(&[&fact]), "{reply:#}");
+}
+
+/// Why: a key for the name that holds no id hides where its writes went.
+/// Test: this test.
+#[tokio::test]
+async fn an_unreadable_room_key_fails_exclude_room() {
+    let (state, _tmp) = test_state();
+    let handle = palace(&state, "xr12").await;
+    let txn = handle
+        .kg
+        .store()
+        .db_for_test()
+        .begin_write()
+        .expect("begin");
+    {
+        let mut keys = txn.open_table(ROOM_KEYS).expect("room_keys");
+        let garbage: &[u8] = &[0xff];
+        let key = canonical_room_key(DEFAULT_WING_ID, "prompts");
+        keys.insert(key.as_str(), garbage).expect("insert");
+    }
+    txn.commit().expect("commit");
+
+    let args = json!({ "palace": "xr12", "exclude_room": "prompts" });
+    let err = dispatch_tool(&state, "memory_list", args)
+        .await
+        .expect_err("an unreadable key row");
+    assert!(format!("{err:#}").contains("could not be read"), "{err:#}");
 }

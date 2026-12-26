@@ -371,6 +371,7 @@ fn exclude_room_arg(args: &Value) -> Result<Option<&str>> {
 /// Absent or false, the list and the reply are unchanged.
 /// #14324: `exclude_room: "<name>"` leaves out the drawers of every room of
 /// that name, in any wing, also before `limit`, and echoes the name as sent.
+/// Which rooms the name means: `room_ids_named`.
 /// Test: `memory_list_reports_a_slotted_drawers_fact_key`,
 /// `the_default_list_is_unchanged_and_carries_no_echo`,
 /// `hide_retired_leaves_out_only_marked_drawers_and_echoes`,
