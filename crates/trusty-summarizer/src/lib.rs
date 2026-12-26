@@ -46,6 +46,8 @@ pub mod openai;
 pub mod output;
 pub mod pipeline;
 pub mod record;
+// #13629: the rows `open` hands to `tm savings record`.
+pub mod savings;
 pub mod segment;
 pub mod server;
 pub mod terms;
