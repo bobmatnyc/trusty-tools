@@ -5,6 +5,7 @@
 //   with a copy of the extension granted `http://127.0.0.1/*`, serves one fixture page on loopback, attaches to
 //   the extension's service worker over --remote-debugging-pipe and hands the body `run(fn, arg)`, which
 //   evaluates `fn(arg)` in the worker, and `openPage(file, width, height)` for an extension page (#13420).
+//   `press(url, {x, y})` is the user's mouse on the tab at `url`, sent past the extension's own debugger (#12983).
 //   `restartWorker()` stops the worker, wakes it and hands back the new one's `run` (#14102). `prelude` is source
 //   that runs first in every worker of the copy; `hosts` replaces the granted hosts. The
 //   browser, server and copy are removed afterwards.
@@ -200,6 +201,14 @@ export async function withChromium(t, fixture, body,
         await loaded();
       }};
     };
+    const press = async (url, {x, y}) => {
+      const target = (await send("Target.getTargets")).targetInfos.find(info => info.type === "page" && info.url === url);
+      const session = (await send("Target.attachToTarget", {targetId:target.targetId, flatten:true})).sessionId;
+      for (const type of ["mousePressed", "mouseReleased"]) {
+        await send("Input.dispatchMouseEvent", {type, x, y, button:"left", clickCount:1}, session);
+      }
+      await send("Target.detachFromTarget", {sessionId:session}).catch(() => {});
+    };
     // #14102: a caller proves that the new worker is another one by a global the old one held.
     const restartWorker = async () => {
       const workers = async () => (await send("Target.getTargets")).targetInfos
@@ -213,7 +222,7 @@ export async function withChromium(t, fixture, body,
       await send("Target.createTarget", {url:old.url.replace(/worker\.js$/, "setup.html")});
       return runIn(await attachWorker(send));
     };
-    return await body({run, openPage, restartWorker, url:`http://127.0.0.1:${server.address().port}/`});
+    return await body({run, openPage, press, restartWorker, url:`http://127.0.0.1:${server.address().port}/`});
   } catch (error) {
     failed = true;
     throw error;

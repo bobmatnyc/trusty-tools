@@ -1,16 +1,50 @@
 <!doctype html>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'none'; script-src 'nonce-qa'; require-trusted-types-for 'script'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'none'; script-src 'nonce-qa'; connect-src 'self'; require-trusted-types-for 'script'">
 <title>Cancel overlay</title>
 <body>
-<button id="under">Under the banner</button>
 <p>Some text of the page.</p>
+<div id="stage"><button id="target" data-target>Under Cancel</button><input id="field" data-target aria-label="Field"></div>
+<button id="full">Full screen</button>
 <script nonce="qa">
-  // The button fills the top strip, where the banner and its Cancel button are. Set by script: the policy allows no
-  // style element or attribute.
-  Object.assign(under.style, {position:"fixed", top:"0", left:"0", width:"100%", height:"44px"});
-  const clicks = [];
-  under.addEventListener("click", e => { clicks.push(e.isTrusted); document.body.dataset.clicks = JSON.stringify(clicks); });
+  // The targets stand where the test puts them (lib/cancel_under.mjs PLACE), by script: the policy allows no style.
+  for (const id of ["target", "field"]) {
+    document.getElementById(id).addEventListener("click", e => { document.body.dataset.clicks = (document.body.dataset.clicks || "") + (e.isTrusted ? "" : "untrusted ") + id + ","; });
+  }
+  full.addEventListener("click", () => stage.requestFullscreen());
+  Object.assign(full.style, {position:"fixed", left:"20px", top:"300px"});
+  // What a page can put over the banner. Each takes the targets along, so that they can be clicked there.
+  const dialog = (id, parent) => {
+    const made = document.createElement("dialog");
+    made.id = id;
+    parent.append(made);
+    made.append("Text of " + id, stage);
+    made.showModal();
+    return made;
+  };
+  window.cover = kind => {
+    if (kind === "dialog") dialog("outer", document.body);
+    if (kind === "nested") dialog("inner", dialog("outer", document.body));
+    if (kind === "shadow") {
+      const box = document.createElement("div");
+      document.body.append(box);
+      dialog("hidden", box.attachShadow({mode:"closed"}));
+    }
+    if (kind === "popover") {
+      const over = document.createElement("div");
+      over.id = "over";
+      over.popover = "manual";
+      Object.assign(over.style, {position:"fixed", inset:"0", width:"100%", height:"100%"});
+      document.body.append(over);
+      over.showPopover();
+    }
+  };
+  // Takes away what `cover` made, with everything in it but the targets.
+  window.uncover = () => {
+    document.body.append(stage);
+    for (const node of [...document.body.children]) if (!["P", "SCRIPT"].includes(node.tagName) && node !== stage && node !== full) node.remove();
+    return document.fullscreenElement ? document.exitFullscreen() : null;
+  };
   // Everything a page script can try on the marks, and what it could see of them.
   window.attack = () => {
     const host = document.documentElement.lastElementChild, box = host.getBoundingClientRect();
