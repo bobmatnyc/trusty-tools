@@ -18,7 +18,7 @@ I approved it. The Architect passed my decision to the project manager responsib
 
 Run one AI coding session and you are the project manager. Run five and you have a different job. Each session asks questions, reports progress, and waits. Your attention becomes the scarce resource, and you spend it reading reports and copying answers between terminals.
 
-In trusty-mpm, the project manager hands coding work to specialist agents. That handles the work inside a project. It does not tell you which project deserves your next hour, or whether the answer you gave one session changes what another should do.
+In [trusty-mpm](/tools/trusty-mpm#mpm--multi-agent-project-manager), the project manager hands coding work to specialist agents. That handles the work inside a project. It does not tell you which project deserves your next hour, or whether the answer you gave one session changes what another should do.
 
 The Architect sits above those project managers and represents you. I think of it as a virtual twin. It works from the goals you rank. It reads what the sessions are asking, answers what your earlier decisions already settle, and brings you the rest. The project managers still own delivery inside their projects. You still set the goals.
 

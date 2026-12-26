@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { installCommand, TOOLS } from '../src/lib/tools';
-import { FLAGSHIPS, RELEASED_FLAGSHIPS, SITE_URL } from '../src/lib/site';
+import { FLAGSHIPS, MPM_DEFINITION_HREF, RELEASED_FLAGSHIPS, SITE_URL } from '../src/lib/site';
 import { AUDIENCES } from '../src/lib/install/audiences';
 import { DELIVERY_ORDER } from '../src/lib/articles/articles';
 import { parseArticleMeta, splitFrontMatter } from '../src/lib/articles/frontmatter';
@@ -417,6 +417,23 @@ describe('production build', () => {
 		const docs = path.join(STATIC, 'docs/tools/trusty-mpm/statusline-savings.html');
 		expect(existsSync(docs), 'the same source has no /docs page').toBe(true);
 		expect(visibleText(readFileSync(docs, 'utf8'))).toContain(heading);
+	});
+
+	// The built pages, not the sources: one definition, linked once per page.
+	it('links the MPM definition once from the home, migration and install pages', () => {
+		const id = MPM_DEFINITION_HREF.split('#')[1];
+		const tool = readFileSync(path.join(STATIC, 'tools/trusty-mpm.html'), 'utf8');
+		expect(tool).toMatch(
+			new RegExp(`<h2[^>]*id="${id}"[^>]*>MPM — Multi-Agent Project Manager</h2>`)
+		);
+		for (const name of ['index.html', MIGRATION_PAGE, INSTALL_PAGE]) {
+			// Rendered tags only: the home page data also serializes article HTML.
+			const html = readFileSync(path.join(STATIC, name), 'utf8').replace(
+				/<script[\s\S]*?<\/script>/g,
+				''
+			);
+			expect(html.split(`href="${MPM_DEFINITION_HREF}"`), name).toHaveLength(2);
+		}
 	});
 
 	/**
