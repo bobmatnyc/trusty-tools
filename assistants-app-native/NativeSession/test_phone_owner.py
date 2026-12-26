@@ -130,7 +130,7 @@ class ForwardTests(PhoneCase):
 
 ADMIN = [
     "/api/usage", "/pairing",
-    *("/api/paired-devices/" + operation for operation in ("status", "invite", "approve", "revoke", "workspace")),
+    *("/api/paired-devices/" + operation for operation in ("status", "invite", "approve", "revoke", "workspace", "okg")),
     *("/api/console/assistants/" + leaf for leaf in (
         "settings/profile", "settings/projects", "writer/project", "writer/search-indexes",
         "writer/skills", "writer/sign-ins")),
