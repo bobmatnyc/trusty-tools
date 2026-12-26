@@ -276,6 +276,7 @@ async fn the_mcp_text_of_a_refused_search_names_the_park_reason_and_the_retry_ti
 /// complete one.
 /// Test: this test.
 #[test]
+#[serial_test::parallel]
 fn a_reply_marked_index_changing_is_not_complete() {
     let mut meta = super::search_meta::SearchMeta {
         last_indexed: None,
