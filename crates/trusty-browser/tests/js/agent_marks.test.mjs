@@ -343,7 +343,7 @@ function contentPage() {
       stopPropagation() { out.page = false; }, stopImmediatePropagation() { out.page = false; out.stopped = true; }, ...more};
     // Outside the closed root the target of an event on the button is the root's host.
     const root = target.getRootNode?.();
-    out.target = root?.host ?? target;
+    out.target = more.at ?? root?.host ?? target;
     for (const [fn, heard] of [...early]) if (heard === type && !out.stopped) fn(out);
     out.target = target;
     if (!out.stopped) target.on?.[type]?.(out);
@@ -532,6 +532,7 @@ test("one press sends one cancel, at its pointerdown", () => {
     page.fire("click", button, more);
     assert.equal(page.sent.splice(0).length, 1, JSON.stringify(more));
   }
+  page.wait(500);
   // Neither a script, a second finger nor another button of the mouse or pen.
   for (const more of [{isTrusted:false}, {isPrimary:false}, {button:2}]) {
     page.fire("pointerdown", button, more);
@@ -568,6 +569,8 @@ test("the marks stay until the press ends, and its click reaches no page element
   page.fire("pointerup", cancelOf(page));
   assert.equal(drawn(), 1, "the button goes before its click");
   page.fire("click", cancelOf(page));
+  assert.equal(drawn(), 1, "the button goes before a second press");
+  page.wait(500);
   assert.deepEqual([drawn(), page.early.size, page.ctx.trustyOverlay], [0, 0, null]);
   // The page closed the dialog under the button: Chrome gives the click to a parent, and the page must not get it.
   page.send(SHOW);
@@ -590,6 +593,7 @@ test("the marks stay until the press ends, and its click reaches no page element
   const same = host();
   page.send({...SHOW, claim:"g-2"});
   page.fire("click", cancelOf(page));
+  page.wait(500);
   assert.deepEqual([host(), drawn()], [same, 1]);
   page.send({action:"clear", claim:"g-2"});
   assert.equal(drawn(), 0);
@@ -618,7 +622,64 @@ test("the marks go in bounded time when the end of a press never arrives", () =>
   [...page.timers.values()].find(timer => timer.ms === SHOW.ttl_ms).fn();
   assert.equal(page.hosts().length, 1);
   page.fire("click", cancelOf(page));
+  page.wait(500);
   assert.equal(page.hosts().length, 0);
+});
+
+test("the second press of a double-click stays on the button and reaches no page element", () => {
+  const {page} = dialogPage(), body = page.document.body, drawn = () => page.hosts().length;
+  const sent = () => page.sent.splice(0).length, gone = () => page.send({action:"clear", claim:"g-1"});
+  const click = (more = {}) => ["pointerdown", "mousedown", "pointerup", "mouseup", "click"].map(type => page.fire(type, cancelOf(page), more).page);
+  page.send(SHOW);
+  click();
+  gone(); // Also when it arrives only after the click.
+  assert.deepEqual([sent(), drawn()], [1, 1]);
+  assert.deepEqual([...click({detail:2}), page.fire("dblclick", cancelOf(page), {detail:2}).page].includes(true), false);
+  assert.deepEqual([sent(), drawn()], [0, 1], "the second press is a second Cancel, or finds no button");
+  page.wait(499);
+  assert.equal(drawn(), 1);
+  page.wait(500);
+  assert.deepEqual([drawn(), page.early.size, page.looks.size], [0, 0, 0]);
+  // A press elsewhere is the page's, at once, and so is a key or a script meanwhile.
+  page.send(SHOW);
+  click();
+  gone();
+  for (const more of [{isTrusted:false}, {detail:0}]) assert.equal(page.fire("click", body, more).page, true);
+  assert.equal(page.fire("pointerdown", body).page, true);
+  assert.deepEqual([drawn(), page.fire("click", body).page, sent()], [0, true, 1]);
+  // No `clear`: the first press was taken for the agent's own, so the second one must count.
+  page.send(SHOW);
+  click();
+  click();
+  assert.equal(sent(), 2);
+  page.wait(500);
+  assert.equal(drawn(), 1);
+  // New work in the tab makes the button live at once.
+  click();
+  gone();
+  sent();
+  page.send({...SHOW, claim:"g-2"});
+  assert.deepEqual([page.early.size, drawn()], [0, 1]);
+  click();
+  assert.equal(sent(), 1);
+});
+
+test("a double-click in a dialog of the page's own shadow root stays on the button too", () => {
+  const {page} = dialogPage(), widget = page.node("x-widget"), dialog = page.node("dialog");
+  page.document.body.append(widget);
+  widget.attachShadow({mode:"closed"}).append(dialog);
+  page.open(dialog, true);
+  page.send(SHOW);
+  const button = cancelOf(page), host = page.ctx.trustyOverlay.host;
+  assert.equal(host.parent, dialog);
+  // At the window the target is the element around the page's root, not the marks' host.
+  const click = () => ["pointerdown", "pointerup", "click"].forEach(type => page.fire(type, button, {at:widget}));
+  click();
+  page.send({action:"clear", claim:"g-1"});
+  click();
+  assert.deepEqual([page.sent.length, host.isConnected], [1, true]);
+  page.wait(500);
+  assert.equal(host.isConnected, false);
 });
 
 test("the banner moves away from the agent's next click point and only from there", () => {

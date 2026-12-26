@@ -201,8 +201,9 @@ export async function withChromium(t, fixture, body,
         await loaded();
       }};
     };
-    // `touch`: a finger; `held`: how long it is down, in ms; null leaves it down.
-    const press = async (url, {x, y}, {touch = false, held = 0} = {}) => {
+    // `touch`: a finger; `held`: how long it is down, in ms; null leaves it down;
+    //   `twice`: a mouse presses again that many ms after its release, as in a double-click.
+    const press = async (url, {x, y}, {touch = false, held = 0, twice = null} = {}) => {
       const target = (await send("Target.getTargets")).targetInfos.find(info => info.type === "page" && info.url === new URL(url).href);
       const session = (await send("Target.attachToTarget", {targetId:target.targetId, flatten:true})).sessionId;
       for (const [type, finger] of [["mousePressed", "touchStart"], ["mouseReleased", "touchEnd"]]) {
@@ -210,6 +211,10 @@ export async function withChromium(t, fixture, body,
         if (finger === "touchEnd") await sleep(held);
         if (touch) await send("Input.dispatchTouchEvent", {type:finger, touchPoints:finger === "touchStart" ? [{x, y}] : []}, session);
         else await send("Input.dispatchMouseEvent", {type, x, y, button:"left", clickCount:1}, session);
+      }
+      if (twice !== null) {
+        await sleep(twice);
+        for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", {type, x, y, button:"left", clickCount:2}, session);
       }
       await send("Target.detachFromTarget", {sessionId:session}).catch(() => {});
     };

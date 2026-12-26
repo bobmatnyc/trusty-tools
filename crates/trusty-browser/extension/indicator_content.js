@@ -26,27 +26,40 @@
   // Why: the Cancel leaves at pointerdown, and the worker then takes the marks away. A button that goes while it is
   //   held gives the end of the press to the page: Chrome sends the click to a parent, and a dialog that closes on a
   //   click outside it would close (#12983).
-  // What: a press on the button of `host` by pointer `id` is under way until its click, a pointercancel, the window's
-  //   blur, another press, RELEASE_MS after its pointerup, or PRESS_MS in all when no end arrives. Until then the
-  //   marks neither move nor go, and a click of this press that misses the button is kept from the page.
+  //   The second press of a double-click would meet what the page has under the button.
+  // What: a press on the button of `host` by pointer `id` is under way until a pointercancel, the window's blur, a press
+  //   elsewhere, RELEASE_MS after its click or its pointerup, or PRESS_MS in all when no end arrives. Until then the
+  //   marks neither move nor go, and a click of this press that misses the button is kept from the page. A press on
+  //   the button takes over from the one before, and what that one had to do (`due`) with it. After the click
+  //   (`clicked`) only the wait for a second press is left, which a `show` ends.
   // Test: tests/js/agent_marks.test.mjs `the marks stay until the press ends, and its click reaches no page element`,
-  //   `the marks go in bounded time when the end of a press never arrives`.
+  //   `the marks go in bounded time when the end of a press never arrives`,
+  //   `the second press of a double-click stays on the button and reaches no page element`; real Chromium:
+  //   tests/extension/test_cancel_dialogs_live.mjs.
   function begin(host, id) {
+    const due = press?.due === true;
+    if (press) press.due = false;
     end();
     const on = {
-      pointerdown:event => { if (event.target !== host) end(); },
+      pointerdown:event => { if (!met(host, event)) end(); },
       pointerup:event => { if (event.pointerId === id) endIn(RELEASE_MS); },
       pointercancel:event => { if (event.pointerId === id) end(); },
       blur:event => { if (event.target === window) end(); },
       click:event => {
-        if (event.target === host || !event.isTrusted || event.detail === 0) return;
+        if (press.clicked || met(host, event) || !event.isTrusted || event.detail === 0) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         end();
       }};
-    press = {on, due:false, timer:null};
+    press = {on, due, clicked:false, timer:null};
     for (const [type, fn] of Object.entries(on)) window.addEventListener(type, fn, true);
     endIn(PRESS_MS);
+  }
+  // Is `event` of the window on the button? In a shadow root of the page its target is an element around that root.
+  function met(host, event) {
+    if (event.target === host) return true;
+    const root = host.getRootNode();
+    return root !== document && root.elementFromPoint?.(event.clientX, event.clientY) === host;
   }
   function endIn(ms) {
     clearTimeout(press.timer);
@@ -121,7 +134,7 @@
   // What: the button of the banner in `host`. A press tells the worker its point, once, at pointerdown; the worker
   //   takes the tab from the sender. A click without one sends too: a keyboard's or a screen reader's (`detail` 0), or
   //   one whose pointerdown the page swallowed. The press leaves the page's focus and selection alone and does not
-  //   bubble to the page. Its style is inline, so no page policy unstyles it.
+  //   bubble to the page. A second press while the marks only wait to go tells nothing: the Cancel is done. Its style is inline, so no page policy unstyles it.
   // Test: tests/js/agent_marks.test.mjs `only a trusted click on the button sends the cancel`,
   //   `one press sends one cancel, at its pointerdown`; real Chromium: tests/extension/test_cancel_dialogs_live.mjs.
   function button(host) {
@@ -138,7 +151,7 @@
         Promise.resolve(chrome.runtime.sendMessage({type:"trusty-cancel", x:event.clientX, y:event.clientY})).catch(() => {});
       } catch { /* The extension was reloaded, which dropped the agent's link. */ }
     };
-    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
+    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "dblclick"]) {
       cancel.addEventListener(type, event => event.stopPropagation());
     }
     let told = null; // The press that has sent; its click does not send again.
@@ -146,7 +159,7 @@
       if (!event.isTrusted || !event.isPrimary || event.button !== 0) return;
       begin(host, event.pointerId);
       told = event.pointerId;
-      tell(event);
+      if (!press.due) tell(event);
     });
     cancel.addEventListener("mousedown", event => event.preventDefault());
     cancel.addEventListener("click", event => {
@@ -155,7 +168,10 @@
       const again = told !== null && event.detail !== 0;
       if (event.detail !== 0) told = null;
       if (!again) tell(event);
-      if (again) end();
+      if (again && press) {
+        press.clicked = true;
+        endIn(RELEASE_MS);
+      }
     });
     return cancel;
   }
@@ -293,6 +309,11 @@
     }
     if (message.action !== "show" || !message.claim || !message.workflow ||
         !Number.isFinite(message.ttl_ms) || message.ttl_ms <= 0) return;
+    // #12983: new work in the tab, so the button is live again at once.
+    if (press?.clicked) {
+      press.due = false;
+      end();
+    }
     // #12983: each op shows again under the same claim; the drawn marks stay and only the timer restarts.
     //   So do they under the user's finger, for the new claim, and what was due before does not end it.
     if (active && (press || active.claim === message.claim)) {

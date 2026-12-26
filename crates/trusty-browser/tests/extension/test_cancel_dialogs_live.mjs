@@ -4,13 +4,14 @@
 // Run: node --test --test-concurrency=1 crates/trusty-browser/tests/extension/test_cancel_dialogs_live.mjs
 // Test: `a half-typed field keeps its focus, value and selection when the marks move into its dialog`,
 //   `one press cancels once and reaches no page element, however the page closes its dialog`,
+//   `a double-click cancels once and its second press reaches no page element`,
 //   `a finger cancels once, and marks whose press never ends go within 6 s`,
 //   `reads in a dialog inside a shadow root are the same with and without the marks`,
 //   `a dialog the agent's own click opened is read, clicked and cancelled`.
 import assert from "node:assert/strict";
 import test from "node:test";
 import {FIXTURE, PAGE, PRELUDE, button, cancelled, capture, cases, handBack, openBar, read, worked} from "./lib/cancel_live.mjs";
-import {ASK, BUTTON, HIDE, underButton} from "./lib/cancel_under.mjs";
+import {ASK, BUTTON, HIDE, PLACE, underButton} from "./lib/cancel_under.mjs";
 import {sleep, withChromium} from "./lib/chromium.mjs";
 
 const HALF = {open:true, focused:true, value:"half typed", selection:[2, 6], seen:[], landed:[]};
@@ -48,6 +49,32 @@ test("one press cancels once and reaches no page element, however the page close
       t.diagnostic(`${how}: ${JSON.stringify(state)}`);
       assert.deepEqual([state.open, state.value, state.landed], [open, "half typed", []], "what the press did to the page");
       assert.equal(await run(BUTTON, tab), null, "the marks stay after the press");
+      await handBack(run, tab);
+    });
+    each.end();
+  }, {prelude:PRELUDE}));
+
+// `gap`: from the first release to the second press. The page's own button lies under Cancel.
+test("a double-click cancels once and its second press reaches no page element", {timeout:120000}, t =>
+  withChromium(t, FIXTURE, async browser => {
+    const {run, press} = browser, each = cases(t);
+    for (const [kind, gap] of [[null, 0], [null, 120], [null, 350], ["shadow", 120]]) await each.run(`${kind ?? "the bare page"}, ${gap} ms`, async () => {
+      const url = `${browser.url}?${kind}${gap}`, {tab, document} = await worked(run, url);
+      const under = async () => {
+        if (kind) await run(PAGE, {tab, call:"cover", arg:kind});
+        const {x, y} = await button(run, tab, "before the press");
+        // In a closed root the page's button cannot be placed from outside; the click then lands on the dialog's side.
+        await run(PLACE, {tab, id:"target", x, y});
+      };
+      const at = await cancelled(t, browser, {ask:capture(tab, document), tab, url, what:`${gap} ms`, how:{twice:gap}, before:under});
+      await sleep(600);
+      assert.equal(await run(BUTTON, tab), null, "the marks stay after the double-click");
+      const landed = `async tab => (await chrome.scripting.executeScript({target:{tabId:tab}, world:"MAIN", func:() => landed}))[0].result`;
+      assert.deepEqual(await run(landed, tab), [], "the second press reached the page");
+      // The control: the same press, once the marks are gone, does reach it.
+      await press(url, at);
+      await sleep(300);
+      assert.equal((await run(landed, tab)).length, 1, "nothing of the page lies there");
       await handBack(run, tab);
     });
     each.end();
