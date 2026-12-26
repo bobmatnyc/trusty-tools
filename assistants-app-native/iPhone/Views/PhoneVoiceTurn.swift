@@ -175,9 +175,11 @@ struct PhoneHeard {
 /// A turn made of that must never send itself: an echoed "yes" could approve a write.
 /// What: the turn after a reply may be an echo when it has sound from the reply's last moments, when it was
 /// never loud, or when words came before anything loud. No word is removed; the turn waits for a tap on Send.
+/// After `settled` without words or a loud sound the echo is over: what the microphone hears then starts afresh,
+/// so steady noise in a car does not mark an answer that comes later.
 /// Test: `PhoneDictationStartTests`.
 enum PhoneReplyEcho {
-    static let tail = 0.32
+    static let tail = 0.32, settled = Duration.seconds(1)
     static let note = "This may be the end of the spoken reply, so it was not sent. Check it, then tap Send."
 
     /// `ended`: when the reply ended, nil when no reply came before this turn. `sounded` and `loud`: its first
@@ -187,6 +189,15 @@ enum PhoneReplyEcho {
         guard let ended else { return false }
         guard let sounded, let loud else { return true }
         return ended.duration(to: sounded) <= .seconds(tail + latency) || text.map { $0 < loud } == true
+    }
+
+    /// The first turn after a reply that says "yes" itself, when that turn could approve a write. The forms are
+    /// those of `is_yes` in src/ask/owner_turns.rs, "yes" and "yes <id>"; any one word stands for the ID here.
+    static func approves(_ words: String, after reply: String) -> Bool {
+        var text = words.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if text.hasSuffix(".") || text.hasSuffix("!") { text.removeLast() }
+        let parts = text.split(whereSeparator: \.isWhitespace)
+        return parts.first == "yes" && parts.count <= 2 && PhoneHeard(text: reply).words.contains("yes")
     }
 }
 

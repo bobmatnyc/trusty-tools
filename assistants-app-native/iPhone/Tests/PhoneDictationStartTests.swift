@@ -133,6 +133,8 @@ import XCTest
         let result = (sent, kept, voice.note)
         XCTAssertEqual(voice.listening, sent.isEmpty, "the conversation goes on")
         voice.stop()
+        XCTAssertEqual(voice.note, result.2, "it stays with the words in the box")
+        voice.clearNote()
         XCTAssertNil(voice.note)
         return result
     }
@@ -157,11 +159,47 @@ import XCTest
 
     func testANormalAnswerAfterOneSecondIsSent() async throws {
         for words in ["yes", "tomorrow", "call the garage"] {
-            let result = try await turn(after: "Tomorrow? Say yes.", words, sounds: [(1, 0.05)], wordsAfter: 1)
+            let result = try await turn(after: "Is it tomorrow?", words, sounds: [(1, 0.05)], wordsAfter: 1)
             XCTAssertEqual(result.sent, [words])
             XCTAssertEqual(result.kept, [])
             XCTAssertNil(result.note)
         }
+    }
+
+    /// The approval takes "yes" and "yes <id>"; the reply itself may have said it.
+    func testAYesAfterAReplyThatSaysYesWaitsForSend() async throws {
+        for (reply, words, waits) in [("Shall I send it? Say yes.", "Yes.", true), ("Say yes 7 to send it.", "yes 7", true),
+                                      ("Shall I send it?", "Yes.", false), ("I sent it yesterday.", "yes", false),
+                                      ("Say yes to send it.", "yes but change the subject", false),
+                                      ("Say yes to send it.", "yesterday", false)] {
+            let result = try await turn(after: reply, words, sounds: [(1.2, 0.05)], wordsAfter: 1)
+            XCTAssertEqual(result.kept, waits ? [words] : [], reply + " / " + words)
+            XCTAssertEqual(result.sent, waits ? [] : [words], reply + " / " + words)
+        }
+    }
+
+    /// In a car: faint noise from the first moment on, and the answer after more than a second.
+    func testSteadyNoiseMarksOnlyAnAnswerThatIsSoft() async throws {
+        let noise: [(wait: Double, level: Float)] = [(0, 0.004), (0.3, 0.004), (0.3, 0.004), (0.3, 0.004), (0.3, 0.004)]
+        for (level, waits) in [(Float(0.05), false), (0.006, true)] {
+            let result = try await turn(after: "Which one?", "the second one", sounds: noise + [(0.1, level)], wordsAfter: 6)
+            XCTAssertEqual(result.kept, waits ? ["the second one"] : [], "level \(level)")
+            XCTAssertEqual(result.sent, waits ? [] : ["the second one"], "level \(level)")
+        }
+        let before = requests.count
+        let early = try await turn(after: "Which one?", "which", sounds: noise + [(0.1, 0.05)], wordsAfter: 2)
+        XCTAssertEqual(early.kept, ["which"], "words in the first second")
+        XCTAssertEqual(requests.count - before, 3, "start, reply end, next turn: running words are not cut")
+    }
+
+    func testTheStartOfAnAnswerOutlivesTheEndOfTheEcho() {
+        let input = PhoneVoiceInput(), second = NotedRequest()
+        input.activate(NotedRequest())
+        for number in 1...5 { input.receive(sound(number)) }
+        input.activate(second, last: 0.3)
+        input.receive(sound(6))
+        XCTAssertEqual(second.heard, [3, 4, 5, 6])
+        XCTAssertEqual(input.reading.sounded, input.reading.loud)
     }
 
     /// The kept "yes" stays in the box: the next turn sends its own words only.

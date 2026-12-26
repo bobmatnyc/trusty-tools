@@ -35,7 +35,8 @@ final class PhoneVoice {
     @ObservationIgnored private let makeRequest: () -> SFSpeechAudioBufferRecognitionRequest
     @ObservationIgnored private var limitTask: Task<Void, Never>?
     /// When the last reply ended, until the first turn after it.
-    @ObservationIgnored private var replyEnded: ContinuousClock.Instant?
+    @ObservationIgnored private var replyEnded: ContinuousClock.Instant? { didSet { echoOver = false } }
+    @ObservationIgnored private var echoOver = false
     @ObservationIgnored private var firstText: ContinuousClock.Instant?
     @ObservationIgnored private var inputClosed = false
     @ObservationIgnored private var recognizer: SFSpeechRecognizer?
@@ -119,7 +120,7 @@ final class PhoneVoice {
         } else { start(.awake) }
     }
 
-    /// The user sends the box, so the note about it has done its work.
+    /// The box is empty again, so the note about it has done its work.
     func clearNote() { note = nil }
 
     func standby() { start(.standby) }
@@ -225,7 +226,8 @@ final class PhoneVoice {
                 listening = true
                 VoiceTiming.mark("tap", turn: nil, at: tapped)
                 VoiceTiming.mark("listening", turn: nil)
-                if UIAccessibility.isVoiceOverRunning { UIAccessibility.post(notification: .announcement, argument: "Listening") }
+                // Not in a conversation: the microphone could hear the word, and the turn would send itself.
+                if target == .dictation, UIAccessibility.isVoiceOverRunning { UIAccessibility.post(notification: .announcement, argument: "Listening") }
                 pollTask = Task { [weak self] in
                     while !Task.isCancelled {
                         do { try await Task.sleep(for: .milliseconds(65)) } catch { return }
@@ -273,13 +275,13 @@ final class PhoneVoice {
         listening = true
     }
 
-    private func startRecognitionReplacingTask() {
+    private func startRecognitionReplacingTask(last: Double? = nil) {
         let previous = speechTask
-        startRecognition()
+        startRecognition(last: last)
         previous?.cancel()
     }
 
-    private func startRecognition() {
+    private func startRecognition(last: Double? = nil) {
         requestBegan = .now
         let id = UUID()
         recognitionID = id
@@ -288,7 +290,7 @@ final class PhoneVoice {
         request.requiresOnDeviceRecognition = mode != .dictation || recognizer?.supportsOnDeviceRecognition == true
         request.contextualStrings = ["Hey Trusty", "Hey Trustee"]
         request.taskHint = mode == .standby ? .search : .dictation
-        input.activate(request, id: id)
+        input.activate(request, id: id, last: last)
         let input = input
         speechTask = recognizer?.recognitionTask(with: request) { @Sendable [weak self] result, error in
             let hypotheses = result?.transcriptions.prefix(5).map { PhoneHeard($0) } ?? []
@@ -362,6 +364,11 @@ final class PhoneVoice {
         let reading = input.reading
         level = reading.level < 0.02 ? 0 : reading.level
         detectsVoice = reading.voiced.map { $0.duration(to: now) < .milliseconds(230) } ?? false
+        if finishingAt == nil, let replyEnded, !echoOver, replyEnded.duration(to: now) >= PhoneReplyEcho.settled,
+           firstText == nil, reading.loud == nil {
+            echoOver = true
+            startRecognitionReplacingTask(last: 0.3) // The start of an answer may be in there.
+        }
         if let finishingAt {
             let waited = finishingAt.duration(to: now)
             if !inputClosed, waited >= Self.closingDelay { closeInput() }
@@ -405,11 +412,12 @@ final class PhoneVoice {
         let reading = input.reading, session = AVAudioSession.sharedInstance()
         let echo = PhoneReplyEcho.possible(ended: replyEnded, sounded: reading.sounded, loud: reading.loud, text: firstText,
                                            latency: session.inputLatency + session.ioBufferDuration)
+            || (replyEnded != nil && PhoneReplyEcho.approves(words, after: playbackText))
         stopRecognition()
         guard !words.isEmpty else { listen(); return }
         replyEnded = nil
-        note = echo ? PhoneReplyEcho.note : nil
         if echo {
+            note = PhoneReplyEcho.note
             onKeep?(words)
             listen()
         } else {
@@ -497,7 +505,6 @@ final class PhoneVoice {
         pollTask = nil
         stopPlayback()
         stopRecognition()
-        note = nil
         input.monitor(false)
         microphone.close(oldID)
         recognizer = nil

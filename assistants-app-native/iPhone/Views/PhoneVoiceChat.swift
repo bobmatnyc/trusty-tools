@@ -38,7 +38,6 @@ final class PhoneVoiceChat {
     /// The Send button. Dictation still running ends first, so its last words go with the message.
     func send(store: ChatStore, key: ThreadKey) async {
         if voice.mode == .dictation { await voice.endDictation() }
-        voice.clearNote()
         let submitted = ContinuousClock.now
         await store.send(key) { [weak self] turn in
             self?.accepted(turn, store: store, key: key, end: nil, submitted: submitted)
@@ -231,6 +230,7 @@ final class PhoneVoiceChat {
 
     func disconnect() {
         voice.stop()
+        voice.clearNote()
         stopReading()
         voice.onSpeechEnding = nil
         voice.onUtterance = nil

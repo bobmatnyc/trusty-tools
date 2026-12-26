@@ -64,8 +64,14 @@ final class PhoneVoiceInput: @unchecked Sendable {
     }
 
     /// `request` takes over in one step: no buffer comes between it and the one before.
-    func activate(_ request: SFSpeechAudioBufferRecognitionRequest, id: UUID = UUID()) {
+    /// With `last`, it also gets the last seconds given to the one before, and the marks of what was heard start
+    /// afresh; a loud sound that came in this very moment stays.
+    func activate(_ request: SFSpeechAudioBufferRecognitionRequest, id: UUID = UUID(), last: Double? = nil) {
         state.withLockUnchecked {
+            if let last {
+                if $0.request != nil { $0.recent = $0.given.with(limit: last).with(limit: $0.recent.limit) } // Else it holds newer sound.
+                $0.reading.sounded = $0.reading.loud
+            }
             for buffer in $0.recent.buffers { request.append(buffer) }
             if !$0.holds { $0.reading = Reading() }
             $0.given = $0.recent.with(limit: $0.given.limit)

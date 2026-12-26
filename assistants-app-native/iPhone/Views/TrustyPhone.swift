@@ -286,6 +286,7 @@ struct PhoneChat: View {
         .overlay { RoundedRectangle(cornerRadius: 25).stroke(capturing ? Color.green : (editing ? Foundry.accent.opacity(0.65) : Foundry.border), lineWidth: capturing ? 2 : 1) }
         .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
         }
+        .onChange(of: draft.wrappedValue.isEmpty) { _, empty in if empty { voice.clearNote() } }
         .onChange(of: store.completedSpeechTurn[key]) { _, turn in
             voiceChat.read(turn, store: store, key: key)
         }
