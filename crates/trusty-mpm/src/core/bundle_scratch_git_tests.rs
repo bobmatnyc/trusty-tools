@@ -4,7 +4,8 @@
 //! git commands ran in the real worktree, pushed unreviewed commits and wrote
 //! a test identity into the shared config.
 //! What: each deployed agent's composed body states the three guards in one
-//! rule, and an example script written by that rule stops at a failed clone.
+//! rule, and an example script written by that rule, and the disposable-clone
+//! recipe in `git-workflow`, stop at a failed clone.
 //! Test: this file.
 
 use std::path::{Path, PathBuf};
@@ -60,10 +61,9 @@ impl Caller {
         caller.git(&caller.repo, &["init", "-q", "-b", "main"]);
         let url = format!("file://{}", caller.remote.display());
         caller.git(&caller.repo, &["remote", "add", "origin", &url]);
-        caller.git(
-            &caller.repo,
-            &["commit", "-q", "--allow-empty", "-m", "seed"],
-        );
+        std::fs::write(caller.repo.join("work"), "committed").expect("work file");
+        caller.git(&caller.repo, &["add", "work"]);
+        caller.git(&caller.repo, &["commit", "-q", "-m", "seed"]);
         caller.git(&caller.repo, &["push", "-q", "origin", "main"]);
         // The unguarded script must never start inside a real repository.
         let top = caller.git(&caller.repo, &["rev-parse", "--show-toplevel"]);
@@ -103,20 +103,16 @@ impl Caller {
         String::from_utf8(out.stdout).expect("utf-8")
     }
 
-    /// Runs `script` from the calling repository against `source`; returns its
-    /// output and git's own trace of every git command it started.
-    fn run(&self, script: &str, source: &Path) -> (Output, String) {
-        let trace = self.root.join("trace");
-        let out = self
-            .command("bash", &self.repo)
-            .env("GIT_TRACE", &trace)
-            .args(["-c", script, "scratch"])
+    /// Runs `script` under `bash -x` from the calling repository against
+    /// `source`. `bash -x` shows each command the shell starts; git's own trace
+    /// misses a `git -C` that dies on a missing directory.
+    fn run(&self, script: &str, source: &Path) -> Output {
+        self.command("bash", &self.repo)
+            .args(["-x", "-c", script, "scratch"])
             .arg(source)
             .arg(self.root.join("clone"))
             .output()
-            .expect("bash");
-        let trace = std::fs::read_to_string(&trace).expect("git trace");
-        (out, trace)
+            .expect("bash")
     }
 
     /// Refs, `HEAD` and config bytes of the calling repository and its remote.
@@ -135,6 +131,17 @@ impl Caller {
         })
         .collect()
     }
+}
+
+/// The commands `bash -x` shows after `git clone`; panics if none started.
+fn after_clone(out: &Output) -> Vec<String> {
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let mut commands = stderr.lines().filter_map(|line| line.strip_prefix("+ "));
+    assert!(
+        commands.any(|command| command.starts_with("git clone")),
+        "no clone started: {stderr}"
+    );
+    commands.map(str::to_owned).collect()
 }
 
 /// Why: #14174 — the guards protect a repository only if the agent gets them.
@@ -171,9 +178,9 @@ fn every_composed_agent_states_the_scratch_git_guards_14174() {
 /// Why: #14174 — the script must stop at the failed clone, not go on in the
 /// caller's repository.
 /// What: from a stand-in repository, the guarded script with a missing clone
-/// source fails, starts no later git command, and changes no ref or config
-/// byte there or on the remote. With a good source the same script finishes,
-/// so the stop comes from the failed clone.
+/// source fails, starts no later command, and changes no ref or config byte
+/// there or on the remote. With a good source the same script finishes, so the
+/// stop comes from the failed clone.
 /// Test: this test.
 #[test]
 fn guarded_scratch_script_stops_at_a_failed_clone_14174() {
@@ -183,45 +190,112 @@ fn guarded_scratch_script_stops_at_a_failed_clone_14174() {
     let caller = Caller::new();
     let before = caller.state();
 
-    let (out, trace) = caller.run(GUARDED_SCRIPT, &caller.root.join("missing.git"));
+    let out = caller.run(GUARDED_SCRIPT, &caller.root.join("missing.git"));
     assert!(!out.status.success(), "the failed clone must stop it");
-    assert!(trace.contains("git clone"), "{trace}");
-    for later in ["git commit", "git push"] {
-        assert!(!trace.contains(later), "`{later}` ran: {trace}");
-    }
+    assert_eq!(after_clone(&out), Vec::<String>::new());
     assert_eq!(caller.state(), before);
 
     let source = caller.root.join("source.git");
     let from = format!("file://{}", caller.remote.display());
     let to = source.display().to_string();
     caller.git(&caller.root, &["clone", "-q", "--bare", &from, &to]);
-    let (out, trace) = caller.run(GUARDED_SCRIPT, &source);
+    let out = caller.run(GUARDED_SCRIPT, &source);
     assert!(
         out.status.success(),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(trace.contains("git push"), "{trace}");
     caller.git(&source, &["rev-parse", "--verify", "refs/heads/scratch"]);
     assert_eq!(caller.state(), before);
 }
 
-/// Why: the test above proves nothing if its checks cannot see the damage.
+/// Why: the stop check above must be able to fail.
+/// What: without its `set` line, the guarded script starts both later git
+/// commands after the failed clone, and `after_clone` reports them.
+/// Test: this test.
+#[test]
+fn scratch_script_without_the_set_line_does_not_stop_14174() {
+    let script = GUARDED_SCRIPT.replace("set -euo pipefail\n", "");
+    assert_ne!(script, GUARDED_SCRIPT);
+    let caller = Caller::new();
+
+    let later = after_clone(&caller.run(&script, &caller.root.join("missing.git")));
+    let git: Vec<_> = later.iter().filter(|c| c.starts_with("git -C")).collect();
+    assert_eq!(git.len(), 2, "commit and push must both start: {later:?}");
+}
+
+/// Why: the state checks above prove nothing if they cannot see the damage.
 /// What: the unguarded script, with the same failed clone, goes on in the
 /// stand-in repository: it commits there, pushes to its remote and rewrites
-/// its config, and the trace shows the later commands.
+/// its config.
 /// Test: this test.
 #[test]
 fn unguarded_scratch_script_changes_the_calling_repository_14174() {
     let caller = Caller::new();
     let before = caller.state();
 
-    let (_, trace) = caller.run(UNGUARDED_SCRIPT, &caller.root.join("missing.git"));
-    for later in ["git commit", "git push"] {
-        assert!(trace.contains(later), "`{later}` did not run: {trace}");
-    }
+    caller.run(UNGUARDED_SCRIPT, &caller.root.join("missing.git"));
     let after = caller.state();
     assert_ne!(after[0].0, before[0].0, "the caller's refs must move");
     assert_ne!(after[0].2, before[0].2, "the caller's config must change");
     assert!(after[1].0.contains("refs/heads/scratch"), "{}", after[1].0);
+}
+
+/// Why: #14174 — `BASE-AGENT.md` sends agents to the disposable-clone recipe,
+/// whose failed clone let the revert run in the agent's own worktree.
+/// What: the shipped recipe carries the guards and no `cd`. With a missing
+/// source it starts nothing after the clone and keeps the caller's refs,
+/// config and uncommitted edit. With a good source it reverts in the clone,
+/// reaches the gate, and deletes the clone.
+/// Test: this test.
+#[test]
+fn disposable_clone_recipe_stops_at_a_failed_clone_14174() {
+    let recipe = skill_text("skills/git-workflow.md")
+        .split_once("### Disposable Clone for Revert/Bisect Experiments")
+        .and_then(|(_, section)| section.split_once("```bash\n"))
+        .and_then(|(_, block)| block.split_once("```"))
+        .map(|(recipe, _)| recipe)
+        .expect("the recipe's bash block");
+    let guards = "set -euo pipefail\nexport GIT_ALLOW_PROTOCOL=file\n";
+    assert!(recipe.starts_with(guards), "{recipe}");
+    assert!(!recipe.contains("cd "), "{recipe}");
+
+    let caller = Caller::new();
+    let work = caller.repo.join("work");
+    std::fs::write(&work, "uncommitted").expect("edit");
+    let before = caller.state();
+    // `echo` stands in for the gate, so the test starts no build tool.
+    let script = |source: &Path| {
+        [
+            ("<worktree>", source.display().to_string()),
+            ("<scratch>", caller.root.display().to_string()),
+            ("<pre-fix-sha>", "HEAD".to_owned()),
+            ("<paths>", "work".to_owned()),
+            ("make -C", "echo".to_owned()),
+        ]
+        .iter()
+        .fold(recipe.to_owned(), |script, (from, to)| {
+            assert!(script.contains(from), "the recipe has no `{from}`");
+            script.replace(from, to)
+        })
+    };
+    let unchanged = || {
+        assert_eq!(caller.state(), before);
+        assert_eq!(std::fs::read(&work).expect("work file"), b"uncommitted");
+    };
+
+    let missing = caller.root.join("missing");
+    let out = caller.run(&script(&missing), &missing);
+    assert!(!out.status.success(), "the failed clone must stop it");
+    assert_eq!(after_clone(&out), Vec::<String>::new());
+    unchanged();
+
+    let out = caller.run(&script(&caller.repo), &caller.repo);
+    let later = after_clone(&out);
+    assert!(out.status.success(), "{later:?}");
+    for step in ["git -C", "echo"] {
+        assert!(later.iter().any(|c| c.starts_with(step)), "{later:?}");
+    }
+    assert!(!caller.root.join("revert-clone").exists(), "clone kept");
+    unchanged();
 }
