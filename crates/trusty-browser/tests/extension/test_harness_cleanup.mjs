@@ -35,7 +35,7 @@ async function harness(t, mode, body = async () => {}) {
     rmSync(out, {recursive:true, force:true});
   });
   const stderr = t.mock.method(console, "error", () => {});
-  const error = await withChromium(t, FIXTURE, body, LIMIT).then(() => null, e => e);
+  const error = await withChromium(t, FIXTURE, body, {limit:LIMIT}).then(() => null, e => e);
   assert.ok(pids().length, "the stand-in never ran");
   return {error, pids:pids(), alive:pids().filter(running), writer:read("writer"), removed:!existsSync(dirname(read("profile"))),
     stderr:stderr.mock.calls.map(c => c.arguments.join(" ")).join("\n")};
