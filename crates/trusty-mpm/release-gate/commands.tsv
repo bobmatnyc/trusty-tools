@@ -235,6 +235,7 @@ issue injection-report	SAFE	$H	issue injection-report --since 1d	-	0	Not covered
 pr open	SKIP	-	-	-	-	-	opens a pull request
 pr merge	SKIP	-	-	-	-	-	squash-merges a PR
 pr queue-check	NETWORK	$H	pr queue-check N --repo O/R	-	0	-	excluded (rule 4: only content update runs). 3 calls with an explicit PR (pr view, branch, required_status_checks); without PR: 1 list + 3 per open PR
+pr batch-build	SKIP	-	-	-	-	-	creates a branch from a live batch selection
 pr cleanup	SKIP	-	-	-	-	-	deletes branches and worktrees
 pr watch add	NETWORK	$H	pr watch add N --repo O/R --owner S	-	0	-	#11673: pr view plus the two required-check reads, then a local table write
 pr watch ls	NETWORK	$H	pr watch ls	-	0	tm pr watch	#11673: reads only the local table, but loads tm pr's gh identity first; not verified in the sandbox lane

@@ -293,6 +293,7 @@ pub(super) fn parse(text: &str, entries: &BTreeMap<u64, Entry>) -> anyhow::Resul
         bail!("`landings` does not hold the merge-after PR #{n}");
     }
     Ok(Round {
+        repo: None,
         base_sha,
         required,
         prs,
@@ -394,11 +395,7 @@ fn pr_facts(pr: Pr, entry: &Entry, ledger: &mut Ledger) -> anyhow::Result<facts:
 /// A replay, or a text that is not one JSON object with a `mode`.
 ///
 /// Test: `replay_output_is_refused_for_a_build_and_live_is_accepted`.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "#14240: the batch build script calls it")
-)]
-pub(crate) fn require_live(output: &str) -> anyhow::Result<()> {
+pub(super) fn require_live(output: &str) -> anyhow::Result<()> {
     #[derive(Deserialize)]
     struct Mark {
         mode: Mode,

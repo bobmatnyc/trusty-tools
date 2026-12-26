@@ -13,6 +13,7 @@
 mod facts;
 mod input;
 mod replay;
+pub(crate) mod rollup;
 mod select;
 mod trial;
 
@@ -58,6 +59,9 @@ struct Report<'a> {
     mode: Mode,
     #[serde(skip_serializing_if = "Option::is_none")]
     replay: Option<Replay<'a>>,
+    /// `owner/repo`; a replay reads no repository and names none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repo: Option<&'a str>,
     base: &'a str,
     base_sha: &'a str,
     members: Vec<Member<'a>>,
@@ -96,6 +100,7 @@ impl<'a> Report<'a> {
         Self {
             mode: Mode::Live,
             replay: None,
+            repo: None,
             base,
             base_sha,
             members: members
@@ -153,6 +158,8 @@ impl<'a> Report<'a> {
 /// The facts of one round: read from GitHub, or recorded (#14240).
 #[derive(Debug)]
 struct Round {
+    /// `owner/repo` of a live run.
+    repo: Option<String>,
     base_sha: String,
     required: Vec<String>,
     prs: BTreeMap<u64, facts::Facts>,
@@ -229,6 +236,7 @@ fn report<R: GhRunner>(
         landings.insert(n, landing.with_context(|| format!("merge-after PR #{n}"))?);
     }
     let round = Round {
+        repo: Some(slug),
         base_sha,
         required,
         prs,
@@ -292,6 +300,7 @@ fn decide(
     scratch.close()?;
 
     let mut report = Report::new(&args.base, base_sha, entries, &selection, &round.prs);
+    report.repo = round.repo.as_deref();
     if let Some(assumed) = &round.assumed {
         report.mode = Mode::Replay;
         report.replay = Some(Replay {

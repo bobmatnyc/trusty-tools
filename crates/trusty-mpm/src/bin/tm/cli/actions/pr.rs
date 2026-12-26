@@ -21,7 +21,8 @@ use std::path::PathBuf;
 /// Why: the verbs share a `gh` seam and the repo's PR conventions but have
 /// disjoint flag sets, so a sub-subcommand enum keeps each parseable on its
 /// own and keeps `Command` under the 500-SLOC production cap.
-/// What: `Open` (pre-flight checks then `gh pr create`), `Merge` (re-validate
+/// What: `BatchBuild` (the local branch of a merge batch), `Open` (pre-flight
+/// checks then `gh pr create`), `Merge` (re-validate
 /// the body, then `gh pr merge --squash` from it), and `QueueCheck`
 /// (merge-queue stop-condition evaluation).
 /// Test: `cli_parses_pr_open`, `cli_parses_pr_merge`,
@@ -36,6 +37,9 @@ pub(crate) enum PrCmd {
     /// Report, per open PR on a base branch, whether it is mergeable.
     #[command(long_about = QUEUE_CHECK_LONG_ABOUT)]
     QueueCheck(PrQueueCheckArgs),
+    /// Create the local branch of a merge batch from a live `queue-check` selection.
+    #[command(long_about = BATCH_BUILD_LONG_ABOUT)]
+    BatchBuild(PrBatchBuildArgs),
     /// Reclaim everything a merged PR made obsolete: branches, worktrees, claims.
     #[command(long_about = CLEANUP_LONG_ABOUT)]
     Cleanup(PrCleanupArgs),
@@ -383,6 +387,38 @@ With --batch <FILE> --replay <FACTS>, choose the batch of a past round again: th
   conclusion    empty, like completedAt, while a check run is not COMPLETED
 
 Exit codes with --batch: 0 the selection is complete, even when it is empty; 2 a file, GitHub or git could not be read in full, or the facts file is incomplete or does not fit the batch file, and no list is printed."###;
+
+const BATCH_BUILD_LONG_ABOUT: &str = r#"Create the local branch of a merge batch from a live `queue-check` selection.
+
+  tm pr queue-check --batch batch.json --json > selection.json
+  tm pr batch-build selection.json
+
+Run it inside a checkout of the repository. It creates the branch rollup/<date>, with today's UTC date, on the base commit of the selection: one commit per PR, in the selected order. It prints the branch, each commit and tree, and the checks that `scripts/test_gate.py plan --tier combined` names for the combined change. It runs none of them.
+
+It refuses, and leaves no branch:
+
+  a replay                    only the output of a live selection may be built
+  another repository          the selection is for another repository than this checkout
+  a base or head that moved   select again; the message names the PR
+  a PR that is not open, or that targets another base
+  a tree that differs         the merges must give the trees of the selection
+  a path no rule classifies   `test_gate.py plan` names it; add a rule, then build again
+  an existing rollup/<date>   the branch is never moved or overwritten
+  a user.email that is not a users.noreply.github.com address
+
+Labels, reviews and checks are not read again; the selection judged them. The command pushes nothing, merges nothing on GitHub and writes nothing to it. Your files, index and stash stay as they are.
+
+Exit codes: 0 the branch exists; 2 a refusal or a failed read."#;
+
+/// Flags for `tm pr batch-build` (#14240).
+///
+/// Test: `cli_parses_pr_batch_build`.
+#[derive(Debug, clap::Args)]
+pub(crate) struct PrBatchBuildArgs {
+    /// The saved `--json` output of a live `tm pr queue-check --batch`.
+    #[arg(value_name = "SELECTION")]
+    pub(crate) selection: PathBuf,
+}
 
 /// Flags for `tm pr queue-check`.
 ///

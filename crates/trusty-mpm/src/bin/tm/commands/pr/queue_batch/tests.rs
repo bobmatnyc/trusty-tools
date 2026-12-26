@@ -2,6 +2,8 @@
 //! facts; the `git_*` and `run_*` tests use throwaway local repositories. No
 //! test needs a network.
 
+mod build;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -133,6 +135,8 @@ impl GhRunner for Gh {
             let n = args.last().and_then(|a| a.strip_prefix("number="));
             let n = n.expect("the number is last").parse()?;
             self.count_read(n).to_string()
+        } else if joined.starts_with("repo view") {
+            "o/r".to_string()
         } else if joined.starts_with("pr view") {
             self.prs[&args[2].parse::<u64>()?].to_string()
         } else {
@@ -1215,6 +1219,8 @@ fn replay_selects_like_the_live_run() {
     assert_eq!(text, format!("{head}assumed: 0 fact(s)\n{list}"));
 
     let mut want: Value = serde_json::from_str(&live_json).expect("JSON");
+    assert_eq!(want["repo"], json!("o/r"));
+    want.as_object_mut().expect("an object").remove("repo");
     want["mode"] = json!("replay");
     want["replay"] = json!({"warning": replay::WARNING, "assumed_count": 0, "assumed": []});
     assert_eq!(serde_json::from_str::<Value>(&json).expect("JSON"), want);
