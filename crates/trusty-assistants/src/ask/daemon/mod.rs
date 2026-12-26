@@ -32,6 +32,7 @@
 //! Test: `tests` (in-process) and `tests/ask_daemon.rs` (the built binary).
 
 pub mod activity;
+mod backlog;
 mod client;
 mod run;
 mod server;
@@ -48,6 +49,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use trusty_common::uds::UdsSecurityError;
 
+use crate::ask::attachments_input::AttachmentName;
 use crate::ask::{AskKind, AskOrigin, ClientSurface, FilesSession, ReplyDraft, ThreadRef};
 use crate::assistants::{AssistantError, AssistantHome, AssistantInstanceId};
 
@@ -97,6 +99,14 @@ pub const FILES_PROTOCOL_VERSION: u32 = 4;
 /// Test: `tests::origin_tests::chat_owner_request_at_protocol_5_is_accepted`,
 /// `tests::origin_tests::the_owner_flag_below_protocol_5_stays_chat_and_read_only`.
 pub const OWNER_PROTOCOL_VERSION: u32 = 5;
+
+/// The version a request carrying [`AskRequest::attachments`] is sent at
+/// (#14330). Version 6 is the status request ([`STATUS_PROTOCOL_VERSION`]).
+///
+/// Why: a daemon of an older build drops unknown fields, so it would answer
+/// the question and say nothing of the files. At version 7 it refuses.
+/// Test: `tests::attachments_tests::files_need_their_protocol_a_session_and_a_plain_ask`.
+pub const ATTACHMENTS_PROTOCOL_VERSION: u32 = 7;
 
 /// The oldest version this daemon accepts. A request without a kind is sent
 /// at this version, so a running daemon of an older build still answers it.
@@ -216,6 +226,14 @@ pub struct AskRequest {
     /// Reply digests and helpfulness only. Never an owner decision.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reply_feedback: Vec<(String, bool)>,
+    /// #14330: the files of this message, as base names in the uploads
+    /// directory of `files_session` ([`AttachmentName`]); any other spelling
+    /// fails the parse. Empty is omitted from the wire, so a request without
+    /// files keeps its bytes. Needs [`ATTACHMENTS_PROTOCOL_VERSION`].
+    /// Test: `tests::attachments_tests::a_request_without_files_keeps_its_bytes`,
+    /// `tests::attachments_tests::files_need_their_protocol_a_session_and_a_plain_ask`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<AttachmentName>,
 }
 
 impl AskRequest {
@@ -236,6 +254,28 @@ impl AskRequest {
             Some(AskOrigin::Chat) if owner => Some(AskOrigin::ChatOwner),
             origin => origin,
         }
+    }
+
+    /// Refuse files on a request that cannot carry them (#14330).
+    ///
+    /// Why: a request that names files must never be answered without them.
+    /// What: with files, the protocol must be
+    /// [`ATTACHMENTS_PROTOCOL_VERSION`], `files_session` must name the
+    /// conversation, and the ask must be a plain one (no thread, no kind).
+    /// Test: `tests::attachments_tests::files_need_their_protocol_a_session_and_a_plain_ask`.
+    fn check_attachments(&self) -> Result<(), String> {
+        let plain = self.thread.is_none() && self.kind.unwrap_or_default() == AskKind::Ask;
+        if self.attachments.is_empty()
+            || (self.protocol == ATTACHMENTS_PROTOCOL_VERSION
+                && self.files_session.is_some()
+                && plain)
+        {
+            return Ok(());
+        }
+        Err(format!(
+            "attachments need protocol {ATTACHMENTS_PROTOCOL_VERSION}, a files_session and a \
+             plain ask"
+        ))
     }
 }
 
@@ -288,6 +328,9 @@ pub enum ReplyErrorKind {
     ProtocolMismatch,
     /// The request was not a valid [`AskRequest`].
     BadRequest,
+    /// #14330: an attached file was refused; the message is safe to show.
+    /// Sent only for a request with files, at version 7.
+    Attachment,
     /// The ask itself failed ([`crate::ask::AskError`]).
     Ask,
 }

@@ -15,7 +15,7 @@ directory, engagement config, tool seam); `trusty-git-analytics` (tga) — clone
 acquisition, the audit sweep, manifest emission; `trusty-installer` — pinned
 binary download and verification; `trusty-review` — report rendering, invoked
 unmodified as a subprocess
-**Owner:** Bob Matsuoka
+**Owner:** owner
 **Last-updated:** 2026-08-12
 **DOC-N claim:** `DOC-68`, scan-before-claim per DOC-38 §4.1. Verified against
 this worktree (branched from `origin/main` at `aadbbd5bb`):

@@ -19,7 +19,7 @@ spec_refs:
 
 **Status:** Draft
 **Subsystem:** trusty-agents — agent configuration model, capability declaration, permissions surface, GUI config pane
-**Owner:** Engineering (trusty-agents) / Bob Matsuoka
+**Owner:** Engineering (trusty-agents) / owner
 **Last-updated:** 2026-09-11
 **Spec ID:** `SPEC-AGENTCFG-01~draft` … `SPEC-AGENTCFG-09~draft` (DOC-57)
 **Epic:** #3052 (Assistant M1)

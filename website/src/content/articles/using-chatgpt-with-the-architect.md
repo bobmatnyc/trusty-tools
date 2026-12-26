@@ -4,7 +4,7 @@ slug: using-chatgpt-with-the-architect
 summary: "Use a local Codex chat in the ChatGPT desktop app to get a personal briefing from the Architect or talk through a project decision by voice."
 kind: how-to
 status: ready
-author: Bob
+author: bobmatnyc
 ---
 
 I want to be able to ask two questions in one breath: “How much time do I have before my next meeting, and what does the Architect need from me?” My calendar knows the first answer. The Architect knows the second. I open a local Codex chat in the ChatGPT desktop app on the computer running my Architect. The plugin gives that chat a line to my projects, so I can ask the personal assistant I already use for both answers.

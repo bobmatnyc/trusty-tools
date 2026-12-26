@@ -27,8 +27,11 @@ const seen = () => ({ open: $("compose").className === "editor", text: $("text")
 const shot = () => ({ ...seen(), vw: W().innerWidth, vh: W().innerHeight, form: rect("compose"), box: rect("compose-box"), field: rect("text"), send: rect("send"), attach: rect("attach-btn"), close: rect("editor-close") });
 const open = async () => { $("text").focus(); $("text").click(); await sleep(250); };
 const key = (k, x) => { const e = new (W().KeyboardEvent)("keydown", { key: k, bubbles: true, cancelable: true, ...x }); $("text").dispatchEvent(e); return e.defaultPrevented; };
-const attach = async (name) => { const dt = new (W().DataTransfer)(); dt.items.add(new (W().File)(["x"], name)); $("file").files = dt.files; $("file").onchange();
-  const n = $("pending").children.length; await until("chip", () => $("pending").children.length > n); };
+const pick = (name, body) => { const dt = new (W().DataTransfer)(); dt.items.add(new (W().File)([body], name)); $("file").files = dt.files; $("file").onchange(); };
+const idle = () => !D().querySelector(".chip.preparing"); // #14350: a file is a "preparing" chip until it is uploaded
+const attach = async (name, body = "x") => { const n = $("pending").children.length; pick(name, body); await until("chip", () => idle() && $("pending").children.length > n); };
+const photo = () => { const c = document.createElement("canvas"); c.width = 60; c.height = 40; c.getContext("2d").fillRect(0, 0, 30, 40); return new Promise((r) => c.toBlob(r, "image/jpeg")); };
+const names = () => [...$("pending").children].map((c) => c.firstChild.textContent);
 finish(async () => {
   await ready();
   $("text").focus(); await sleep(50); out.focus_only = seen();
@@ -46,6 +49,15 @@ finish(async () => {
   key("Escape"); out.escape = seen(); out.inert_after = $("events").inert;
   await open(); $("editor-scrim").click(); out.scrim = seen();
   await open(); $("editor-close").click(); out.button = seen();
+  // #14350: a picture is converted under the open editor; its text stays, and a refusal shows there too.
+  const jpeg = await photo();
+  await open(); pick("photo.jpeg", jpeg);
+  out.preparing = { ...seen(), send: $("send").disabled, names: names() }; key("Enter"); out.enter_early = { ...seen(), turns: thread().querySelectorAll(".ev").length };
+  await until("the photo", idle); out.photo = { ...seen(), send: $("send").disabled, names: names() };
+  $("pending").children[1].querySelector("button").click(); out.photo_removed = seen();
+  pick("broken.jpg", "x"); await until("the refusal", () => $("editor-note").textContent);
+  out.refused = { ...seen(), note: $("editor-note").textContent, h: rect("editor-note").h, inside: rect("editor-note").b <= rect("compose").b, log: [...D().querySelectorAll(".ev.fail")].map((e) => e.textContent) };
+  key("Escape"); out.refused_closed = $("editor-note").textContent; D().querySelectorAll(".ev.fail").forEach((e) => e.remove());
   // Words a system keyboard dictates arrive as input events and wait.
   for (const w of [" and", " dictated words"]) { $("text").value += w; $("text").dispatchEvent(new (W().InputEvent)("input", { inputType: "insertDictationResult", data: w, bubbles: true })); }
   await sleep(1800); out.spoken = { ...seen(), turns: thread().querySelectorAll(".ev").length };
@@ -59,12 +71,12 @@ finish(async () => {
   // Each thread keeps its own.
   await open(); key("Enter"); await until("a turn", () => replies().length === 1 && !$("send").disabled); out.sent = seen();
   const first = $("thread-title").textContent;
-  $("text").value = "for thread one"; $("text").setSelectionRange(4, 10); await attach("two.txt");
+  $("text").value = "for thread one"; $("text").setSelectionRange(4, 10); await attach("two.jpeg", jpeg);
   const old = thread().textContent; $("new-btn").click(); await until("a new thread", () => thread().textContent !== old && !$("send").disabled); out.other = seen();
   $("text").value = "for thread two";
   $("menu-btn").click(); await until("the list", () => D().querySelectorAll("#threads-list .trow").length >= 2 || D().querySelectorAll("[data-thread-id]").length >= 2);
   const row = [...D().querySelectorAll("[data-thread-id]")].find((r) => !r.disabled && r.textContent.includes(first));
-  row.click(); await until("thread one", () => replies().length === 1 && !$("send").disabled); out.back = seen();
+  row.click(); await until("thread one", () => replies().length === 1 && !$("send").disabled); out.back = { ...seen(), names: names() };
 });
 </script></body></html>"""
 
@@ -115,6 +127,24 @@ class EditorTests(unittest.TestCase):
             self.assertEqual((self.got[name]["open"], self.got[name]["focus"]), (False, "text"), name)
         self.assertFalse(self.got["inert_after"])
 
+    def test_a_photo_is_converted_under_the_open_editor_and_send_waits(self) -> None:
+        text = "Synthetic draft text"
+        p, early, done = self.got["preparing"], self.got["enter_early"], self.got["photo"]
+        self.assertEqual((p["open"], p["text"], p["send"], p["chips"]), (True, text, True, 2))
+        self.assertTrue(p["names"][1].startswith("preparing: photo.jpeg"), p["names"])
+        self.assertEqual((early["open"], early["text"], early["turns"]), (True, text, 0), "Enter sent before the photo was ready")
+        self.assertEqual((done["open"], done["text"], done["send"], done["chips"]), (True, text, False, 2))
+        self.assertTrue(done["names"][1].startswith("file: photo.jpg"), done["names"])
+        self.assertEqual(self.got["photo_removed"]["chips"], 1)
+
+    def test_a_refused_photo_is_named_in_the_open_editor(self) -> None:
+        r = self.got["refused"]
+        self.assertIn("broken.jpg is damaged or not an image", r["note"])
+        self.assertEqual(r["log"], [r["note"]], "the transcript holds the same note")
+        self.assertEqual((r["open"], r["inside"], r["chips"]), (True, True, 1))
+        self.assertGreater(r["h"], 0)
+        self.assertEqual(self.got["refused_closed"], "")
+
     def test_dictated_input_waits_for_send(self) -> None:
         self.assertEqual(self.got["spoken"]["text"], "Synthetic draft text and dictated words")
         self.assertEqual(self.got["spoken"]["turns"], 0)
@@ -129,6 +159,7 @@ class EditorTests(unittest.TestCase):
         self.assertEqual((self.got["other"]["text"], self.got["other"]["chips"]), ("", 0))
         back = self.got["back"]
         self.assertEqual((back["text"], back["sel"], back["chips"]), ("for thread one", [4, 10], 1))
+        self.assertTrue(back["names"][0].startswith("file: two.jpg"), "the converted photo stays in its thread's draft")
 
 
 if __name__ == "__main__":

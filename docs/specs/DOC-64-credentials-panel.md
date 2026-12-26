@@ -16,7 +16,7 @@ spec_refs:
 **Status:** Draft
 **Spec ID:** `SPEC-CREDPANEL-01~draft` … `SPEC-CREDPANEL-09~draft` (DOC-64)
 **Subsystem:** `trusty-agents` — the assistant configuration surface (panel, backing route, audited actions); `trusty-common` — the authority the panel is a **client** of. The panel owns no authority.
-**Owner:** Engineering (trusty-agents) / Bob Matsuoka
+**Owner:** Engineering (trusty-agents) / owner
 **Last-updated:** 2026-08-03
 **DOC-N claim:** `DOC-64`, scan-before-claim per [DOC-38 §4.1](./spec-linked-documentation.md), verified free four ways on `origin/main` (`99f085a3`): no filename or self-label claim under `docs/specs/**` or `docs/trusty-installer/research/02-design/**` (highest is `DOC-63`); no claim in any open PR (#4526, #4578, #4640, #4641 — none a spec), the check `scripts/check_doc_numbers.sh` structurally cannot make; no claim on any remote branch (`spec-twin-lead-architecture` claims `DOC-44` alone); `check_doc_numbers.sh` clean.
 **Builds on:** [DOC-45](./DOC-45-credential-authority-model.md) — the authority (principals, grants, revocation, audit). [ADR-0026](../adr/0026-credential-grants-do-not-survive-delegation.md) — a grant does not survive delegation. [DOC-57](./agent-config-five-sections.md) — the configuration surface this panel joins. Decisions recorded in those and in #4040's owner comment of 2026-08-03 are **cited, not restated**.
