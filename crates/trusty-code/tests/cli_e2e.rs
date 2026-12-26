@@ -191,7 +191,7 @@ fn run_task_json_carries_turns_usage_cost_and_transcript() {
 /// Why (#12518): a typo in a Stage 1 override must fail the run, not run it
 /// on the defaults and let it be counted.
 /// What: `run-task` with an unreadable `TCODE_CACHE_PLACEMENT`, then an
-/// unreadable `TCODE_CONTEXT_WINDOW`, exits non-zero and names the variable
+/// unreadable `TCODE_CONTEXT_WINDOW`, exits 3 and names the variable
 /// and the value on stderr. Before the fix both ran to exit 0.
 /// Test: this test.
 #[test]
@@ -210,8 +210,10 @@ fn run_task_fails_on_an_unreadable_override() {
             .output()
             .expect("spawn tcode run-task");
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            !output.status.success(),
+        // #14288: a run refused before it starts keeps status 3.
+        assert_eq!(
+            output.status.code(),
+            Some(3),
             "{var}={value:?} must fail the run; stdout: {}",
             String::from_utf8_lossy(&output.stdout)
         );
@@ -220,6 +222,86 @@ fn run_task_fails_on_an_unreadable_override() {
             "stderr must name {var} and {value:?}: {stderr}"
         );
     }
+}
+
+/// Why (#14288): a run cut off by the loss of its `serve --stdio` child
+/// exited 3, like a run that ended in error, so nothing resumed it.
+/// What: the engineer's `bash` call finds a stand-in `sh` first on `PATH`.
+/// That `sh` is a direct child of the serve process. It waits on a FIFO until
+/// this test has seen the call in the live events, so the run is certainly
+/// followed, then records and SIGKILLs its parent. The outer process must
+/// survive and exit 7, which no other outcome uses.
+/// Test: this test.
+#[cfg(unix)]
+#[test]
+fn run_task_exits_7_when_its_serve_child_dies_mid_run() {
+    use std::io::{BufRead, Write};
+
+    let project = project_with_agents();
+    let stub = tempfile::tempdir().expect("stub tempdir");
+    let (gate, killed) = (stub.path().join("gate"), stub.path().join("killed"));
+    let made = std::process::Command::new("mkfifo")
+        .arg(&gate)
+        .status()
+        .expect("run mkfifo");
+    assert!(made.success(), "mkfifo");
+    // Read and write, so neither this open nor the write below can block.
+    let mut gate_tx = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&gate)
+        .expect("open the gate");
+    let script = format!(
+        "#!/bin/sh\nread -r go < '{}'\necho \"$PPID\" > '{}'\nkill -9 \"$PPID\"\n",
+        gate.display(),
+        killed.display()
+    );
+    trusty_common::exec_stub::write_executable(&stub.path().join("sh"), script).expect("write sh");
+    let inherited = std::env::var_os("PATH").expect("PATH");
+    let path = std::env::join_paths(
+        std::iter::once(stub.path().to_path_buf()).chain(std::env::split_paths(&inherited)),
+    )
+    .expect("join PATH");
+
+    let stderr_path = stub.path().join("stderr");
+    let mut tcode = support::tcode_command();
+    let mut child = tcode
+        .args(["run-task", "pm", "say hi", "--project"])
+        .arg(project.path())
+        .env("TCODE_MOCK_LLM", "echo")
+        .env("PATH", path)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::fs::File::create(&stderr_path).expect("create the stderr file"))
+        .spawn()
+        .expect("spawn tcode run-task");
+
+    let stdout = child.stdout.take().expect("piped stdout");
+    let mut seen = Vec::new();
+    let mut released = false;
+    for line in std::io::BufReader::new(stdout).lines() {
+        let line = line.expect("read stdout");
+        if !released && line.contains("tool_started") && line.contains("] bash") {
+            gate_tx.write_all(b"go\n").expect("release the stand-in sh");
+            released = true;
+        }
+        seen.push(line);
+    }
+    let status = child.wait().expect("wait for tcode run-task");
+    let stderr = std::fs::read_to_string(&stderr_path).expect("read stderr");
+
+    assert!(
+        released && killed.exists(),
+        "the serve child must die during the bash call; stdout: {seen:?}\nstderr: {stderr}"
+    );
+    assert_eq!(
+        status.code(),
+        Some(7),
+        "a lost serve child must have its own exit status; stdout: {seen:?}\nstderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("lost the `tcode serve --stdio` child"),
+        "stderr must say why the run stopped: {stderr}"
+    );
 }
 
 /// Why (#12518): a Stage 1 result must say which overrides it ran under.

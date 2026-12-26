@@ -151,7 +151,7 @@ pub fn show(project_root: &Path, json: bool) -> Result<()> {
 /// left a symlink escape, an executable, or a secret-bearing `settings.json`
 /// behind. A distinct nonzero code is the only signal a script can branch on.
 /// What: `1`. Deliberately outside the `run-task` ladder
-/// (`trusty_code::run_task::ExitCode` uses `0` and `2`–`6`), so no caller can
+/// (`trusty_code::run_task::ExitCode` uses `0` and `2`–`7`), so no caller can
 /// confuse the two.
 /// Test: `tests/cli_e2e.rs::paths_import_exits_nonzero_when_an_entry_is_refused`.
 pub const IMPORT_REFUSED_EXIT_CODE: i32 = 1;
