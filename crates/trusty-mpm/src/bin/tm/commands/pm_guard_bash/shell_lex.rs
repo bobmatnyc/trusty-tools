@@ -19,6 +19,8 @@
 //! leading env/`sudo` noise and git global options.
 //! Test: `shell_lex::tests`.
 
+use super::body_reading::{self, Reading};
+use super::plain_reading;
 use crate::commands::hook_rewrite::{is_env_assignment, strip_wrapper_prefix};
 // #8735: the xargs option table moved beside the other wrapper grammars.
 use crate::commands::program_word::{
@@ -161,6 +163,8 @@ pub(super) fn wrapped_command_scoped(segment: &str) -> (WrappedCommand, Scope) {
             } else {
                 Scope::Child
             };
+            // #14108: in the form of the reading in force.
+            let inner = plain_reading::spelled(carrier(&argv[at]), inner);
             (inner, scope)
         })
     };
@@ -215,7 +219,7 @@ fn carrier(program: &str) -> &str {
 
 /// The command string word `program` runs from its arguments `rest`, if it
 /// is a carrier: a shell's `-c`, `env`/`genv` `-S`, `flock -c`, `xargs`' argv
-/// or `eval`'s operands.
+/// `eval`'s operands or `trap`'s action.
 pub(crate) fn carried_string(program: &str, rest: &[String]) -> Option<String> {
     let base = carrier(program);
     match base {
@@ -230,6 +234,10 @@ pub(crate) fn carried_string(program: &str, rest: &[String]) -> Option<String> {
                 .filter(|(head, _)| *head == "--")
                 .map_or(rest, |(_, tail)| tail);
             Some(operands.join(" "))
+        }
+        // #14108: `trap 'cmd' EXIT` runs its first operand.
+        "trap" if body_reading::current() != Reading::Separators => {
+            rest.iter().find(|word| *word != "--").cloned()
         }
         _ => None,
     }
