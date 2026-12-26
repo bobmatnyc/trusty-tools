@@ -212,6 +212,55 @@ fn equal_titles_stay_open_until_a_path_picks_one() {
     }
 }
 
+/// #14319: `noon.md` is the exact path of the document in the top folder, and
+/// only the file name of the one in `a`; the end of a longer path is no exact
+/// path.
+#[test]
+fn an_exact_path_counts_more_than_a_file_name() {
+    let docs = [
+        doc("a/noon.md", &["Noon Lantern"]),
+        doc("noon.md", &["Noon Lantern"]),
+    ];
+    for (question, want) in [
+        ("Open Noon Lantern, noon.md", &["noon.md"][..]),
+        ("Open Noon Lantern, `a/noon.md`", &["a/noon.md"][..]),
+        (
+            "Open Noon Lantern, b/noon.md",
+            &["a/noon.md", "noon.md"][..],
+        ),
+    ] {
+        let all = same_title("Noon Lantern", question, &docs);
+        let open: Vec<&str> = all.iter().map(|d| d.rel.as_str()).collect();
+        assert_eq!(open, want, "{question}");
+    }
+}
+
+/// #14319: a mark inside the title ends no sentence; every other mark does,
+/// also one that stands where the title has a plain space.
+#[test]
+fn a_mark_in_a_title_ends_no_sentence() {
+    let title = "Dr. Smith Notes";
+    for question in [
+        "Revise my dr. smith notes. Then call Ana.",
+        "Fix the typo in Dr. Smith Notes",
+    ] {
+        assert!(builds_title(question, title), "{question}");
+    }
+    assert!(opens_title("Open Dr. Smith Notes. Then call Ana.", title));
+    assert!(opens_title("Open Why now? Then call Ana.", "Why now?"));
+    for (question, title) in [
+        ("Fix the typo. Is Dr. Smith Notes done?", title),
+        (
+            "Update Ana, Dr. Jones is in; Dr. Smith Notes can wait",
+            title,
+        ),
+        ("Finish by noon. Lantern oil is low.", "Noon Lantern"),
+    ] {
+        assert!(!builds_title(question, title), "{question}");
+        assert!(!opens_title(question, title), "{question}");
+    }
+}
+
 /// #14319: only a request that can mean nothing but the document opens it.
 #[test]
 fn only_a_plain_request_opens_a_title() {

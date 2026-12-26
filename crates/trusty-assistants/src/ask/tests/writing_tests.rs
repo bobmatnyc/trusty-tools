@@ -926,6 +926,37 @@ async fn a_title_tie_asks_which_document_and_opens_none() {
     assert_eq!(bytes(), before);
 }
 
+/// #14319: a title that holds a sentence mark is recognised in an open and in a
+/// revise request: two matches ask which one, one match runs as before. The
+/// last file's stem is a second spelling of its title, without the mark.
+#[tokio::test]
+async fn a_tied_title_with_a_mark_inside_asks_which() {
+    for (title, stem) in [
+        ("Dr. Smith Notes", "dr-smith-notes.md"),
+        ("Vol. 2 Notes", "vol-2-notes.md"),
+        ("Why? Notes", "why-notes.md"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (tied, _) = titled_home(&tmp, &[("again.md", title), (stem, title)]).await;
+        let other = tempfile::tempdir().unwrap();
+        let (single, sources) = titled_home(&other, &[(stem, title)]).await;
+        for question in [
+            format!("Revise my {title} draft"),
+            format!("Open my {title} draft"),
+        ] {
+            let llm = Arc::new(Scripted::new(vec![text("A shorter text.")]));
+            let answer = ask(&tied, &tmp, llm.clone(), &question).await;
+            assert!(answer.contains("Which one"), "{question}: {answer}");
+            assert!(llm.requests().is_empty(), "{question}: the model ran");
+
+            let llm = Arc::new(Scripted::new(vec![text("A shorter text.")]));
+            let answer = ask(&single, &other, llm.clone(), &question).await;
+            assert_eq!(llm.requests().len(), 1, "the model gets: {question}");
+            assert!(answer.contains(&link(&sources[0])), "{question}: {answer}");
+        }
+    }
+}
+
 /// #14319: the path of one tied document, given with the title, picks it.
 #[tokio::test]
 async fn a_path_settles_a_title_tie() {

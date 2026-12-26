@@ -155,7 +155,7 @@ pub fn builds_title(question: &str, title: &str) -> bool {
         .filter_map(|verbs| verbs.find(request))
         .filter(|verb| verb.start() == 0 && !verb.as_str().contains(char::is_whitespace))
         .any(|verb| {
-            let rest = okg_docs::sentence_of(&request[verb.end()..]);
+            let rest = okg_docs::sentence_of(&request[verb.end()..], title);
             let words = |s: &str| format!(" {} ", okg_docs::normalize(s));
             words(rest).contains(&words(title))
         })

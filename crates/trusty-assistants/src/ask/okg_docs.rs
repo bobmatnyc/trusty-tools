@@ -453,8 +453,11 @@ pub fn title_match<'a>(title: &str, docs: &'a [Document]) -> Option<(&'a Documen
 /// Why: #14319 — the first of several equal titles was taken silently.
 /// What: when `question` holds the source path, OKG path or file name of
 /// some of them, only those with the longest such path stay, so a path from
-/// the list settles the tie and a file name two folders share does not.
-/// Test: `super::tests::writing_unit_tests::equal_titles_stay_open_until_a_path_picks_one`.
+/// the list settles the tie and a file name two folders share does not. Of
+/// equal lengths an exact path beats a file name: `noon.md` is the document in
+/// the top folder, not `a/noon.md`.
+/// Test: `super::tests::writing_unit_tests::equal_titles_stay_open_until_a_path_picks_one`,
+/// `super::tests::writing_unit_tests::an_exact_path_counts_more_than_a_file_name`.
 pub fn same_title<'a>(title: &str, question: &str, docs: &'a [Document]) -> Vec<&'a Document> {
     let want = normalize(title);
     let mut out: Vec<&Document> = Vec::new();
@@ -467,18 +470,23 @@ pub fn same_title<'a>(title: &str, question: &str, docs: &'a [Document]) -> Vec<
     }
     let held = |doc: &Document| {
         let file = doc.source.file_name().unwrap_or_default();
+        // The end of a longer path or name (`b/noon.md`) is not this OKG path.
+        let in_path = |c: char| c.is_alphanumeric() || "/._-".contains(c);
+        let exact = question
+            .match_indices(doc.rel.as_str())
+            .any(|(at, _)| !question[..at].ends_with(in_path));
         [
-            doc.source.display().to_string(),
-            doc.rel.clone(),
-            file.to_string_lossy().into_owned(),
+            (doc.source.display().to_string(), true),
+            (doc.rel.clone(), exact),
+            (file.to_string_lossy().into_owned(), false),
         ]
         .iter()
-        .filter(|path| question.contains(path.as_str()))
-        .map(String::len)
+        .filter(|(path, _)| question.contains(path.as_str()))
+        .map(|(path, exact)| (path.len(), *exact))
         .max()
-        .unwrap_or(0)
+        .unwrap_or_default()
     };
-    let best = out.iter().map(|d| held(d)).max().unwrap_or(0);
+    let best = out.iter().map(|d| held(d)).max().unwrap_or_default();
     out.retain(|d| held(d) == best);
     out
 }
@@ -501,11 +509,24 @@ static SENTENCE_END: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[.!?;](?:\s|$)|\n").expect("static regex"));
 
 /// `text` up to the end of its first sentence (#14319).
-/// Test: `super::tests::writing_unit_tests::only_an_opening_verb_builds_a_title`.
-pub fn sentence_of(text: &str) -> &str {
-    &text[..SENTENCE_END
-        .find(text)
-        .map_or(text.len(), |end| end.start())]
+///
+/// What: a mark inside `title`, as in "Dr. Smith Notes", ends no sentence. The
+/// title counts as written, in any case: "at noon. Lantern" is not the title
+/// "Noon Lantern".
+/// Test: `super::tests::writing_unit_tests::only_an_opening_verb_builds_a_title`,
+/// `super::tests::writing_unit_tests::a_mark_in_a_title_ends_no_sentence`.
+pub fn sentence_of<'a>(text: &'a str, title: &str) -> &'a str {
+    let words: Vec<String> = title.split_whitespace().map(regex::escape).collect();
+    let written = Regex::new(&format!("(?i){}", words.join(r"[^\S\n]+"))).ok();
+    let in_title = |end: &Match<'_>| {
+        written.iter().any(|title| {
+            title
+                .find_iter(text)
+                .any(|t| t.start() <= end.start() && end.end() <= t.end())
+        })
+    };
+    let end = SENTENCE_END.find_iter(text).find(|end| !in_title(end));
+    &text[..end.map_or(text.len(), |end| end.start())]
 }
 
 /// #14319: a verb that asks to see a document, as the first word of
@@ -529,10 +550,11 @@ const NOUNS: &[&str] = &["draft", "document", "doc", "manuscript", "article", "f
 /// or right after it, or nothing follows it.
 /// Test: `super::tests::writing_unit_tests::only_a_plain_request_opens_a_title`.
 pub fn opens_title(question: &str, title: &str) -> bool {
+    let written = title;
     let title = normalize(title);
     let request = request_of(question);
     OPENS.find(request).is_some_and(|verb| {
-        let rest = normalize(sentence_of(&request[verb.end()..]));
+        let rest = normalize(sentence_of(&request[verb.end()..], written));
         let mut rest = rest.as_str();
         let mut noun = false;
         loop {

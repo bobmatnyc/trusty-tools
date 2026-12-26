@@ -206,6 +206,7 @@ pub enum TitleRead {
 /// `super::tests::writing_tests::a_scheduled_turn_names_every_tied_document`,
 /// `super::tests::writing_tests::another_request_holding_a_tied_title_runs`,
 /// `super::tests::writing_tests::none_of_these_is_not_asked_again`,
+/// `super::tests::writing_tests::a_tied_title_with_a_mark_inside_asks_which`,
 /// `super::tests::source_lookup_tests::a_failed_read_of_an_unparsed_title_gives_the_not_found_reply`.
 pub async fn read_titled(
     question: &str,
@@ -232,8 +233,12 @@ pub async fn read_titled(
     let start = question.trim_start().to_lowercase();
     let wanted = !start.starts_with("none of these")
         && (asked.is_some()
-            || source_lookup::builds_title(question, title)
-            || okg_docs::opens_title(question, title));
+            || all.iter().flat_map(|doc| &doc.titles).any(|written| {
+                // One spelling can hold a mark another lacks (`dr-smith-notes`).
+                okg_docs::normalize(written) == okg_docs::normalize(title)
+                    && (source_lookup::builds_title(question, written)
+                        || okg_docs::opens_title(question, written))
+            }));
     if reader.can_answer && wanted && all.len() > 1 {
         tracing::info!(
             matches = all.len(),
