@@ -22,6 +22,14 @@ use crate::service::watcher::{classify_debounced, rescan_sentinel_path, tag_resc
 #[path = "watcher_filters_7379_tests.rs"]
 mod watcher_filters_7379_tests;
 
+// #14269: a rescan's content hashes across a daemon restart.
+#[path = "watch_rescan_14269_tests.rs"]
+mod watch_rescan_14269_tests;
+
+// #14269: a rescan of a `skip_vector` index embeds nothing.
+#[path = "watch_rescan_14269_vectors_tests.rs"]
+mod watch_rescan_14269_vectors_tests;
+
 /// The event macOS delivers on a queue overflow.
 ///
 /// `fsevent.rs`'s `translate_flags` builds `EventKind::Other` + `Flag::Rescan`

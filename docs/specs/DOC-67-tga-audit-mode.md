@@ -15,7 +15,7 @@ the §13 issues may be filed and implementation may begin.**
 subcommand, DD-manifest adapter; `trusty-review` — existing DD report
 pipeline, consumed unmodified; `trusty-analyze` — existing HTTP analysis
 surface, consumed unmodified by trusty-review, not touched by tga
-**Owner:** Bob Matsuoka
+**Owner:** owner
 **Last-updated:** 2026-08-13 (implementation hold lifted, #5643)
 **DOC-N claim:** `DOC-67`, scan-before-claim per DOC-38 §4.1. Verified against
 this worktree (branched from `origin/main`): no `DOC-67` filename or

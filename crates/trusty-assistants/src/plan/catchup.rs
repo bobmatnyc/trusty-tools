@@ -8,13 +8,15 @@
 //! as misses; a monitor plan skips a gap of more than one due slot outright
 //! and counts them all. A `once` plan runs if it is at most [`ONCE_GRACE`]
 //! late, else it is skipped and becomes `missed`. Either way the next run is
-//! the first slot after `now`.
-//! Test: `super::tests::catchup_tests` — the whole module.
+//! the first slot after `now`. #14119: [`resume_records`] applies the same
+//! rule to a `once` plan resumed after its slot.
+//! Test: `super::tests::catchup_tests`, `super::tests::resume_tests`.
 
 use chrono::{DateTime, TimeDelta, Utc};
 
+use super::PlanError;
 use super::rule::{Rule, Schedule, next_run};
-use super::store::{Plan, PlanState};
+use super::store::{PLAN_RECORD_VERSION, Plan, PlanRecord, PlanState};
 
 /// How late a `once` plan may still run.
 /// Test: `super::tests::catchup_tests::a_once_plan_past_the_grace_is_missed_and_not_run`.
@@ -54,7 +56,12 @@ pub fn decide(plan: &Plan, now: DateTime<Utc>) -> Decision {
         return Decision::Wait;
     };
     if matches!(plan.rule, Rule::Once { .. }) {
-        return match now - first <= ONCE_GRACE {
+        // #14119: a resume within the grace accepted the slot, so the wait
+        // for the next tick counts from the resume, not from the slot.
+        // A resume past the grace accepted nothing: its `skipped` record may
+        // be lost, and the plan is still missed.
+        let from = plan.resumed_at.map_or(first, |at| at.max(first));
+        return match from - first <= ONCE_GRACE && now - from <= ONCE_GRACE {
             true => Decision::Fire {
                 slot: first,
                 skipped: 0,
@@ -79,6 +86,53 @@ pub fn decide(plan: &Plan, now: DateTime<Utc>) -> Decision {
             next_run: next,
         },
     }
+}
+
+/// The records that resume `plan`, a paused plan, at `now` (#14119).
+///
+/// Why: a `once` plan has no slot after its own, so resuming it from "the
+/// next slot" after its due time left it active and never due.
+/// What: a recurring plan resumes at its first slot after `now`. A `once`
+/// plan resumes at its one slot, due or not; when [`decide`] would skip that
+/// slot at `now`, a `skipped` record follows and the plan is `missed`. A
+/// `once` whose slot cannot be computed is an error, never a silent resume.
+/// Test: `super::tests::resume_tests` — the whole module.
+pub(super) fn resume_records(
+    plan: &Plan,
+    now: DateTime<Utc>,
+) -> Result<Vec<PlanRecord>, PlanError> {
+    let schedule = plan.schedule()?;
+    let once = matches!(plan.rule, Rule::Once { .. });
+    // `add` refuses a `once` whose slot is not after its creation.
+    let after = if once { plan.created_at } else { now };
+    let next = next_run(&schedule, after);
+    if once && next.is_none() {
+        return Err(PlanError::InvalidRule(
+            "the plan's one run time cannot be computed; it was not resumed".to_string(),
+        ));
+    }
+    let mut records = vec![PlanRecord::Resumed {
+        v: PLAN_RECORD_VERSION,
+        id: plan.id.clone(),
+        at: now,
+        next_run: next,
+    }];
+    let due = Plan {
+        state: PlanState::Active,
+        next_run: next,
+        resumed_at: None,
+        ..plan.clone()
+    };
+    if let Decision::Skip { count, next_run } = decide(&due, now) {
+        records.push(PlanRecord::Skipped {
+            v: PLAN_RECORD_VERSION,
+            id: plan.id.clone(),
+            at: now,
+            count,
+            next_run,
+        });
+    }
+    Ok(records)
 }
 
 /// The latest slot in `first..=now` and how many slots that range holds

@@ -20,7 +20,7 @@ point clients start the daemon through (`src/uds/on_demand.rs`);
 `trusty-agents-common` — the coding-agent instruction layer
 (`src/assets/agents/BASE-ENGINEER.md`); `trusty-review` — the audit path's only
 client of trusty-analyze (`src/report/analyze_adapter.rs`).
-**Owner:** Bob Matsuoka
+**Owner:** owner
 **Last-updated:** 2026-10-19
 **DOC-N claim:** `DOC-72`, scan-before-claim per DOC-38 §4.1.
 `docs/specs/README.md`'s catalog note names DOC-72 as the next free number after

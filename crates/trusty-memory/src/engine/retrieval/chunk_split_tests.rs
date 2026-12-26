@@ -14,7 +14,7 @@ use super::embed_store_tests::{Counting, DIM, chunks_at, handle, shape, words};
 use super::handle::PalaceHandle;
 use super::types::ForgetOutcome;
 use crate::engine::embed::Embedder;
-use crate::engine::maintenance_log::{DeletionReason, read_journal};
+use crate::engine::maintenance_log::{DeletionReason, journal_path, read_journal};
 use crate::engine::palace::{Drawer, Palace, PalaceId};
 use crate::engine::store::embed_ledger::{self, EmbedFailure};
 use crate::engine::store::kg::Triple;
@@ -536,6 +536,67 @@ async fn forget_head_journals_every_part() {
     got.sort();
     want.sort();
     assert_eq!(got, want, "one user_forget record per removed drawer");
+}
+
+/// #14232: a blocked journal refuses the head's forget before any part goes;
+/// after the repair one forget removes them all.
+#[tokio::test]
+async fn a_blocked_journal_keeps_every_part_of_a_split() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = handle(dir.path());
+    let head = oversized(&h, &words(OVER_CAP)).await;
+    drive(&h, &chunking()).await;
+    assert_split(&h, head);
+    let _ = std::fs::remove_file(journal_path(dir.path()));
+    std::fs::create_dir_all(journal_path(dir.path())).unwrap();
+    // A gone head takes the same path: a retry must not lose the tails.
+    for gone in [false, true] {
+        if gone {
+            h.drawers.write().retain(|d| d.id != head);
+        }
+        let before = family(&h, head);
+        let err = h.forget(head).await.expect_err("the journal is blocked");
+        let ids = |parts: &[Drawer]| parts.iter().map(|d| d.id).collect::<Vec<_>>();
+        let now = family(&h, head);
+        assert_eq!(ids(&now), ids(&before), "head gone {gone}: {err:#}");
+        for d in &before {
+            assert!(h.kg.load_drawer(d.id).unwrap().is_some(), "{}", d.id);
+            assert!(shape(&h, d.id).is_some(), "{} lost its vectors", d.id);
+        }
+        assert!(
+            format!("{err:#}").contains("nothing was removed"),
+            "{err:#}"
+        );
+    }
+    std::fs::remove_dir(journal_path(dir.path())).unwrap();
+    h.forget(head).await.unwrap();
+    assert!(family(&h, head).is_empty());
+}
+
+/// #14232: the head's record and every part's are in the journal before the
+/// first removal, so no part can fail its record after the head is gone.
+#[tokio::test]
+async fn every_part_is_recorded_before_the_first_removal() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = handle(dir.path());
+    let head = oversized(&h, &words(OVER_CAP)).await;
+    drive(&h, &chunking()).await;
+    assert_split(&h, head);
+    let seen: Arc<parking_lot::Mutex<Vec<usize>>> = Arc::default();
+    let (at_delete, data_dir) = (Arc::clone(&seen), dir.path().to_path_buf());
+    let hooks = h.kg.redb_store().test_hooks();
+    *hooks.after_batch_op.lock().unwrap() = Some(Arc::new(move |op: &BatchWriteOp| {
+        if matches!(op, BatchWriteOp::DeleteDrawer(_)) {
+            let records = read_journal(&data_dir).unwrap().records;
+            let forgets = records
+                .iter()
+                .filter(|r| r.reason == DeletionReason::UserForget);
+            at_delete.lock().push(forgets.count());
+        }
+    }));
+    h.forget(head).await.unwrap();
+    *hooks.after_batch_op.lock().unwrap() = None;
+    assert_eq!(*seen.lock(), vec![PARTS; PARTS], "records at each delete");
 }
 
 /// Fail-Open: one part's redb delete fails during the cascade. The head is

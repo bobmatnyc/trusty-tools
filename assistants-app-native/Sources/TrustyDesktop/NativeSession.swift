@@ -4,7 +4,7 @@ import CryptoKit
 
 final class NativeSession: Sendable {
     let base: URL
-    let transport: URLSession
+    let transport: SessionTransport
     let signer: P256.Signing.PrivateKey
     let challenge: String
     private let process: Process
@@ -20,7 +20,7 @@ final class NativeSession: Sendable {
         configuration.httpShouldSetCookies = false
         configuration.urlCredentialStorage = nil
         configuration.connectionProxyDictionary = [:]
-        self.transport = URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
+        self.transport = SessionTransport(configuration: configuration)
     }
 
     func close() {

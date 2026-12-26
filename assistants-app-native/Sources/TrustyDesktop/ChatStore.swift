@@ -111,7 +111,7 @@ final class ChatStore {
     private(set) var completedSpeechTurn: [ThreadKey: String] = [:]
     private(set) var latestCompletedTurn: [ThreadKey: String] = [:]
     let draftBox: DraftBox
-    /// #13703: a lock invalidates the session, and starting a request on it raises an exception.
+    /// #13703: a lock ends the session, and a request on it can only fail.
     @ObservationIgnored private var closed = false
     func close() { closed = true }
     var drafts: [ThreadKey: String] {
@@ -362,7 +362,7 @@ final class ChatStore {
                     uploaded.append(previous)
                     continue
                 }
-                activity[key] = "Uploading " + file.name
+                activity[key] = StepTable.row("upload").label // #14098: never the file name
                 let item = try await api.upload(file, to: key)
                 uploaded.append(item)
                 if let i = attachments[key]?.firstIndex(where: { $0.id == file.id }) {
@@ -425,16 +425,18 @@ final class ChatStore {
                 }
                 pending = ""
             }
-            defer { flushTask?.cancel(); flush() }
+            defer {
+                flushTask?.cancel(); flush()
+                observed.end() // #14098: a lost stream leaves no step out of the summary
+                if let i = messages[key]?.lastIndex(where: { $0.id == turn }) { messages[key]?[i].steps = observed.steps }
+            }
             try await api.stream(receipt) { kind, event in
-                let count = observed.timeline.count
+                let (count, shown) = (observed.steps.count, (observed.live, observed.answering))
                 observed.receive(kind, event)
                 if self.activity[key] != observed.status { self.activity[key] = observed.status }
-                if count != observed.timeline.count {
-                    self.turnActivity[key] = observed
-                    if let i = messages[key]?.lastIndex(where: { $0.id == turn }) {
-                        messages[key]?[i].steps = observed.steps
-                    }
+                if shown != (observed.live, observed.answering) { self.turnActivity[key] = observed }
+                if count != observed.steps.count, let i = messages[key]?.lastIndex(where: { $0.id == turn }) {
+                    messages[key]?[i].steps = observed.steps
                 }
                 if kind == "progress", event.state == "reply_received" {
                     self.streamingReplyText[key] = turn

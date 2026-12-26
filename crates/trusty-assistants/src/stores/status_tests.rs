@@ -39,7 +39,7 @@ async fn mock_daemon() -> MockMemoryDaemon {
                 "bob-kb" => Ok(json!({
                     "index_id": "bob-kb",
                     "chunk_count": 552,
-                    "root_path": "/Users/masa/trusty-agents/bob-kb",
+                    "root_path": "/Users/user/trusty-agents/bob-kb",
                     "status": "ready",
                     "stages": {
                         "lexical": {"status": "ready"},
