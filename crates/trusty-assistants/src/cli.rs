@@ -78,7 +78,7 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " okg types|list|suggest|search|neighbours|show <instance> … [--json]\n                        Read an assistant's OKG; writes nothing (`okg --help`)\n  ",
     env!("TA_BIN_NAME"),
-    " plan add|list|pause|resume|delete|tick|run …\n                        Schedule an instruction for an assistant (`plan --help`)\n  ",
+    " plan add|edit|list|pause|resume|delete|tick|run …\n                        Schedule an instruction for an assistant (`plan --help`)\n  ",
     env!("TA_BIN_NAME"),
     " tasks lists|list-new|add|show|edit|done|reopen|cancel|share …\n                        An assistant's native task lists (`tasks --help`)\n  ",
     env!("TA_BIN_NAME"),
@@ -200,7 +200,7 @@ enum Command {
     /// #12453: `okg ingest <instance> …`, a model-free doc-store ingest;
     /// #14392: and the read verbs.
     Okg,
-    /// #12835: `plan add|list|pause|resume|delete …`.
+    /// #12835: `plan add|edit|list|pause|resume|delete …`.
     Plan,
     /// #13437: `tasks lists|list-new|add|show|edit|done|reopen|cancel|share …`.
     Tasks,

@@ -115,6 +115,21 @@ export const OPEN = `async url => {
   return {tab:tab.id, visibility:seen.result[0], text:seen.result[1]};
 }`;
 
+// #12440: a background tab's page_read refuses NotPainted, reason timed_out, when its forced frame outlasts the
+//   2 s bound, as on a slow CI host. `paintedRead` runs `script` with `arg` and reads again only while the reply
+//   is that refusal, at most PAINT_READS times. It returns the last result and every reply, so a caller asserts
+//   on the last one and prints them all; any other reply, a refusal included, ends the loop at once.
+export const PAINT_READS = 10;
+export async function paintedRead(run, script, arg) {
+  const replies = [];
+  let seen;
+  do {
+    seen = await run(script, arg);
+    replies.push(seen.reply);
+  } while (replies.length < PAINT_READS && seen.reply.error === "NotPainted" && seen.reply.reason === "timed_out");
+  return {seen, replies, all:JSON.stringify(replies)};
+}
+
 // `limit` is how long the browser and its helpers may take to exit, in ms, before the test fails (#14416).
 export async function withChromium(t, fixture, body, limit = 10000) {
   const binary = chromium();

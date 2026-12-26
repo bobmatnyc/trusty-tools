@@ -100,6 +100,8 @@ pub mod bound_account;
 pub mod calendar;
 // #12831: a cited file that does not exist is not presented as a source.
 pub mod cited_sources;
+// #12800: the turn of a routine check; no tool, no engine read.
+mod check_turn;
 mod code_command;
 pub mod config;
 pub mod conflicts;
