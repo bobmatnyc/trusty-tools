@@ -1,8 +1,8 @@
 //! `dashboard_derive.py`'s counts and run windows (#12029 P2b).
 //!
 //! Why: the footer, `dashboard-db.py summary` and the page share one
-//! decision count, and an `interactive` item stays open until its
-//! answer is written. See #12029.
+//! decision count. An `interactive` decision counts as answered; any other
+//! `interactive` item stays open. See #12029, #14221.
 //! What: [`decision_counts`], [`tally`] (the `interactive` key only when
 //! non-zero), [`run_progress`] and [`running_count`]. `now` is Unix seconds
 //! (UTC); a run date is `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS]Z` with any
@@ -32,9 +32,12 @@ pub(crate) fn decision_counts(items: &[PyDoc]) -> (i64, i64) {
         if is_selftest(doc) || !doc.id.starts_with('D') {
             continue;
         }
-        if status(d, &["open", "interactive"]) {
+        // #14221: an interactive decision is answered, not still to decide.
+        if status(d, &["open"]) {
             to_decide += i64::from(!is_parked(d));
-        } else if status(d, &["answered"]) && !is_relayed(d) {
+        } else if (status(d, &["answered"]) || (status(d, &["interactive"]) && !is_parked(d)))
+            && !is_relayed(d)
+        {
             waiting += 1;
         }
     }
@@ -52,7 +55,8 @@ pub(crate) fn decision_counts_py(items: &[PyDoc]) -> PyValue {
 
 /// Why: the one count path for the footer and the summary.
 /// What: `tally(items)`; see the module doc. Keys in Python's order.
-/// Test: `dashboard_derive_recordings_replay_clean_against_the_port`.
+/// Test: `dashboard_derive_recordings_replay_clean_against_the_port`,
+/// `interactive_decisions_count_as_answered`.
 pub(crate) fn tally(items: &[PyDoc]) -> PyValue {
     let (mut q, mut a, mut t) = (0, 0, 0);
     let (mut answered, mut parked, mut blockers, mut interactive) = (0, 0, 0, 0);
@@ -64,7 +68,14 @@ pub(crate) fn tally(items: &[PyDoc]) -> PyValue {
         if is_parked(d) {
             parked += 1;
         } else if status(d, &["open", "interactive"]) {
-            interactive += i64::from(status(d, &["interactive"]));
+            if status(d, &["interactive"]) {
+                interactive += 1;
+                // #14221: by id prefix, not by kind, as the Python does.
+                if doc.id.starts_with('D') {
+                    answered += i64::from(!is_relayed(d));
+                    continue;
+                }
+            }
             match get(d, "kind") {
                 Some(PyValue::Str(k)) if k == "question" || k == "decision" => q += 1,
                 Some(PyValue::Str(k)) if k == "action" => a += 1,

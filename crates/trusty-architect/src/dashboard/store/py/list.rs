@@ -21,6 +21,14 @@ thread_local! {
 
 /// `_load(path)`: `(version, data)`, `None` when absent.
 pub(super) fn load_doc(path: &str) -> Result<Option<Found>, PyStoreError> {
+    load_doc_with(path, &|text| loads(text).map_err(|e| e.py_str()))
+}
+
+/// [`load_doc`] with the caller's `json.loads`, whose error is `str(e)`.
+fn load_doc_with(
+    path: &str,
+    loads: &dyn Fn(&str) -> Result<PyValue, String>,
+) -> Result<Option<Found>, PyStoreError> {
     #[cfg(test)]
     LOADS.with(|c| c.set(c.get() + 1));
     let unreadable = |e: String| PyStoreError::Store(format!("unreadable document {path}: {e}"));
@@ -29,7 +37,7 @@ pub(super) fn load_doc(path: &str) -> Result<Option<Found>, PyStoreError> {
         Err(LoadError::NotFound(_)) => return Ok(None),
         Err(LoadError::Other(e)) => return Err(unreadable(e)),
     };
-    let raw = loads(&text).map_err(|e| unreadable(e.py_str()))?;
+    let raw = loads(&text).map_err(unreadable)?;
     let PyValue::Dict(mut pairs) = raw else {
         return Err(PyStoreError::Store(format!(
             "document {path} is not a JSON object"
@@ -80,7 +88,7 @@ fn select<T: Borrow<PyDocOut>>(
 impl PyStore {
     /// `_load(path)`.
     pub(super) fn load(&self, path: &str) -> Result<Option<Found>, PyStoreError> {
-        load_doc(path)
+        load_doc_with(path, &|text| self.loads(text))
     }
 
     /// `plain_docs(coll)`: every file read and parsed now.

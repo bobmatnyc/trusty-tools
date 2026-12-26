@@ -19,7 +19,6 @@
 use super::{Ctx, Fail, R, dict, has_key, id_digit, merge, refuse, s, set};
 use crate::dashboard::pyqual;
 use crate::dashboard::store::py::PyStoreError;
-use crate::dashboard::store::py::to_json;
 use crate::pyjson_load::PyValue;
 use crate::pystr::{py_repr, strip};
 use crate::pyval::{get, is_str, py_str, repr};
@@ -155,7 +154,8 @@ pub(crate) fn check_task_goal_projects(ctx: &Ctx, op: &str, id: &PyValue, data: 
 
 /// `dsch.validate(coll, doc_id, data)`; a schema that cannot load is the script's traceback.
 pub(crate) fn validate(ctx: &Ctx, coll: &str, id: &str, data: &PyValue) -> R<Vec<String>> {
-    crate::dashboard::schema_check::script::validate(&ctx.schema_dir(), coll, id, &to_json(data))
+    let data = ctx.store.schema_value(data);
+    crate::dashboard::schema_check::script::validate(&ctx.schema_dir(), coll, id, &data)
         .map_err(|e| Fail::Raise(format!("dashboard_schema.SchemaError: {e}")))
 }
 

@@ -11,8 +11,10 @@
 //! Test: `dashboard_db_recordings_replay_clean_against_the_port` (`create-*`,
 //! `set-specs`, `update-title-url`), `question_title_matches_the_script`.
 
+use std::collections::HashSet;
+
 use super::{Ctx, Fail, R, dict, has_key, merge, refuse, s, set};
-use crate::pyjson_load::PyValue;
+use crate::pyjson_load::{PyInt, PyValue};
 use crate::pystr::{is_space, py_repr, strip};
 use crate::pyval::{get, py_str, repr, truthy, type_name};
 
@@ -48,8 +50,9 @@ fn setdefault(p: &mut Vec<(String, PyValue)>, k: &str, v: PyValue) {
 /// What: `default_item_fields(prefix, data)`: `context` stored as `detail`,
 /// `kind` from the prefix, `status` open, `created` now; a T task needs
 /// `instruction` and `done_when`, a D item a `detail` of [`DETAIL_MIN`]
-/// characters. A non-dict passes unchanged.
-/// Test: `dashboard_db_recordings_replay_clean_against_the_port` (`create-items`).
+/// characters unless its status is `brief_pending`. A non-dict passes unchanged.
+/// Test: `dashboard_db_recordings_replay_clean_against_the_port` (`create-items`),
+/// `brief_pending_decisions_are_exempt_from_the_detail_minimum`.
 pub(crate) fn default_item_fields(ctx: &Ctx, prefix: &str, data: PyValue) -> R<PyValue> {
     let PyValue::Dict(_) = data else {
         return Ok(data);
@@ -82,7 +85,11 @@ pub(crate) fn default_item_fields(ctx: &Ctx, prefix: &str, data: PyValue) -> R<P
             ));
         }
     }
-    if prefix == "D" && strip(&super::text_or(get(&data, "detail"))).chars().count() < DETAIL_MIN {
+    // #14221: a `brief_pending` item waits for its explanation, so it may be short.
+    if prefix == "D"
+        && !crate::pyval::is_str(get(&data, "status"), "brief_pending")
+        && strip(&super::text_or(get(&data, "detail"))).chars().count() < DETAIL_MIN
+    {
         return refuse(format!(
             "a D item needs `detail` (alias `context`) of at least {DETAIL_MIN} characters: a few plain-language sentences on the decision context"
         ));
@@ -145,10 +152,46 @@ fn among(x: Option<&PyValue>, values: &[Option<&str>]) -> bool {
     })
 }
 
+/// A scalar as a member of a Python `set`: numbers by exact value, the rest by type and text.
+#[derive(PartialEq, Eq, Hash)]
+enum SetKey {
+    Null,
+    Num(String),
+    Str(String),
+}
+
+/// Why: `==` neither refuses what `hash()` refuses nor compares an `int` with a `float` exactly.
+/// What: `v` as a [`SetKey`]: `1`, `1.0` and `True` are one member. Every `NaN` is one member, as
+/// `json` returns one object for it. A list or an object is the script's uncaught `TypeError`.
+/// Test: `sub_question_keys_compare_as_python_set_members`,
+/// `create_stops_on_a_sub_question_key_that_cannot_be_hashed`.
+fn set_key(v: &PyValue) -> R<SetKey> {
+    Ok(match v {
+        PyValue::Null => SetKey::Null,
+        PyValue::Str(t) => SetKey::Str(t.clone()),
+        PyValue::Bool(b) => SetKey::Num(u8::from(*b).to_string()),
+        PyValue::Int(PyInt::Small(n)) => SetKey::Num(n.to_string()),
+        PyValue::Int(PyInt::Big(t)) => SetKey::Num(t.clone()),
+        PyValue::Float(f) if *f == 0.0 => SetKey::Num("0".to_owned()),
+        // #14221: `.0` prints the exact value of a whole float, so it equals the integer's
+        // text. `Display` pads the shortest digits with zeros instead: 2^60 ends in 7000.
+        PyValue::Float(f) if f.fract() == 0.0 => SetKey::Num(format!("{f:.0}")),
+        PyValue::Float(f) => SetKey::Num(f.to_string()),
+        PyValue::List(_) | PyValue::Dict(_) => {
+            let t = type_name(v);
+            return Err(Fail::Raise(format!(
+                "TypeError: cannot use '{t}' as a set element (unhashable type: '{t}')"
+            )));
+        }
+    })
+}
+
 /// Why: a multi-decision's questions need unique keys and the page's answer values.
 /// What: `normalize_subs(data)`: `subs` must be a non-empty list of objects
 /// with a key and a question, unique keys, `rec` yes/no, `answer` yes/no/other.
-/// Test: `dashboard_db_recordings_replay_clean_against_the_port` (`create-bad`).
+/// A key that is a list or an object ends the command (see [`set_key`]).
+/// Test: `dashboard_db_recordings_replay_clean_against_the_port` (`create-bad`),
+/// `create_stops_on_a_sub_question_key_that_cannot_be_hashed`.
 pub(crate) fn normalize_subs(data: PyValue) -> R<PyValue> {
     let subs = match get(&data, "subs") {
         None | Some(PyValue::Null) => return Ok(data),
@@ -159,20 +202,17 @@ pub(crate) fn normalize_subs(data: PyValue) -> R<PyValue> {
             );
         }
     };
-    let mut seen: Vec<PyValue> = Vec::new();
+    let mut seen = HashSet::new();
     for (i, sub) in subs.iter().enumerate() {
         let field = |k: &str| strip(&get(sub, k).map_or(String::new(), py_str)).is_empty();
         if !matches!(sub, PyValue::Dict(_)) || field("key") || field("question") {
             return refuse(format!("subs[{i}]: needs a key and a question"));
         }
         let key = get(sub, "key").cloned().unwrap_or(PyValue::Null);
-        if seen
-            .iter()
-            .any(|k| crate::dashboard::pyderive::py_eq(Some(k), Some(&key)))
-        {
+        // #14221: a set member, so a list or an object stops the command.
+        if !seen.insert(set_key(&key)?) {
             return refuse(format!("subs[{i}]: duplicate key {}", repr(&key)));
         }
-        seen.push(key);
         let rec_ok = among(get(sub, "rec"), &[None, Some("yes"), Some("no")]);
         let ans_ok = among(
             get(sub, "answer"),
@@ -232,23 +272,25 @@ fn replace_urls(text: &str, spans: &[(usize, usize)], mut f: impl FnMut(&str) ->
 }
 
 /// `move_title_urls(data)`: each URL in `title` becomes a `specs` entry
-/// labelled host/last-segment, and the title keeps the label.
-fn move_title_urls(data: PyValue) -> PyValue {
+/// labelled host/last-segment, and the title keeps the label. A stored `url`
+/// that is a list or an object ends the command (see [`set_key`]).
+fn move_title_urls(data: PyValue) -> R<PyValue> {
     let Some(PyValue::Str(title)) = get(&data, "title") else {
-        return data;
+        return Ok(data);
     };
     if !title.contains("http") {
-        return data;
+        return Ok(data);
     }
     let mut specs = match get(&data, "specs") {
         Some(PyValue::List(l)) => l.clone(),
         _ => Vec::new(),
     };
-    let mut have: Vec<PyValue> = specs
+    // #14221: the set is built before any URL is matched, so a bad `url` always stops here.
+    let mut have = specs
         .iter()
         .filter(|e| matches!(e, PyValue::Dict(_)))
-        .map(|e| get(e, "url").cloned().unwrap_or(PyValue::Null))
-        .collect();
+        .map(|e| set_key(get(e, "url").unwrap_or(&PyValue::Null)))
+        .collect::<R<HashSet<SetKey>>>()?;
     let chars: Vec<char> = title.chars().collect();
     let spans = url_spans(&chars, &["http://", "https://"], true);
     let new_title = replace_urls(title, &spans, |m| {
@@ -264,18 +306,16 @@ fn move_title_urls(data: PyValue) -> PyValue {
         } else {
             format!("{host}/{seg}")
         };
-        let u = s(url);
-        if !have.contains(&u) {
-            have.push(u.clone());
-            specs.push(dict(vec![("label", s(&label)), ("url", u)]));
+        if have.insert(SetKey::Str(url.to_owned())) {
+            specs.push(dict(vec![("label", s(&label)), ("url", s(url))]));
         }
         format!("{label}{tail}")
     });
     if new_title == *title {
-        return data;
+        return Ok(data);
     }
     let data = set(&data, "title", PyValue::Str(new_title));
-    set(&data, "specs", PyValue::List(specs))
+    Ok(set(&data, "specs", PyValue::List(specs)))
 }
 
 /// `reader_path(rest)`: `doc/<p>` and `files/local/briefs/<f>` in the `#doc/` reader form.
@@ -313,14 +353,15 @@ fn last_segment(s: &str) -> &str {
 
 /// Why: one spec entry per local document, in the reader form the page pairs
 /// with its tailnet twin; a localhost URL in `detail` moves to the specs.
-/// What: `normalize_specs(data)` on a dict (title URLs first); normalizes,
-/// never refuses. `tail_host` is `TAIL_HOST`.
-/// Test: `dashboard_db_recordings_replay_clean_against_the_port` (`set-specs`).
-pub(crate) fn normalize_specs(data: PyValue, tail_host: &str) -> PyValue {
+/// What: `normalize_specs(data)` on a dict (title URLs first); its one failure
+/// is [`move_title_urls`]'s. `tail_host` is `TAIL_HOST`.
+/// Test: `dashboard_db_recordings_replay_clean_against_the_port` (`set-specs`),
+/// `set_stops_on_a_spec_url_that_cannot_be_hashed`.
+pub(crate) fn normalize_specs(data: PyValue, tail_host: &str) -> R<PyValue> {
     if !matches!(data, PyValue::Dict(_)) {
-        return data;
+        return Ok(data);
     }
-    let data = move_title_urls(data);
+    let data = move_title_urls(data)?;
     let specs = get(&data, "specs").cloned();
     let detail = match get(&data, "detail") {
         Some(PyValue::Str(d)) => Some(d.clone()),
@@ -337,7 +378,7 @@ pub(crate) fn normalize_specs(data: PyValue, tail_host: &str) -> PyValue {
         _ => None,
     };
     if spec_list.is_none() && found.is_empty() {
-        return data;
+        return Ok(data);
     }
     let brief = match get(&data, "brief") {
         Some(PyValue::Str(b)) => Some(b.clone()),
@@ -395,7 +436,7 @@ pub(crate) fn normalize_specs(data: PyValue, tail_host: &str) -> PyValue {
             s(&replace_urls(&d, &found_spans, |_| "see doc links".into())),
         );
     }
-    data
+    Ok(data)
 }
 
 /// `re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)`: markdown links to their text.

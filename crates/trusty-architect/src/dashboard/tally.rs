@@ -5,7 +5,8 @@
 //! never a zero (DOC-82 LDG-5.7, #10063 AC 6).
 //! What: [`tally`] reads `items` and `questions` from a [`Store`]: the
 //! counts are `dashboard_derive.tally` (the [`super::pyderive`] port:
-//! self-test canaries skipped, `interactive` items open, a `decision` counted
+//! self-test canaries skipped, an `interactive` decision counted as answered
+//! and any other `interactive` item as open (#14221), a `decision` counted
 //! as a question, relayed answers left out, `decisions` and `blockers`),
 //! then `running` and open `questions` as `answers_waiting` (absent when
 //! zero), as `dashboard-db.py tally` adds them. [`tally_line`] and [`footer`]
@@ -35,7 +36,7 @@ use crate::tasks::store_read::PyDoc;
 /// Counts over the store, in the prototype's key order.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Tally {
-    /// Open (or interactive), unparked items of kind question, decision, action or task.
+    /// Open, unparked items (or interactive ones that are not `D` items) of kind question, decision, action or task.
     pub open: usize,
     /// Open, unparked questions and decisions (D).
     pub questions: usize,
@@ -43,7 +44,7 @@ pub struct Tally {
     pub actions: usize,
     /// Open, unparked tasks (T).
     pub tasks: usize,
-    /// Answered items not yet relayed.
+    /// Answered items, and interactive `D` items, not yet relayed.
     pub answered_unrelayed: usize,
     /// Parked open items (never counted in `open`).
     pub parked: usize,
@@ -51,7 +52,7 @@ pub struct Tally {
     pub decisions: usize,
     /// Open, unparked `B` items.
     pub blockers: usize,
-    /// Open items in `interactive` status; absent from the JSON when zero.
+    /// Items in `interactive` status; absent from the JSON when zero.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interactive: Option<usize>,
     /// Open items inside their run window.

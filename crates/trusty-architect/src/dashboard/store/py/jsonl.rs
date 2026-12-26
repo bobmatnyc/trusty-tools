@@ -15,22 +15,30 @@ use super::{PyStore, PyStoreError, from_jsonl};
 use crate::dashboard::pyjsonl;
 use crate::pyjson_load::{PyInt, PyValue};
 
-/// A [`PyValue`] as the schema validator's JSON (a big int as a float, a non-finite float as `null`).
-pub(crate) fn to_json(v: &PyValue) -> Value {
+/// A [`PyValue`] as the schema validator's JSON: a big int as a float, a
+/// non-finite float as the validator's stand-in when `strict`, else as `null`.
+pub(super) fn to_json(v: &PyValue, strict: bool) -> Value {
+    let float = |f: f64| {
+        if strict {
+            crate::dashboard::schema_check::float_value(f) // #14221: never `null`
+        } else {
+            serde_json::Number::from_f64(f).map_or(Value::Null, Value::Number)
+        }
+    };
     match v {
         PyValue::Null => Value::Null,
         PyValue::Bool(b) => Value::Bool(*b),
         PyValue::Int(PyInt::Small(n)) => Value::from(*n),
-        PyValue::Int(i) => {
-            serde_json::Number::from_f64(crate::pyval::int_text(i).parse().unwrap_or(f64::NAN))
-                .map_or(Value::Null, Value::Number)
-        }
-        PyValue::Float(f) => serde_json::Number::from_f64(*f).map_or(Value::Null, Value::Number),
+        PyValue::Int(i) => float(crate::pyval::int_text(i).parse().unwrap_or(f64::NAN)),
+        PyValue::Float(f) => float(*f),
         PyValue::Str(s) => Value::String(s.clone()),
-        PyValue::List(items) => Value::Array(items.iter().map(to_json).collect()),
-        PyValue::Dict(pairs) => {
-            Value::Object(pairs.iter().map(|(k, v)| (k.clone(), to_json(v))).collect())
-        }
+        PyValue::List(items) => Value::Array(items.iter().map(|v| to_json(v, strict)).collect()),
+        PyValue::Dict(pairs) => Value::Object(
+            pairs
+                .iter()
+                .map(|(k, v)| (k.clone(), to_json(v, strict)))
+                .collect(),
+        ),
     }
 }
 
@@ -44,7 +52,7 @@ impl PyStore {
         touched.sort_by(|a, b| (&a.coll, &a.id).cmp(&(&b.coll, &b.id)));
         let mut errs = Vec::new();
         for s in touched {
-            let data = to_json(&PyValue::Dict(s.data.clone()));
+            let data = self.schema_value(&PyValue::Dict(s.data.clone()));
             let got = crate::dashboard::schema_check::script::validate(
                 &self.schema_dir,
                 &s.coll,
@@ -98,6 +106,15 @@ impl PyStore {
             }
             let text = pyjsonl::render_file(&docs)
                 .map_err(|e| PyStoreError::Store(format!("{coll}: {e}")))?;
+            // #14221: one line per document, in id order.
+            docs.sort_by(|a, b| a.0.cmp(&b.0));
+            for ((id, _, _), line) in docs.iter().zip(text.split_inclusive('\n')) {
+                if let Some(e) = self.encode_error(line) {
+                    return Err(PyStoreError::Store(format!(
+                        "{coll}: {id}: not valid UTF-8: {e}"
+                    )));
+                }
+            }
             plan.push((
                 pyjsonl::coll_path(&self.root, coll),
                 (!text.is_empty()).then(|| text.into_bytes()),

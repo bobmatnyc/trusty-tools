@@ -2,29 +2,26 @@
 //!
 //! Why: the drop-in for `python3 scripts/dashboard-db.py ...` once the replay
 //! gate passes; it writes the same store files under the same lock.
-//! What: forwards argv and stdin to `trusty_architect::dashboard::pydb::run`
+//! What: forwards argv and stdin to `trusty_architect::dashboard::pydb::run_os`
 //! on the system clock and writes its streams. The checkout is the working
 //! directory (callers run from the Architect checkout, where the script's
 //! store, schemas and instance config live). The footer's reminders read
 //! runs `datg` from `PATH`; the questions kick is one in-process
 //! `questions::rc` pass on the live tmux, waited for at most
-//! [`trusty_architect::TMUX_TIMEOUT`]. An argument that is not UTF-8 is
-//! read lossily.
+//! [`trusty_architect::TMUX_TIMEOUT`]. `run_os` says how an argument that is
+//! not UTF-8 is read.
 //! Test: `shipped_dashboard_db_tally_and_usage`.
 
 use std::io::Write;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use trusty_architect::dashboard::pydb::{Kick, Options, run};
+use trusty_architect::dashboard::pydb::{Kick, Options, run_os};
 use trusty_architect::questions::rc;
 use trusty_architect::{SystemClock, TMUX_TIMEOUT};
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args_os()
-        .skip(1)
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect();
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
     let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
     let env = |k: &str| std::env::var(k).ok();
     let clock = Arc::new(SystemClock);
@@ -54,7 +51,7 @@ fn main() -> ExitCode {
         kick,
         kick_timeout: TMUX_TIMEOUT,
     };
-    let out = run(&args, &mut std::io::stdin(), &opts);
+    let out = run_os(&args, &mut std::io::stdin(), &opts);
     // A closed pipe on the reader's side is not this program's failure.
     let _ = std::io::stdout().write_all(out.stdout.as_bytes());
     let _ = std::io::stderr().write_all(out.stderr.as_bytes());
