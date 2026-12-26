@@ -41,11 +41,13 @@ pub(super) fn embedder_entry(state: &SearchAppState) -> Option<Value> {
 }
 
 impl SearchMeta {
-    /// Whether every lane this index has enabled answered the query (#14256).
-    /// Test: `the_first_complete_reply_logs_its_time_from_the_first_query`.
+    /// Whether every lane this index has enabled answered the query (#14256),
+    /// and the reply is not marked `index_changing` (#14411).
+    /// Test: `the_first_complete_reply_logs_its_time_from_the_first_query`,
+    /// `a_reply_marked_index_changing_is_not_complete`.
     pub(super) fn is_complete(&self) -> bool {
         let vector_missing = self.vector_unavailable && !self.vector_disabled_by_config;
-        !self.bm25_lane_degraded && !vector_missing
+        !self.bm25_lane_degraded && !vector_missing && !self.dropped.index_changing
     }
 
     /// Render the `meta` object, `embedder` included when one is installed.

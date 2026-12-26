@@ -271,3 +271,26 @@ async fn the_mcp_text_of_a_refused_search_names_the_park_reason_and_the_retry_ti
         assert_names_reason_and_retry(text, rule, &body);
     }
 }
+
+/// Why (#14411): a reply that can miss a file being replaced is not the first
+/// complete one.
+/// Test: this test.
+#[test]
+fn a_reply_marked_index_changing_is_not_complete() {
+    let mut meta = super::search_meta::SearchMeta {
+        last_indexed: None,
+        results_may_be_stale: false,
+        caps: Vec::new(),
+        stale_index_root: false,
+        dropped: Default::default(),
+        bm25_lane_degraded: false,
+        bm25: None,
+        vector_unavailable: false,
+        embedder_error: None,
+        vector_disabled_by_config: false,
+        exact_match: Default::default(),
+    };
+    assert!(meta.is_complete());
+    meta.dropped.index_changing = true;
+    assert!(!meta.is_complete());
+}
