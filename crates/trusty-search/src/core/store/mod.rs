@@ -76,6 +76,9 @@ mod build_repair_14095_tests;
 // #14095: a sweep beside full query load, and writes during the last sweep.
 #[cfg(test)]
 mod repair_races_14095_tests;
+// #14338: queries after a failed open emptied the graph.
+#[cfg(test)]
+mod lost_graph_14338_tests;
 mod usearch_build_repair;
 // #9450: reachability sweep after a parallel rebuild.
 mod usearch_relink;

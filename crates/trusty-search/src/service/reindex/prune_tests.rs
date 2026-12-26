@@ -573,6 +573,54 @@ async fn flush_and_reopen(handle: &IndexHandle) -> CorpusStore {
     CorpusStore::open(&redb).unwrap()
 }
 
+/// #14095: a full reindex that embeds inline has no embed pass after it, so
+/// the reindex itself must end the build before it writes the snapshot.
+/// Red when only the `finish_vector_build` call in `finish.rs` is removed.
+/// Test: this IS the test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn an_inline_reindex_repairs_the_graph_and_saves_it() {
+    let (root, handle, _vectors) = colocated_fixture("build-end-14095");
+    std::fs::write(root.path().join("a.rs"), "pub fn alpha_built() {}\n").unwrap();
+    let progress = Arc::new(ReindexProgress::new());
+    spawn_reindex_awaitable(handle.clone(), progress.clone(), false)
+        .await
+        .unwrap();
+    assert_eq!(progress.status.load(), ReindexStatus::Complete);
+
+    let json = std::fs::read(root.path().join(".trusty-search/hnsw.keys.json")).unwrap();
+    let sidecar: serde_json::Value = serde_json::from_slice(&json).unwrap();
+    assert_eq!(sidecar["heal_epoch"], 1, "the saved graph is repaired");
+    assert!(sidecar.get("build_open").is_none(), "the build is closed");
+}
+
+/// #14338: a forced reindex over a graph that a failed open emptied makes
+/// queries work again.
+/// Red without the fix: the first query answers `Ok` with no hits.
+/// Test: this IS the test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn a_forced_reindex_ends_the_refusal_of_a_lost_graph() {
+    let (root, handle, vectors) = colocated_fixture("lost-graph-14338");
+    std::fs::write(root.path().join("a.rs"), "pub fn alpha_lost() {}\n").unwrap();
+    let live = root.path().join(".trusty-search/hnsw.usearch");
+    for force in [false, true] {
+        let progress = Arc::new(ReindexProgress::new());
+        spawn_reindex_awaitable(handle.clone(), progress.clone(), force)
+            .await
+            .unwrap();
+        assert_eq!(progress.status.load(), ReindexStatus::Complete);
+        let hits = vectors.search(&[1.0; 8], 5).await.unwrap();
+        assert!(!hits.is_empty(), "force={force}");
+        if !force {
+            vectors.save(&live).await.unwrap();
+            std::fs::remove_file(&live).unwrap();
+            assert!(!vectors.demote_to_view().await.unwrap());
+            assert!(vectors.search(&[1.0; 8], 5).await.is_err());
+        }
+    }
+}
+
 /// Issue #7004: a file deleted between two runs must not survive a force
 /// rebuild in the warm cache, the vector store, or the next shutdown flush.
 ///
