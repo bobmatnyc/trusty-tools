@@ -20,7 +20,7 @@
 //! (#13162) to the driver's `check_permissions`, sent no prompt; `computer_zoom`
 //! (#13164) to the broker's `zoom_window`, answered as an image part.
 //! #13163: `computer_scroll` naming `x` or `y` goes to the broker's
-//! `scroll_at` ([`routed_tool`]).
+//! `scroll_at` ([`routed_tool`]); `computer_click_at` may name `modifiers`.
 //! #13489: `computer_request_access` maps to the broker's `request_access`; on
 //! Allow the server keeps the new grant id, and `computer_connect` without a
 //! code reconnects to it.
