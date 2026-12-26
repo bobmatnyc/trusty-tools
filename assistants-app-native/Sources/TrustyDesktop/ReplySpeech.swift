@@ -181,19 +181,47 @@ final class ReplySpeech {
         output?.setPaused(value)
     }
 
+    /// A part holds whole sentences up to this many characters, about 40 s of speech. A failure costs one part, and
+    /// each part is a request with a price: a reply of n characters makes at most 1 + 2n/600 of them.
+    private static let partLimit = 600
+
+    /// The end of each sentence. A search with `.backwards` finds the first match for a regular expression, not the last.
+    private static func sentenceEnds(in text: Substring) -> [String.Index] {
+        var ends: [String.Index] = [], from = text.startIndex
+        while let end = text.range(of: #"[.!?。！？](?<!\bDr\.)(?=\s)|\n"#, options: .regularExpression, range: from..<text.endIndex) {
+            ends.append(end.upperBound)
+            from = end.upperBound
+        }
+        return ends
+    }
+
+    /// Cuts `text` between sentences only; a longer sentence is a part of its own, which the server cuts itself.
+    private static func parts(_ text: String) -> [String] {
+        var parts = [""], from = text.startIndex
+        for end in sentenceEnds(in: text[...]) + [text.endIndex] {
+            let sentence = text[from..<end]
+            if parts[parts.count - 1].count + sentence.count > partLimit { parts.append("") }
+            parts[parts.count - 1] += sentence
+            from = end
+        }
+        // #14217: the server refuses text without a word, such as "---".
+        return parts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { $0.contains { $0.isLetter || $0.isNumber } }
+    }
+
     /// The store supplies cumulative text. Only send each stable sentence once.
     func progress(_ id: String, text: String, final: Bool, stream: @escaping Stream) {
         let offset = progressiveID == id ? consumed : 0
         let remaining = text.dropFirst(offset)
-        var boundary = remaining.range(of: #"[.!?。！？](?<!\bDr\.)(?=\s)|\n"#, options: [.regularExpression, .backwards])
+        var boundary = Self.sentenceEnds(in: remaining).last
         // A long opening sentence can start playing at its first substantial clause.
         // Keep subsequent passages sentence-sized to avoid extra synthesis requests.
         if !final, offset == 0, boundary == nil,
            let clause = remaining.range(of: #"[,;:](?=\s)|[—–]"#, options: [.regularExpression, .backwards]),
            remaining[..<clause.upperBound].count >= 48 {
-            boundary = clause
+            boundary = clause.upperBound
         }
-        guard let end = final ? remaining.endIndex : boundary?.upperBound else { return }
+        guard let end = final ? remaining.endIndex : boundary else { return }
         let passage = String(remaining[..<end])
         if progressiveID != id {
             guard !passage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -207,11 +235,9 @@ final class ReplySpeech {
         guard let passages else { return } // Stopped or superseded.
         consumed = offset + passage.count
         let plain = String(DesktopReply.formatted(passage).characters).trimmingCharacters(in: .whitespacesAndNewlines)
-        // #14217: the server refuses text without a word, such as "---".
-        if plain.contains(where: { $0.isLetter || $0.isNumber }) {
-            spokenText = String(DesktopReply.formatted(String(text.prefix(consumed))).characters)
-            passages.yield(plain)
-        }
+        let parts = Self.parts(plain)
+        if !parts.isEmpty { spokenText = String(DesktopReply.formatted(String(text.prefix(consumed))).characters) }
+        for part in parts { passages.yield(part) }
         if final { passages.finish() }
     }
 
@@ -222,7 +248,11 @@ final class ReplySpeech {
     }
 
     func toggle(_ id: String, text: String, stream: @escaping Stream) {
-        start(id, text: text, parts: AsyncStream { $0.yield(text); $0.finish() }, cacheAudio: true, stream: stream)
+        let parts = Self.parts(text)
+        start(id, text: text, parts: AsyncStream { queue in
+            for part in parts { queue.yield(part) }
+            queue.finish()
+        }, cacheAudio: true, stream: stream)
     }
 
     /// Speaks `parts` in order, one request each. A part that fails leaves the queued audio alone and the next

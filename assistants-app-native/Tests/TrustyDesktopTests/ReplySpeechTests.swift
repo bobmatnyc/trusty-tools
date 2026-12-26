@@ -108,6 +108,46 @@ private final class SkippedSpeechFixture: URLProtocol, @unchecked Sendable {
         }
     }
 
+    /// A reply mostly comes complete, in one block, and `Speak reply` always has all of it.
+    func testACompleteReplyIsCutIntoFewPartsAndAFailureCostsOnlyItsOwn() async throws {
+        let long = "This one " + String(repeating: "goes on ", count: 90) + "and ends."
+        let some = (1...30).map { "Sentence number \($0) has some more words." }
+        let text = (some + [long] + some).joined(separator: " ")
+        for button in [false, true] {
+            func speak(failing: Set<String>) async throws -> (requests: [String], heard: [String], problem: String?) {
+                let output = TestAudioOutput(), source = TestSpeechSource(), speech = ReplySpeech { output }
+                source.failing = failing
+                if button { speech.toggle("a", text: text) { try await source.speak($0, receive: $1) } }
+                else { speech.progress("a", text: text, final: true) { try await source.speak($0, receive: $1) } }
+                try await until("button \(button): the reply ends") { output.playAll(); return speech.activeID == nil }
+                return (source.requests, output.heard, speech.error)
+            }
+            let whole = try await speak(failing: [])
+            XCTAssertEqual(whole.requests.joined(separator: " "), text, "every word, in order")
+            XCTAssertEqual(whole.heard, whole.requests)
+            XCTAssertNil(whole.problem)
+            XCTAssertEqual(whole.requests.filter { $0.count > 600 }, [long], "only one long sentence is larger")
+            for (part, next) in zip(whole.requests, whole.requests.dropFirst()) {
+                XCTAssertGreaterThanOrEqual(part.count + next.count + 1, 600,"two parts that fit into one are one request")
+            }
+            for lost in whole.requests {
+                let rest = try await speak(failing: [lost])
+                XCTAssertEqual(rest.requests, whole.requests)
+                XCTAssertEqual(rest.heard, whole.requests.filter { $0 != lost })
+                XCTAssertEqual(rest.problem, UnspokenReply.part)
+            }
+        }
+    }
+
+    func testAllSentencesThatAreCompleteGoTogether() async throws {
+        let output = TestAudioOutput(), source = TestSpeechSource(), speech = ReplySpeech { output }
+        speech.progress("a", text: "One. Two. Thr", final: false) { try await source.speak($0, receive: $1) }
+        try await until("both are requested") { source.requests == ["One. Two."] }
+        speech.progress("a", text: "One. Two. Three.", final: true) { try await source.speak($0, receive: $1) }
+        try await until("the rest follows") { output.heard == ["One. Two.", "Three."] }
+        speech.stop()
+    }
+
     func testAServerThatIsAwayGetsThreeTries() async throws {
         let parts = ["One.", "Two.", "Three.", "Four.", "Five.", "Six."]
         for begun in [false, true] {
