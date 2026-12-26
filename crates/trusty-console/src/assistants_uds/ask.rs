@@ -22,10 +22,11 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use trusty_common::uds::{UdsSecurityError, connect_hardened};
 
+use super::ask_progress::ActivityTx;
 use super::owner_origin::AskIdentity;
 use super::{
     AskKind, AskReply, AskRequest, FilesSession, ReplyDraft, ReplyErrorKind, ReplyOutcome,
-    request_protocol, sent_protocol,
+    attachments_protocol, request_protocol, sent_protocol,
 };
 
 /// Bound on dialling the socket.
@@ -123,7 +124,8 @@ pub enum AskFailure {
     Daemon {
         /// The daemon's error kind.
         kind: ReplyErrorKind,
-        /// The daemon's message; logged by kind only, never returned.
+        /// The daemon's message; returned only for
+        /// [`ReplyErrorKind::Attachment`] (#14330), else logged by kind only.
         message: String,
     },
 }
@@ -169,8 +171,10 @@ pub async fn ask_socket(
         None,
         Vec::new(),
         None,
+        Vec::new(),
         AskIdentity::UNNAMED,
         limits,
+        None,
     )
     .await
 }
@@ -180,8 +184,12 @@ pub async fn ask_socket(
 /// goes as the request's `kind`, at protocol 2 or above, so a daemon that
 /// cannot honour it refuses the ask. `identity` (#12453) goes as the
 /// request's `origin` and, #12975, `owner_channel` at protocol 5 or above;
-/// only `owner_origin::ask_origin` picks it.
+/// only `owner_origin::ask_origin` picks it. #14330: `attachments` goes as the
+/// request's `attachments`, at protocol 7. #14098: with `activity` the
+/// request asks for the daemon's step lines, each handed to `activity` as it
+/// arrives; without it the exchange is unchanged.
 /// Test: `ask_forwards_client_surface_as_metadata` (`tests/assistants_ask.rs`),
+/// `ask_progress_tests::the_exchange_hands_step_lines_to_the_sink_then_reads_the_reply`,
 /// `owner_origin_tests::a_loopback_ask_with_forged_owner_headers_is_not_owner`,
 /// `ask_forwards_kind_digest_and_refuses_any_other_kind` (`tests/assistants_ask.rs`).
 #[allow(clippy::too_many_arguments)] // #13525: the request's kind.
@@ -193,8 +201,10 @@ pub(crate) async fn ask_socket_with_surface(
     client_surface: Option<&str>,
     reply_feedback: Vec<(String, bool)>,
     kind: Option<AskKind>,
+    attachments: Vec<String>,
     identity: AskIdentity,
     limits: AskLimits,
+    activity: Option<&ActivityTx>,
 ) -> Result<Answered, AskFailure> {
     let run = async {
         let stream = match tokio::time::timeout(limits.connect_timeout, connect(socket)).await {
@@ -210,8 +220,10 @@ pub(crate) async fn ask_socket_with_surface(
             client_surface,
             reply_feedback,
             kind,
+            attachments,
             identity,
             max_reply,
+            activity,
         )
         .await
     };
@@ -263,16 +275,20 @@ async fn exchange(
     client_surface: Option<&str>,
     reply_feedback: Vec<(String, bool)>,
     kind: Option<AskKind>,
+    attachments: Vec<String>,
     identity: AskIdentity,
     max_reply: usize,
+    activity: Option<&ActivityTx>,
 ) -> Result<Answered, AskFailure> {
     let (read, mut write) = stream.into_split();
     // #12453: no kind is version 1, which every daemon build accepts;
     // #12832 Dc4: version 4 with a files session.
     // #13525: a kind goes at protocol 2 or above; an older daemon refuses it.
     // #12975: the owner goes at protocol 5; an older daemon refuses it.
+    // #14330: files go at protocol 7; an older daemon refuses them.
     let sent = sent_protocol(files_session)
         .max(request_protocol(kind))
+        .max(attachments_protocol(&attachments))
         .max(identity.protocol_floor());
     let request = AskRequest {
         protocol: sent,
@@ -289,6 +305,10 @@ async fn exchange(
         origin: identity.origin(),
         // #12975: only the verified owner's; absent keeps the old bytes.
         owner_channel: identity.wire_owner_channel(),
+        // #14098: asked only with a step sink; absent keeps the old bytes.
+        progress: activity.map(|_| true),
+        // #14330: upload names; none keeps the old bytes.
+        attachments,
     };
     let mut line = serde_json::to_vec(&request).map_err(|e| AskFailure::BadReply(e.to_string()))?;
     line.push(b'\n');
@@ -302,11 +322,21 @@ async fn exchange(
     let cap = u64::try_from(max_reply)
         .unwrap_or(u64::MAX)
         .saturating_add(1);
-    let mut reply = Vec::new();
-    let read_result = BufReader::new(read)
-        .take(cap)
-        .read_until(b'\n', &mut reply)
-        .await;
+    let mut reader = BufReader::new(read);
+    let (read_result, reply) = loop {
+        let mut reply = Vec::new();
+        let result = (&mut reader).take(cap).read_until(b'\n', &mut reply).await;
+        // #14098: a step line goes to the sink; the next line is read.
+        if let (Some(tx), Ok(_)) = (activity, &result)
+            && let Some(event) = super::ask_progress::activity_of(&reply)
+        {
+            if let Some(event) = event {
+                let _ = tx.send(event);
+            }
+            continue;
+        }
+        break (result, reply);
+    };
     // #11748: only now may the daemon see EOF.
     drop(write);
     let n = read_result.map_err(|source| AskFailure::Io {

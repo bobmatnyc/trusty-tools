@@ -3,7 +3,7 @@ name: systematic-debugging
 description: "Step-by-step debugging workflow: reproduce the bug, isolate the failing component, trace to root cause, apply a targeted fix, and verify the fix resolves the issue without regressions. Use when you encounter a bug, error, exception, crash, or unexpected behavior that needs troubleshooting."
 user-invocable: false
 metadata:
-  version: "1.0.0"
+  version: "1.0.1"
 category: agent-reference
 effort: high
 ---
@@ -92,11 +92,11 @@ Apply a targeted fix that addresses the actual cause, not just the symptom.
 Confirm the fix works and doesn't introduce regressions.
 
 1. Run the reproduction case from Phase 1 — confirm the bug is gone
-2. Run the full test suite to check for regressions
+2. Run the tests that the stage and the risk require to check for regressions
 3. Test edge cases related to the fix
 4. If the bug was missing a test, add one that would have caught it
 
-**Checkpoint:** Reproduction case passes, test suite is green, and you have a new test covering this bug.
+**Checkpoint:** Reproduction case passes, those tests are green, and you have a new test covering this bug.
 
 ## Key Anti-Patterns to Avoid
 

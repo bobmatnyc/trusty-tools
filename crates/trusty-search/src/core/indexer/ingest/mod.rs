@@ -26,6 +26,7 @@ pub(crate) mod deferred_stream;
 pub(crate) mod embed;
 // #8976: what one `index_file` write did, so zero chunks never read as success.
 pub(crate) mod outcome;
+pub(crate) mod pending_hashes;
 // #8884: refused embeddings survive a restart so restore does not re-demote.
 pub(crate) mod refusals;
 // #8959: replacing a file's prior chunks — fail-closed delete, per-path lock.
@@ -548,6 +549,7 @@ impl CodeIndexer {
         // place; before the commit, since freed ids count against the cap. A
         // failed redb delete fails the write here, before the commit, with
         // the old ids still in memory and redb for a retry to find.
+        let replacing = self.mark_replacing(&superseded); // #14411: to the commit
         self.remove_superseded_chunks(&superseded).await?;
 
         // #100: how many of this file's chunks the `TRUSTY_MAX_CHUNKS` cap
@@ -571,6 +573,7 @@ impl CodeIndexer {
             // #9230: a redb write logged at warn is not a commit; never stamp it.
             durable = !timings.corpus_write_failed && (durable || timings.chunks > 0);
         }
+        drop(replacing);
 
         let all_entities = self
             .enrich_with_nlp_entities(file_path, content, &chunk_contents, entities)
@@ -604,7 +607,7 @@ impl CodeIndexer {
         // is committed as completely as the cap allows, and the error says it
         // was not the write the caller asked for.
         if dropped_by_cap > 0 {
-            anyhow::bail!(
+            let refusal = format!(
                 "index '{}' is at its chunk cap ({}): {} of '{file_path}'s chunks were \
                  dropped, so the file is NOT fully indexed. Raise TRUSTY_MAX_CHUNKS and \
                  restart the daemon, or split this root across indexes, then re-send the \
@@ -613,6 +616,7 @@ impl CodeIndexer {
                 self.chunk_cap(), // #6369: report the cap this index enforced
                 dropped_by_cap
             );
+            return Err(outcome::ChunkCapRefusal(refusal).into());
         }
         // #10738: the hash of the bytes these chunks came from, for every writer.
         if matches!(outcome, IndexFileOutcome::Indexed { chunks } if chunks > 0) {
@@ -686,7 +690,8 @@ impl CodeIndexer {
     /// What: parse → batch embed → commit → rebuild symbol graph once.
     /// Returns the total number of chunks added across the batch.
     pub async fn index_files_batch(&self, files: &[(String, String)]) -> Result<usize> {
-        self.index_files_batch_inner(files, false).await
+        let done = self.index_files_batch_inner(files, false, &[]).await?;
+        Ok(done.0)
     }
 
     /// Bulk-index variant that skips the trailing symbol graph rebuild.
@@ -696,7 +701,8 @@ impl CodeIndexer {
     /// entire corpus. The reindex orchestrator now calls this per batch and
     /// rebuilds the graph **once** at the very end.
     pub async fn index_files_batch_no_rebuild(&self, files: &[(String, String)]) -> Result<usize> {
-        self.index_files_batch_inner(files, true).await
+        let done = self.index_files_batch_inner(files, true, &[]).await?;
+        Ok(done.0)
     }
 
     /// Public hook for the bulk reindex orchestrator: rebuild the symbol graph

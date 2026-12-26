@@ -260,7 +260,7 @@ pub(crate) fn run_list() -> Result<()> {
     Ok(())
 }
 
-/// The message and exit status of a refused `ta plan|tasks|contacts|settings`
+/// The message and exit status of a refused `ta plan|tasks|contacts|okg|settings`
 /// request, or `None` for any other error.
 ///
 /// Why: each of these verbs exits 2 on a refusal so the console can tell it
@@ -283,6 +283,11 @@ pub(crate) fn refusal_exit(e: &anyhow::Error) -> Option<(String, u8)> {
         return r
             .is_refusal()
             .then(|| (r.to_string(), crate::contacts::EXIT_REFUSED));
+    }
+    if let Some(r) = e.downcast_ref::<crate::okg_read::OkgReadError>() {
+        return r
+            .is_refusal()
+            .then(|| (r.to_string(), crate::okg_read::EXIT_REFUSED));
     }
     let r = e.downcast_ref::<crate::settings::SettingsError>()?;
     r.is_refusal()

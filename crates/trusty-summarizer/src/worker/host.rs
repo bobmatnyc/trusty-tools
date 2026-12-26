@@ -8,10 +8,15 @@
 //! `convert.workers` processes alive and reuses each one for many files, so
 //! a batch pays start-up once per process, not once per file. Each request
 //! has a time limit and a response-size limit. A process that crashes, times
-//! out or exceeds the size limit is killed and dropped; the file gets an
-//! [`Error::Worker`] naming the failure, and the next file starts a fresh
-//! process. A healthy process goes back to the pool.
-//! Test: `workers/summarizer-convert/tests/worker.rs`
+//! out or exceeds the size limit is killed and dropped, and one that reaches
+//! its memory limit ends itself ([`crate::worker::memory_limit`]); the file
+//! gets an [`Error::Worker`] naming the failure, and the next file starts a
+//! fresh process. A healthy process goes back to the pool, unless it still holds
+//! more than 64 MiB after its answer (`crate::worker::memory`): then it is
+//! ended and the next file starts a fresh one. #13950: when this
+//! process itself is killed, none of that runs; the worker then ends itself
+//! ([`crate::worker::watch`]).
+//! Test: `workers/summarizer-convert/tests/worker.rs`; `mod tests` here
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -24,8 +29,11 @@ use std::time::{Duration, Instant};
 use crate::config::ConvertConfig;
 use crate::convert::{ConvertInput, Converter, Converters};
 use crate::error::{Error, Result, WorkerFailure};
+use crate::worker::memory::MemoryWatch;
+use crate::worker::memory_limit::{MEMORY_LIMIT_ENV, MEMORY_LIMIT_EXIT};
 use crate::worker::proto::{
-    BUILD_NAME, CONVERTER_NAME, HOST_CONVERTER_NAME, Hello, Request, Response, WORKER_BIN, build_of,
+    BUILD_NAME, CONVERTER_NAME, HOST_CONVERTER_NAME, HOST_MARKDOWN_CONVERTER_NAME, Hello,
+    OutputKind, Request, Response, WORKER_BIN, build_of,
 };
 
 /// The formats the worker converts.
@@ -49,7 +57,7 @@ const STDERR_TAIL: usize = 2048;
 /// directory holding the running executable, then that directory's parent
 /// when it is cargo's `deps` directory (a test binary), then each `PATH`
 /// entry. A named path (the first two) must exist; otherwise the error lists
-/// every place looked.
+/// every place looked and the install command ([`WORKER_INSTALL`]).
 /// Test: `workers/summarizer-convert/tests/worker.rs` (missing_worker_is_an_error_record,
 /// worker_is_found_beside_the_executable)
 pub fn locate_worker(configured: Option<&Path>) -> std::result::Result<PathBuf, String> {
@@ -96,16 +104,35 @@ pub fn locate_worker_from(
         dirs.insert(0, dir);
     }
     if let Some(path) = std::env::var_os("PATH") {
-        dirs.extend(std::env::split_paths(&path));
+        // #13967: an installed binary's own dir is usually on PATH too; look
+        // (and report) each directory once.
+        for dir in std::env::split_paths(&path) {
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
     }
     if let Some(found) = dirs.iter().map(|d| d.join(&file)).find(|p| p.is_file()) {
         return Ok(found);
     }
+    Err(not_found(&file, &dirs))
+}
+
+/// The command that installs the worker from crates.io (#13967).
+pub const WORKER_INSTALL: &str = "cargo install --locked trusty-summarizer-convert";
+
+/// Why (#13967): a `cargo install`ed library or CLI with no worker must say
+/// how to get one, not only where it looked.
+/// What: the not-found message, naming every directory searched and
+/// [`WORKER_INSTALL`].
+/// Test: `not_found_names_the_install_command`; trusty-markdown
+/// `tests/cli.rs` (no_worker_anywhere_names_the_install_command)
+fn not_found(file: &str, dirs: &[PathBuf]) -> String {
     let looked: Vec<String> = dirs.iter().map(|d| d.display().to_string()).collect();
-    Err(format!(
-        "`{file}` not found beside the executable or on PATH (looked in {}); set convert.worker or {WORKER_ENV}",
+    format!(
+        "`{file}` not found beside the executable or on PATH (looked in {}); install it with `{WORKER_INSTALL}`, or set convert.worker or {WORKER_ENV}",
         looked.join(", ")
-    ))
+    )
 }
 
 /// What a caller does when no worker can serve a document (#12470): the
@@ -133,11 +160,7 @@ fn missing(why: &str) -> Error {
 pub fn probe(config: &ConvertConfig) -> Result<PathBuf> {
     let program = locate_worker(config.worker.as_deref()).map_err(|m| missing(&m))?;
     // Dropping the process kills it; only the hello matters here.
-    Process::start(
-        &program,
-        Duration::from_millis(config.start_timeout_ms),
-        config.max_output_bytes,
-    )?;
+    Process::start(&program, config, OutputKind::Plain)?;
     Ok(program)
 }
 
@@ -151,6 +174,8 @@ pub struct WorkerConverter {
     pool: Mutex<Pool>,
     freed: Condvar,
     next_id: AtomicU64,
+    output: OutputKind,
+    memory: MemoryWatch,
 }
 
 #[derive(Default)]
@@ -173,12 +198,26 @@ impl WorkerConverter {
     /// missing worker is not an error here: each file then gets a
     /// `worker_missing` record, so text files in the batch still work.
     pub fn new(config: &ConvertConfig) -> Self {
+        Self::with_output(config, OutputKind::Plain)
+    }
+
+    /// Why (#13950): `trusty-markdown` reuses this pool and its limits for
+    /// Markdown; the summarizer keeps [`WorkerConverter::new`] (plain).
+    /// What: [`WorkerConverter::new`] whose requests ask for `output`. A
+    /// worker whose hello does not list `output` is refused at start (#13965),
+    /// and one that answers another kind fails the file; either way it is a
+    /// protocol error, so plain text is never passed off as Markdown.
+    /// Test: `workers/summarizer-convert/tests/markdown.rs`,
+    /// `tests/worker_protocol.rs`
+    pub fn with_output(config: &ConvertConfig, output: OutputKind) -> Self {
         WorkerConverter {
             program: locate_worker(config.worker.as_deref()),
             limits: config.clone(),
             pool: Mutex::new(Pool::default()),
             freed: Condvar::new(),
             next_id: AtomicU64::new(0),
+            output,
+            memory: MemoryWatch::default(),
         }
     }
 
@@ -211,11 +250,7 @@ impl WorkerConverter {
             if pool.live < self.limits.workers {
                 pool.live += 1;
                 drop(pool);
-                let started = Process::start(
-                    program,
-                    Duration::from_millis(self.limits.start_timeout_ms),
-                    self.limits.max_output_bytes,
-                );
+                let started = Process::start(program, &self.limits, self.output);
                 if started.is_err() {
                     self.release(None);
                 }
@@ -225,7 +260,7 @@ impl WorkerConverter {
         }
     }
 
-    /// Returns a healthy process to the pool, or forgets a dead one.
+    /// Returns a healthy process to the pool, or forgets an ended one.
     fn release(&self, process: Option<Process>) {
         let mut pool = self.pool.lock().unwrap_or_else(|p| p.into_inner());
         match process {
@@ -239,7 +274,10 @@ impl WorkerConverter {
 
 impl Converter for WorkerConverter {
     fn name(&self) -> &str {
-        HOST_CONVERTER_NAME
+        match self.output {
+            OutputKind::Plain => HOST_CONVERTER_NAME,
+            OutputKind::Markdown => HOST_MARKDOWN_CONVERTER_NAME,
+        }
     }
 
     fn caches_text(&self) -> bool {
@@ -252,10 +290,12 @@ impl Converter for WorkerConverter {
             id: self.next_id.fetch_add(1, Ordering::Relaxed),
             format: input.format.to_string(),
             len: input.bytes.len() as u64,
+            output: self.output,
         };
         let outcome = process.request(&request, input.bytes, self.timeout());
         let healthy = !matches!(outcome, Err(Error::Worker { .. }));
-        if healthy {
+        // #14377: a worker that kept too much memory is ended, not reused.
+        if healthy && !self.memory.outgrown(process.child.id()) {
             self.release(Some(process));
         } else {
             process.kill();
@@ -264,7 +304,7 @@ impl Converter for WorkerConverter {
         let text = strip_style_labels(&outcome?);
         if text.trim().is_empty() {
             return Err(Error::NoText {
-                converter: HOST_CONVERTER_NAME.into(),
+                converter: self.name().into(),
             });
         }
         Ok(text)
@@ -318,13 +358,18 @@ struct Process {
     lines: Receiver<Line>,
     stderr: Arc<Mutex<Vec<u8>>>,
     stderr_reader: Option<std::thread::JoinHandle<()>>,
+    memory_limit_mb: u64,
 }
 
 impl Process {
-    /// Starts the worker and checks its hello line.
-    fn start(program: &Path, timeout: Duration, max_line: u64) -> Result<Process> {
+    /// Starts the worker and checks its hello line: this build and protocol,
+    /// and (#13965) `want` among the outputs it serves.
+    fn start(program: &Path, limits: &ConvertConfig, want: OutputKind) -> Result<Process> {
+        let timeout = Duration::from_millis(limits.start_timeout_ms);
+        let max_line = limits.max_output_bytes;
         let fail = |failure, message: String| Error::Worker { failure, message };
         let mut child = Command::new(program)
+            .env(MEMORY_LIMIT_ENV, limits.memory_limit_mb.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -380,6 +425,7 @@ impl Process {
             lines,
             stderr: tail,
             stderr_reader: Some(stderr_reader),
+            memory_limit_mb: limits.memory_limit_mb,
         };
         let hello = match process.next_line(Instant::now() + timeout, "start") {
             Ok(line) => line,
@@ -388,10 +434,19 @@ impl Process {
                 return Err(e);
             }
         };
-        match serde_json::from_slice::<Hello>(&hello) {
-            Ok(h) if h == Hello::current() => Ok(process),
+        let refusal = match serde_json::from_slice::<Hello>(&hello) {
+            Ok(h) if h.same_build() && h.serves(want) => return Ok(process),
+            // #13965: a 0.2.2 worker would answer a Markdown request with
+            // plain text; refuse it before any document is sent.
+            Ok(h) if h.same_build() => format!(
+                "{} reports converter `{}` protocol {} serving {:?}, not the {want:?} output asked for; \
+                 a worker older than this host (trusty-summarizer 0.2.2 or earlier) serves plain text only",
+                program.display(),
+                h.converter,
+                h.protocol,
+                h.outputs
+            ),
             other => {
-                process.kill();
                 let got = match other {
                     Ok(h) => format!(
                         "converter `{}` protocol {} ({})",
@@ -401,15 +456,14 @@ impl Process {
                     ),
                     Err(e) => format!("an unreadable hello ({e})"),
                 };
-                Err(fail(
-                    WorkerFailure::Protocol,
-                    format!(
-                        "{} reports {got}; this host is the {BUILD_NAME} and expects converter `{CONVERTER_NAME}`",
-                        program.display()
-                    ),
-                ))
+                format!(
+                    "{} reports {got}; this host is the {BUILD_NAME} and expects converter `{CONVERTER_NAME}`",
+                    program.display()
+                )
             }
-        }
+        };
+        process.kill();
+        Err(fail(WorkerFailure::Protocol, refusal))
     }
 
     /// Sends one document and waits for its answer.
@@ -469,9 +523,20 @@ impl Process {
                 ),
             });
         }
-        match response {
-            Response::Ok { text, .. } => Ok(text),
-            Response::Error { kind, message, .. } => Err(Error::Conversion {
+        match (response, req.output) {
+            (Response::Ok { text, .. }, OutputKind::Plain)
+            | (Response::Markdown { text, .. }, OutputKind::Markdown) => Ok(text),
+            // #13950: a worker that predates Markdown answers `ok`. #13965:
+            // the hello check refuses one that says so; this catches one that
+            // lists Markdown and still answers plain.
+            (Response::Ok { .. } | Response::Markdown { .. }, want) => Err(Error::Worker {
+                failure: WorkerFailure::Protocol,
+                message: format!(
+                    "the worker did not answer the {want:?} output asked for; \
+                     a worker older than this host answers every request as plain text"
+                ),
+            }),
+            (Response::Error { kind, message, .. }, _) => Err(Error::Conversion {
                 converter: CONVERTER_NAME.into(),
                 message: format!("{kind}: {message}"),
             }),
@@ -506,7 +571,7 @@ impl Process {
 
     /// Kills the process and describes `failure`, with the exit status and
     /// the end of its stderr for a crash.
-    fn failure(&mut self, failure: WorkerFailure, timeout: Duration, during: &str) -> Error {
+    fn failure(&mut self, mut failure: WorkerFailure, timeout: Duration, during: &str) -> Error {
         let message = match failure {
             WorkerFailure::Timeout => format!(
                 "no answer within the {} ms limit during {during}; worker killed",
@@ -525,7 +590,15 @@ impl Process {
                 let tail = self.stderr.lock().unwrap_or_else(|p| p.into_inner());
                 let tail = String::from_utf8_lossy(&tail);
                 let tail = tail.trim();
-                if tail.is_empty() {
+                // #14382: the status was collected above; this reads it again.
+                if matches!(self.child.try_wait(), Ok(Some(s)) if s.code() == Some(MEMORY_LIMIT_EXIT))
+                {
+                    failure = WorkerFailure::MemoryLimit;
+                    format!(
+                        "more memory needed during {during} than the convert.memory_limit_mb limit of {} MB; the worker stopped",
+                        self.memory_limit_mb
+                    )
+                } else if tail.is_empty() {
                     format!("worker exited during {during}: {status}")
                 } else {
                     format!("worker exited during {during}: {status}; stderr: {tail}")
@@ -574,6 +647,10 @@ enum Waited {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use crate::worker::memory::{RECYCLE_ABOVE, held_bytes};
+    #[cfg(unix)]
+    use std::io;
 
     #[test]
     fn style_labels_are_removed_within_lines() {
@@ -583,5 +660,205 @@ mod tests {
             "Harbor Lights Survey\nBody text.\nkeep (style_name: open\n"
         );
         assert_eq!(strip_style_labels("plain\n"), "plain\n");
+    }
+
+    #[test]
+    fn not_found_names_the_install_command() {
+        let m = not_found(WORKER_BIN, &[PathBuf::from("/a"), PathBuf::from("/b")]);
+        assert!(m.contains("(looked in /a, /b)"), "{m}");
+        assert!(
+            m.contains("`cargo install --locked trusty-summarizer-convert`"),
+            "{m}"
+        );
+    }
+
+    /// A converter of one stand-in worker (`tests/fixtures`), which answers
+    /// `<its process id> <document>`, with the threshold and reading given.
+    #[cfg(unix)]
+    fn stand_in(above: u64, held: fn(u32) -> io::Result<u64>) -> WorkerConverter {
+        let worker = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/stand_in_worker.sh"
+        );
+        let config = ConvertConfig {
+            worker: Some(worker.into()),
+            workers: 1,
+            ..ConvertConfig::default()
+        };
+        WorkerConverter {
+            memory: MemoryWatch {
+                above,
+                held,
+                ..MemoryWatch::default()
+            },
+            ..WorkerConverter::new(&config)
+        }
+    }
+
+    /// Converts `doc`, checks the answer and returns the worker's process id.
+    #[cfg(unix)]
+    fn pid_for(converter: &WorkerConverter, doc: &str) -> i32 {
+        let answer = converter
+            .convert(&ConvertInput {
+                path: Path::new("a.html"),
+                bytes: doc.as_bytes(),
+                format: "html",
+            })
+            .unwrap();
+        let (pid, text) = answer.split_once(' ').unwrap();
+        assert_eq!(text, doc);
+        pid.parse().unwrap()
+    }
+
+    #[cfg(unix)]
+    fn is_running(pid: i32) -> bool {
+        // SAFETY: signal 0 sends nothing; it only checks that `pid` exists.
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    /// The real reading against a one-byte threshold. Each process is ended
+    /// and collected before its answer is returned.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a_worker_above_the_threshold_is_replaced_and_its_process_ends() {
+        let converter = stand_in(1, held_bytes);
+        let first = pid_for(&converter, "one");
+        assert!(!is_running(first), "{first} was left running");
+        let second = pid_for(&converter, "two");
+        assert_ne!(first, second);
+        assert!(!is_running(second), "{second} was left running");
+        let pool = converter.pool.lock().unwrap();
+        assert_eq!((pool.live, pool.idle.len()), (0, 0));
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a_worker_below_the_threshold_is_kept() {
+        let converter = stand_in(RECYCLE_ABOVE, held_bytes);
+        let first = pid_for(&converter, "one");
+        assert_eq!(first, pid_for(&converter, "two"));
+        assert!(is_running(first));
+    }
+
+    /// 40 documents that each leave 0.5 MB or more behind, against 8 MB: between
+    /// documents the worker stays at or below it, and serves several of them.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn many_documents_keep_the_idle_worker_at_or_below_the_threshold() {
+        const LIMIT: u64 = 8 << 20;
+        let converter = stand_in(LIMIT, held_bytes);
+        let mut pids = std::collections::BTreeSet::new();
+        for n in 0..40 {
+            pids.insert(pid_for(&converter, "grow"));
+            for idle in &converter.pool.lock().unwrap().idle {
+                let held = held_bytes(idle.child.id()).unwrap();
+                // 64 KiB: the shell may still move after the host's reading.
+                assert!(
+                    held <= LIMIT + (64 << 10),
+                    "{held} bytes after document {n}"
+                );
+            }
+        }
+        assert!((2..40).contains(&pids.len()), "{} workers", pids.len());
+    }
+
+    /// Replacing one slot's worker leaves the other slot's in use.
+    #[cfg(unix)]
+    #[test]
+    fn replacing_one_worker_leaves_the_other_slot_alone() {
+        static BIG: AtomicU64 = AtomicU64::new(0);
+        let mut converter = stand_in(1, |pid| {
+            Ok(2 * u64::from(u64::from(pid) == BIG.load(Ordering::Relaxed)))
+        });
+        converter.limits.workers = 2;
+        let (a, b) = (converter.acquire().unwrap(), converter.acquire().unwrap());
+        let (kept, big) = (a.child.id() as i32, b.child.id() as i32);
+        BIG.store(big as u64, Ordering::Relaxed);
+        converter.release(Some(a));
+        converter.release(Some(b));
+        assert_eq!(pid_for(&converter, "one"), big);
+        assert!(!is_running(big));
+        assert_eq!(pid_for(&converter, "two"), kept);
+        assert!(is_running(kept));
+        assert_eq!(converter.pool.lock().unwrap().live, 1);
+    }
+
+    /// #14382: in both outputs a document over the memory limit is one named
+    /// error with nothing of the partial answer, the stopped worker's memory is
+    /// not read, and the next document gets a new worker.
+    #[cfg(unix)]
+    #[test]
+    fn a_document_over_the_memory_limit_is_one_error_and_the_next_converts() {
+        static READINGS: AtomicU64 = AtomicU64::new(0);
+        for output in [OutputKind::Plain, OutputKind::Markdown] {
+            READINGS.store(0, Ordering::Relaxed);
+            let mut converter = stand_in(1, |_| {
+                READINGS.fetch_add(1, Ordering::Relaxed);
+                Ok(0)
+            });
+            converter.output = output;
+            converter.limits.memory_limit_mb = 7;
+            converter.limits.workers = 2;
+            let other = converter.acquire().unwrap();
+            let first = pid_for(&converter, "one");
+            let error = converter
+                .convert(&ConvertInput {
+                    path: Path::new("a.pdf"),
+                    bytes: b"limit",
+                    format: "pdf",
+                })
+                .unwrap_err();
+            assert_eq!(error.kind(), "worker_memory_limit", "{output:?}: {error}");
+            let text = error.to_string();
+            assert!(text.contains("memory_limit_mb limit of 7 MB"), "{text}");
+            assert!(!text.contains("part"), "{text}");
+            assert_eq!(READINGS.load(Ordering::Relaxed), 1);
+            assert!(!is_running(first), "{first} was left running");
+            assert_ne!(pid_for(&converter, "two"), first);
+            assert!(is_running(other.child.id() as i32));
+            assert_eq!(converter.pool.lock().unwrap().live, 2);
+        }
+    }
+
+    /// #14382: a library caller's own [`ConvertConfig`] reaches the worker.
+    #[cfg(unix)]
+    #[test]
+    fn the_worker_is_started_with_the_memory_limit() {
+        for (set, want) in [(None, "512"), (Some(7), "7")] {
+            let mut converter = stand_in(RECYCLE_ABOVE, |_| Ok(0));
+            if let Some(mb) = set {
+                converter.limits.memory_limit_mb = mb;
+            }
+            let answer = converter
+                .convert(&ConvertInput {
+                    path: Path::new("a.html"),
+                    bytes: b"setting",
+                    format: "html",
+                })
+                .unwrap();
+            assert_eq!(answer.split_once(' ').unwrap().1, want);
+        }
+    }
+
+    /// Runs itself again in a child process, whose stderr it reads.
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_figure_keeps_the_worker_and_warns_once() {
+        const CHILD: &str = "TRUSTY_SUMMARIZER_TEST_UNREADABLE";
+        if std::env::var_os(CHILD).is_some() {
+            let converter = stand_in(1, |_| Err(io::Error::other("no figure")));
+            assert_eq!(pid_for(&converter, "one"), pid_for(&converter, "two"));
+            return;
+        }
+        let name = "worker::host::tests::an_unreadable_figure_keeps_the_worker_and_warns_once";
+        let run = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert!(run.status.success(), "{stderr}");
+        let warning = "cannot read the converter worker's memory use (no figure)";
+        assert_eq!(stderr.matches(warning).count(), 1, "{stderr}");
     }
 }

@@ -429,6 +429,15 @@ fn retry_reason_covers_every_outcome() {
         ("posted", true, true, Approve, None, false),
         ("posted, unread file", true, true, Partial, unread, false),
         ("posted, UNKNOWN", true, true, Unknown, None, false),
+        // #14413: the comment exists, so the delivery is not run again.
+        (
+            "posted, UNKNOWN, claim kept",
+            true,
+            true,
+            Unknown,
+            Some("posted UNKNOWN, but its dedup claim could not be released"),
+            false,
+        ),
         (
             "post failed",
             true,
@@ -464,11 +473,13 @@ fn retry_reason_covers_every_outcome() {
             false,
         ),
         ("dry run, limit only", false, false, Partial, None, false),
+        // #14413: the text alone does not make a finished duplicate; the drain
+        // reads `duplicate_of_finished` before it asks for a retry reason.
         (
-            "duplicate",
+            "duplicate by its text only",
             true,
             false,
-            Approve,
+            Unknown,
             Some("skipped: duplicate"),
             true,
         ),

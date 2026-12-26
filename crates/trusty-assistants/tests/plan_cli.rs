@@ -118,6 +118,49 @@ fn add_list_pause_resume_delete_print_one_json_object_each() {
     assert!(left.iter().all(|p| p["id"] != id));
 }
 
+/// #14119: resuming a `--once` plan long after its time says it was missed.
+#[test]
+fn resuming_a_long_overdue_once_plan_reports_it_missed() {
+    let line = |kind: &str, id: &str, rest: &str| {
+        format!(r#"{{"kind":"{kind}","v":1,"id":"{id}","at":"2020-01-01T00:00:00Z"{rest}}}"#)
+    };
+    let created = r#","assistant":"demo-a","title":"t","instruction":"i","rule":{"kind":"once","at":"2020-01-02T09:00"},"tz":"UTC","next_run":"2020-01-02T09:00:00Z""#;
+    let home = home();
+    let store = store_of(&home, "demo-a");
+    std::fs::create_dir_all(store.parent().expect("stores")).expect("stores");
+    let mut text = String::new();
+    for id in ["aaaaaaaaaaaa", "bbbbbbbbbbbb"] {
+        text += &format!(
+            "{}\n{}\n",
+            line("created", id, created),
+            line("paused", id, "")
+        );
+    }
+    // Only the first record of a late resume reached the disk.
+    let id = "cccccccccccc";
+    let half = r#","next_run":"2020-01-02T09:00:00Z""#;
+    text += &format!(
+        "{}\n{}\n{}\n",
+        line("created", id, created),
+        line("paused", id, ""),
+        line("resumed", id, half).replace("2020-01-01T00", "2020-02-01T00")
+    );
+    std::fs::write(&store, text).expect("seed");
+    let again = json(&ta(&home, &["resume", id, "--json"]));
+    assert_eq!(again["state"], "missed", "{again}");
+
+    let missed = json(&ta(&home, &["resume", "aaaaaaaaaaaa", "--json"]));
+    assert_eq!(missed["state"], "missed", "{missed}");
+    assert_eq!(missed["next_run"], Value::Null);
+    assert_eq!(missed["misses"], 1);
+
+    let out = ta(&home, &["resume", "bbbbbbbbbbbb"]);
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    assert!(said.starts_with("not resumed"), "{said}");
+    assert!(said.contains("recorded as missed"), "{said}");
+}
+
 #[test]
 fn an_invalid_rule_exits_2_with_a_message() {
     let home = home();
@@ -299,6 +342,73 @@ fn plan_help_exits_zero() {
         assert_eq!(out.status.code(), Some(0), "{args:?}");
         assert!(stdout.contains("--monthly <day> HH:MM"), "{stdout}");
     }
+}
+
+/// #12800: a check is added with no rule, edited in place and listed with its
+/// state; a source or an account the assistant cannot read exits 2.
+#[test]
+fn a_check_is_added_edited_and_listed() {
+    let home = home();
+    let config = home.path().join("trusty-agents/demo-a/config.toml");
+    let table = "id = \"demo-a\"\n\n[gworkspace]\naccount = \"work\"\n";
+    std::fs::write(config, table).expect("config");
+    let add = |assistant: &str, check: &[&str]| {
+        let mut args = vec!["add", "--assistant", assistant, "--tz", "UTC", "--json"];
+        args.extend_from_slice(&["--instruction", "Tell me what needs me"]);
+        args.extend_from_slice(check);
+        ta(&home, &args)
+    };
+    for (assistant, check, why) in [
+        (
+            "demo-a",
+            &["--check", "slack", "--account", "work"][..],
+            "not available",
+        ),
+        (
+            "demo-a",
+            &["--check", "email", "--account", "other"],
+            "main mail account",
+        ),
+        (
+            "demo-b",
+            &["--check", "email", "--account", "work"],
+            "is not one of",
+        ),
+        ("demo-a", &["--check", "email"], "--account"),
+        (
+            "demo-a",
+            &["--check", "email", "--account", "work", "--monitor"],
+            "takes no --monitor",
+        ),
+    ] {
+        let out = add(assistant, check);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{check:?}: {stderr}");
+        assert!(stderr.contains(why), "{check:?}: {stderr}");
+    }
+    assert!(!store_of(&home, "demo-a").exists(), "nothing was saved");
+
+    let plan = json(&add("demo-a", &["--check", "email", "--account", "work"]));
+    let id = plan["id"].as_str().expect("id").to_string();
+    assert_eq!(plan["cadence"], "every 15m");
+    assert_eq!(plan["check"]["selection"], serde_json::json!(["INBOX"]));
+    assert!(plan["next_run"].is_string(), "{plan}");
+
+    let edit = ["edit", &id, "--every", "1h", "--select", "News", "--json"];
+    let edited = json(&ta(&home, &edit));
+    assert_eq!(edited["id"], id.as_str());
+    assert_eq!(edited["cadence"], "every 1h");
+    let listed = json(&ta(&home, &["list", "--json"]));
+    let plans = listed["plans"].as_array().expect("plans");
+    assert_eq!(plans.len(), 1);
+    assert_eq!(plans[0]["check"]["selection"], serde_json::json!(["News"]));
+    let state = &plans[0]["check_state"];
+    for field in ["last_checked_at", "last_result", "last_error"] {
+        assert_eq!(state.get(field), Some(&Value::Null), "{field}: {state}");
+    }
+    let out = ta(&home, &["list"]);
+    let line = String::from_utf8_lossy(&out.stdout);
+    assert!(line.contains("work News; not checked yet"), "{line}");
 }
 
 // See #13284: the same `plan add` twice from one thread lists one plan.

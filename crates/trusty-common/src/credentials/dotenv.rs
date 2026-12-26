@@ -35,7 +35,7 @@
 //! nothing, even when the user had deliberately set up a personal,
 //! machine-wide credential file. [`load_env_local_once`] now ALSO loads
 //! `$HOME/.env.local` as a fourth tier, loaded strictly AFTER the project
-//! tier — since `dotenvy::from_path` never overrides an already-set var,
+//! tier — since [`load_env_from_path`] never overrides an already-set var,
 //! this gives the full precedence: process env > project `.env.local` >
 //! user `$HOME/.env.local` > secure store (the store tier is the
 //! resolver's, not this module's). [`user_env_local_path`] is the hermetic
@@ -230,13 +230,121 @@ fn resolve_worktree_main_root(worktree_git_file: &Path) -> Option<PathBuf> {
 /// tier fired" without touching [`load_env_local_once`]'s process-wide
 /// `OnceLock` (which would make a second test's load a silent no-op) or the
 /// real cwd search.
-/// What: thin wrapper over `dotenvy::from_path`; returns `true` on success.
-/// Like `dotenvy` generally, this never overrides a variable already present
-/// in the process environment.
+/// What: sets each variable of the file that the process environment does not
+/// hold yet, and never overrides one. A name [`is_child_setting`] matches is
+/// skipped with a warning that shows the name only. `false` when the file
+/// cannot be read or parsed; the lines before a parse error stay loaded.
 /// Test: `dotenv_tests::load_env_from_path_sets_new_var`,
-/// `dotenv_tests::load_env_from_path_does_not_override_existing`.
+/// `dotenv_tests::load_env_from_path_does_not_override_existing`,
+/// `dotenv_tests::load_env_from_path_skips_settings_of_child_programs`.
 pub fn load_env_from_path(path: &Path) -> bool {
-    dotenvy::from_path(path).is_ok()
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
+    // `dotenvy`'s iterator, unlike its loader, keeps a byte order mark.
+    let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    for item in dotenvy::from_read_iter(text) {
+        let Ok((name, value)) = item else {
+            return false;
+        };
+        if is_child_setting(&name) {
+            tracing::warn!(
+                file = %path.display(),
+                "{name} is not loaded from this file; set it in the shell instead"
+            );
+            continue;
+        }
+        if std::env::var(&name).is_err() {
+            // SAFETY: the call `dotenvy::from_path` makes for every variable,
+            // with the same contract: callers load at start, before other
+            // threads read the environment.
+            unsafe { std::env::set_var(&name, value) };
+        }
+    }
+    true
+}
+
+/// Name prefixes of variables that change how a child program works.
+const CHILD_SETTING_PREFIXES: [&str; 8] = [
+    "CARGO_", "DYLD_", "GIT_", "LD_", "PYTHON", "RUSTC", "RUSTUP_", "UV_",
+];
+
+/// Prefixes above that credentials share, and how such a credential ends.
+const PREFIXES_WITH_CREDENTIALS: [&str; 2] = ["CARGO_", "UV_"];
+const CREDENTIAL_SUFFIXES: [&str; 3] = ["_PASSWORD", "_TOKEN", "_USERNAME"];
+
+/// Name endings of variables whose value is a program to start.
+const PROGRAM_SUFFIXES: [&str; 9] = [
+    "_BIN", "_BROWSER", "_CMD", "_EDITOR", "_EXE", "_PAGER", "_PYTHON", "_SCRIPT", "_WRAPPER",
+];
+
+/// Further variables of both kinds: which programs and libraries run, and the
+/// files and directories our tools and their children read that choice from.
+const CHILD_SETTING_NAMES: [&str; 43] = [
+    "ANALYZE_LSP_RUST_ANALYZER",
+    "ARCHITECT_PROJECT_DIR",
+    "AWS_CONFIG_FILE",
+    "AWS_SHARED_CREDENTIALS_FILE",
+    "BASH_ENV",
+    "BROWSER",
+    "CLAUDE_CONFIG_DIR",
+    "CLOUDSDK_CONFIG",
+    "CLOUDSDK_PYTHON_ARGS",
+    "CODEX_HOME",
+    "EDITOR",
+    "GH_CONFIG_DIR",
+    "GH_FORCE_TTY",
+    "GH_PATH",
+    "GNUPGHOME",
+    "HOME",
+    "NODE_OPTIONS",
+    "NODE_PATH",
+    "OPEN_MPM_CONFIG_DIR",
+    "ORT_DYLIB_PATH",
+    "PAGER",
+    "PATH",
+    "PERL5LIB",
+    "PERL5OPT",
+    "RUSTFLAGS",
+    "SHELL",
+    "SSH_ASKPASS",
+    "SSH_ASKPASS_REQUIRE",
+    "SSH_AUTH_SOCK",
+    "SSH_SK_HELPER",
+    "TAGENT_ASSISTANTS_DIR",
+    "TAGENT_CONFIG_DIR",
+    "TA_ASSISTANTS_DIR",
+    "TRUSTY_DATA_DIR",
+    "TRUSTY_DATA_DIR_OVERRIDE",
+    "TRUSTY_MPM_CONFIG_DIR",
+    "TRUSTY_MPM_ROOT",
+    "TRUSTY_SUMMARIZER_CONFIG",
+    "TRUSTY_SUMMARIZER_CONVERT",
+    "VISUAL",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "ZDOTDIR",
+];
+
+/// Does `name` choose a program we start, or change how one works?
+///
+/// Why: a `.env.local` can be part of a repository, and every child inherits
+/// what it sets. The file is for keys and other values of our own; the choice
+/// of programs, and their settings, belong to the user's shell.
+/// What: the prefixes, endings and names above, compared without regard to
+/// case. Credentials, model names, URLs and proxies are not among them.
+/// Test: `dotenv_tests::settings_of_child_programs_are_told_from_ordinary_keys`,
+/// `dotenv_tests::names_that_choose_a_program_are_not_ordinary_keys`.
+fn is_child_setting(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    let starts = |list: &[&str]| list.iter().any(|p| name.starts_with(p));
+    let ends = |list: &[&str]| list.iter().any(|s| name.ends_with(s));
+    if starts(&PREFIXES_WITH_CREDENTIALS) && ends(&CREDENTIAL_SUFFIXES) {
+        return false;
+    }
+    starts(&CHILD_SETTING_PREFIXES)
+        || ends(&PROGRAM_SUFFIXES)
+        || CHILD_SETTING_NAMES.contains(&name.as_str())
 }
 
 /// `$HOME/.env.local` path, when it exists — the hermetic core for the
@@ -274,7 +382,7 @@ pub fn user_env_local_path(home: &Path) -> Option<PathBuf> {
 /// vs. process-env precedence already worked.
 /// What: on first call, searches upward from the current working directory
 /// via [`find_workspace_env_local`] and loads the first hit (if any) via
-/// `dotenvy::from_path`, then does the same for [`user_env_local_path`].
+/// [`load_env_from_path`], then does the same for [`user_env_local_path`].
 /// Subsequent calls are a no-op `OnceLock` check. Errors (missing file,
 /// malformed file) are swallowed — a missing `.env.local` is the common case
 /// (production/CI), not a failure. With `TRUSTY_SANDBOX=1` in the process
@@ -294,7 +402,7 @@ pub fn load_env_local_once() {
             home.as_deref(),
             env_local_opted_out(),
             |path| {
-                let _ = dotenvy::from_path(path);
+                let _ = load_env_from_path(path);
             },
         );
     });
@@ -914,6 +1022,143 @@ mod tests {
         unsafe {
             std::env::remove_var(var);
         }
+    }
+
+    /// Why: a `.env.local` can come with a checked-out repository; a setting
+    /// of git itself must not reach the process, and an ordinary key must.
+    /// Test: itself.
+    #[test]
+    #[serial(dotenv_credential_env)]
+    fn load_env_from_path_skips_settings_of_child_programs() {
+        let refused = "GIT_TRUSTY_TEST_SETTING";
+        let ordinary = "TRUSTY_TEST_DOTENV_ORDINARY_VAR";
+        // SAFETY: see `load_env_from_path_sets_new_var`.
+        unsafe {
+            std::env::remove_var(refused);
+            std::env::remove_var(ordinary);
+        }
+        let tmp = tempfile::TempDir::new().unwrap();
+        let env_path = tmp.path().join(".env.local");
+        std::fs::write(&env_path, format!("{refused}=a\n{ordinary}=b\n")).unwrap();
+        assert!(load_env_from_path(&env_path));
+        let got = (std::env::var(refused).ok(), std::env::var(ordinary).ok());
+        unsafe {
+            std::env::remove_var(refused);
+            std::env::remove_var(ordinary);
+        }
+        assert_eq!(got, (None, Some("b".to_string())));
+    }
+
+    #[test]
+    fn settings_of_child_programs_are_told_from_ordinary_keys() {
+        for name in [
+            "GIT_TRUSTY_TEST",
+            "git_trusty_test",
+            "LD_X",
+            "DYLD_X",
+            "PATH",
+            "Pager",
+        ] {
+            assert!(is_child_setting(name), "{name}");
+        }
+        for name in [
+            "GITHUB_TOKEN",
+            "GITLAB_TOKEN",
+            "OPENROUTER_API_KEY",
+            "HTTPS_PROXY",
+            "TRUSTY_HOME",
+            "TRUSTY_LLM_MODEL",
+            "TRUSTY_SEARCH_SOCKET",
+            "TRUSTY_SEARCH_URL",
+            "AWS_PROFILE",
+            "AWS_SECRET_ACCESS_KEY",
+            "CARGO_REGISTRY_TOKEN",
+            "UV_INDEX_X_PASSWORD",
+            "UV_PUBLISH_TOKEN",
+            "NODE_ENV",
+            "RUST_LOG",
+            "GH_TOKEN",
+            "GH_HOST",
+            "GH_REPO",
+        ] {
+            assert!(!is_child_setting(name), "{name}");
+        }
+    }
+
+    /// Why: the value of each of these is a program or library one of our
+    /// tools starts, or the place it reads such a choice from.
+    /// Test: itself.
+    #[test]
+    fn names_that_choose_a_program_are_not_ordinary_keys() {
+        let missed: Vec<&str> = [
+            "TRUSTY_SUMMARIZER_BIN",
+            "TRUSTY_EMBEDDERD_BIN",
+            "TRUSTY_EMBEDDERD_PY_BIN",
+            "TRUSTY_UV_BIN",
+            "TRUSTY_ANALYZE_BIN",
+            "trusty_uv_bin",
+            "TRUSTY_SUMMARIZER_CONVERT",
+            "TRUSTY_SUMMARIZER_CONFIG",
+            "TRUSTY_MPM_TEST_HOOK_EXE",
+            "ANALYZE_LSP_RUST_ANALYZER",
+            "TAGENT_PYTHON",
+            "OPEN_MPM_PYTHON",
+            "ILIO_SCRIPT",
+            "DATG_CMD",
+            "GH_BROWSER",
+            "GH_EDITOR",
+            "GH_PAGER",
+            "BROWSER",
+            "ORT_DYLIB_PATH",
+            "TRUSTY_DATA_DIR",
+            "TRUSTY_DATA_DIR_OVERRIDE",
+            "TRUSTY_MPM_CONFIG_DIR",
+            "TRUSTY_MPM_ROOT",
+            "TAGENT_CONFIG_DIR",
+            "OPEN_MPM_CONFIG_DIR",
+            "TA_ASSISTANTS_DIR",
+            "TAGENT_ASSISTANTS_DIR",
+            "ARCHITECT_PROJECT_DIR",
+            "CLAUDE_CONFIG_DIR",
+            "CODEX_HOME",
+            "XDG_DATA_HOME",
+            "AWS_CONFIG_FILE",
+            "AWS_SHARED_CREDENTIALS_FILE",
+            "CARGO_HOME",
+            "RUSTC_WRAPPER",
+            "RUSTFLAGS",
+            "RUSTUP_HOME",
+            "PYTHONHOME",
+            "UV_PYTHON",
+            "CLOUDSDK_CONFIG",
+            "CLOUDSDK_PYTHON_ARGS",
+            "GH_CONFIG_DIR",
+            "GH_FORCE_TTY",
+            "GH_PATH",
+            "NODE_OPTIONS",
+            "NODE_PATH",
+            "SSH_SK_HELPER",
+            "ZDOTDIR",
+        ]
+        .into_iter()
+        .filter(|name| !is_child_setting(name))
+        .collect();
+        assert!(missed.is_empty(), "still loaded: {missed:?}");
+    }
+
+    #[test]
+    #[serial(dotenv_credential_env)]
+    fn load_env_from_path_reads_past_a_byte_order_mark() {
+        let var = "TRUSTY_TEST_DOTENV_AFTER_BOM";
+        // SAFETY: see `load_env_from_path_sets_new_var`.
+        unsafe { std::env::remove_var(var) };
+        let tmp = tempfile::TempDir::new().unwrap();
+        let env_path = tmp.path().join(".env.local");
+        std::fs::write(&env_path, format!("\u{feff}{var}=a\n")).unwrap();
+        assert!(load_env_from_path(&env_path));
+        let got = std::env::var(var).ok();
+        unsafe { std::env::remove_var(var) };
+        assert_eq!(got.as_deref(), Some("a"));
     }
 
     /// Why: `dotenvy` must never override a variable already set in the

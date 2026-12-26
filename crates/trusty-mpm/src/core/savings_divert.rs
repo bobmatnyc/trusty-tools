@@ -57,6 +57,7 @@ use crate::core::savings::{
 };
 use crate::core::session_model::{
     MODEL_SOURCE_CONFIG_FALLBACK, MODEL_SOURCE_ENV, MODEL_SOURCE_STATUSLINE, read_session_model,
+    try_read_session_model,
 };
 
 /// The environment variable naming the model the PARENT session runs on.
@@ -90,6 +91,32 @@ pub struct ParentModel {
     pub input_per_million: Option<f64>,
     /// Which of the three sources named [`ParentModel::id`].
     pub source: &'static str,
+}
+
+/// Why [`price_session_model`] has no price for a session (#13629).
+///
+/// Why: a caller that must report the refusal has to name the model, which a
+/// bare `None` loses.
+/// Test: `an_unpriced_model_is_an_error_naming_the_model`,
+/// `an_unreadable_model_record_writes_nothing`.
+#[derive(Debug, thiserror::Error)]
+pub enum SessionPriceError {
+    /// The shared table has no single price for the model.
+    #[error("no single known input price for model {model:?} (named by {named_by})")]
+    Unpriced {
+        /// The slug the price table was queried with.
+        model: String,
+        /// Which of the three sources named it.
+        named_by: &'static str,
+    },
+    /// The session has a model record, and it could not be read.
+    #[error("cannot read the model record of session {session_id:?}")]
+    UnreadableRecord {
+        /// The session whose record it is.
+        session_id: String,
+        /// The read error.
+        source: std::io::Error,
+    },
 }
 
 /// The smallest cost delta worth a row.
@@ -313,38 +340,101 @@ fn choose_parent_model(
 /// a model it does not know has no rate here, never a guess (#11034).
 /// #13818: that includes Haiku 5.5. Its price depends on the prompt size of each
 /// request, and a saving is not tied to one request.
-/// What: [`choose_parent_model`] over [`SESSION_MODEL_ENV`], the statusline
-/// record under `root` (#6972), and the same `resolve_pm_model` chain that
-/// produced the session's own `--model` flag. Landing on the config chain emits
-/// one `warn!` naming it, because that price is a guess the operator cannot
-/// otherwise see.
+/// What: [`name_session_model`], then the table's input rate, `None` when it has
+/// none. An unreadable statusline record counts as absent.
 /// Test: `resolve_session_price_agrees_with_the_shared_table`,
-/// `a_session_without_one_certain_price_keeps_its_tokens_with_the_cost_unknown`.
+/// `a_session_without_one_certain_price_keeps_its_tokens_with_the_cost_unknown`,
+/// `an_unreadable_model_record_counts_as_absent_for_a_diversion`.
 pub(crate) fn resolve_session_price(root: &Path, session_id: &str) -> ParentModel {
-    let (model, source) = choose_parent_model(
+    let (model, source) = name_session_model(
+        session_id,
         std::env::var(SESSION_MODEL_ENV).ok(),
         read_session_model(root, session_id),
-        || {
-            let config = crate::core::config::MpmConfig::load_default();
-            crate::core::model_inject::resolve_pm_model(&config, None)
-        },
     );
-    if source == MODEL_SOURCE_CONFIG_FALLBACK {
-        // #6972: no statusline render has recorded this session's model yet, so
-        // the price below is whatever the launcher would have guessed.
-        tracing::warn!(
-            session_id,
-            %model,
-            env = SESSION_MODEL_ENV,
-            // Shared with the compress producer, so the message names no technique.
-            "no statusline model record for this session; pricing the savings row \
-             from the config chain, which may not be the model the session runs"
-        );
-    }
     ParentModel {
         input_per_million: trusty_common::inference::pricing(&model).map(|p| p.input),
         id: model,
         source,
+    }
+}
+
+/// `resolve_session_price` for a caller that must report why it has no price.
+///
+/// Why (#13629): the CLI that books a read exits non-zero on a row it cannot
+/// price, and must name the model.
+/// What: the same sources and price table. One difference: a statusline record
+/// that exists but cannot be read is an error, not a config-chain guess, unless
+/// [`SESSION_MODEL_ENV`] names the model and the record is not needed.
+/// Test: `a_read_without_a_price_takes_the_session_models_price`,
+/// `a_model_with_no_known_price_writes_nothing_and_is_named`,
+/// `an_unreadable_model_record_writes_nothing`,
+/// `a_pinned_model_does_not_need_the_record`.
+pub fn price_session_model(
+    root: &Path,
+    session_id: &str,
+) -> Result<ParentModel, SessionPriceError> {
+    let pinned = std::env::var(SESSION_MODEL_ENV).ok();
+    let recorded = match try_read_session_model(root, session_id) {
+        Ok(recorded) => recorded,
+        Err(_) if pinned.as_deref().is_some_and(|m| !m.trim().is_empty()) => None,
+        Err(source) => {
+            return Err(SessionPriceError::UnreadableRecord {
+                session_id: session_id.to_string(),
+                source,
+            });
+        }
+    };
+    let (model, source) = name_session_model(session_id, pinned, recorded);
+    price_model(model, source)
+}
+
+/// The session's model and which source named it.
+///
+/// What: [`choose_parent_model`] over `pinned` ([`SESSION_MODEL_ENV`]),
+/// `recorded` (the statusline record, #6972), and the same `resolve_pm_model`
+/// chain that produced the session's own `--model` flag. Landing on the config
+/// chain emits one `warn!` naming it, because that price is a guess the operator
+/// cannot otherwise see.
+/// Test: `parent_model_precedence_table`,
+/// `a_session_with_no_model_record_takes_the_config_chains_price`.
+fn name_session_model(
+    session_id: &str,
+    pinned: Option<String>,
+    recorded: Option<String>,
+) -> (String, &'static str) {
+    let (model, source) = choose_parent_model(pinned, recorded, || {
+        let config = crate::core::config::MpmConfig::load_default();
+        crate::core::model_inject::resolve_pm_model(&config, None)
+    });
+    if source == MODEL_SOURCE_CONFIG_FALLBACK {
+        // #6972: no statusline render has recorded this session's model yet, so
+        // the price is whatever the launcher would have guessed.
+        tracing::warn!(
+            session_id,
+            %model,
+            env = SESSION_MODEL_ENV,
+            // Shared with the other producers, so the message names no technique.
+            "no statusline model record for this session; pricing the savings row \
+             from the config chain, which may not be the model the session runs"
+        );
+    }
+    (model, source)
+}
+
+/// `model`'s input price from the shared table; an unknown one is an error.
+///
+/// Test: `an_unpriced_model_is_an_error_naming_the_model`.
+fn price_model(model: String, source: &'static str) -> Result<ParentModel, SessionPriceError> {
+    match trusty_common::inference::pricing(&model) {
+        Some(pricing) => Ok(ParentModel {
+            id: model,
+            input_per_million: Some(pricing.input),
+            source,
+        }),
+        None => Err(SessionPriceError::Unpriced {
+            model,
+            named_by: source,
+        }),
     }
 }
 

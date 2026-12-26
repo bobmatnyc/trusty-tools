@@ -17,9 +17,12 @@
 #            <dir>/bin/trusty-memory serve --foreground
 #   No other variable reaches the daemon: no token, no API key, no OPENROUTER*,
 #   ANTHROPIC*, GITHUB* or SLACK* name. KNOBS (pass through only when the
-#   caller exported them): RUST_LOG, and TRUSTY_MEMORY_RULINGS_PALACES (#13551;
+#   caller exported them): RUST_LOG; TRUSTY_MEMORY_RULINGS_PALACES (#13551;
 #   a comma list of palace ids whose rulings the daemon folds into recall, so a
-#   live check can prove a folded ruling; unset, the daemon sees no such name).
+#   live check can prove a folded ruling; unset, the daemon sees no such name);
+#   and TRUSTY_MEMORY_EXACT_LOOKUP (#14232; `1`, `true` or `on` turns on exact
+#   lookup of issue numbers and names in recall; unset, the daemon sees no such
+#   name and exact lookup stays off).
 #   Data dir and socket: trusty-common's `resolve_data_dir("trusty-memory")`
 #   (crates/trusty-common/src/data_dir.rs) returns
 #   `$TRUSTY_DATA_DIR_OVERRIDE/trusty-memory`, and the daemon binds
@@ -84,7 +87,7 @@ case "${BASH_SOURCE[0]}" in */*) SIP_DIR="${BASH_SOURCE[0]%/*}" ;; *) SIP_DIR=. 
 . "$SIP_DIR/lib/sandbox_install_paths.sh"
 
 # Passed through from the caller only when exported — never a credential.
-KNOBS="RUST_LOG TRUSTY_MEMORY_RULINGS_PALACES"
+KNOBS="RUST_LOG TRUSTY_MEMORY_RULINGS_PALACES TRUSTY_MEMORY_EXACT_LOOKUP"
 # The sbin dirs hold `sysctl`; without it the daemon misreads RAM and picks
 # the Degraded tier. Neither holds a credential.
 SANDBOX_PATH="/usr/bin:/bin:/usr/sbin:/sbin"

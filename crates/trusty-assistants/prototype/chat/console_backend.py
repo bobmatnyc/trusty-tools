@@ -35,7 +35,7 @@ import re
 import socket
 import sys
 import threading
-from typing import Any, Iterable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 CONSOLE_HOST = "127.0.0.1"
 CONSOLE_PORT = 17954
@@ -45,6 +45,8 @@ ASK_TIMEOUT = 180.0  # uat's own ask timeout is 120 s; the console adds a little
 TURNS_TIMEOUT = 10.0
 PLAN_TIMEOUT = 30.0  # #13112: the console's `ta plan add` runs under a 20 s limit
 MAX_REPLY_BYTES = 1024 * 1024
+PROGRESS_HEADER = "X-TA-Progress"  # #14098: asks the console for its step stream
+NDJSON = "application/x-ndjson"  # #14098: the console's step stream; one JSON object per line
 INSTANCE_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 # #12453: the console's thread_key rule; ASCII only, matched with fullmatch (``$`` accepts a trailing newline).
 THREAD_KEY_RE = re.compile(r"[A-Za-z0-9_-]{1,64}", re.ASCII)
@@ -187,9 +189,11 @@ class ConsoleBackend:
             self._open[key] = conn.sock
 
     def _call(self, method: str, path: str, body: Optional[dict[str, Any]], timeout: float,
-              key: Optional[str] = None) -> Any:
+              key: Optional[str] = None, on_activity: Optional[Callable[[Any], None]] = None) -> Any:
         conn = _PinnedConnection(self._addr[0], self._addr[1], self._addr, timeout)
         headers = {"Origin": self.origin, "Accept": "application/json"}
+        if on_activity is not None:  # #14098: the console's step stream, only when a client asked
+            headers[PROGRESS_HEADER] = "1"
         if self._owner_token_file is not None:  # #13070: only the owner backend has a file
             import owner_route
             token = owner_route.read_token(self._owner_token_file)
@@ -204,7 +208,11 @@ class ConsoleBackend:
             self._connect(conn, key)
             conn.request(method, path, body=data, headers=headers)
             resp = conn.getresponse()
-            raw = resp.read(MAX_REPLY_BYTES + 1)
+            status = resp.status
+            if on_activity is not None and status == 200 and resp.getheader("Content-Type", "").startswith(NDJSON):
+                status, raw = _read_steps(resp, on_activity, f"console {method} {path}")
+            else:
+                raw = resp.read(MAX_REPLY_BYTES + 1)
         except BackendError:
             raise
         except (OSError, http.client.HTTPException) as e:
@@ -225,12 +233,12 @@ class ConsoleBackend:
             parsed = json.loads(raw.decode("utf-8"))
         except ValueError:
             parsed = None
-        if not 200 <= resp.status < 300:
+        if not 200 <= status < 300:
             error = parsed.get("error") if isinstance(parsed, dict) else None
-            raise ConsoleStatus(_failure_text(method, path, resp.status, parsed, raw), resp.status,
+            raise ConsoleStatus(_failure_text(method, path, status, parsed, raw), status,
                                 error if isinstance(error, str) else None)
         if not isinstance(parsed, dict):
-            raise BackendError(f"console {method} {path}: HTTP {resp.status} with a body that is not a JSON object")
+            raise BackendError(f"console {method} {path}: HTTP {status} with a body that is not a JSON object")
         return parsed
 
     def _was_cancelled(self, key: Optional[str], forget: bool = False) -> bool:
@@ -261,7 +269,9 @@ class ConsoleBackend:
 
     def ask(self, question: str, instance: str = INSTANCE, key: Optional[str] = None,
             thread_key: Optional[str] = None, thread: Optional[str] = None,
-            kind: Optional[str] = None, reply_feedback: Optional[list[tuple[str, bool]]] = None) -> str:
+            kind: Optional[str] = None, on_activity: Optional[Callable[[Any], None]] = None,
+            reply_feedback: Optional[list[tuple[str, bool]]] = None,
+            attachments: Optional[list[str]] = None) -> str:
         """One question to ``instance``; the final answer text, or ``BackendError``.
 
         With ``key``, ``cancel(key)`` from another thread stops it: ``Cancelled`` (#12453 I7).
@@ -272,7 +282,13 @@ class ConsoleBackend:
         #13193: the reply's bool ``owner`` rides on the ``Answer``; anything else is ``None``.
         #13525: the reply's ``drafts`` list rides on the ``Answer`` unchanged; a non-list is dropped.
         ``kind`` goes in the body as ``kind``; only ``ASK_KIND_DIGEST``, else ``BackendError`` before any request.
-        Test: ``test_thread_key.py``, ``test_write_tools.AskOwnerTests``, ``test_draft_dialog.AskDraftsTests``.
+        #14098: with ``on_activity`` the ask sends ``X-TA-Progress: 1`` and each step ``activity`` object of
+        the console's ``application/x-ndjson`` answer goes to ``on_activity`` as it arrives; the final line's
+        ``status`` and ``body`` are then read as the plain answer is. Without it the request is unchanged.
+        #14330: ``attachments``, upload names of ``thread`` (``ask_attachments.staged``), go in the body as
+        ``attachments``; none leaves the body unchanged. A console without them answers 400, a failure.
+        Test: ``test_ask_attachments.LiveTurnTests``, ``test_thread_key.py``, ``test_write_tools.AskOwnerTests``, ``test_draft_dialog.AskDraftsTests``,
+        ``test_live_steps.BackendStepTests``.
         """
         path = f"/api/console/assistants/{check_instance(instance)}/ask"
         payload: dict[str, Any] = {"question": question}
@@ -286,7 +302,9 @@ class ConsoleBackend:
             if kind != ASK_KIND_DIGEST:
                 raise BackendError(f"bad ask kind {kind!r}: only {ASK_KIND_DIGEST!r}")
             payload["kind"] = kind
-        body = self._call("POST", path, payload, ASK_TIMEOUT, key)
+        if attachments:
+            payload["attachments"] = attachments
+        body = self._call("POST", path, payload, ASK_TIMEOUT, key, on_activity)
         answer = body.get("answer")
         files = body.get("files", [])
         if "error" in body or not isinstance(answer, str) or not answer.strip():
@@ -343,6 +361,30 @@ class ConsoleBackend:
         """
         path = f"/api/console/assistants/{check_instance(instance)}/plans"
         return self._call("POST", path, body, PLAN_TIMEOUT)
+
+def _read_steps(resp: Any, on_activity: Callable[[Any], None], what: str) -> tuple[int, bytes]:
+    """#14098: each ``{"activity": ...}`` line to ``on_activity``; the final line's ``(status, body bytes)``.
+
+    A line over ``MAX_REPLY_BYTES``, one that is not JSON, or a stream that ends before its final line
+    is a ``BackendError``, never an answer.
+    """
+    while True:
+        line = resp.readline(MAX_REPLY_BYTES + 1)
+        if not line:
+            raise BackendError(f"{what}: the step stream ended without a reply")
+        if len(line) > MAX_REPLY_BYTES:
+            raise BackendError(f"{what}: reply over {MAX_REPLY_BYTES} bytes")
+        try:
+            item = json.loads(line.decode("utf-8"))
+        except ValueError:
+            raise BackendError(f"{what}: a step stream line is not JSON") from None
+        if isinstance(item, dict) and "activity" in item:
+            on_activity(item["activity"])
+        elif isinstance(item, dict) and isinstance(item.get("status"), int) and "body" in item:
+            return item["status"], json.dumps(item["body"]).encode("utf-8")
+        else:
+            raise BackendError(f"{what}: a step stream line is neither a step nor a reply")
+
 
 def _failure_text(method: str, path: str, status: int, parsed: Any, raw: bytes) -> str:
     """``HTTP <status>`` plus the console's error, kind and hint fields."""

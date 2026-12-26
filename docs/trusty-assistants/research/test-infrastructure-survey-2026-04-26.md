@@ -6,16 +6,16 @@
 
 ---
 
-## 1. What Are the "masa-persona tests t01-t07"?
+## 1. What Are the "owner-persona tests t01-t07"?
 
-The t01-t07 IDs are an **informal, manually-executed** test suite that Masa (Bob Matsuoka) runs as an end-user sanity check. There is **no single definition file** that enumerates all seven; they are referenced by convention in session notes and commit messages. The partial reconstruction from available evidence:
+The t01-t07 IDs are an **informal, manually-executed** test suite that the owner runs as an end-user sanity check. There is **no single definition file** that enumerates all seven; they are referenced by convention in session notes and commit messages. The partial reconstruction from available evidence:
 
 | ID | Task / Scenario | What It Exercises | Last Known Status |
 |----|----------------|-------------------|-------------------|
 | t01 | Regression: `py-simple.txt` (Python CLI word-count with pytest) | prescriptive workflow, python-engineer agent | Passing (v0.2.12) |
 | t02 | Regression: `rs-simple.txt` (Rust async retry module with tokio tests) | prescriptive workflow, engineer agent | Passing (v0.2.12) |
 | t03 | Regression: `ts-simple.txt` (TypeScript Result<T,E> with vitest) | prescriptive workflow, engineer agent | Passing (v0.2.12) |
-| t04 | CTRL: `add project /Users/masa/Projects/open-mpm` | CTRL project management tool routing | Fixed in `f098bcd`; was failing due to missing `AddProjectTool` in `run_pm_task_with_session` |
+| t04 | CTRL: `add project /path/to/open-mpm` | CTRL project management tool routing | Fixed in `f098bcd`; was failing due to missing `AddProjectTool` in `run_pm_task_with_session` |
 | t05 | CTRL: `list projects` | CTRL list-projects tool routing | Fixed in `f098bcd`; same root cause as t04 |
 | t06 | Persona: hacker persona run, expected <90s | `phases_to_skip("hacker")` must skip `plan` phase | Still failing — `plan` not in hacker skip set; Opus runs plan phase (~120s) |
 | t07 | Implementation: `write tests for the intent classifier` | prescriptive workflow, full pipeline | Unblocked by Bedrock routing; was OpenRouter 402 credit exhaustion |
@@ -118,7 +118,7 @@ Three persona skill files exist: `hacker.md`, `vibe-coder.md`, `novice.md`. Only
 
 ### No formal definition of t01-t07
 
-The masa-persona tests are entirely manual and undocumented as a test spec. There is no script, TOML, or fixture file that says "run these 7 tasks in this order and verify these outcomes." Test results are determined by visual inspection of output.
+The owner-persona tests are entirely manual and undocumented as a test spec. There is no script, TOML, or fixture file that says "run these 7 tasks in this order and verify these outcomes." Test results are determined by visual inspection of output.
 
 ### Regression suite is too small and Python-only
 

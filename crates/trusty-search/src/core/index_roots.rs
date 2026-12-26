@@ -140,7 +140,7 @@ pub fn resolve_absolute(primary: &Path, additional: &[PathBuf], stored: &str) ->
 /// `@root9` in a two-root index from being decoded as a root reference.
 /// What: `Some(n - 1)` for a well-formed, in-range ordinal; `None` otherwise.
 /// Test: `decodes_unknown_ordinal_against_primary`.
-fn additional_root_slot(component: &str, len: usize) -> Option<usize> {
+pub(crate) fn additional_root_slot(component: &str, len: usize) -> Option<usize> {
     let ordinal: usize = component
         .strip_prefix(ADDITIONAL_ROOT_PREFIX)?
         .parse()

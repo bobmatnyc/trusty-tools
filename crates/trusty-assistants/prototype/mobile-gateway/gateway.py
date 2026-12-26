@@ -84,9 +84,10 @@ def owner_token(path):
 BEDROCK_RESULT_HEADERS = ("X-TA-Bedrock-Round", "X-TA-Bedrock-Status")
 segment = r"[A-Za-z0-9_.-]+"
 upload_route = re.compile(r"/api/assistants/([A-Za-z0-9_-]{1,64})/chat/attach/([A-Za-z0-9_-]{1,340})")
+# #14331: the owner may answer or dismiss an assistant's question from the Mac and from a paired phone.
 routes = {
     "GET": re.compile(rf"/api/(assistants|threads|assistants/{segment}/(projects|threads/{segment}|chat/stream/{segment}))"),
-    "POST": re.compile(rf"/api/assistants/{segment}/(threads|threads/thr_[0-9a-f]{{16}}/(name|project|delete|feedback)|chat/turn|chat/cancel/turn_[0-9a-f]{{16}}|chat/turn/turn_[0-9a-f]{{16}}/bedrock-result)"),
+    "POST": re.compile(rf"/api/assistants/{segment}/(threads|threads/thr_[0-9a-f]{{16}}/(name|project|delete|feedback|turns/turn_[0-9a-f]{{16}}/request/(answer|dismiss))|chat/turn|chat/cancel/turn_[0-9a-f]{{16}}|chat/turn/turn_[0-9a-f]{{16}}/bedrock-result)"),
 }
 
 
@@ -143,6 +144,9 @@ class Gateway(BaseHTTPRequestHandler):
             body = self.rfile.read(length)
             status = self.authenticate(body)
             if status != 200:
+                # #14217: with a well-formed nonce, a returned 401 means the session is not valid.
+                if speech and status == 401 and re.fullmatch(r"[0-9A-Fa-f-]{36}", self.headers.get("X-TA-Nonce", "")):
+                    marin_speech.log_end("session_ended", 401)
                 return self.send_error(status)
         except (TypeError, ValueError, InvalidSignature):
             return self.send_error(401)

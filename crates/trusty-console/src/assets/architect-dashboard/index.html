@@ -418,8 +418,11 @@ footer#key .key-text { flex: 1 1 16rem; min-width: 0; }
 /* Done, Architect Do and Won't Do share one size on every viewport. */
 .act-tools .act-btn { flex: 0 0 auto; width: auto; min-height: 32px; padding: 4px 12px; font-size: var(--fs-sm); }
 .act-btn { box-sizing: border-box; white-space: nowrap; flex: 0 0 9rem; width: 9rem; min-height: 36px; padding: 6px 12px; font-size: var(--fs-sm); text-align: center; }
-.goal-row.gparked .title { color: var(--ink-2); }
-.goal-row.gparked { opacity: 0.8; }
+.goal-row.gparked .title, .goal.gparked .title { color: var(--ink-2); }
+.chip.clash, .note.bad { color: var(--st-stop-ink); }
+.il-check { margin: 0 0 8px; }
+.il-check ul { margin: 4px 0 0; padding-left: 1.25rem; }
+.goal-row.gparked, .goal.gparked { opacity: 0.8; }
 /* One tidy action area per D and A: row 1 the answer controls, row 2 .act-tools = one compact row of equal small buttons (brief, interactive, won't do, attach, "Park until" menu). */
 .act-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .act-tools > button, .act-tools > label.att-btn, .act-tools > details.park-menu > summary { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-height: 32px; width: auto; flex: 0 0 auto; margin: 0; padding: 4px 12px; font: inherit; font-size: var(--fs-sm); font-weight: 400; line-height: 1.2; white-space: nowrap; text-align: center; color: var(--ink-2); background: transparent; border: 1px solid var(--line); border-radius: var(--r-sm); cursor: pointer; list-style: none; }
@@ -1243,6 +1246,8 @@ html.lib-strip.rd-open body { padding-right: 0; }
   <details class="sec" id="sec-goals" data-cat="goals">
     <summary><span class="chev" aria-hidden="true"></span><h2>Goals</h2><span class="count" id="n-goals">·</span><span class="sec-sum" id="goals-sum">Loading…</span></summary>
     <div class="sec-body">
+      <p class="note" id="goals-ledger" role="status" data-arch-only hidden></p>
+      <p class="note bad" id="goals-check" role="status" data-arch-only hidden></p>
       <details class="sub" id="sub-gd" data-sub="directed">
         <summary><span class="chev" aria-hidden="true"></span><h3>Directed</h3><span class="n" id="n-gd">·</span></summary>
         <p class="note pool-note" data-arch-only id="pool-gd"></p>
@@ -1272,6 +1277,11 @@ html.lib-strip.rd-open body { padding-right: 0; }
         <summary><span class="chev" aria-hidden="true"></span><h3>Parked goals</h3><span class="n" id="n-gp">·</span></summary>
         <div class="rows" id="list-gp"><p class="empty">Loading…</p></div>
       </details>
+      <details class="sub" id="sub-gn" data-sub="apart" data-arch-only hidden>
+        <summary><span class="chev" aria-hidden="true"></span><h3>Not in the ledger</h3><span class="n" id="n-gn">·</span></summary>
+        <p class="note">Dashboard records without a goal in the Architect's ledger. They have no rank.</p>
+        <div class="rows" id="list-gn"><p class="empty">Loading…</p></div>
+      </details>
     </div>
   </details>
 
@@ -1294,6 +1304,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   <details class="sec" id="sec-il" data-arch-only data-cat="sessions" data-sub="ledgers">
     <summary hidden style="display:none"><span class="chev" aria-hidden="true"></span><h2 class="vh">Ledgers</h2><span class="count" id="n-il">·</span><span class="sec-sum" id="il-sum">Loading…</span></summary>
     <div class="sec-body">
+      <div class="note il-check" id="il-check" role="status">Loading…</div>
       <div class="rows" id="il-rows"><p class="empty">Loading…</p></div>
     </div>
   </details>
@@ -2494,6 +2505,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   function buildRefs() {
     refRows.clear(); refIds.clear(); nameToRef.clear();
     [items, goals, priorities, sessions].forEach((arr) => arr.forEach((r) => { if (r && r.id) refIds.add(txt(r.id)); }));
+    ledgerGoals().forEach((g) => refIds.add(g.id));
     sessions.forEach((x) => { const n = txt(x.name); if (n && x.id) nameToRef.set(n, txt(x.id)); });
     const names = Array.from(nameToRef.keys()).sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
     refRe = new RegExp("(?<![\\w-])(?:" + (names.length ? "(" + names.join("|") + ")|" : "()") + "([GPABDTSR][0-9a-f]{2}))(?![\\w-])", "g");
@@ -5132,7 +5144,50 @@ html.lib-strip.rd-open body { padding-right: 0; }
   function parkConfirmText(name, deps) { return txt(name) + " serves " + deps.map((g) => g.id + " " + (txt(g.title) || g.id)).join(", ") + ". Park it anyway?"; }
   /* END goalPark */
   const optimisticGoalPark = new Map();   /* goal id -> parked object (or null) written by this viewer, until the store echoes it */
-  function allGoalsEff() { return goals.filter((g) => !goalRemoved(g)).map((g) => withPark(g, optimisticGoalPark)); }
+  /* BEGIN goalLedger */
+  /* #14005: the Architect's Intent Ledger decides the Goals section; a dashboard record (collection goals) only adds the rest: sessions, brief, kind.
+     goalView: `view` is the GET /api/il reply (null: none could be read), `records` the goal docs. state: ok; none (no Architect ledger);
+     unreadable. A goal's record is the one its `maps` names, else the one with its id without the ledger's code; two goals on one record
+     are a clash and get no record. apart: the records no goal points to; `by` names the goals of other sessions whose `maps` does.
+     il_check.shown_goals() is the same rule for the daily check; tests/fixtures/dashboard/goal_ledger_cases.json holds the cases of both. */
+  function goalRecordId(g) { return String(g.maps || "").trim() || String(g.id).split("-").pop(); }
+  function goalView(view, records) {
+    const all = view && Array.isArray(view.sessions) ? view.sessions : null, arch = (all || []).filter((s) => s.architect);
+    const row = arch.find((s) => s.main) || arch[0];
+    if (all && (!row || row.absent)) return { state: "none", error: "", goals: [], apart: [] };
+    if (!row || row.error) return { state: "unreadable", error: row ? row.error : "", goals: [], apart: [] };
+    const ids = new Set(records.map((r) => r.id)), hits = new Map();
+    row.goals.forEach((g) => { const t = goalRecordId(g); if (ids.has(t)) hits.set(t, (hits.get(t) || 0) + 1); });
+    const goals = row.goals.map((g) => {
+      const t = goalRecordId(g), n = hits.get(t) || 0;
+      return { id: g.id, rank: g.rank, title: g.title, finish: g.finish, status: g.status, record: n === 1 ? t : null, clash: n > 1 ? t : null };
+    });
+    const by = new Map();
+    all.forEach((s) => { if (!s.architect) (s.goals || []).forEach((g) => { const m = String(g.maps || "").trim(); if (m) by.set(m, (by.get(m) || []).concat(g.id)); }); });
+    const removed = (r) => r.lifecycle === "removed" || String(r.status || "").toLowerCase() === "removed";
+    return { state: "ok", error: "", goals: goals, apart: records.filter((r) => !hits.has(r.id) && !removed(r)).map((r) => ({ id: r.id, by: by.get(r.id) || [] })) };
+  }
+  /* The goal the page shows: the record's fields under the ledger's. Its id stays the record's, which the controls write to; `ledger` is the
+     ledger's id. A goal without a record is `bare`: shown by its ledger id, without controls. */
+  function shownGoal(g, rec) {
+    return Object.assign({}, rec, { id: rec ? rec.id : g.id, ledger: g.id, bare: !rec, clash: g.clash, rank: g.rank, title: g.title, finish_line: g.finish,
+      status: g.status, status_line: null, lifecycle: g.status === "done" || g.status === "parked" ? g.status : "active" });
+  }
+  /* END goalLedger */
+  /* The last answer of GET /api/il, handed over by ilLedgers below: view null with an error when it failed. `ledgerSeen` is the last computed result. */
+  let ledger = { state: "loading", view: null, error: "" }, ledgerSeen = null;
+  function goalsNow() {
+    if (!ledgerSeen || ledgerSeen.docs !== goals || ledgerSeen.of !== ledger) {
+      const v = goalView(ledger.view, goals), rec = new Map(goals.map((r) => [r.id, r]));
+      ledgerSeen = { docs: goals, of: ledger, state: ledger.state === "loading" ? "loading" : v.state, error: ledger.error || v.error, shown: v.goals.map((g) => shownGoal(g, rec.get(g.record))),
+        apart: v.apart.map((a) => Object.assign({}, rec.get(a.id), { rank: null, by: a.by })) };
+    }
+    return ledgerSeen;
+  }
+  const ledgerKey = () => { if (SESSION) return null; const n = goalsNow(); return [n.state, n.error, n.shown, n.apart]; };   /* without the reply's ages, which change on every poll */
+  const ledgerGoals = () => (SESSION ? [] : goalsNow().shown);
+  /* In session mode the store is itself built from the session's ledger, so its docs are shown as they are. */
+  function allGoalsEff() { return (SESSION ? goals.filter((g) => !goalRemoved(g)) : ledgerGoals()).map((g) => withPark(g, optimisticGoalPark)); }
   async function parkGoal(g, patch, kind) {
     const err = errFor(kind); err.textContent = "";
     optimisticGoalPark.set(g.id, patch.parked);
@@ -5292,8 +5347,10 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (rmDoc) sum.appendChild(el("span", "chip rmp", "removal pending"));
     const parkedG = goalParked(g), doneG = goalIsDone(g);
     if (doneG) sum.appendChild(el("span", "chip", "complete"));
+    if (g.ledger && g.ledger !== g.id) sum.appendChild(el("span", "chip", g.ledger));
+    if (g.by && g.by.length) sum.appendChild(el("span", "chip", "linked by " + g.by.join(", ")));
     if (kind === "factory") sum.appendChild(el("span", "chip factory-chip", "Factory"));
-    if (parkedG) sum.appendChild(el("span", "chip park-chip", goalParkText(g)));
+    if (setAside(g)) sum.appendChild(el("span", "chip park-chip", goalParkText(g) || "parked"));   /* #14005: the ledger says whether; the record may add until when */
     if (g.rank != null && g.rank !== "") sum.appendChild(el("span", "chip rank", "rank " + txt(g.rank)));
     const ef = effort && effort.byGoal.get(g.id) || { spend: 0, share: 0, unit: "", rows: [] };
     if (!SESSION) sum.appendChild(effortSummary(ef, clampBias(g.effort_bias), tunePending(tunes, g.id) || optimisticTune.has(g.id)));
@@ -5354,11 +5411,35 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (!doneG) bar.appendChild(overflowControl(g, kind, rmDoc));
     if (bar.childNodes.length) body.appendChild(bar);
     d.appendChild(body);
-    const row = el("div", "goal-row" + (parkedG ? " gparked" : ""));
+    const row = el("div", "goal-row" + (setAside(g) ? " gparked" : ""));
     row.dataset.id = g.id;
     row.appendChild(d);
     if (canReorder() && n > 1) row.appendChild(gripFor(g, i, n, kind, row));
     return row;
+  }
+
+  /* A ledger goal without a dashboard record (#14005): its ledger values, read-only. */
+  function renderBareGoal(g) {
+    const d = el("details", "item goal"), sum = el("summary"), body = el("div", "body"), kv = el("dl", "kv");
+    d.dataset.pid = g.id;
+    refRows.set(g.id, d);
+    bindOpen(d, "goal:" + g.id, false);
+    sum.appendChild(idTitle(g.id, txt(g.title)));
+    if (goalIsDone(g)) sum.appendChild(el("span", "chip", "complete"));
+    if (setAside(g)) { d.className += " gparked"; sum.appendChild(el("span", "chip park-chip", "parked")); }
+    if (g.clash) sum.appendChild(el("span", "chip clash", "clash: another goal also points to " + g.clash));
+    if (g.rank != null) sum.appendChild(el("span", "chip rank", "rank " + g.rank));
+    addKV(kv, "Status", g.status);
+    addKV(kv, "Finish line", g.finish_line);
+    addKV(kv, "Dashboard record", g.clash ? "none shown: two goals of the ledger point to " + g.clash : "none");
+    body.appendChild(kv);
+    d.append(sum, body);
+    return d;
+  }
+  /* The rows of one list by rank; the move buttons count only the rows that have them. */
+  function goalRows(list, kind) {
+    const linked = list.filter((g) => !g.bare);
+    return list.map((g) => (g.bare ? renderBareGoal(g) : renderGoal(g, linked.indexOf(g), linked.length, kind)));
   }
 
   /* ---------- goal removal (owner): writes a goal_removals request doc; the goal doc itself is never touched ---------- */
@@ -5437,14 +5518,18 @@ html.lib-strip.rd-open body { padding-right: 0; }
   function listFor(kind) { return $("list-" + KIND_SUFFIX[kind]); }
   function errFor(kind) { return $("err-" + KIND_SUFFIX[kind]); }
   function effRank(g) { return optimisticRank.has(g.id) ? optimisticRank.get(g.id) : g.rank; }
-  function goalsOf(kind) {
-    return allGoalsEff().filter((g) => kindOf(g) === kind && !goalParked(g) && !goalIsDone(g))   /* parked goals leave the reorder lists and the top-goal line */
-      .map((g) => Object.assign({}, g, { rank: effRank(g) }))
+  /* #14005: the ledger's status and rank are the ones shown; a rank or park the page asked for shows once the ledger has it. */
+  const setAside = (g) => (g.ledger ? g.status === "parked" : goalParked(g));
+  const shownRank = (g) => (g.ledger ? g.rank : effRank(g));
+  function goalsOf(kind) {   /* the goals the controls act on: `bare` ones have no record to write to */
+    return allGoalsEff().filter((g) => !g.bare && kindOf(g) === kind && !setAside(g) && !goalIsDone(g))   /* parked goals leave the reorder lists and the top-goal line */
+      .map((g) => Object.assign({}, g, { rank: shownRank(g) }))
       .sort((a, b) => byRank(a, b) || a.id.localeCompare(b.id));
   }
   function parkedGoals() {   /* parked goals keep their rank; soonest wake date first, "until I unpark" last */
-    return allGoalsEff().filter((g) => goalParked(g) && !goalIsDone(g)).map((g) => Object.assign({}, g, { rank: effRank(g) }))
-      .sort((a, b) => (txt(a.parked.until) || "\uffff").localeCompare(txt(b.parked.until) || "\uffff") || byRank(a, b) || a.id.localeCompare(b.id));
+    const until = (g) => txt(g.parked && g.parked.until) || "\uffff";
+    return allGoalsEff().filter((g) => setAside(g) && !goalIsDone(g)).map((g) => Object.assign({}, g, { rank: shownRank(g) }))
+      .sort((a, b) => until(a).localeCompare(until(b)) || byRank(a, b) || a.id.localeCompare(b.id));
   }
   function rowIds(list) { return Array.from(list.children).filter((r) => r.classList.contains("goal-row")).map((r) => r.dataset.id); }
 
@@ -5646,33 +5731,57 @@ html.lib-strip.rd-open body { padding-right: 0; }
     return d;
   }
 
+  /* #14005: one line above the lists when the ledger is not there to show. */
+  function paintLedgerLine(lg) {
+    const p = $("goals-ledger"); p.replaceChildren();
+    p.hidden = lg.state === "ok"; p.classList.toggle("bad", lg.state === "unreadable");
+    if (lg.state === "loading") p.textContent = "Loading the Architect's ledger\u2026";
+    else if (lg.state === "unreadable") p.textContent = "The Architect's Intent Ledger is not readable" + (lg.error ? " (" + lg.error + ")" : "") + ". No goals are shown, because the dashboard's own records may be old.";
+    else if (lg.state === "none") {
+      const a = el("a", null, "ledger section"); a.href = "#view/sessions/ledgers";
+      p.append("No Architect ledger here. The goals of each session are in the ", a, ".");
+    }
+  }
   function renderGoals() {
     if (notReady("goals", ["list-gd", "list-gs", "list-gf", "list-gp", "list-gc"], ["n-goals", "n-gd", "n-gs", "n-gf", "n-gp", "n-gc"], ["goals-sum"])) return;   // #11588: loading mark until the goals load
-    const dir = goalsOf("directed");
+    const lg = SESSION ? null : goalsNow(), off = !!lg && lg.state !== "ok";
+    if (lg) paintLedgerLine(lg);
+    ["sub-gd", "sub-gf", "sub-gs"].forEach((id) => { $(id).hidden = off; });
+    const bareG = ledgerGoals().filter((g) => g.bare);
+    const dir = goalsOf("directed").concat(bareG.filter((g) => !setAside(g) && !goalIsDone(g))).sort((a, b) => byRank(a, b) || a.id.localeCompare(b.id));
     const std = goalsOf("standing");
     const fac = goalsOf("factory");
     effort = effortShares(dir, std, sessions);
     $("pool-gd").textContent = poolText("Directed", effort.pools.directed); $("pool-gs").textContent = poolText("Standing", effort.pools.standing);
     const unassigned = !SESSION && effort.unassigned.n > 0 ? " · Unassigned spend " + effAmt(effort.unassigned.n, effort.unassigned.unit) : "";
-    fillList($("list-gd"), dir.map((g, i, a) => renderGoal(g, i, a.length, "directed")), "No directed goals recorded yet.");
+    fillList($("list-gd"), goalRows(dir, "directed"), "No directed goals recorded yet.");
     fillList($("list-gs"), std.map((g, i, a) => renderGoal(g, i, a.length, "standing")), "No standing goals recorded yet.");
     fillList($("list-gf"), fac.map((g) => renderGoal(g, 0, 1, "factory")), "No factory goals recorded yet.");   /* n=1: factory goals have no reorder grip */
     $("n-gf").textContent = String(fac.length);
     const parkedL = parkedGoals();
-    fillList($("list-gp"), parkedL.map((g) => renderGoal(g, 0, 1, kindOf(g))), "No parked goals.");
+    fillList($("list-gp"), parkedL.map((g) => (g.bare ? renderBareGoal(g) : renderGoal(g, 0, 1, kindOf(g)))), "No parked goals.");
     $("n-gp").textContent = String(parkedL.length);
     $("sub-gp").hidden = !parkedL.length;
     const doneL = allGoalsEff().filter(goalIsDone).sort((a, b) => txt(b.done_at).localeCompare(txt(a.done_at)) || a.id.localeCompare(b.id));
-    fillList($("list-gc"), doneL.map((g) => renderGoal(g, 0, 1, kindOf(g))), "No completed goals.");
+    fillList($("list-gc"), doneL.map((g) => (g.bare ? renderBareGoal(g) : renderGoal(g, 0, 1, kindOf(g)))), "No completed goals.");
     $("n-gc").textContent = String(doneL.length);
-    Object.assign(nl("goals"), { directed: dir, factory: fac, standing: std, parked: parkedL, completed: doneL });
+    const apartL = lg ? lg.apart : [];
+    fillList($("list-gn"), apartL.map((g) => renderGoal(g, 0, 1, kindOf(g))), "Every record has a goal in the ledger.");
+    $("n-gn").textContent = String(apartL.length);
+    $("sub-gn").hidden = !apartL.length;
+    Object.assign(nl("goals"), { directed: dir, factory: fac, standing: std, parked: parkedL, completed: doneL, apart: apartL });
     $("sub-gc").hidden = !doneL.length;
     reorderNote("directed", "note-gd");
     reorderNote("standing", "note-gs");
     $("n-gd").textContent = String(dir.length);
     $("n-gs").textContent = String(std.length);
     $("n-goals").textContent = String(dir.length + fac.length + std.length);   /* open goals: parked and completed are tabs of their own */
-    if (!goals.length) { $("goals-sum").textContent = "No goals recorded yet. The Architect writes them on its next pass."; return; }
+    if (off) {   /* no ledger to show: loading and unreadable are marks, never 0 */
+      if (lg.state !== "none") ["n-goals", "n-gd", "n-gs", "n-gf", "n-gp", "n-gc", "n-gn"].forEach((id) => { $(id).textContent = lg.state === "loading" ? "\u00b7" : "!"; });
+      $("goals-sum").textContent = lg.state === "loading" ? "Loading\u2026" : lg.state === "none" ? "No Architect ledger" : "The Architect's ledger is not readable";
+      return;
+    }
+    if (!(lg ? lg.shown : goals).length) { $("goals-sum").textContent = "No goals recorded yet. The Architect writes them on its next pass."; return; }
     const top = dir[0];
     const gsum = $("goals-sum"); gsum.textContent = "";
     addText(gsum, (top ? "Top: " + top.id + " · " + (txt(top.title) || top.id) + (top.status ? " — " + txt(top.status) : "") : std.length + " standing goals") + unassigned);
@@ -5906,7 +6015,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     return [txt(o.text), o.stop_cause ? "stop cause " + txt(o.stop_cause) : "", at ? "ended " + at : ""].filter(Boolean).join("  ·  ");
   }
   /* A row of jump buttons under one label (Goals in a Sessions row; Goals, Tasks, Blockers and Decisions in a Worktrees row): a click reveals that row. null for an empty list. */
-  const goalJumpText = (g) => g.id + " · " + (txt(g.title) || g.id) + (goalParked(g) ? " (parked)" : "");
+  const goalJumpText = (g) => g.id + " · " + (txt(g.title) || g.id) + (goalIsDone(g) ? " (complete)" : setAside(g) ? " (parked)" : "");
   const itemJumpText = (i) => txt(i.id) + " · " + (txt(i.title) || txt(i.id));
   const sessionGoals = (s) => allGoalsEff().filter((g) => goalSessionNames(g).indexOf(s.name) >= 0 || goalSessionNames(g).indexOf(s.id) >= 0);
   function jumpKV(kv, label, list, text, noun) {
@@ -6187,7 +6296,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   }
   function sessionCountTip(rows, fleet) {
     const ina = rows.filter((r) => r.status === "inactive").length;
-    return "Managed sessions: every live tm-* tmux session (the poller tm-architect-poll excluded), plus any session row whose tmux session ended in the last 24 hours (shown inactive until it retires). Inactive = no live agent session: no tmux session, or a tmux pane at a bare shell. " +
+    return "Managed sessions: every live agent session in tmux, with or without a tm- name (the poller tm-architect-poll excluded; a plain shell is none), plus any session row whose tmux session ended in the last 24 hours (shown inactive until it retires). Inactive = no live agent session: no tmux session, or a tmux pane at a bare shell. " +
       rows.length + " in all, " + (rows.length - ina) + " live, " + ina + " inactive." + (fleet ? "" : " Live tmux data has not loaded; every recorded row is shown.");
   }
   /* END sessionStatus */
@@ -6621,11 +6730,11 @@ html.lib-strip.rd-open body { padding-right: 0; }
     want("asks", J(items, questions, goals, sessions, fleet, prog), renderAsks);
     want("questions", J(items, questions, goals, sessions, prog), renderQuestions);
     if (!SESSION) {   /* before goals, so goal rows know which session names have rows */
-      want("sessions", J(sessions, fleet, goals, items, prog, wtMap, wtEntries, wtState), renderSessions);
+      want("sessions", J(sessions, fleet, goals, ledgerKey(), items, prog, wtMap, wtEntries, wtState), renderSessions);
       want("worktrees", J(wtEntries, wtFormer, wtState, sessions, fleet), renderWorktrees);
       want("accounts", J(accounts, items), renderAccounts);
     }
-    want("goals", J(goals, items, sessions, fleet, prog, removals, tunes, reorders, priorities, wtMap, wtEntries, wtState, [...optimisticCmd], [...optimisticTune]), renderGoals);
+    want("goals", J(goals, ledgerKey(), items, sessions, fleet, prog, removals, tunes, reorders, priorities, wtMap, wtEntries, wtState, [...optimisticCmd], [...optimisticTune]), renderGoals);
     keepRows.forEach((r, k) => { if (!refRows.has(k) && r.isConnected) refRows.set(k, r); });
     if (window.scrollX !== sx || window.scrollY !== sy) window.scrollTo(sx, sy);   /* a rebuild never moves the page */
     if (window.navView) window.navView.render();
@@ -6642,6 +6751,8 @@ html.lib-strip.rd-open body { padding-right: 0; }
       if (a && !a.disabled && a !== document.activeElement) try { a.focus({ preventScroll: true }); if (caret && a.id === active && a.setSelectionRange) a.setSelectionRange(caret[0], caret[1]); } catch (_) {}
     }
   }
+
+  window.onLedgers = (view, error) => { ledger = { state: view ? "ok" : "failed", view: view, error: error || "" }; if (db) render(true); };   /* #14005: called by ilLedgers after each GET /api/il */
 
   function offline(msg) {
     offlineMsg = msg;
@@ -6718,7 +6829,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     { key: "questions", label: "Q&A", secs: ["sec-questions"], count: "n-questions", def: "answered", subs: [["pending", "Pending", "n-qpd"], ["answered", "Answered", "n-questions"], ["cleared", "Read", "n-quz"]] },
     { key: "asks", label: "Blockers", secs: ["sec-asks"], kind: "A", count: "n-asks", subs: [["open", "Open", "n-asks"], ["answered", "Answered", "n-aa"], ["parked", "Parked", "n-ap"], ["done", "Done", "n-ax"]] },
     { key: "tasks", label: "Tasks", secs: ["sec-tasks"], kind: "T", count: "n-tasks", subs: [["open", "In progress", "n-tasks"], ["parked", "Parked", "n-tp"], ["done", "Done", "n-tx"]] },
-    { key: "goals", label: "Goals", secs: ["sec-goals"], count: "n-goals", subs: [["directed", "Directed", "n-gd"], ["factory", "Factory", "n-gf"], ["standing", "Standing", "n-gs"], ["parked", "Parked", "n-gp"], ["completed", "Completed", "n-gc"]] },
+    { key: "goals", label: "Goals", secs: ["sec-goals"], count: "n-goals", subs: [["directed", "Directed", "n-gd"], ["factory", "Factory", "n-gf"], ["standing", "Standing", "n-gs"], ["parked", "Parked", "n-gp"], ["completed", "Completed", "n-gc"]].concat(SESSION ? [] : [["apart", "Not in the ledger", "n-gn"]]) },
     { key: "sessions", label: "Sessions", secs: ["sec-sessions", "sec-il"], arch: true, count: "n-sessions", subs: "sessions" },
     { key: "worktrees", label: "Worktrees", secs: ["sec-worktrees"], arch: true, count: "n-worktrees", subs: [["open", "All", "n-worktrees"]] },   /* #12663: worktrees attached to a session or its agents, read-only; rows expand like Sessions rows */
     { key: "projects", label: "Projects", secs: ["sec-projects"], arch: true, count: "n-projects", subs: [["open", "All", "n-projects"]] },   /* tm-registry projects, read-only; two levels: #view/projects/open (list), #view/projects/project:<id> (one project) */
@@ -6771,7 +6882,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
   }
   function recFor(r) {
     const id = r.dataset.pid || r.dataset.id;
-    return items.find((i) => i.id === id) || questions.find((i) => i.id === id) || goals.find((i) => i.id === id) || sessions.find((i) => i.id === id) || null;
+    return items.find((i) => i.id === id) || questions.find((i) => i.id === id) || ledgerGoals().find((i) => i.id === id) || goals.find((i) => i.id === id) || sessions.find((i) => i.id === id) || null;
   }
   const OPEN_SETS = { goals: ["directed", "factory", "standing"], sessions: ["working", "waiting", "paused", "inactive"] };
   function navSubs(c) {
@@ -7139,7 +7250,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const NS = "http://www.w3.org/2000/svg", HOUR = 3600e3, NCOL = 7;
     const st = { range: "24h", hidden: new Set(), data: null, il: null, err: "", at: 0, ilAt: 0, sig: "", showDone: false, tmSig: "", busy: false };
     const goalKey = (v) => { const t = txt(v).trim(), m = /^(G[0-9a-f]{2})\b/.exec(t); return m ? m[1] : t; };
-    const goalDoc = (k) => goals.find((g) => g.id === k);
+    const goalDoc = (k) => (SESSION ? goals : ledgerGoals()).find((g) => g.id === k);   /* #14005: title, rank and status are the ledger's; without a readable ledger a goal is its id alone */
     const goalName = (k) => { if (k === "") return "Unattributed (no goal)"; const g = goalDoc(k); return g ? k + " · " + txt(g.title) : k; };
     const short = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
     const fmtN = (n) => (n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + "k" : String(Math.round(n)));
@@ -7296,7 +7407,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
 
     function drawGraph() {
       const P = pane("graph"); if (!P || !P.offsetParent) return;
-      const sig = JSON.stringify([st.range, Array.from(st.hidden), st.data && st.data.generated_at, st.err, P.clientWidth, items.length, items.reduce((a, i) => a + (Date.parse(txt(i.answered_at)) || 0) + (Date.parse(txt(i.done_at)) || 0), 0), goals.length, Math.floor(Date.now() / 60000)]);
+      const sig = JSON.stringify([st.range, Array.from(st.hidden), st.data && st.data.generated_at, st.err, P.clientWidth, items.length, items.reduce((a, i) => a + (Date.parse(txt(i.answered_at)) || 0) + (Date.parse(txt(i.done_at)) || 0), 0), goals.length, ledgerKey(), Math.floor(Date.now() / 60000)]);
       if (sig === st.sig) return; st.sig = sig;
       const S = series();
       P.querySelectorAll(".viz-range button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.r === st.range)));
@@ -7374,10 +7485,10 @@ html.lib-strip.rd-open body { padding-right: 0; }
         if (loose.length) top.push({ id: "s:", label: "No session", sub: plural(loose.length, "item"), goal: "", w: null, go: null, kids: loose });
       } else if (dim === "goal") {
         const gm = new Map(), gnode = (gk) => {
-          if (!gm.has(gk)) { const gd = goalDoc(gk); gm.set(gk, { id: "g:" + gk, label: gk === "" ? "No goal recorded" : goalName(gk), sub: gd && gd.lifecycle && gd.lifecycle !== "active" ? txt(gd.lifecycle) : "", goal: gk, w: null, go: gd ? () => gotoRef(gd.id) : null, kids: [] }); }
+          if (!gm.has(gk)) { const gd = goalDoc(gk); gm.set(gk, { id: "g:" + gk, label: gk === "" ? "No goal recorded" : goalName(gk), sub: gd && gd.lifecycle && gd.lifecycle !== "active" ? txt(gd.lifecycle) : "", goal: gk, w: null, go: gd || goals.some((g) => g.id === gk) ? () => gotoRef(gk) : null, kids: [] }); }
           return gm.get(gk);
         };
-        goals.filter((g) => g.lifecycle !== "removed").sort((a, b) => (a.rank == null ? 99 : a.rank) - (b.rank == null ? 99 : b.rank)).forEach((g) => gnode(g.id));
+        goals.filter((g) => g.lifecycle !== "removed").map((g) => goalDoc(g.id) || { id: g.id }).sort((a, b) => (a.rank == null ? 99 : a.rank) - (b.rank == null ? 99 : b.rank)).forEach((g) => gnode(g.id));
         sessMap.forEach((s) => gnode(s.goal).kids.push(sessNode(s)));
         loose.forEach((r) => gnode(r.goal).kids.push(r));
         td.shared.forEach((p) => gnode(p.goal).kids.push(sharedLeaf(p)));
@@ -7439,7 +7550,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
 
     function drawTreemap() {
       const P = pane("treemap"); if (!P || !P.offsetParent) return;
-      const sig = JSON.stringify([tm.dim, st.showDone, st.range, Array.from(st.hidden), items.length, items.reduce((a, i) => a + (i.version || 0), 0), goals.length, sessions.length, st.il && st.il.generated_at, st.data && st.data.generated_at, st.err, P.clientWidth, tm.sel, Math.floor(Date.now() / 60000)]);
+      const sig = JSON.stringify([tm.dim, st.showDone, st.range, Array.from(st.hidden), items.length, items.reduce((a, i) => a + (i.version || 0), 0), goals.length, ledgerKey(), sessions.length, st.il && st.il.generated_at, st.data && st.data.generated_at, st.err, P.clientWidth, tm.sel, Math.floor(Date.now() / 60000)]);
       if (sig === st.tmSig) return; st.tmSig = sig;
       P.querySelectorAll(".viz-range button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.r === st.range)));
       P.querySelectorAll(".viz-dim button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.d === tm.dim)));
@@ -7549,6 +7660,21 @@ html.lib-strip.rd-open body { padding-right: 0; }
 /* END busyOverlay */
 </script>
 <script>
+/* BEGIN dailyCheck */
+/* #14005: `daily_check` of GET /api/il as text: {bad, line, items}. An unanswered or old check never reads as ok. */
+function dailyCheckView(c) {
+  if (!c || !c.status) return { bad: true, line: "Daily ledger check: this dashboard server does not report it.", items: [] };
+  function many(n, w) { return n + " " + w + (n === 1 ? "" : "s"); }
+  var s = c.age_s, age = s == null ? "" : ", " + (s < 5400 ? Math.round(s / 60) + " min" : s < 129600 ? Math.round(s / 3600) + " h" : Math.round(s / 86400) + " days") + " ago";
+  var f = c.findings || [], n = Math.max(c.findings_total || 0, f.length), p = c.pending || [];
+  var tail = (n ? " " + many(n, "finding") + "." : "") + (c.error ? " " + c.error + "." : "") + (p.length ? " New, not judged yet: " + p.join(", ") + "." : "");
+  var line = c.status === "never" ? "never run." : c.status === "missed" ? "missed. The last run was" + age.slice(1) + " (" + c.result + ")." :
+    c.status + age + (c.sessions != null ? ", " + many(c.sessions, "live session") : "") + ".";
+  var items = f.map(function (x) { return x.session + ": " + x.problem; });
+  if (n > f.length) items.push("and " + (n - f.length) + " more");
+  return { bad: c.status !== "ok", line: "Daily ledger check: " + line + tail, items: items };
+}
+/* END dailyCheck */
 /* BEGIN ilLedgers (Df7): consolidated Intent Ledgers, GET /api/il (architect mode only, read-only). One row per session ledger, the Architect first. */
 (function () {
   "use strict";
@@ -7599,12 +7725,13 @@ html.lib-strip.rd-open body { padding-right: 0; }
     form.appendChild(inp); form.appendChild(go); form.appendChild(cancel);
     li.appendChild(document.createTextNode(" ")); li.appendChild(b); li.appendChild(form); li.appendChild(document.createTextNode(" ")); li.appendChild(note);
   }
-  function build(s) {
+  function build(s, twice) {
     var d = el("details", "item il-sess" + (s.error ? " il-bad" : "") + (s.stale ? " il-stale" : ""));
-    var key = "s:" + s.session; d.open = !!open[key];
+    var key = "s:" + s.project + ":" + s.session; d.open = !!open[key];
     d.addEventListener("toggle", function () { if (!!open[key] !== d.open) { open[key] = d.open; save(); } });
     var sm = el("summary");
     sm.appendChild(el("span", "title", s.session + (s.architect ? " (Architect)" : "")));
+    if (twice) sm.appendChild(el("span", "tok", String(s.project).replace(/\/+$/, "").split("/").pop()));   // #14005: one name in two projects is two sessions
     if (s.code) sm.appendChild(el("span", "tok", s.code));
     if (s.error) sm.appendChild(el("span", "sess-sum", s.error));
     else {
@@ -7619,7 +7746,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (s.error) { b.appendChild(el("p", "err", s.error)); d.appendChild(b); return d; }
     if (s.task) b.appendChild(el("p", "il-meta", "Task: " + s.task));
     if (s.next) b.appendChild(el("p", "il-meta", "Next: " + s.next));
-    b.appendChild(list("Goals", s.goals, function (li, g) { idTitle(li, g, g.status && g.status !== "active" ? " [" + g.status + "]" : ""); }));
+    b.appendChild(list("Goals", s.goals, function (li, g) { idTitle(li, g, (g.status && g.status !== "active" ? " [" + g.status + "]" : "") + (g.maps ? " (dashboard record " + g.maps + ")" : "")); }));
     b.appendChild(list("Tasks open/running", s.tasks, function (li, t) { idTitle(li, t, " [" + t.status + (t.goal ? ", " + t.goal : "") + "]"); steerFor(li, s.session, t); }));
     b.appendChild(list("Items open/answered", s.items, function (li, i) { idTitle(li, i, " [" + i.status + (i.kind ? ", " + i.kind : "") + "]" + (i.answer ? " answer: " + i.answer : "")); }));
     d.appendChild(b); return d;
@@ -7631,19 +7758,32 @@ html.lib-strip.rd-open body { padding-right: 0; }
     var ss = data.sessions;
     rows.textContent = "";
     if (!ss.length) rows.appendChild(el("p", "empty", "No Intent Ledgers."));
-    ss.forEach(function (s) { rows.appendChild(build(s)); });
+    ss.forEach(function (s) { rows.appendChild(build(s, ss.filter(function (o) { return o.session === s.session; }).length > 1)); });
+  }
+  function check(v) {   /* the daily check: always above the ledgers, and above the goals when it is not ok */
+    var box = document.getElementById("il-check"), g = document.getElementById("goals-check");
+    box.textContent = v.line; box.classList.toggle("bad", v.bad);
+    if (v.items.length) { var ul = el("ul"); v.items.forEach(function (t) { ul.appendChild(el("li", null, t)); }); box.appendChild(ul); }
+    g.textContent = v.line; g.hidden = !v.bad;
+  }
+  /* The Goals section is painted from the same answer. */
+  function hand(view, error) { setTimeout(function () { if (window.onLedgers) window.onLedgers(view, error); }, 0); }   // its own task: a paint error there is no bad reply here
+  function fail(why) {
+    document.getElementById("il-sum").textContent = "unavailable" + (why ? " (" + why + ")" : ""); document.getElementById("n-il").textContent = "!";   // #11588: an error mark, never a stuck loading mark
+    check({ bad: true, line: "Daily ledger check: not known, GET /api/il did not answer.", items: [] });
+    last = ""; hand(null, "GET /api/il: " + (why || "no answer"));
   }
   function show(text) {
     if (text === last) return; last = text;
     data = JSON.parse(text); var t = data.totals;
     document.getElementById("n-il").textContent = String(t.sessions);
     document.getElementById("il-sum").textContent = (t.tasks_open + t.tasks_running) + " tasks · " + (t.items_open + t.items_answered) + " items" + (t.errors ? " · " + t.errors + " unreadable" : "");
-    paint();
+    paint(); check(dailyCheckView(data.daily_check)); hand(data, "");
   }
   function poll() {
     var x = new XMLHttpRequest(); x.open("GET", "/api/il"); x.timeout = 8000;
-    x.onload = function () { if (x.status === 200) { try { show(x.responseText); } catch (_) {} } else { document.getElementById("il-sum").textContent = "unavailable (" + x.status + ")"; document.getElementById("n-il").textContent = "!"; } };
-    x.onerror = x.ontimeout = function () { document.getElementById("il-sum").textContent = "unavailable"; document.getElementById("n-il").textContent = "!"; };   // #11588: an error mark, never a stuck loading mark
+    x.onload = function () { if (x.status === 200) { try { show(x.responseText); } catch (_) { fail("bad reply"); } } else fail(x.status); };
+    x.onerror = x.ontimeout = function () { fail(""); };
     x.send();
   }
   sec.open = true;   /* heading row hidden: the header session picker selects; the ledger rows always show */
@@ -8551,8 +8691,9 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (own) $("pj-ownertxt").textContent = known ? "Showing " + og.name + ": " + inScope + " of " + all.length + " projects." : "No registered project has owner " + ownerName(own) + ".";
     const live = all.filter((p) => p.sessions.length).length;
     $("projects-sum").textContent = all.length + " projects, " + groups.length + (groups.length === 1 ? " owner, " : " owners, ") + live + " with live sessions" + (arch.length ? ", " + arch.length + " archived" : "");
-    $("pj-note").classList.toggle("pj-err", !!err || !all.length);
-    $("pj-note").textContent = (err ? "tm registry unreadable: " + err + ". " : "") + (!all.length ? "The tm registry returned no projects. " : "") + (q ? shown + " of " + inScope + " match. " : "") + "Watch and Unwatch queue a request for the Architect; nothing else here writes. Config shows names, never values.";
+    const unread = !!data.sources && data.sources.fleet === "missing";   /* #14005: never a fleet that looks complete */
+    $("pj-note").classList.toggle("pj-err", !!err || !all.length || unread);
+    $("pj-note").textContent = (unread ? "A tmux server could not be read, so a live session may be missing here. " : "") + (err ? "tm registry unreadable: " + err + ". " : "") + (!all.length ? "The tm registry returned no projects. " : "") + (q ? shown + " of " + inScope + " match. " : "") + "Watch and Unwatch queue a request for the Architect; nothing else here writes. Config shows names, never values.";
     count(all.filter(isActive).length); detail();   /* the badge counts active projects only; inactive ones are counted inside the Inactive group */
   }
   async function load() {

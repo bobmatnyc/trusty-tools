@@ -206,12 +206,12 @@ impl Rules {
         use crate::commands::pm_guard_architect_envfile::evaluate_secret_file_read_gated;
         use crate::commands::pm_guard_bash::worktree_remove::live_root_removal::delete_refusal;
         use crate::commands::pm_guard_bash::{
-            DispatchIdentity, deny_linked_worktree_head_move, deny_main_checkout_head_move,
-            evaluate_bash_command, evaluate_main_checkout_commit_command,
-            evaluate_main_checkout_destructive_command, evaluate_main_checkout_head_switch,
-            evaluate_read_only_dispatch_command, evaluate_secret_file_copy_command,
-            evaluate_worktree_add, evaluate_worktree_remove_command, extract_shell_edit_target,
-            unclassifiable_reason,
+            DispatchIdentity, Questions, deny_linked_worktree_head_move,
+            deny_main_checkout_head_move, evaluate_bash_command,
+            evaluate_main_checkout_commit_command, evaluate_main_checkout_destructive_command,
+            evaluate_main_checkout_head_switch, evaluate_read_only_dispatch_command,
+            evaluate_secret_file_copy_command, evaluate_worktree_add,
+            evaluate_worktree_remove_command, extract_shell_edit_target, unclassifiable_reason,
         };
         use crate::commands::pm_guard_cost::is_persistence_escape;
         use crate::commands::pm_guard_floor::{ArchitectGate, Probes, evaluate_floors};
@@ -277,8 +277,7 @@ impl Rules {
                 Box::new(gated(|p, gate, cwd| {
                     let c = p["tool_input"]["command"].as_str().unwrap_or_default();
                     run(Box::pin(deny_main_checkout_head_move(
-                        URL,
-                        "s-13887",
+                        &mut Questions::new(URL, "s-13887"),
                         p,
                         (c, cwd),
                         gate,
@@ -290,8 +289,7 @@ impl Rules {
                 Box::new(gated(|p, gate, cwd| {
                     let c = p["tool_input"]["command"].as_str().unwrap_or_default();
                     run(Box::pin(deny_linked_worktree_head_move(
-                        URL,
-                        "s-13887",
+                        &mut Questions::new(URL, "s-13887"),
                         p,
                         (c, cwd, false),
                         gate,

@@ -482,3 +482,35 @@ fn an_unpriced_diversion_names_the_worker_cost_and_claims_no_saving() {
     assert!(basis.contains("worker cost $0.020000"), "{basis}");
     assert!(basis.contains("saving not priced"), "{basis}");
 }
+
+/// Why (#13629): a model the table does not know must never price at zero, and
+/// the caller that reports the refusal has to name the model.
+/// Test: itself.
+#[test]
+fn an_unpriced_model_is_an_error_naming_the_model() {
+    for model in ["acme-unpriced-1", "claude-opus-5-7", "claude-haiku-5-5"] {
+        let err = price_model(model.to_string(), MODEL_SOURCE_STATUSLINE)
+            .expect_err("a model without one price is refused");
+        let text = err.to_string();
+        assert!(text.contains(model), "{text}");
+        assert!(text.contains(MODEL_SOURCE_STATUSLINE), "{text}");
+    }
+}
+
+/// Why (#13629): `tm savings record read` refuses an unreadable model record;
+/// the divert and compress producers must keep treating it as absent.
+/// What: a directory in the record's place resolves as an empty root does.
+/// Test: itself.
+#[test]
+fn an_unreadable_model_record_counts_as_absent_for_a_diversion() {
+    let empty = tempfile::tempdir().expect("temp dir");
+    let broken = tempfile::tempdir().expect("temp dir");
+    let record = crate::core::session_model::session_model_path_in(broken.path(), "sess-a")
+        .expect("a safe id");
+    std::fs::create_dir_all(&record).expect("mkdir");
+    assert!(try_read_session_model(broken.path(), "sess-a").is_err());
+    assert_eq!(
+        resolve_session_price(broken.path(), "sess-a"),
+        resolve_session_price(empty.path(), "sess-a")
+    );
+}

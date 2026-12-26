@@ -229,6 +229,7 @@ pub(crate) async fn global_search_report(
             "deadline_skipped_index_ids": Vec::<String>::new(),
             // #12809: same contract — present on every response.
             "bm25_truncated": false,
+            "index_changing": false,
             "bm25_docs_dropped": 0_u64,
             "bm25_truncated_index_ids": Vec::<String>::new(),
             "per_index_deadline_ms": per_index_deadline_ms,
@@ -539,6 +540,8 @@ pub(crate) async fn global_search_report(
         "bm25_truncated": !skips.bm25_truncated_ids.is_empty(),
         "bm25_docs_dropped": skips.bm25_docs_dropped,
         "bm25_truncated_index_ids": skips.bm25_truncated_ids,
+        // #14411: the fan-out's form of `meta.dropped.index_changing`.
+        "index_changing": skips.index_changing,
         // One deadline for the whole fan-out, not a per-index budget.
         "per_index_deadline_ms": per_index_deadline_ms,
         // #9027: how the one query embed ended — `embedded`, `failed`,

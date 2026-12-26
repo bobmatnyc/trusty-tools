@@ -1,12 +1,12 @@
 # Show host cost apart from inference cost
 
 - **Date:** 2026-12-24
-- **State:** the requirement is decided; the mechanism is proposed
+- **State:** requested by the owner; the mechanism is proposed
 - **Follow-up:** [#14198](https://github.com/bobmatnyc/trusty-tools/issues/14198)
 
 ## Decision
 
-Decided by the owner: host cost and inference cost are always shown apart, with an all-in total.
+Requested by the owner: host cost and inference cost are always shown apart, with an all-in total.
 
 Proposed, not decided:
 
@@ -63,6 +63,6 @@ The run tooling is on an unmerged branch ([#14167](https://github.com/bobmatnyc/
 
 ## Replaces
 
-The single `cost.known_usd` figure as the headline cost.
+The single `cost.known_usd` figure as the headline cost. Also the run tooling's rule that `budget_left_usd` is the budget minus the total cost (model plus compute); the proposal computes it against inference.
 
 The split is not built or tested.

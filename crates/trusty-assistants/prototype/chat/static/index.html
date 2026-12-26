@@ -180,6 +180,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 #pending:empty { display: none; }
 /* issue 12453: a failed ask is a line in the transcript under the owner's message, in the reading type. */
 .ev.fail { margin: 0 0 40px; color: var(--trusty-danger); font-size: 15px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* issue 14350: what was left out of an attached file; a remark, not a failure. */
+.ev.note { margin: 0 0 40px; color: var(--trusty-text-muted); font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
 /* Composer (issues 12594, 12453): a pill the width of the text column, lifted off the bottom edge.
    The attach "+" and the round send button sit inside it; the field grows to 8 lines, then scrolls. */
 :root { --compose-line: 20px; --compose-icon: 36px; }
@@ -202,6 +204,28 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   height: calc(var(--compose-line) + 12px); min-height: calc(var(--compose-line) + 12px); max-height: calc(8 * var(--compose-line) + 12px); }
 /* Chrome draws the placeholder ellipsis only with text-overflow on the textarea too. */
 #text::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* issue 12453: a click on the field opens this same form as a larger editor, centred in the visible viewport.
+   One form and one field, so text, caret, undo and attachments cannot differ. The script sets the --vv values to the visible viewport, which leaves out the phone keyboard. */
+#editor-bar, #editor-scrim, #editor-space { display: none; }
+#editor-scrim.open { display: block; position: fixed; inset: 0; z-index: 59; background: color-mix(in srgb, var(--trusty-content-bg) 70%, transparent); }
+#editor-space.open { display: block; flex: none; }
+#compose.editor { --vv-top: 0px; --vv-height: 100dvh; position: fixed; z-index: 60; left: 50%; top: calc(var(--vv-top) + var(--vv-height) / 2); transform: translate(-50%, -50%);
+  /* Wider than the closed box by this card's padding, so the field inside is as wide as the box was. */
+  width: calc(100vw - var(--side-l) - var(--side-r) + 2 * var(--trusty-space-3)); height: min(max(26rem, var(--vv-height) * .55), calc(var(--vv-height) - 24px)); display: flex; flex-direction: column; padding: var(--trusty-space-3);
+  border: 1.5px solid var(--trusty-border-strong); border-radius: 28px; background: var(--trusty-card-bg); animation: editor-in .16s ease-out; }
+@keyframes editor-in { from { opacity: 0; transform: translate(-50%, -50%) scale(.96); } }
+#compose.editor #editor-bar { display: flex; flex: none; align-items: center; justify-content: space-between; margin: 0 0 var(--trusty-space-2) var(--trusty-space-2); font-weight: 700; }
+#compose.editor #editor-close { width: 44px; height: 44px; padding: 0; justify-content: center; border-radius: 50%; }
+#compose.editor #update-bar, #compose.editor #update-chip { display: none; }
+/* An attachment's refusal or note while the editor covers the transcript, and what leaving a thread cancelled. */
+#editor-note { flex: none; max-height: 30%; overflow-y: auto; margin: 0 var(--trusty-space-2) var(--trusty-space-2); color: var(--trusty-danger); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+#editor-note:empty { display: none; }
+#compose.editor #pending { flex: none; max-height: 30%; overflow-y: auto; }
+#compose.editor #compose-box { flex: 1; min-height: 0; display: grid; grid-template: "text text text text" minmax(0, 1fr) "attach docs . send" auto / auto auto 1fr auto; padding: var(--trusty-space-2); border-radius: 20px; }
+#compose.editor #text { grid-area: text; width: 100%; height: 100% !important; min-height: 0; max-height: none; box-sizing: border-box; line-height: 1.45; }
+#compose.editor #attach-btn { grid-area: attach; } #compose.editor #docs-btn { grid-area: docs; } #compose.editor #send { grid-area: send; }
+@media (pointer: coarse) { #compose.editor #compose-box > .btn { width: 44px; height: 44px; } }
+@media (prefers-reduced-motion: reduce) { #compose.editor { animation: none; } }
 /* Drawer: in the page flow between the history and the composer, never an overlay or a modal. */
 #drawer { max-height: 0; overflow: hidden; transition: max-height .2s ease; background: var(--trusty-surface-raised); }
 #drawer.open { max-height: 40vh; overflow-y: auto; border-top: 1.5px solid var(--trusty-border); }
@@ -268,6 +292,21 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 #hdr-thread { flex: 1; display: flex; flex-direction: column; min-width: 0; margin-left: var(--trusty-space-1); }
 #thread-sub { font-size: 13px; color: var(--trusty-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #hdr-project:not([hidden])::before { content: " \2022  "; }
+/* issue 14098: the turn's live steps, one line under the prompt; the newest is whole, earlier ones are icons that scroll. */
+.step-row { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 28px; margin: 0 0 var(--trusty-space-2); white-space: nowrap; font-size: 0.9375rem; color: var(--trusty-text-secondary); }
+.step-row svg { display: block; flex: none; width: 1.2em; height: 1.2em; }
+.step-trail { display: flex; align-items: center; gap: 10px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.step-trail::-webkit-scrollbar { display: none; }
+.step-trail:empty { display: none; }
+.step { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.step svg + svg { width: .8em; height: .8em; }
+.step[data-state="failed"] { color: var(--trusty-danger); }
+.step-now { gap: 6px; max-width: 100%; min-width: 0; font-weight: 500; color: var(--trusty-text-primary); }
+.step-now span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.step[data-state="running"] > svg { animation: step-pulse 1.6s ease-in-out infinite; }
+@keyframes step-pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .step[data-state="running"] > svg { animation: none; } }
+.ev.streaming .work, .ev.streaming .bubble:empty { display: none; } /* one line while the turn runs; the fold shows after it */
 /* issue 12615: an assistant turn folds its work into one line and leads its result with the files it made. */
 /* issue 12453: "Worked for Ns" in grey sans with a chevron (no disclosure triangle) and a divider under it. */
 .ev .work { margin: 0 0 var(--trusty-space-3); padding-bottom: var(--trusty-space-2); border-bottom: 1px solid var(--trusty-border); font-size: 17px; color: var(--trusty-text-muted); }
@@ -416,7 +455,10 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     <div id="plans" data-state=""></div>
   </div>
 </section>
+<div id="editor-space"></div><div id="editor-scrim"></div><!-- #12453: the larger message editor -->
 <form id="compose">
+  <div id="editor-bar"><span id="editor-title">Message</span><button type="button" class="btn btn-ghost" id="editor-close" aria-label="Close editor" title="Close editor (Esc)"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div id="editor-note" role="alert"></div>
   <div id="update-bar" role="status" hidden><span>A new version of this page is ready.</span>
     <button type="button" class="btn btn-sm btn-primary" id="update-reload">Reload</button>
     <button type="button" class="btn btn-sm" id="update-later">Later</button>
@@ -426,7 +468,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   <div id="pending" class="chips" aria-label="Attachments to send"></div>
   <button type="button" class="btn btn-sm" id="stop-btn" aria-label="Stop the answer" title="Stop the answer" hidden>Stop</button><!-- #12984 -->
   <div id="compose-box">
-    <button type="button" class="btn btn-ghost" id="attach-btn" aria-label="Attach file" title="Attach a file, or drop or paste one (kept on this machine, 5 MB max)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button type="button" class="btn btn-ghost" id="attach-btn" aria-label="Attach file" title="Attach a file, or drop or paste one: a PNG, JPEG or WebP image or a text file, sent to the assistant with your message. A photo is made smaller and loses its location first."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg></button>
     <button type="button" class="btn btn-ghost" id="docs-btn" aria-label="Attach from documents" title="Attach from your document folders (read-only, 5 MB max)" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></button>
     <textarea id="text" rows="1" aria-label="Message" placeholder="Message the assistant…" title="Enter sends, Shift+Enter inserts a newline. Start with /digest to ask for a digest with reply drafts (never sent)."></textarea>
     <button type="submit" class="btn btn-primary" id="send" aria-label="Send" title="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
@@ -573,7 +615,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       const thread = document.createElement("div");
       thread.className = "thread"; thread.dataset.assistant = aid; thread.hidden = aid !== current;
       $("events").append(thread);
-      v = { thread, pending: [], inflight: 0, loaded: false, unread: false, info: null, status: "", activity: null,
+      v = { thread, pending: [], jobs: [], inflight: 0, loaded: false, unread: false, info: null, status: "", activity: null,
         threadId: null, threadInfo: null, // #12617: the open thread and its summary (name, project, source)
         bubbles: new Map(), // #12453: the open thread's reply bubbles by turn id, for its requests
         running: new Map() }; // #12984: turn id -> { ev, stop } for each of this assistant's turns still running
@@ -807,9 +849,9 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   }
 
   // See #13112 slice 4: one ```schedule JSON block in an owner turn's final answer becomes a confirm card. Create
-  // posts {instruction, rule, title?, tz, origin_thread} to POST <prefix>/plans with the browser's zone; nothing is
+  // posts {instruction, rule, title?, tz, origin_thread} to POST <prefix>/plans with the block's zone, else the browser's (#14325); nothing is
   // made without the click, and never when GET <prefix>/plans already lists a plan in any state but deleted with the
-  // same instruction and rule (the card names its status). The rules repeat ui-assistants lib/scheduleBlock.js; change both together. Fails closed: a thread
+  // same instruction, rule and shown zone (the card names its status). The rules repeat ui-assistants lib/scheduleBlock.js; change both together. Fails closed: a thread
   // whose origin is not owner or branch, a plan_ thread, or a turn naming another origin gets no card.
   const SCHED_RULES = { once: ["at"], every: ["secs"], hourly: [], daily: ["at"], weekly: ["weekday", "at"], monthly: ["day", "at"] };
   const SCHED_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -817,6 +859,13 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   const SCHED_OPEN = /^ {0,3}```[ \t]*schedule[ \t]*\r?$/, SCHED_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
   const SCHED_NOT_UNDERSTOOD = "Schedule not understood; no task was proposed.";
   const SCHED_MULTI_DAY = "Several days a week cannot be scheduled yet: a weekly task runs on one weekday. Ask for one day, or a daily task.";
+  // #14325: a zone the block names is kept or refused, never replaced by the browser's.
+  const SCHED_ZONE = /^(?:UTC|GMT|[A-Z][A-Za-z_]*(?:\/[A-Z][A-Za-z_-]*){1,2})$/;
+  const schedZoneRefused = (tz) => "The time zone \"" + tz.slice(0, 64) + "\" cannot be used, so no task was proposed. Ask again with a zone name such as UTC or America/New_York.";
+  function schedKnownZone(tz) {
+    if (!SCHED_ZONE.test(tz)) return false;
+    try { return !!new Intl.DateTimeFormat("en-US", { timeZone: tz }); } catch (e) { return false; }
+  }
   const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
   function scheduleAllowed(info, tid, turn) {
     if (!info || info.id !== tid || !["owner", "branch"].includes(info.origin) || String(tid).startsWith("plan_")) return false;
@@ -867,13 +916,19 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     try { b = JSON.parse(fences[0]); } catch (e) { return bad; }
     if (!isObj(b)) return bad;
     if (schedMultiDay(b)) return { ok: false, reason: SCHED_MULTI_DAY };
-    if (Object.keys(b).some((k) => !["instruction", "rule", "title"].includes(k))) return bad;
+    if (Object.keys(b).some((k) => !["instruction", "rule", "title", "tz"].includes(k))) return bad;
     const instruction = typeof b.instruction === "string" ? b.instruction.trim() : "", rule = schedRule(b.rule);
     if (!instruction || instruction.length > 2000 || !rule) return bad;
     const plan = { instruction, rule };
     if (ownValue(b, "title") !== undefined && b.title !== null) {
       if (typeof b.title !== "string" || b.title.length > 200 || /[\r\n]/.test(b.title)) return bad;
       if (b.title.trim()) plan.title = b.title.trim();
+    }
+    if (ownValue(b, "tz") !== undefined) {
+      const tz = typeof b.tz === "string" ? b.tz.trim() : "";
+      if (!tz) return bad;
+      if (!schedKnownZone(tz)) return { ok: false, reason: schedZoneRefused(tz) };
+      plan.tz = tz;
     }
     return { ok: true, plan };
   }
@@ -908,7 +963,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // #13112: a reply counts only as "reply to <someone>", a post only with where it goes ("post ... to|in|on").
   const SCHED_MESSAGES = /\b(e-?mails?|e-?mailing|mail\w*|messag\w*|send\w*|texts?|texting|slack\w*|repl(?:y|ies|ied|ying)\s+to|forward(?:s|ed|ing)?|notif(?:y|ies|ied|ying|ications?)|dms?|post(?:s|ed|ing)?(?:\s+\S+){0,4}?\s+(?:to|in|on)|whatsapp|sms)\b/i;
   const mentionsMessages = (s) => SCHED_MESSAGES.test(String(s));
-  // #13112: a plan in any state but deleted holding the same instruction and an equal rule (a weekday compares by its
+  // #13112: a plan in any state but deleted holding the same instruction and rule (a weekday compares by its
   // first three letters); an active one first, then paused, complete, missed, then any other state.
   const schedDayKey = (d) => String(d).trim().toLowerCase().slice(0, 3);
   function sameRule(a, b) {
@@ -917,10 +972,18 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   }
   const SCHED_RANK = ["active", "paused", "complete", "missed"];
   const schedRank = (s) => (SCHED_RANK.includes(s) ? SCHED_RANK.indexOf(s) : SCHED_RANK.length);
-  const findScheduled = (plans, plan) => (Array.isArray(plans) ? plans : []).filter((p) => isObj(p)
+  const heldPlans = (plans, plan) => (Array.isArray(plans) ? plans : []).filter((p) => isObj(p)
     && typeof p.state === "string" && p.state !== "deleted" && typeof p.instruction === "string"
     && p.instruction.trim() === plan.instruction && sameRule(p.rule, plan.rule))
-    .sort((a, b) => schedRank(a.state) - schedRank(b.state))[0] || null;
+    .sort((a, b) => schedRank(a.state) - schedRank(b.state));
+  // #14325: two names of one zone (Etc/UTC and UTC) are the same; a plan with no zone matches none.
+  function canonicalZone(tz) {
+    try { return typeof tz === "string" ? new Intl.DateTimeFormat("en-US", { timeZone: tz }).resolvedOptions().timeZone : null; } catch (e) { return null; }
+  }
+  const sameZone = (a, b) => canonicalZone(a) !== null && canonicalZone(a) === canonicalZone(b);
+  // The plan holding the block in `zone`, the one the card shows; and, for a block naming no zone, one that differs only in its zone.
+  const findScheduled = (plans, plan, zone) => heldPlans(plans, plan).find((p) => sameZone(p.tz, zone)) || null;
+  const findElsewhere = (plans, plan, zone) => (plan.tz === undefined && heldPlans(plans, plan).find((p) => !sameZone(p.tz, zone))) || null;
   // `iso` as "YYYY-MM-DD HH:MM" in zone `tz`; in UTC, marked so, when the zone is unknown.
   function schedRunTime(iso, tz) {
     const d = typeof iso === "string" ? new Date(iso) : null;
@@ -931,17 +994,18 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       return p.year + "-" + p.month + "-" + p.day + " " + p.hour + ":" + p.minute;
     } catch (e) { return d.toISOString().slice(0, 16).replace("T", " ") + " UTC"; }
   }
-  // What the card says instead of Create when `found` already holds the block.
-  function scheduledStatus(found) {
-    const id = "(plan " + String(found.id) + ")";
-    if (found.state === "active") return "Already scheduled " + id;
-    if (found.state === "paused") return "Already scheduled, paused " + id;
+  // What the card says of `found`, a plan that already holds the block; with `elsewhere` it names the plan's zone (#14325).
+  function scheduledStatus(found, elsewhere) {
+    const id = "(plan " + String(found.id) + ")", tz = typeof found.tz === "string" ? found.tz.trim().slice(0, 64) : "";
+    const where = !elsewhere ? "" : tz ? " in " + tz : " with no time zone recorded";
+    if (found.state === "active") return "Already scheduled" + where + " " + id;
+    if (found.state === "paused") return "Already scheduled" + where + ", paused " + id;
     if (found.state === "complete") {
       const when = schedRunTime(found.last_slot, typeof found.tz === "string" ? found.tz : "UTC");
-      return when ? "Ran on " + when + " " + id : "Already ran " + id;
+      return when ? "Ran on " + when + where + " " + id : "Already ran" + where + " " + id;
     }
-    if (found.state === "missed") return "Missed its run time " + id;
-    return "Already exists, " + String(found.state) + " " + id;
+    if (found.state === "missed") return "Missed its run time" + where + " " + id;
+    return "Already exists" + where + ", " + String(found.state) + " " + id;
   }
   const schedOf = new WeakMap(); // a reply's entry -> its card or note, so a redraw replaces it
   function placeSchedule(aid, tid, ev, text, turn) {
@@ -954,7 +1018,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     schedOf.set(ev, box);
     (ev.extra || ev).append(box);
     if (!s.ok) { box.setAttribute("role", "note"); box.textContent = s.reason; return; }
-    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone, plan = s.plan;
+    const plan = s.plan, zone = plan.tz || Intl.DateTimeFormat().resolvedOptions().timeZone; // #14325: shown and posted alike
     box.setAttribute("role", "group"); box.setAttribute("aria-label", "Proposed scheduled task");
     const line = (cls, t) => { const p = el("p", cls); p.textContent = t; box.append(p); return p; };
     line("sched-label", "Proposed scheduled task" + (plan.title ? " · " + plan.title : ""));
@@ -962,6 +1026,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     line("sched-when", describeRule(plan.rule));
     line("sched-zone", "Times are in " + zone);
     if (mentionsMessages(plan.instruction)) line("sched-drafts", "Drafts only, never sends");
+    const elsewhere = line("sched-elsewhere", ""); // #14325: an equal plan in another zone, named beside Create
+    elsewhere.hidden = true; elsewhere.setAttribute("role", "status");
     const err = line("sched-error", ""), row = el("div", "sched-actions");
     err.hidden = true; err.setAttribute("role", "alert");
     const create = el("button", "sched-create"), dismiss = el("button", "sched-dismiss");
@@ -972,12 +1038,14 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     create.disabled = true; create.textContent = "Checking…";
     getJson(route(aid, "/api/plans")).then((d) => {
       if (!d || d.state !== "ok") throw new Error((d && d.reason) || "no plan list");
-      const found = findScheduled(d.plans, plan);
+      const found = findScheduled(d.plans, plan, zone);
       if (found) {
         row.remove(); err.remove();
         line("sched-done", scheduledStatus(found)).setAttribute("role", "status");
         return;
       }
+      const other = findElsewhere(d.plans, plan, zone);
+      if (other) { elsewhere.textContent = scheduledStatus(other, true); elsewhere.hidden = false; }
       ready = true; create.disabled = false; create.textContent = "Create";
     }).catch((e) => {
       err.textContent = "Could not check the existing scheduled tasks, so Create is off: " + e.message; err.hidden = false;
@@ -1199,11 +1267,141 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 
   const ICONS = { copy: ["M9 9h11v11H9z", "M5 15H4V4h11v1"], branch: ["M6 3v12", "M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", "M18 9a9 9 0 0 1-9 9"],
     clip: ["M6 3h12v18l-6-4-6 4z"], globe: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z", "M2 12h20", "M12 2a15 15 0 0 1 0 20 15 15 0 0 1 0-20z"] };
-  function icon(name) {
+  function icon(name, shapes) {
     const svg = svgEl("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", focusable: "false" });
-    ICONS[name].forEach((d) => svg.append(svgEl("path", { d })));
+    (shapes || ICONS[name].map((d) => ["path", { d }])).forEach(([tag, attrs]) => svg.append(svgEl(tag, attrs)));
     return svg;
   }
+  // #14098: the live step row. STEP_TABLE is the same JSON as the native apps' StepTable.swift; test_step_row.py
+  // compares the two. A row gives a step's words and its Lucide icon; nothing else of an event is shown.
+  // step-table:begin
+  const STEP_TABLE = [
+ {"key": "send", "label": "Sending", "symbol": "paperplane", "lucide": "send", "tools": []},
+ {"key": "upload", "label": "Uploading files", "symbol": "square.and.arrow.up", "lucide": "upload", "tools": []},
+ {"key": "wait", "label": "Waiting for a reply", "symbol": "hourglass", "lucide": "hourglass", "tools": []},
+ {"key": "check", "label": "Checking the saved reply", "symbol": "arrow.clockwise", "lucide": "refresh-cw", "tools": []},
+ {"key": "stop", "label": "Stopping", "symbol": "stop.circle", "lucide": "circle-stop", "tools": []},
+ {"key": "reply", "label": "Writing the reply", "symbol": "square.and.pencil", "lucide": "square-pen", "tools": []},
+ {"key": "thinking", "label": "Thinking", "symbol": "brain", "lucide": "brain", "tools": []},
+ {"key": "delegate", "label": "Delegating work", "symbol": "person.2", "lucide": "users", "tools": ["delegate_to_agent"]},
+ {"key": "handoff", "label": "Proposing a handoff", "symbol": "person.2", "lucide": "users", "tools": ["propose_handoff"]},
+ {"key": "mail-read", "label": "Reading mail", "symbol": "envelope.open", "lucide": "mail-open", "tools": ["gmail_read", "get_gmail_message_content"]},
+ {"key": "mail-search", "label": "Searching mail", "symbol": "envelope", "lucide": "mail", "tools": ["gmail_search", "gmail_list_messages", "search_gmail_messages", "search_email", "meeting_invite_find"]},
+ {"key": "mail-draft", "label": "Drafting mail", "symbol": "pencil.line", "lucide": "pen-line", "tools": ["gmail_draft", "create_draft"]},
+ {"key": "mail-work", "label": "Working on mail", "symbol": "envelope", "lucide": "mail", "tools": ["gmail", "compose_email", "send_email", "send_mail", "gmail_send", "gmail_send_draft", "send_draft"]},
+ {"key": "slack-read", "label": "Reading Slack", "symbol": "bubble.left.and.bubble.right", "lucide": "messages-square", "tools": ["slack_read_thread", "slack_read_channel", "slack_list_channels"]},
+ {"key": "slack-search", "label": "Searching Slack", "symbol": "bubble.left.and.bubble.right", "lucide": "messages-square", "tools": ["slack_search", "slack_search_messages", "slack_search_channels"]},
+ {"key": "calendar", "label": "Checking the calendar", "symbol": "calendar", "lucide": "calendar", "tools": ["calendar_list_events", "get_events", "list_events", "calendar_availability", "calendar_conflicts", "schedule_agenda"]},
+ {"key": "calendar-use", "label": "Using the calendar", "symbol": "calendar", "lucide": "calendar", "tools": ["calendar", "own_calendar"]},
+ {"key": "memory", "label": "Checking memory", "symbol": "archivebox", "lucide": "archive", "tools": ["memory_recall", "memory_recall_all", "memory_recall_deep", "memory_list", "memory_search", "search_memory", "recall_memories", "kg_query"]},
+ {"key": "memory-save", "label": "Saving to memory", "symbol": "bookmark", "lucide": "bookmark", "tools": ["memory_remember", "memory_note", "memory_write", "memory_store", "store_memory", "create_memory", "kg_assert"]},
+ {"key": "web", "label": "Searching the web", "symbol": "globe", "lucide": "globe", "tools": ["web_search"]},
+ {"key": "doc-search", "label": "Searching documents", "symbol": "doc.text.magnifyingglass", "lucide": "file-search", "tools": ["search_docs", "search_documents", "search_drive_files", "okg_search"]},
+ {"key": "doc-read", "label": "Reading a document", "symbol": "doc.text", "lucide": "file-text", "tools": ["document_read", "document_text", "get_document", "get_document_structure", "read_doc", "read_file", "read_saved_markdown", "get_drive_file_content"]},
+ {"key": "doc-write", "label": "Writing a document", "symbol": "doc.badge.plus", "lucide": "file-plus", "tools": ["create_document", "write_file", "save_markdown"]},
+ {"key": "doc-work", "label": "Working on a document", "symbol": "doc.text", "lucide": "file-text", "tools": ["workspace_edit"]},
+ {"key": "sheet", "label": "Reading a sheet", "symbol": "tablecells", "lucide": "table", "tools": ["read_sheet", "read_values", "get_spreadsheet"]},
+ {"key": "train", "label": "Checking trains", "symbol": "tram", "lucide": "train-front", "tools": ["get_train_schedule", "get_train_alerts"]},
+ {"key": "weather", "label": "Checking the weather", "symbol": "cloud.sun", "lucide": "cloud-sun", "tools": ["get_weather"]},
+ {"key": "tasks", "label": "Checking tasks", "symbol": "checklist", "lucide": "list-checks", "tools": ["task_list", "task_lists", "list_tasks"]},
+ {"key": "tasks-use", "label": "Using tasks", "symbol": "checklist", "lucide": "list-checks", "tools": ["own_tasks"]},
+ {"key": "tool", "label": "Using a tool", "symbol": "wrench.and.screwdriver", "lucide": "wrench", "tools": []}
+];
+  // step-table:end
+  // Lucide 0.525.0, ISC; see THIRD_PARTY_NOTICES.md.
+  const LUCIDE = {
+ "archive": [["rect",{"width":"20","height":"5","x":"2","y":"3","rx":"1"}],["path",{"d":"M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"}],["path",{"d":"M10 12h4"}]],
+ "bookmark": [["path",{"d":"m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"}]],
+ "brain": [["path",{"d":"M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"}],["path",{"d":"M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"}],["path",{"d":"M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"}],["path",{"d":"M17.599 6.5a3 3 0 0 0 .399-1.375"}],["path",{"d":"M6.003 5.125A3 3 0 0 0 6.401 6.5"}],["path",{"d":"M3.477 10.896a4 4 0 0 1 .585-.396"}],["path",{"d":"M19.938 10.5a4 4 0 0 1 .585.396"}],["path",{"d":"M6 18a4 4 0 0 1-1.967-.516"}],["path",{"d":"M19.967 17.484A4 4 0 0 1 18 18"}]],
+ "calendar": [["path",{"d":"M8 2v4"}],["path",{"d":"M16 2v4"}],["rect",{"width":"18","height":"18","x":"3","y":"4","rx":"2"}],["path",{"d":"M3 10h18"}]],
+ "circle-stop": [["circle",{"cx":"12","cy":"12","r":"10"}],["rect",{"x":"9","y":"9","width":"6","height":"6","rx":"1"}]],
+ "cloud-sun": [["path",{"d":"M12 2v2"}],["path",{"d":"m4.93 4.93 1.41 1.41"}],["path",{"d":"M20 12h2"}],["path",{"d":"m19.07 4.93-1.41 1.41"}],["path",{"d":"M15.947 12.65a4 4 0 0 0-5.925-4.128"}],["path",{"d":"M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6Z"}]],
+ "file-plus": [["path",{"d":"M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"}],["path",{"d":"M14 2v4a2 2 0 0 0 2 2h4"}],["path",{"d":"M9 15h6"}],["path",{"d":"M12 18v-6"}]],
+ "file-search": [["path",{"d":"M14 2v4a2 2 0 0 0 2 2h4"}],["path",{"d":"M4.268 21a2 2 0 0 0 1.727 1H18a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v3"}],["path",{"d":"m9 18-1.5-1.5"}],["circle",{"cx":"5","cy":"14","r":"3"}]],
+ "file-text": [["path",{"d":"M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"}],["path",{"d":"M14 2v4a2 2 0 0 0 2 2h4"}],["path",{"d":"M10 9H8"}],["path",{"d":"M16 13H8"}],["path",{"d":"M16 17H8"}]],
+ "globe": [["circle",{"cx":"12","cy":"12","r":"10"}],["path",{"d":"M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"}],["path",{"d":"M2 12h20"}]],
+ "hourglass": [["path",{"d":"M5 22h14"}],["path",{"d":"M5 2h14"}],["path",{"d":"M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"}],["path",{"d":"M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"}]],
+ "list-checks": [["path",{"d":"m3 17 2 2 4-4"}],["path",{"d":"m3 7 2 2 4-4"}],["path",{"d":"M13 6h8"}],["path",{"d":"M13 12h8"}],["path",{"d":"M13 18h8"}]],
+ "mail": [["path",{"d":"m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"}],["rect",{"x":"2","y":"4","width":"20","height":"16","rx":"2"}]],
+ "mail-open": [["path",{"d":"M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0l8 6Z"}],["path",{"d":"m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10"}]],
+ "messages-square": [["path",{"d":"M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"}],["path",{"d":"M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"}]],
+ "pen-line": [["path",{"d":"M12 20h9"}],["path",{"d":"M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z"}]],
+ "refresh-cw": [["path",{"d":"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"}],["path",{"d":"M21 3v5h-5"}],["path",{"d":"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"}],["path",{"d":"M8 16H3v5"}]],
+ "send": [["path",{"d":"M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"}],["path",{"d":"m21.854 2.147-10.94 10.939"}]],
+ "square-pen": [["path",{"d":"M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"}],["path",{"d":"M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"}]],
+ "table": [["path",{"d":"M12 3v18"}],["rect",{"width":"18","height":"18","x":"3","y":"3","rx":"2"}],["path",{"d":"M3 9h18"}],["path",{"d":"M3 15h18"}]],
+ "train-front": [["path",{"d":"M8 3.1V7a4 4 0 0 0 8 0V3.1"}],["path",{"d":"m9 15-1-1"}],["path",{"d":"m15 15 1-1"}],["path",{"d":"M9 19c-2.8 0-5-2.2-5-5v-4a8 8 0 0 1 16 0v4c0 2.8-2.2 5-5 5Z"}],["path",{"d":"m8 19-2 3"}],["path",{"d":"m16 19 2 3"}]],
+ "upload": [["path",{"d":"M12 3v12"}],["path",{"d":"m17 8-5-5-5 5"}],["path",{"d":"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"}]],
+ "users": [["path",{"d":"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"}],["path",{"d":"M16 3.128a4 4 0 0 1 0 7.744"}],["path",{"d":"M22 21v-2a4 4 0 0 0-3-3.87"}],["circle",{"cx":"9","cy":"7","r":"4"}]],
+ "wrench": [["path",{"d":"M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"}]],
+ "x": [["path",{"d":"M18 6 6 18"}],["path",{"d":"m6 6 12 12"}]]
+};
+  const stepWords = (key) => STEP_TABLE.find((r) => r.key === key);
+  // An unknown tool's name as words, or "" when it could be an address, a path or an id. StepTable.readable has the same rules.
+  function readableTool(name) {
+    if (!/^[A-Za-z][A-Za-z0-9_-]{1,39}$/.test(name) || /[0-9]{4}/.test(name)) return "";
+    const words = name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[_\- ]+/).filter(Boolean);
+    if (words.some((w) => w.length > 16 || (w.length >= 8 && /[0-9]/.test(w)))) return "";
+    const text = words.join(" ");
+    return text === "tool" ? "" : text.charAt(0).toUpperCase() + text.slice(1);
+  }
+  function stepWordsFor(kind, name) {
+    if (kind === "inference") return stepWords("thinking");
+    if (kind === "delegation" || kind === "handoff") return stepWords("delegate");
+    const raw = typeof name === "string" ? name : "", bare = raw.replace(/^mcp__.*?__/, "");
+    const known = STEP_TABLE.find((r) => r.tools.includes(bare.toLowerCase()));
+    if (known) return known;
+    const neutral = stepWords("tool"), label = readableTool(bare);
+    return label ? { ...neutral, label } : neutral;
+  }
+  // step-words:end
+  // One turn's row: appended to `thread` at the send, then moved to the top of the turn's own entry. Only a stream
+  // event adds or ends a step; `show` names a state of the turn itself; `end` removes the row.
+  function stepRow(thread) {
+    const row = el("div", "step-row"), trail = el("div", "step-trail"), now = el("div", "step step-now");
+    row.setAttribute("role", "group"); row.setAttribute("aria-label", "Assistant steps");
+    row.append(trail, now);
+    const steps = [];
+    let state = "send", ended = false;
+    const said = (s) => s.words.label + (s.state === "failed" ? " failed" : ", " + s.state);
+    const draw = (s) => [icon("", LUCIDE[s.words.lucide]), ...(s.state === "failed" ? [icon("", LUCIDE.x)] : [])];
+    function paint() {
+      if (ended) return;
+      const newest = state ? null : steps[steps.length - 1];
+      trail.replaceChildren(...(newest ? steps.slice(0, -1) : steps).map((s) => {
+        const n = el("span", "step");
+        n.dataset.state = s.state; n.title = said(s); n.setAttribute("role", "img"); n.setAttribute("aria-label", said(s));
+        n.append(...draw(s));
+        return n;
+      }));
+      const shown = newest || { words: stepWords(state), state: "running" }, label = el("span");
+      label.textContent = shown.words.label + (shown.state === "failed" ? " failed" : "");
+      now.dataset.state = shown.state; now.replaceChildren(...draw(shown), label);
+      trail.scrollLeft = trail.scrollWidth; // the latest icons stay in view
+    }
+    // `s.line` rewrites the step's line in the turn's fold; it runs at every end of the step.
+    const set = (s, to, ms) => { s.state = to; s.ms = ms; if (s.line) s.line(); };
+    const settle = (to) => steps.forEach((s) => { if (s.state === "running") set(s, to); });
+    paint();
+    if (thread) { thread.append(row); scrollEnd(thread); }
+    return {
+      moveInto(ev) { ev.replaceChildren(row, ...ev.children); paint(); },
+      // Answers the step the event started or ended, or null.
+      step(kind, d) {
+        if (!d || typeof d !== "object") return null;
+        const to = d.state || (kind === "delegation" || kind === "handoff" ? "done" : "");
+        if (!["running", "done", "failed", "ended"].includes(to)) return null; // ended: no result is known
+        let open = to === "running" ? null : steps.find((s) => s.state === "running" && s.kind === kind && (!d.name || s.name === d.name));
+        if (open) set(open, to, d.ms); else steps.push(open = { kind, name: d.name, words: stepWordsFor(kind, d.name), state: to, ms: d.ms });
+        state = ""; paint();
+        return open;
+      },
+      // Only a wait leaves an open step running: the reply ends it as done, a stop or a lost stream as ended, not failed.
+      show(key) { if (key !== "wait") settle(key === "reply" ? "done" : "ended"); if (state !== key) { state = key; paint(); } },
+      end() { settle("ended"); ended = true; row.hidden = true; row.remove(); },
+    };
+  }
+
   function addAction(ev, slot, label, onclick) {
     const b = el("button", "act-btn");
     b.type = "button"; b.title = label; b.setAttribute("aria-label", label);
@@ -1262,15 +1460,22 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     t.summary.dataset.activity = counts.join(" \u00b7 ");
     t.summary.setAttribute("aria-label", t.summary.textContent + " \u00b7 " + t.summary.dataset.activity);
   }
-  // #12453: a step's own name when the stream or the saved turn gives one; a delegation or handoff
-  // names its target ("Delegated to qa · check the build"). A nameless tool step stays "Tool step N".
-  function stepLabel(st, index) {
-    const name = typeof st.name === "string" ? st.name : typeof st.tool === "string" ? st.tool : "";
-    if (st.kind === "delegation" || st.kind === "handoff") {
-      const target = st.agent || st.target || st.assignee;
-      return "Delegated" + (target ? " to " + target : "") + (name || st.text ? " · " + (name || st.text) : "");
-    }
-    return name || "Tool step " + index;
+  // #14098: a step in the fold is the live row's words and the step's state; a tool's raw name never shows.
+  // A delegation or handoff also names its target ("Delegating work · done · to qa · check the build", #12453).
+  function stepText(st, state) {
+    const handed = st.kind === "delegation" || st.kind === "handoff", target = st.agent || st.target || st.assignee;
+    return stepWordsFor(st.kind, st.name || st.tool).label + " · " + state + (state === "running" ? " (content hidden)" : "") +
+      (typeof st.ms === "number" ? " · " + took(st.ms) : "") +
+      (handed && target ? " · to " + target : "") + (handed && st.text ? " · " + st.text : "");
+  }
+  // `s` is the live row's step, so an end always rewrites the line of the step it ended.
+  function foldStep(t, s, d) {
+    if (!s || s.line) return;
+    if (s.kind === "tool") t.tools += 1; else t.delegations += 1;
+    activityCounts(t); // #12453: the fold shows from the first step
+    const li = addStep(t, "");
+    s.line = () => { li.textContent = stepText({ ...d, kind: s.kind, ms: s.ms }, s.state); };
+    s.line();
   }
   function settleFold(t, ms) {
     if (!t.tools && !t.delegations) { t.fold.remove(); return; }
@@ -1370,9 +1575,10 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const v = current && views.get(current);
     const busy = !v || v.inflight > 0 || !!v.opening || !!v.unconfirmed; // #12453: no send before the server confirms the thread
     // #12453: while a turn runs, Send is a spinner that says whether the message is still going out.
-    const sending = !!v && v.inflight > 0, label = sending ? (v.submitting ? "Sending message" : "Receiving reply") : "Send";
+    const sending = !!v && v.inflight > 0, preparing = !!v && v.jobs.length > 0; // #14350
+    const label = sending ? (v.submitting ? "Sending message" : "Receiving reply") : preparing ? "Preparing attachment" : "Send";
     $("send").setAttribute("aria-busy", String(sending)); $("send").setAttribute("aria-label", label); $("send").title = label;
-    $("send").disabled = busy; $("attach-btn").disabled = busy; $("docs-btn").disabled = busy;
+    $("send").disabled = busy || preparing; $("attach-btn").disabled = busy; $("docs-btn").disabled = busy;
     $("stop-btn").hidden = !v || !v.running.size; // #12984: only while a known turn of this assistant runs
     const answering = !!v && (v.inflight > 0 || (v.info && v.info.answering > 0));
     $("state").textContent = answering ? "answering" : "idle";
@@ -1433,6 +1639,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   };
   $("thread-name-edit").oninput = (e) => e.currentTarget.setCustomValidity("");
   function paintThread() {
+    syncDraft(); // #12453: the message box follows the thread on screen
     const v = current && views.get(current);
     const t = v && v.threadInfo;
     if (titleEdit && (titleEdit.aid !== current || titleEdit.id !== (t && t.id))) closeTitleEditor();
@@ -1557,6 +1764,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     tv.items = tv.items.filter(t => t.assistant !== aid || t.id !== tid);
     const v = views.get(aid);
     if (v && v.threadId === tid) {
+      dropJobs(aid); // #14350
       v.openRequest = (v.openRequest || 0) + 1;
       v.opening = v.unconfirmed = false;
       v.thread.replaceChildren(); v.threadInfo = v.threadId = null; v.bubbles.clear();
@@ -1691,11 +1899,11 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   // #12615: a saved turn's work steps and produced files into its fold.
   function addWork(a, turn) {
     (Array.isArray(turn.work) ? turn.work : []).forEach((st) => {
-      if (st.kind === "tool") {
-        a.tools += 1;
-        addStep(a, stepLabel(st, a.tools) + " · " + (st.state || "done") + (typeof st.ms === "number" ? " · " + took(st.ms) : ""));
-      } else if (st.kind === "delegation" || st.kind === "handoff") { a.delegations += 1; addStep(a, stepLabel(st, 0)); } // #12453
-      else if (st.text) addStep(a, String(st.text));
+      if (st.kind === "tool" || st.kind === "delegation" || st.kind === "handoff") {
+        if (st.kind === "tool") a.tools += 1; else a.delegations += 1; // #12453
+        const state = st.failed === true ? "failed" : st.state || "done";
+        addStep(a, stepText(st, state === "done" || state === "failed" ? state : "ended")); // #14098: none runs in a saved turn
+      } else if (st.text) addStep(a, String(st.text));
     });
     (Array.isArray(turn.files) ? turn.files : []).forEach((f) => addFile(a, f));
   }
@@ -1746,6 +1954,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   async function openThread(aid, tid, background) {
     if (!background) showThreads(false);
     const v = view(aid);
+    if (tid !== v.threadId) dropJobs(aid); // #14350
     const request = v.openRequest = (v.openRequest || 0) + 1; // #12453: a later open, or a send, wins
     const url = threadURL(aid, tid), saved = snapshots.get(url);
     const cached = !v.running.size && restorable(saved, aid, tid); // never over a turn this page streams
@@ -1764,6 +1973,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     if (failed && failed.status === 404) { // #12453: the thread is gone; its snapshot goes with it
       remember(url, undefined);
       if (v.threadId === tid && v.unconfirmed) {
+        dropJobs(aid); // #14350
         v.thread.replaceChildren(); v.threadId = null; v.threadInfo = null; v.bubbles = new Map(); v.unconfirmed = false;
         if (aid === current) paintThread();
       }
@@ -1780,6 +1990,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       if (t.turn_count) t = await getJson(route(aid, "/api/threads/" + encodeURIComponent(t.id)));
       showThreads(false);
       const v = view(aid);
+      dropJobs(aid); // #14350
       v.loaded = true;
       v.openRequest = (v.openRequest || 0) + 1; v.opening = false; v.unconfirmed = false; // #12453: an open still loading does not replace it
       if (aid !== current) select(aid); else refreshHeader();
@@ -1888,8 +2099,8 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     picker.title = notices.join(", ") || "Choose assistant";
   }
 
-  async function api(aid, path, body, raw) {
-    const opts = { method: "POST" };
+  async function api(aid, path, body, raw, signal) {
+    const opts = { method: "POST", signal };
     if (raw) { opts.body = raw; if (raw.docRoot !== undefined) opts.headers = { "X-Doc-Root": String(raw.docRoot) }; } // #12617: a picked file's root
     else { opts.headers = { "Content-Type": "application/json" }; opts.body = JSON.stringify(body); }
     const r = await fetch(route(aid, path), opts);
@@ -1898,10 +2109,10 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     return d;
   }
 
-  function chip(att, onRemove) {
+  function chip(att, onRemove, lead = "file: ") {
     const c = document.createElement("span");
     c.className = "chip";
-    c.textContent = "file: " + att.name + " (" + size(att.size) + ")";
+    c.textContent = lead + att.name + " (" + size(att.size) + ")";
     if (onRemove) {
       const x = document.createElement("button");
       x.type = "button"; x.textContent = "x"; x.title = "remove"; x.onclick = onRemove;
@@ -1914,25 +2125,250 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   function renderPending() {
     const v = current && views.get(current);
     const list = v ? v.pending : [];
-    $("pending").replaceChildren(...list.map((a, i) => chip(a, () => { list.splice(i, 1); renderPending(); })));
+    $("pending").replaceChildren(...list.map((a, i) => chip(a, () => { list.splice(i, 1); renderPending(); })),
+      ...(v ? v.jobs : []).map((job) => jobChip(v, job)));
   }
+  // #14350: a file still being converted or uploaded; its x cancels it.
+  function jobChip(v, job) {
+    const c = chip({ name: job.name, size: job.size }, () => {
+      job.ctl.abort(); v.jobs = v.jobs.filter((j) => j !== job);
+      say("attach cancelled: " + job.name); renderPending(); refreshHeader();
+    }, "preparing: ");
+    c.className = "chip preparing";
+    return c;
+  }
+  // #14350: leaving a thread cancels what is still being attached to it, so nothing lands in the next one.
+  function dropJobs(aid) {
+    const v = aid && views.get(aid);
+    if (!v || !v.jobs.length) return;
+    const jobs = v.jobs;
+    v.jobs = [];
+    jobs.forEach((job) => { job.ctl.abort(); leftNote(job.name + " was not ready", aid); });
+    if (aid === current) { renderPending(); refreshHeader(); }
+  }
+
+  // photo-prep:begin
+  // #14350: every image is decoded here, drawn upright at the size the model reads, and encoded anew before it
+  // is uploaded. The canvas holds pixels only, so location and other source metadata stay on the device. An
+  // image that cannot be decoded is refused; the original is never sent instead.
+  const PHOTO_IN_BYTES = 50 * 1024 * 1024, PHOTO_IN_PIXELS = 64e6; // before decoding: 64 MP is 256 MB of pixels
+  const PHOTO_OUT_BYTES = 3750000, PHOTO_OUT_SIDE = 8000; // ask_attachments.py MAX_IMAGE_BYTES, MAX_IMAGE_SIDE
+  const PHOTO_OUT_PIXELS = 2576 * 1932; // a 4:3 photo at 2576 a side; by area, so a tall screenshot stays readable
+  const IMAGE_EXT = new RegExp("[.](a?png|jp[eg]|jpeg|jfif|webp|hei[cf]s?|hif|avifs?|gif|bmp|dib|tiff?|jxl|jxr|wdp|ico|cur|icns|tga|exr"
+    + "|jp2|jpf|jpx|jpm|j2[ckp]|jpc|ps[db]|svgz|dng|cr[23w]|crw|nef|nrw|arw|sr[f2w]|raf|rw[2l]|orf|pef|3fr|fff|iiq|erf|mrw|x3f|kdc|dcr)$", "i");
+  const RESAVE = "save it as a JPEG or PNG in a photo app and attach that file";
+  const refusal = (why) => Object.assign(new Error(why), { refusal: why });
+  // p, or a rejection as soon as the signal aborts: a decode cannot be stopped, only left behind.
+  const orAbort = (signal, p) => new Promise((ok, no) => {
+    const stop = () => no(new Error("cancelled"));
+    if (signal.aborted) stop(); else signal.addEventListener("abort", stop, { once: true });
+    p.then(ok, no);
+  });
+  const ascii = (b, i, n) => String.fromCharCode(...b.subarray(i, i + n));
+  function brandsOf(b) { // of an ISO media file (HEIC, AVIF, CR3, video): the major brand and the compatible ones
+    const brands = [ascii(b, 8, 4)], end = Math.min(b.length, new DataView(b.buffer).getUint32(0));
+    for (let i = 16; i + 4 <= end; i += 4) brands.push(ascii(b, i, 4));
+    return brands;
+  }
+  // What the first bytes say; "other" is an image, by content, type or name, that the page does not convert
+  // (camera RAW, TIFF, JPEG 2000, Photoshop). "svg" is text, checked by svgSafe. "" is not an image and is
+  // uploaded as it is.
+  function imageKind(b, f) {
+    if (b[0] === 0x89 && ascii(b, 1, 3) === "PNG") return "png";
+    if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "jpeg";
+    if (ascii(b, 0, 4) === "RIFF" && ascii(b, 8, 4) === "WEBP") return "webp";
+    if (ascii(b, 0, 4) === "GIF8") return "gif";
+    if (ascii(b, 4, 4) === "ftyp") {
+      const brands = brandsOf(b);
+      if (brands[0] === "crx ") return "other";
+      if (brands.some((x) => /^avi[fs]$/.test(x))) return "avif";
+      if (brands.some((x) => /^(he[iv][cxms]|mif[12]|msf1)$/.test(x))) return "heic";
+    }
+    const two = ascii(b, 0, 2), tiff = (two === "II" || two === "MM") && b.subarray(2, 8).includes(0); // and the RAW formats built on it
+    const bmp = two === "BM" && b.length > 9 && !b[6] && !b[7] && !b[8] && !b[9];
+    if (tiff || bmp || (b[0] === 0 && /^(JXL |jP {2})$/.test(ascii(b, 4, 4))) || (b[0] === 0xff && (b[1] === 0x0a || b[1] === 0x4f))
+      || /^(8BPS|FOVb|FUJI)/.test(ascii(b, 0, 4)) && b.some((x) => x < 9)) return "other";
+    const type = String(f.type || "");
+    if (IMAGE_EXT.test(f.name) || (b[0] === 0x1f && b[1] === 0x8b && /^image[/]/i.test(type))) return "other"; // a packed SVG cannot be checked
+    if (/^image[/]svg/i.test(type) || /[.]svg$/i.test(f.name) || /^\W*<(!--|[?]xml|!doctype svg|(\w+:)?svg)\b/i.test(ascii(b, 0, b.length))) return "svg";
+    return /^image[/]/i.test(type) ? "other" : "";
+  }
+  // An SVG, or other XML, goes up as text; one that embeds a picture would carry that picture's metadata along.
+  function svgSafe(b) {
+    const text = new TextDecoder("latin1").decode(b).replace(/\0/g, ""); // the NULs of UTF-16
+    return !(/<(\w+:)?svg\b/i.test(text) && /data:\s*(image|application)[/]/i.test(text));
+  }
+  // The end of a GIF's data sub-blocks that start at i: a length byte each, 0 for the last.
+  function gifBlocks(b, i) { while (b[i]) i += b[i] + 1; return i + 1; }
+  // [width, height, animated] from the file's structure, read before anything is decoded; null for a file that is
+  // damaged or cut short, since a browser may draw that with a blank part.
+  function photoSize(kind, b) {
+    const d = new DataView(b.buffer), n = b.length;
+    if (kind === "png") {
+      let animated = false;
+      for (let i = 8; i + 12 <= n; i += 12 + d.getUint32(i)) {
+        const name = ascii(b, i + 4, 4);
+        if (name === "acTL") animated = d.getUint32(i + 8) > 1;
+        if (name === "IEND") return [d.getUint32(16), d.getUint32(20), animated];
+      }
+      return null;
+    }
+    if (kind === "jpeg") {
+      let size = null;
+      for (let i = 2; i + 9 <= n;) {
+        const m = b[i + 1];
+        if (b[i] !== 0xff) return null;
+        if (m === 0xff) { i += 1; continue; }
+        if (m === 0xda) {
+          for (let j = n - 2; j > i; j -= 1) if (b[j] === 0xff && b[j + 1] === 0xd9) return size;
+          return null;
+        }
+        if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) size = [d.getUint16(i + 7), d.getUint16(i + 5)];
+        i += m === 1 || (m >= 0xd0 && m <= 0xd7) ? 2 : 2 + d.getUint16(i + 2);
+      }
+      return null;
+    }
+    if (kind === "gif") {
+      const colours = (flags) => flags & 0x80 ? 3 * 2 ** ((flags & 7) + 1) : 0;
+      let pictures = 0;
+      for (let i = 13 + colours(b[10]); i < n;) {
+        if (b[i] === 0x3b) return pictures ? [d.getUint16(6, true), d.getUint16(8, true), pictures > 1] : null;
+        if (b[i] === 0x21) { i = gifBlocks(b, i + 2); continue; }
+        if (b[i] !== 0x2c) return null;
+        pictures += 1; i = gifBlocks(b, i + 11 + colours(b[i + 9]));
+      }
+      return null;
+    }
+    if (kind === "webp") {
+      if (n < 30 || d.getUint32(4, true) + 8 > n) return null;
+      const form = ascii(b, 12, 4), bits = d.getUint32(21, true);
+      if (form === "VP8X") return [1 + (d.getUint32(24, true) & 0xffffff), 1 + (d.getUint32(26, true) >>> 8), (b[20] & 2) !== 0];
+      if (form === "VP8L") return [1 + (bits & 0x3fff), 1 + ((bits >>> 14) & 0x3fff)];
+      return form === "VP8 " ? [d.getUint16(26, true) & 0x3fff, d.getUint16(28, true) & 0x3fff] : null;
+    }
+    // HEIC and AVIF: the largest "ispe" (image size) box inside the top-level "meta" box; tiles have their own.
+    // The picture data is in "mdat"; no box may run over the end. Bytes after it that are no box are let be.
+    let best = null, data = false;
+    for (let i = 0; i + 16 <= n;) {
+      const word = d.getUint32(i), len = word === 1 ? d.getUint32(i + 8) * 2 ** 32 + d.getUint32(i + 12) : word || n - i;
+      const name = ascii(b, i + 4, 4);
+      if (len < 8 || !/^[\w ]{4}$/.test(name)) break;
+      if (i + len > n) return null;
+      if (name === "mdat") data = true;
+      if (name === "meta") {
+        for (let j = i + 8, end = Math.min(n, i + len) - 16; j <= end; j += 1) {
+          if (b[j] !== 0x69 || ascii(b, j, 4) !== "ispe") continue;
+          const w = d.getUint32(j + 8), h = d.getUint32(j + 12);
+          if (!best || w * h > best[0] * best[1]) best = [w, h];
+        }
+      }
+      i += len;
+    }
+    return best && data ? [...best, brandsOf(b).some((x) => /^(avis|msf1|hev[cxms])$/.test(x))] : null;
+  }
+  function checkPixels(size) {
+    if (!size || !(size[0] * size[1] > 0)) throw refusal("is damaged or not an image this browser can read; " + RESAVE);
+    if (size[0] * size[1] > PHOTO_IN_PIXELS) throw refusal("is over 64 megapixels; make it smaller in a photo app and attach that file");
+  }
+  const encode = (canvas, type, quality) => new Promise((ok, no) => canvas.toBlob(
+    (blob) => { if (blob && blob.type === type) ok(blob); else no(new Error("no " + type + " encoder")); }, type, quality));
+  // The File to upload for the image f: within the server's limits, upright, pixels only. Rejects with a `refusal`.
+  // Of an animation the canvas holds the first picture; `animated` on the File says that the rest is left out.
+  async function preparePhoto(f, kind, signal) {
+    if (f.size > PHOTO_IN_BYTES) throw refusal("is over 50 MB; make it smaller in a photo app and attach that file");
+    if (kind === "other") throw refusal("is damaged or not an image this browser can read; " + RESAVE);
+    const header = photoSize(kind, new Uint8Array(await orAbort(signal, f.arrayBuffer())));
+    checkPixels(header);
+    const img = new Image(), canvas = document.createElement("canvas");
+    const url = URL.createObjectURL(f.slice(0, f.size, "image/" + kind)); // the type by content, not the file's own
+    try {
+      img.src = url;
+      try { await orAbort(signal, img.decode()); }
+      catch (e) {
+        throw refusal(kind === "heic" ? "is a HEIC photo that this browser cannot read; " + RESAVE
+          : "is damaged or not an image this browser can read; " + RESAVE);
+      }
+      const w = img.naturalWidth, h = img.naturalHeight; // the EXIF rotation is applied, here and by drawImage
+      checkPixels([w, h]);
+      const scale = Math.min(1, PHOTO_OUT_SIDE / Math.max(w, h), Math.sqrt(PHOTO_OUT_PIXELS / (w * h)));
+      canvas.width = Math.max(1, Math.round(w * scale)); canvas.height = Math.max(1, Math.round(h * scale));
+      const ctx = canvas.getContext("2d");
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const tries = [["image/jpeg", 0.85], ["image/jpeg", 0.7], ["image/jpeg", 0.5]];
+      if (kind !== "jpeg" && kind !== "heic") tries.unshift(["image/png"]); // keeps transparency and sharp text
+      for (const [type, quality] of tries) {
+        if (type === "image/jpeg") { // JPEG has no transparency: white goes under the picture
+          ctx.globalCompositeOperation = "destination-over"; ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+        const blob = await orAbort(signal, encode(canvas, type, quality));
+        if (blob.size > PHOTO_OUT_BYTES) continue;
+        const name = f.name.replace(IMAGE_EXT, "") + (type === "image/png" ? ".png" : ".jpg");
+        return Object.assign(new File([blob], name, { type }), { animated: !!header[2] });
+      }
+      throw refusal("is still over 3.75 MB after it was made smaller; crop it and attach that file");
+    } finally { // iPhone Safari frees canvas and picture memory late unless both are emptied
+      URL.revokeObjectURL(url); img.src = ""; canvas.width = canvas.height = 0;
+    }
+  }
+  // photo-prep:end
 
   const MAX_ATTACH = 5 * 1024 * 1024; // the server's attach limit
   // #12453 M16: a refused or failed attachment shows in the transcript as well as in More.
-  const attachFail = (msg, aid = current) => { say(msg, aid); if (aid) failNote(view(aid).thread, msg); };
-  // The file goes to the prototype's run directory on this machine only.
+  const attachFail = (msg, aid = current) => { say(msg, aid); if (aid) failNote(view(aid).thread, msg); editorNote(msg); };
+  // The file goes to the chat server's directory; #14330: a live turn sends it to the assistant's model.
   // #12594: the attach icon, a drop on the composer and a pasted file all end here.
-  async function attachFiles(files) {
+  // #14350: one file at a time, so only one picture is decoded at once; Send waits for the last one (v.jobs).
+  let attachTail = Promise.resolve();
+  function attachFiles(files) {
     const aid = current;
     if (!files.length || !aid) return;
     if ($("attach-btn").disabled) { say("attach unavailable while a turn runs", aid); return; }
+    const v = view(aid);
     for (const f of files) {
-      if (f.size > MAX_ATTACH) { attachFail("attach refused: " + f.name + " is over 5 MB", aid); continue; }
-      try {
-        view(aid).pending.push(await api(aid, "/api/chat/attach?name=" + encodeURIComponent(f.name), null, f));
-        renderPending();
-        say("attached " + f.name + " to " + aid + " (kept on this machine)", aid);
-      } catch (e) { attachFail("attach failed: " + f.name + " upload failed: " + e.message, aid); }
+      const job = { name: f.name, size: f.size, tid: v.threadId, ctl: new AbortController() };
+      v.jobs.push(job);
+      attachTail = attachTail.then(() => attachOne(aid, v, f, job));
+    }
+    renderPending(); refreshHeader();
+  }
+  // Never rejects: a failure is a note in the transcript, and the next file goes on.
+  async function attachOne(aid, v, f, job) {
+    const signal = job.ctl.signal;
+    if (signal.aborted) return;
+    let kind = "";
+    try {
+      if (!f.slice) throw refusal("is over 5 MB"); // a listed document over the limit: a name and a size, no content
+      kind = imageKind(new Uint8Array(await orAbort(signal, f.slice(0, 256).arrayBuffer())), f);
+      let out = f;
+      if (kind && kind !== "svg") { out = await preparePhoto(f, kind, signal); if (f.docRoot !== undefined) out.docRoot = f.docRoot; }
+      else if (f.size > MAX_ATTACH) throw refusal("is over 5 MB");
+      else if (kind && !svgSafe(new Uint8Array(await orAbort(signal, f.arrayBuffer())))) {
+        throw refusal("is an SVG with a picture inside, whose location and other metadata cannot be removed here; " + RESAVE);
+      }
+      const att = await api(aid, "/api/chat/attach?name=" + encodeURIComponent(out.name), null, out, signal)
+        .catch((e) => { throw Object.assign(e, { upload: true }); });
+      if (signal.aborted) return;
+      addToDraft(aid, job.tid || v.threadId, "", [att]); // #12453: the draft of the thread it was picked in
+      say("attached " + out.name + " to " + aid + " (sent with your next message)", aid);
+      if (out.animated) {
+        const note = el("div", "ev note");
+        note.setAttribute("role", "status"); note.textContent = f.name + " is an animation; only its first picture is sent.";
+        v.thread.append(note); scrollEnd(v.thread); editorNote(note.textContent);
+      }
+    } catch (e) {
+      if (signal.aborted) return;
+      if (e.refusal) attachFail("attach refused: " + f.name + " " + e.refusal, aid);
+      else { // the browser's own error text goes to the console; the server's, "<status> <reason>", is written for the user
+        console.warn("attach:", e);
+        const why = !e.upload ? (kind && kind !== "svg" ? "could not be converted in this browser; " + RESAVE : "could not be read; choose it again")
+          : "upload failed: " + (/^\d{3} /.test(e.message) ? e.message : "the server did not answer; try again");
+        attachFail("attach failed: " + f.name + " " + why, aid);
+      }
+    } finally {
+      v.jobs = v.jobs.filter((j) => j !== job);
+      if (aid === current) { renderPending(); refreshHeader(); }
     }
   }
   $("attach-btn").onclick = () => $("file").click();
@@ -2020,6 +2456,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   $("docs-up").onclick = () => openDocs(docs.root, docs.path.split("/").slice(0, -1).join("/"));
   $("docs-cancel").onclick = () => $("docs-dialog").close();
   $("docs-attach").onclick = async () => {
+    const aid = current, tid = aid && view(aid).threadId;
     const picks = [...docs.picked.values()];
     docs.picked.clear(); paintPicked();
     $("docs-dialog").close();
@@ -2030,11 +2467,94 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       try { const f = new File([await (await getOk(docUrl("read", p.root, p.path))).blob()], p.name); f.docRoot = p.root; files.push(f); } // #12617
       catch (e) { attachFail("attach failed: " + p.name + " could not be read: " + e.message); }
     }
+    if (aid !== current || view(aid).threadId !== tid) { leftNote("the documents were not ready", aid); return; } // #14350
     attachFiles(files);
   };
   // The field grows with its text; the CSS max-height (8 lines) caps it, then it scrolls.
   const fitText = () => { const t = $("text"); t.style.height = "auto"; t.style.height = t.scrollHeight + "px"; paintUpdate(); };
   $("text").addEventListener("input", fitText);
+
+  // #12453: the larger editor is this same form, restyled. A click on the field opens it; focus alone never does.
+  let editorInert = null; // the page parts made inert while it is open, else null
+  function fitEditor() {
+    const vv = window.visualViewport;
+    if (!editorInert || !vv) return;
+    $("compose").style.setProperty("--vv-top", vv.offsetTop + "px");
+    $("compose").style.setProperty("--vv-height", vv.height + "px");
+  }
+  function editorNote(msg, always) { const n = $("editor-note"); if (editorInert || always) n.textContent = [n.textContent, msg].filter(Boolean).join("\n"); }
+  // #14350: by the message field, not in a transcript: opening the next thread redraws that and replaces the status.
+  // It stays until a message is sent or the larger editor closes.
+  function leftNote(what, aid) { const msg = "attach cancelled: " + what + " when you left the thread"; say(msg, aid); editorNote(msg, true); }
+  function openEditor() {
+    if (editorInert) return;
+    const form = $("compose"), space = $("editor-space");
+    space.style.height = form.getBoundingClientRect().height + "px"; space.className = "open"; // the transcript keeps its size and place
+    editorInert = [...document.body.children].filter((e) => e !== form && e !== $("editor-scrim") && e.tagName !== "DIALOG" && !e.inert);
+    editorInert.forEach((e) => { e.inert = true; });
+    $("editor-scrim").className = "open"; form.className = "editor";
+    form.setAttribute("role", "dialog"); form.setAttribute("aria-modal", "true"); form.setAttribute("aria-labelledby", "editor-title");
+    fitEditor();
+  }
+  function closeEditor(refocus) {
+    if (!editorInert) return;
+    const form = $("compose");
+    editorInert.forEach((e) => { e.inert = false; }); editorInert = null; $("editor-note").textContent = "";
+    form.className = $("editor-scrim").className = $("editor-space").className = "";
+    ["role", "aria-modal", "aria-labelledby"].forEach((a) => form.removeAttribute(a));
+    fitText();
+    // On a touch screen the keyboard goes away with the editor.
+    if (matchMedia("(pointer: coarse)").matches) $("text").blur(); else if (refocus) $("text").focus();
+  }
+  $("text").addEventListener("click", openEditor);
+  $("editor-close").onclick = $("editor-scrim").onclick = () => closeEditor(true);
+  $("compose").addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && editorInert && !e.isComposing) { e.preventDefault(); closeEditor(true); }
+  });
+  if (window.visualViewport && window.visualViewport.addEventListener) ["resize", "scroll"].forEach((k) => window.visualViewport.addEventListener(k, fitEditor));
+
+  // #12453: each thread keeps its own unsent text, caret and attachments, in page memory only. Text typed
+  // before a thread has an id moves to the thread that opens; text of a thread that is gone stays in the box.
+  const drafts = new Map(); // "assistant/thread" -> { text, start, end, pending }
+  let draftAid = null, draftKey = null; // whose draft the box holds
+  const keyOf = (aid, tid) => aid + "/" + (tid || "");
+  function mergeDrafts(list) {
+    if (list.length === 1) return list[0];
+    const text = list.map((d) => d.text).filter(Boolean).join("\n");
+    return { text, start: text.length, end: text.length, pending: list.flatMap((d) => d.pending) };
+  }
+  function syncDraft() {
+    const v = current && views.get(current);
+    if (!v) return;
+    const key = keyOf(current, v.threadId), t = $("text");
+    if (key === draftKey) return;
+    if (draftKey !== null) {
+      const old = views.get(draftAid);
+      drafts.set(draftKey, { text: t.value, start: t.selectionStart, end: t.selectionEnd, pending: old ? old.pending : [] });
+      const from = new Set([key, keyOf(current, null), ...(!v.threadId && draftAid === current ? [draftKey] : [])]);
+      const held = [...from].filter((k) => drafts.has(k)).map((k) => drafts.get(k)).filter((d) => d.text || d.pending.length);
+      from.forEach((k) => drafts.delete(k));
+      const d = mergeDrafts(held);
+      v.pending = d.pending;
+      if (t.value !== d.text) { t.value = d.text; t.setSelectionRange(d.start, d.end); fitText(); }
+      renderPending();
+    }
+    draftAid = current; draftKey = key;
+  }
+  // Adds to a thread's draft, on screen or not. Returned text goes before anything typed since.
+  function addToDraft(aid, tid, text, atts) {
+    const v = view(aid), shown = keyOf(aid, tid) === draftKey, t = $("text");
+    if (!shown) {
+      const key = keyOf(aid, tid);
+      drafts.set(key, mergeDrafts([{ text, start: text.length, end: text.length, pending: atts }, ...(drafts.has(key) ? [drafts.get(key)] : [])]));
+      return;
+    }
+    if (text) { t.value = [text, t.value].filter(Boolean).join("\n"); fitText(); }
+    const ids = new Set(v.pending.map((a) => a.id));
+    const fresh = atts.filter((a) => !ids.has(a.id));
+    if (text) v.pending.unshift(...fresh); else v.pending.push(...fresh);
+    renderPending();
+  }
 
   // #12453: a chat deploy or restart serves a new build. Every BUILD_CHECK_MS the page asks the
   // server for its build id; one that differs from the id stamped into this page shows the bar.
@@ -2043,7 +2563,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   const BUILD_CHECK_MS = 30000;
   const builtAs = $("ta-build").content, BUILD = typeof builtAs === "string" ? builtAs : "";
   const upd = { build: "", later: "", armed: false };
-  const typed = () => $("text").value.trim() !== "";
+  const typed = () => [$("text").value, ...[...drafts.values()].map((d) => d.text)].some((x) => x.trim() !== "");
   function paintUpdate() {
     const ready = upd.build !== "", later = ready && upd.later === upd.build;
     $("update-bar").hidden = !ready || later;
@@ -2414,7 +2934,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     setActivity(aid, "waiting");
     const started = Date.now();
     addOwnerTurn(aid, v.thread, "you", text, atts, started / 1000); // #12615; #12453: no row under it
-    if (atts.length && live) say("attachments stay on this machine; the assistant gets the question only", aid);
+    const steps = stepRow(v.thread); // #14098: under the prompt from the send
     let turnId, turnThread = v.threadId;
     try {
       const body = { text, attachments: atts.map((a) => a.id) };
@@ -2425,23 +2945,64 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       if (aid === current && turnThread) remember("selected", { aid, tid: turnThread }); // #12453
       v.submitting = false; refreshHeader();
     } catch (e) {
+      steps.end();
       say("send failed: " + e.message, aid); setActivity(aid, "failed", "failed · send: " + e.message);
       failNote(v.thread, "send failed: " + e.message); // #12453: in the transcript, not only in More
-      // #12453: the text and attachments go back into the message box, unless the owner moved on or typed again.
-      if (aid === current && v.threadId === turnThread && !$("text").value) {
-        $("text").value = (kind === "digest" ? DIGEST_PREFIX : "") + text; fitText(); // #13525: as typed
-        const pendingIDs = new Set(v.pending.map((a) => a.id));
-        v.pending.unshift(...atts.filter((a) => !pendingIDs.has(a.id)));
-        renderPending();
-      }
+      // #12453: the text and attachments go back into the message box of the thread they came from.
+      addToDraft(aid, turnThread, (kind === "digest" ? DIGEST_PREFIX : "") + text, atts); // #13525: as typed
       v.submitting = false; v.inflight -= 1; refreshHeader(); renderSelector(); return;
     }
-    streamTurn(aid, turnId, turnThread, started);
+    streamTurn(aid, turnId, turnThread, started, false, steps);
   }
+  // turn-stream:begin
+  // #14098: a turn's event stream, read with fetch: an EventSource cannot send X-TA-Progress, which turns the live
+  // steps on. A turn is streamed once, so a refused or lost stream is never asked for again: it closes, then calls
+  // onerror. After close() no handler runs.
+  function sseParser(dispatch) {
+    const decoder = new TextDecoder();
+    let rest = "", afterCR = false, type = "", data = [];
+    const line = (s) => {
+      if (!s) { if (data.length) dispatch(type || "message", data.join("\n")); type = ""; data = []; return; }
+      const colon = s.indexOf(":"), field = colon < 0 ? s : s.slice(0, colon); // a comment's field is empty
+      const value = colon < 0 ? "" : s.slice(colon + 1).replace(/^ /, "");
+      if (field === "data") data.push(value); else if (field === "event") type = value;
+    };
+    return (bytes) => {
+      let text = decoder.decode(bytes, { stream: true }); // a character split over two chunks waits for its rest
+      if (!text) return;
+      if (afterCR && text[0] === "\n") text = text.slice(1); // a CRLF split over two chunks is one line end
+      afterCR = text.endsWith("\r");
+      const lines = (rest + text).split(/\r\n|\r|\n/);
+      rest = lines.pop();
+      lines.forEach(line);
+    };
+  }
+  function openTurnStream(url) {
+    const listeners = {}, request = new AbortController();
+    let closed = false;
+    const es = { onopen: null, onerror: null, addEventListener(type, f) { listeners[type] = f; },
+      close() { closed = true; request.abort(); } };
+    // A handler that throws is reported and the stream goes on, as with an EventSource.
+    const call = (f, e) => { if (closed || !f) return; try { f(e); } catch (err) { setTimeout(() => { throw err; }, 0); } };
+    (async () => {
+      try {
+        const r = await fetch(url, { headers: { Accept: "text/event-stream", "X-TA-Progress": "1" }, cache: "no-store", signal: request.signal });
+        if (r.status !== 200 || !/^text\/event-stream\b/i.test(r.headers.get("Content-Type") || "")) throw new Error("not a stream: HTTP " + r.status);
+        call(es.onopen);
+        const reader = r.body.getReader(), feed = sseParser((type, data) => call(listeners[type], { data }));
+        for (let part = await reader.read(); !part.done; part = await reader.read()) feed(part.value);
+      } catch (e) { /* refused, lost or closed: the same end */ }
+      if (closed) return;
+      es.close();
+      if (es.onerror) es.onerror();
+    })();
+    return es;
+  }
+  // turn-stream:end
   // #12453: the one stream path for an owner turn, typed or a request's answer; the caller counted it in flight.
   // #12985: `resume` is a turn found open on a thread read; a stream the server refuses (410: streamed before
   // the reload) or drops is followed through its saved state instead of being called failed.
-  function streamTurn(aid, turnId, turnThread, started, resume) {
+  function streamTurn(aid, turnId, turnThread, started, resume, steps = stepRow(null)) {
     const v = view(aid);
     turnOwner.set(turnId, aid);
     // Every write below resolves the thread through turnOwner, so a reply that arrives
@@ -2449,10 +3010,10 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const owner = () => views.get(turnOwner.get(turnId));
     const turnView = foldTurn(addEvent(owner().thread, "assistant streaming", v.info ? v.info.name : aid, "")); // #12615: fold + files + result
     const { ev, bubble } = turnView;
+    steps.moveInto(ev); steps.show("wait"); // #14098: the server took the turn
     if (owner().threadId === turnThread) owner().bubbles.set(turnId, bubble); // #12453: for a request it may raise
-    let marker = null, toolStart = 0, toolLabel = "";
     let failed = false, opened = false, noted = false;
-    const es = new EventSource(route(turnOwner.get(turnId), "/api/chat/stream/" + encodeURIComponent(turnId)));
+    const es = openTurnStream(route(turnOwner.get(turnId), "/api/chat/stream/" + encodeURIComponent(turnId)));
     const act = (state, detail) => setActivity(turnOwner.get(turnId), state, detail);
     const actState = () => owner().activity && owner().activity.state;
     let settled = false, stopping = false, following = false;
@@ -2463,6 +3024,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     let prose = null; // #12453: streamed text goes in .stream, which carries the 120-character line cap
     es.addEventListener("chunk", (e) => {
       if (actState() !== "replying") act("replying");
+      steps.show("reply");
       const node = document.createTextNode(JSON.parse(e.data).text);
       if (!prose) { prose = el("div", "stream"); bubble.append(prose); }
       chunks.push(node); segment.push(node); prose.append(node); scrollEnd(owner().thread);
@@ -2481,30 +3043,29 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     es.addEventListener("file", (e) => { try { addFile(turnView, JSON.parse(e.data)); } catch (err) { /* ignore */ } scrollEnd(owner().thread); });
     // #12617: the model's name for the thread arrives as its own event; the name line is never in a chunk.
     es.addEventListener("thread", (e) => { try { updateThread(turnOwner.get(turnId), JSON.parse(e.data)); } catch (err) { /* ignore */ } });
+    // #14098: a model call is a step of the live row only; the saved turn's fold lists tools and delegations.
+    es.addEventListener("inference", (e) => { try { steps.step("inference", JSON.parse(e.data)); } catch (err) { /* ignore */ } });
     es.addEventListener("tool", (e) => {
-      const step = JSON.parse(e.data), st = step.state;
+      const step = JSON.parse(e.data), shown = steps.step("tool", step);
       // #12615: the text so far was work, not the result; it moves into the fold with the step.
-      if (st === "running") {
+      if (step.state === "running") {
         const said = segment.map((n) => n.textContent).join("");
         if (said.trim()) addStep(turnView, said);
         segment.length = 0; bubble.replaceChildren(); prose = null;
-        turnView.tools += 1; toolStart = Date.now(); activityCounts(turnView); // #12453: the fold shows from the first step
-        toolLabel = stepLabel(step, turnView.tools); // #12453: the tool's name when the event carries one
-        marker = addStep(turnView, toolLabel + " \u00b7 running (content hidden)");
         act("working", "working · tool step (content hidden)");
-      } else if (marker) { marker.textContent = toolLabel + " \u00b7 done \u00b7 " + took(Date.now() - toolStart); marker = null; }
+      }
+      foldStep(turnView, shown, step); // #14098: one line per step
       scrollEnd(owner().thread);
     });
     // #12453: a delegation or handoff is one step in the fold and one in its count.
-    const delegated = (e) => {
+    const delegated = (kind) => (e) => {
       let d = null;
       try { d = JSON.parse(e.data); } catch (err) { return; }
-      turnView.delegations += 1; activityCounts(turnView);
-      addStep(turnView, stepLabel({ ...d, kind: "delegation" }, 0));
+      foldStep(turnView, steps.step(kind, d), d);
       scrollEnd(owner().thread);
     };
-    es.addEventListener("delegation", delegated);
-    es.addEventListener("handoff", delegated);
+    es.addEventListener("delegation", delegated("delegation"));
+    es.addEventListener("handoff", delegated("handoff"));
     es.addEventListener("no_write_tools", () => noWriteNote(ev)); // #13193: sent only for owner false
     es.addEventListener("drafts", (e) => { // #13525: display only; the drafts never go back to the server
       let d = null;
@@ -2514,6 +3075,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const finish = (msg) => {
       if (settled) return; // #12984: one settle per turn, whichever paths reach it
       es.close(); ev.classList.remove("streaming"); answerTurns.delete(turnId); // #12453
+      steps.end(); // #14098: the fold and the reply stay
       settleFold(turnView, Date.now() - started); // #12615
       if (ev.actTime) ev.actTime.textContent = clock(Date.now() / 1000); // #13112: the reply's own time, as a reload shows it
       const o = owner();
@@ -2608,7 +3170,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     // the cancel route stops a live ask; the turn is shown as its thread saved it.
     async function stop() {
       if (settled || stopping) return;
-      stopping = true; es.close();
+      stopping = true; es.close(); steps.show("stop");
       act("working", "stopping · asking the server to stop this turn");
       try { await api(turnOwner.get(turnId), "/api/chat/cancel/" + encodeURIComponent(turnId), {}); }
       catch (e) { say("stop failed: " + e.message + "; reading where the turn stands", turnOwner.get(turnId)); }
@@ -2618,6 +3180,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     async function follow() {
       if (following) return; // #12984: one re-read loop per turn, whether the stream error or Stop starts it
       following = true;
+      if (!stopping) steps.show("check"); // #14098: the stream is gone; only the saved state is known
       const aid = turnOwner.get(turnId), tid = turnThread || ""; // See #13125: fixed at call time
       const until = Date.now() + FOLLOW_MS;
       let misses = 0;
@@ -2712,10 +3275,11 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const v = current && views.get(current);
     const text = $("text").value.trim();
     if (!v || (!text && !v.pending.length) || v.inflight || v.opening || v.unconfirmed) return;
+    if (v.jobs.length) { say("an attachment is still being prepared; send again when it is ready"); return; } // #14350
     const atts = v.pending;
     v.pending = [];
     renderPending();
-    $("text").value = ""; fitText();
+    $("text").value = ""; fitText(); closeEditor(true); $("editor-note").textContent = "";
     const digest = text.startsWith(DIGEST_PREFIX) && text.slice(DIGEST_PREFIX.length).trim(); // #13525
     if (digest) send(current, digest, atts, "digest");
     else send(current, text, atts);
@@ -2725,6 +3289,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   });
 
   function select(aid) {
+    if (aid !== current) dropJobs(current); // #14350
     current = aid;
     views.forEach((v, id) => { v.thread.hidden = id !== aid; });
     const v = view(aid);
@@ -2819,6 +3384,13 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   }
   function start() {
     loadAssistants().then(() => {
+      // A Telegram link can select an existing assistant and thread, never perform an action.
+      // #14098: read through globalThis, so a page harness without `location` still loads.
+      const target = /^#thread\/([A-Za-z0-9_-]{1,64})\/([A-Za-z0-9_-]{1,64})$/.exec(globalThis.location?.hash || "");
+      if (target && views.has(target[1])) {
+        openThread(target[1], target[2], false);
+        return;
+      }
       const v = restored && views.get(last.aid); // #12453: the snapshot is always re-read; only a later open replaces it
       if (v && v.threadId === last.tid && !v.openRequest) openThread(last.aid, last.tid, true);
     });

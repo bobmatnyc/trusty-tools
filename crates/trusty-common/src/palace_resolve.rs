@@ -40,7 +40,6 @@
 //! palace_resolve` — see `palace_resolve_tests.rs`.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
@@ -774,9 +773,7 @@ pub fn folder_palace_slug(root: &Path) -> Option<String> {
 /// Test: `worktree_and_main_checkout_agree`, `git_probes_outside_a_repo_are_none`,
 /// `separate_git_dir_child_yields_none_not_a_git_internals_path`.
 pub fn main_worktree_root(start: &Path) -> Option<PathBuf> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(start)
+    let output = crate::git::command_in(start)
         .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
         .output()
         .ok()?;
@@ -813,9 +810,7 @@ pub fn main_worktree_root(start: &Path) -> Option<PathBuf> {
 /// Test: `separate_git_dir_child_yields_none_not_a_git_internals_path`,
 /// `worktree_and_main_checkout_agree`.
 fn is_main_worktree_of(root: &Path, git_dir: &str) -> bool {
-    let Ok(output) = Command::new("git")
-        .arg("-C")
-        .arg(root)
+    let Ok(output) = crate::git::command_in(root)
         .args([
             "rev-parse",
             "--path-format=absolute",
@@ -864,9 +859,7 @@ fn same_path(a: &str, b: &str) -> bool {
 /// unchanged inside a worktree, which shares the main repo's config. No network.
 /// Test: `git_probes_outside_a_repo_are_none`, `git_owner_repo_used_when_unpinned`.
 pub fn git_remote_origin(start: &Path) -> Option<String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(start)
+    let output = crate::git::command_in(start)
         .args(["config", "--get", "remote.origin.url"])
         .output()
         .ok()?;
