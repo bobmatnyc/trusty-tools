@@ -389,7 +389,8 @@ fn decide(config: &GateConfig, frame: &str) -> Result<Plan, GateReply> {
 /// What: the mapped path must be absolute, a directory, and have an
 /// `origin` remote naming the same repository; anything else, a failed git
 /// read included, is `None`.
-/// Test: `remote_gate_without_a_matching_checkout_refuses_and_sends_nothing`.
+/// Test: `remote_gate_without_a_matching_checkout_refuses_and_sends_nothing`,
+/// `remote_gate_after_a_failed_origin_read_refuses_and_sends_nothing`.
 fn checkout(entry: &RemoteHostConfig, owner: &OwnerName, repo: &RepoName) -> Option<PathBuf> {
     let dir = entry.project_dir(owner, repo)?;
     if !dir.is_absolute() || !dir.is_dir() {

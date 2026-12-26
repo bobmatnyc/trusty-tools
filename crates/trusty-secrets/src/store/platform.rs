@@ -436,7 +436,8 @@ const NOT_A_CHECKOUT: &str = "not inside a git checkout";
 /// outside an ordinary checkout, a `git` that does not start, a signal and
 /// every other exit code are [`SecretsError::ScopeUndetermined`]. The output
 /// is never logged: a URL can carry a token.
-/// Test: `a_git_call_that_fails_is_an_error`.
+/// Test: `a_git_call_that_fails_is_an_error`,
+/// `a_git_that_does_not_start_is_an_error`.
 fn read_setting(dir: &Path, args: &[&str], key: &str) -> Result<Option<Vec<u8>>, SecretsError> {
     let root = checkout_root(dir).ok_or_else(|| undetermined(dir, NOT_A_CHECKOUT))?;
     let output = git_command(&root)

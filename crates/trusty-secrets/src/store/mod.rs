@@ -157,7 +157,7 @@ mod config_scope_tests;
 pub(crate) mod git_checkout_tests;
 #[cfg(all(test, unix))]
 #[path = "git_origin_tests.rs"]
-mod git_origin_tests;
+pub(crate) mod git_origin_tests;
 #[cfg(test)]
 #[path = "index_tests.rs"]
 mod index_tests;
