@@ -180,8 +180,8 @@ fn shadow_refuses_a_wildcard_delete_with_the_full_guard_off_13814() {
         "rm -f /tmp/abc-*",
         "rm -rf /var/folders/*/*/T/tmp.*",
         "cd /tmp && rm -f abc-*",
-        // Only the plain spelling names `rm`; the full guard reads it too.
-        "if true; then rm -f /tmp/abc-*; fi",
+        // Read through the plain form, which puts the redirection last.
+        "2>/dev/null rm -f /tmp/abc-*",
     ] {
         let full = deny_reason(&guard(&home, &repo, command))
             .unwrap_or_else(|| panic!("--pm-guard must refuse `{command}`"));
