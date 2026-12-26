@@ -840,8 +840,49 @@ async fn a_sweep_spares_an_index_in_use_while_a_warm_loads() {
     for id in ["guess", "busy", "new"] {
         assert!(fx.is_resident(id), "{id}");
     }
+    sweep.run(&fx).await;
+    assert!(!fx.is_resident("busy"), "a load defers one sweep, not two");
     drop(held);
     fx.until("guess", "warmed").await;
+}
+
+/// Why: the memory limit wins over warming. An index tm pins cannot be parked,
+/// so without a bound its warm would hold the count over the cap for good.
+/// What: `guess` is in the active set, warmed and never searched, beside two
+/// in use. One sweep spares both; the next returns to the cap. A new warm
+/// defers once more.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_warm_defers_the_sweep_only_once() {
+    let mut fx = guess_and_busy().await;
+    let mut project = trusty_common::residency::ActiveProject::default();
+    project.index_ids = ["guess".to_string()].into_iter().collect();
+    let mut set = trusty_common::residency::ActiveProjectSet::default();
+    set.projects = vec![project];
+    let registered = crate::service::server::residency_pins::registered_in(&fx.state);
+    let now = std::time::Instant::now();
+    fx.state.residency_pins.observe(set, now, &registered);
+    drop(registered);
+
+    fx.ask(&["guess"]);
+    fx.until("guess", "warmed").await;
+    add_new(&mut fx).await;
+    let sweep = Sweep::over(&fx);
+    sweep.run(&fx).await;
+    assert_eq!(fx.state.registry.list().len(), 3, "over the cap once");
+    sweep.run(&fx).await;
+    assert_eq!(fx.state.registry.list().len(), 2, "back at the cap");
+    assert!(fx.is_resident("guess") && fx.is_resident("new"));
+
+    fx.resident("late", None, true).await;
+    let sweep = Sweep::over(&fx);
+    fx.ask(&["guess"]);
+    fx.until("guess", "warmed").await;
+    sweep.run(&fx).await;
+    assert_eq!(fx.state.registry.list().len(), 3, "a new warm counts anew");
+    sweep.run(&fx).await;
+    assert_eq!(fx.state.registry.list().len(), 2);
 }
 
 /// Why: once searched, a warmed index is an index in use like any other, so

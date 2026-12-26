@@ -1,11 +1,12 @@
 //! Which index gives way when a session warm meets the resident cap (#14194).
 //!
-//! Why: a warm is a guess. It must never cost an index that is still inside
-//! its idle window its place, neither when it is admitted nor at a later
-//! residency sweep, whatever happened in between.
+//! Why: a warm is a guess, so it should not cost an index that is still inside
+//! its idle window its place. The memory limit wins over that: where the
+//! warmed index itself cannot be parked, one warm holds the sweep back once.
 //! What: [`check_room`] refuses a warm that would push such an index out;
 //! [`ids_to_park`] is the sweep's selection, which parks a warmed index nobody
-//! has searched yet before it parks one in use. With no session warm on record
+//! has searched yet before it parks one in use, and lets each warm defer at
+//! most one sweep. After that the resident count returns to the cap. With no session warm on record
 //! the selection is the plain one.
 //! Test: `session_warm_tests.rs`.
 
@@ -87,9 +88,12 @@ fn members(state: &SearchAppState) -> HashSet<String> {
 /// used since ranked by its warm time while it is inside its idle window. A
 /// chosen index that is in use is replaced by such a warmed one. When the
 /// warmed one cannot be parked now (it is still loading, or tm pins it) the
-/// index in use is spared, one per such warm, and the next sweep decides
-/// again. Without session warms the result is the plain selection.
-/// Test: `a_sweep_parks_the_unused_warmed_index_before_one_in_use`,
+/// index in use is spared, one per such warm, in one sweep only: that uses up
+/// the deferral of every warm it met, and from the next sweep on the index in
+/// use is parked. A new warm of the same index counts as a new one. A loading
+/// index takes its slot like a pinned one, since the sweep cannot park it.
+/// Without session warms the result is the plain selection.
+/// Test: `a_warm_defers_the_sweep_only_once`, `a_sweep_parks_the_unused_warmed_index_before_one_in_use`,
 /// `a_sweep_spares_an_index_in_use_while_a_warm_loads`,
 /// `a_searched_warmed_index_ranks_like_any_other`.
 pub(super) fn ids_to_park(
@@ -103,6 +107,9 @@ pub(super) fn ids_to_park(
     if unused.is_empty() && loading.is_empty() {
         return lazy_loader::ids_to_park(entries, cap, pinned);
     }
+    // #14194: chosen, a loading index would be dropped again by the sweep, which
+    // is one more deferral.
+    let held: HashSet<String> = pinned.union(&loading).cloned().collect();
     let mut ranked = entries.clone();
     for entry in &mut ranked {
         if let Some(at) = unused.get(&entry.id) {
@@ -111,22 +118,23 @@ pub(super) fn ids_to_park(
             }
         }
     }
-    let victims: Vec<String> = lazy_loader::ids_to_park(ranked, cap, pinned)
+    let victims: Vec<String> = lazy_loader::ids_to_park(ranked, cap, &held)
         .into_iter()
         .map(|e| e.id)
         .collect();
-    let (mut spare, mut deferrals) = (Vec::new(), 0usize);
+    let (mut spare, mut deferrers) = (Vec::new(), Vec::new());
     for entry in entries.iter().filter(|e| !victims.contains(&e.id)) {
-        if loading.contains(&entry.id) {
-            deferrals += 1;
-        } else if unused.contains_key(&entry.id) {
-            if state.warm.is_pinned(&entry.id) || pinned.contains(&entry.id) {
-                deferrals += 1;
-            } else {
-                spare.push(entry.id.clone());
-            }
+        let cannot_park = state.warm.is_pinned(&entry.id) || held.contains(&entry.id);
+        if !loading.contains(&entry.id) && !unused.contains_key(&entry.id) {
+            continue;
+        }
+        if !cannot_park {
+            spare.push(entry.id.clone());
+        } else if state.warm.session.may_defer(&entry.id) {
+            deferrers.push(entry.id.clone());
         }
     }
+    let mut deferrals = 0usize;
     let mut chosen = HashSet::new();
     for victim in victims {
         let expendable = unused.contains_key(&victim) || is_past_idle_window(state, &victim);
@@ -134,11 +142,14 @@ pub(super) fn ids_to_park(
             chosen.insert(victim);
         } else if let Some(warmed) = spare.pop() {
             chosen.insert(warmed);
-        } else if deferrals > 0 {
-            deferrals -= 1;
+        } else if deferrals < deferrers.len() {
+            deferrals += 1;
         } else {
             chosen.insert(victim);
         }
+    }
+    if deferrals > 0 {
+        state.warm.session.spend_deferrals(deferrers);
     }
     entries
         .into_iter()

@@ -166,7 +166,7 @@ async fn run_residency_sweep_tick_at(
     let grace_parks = to_park.len();
     // #14256: the refusal names the rule that parked each index.
     let grace_ids: HashSet<String> = to_park.iter().map(|e| e.id.clone()).collect();
-    // #14194: a session warm never costs an index in use its place.
+    // #14194: a session warm may hold back one sweep, never a second one.
     to_park.extend(super::session_warm_room::ids_to_park(
         state, rest, cap, &pinned,
     ));
