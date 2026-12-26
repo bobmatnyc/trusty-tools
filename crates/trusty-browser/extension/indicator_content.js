@@ -86,6 +86,21 @@
     const box = cancel.getBoundingClientRect(), root = element.getRootNode();
     return root.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === element;
   }
+  // Why: the button takes the hit test, and a page element under it must not read as covered or refuse a click. With the
+  //   marks in a shadow root of the page, a test outside that root answers with the element around it, which can cover
+  //   a slotted element for real (#12983).
+  // What: the element of `root` at `x`, `y` as if the marks were not there: when our host or an element around it takes
+  //   the hit, asks once more with the button out of hit testing. All of it runs before Chrome draws or hears a press.
+  // Test: tests/js/agent_marks.test.mjs `a hit test past the marks also sees what is slotted under the button`; real
+  //   Chromium: tests/extension/test_cancel_dialogs_live.mjs.
+  function past({element, cancel}, root, x, y) {
+    const hit = root?.elementFromPoint?.(x, y);
+    let mark = element;
+    while (mark && mark !== hit) mark = mark.getRootNode().host;
+    if (!mark) return hit;
+    cancel.style.pointerEvents = "none";
+    try { return root.elementFromPoint(x, y); } finally { cancel.style.pointerEvents = "auto"; }
+  }
   // The open modal dialogs and full-screen elements under `root`, the last in the document first, each followed by its
   //   own shadow root, in which a child shows when the element has no slot; a content script sees closed roots too.
   function modals(root, found = []) {
@@ -271,7 +286,7 @@
     root.append(style, banner);
     // The page checks of pages.js and pages_read.js look past the marks; the page's own world cannot read this. The
     //   field keeps a page element with the id `trustyOverlay` from being taken for them.
-    globalThis.trustyOverlay = {host:element};
+    globalThis.trustyOverlay = {host:element, at:(root, x, y) => past(drawn, root, x, y)};
     document.documentElement.append(element);
     raise(element);
     drawn.look = guard(drawn);

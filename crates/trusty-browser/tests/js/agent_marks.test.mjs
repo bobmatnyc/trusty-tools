@@ -817,8 +817,8 @@ test("the page checks look past the marks: the same answers with and without the
   const readSource = await readFile(new URL("../../extension/pages_read.js", import.meta.url), "utf8");
   const [covered] = readSource.match(/function covered\(el\) \{[\s\S]*?\n    \}/);
   const answers = [];
-  for (const shown of [false, true]) {
-    const page = underOverlay(shown), f = await codeFixture(), {grant} = await connectGrant(f);
+  for (const [shown, slotted] of [[false], [true], [true, true]]) {
+    const page = underOverlay(shown, slotted), f = await codeFixture(), {grant} = await connectGrant(f);
     const seen = {covered:vm.runInNewContext(`(${covered})(args)`, {...page.world, args:page.el})};
     f.tabs.get(7).byFunc = {pageTarget:{ok:true, x:400, y:18}, pageView:{ok:true, metrics:{css_width:800, css_height:600,
       device_pixel_ratio:1, scroll_x:0, scroll_y:0}},
@@ -834,17 +834,43 @@ test("the page checks look past the marks: the same answers with and without the
   }
   assert.deepEqual(answers[0], {covered:false, focus:{ok:true}, click:{ok:true}, typed:true, clicked:"script", clicks:["input"]});
   assert.deepEqual(answers[1], answers[0]);
+  assert.deepEqual(answers[2], answers[0], "slotted under the marks in a shadow root");
 });
 
 test("the ref's click point is found under the marks", async () => {
   const source = await readFile(new URL("../../extension/pages.js", import.meta.url), "utf8");
   const [loop] = source.match(/const atPoint = [\s\S]*?return \{error:"Obscured"\};/);
-  const at = shown => {
-    const page = underOverlay(shown);
+  const at = (shown, slotted) => {
+    const page = underOverlay(shown, slotted);
     return vm.runInNewContext(`((el) => { ${loop} return "hit"; } })(el)`,
       {...page.world, el:page.el});
   };
-  assert.deepEqual([at(false), at(true)], ["hit", "hit"]);
+  assert.deepEqual([at(false), at(true), at(true, true)], ["hit", "hit", "hit"]);
+});
+
+test("a hit test past the marks also sees what is slotted under the button", () => {
+  const {page, host} = dialogPage(), {document} = page, widget = page.node("x-widget"), dialog = page.node("dialog");
+  document.body.append(widget);
+  const root = widget.attachShadow({mode:"closed"}), slotted = page.node("button"), asked = [];
+  root.append(dialog);
+  page.open(dialog, true);
+  page.send(SHOW);
+  assert.equal(host().parent, dialog);
+  const {style} = cancelOf(page), at = root => page.ctx.trustyOverlay.at(root, 410, 18);
+  let real = null; // What the page itself has above the slotted element.
+  document.elementFromPoint = () => { asked.push(style.pointerEvents); return real ?? (style.pointerEvents === "none" ? slotted : widget); };
+  root.elementFromPoint = () => style.pointerEvents === "none" ? dialog : host();
+  assert.deepEqual([at(document) === slotted, at(root) === dialog, style.pointerEvents], [true, true, "auto"]);
+  // An element of the page that covers it is still what a hit test meets; the button stays pressable for that.
+  asked.length = 0;
+  real = page.node("div");
+  assert.equal(at(document), real);
+  assert.deepEqual(asked, ["auto"]);
+  // The widget's own content over the slotted element covers it for real.
+  real = widget;
+  assert.equal(at(document), widget);
+  assert.equal(at(null), undefined);
+  assert.equal(style.pointerEvents, "auto");
 });
 
 test("the agent's own trusted click on the button cancels nothing and is not reported as done", async () => {

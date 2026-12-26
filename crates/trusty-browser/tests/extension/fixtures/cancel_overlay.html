@@ -35,6 +35,15 @@
       document.body.append(box);
       dialog("hidden", box.attachShadow({mode:kind === "shadow" ? "closed" : "open"}));
     }
+    if (kind === "slotted") { // A component whose open dialog shows the page's own elements through a slot.
+      const box = document.createElement("div"), inner = document.createElement("dialog");
+      box.append(stage);
+      document.body.append(box);
+      box.attachShadow({mode:"open"}).append(inner);
+      inner.id = "slots";
+      inner.append(document.createElement("slot"));
+      inner.showModal();
+    }
     if (kind === "popover") {
       const over = document.createElement("div");
       over.id = "over";

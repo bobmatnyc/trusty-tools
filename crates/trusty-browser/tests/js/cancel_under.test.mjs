@@ -10,7 +10,7 @@ import {BUTTON, ASK, HIDE, PLACE, SEEN, underButton} from "../extension/lib/canc
 import {codeFixture, connectGrant, plain} from "./fixture.mjs";
 import {underOverlay} from "./overlay_page.mjs";
 
-const SKIP = "own = globalThis.trustyOverlay?.host";
+const SKIP = "own = globalThis.trustyOverlay;";
 const readSource = await readFile(new URL("../../extension/pages_read.js", import.meta.url), "utf8");
 
 // `miss`: how far beside the button's middle the target lands.
@@ -59,7 +59,7 @@ test("the check passes on the shipped extension and fails without each look past
   const without = (name, nth) => (file, text) => {
     if (file !== name) return text;
     const parts = text.split(SKIP);
-    return parts.reduce((all, part, i) => all + (i === nth ? "own = null" : SKIP) + part);
+    return parts.reduce((all, part, i) => all + (i === nth ? "own = null;" : SKIP) + part);
   };
   for (const [file, nth, step] of [["pages.js", 1, /^click under the marks/], ["pages.js", 3, /^type_at under the marks/],
     ["pages_read.js", 1, /deep-equal|deeply equal/]]) {
