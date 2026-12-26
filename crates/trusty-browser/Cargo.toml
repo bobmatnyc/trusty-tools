@@ -61,7 +61,8 @@ trusty-daemon-common = { workspace = true }
 trusty-mcp = { workspace = true }
 # #14102: request header values come from the vault. `server` is the MCP side's
 # `secrets.grant` client; the broker reads with the std-only `granted` client.
-trusty-secrets = { workspace = true, features = ["api", "server"] }
+# 0.9.5 is the first version with the final site check, so the floor is named here.
+trusty-secrets = { path = "../trusty-secrets", version = "0.9.5", default-features = false, features = ["api", "server"] }
 unicode-normalization = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -72,4 +73,4 @@ keyring = { workspace = true }
 trusty-browser = { path = ".", features = ["test-seams"] }
 # #14102: an in-process secrets server over `MemoryBackend`, never the Keychain.
 # `test-support` must not reach a production build, so it is declared here only.
-trusty-secrets = { workspace = true, features = ["test-support"] }
+trusty-secrets = { path = "../trusty-secrets", version = "0.9.5", default-features = false, features = ["test-support"] }
