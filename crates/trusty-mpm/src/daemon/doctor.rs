@@ -719,7 +719,9 @@ pub(crate) async fn run_doctor_with_claims(
         check_search_index_health(),
         super::doctor_events::check_events(&home),
         check_worktrees(repos_root, worktree_counts),
-        bounded("worktree_disk", check_worktree_disk(repos_root, active)),
+        // #14380: bounds itself at ROW_BUDGET; a second timer here could answer
+        // first, with a row that does not say the scan is incomplete.
+        check_worktree_disk(repos_root, active),
         check_disk_usage(repos_root, &home),
         check_rust_build_env_async(project_dir, &home),
         bounded("gh_account", check_gh_account()),

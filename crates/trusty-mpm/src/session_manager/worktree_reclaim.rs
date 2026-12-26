@@ -898,7 +898,7 @@ pub(crate) struct ReclaimSurvey {
     /// Test: `survey_names_the_gate_that_blocked_each_candidate`,
     /// `survey_lists_an_agent_held_candidate_in_exactly_one_place`.
     pub blocked_reasons: Vec<String>,
-    /// A time limit stopped the registry scan before it read every project, so
+    /// The registry scan did not read git's answer for every project, so
     /// worktrees may be missing from `candidates` and from every figure here
     /// (#14380).
     /// Test: `worktree_disk_check_never_reports_an_incomplete_scan_as_a_total`.

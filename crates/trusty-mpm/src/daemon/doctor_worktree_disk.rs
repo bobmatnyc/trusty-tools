@@ -32,8 +32,10 @@
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use crate::core::doctor::{CheckStatus, DoctorCheck};
+use crate::core::doctor_bounded::ROW_BUDGET;
 use crate::session_manager::prune_progress::PruneCancel;
 use crate::session_manager::worktree_ownership::AgentDelegationState;
 use crate::session_manager::worktree_reclaim::{LiveClaims, PrIndex, ReclaimSurvey};
@@ -76,16 +78,18 @@ const SURVEY_TIMEOUT_GRACE: std::time::Duration = std::time::Duration::from_secs
 // the same code.
 use crate::disk::human_bytes;
 
-/// How the row opens when the time limit stopped the registry scan (#14380).
-const SCAN_INCOMPLETE: &str =
-    "scan incomplete — the time limit passed before every project's worktrees were listed";
+/// How the row opens when the registry scan did not finish (#14380).
+///
+/// What: names no cause. A time limit is one; a held-open output pipe or a git
+/// that did not start is another.
+const SCAN_INCOMPLETE: &str = "scan incomplete — git's answer was not read for every project";
 
 /// The pure verdict for [`check_worktree_disk`], separated for hermetic tests.
 ///
 /// Why: the branch logic is the part worth pinning, and pinning it must not
 /// require a real repos root, a real `gh`, or a terabyte of fixtures.
 /// What:
-/// - the time limit stopped the registry SCAN → `Unknown`, "scan incomplete",
+/// - the registry SCAN did not read every project → `Unknown`, "scan incomplete",
 ///   ahead of every other verdict: unlisted worktrees are in no figure below, so
 ///   none of them is a total and an empty list is not an empty workspace (#14380);
 /// - no worktrees at all → `Ok`;
@@ -121,7 +125,7 @@ fn build_worktree_disk_check(survey: &ReclaimSurvey) -> DoctorCheck {
     let total = survey.candidates.len();
     if total == 0 {
         if survey.scan_incomplete {
-            // #14380: nothing was listed because nothing was read in time.
+            // #14380: an empty list from projects that were not all read.
             return DoctorCheck::new(
                 "worktree_disk",
                 CheckStatus::Unknown,
@@ -291,7 +295,8 @@ fn build_worktree_disk_check(survey: &ReclaimSurvey) -> DoctorCheck {
 /// [`crate::session_manager::worktree_reclaim_sweep::survey_scanned`]'s index
 /// seam. `active` is the claim set
 /// [`crate::session_manager::SessionManager::workspace_claims`] produced, taken
-/// whole so its liveness travels with it (#7259).
+/// whole so its liveness travels with it (#7259). #14380: this is the whole
+/// row, bounded at [`ROW_BUDGET`] here; the caller adds no second timer.
 /// Test: `worktree_disk_check_is_ok_without_a_repos_root`.
 pub(super) async fn check_worktree_disk(
     repos_root: Option<&Path>,
@@ -302,6 +307,7 @@ pub(super) async fn check_worktree_disk(
     // an ENTRY POINT — the seam below takes them as a parameter so its own
     // tests never read the operator's real adoption store.
     check_worktree_disk_with_index(
+        ROW_BUDGET,
         repos_root,
         active,
         PrIndex::from_gh,
@@ -319,14 +325,18 @@ pub(super) async fn check_worktree_disk(
 /// same seam `survey_scanned` takes, one layer up.
 /// What: runs the read-only survey on a blocking thread (it shells out and
 /// walks the filesystem) under [`SURVEY_TIMEOUT`], then renders it with
-/// [`build_worktree_disk_check`]. A missing or absent `repos_root` is `Ok` —
+/// [`build_worktree_disk_check`]. `limit` ends the row whatever the survey is
+/// doing; it is the row's only timer (#14380), so the row it renders is the one
+/// the operator reads. A missing or absent `repos_root` is `Ok` —
 /// an operator who runs no managed sessions has no worktrees to account for. A
 /// panicked or timed-out survey is `Unknown`, never `Ok`: a probe that learned
 /// nothing must not read healthy.
 /// Test: `a_dead_sessions_org_level_claim_no_longer_hides_orphaned_disk`,
 /// `an_unobservable_tmux_still_hides_the_same_worktree`,
-/// `worktree_14380_a_scan_stuck_past_the_ceiling_reports_scan_incomplete`.
+/// `worktree_14380_a_scan_stuck_past_the_ceiling_reports_scan_incomplete`,
+/// `worktree_14380_the_row_timer_firing_mid_scan_reports_scan_incomplete`.
 async fn check_worktree_disk_with_index<F>(
+    limit: Duration,
     repos_root: Option<&Path>,
     active: &LiveClaims,
     index_for: F,
@@ -382,12 +392,12 @@ where
     // #12689: every `git`/`gh` child the survey starts is killed by the time
     // the outer timeout fires, so no child holds the blocking task past it.
     let child_deadline = std::time::Instant::now() + outer;
-    // #14380: read by the outer-timeout arm, which gets no survey to ask. It
-    // fires at the instant the last git call is killed, so it often wins.
+    // #14380: read by the timeout arm, which gets no survey to ask. It fires at
+    // the instant the last git call is killed, so it often wins.
     let scan_complete = Arc::new(AtomicBool::new(false));
     let scan_done = Arc::clone(&scan_complete);
     let joined = tokio::time::timeout(
-        outer,
+        limit,
         // #5661: a REPORT-only probe with no delegation registry to consult, so
         // it says so — `Unknown` refuses, which keeps an agent-owned worktree
         // out of the reclaimable count `tm doctor` prints and out of the command
@@ -440,7 +450,7 @@ where
                 } else {
                     format!("{SCAN_INCOMPLETE} (#14380); ")
                 },
-                (SURVEY_TIMEOUT + SURVEY_TIMEOUT + SURVEY_TIMEOUT_GRACE).as_secs(),
+                limit.as_secs(),
                 SURVEY_TIMEOUT.as_secs(),
                 SURVEY_TIMEOUT.as_secs(),
                 SURVEY_TIMEOUT_GRACE.as_secs()

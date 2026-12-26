@@ -385,6 +385,7 @@ async fn a_dead_sessions_org_level_claim_no_longer_hides_orphaned_disk() {
     let mgr = manager_claiming(&dir, fake, "tm-bobmatnyc", org).await;
 
     let check = check_worktree_disk_with_index(
+        ROW_BUDGET,
         Some(&fx.repos_root),
         &mgr.workspace_claims(None).await,
         |_: &Path| merged_index("session/doctor-7259", 7259),
@@ -431,6 +432,7 @@ async fn an_unobservable_tmux_still_hides_the_same_worktree() {
     *fake.list_sessions_should_fail.lock().unwrap() = true;
 
     let check = check_worktree_disk_with_index(
+        ROW_BUDGET,
         Some(&fx.repos_root),
         &mgr.workspace_claims(None).await,
         |_: &Path| merged_index("session/doctor-7259-failclosed", 7259),
@@ -465,6 +467,8 @@ fn worktree_disk_timeout_is_a_bounded_constant() {
         worst_case < std::time::Duration::from_secs(10),
         "budget+grace ({worst_case:?}) must stay under the client request timeout"
     );
+    // #14380: the row's own timer is the only one, so it is the doctor row bound.
+    assert_eq!(worst_case, ROW_BUDGET);
 }
 
 /// #12500 (D-B): a partial walk is a bounded `Unknown` that states the measured
@@ -489,6 +493,7 @@ async fn a_partial_worktree_disk_walk_is_a_bounded_unknown_naming_what_was_not_m
 
         let started = std::time::Instant::now();
         let check = check_worktree_disk_with_index(
+            ROW_BUDGET,
             Some(&fx.repos_root),
             &LiveClaims::foreign(Vec::new()),
             move |_: &Path| {
@@ -526,7 +531,7 @@ async fn a_partial_worktree_disk_walk_is_a_bounded_unknown_naming_what_was_not_m
 }
 
 // ---------------------------------------------------------------------------
-// #14380 — the time limit stops the registry scan itself
+// #14380 — the registry scan itself does not finish
 // ---------------------------------------------------------------------------
 
 /// The row a survey of `repos_root` and `adopted` renders when every git call
@@ -551,7 +556,7 @@ fn row_with_git_deadline(
     build_worktree_disk_check(&survey)
 }
 
-/// Assert the row for a scan the time limit stopped: `Unknown`, named as
+/// Assert the row for a scan that did not finish: `Unknown`, named as
 /// incomplete, and carrying no figure worded as the total.
 fn assert_scan_incomplete(check: &DoctorCheck) {
     let msg = &check.message;
@@ -645,6 +650,7 @@ async fn worktree_14380_a_scan_stuck_past_the_ceiling_reports_scan_incomplete() 
     fx.add_worktree("disk-14380");
     wedge_git_in(&fx.repo);
     let check = check_worktree_disk_with_index(
+        ROW_BUDGET,
         Some(&fx.repos_root),
         &LiveClaims::foreign(Vec::new()),
         |_: &Path| merged_index("session/disk-14380", 14380),
@@ -654,8 +660,150 @@ async fn worktree_14380_a_scan_stuck_past_the_ceiling_reports_scan_incomplete() 
     assert_scan_incomplete(&check);
 }
 
-/// #14380: a git that answered with an error is not a git the time limit
-/// stopped. A project git cannot read does not make the scan incomplete.
+/// 🔴 #14380: the row's own timer fires while git is still reading a project.
+///
+/// Why: `tm doctor` once wrapped this probe in a second timer of the same
+/// length, which sometimes fired first with a row that did not say "scan
+/// incomplete".
+/// What: production's row with a shorter limit. The wedged git runs until its
+/// own 8 s deadline, so the row's timer always fires first.
+#[cfg(unix)]
+#[tokio::test]
+async fn worktree_14380_the_row_timer_firing_mid_scan_reports_scan_incomplete() {
+    let fx = GitWorktreeFixture::new();
+    fx.add_worktree("disk-14380");
+    wedge_git_in(&fx.repo);
+    let check = check_worktree_disk_with_index(
+        Duration::from_millis(500),
+        Some(&fx.repos_root),
+        &LiveClaims::foreign(Vec::new()),
+        |_: &Path| merged_index("session/disk-14380", 14380),
+        &[],
+    )
+    .await;
+    assert_scan_incomplete(&check);
+}
+
+/// Run the test named `test` again in a process of its own, where `git` is a
+/// wrapper that misbehaves in a checkout holding a marker file.
+///
+/// Why: git is resolved through `$PATH`, and changing this process's `$PATH`
+/// would reach every other test.
+/// What: `None` inside the child process, which runs the test's body. `Some`
+/// in the parent, once the child has passed. The markers are `.git/hold-pipe`
+/// (git answers and exits, but a process it left behind holds its stdout) and
+/// `.git/kill-git` (a signal ends git before it answers).
+#[cfg(unix)]
+fn passed_with_faulty_git(test: &str) -> Option<()> {
+    const IN_CHILD: &str = "TM_TEST_14380_FAULTY_GIT";
+    if std::env::var_os(IN_CHILD).is_some() {
+        return None;
+    }
+    let bin = TempDir::new().expect("tempdir");
+    let path = std::env::var("PATH").expect("PATH");
+    let script = format!(
+        "#!/bin/sh\n\
+         PATH='{path}'; export PATH\n\
+         for a in \"$@\"; do\n\
+         if [ -e \"$a/.git/kill-git\" ]; then kill -9 $$; fi\n\
+         if [ -e \"$a/.git/hold-pipe\" ]; then sleep 30 & fi\n\
+         done\n\
+         exec git \"$@\"\n"
+    );
+    trusty_common::exec_stub::write_executable(&bin.path().join("git"), script).expect("wrapper");
+    let module = module_path!().split_once("::").expect("crate path").1;
+    let out = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args([&format!("{module}::{test}"), "--exact", "--nocapture"])
+        .env(IN_CHILD, "1")
+        .env("PATH", format!("{}:{path}", bin.path().display()))
+        .output()
+        .expect("run the test in its own process");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Some(())
+}
+
+/// The row over two projects, with `marker` in the checkouts `faulty` selects.
+/// Each project lists two entries: its main checkout and one worktree. No time
+/// limit is near.
+#[cfg(unix)]
+fn row_with_faulty_git(marker: &str, faulty: [bool; 2]) -> DoctorCheck {
+    let fixtures = [GitWorktreeFixture::new(), GitWorktreeFixture::new()];
+    for (fx, faulty) in fixtures.iter().zip(faulty) {
+        fx.add_worktree("disk-14380");
+        if faulty {
+            std::fs::write(fx.repo.join(".git").join(marker), "").expect("marker");
+        }
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(600);
+    row_with_git_deadline(
+        &fixtures[0].repos_root,
+        std::slice::from_ref(&fixtures[1].repo),
+        deadline,
+    )
+}
+
+/// 🔴 #14380: git exits in one of two projects, but its output is never read,
+/// so the other project's figure is not the total. No time limit was involved,
+/// so the row does not name one.
+#[cfg(unix)]
+#[test]
+fn worktree_14380_a_held_pipe_in_one_project_reports_scan_incomplete() {
+    let me = "worktree_14380_a_held_pipe_in_one_project_reports_scan_incomplete";
+    if passed_with_faulty_git(me).is_some() {
+        return;
+    }
+    let control = row_with_faulty_git("hold-pipe", [false, false]);
+    let msg = &control.message;
+    assert!(msg.contains("across 4 worktree(s)"), "control: {msg}");
+    assert!(!msg.contains("scan incomplete"), "control: {msg}");
+
+    let check = row_with_faulty_git("hold-pipe", [false, true]);
+    assert_scan_incomplete(&check);
+    let msg = &check.message;
+    assert!(msg.contains("the 2 worktree(s) listed"), "{msg}");
+    assert!(
+        !msg.contains("limit") && !msg.contains("timed out"),
+        "{msg}"
+    );
+}
+
+/// 🔴 #14380: the same in every project, so the list is empty. It is not `Ok`.
+#[cfg(unix)]
+#[test]
+fn worktree_14380_a_held_pipe_in_every_project_reports_scan_incomplete() {
+    let me = "worktree_14380_a_held_pipe_in_every_project_reports_scan_incomplete";
+    if passed_with_faulty_git(me).is_some() {
+        return;
+    }
+    let check = row_with_faulty_git("hold-pipe", [true, true]);
+    assert_scan_incomplete(&check);
+    let msg = &check.message;
+    assert!(msg.contains("none was listed"), "{msg}");
+    assert!(
+        !msg.contains("limit") && !msg.contains("timed out"),
+        "{msg}"
+    );
+}
+
+/// 🔴 #14380: a git ended by a signal did not exit, so it did not answer.
+#[cfg(unix)]
+#[test]
+fn worktree_14380_a_git_killed_by_a_signal_reports_scan_incomplete() {
+    let me = "worktree_14380_a_git_killed_by_a_signal_reports_scan_incomplete";
+    if passed_with_faulty_git(me).is_some() {
+        return;
+    }
+    assert_scan_incomplete(&row_with_faulty_git("kill-git", [false, true]));
+    assert_scan_incomplete(&row_with_faulty_git("kill-git", [true, true]));
+}
+
+/// #14380: a git that answered with an error is not a git whose answer
+/// was never read. A project git cannot read does not make the scan incomplete.
 #[test]
 fn worktree_14380_a_genuine_git_failure_is_not_scan_incomplete() {
     let root = TempDir::new().expect("tempdir");
