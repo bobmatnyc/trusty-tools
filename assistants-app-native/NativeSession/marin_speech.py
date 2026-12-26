@@ -13,6 +13,7 @@ import threading
 import time
 import unicodedata
 
+sys.dont_write_bytecode = True  # the worker runs inside the signed Mac app
 sys.path.append(str(Path(__file__).resolve().parent))  # the worker runs this file with -I
 from spoken_numbers import (AMOUNT, CLOCK, MONEY, ORDINAL, ORDINALS, OUTSIDE, PLAIN, TENS, UNITS,  # noqa: E402, F401
                             cardinals, number_phrases, simple_pieces, spoken_number, with_unit)
@@ -150,11 +151,11 @@ def certain_form(passage):
     return AFTERNOON.sub(lambda time: f"{time[1]}{int(time[2]) - 12}{time[3]} pm", DOCTOR.sub(r"\1Doctor", text))
 
 
-# Whether the transcript speaks `passage`, as written or in its certain form. Ungrouped text is compared by
-# `simple_form` only: `spoken_words` drops "$", "%" and "-", and "$1,250" is not "€1250".
+# Whether the transcript speaks `passage`, as written or in its certain form. A certain form with a digit is
+# compared by `simple_form` only: `spoken_words` drops "$", "%", "-" and ".", so "5 [1](...)" would be "5.1".
 def same_reading(passage, transcript):
     certain = certain_form(passage)
-    if same_speech(passage, transcript) or same_speech(certain, transcript):
+    if same_speech(passage, transcript) or not re.search(r"\d", certain) and same_speech(certain, transcript):
         return True
     try:
         return simple_form(ungrouped(certain)) == simple_form(ungrouped(transcript))

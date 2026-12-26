@@ -586,6 +586,7 @@ class CertainReadings(unittest.TestCase):
         Dr. Smith is in | Doctor Smith is in
         it costs $1,250. | it costs $1250.
         see ([the guide](https://a.example/x)), then go. | see the guide, then go.
+        read [chapter 5](https://a.example/x) now. | read chapter five now.
     """
     REFUSED = """
         ask Catherine first. | ask Katherine first.
@@ -610,6 +611,10 @@ class CertainReadings(unittest.TestCase):
         Room 12[3](https://a.example/x) | Room one hundred twenty three
         it costs $5.[10](https://a.example/x) | it costs five dollars ten cents
         it costs [5](https://a.example/x)0 | it costs fifty
+        Use version 5 [1](https://a.example/x) | Use version 5.1
+        It costs $5 [10](https://a.example/x) | It costs $5.10
+        costs [$5](https://a.example/x) | costs €5
+        it is [-5](https://a.example/x) | it is 5
         by 16:10 | by four ten pm
         at 14:30 in the video | at two thirty pm in the video
         turn on the Dr. King side | turn on the Doctor King side

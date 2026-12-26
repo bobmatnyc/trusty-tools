@@ -68,6 +68,8 @@ class StagedModules(unittest.TestCase):
                                         capture_output=True, text=True, timeout=60)
                 # Every import worked: it stops only at the missing socket number.
                 self.assertIn("IndexError", result.stderr)
+                # A cache folder inside the signed Mac app breaks its signature.
+                self.assertFalse((Path(temp) / "__pycache__").exists())
 
 
 if __name__ == "__main__":
