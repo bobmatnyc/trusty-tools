@@ -71,6 +71,8 @@ struct Member<'a> {
     head: &'a str,
     /// The tree with this member merged onto the ones before it.
     tree: &'a str,
+    /// Admitted on a WARN, because the input file says no HIGH is open.
+    on_warn: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -87,6 +89,7 @@ impl<'a> Report<'a> {
         base_sha: &'a str,
         entries: &'a BTreeMap<u64, Entry>,
         selection: &'a Selection,
+        facts: &BTreeMap<u64, facts::Facts>,
     ) -> Self {
         let head = |n: &u64| entries.get(n).map_or("", |e| e.head.as_str());
         let members = selection.members.iter().enumerate();
@@ -101,6 +104,7 @@ impl<'a> Report<'a> {
                     number: *n,
                     head: head(n),
                     tree: &selection.trees[n],
+                    on_warn: facts.get(n).is_some_and(facts::Facts::on_warn),
                 })
                 .collect(),
             excluded: selection
@@ -132,7 +136,11 @@ impl<'a> Report<'a> {
         out += &format!("base {} {}\n", self.base, self.base_sha);
         out += &format!("batch: {} PR(s)\n", self.members.len());
         for m in &self.members {
-            out += &format!("{} #{} {} tree {}\n", m.position, m.number, m.head, m.tree);
+            out += &format!("{} #{} {} tree {}", m.position, m.number, m.head, m.tree);
+            if m.on_warn {
+                out += " (WARN; the input file says no HIGH is open)";
+            }
+            out += "\n";
         }
         out += &format!("excluded: {} PR(s)\n", self.excluded.len());
         for e in &self.excluded {
@@ -283,7 +291,7 @@ fn decide(
     let selection = select::select(&prs, &landed, base_sha, &scratch)?;
     scratch.close()?;
 
-    let mut report = Report::new(&args.base, base_sha, entries, &selection);
+    let mut report = Report::new(&args.base, base_sha, entries, &selection, &round.prs);
     if let Some(assumed) = &round.assumed {
         report.mode = Mode::Replay;
         report.replay = Some(Replay {

@@ -325,7 +325,7 @@ pub(crate) struct PrMergeArgs {
 /// Test: `cli_parses_pr_queue_check_batch`, `input_accepts_the_help_example`.
 const QUEUE_CHECK_LONG_ABOUT: &str = r###"Report, per open PR on a base branch, whether it is mergeable.
 
-With --batch <FILE>, choose the PRs of one merge batch instead: print the base sha, which PRs of the file enter, in which order and with which tree after each one, and one reason for each PR that does not. Run it inside a checkout of the repository; trial merges use a scratch directory. The command only reads: it writes nothing to GitHub or to the checkout.
+With --batch <FILE>, choose the PRs of one merge batch instead: print the base sha, which PRs of the file enter, in which order and with which tree after each one, which of them carry a WARN, and one reason for each PR that does not. Run it inside a checkout of the repository; trial merges use a scratch directory. The command only reads: it writes nothing to GitHub or to the checkout.
 
 The file is JSON, one entry per candidate PR:
 
@@ -359,9 +359,9 @@ With --batch <FILE> --replay <FACTS>, choose the batch of a past round again: th
      {"number": 101,
       "state": {"value": "OPEN", "source": "PR timeline"},
       "head": {"value": "1111111111111111111111111111111111111111", "source": "merge message"},
-      "base": {"value": "main", "source": "gh pr view 101"},
+      "base": {"value": "main", "assumed": "the base branch of today"},
       "labels": {"value": ["rung:3"], "assumed": "no label is on record"},
-      "review_decision": {"value": "", "source": "gh pr view 101"},
+      "review_decision": {"value": "", "assumed": "the decision of today"},
       "comments": {"source": "gh pr view 101", "value": [
         {"authorAssociation": "OWNER", "createdAt": "2026-12-01T00:00:00Z", "url": "",
          "body": "## Verdict: APPROVE, pinned to 1111111111111111111111111111111111111111"}]},
@@ -377,6 +377,7 @@ With --batch <FILE> --replay <FACTS>, choose the batch of a past round again: th
 
   source        where the value is recorded
   assumed       instead of source: the value, or a part of it, is on no record, and why it was chosen; the output counts and names each such fact
+  words         a state, role, status or conclusion that GitHub does not define is an error, never ignored
   merge_commit  given when, and only when, the state is MERGED; `prs` entries take it too
   landings      the merge_after PRs that are not in the batch file; may be left out when there is none
   conclusion    empty, like completedAt, while a check run is not COMPLETED

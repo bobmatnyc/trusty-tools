@@ -23,6 +23,63 @@ use super::{Mode, Round};
 pub(super) const WARNING: &str = "a replay of recorded facts is never a base for a build, and an \
                                   assumed fact proves no PR eligible";
 
+// #14240: the words GitHub defines for each field. The selection skips a word
+// it does not know, so an unknown one here is an error.
+const PR_STATES: &[&str] = &["OPEN", "CLOSED", "MERGED"];
+const DECISIONS: &[&str] = &["", "APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED"];
+const REVIEW_STATES: &[&str] = &[
+    "APPROVED",
+    "CHANGES_REQUESTED",
+    "COMMENTED",
+    "DISMISSED",
+    "PENDING",
+];
+const ROLES: &[&str] = &[
+    "COLLABORATOR",
+    "CONTRIBUTOR",
+    "FIRST_TIMER",
+    "FIRST_TIME_CONTRIBUTOR",
+    "MANNEQUIN",
+    "MEMBER",
+    "NONE",
+    "OWNER",
+];
+const RUN_STATUSES: &[&str] = &[
+    "COMPLETED",
+    "IN_PROGRESS",
+    "PENDING",
+    "QUEUED",
+    "REQUESTED",
+    "WAITING",
+];
+/// Empty until the run is `COMPLETED`; [`pr_facts`] checks that the two agree.
+const CONCLUSIONS: &[&str] = &[
+    "",
+    "ACTION_REQUIRED",
+    "CANCELLED",
+    "FAILURE",
+    "NEUTRAL",
+    "SKIPPED",
+    "STALE",
+    "STARTUP_FAILURE",
+    "SUCCESS",
+    "TIMED_OUT",
+];
+const CONTEXT_STATES: &[&str] = &["ERROR", "EXPECTED", "FAILURE", "PENDING", "SUCCESS"];
+
+/// Refuse a `word` that is none of the `accepted` ones, naming them.
+///
+/// Test: `replay_refuses_an_unknown_word_in_every_closed_field`.
+fn known(field: &str, word: &str, accepted: &[&str]) -> anyhow::Result<()> {
+    let list: Vec<String> = accepted.iter().map(|a| format!("`{a}`")).collect();
+    ensure!(
+        accepted.contains(&word),
+        "`{field}` is `{word}`, not one of {}",
+        list.join(", ")
+    );
+    Ok(())
+}
+
 /// One fact and where it comes from: exactly one of `source` and `assumed`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -120,7 +177,8 @@ struct Commit {
     rename_all_fields = "camelCase"
 )]
 enum Check {
-    CheckRun {
+    #[serde(rename = "CheckRun")]
+    Run {
         name: String,
         status: String,
         /// Empty, like `completed_at`, until the run is `COMPLETED`.
@@ -128,11 +186,15 @@ enum Check {
         started_at: String,
         completed_at: String,
     },
-    StatusContext {
+    #[serde(rename = "StatusContext")]
+    Status {
         context: String,
         state: String,
         started_at: String,
     },
+    /// Any other `__typename`; [`pr_facts`] refuses it and names the PR.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Takes the values out of the facts and keeps the assumed ones.
@@ -165,10 +227,7 @@ impl Ledger {
         state: &str,
         commit: Option<Fact<String>>,
     ) -> anyhow::Result<Option<String>> {
-        ensure!(
-            matches!(state, "OPEN" | "CLOSED" | "MERGED"),
-            "unknown PR state `{state}`"
-        );
+        known("state", state, PR_STATES)?;
         ensure!(
             (state == "MERGED") == commit.is_some(),
             "`merge_commit` goes with the state MERGED, and this state is `{state}`"
@@ -257,14 +316,28 @@ fn pr_facts(pr: Pr, entry: &Entry, ledger: &mut Ledger) -> anyhow::Result<facts:
     let checks = ledger.take(n, "checks", pr.checks)?;
     for c in &checks {
         let started = match c {
-            Check::StatusContext { started_at, .. } => started_at,
-            Check::CheckRun {
+            Check::Unknown => {
+                bail!("the `__typename` of a check is not one of `CheckRun`, `StatusContext`")
+            }
+            Check::Status {
+                context,
+                state,
+                started_at,
+            } => {
+                known("checks.state", state, CONTEXT_STATES)
+                    .with_context(|| format!("check `{context}`"))?;
+                started_at
+            }
+            Check::Run {
                 name,
                 status,
                 conclusion,
                 started_at,
                 completed_at,
             } => {
+                known("checks.status", status, RUN_STATUSES)
+                    .and_then(|()| known("checks.conclusion", conclusion, CONCLUSIONS))
+                    .with_context(|| format!("check `{name}`"))?;
                 let done = status == "COMPLETED";
                 ensure!(
                     done != conclusion.is_empty() && done != completed_at.is_empty(),
@@ -282,32 +355,43 @@ fn pr_facts(pr: Pr, entry: &Entry, ledger: &mut Ledger) -> anyhow::Result<facts:
         reviews.iter().all(|r| !r.id.is_empty()),
         "a review has an empty `id`"
     );
+    for r in &reviews {
+        known("reviews.state", &r.state, REVIEW_STATES)?;
+        known("reviews.authorAssociation", &r.author_association, ROLES)?;
+    }
+    let comments = ledger.take(n, "comments", pr.comments)?;
+    for c in &comments {
+        known("comments.authorAssociation", &c.author_association, ROLES)?;
+    }
+    let decision = ledger.take(n, "review_decision", pr.review_decision)?;
+    known("review_decision", &decision, DECISIONS)?;
     let view = json!({
         "number": pr.number,
         "state": state,
         "headRefOid": head,
         "baseRefName": ledger.take(n, "base", pr.base)?,
         "labels": labels.iter().map(|l| json!({"name": l})).collect::<Vec<_>>(),
-        "reviewDecision": ledger.take(n, "review_decision", pr.review_decision)?,
+        "reviewDecision": decision,
         "mergeCommit": merge_commit.map(|oid| json!({"oid": oid})),
-        "comments": ledger.take(n, "comments", pr.comments)?,
+        "comments": comments,
         "reviews": reviews,
     });
     let checks = checks.iter().map(serde_json::to_value);
     facts::from_payload(pr.number, view, checks.collect::<Result<_, _>>()?)
 }
 
-/// Refuse any `--json` output that is not the complete output of a live run.
+/// Refuse a `--json` output that is marked as a replay or not marked at all.
 ///
 /// Why: a replay describes a past round, so building it would land old commits
 /// on old, partly assumed facts.
 /// What: `output` must parse as one JSON object whose `mode` is `live` and that
-/// has no `replay` part. The text output never passes, so a build reads
-/// `--json`. The script that builds a batch must call this first.
+/// has no `replay` part, so the text output never passes. It reads the mark
+/// only: not whether the members are there, nor whether the command wrote the
+/// file, nor whether GitHub still agrees. The build checks those itself.
 ///
 /// # Errors
 ///
-/// A replay, the text output, or an output that is cut short or unmarked.
+/// A replay, or a text that is not one JSON object with a `mode`.
 ///
 /// Test: `replay_output_is_refused_for_a_build_and_live_is_accepted`.
 #[cfg_attr(
