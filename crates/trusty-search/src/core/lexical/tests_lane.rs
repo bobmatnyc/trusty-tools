@@ -222,6 +222,9 @@ fn changes_made_without_the_word_index_force_a_rebuild() {
     check(&corpus, &lane, "rebuilt");
 }
 
+/// A name and what it does to a file.
+type Damage<'a> = (&'a str, &'a dyn Fn(&Path));
+
 #[test]
 fn damaged_or_missing_files_lead_to_a_rebuild() {
     let flip = |p: &Path| {
@@ -231,7 +234,7 @@ fn damaged_or_missing_files_lead_to_a_rebuild() {
     };
     let cut = |p: &Path| std::fs::write(p, [0u8; 3]).unwrap();
     let remove = |p: &Path| std::fs::remove_file(p).unwrap();
-    let damage: [(&str, &dyn Fn(&Path)); 3] = [("flip", &flip), ("cut", &cut), ("remove", &remove)];
+    let damage: [Damage; 3] = [("flip", &flip), ("cut", &cut), ("remove", &remove)];
     let home = Home::new();
     for (name, damage) in damage {
         for file in ["idx", "fast", "meta.json"] {
