@@ -259,6 +259,9 @@ mod tests_13216;
 // #14194: the Tantivy word index through reindex, park, delete and shutdown.
 #[cfg(test)]
 mod tests_14194;
+// #14194: session warming on the Tantivy word index.
+#[cfg(test)]
+mod tests_14194_joint;
 // #12819: a corpus open past its timeout gives the index back when it returns.
 #[cfg(test)]
 mod tests_12819;
