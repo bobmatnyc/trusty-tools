@@ -3,10 +3,10 @@
 //! Why: every write the guard makes is its audit trail or its live state; a
 //! failed write must surface as the exception the script raises, never pass
 //! as success.
-//! What: [`read_text`] (`Path.read_text()`), [`write_text`], [`unlink`],
+//! What: [`read_text`] (`Path.read_text()`), [`write_text`], [`replace_text`], [`unlink`],
 //! [`append_row`] (`_append`: `flock`, one `json.dumps(row, sort_keys=True)`
-//! line, `fsync`) and [`rewrite`] (`_prune`'s locked read, truncate and
-//! write). Errors are [`PyErr`]s naming the path.
+//! line, `fsync`), [`with_dir_lock`] and [`rewrite`] (`_prune`'s locked read,
+//! truncate and write). Errors are [`PyErr`]s naming the path.
 //! Departure (#12286, rule 2): [`append_row`] ends a torn last line with a
 //! newline before it appends, so the new row stays parseable; the script
 //! glued the row onto the torn line and `_read_rows` then skipped both.
@@ -15,7 +15,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::pyerr::PyErr;
 use crate::pyjson_load::PyValue;
@@ -45,6 +45,27 @@ pub(crate) fn write_text(path: &Path, text: &str) -> Result<(), PyErr> {
     std::fs::write(path, text).map_err(os(path))
 }
 
+/// Why: a reader, or a crash, must never meet half a file, and a failed write
+/// must leave what was there.
+/// What: writes `<path>.tmp`, then renames it over `path`; a failure removes
+/// the temp file.
+/// Test: `begin_leaves_no_pending_when_unwritable`,
+/// `a_marked_prompt_whose_limits_cannot_be_written_is_blocked`.
+///
+/// # Errors
+/// The `OSError` of the write or the rename.
+pub(crate) fn replace_text(path: &Path, text: &str) -> Result<(), PyErr> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    let put = write_text(&tmp, text).and_then(|()| std::fs::rename(&tmp, path).map_err(os(&tmp)));
+    if put.is_err() {
+        // The write's error is the one to report.
+        let _ = std::fs::remove_file(&tmp);
+    }
+    put
+}
+
 /// `path.unlink(missing_ok=missing_ok)`.
 pub(crate) fn unlink(path: &Path, missing_ok: bool) -> Result<(), PyErr> {
     match std::fs::remove_file(path) {
@@ -56,6 +77,20 @@ pub(crate) fn unlink(path: &Path, missing_ok: bool) -> Result<(), PyErr> {
 /// `path.exists()` (any error reads as absent).
 pub(crate) fn exists(path: &Path) -> bool {
     path.exists()
+}
+
+/// `f()` while this call holds the exclusive `flock` of the directory `dir`,
+/// which needs no lock file and ends with the process.
+///
+/// # Errors
+/// The `OSError` of the open or the lock; else whatever `f` returns.
+pub(crate) fn with_dir_lock<T>(
+    dir: &Path,
+    f: impl FnOnce() -> Result<T, PyErr>,
+) -> Result<T, PyErr> {
+    let file = File::open(dir).map_err(os(dir))?;
+    let _lock = Locked::new(&file, dir)?;
+    f()
 }
 
 /// An exclusive `flock` on an open file's fd, held until the guard drops.

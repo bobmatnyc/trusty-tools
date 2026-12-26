@@ -34,6 +34,7 @@ use super::rules::eval::{Call, evaluate};
 use super::rules::{self, Action, Builtin, Event, OnError, RuleSet};
 use super::{HookError, Outcome};
 use crate::secondary::cli::{self as guard, Options, hook_json, pre_tool_decision};
+use crate::secondary::sender;
 use crate::tmux::{PaneId, Tmux};
 
 /// What [`run`] reads besides stdin.
@@ -175,7 +176,9 @@ pub fn run_with(stdin: &[u8], set: &RuleSet, deps: &Deps) -> Printed {
 /// input, as the standalone guard runs it: no live context allows, a live
 /// one denies (the SU-20 fault deny for a malformed call, the wrapper deny
 /// for unreadable stdin). A guard error denies with the rule's message.
-/// Test: `unroutable_input_meets_the_guard_like_the_standalone_binary`.
+/// A marked prompt is blocked, whatever the guard answers (#13886).
+/// Test: `unroutable_input_meets_the_guard_like_the_standalone_binary`,
+/// `an_unreadable_marked_prompt_is_blocked`.
 fn unrouted(stdin: Result<&[u8], &str>, why: String, set: &RuleSet, deps: &Deps) -> Printed {
     let mut out = failed(why);
     let Some(r) = set.rules.iter().find(|r| {
@@ -191,7 +194,42 @@ fn unrouted(stdin: Result<&[u8], &str>, why: String, set: &RuleSet, deps: &Deps)
         Some(e) => deny_doc(Event::PreToolUse, &format!("{}: {e}", r.message)),
         None => printed.stdout,
     };
+    // #13886: the prompt hook did not run. A PreToolUse deny, printed when
+    // limits are live, does not stop a prompt, so the block replaces it.
+    let prompt = |raw: &[u8]| marked_prompt(raw) && (out.stdout.is_empty() || is_prompt_event(raw));
+    if stdin.is_ok_and(prompt) {
+        out.stdout = deny_doc(
+            Event::UserPromptSubmit,
+            "secondary-guard: a secondary user's prompt is blocked: the hook input cannot be read",
+        );
+    }
     out
+}
+
+/// Whether input that is no routable JSON names the prompt event and holds the
+/// secondary user's marker.
+fn marked_prompt(raw: &[u8]) -> bool {
+    let event = Event::UserPromptSubmit.name().as_bytes();
+    sender::marked_raw(raw) && raw.windows(event.len()).any(|w| w == event)
+}
+
+/// Whether the `hook_event_name` key of unreadable input says it is a prompt.
+/// Input that also names PreToolUse there is a tool call, whose deny stays. A
+/// key quoted inside a string has a backslash before its last quote and does
+/// not count.
+fn is_prompt_event(raw: &[u8]) -> bool {
+    const KEY: &[u8] = br#""hook_event_name""#;
+    let names = |event: Event| {
+        let want = format!("\"{}\"", event.name());
+        raw.windows(KEY.len()).enumerate().any(|(i, w)| {
+            w == KEY
+                && raw[i + KEY.len()..]
+                    .trim_ascii_start()
+                    .strip_prefix(b":")
+                    .is_some_and(|v| v.trim_ascii_start().starts_with(want.as_bytes()))
+        })
+    };
+    names(Event::UserPromptSubmit) && !names(Event::PreToolUse)
 }
 
 /// The guard's budget left: its limit less the time since the process started.

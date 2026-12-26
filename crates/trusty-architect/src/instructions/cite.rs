@@ -229,7 +229,7 @@ fn lstrip_len(s: &str) -> usize {
 /// words could be filed, verified or dated as the owner's.
 /// What: `owner_turn(d)`: the owner's text and how it came, or why the line is
 /// not one. A line of `guarded` (its own transcript's), or text or relayed
-/// words that start with the secondary user's marker, is not the owner's.
+/// words with a line that starts with the secondary user's marker, is not the owner's.
 /// Test: `a_secondary_users_message_is_not_a_verified_source`,
 /// `an_owner_turn_is_still_the_owners_on_every_citation_path`.
 pub(crate) fn owner_turn(
