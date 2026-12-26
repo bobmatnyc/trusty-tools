@@ -18,12 +18,28 @@ const mark = async (run, tab, [client, project]) => {
   const reply = await run(ASK, {op:"tab_mark", tab, client, project, on:true});
   assert.equal(reply.ok, true, JSON.stringify(reply));
 };
-// Both controls of one copy.
+// Both controls of one copy; every copy needs them, the one without names too.
 function proves(copy) {
   assert.equal(copy.api, true, "this Chromium has no drawElementImage: nothing is proven");
   assert.equal(copy.control.error ?? copy.marks.error, undefined, JSON.stringify(copy));
   assert.ok(copy.control.line > 10, `the control's text was not copied: ${JSON.stringify(copy)}`);
   assert.ok(copy.marks.brown > 1000, `the banner was not copied: ${JSON.stringify(copy)}`);
+}
+// Each copy is compared whole: `hash` is over every pixel, so a name that arrives anywhere, in any colour, makes the
+//   copies differ. A count of white pixels where the line should be proves less: the white button counts as well.
+// `copies`: one for each of NAMES, short, long and none.
+function samePicture(copies) {
+  assert.equal(copies.length, NAMES.length);
+  copies.forEach(proves);
+  assert.equal(new Set(copies.map(c => c.control.hash)).size, NAMES.length, "the control's texts look the same");
+  assert.equal(new Set(copies.map(c => c.marks.hash)).size, 1, "the copy depends on the names");
+}
+// The same for one page that copies at each frame while the names change; `seen` holds each different answer once.
+function oneStandingPicture(copy) {
+  proves(copy);
+  assert.ok(copy.rounds > 10, `only ${copy.rounds} copies`);
+  assert.equal(copy.seen.length, 1, "the copy depends on the names while they change");
+  assert.ok(JSON.parse(copy.seen[0]).brown > 1000, "no copy holds the banner");
 }
 
 // What the page opens over the banner before it copies, and the id of its element the marks are then in.
@@ -42,15 +58,12 @@ test("a page that copies the marks into its own canvas gets no name", {timeout:1
         const {home} = await button(run, tab, what);
         assert.equal(home, within ?? "html");
         shots.push((await line(browser, tab, url)).png);
-        const copy = await run(PAGE, {tab, call:"copy", arg:{within, text:names.join(" ") || "An agent"}});
+        const copy = await run(PAGE, {tab, call:"copy", arg:{within, text:names.filter(Boolean).join(" ") || "An agent"}});
         t.diagnostic(`${what}, ${names}: ${JSON.stringify(copy)}`);
-        proves(copy);
         copies.push(copy);
       }
-      assert.equal(new Set(shots).size, 3, "the user does not see the names");
-      assert.equal(new Set(copies.map(c => c.control.hash)).size, 3, "the control's three texts look the same");
-      assert.equal(new Set(copies.map(c => c.marks.hash)).size, 1, "the copy depends on the names");
-      if (!within) for (const {marks} of copies) assert.equal(marks.line, 0, "the copy holds the banner's line");
+      assert.equal(new Set(shots).size, NAMES.length, "the user does not see the names");
+      samePicture(copies);
     });
     each.end();
   }, {prelude:PRELUDE}));
@@ -65,9 +78,5 @@ test("a page that keeps the marks in its canvas gets no name while they are draw
     for (let i = 0; i < 8; i++) { await sleep(300); await mark(run, tab, NAMES[i % 3]); }
     const copy = await work;
     t.diagnostic(`standing: ${JSON.stringify(copy)}`);
-    proves(copy);
-    assert.ok(copy.rounds > 10, `only ${copy.rounds} copies`);
-    const seen = copy.seen.map(JSON.parse);
-    assert.ok(seen.some(c => c.brown > 1000), "no copy holds the banner");
-    for (const each of seen) assert.equal(each.line ?? 0, 0, "a copy holds the banner's line");
+    oneStandingPicture(copy);
   }, {prelude:PRELUDE}));
