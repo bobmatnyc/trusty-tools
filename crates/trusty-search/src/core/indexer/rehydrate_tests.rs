@@ -43,7 +43,10 @@ fn make_indexer_with_corpus(redb_path: &std::path::Path) -> CodeIndexer {
 ///
 /// Why (#14194): the hooks and `TRUSTY_REHYDRATE_WAIT_MS` are process-wide. A
 /// test that failed before its own reset slowed every later rehydrate of the
-/// run by 600 ms, and unrelated tests then failed for it.
+/// run by 600 ms. That fits `rehydrate_dedupes_concurrent_callers_onto_one_scan`,
+/// which failed in a full run and passed 10 of 10 times alone. It is not the
+/// cause for `a_search_answers_the_same_with_during_and_without_warming`, which
+/// failed 10 of 10 times alone: its file was missing on disk.
 /// What: made before the first hook is set; its drop zeroes all three delays
 /// and restores the variable. Callers are `#[serial]`.
 /// Test: `a_failing_test_leaves_no_hook_behind`.

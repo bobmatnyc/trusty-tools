@@ -987,13 +987,16 @@ async fn a_failing_embedder_leaves_the_index_warmed() {
 /// Why: a search must not depend on warming.
 /// What: the same query on an evicted index with no warm, with a warm started
 /// just before it, and after a skipped warm; the results are equal, and the
-/// mid-warm search shares the warm's one corpus scan.
+/// mid-warm search shares the warm's one corpus scan. #14194: the word index of
+/// the new corpus is ready before the first search, and no reply is degraded.
+/// `a_search_before_the_word_index_is_built_says_so` covers a search before.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::parallel]
 async fn a_search_answers_the_same_with_during_and_without_warming() {
     let mut fx = Fixture::new().await;
     fx.evicted("q", None, false).await;
+    word_index_built(&fx, "q").await;
     let search = || async {
         let query = serde_json::from_value(json!({ "text": "warm_target" })).expect("query");
         let body = crate::service::server::search::search_report(&fx.state, "q", query)
@@ -1001,6 +1004,7 @@ async fn a_search_answers_the_same_with_during_and_without_warming() {
             .expect("search");
         let results = body["results"].clone();
         assert!(results.as_array().is_some_and(|r| !r.is_empty()), "{body}");
+        assert_eq!(body["meta"]["bm25_lane_degraded"], json!(false), "{body}");
         results
     };
     let evict = || async {
@@ -1032,9 +1036,60 @@ async fn a_search_answers_the_same_with_during_and_without_warming() {
     assert_eq!(search().await, plain, "after a warm that did nothing");
 }
 
-/// Why (#14194): the test above once got `[]` with `bm25_lane_degraded: false`.
-/// Its file was in the index but not on disk, so the rescan that the first
-/// search starts removed it between two searches. The empty reply was right.
+/// Wait until the Tantivy files of `id` are built; at once with `memory`.
+async fn word_index_built(fx: &Fixture, id: &str) {
+    let lane = fx.handle(id).indexer.read().await.lexical_lane().cloned();
+    if let Some(lane) = lane {
+        lane.settled().await.expect("the word files are built");
+    }
+}
+
+/// Why (#14194): a new corpus has no word files, and no search waits until they
+/// are built. The test above compared such a search with a later one and saw
+/// `fallback:ripgrep` against `bm25`.
+/// What: the first build waits in its queue. A search then finds the chunk
+/// through the content scan and says that the word lane gave no answer. After
+/// the build it is a word hit, the reply is not degraded, and two searches
+/// answer the same.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_search_before_the_word_index_is_built_says_so() {
+    use crate::core::lexical::{hold_rebuilds, TANTIVY_IDS};
+    let _data = crate::service::server::tests_components::IsolatedDataDir::new();
+    let id = "p14194-unbuilt";
+    TANTIVY_IDS.lock().expect("ids").push(id.to_string());
+    let queue = tokio::task::spawn_blocking(hold_rebuilds)
+        .await
+        .expect("hold the queue");
+    let mut fx = Fixture::new().await;
+    fx.evicted(id, None, false).await;
+    let search = || async {
+        let query = serde_json::from_value(json!({ "text": "warm_target" })).expect("query");
+        crate::service::server::search::search_report(&fx.state, id, query)
+            .await
+            .expect("search")
+    };
+
+    let early = search().await;
+    assert_eq!(early["meta"]["bm25_lane_degraded"], json!(true), "{early}");
+    let hit = &early["results"][0];
+    assert_eq!(hit["match_reason"], json!("fallback:ripgrep"), "{early}");
+
+    drop(queue);
+    word_index_built(&fx, id).await;
+    let built = search().await;
+    assert_eq!(built["meta"]["bm25_lane_degraded"], json!(false), "{built}");
+    assert_eq!(built["results"][0]["match_reason"], json!("bm25"));
+    assert_eq!(built["results"][0]["id"], hit["id"], "the same chunk");
+    assert_eq!(search().await["results"], built["results"]);
+}
+
+/// Why (#14194): the comparison test above once got `[]` with
+/// `bm25_lane_degraded: false`. Its file was in the index but not on disk, so
+/// the rescan that the first search starts removed it before the next search.
+/// The empty reply was right. The missing file is enough for the failure: the
+/// test failed 10 of 10 times alone, where no other test can leave a delay.
 /// What: a rescan leaves the fixture's file alone, and the same search answers
 /// after an eviction. With the file deleted a rescan empties the index; the
 /// reply is then empty and does not claim a missing word lane.
