@@ -67,9 +67,9 @@ use crate::tools::{
     TodoWriteTool, ToolRegistry, TrustySearchTool, UseSkillTool, WriteFileTool, WriteFilesTool,
 };
 
-use super::micro;
 use super::sink::SessionToolEventSink;
 use super::todo_store::SessionTodoStore;
+use super::{micro, micro_delegate};
 
 /// Hardcoded delegated engineer agent name, matching the `run_task`/fixture
 /// convention used across this crate (`<agents_dir>/python-engineer.md`).
@@ -180,6 +180,11 @@ pub struct TaskRunParams {
     /// `task::executor::tests::no_delegate_run_respects_the_agents_tools_allowlist`,
     /// `task::executor::tests::session_path_registers_delegate_tool_by_default`.
     pub no_delegate: bool,
+    /// (#14138) Run every delegated agent as a micro coder: micro's prompt and
+    /// one sandboxed `bash`. The PM keeps its own mode and tools. Set from
+    /// `task.run`'s `coder_mode: "micro"`; `false` delegates as before.
+    /// Test: `task::micro_delegate_tests::a_pm_delegates_to_a_micro_coder_with_bash_only`.
+    pub micro_coder: bool,
 }
 
 /// Reserve the session's execution slot and spawn the background run.
@@ -689,13 +694,14 @@ async fn run_and_record(
 
     let started = std::time::Instant::now();
     let run = pm_loop.run_with_transcript(&mut pm_transcript, &params.task);
-    // #13793: a micro run counts its failed calls that may have been charged.
-    let (result, uncertain) = charge::counting(params.mode == HarnessMode::Micro, run).await;
+    // #13793: a run counts its failed calls that may have been charged. #14139:
+    // in every mode, and with the calls the deadline dropped, the coder's too.
+    let (result, charge::OpenCalls { failed, cut_off }) = charge::counting(run).await;
     // #13775: how full a micro run's context is and how long it took.
     let meter = pm_loop.run_meter(&pm_transcript, started.elapsed());
     // #13775: only the deadline can cut a model call off; a cancel waits for it.
-    let call_cut_off =
-        matches!(result, Err(AgentLoopError::Timeout { .. })) && pm_transcript.awaits_model();
+    let call_cut_off = cut_off > 0
+        || (matches!(result, Err(AgentLoopError::Timeout { .. })) && pm_transcript.awaits_model());
 
     // #2345: capture this run's new assistant text BEFORE `pm_transcript` is
     // moved into `store_pm_transcript` below. Per-turn (not per-run) enqueue
@@ -729,9 +735,13 @@ async fn run_and_record(
     let turns = transcript.lock().map(|g| g.clone()).unwrap_or_default();
     let (usage, cost) = aggregate_usage_per_role(&turns, &pm_model, &engineer_model);
     // #13775: a micro run does not report a total that a call left open.
-    if params.mode == HarnessMode::Micro {
-        registry.note_unknown_totals(&session_id, &turns, &pm_model, call_cut_off, uncertain);
-    }
+    // #14139: nor does a normal run; `set_run_outcome` checks its turns.
+    let open_turns: &[_] = if params.mode == HarnessMode::Micro {
+        &turns
+    } else {
+        &[]
+    };
+    registry.note_unknown_totals(&session_id, open_turns, &pm_model, call_cut_off, failed);
     registry.set_run_outcome(&session_id, turns, usage, Some(cost));
 
     let (terminal_status, run_error) =
@@ -820,6 +830,10 @@ fn build_engineer_runner(
     }
     if let Some(catalog) = skills_catalog {
         runner = runner.with_skills_catalog(catalog);
+    }
+    // #14138: a micro coder runs under its own harness, never unsandboxed.
+    if let Some(harness) = micro_delegate::harness(params, work_root) {
+        runner = runner.with_coder_harness(harness);
     }
     // #12518: the model pin, or the provider alone routing each delegate.
     crate::run_task::pin_delegates(

@@ -1,0 +1,5 @@
+Added
+
+- Every model call of the PM and of each delegated agent now emits `llm_requested` before it and `llm_responded` after it, each retry attempt included, on the session's event stream. The events carry the agent, its id, its role (`pm` or `coder`), a `call_id` that pairs them, the model, the input, output, cache-read and cache-write tokens, the latency and the result (`ok` or `failed`). A count the provider did not report is `"unknown"`, never 0. A failed or cancelled call still gets its `llm_responded`.
+- A normal-mode run now reports unknown token totals and an unknown cost, as a micro run already did: a turn without token counts, a model without a listed price, or a PM call cut off by the deadline leaves `session.get_transcript`'s totals unknown (`tokens_unknown: true`, `cost_usd: null`), and `tcode run-task` prints `unknown` instead of a zero or `unavailable`.
+- `trusty_code::run_result`: the serde type of the trusty-cloud run result file (`metrics.json`, schema 1), with `Figure`, the value-or-`"unknown"` rule. The format is in `docs/reference/tc-run-result-format.md`; a test parses its example.

@@ -13,9 +13,12 @@
 //! Test: `runner::tests::*` cover the full delegation path offline via a
 //! scripted `InferenceAdapter` mock.
 
+mod coder;
 mod error;
 mod in_process;
 
+#[cfg(test)]
+mod coder_tests;
 #[cfg(test)]
 mod tests;
 
@@ -27,3 +30,5 @@ pub use in_process::{
 // #8031: crate-internal — the two run-task paths need the same
 // build-then-gate step for a `--no-delegate` top-level agent.
 pub(crate) use in_process::agent_registry;
+// #14138: how a delegated coder runs in micro mode under a normal PM.
+pub(crate) use coder::{CoderHarness, CoderRun};

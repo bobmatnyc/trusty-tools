@@ -1,0 +1,293 @@
+# tc-run: the trusty-cloud POC driver
+
+Issue: [#14140](https://github.com/bobmatnyc/trusty-tools/issues/14140).
+Result file: [tc-run-result-format.md](../../docs/reference/tc-run-result-format.md).
+
+`tc-run` runs on the Mac and drives one trusty-cloud session on a node.
+Python 3.11+, stdlib only. The container image lives in `container/` and is
+not part of the driver.
+
+## Verbs
+
+```
+tc-run start --node evo --repo <path|url> --sha <sha> (--task "<text>" | --task-file <path>) --test "<cmd>"
+             --image <ref> --test-image <ref> [--model mock|live|fake-upstream] [--model-id us.amazon.ergo-1.0]
+             [--mock-mode echo] [--signer-url <url>] [--cpus N] [--memory SIZE]
+             [--deadline-min 30 (at most 30)] [--budget-usd 3] [--pm-max-turns 1000]
+             live on the node also: --fwd-image <ref> --signer-log <path> [--signer-port <port>] [--fwd-idle-s 300]
+tc-run watch <run-id> [--after-seq N] [--follow] [--json]
+tc-run send <run-id> ("<text>" | --text-file <path>)       # session.send; prints queued:true|false
+             [--after-event KIND[:TOOL] [--wait-s 300]]  # first wait for that event, e.g. tool_started:bash
+tc-run cancel <run-id>               # session.cancel only; prints status:cancelled; a follow-up may follow
+tc-run stop <run-id>                 # ends the run and waits for its agent; prints stopped:<by> patch_saved:true|false cleanup:<result>
+tc-run follow-up <run-id> ("<text>" | --text-file <path>)  # task.run with the same session_id
+tc-run finalize <run-id>             # patch.diff, separate test step, metrics.json; idempotent
+tc-run status <run-id>               # run.work_status, node.status, cost.known_usd, stop.by/reason
+tc-run teardown <run-id>             # remove the containers, check the run label is gone
+tc-run cleanup (<run-id> | --all)    # remove whatever carries the run label (any run's with --all); prints
+                                     # removed:, left:, cleanup:clean|leftovers|unproven; records it in the run.
+                                     # clean: no container, volume or `tc-runs/` folder of the run is left
+```
+
+Concurrent runs (#14140): start one signer per run, each with `--port 0` and its own `--log`. `start` takes
+the signer's port from the log's last `start` line (`--signer-port`, if given, must match it) and refuses a
+signer log or port that another live run uses, so each run has its own tunnel target and spend ledger. Each
+run has its own id, run dir, `ctl.sock`, node directory `$HOME/tc-runs/<run-id>/` and run label; every stop
+path and `cleanup <run-id>` touch only that label. `cleanup --all` touches every run: never use it while
+other runs are live.
+
+`--model fake-upstream` (#14140) is a rehearsal: the signer runs with `--upstream` to `signer/fake_bedrock.py`,
+and the link opens as for `live`. `start` reads the signer's last `start` line in `--signer-log` and refuses a
+fake upstream for `live`, the real Bedrock for `fake-upstream`, and a signer that has not started. Such a run is
+never acceptance: `metrics.json` `run.accepted` is `false`, and `run.json`/`measurements.json` say
+`upstream: fake`.
+
+`stop` runs `tc_run/stops.py` `end_run`: end the tunnel and forwarder ssh, so no paid model call can start
+during the slower steps, then `session.cancel`, save `patch.diff`, remove the coding, forwarder and test containers, clear the run's socket path, record `stop` in `run.json`. The driver runs the
+same function itself when the tunnel ssh or the forwarder exits, when the signer stops, refuses on budget or
+deadline, dies, or its log cannot be read, at the run deadline (also during boot), when boot fails, when the agent
+gets SIGTERM, SIGINT or SIGHUP (`stop.by` is `signal`), when no reply to `task.run` comes
+within 60 s (`stop.by` is `no-reply`), on the first task and on a follow-up, and when events can no longer be read or
+recorded, e.g. on a full disk (`stop.by` is `events`).
+`teardown` and `cleanup` of a live run go through it too (`stop.by` is `operator`). With no live agent, `stop`, `teardown`
+and `cleanup` share `ops.end_without_agent`: end the run's own tunnel and wait for its end, remove, list, record the stop.
+
+Every process of a run starts through one gate (`tc_run/gate.py`). A stop closes it first: the tunnel and the forwarder
+end, a node command that boot, checkout or `finalize` has open is killed, and nothing new can start. A `finalize` cut
+this way records no test result. When a command was cut, or boot had not ended, the agent removes and lists the
+containers a second time before it exits. `stop` exits 1 when the agent has not ended after 30 s. After a SIGKILL of
+the agent nothing runs its stop: the tunnel, the sidecar and the node directory stay until the next `stop`,
+`teardown` or `cleanup <run-id>`; until then the sidecar's own `timeout` and the signer's deadline and budget limit them.
+A failure during a stop (e.g. a full disk) is listed in `run.json` `stop.errors` and never prevents the removal; an
+old `metrics.json` or `measurements.json` that cannot be replaced is renamed `*.stale.json`. A second stop during a stop returns the
+first one's record. Each stop has its own test in
+`tests/test_stops.py`, `tests/test_stop_paths.py`, `tests/test_live_fixes.py`, `tests/test_flow.py`, `tests/test_no_reply.py` or `tests/test_event_loss.py`. After a stop, `finalize` tests the saved patch.
+
+The signer is the operator's process, and tc-run never ends it (#14192). It ends at its own deadline (at most 30 min);
+once its budget is spent it signs nothing more, but it lives until that deadline. `stop`, `teardown`, `cleanup <run-id>` and
+`status` read its log and `ps`, and print `signer=ended`, `alive (pid, port, deadline, tunnel)` or `unknown (why)`; a stop
+also saves it in `run.json`. While it is not `ended`, they print `fully_decommissioned=no`, with the same exit code. A run
+that had a signer counts as decommissioned only after both steps: `teardown`, then a `status` that prints `signer=ended`.
+Rule: no paid run starts while an old signer lives. `start --model live` lists the processes of this host and refuses
+while any signer but its own runs, whatever its run directory, or when the list fails. Its own has the `--log` that
+`--signer-log` names, with its start as the last line, so start one per run. A signer that is not in the list does not run
+on this host; that says nothing about another host.
+
+A run's records count as incomplete until the agent has proven them complete (#14192). `run.json` `records.state` starts as
+`open`; only the agent's last save writes `complete`, after tcode's pipe has ended, every line of it was read, every
+event is on disk with no gap in `seq`, and each task's own end came. Otherwise it writes `incomplete` and `why`. When the
+agent ended without that save (a full disk, a kill), the next verb on the run, whichever it is, marks it incomplete
+(`tc_run/records.py`) and ends its tunnel; a running task becomes `failed`. Calls, latency, tokens and cost of an
+incomplete run are `unknown`. Every verb prints `records incomplete: <why>` on stderr for it. `status` prints
+`records=open|complete|incomplete: <why>`, or `unproven` for a run of an older tc-run. An incomplete run is no failure of
+the verb: exit 1 means that the verb failed or that the mark could not be saved. The agent is taken for dead only when its
+pid is gone or the lock it holds on the run directory is free, so a busy or hung agent is left alone.
+
+`--pm-max-turns` (#14192, default 1000) is sent as `max_turns` on every `task.run` and kept in `run.json` as
+`pm_max_turns`. The default is meant never to be reached: the budget or the deadline ends the run first. It covers
+the PM only. tcode caps each delegated worker at 40 turns by itself, with no `task.run` field for it; a worker at
+its cap fails that delegation, not the run. When a task did not end as `finished`, `status` prints tcode's own word
+for it, e.g. `task.ended_as=turn_cap_exceeded`.
+
+`--node aws` exits 2 with "not implemented"; it is the seam for Terraform
+plan/apply/destroy. `--node local` runs `$TC_RUN_LOCAL_SERVE` (a JSON argv, e.g.
+`["/abs/path/to/tcode", "serve", "--stdio"]`) on the Mac with no container; the tests use it with
+`tests/fake_tcode.py`. It has no signer link that a stop could cut, so `start` refuses it with `--model live` or
+`fake-upstream`.
+
+Mock runs (#14140), local and on the remote node:
+
+- `--mock-mode <m>` reaches tcode as `TCODE_MOCK_LLM=<m>`; a mode the driver does not know is refused at `start`.
+- Before the agent starts, `start` reads the node's `tcode --version` with no session: locally the serve argv
+  with `serve --stdio` replaced by `--version`; on the node the image's tcode in a `--rm --network none` container.
+  tcode reports no list of its mock modes, so the check reads the build's source: the `<sha>` in
+  `tcode <semver> (<sha> <date>)` must be in this checkout's history, and its tree must define
+  `TCODE_MOCK_RECORD` and the requested mode (`tc_run/guard.py`, `RECORD_MARK`, `mode_mark`). A stale build, a sha
+  this checkout does not have, or other output prints `tc-run: start refused: tcode check: ...` and exits 1.
+- tcode starts with an empty credential chain: `AWS_EC2_METADATA_DISABLED=true`, `AWS_CONFIG_FILE` and
+  `AWS_SHARED_CREDENTIALS_FILE` set to `/dev/null`. Locally its env holds only `PATH`, `LANG`, `LC_*`, `TERM`,
+  `TZ`, `TMPDIR`, `USER`, `LOGNAME` and `SHELL` from the driver's env (no `AWS_*`, no provider key), and its
+  `HOME` and cwd are an empty `/tmp/tc-mock-home-*` directory (no `~/.env.local`, `~/.aws` or
+  `~/.trusty-tools`); `teardown` removes it. On the node the container gets only the `-e` values the driver names.
+
+Run directory: `$TC_RUNS_DIR/<run-id>/` (default
+`~/.local/share/trusty-cloud/runs`), mode 0700:
+`run.json`, `events.jsonl`, `transcript.json`, `patch.diff`, `test.log`,
+`metrics.json`, `measurements.json`, `agent.log`, `node.stderr`, `node.argv.log` (the remote
+`docker run` argv of each container, one JSON list per line, `-e` names without values),
+`mock-requests.jsonl` (mock runs only, see below), and `ctl.sock` (0600) while the agent lives.
+
+## Pinned node host key
+
+Every ssh `tc-run` starts trusts one file only: `$TC_KNOWN_HOSTS` (default
+`~/.config/trusty-cloud/known_hosts.evo`), with `UserKnownHostsFile=<that file>`, `GlobalKnownHostsFile=/dev/null`,
+`KnownHostsCommand=none`, `StrictHostKeyChecking=yes` and `UpdateHostKeys=no`. `~/.ssh/known_hosts` is not read
+and not changed. While the file is missing or holds no key line, `tc-run start --node evo` refuses and the
+driver starts no ssh at all. An operator ssh to the node uses the same options:
+
+```bash
+export TC_KNOWN_HOSTS="${TC_KNOWN_HOSTS:-$HOME/.config/trusty-cloud/known_hosts.evo}"
+# evo <remote command>: an operator ssh to the node, with the driver's host-key options
+evo() { ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o UserKnownHostsFile="$TC_KNOWN_HOSTS" -o GlobalKnownHostsFile=/dev/null -o KnownHostsCommand=none -- "$TC_NODE_HOST" "$@"; }
+```
+
+The file is written only from a host key read at the node's own console. `ssh-keyscan` alone trusts whatever
+answers on the network, so its output is only a candidate, written when its fingerprint matches the console's.
+
+1. At the node's console (not over ssh): `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Write down the
+   `SHA256:` fingerprint.
+2. On the Mac:
+   ```bash
+   H=$(ssh -G "$TC_NODE_HOST" | awk '$1 == "hostname" {print $2}')   # -G prints the config; it connects nowhere
+   C=$(mktemp)
+   ssh-keyscan -t ed25519 "$H" 2>/dev/null > "$C"              # a candidate only
+   ```
+3. In the same shell, put the fingerprint from step 1 in `F` and run the block. It installs the candidate only when
+   the candidate is one line with exactly that fingerprint, and it removes the candidate either way. On `MISMATCH`,
+   stop.
+   ```bash
+   F='SHA256:<from the console>'
+   mkdir -p -m 700 "$(dirname "$TC_KNOWN_HOSTS")"
+   [ -n "$F" ] && [ "$(grep -c . "$C")" = 1 ] && [ "$(ssh-keygen -lf "$C" | awk '{print $2}')" = "$F" ] && install -m 600 "$C" "$TC_KNOWN_HOSTS" || echo "MISMATCH: stop and report"; rm -f "$C"
+   ```
+
+## How it works
+
+- `start` writes `run.json` and spawns a detached agent (`tc-run _agent`).
+  The agent holds the ssh pipe to the container's stdin and stdout, which
+  carry `tcode serve --stdio` JSON-RPC. It prints the run id once the
+  session exists.
+- Events: over stdio the stream is `session.attach` (ring replay, then
+  `session.event` notifications); `session.events` is socket-only in tcode.
+  The agent appends each envelope once, by rising `seq`, to `events.jsonl`;
+  `watch --after-seq N` resumes from there.
+- `task.run` always sends `coder_mode: "micro"`, `project: /work`, and pins
+  `pm_model` and `model_override` to `bedrock/<model-id>`, with
+  `deadline_secs` set to the time left.
+- Checkout: the Mac makes a binary diff from the empty tree to the pinned
+  SHA (from a local path, or a bare clone of the URL in the run dir) and
+  streams it into `docker exec -i <container> sh -c 'git apply --index'` in
+  `/work`, then commits it as a base. The image has git but no tar, and
+  `docker cp` would write the files as root; this way user `tc` owns them.
+  `measurements.json` records the pinned and checked-out tree ids.
+- Finalize: `git diff --cached --binary HEAD` in `/work` is `patch.diff`;
+  `git write-tree` there is the patched tree id. The test does NOT run in
+  the coding container. On the node it runs in a second container from
+  `--test-image`; `start --node evo` refuses without that image, and so does
+  `finalize` for a saved run that has none. `--node local` runs it on this host:
+  the pinned SHA plus the patch are rebuilt there, its tree id is printed,
+  and `--test` runs. `metrics.json` records the exit code and both tree ids
+  (`tree.tested_matches_patched` in `measurements.json`). A second finalize
+  writes nothing. The test step needs `git`, `tar`, `sh` and `mktemp`.
+- Live model: `--model live --signer-url <url>` passes
+  `AWS_ENDPOINT_URL_BEDROCK_RUNTIME=<url>`, `AWS_REGION` and the dummy keys
+  `tc-dummy`. The driver never reads, writes or passes a real credential;
+  the signer outside the container signs.
+- Live on the node, the driver also owns the signer link:
+  the per-run directory `$HOME/tc-runs/<run-id>/` on the node, the removal of
+  that run's own stale `signer.sock` path before the `-R` bind, the
+  Studio-side tunnel ssh (started by the agent, pid in `run.json` as
+  `tunnel_pid`, watched until it exits), and the forwarder sidecar
+  `tc-<run-id>-fwd`. The
+  driver starts the tunnel itself rather than taking a pid, so the socket
+  path, the stale-path removal and the pid always belong to this run.
+  `--signer-url` must be `http://127.0.0.1:<port>`: the sidecar listens
+  there in the coder's network namespace. `--signer-log` is the signer's
+  log on the Studio, which the agent tails.
+- Limits: `--cpus` and `--memory` go to `docker run` for the coding container and the
+  `--test-image` container. The deadline is enforced three times: `deadline_secs`
+  in tcode; the agent stops the run (cancel, patch, removal) `driver_lead_s`
+  (min(60 s, deadline/10)) before it; and inside the container, where the driver
+  passes `TC_DEADLINE_S` and `TC_KILL_GRACE_S=10` and `container/start.sh` runs
+  `timeout -k 10 <s> tcode serve --stdio` (the sidecar runs under the same
+  `timeout`). That last one holds when the Studio loses the node. When a stop cannot
+  reach the node, `run.json` and `measurements.json` say `cleanup: unproven` and
+  `metrics.json` `teardown.result: failed`; `tc-run cleanup` settles it.
+- Measurements, every 5 s: `docker stats --no-stream` (CPU %, memory),
+  `/sys/fs/cgroup/cpu.stat` (`nr_periods`, `nr_throttled`,
+  `throttled_usec`) and `/sys/fs/cgroup/memory.peak` in the container. Model-call latency comes from `LlmResponded`. Phase wall times:
+  start (start to checkout done), model (sum of task durations), test.
+
+## metrics.json and measurements.json
+
+`metrics.json` is exactly schema 1, with no extra key, so `RunResult` parses
+it unchanged. It is validated before every write (`tc_run.metrics.validate`).
+The node's `compute_usd` is `0.0` (an owned host). `pm_usd` and `coder_usd` come
+from the transcript's per-turn `cost_usd`, and are `"unknown"` when tcode
+does not price a turn. There is no signer log yet, so `cost_basis` is
+`price-table`.
+
+`measurements.json` (its own `schema_version: 1`) holds what schema 1 has
+no field for: `upstream` (bedrock, fake, none), `cleanup` (result, by,
+detail, at), container limits, peak CPU and memory, cgroup `memory.peak`,
+throttling, every model call's latency, latency p50/max/sum, phase wall
+times (start, model, test), the tree ids, and the test step. Both files are
+written together; unknown is the string `"unknown"`.
+
+## Rehearsal on the node (mock model)
+
+Mock modes are fixed per container (`TCODE_MOCK_LLM`). In mock mode the driver also sets
+`TCODE_MOCK_RECORD=/home/agent/mock-requests.jsonl` (outside `/work`, so the patch never holds it):
+tcode appends one JSON line per model request (`call`, `agent` pm|coder, `model`, `tools`, and
+every message's `role`, `content`, `tool_call_id`). The driver copies it to
+`<run-dir>/mock-requests.jsonl` when it saves the patch, at `stop` or `finalize`.
+
+`echo-edit` (run A) delegates to the micro coder, whose one bash call appends `tc-mock-edit`
+to `tc_mock_edit.txt` and then sleeps 10 s while the PM waits on the delegation. A `send` in
+those 10 s is in the PM's next request; check it in `mock-requests.jsonl`. `send --after-event
+tool_started:bash` waits in `events.jsonl` for the coder's bash call to start, then sends. The patch adds
+`tc_mock_edit.txt`. `echo-wait` (run B) has turn boundaries, which a cancel and a follow-up
+need; it lasts about 10 s (five 2 s slices).
+
+```
+export TC_NODE_HOST=node.example.invalid   # required for --node evo: the ssh host name of the node
+IMG=trusty-cloud-node:<sha12> TEST_IMG=trusty-cloud-test:<short>   # see 'Test image'
+REPO=https://github.com/<owner>/<public-repo>.git SHA=<sha>
+# Run A: delegation, the coder's edit, and a steer in the next PM request
+A=$(scripts/trusty-cloud/tc-run start --node evo --image $IMG --test-image $TEST_IMG --repo $REPO --sha $SHA \
+      --task "add a hello file" --test "test -f tc_mock_edit.txt" --mock-mode echo-edit --cpus 2 --memory 2g)
+scripts/trusty-cloud/tc-run send $A "use tabs" --after-event tool_started:bash   # once the coder's bash starts
+scripts/trusty-cloud/tc-run watch $A --follow
+scripts/trusty-cloud/tc-run finalize $A
+RUNS=${TC_RUNS_DIR:-$HOME/.local/share/trusty-cloud/runs}
+grep -c . $RUNS/$A/mock-requests.jsonl             # 4: pm, coder, coder, pm
+grep -n '"use tabs"' $RUNS/$A/mock-requests.jsonl  # line 4 only, a pm request
+scripts/trusty-cloud/tc-run teardown $A
+# Run B: send, stop, follow-up
+B=$(scripts/trusty-cloud/tc-run start --node evo --image $IMG --test-image $TEST_IMG --repo $REPO --sha $SHA \
+      --task "wait" --test "true" --mock-mode echo-wait --cpus 2 --memory 2g)
+scripts/trusty-cloud/tc-run send $B "use tabs"
+scripts/trusty-cloud/tc-run cancel $B
+scripts/trusty-cloud/tc-run follow-up $B "finish now"
+scripts/trusty-cloud/tc-run watch $B --follow
+scripts/trusty-cloud/tc-run status $B
+scripts/trusty-cloud/tc-run finalize $B
+scripts/trusty-cloud/tc-run finalize $B   # writes nothing
+scripts/trusty-cloud/tc-run teardown $B
+```
+
+## Test image
+
+The test step's image is `test-image/Dockerfile`: `python:3.12-slim` pinned by digest, git, and uv 0.12.23
+checked against its SHA-256. No secret goes in it. Build it on the node (the digest placeholder must be filled
+first; `build.sh` refuses until then) and pass the printed tag as `--test-image`:
+
+```
+scripts/trusty-cloud/test-image/build.sh     # prints trusty-cloud-test:<short>
+```
+
+`<short>` is the first 12 hex digits of the Dockerfile's git blob id. For the live run, `--test` is
+`uv sync --frozen && uv run --frozen pytest -q -p no:cacheprovider`.
+
+## Tests
+
+```
+cd scripts/trusty-cloud && python3 -I -m unittest discover -s tests -t . -v
+python3 -I -m unittest discover -s scripts/trusty-cloud/signer/tests -v
+```
+
+No docker, ssh or tcode build is needed. `tests/test_stops.py` proves each stop control offline;
+`tests/test_stop_paths.py` a stop at every boot step, the kills and signals (through `tests/fake_evo.py`);
+`tests/test_live_fixes.py` proves the fake-upstream refusals, the container deadline (`start.sh` with a
+stand-in `timeout`), the unproven-cleanup stop and `tc-run cleanup` (through `tests/fake_ssh.py`), and that
+no node argv, env, log or run file holds the credential.

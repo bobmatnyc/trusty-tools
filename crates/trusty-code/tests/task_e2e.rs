@@ -195,7 +195,8 @@ async fn task_run_rejects_a_second_overlapping_run() {
 /// `task.run` -> (wait for completion) -> `session.get_transcript` must
 /// expose the stored run record over the real wire: turns for BOTH the `pm`
 /// and `python-engineer` roles, their `delegate_to_agent`/`bash` tool calls,
-/// and non-zero aggregate usage + a priced cost (#2058).
+/// and non-zero aggregate usage (#2058). (#14139) The fixture models have no
+/// listed price, so the cost is unknown (`null`).
 #[tokio::test]
 async fn task_run_then_get_transcript_exposes_turns_usage_and_cost() {
     let project = project_with_agents();
@@ -246,9 +247,9 @@ async fn task_run_then_get_transcript_exposes_turns_usage_and_cost() {
         "expected the engineer's bash call in the transcript: {all_tool_calls:?}"
     );
 
-    // Aggregate usage/cost must be non-zero (the mock script's fixtures
-    // carry non-zero token counts on every turn) — and must NOT be
-    // recomputed here, only read back exactly as `task::executor` stored it.
+    // Aggregate usage must be non-zero (the mock script's fixtures carry
+    // non-zero token counts on every turn) — and must NOT be recomputed
+    // here, only read back exactly as `task::executor` stored it.
     assert!(
         result["usage"]["prompt_tokens"].as_u64().unwrap() > 0,
         "expected non-zero aggregate prompt_tokens: {}",
@@ -259,9 +260,12 @@ async fn task_run_then_get_transcript_exposes_turns_usage_and_cost() {
         "expected non-zero aggregate completion_tokens: {}",
         result["usage"]
     );
+    // #14139: `openai/gpt-4o-mini` and `deepseek/deepseek-chat` have no row
+    // in `perf/pricing.rs` and the mock reports no cost, so the cost is
+    // unknown (docs/reference/tc-run-result-format.md, "The unknown rule").
     assert!(
-        result["cost_usd"].as_f64().unwrap() > 0.0,
-        "expected a priced, non-zero cost_usd: {}",
+        result["cost_usd"].is_null(),
+        "expected an unknown cost_usd: {}",
         result["cost_usd"]
     );
 

@@ -56,6 +56,7 @@ fn params(agents: &TempDir, project: &TempDir, session_id: &str) -> TaskRunParam
         mode: crate::mode::HarnessMode::default(),
         deadline_secs: None,
         no_delegate: false,
+        micro_coder: false,
         pm_model: None,
         max_turns: None,
         // #3902: this daemon path (`run_and_record`) always sets `cadence:
@@ -151,6 +152,7 @@ fn resolve_engineer_model_falls_back_to_embedded_when_disk_config_missing() {
         mode: crate::mode::HarnessMode::default(),
         deadline_secs: None,
         no_delegate: false,
+        micro_coder: false,
         pm_model: None,
         max_turns: None,
         // Never reaches an `AgentLoop` run in this test (only
@@ -668,8 +670,9 @@ impl InferenceAdapter for DeadlineTriggerLlm {
 /// `resolve_deadline_secs(params.deadline_secs)`.
 /// What: `deadline_secs: Some(1)`; turn 0 is a malformed `finish_task` call
 /// (instant, recoverable, recorded with real usage), turn 1 sleeps 3s. Assert
-/// the session ends `DeadlineExceeded` (not `Failed`) and its stored usage is
-/// non-zero.
+/// the session ends `DeadlineExceeded` (not `Failed`), its stored usage is
+/// non-zero, and (#14139) its totals are unknown, since the cut-off call's
+/// usage is unknown.
 /// Test: this test.
 #[tokio::test]
 async fn spawn_task_run_deadline_exceeded_is_distinct_and_preserves_usage() {
@@ -689,6 +692,11 @@ async fn spawn_task_run_deadline_exceeded_is_distinct_and_preserves_usage() {
 
     let mut p = params(&agents, &project, &session.id);
     p.deadline_secs = Some(1);
+    // #14139: a model with a listed price, so only the call cut off by the
+    // deadline makes the cost unknown. `pm.md`'s `openai/gpt-4o-mini` has no
+    // row in `perf/pricing.rs`, which would make it unknown on its own
+    // (docs/reference/tc-run-result-format.md, "The unknown rule").
+    p.pm_model = Some("anthropic/claude-sonnet-4-5".to_string());
 
     spawn_task_run(Arc::clone(&registry), llm, p).expect("run must start");
 
@@ -724,10 +732,119 @@ async fn spawn_task_run_deadline_exceeded_is_distinct_and_preserves_usage() {
         "the completed first turn must still contribute real usage, got {:?}",
         transcript.usage
     );
+    // #14139: the call the deadline cut off has unknown usage, in every mode.
     assert!(
-        transcript.cost_usd.is_some(),
-        "cost must be populated (not None) on the deadline-exceeded path"
+        transcript.cost_usd.is_none(),
+        "a call cut off by the deadline makes the cost unknown, got {:?}",
+        transcript.cost_usd
     );
+    assert!(
+        transcript.tokens_unknown,
+        "a call cut off by the deadline makes the token totals unknown"
+    );
+}
+
+/// Why (#14139): a deadline during the delegated coder's model call leaves the
+/// PM waiting for a tool result, not a model reply, so the PM's own transcript
+/// does not show the call that was cut off.
+/// What: normal mode, `deadline_secs: Some(1)`; the PM delegates (call 0) and
+/// the coder's first call (call 1) sleeps 3s. Asserts that the stored totals
+/// are unknown although every completed call is the PM's, counted and priced.
+/// Test: this test.
+#[tokio::test]
+async fn a_deadline_during_a_delegated_coders_call_leaves_the_totals_unknown() {
+    let registry = Arc::new(SessionRegistry::new());
+    let session = registry.create("t".to_string(), None, crate::binding::ProjectBinding::None);
+    let agents = agents_dir();
+    let project = tempfile::tempdir().expect("project tempdir");
+    let llm: Arc<dyn InferenceAdapter> = Arc::new(DeadlineTriggerLlm::new(
+        &[
+            delegate_response("create delegated.py"),
+            stop_response("engineer: never reached in time"),
+            stop_response("pm: done"),
+        ],
+        1,
+        std::time::Duration::from_secs(3),
+    ));
+    let mut p = params(&agents, &project, &session.id);
+    p.deadline_secs = Some(1);
+    p.pm_model = Some("anthropic/claude-sonnet-4-5".to_string());
+
+    spawn_task_run(Arc::clone(&registry), llm, p).expect("run must start");
+    wait_for_terminal(&registry, &session.id).await;
+
+    let transcript = registry
+        .get_transcript(&session.id)
+        .expect("transcript must exist");
+    // The coder's own deadline (the same budget) may end its loop first; the
+    // PM then answers, so the run can finish. Either way its call was cut off.
+    assert!(
+        transcript.turns.iter().all(|turn| turn.role == "pm"),
+        "control: no coder call completed: {:?}",
+        transcript.turns
+    );
+    assert!(
+        transcript.tokens_unknown,
+        "the coder's cut-off call makes the token totals unknown: {transcript:?}"
+    );
+    assert!(
+        transcript.cost_usd.is_none(),
+        "the coder's cut-off call makes the cost unknown, got {:?}",
+        transcript.cost_usd
+    );
+}
+
+/// An adapter whose first call fails with a 503, then answers `stop_response`.
+struct FailsOnceLlm {
+    calls: AtomicUsize,
+}
+
+#[async_trait]
+impl InferenceAdapter for FailsOnceLlm {
+    crate::llm::mock_adapter_identity!("mock-fails-once");
+
+    async fn chat(&self, _req: &ChatRequest) -> Result<ChatResponse, InferenceError> {
+        if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            return Err(InferenceError::Api {
+                status: 503,
+                body: "try again".to_string(),
+            });
+        }
+        Ok(serde_json::from_value(stop_response("pm: done")).expect("valid ChatResponse fixture"))
+    }
+}
+
+/// Why (#14139): a failed call that may have been charged reports no usage, and
+/// a normal run counted such calls in micro mode only.
+/// What: normal mode; the PM's first call fails with a 503 and its retry
+/// answers. Asserts the run finishes, records one turn and one uncertain call,
+/// and that its totals are unknown.
+/// Test: this test.
+#[tokio::test]
+async fn a_failed_then_retried_call_in_normal_mode_leaves_the_totals_unknown() {
+    let registry = Arc::new(SessionRegistry::new());
+    let session = registry.create("t".to_string(), None, crate::binding::ProjectBinding::None);
+    let agents = agents_dir();
+    let project = tempfile::tempdir().expect("project tempdir");
+    let llm: Arc<dyn InferenceAdapter> = Arc::new(FailsOnceLlm {
+        calls: AtomicUsize::new(0),
+    });
+    let mut p = params(&agents, &project, &session.id);
+    p.pm_model = Some("anthropic/claude-sonnet-4-5".to_string());
+    assert_ne!(p.mode, crate::mode::HarnessMode::Micro, "fixture premise");
+
+    spawn_task_run(Arc::clone(&registry), llm, p).expect("run must start");
+    wait_for_terminal(&registry, &session.id).await;
+
+    let status = registry.status(&session.id).expect("session must exist");
+    assert_eq!(status.status, SessionStatus::Finished, "the retry answers");
+    let transcript = registry
+        .get_transcript(&session.id)
+        .expect("transcript must exist");
+    assert_eq!(transcript.turns.len(), 1, "a failed call is no turn");
+    assert_eq!(transcript.uncertain_calls, 1, "{transcript:?}");
+    assert!(transcript.tokens_unknown, "{transcript:?}");
+    assert!(transcript.cost_usd.is_none(), "{transcript:?}");
 }
 
 /// A response in which the assistant calls `set_goal` and never stops —

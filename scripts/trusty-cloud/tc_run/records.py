@@ -1,0 +1,154 @@
+"""Whether a run's records are complete, for every verb that reports them (#14192).
+
+Why: a run is incomplete until its agent has proven the opposite, so that no cause has to be detected or saved.
+What: `run.json` starts with `records.state` `open`; only the agent's last save (`Agent.seal`) writes `complete`. The
+agent holds an exclusive `flock` on the run directory for its whole life (`hold`); the kernel frees it however the
+agent ends. `load` reads `run.json` for a verb: `open` with the agent gone means incomplete, so it ends the run's
+tunnel, fails a task that still says `running`, and rewrites `run.json` and both metrics files. `report` runs after
+every verb: the note on stderr, and exit 1 when the mark is not on disk.
+Test: `tests.test_record_seal`, `tests.test_dead_agent`.
+"""
+# #14192: incomplete records.
+
+from __future__ import annotations
+
+import fcntl
+import os
+import sys
+import time
+from typing import Any
+
+from . import metrics, nodes, ops
+from .rundir import RunDir, pid_alive
+from .signers import signer_state
+
+FORMAT = 2
+NO_START = "no-start"       # #14192: a file, as `start` may still write run.json; the agent looks under its lock
+UNRECORDED = "the agent ended without recording the run's end; events may be missing"
+
+
+def hold(rd: RunDir, wait_s: float | None = 0.0) -> int | None:
+    """Lock the run directory; the descriptor to close, or `None` when another process holds it for `wait_s`
+    (`None`: wait for ever)."""
+    fd = os.open(rd.path, os.O_RDONLY)
+    limit = time.monotonic() + (wait_s or 0.0)
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | (0 if wait_s is None else fcntl.LOCK_NB))
+            return fd
+        except BlockingIOError:
+            if time.monotonic() >= limit:
+                os.close(fd)
+                return None
+            time.sleep(0.05)
+        except BaseException:
+            os.close(fd)
+            raise
+
+
+def hold_if_agent_gone(rd: RunDir, state: dict[str, Any]) -> int | None:
+    """The run directory's lock when the agent is proven gone, else `None`.
+
+    A dead pid is proof. A live pid may be another process by now, so a free lock is proof too, but only for an agent
+    that takes the lock (`agent_lock`); an older one shows the run in its command.
+    """
+    if not pid_alive(state.get("agent_pid")):
+        return hold(rd, 5.0)                    # another verb may be marking the run
+    shown = "" if state.get("agent_lock") else nodes.ps("-o", "command=", "-p", str(state["agent_pid"])).stdout
+    return hold(rd) if state.get("agent_lock") or shown and rd.path.name not in shown else None
+
+
+def agent_gone(rd: RunDir, state: dict[str, Any]) -> bool:
+    """Whether the agent is proven gone."""
+    fd = hold_if_agent_gone(rd, state)
+    if fd is None:
+        return False
+    try:
+        if not rd.load().get("agent_pid"):      # read again under the lock: no agent has started
+            (rd.path / NO_START).touch()
+    finally:
+        os.close(fd)
+    return True
+
+
+def _running(state: dict[str, Any]) -> list[dict[str, Any]]:
+    return [t for t in state.get("tasks") or [] if t.get("status") == "running"]
+
+
+def _settled(state: dict[str, Any]) -> bool:
+    """Nothing to mark even with the agent gone: sealed, never started, or older code's with no task `running`."""
+    rec = (state.get("records") or {}).get("state")
+    if rec == "open":
+        return not state.get("agent_lock") and not state.get("tasks")
+    return rec is not None or not _running(state)
+
+
+def load(rd: RunDir) -> tuple[dict[str, Any], bool]:
+    """`run.json`, marked incomplete if its agent ended without a seal; False when the mark could not be saved."""
+    state = rd.load()
+    if _settled(state):
+        return state, True
+    fd = hold_if_agent_gone(rd, state)
+    if fd is None:
+        return state, True
+    try:                                        # the lock also keeps two verbs from marking at once
+        state = rd.load()                       # the agent may have recorded the end after the first read
+        if _settled(state):
+            return state, True
+        if state.get("tunnel_pid") and (lost := ops.end_tunnel(state)):
+            ops.record_cleanup(state, "unproven", "records", lost)
+        for task in _running(state):
+            task["status"] = "failed"           # `ended` stays unknown: nobody saw it
+        state["records"] = {"format": FORMAT, "state": "incomplete", "why": state.get("events_lost") or UNRECORDED}
+        if not state.get("stop"):
+            state["node_status"], state["node_error"] = "failed", state.get("node_error") or UNRECORDED
+        return state, _save(rd, state)
+    finally:
+        os.close(fd)
+
+
+def _save(rd: RunDir, state: dict[str, Any]) -> bool:
+    saved = True
+    try:
+        rd.save(state)
+    except OSError as exc:
+        saved = _warn(f"the mark could not be saved in run.json: {exc}")
+    try:
+        metrics.write(rd, state, rd.read_events(), ops.load_transcript(rd))
+    except Exception as exc:  # noqa: BLE001 - an odd event must not hide the mark; the old figures must go
+        saved = _warn(f"metrics.json could not be written: {exc}")
+        try:
+            set_metrics_aside(rd)
+        except OSError as err:
+            _warn(f"the old metrics.json may show partial figures: {err}")
+    return saved
+
+
+def _warn(text: str) -> bool:
+    print(f"tc-run: {text}", file=sys.stderr, flush=True)
+    return False
+
+
+def set_metrics_aside(rd: RunDir) -> None:
+    """Old figures can say `done` or be partial; a rename keeps them and needs no disk space."""
+    for path in (rd.metrics, rd.path / "measurements.json"):
+        if path.exists():
+            os.replace(path, path.with_name(f"{path.stem}.stale.json"))
+
+
+def report(rd: RunDir, verb: str) -> int:
+    """After every verb: name an incomplete run on stderr; 1 when that is not on disk. The signer: read again, for the
+    verbs that end or check a run."""
+    state, saved = load(rd)
+    why = metrics.incomplete(state)
+    if why:
+        _warn(f"records incomplete: {why}; calls, latency, tokens and cost are unknown")
+    signer = signer_state(state) if verb in ("status", "stop", "teardown", "cleanup") else None
+    if signer:
+        print(f"signer={signer}")
+        if signer != "ended" and state.get("cleanup"):
+            print("fully_decommissioned=no: the signer is not proven ended "
+                  "(a spent budget signs nothing, but lives until its deadline)")
+    if why and saved and not (rd.path / "metrics.json").exists() and agent_gone(rd, state):
+        saved = _save(rd, state)                # the verb's own mark could not replace the figures
+    return 0 if saved else 1

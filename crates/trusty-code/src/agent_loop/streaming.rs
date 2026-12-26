@@ -93,8 +93,10 @@ impl AgentLoop {
     /// retried handshake reopens a STREAM, so that property holds.
     ///
     /// (#13793) Each failed attempt is handed to `note_failed_call` once.
+    /// (#14139) Each attempt is one model call for `LlmRequested`/`LlmResponded`.
     /// Test: `agent_loop::tests::sink_events::*`,
-    /// `agent_loop::tests::inference_retry::*`.
+    /// `agent_loop::tests::inference_retry::*`,
+    /// `agent_loop::tests::llm_call_events::*`.
     pub(super) async fn chat_turn(
         &self,
         request: &ChatRequest,
@@ -103,7 +105,11 @@ impl AgentLoop {
         let Some(sink) = self.sink.clone() else {
             let mut attempt = 1;
             loop {
-                match self.llm.chat(request).await.inspect_err(note_failed_call) {
+                // #14139: one LlmRequested/LlmResponded pair per attempt.
+                let probe = self.llm_call_probe(request);
+                let answer = self.llm.chat(request).await.inspect_err(note_failed_call);
+                probe.end(answer.as_ref().ok());
+                match answer {
                     Ok(response) => return Ok(response),
                     Err(error) if error.is_retryable() && attempt < INFERENCE_MAX_ATTEMPTS => {
                         self.wait_before_inference_retry(attempt, &error).await;
@@ -121,15 +127,20 @@ impl AgentLoop {
 
         let mut attempt = 1;
         loop {
+            // #14139: ends below, or as failed when dropped on any error exit.
+            let probe = self.llm_call_probe(request);
             let opened = self.llm.chat_stream(request).await;
             let mut stream = match opened.inspect_err(note_failed_call) {
                 Ok(stream) => stream,
                 Err(error) if error.is_retryable() && attempt < INFERENCE_MAX_ATTEMPTS => {
+                    probe.end(None);
                     self.wait_before_inference_retry(attempt, &error).await;
                     attempt += 1;
                     continue;
                 }
                 Err(error) => {
+                    // #14139: an ended call; only a dropped probe counts as cut off.
+                    probe.end(None);
                     if error.is_retryable() {
                         self.warn_inference_retry_exhausted(attempt, &error);
                     }
@@ -155,6 +166,7 @@ impl AgentLoop {
                         break;
                     }
                     Err(error) => {
+                        probe.end(None); // #14139: as above
                         if error.is_retryable() && exposure == ResponseExposure::Unexposed {
                             self.warn_inference_retry_exhausted(attempt, &error);
                         }
@@ -178,6 +190,7 @@ impl AgentLoop {
             }
 
             if let Some(error) = retry_error {
+                probe.end(None);
                 self.wait_before_inference_retry(attempt, &error).await;
                 attempt += 1;
                 continue;
@@ -195,7 +208,9 @@ impl AgentLoop {
             // frame, so it is left empty; `model` echoes the requested slug (see
             // `crate::llm::resolved_model`, which falls back to exactly this value
             // whenever a provider omits its own).
-            return Ok(assembly.into_response(String::new(), request.model.clone()));
+            let response = assembly.into_response(String::new(), request.model.clone());
+            probe.end(Some(&response));
+            return Ok(response);
         }
     }
 

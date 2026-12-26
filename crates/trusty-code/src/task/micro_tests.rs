@@ -100,6 +100,7 @@ impl Setup {
             managed_session_id: None,
             pm_guard_path: None,
             no_delegate: false,
+            micro_coder: false,
         }
     }
 

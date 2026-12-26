@@ -123,21 +123,33 @@ use trusty_code::events::{Event, SessionEventEnvelope};
 /// `tool_finished` unwinds the delegation. That nesting is the whole point:
 /// it is what lets a UI file every event between the two under one
 /// delegation block, so it belongs in the ordered baseline.
+///
+/// (#14139) Every model call is bracketed by `llm_requested` and
+/// `llm_responded`: four calls here (PM, engineer, engineer, PM). The
+/// response lands after the stream ends, so after a text turn's two deltas.
 const BASELINE_EVENT_KINDS: &[&str] = &[
     "session_started",
     "session_status_changed",
     "context_budget",      // PM turn 1 boundary (cadence measures before the call)
+    "llm_requested",       // #14139: PM turn 1
+    "llm_responded",       // #14139: PM turn 1 (tool-only)
     "tool_started",        // PM: delegate_to_agent
     "agent_spawned",       // #7940: engineer's loop opens
+    "llm_requested",       // #14139: engineer turn 1
+    "llm_responded",       // #14139: engineer turn 1 (tool-only)
     "tool_started",        // engineer: bash
     "tool_finished",       // engineer: bash
+    "llm_requested",       // #14139: engineer turn 2
     "agent_message_delta", // engineer: final text turn — content (done: false)
     "agent_message_delta", // engineer: final text turn — terminal (done: true)
+    "llm_responded",       // #14139: engineer turn 2
     "agent_done",          // #7940: engineer's loop closes
     "tool_finished",       // PM: delegate_to_agent
     "context_budget",      // PM turn 2 boundary
+    "llm_requested",       // #14139: PM turn 2
     "agent_message_delta", // PM: final text turn — content (done: false)
     "agent_message_delta", // PM: final text turn — terminal (done: true)
+    "llm_responded",       // #14139: PM turn 2
     "session_status_changed",
     "session_done",
 ];
@@ -465,12 +477,15 @@ async fn m1_cutline_full_scenario_over_stdio() {
         HashSet::from(["delegate_to_agent", "bash"]),
         "tool-call set regressed from the pinned baseline"
     );
-    // Priced usage/cost: a deterministic function of the fixed mock
-    // script's token counts and the fixed pricing table — never
-    // wall-clock, so pinning the exact figures is safe and meaningful.
+    // Usage: a deterministic function of the fixed mock script's token
+    // counts — never wall-clock, so pinning the exact figures is safe.
     assert_eq!(result["usage"]["prompt_tokens"], 80);
     assert_eq!(result["usage"]["completion_tokens"], 28);
-    assert_eq!(result["cost_usd"], 0.00066);
+    // #14139: neither fixture model (`openai/gpt-4o-mini`,
+    // `deepseek/deepseek-chat`) has a row in `perf/pricing.rs` and the mock
+    // reports no cost, so the cost is unknown, not the Sonnet-rate guess
+    // 0.00066 (docs/reference/tc-run-result-format.md, "The unknown rule").
+    assert!(result["cost_usd"].is_null(), "{result}");
     assert_eq!(result["mode"], "daily-driver");
 
     daemon.shutdown_via_eof_and_assert_clean_exit().await;
