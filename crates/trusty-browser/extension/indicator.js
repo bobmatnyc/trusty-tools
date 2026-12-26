@@ -1,6 +1,8 @@
 // The global badge is private to this Chrome profile. Each border is pinned to one document.
 globalThis.TrustyControlIndicator = (() => {
   const claims = new Map();
+  // #12983: tab -> {client, project}, whose work its banner names; see `named`.
+  const names = new Map();
   let pending = Promise.resolve();
   let codeGrants = 0;
   function serialized(task) {
@@ -42,10 +44,12 @@ globalThis.TrustyControlIndicator = (() => {
       // #12983: a banner still on its way when the user pressed Cancel is not drawn.
       if (globalThis.TrustyCancel?.blocked(tabId)) throw new Error("UserCancelled");
       const previous = claims.get(tabId);
+      // #12983: a banner that only comes back does not when its work ended meanwhile.
+      if (state.again && previous?.claim !== state.claim) return;
       if (previous && (previous.documentId !== documentId || previous.claim !== state.claim))
         await remove(tabId, previous.claim);
       const ack = await bounded(chrome.tabs.sendMessage(tabId, {type:"trusty-control-indicator", action:"show",
-        claim:state.claim,workflow:state.workflow,ttl_ms:state.ttl_ms,concealed:concealing.has(tabId)}, {documentId}));
+        claim:state.claim,workflow:state.workflow,ttl_ms:state.ttl_ms,concealed:concealing.has(tabId),...names.get(tabId)}, {documentId}));
       if (!ack?.shown) throw new Error("IndicatorUnavailable");
       clearTimeout(previous?.timer);
       const timer = setTimeout(() => clear(tabId, state.claim).catch(() => {}), state.ttl_ms);
@@ -56,6 +60,7 @@ globalThis.TrustyControlIndicator = (() => {
   }
   function clear(tabId, claim) { return serialized(() => remove(tabId,claim)); }
   function clearAll() {
+    names.clear();
     return serialized(async () => {
       for (const tabId of [...claims.keys()]) await remove(tabId);
       await badge();
@@ -112,13 +117,31 @@ globalThis.TrustyControlIndicator = (() => {
     const bound = new Promise(done => { timer = setTimeout(done, MARK_WAIT); });
     return Promise.race([work.catch(() => {}), bound]).finally(() => clearTimeout(timer));
   };
-  function banner(tabId, claim, ttl) {
+  function banner(tabId, claim, ttl, again = false) {
     if (!(ttl > 0)) return Promise.resolve();
     return bounded((async () => {
       const [hit] = await chrome.scripting.executeScript({target:{tabId, frameIds:[0]}, files:["indicator_content.js"]});
-      await update(tabId, hit?.documentId, {claim, workflow:"agent", ttl_ms:ttl});
+      await update(tabId, hit?.documentId, {claim, workflow:"agent", ttl_ms:ttl, again});
     })());
   }
+  // Why: the banner says whose work it is, and leaves with the lease, not a minute later (#12983).
+  // What: the broker's tab_mark. `who` names the holder of the tab: a banner that shows is drawn again with the names,
+  //   any later one carries them. null: the lease ended, so names and marks go. Kept per tab, since two agents can share
+  //   one grant. Does not wait, so the broker's reply never does. `forget` drops the names of the last holder: the tab
+  //   is selected anew, or gone.
+  // Test: tests/js/agent_marks.test.mjs `the banner names the holder of its tab only, and leaves when the tab is released`,
+  //   `the names of the last holder end at the next select, when the tab closes and with the native link`.
+  function named(tabId, who) {
+    if (!who) {
+      names.delete(tabId);
+      void clear(tabId).catch(() => {});
+      return;
+    }
+    names.set(tabId, {client:who.client, project:who.project});
+    const item = claims.get(tabId);
+    if (item) void banner(tabId, item.claim, item.until - Date.now(), true);
+  }
+  const forget = tabId => { names.delete(tabId); };
   // #12983: the agent starts or goes on working in `tabId` under `claim` (its grant); never rejects. Only a tab
   //   the agent `opened` joins the group (AC3); every tab it acts on shows the banner. `extra`: how many ms a long
   //   command adds, so Cancel stays on the page until it ends.
@@ -129,7 +152,7 @@ globalThis.TrustyControlIndicator = (() => {
   // #12983: a new document in a worked tab gets the banner again, for the time the work has left.
   chrome.tabs.onUpdated.addListener((tabId, change) => {
     const item = claims.get(tabId);
-    if (change.status === "complete" && item) void banner(tabId, item.claim, item.until - Date.now());
+    if (change.status === "complete" && item) void banner(tabId, item.claim, item.until - Date.now(), true);
   });
   // #12983: grant_end ends the work in every tab the grant marked.
   function ended(claim) {
@@ -159,5 +182,5 @@ globalThis.TrustyControlIndicator = (() => {
     await bounded(chrome.tabs.sendMessage(tabId, {type:"trusty-control-indicator", action:"point", claim:item.claim,
       x:at.x, y:at.y}, {documentId}));
   }
-  return {update, clear, clearAll, grants, working, ended, cancelled, conceal, point, architect};
+  return {update, clear, clearAll, grants, working, ended, cancelled, conceal, point, architect, named, forget};
 })();

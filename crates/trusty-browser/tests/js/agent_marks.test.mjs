@@ -208,6 +208,66 @@ test("the banner comes back after the tab navigates and leaves with the native l
   assert.deepEqual(seen(f).at(-1), ["clear", 7, next]);
 });
 
+// #12983: what the broker sends after a select or an opened tab, and when the lease ends.
+const mark = (f, grant, tab, client, project, on = true) => f.command("tab_mark", {grant, tab, client, project, on});
+const shows = (f, tab) => f.marks.filter(m => m.action === "show" && m.tab === tab).map(m => [m.client, m.project]);
+
+test("the banner names the holder of its tab only, and leaves when the tab is released", async () => {
+  const f = await codeFixture(), {grant} = await connectGrant(f);
+  // Selected and named: nothing is drawn before the agent works in the tab.
+  await f.command("page_tab", {grant, tab:7});
+  assert.equal((await mark(f, grant, 7, "claude-code", "shop")).ok, true);
+  await settle();
+  assert.deepEqual(f.marks, []);
+  await read(f, grant, 7);
+  await read(f, grant, 8);
+  assert.deepEqual([shows(f, 7), shows(f, 8)], [[["claude-code", "shop"]], [[undefined, undefined]]]);
+  // A banner that shows already is drawn again with the names, and so is one on the tab's next document.
+  await mark(f, grant, 8, "codex", null);
+  await settle();
+  assert.deepEqual(shows(f, 8).at(-1), ["codex", null]);
+  await f.command("page_navigate", {grant, tab:7, url:"https://a.test/next"});
+  await settle();
+  assert.deepEqual([f.marks.at(-1).document, shows(f, 7).at(-1)], [f.tabs.get(7).doc, ["claude-code", "shop"]]);
+  // Released: the marks go at once, in that tab only.
+  await mark(f, grant, 7, null, null, false);
+  await settle();
+  assert.deepEqual(seen(f).filter(([action]) => action === "clear"), [["clear", 7, f.tabs.get(7).doc]]);
+  const count = f.marks.length;
+  for (const bad of [{client:""}, {client:"x".repeat(129)}, {client:1}, {on:null}]) {
+    const r = await f.command("tab_mark", {grant, tab:7, client:null, project:null, on:true, ...bad});
+    assert.equal(r.error, "InvalidRequest", JSON.stringify(bad));
+  }
+  assert.equal(f.marks.length, count);
+});
+
+test("a banner on its way when the tab is released does not come back", async () => {
+  const f = await codeFixture(), {grant} = await connectGrant(f), exec = f.chrome.scripting.executeScript;
+  await read(f, grant, 7);
+  let go;
+  f.chrome.scripting.executeScript = async o => { if (o.files) await new Promise(done => { go = done; }); return exec(o); };
+  await mark(f, grant, 7, "claude-code", "shop");
+  await mark(f, grant, 7, null, null, false);
+  await settle();
+  go();
+  await settle();
+  assert.deepEqual(seen(f).map(([action]) => action), ["show", "clear"]);
+});
+
+test("the names of the last holder end at the next select, when the tab closes and with the native link", async () => {
+  const ends = {
+    "a select":(f, grant) => f.command("page_tab", {grant, tab:7}),
+    "a closed tab":f => f.chrome.tabs.onRemoved.fire(7),
+    "the link":async f => { f.native.onDisconnect.fire(); await settle(); }};
+  for (const [what, end] of Object.entries(ends)) {
+    const f = await codeFixture(), {grant} = await connectGrant(f);
+    await mark(f, grant, 7, "claude-code", "shop");
+    await end(f, grant);
+    await f.ctx.TrustyControlIndicator.working(7, grant);
+    assert.deepEqual(shows(f, 7), [[undefined, undefined]], what);
+  }
+});
+
 test("a page the extension cannot draw on is skipped and the op succeeds", async () => {
   const f = await codeFixture({tabs:{7:{origin:"chrome://settings", title:"Settings", active:true}}});
   const {grant} = await connectGrant(f);
