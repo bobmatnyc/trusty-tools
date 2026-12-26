@@ -54,7 +54,9 @@ fn has_git_ancestor(dir: &Path) -> bool {
 /// ([`SeedRefusal::WorkspaceParent`], naming the child repository found), or
 /// when the downward scan could not finish ([`SeedRefusal::ScanIncomplete`]).
 /// `Ok(false)` with `should_init` never called when `dir` is already inside a
-/// repository — `harness_root_for` is checked before the downward scan, and
+/// repository — `harness_root_for` and
+/// [`in_bare_repository`][crate::core::harness_root::in_bare_repository] are
+/// checked before the downward scan, and
 /// [`has_git_ancestor`] only after it, so an ancestor `.git` git itself rejects
 /// cannot skip the scan — because running `git init` there would create a
 /// nested repository. Otherwise `Ok(true)` only when `should_init` is `Some`
@@ -70,6 +72,7 @@ fn has_git_ancestor(dir: &Path) -> bool {
 /// `a_project_wider_than_the_workspace_budget_may_seed`,
 /// `an_unreadable_child_directory_refuses_to_seed`,
 /// `git_init_is_never_offered_inside_an_existing_repository`,
+/// `git_init_is_never_offered_in_a_bare_repository`,
 /// `a_non_interactive_caller_declines_git_init_and_still_may_seed`,
 /// `an_accepted_offer_runs_git_init`,
 /// `an_accepted_offer_on_a_first_touch_directory_runs_git_init`,
@@ -83,9 +86,12 @@ pub fn offer_git_init(
     if let Some(refusal) = refuse_seed_at(dir, home) {
         return Err(refusal);
     }
-    if crate::core::harness_root::harness_root_for(dir).is_some() {
+    if crate::core::harness_root::harness_root_for(dir).is_some()
+        || crate::core::harness_root::in_bare_repository(dir)
+    {
         // Already tracked — never offer `git init` here, because that would
         // nest a second repository inside the one that already owns `dir`.
+        // git does not answer in a bare repository, so its files are asked.
         return Ok(false);
     }
     // #7673: only a scan that checked everything may reach the offer or the seed.

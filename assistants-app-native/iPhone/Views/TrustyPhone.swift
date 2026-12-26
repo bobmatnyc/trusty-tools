@@ -430,7 +430,9 @@ struct PhoneMessage: View {
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 if message.replyTurnID != nil, !streaming { ReplyWork(message: message) }
-                ReplyTextView(text: message.text, streaming: streaming)
+                ReplyBody(message: message, streaming: streaming, store: store, key: threadKey) {
+                    ReplyTextView(text: $0, streaming: streaming)
+                }
                 .font(.body).lineSpacing(4).textSelection(.enabled)
                 if let store, let key = threadKey, let turn = message.replyTurnID, !streaming {
                     HStack(spacing: 0) {

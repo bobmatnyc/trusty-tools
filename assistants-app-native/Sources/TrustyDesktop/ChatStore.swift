@@ -74,6 +74,37 @@ final class ChatStore {
         saveMessages(key)
     }
 
+    /// #14331: the replies whose question is being answered or dismissed.
+    var settling: Set<String> = []
+    /// The last turn whose stream the server opened.
+    @ObservationIgnored private(set) var openedStream: [ThreadKey: String] = [:]
+
+    func setRequest(_ request: OwnerRequest?, of turn: String, in key: ThreadKey) {
+        guard let i = messages[key]?.firstIndex(where: { $0.replyTurnID == turn }) else { return }
+        historyGeneration[key, default: 0] += 1 // A history read before this one is older.
+        messages[key]?[i].request = request
+        saveMessages(key)
+    }
+
+    /// The stored state of every question: a new one appears, and one answered elsewhere or opened again shows so.
+    /// A `stale` read, one that began before a newer change here, only adds questions.
+    private func applyRequests(_ turns: [SavedTurn], to key: ThreadKey, stale: Bool) {
+        for turn in turns {
+            guard let i = messages[key]?.firstIndex(where: { $0.replyTurnID == turn.turn_id }) else { continue }
+            if !stale || messages[key]?[i].request == nil { messages[key]?[i].request = turn.request?.value }
+        }
+    }
+
+    /// Whether the server answered.
+    @discardableResult
+    func syncRequests(_ key: ThreadKey) async -> Bool {
+        let generation = historyGeneration[key]
+        guard let history = try? await api.history(key) else { return false }
+        applyRequests(history.turns, to: key, stale: historyGeneration[key] != generation)
+        saveMessages(key)
+        return true
+    }
+
     var defaultAgent: String?
     var threads: [ThreadItem] = []
     var assistants: [String] = []
@@ -310,8 +341,13 @@ final class ChatStore {
     @ObservationIgnored var replyStopAsked: (@MainActor (String) -> Void)?
     #endif
 
-    func send(_ key: ThreadKey, voiceText: String? = nil, onAccepted: ((String) -> Void)? = nil) async {
-        guard let turn = await submitAndStream(key, voiceText: voiceText, onAccepted: onAccepted), !Task.isCancelled else { return }
+    /// Sends a turn by another route than `chat/turn`; the turn then streams as any other.
+    typealias Posting = @MainActor () async throws -> ChatAPI.Receipt
+
+    /// `posting` stays last: an unlabelled trailing closure of a caller is `onAccepted`.
+    func send(_ key: ThreadKey, voiceText: String? = nil, onAccepted: ((String) -> Void)? = nil, posting: Posting? = nil) async {
+        guard let turn = await submitAndStream(key, voiceText: voiceText, onAccepted: onAccepted, posting: posting), !Task.isCancelled else { return }
+        let generation = historyGeneration[key]
         // The composer is already available while the server's final metadata loads.
         guard let history = try? await api.history(key),
               let saved = history.turns.last(where: { $0.turn_id == turn }),
@@ -322,13 +358,15 @@ final class ChatStore {
         if let ms = saved.worked_ms { messages[key]?[i].workedMS = ms }
         if let work = saved.work, !work.isEmpty { messages[key]?[i].steps = work }
         if let result = saved.result { messages[key]?[i].text = result }
+        applyRequests(history.turns, to: key, stale: historyGeneration[key] != generation)
         if latestCompletedTurn[key] == turn, !busy.contains(key), messages[key]?.last?.id == turn {
             completedSpeechTurn[key] = turn
         }
         saveMessages(key)
     }
 
-    private func submitAndStream(_ key: ThreadKey, voiceText: String?, onAccepted: ((String) -> Void)?) async -> String? {
+    private func submitAndStream(_ key: ThreadKey, voiceText: String?, onAccepted: ((String) -> Void)?,
+                                 posting: Posting?) async -> String? {
         var completed: String?
         let original = voiceText ?? drafts[key, default: ""]
         let files = voiceText == nil ? attachments[key] ?? [] : []
@@ -359,7 +397,8 @@ final class ChatStore {
             let submittedAt = Date()
             let receipt: ChatAPI.Receipt
             do {
-                receipt = try await api.submit(text, to: key, attachments: uploaded.map(\.id))
+                if let posting { receipt = try await posting() }
+                else { receipt = try await api.submit(text, to: key, attachments: uploaded.map(\.id)) }
             } catch {
                 // A restarted TA may have lost its in-memory upload receipts.
                 if error.localizedDescription.contains("unknown attachment") {
@@ -380,7 +419,7 @@ final class ChatStore {
             if voiceText == nil, drafts[key] == original { drafts[key] = "" }
             let sentIDs = Set(files.map(\.id))
             attachments[key]?.removeAll { sentIDs.contains($0.id) }
-            draftBox.imports(key).notice = nil
+            if posting == nil { draftBox.imports(key).notice = nil }
             activity[key] = "Accepted"
             phase[key] = .waiting
             let turn = receipt.turn_id
@@ -420,6 +459,7 @@ final class ChatStore {
             try await api.stream(receipt) { kind, event in
                 let (count, shown) = (observed.steps.count, (observed.live, observed.answering))
                 observed.receive(kind, event)
+                if kind == "connected" { self.openedStream[key] = turn }
                 if self.activity[key] != observed.status { self.activity[key] = observed.status }
                 if shown != (observed.live, observed.answering) { self.turnActivity[key] = observed }
                 if count != observed.steps.count, let i = messages[key]?.lastIndex(where: { $0.id == turn }) {
