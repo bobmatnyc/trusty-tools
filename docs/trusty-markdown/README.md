@@ -7,7 +7,7 @@ stdio server for agents. Issue: [#13950](https://github.com/bobmatnyc/trusty-too
 
 See also the [crate README](../../crates/trusty-markdown/README.md) for the
 full behavior, and the [roadmap](../roadmap/trusty-markdown.md) for what is
-shipped and what is next.
+shipped.
 
 ## Formats
 

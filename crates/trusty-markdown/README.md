@@ -50,8 +50,8 @@ kanji such as 髙). A Shift_JIS reading that contains half-width katakana is
 refused, because Latin-1 bytes most often decode that way. JSON must be
 UTF-8.
 
-A CSV table has one cell per column in every row, so a small file with one
-wide row can become a very large table. The table's size is computed first,
+A CSV table has one cell per column in every row. The Markdown can be larger
+than the file, and it has its own limit. The table's size is computed first,
 and one over `convert.max_output_bytes` (64 MiB by default, the limit worker
 formats have) fails with `output_too_large` before any of it is built.
 
