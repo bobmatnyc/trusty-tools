@@ -100,9 +100,9 @@ struct SessionEntry {
     /// `run_task::RunReport::cost_usd`). (#2344) CUMULATIVE, same rule as
     /// `usage`.
     cost_usd: Option<f64>,
-    /// #13775: some call of a micro run left the token totals open.
+    /// #13775: some call left the token totals open (#14139: in any mode).
     tokens_unknown: bool,
-    /// #13775: some call of a micro run left the cost open.
+    /// #13775: some call left the cost open (#14139: in any mode).
     cost_unknown: bool,
     /// #13793: see `TranscriptRecord::uncertain_calls`.
     uncertain_calls: u32,
@@ -843,7 +843,12 @@ impl SessionRegistry {
     /// uses internally); `cost_usd` sums the two `Option<f64>`s the same way
     /// `TokenUsage::add` combines its own `cost_usd` field (`Some`+`Some` ->
     /// sum, either `Some` alone passes through, `None`+`None` stays `None`).
+    /// (#14139) In every mode, a turn that reported no token counts marks the
+    /// token totals unknown, and a turn with no reported cost and no listed
+    /// price for its model marks the cost unknown; both stay unknown for the
+    /// session, and `get_transcript` reports them so.
     /// Test: `registry_tests::set_run_outcome_stores_transcript_and_usage`,
+    /// `registry_tests::a_normal_run_without_usage_has_unknown_totals`,
     /// `registry_tests::set_run_outcome_accumulates_across_two_calls`.
     ///
     /// (Issue #3298) Also records+publishes `Event::SessionActivityUpdate` —
@@ -874,6 +879,12 @@ impl SessionRegistry {
             let Some(entry) = sessions.get_mut(id) else {
                 return;
             };
+            // #14139: in every mode, a turn without counts or a price leaves the
+            // totals unknown rather than adding a zero or a guessed price.
+            entry.tokens_unknown |= transcript.iter().any(|turn| !turn.usage.is_counted());
+            entry.cost_unknown |= transcript
+                .iter()
+                .any(|turn| !turn.usage.is_priced(&turn.model));
             entry.transcript.extend(transcript);
             entry.usage.add(&usage);
             entry.cost_usd = match (entry.cost_usd, cost_usd) {

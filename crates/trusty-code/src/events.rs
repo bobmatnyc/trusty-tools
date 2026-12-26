@@ -43,6 +43,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
+use crate::run_result::{CallResult, Figure};
+
 /// Stderr line prefix used to relay events from a workflow subprocess to its
 /// parent API server. The parent reads stderr line-by-line; lines starting
 /// with this prefix are parsed as `Event` JSON and re-published on the
@@ -615,31 +617,50 @@ pub enum Event {
     },
 
     // -- LLM call lifecycle (#199) --
-    /// Emitted just before any LLM chat-completion HTTP call leaves the
-    /// process. Pairs with `LlmResponded` so consumers can compute latency
-    /// independently and surface in-flight calls in the UI.
+    /// Emitted just before every model call an agent loop makes (#14139),
+    /// each retry attempt included. Pairs with `LlmResponded` by `call_id`.
     ///
-    /// Why: Operators debugging slow runs need to see WHICH model is in flight
-    /// at any moment, not just retroactively in totals. `prompt_tokens` is
-    /// optional because we don't always know the prompt size up front.
-    /// What: `agent_name` may be empty for top-level PM calls; `model` is the
-    /// resolved provider/model string sent on the wire.
+    /// Why: operators and the trusty-cloud run result file need WHICH model
+    /// served each call, per role, not only end-of-run totals.
+    /// What: `agent_name`/`agent_id` are the loop's attribution; `role` is
+    /// `pm` for the session's top agent, else `coder`; `model` is the
+    /// requested slug. `prompt_tokens` is `"unknown"`: the size is not known
+    /// before the call. See `docs/reference/tc-run-result-format.md`.
+    /// Test: `agent_loop::tests::llm_call_events::a_streamed_call_emits_a_requested_and_a_responded_event`.
     LlmRequested {
         session_id: String,
         agent_name: String,
+        agent_id: String,
+        role: String,
+        call_id: String,
         model: String,
-        prompt_tokens: Option<u32>,
+        prompt_tokens: Figure<u32>,
     },
 
-    /// Emitted after every LLM chat-completion HTTP call returns successfully.
-    /// Carries the wall-clock latency so the UI can render "model X took Yms"
-    /// badges without waiting for end-of-run perf aggregation.
+    /// Emitted after every model call ends: success, failure or cancellation
+    /// (#14139). A count the provider did not report is `"unknown"`, never 0.
+    ///
+    /// Why: the per-call figures (tokens, cache, latency, outcome) that the
+    /// run result file's `calls[]` copies.
+    /// What: `model` is the provider-reported model, else the requested slug.
+    /// All four counts are `"unknown"` when the call reported neither input
+    /// nor output tokens, or failed. `latency_ms` runs from the request to
+    /// the end of the response.
+    /// Test: `agent_loop::tests::llm_call_events::a_call_without_usage_reports_unknown_counts`,
+    /// `agent_loop::tests::llm_call_events::a_failed_call_is_responded_as_failed`.
     LlmResponded {
         session_id: String,
         agent_name: String,
+        agent_id: String,
+        role: String,
+        call_id: String,
         model: String,
-        completion_tokens: Option<u32>,
+        prompt_tokens: Figure<u32>,
+        completion_tokens: Figure<u32>,
+        cache_read_tokens: Figure<u32>,
+        cache_write_tokens: Figure<u32>,
         latency_ms: u64,
+        result: CallResult,
     },
 
     /// Emitted when an agent's actual work loop begins — distinct from
@@ -1170,120 +1191,9 @@ pub enum SearchAuditRecord {
     },
 }
 
-impl Event {
-    /// Return the event's `session_id` if it has one. Used by the SSE
-    /// handler to filter the broadcast stream to a single task subscription.
-    ///
-    /// Why: Variants without a session (currently just `Ping`) must always
-    /// pass the filter — losing keepalives would defeat their purpose.
-    /// What: Returns `Some(&str)` for variants that carry a session, `None`
-    /// for keepalives. The SSE filter treats `None` as "always include".
-    pub fn session_id(&self) -> Option<&str> {
-        match self {
-            Event::SessionStarted { session_id, .. }
-            | Event::SessionDone { session_id, .. }
-            | Event::SessionCancelled { session_id }
-            | Event::SessionStatusChanged { session_id, .. }
-            | Event::SessionInput { session_id, .. }
-            | Event::ToolStarted { session_id, .. }
-            | Event::ToolFinished { session_id, .. }
-            | Event::ToolError { session_id, .. }
-            | Event::SearchPerformed { session_id, .. }
-            | Event::MemoryRecalled { session_id, .. }
-            | Event::Log { session_id, .. }
-            | Event::Progress { session_id, .. }
-            | Event::Message { session_id, .. }
-            | Event::PmThinking { session_id, .. }
-            | Event::PmDelegating { session_id, .. }
-            | Event::AgentSpawned { session_id, .. }
-            | Event::AgentMessage { session_id, .. }
-            | Event::AgentMessageDelta { session_id, .. }
-            | Event::AgentDone { session_id, .. }
-            | Event::AgentFailed { session_id, .. }
-            | Event::ToolCalled { session_id, .. }
-            | Event::ToolResult { session_id, .. }
-            | Event::AstOperation { session_id, .. }
-            | Event::PhaseStarted { session_id, .. }
-            | Event::PhaseDone { session_id, .. }
-            | Event::PhaseSkipped { session_id, .. }
-            | Event::PersonaDetected { session_id, .. }
-            | Event::LlmRequested { session_id, .. }
-            | Event::LlmResponded { session_id, .. }
-            | Event::AgentStarted { session_id, .. }
-            | Event::ReportGenerated { session_id, .. }
-            | Event::RecapGenerated { session_id, .. }
-            | Event::IndexReadiness { session_id, .. }
-            | Event::ContextBudget { session_id, .. }
-            | Event::SessionAdded { session_id, .. }
-            | Event::SessionActivityUpdate { session_id, .. }
-            | Event::PermissionRequested { session_id, .. }
-            | Event::PermissionResolved { session_id, .. }
-            | Event::TodosChanged { session_id, .. } => Some(session_id),
-            Event::WorkstreamActivationChanged { .. }
-            | Event::WorkstreamStateInferred { .. }
-            | Event::Ping => None,
-        }
-    }
-
-    /// The stable `kind` string for this event — identical to the serde
-    /// `"type"` tag `#[serde(tag = "type", rename_all = "snake_case")]`
-    /// produces on the wire.
-    ///
-    /// Why (#2055): `SessionEventEnvelope` carries `kind` as a top-level
-    /// field (vision spec's envelope requirement) so a client can filter/
-    /// route on it without parsing into the nested `event` payload. Hand-
-    /// written rather than derived from serde reflection (no such API exists
-    /// without an extra dependency) — `kind_matches_serde_tag_for_every_variant`
-    /// guards the two from drifting apart.
-    /// What: Returns the exact snake_case tag string for every variant.
-    /// Test: `kind_matches_serde_tag_for_every_variant`.
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Event::SessionStarted { .. } => "session_started",
-            Event::SessionDone { .. } => "session_done",
-            Event::SessionCancelled { .. } => "session_cancelled",
-            Event::SessionStatusChanged { .. } => "session_status_changed",
-            Event::SessionInput { .. } => "session_input",
-            Event::ToolStarted { .. } => "tool_started",
-            Event::ToolFinished { .. } => "tool_finished",
-            Event::ToolError { .. } => "tool_error",
-            Event::SearchPerformed { .. } => "search_performed",
-            Event::MemoryRecalled { .. } => "memory_recalled",
-            Event::Log { .. } => "log",
-            Event::Progress { .. } => "progress",
-            Event::Message { .. } => "message",
-            Event::PmThinking { .. } => "pm_thinking",
-            Event::PmDelegating { .. } => "pm_delegating",
-            Event::AgentSpawned { .. } => "agent_spawned",
-            Event::AgentMessage { .. } => "agent_message",
-            Event::AgentMessageDelta { .. } => "agent_message_delta",
-            Event::AgentDone { .. } => "agent_done",
-            Event::AgentFailed { .. } => "agent_failed",
-            Event::ToolCalled { .. } => "tool_called",
-            Event::ToolResult { .. } => "tool_result",
-            Event::AstOperation { .. } => "ast_operation",
-            Event::PhaseStarted { .. } => "phase_started",
-            Event::PhaseDone { .. } => "phase_done",
-            Event::PhaseSkipped { .. } => "phase_skipped",
-            Event::PersonaDetected { .. } => "persona_detected",
-            Event::LlmRequested { .. } => "llm_requested",
-            Event::LlmResponded { .. } => "llm_responded",
-            Event::AgentStarted { .. } => "agent_started",
-            Event::ReportGenerated { .. } => "report_generated",
-            Event::RecapGenerated { .. } => "recap_generated",
-            Event::IndexReadiness { .. } => "index_readiness",
-            Event::ContextBudget { .. } => "context_budget",
-            Event::SessionAdded { .. } => "session_added",
-            Event::SessionActivityUpdate { .. } => "session_activity_update",
-            Event::WorkstreamActivationChanged { .. } => "workstream_activation_changed",
-            Event::WorkstreamStateInferred { .. } => "workstream_state_inferred",
-            Event::PermissionRequested { .. } => "permission_requested",
-            Event::PermissionResolved { .. } => "permission_resolved",
-            Event::TodosChanged { .. } => "todos_changed",
-            Event::Ping => "ping",
-        }
-    }
-}
+// #14139: `Event::session_id` and `Event::kind` live in `events_kind.rs`.
+#[path = "events_kind.rs"]
+mod kind;
 
 /// The stable, sequenced wire envelope for one session's event (#2055).
 ///
