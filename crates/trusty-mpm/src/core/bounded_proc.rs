@@ -328,19 +328,14 @@ pub fn run_bounded_with_input(
     input: Option<Vec<u8>>,
     budget: Duration,
 ) -> Result<BoundedOutput, BoundedError> {
-    let raw = run_bounded_raw(cmd, input, budget, RawRules::default())?;
-    Ok(BoundedOutput {
-        status: raw.status,
-        stdout: String::from_utf8_lossy(&raw.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&raw.stderr).into_owned(),
-    })
+    run_bounded_raw(cmd, input, budget, RawRules::default()).map(decoded)
 }
 
 /// [`run_bounded_with_input`] without the text decode, under `rules`.
 ///
 /// Test: `run_bounded_raw_keeps_bytes_that_are_not_utf8`.
 pub fn run_bounded_raw(
-    mut cmd: Command,
+    cmd: Command,
     input: Option<Vec<u8>>,
     budget: Duration,
     rules: RawRules,
@@ -350,6 +345,42 @@ pub fn run_bounded_raw(
     let Some(budget) = clamp_to_deadline(budget) else {
         return Err(BoundedError::TimedOut);
     };
+    run_raw_clamped(cmd, input, budget, rules)
+}
+
+/// [`run_bounded_with_input`] for a caller that already applied
+/// [`clamp_to_deadline`] to `budget` (#14380).
+///
+/// Why: here `TimedOut` always means a child was started and killed. A second
+/// clamp could refuse the call after the caller's own clamp let it through, and
+/// the caller could not tell that refusal from a kill.
+/// Test: `a_started_call_that_exceeds_its_limit_logs_exactly_one_warn`.
+pub(crate) fn run_clamped(
+    cmd: Command,
+    input: Option<Vec<u8>>,
+    budget: Duration,
+) -> Result<BoundedOutput, BoundedError> {
+    run_raw_clamped(cmd, input, budget, RawRules::default()).map(decoded)
+}
+
+/// `raw` with both streams as text.
+fn decoded(raw: RawOutput) -> BoundedOutput {
+    BoundedOutput {
+        status: raw.status,
+        stdout: String::from_utf8_lossy(&raw.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&raw.stderr).into_owned(),
+    }
+}
+
+/// [`run_bounded_raw`] after the clamp: the one place that starts a child.
+///
+/// Test: `a_stop_ends_the_run_at_any_moment`.
+fn run_raw_clamped(
+    mut cmd: Command,
+    input: Option<Vec<u8>>,
+    budget: Duration,
+    rules: RawRules,
+) -> Result<RawOutput, BoundedError> {
     if rules.stop.is_some_and(|stop| stop()) {
         return Err(BoundedError::TimedOut);
     }

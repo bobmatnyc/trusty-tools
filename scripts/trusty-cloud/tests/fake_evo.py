@@ -1,0 +1,147 @@
+"""A stand-in for `ssh` to a node that really holds things: containers, the run directory, the tunnel (#14192).
+
+Why: a stop must leave nothing behind whatever moment it comes at, so the fake must be able to leave something.
+What: `$FAKE_NODE` is a directory. `state.json` lists the containers (with the pid of their process) and the node
+directories; `pids` gets a line (pid, time) per process, `steps` a line per command. A `docker run` lives until its process
+ends or `rm -f` kills it; killing the ssh alone does not end it, as on a real node. `hold` ("before <text>" or
+"after <text>") blocks the first command that holds the text there, after making `held`, until `go` exists. With `late`, the coding
+container first shows up after the next listing. With `stuck`, `rm -f` removes nothing and
+exits 1. `volume` is a volume with the run's label. A command
+that holds the text in `fail` does nothing and exits 255.
+Test: used by `tests.test_stop_paths`.
+"""
+# #14192: a fake node with state.
+
+import contextlib
+import fcntl
+import json
+import os
+import shlex
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(os.environ["FAKE_NODE"])
+FORWARDER = "import time; print('{\"event\": \"start\", \"port\": 1}', flush=True); time.sleep(600)"
+
+
+@contextlib.contextmanager
+def node():
+    with open(ROOT / "lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        path = ROOT / "state.json"
+        state = json.loads(path.read_text()) if path.exists() else {"containers": {}, "late": {}, "dirs": []}
+        yield state
+        (ROOT / "state.new").write_text(json.dumps(state))
+        os.replace(ROOT / "state.new", path)
+
+
+def note_pid(pid):
+    with open(ROOT / "pids", "a") as pids:
+        pids.write(f"{pid} {time.time()}\n")
+
+
+def hold(text, side):
+    want = (ROOT / "hold").read_text().split(" ", 1) if (ROOT / "hold").exists() else ["", ""]
+    if want[0] == side and want[1] in text and not (ROOT / "held").exists():
+        (ROOT / "held").touch()
+        while not (ROOT / "go").exists():
+            time.sleep(0.02)
+
+
+def run_container(words):
+    name = words[words.index("--name") + 1]
+    forwarder = name.endswith("-fwd")
+    argv = [sys.executable, "-c", FORWARDER] if forwarder else json.loads(os.environ["FAKE_NODE_SERVE"])
+    # Docker's daemon knows a container before it runs: no command sees a running one that is not listed (the lock),
+    # and a SIGTERM to this ssh waits until it is.
+    ended = []
+    signal.signal(signal.SIGTERM, lambda *_: ended.append(1))
+    with node() as state:
+        child = subprocess.Popen(argv, start_new_session=True)
+        note_pid(child.pid)
+        state["late" if (ROOT / "late").exists() and not forwarder else "containers"][name] = child.pid
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    if ended:
+        os.kill(os.getpid(), signal.SIGTERM)
+    code = child.wait()
+    with node() as state:
+        state["containers"].pop(name, None)
+    return code
+
+
+def docker(words):
+    if words[0] == "run":
+        return run_container(words)
+    if words[0] == "exec":
+        sys.stdin.buffer.read()
+        print("0" * 40)
+    with node() as state:
+        if words[:2] == ["rm", "-f"] and not (ROOT / "stuck").exists():
+            for name in words[2:]:
+                pid = state["containers"].pop(name, None)
+                if pid:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(pid, signal.SIGKILL)
+        if words[0] == "rm" and (ROOT / "stuck").exists():
+            print("Error response from daemon: cannot remove", file=sys.stderr)
+            return 1
+        if words[:2] == ["volume", "ls"] and (ROOT / "volume").exists():
+            print("volume v1")
+        if words[:2] == ["volume", "rm"]:
+            if (ROOT / "stuck").exists():
+                return 1
+            (ROOT / "volume").unlink()
+        if words[0] == "ps":
+            for name in state["containers"]:
+                print(f"container {name}")
+            state["containers"].update(state["late"])
+            state["late"] = {}
+    return 0
+
+
+def remote(text):
+    if text == 'printf %s "$HOME"':
+        print("/home/agent", end="")
+        return 0
+    if "ls -A" in text:
+        with node() as state:
+            print("".join(f"{Path(d).name}\n" for d in state["dirs"]), end="")
+        return 0
+    if text.startswith("cat > "):
+        sys.stdin.buffer.read()
+        return 0
+    words = shlex.split(text)
+    if words[0] == "docker":
+        return docker(words[3:])
+    with node() as state:
+        if words[0] == "install":
+            state["dirs"].append(words[-1])
+        elif words[0] == "rmdir":               # a path without `/` starts at the home folder
+            state["dirs"] = [d for d in state["dirs"] if d != os.path.join("/home/agent", words[-1])]
+    return 0
+
+
+def main(argv):
+    with node() as state:
+        count = state["count"] = state.get("count", 0) + 1
+    text = "tunnel" if "-N" in argv else argv[-1]
+    note_pid(os.getpid())
+    with open(ROOT / "steps", "a") as steps:
+        steps.write(f"{count} {text[:110]}\n")
+    hold(text, "before")
+    if (ROOT / "fail").exists() and (ROOT / "fail").read_text() in text:
+        print(f"fake node: {text[:40]} failed", file=sys.stderr)
+        return 255
+    if text == "tunnel":
+        hold(text, "after")
+        os.execv("/usr/bin/perl", ["ssh", "-e", "sleep 600", "--", *argv])      # `ps` must show an ssh, as for a real one
+    code = remote(text)
+    hold(text, "after")
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

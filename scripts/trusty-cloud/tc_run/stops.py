@@ -1,0 +1,245 @@
+"""Stop controls the driver runs itself: one `end_run` for every stop (#14140).
+
+Why: a paid run must end the moment any stop fires, without the operator
+noticing first: the tunnel ssh exits, the forwarder sidecar exits (tunnel
+down, or a silent call cut by its idle timeout), the signer stops or refuses
+on budget, the run deadline, or `tc-run stop`.
+What: `end_run(agent, by, reason)` runs once per run (a second stop waits for
+the first and returns its record): closes the gate (`gate.Gate.close`) before it waits for any lock, which ends the
+tunnel and forwarder ssh and every worker's node command, so no paid call can start during the slow steps and no
+process can start after them, whatever the cause;
+then `session.cancel` (short timeout), ends a local serve process, saves `patch.diff` and the patched tree id from the coding
+container, removes the coding, forwarder and test containers and checks the
+run label is gone, clears the link's socket path, and
+records `state["stop"]`, `node_status`, `node_error`, `cleanup` and each
+running task's status. #14192: each step runs whatever failed before it (a
+full disk, any error); failures go to `stop.errors`. #14140: when the node does not answer (a node command
+fails or times out) the stop is still recorded and metrics written, with
+`cleanup: unproven`; `tc-run cleanup` proves it later. `watch_process`
+runs `on_exit` when a child the agent started exits. `SignerWatch` tails the
+signer's JSON log on the Studio and calls `end_run` on a `stop` line, a
+budget or deadline refusal, or when the signer's logged pid is gone.
+Test: `tests.test_stops`.
+"""
+# #14140: stop controls.
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import threading
+from typing import TYPE_CHECKING, Any, Callable
+
+from . import nodes
+from .nodes import PATCH_SCRIPT, TREE_SCRIPT, NodeError
+from .ops import prove_removed, record_cleanup, save_mock_requests
+from .records import set_metrics_aside
+from .rpc import RpcError
+from .rundir import now_iso, pid_alive, write_atomic
+
+if TYPE_CHECKING:
+    from .agent import Agent
+
+CANCEL_TIMEOUT_S = 20.0
+SIGNER_POLL_S = 0.5
+SIGNER_STOP_REFUSALS = {"budget_exhausted", "deadline_passed"}
+
+
+def end_run(agent: "Agent", by: str, reason: str, on_cut: Callable[[], None] | None = None) -> dict[str, Any]:
+    """Stop the run now; idempotent. `by`: operator|tunnel|forwarder|signer|deadline|node|boot|no-reply|events.
+
+    `on_cut` runs right after the model link is cut (`Agent.end_failed` records its task there).
+    """
+    with agent.gate.lock:                       # a worker the cut makes fail must not become the cause
+        agent.cause = agent.cause or (by, reason, on_cut)
+        agent.ending = agent.expect_exit = True
+    # #14192: first for every cause, and before any lock: until the link is down, a slow step leaves time for a paid
+    # call. The gate also frees `agent.lock`, which a worker's node command may hold.
+    agent.attempt("cut the model link", agent.gate.close)
+    with agent.end_lock:                        # #14192: a stop during a stop must not rewrite its reason
+        return agent.state.get("stop") or _end_run(agent, *agent.cause)
+
+
+def _end_run(agent: "Agent", by: str, reason: str, on_cut: Callable[[], None] | None) -> dict[str, Any]:
+    with agent.lock:
+        running = [t for t in agent.state["tasks"] if t["status"] == "running"]
+    agent.log(f"stop by {by}: {reason}")
+    if on_cut is not None:
+        agent.attempt("record the failure", on_cut)
+    cancelled = agent.attempt("cancel the session", lambda: cancel_session(agent))
+    agent.attempt("end the local serve process", agent.node.end_serve)
+    patch_saved = agent.attempt("save the patch", lambda: save_patch(agent), False)
+    cleanup, detail = remove_all(agent)
+    record = {"by": by, "reason": reason, "at": now_iso(), "cancel": cancelled, "patch_saved": patch_saved,
+              "errors": agent.stop_errors}
+    if not agent.booted:
+        agent.gate.end("serve")                 # #14192: boot may be waiting for an answer that will not come
+    with agent.lock:
+        task_status = "cancelled" if by == "operator" else "failed"
+        for task in running:
+            if task["status"] == "running":
+                task["status"], task["ended"] = task_status, record["at"]
+            elif by == "operator" and task["status"] == "failed":
+                task["status"] = task_status            # its call failed because this stop cut the link
+                task.pop("ended_as", None)
+        if by == "operator":
+            agent.state["node_status"] = "decommissioning"
+        else:
+            agent.state["node_status"] = "failed"
+            agent.state["node_error"] = f"stopped by {by}: {reason}"
+        agent.state["times"]["ended"] = agent.state["times"].get("ended") or record["at"]
+        agent.state["stop"] = record
+        settle(agent, cleanup, detail)
+        agent.attempt("save run.json", agent.save)
+    return record
+
+
+def remove_all(agent: "Agent") -> tuple[str, str | None]:
+    """Remove the containers and the node folder, and prove it with a listing: (result, detail)."""
+    cleanup, _, detail = agent.attempt("remove the containers", lambda: prove_removed(agent.node, agent.log),
+                                       ("unproven", None, "the removal failed; see stop.errors"))
+    agent.attempt("end the model link", agent.end_link)
+    return cleanup, detail
+
+
+def settle(agent: "Agent", cleanup: str, detail: str | None) -> None:
+    """Record what the last listing proved, and write the metrics."""
+    with agent.lock:
+        agent.state["stop"]["cleanup"] = cleanup
+        record_cleanup(agent.state, cleanup, "stop", detail)
+        if cleanup == "unproven":                       # metrics.json schema 1: the teardown check failed
+            agent.state["node_status"] = "failed"
+            agent.state["teardown"] = {"result": "failed", "leftover": None, "at": now_iso()}
+        write_figures(agent)
+
+
+def write_figures(agent: "Agent") -> None:
+    """Write both metrics files; when that fails, the old ones must not stand."""
+    problem = agent.write_metrics()
+    if problem:
+        agent.stop_errors.append(f"write metrics.json failed: {problem}"[:400])
+        agent.attempt("set the old metrics.json aside", lambda: set_metrics_aside(agent.rd))
+
+
+def cancel_session(agent: "Agent") -> str | None:
+    """The session's status after `session.cancel`; `None` with no session or no answer."""
+    sid = agent.state.get("session_id")
+    if agent.pipe is None or agent.pipe.closed or not sid:
+        return None
+    try:
+        return (agent.pipe.call("session.cancel", {"session_id": sid}, timeout=CANCEL_TIMEOUT_S) or {}).get("status")
+    except RpcError as exc:
+        agent.log(f"cancel failed: {exc}")
+        return None
+
+
+def save_patch(agent: "Agent") -> bool:
+    """Keep the coder's change before its container goes; finalize reads it back."""
+    if agent.state.get("finalized_at") and (agent.state.get("patch") or {}).get("bytes") is not None:
+        return True                             # #14192: finalize saved it, and tested exactly that patch
+    try:
+        patch = agent.node.shell(PATCH_SCRIPT, timeout=nodes.NODE_CMD_TIMEOUT_S)
+        tree = agent.node.shell(TREE_SCRIPT, timeout=nodes.NODE_CMD_TIMEOUT_S).decode().strip() or None
+    except (NodeError, subprocess.TimeoutExpired, OSError) as exc:
+        agent.log(f"patch not saved: {exc}")
+        return False
+    write_atomic(agent.rd.patch, patch)
+    with agent.lock:
+        agent.state["patch"] = {"tree": tree, "bytes": len(patch)}
+    save_mock_requests(agent.state, agent.rd, agent.node)  # #14140: before the container goes
+    return True
+
+
+def watch_process(name: str, proc: subprocess.Popen[bytes], on_exit: Callable[[str, int], None]) -> None:
+    """Call `on_exit(name, code)` on a thread when `proc` exits."""
+    def wait() -> None:
+        on_exit(name, proc.wait())
+
+    threading.Thread(target=wait, name=f"watch-{name}", daemon=True).start()
+
+
+class SignerWatch:
+    """Tail the signer's log; end the run when the signer stops, refuses on budget/deadline, or dies."""
+
+    def __init__(self, path: str, on_stop: Callable[[str], None], stop: threading.Event | None,
+                 expect_fake: bool = False) -> None:
+        self.path, self.on_stop, self.stop, self.expect_fake = path, on_stop, stop, expect_fake
+        self.pid: int | None = None
+        self.offset = 0
+
+    def check(self) -> str | None:
+        """One poll: the stop reason, or None while the signer is serving."""
+        if os.path.exists(self.path):
+            with open(self.path, encoding="utf-8") as handle:
+                handle.seek(self.offset)
+                chunk = handle.read()
+            done = chunk.rfind("\n") + 1
+            self.offset += len(chunk[:done].encode())
+            for line in chunk[:done].splitlines():
+                reason = self.line_reason(line)
+                if reason:
+                    return reason
+        if self.pid is not None and not pid_alive(self.pid):
+            return f"signer process {self.pid} is gone"
+        return None
+
+    def line_reason(self, line: str) -> str | None:
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            return None
+        event = rec.get("event")
+        if event == "start":
+            self.pid = rec.get("pid")
+            if rec.get("upstream_fake") is not self.expect_fake:   # #14140: a signer restarted on the other upstream
+                want = "a fake upstream" if self.expect_fake else "the real Bedrock"
+                return f"signer started with upstream_fake={rec.get('upstream_fake')}; this run needs {want}"
+        elif event == "stop":
+            return f"signer stopped ({rec.get('reason')}), spent {rec.get('spent_usd')} USD"
+        elif event == "refused" and rec.get("refused") in SIGNER_STOP_REFUSALS:
+            return f"signer refused a call: {rec['refused']}, budget left {rec.get('budget_left_usd')} USD"
+        return None
+
+    def loop(self) -> None:
+        while not self.stop.wait(SIGNER_POLL_S):
+            try:
+                reason = self.check()
+            except Exception as exc:  # noqa: BLE001 - #14192: unwatched, a signer stop would go unseen
+                reason = f"the signer log can no longer be read ({type(exc).__name__}: {exc})"
+            if reason:
+                self.on_stop(reason)
+                return
+
+    def start(self) -> None:
+        threading.Thread(target=self.loop, name="watch-signer", daemon=True).start()
+
+
+def wait_line(proc: subprocess.Popen[bytes], limit_s: float) -> dict[str, Any] | None:
+    """The first JSON line of `proc`'s stdout within `limit_s`, else None."""
+    box: list[dict[str, Any]] = []
+
+    def read() -> None:
+        assert proc.stdout is not None
+        raw = proc.stdout.readline()
+        try:
+            box.append(json.loads(raw))
+        except json.JSONDecodeError:
+            pass
+
+    t = threading.Thread(target=read, daemon=True)
+    t.start()
+    t.join(limit_s)
+    return box[0] if box else None
+
+
+def copy_lines(proc: subprocess.Popen[bytes], path: str) -> None:
+    """Append the rest of `proc`'s stdout to `path` on a thread."""
+    def copy() -> None:
+        assert proc.stdout is not None
+        with open(path, "ab") as handle:
+            for raw in proc.stdout:
+                handle.write(raw)
+                handle.flush()
+
+    threading.Thread(target=copy, daemon=True).start()
