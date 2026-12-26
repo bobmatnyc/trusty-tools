@@ -29,11 +29,18 @@ pub fn refusal(required: bool, still_missing: &[Missing]) -> Option<String> {
     if !required || !still_missing.iter().any(|m| m.binary == GIT) {
         return None;
     }
-    Some(format!(
+    Some(line())
+}
+
+/// The one git refusal line, shared with the combined refusal (#14038).
+///
+/// Test: `refuses_only_when_required_and_git_is_still_missing`.
+pub fn line() -> String {
+    format!(
         "tctl install: {GIT} not found on PATH; trusty-mpm's Architect setup \
          (`tm fleet init`) runs `git init`; install git (e.g. `apt-get install git` or \
          `brew install git`) and re-run `tctl install`; no trusty binaries were installed"
-    ))
+    )
 }
 
 #[cfg(test)]
