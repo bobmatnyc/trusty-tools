@@ -168,14 +168,15 @@ final class ConversationTests: XCTestCase {
         editor.importItems = { received = $0 }
         XCTAssertTrue(editor.readSelection(from: board))
         let image = try XCTUnwrap(received.first).load()
-        XCTAssertEqual(image.name, "Screenshot.png")
+        XCTAssertEqual(image.name, "")
+        XCTAssertEqual(image.uploadName, "image.png")
         XCTAssertEqual(NSBitmapImageRep(data: image.data)?.pixelsWide, 5)
         let url = try DesktopAttachmentExport.file(for: image)
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         DesktopAttachmentExport.copy(image, file: url, to: board)
         XCTAssertEqual(board.data(forType: .png), image.data)
         let copied = try XCTUnwrap(DesktopAttachmentSource.items(from: board).first).load()
-        XCTAssertEqual(copied.name, image.name)
+        XCTAssertEqual(copied.name, image.uploadName)
         XCTAssertEqual(copied.data, image.data)
     }
 
@@ -190,7 +191,8 @@ final class ConversationTests: XCTestCase {
         editor.importItems = { received = $0 }
         XCTAssertTrue(editor.readSelection(from: board))
         let pasted = try XCTUnwrap(received.first).load()
-        XCTAssertEqual(pasted.name, "Attachment.pdf")
+        XCTAssertEqual(pasted.uploadName, "attachment.pdf")
+        XCTAssertEqual(pasted.label, "PDF attachment")
         XCTAssertEqual(pasted.data, data)
         let provider = NSItemProvider()
         provider.suggestedName = "Quarterly review.pdf"

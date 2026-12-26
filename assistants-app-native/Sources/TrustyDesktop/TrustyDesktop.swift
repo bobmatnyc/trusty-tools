@@ -222,7 +222,7 @@ struct DesktopView: View {
                                 replyStarted: store.started[thread.key],
                                 replyStatus: store.stopping.contains(thread.key) ? "Stopping" : store.activity[thread.key] ?? "Sending",
                                 attachments: store.attachments[thread.key, default: []],
-                                addAttachments: { store.addAttachments($0, to: thread.key) },
+                                imports: store.draftBox.imports(thread.key),
                                 removeAttachment: { id in store.attachments[thread.key]?.removeAll { $0.id == id } },
                                 report: { store.errors[thread.key] = $0 },
                                 handsFree: $handsFree, muted: $voiceMuted, wakeOnly: $wakeOnly,
@@ -322,7 +322,7 @@ private struct Transcript: View {
 
 
     private func speakProgress(_ message: Message, final: Bool) {
-        speech.progress(message.id, text: message.text, final: final) { text, receive in
+        speech.progress(message.id, text: ReplyPart.spoken(message.text, final: final), final: final) { text, receive in
             try await store.api.speak(text, receive: receive)
         }
     }
@@ -339,7 +339,10 @@ private struct Transcript: View {
                             if message.fromUser {
                                 Text(verbatim: message.text)
                             } else {
-                                DesktopReplyText(text: message.text, streaming: store.isStreaming(message, in: key))
+                                let streaming = store.isStreaming(message, in: key)
+                                ReplyBody(message: message, streaming: streaming, store: store, key: key) {
+                                    DesktopReplyText(text: $0, streaming: streaming)
+                                }
                             }
                         }
                         .textSelection(.enabled).font(Font(DesktopText.native(size: pointSize)))
@@ -357,7 +360,7 @@ private struct Transcript: View {
                                 } label: { Label("Copy reply", systemImage: "doc.on.doc") }
                                 .help("Copy reply")
                                 Button {
-                                    speech.toggle(message.id, text: message.text) { text, receive in
+                                    speech.toggle(message.id, text: ReplyPart.spoken(message.text, final: true)) { text, receive in
                                         try await store.api.speak(text, receive: receive)
                                     }
                                 } label: {
@@ -382,10 +385,7 @@ private struct Transcript: View {
                             Text(problem).font(.caption).foregroundStyle(Foundry.secondary)
                         }
                         if message.fromUser {
-                            ForEach(Array(message.attachmentNames.enumerated()), id: \.offset) { _, name in
-                                Label(name, systemImage: "paperclip")
-                                    .font(.caption).foregroundStyle(Foundry.secondary).textSelection(.enabled)
-                            }
+                            AttachmentMarks(names: message.attachmentNames)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: message.fromUser ? .trailing : .leading)

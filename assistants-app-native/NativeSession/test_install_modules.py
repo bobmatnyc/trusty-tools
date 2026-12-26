@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -55,6 +56,20 @@ class StagedModules(unittest.TestCase):
                 for module in found:
                     if (HERE / f"{module}.py").is_file():
                         self.assertIn(f"{module}.py", modules, f"{name} imports {module}")
+
+    def test_the_speech_worker_starts_from_the_files_of_each_install(self):
+        """#14217: -I leaves the script's folder off sys.path; the Mac app copies fewer files."""
+        listed = re.search(r"cp NativeSession/\{([\w,]+)\}\.py", (HERE / "build-app.sh").read_text())[1]
+        for modules in (staged(), [name + ".py" for name in listed.split(",")]):
+            with self.subTest(modules=modules), tempfile.TemporaryDirectory() as temp:
+                for name in modules:
+                    shutil.copyfile(HERE / name, Path(temp) / name)
+                result = subprocess.run([sys.executable, "-I", str(Path(temp) / "marin_speech.py")],
+                                        capture_output=True, text=True, timeout=60)
+                # Every import worked: it stops only at the missing socket number.
+                self.assertIn("IndexError", result.stderr)
+                # A cache folder inside the signed Mac app breaks its signature.
+                self.assertFalse((Path(temp) / "__pycache__").exists())
 
 
 if __name__ == "__main__":

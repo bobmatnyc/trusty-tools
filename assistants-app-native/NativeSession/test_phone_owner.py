@@ -40,6 +40,8 @@ WRITES = [
     ("POST", THREAD + "/project"),
     ("POST", THREAD + "/delete"),
     ("POST", THREAD + "/feedback"),
+    ("POST", f"{THREAD}/turns/{TURN}/request/answer"),  # #14331: owner decision, a phone may answer
+    ("POST", f"{THREAD}/turns/{TURN}/request/dismiss"),  # #14331: owner decision, a phone may dismiss
     ("POST", BASE + "/chat/attach/bm90ZS50eHQ"),
     ("POST", f"{BASE}/chat/turn/{TURN}/bedrock-result"),
 ]
@@ -233,8 +235,12 @@ class ChatRouteTests(PhoneCase):
         for path in paths:
             for spelling in spellings(path):
                 for method in ("GET", "POST"):
+                    if (method, spelling) in WRITES:
+                        continue  # #14331: the exact answer and dismiss paths are open to a phone
+                    # The HTTP server drops one leading slash, so that path is known but its signature is wrong.
+                    refused = 401 if (method, spelling[1:]) in WRITES else 404
                     with self.subTest(method=method, path=spelling):
-                        self.assertEqual(self.signed(method, spelling, b"")[0], 404)
+                        self.assertEqual(self.signed(method, spelling, b"")[0], refused)
         self.assertEqual(self.signed("POST", "/api/threads", b"")[0], 404)  # its GET is a phone route
         self.assertEqual(Recording.seen, [])
 
@@ -386,6 +392,24 @@ class RealChatService(PhoneCase):
         self.assertEqual(self.call("GET", path)[1]["name"], "Renamed")
         self.assertEqual(self.call("POST", path + "/delete")[0], 200)
         self.assertEqual(self.call("GET", path)[0], 404)
+
+    def test_a_phones_yes_to_a_question_is_an_answer_and_never_an_approval(self):  # #14331
+        stream = importlib.import_module("mock_stream")
+        field = {"name": "yes", "label": "Yes", "kind": "text", "required": True}
+        block = json.dumps({"id": "yes", "question": "Yes?", "fields": [field]})
+        self.backend.assistants.get("mock-a").script = (stream.Text(f"One question.\n\n```ta-request\n{block}\n```"),)
+        path = f"{self.assistant}/threads/{self.call('POST', self.assistant + '/threads')[1]['id']}"
+        turn = self.turn(path.rsplit("/", 1)[1])
+        self.assertIn("event: done", self.call("GET", f"{self.assistant}/chat/stream/{turn}")[1])
+        request = f"{path}/turns/{turn}/request/"
+        answer = {"id": "yes", "values": {"yes": "yes"}}
+        status, sent = self.call("POST", request + "answer", answer)
+        self.assertEqual((status, sent["request"]["status"]), (200, "answered"))
+        for action in ("answer", "dismiss"):
+            self.assertEqual(self.call("POST", request + action, answer), (409, {"error": "request is answered, not open"}))
+        texts = [saved["text"] for saved in self.call("GET", path)[1]["turns"]]
+        # The write gate (``is_yes`` in src/ask/owner_turns.rs) takes only an owner turn that starts with "yes".
+        self.assertEqual(texts, ["hello", 'Answer to request yes:\nyes: "yes"'])
 
     def test_the_chat_service_refuses_a_token_that_is_not_its_own(self):
         self.chat_file.write_text("f" * 64)

@@ -329,3 +329,26 @@ fn only_a_listed_runner_as_the_exact_program_word_passes() {
     }
     assert_refused(&["remote-runner-x cargo test"]);
 }
+
+/// #14108: the lease reads no body, so each row is 2.0.0's answer.
+#[test]
+fn a_build_in_a_body_is_leased_as_in_2_0_0_14108() {
+    assert_not_refused(&["trap 'cargo test' EXIT"]);
+    for (command, leased) in [
+        ("trap 'cargo test' EXIT", None),
+        (
+            "f() { cargo test }; f",
+            Some("f() { tm build-lease -- cargo test }; f"),
+        ),
+        (
+            "if true; then cargo test; fi",
+            Some("if true; then tm build-lease -- cargo test; fi"),
+        ),
+    ] {
+        match (rw(command), leased) {
+            (LeaseRewrite::None, None) => {}
+            (LeaseRewrite::Rewrite(got), Some(want)) => assert_eq!(got, want),
+            (got, want) => panic!("{command:?}: {got:?}, not {want:?}"),
+        }
+    }
+}

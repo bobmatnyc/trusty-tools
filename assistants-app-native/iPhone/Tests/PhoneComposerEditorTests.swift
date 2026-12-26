@@ -149,6 +149,43 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         XCTAssertEqual(try field().selectedRange, NSRange(location: 5, length: 5))
     }
 
+    /// #14350: a photo in work is not lost when the thread changes or the chat closes, as a lock or Settings does.
+    func testAFileInWorkSurvivesAThreadChangeAndAClosedChat() async throws {
+        let store = fixture()
+        _ = try await mount(store)
+        var open = false
+        store.draftBox.imports(one).start([{
+            while !open { try await Task.sleep(for: .milliseconds(10)) }
+            return DraftAttachment(name: "photo.jpg", data: Data([1]))
+        }])
+        try await settle()
+        store.selection = two
+        try await settle()
+        window.rootViewController = UIViewController()
+        try await settle()
+        open = true
+        for _ in 0..<100 where store.draftBox.importing { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(store.attachments[one]?.map(\.name), ["photo.jpg"])
+        XCTAssertNil(store.attachments[two])
+    }
+
+    /// #14331: two blocks with different JSON look the same in the real conversation, so neither shows it.
+    func testARequestBlockShowsNoJSONInTheConversation() async throws {
+        let store = fixture()
+        func picture(_ json: String) async throws -> Data {
+            store.messages[one] = [Message(id: "r", fromUser: false, text: "Before\n\n```ta-request\n" + json + "\n```", replyTurnID: "r")]
+            try await settle()
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+            return try XCTUnwrap(image.pngData())
+        }
+        _ = try await mount(store)
+        let first = try await picture(#"{"id": "alpha"}"#)
+        let second = try await picture(#"{"fields": [1, 2, 3], "question": 7}"#)
+        XCTAssertEqual(first, second)
+        let question = try await picture(#"{"id":"r","question":"Which slot?","fields":[{"name":"n","label":"Note","kind":"text","required":false}]}"#)
+        XCTAssertNotEqual(first, question, "a good question is told apart from a block that cannot be read")
+    }
+
     func testTheEditorRendersInLightDarkAndLargeText() async throws {
         for (name, style, size) in [("light", UIUserInterfaceStyle.light, DynamicTypeSize.large), ("dark", .dark, .large),
                                     ("large-text", .light, .accessibility2)] {

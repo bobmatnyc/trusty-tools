@@ -29,7 +29,6 @@ struct PhoneChat: View {
     @State private var composerActivity = 0
     @AppStorage("deviceBedrockTextOnly") private var deviceBedrockTextOnly = false
     @State private var voiceChat = PhoneVoiceChat()
-    @State private var importing: Set<ThreadKey> = []
     @State private var pickerKey: ThreadKey?
     @State private var pickingFiles = false
     @State private var width: CGFloat = 0
@@ -194,23 +193,25 @@ struct PhoneChat: View {
         let key = thread.key
         let draft = Binding(get: { store.drafts[key, default: ""] }, set: { store.drafts[key] = $0; composerActivity += 1 })
         let objects = store.attachments[key] ?? []
+        let imports = store.draftBox.imports(key)
         let voice = voiceChat.voice
         let capturing = voice.listening && (voice.mode == .awake || voice.mode == .dictation)
         // #13703: live dictated words display after the draft; they join the draft when dictation ends.
         let shown = Binding(get: { PhoneDictationLive.composerText(draft: draft.wrappedValue, partial: voice.partial) },
                             set: { if voice.partial.isEmpty { draft.wrappedValue = $0 } })
         let ready = !shown.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-            !store.busy.contains(key) && !importing.contains(key) && store.messages[key] != nil
+            !store.busy.contains(key) && !imports.busy && store.messages[key] != nil
         return VStack(alignment: .leading, spacing: 4) {
             if editorOpen { ComposerHeader(title: "Message \(thread.assistant)") { setEditor(false) }.padding(.leading, 8) }
             if let issue = voice.issue ?? voice.note {
                 Text(issue).font(.caption).foregroundStyle(Foundry.secondary).accessibilityLabel(issue)
             }
+            AttachmentNotice(imports: imports).padding(.leading, 8)
             // #14218: also with text in the box, where the placeholder does not show.
             if voice.sign == .starting, !shown.wrappedValue.isEmpty {
                 Text("Starting microphone…").font(.caption).foregroundStyle(Foundry.secondary).accessibilityHidden(true)
             }
-            if !objects.isEmpty {
+            if !objects.isEmpty || imports.busy {
                 ScrollView(.horizontal) {
                     HStack {
                         ForEach(objects) { object in
@@ -218,11 +219,13 @@ struct PhoneChat: View {
                                 store.attachments[key]?.removeAll { $0.id == object.id }
                             }
                         }
+                        ForEach(imports.items) { item in AttachmentPendingChip { imports.remove(item.id) } }
                     }
                 }.scrollIndicators(.hidden)
-                Text(draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                AttachmentAnimationNote(items: objects)
+                Text(imports.busy ? "Preparing attachments. You can send when they are ready." : draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                      ? "Add a message. Files are saved with this conversation."
-                     : "Files stay in this conversation. The assistant receives your text.")
+                     : "Files stay in this conversation. The assistant receives your text and files.")
                     .font(.caption).foregroundStyle(Foundry.secondary)
             }
             ComposerRow(expanded: editorOpen, spacing: 4) {
@@ -231,7 +234,7 @@ struct PhoneChat: View {
                     pickingFiles = true
                 } label: {
                     Image(systemName: "paperclip").font(.system(size: 19, weight: .medium)).foregroundStyle(Foundry.text).frame(width: 36, height: 44)
-                }.accessibilityLabel("Attach files").disabled(importing.contains(key))
+                }.accessibilityLabel("Attach files")
                 PhoneDraftEditor(text: shown, editing: $editing, readOnly: !PhoneDictationLive.composerEditable(partial: voice.partial),
                                  selection: store.draftBox.selection(key), fills: editorOpen,
                                  tapped: { setEditor(true) }, escape: { setEditor(false) }) { receive($0, key: key) }
@@ -312,10 +315,8 @@ struct PhoneChat: View {
             pickerKey = nil
             do {
                 let urls = try result.get()
-                importObjects(count: urls.count, key: key) {
-                    try await Task.detached { try urls.map { try PhoneAttachmentImport.read($0) } }.value
-                }
-            } catch { store.errors[key] = error.localizedDescription }
+                importObjects(urls.map { url in { try await PhoneAttachmentImport.load(url) } }, key: key)
+            } catch { store.errors[key] = AttachmentProblem.text(for: error) }
         }
         .padding(editorOpen ? EdgeInsets(top: 4, leading: 6, bottom: 6, trailing: 6) : EdgeInsets(top: 8, leading: 0, bottom: 5, trailing: 0))
         .frame(maxHeight: editorOpen ? .infinity : nil)
@@ -328,7 +329,7 @@ struct PhoneChat: View {
     @ViewBuilder
     private func voiceButtons(_ key: ThreadKey) -> some View {
         let voice = voiceChat.voice
-        let ready = !store.busy.contains(key) && !importing.contains(key)
+        let ready = !store.busy.contains(key) && !store.draftBox.imports(key).busy
         if voiceChat.dialogue {
             Button {
                 voiceChat.stopReading()
@@ -379,26 +380,16 @@ struct PhoneChat: View {
     }
 
     private func receive(_ providers: [NSItemProvider], key: ThreadKey) {
-        importObjects(count: providers.count, key: key) {
-            var objects: [DraftAttachment] = []
-            for provider in providers { objects.append(try await PhoneAttachmentImport.load(provider)) }
-            return objects
-        }
+        importObjects(providers.map { provider in { try await PhoneAttachmentImport.load(provider) } }, key: key)
     }
 
-    private func importObjects(count: Int, key: ThreadKey,
-                               load: @escaping @MainActor () async throws -> [DraftAttachment]) {
-        guard count > 0, !importing.contains(key) else { return }
-        guard count + (store.attachments[key]?.count ?? 0) <= DraftAttachment.maxCount else {
+    private func importObjects(_ loads: [AttachmentImports.Load], key: ThreadKey) {
+        let imports = store.draftBox.imports(key)
+        guard loads.count + imports.items.count + (store.attachments[key]?.count ?? 0) <= DraftAttachment.maxCount else {
             store.errors[key] = "Attach up to five files per message."
             return
         }
-        importing.insert(key)
-        Task {
-            defer { importing.remove(key) }
-            do { store.addAttachments(try await load(), to: key) }
-            catch { store.errors[key] = error.localizedDescription }
-        }
+        imports.start(loads)
     }
 
     private func warning(_ problem: String, retry: @escaping () async -> Void) -> some View {
@@ -428,15 +419,12 @@ struct PhoneMessage: View {
     var threadKey: ThreadKey? = nil
     let message: Message
     let streaming: Bool
-    @State private var rendered: AttributedString?
     let canBranch: Bool
     let branch: () -> Void
     var body: some View {
         if message.fromUser {
             VStack(alignment: .trailing, spacing: 4) {
-                ForEach(Array(message.attachmentNames.enumerated()), id: \.offset) { _, name in
-                    Label(name, systemImage: "paperclip").font(.caption)
-                }
+                AttachmentMarks(names: message.attachmentNames)
                 Text(message.text).textSelection(.enabled).font(.body).lineSpacing(2)
             }
                 .padding(.horizontal, 16).padding(.vertical, 12)
@@ -445,21 +433,14 @@ struct PhoneMessage: View {
                 .contextMenu { if let time = message.submissionLabel { Text(time) } }
                 .accessibilityHint(message.submissionLabel ?? "")
                 .padding(.leading, 30).frame(maxWidth: .infinity, alignment: .trailing)
-                .accessibilityLabel((["You: " + message.text] + message.attachmentNames).joined(separator: ", "))
+                .accessibilityLabel((["You: " + message.text] + message.attachmentNames.map { AttachmentKind.label(name: $0) }).joined(separator: ", "))
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 if message.replyTurnID != nil, !streaming { ReplyWork(message: message) }
-                Group {
-                    if !streaming, let rendered { Text(rendered) }
-                    else { Text(verbatim: message.text) }
+                ReplyBody(message: message, streaming: streaming, store: store, key: threadKey) {
+                    PhoneReplyText(text: $0, streaming: streaming)
                 }
                 .font(.body).lineSpacing(4).textSelection(.enabled)
-                .task(id: streaming ? nil : message.text) {
-                    guard !streaming else { rendered = nil; return }
-                    let source = message.text
-                    let formatted = await Self.format(source)
-                    if !Task.isCancelled { rendered = formatted }
-                }
                 if let store, let key = threadKey, let turn = message.replyTurnID, !streaming {
                     HStack(spacing: 0) {
                         Button("Copy reply", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
@@ -480,6 +461,24 @@ struct PhoneMessage: View {
                     Button("Copy reply", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
                 }
             }
+        }
+    }
+}
+
+private struct PhoneReplyText: View {
+    let text: String
+    let streaming: Bool
+    @State private var rendered: AttributedString?
+    var body: some View {
+        Group {
+            if !streaming, let rendered { Text(rendered) }
+            else { Text(verbatim: text) }
+        }
+        .task(id: streaming ? nil : text) {
+            guard !streaming else { rendered = nil; return }
+            let source = text
+            let formatted = await Self.format(source)
+            if !Task.isCancelled { rendered = formatted }
         }
     }
     private nonisolated static func format(_ text: String) async -> AttributedString? {

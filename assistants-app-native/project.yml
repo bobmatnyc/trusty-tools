@@ -14,10 +14,16 @@ targets:
       - Sources/TrustyDesktop/TurnActivity.swift
       - Sources/TrustyDesktop/StepTable.swift
       - Sources/TrustyDesktop/ChatAPI.swift
+      - Sources/TrustyDesktop/AttachmentImage.swift
+      - Sources/TrustyDesktop/AttachmentMark.swift
+      - Sources/TrustyDesktop/AttachmentImports.swift
       - Sources/TrustyDesktop/ConversationCache.swift
       - Sources/TrustyDesktop/LocalIdentifiers.swift
       - Sources/TrustyDesktop/ChatStore.swift
       - Sources/TrustyDesktop/ReplyFeedback.swift
+      - Sources/TrustyDesktop/OwnerRequest.swift
+      - Sources/TrustyDesktop/OwnerRequestAnswer.swift
+      - Sources/TrustyDesktop/OwnerRequestView.swift
       - Sources/TrustyDesktop/VoiceDelivery.swift
       - Sources/TrustyDesktop/ComposerStage.swift
       - Sources/TrustyDesktop/RequestSigning.swift
@@ -75,7 +81,13 @@ targets:
   TrustyMobileTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [iPhone/Tests]
+    sources:
+      - iPhone/Tests
+      - Tests/TrustyDesktopTests/AttachmentImageTests.swift
+      - Tests/TrustyDesktopTests/AttachmentImportsTests.swift
+      - Tests/TrustyDesktopTests/AttachmentMarkTests.swift
+      - Tests/TrustyDesktopTests/OwnerRequestTests.swift
+      - Tests/TrustyDesktopTests/OwnerRequestStoreTests.swift
     dependencies:
       - target: Trusty
     configFiles:

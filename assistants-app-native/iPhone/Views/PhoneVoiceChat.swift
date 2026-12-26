@@ -111,10 +111,10 @@ final class PhoneVoiceChat {
                 self.stopReading()
                 return
             }
-            self.reply.finish(turn: turn, text: text)
+            self.reply.finish(turn: turn, text: ReplyPart.spoken(text, final: true))
             self.syncEcho()
         }
-        reply.progress(turn: turn, text: message.text)
+        reply.progress(turn: turn, text: ReplyPart.spoken(message.text, final: false))
         syncEcho()
     }
 
@@ -124,7 +124,7 @@ final class PhoneVoiceChat {
               let message = store.messages[key]?.last(where: { $0.replyTurnID == turn }),
               !message.text.isEmpty else { return }
         target = (store, key)
-        reply.finish(turn: turn, text: message.text)
+        reply.finish(turn: turn, text: ReplyPart.spoken(message.text, final: true))
         syncEcho()
     }
 

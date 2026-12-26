@@ -38,9 +38,7 @@ pub(crate) fn git_root_for(workdir: &str) -> String {
     if workdir.trim().is_empty() {
         return String::new();
     }
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(workdir)
+    let out = trusty_common::git::command_in(std::path::Path::new(workdir))
         .args(["rev-parse", "--show-toplevel"])
         .output()
         .ok()
