@@ -17,6 +17,11 @@ Docs: the [tool page](../../docs/trusty-markdown/README.md) and the
 | JSON | UTF-8 text, passed through unchanged (a UTF-8 BOM is dropped) |
 | Markdown, plain text | Passed through |
 
+An HTML page converts to its body only: title, meta, canonical and base tags
+add nothing to the output, and a page with no body text fails with
+`no_text_extracted`. Code blocks keep every line, and `<br>` is a Markdown
+hard line break (two spaces).
+
 The format comes from `--format`, else the file extension, else (for stdin
 or a file with no extension) the bytes: `%PDF-`, an Office ZIP (`word/`,
 `ppt/`, `xl/` parts), HTML, or JSON; anything else is text. CSV is never

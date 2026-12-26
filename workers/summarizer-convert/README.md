@@ -74,6 +74,12 @@ name differs from its own, so install the worker and the CLI from matching
 releases. `trusty-summarizer-convert --version` prints the version and
 exits without reading stdin.
 
+Markdown from HTML calls Xberg's `convert_html_to_markdown` instead of its
+`extract`, because in 1.3.10 `extract` turns head metadata and some
+code-block lines into headings
+([#14355](https://github.com/bobmatnyc/trusty-tools/issues/14355)). Plain
+output uses `extract` for every format.
+
 ## Features
 
 | Feature | Default | Effect |

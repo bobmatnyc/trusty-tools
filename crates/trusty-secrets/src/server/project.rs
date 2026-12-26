@@ -62,8 +62,8 @@ impl ProjectContext {
     ///
     /// What: `dir` must be absolute and a directory
     /// ([`ErrorKind::ProjectInvalid`]). The checkout root comes from
-    /// `git rev-parse --show-toplevel`; outside a checkout the scopes are
-    /// undetermined. The project config is read from the root and the
+    /// [`platform::checkout_root`]; outside an ordinary checkout the scopes
+    /// are undetermined. The project config is read from the root and the
     /// machine config from `state`, then [`ScopeSet::derive`] runs on the
     /// root with both (machine `project_vaults` first, then the tracked
     /// `vault`, which must sit under the remote's owner). A config that does
@@ -76,7 +76,7 @@ impl ProjectContext {
         if !dir.is_absolute() || !dir.is_dir() {
             return Err(ErrorKind::ProjectInvalid);
         }
-        let root = checkout_root(dir).ok_or(SecretsError::ScopeUndetermined {
+        let root = platform::checkout_root(dir).ok_or(SecretsError::ScopeUndetermined {
             dir: dir.to_path_buf(),
             reason: "not inside a git checkout",
         })?;
@@ -247,7 +247,7 @@ impl RefusedProject {
     /// What: the backend and vault refusals give their own error's text;
     /// the audit refusal, which has none, gives `kind`'s fixed text.
     pub(crate) fn resolve(state: &State, dir: &Path, kind: ErrorKind) -> Result<Self, ErrorKind> {
-        let root = checkout_root(dir).ok_or(ErrorKind::ProjectUnresolved)?;
+        let root = platform::checkout_root(dir).ok_or(ErrorKind::ProjectUnresolved)?;
         let path = root.join(PROJECT_CONFIG_SUBPATH);
         let project = config::load_project_at(&path)?;
         let detail = match config::check_project_backend_for(
@@ -265,24 +265,4 @@ impl RefusedProject {
             detail,
         })
     }
-}
-
-/// The top level of the checkout containing `dir`, or `None` outside one.
-///
-/// What: `git -C <dir> rev-parse --show-toplevel` with the git redirect
-/// variables removed; a missing `git` reads as `None`. No network, and the
-/// output is never logged.
-fn checkout_root(dir: &Path) -> Option<PathBuf> {
-    // #9065: through the scrubbed helper, so an inherited `GIT_DIR` cannot
-    // pick the checkout.
-    let output = platform::git_command(dir)
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let root = String::from_utf8(output.stdout).ok()?;
-    let root = root.trim_end_matches(['\n', '\r']);
-    (!root.is_empty()).then(|| PathBuf::from(root))
 }

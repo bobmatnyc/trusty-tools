@@ -506,7 +506,9 @@ impl Anchors {
             } => self.judge_into(dest, names, *dest_too, base, home),
             AnchorWrite::IntoUnnamed(dir) => self.judge_unnamed(dir, base, home),
             AnchorWrite::Delete(word) => self.judge_delete(word, base, home),
-            AnchorWrite::DirChange(_) | AnchorWrite::ProgramDir { .. } => None,
+            AnchorWrite::DirChange(_)
+            | AnchorWrite::ProgramDir { .. }
+            | AnchorWrite::Unseen => None,
         }
     }
 
@@ -796,6 +798,11 @@ mod assigned_append_tests;
 #[cfg(test)]
 #[path = "pm_guard_trust_anchor_work_dir_tests.rs"]
 mod work_dir_tests;
+
+// #13972: a relative write after code the guard does not read.
+#[cfg(test)]
+#[path = "pm_guard_trust_anchor_unseen_dir_tests.rs"]
+mod unseen_dir_tests;
 
 #[cfg(test)]
 #[path = "pm_guard_differential_13020_tests.rs"]

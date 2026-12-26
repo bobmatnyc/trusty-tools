@@ -203,6 +203,36 @@ fn worker_formats_convert_inside_the_root() {
     }
 }
 
+/// #14355: both interfaces give the page's own content, byte for byte.
+#[cfg(feature = "worker-tests")]
+#[test]
+fn html_content_is_the_same_from_the_cli_and_the_server() {
+    let w = common::worker();
+    let dir = tempfile::tempdir().unwrap();
+    let root = layout(dir.path());
+    let page = root.join("page.html");
+    std::fs::write(
+        &page,
+        "<html><head><title>T</title><meta name=\"author\" content=\"Ann\">\
+         <link rel=\"canonical\" href=\"https://example.com/c\">\
+         <base href=\"https://example.com/\"></head><body><h1>H</h1>\
+         <pre>name: x\n---\ntitle\n===\n# end</pre></body></html>",
+    )
+    .unwrap();
+    let want = "# H\n\n```\nname: x\n---\ntitle\n===\n# end\n```\n";
+    let (md, is_error) = convert(&server(&root, &w), "page.html");
+    assert!(!is_error, "{md}");
+    assert_eq!(md, want, "mcp");
+    let out = Command::new(BIN)
+        .arg(&page)
+        .arg("--worker")
+        .arg(&w)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), want, "cli");
+}
+
 #[test]
 fn stdio_server_answers_over_a_pipe() {
     let dir = tempfile::tempdir().unwrap();

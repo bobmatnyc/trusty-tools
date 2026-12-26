@@ -84,6 +84,7 @@ pub(super) fn document_chunk(
 ) -> RawChunk {
     let id = match &function_name {
         Some(name) if !name.is_empty() => {
+            // #14263: `chunk_id::is_valid_suffix_of` accepts this shape by extension.
             format!("{file}::{}::{name}::{start_line}", chunk_type.as_str())
         }
         _ => format!("{file}:{start_line}:{end_line}"),

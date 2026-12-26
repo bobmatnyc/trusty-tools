@@ -26,7 +26,7 @@ use super::ask_progress::ActivityTx;
 use super::owner_origin::AskIdentity;
 use super::{
     AskKind, AskReply, AskRequest, FilesSession, ReplyDraft, ReplyErrorKind, ReplyOutcome,
-    request_protocol, sent_protocol,
+    attachments_protocol, request_protocol, sent_protocol,
 };
 
 /// Bound on dialling the socket.
@@ -124,7 +124,8 @@ pub enum AskFailure {
     Daemon {
         /// The daemon's error kind.
         kind: ReplyErrorKind,
-        /// The daemon's message; logged by kind only, never returned.
+        /// The daemon's message; returned only for
+        /// [`ReplyErrorKind::Attachment`] (#14330), else logged by kind only.
         message: String,
     },
 }
@@ -170,6 +171,7 @@ pub async fn ask_socket(
         None,
         Vec::new(),
         None,
+        Vec::new(),
         AskIdentity::UNNAMED,
         limits,
         None,
@@ -182,7 +184,8 @@ pub async fn ask_socket(
 /// goes as the request's `kind`, at protocol 2 or above, so a daemon that
 /// cannot honour it refuses the ask. `identity` (#12453) goes as the
 /// request's `origin` and, #12975, `owner_channel` at protocol 5 or above;
-/// only `owner_origin::ask_origin` picks it. #14098: with `activity` the
+/// only `owner_origin::ask_origin` picks it. #14330: `attachments` goes as the
+/// request's `attachments`, at protocol 7. #14098: with `activity` the
 /// request asks for the daemon's step lines, each handed to `activity` as it
 /// arrives; without it the exchange is unchanged.
 /// Test: `ask_forwards_client_surface_as_metadata` (`tests/assistants_ask.rs`),
@@ -198,6 +201,7 @@ pub(crate) async fn ask_socket_with_surface(
     client_surface: Option<&str>,
     reply_feedback: Vec<(String, bool)>,
     kind: Option<AskKind>,
+    attachments: Vec<String>,
     identity: AskIdentity,
     limits: AskLimits,
     activity: Option<&ActivityTx>,
@@ -216,6 +220,7 @@ pub(crate) async fn ask_socket_with_surface(
             client_surface,
             reply_feedback,
             kind,
+            attachments,
             identity,
             max_reply,
             activity,
@@ -270,6 +275,7 @@ async fn exchange(
     client_surface: Option<&str>,
     reply_feedback: Vec<(String, bool)>,
     kind: Option<AskKind>,
+    attachments: Vec<String>,
     identity: AskIdentity,
     max_reply: usize,
     activity: Option<&ActivityTx>,
@@ -279,8 +285,10 @@ async fn exchange(
     // #12832 Dc4: version 4 with a files session.
     // #13525: a kind goes at protocol 2 or above; an older daemon refuses it.
     // #12975: the owner goes at protocol 5; an older daemon refuses it.
+    // #14330: files go at protocol 7; an older daemon refuses them.
     let sent = sent_protocol(files_session)
         .max(request_protocol(kind))
+        .max(attachments_protocol(&attachments))
         .max(identity.protocol_floor());
     let request = AskRequest {
         protocol: sent,
@@ -299,6 +307,8 @@ async fn exchange(
         owner_channel: identity.wire_owner_channel(),
         // #14098: asked only with a step sink; absent keeps the old bytes.
         progress: activity.map(|_| true),
+        // #14330: upload names; none keeps the old bytes.
+        attachments,
     };
     let mut line = serde_json::to_vec(&request).map_err(|e| AskFailure::BadReply(e.to_string()))?;
     line.push(b'\n');

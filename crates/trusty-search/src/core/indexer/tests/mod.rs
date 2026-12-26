@@ -107,6 +107,8 @@ mod corpus_fault;
 mod deferred_commit_8761;
 // #12064: the deferred-embed plan owes what the corpus holds.
 mod deferred_corpus_12064;
+// #14263: document chunks stay in scope after M005.
+mod doc_chunk_scope_14263;
 mod embed_pool_routing;
 // #9284: chunks cut at the embedder window are counted and warned on.
 mod embed_window_9284;

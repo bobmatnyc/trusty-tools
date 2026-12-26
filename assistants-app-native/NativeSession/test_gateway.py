@@ -188,7 +188,7 @@ class SessionRequests(unittest.TestCase):
                     sent = self.upstream.return_value.request.call_args
                     self.assertEqual(sent.args, (method, path))
                     self.assertEqual(sent.kwargs["body"], payload or None)
-                    self.assertEqual(sent.kwargs["headers"].get("Origin"), headers.get("Origin"))
+                    self.assertEqual(sent.kwargs["headers"].get("Origin"), "http://127.0.0.1:12345")
 
     def test_remote_grant_cannot_read_config_and_owner_writes_require_origin(self):
         path = "/api/console/assistants/settings/profile"
