@@ -468,7 +468,7 @@ fn retry_reason_covers_every_outcome() {
             "duplicate",
             true,
             false,
-            Approve,
+            Unknown,
             Some("skipped: duplicate"),
             true,
         ),
