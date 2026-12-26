@@ -51,7 +51,8 @@ pub use residency::{
     resolve_max_resident_indexes_for, warmboot_cap_for, ResidentCapSource, ResidentIndexCap,
 };
 pub use store::{
-    select_fresh_warmboot_entries, select_warmboot_entries, ColdIndexStore, RestoreInFlight,
+    select_fresh_warmboot_entries, select_warmboot_entries, ColdIndexStore, ColdReason,
+    RestoreInFlight,
 };
 
 // #6957: the residency-sweep ticker parks through the hook-taking inner form so

@@ -41,6 +41,13 @@ pub(super) fn embedder_entry(state: &SearchAppState) -> Option<Value> {
 }
 
 impl SearchMeta {
+    /// Whether every lane this index has enabled answered the query (#14256).
+    /// Test: `the_first_complete_reply_logs_its_time_from_the_first_query`.
+    pub(super) fn is_complete(&self) -> bool {
+        let vector_missing = self.vector_unavailable && !self.vector_disabled_by_config;
+        !self.bm25_lane_degraded && !vector_missing
+    }
+
     /// Render the `meta` object, `embedder` included when one is installed.
     pub(super) fn into_json(self, state: &SearchAppState) -> Value {
         let Self {

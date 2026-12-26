@@ -195,6 +195,16 @@ async fn non_member_parks_only_after_the_grace_period_with_no_query() {
         "absent and unqueried past grace parks"
     );
     assert!(resident(&state, "member"), "the member never parks");
+    // #14256: the refusal names the grace rule, not the cap.
+    let (_, body) = crate::service::server::status::index_status_report(&state, "idle")
+        .await
+        .expect_err("a parked index is refused");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(message.contains("TRUSTY_RESIDENCY_GRACE_SECS"), "{message}");
+    assert!(
+        !message.contains("TRUSTY_MAX_RESIDENT_INDEXES"),
+        "{message}"
+    );
     clear_env();
 }
 

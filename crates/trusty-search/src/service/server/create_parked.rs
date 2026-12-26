@@ -48,7 +48,11 @@ pub(super) fn parked_answer(
         // root, and may still fail; never claim the id exists.
         if state.cold_store.is_restore_in_flight(id) && !state.cold_store.is_failed(id) {
             let retry = crate::service::lazy_loader::cold_reload_timeout().as_secs();
-            let (status, body) = super::index_resolve::index_loading_response(id, retry);
+            let (status, body) = super::index_resolve::index_loading_response(
+                id,
+                retry,
+                super::index_resolve::RESTORE_RUNNING,
+            );
             return Some(Err((status, body.0)));
         }
         return None;

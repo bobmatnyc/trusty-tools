@@ -54,6 +54,7 @@ pub(crate) mod helpers;
 pub(crate) mod graph_refresh;
 mod idle_evict;
 // #9450: the idle persist, detached from the indexer lock.
+pub(crate) use idle_evict::lap_ms;
 pub use idle_evict::WriteCooldownPersist;
 mod ingest;
 // #9284: named in `embed_window_stats`, read by the status report.

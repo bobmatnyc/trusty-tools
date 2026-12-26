@@ -13,13 +13,15 @@
 //! Test: covered by `test_save_chunks_roundtrip`, `test_load_chunks_missing_file_returns_zero`,
 //! and `test_persist_coalesces_concurrent_calls` in `indexer::tests`.
 
+use std::time::Instant;
+
 use anyhow::{Context, Result};
 
 use crate::core::chunker::RawChunk;
 use crate::core::entity::RawEntity;
 use crate::core::symbol_graph::SymbolGraph;
 
-use super::{ChunkSnapshot, CodeIndexer};
+use super::{lap_ms, ChunkSnapshot, CodeIndexer};
 
 /// Restored corpus payload: the full chunk list paired with the per-file
 /// entity lists. Named so the `spawn_blocking` closure that produces it on the
@@ -266,7 +268,9 @@ impl CodeIndexer {
     /// warm boot and a post-eviction rehydrate agree on the same surviving
     /// BM25 subset for an over-cap corpus, instead of each depending on
     /// redb's (unrelated, cycle-dependent) B-tree iteration order.
-    /// Test: `tests::test_corpus_store_roundtrip`.
+    /// #14256: logs the time of each stage.
+    /// Test: `tests::test_corpus_store_roundtrip`,
+    /// `a_cold_load_logs_the_time_of_each_stage`.
     pub async fn load_chunks_from_redb(&self) -> Result<usize> {
         let Some(corpus) = self.corpus.clone() else {
             return Ok(0);
@@ -275,17 +279,22 @@ impl CodeIndexer {
         let scan_gate = self.corpus_scan_gate.write().await;
         // redb's transaction API is synchronous; do the (potentially large)
         // deserialize on a blocking worker so we don't pin a runtime thread.
-        let (chunks, entities) = tokio::task::spawn_blocking(move || -> Result<RestoredCorpus> {
-            let mut chunks = corpus.load_all_chunks()?;
-            // Issue #3684: see the doc comment above — stable id order makes
-            // the BM25 cap truncation deterministic across warm boot,
-            // ingest, and post-eviction rehydrate.
-            chunks.sort_by(|a, b| a.id.cmp(&b.id));
-            let entities = corpus.load_all_entities()?;
-            Ok((chunks, entities))
-        })
-        .await
-        .context("redb corpus load task panicked")??;
+        let ((chunks, entities), stage_ms) =
+            tokio::task::spawn_blocking(move || -> Result<(RestoredCorpus, [u64; 3])> {
+                let mut lap = Instant::now();
+                let mut chunks = corpus.load_all_chunks()?;
+                let scan_ms = lap_ms(&mut lap);
+                // Issue #3684: see the doc comment above — stable id order makes
+                // the BM25 cap truncation deterministic across warm boot,
+                // ingest, and post-eviction rehydrate.
+                chunks.sort_by(|a, b| a.id.cmp(&b.id));
+                let sort_ms = lap_ms(&mut lap);
+                let entities = corpus.load_all_entities()?;
+                let entities_ms = lap_ms(&mut lap);
+                Ok(((chunks, entities), [scan_ms, sort_ms, entities_ms]))
+            })
+            .await
+            .context("redb corpus load task panicked")??;
 
         let total = chunks.len();
         if total == 0 {
@@ -293,7 +302,9 @@ impl CodeIndexer {
         }
         // Phase 1: refill BM25 before publishing chunks so concurrent reads
         // can't observe a half-state (mirrors `load_chunks_from_disk`).
+        let mut lap = Instant::now();
         let dropped = self.refill_bm25(&chunks).await;
+        let bm25_ms = lap_ms(&mut lap);
         // #12809: one warning per load, not one per process.
         crate::core::bm25::warn_load_truncation(&self.index_id, "warm boot", total, dropped);
         // Phase 2: publish chunks.
@@ -311,12 +322,26 @@ impl CodeIndexer {
             }
         }
         drop(scan_gate);
+        let publish_ms = lap_ms(&mut lap);
         // Phase 4: bring the symbol graph back online. Issue #41 phase 2:
         // prefer the persisted graph (O(nodes + edges) load) over a full
         // `build_from_chunks` rebuild (O(N chunks)). A `None`/empty persisted
         // graph (fresh redb, never-saved) falls through to the rebuild path
         // so first-boot still produces a working KG.
         self.load_or_rebuild_symbol_graph().await;
+        let [scan_ms, sort_ms, entities_ms] = stage_ms;
+        // #14256: where a cold load spent its time.
+        tracing::info!(
+            index_id = %self.index_id,
+            scan_ms,
+            sort_ms,
+            entities_ms,
+            bm25_build_ms = bm25_ms,
+            publish_ms,
+            graph_ms = lap_ms(&mut lap),
+            chunks = total,
+            "corpus load stages"
+        );
         tracing::info!(
             "restored {} chunks for index '{}' from redb corpus",
             total,

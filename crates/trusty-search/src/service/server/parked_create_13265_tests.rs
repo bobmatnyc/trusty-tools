@@ -98,6 +98,12 @@ async fn create_while_a_restore_is_in_flight_answers_retryable_loading() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "#13265: {body}");
     assert_eq!(body["error"], "index_loading", "{body}");
     assert_eq!(body["retryable"], true, "{body}");
+    // #14256: no cold entry, so no park reason applies.
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("cannot answer yet: a load of it is already running. Retry after"),
+        "{message}"
+    );
     assert!(state.registry.get(&id).is_none(), "nothing registered");
     drop(guard);
 }

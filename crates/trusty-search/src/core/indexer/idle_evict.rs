@@ -196,6 +196,7 @@ use super::CodeIndexer;
 mod query_wait;
 pub(crate) use query_wait::query_rehydrate_waited_ms;
 mod rehydrate_task;
+pub(crate) use rehydrate_task::lap_ms;
 
 #[cfg(test)]
 mod bm25_off_lock_tests;

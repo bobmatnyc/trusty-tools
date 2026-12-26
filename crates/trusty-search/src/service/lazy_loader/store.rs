@@ -8,6 +8,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
 use dashmap::DashMap;
 
@@ -89,15 +90,21 @@ pub fn select_fresh_warmboot_entries(
         return select_warmboot_entries(entries, max_n);
     };
     let total = entries.len();
-    let cutoff = now_unix.saturating_sub(max_age.as_secs());
-    let (fresh, mut stale): (Vec<_>, Vec<_>) = entries.into_iter().partition(|e| {
-        let key = warmboot_sort_key(e);
-        key > 0 && key >= cutoff
-    });
+    let (fresh, mut stale): (Vec<_>, Vec<_>) = entries
+        .into_iter()
+        .partition(|e| used_within(e, max_age, now_unix));
     let (eager, mut cold) = select_warmboot_entries(fresh, max_n);
     cold.append(&mut stale);
     debug_assert_eq!(eager.len() + cold.len(), total, "age gate lost an entry");
     (eager, cold)
+}
+
+/// Whether `entry` was queried or indexed within `max_age` of `now_unix`; an
+/// entry with no use stamp never was (#8275).
+/// Test: `age_gate_treats_never_queried_as_stale`.
+fn used_within(entry: &PersistedIndex, max_age: std::time::Duration, now_unix: u64) -> bool {
+    let key = warmboot_sort_key(entry);
+    key > 0 && key >= now_unix.saturating_sub(max_age.as_secs())
 }
 
 #[cfg(test)]
@@ -114,18 +121,29 @@ mod age_gate_8275_tests;
 /// `registry.list()` and so never sees one, and only a query naming the id
 /// verbatim would ever load it. A client that discovers indexes by listing
 /// never names it, so it stayed invisible until a human restarted the daemon.
-/// What: [`Self::Deferred`] is policy — `TRUSTY_WARMBOOT_MAX_INDEXES` or the
-/// `TRUSTY_WARMBOOT_MAX_AGE_HOURS` age gate (#8275) chose not to load it, and
-/// loading it on first query is the correct, complete behaviour. [`Self::TimedOut`] is a failure the daemon absorbed, and is what
-/// the recovery pass drains. The reason is assigned by the store itself, never
-/// passed in by a caller, so an entry cannot be mislabelled at a call site.
-/// Test: `cold_store_timed_out_cohort_excludes_deferred_entries`.
+/// What: [`Self::TimedOut`] is a failure the daemon absorbed, and is what the
+/// recovery pass drains; [`Self::ProbeSkipped`] waits for its volume. Every
+/// other reason is policy: loading on first query is the correct, complete
+/// behaviour. #14256: the policy reasons name which rule parked the index, for
+/// the refusals. Each reason is recorded in the same insert as the entry, so no
+/// reader sees an entry under another rule's reason.
+/// Test: `cold_store_timed_out_cohort_excludes_deferred_entries`,
+/// `a_boot_parked_index_status_names_the_boot_rule_and_says_retry`,
+/// `a_cap_parked_index_status_names_the_resident_cap_and_says_retry`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColdReason {
-    /// Not in the top-N by recency at boot, or older than the warm-boot age
-    /// gate (#8275) — lazy BY DESIGN (#993). Never
-    /// proactively retried; a first query is what it is waiting for.
+    /// Parked on purpose, with no more specific rule recorded — lazy BY DESIGN
+    /// (#993). Never proactively retried; a first query is what it waits for.
     Deferred,
+    /// Not loaded at boot: older than the warm-boot age gate, or never used
+    /// (#8275).
+    BootStale,
+    /// Not loaded at boot: outside the top-N by recency (#993).
+    BootCap,
+    /// Parked by the residency sweep, beyond the resident cap (#2161).
+    ResidentCap,
+    /// Parked by the residency sweep, idle outside the active set (#10533).
+    ActiveSetGrace,
     /// Parked after its eager warm-boot restore timed out (#4087). The restore
     /// was slow, not wrong, and nothing else will come along to name this id —
     /// so it must be retried rather than left waiting for a query (#4250).
@@ -134,6 +152,40 @@ pub enum ColdReason {
     /// load re-probes the root first, so a still-stalled volume answers 503
     /// rather than hanging a request or failing the entry for good.
     ProbeSkipped,
+}
+
+impl ColdReason {
+    /// The rule that parked the index, as a clause for a refusal (#14256).
+    ///
+    /// Test: `a_boot_parked_index_status_names_the_boot_rule_and_says_retry`,
+    /// `a_cap_parked_index_status_names_the_resident_cap_and_says_retry`.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Self::Deferred => "it is loaded only when a search needs it",
+            Self::BootStale => {
+                "it was not loaded at daemon start because it has no recent use \
+                 (TRUSTY_WARMBOOT_MAX_AGE_HOURS)"
+            }
+            // #6821: the boot cap falls back to the resident cap when unset.
+            Self::BootCap => {
+                "it was not loaded at daemon start because more recently used indexes \
+                 filled the start-up cap (TRUSTY_WARMBOOT_MAX_INDEXES, or the resident \
+                 cap when that is unset)"
+            }
+            Self::ResidentCap => {
+                "it was unloaded because more recently used indexes fill the resident \
+                 cap (TRUSTY_MAX_RESIDENT_INDEXES)"
+            }
+            Self::ActiveSetGrace => {
+                "it was unloaded because it was idle and belongs to no active project \
+                 (TRUSTY_RESIDENCY_GRACE_SECS)"
+            }
+            Self::TimedOut => {
+                "its load at daemon start timed out (TRUSTY_WARMBOOT_INDEX_TIMEOUT_SECS)"
+            }
+            Self::ProbeSkipped => "its volume did not answer at daemon start",
+        }
+    }
 }
 
 /// A cold entry paired with an opaque identity token (issue #3995 round 5).
@@ -211,6 +263,9 @@ pub struct ColdIndexStore {
     /// #12810: ids whose restore is running, possibly detached after its
     /// deadline. Held by a [`RestoreInFlight`] guard until the restore ends.
     restores_in_flight: Arc<DashMap<IndexId, ()>>,
+    /// #14256: when the first query since the park arrived, per id, until a
+    /// complete reply is logged.
+    first_queries: Arc<DashMap<IndexId, Instant>>,
 }
 
 /// Marks one id's restore as running; dropping it clears the mark (#12810).
@@ -260,14 +315,53 @@ impl ColdIndexStore {
         self.register_with_reason(entries, ColdReason::Deferred)
     }
 
+    /// Register the boot's cold slice, each entry under the rule that parked
+    /// it (#14256).
+    ///
+    /// What: [`ColdReason::BootStale`] for an entry outside `max_age`, else
+    /// [`ColdReason::BootCap`]; `max_age` and `now_unix` are the values
+    /// [`select_fresh_warmboot_entries`] split on.
+    /// Test: `a_boot_parked_index_status_names_the_boot_rule_and_says_retry`.
+    pub fn register_boot_cold_entries(
+        &self,
+        entries: Vec<PersistedIndex>,
+        max_age: Option<std::time::Duration>,
+        now_unix: u64,
+    ) {
+        let (capped, stale) = entries
+            .into_iter()
+            .partition(|e| max_age.is_none_or(|age| used_within(e, age, now_unix)));
+        self.register_with_reason(capped, ColdReason::BootCap);
+        self.register_with_reason(stale, ColdReason::BootStale);
+    }
+
+    /// Why `id` is parked; `None` when it is not (#14256).
+    pub fn park_reason(&self, id: &IndexId) -> Option<ColdReason> {
+        self.entries.get(id).map(|kv| kv.value().reason)
+    }
+
+    /// Record `started` as the first query on parked `id` (#14256).
+    ///
+    /// What: no-op when `id` is not parked, or an earlier query is recorded.
+    /// Test: `the_first_complete_reply_logs_its_time_from_the_first_query`.
+    pub fn note_first_query(&self, id: &IndexId, started: Instant) {
+        if self.contains(id) {
+            self.first_queries.entry(id.clone()).or_insert(started);
+        }
+    }
+
+    /// Take `id`'s first-query time, so it is reported once per park (#14256).
+    pub fn take_first_query(&self, id: &IndexId) -> Option<Instant> {
+        self.first_queries.remove(id).map(|(_, started)| started)
+    }
+
     /// Insert entries under an explicit reason (#4250).
     ///
-    /// Why: private so `ColdReason` stays store-assigned. `register_cold_entries`
-    /// and `park_if_parkable` are the only two entry points, and each hard-codes
-    /// its own reason.
+    /// Why: module-private so each public entry point hard-codes its own reason;
+    /// #14256: `cold_park_index_inner` passes the rule its caller parks under.
     /// What: as `register_cold_entries`, stamping `reason` on each insertion.
     /// Test: `cold_store_timed_out_cohort_excludes_deferred_entries`.
-    fn register_with_reason(
+    pub(super) fn register_with_reason(
         &self,
         entries: Vec<PersistedIndex>,
         reason: ColdReason,
@@ -277,6 +371,8 @@ impl ColdIndexStore {
             .map(|entry| {
                 let id = IndexId::new(entry.id.clone());
                 let token = Arc::new(());
+                // #14256: a new park starts a new first-query clock.
+                self.first_queries.remove(&id);
                 self.entries.insert(
                     id,
                     ColdEntry {
@@ -766,6 +862,7 @@ impl ColdIndexStore {
         self.entries.remove(id);
         self.failed_entries.remove(id);
         self.loading_gates.remove(id);
+        self.first_queries.remove(id);
     }
 
     /// Claim the in-flight mark for `id`'s restore (#12810).

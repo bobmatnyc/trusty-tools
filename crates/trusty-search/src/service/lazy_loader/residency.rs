@@ -39,7 +39,7 @@ use crate::core::memory_policy::{detect_total_ram_mb, MemoryTier};
 use crate::core::registry::{IndexId, IndexRegistry};
 use crate::service::persistence::PersistedIndex;
 
-use super::store::{select_warmboot_entries, ColdIndexStore};
+use super::store::{select_warmboot_entries, ColdIndexStore, ColdReason};
 
 /// The one env value that turns the resident-index cap off entirely (#6821).
 const RESIDENT_CAP_OFF: &str = "off";
@@ -506,7 +506,16 @@ pub async fn cold_park_index(
     entry: PersistedIndex,
     reindex_in_flight: impl FnOnce() -> bool,
 ) -> bool {
-    cold_park_index_inner(id, registry, cold_store, entry, reindex_in_flight, || {}).await
+    cold_park_index_inner(
+        id,
+        registry,
+        cold_store,
+        entry,
+        ColdReason::Deferred,
+        reindex_in_flight,
+        || {},
+    )
+    .await
 }
 
 /// Test seam for [`cold_park_index`] (issue #3995 round 4 HIGH): `hook` runs
@@ -612,6 +621,8 @@ pub(crate) async fn cold_park_index_inner(
     registry: &IndexRegistry,
     cold_store: &ColdIndexStore,
     entry: PersistedIndex,
+    // #14256: recorded with the entry, so a read during the close sees it.
+    reason: ColdReason,
     reindex_in_flight: impl FnOnce() -> bool,
     hook: impl FnOnce(),
 ) -> bool {
@@ -642,7 +653,7 @@ pub(crate) async fn cold_park_index_inner(
     //    entry — never a different one a concurrent write installs under the
     //    same id afterward (see `ColdIndexStore::mark_loaded_if`).
     let own_token = cold_store
-        .register_cold_entries(vec![entry])
+        .register_with_reason(vec![entry], reason)
         .into_iter()
         .next();
     hook();
@@ -1204,6 +1215,7 @@ mod tests {
             &registry,
             &cold,
             mk_entry("race-swap", Some(1)),
+            ColdReason::Deferred,
             || false,
             move || {
                 // Mirrors `relocate_index_report` / `create_index_report` /
@@ -1294,6 +1306,7 @@ mod tests {
             &registry,
             &cold,
             mk_entry("handler-before-park", Some(1)),
+            ColdReason::Deferred,
             || false,
             move || {
                 hook_cold.mark_loaded(&hook_id);
@@ -1368,6 +1381,7 @@ mod tests {
             &registry,
             &cold,
             mk_entry("handler-before-park-guarded", Some(1)),
+            ColdReason::Deferred,
             || false,
             move || {
                 // Same deferred-reap timing as the naive-reap reproduction

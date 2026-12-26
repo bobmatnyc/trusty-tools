@@ -243,6 +243,9 @@ mod tests_12810;
 // #13387: a cold load past the query deadline answers `index_loading`.
 #[cfg(test)]
 mod tests_13387;
+// #14256: a cold load logs its stages and the first query's time to complete.
+#[cfg(test)]
+mod tests_14256;
 // #13392: a query queued on the loading gate answers `index_loading`.
 #[cfg(test)]
 mod tests_13392;

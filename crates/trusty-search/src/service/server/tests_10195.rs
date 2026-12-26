@@ -21,7 +21,7 @@ use crate::service::query_timeout::{with_query_deadline, QueryTimeoutConfig};
 
 /// Collects every log line at `level` and above written on this thread.
 #[derive(Clone, Default)]
-struct Capture(Arc<std::sync::Mutex<Vec<u8>>>);
+pub(super) struct Capture(Arc<std::sync::Mutex<Vec<u8>>>);
 
 impl std::io::Write for Capture {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
@@ -34,12 +34,12 @@ impl std::io::Write for Capture {
 }
 
 impl Capture {
-    fn text(&self) -> String {
+    pub(super) fn text(&self) -> String {
         String::from_utf8_lossy(&self.0.lock().expect("capture lock")).into_owned()
     }
 
     /// The first captured line containing `needle`, or a panic naming the log.
-    fn line(&self, needle: &str) -> String {
+    pub(super) fn line(&self, needle: &str) -> String {
         let log = self.text();
         log.lines()
             .find(|l| l.contains(needle))
@@ -49,7 +49,8 @@ impl Capture {
 }
 
 /// The daemon's default filter is `info`, so the tests capture at `info`.
-fn capture(level: tracing::Level) -> (Capture, tracing::subscriber::DefaultGuard) {
+// #14256: shared with `tests_14256`.
+pub(super) fn capture(level: tracing::Level) -> (Capture, tracing::subscriber::DefaultGuard) {
     let cap = Capture::default();
     let writer = cap.clone();
     let subscriber = tracing_subscriber::fmt()
