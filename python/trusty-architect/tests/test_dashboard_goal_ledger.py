@@ -68,7 +68,7 @@ def test_the_page_maps_the_goals_by_the_rules(case):
     want = case["want"]
     assert (got["state"], [[g[k] for k in il_check.SHOWN] for g in got["goals"]]) == (want["state"], want["shown"])
     assert {g["id"]: g["record"] for g in got["goals"] if g["record"]} == want["record"]
-    assert {g["id"]: g["clash"] for g in got["goals"] if g["clash"]} == want["clash"]
+    assert {g["id"]: g.get("part") for g in got["goals"] if g.get("part")} == want["part"]
     assert {a["id"]: a["by"] for a in got["apart"]} == want["apart"]
     assert [a["id"] for a in got["apart"] if a.get("parked")] == want["parked"]
 
@@ -88,12 +88,16 @@ def test_a_shown_goal_has_the_ledger_s_values_and_the_record_s_sessions_brief_an
 
 
 @needs_node
-def test_a_clash_shows_both_goals_marked_and_with_no_field_of_the_record():
-    got = page("""const rows = goalRows(allGoalsEff(), "directed");
-        console.log(JSON.stringify([allGoalsEff().map((g) => [g.id, g.clash, g.sessions || null, g.brief || null, g.kind || null]), rows.map((r) => r.textContent)]));
-        function bindOpen() {} function idTitle(id, t) { return el("span", "", id + " " + t); } function addKV(kv, k, v) { kv.append(k + ": " + txt(v)); }""", *case("d_"))
-    assert got[0] == [["ab-G05", "G05", None, None, None], ["ab-G06", "G05", None, None, None]]
-    assert all("clash: another goal also points to G05" in t for t in got[1])
+def test_the_other_goals_on_a_record_link_to_the_main_goal_and_have_no_controls():
+    got = page(ROW + fn_src(SRC, "renderGoal") + """
+        const went = [], gotoRef = (id) => went.push(id);
+        const rows = goalRows(allGoalsEff(), "standing"), link = rows[1].find((n) => n.tagName === "button");
+        link.forEach((b) => b.listeners.click({ preventDefault() {} }));
+        console.log(JSON.stringify([allGoalsEff().map((g) => [g.id, g.part, g.sessions || null, g.brief || null, g.kind || null]),
+          link.map((b) => b.textContent), went, rows.map((r) => r.textContent.includes("clash")), rows.map((r) => r.find((n) => n.tagName === "b").length)]));""", *case("d_of"))
+    assert got[0] == [["G05", None, ["tm-one"], "alpha/docs/notes/x.md", "standing"], ["ab-G06", "G05", None, None, None]]
+    assert got[1:4] == [["part of G05"], ["G05"], [False, False]]
+    assert got[4][0] > 0 and got[4][1] == 0   # the main goal keeps its controls
 
 
 @needs_node
@@ -136,7 +140,7 @@ def test_a_park_only_the_record_has_moves_no_goal_until_the_ledger_has_it():
 def test_a_goal_without_a_record_gets_no_controls_and_is_not_offered_to_them():
     got = page("console.log(JSON.stringify([allGoalsEff().map((g) => [g.id, g.bare]), goalsOf('standing').concat(goalsOf('directed')).map((g) => g.id)]));", *case("i_a_goal"))
     assert got == [[["G05", False], ["ab-G07", True]], ["G05"]]
-    assert "button" not in fn_src(SRC, "renderBareGoal")
+    assert fn_src(SRC, "renderBareGoal").count('el("button"') == 1   # the "part of" link, and no control
 
 
 @needs_node

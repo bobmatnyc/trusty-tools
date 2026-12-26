@@ -405,7 +405,7 @@ footer#key .key-text { flex: 1 1 16rem; min-width: 0; }
 .act-tools .act-btn { flex: 0 0 auto; width: auto; min-height: 32px; padding: 4px 12px; font-size: var(--fs-sm); }
 .act-btn { box-sizing: border-box; white-space: nowrap; flex: 0 0 9rem; width: 9rem; min-height: 36px; padding: 6px 12px; font-size: var(--fs-sm); text-align: center; }
 .goal-row.gparked .title, .goal.gparked .title { color: var(--ink-2); }
-.chip.clash, .note.bad { color: var(--st-stop-ink); }
+.note.bad { color: var(--st-stop-ink); }
 .il-check { margin: 0 0 8px; }
 .il-check ul { margin: 4px 0 0; padding-left: 1.25rem; }
 .goal-row.gparked, .goal.gparked { opacity: 0.8; }
@@ -5115,8 +5115,8 @@ html.lib-strip.rd-open body { padding-right: 0; }
   /* BEGIN goalLedger */
   /* #14005: the Architect's Intent Ledger decides the Goals section; a dashboard record (collection goals) only adds the rest: sessions, brief, kind.
      goalView: `view` is the GET /api/il reply (null: none could be read), `records` the goal docs. state: ok; none (no Architect ledger);
-     unreadable. A goal's record is the one its `maps` names, else the one with its id without the ledger's code; two goals on one record
-     are a clash and get no record. apart: the records no goal points to; `by` names the goals of other sessions whose `maps` does.
+     unreadable. A goal's record is the one its `maps` names, else the one with its id without the ledger's code. Of several goals on one
+     record, the main one (the one with the record's number, else the first) gets it and the others are `part` of it. apart: the records no goal points to; `by` names the goals of other sessions whose `maps` does.
      il_check.shown_goals() is the same rule for the daily check; tests/fixtures/dashboard/goal_ledger_cases.json holds the cases of both. */
   function goalRecordId(g) { return String(g.maps || "").trim() || String(g.id).split("-").pop(); }
   /* #14005: a record no ledger goal points to still says whether it is parked. */
@@ -5130,20 +5130,21 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (all && (!row || row.absent)) return { state: "none", error: "", goals: [], apart: [] };
     if (!row || row.error) return { state: "unreadable", error: row ? row.error : "", goals: [], apart: [] };
     const removed = (r) => r.lifecycle === "removed" || String(r.status || "").toLowerCase() === "removed";
-    const ids = new Set(records.filter((r) => !removed(r)).map((r) => r.id)), hits = new Map();   /* #14005: a removed record is never paired */
-    row.goals.forEach((g) => { const t = goalRecordId(g); if (ids.has(t)) hits.set(t, (hits.get(t) || 0) + 1); });
+    const ids = new Set(records.filter((r) => !removed(r)).map((r) => r.id)), main = new Map();   /* #14005: a removed record is never paired */
+    const own = (g, t) => String(g.id).split("-").pop() === t;
+    row.goals.forEach((g) => { const t = goalRecordId(g); if (ids.has(t) && (!main.has(t) || (own(g, t) && !own(main.get(t), t)))) main.set(t, g); });
     const goals = row.goals.map((g) => {
-      const t = goalRecordId(g), n = hits.get(t) || 0;
-      return { id: g.id, rank: g.rank, title: g.title, finish: g.finish, status: g.status, record: n === 1 ? t : null, clash: n > 1 ? t : null };
+      const t = goalRecordId(g), m = main.get(t);
+      return { id: g.id, rank: g.rank, title: g.title, finish: g.finish, status: g.status, record: m === g ? t : null, part: m && m !== g ? t : null };
     });
     const by = new Map();
     all.forEach((s) => { if (!s.architect) (s.goals || []).forEach((g) => { const m = String(g.maps || "").trim(); if (m) by.set(m, (by.get(m) || []).concat(g.id)); }); });
-    return { state: "ok", error: "", goals: goals, apart: records.filter((r) => !hits.has(r.id) && !removed(r)).map((r) => ({ id: r.id, by: by.get(r.id) || [], parked: recordParked(r) })) };
+    return { state: "ok", error: "", goals: goals, apart: records.filter((r) => !main.has(r.id) && !removed(r)).map((r) => ({ id: r.id, by: by.get(r.id) || [], parked: recordParked(r) })) };
   }
   /* The goal the page shows: the record's fields under the ledger's. Its id stays the record's, which the controls write to; `ledger` is the
      ledger's id. A goal without a record is `bare`: shown by its ledger id, without controls. */
   function shownGoal(g, rec) {
-    return Object.assign({}, rec, { id: rec ? rec.id : g.id, ledger: g.id, bare: !rec, clash: g.clash, rank: g.rank, title: g.title, finish_line: g.finish,
+    return Object.assign({}, rec, { id: rec ? rec.id : g.id, ledger: g.id, bare: !rec, part: g.part, rank: g.rank, title: g.title, finish_line: g.finish,
       status: g.status, status_line: null, lifecycle: g.status === "done" || g.status === "parked" ? g.status : "active" });
   }
   /* END goalLedger */
@@ -5289,11 +5290,15 @@ html.lib-strip.rd-open body { padding-right: 0; }
     sum.appendChild(idTitle(g.id, txt(g.title)));
     if (goalIsDone(g)) sum.appendChild(el("span", "chip", "complete"));
     if (setAside(g)) { d.className += " gparked"; sum.appendChild(el("span", "chip park-chip", "parked")); }
-    if (g.clash) sum.appendChild(el("span", "chip clash", "clash: another goal also points to " + g.clash));
+    if (g.part) {
+      const b = el("button", "jump", "part of " + g.part); b.type = "button"; b.setAttribute("aria-label", "Show goal " + g.part + ", the main goal");
+      b.addEventListener("click", (ev) => { ev.preventDefault(); gotoRef(g.part); });
+      sum.appendChild(b);
+    }
     if (g.rank != null) sum.appendChild(el("span", "chip rank", "rank " + g.rank));
     addKV(kv, "Status", g.status);
     addKV(kv, "Finish line", g.finish_line);
-    addKV(kv, "Dashboard record", g.clash ? "none shown: two goals of the ledger point to " + g.clash : "none");
+    addKV(kv, "Dashboard record", g.part ? "none of its own: part of " + g.part : "none");
     body.appendChild(kv);
     d.append(sum, body);
     return d;
