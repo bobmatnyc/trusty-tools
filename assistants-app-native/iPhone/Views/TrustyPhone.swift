@@ -410,7 +410,6 @@ struct PhoneMessage: View {
     var threadKey: ThreadKey? = nil
     let message: Message
     let streaming: Bool
-    @State private var rendered: AttributedString?
     let canBranch: Bool
     let branch: () -> Void
     var body: some View {
@@ -429,17 +428,10 @@ struct PhoneMessage: View {
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 if message.replyTurnID != nil, !streaming { ReplyWork(message: message) }
-                Group {
-                    if !streaming, let rendered { Text(rendered) }
-                    else { Text(verbatim: message.text) }
+                ReplyBody(message: message, streaming: streaming, store: store, key: threadKey) {
+                    PhoneReplyText(text: $0, streaming: streaming)
                 }
                 .font(.body).lineSpacing(4).textSelection(.enabled)
-                .task(id: streaming ? nil : message.text) {
-                    guard !streaming else { rendered = nil; return }
-                    let source = message.text
-                    let formatted = await Self.format(source)
-                    if !Task.isCancelled { rendered = formatted }
-                }
                 if let store, let key = threadKey, let turn = message.replyTurnID, !streaming {
                     HStack(spacing: 0) {
                         Button("Copy reply", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
@@ -460,6 +452,24 @@ struct PhoneMessage: View {
                     Button("Copy reply", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
                 }
             }
+        }
+    }
+}
+
+private struct PhoneReplyText: View {
+    let text: String
+    let streaming: Bool
+    @State private var rendered: AttributedString?
+    var body: some View {
+        Group {
+            if !streaming, let rendered { Text(rendered) }
+            else { Text(verbatim: text) }
+        }
+        .task(id: streaming ? nil : text) {
+            guard !streaming else { rendered = nil; return }
+            let source = text
+            let formatted = await Self.format(source)
+            if !Task.isCancelled { rendered = formatted }
         }
     }
     private nonisolated static func format(_ text: String) async -> AttributedString? {

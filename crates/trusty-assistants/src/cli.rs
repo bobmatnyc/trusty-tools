@@ -76,7 +76,7 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " okg ingest <instance> --root <dir> --source-id <id> [--ext …] [--exclude …]\n                        Ingest a document root into an assistant's OKG, no model turn\n  ",
     env!("TA_BIN_NAME"),
-    " okg types|list|suggest|search|neighbours <instance> … [--json]\n                        Read an assistant's OKG; writes nothing (`okg --help`)\n  ",
+    " okg types|list|suggest|search|neighbours|show <instance> … [--json]\n                        Read an assistant's OKG; writes nothing (`okg --help`)\n  ",
     env!("TA_BIN_NAME"),
     " plan add|edit|list|pause|resume|delete|tick|run …\n                        Schedule an instruction for an assistant (`plan --help`)\n  ",
     env!("TA_BIN_NAME"),

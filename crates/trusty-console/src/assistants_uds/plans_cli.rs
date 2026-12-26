@@ -16,6 +16,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use serde::{Deserialize, Deserializer};
+use tokio::io::{AsyncRead, AsyncReadExt as _};
 
 use super::{ASSISTANTS_DIR_ENV, InstanceId, TA_BIN_NAME};
 
@@ -284,11 +285,9 @@ pub fn add_args(id: &InstanceId, body: &CreateBody) -> Result<Vec<OsString>, Str
 
 /// Run `ta` with `args` and return its stdout as one JSON object.
 ///
-/// What: no shell; stdin is null; `TA_ASSISTANTS_DIR` is set to `root` so
-/// `ta` reads the instances this console lists. The child is killed when
-/// [`TA_TIMEOUT`] passes. Exit 0 parses stdout; exit [`EXIT_REFUSED`] is
-/// [`TaFailure::Refused`] with [`cli_message`]; any other end is
-/// [`TaFailure::Failed`].
+/// What: one [`ta_output`] run under [`TA_TIMEOUT`]. Exit 0 parses stdout;
+/// exit [`EXIT_REFUSED`] is [`TaFailure::Refused`] with [`cli_message`]; any
+/// other end is [`TaFailure::Failed`].
 ///
 /// # Errors
 ///
@@ -299,8 +298,58 @@ pub async fn run_ta(
     root: &Path,
     args: &[OsString],
 ) -> Result<serde_json::Value, TaFailure> {
+    let output = ta_output(ta, root, args, TA_TIMEOUT, u64::MAX).await?;
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    match output.code {
+        Some(0) => json_object(&output.stdout),
+        Some(EXIT_REFUSED) => Err(TaFailure::Refused(cli_message(&stderr, root))),
+        code => Err(TaFailure::Failed { code, stderr }),
+    }
+}
+
+/// `stdout` as one JSON object.
+///
+/// # Errors
+///
+/// [`TaFailure::BadOutput`] when it is anything else.
+pub(super) fn json_object(stdout: &[u8]) -> Result<serde_json::Value, TaFailure> {
+    match serde_json::from_slice::<serde_json::Value>(stdout) {
+        Ok(value) if value.is_object() => Ok(value),
+        Ok(_) => Err(TaFailure::BadOutput("stdout is not a JSON object".into())),
+        Err(e) => Err(TaFailure::BadOutput(e.to_string())),
+    }
+}
+
+/// What one finished `ta` run left: its exit code (`None` for a signal) and
+/// both streams.
+pub(super) struct TaOutput {
+    pub(super) code: Option<i32>,
+    pub(super) stdout: Vec<u8>,
+    pub(super) stderr: Vec<u8>,
+}
+
+/// Run `ta` with `args` to its end, whatever its exit code.
+///
+/// What: no shell; stdin is null; `TA_ASSISTANTS_DIR` is set to `root` so
+/// `ta` reads the instances this console lists. The child is killed when
+/// `limit` passes, when either stream holds more than `max_bytes`, and when
+/// the caller drops this future (#14392).
+///
+/// # Errors
+///
+/// A [`TaFailure`] when `ta` is missing, does not start, runs past `limit`,
+/// or prints more than `max_bytes`.
+/// Test: `tests/assistants_plans.rs`, `a_reply_over_the_limit_is_502` and
+/// `a_slow_read_is_504` (`tests/assistants_okg.rs`).
+pub(super) async fn ta_output(
+    ta: Option<&Path>,
+    root: &Path,
+    args: &[OsString],
+    limit: Duration,
+    max_bytes: u64,
+) -> Result<TaOutput, TaFailure> {
     let ta = ta.ok_or(TaFailure::Missing)?;
-    let child = tokio::process::Command::new(ta)
+    let mut child = tokio::process::Command::new(ta)
         .args(args)
         .env(ASSISTANTS_DIR_ENV, root)
         .stdin(Stdio::null())
@@ -312,21 +361,42 @@ pub async fn run_ta(
             std::io::ErrorKind::NotFound => TaFailure::Missing,
             _ => TaFailure::Spawn(e),
         })?;
-    let output = tokio::time::timeout(TA_TIMEOUT, child.wait_with_output())
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let finish = async {
+        let (stdout, stderr) = tokio::try_join!(
+            read_capped(stdout, max_bytes),
+            read_capped(stderr, max_bytes)
+        )?;
+        let status = child.wait().await.map_err(TaFailure::Spawn)?;
+        Ok::<_, TaFailure>(TaOutput {
+            code: status.code(),
+            stdout,
+            stderr,
+        })
+    };
+    tokio::time::timeout(limit, finish)
         .await
         .map_err(|_| TaFailure::Timeout)?
-        .map_err(TaFailure::Spawn)?;
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    match output.status.code() {
-        Some(0) => {}
-        Some(EXIT_REFUSED) => return Err(TaFailure::Refused(cli_message(&stderr, root))),
-        code => return Err(TaFailure::Failed { code, stderr }),
+}
+
+/// All of `stream`, or [`TaFailure::BadOutput`] as soon as it holds more than
+/// `max_bytes`.
+async fn read_capped(
+    stream: Option<impl AsyncRead + Unpin>,
+    max_bytes: u64,
+) -> Result<Vec<u8>, TaFailure> {
+    let mut bytes = Vec::new();
+    if let Some(stream) = stream {
+        let mut capped = stream.take(max_bytes.saturating_add(1));
+        capped
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(TaFailure::Spawn)?;
     }
-    match serde_json::from_slice::<serde_json::Value>(&output.stdout) {
-        Ok(value) if value.is_object() => Ok(value),
-        Ok(_) => Err(TaFailure::BadOutput("stdout is not a JSON object".into())),
-        Err(e) => Err(TaFailure::BadOutput(e.to_string())),
+    if bytes.len() as u64 > max_bytes {
+        return Err(TaFailure::BadOutput("the output is over the limit".into()));
     }
+    Ok(bytes)
 }
 
 /// The refusal message in `stderr`: the text after the last `Error: `,

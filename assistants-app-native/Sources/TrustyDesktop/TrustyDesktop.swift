@@ -322,7 +322,7 @@ private struct Transcript: View {
 
 
     private func speakProgress(_ message: Message, final: Bool) {
-        speech.progress(message.id, text: message.text, final: final) { text, receive in
+        speech.progress(message.id, text: ReplyPart.spoken(message.text, final: final), final: final) { text, receive in
             try await store.api.speak(text, receive: receive)
         }
     }
@@ -339,7 +339,10 @@ private struct Transcript: View {
                             if message.fromUser {
                                 Text(verbatim: message.text)
                             } else {
-                                DesktopReplyText(text: message.text, streaming: store.isStreaming(message, in: key))
+                                let streaming = store.isStreaming(message, in: key)
+                                ReplyBody(message: message, streaming: streaming, store: store, key: key) {
+                                    DesktopReplyText(text: $0, streaming: streaming)
+                                }
                             }
                         }
                         .textSelection(.enabled).font(Font(DesktopText.native(size: pointSize)))
@@ -357,7 +360,7 @@ private struct Transcript: View {
                                 } label: { Label("Copy reply", systemImage: "doc.on.doc") }
                                 .help("Copy reply")
                                 Button {
-                                    speech.toggle(message.id, text: message.text) { text, receive in
+                                    speech.toggle(message.id, text: ReplyPart.spoken(message.text, final: true)) { text, receive in
                                         try await store.api.speak(text, receive: receive)
                                     }
                                 } label: {

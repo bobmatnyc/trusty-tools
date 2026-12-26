@@ -23,7 +23,7 @@ use crate::server::{build_router, build_router_with_self_origins};
 use crate::tailnet_peer::{AdmittedBy, OwnMagicDns, guard_loopback};
 
 /// Every configuration read: method, route path, body.
-const CONFIG_READS: [(&str, &str, &str); 7] = [
+const CONFIG_READS: [(&str, &str, &str); 13] = [
     ("GET", "/api/console/assistants/{id}/project", ""),
     ("GET", "/api/console/assistants/{id}/search-indexes", ""),
     ("GET", "/api/console/assistants/{id}/skills", ""),
@@ -34,6 +34,33 @@ const CONFIG_READS: [(&str, &str, &str); 7] = [
         "POST",
         "/api/console/assistants/settings/projects",
         r#"{"id":"prj_1"}"#,
+    ),
+    // #14392
+    ("POST", "/api/console/assistants/{id}/okg/types", "{}"),
+    (
+        "POST",
+        "/api/console/assistants/{id}/okg/list",
+        r#"{"type":"person"}"#,
+    ),
+    (
+        "POST",
+        "/api/console/assistants/{id}/okg/suggest",
+        r#"{"query":"ca"}"#,
+    ),
+    (
+        "POST",
+        "/api/console/assistants/{id}/okg/search",
+        r#"{"query":"harbour"}"#,
+    ),
+    (
+        "POST",
+        "/api/console/assistants/{id}/okg/neighbours",
+        r#"{"id":"people/one"}"#,
+    ),
+    (
+        "POST",
+        "/api/console/assistants/{id}/okg/show",
+        r#"{"id":"people/one"}"#,
     ),
 ];
 
@@ -63,8 +90,12 @@ const PAGE: (&str, &str) = ("x-ta-console-read", "1");
 /// A case whose fake `ta` answers every read with an object.
 fn case() -> Case {
     let case = Case::new();
-    let answer = json!({"projects": [], "marker": "fixture"});
-    std::fs::write(case.root.join(".fake-ta/one.json"), answer.to_string()).expect("write");
+    // #14392: the okg routes check the version and the instance of an answer.
+    let answer = json!({"projects": [], "marker": "fixture", "version": 1, "instance": "izzie"});
+    // The fake `ta` prints `list.json` for `okg list` and `one.json` otherwise.
+    for file in ["one.json", "list.json"] {
+        std::fs::write(case.root.join(".fake-ta").join(file), answer.to_string()).expect("write");
+    }
     case
 }
 

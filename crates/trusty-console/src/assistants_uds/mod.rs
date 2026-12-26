@@ -39,6 +39,8 @@ pub(crate) mod check_runs;
 pub mod config_routes;
 // #12453: `GET /api/console/assistants/{id}/handoffs`.
 pub mod handoffs;
+// #14392: the read routes over one assistant's knowledge tree, run through `ta okg`.
+pub mod okg_routes;
 // #13070: the owner login and owner token file, from config.yaml.
 pub mod owner_config;
 // #12453: which asks the console forwards as the owner's.
@@ -66,6 +68,9 @@ mod ask_tests;
 mod config_access_tests;
 #[cfg(all(test, unix))]
 mod gate_tests;
+// #14392: what the okg read routes leave in the log.
+#[cfg(all(test, unix))]
+mod okg_log_tests;
 #[cfg(all(test, unix))]
 mod owner_origin_tests;
 #[cfg(all(test, unix))]

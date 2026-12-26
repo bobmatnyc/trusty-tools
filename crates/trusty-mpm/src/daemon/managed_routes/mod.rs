@@ -64,6 +64,8 @@ pub mod inproject_hygiene;
 pub(crate) mod inproject_hygiene_sweep;
 mod inproject_start_point;
 mod launch_on_main;
+// #13833: the launch probe looks for the runtime the record names.
+mod launch_probe;
 /// Post-send "did the relaunch actually take?" status check (#6766).
 mod launch_verify;
 mod lifecycle;
