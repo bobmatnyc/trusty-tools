@@ -1267,8 +1267,9 @@ impl CodeIndexer {
         // failed bump is retried at the next attach, across a restart.
         crate::service::index_identity::reconcile_on_attach(&self.index_id, &corpus);
         self.corpus = Some(corpus);
-        self.attach_lexical(); // #14194
-                               // #7920: from here on, `corpus == None` means detached, not legacy.
+        // #14194: the word index follows this store from now on.
+        self.attach_lexical();
+        // #7920: from here on, `corpus == None` means detached, not legacy.
         self.corpus_ever_wired = true;
         self.clear_corpus_open_failure();
     }
