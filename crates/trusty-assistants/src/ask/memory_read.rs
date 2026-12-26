@@ -297,26 +297,55 @@ impl MemoryReadTool {
     ///
     /// Why: #14051 — trusty-memory leaves that room out of recall only, and an
     /// own palace may be the prompt-capture palace.
-    /// What: lists the room's drawers in the same palace first
-    /// ([`prompts::lookup_args`]), then the asked list [`prompts::widened`] by
-    /// their count, without them ([`prompts::drop_prompts`]). A failed call is
-    /// returned as it stands, for [`Self::execute`]'s error handling; a reply
-    /// that is cut or cannot be read is an `Err`, never a list with prompts in
-    /// it or an empty one.
+    /// What: asks the daemon to leave the room out ([`prompts::probe_args`],
+    /// #14324). When it did, the asked list is sent with the exclusion, which
+    /// holds in every wing. When it did not, or that list failed, is unreadable
+    /// or has no echo: lists the room's drawers in the same palace
+    /// ([`prompts::lookup_args`], the default wing's room), then the asked list
+    /// [`prompts::widened`] by their count, without them
+    /// ([`prompts::drop_prompts`]). A failed call there is returned as it
+    /// stands, for [`Self::execute`]'s error handling; a reply that is cut or
+    /// cannot be read is an `Err`, never a list with prompts in it or an empty
+    /// one. The second read uses the same connection: an oversized reply line
+    /// is discarded and the client stays usable.
     /// Test: `super::tests::prompts_room_tests::a_wrapped_list_never_returns_a_prompts_drawer`,
     /// `super::tests::prompts_room_tests::a_wrapped_list_with_an_unreadable_lookup_lists_nothing`,
-    /// `super::tests::prompts_room_tests::a_wrapped_list_on_a_cut_lookup_lists_nothing`.
+    /// `super::tests::prompts_room_tests::a_wrapped_list_on_a_cut_lookup_lists_nothing`,
+    /// `super::tests::exclude_room_tests::a_wrapped_list_never_reads_an_oversized_prompts_room`,
+    /// `super::tests::exclude_room_tests::an_oversized_reply_falls_back_on_the_same_connection`.
     async fn list_outside_prompts(&self, args: Value) -> Result<ToolResult, String> {
-        let lookup = self
-            .inner
-            .dispatch(&self.name, prompts::lookup_args(&args["palace"]))
-            .await;
-        if lookup.is_error() {
-            return Ok(lookup);
+        let list = |args: Value| self.inner.dispatch(&self.name, args);
+        let probe = list(prompts::probe_args(&args["palace"])).await;
+        let mut lookup = if !probe.is_error() {
+            Some(parsed(probe.content())?)
+        } else if prompts::refused_exclusion(probe.content()) {
+            None
+        } else {
+            return Ok(probe);
+        };
+        if lookup.as_mut().is_some_and(prompts::left_out) {
+            lookup = None;
+            let own = list(prompts::without_prompts(args.clone())).await;
+            if !own.is_error()
+                && let Ok(mut page) = parsed(own.content())
+                && prompts::left_out(&mut page)
+            {
+                return Ok(ToolResult::ok(page.to_string()));
+            }
         }
-        let excluded = prompts::prompt_ids(&parsed(lookup.content())?)?;
+        let lookup = match lookup {
+            Some(reply) => reply,
+            None => {
+                let reply = list(prompts::lookup_args(&args["palace"])).await;
+                if reply.is_error() {
+                    return Ok(reply);
+                }
+                parsed(reply.content())?
+            }
+        };
+        let excluded = prompts::prompt_ids(&lookup)?;
         let (args, asked) = prompts::widened(args, excluded.len());
-        let result = self.inner.dispatch(&self.name, args).await;
+        let result = list(args).await;
         if result.is_error() || excluded.is_empty() {
             return Ok(result);
         }
