@@ -82,7 +82,8 @@ import XCTest
     static let sentences = ["1 is first.", "2 is second.", "3 is third."]
     let key = ThreadKey(assistant: "sample", thread: "thread")
 
-    func until(_ what: String, line: UInt = #line, _ condition: () -> Bool) async {
+    /// XCTest makes the members of a test case visible to Objective-C, and this closure cannot be passed there.
+    @nonobjc func until(_ what: String, line: UInt = #line, _ condition: () -> Bool) async {
         let deadline = ContinuousClock.now + .seconds(5)
         while !condition(), ContinuousClock.now < deadline { await Task.yield() }
         let met = condition()
