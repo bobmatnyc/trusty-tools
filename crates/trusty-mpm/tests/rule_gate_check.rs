@@ -565,6 +565,7 @@ fn a_rule_moved_into_an_exempt_path_cannot_run() {
 fn a_candidate_outside_the_baseline_history_is_refused() {
     let fx = Fixture::new();
     fx.git(&["checkout", "-q", "--orphan", "elsewhere"]);
+    fx.write("repo/notes/readme.txt", "elsewhere\n"); // else the same commit id
     let other = fx.commit();
     fx.fails(
         &other,
