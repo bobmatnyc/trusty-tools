@@ -40,8 +40,8 @@ test("reads and clicks exactly under the button are the page's, at 100% and 125%
     each.end();
   }, {prelude:PRELUDE}));
 
-// All the text the marks draw. The page's window.find finds the banner's, which is accepted because it is the same in
-//   every tab: it names no agent, client or site.
+// All the text the marks hold. The page's window.find searches it, so it is the button's constant word alone; what the
+//   banner says is drawn on a canvas (test_banner_names_live.mjs has the names).
 const BANNER = "trusty-browser · An agent is working in this tab";
 const TEXTS = `async tab => (await chrome.scripting.executeScript({target:{tabId:tab}, func:() => {
   const nodes = document.createTreeWalker(chrome.dom.openOrClosedShadowRoot(trustyOverlay.host), NodeFilter.SHOW_TEXT), out = [];
@@ -57,8 +57,8 @@ test("neither the page nor its policy can press, read or unstyle the button", {t
       assert.ok(at.width > 30, "the page's policy unstyled the button");
     });
     // What the marks say to a screen reader names the work, so the page must not find it; the last text is nowhere.
-    const page = "Some text of the page", none = ["Cancel the agent", "Trusty Browser is controlling", "controlling this tab", "zebra quartz 12983"];
-    const attack = await run(PAGE, {tab, call:"attack", arg:[BANNER, page, ...none]});
+    const page = "Some text of the page", none = [BANNER, "Cancel the agent", "Trusty Browser is controlling", "controlling this tab", "zebra quartz 12983"];
+    const attack = await run(PAGE, {tab, call:"attack", arg:[page, ...none]});
     t.diagnostic(`the page's attack: ${JSON.stringify(attack)}`);
     await each.run("the page's scripts", async () => {
       assert.deepEqual([attack.host, attack.wide, attack.root, attack.text, attack.sent, attack.focused, attack.overlay],
@@ -66,8 +66,7 @@ test("neither the page nor its policy can press, read or unstyle the button", {t
       assert.doesNotMatch(attack.selected.replaceAll("Under Cancel", ""), /Cancel|agent is working/);
     });
     await each.run("window.find", async () => {
-      t.diagnostic(`window.find: the banner's constant text is ${attack.finds[BANNER].found ? "found, which is accepted" : "not found"}`);
-      assert.deepEqual(await run(TEXTS, tab), [BANNER, "Cancel"], "the marks draw more than their constant text");
+      assert.deepEqual(await run(TEXTS, tab), ["Cancel"], "the marks hold more than their constant text");
       assert.equal(attack.finds[page].found, true, "the search itself");
       for (const text of none) assert.equal(attack.finds[text].found, false, `the page finds: ${text}`);
       for (const [text, {found, selection}] of Object.entries(attack.finds)) assert.equal(selection, found ? text : "", text);

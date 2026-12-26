@@ -308,6 +308,16 @@ function contentPage() {
   const document = {documentElement:node("html"), createElement:node, hidden:false,
     querySelectorAll:() => under(document.documentElement),
     elementFromPoint() { let n = hit(); while (n?.getRootNode() !== document) n = n.getRootNode().host; return n; }};
+  // A canvas with 6 pixels a character: `drawn` holds [text, x, width] since it was last emptied, `fonts` each font set.
+  const canvas = () => {
+    const made = node("canvas"), drawn = [], fonts = [];
+    const pen = {scale() {}, measureText:text => ({width:6 * [...text].length}), set font(font) { fonts.push(font); },
+      fillText(text, x) { drawn.push([text, x, 6 * [...text].length]); }};
+    let width = 300;
+    Object.defineProperty(made, "width", {get:() => width, set(to) { width = to; drawn.length = 0; }});
+    return Object.assign(made, {drawn, fonts, getContext:kind => kind === "2d" ? pen : null});
+  };
+  document.createElement = tag => tag === "canvas" ? canvas() : node(tag);
   document.body = node("body");
   document.documentElement.append(document.body);
   const timers = new Map(), sent = [], looks = new Set(), early = new Map();
@@ -350,6 +360,9 @@ function contentPage() {
     hosts:() => document.documentElement.children.filter(n => n !== document.body)};
 }
 
+// What the banner of the marks says, in the order it is drawn.
+const said = host => host.shadow.children[1].children[0].drawn.map(([text]) => text).join("");
+
 test("the content banner sits in a closed shadow root and only its button takes pointer events", () => {
   const page = contentPage();
   const show = {action:"show", claim:"g-1", workflow:"agent", ttl_ms:60000};
@@ -362,10 +375,10 @@ test("the content banner sits in a closed shadow root and only its button takes 
   assert.match(style.textContent, /div \{ all: initial; pointer-events: none; \}/);
   assert.equal(banner.attrs.role, "status");
   // #12983: the Cancel button, and nothing else.
-  assert.deepEqual(banner.children.map(c => c.tagName), ["button"]);
-  assert.match(banner.children[0].style.cssText, /pointer-events: auto/);
+  assert.deepEqual(banner.children.map(c => c.tagName), ["canvas", "button"]);
+  assert.match(banner.children[1].style.cssText, /pointer-events: auto/);
   assert.equal(style.textContent.includes("pointer-events: auto"), false);
-  assert.match(banner.textContent, /An agent is working in this tab/);
+  assert.equal(said(host), "trusty-browser · An agent is working in this tab");
   // The next op under the same claim keeps the banner and restarts its timer.
   page.send(show);
   assert.deepEqual([page.hosts().length, page.hosts()[0], page.timers.size], [1, host, 1]);
@@ -431,13 +444,59 @@ test("the content pointer marks the point for a second and only under the shown 
   assert.equal(root.children.length, 2);
 });
 
+// All a page could measure or find of the marks, and the names a screen reader gets.
+const outside = n => [n.tagName, n.className, n.style.cssText, n.style.props, n.textContent, n.width, n.height,
+  Object.entries(n.attrs).filter(([k]) => k !== "aria-label"), (n.shadow ? n.shadow.children : n.children).map(outside)];
+const labelled = page => page.hosts()[0].shadow.children[1].attrs["aria-label"];
+
+test("the names are drawn, never written, and nothing outside them changes", () => {
+  const page = contentPage(), sizes = new Set();
+  page.send(SHOW);
+  const [host] = page.hosts(), line = host.shadow.children[1].children[0], lead = "trusty-browser · ";
+  for (const [client, project, text, label] of [
+    [undefined, undefined, "An agent is working in this tab", "agent"],
+    ["claude-code", "shop", "claude-code is working in shop", "claude-code is working in shop"],
+    ["codex", null, "codex is working in this tab", "codex is working in this tab"],
+    [null, "shop", "An agent is working in shop", "An agent is working in shop"],
+    ["x".repeat(64), "y".repeat(64), null, `${"x".repeat(64)} is working in ${"y".repeat(64)}`]]) {
+    assert.deepEqual(plain(page.send({...SHOW, client, project})), {shown:true});
+    assert.equal(page.hosts()[0], host, "drawn anew: the page would see it");
+    if (text) assert.equal(said(host), lead + text);
+    assert.equal(labelled(page), "Trusty Browser is controlling this tab · " + label);
+    sizes.add(JSON.stringify(outside(host)));
+  }
+  assert.equal(sizes.size, 1, "a name changes something outside the drawing");
+  assert.doesNotMatch([...sizes][0], /claude|shop|agent is/);
+  // A family the page can define would load by the letters drawn.
+  assert.deepEqual([...new Set(line.fonts)], ["600 12px system-ui, sans-serif"]);
+});
+
+test("long and odd names are cut and stay plain text", () => {
+  const page = contentPage(), room = 400 - 6 * "trusty-browser ·  is working in ".length;
+  const parts = (client, project) => {
+    page.send({...SHOW, client, project});
+    const {drawn} = page.hosts()[0].shadow.children[1].children[0];
+    const [last] = drawn.slice(-1);
+    assert.ok(last[1] + last[2] <= 400, "drawn past the line");
+    assert.deepEqual(drawn.map(([, x]) => x), drawn.map((_, i) => drawn.slice(0, i).reduce((sum, part) => sum + part[2], 0)));
+    return [drawn[1][0], drawn[3][0]];
+  };
+  // The shorter name keeps its room; two long ones share it; a character is never halved.
+  const [long, shop] = parts("c".repeat(64), "shop");
+  assert.deepEqual([shop, long.endsWith("c…"), 6 * long.length <= room - 24], ["shop", true, true]);
+  const both = parts("c".repeat(64), "😀".repeat(64));
+  assert.ok(both.every(name => name.endsWith("…") && [...name].length >= 15), both.join(" "));
+  assert.match(both[1], /^(😀)+…$/u);
+  assert.deepEqual(parts("<b onclick=x>", "עברית"), ["<b onclick=x>", "עברית"]);
+});
+
 const SHOW = {action:"show", claim:"g-1", workflow:"agent", ttl_ms:60000};
 const event = more => ({clientX:410, clientY:18, preventDefault() { this.prevented = true; }, stopPropagation(){}, ...more});
 
 test("only a trusted click on the button sends the cancel", () => {
   const page = contentPage();
   page.send(SHOW);
-  const [cancel] = page.hosts()[0].shadow.children[1].children;
+  const cancel = cancelOf(page);
   cancel.on.click(event({isTrusted:false}));
   assert.deepEqual(page.sent, []);
   cancel.on.click(event({isTrusted:true}));
@@ -449,7 +508,7 @@ test("only a trusted click on the button sends the cancel", () => {
 });
 
 // The button of the marks that are drawn now.
-const cancelOf = page => page.ctx.trustyOverlay.host.shadow.children[1].children[0];
+const cancelOf = page => page.ctx.trustyOverlay.host.shadow.children[1].children.at(-1);
 const SENT = {type:"trusty-cancel", x:410, y:18};
 
 test("one press sends one cancel, at its pointerdown", () => {

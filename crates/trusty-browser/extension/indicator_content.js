@@ -9,7 +9,7 @@
   if (globalThis.trustyIndicatorInstalled) return;
   globalThis.trustyIndicatorInstalled = true;
   let active = null, press = null;
-  const BANNER = "trusty-browser · An agent is working in this tab";
+  const LINE = {width:400, height:16}; // #12983: the banner's line in CSS pixels, whatever it says; see `write`.
   const LOOK_MS = 250, LOOK_REST = 16; // #12983: see `guard`.
   const POINT_MS = 1000; // #12983: how long the pointer stays at a click or type point.
   const PRESS_MS = 5000, RELEASE_MS = 500; // #12983: see `begin`.
@@ -130,9 +130,9 @@
     cancel.setAttribute("tabindex", "-1");
     cancel.setAttribute("aria-label", "Cancel the agent's work in this tab");
     cancel.textContent = "Cancel";
-    cancel.style.cssText = `all: initial; pointer-events: auto; cursor: pointer; display: inline-block; margin-left: 10px;
+    cancel.style.cssText = `all: initial; pointer-events: auto; cursor: pointer; flex: none; margin-left: 10px;
       padding: 0 8px; border-radius: 8px; background: #FFFFFF; color: #B7410E; user-select: none;
-      font: 600 12px/16px system-ui, -apple-system, sans-serif;`;
+      font: 600 12px/16px system-ui, sans-serif;`;
     const tell = event => {
       try {
         Promise.resolve(chrome.runtime.sendMessage({type:"trusty-cancel", x:event.clientX, y:event.clientY})).catch(() => {});
@@ -159,6 +159,49 @@
     });
     return cancel;
   }
+  // #12983: `text` cut to `width` by whole characters, with an ellipsis.
+  function fit(pen, text, width) {
+    if (pen.measureText(text).width <= width) return text;
+    const kept = [...text];
+    while (kept.length && pen.measureText(kept.join("") + "…").width > width) kept.pop();
+    return kept.join("") + "…";
+  }
+  // Why: the names tell whose work the user has open, so the page must not learn them; but its window.find searches the
+  //   text of a closed shadow root too, one guess at a time (#12983).
+  // What: the banner's line is drawn as pixels, and the canvas is always LINE in size, so neither its text, its length
+  //   nor whether it holds names shows outside the closed root. Each part is drawn by itself: a name in a
+  //   right-to-left script does not reorder the rest. A long name is cut; the shorter one keeps its room. A missing
+  //   name leaves the general words. A screen reader gets the uncut names from the label, which no page API returns
+  //   from a closed root. The font is a generic one only: the page can define any other family, and the parts of it
+  //   that Chrome then loads would tell the page the letters.
+  // Test: tests/js/agent_marks.test.mjs `the names are drawn, never written, and nothing outside them changes`,
+  //   `long and odd names are cut and stay plain text`; real Chromium: tests/extension/test_banner_names_live.mjs.
+  function write({banner, line}, workflow, client, project) {
+    const scale = Math.max(2, Math.ceil(globalThis.devicePixelRatio || 1)), pen = line.getContext("2d");
+    line.width = LINE.width * scale; // Also empties it.
+    line.height = LINE.height * scale;
+    banner.setAttribute("aria-label", client || project
+      ? `Trusty Browser is controlling this tab · ${client || "An agent"} is working in ${project || "this tab"}`
+      : "Trusty Browser is controlling this tab · " + workflow);
+    if (!pen) return; // The label, the button and the border are left.
+    pen.scale(scale, scale);
+    pen.font = "600 12px system-ui, sans-serif";
+    pen.fillStyle = "#FFFFFF";
+    pen.textBaseline = "middle";
+    pen.direction = "ltr";
+    const width = text => pen.measureText(text).width, lead = "trusty-browser · ", between = " is working in ";
+    let who = client || "An agent", where = project || "this tab";
+    const room = LINE.width - width(lead) - width(between), half = room / 2;
+    if (width(who) + width(where) > room) {
+      who = fit(pen, who, Math.max(half, room - width(where)));
+      where = fit(pen, where, room - width(who));
+    }
+    let x = 0;
+    for (const part of [lead, who, between, where]) {
+      pen.fillText(part, x, LINE.height / 2);
+      x += width(part);
+    }
+  }
   // #12983: the agent is about to click at `at`: a banner there goes to the other edge of the page.
   function dodge(banner, at) {
     const box = banner.getBoundingClientRect();
@@ -169,8 +212,9 @@
     active.concealed = on;
     active.element.style.setProperty("display", on ? "none" : "block", "important");
   }
-  // #12983: the host keeps the 3px border; the banner is a small pill at the top centre.
-  function draw(workflow) {
+  // #12983: the host keeps the 3px border; the banner is a small pill at the top centre, of one size whatever it says.
+  //   A page narrower than the pill cuts the line, never the button.
+  function draw() {
     const element = document.createElement("div");
     element.style.cssText = `
       all: initial !important;
@@ -186,10 +230,12 @@
     const style = document.createElement("style");
     style.textContent = `
       div { all: initial; pointer-events: none; }
-      .banner { position: fixed; top: 6px; left: 50%; transform: translateX(-50%); display: block;
-        padding: 4px 12px; border-radius: 12px; background: #B7410E; color: #FFFFFF;
-        font: 600 12px/16px system-ui, -apple-system, sans-serif; white-space: nowrap;
+      .banner { position: fixed; top: 6px; left: 50%; transform: translateX(-50%); display: flex;
+        box-sizing: border-box; max-width: calc(100vw - 12px); padding: 4px 12px; border-radius: 12px;
+        background: #B7410E;
         box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+      canvas { all: initial; pointer-events: none; display: block; flex: 0 1 auto; min-width: 0; object-fit: cover;
+        object-position: left; }
       .low { top: auto; bottom: 6px; }
       .ring { position: fixed; display: block; width: 28px; height: 28px; margin: -14px 0 0 -14px;
         box-sizing: border-box; border: 3px solid #B7410E; border-radius: 50%; background: rgba(183,65,14,.2); }
@@ -199,10 +245,10 @@
     const banner = document.createElement("div");
     banner.className = "banner";
     banner.setAttribute("role", "status");
-    banner.setAttribute("aria-label", "Trusty Browser is controlling this tab · " + workflow);
-    banner.textContent = BANNER;
-    const cancel = button(element), drawn = {element, root, banner, cancel, concealed:false};
-    banner.append(cancel);
+    const line = document.createElement("canvas");
+    line.style.cssText = `width: ${LINE.width}px; height: ${LINE.height}px;`;
+    const cancel = button(element), drawn = {element, root, banner, line, cancel, concealed:false};
+    banner.append(line, cancel);
     root.append(style, banner);
     // The page checks of pages.js and pages_read.js look past the marks; the page's own world cannot read this. The
     //   field keeps a page element with the id `trustyOverlay` from being taken for them.
@@ -252,8 +298,9 @@
       if (press) press.due = false;
     } else {
       clear();
-      active = Object.assign(draw(message.workflow), {claim:message.claim}); // `guard` reads the same object.
+      active = Object.assign(draw(), {claim:message.claim}); // `guard` reads the same object.
     }
+    write(active, message.workflow, message.client, message.project); // Also for the pixel ratio of now.
     active.timer = setTimeout(retire, message.ttl_ms);
     // #12983: a show that lands while page_screenshot has the tab concealed draws hidden.
     if (message.concealed === true && !press) conceal(true);
