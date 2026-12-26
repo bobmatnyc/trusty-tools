@@ -5843,6 +5843,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     bindOpen(d, "sess:" + s.id, false);
     const sum = el("summary");
     sum.appendChild(idTitle(s.id, s.name, "title name", true));
+    const helper = helperChip(s); if (helper) sum.appendChild(helper);
 
     const roll = sessionRollup(s, sessionTasks(s), stepMap);
     if (roll.summary) { const ss = el("span", "sess-sum", roll.summary); ss.title = roll.summary; sum.appendChild(ss); }
@@ -5961,14 +5962,20 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const byName = new Map();
     docs.forEach((d) => { if (d && d.name) byName.set(String(d.name), d); });
     if (!f) return docs.filter((d) => String(d.name) !== POLLER_NAME).map((d) => Object.assign({}, d, { status: docStatus(d.state) }));
-    return Object.keys(f).filter((n) => n !== POLLER_NAME).map((n) => {
-      const d = byName.get(n) || { id: n, name: n, virtual: true, state: "" };
+    return Object.keys(f).filter((n) => n !== POLLER_NAME || f[n].helper).map((n) => {
+      const d = f[n].helper ? { id: n, name: n, virtual: true, helper: true, state: "" } : byName.get(n) || { id: n, name: n, virtual: true, state: "" };
       return Object.assign({}, d, { status: f[n].status || docStatus(d.state) });
     });
   }
+  /* #14005: the Architect's poller is listed, read-only, so the session count equals `tmux ls`. */
+  function helperChip(s) {
+    if (!s.helper) return null;
+    const c = el("span", "chip", "helper"); c.title = "The Architect's poller. No agent runs in it.";
+    return c;
+  }
   function sessionCountTip(rows, fleet) {
     const ina = rows.filter((r) => r.status === "inactive").length;
-    return "Managed sessions: every live agent session in tmux, with or without a tm- name (the poller tm-architect-poll excluded; a plain shell is none), plus any session row whose tmux session ended in the last 24 hours (shown inactive until it retires). Inactive = no live agent session: no tmux session, or a tmux pane at a bare shell. " +
+    return "Managed sessions: every live agent session in tmux, with or without a tm- name (the Architect's poller is a helper row; a plain shell is none), plus any session row whose tmux session ended in the last 24 hours (shown inactive until it retires). Inactive = no live agent session: no tmux session, or a tmux pane at a bare shell. " +
       rows.length + " in all, " + (rows.length - ina) + " live, " + ina + " inactive." + (fleet ? "" : " Live tmux data has not loaded; every recorded row is shown.");
   }
   /* END sessionStatus */
