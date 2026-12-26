@@ -67,6 +67,8 @@ pub const OPS: &[(&str, &[&str])] = &[
             "height",
         ],
     ),
+    // #14102: `headers::frame_plan` checks `origin` and `headers`.
+    (crate::headers::OP, &["op", "lease", "origin", "headers"]),
     ("page_find", &["op", "lease"]),
     ("page_back", &["op", "lease", "request_id"]),
     ("page_forward", &["op", "lease", "request_id"]),

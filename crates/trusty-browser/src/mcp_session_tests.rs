@@ -134,3 +134,31 @@ fn a_failed_grant_probe_keeps_the_held_connection() {
     // The op still runs on the held connection.
     assert_eq!(seen[2].0, seen[0].0, "{seen:?}");
 }
+
+/// #14102: four reads at the vault client's own bound, then the worker's waits.
+#[test]
+fn a_slow_vault_read_fits_the_read_timeout() {
+    let reads = 4 * trusty_secrets::granted::RESOLVE_WAIT.as_secs();
+    let worker = 2 * crate::peer_conn::PAGE_WAIT as u64;
+    let wait = slow_reply("page_headers").unwrap_or(TIMEOUT);
+    assert!(wait.as_secs() > reads + worker, "{wait:?}");
+}
+
+/// #14102: a turn, a clear and the op's own command, after the orphans' budget;
+/// a write to a worker that stopped reading adds 5 s and ends the connection.
+#[test]
+fn a_takeover_fits_the_read_timeout() {
+    let commands = 2 * crate::peer_conn::PAGE_WAIT as u64 + 5;
+    let one = crate::headers::takeover::GATE_WAIT.as_secs() + commands;
+    let budget = crate::pages_orphans::CLOSE_BUDGET as u64;
+    // `select` may first wait for a few emulation resets.
+    let resets = 5 * crate::peer_conn::PAGE_WAIT as u64;
+    for (op, worst) in [
+        ("select", one + resets),
+        ("close_tab", one),
+        ("close_orphans", budget + one),
+    ] {
+        let wait = slow_reply(op).unwrap_or(TIMEOUT);
+        assert!(wait.as_secs() > worst, "{op}: {wait:?}, {worst} s");
+    }
+}

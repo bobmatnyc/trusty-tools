@@ -593,7 +593,9 @@ pub struct ManagedSessionSummary {
     /// the whole sentence, including how to clear it.
     /// What: `Some(<reason>)` when the daemon reports one — mirroring
     /// `daemon::managed_routes::SessionSummary::auto_resume_parked`, whose value
-    /// comes from `SessionRecord::auto_resume_park_reason`. `#[serde(default)]`
+    /// comes from `SessionRecord::auto_resume_park_reason`, or from
+    /// `ended_in_error_reason` for a `tcode` run that ended in error (#13833).
+    /// `#[serde(default)]`
     /// keeps an older daemon that omits the field deserializable; it reads as
     /// "not parked", which is what such a daemon means.
     /// Test: `format_state_column_appends_resume_parked_marker` in

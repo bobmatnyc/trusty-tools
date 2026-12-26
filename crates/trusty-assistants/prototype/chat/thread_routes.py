@@ -59,6 +59,7 @@ import urllib.parse
 from http import HTTPStatus
 from typing import Any, Optional
 
+import architect_chat
 import drawer_routes
 import pending_action
 import project_registry
@@ -128,6 +129,7 @@ def start_turn(server: Any, assistant: Any, body: dict[str, Any], text: str, att
     ``test_threads.SaveFailureTests.test_a_refused_root_makes_no_thread_and_no_turn``,
     ``test_threads.SaveFailureTests.test_a_failed_write_answers_500_and_keeps_memory_unchanged``.
     """
+    architect_chat.check_indirect(assistant.id, body.get("kind"))  # #14124: before anything changes
     tid = body.get("thread_id")
     if tid:
         assistant.threads.summary(tid)  # 404 for an unknown thread
@@ -248,7 +250,6 @@ def cancel_turn(server: Any, assistant: Any, turn_id: str) -> dict[str, Any]:
         return {"turn_id": turn_id, "state": "interrupted"}
     if server.backend is not None:  # #13070: the loopback or the owner backend, whichever runs it
         if assistant.kind_of(turn_id) == "architect-direct":
-            import architect_chat
             architect_chat.cancel(turn_id)
         else:
             server.owner_route.cancel(turn_id)

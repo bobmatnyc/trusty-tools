@@ -19,6 +19,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from test_stream_reader import STREAM_STUB
+
 PAGE = Path(__file__).resolve().parent / "static" / "index.html"
 
 HARNESS = r"""
@@ -38,8 +40,7 @@ const byId = {};
 global.document = { getElementById: (id) => (byId[id] = byId[id] || el()), createElement: () => el(),
   createElementNS: () => el(), createTextNode: (t) => ({ textContent: t }) };
 global.window = global;
-global.EventSource = function () { return { addEventListener() {}, close() {} }; };
-const saved = { id: "thr_" + "1".repeat(16), assistant: "uat", name: "Saved", name_source: "model", project: "p", updated: 1,
+""" + STREAM_STUB + r"""const saved = { id: "thr_" + "1".repeat(16), assistant: "uat", name: "Saved", name_source: "model", project: "p", updated: 1,
   turns: [{ turn_id: "t1", at: "09:00", text: "q1", attachments: [], reply: "a1", state: "done" }] };
 const calls = [];
 global.fetch = async (url) => {

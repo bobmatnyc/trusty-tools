@@ -208,6 +208,8 @@ pub enum WorkerFailure {
     Timeout,
     /// The answer exceeded `convert.max_output_bytes`.
     OutputTooLarge,
+    /// The document needs more memory than `convert.memory_limit_mb`.
+    MemoryLimit,
     /// The worker's hello or answer did not match the protocol.
     Protocol,
 }
@@ -221,6 +223,7 @@ impl WorkerFailure {
             WorkerFailure::Crashed => "worker_crashed",
             WorkerFailure::Timeout => "worker_timeout",
             WorkerFailure::OutputTooLarge => "worker_output_too_large",
+            WorkerFailure::MemoryLimit => "worker_memory_limit",
             WorkerFailure::Protocol => "worker_protocol",
         }
     }

@@ -55,3 +55,5 @@ crates/trusty-architect/src/inbox/hook.rs	trim\(\(h\.tmux\)\(&\["display-message
 crates/trusty-architect/tests/inbox_parity.rs	if all\.contains\("-t"\) \{	#12288: fake tmux stub matching a -t flag in its own joined args; it runs no tmux
 crates/trusty-mpm/src/bin/tm/commands/spawn_disclaimed.rs	\["display-message", "-p", "-t", &pane, "#\{session_name\}"\]	#12308: pane is the %N id tmux itself sets in $TMUX_PANE, which exact_* passes through unchanged; no session name exists yet to qualify it with (as the dbatg.rs row)
 crates/trusty-mpm/src/bin/tm/commands/spawn_disclaimed.rs	"tmux display-message -t \{pane\} failed: \{\}"	#12308: error-message text naming the %N pane id, not a tmux argv
+crates/trusty-mpm/tests/tm_hook_command_forms_14108.rs	^\s*rule\("tmux", Hook::Full, "tmux kill-session -t tm-x"\),	test data for the guard: the text is piped to `tm hook` to be judged and never run against tmux
+crates/trusty-mpm/tests/tm_hook_command_forms_14108.rs	^\s*const KILLS: .*"tmux kill-session -t tm-x"\];	test data for the guard: the text is piped to `tm hook` to be judged and never run against tmux

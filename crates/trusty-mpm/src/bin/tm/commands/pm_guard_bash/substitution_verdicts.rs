@@ -6,14 +6,18 @@
 //! down. Split out of `pm_guard_bash/mod.rs` so that file stays under the
 //! 500-SLOC cap when #9180 added the here-document caller.
 //! What: [`classify_command_substitutions`] for one segment, and
-//! [`judge_bodies`], the shared core.
+//! [`judge_bodies`], the shared core. [`past_edit`] keeps a file change from
+//! hiding the rest of a command.
 //! Test: the `evaluate_bash_command_*` substitution rows in `tests.rs`;
 //! `continuation_tests::the_forbidden_verb_guard_reads_heredoc_expansions_9180`.
 
 use std::cell::Cell;
 
 use super::substitutions;
-use super::{MAX_SUBSTITUTION_DEPTH, SHELL_EDIT_REASON, Substitution, evaluate_bash_command_inner};
+use super::{
+    MAX_SUBSTITUTION_DEPTH, SHELL_EDIT_REASON, Substitution, classify_bash_segment,
+    evaluate_bash_command_inner, split_shell_segments,
+};
 
 /// Substitution bodies one command may judge before it denies (#9180).
 ///
@@ -56,6 +60,25 @@ impl<'a> Walk<'a> {
     }
 }
 
+/// `found`, unless it is a file change: that goes to `edit`, and the caller
+/// judges on.
+///
+/// Why: the PM may change a few files, so a file change is a refusal the budget
+/// can lift. As the first answer it hid a program no budget allows (#14108).
+/// What: a caller returns `edit` only once it has judged the whole command.
+/// Test: `a_refused_program_beside_a_file_change_gives_its_own_reason_14108`,
+/// `pm_guard_a_file_change_does_not_lift_another_refusal`.
+pub(crate) fn past_edit(
+    edit: &mut Option<&'static str>,
+    found: Option<&'static str>,
+) -> Option<&'static str> {
+    if found == Some(SHELL_EDIT_REASON) {
+        *edit = found;
+        return None;
+    }
+    found
+}
+
 /// Inspect every substitution in a segment — `$(…)`, `<(…)`, `>(…)`, and
 /// backticks — for hidden forbidden verbs.
 ///
@@ -80,11 +103,12 @@ impl<'a> Walk<'a> {
 ///
 /// #8756: the byte scan moved to [`substitutions::segment_substitutions`], which
 /// the secret rules share, so both read the same bodies.
-/// What: past the depth cap, returns [`SHELL_EDIT_REASON`] immediately.
+/// What: past the depth cap, returns [`CLASSIFY_WORK_REASON`] immediately.
 /// Otherwise byte-scans for each paren-delimited opener (matching `)` with
 /// paren-depth tracking) and for backtick pairs, recursively evaluates each
 /// balanced body at `depth + 1`, and propagates a deny; an unbalanced
-/// substitution returns [`SHELL_EDIT_REASON`].
+/// substitution returns [`SHELL_EDIT_REASON`] unless the text behind it names
+/// a program that has a reason of its own.
 /// Test: `evaluate_bash_command_denies_hidden_substitution_verb`,
 /// `evaluate_bash_command_allows_benign_substitution`,
 /// `evaluate_bash_command_denies_unbalanced_substitution`,
@@ -106,31 +130,60 @@ pub(super) fn classify_command_substitutions(
 /// [`substitutions::heredoc_expansions`] lists (#9180). #9180 critic: each
 /// body judged spends one unit of the command's [`Walk`] budget, and a spent
 /// budget denies like the depth cap.
+///
+/// An unclosed body has no known end, so only its commands are judged, not
+/// whether the text can be read; the whole command passed that check. It
+/// counts as a file change when none of them is refused.
 /// Test: `continuation_tests::the_forbidden_verb_guard_reads_heredoc_expansions_9180`,
 /// `continuation_tests::the_forbidden_verb_guard_counts_its_work_9180`,
-/// `continuation_tests::a_doubling_heredoc_nest_denies_in_bounded_time_9180`.
+/// `continuation_tests::a_doubling_heredoc_nest_denies_in_bounded_time_9180`,
+/// `nesting_past_the_cap_is_no_file_change_14108`,
+/// `an_unclosed_substitution_is_judged_by_its_commands_14108`.
 pub(super) fn judge_bodies(bodies: Vec<Substitution>, walk: Walk<'_>) -> Option<&'static str> {
     if walk.depth >= MAX_SUBSTITUTION_DEPTH {
         // Too deeply nested to safely decompose — deny conservatively rather
-        // than recurse further and risk a stack overflow.
-        return Some(SHELL_EDIT_REASON);
+        // than recurse further and risk a stack overflow. #14108: not as a
+        // file change, which the budget would allow.
+        return Some(CLASSIFY_WORK_REASON);
     }
+    let deeper = Walk {
+        depth: walk.depth + 1,
+        ..walk
+    };
+    let mut edit = None;
     for body in bodies {
-        match body {
-            // Unbalanced opener — cannot decompose; deny conservatively.
-            Substitution::Unclosed(_) => return Some(SHELL_EDIT_REASON),
-            // #9180: a spent budget denies, so nested bodies cannot multiply.
-            Substitution::Closed(_) if !walk.spend() => return Some(CLASSIFY_WORK_REASON),
-            Substitution::Closed(text) => {
-                let deeper = Walk {
-                    depth: walk.depth + 1,
-                    ..walk
-                };
-                if let Some(reason) = evaluate_bash_command_inner(&text, deeper) {
-                    return Some(reason);
-                }
+        // #9180: a spent budget denies, so nested bodies cannot multiply.
+        if !walk.spend() {
+            return Some(CLASSIFY_WORK_REASON);
+        }
+        let found = match body {
+            Substitution::Closed(text) => evaluate_bash_command_inner(&text, deeper),
+            Substitution::Unclosed(text) => {
+                edit = Some(SHELL_EDIT_REASON);
+                split_shell_segments(&text).iter().find_map(|segment| {
+                    past_edit(&mut edit, classify_bash_segment(segment, deeper))
+                })
             }
+        };
+        if let Some(reason) = past_edit(&mut edit, found) {
+            return Some(reason);
         }
     }
-    None
+    edit
+}
+
+/// Judge the commands of each substitution of `command`, read over the whole
+/// text (#14108).
+///
+/// Why: a separator inside `$( … )` splits it over several segments, so no
+/// segment holds it whole, and its last program keeps the `)`.
+/// What: as an unclosed body, by its commands alone: a `case` pattern's `)` may
+/// end the text early, so whether it can be read says nothing.
+/// Test: `an_unclosed_substitution_is_judged_by_its_commands_14108`.
+pub(super) fn judge_split_bodies(command: &str, walk: Walk<'_>) -> Option<&'static str> {
+    let bodies = substitutions::segment_substitutions(command);
+    let texts = bodies.into_iter().map(|body| match body {
+        Substitution::Closed(text) | Substitution::Unclosed(text) => Substitution::Unclosed(text),
+    });
+    judge_bodies(texts.collect(), walk)
 }

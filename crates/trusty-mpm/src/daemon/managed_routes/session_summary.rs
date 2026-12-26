@@ -257,10 +257,13 @@ pub struct SessionSummary {
     /// What: `Some(<reason>)` exactly when the record's `stop_cause` is
     /// `ResumeFlapping` — the string comes from
     /// [`crate::session_manager::SessionRecord::auto_resume_park_reason`], the
-    /// single place the wording lives. `None` for every other record, and
+    /// single place the wording lives, or `EndedInError`, with
+    /// [`crate::session_manager::SessionRecord::ended_in_error_reason`]
+    /// (#13833). `None` for every other record, and
     /// omitted from the JSON entirely so an older consumer sees no change.
     /// Test: `summary_carries_the_resume_park_reason` in
-    /// `session_manager::resume_breaker_tests`.
+    /// `session_manager::resume_breaker_tests`;
+    /// `summary_says_a_run_ended_in_error` in `stop_cause_tests.rs`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_resume_parked: Option<String>,
     /// The record's fleet role (#8942), so a listing can pin and tag the

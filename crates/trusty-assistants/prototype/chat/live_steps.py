@@ -6,7 +6,7 @@ console now passes the ask daemon's step lines to a caller that sent
 What: ``LiveSteps.receive`` checks one console ``activity`` object and
 answers the stream events it becomes: a model step is one ``inference``
 event, a tool step one ``tool`` event, each ``{"state", "name"?, "ms"?}``
-with ``state`` ``running``, ``done`` or ``failed``. Only a known kind and
+with ``state`` ``running``, ``done`` or ``failed`` (``settle`` also sends ``ended``). Only a known kind and
 state, a plain tool name (``mcp__<server>__`` stripped) and integer
 milliseconds pass; anything else in the object is dropped, so no argument,
 result or model text reaches a client. ``settle`` ends every step still

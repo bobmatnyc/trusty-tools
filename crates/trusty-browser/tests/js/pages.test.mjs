@@ -451,30 +451,42 @@ test("a read of a visible tab never attaches the debugger", async () => {
   }
 });
 
-test("a read of a hidden tab whose debugger is busy still reads and names why", async () => {
-  const {f, req} = await readHidden();
-  f.tabs.get(7).busy = true;
-  const r = await f.command("page_read", req);
-  assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(r.result.unpainted, "debugger_busy");
-  assert.equal(r.result.text, "private page text");
-  assert.equal(shots(f).length, 0);
+// #12440: a hidden tab with no forced frame may still show its loading fallback, so the read refuses NotPainted
+//   with the reason and never runs pageInspect; it used to answer ok with the fallback text and an `unpainted` note.
+test("a read of a hidden tab that forces no frame refuses NotPainted and never reads", async () => {
+  for (const reason of ["debugger_busy", "capture_failed"]) {
+    const {f, req} = await readHidden();
+    if (reason === "debugger_busy") f.tabs.get(7).busy = true;
+    else {
+      const cmd = f.chrome.debugger.sendCommand;
+      f.chrome.debugger.sendCommand = async (d, method, params) => {
+        if (method === "Page.captureScreenshot") throw new Error("Unable to capture screenshot");
+        return cmd(d, method, params);
+      };
+    }
+    const r = await f.command("page_read", req);
+    assert.deepEqual(plain(r), {id:r.id, ok:false, error:"NotPainted", tab:7, reason}, reason);
+    assert.equal(f.ran.filter(x => x.func === "pageInspect").length, 0, reason);
+    assert.ok(!JSON.stringify(r).includes("private page text"), reason);
+    assert.equal(cdpSteps(f).at(-1) ?? "detach", "detach", reason);
+  }
 });
 
-test("a read whose frame capture hangs reads after the bound and detaches", async () => {
+test("a read whose frame capture hangs refuses NotPainted after the bound and detaches", async () => {
   const {f, req} = await readHidden();
   f.tabs.get(7).hang = "Page.captureScreenshot";
   const pending = f.native.onMessage.fire({id:"slow", op:"page_read", email, ...req});
   await settle();
   assert.equal(f.ran.filter(r => r.func === "pageInspect").length, 0);
+  // The fake clock fires the 2 s bound; no wall-clock wait.
   const [key, bound] = [...f.timers].findLast(([, t]) => t.ms === 2000);
   f.timers.delete(key);
   bound.fn();
   await pending;
   await settle();
   const r = plain(f.sent.findLast(m => m.id === "slow"));
-  assert.equal(r.result.unpainted, "timed_out", JSON.stringify(r));
-  assert.equal(r.result.text, "private page text");
+  assert.deepEqual(r, {id:"slow", ok:false, error:"NotPainted", tab:7, reason:"timed_out"}, JSON.stringify(r));
+  assert.equal(f.ran.filter(x => x.func === "pageInspect").length, 0);
   assert.equal(f.cdp.at(-1).method, "detach");
   f.tabs.get(7).release();
   await settle();
@@ -521,4 +533,33 @@ test("page_replace_text relays a refusal with its own fields only", async () => 
   // An injected function that answered nothing is never a success.
   t.byFunc = {pageReplaceText:() => null};
   assert.equal((await f.command("page_replace_text", {grant, ...RANGE})).error, "OutcomeUnknown");
+});
+
+// #14340: a value field (date, time, color, range) answers with the value it holds, or a cause token.
+test("page_type relays a value field reply and an InvalidValue cause, and refuses an unproven one", async () => {
+  const f = await codeFixture();
+  const {grant} = await connectGrant(f);
+  const t = f.tabs.get(7);
+  const reply = async result => {
+    t.byFunc = {pageKeys:result};
+    const req = {grant, tab:7, document:"doc-7", ref:"1.0", text:"2026-03-15"};
+    const {id, email:_, ...rest} = await f.command("page_type", req);
+    return plain(rest);
+  };
+  const unknown = reason => ({ok:false, error:"OutcomeUnknown", reason, site:"inject.value"});
+  assert.deepEqual(await reply({ok:true, native:true, value:"2026-03-15"}),
+    {ok:true, result:{document:"doc-7", value:"2026-03-15"}, tab:7});
+  // A secret field never echoes its value, even when the page sent one.
+  assert.deepEqual(await reply({ok:true, native:true, secret:true, value:"2026-03-15"}),
+    {ok:true, result:{document:"doc-7", value:null}, tab:7});
+  assert.deepEqual(await reply({error:"InvalidValue", cause:"below_min", value:"stray"}),
+    {ok:false, error:"InvalidValue", tab:7, cause:"below_min"});
+  for (const cause of ["too_late", "Below_min", undefined, 3]) {
+    assert.deepEqual(await reply({error:"InvalidValue", cause}), unknown("cause_unknown"), String(cause));
+  }
+  assert.deepEqual(await reply({ok:true, native:true}), unknown("value_unreported"));
+  assert.deepEqual(await reply({ok:true, native:true, value:5}), unknown("value_unreported"));
+  assert.deepEqual(await reply({error:"ValueUnconfirmed"}), unknown("value_unconfirmed"));
+  // The text path never forwards a value.
+  assert.deepEqual(await reply({ok:true, value:"stray"}), {ok:true, result:{document:"doc-7"}, tab:7});
 });

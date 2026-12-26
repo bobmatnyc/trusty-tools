@@ -4,7 +4,7 @@
 **Spec ID:** `SPEC-MODS-01~draft` … `SPEC-MODS-06~draft` (DOC-78)
 **Target release:** post-2.0.0. The architect (formerly supervisor) release is milestone `trusty-mpm 2.0.0` ([#97](https://github.com/bobmatnyc/trusty-tools/milestone/97)). The next roadmap section after it is `cross-harness` ([#99](https://github.com/bobmatnyc/trusty-tools/milestone/99), stage "later"). That milestone covers Codex and Cursor, not Claude Code features, so this work is proposed as its own post-2.0.0 item, sequenced alongside #99. No numbered milestone exists for it yet.
 **Subsystem:** `trusty-mpm` (launch settings, `tm hook`, daemon ingest, `content/`); `trusty-console` (event bus consumer).
-**Owner:** Bob Matsuoka
+**Owner:** owner
 **Last-updated:** 2026-10-02
 **DOC-N claim:** `DOC-78`, per `docs/specs/README.md` ("Next free `DOC-N` = `DOC-78`"). No tracked file and no open PR names `DOC-78` (checked 2026-10-02). Re-verify before filing, per [DOC-38 §4.1](./spec-linked-documentation.md).
 **Claude Code floor:** v2.1.287 (mods on by default; this is also the local install).

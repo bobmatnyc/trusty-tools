@@ -7,7 +7,8 @@
  * `ask(id, question)` and, for #12866, `plans(id)`, `createPlan(id, body)`,
  * `deletePlan`, `pausePlan` and `resumePlan(id, planId)`. Every call is a
  * same-origin `fetch` with the default credentials mode; `ask` and
- * `createPlan` are JSON `POST`s, whose `Origin` the browser adds. A non-2xx answer throws `AssistantsApiError` with the status and the body's
+ * `createPlan` are JSON `POST`s, whose `Origin` the browser adds.
+ * `turns` sends the page's read header (#14320). A non-2xx answer throws `AssistantsApiError` with the status and the body's
  * strings. `errorLines(err)` turns one into the lines the page shows.
  * Test: `src/lib/api.test.js`.
  */
@@ -91,7 +92,8 @@ export function createApi(fetchImpl = (...args) => fetch(...args)) {
 
   return {
     list: () => send(listUrl(), { method: 'GET' }),
-    turns: (id, limit) => send(turnsUrl(id, limit), { method: 'GET' }),
+    // #14320: a same-origin GET carries no Origin, so the page names itself.
+    turns: (id, limit) => send(turnsUrl(id, limit), { method: 'GET', headers: { 'X-TA-Console-Read': '1' } }),
     ask: (id, question) => postJson(askUrl(id), { question }),
     // #12866: the plan routes of #12865; the body is sent as given.
     plans: (id) => send(plansUrl(id), { method: 'GET' }),

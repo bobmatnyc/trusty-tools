@@ -61,6 +61,7 @@ use crate::commands::pm_guard_bash::kill_server::name_kill::{
 use crate::commands::pm_guard_bash::kill_server::{
     KillVerdict, ServerEnv, TMUX_KILL_SERVER_RULE, evaluate_tmux_kill_server,
 };
+use crate::commands::pm_guard_bash::plain_reading;
 use crate::commands::pm_guard_bash::{
     ARCHITECT_PANE_RULE, GitProbe, LiveGit, LivePanes, PaneProbe, TMUX_TARGET_RULE,
     evaluate_architect_pane, evaluate_d4_floor, evaluate_destructive_delete_command,
@@ -196,7 +197,10 @@ pub(crate) async fn deny_floors(
         git: &LiveGit,
         panes: &LivePanes::ambient(),
     };
-    let found = evaluate_floors(payload, hook_cwd, gate, &probes, bypassed);
+    // #14108: every reading of a command.
+    let found = plain_reading::judge_payload(payload, |payload| {
+        evaluate_floors(payload, hook_cwd, gate, &probes, bypassed)
+    });
     // #10665 (ruling Dac): a log-only finding is recorded, never refused.
     if let Some(seen) = gate.would_refuse() {
         record_would_refuse(

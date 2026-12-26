@@ -47,6 +47,9 @@ use trusty_code::llm::{FunctionCall, ToolCall};
 use trusty_code::mcp::composed_name;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
+use super::owner_turns::owner_question;
+use super::source_labels::names_live_source;
+
 /// The server logged for a tool the ask engine provides itself.
 pub const BUILTIN_SERVER: &str = "ta";
 
@@ -108,6 +111,17 @@ impl ToolCalls {
     }
 }
 
+/// What the model was sent of a turn's attached files (#14330).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileRead {
+    /// The text files, one after the other; empty for images alone.
+    pub text: String,
+    /// Whether an image was sent: what it shows cannot be compared.
+    pub image: bool,
+    /// How many files were sent.
+    pub files: usize,
+}
+
 /// What one ask turn read, for [`guard_answer`].
 #[derive(Debug, Clone, Default)]
 pub struct Turn {
@@ -120,6 +134,9 @@ pub struct Turn {
     /// Whether the turn's registry offered a `slack-mcp` tool (#13526): with
     /// none offered and none called, the no-Slack line is not shown.
     pub slack_offered: bool,
+    /// #14330: the attached files the model was sent this turn, if any: a
+    /// source for claims about those files and for nothing else.
+    pub file: Option<FileRead>,
 }
 
 /// The server half of a registered tool name.
@@ -270,8 +287,18 @@ pub fn named_read(question: &str) -> Option<String> {
 /// The tool `question` makes the engine read, and whether the question
 /// named it: a named [`ENGINE_READS`] tool first, else [`TASK_READ`] for a
 /// natural live task question (#12850).
-/// Test: `super::tests::live_state_unit_tests::natural_task_questions_follow_the_trigger_table`.
+///
+/// Why: the chat server adds text to every question ("end your reply with
+/// …"), and its words must neither block nor start a read.
+/// What: decides on [`super::owner_turns::owner_question`], which takes off
+/// only the server's exact text, once, at the very end. Any other text counts
+/// as the user's, a look-alike included.
+/// Test: `super::tests::live_state_unit_tests::natural_task_questions_follow_the_trigger_table`,
+/// `super::tests::live_state_unit_tests::the_text_the_chat_server_adds_never_changes_the_engine_read`,
+/// `super::tests::live_state_unit_tests::text_that_looks_like_the_servers_addition_does_not_lift_the_veto`.
 pub fn engine_read_for(question: &str) -> Option<(String, bool)> {
+    // #12850: the user's own words decide, not the chat server's.
+    let question = super::owner_turns::owner_question(question);
     if let Some(tool) = named_read(question) {
         return Some((tool, true));
     }
@@ -557,14 +584,18 @@ fn json_strings(value: &Value, out: &mut String) {
 /// What: a turn with no successful [`LIVE_TOOLS`] call returns `answer`
 /// byte for byte. After an engine read ([`Turn::engine_read`]), an answer
 /// that holds none of the read's values ([`backed`], whole token) is
-/// replaced by [`render_read`]. Otherwise each [`claims`] span not backed by
+/// replaced by [`render_read`] alone, its closing thread-name line dropped
+/// with it (#12850). Otherwise each [`claims`] span not backed by
 /// the live results, `question` or `instructions` becomes [`UNVERIFIED`] and
 /// [`UNVERIFIED_NOTE`] is appended; with none, `answer` is returned as is.
+/// #14330: a delivered text file backs the ids and titles it holds; with a
+/// delivered image none is marked, unless question or answer names a live source.
 /// Test: `super::tests::live_state_tests::the_engine_reads_a_named_tool_before_a_model_that_never_calls_it`,
 /// `super::tests::live_state_tests::a_compliant_answer_after_the_engine_read_is_kept_byte_for_byte`,
 /// `super::tests::live_state_tests::every_task_id_in_the_answer_comes_from_this_turns_tool_result`,
 /// `super::tests::live_state_tests::a_non_task_answer_is_left_byte_identical`,
-/// `super::tests::live_state_tests::a_fenced_code_block_is_left_untouched`.
+/// `super::tests::live_state_tests::a_fenced_code_block_is_left_untouched`,
+/// `super::tests::live_state_unit_tests::a_replaced_answer_leaves_nothing_behind_its_name_line_included`.
 pub fn guard_answer(answer: &str, turn: &Turn, question: &str, instructions: &str) -> String {
     let given = format!("{question}\n{instructions}").to_lowercase();
     let mut evidence = given.clone();
@@ -589,7 +620,18 @@ pub fn guard_answer(answer: &str, turn: &Turn, question: &str, instructions: &st
             .any(|v| backed(v, &lower))
     {
         tracing::warn!(tool = %tool, "ask: the answer used nothing the engine read returned; read rendered");
+        // #12850: the read alone; a thread-name line can repeat the stale answer.
         return render_read(tool, &call.text);
+    }
+    // #14330: an id or title in a delivered text file is that file's; one on
+    // an image cannot be checked, unless the turn is about a live source.
+    if let Some(file) = &turn.file {
+        let live = names_live_source(owner_question(question)) || names_live_source(answer);
+        if file.image && !live {
+            return answer.to_string();
+        }
+        evidence.push_str(&file.text);
+        evidence.push('\n');
     }
     let evidence = evidence.to_lowercase();
     let unbacked: Vec<Range<usize>> = claims(answer)

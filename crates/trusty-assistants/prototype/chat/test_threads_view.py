@@ -200,7 +200,7 @@ VIEW_STEPS = r"""
   out.renameBody = calls.find((c) => c.url.endsWith("/threads/thr_p/name")).body;
   byId.text.value = "next"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
   out.next_turn_thread = calls.filter((c) => /chat\/turn$/.test(c.url)).pop().body.thread_id;
-  fire(sources[sources.length - 1], "done", {}); await tick();
+  await fire(sources[sources.length - 1], "done", {}); await tick();
   // Branch from here on the reopened reply.
   let branch = null; const wb = (n) => { if (n.dataset && n.dataset.branch === "turn_p1") branch = n; (n.children || []).forEach(wb); }; wb(byId.events);
   branch.onclick(); await tick();
@@ -302,8 +302,8 @@ BRANCH_STEPS = r"""
   const failedId = calls.filter((c) => /chat\/turn$/.test(c.url)).length && sources[sources.length - 1].url.split("/").pop();
   out.failed_id = failedId;
   out.before_done = marks(byId.events, []).filter((m) => m.startsWith(failedId + ":"));
-  fire(sources[sources.length - 1], "failure", { error: "neutral failure" });
-  fire(sources[sources.length - 1], "done", {}); await tick();
+  await fire(sources[sources.length - 1], "failure", { error: "neutral failure" });
+  await fire(sources[sources.length - 1], "done", {}); await tick();
   out.live = evs(byId.events, []);
   let own = null; const w = (n) => { if (n.dataset && n.dataset.branch === failedId && n.dataset.branchPart === "reply") own = n; (n.children || []).forEach(w); }; w(byId.events);
   if (own) { own.onclick(); await tick(); await tick(); }

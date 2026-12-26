@@ -371,27 +371,69 @@ pub fn git_redirect_vars(ambient: impl IntoIterator<Item = OsString>) -> Vec<OsS
 ///
 /// Why: see [`GIT_ENV_REDIRECTS`]. Every git call in this crate goes through
 /// here, so no call site can forget the scrub.
-/// Test: `inherited_git_redirect_env_never_reaches_the_servers_git_calls`.
+/// What: it also sets `safe.bareRepository=explicit` on the command line,
+/// which wins over every config file: git 2.38 and later then reads a
+/// repository only through a `.git` entry. An older git ignores the key;
+/// [`is_ordinary_checkout`] does not need it.
+/// Test: `inherited_git_redirect_env_never_reaches_the_servers_git_calls`,
+/// `git_command_reads_no_repository_outside_a_git_entry`.
 pub(crate) fn git_command(dir: &Path) -> Command {
     let mut command = Command::new("git");
     command.arg("-C").arg(dir);
+    command.args(["-c", "safe.bareRepository=explicit"]);
     for var in git_redirect_vars(std::env::vars_os().map(|(name, _)| name)) {
         command.env_remove(var);
     }
     command
 }
 
+/// The top level of the ordinary checkout containing `dir`, or `None`.
+///
+/// Why: a project directory must belong to an ordinary git checkout. Every
+/// identity read in this crate starts from this root.
+/// What: `git -C <dir> rev-parse --show-toplevel` through [`git_command`],
+/// accepted only when [`is_ordinary_checkout`] agrees. A missing `git` reads
+/// as `None`. No network, and the output is never logged.
+/// Test: `a_tracked_directory_with_git_file_names_is_not_a_checkout`,
+/// `a_linked_worktree_is_a_checkout`, `a_submodule_is_a_checkout`.
+pub(crate) fn checkout_root(dir: &Path) -> Option<PathBuf> {
+    let output = git_command(dir)
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let root = String::from_utf8(output.stdout).ok()?;
+    let root = PathBuf::from(root.trim_end_matches(['\n', '\r']));
+    is_ordinary_checkout(dir, &root).then_some(root)
+}
+
+/// Whether `root` is the nearest directory at or above `dir` with a `.git`
+/// entry, a directory or a file.
+///
+/// Why: it reads the disk, so it holds for every git version.
+/// Test: `the_top_level_must_be_the_nearest_directory_with_a_git_entry`.
+pub(crate) fn is_ordinary_checkout(dir: &Path, root: &Path) -> bool {
+    let (Ok(dir), Ok(root)) = (dir.canonicalize(), root.canonicalize()) else {
+        return false;
+    };
+    dir.ancestors()
+        .find(|dir| dir.join(".git").symlink_metadata().is_ok())
+        == Some(root.as_path())
+}
+
 /// The `origin` remote URL of the checkout containing `dir`, if any.
 ///
 /// Why: the project and owner scopes come from the git remote (DOC-74 §15.3).
-/// What: `git -C <dir> config --get remote.origin.url` through
+/// What: `git config --get remote.origin.url` at [`checkout_root`] through
 /// [`git_command`], so inherited redirect variables are ignored; no network. A
 /// missing `git`, a non-checkout, or no origin all read as `None`. The URL is
 /// returned to the caller and never logged: it can carry a token.
 /// Test: `scope_derive_reads_the_origin_remote`,
 /// `scope_derive_without_a_remote_fails_closed`.
 pub(crate) fn origin_remote_url(dir: &Path) -> Option<String> {
-    let output = git_command(dir)
+    let output = git_command(&checkout_root(dir)?)
         .args(["config", "--get", "remote.origin.url"])
         .output()
         .ok()?;
@@ -411,13 +453,14 @@ pub const SECRETS_REPO_GIT_KEY: &str = "trusty.secrets.repo";
 /// The checkout's own `trusty.secrets.repo` value, if set.
 ///
 /// Why: #11346 — a checkout with no `origin` names its identity explicitly.
-/// What: `git config --local --get trusty.secrets.repo` through
-/// [`git_command`]. `--local` reads `.git/config` only, the same file that
-/// holds `remote.origin.url`; a global or system value never applies, so
-/// one setting cannot map every remote-less checkout to one vault.
+/// What: `git config --local --get trusty.secrets.repo` at
+/// [`checkout_root`] through [`git_command`]. `--local` reads `.git/config`
+/// only, the same file that holds `remote.origin.url`; a global or system
+/// value never applies, so one setting cannot map every remote-less checkout
+/// to one vault.
 /// Test: `scope_derive_without_a_remote_reads_the_local_repo_key`.
 pub(crate) fn local_secrets_repo(dir: &Path) -> Option<String> {
-    let output = git_command(dir)
+    let output = git_command(&checkout_root(dir)?)
         .args(["config", "--local", "--get", SECRETS_REPO_GIT_KEY])
         .output()
         .ok()?;

@@ -3,7 +3,7 @@ name: tm-epic
 description: Author a GitHub epic — one tracker issue plus one native sub-issue per phase — when a gate sits between stages. The gate test, the four rules, how to write acceptance criteria, the five tracker-update triggers, and the tm issue epic verbs that maintain the tracker.
 user-invocable: true
 metadata:
-  version: "0.1.0"
+  version: "0.2.0"
 category: pm-workflow
 tags: [tickets, github, epic, phases, tracker, pm-required]
 effort: medium
@@ -108,7 +108,9 @@ Standard" in `tm-ticketing`. The tracker's type label is `epic`. Each phase
 takes a type label from the same six-value set (`bug`, `enhancement`,
 `refactor`, `chore`, `documentation`, `epic`) — the type of the work that
 phase does; there is no seventh `phase` type. A phase takes its parent's
-milestone.
+milestone, but a `bug` phase never inherits a feature milestone.
+`tm issue epic create` gives every phase the tracker's milestone, so move such
+a phase afterwards.
 
 🔴 The tracker and every phase carry a milestone, relationships and state —
 `tm-ticketing`, "Every issue: milestone, relationships, state".

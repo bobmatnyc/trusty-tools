@@ -42,6 +42,8 @@ use graph_arm::graph_nearest;
 // #9275: drawer-level replace / delete / search over `{drawer}#n` chunk rows.
 mod groups;
 
+// #14232: similarity of named drawers, for the exact lookup.
+mod by_id;
 mod key_cache;
 use key_cache::KeyCache;
 

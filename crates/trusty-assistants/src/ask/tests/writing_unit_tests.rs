@@ -11,9 +11,10 @@ use std::path::Path;
 use crate::ask::handoff_claims::{approve_commands, claims, pending_claims};
 use crate::ask::okg_docs::{
     Document, Head, Sources, closest_titles, documents_of, editor_link, has_term, named_title,
-    parse_head, terms,
+    opens_title, parse_head, requested_title, same_title, terms,
 };
 use crate::ask::okg_index::seam;
+use crate::ask::source_lookup::builds_title;
 use crate::ask::writing::append_note;
 
 fn doc(rel: &str, titles: &[&str]) -> Document {
@@ -175,6 +176,359 @@ fn a_question_names_a_title_by_its_words() {
     // One-word titles and partial phrases are not a title.
     assert_eq!(named("Open my lantern draft"), None);
     assert_eq!(named("a lantern at noontime"), None);
+}
+
+/// #14319: equal titles are one open choice per source file; a path in the
+/// question picks one, a file name two folders share does not.
+#[test]
+fn equal_titles_stay_open_until_a_path_picks_one() {
+    let mut copy = doc("again/noon.md", &["Noon Lantern"]);
+    copy.source = Path::new("/okg/a/noon.md").to_path_buf();
+    let docs = [
+        doc("a/noon.md", &["Noon Lantern", "noon"]),
+        doc("b/noon.md", &["noon lantern"]),
+        doc("b/quay.md", &["Noon  Lantern!"]),
+        doc("c.md", &["Noon Lantern, Revised"]),
+        copy,
+    ];
+    let open = |question: &str| -> Vec<&str> {
+        let all = same_title("Noon Lantern", question, &docs);
+        all.iter().map(|d| d.rel.as_str()).collect()
+    };
+    for (question, want) in [
+        (
+            "Open Noon Lantern",
+            &["a/noon.md", "b/noon.md", "b/quay.md"][..],
+        ),
+        ("Open Noon Lantern, b/noon.md", &["b/noon.md"][..]),
+        ("Open Noon Lantern, /okg/a/noon.md", &["a/noon.md"][..]),
+        ("Open Noon Lantern, quay.md", &["b/quay.md"][..]),
+        (
+            "Open Noon Lantern, noon.md",
+            &["a/noon.md", "b/noon.md"][..],
+        ),
+    ] {
+        assert_eq!(open(question), want, "{question}");
+    }
+}
+
+/// #14319: `noon.md` is the exact path of the document in the top folder, and
+/// only the file name of the one in `a`; the end of a longer path is no exact
+/// path.
+#[test]
+fn an_exact_path_counts_more_than_a_file_name() {
+    let docs = [
+        doc("a/noon.md", &["Noon Lantern"]),
+        doc("noon.md", &["Noon Lantern"]),
+    ];
+    for (question, want) in [
+        ("Open Noon Lantern, noon.md", &["noon.md"][..]),
+        ("Open Noon Lantern, `a/noon.md`", &["a/noon.md"][..]),
+        (
+            "Open Noon Lantern, b/noon.md",
+            &["a/noon.md", "noon.md"][..],
+        ),
+    ] {
+        let all = same_title("Noon Lantern", question, &docs);
+        let open: Vec<&str> = all.iter().map(|d| d.rel.as_str()).collect();
+        assert_eq!(open, want, "{question}");
+    }
+}
+
+/// #14319: an exact path does not pick its document when the message also
+/// names another one by its folder or path. A folder both lie in, and a word
+/// of the title, name no other document.
+#[test]
+fn a_named_folder_keeps_the_tie_open() {
+    let docs = [
+        doc("a/noon.md", &["Noon Lantern"]),
+        doc("lantern/noon.md", &["Noon Lantern"]),
+        doc("noon.md", &["Noon Lantern"]),
+    ];
+    for (question, want) in [
+        (
+            "Open Noon Lantern, the noon.md in folder a",
+            &["a/noon.md", "noon.md"][..],
+        ),
+        (
+            "Open Noon Lantern, noon.md and not a/noon.md",
+            &["a/noon.md", "noon.md"][..],
+        ),
+        ("Open Noon Lantern, the noon.md in okg", &["noon.md"][..]),
+        ("Open Noon Lantern at /okg/noon.md", &["noon.md"][..]),
+    ] {
+        let all = same_title("Noon Lantern", question, &docs);
+        let open: Vec<&str> = all.iter().map(|d| d.rel.as_str()).collect();
+        assert_eq!(open, want, "{question}");
+    }
+}
+
+/// #14319: a path that lies only inside a longer one of the tied documents does
+/// not count, and the end of a longer path still picks its document.
+#[test]
+fn a_path_inside_a_longer_one_does_not_count() {
+    let docs = [
+        doc("Copy of noon.md", &["Noon Lantern"]),
+        doc("a/noon.md", &["Noon Lantern"]),
+        doc("noon.md", &["Noon Lantern"]),
+    ];
+    for (question, want) in [
+        ("Open Noon Lantern, Copy of noon.md", "Copy of noon.md"),
+        ("Open Noon Lantern, /okg/Copy of noon.md", "Copy of noon.md"),
+        ("Open Noon Lantern, ./a/noon.md", "a/noon.md"),
+        ("Open Noon Lantern, ~/okg/a/noon.md", "a/noon.md"),
+        ("Open a Noon Lantern, a/noon.md", "a/noon.md"),
+        ("Open a Noon Lantern, Copy of noon.md", "Copy of noon.md"),
+    ] {
+        let all = same_title("Noon Lantern", question, &docs);
+        let open: Vec<&str> = all.iter().map(|d| d.rel.as_str()).collect();
+        assert_eq!(open, [want], "{question}");
+    }
+}
+
+/// #14319: an unquoted `by title:` title ends where the next sentence starts;
+/// a mark inside it does not cut it, and quotes end it for certain.
+#[test]
+fn a_by_title_title_ends_where_the_next_sentence_starts() {
+    for (asked, want) in [
+        ("Dr. Smith Notes", "Dr. Smith Notes"),
+        ("Vol. 2 Notes. Give me the link.", "Vol. 2 Notes"),
+        ("Why? Notes. Give me the link.", "Why? Notes"),
+        ("Notes of Dr. Smith", "Notes of Dr. Smith"),
+        ("\"Dr. Smith Notes\". Give me the link.", "Dr. Smith Notes"),
+        ("Noon Lantern. Give me the link.", "Noon Lantern"),
+        ("Noon. Lantern oil is low", "Noon"),
+        ("Noon. Give me the link.", "Noon"),
+    ] {
+        let title = requested_title(&format!("Open my draft by title: {asked}"));
+        assert_eq!(title.as_deref(), Some(want), "{asked}");
+    }
+}
+
+/// #14319: a mark inside the title ends no sentence; every other mark does,
+/// also one that stands where the title has a plain space.
+#[test]
+fn a_mark_in_a_title_ends_no_sentence() {
+    let title = "Dr. Smith Notes";
+    for question in [
+        "Revise my dr. smith notes. Then call Ana.",
+        "Fix the typo in Dr. Smith Notes",
+    ] {
+        assert!(builds_title(question, title), "{question}");
+    }
+    assert!(opens_title("Open Dr. Smith Notes. Then call Ana.", title));
+    assert!(opens_title("Open Why now? Then call Ana.", "Why now?"));
+    for (question, title) in [
+        ("Fix the typo. Is Dr. Smith Notes done?", title),
+        (
+            "Update Ana, Dr. Jones is in; Dr. Smith Notes can wait",
+            title,
+        ),
+        ("Finish by noon. Lantern oil is low.", "Noon Lantern"),
+    ] {
+        assert!(!builds_title(question, title), "{question}");
+        assert!(!opens_title(question, title), "{question}");
+    }
+}
+
+/// #14319: only a request that can mean nothing but the document opens it.
+#[test]
+fn only_a_plain_request_opens_a_title() {
+    for question in [
+        "Open my Noon Lantern draft for me.",
+        "Can you pull up the Noon Lantern document?",
+        "Open my draft The Noon Lantern by title in the editor",
+        "Please show me my old saved draft \"Noon Lantern\" now",
+        "Read Noon Lantern",
+    ] {
+        assert!(opens_title(question, "Noon Lantern"), "{question}");
+    }
+    assert!(opens_title(
+        "Open my draft The Copper Bell Ferry now",
+        "The Copper Bell Ferry"
+    ));
+    for question in [
+        "Schedule a call about Noon Lantern",
+        "Find a time to discuss the Noon Lantern draft",
+        "Show my Noon Lantern tasks",
+        "Remind me to read the Noon Lantern draft",
+        "Did Ana open the Noon Lantern draft?",
+        "Did you open the Noon Lantern draft?",
+        "What does this mail want? \"Hi Sam. Please open the Noon Lantern draft.\"",
+        "Open the Noon Lanterns draft",
+        "Open",
+    ] {
+        assert!(!opens_title(question, "Noon Lantern"), "{question}");
+    }
+}
+
+/// #14319: a build or revise verb counts only when it opens the request and
+/// the title follows it in the same sentence.
+#[test]
+fn only_an_opening_verb_builds_a_title() {
+    for question in [
+        "Revise Noon Lantern",
+        "please update the Noon Lantern before Friday",
+        "Could you please turn quay.md, my Noon Lantern, into a poem?",
+        "Will you finish \"Noon Lantern\"?",
+    ] {
+        assert!(builds_title(question, "Noon Lantern"), "{question}");
+    }
+    for question in [
+        "When did you finish the Noon Lantern?",
+        "You finish the Noon Lantern when?",
+        "Schedule a call about Noon Lantern and make it 30 minutes",
+        "What is this? \"Hi Sam, please update the Noon Lantern before Friday.\"",
+        "Fix the typo. Is Noon Lantern done?",
+        "Based on Noon Lantern, who is Ana?",
+        "Update the Noon Lanterns",
+    ] {
+        assert!(!builds_title(question, "Noon Lantern"), "{question}");
+    }
+}
+
+/// #13415 criterion 1: words between the determiner and the noun name the
+/// same title as the plain phrasing does.
+#[test]
+fn modifier_words_before_the_noun_name_the_same_title() {
+    let plain = requested_title("find my draft titled \"Noon Lantern\"");
+    assert_eq!(plain.as_deref(), Some("Noon Lantern"));
+    for question in [
+        "find my saved draft titled \"Noon Lantern\"",
+        "Find my Saved draft called “Noon Lantern”",
+        "open our half-finished saved article named \"Noon Lantern\"",
+        "find the saved draft titled \"Noon Lantern\"",
+        "open the most recent saved document titled \"Noon Lantern\"",
+        "find my latest saved draft titled \"Noon Lantern\"",
+        "find my old saved article titled \"Noon Lantern\"",
+        "find my unfinished saved article titled \"Noon Lantern\"",
+        "find my saved draft titled \"Noon Lantern\" so I can write the next part",
+        "Look on my desk for my saved draft titled \"Noon Lantern\"",
+    ] {
+        assert_eq!(requested_title(question), plain, "{question}");
+    }
+}
+
+/// #13415: a determiner earlier in the sentence does not hide the phrase
+/// that names the title, which matched before the slot took modifiers.
+#[test]
+fn an_earlier_determiner_does_not_hide_the_titled_draft() {
+    for question in [
+        "Open the link to the draft titled \"Noon Lantern\"",
+        "Show the notes in my draft titled \"Noon Lantern\"",
+        "Is the title of my draft in the document called \"Noon Lantern\"?",
+    ] {
+        let title = requested_title(question);
+        assert_eq!(title.as_deref(), Some("Noon Lantern"), "{question}");
+    }
+}
+
+/// #13415 criterion 2: no quoted title is no lookup, and neither is a
+/// sentence that only mentions a draft or names another person's.
+#[test]
+fn a_sentence_that_only_mentions_a_draft_names_no_title() {
+    for question in [
+        // No quoted title.
+        "my saved draft",
+        "Where is my saved draft?",
+        "Open my saved draft titled Noon Lantern",
+        "Open my saved draft titled \"\"",
+        "I finished my saved draft after \"Noon Lantern\" was read.",
+        "My saved draft is titled \"Noon Lantern\".",
+        // The noun belongs to another phrase.
+        "My sister wrote an article titled \"Noon Lantern\".",
+        "The reviewer of a draft titled \"Noon Lantern\" was kind.",
+        "The app cannot find file named \"Noon Lantern\".",
+        "The poem and draft titled \"Noon Lantern\" differ.",
+        // Another person's document.
+        "Open my friend's draft titled \"Noon Lantern\"",
+        "Open my friend’s saved draft titled \"Noon Lantern\"",
+        // More than three words, a line break, a comma.
+        "The second very old saved draft titled \"Noon Lantern\"",
+        "Read the plan\nDraft titled \"Noon Lantern\"",
+        "Look at the plan, draft titled \"Noon Lantern\"",
+    ] {
+        assert_eq!(requested_title(question), None, "{question}");
+    }
+}
+
+/// #13415: a word the lookup does not know as one for an own saved document
+/// names no title: the document can be in another place.
+#[test]
+fn a_document_from_another_place_is_no_lookup() {
+    for phrase in [
+        "the Google doc",
+        "my Google doc",
+        "my saved Google doc",
+        "the attached file",
+        "my attached file",
+        "the shared document",
+        "our shared document",
+        "the Guardian article",
+        "my Guardian article",
+        // Without `saved` it can be outside the OKG.
+        "my latest article",
+        "my latest draft",
+        "our half-finished article",
+        "the latest article",
+        "the most recent article",
+    ] {
+        let question = format!("What does {phrase} titled \"Noon Lantern\" say?");
+        assert_eq!(requested_title(&question), None, "{question}");
+    }
+}
+
+/// #13415: a word that says the document does not exist yet is no modifier.
+#[test]
+fn a_document_that_does_not_exist_yet_is_no_lookup() {
+    for words in [
+        "new",
+        "brand new",
+        "brand-new",
+        "next",
+        "upcoming",
+        "coming",
+        "future",
+        "forthcoming",
+        "planned",
+        "intended",
+        "proposed",
+        "unwritten",
+        "to-be-written",
+        "next long",
+    ] {
+        let question = format!("Tell me about my {words} article titled \"Noon Lantern\"");
+        assert_eq!(requested_title(&question), None, "{question}");
+    }
+    let question = "Help me write my new article titled \"Noon Lantern\"";
+    assert_eq!(requested_title(question), None);
+}
+
+/// #13415: a sentence that asks for work on a document, with the verb
+/// anywhere before the noun, does not become a lookup through a modifier.
+#[test]
+fn a_request_for_work_before_the_noun_is_no_lookup() {
+    for start in [
+        "Help me write",
+        "I would like to draft",
+        "Could we create",
+        "Let's plan",
+        "I am writing",
+        "I am planning",
+        "Help me begin",
+        "I need ideas to compose the ending of",
+        "Help my team prepare",
+        "I want to use",
+        "Help me summarize",
+        "Help me shorten",
+        "I am editing",
+    ] {
+        let question = format!("{start} my saved article titled \"Noon Lantern\"");
+        assert_eq!(requested_title(&question), None, "{question}");
+    }
+    // The verb inside the slot.
+    let question = "Help my team write article titled \"Noon Lantern\"";
+    assert_eq!(requested_title(question), None);
 }
 
 #[test]
