@@ -17,14 +17,22 @@ struct MobileDevice: Decodable, Identifiable, Sendable {
         var id: String { operation + "/" + (assistant ?? "") }
     }
 
+    /// #14438: an older gateway may still have its one switch for all on, and it can't be turned off from here.
+    var warning: String? {
+        okg_assistants == nil ? "The mobile gateway on this Mac needs an update. Until then, this device may be able to read what every assistant knows." : nil
+    }
+
     /// The switches of this device: only what the gateway sends. A name that is on is shown also when no assistant has it any more.
     func access(_ assistants: [String]) -> [Access] {
         let files = workspace.map { Access(name: "Read and edit workspace files", operation: "workspace", on: $0) }
         guard let okg_assistants else { return [files].compactMap(\.self) }
         let names = assistants.filter(ChatAPI.offersOKG)
         return [files].compactMap(\.self) + (names + okg_assistants.filter { !names.contains($0) }).map {
-            Access(name: "Read knowledge (OKG): \($0)", operation: "okg", assistant: $0, on: okg_assistants.contains($0),
-                   note: "This device can browse and open what \($0) knows, including text from your messages and files.")
+            // #14438: the switch belongs to the name. An empty list is one that is not read yet.
+            let gone = !names.contains($0) && !assistants.isEmpty
+            return Access(name: "Read knowledge (OKG): \($0)", operation: "okg", assistant: $0, on: okg_assistants.contains($0),
+                          note: gone ? "No assistant has this name now. This device could read a new assistant with this name."
+                              : "This device can browse and open what \($0) knows, including text from your messages and files.")
         }
     }
 
@@ -133,6 +141,10 @@ struct PairedDevicesView: View {
                                             Text(note).font(.callout).foregroundStyle(Foundry.secondary)
                                                 .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
                                         }
+                                    }
+                                    if let warning = device.warning {
+                                        Label(warning, systemImage: "exclamationmark.triangle").font(.callout)
+                                            .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
                                     }
                                 }
                                 Button("Revoke…") { revokeTarget = device }

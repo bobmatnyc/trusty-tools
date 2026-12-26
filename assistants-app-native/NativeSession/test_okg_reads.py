@@ -5,9 +5,12 @@ the console here. All values are invented.
 Run: ``python3 -B -m unittest -v test_okg_reads`` from this directory.
 """
 
+import contextlib
 import copy
 import io
 import json
+import socket
+import sqlite3
 import time
 import unittest
 from unittest import mock
@@ -229,6 +232,25 @@ class RefusalTests(OkgCase):
                 self.assertEqual(Console.seen[-1][1], BASE + "show")
                 if wanted == 403:
                     okg_switch.turn(self.store, self.device, "writer", True)
+
+    def test_a_database_error_before_or_after_the_read_gives_no_knowledge(self):
+        path, body = BASE + "show", json.dumps(BODIES["show"]).encode()
+        real, broken = okg_switch._on, sqlite3.OperationalError("database is locked")
+        for name, answers, reads in (("before", [broken], 0), ("after", [real(self.store), broken], 1)):
+            with self.subTest(name), mock.patch.object(okg_switch, "_on", side_effect=answers) as asked, \
+                    mock.patch.object(self.server, "handle_error"):
+                Console.seen.clear()
+                headers = self.headers(self.session, path, "POST", body)
+                received = b""
+                with contextlib.closing(socket.create_connection(self.server.server_address, timeout=5)) as conn:
+                    head = "".join(f"{key}: {value}\r\n" for key, value in headers.items())
+                    conn.sendall(f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {len(body)}\r\n"
+                                 f"{head}\r\n".encode() + body)
+                    while part := conn.recv(65536):
+                        received += part
+                self.assertEqual(received, b"", "the connection ends without an answer")
+                self.assertEqual(asked.call_count, reads + 1)
+                self.assertEqual([seen[1] for seen in Console.seen].count(path), reads)
 
     def test_every_other_method_and_path_is_refused(self):
         exact = [BASE + verb for verb in BODIES]

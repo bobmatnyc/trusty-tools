@@ -160,9 +160,13 @@ enum OKGWords {
 enum OKGProblem: Error, Equatable {
     case off, session, noEntry, ambiguous, changed, superseded, busy, damaged, outdated, noQuery, unavailable, unreachable, unexpected
 
-    init(status: Int, body: Data, read: OKGRead) {
+    static func kind(_ body: Data) -> String? {
         struct Refusal: Decodable { let kind: String? }
-        self = switch (try? JSONDecoder().decode(Refusal.self, from: body))?.kind {
+        return (try? JSONDecoder().decode(Refusal.self, from: body))?.kind
+    }
+
+    init(status: Int, body: Data, read: OKGRead) {
+        self = switch Self.kind(body) {
         case "okg_off": .off
         case "not_found": .noEntry
         case "ambiguous": .ambiguous
@@ -227,14 +231,28 @@ extension ChatAPI {
     func allowedOKG(_ assistants: [String]) async throws -> [String] {
         var allowed: [String] = []
         for assistant in assistants where Self.offersOKG(assistant) {
-            do { let _: OKGShown = try await okg(.show, assistant, .init()) } catch OKGProblem.off { continue } catch OKGProblem.unexpected {}
-            allowed.append(assistant)
+            let (status, body) = try await okgReply(.show, assistant, .init())
+            switch (status, OKGProblem.kind(body)) {
+            case (400, "invalid_input"): allowed.append(assistant)
+            case (403, "okg_off"): break
+            case (200, _), (_, "okg_off"): throw OKGProblem.unexpected
+            default: throw OKGProblem(status: status, body: body, read: .show)
+            }
         }
         return allowed
     }
 
     /// What: one answer for exactly this read and assistant, or an `OKGProblem`; `CancellationError` when it was ended.
     func okg<Answer: OKGAnswer>(_ read: OKGRead, _ assistant: String, _ fields: OKGFields) async throws -> Answer {
+        let (status, data) = try await okgReply(read, assistant, fields)
+        guard status == 200 else { throw OKGProblem(status: status, body: data, read: read) }
+        guard let answer = try? JSONDecoder().decode(Answer.self, from: data),
+              answer.version == 1, answer.command == read.rawValue, answer.instance == assistant else { throw OKGProblem.unexpected }
+        return answer
+    }
+
+    /// The status and body as they came.
+    private func okgReply(_ read: OKGRead, _ assistant: String, _ fields: OKGFields) async throws -> (status: Int, body: Data) {
         guard Self.offersOKG(assistant) else { throw OKGProblem.unexpected }
         let url = ["console", "assistants", assistant, "okg", read.rawValue].reduce(session.base) { $0.appendingPathComponent($1) }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 35)
@@ -245,10 +263,7 @@ extension ChatAPI {
             let (data, response) = try await session.transport.data(for: session.signed(request))
             try Task.checkCancellation()
             guard let http = response as? HTTPURLResponse else { throw OKGProblem.unexpected }
-            guard http.statusCode == 200 else { throw OKGProblem(status: http.statusCode, body: data, read: read) }
-            let answer = try JSONDecoder().decode(Answer.self, from: data)
-            guard answer.version == 1, answer.command == read.rawValue, answer.instance == assistant else { throw OKGProblem.unexpected }
-            return answer
+            return (http.statusCode, data)
         } catch {
             try Task.checkCancellation()
             throw OKGProblem(error)

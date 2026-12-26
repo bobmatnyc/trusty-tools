@@ -34,7 +34,7 @@ class SwitchTests(harness.GatewayHarness):
         """The one switch for all assistants, on, as the gateway before #14438 wrote it."""
         with closing(sqlite3.connect(self.store.path)) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS okg_access (device TEXT PRIMARY KEY, approval TEXT NOT NULL)")
-            db.execute("INSERT INTO okg_access SELECT id,approval FROM devices")
+            db.execute("INSERT OR REPLACE INTO okg_access SELECT id,approval FROM devices")
 
     def approval(self):
         """Approve the same device again, as pairing it a second time does."""
@@ -89,7 +89,22 @@ class SwitchTests(harness.GatewayHarness):
         self.assertEqual(okg_switch.mark(self.store, self.store.devices())[0]["okg_assistants"], [])
         okg_switch.turn(self.store, self.device, "izzie", True)
         self.assertFalse(self.allowed())
-        self.assertNotIn("okg_access", self.tables(), "an older gateway must not open every tree again")
+
+    def test_the_first_look_removes_the_old_switch(self):
+        """An older gateway after a downgrade must not open every tree again, also when nothing was changed."""
+        for name, look in (("a read", self.allowed), ("the pane", lambda: self.command("status")),
+                           ("a change", lambda: okg_switch.turn(self.store, self.device, "writer", False))):
+            with self.subTest(name):
+                self.old_row()
+                self.assertIn("okg_access", self.tables())
+                look()
+                self.assertNotIn("okg_access", self.tables())
+
+    def test_a_database_error_is_no_yes(self):
+        okg_switch.turn(self.store, self.device, "writer", True)
+        with mock.patch.object(self.store, "db", side_effect=sqlite3.OperationalError("locked")), \
+                self.assertRaises(sqlite3.OperationalError):
+            self.allowed()
 
     def test_the_old_request_without_an_assistant_opens_nothing(self):
         with mock.patch("gateway.subprocess.run") as run:

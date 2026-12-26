@@ -9,10 +9,11 @@ final class OKGMac: URLProtocol, @unchecked Sendable {
     struct Request: Sendable { let path: String; let fields: [String: String]; let raw: String; let headers: [String: String]
         var read: String { String(path.split(separator: "/").last ?? "") } }
     typealias Answer = @Sendable (Request) -> (status: Int, body: String)
-    private struct State: Sendable { var requests: [Request] = []; var answer: Answer? }
+    private struct State: Sendable { var requests: [Request] = []; var answer: Answer?; var exact = false }
     private static let state = OSAllocatedUnfairLock(initialState: State())
     static var requests: [Request] { state.withLock { $0.requests } }
-    static func reset(_ answer: Answer? = nil) { state.withLock { $0 = State(answer: answer) } }
+    /// `exact`: also a `show` without an id gets the answer of the test.
+    static func reset(exact: Bool = false, _ answer: Answer? = nil) { state.withLock { $0 = State(answer: answer, exact: exact) } }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -29,7 +30,9 @@ final class OKGMac: URLProtocol, @unchecked Sendable {
         let fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
         let seen = Request(path: url.path, fields: fields?.compactMapValues { $0 as? String } ?? [:], raw: String(decoding: body, as: UTF8.self), headers: request.allHTTPHeaderFields ?? [:])
         let answer = Self.state.withLock { $0.requests.append(seen); return $0.answer } ?? Self.garden
-        let (status, text) = answer(seen)
+        var (status, text) = answer(seen)
+        // As the gateway: a `show` without an id is refused when the switch is on.
+        if status == 200, seen.read == "show", seen.raw == "{}", !Self.state.withLock({ $0.exact }) { (status, text) = Self.refusal(400, "invalid_input") }
         guard status > 0, let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil) else {
             client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
             return
@@ -278,8 +281,42 @@ private struct ExplorerSessionView<Content: View>: View {
             XCTAssertEqual(OKGMac.requests.map(\.path), ["sample", "second", "third"].map { "/api/console/assistants/\($0)/okg/show" })
             XCTAssertEqual(Set(OKGMac.requests.map(\.raw)), ["{}"], "a request that reads nothing")
         }
+    }
+
+    /// #14438: only the two answers of the gateway to an empty `show` count.
+    func testAnyOtherAnswerTellsNothingAboutTheSwitch() async throws {
+        let shown = OKGMac.shown(.init(path: "/api/console/assistants/sample/okg/show", fields: [:], raw: "{}", headers: [:]), OKGMac.river, text: "x")
+        let answers: [(answer: (status: Int, body: String), problem: OKGProblem)] = [
+            ((200, "<html>portal</html>"), .unexpected), (shown, .unexpected), ((200, #"{"kind":"invalid_input"}"#), .unexpected),
+            ((200, #"{"kind":"okg_off"}"#), .unexpected), ((500, #"{"kind":"okg_off"}"#), .unexpected), (OKGMac.refusal(400, nil), .unavailable),
+            (OKGMac.refusal(403, nil), .unavailable), (OKGMac.refusal(503, "unavailable"), .unavailable), (OKGMac.refusal(401, nil), .session),
+            (OKGMac.refusal(404, nil), .outdated), ((0, ""), .unreachable)]
+        for (answer, problem) in answers {
+            OKGMac.reset(exact: true) { _ in answer }
+            do {
+                let found = try await Self.api().allowedOKG(["sample"])
+                XCTFail("\(answer) gave \(found)")
+            } catch { XCTAssertEqual(error as? OKGProblem, problem, "\(answer)") }
+        }
+    }
+
+    /// #14438: what the page says about the check; `has.dot` has no reads of its own that would say it.
+    func testAFailedCheckIsShownWithoutAKnowledgeRouteToo() async throws {
+        let allowed = OKGAllowed(), names = ["sample", "has.dot"]
+        XCTAssertEqual(allowed.notice("has.dot", of: names), .checking)
+        XCTAssertNil(allowed.notice("sample", of: names))
         OKGMac.reset { _ in OKGMac.refusal(503, "unavailable") }
-        do { _ = try await api.allowedOKG(names); XCTFail("unknown is not none") } catch { XCTAssertEqual(error as? OKGProblem, .unavailable) }
+        await allowed.check(Self.api(), names)
+        XCTAssertEqual(names.map { allowed.notice($0, of: names) }, [.problem(.unavailable), .problem(.unavailable)])
+        XCTAssertEqual(allowed.names, [])
+        OKGMac.reset { _ in OKGMac.refusal(403, "okg_off") }
+        await allowed.check(Self.api(), names)
+        XCTAssertEqual(names.map { allowed.notice($0, of: names) }, [nil, .problem(.off)], "the reads of sample say it themselves")
+        XCTAssertEqual(allowed.notice("has.dot", of: ["has.dot"]), .chooseAnother, "no switch would help")
+        OKGMac.reset()
+        await allowed.check(Self.api(), names)
+        XCTAssertEqual(names.map { allowed.notice($0, of: names) }, [nil, .chooseAnother])
+        XCTAssertEqual(allowed.names, ["sample"])
     }
 
     func testEveryProblemHasItsOwnText() {
