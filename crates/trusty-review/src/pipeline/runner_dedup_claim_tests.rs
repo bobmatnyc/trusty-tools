@@ -13,13 +13,17 @@
 //! `dry_run_abort_keeps_a_completed_record`, `failed_post_releases_its_claim`,
 //! `connect_failure_releases_its_claim`,
 //! `live_run_on_a_completed_head_is_still_skipped`,
-//! `a_skipped_run_reports_unknown`.
+//! `a_skipped_run_reports_unknown`,
+//! `posted_unknown_releases_its_claim_and_a_second_run_reviews`,
+//! `repeated_drain_passes_post_unknown_at_most_three_times`,
+//! `a_failed_release_after_a_posted_unknown_is_reported`.
 
 use super::optional_context_off::{BODY, FakePrSource, HEAD_SHA, billing_diff, hermetic_config};
 use super::*;
 use crate::pipeline::optional_context::OptionalContextRequest;
 use crate::pipeline::post::{PostContext, finalize_review, finalize_review_at};
 use crate::store::{ClaimOutcome, DedupStore};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const OWNER: &str = "acme";
 const REPO: &str = "billing";
@@ -347,54 +351,72 @@ fn review_requested(delivery_id: &str) -> trusty_common::webhook_relay::RelayDel
     }
 }
 
-/// A loopback GitHub API that accepts one review POST.
-async fn github_accepting_one_review() -> String {
+/// A loopback GitHub API that accepts every review POST, and their count.
+async fn github_accepting_reviews() -> (String, Arc<AtomicUsize>) {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind");
     let api = format!("http://{}", listener.local_addr().expect("addr"));
+    let posts = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&posts);
     tokio::spawn(async move {
-        let (sock, _) = listener.accept().await.expect("accept");
-        let mut sock = BufReader::new(sock);
-        let mut length = 0;
         loop {
-            let mut line = String::new();
-            sock.read_line(&mut line).await.expect("header");
-            let line = line.trim().to_ascii_lowercase();
-            if let Some(value) = line.strip_prefix("content-length:") {
-                length = value.trim().parse().expect("length");
+            let (sock, _) = listener.accept().await.expect("accept");
+            let mut sock = BufReader::new(sock);
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                sock.read_line(&mut line).await.expect("header");
+                let line = line.trim().to_ascii_lowercase();
+                if let Some(value) = line.strip_prefix("content-length:") {
+                    length = value.trim().parse().expect("length");
+                }
+                if line.is_empty() {
+                    break;
+                }
             }
-            if line.is_empty() {
-                break;
-            }
+            sock.read_exact(&mut vec![0; length]).await.expect("body");
+            counted.fetch_add(1, Ordering::SeqCst);
+            let body = r#"{"id":1,"html_url":"http://127.0.0.1/review/1"}"#;
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n{body}",
+                body.len()
+            );
+            sock.write_all(reply.as_bytes()).await.expect("write");
+            sock.shutdown().await.expect("shutdown");
         }
-        sock.read_exact(&mut vec![0; length]).await.expect("body");
-        let body = r#"{"id":1,"html_url":"http://127.0.0.1/review/1"}"#;
-        let reply = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
-             Connection: close\r\n\r\n{body}",
-            body.len()
-        );
-        sock.write_all(reply.as_bytes()).await.expect("write");
-        sock.shutdown().await.expect("shutdown");
     });
-    api
+    (api, posts)
 }
 
-/// Complete the claim for the fixture head through `finalize_review_at`.
-async fn complete_an_earlier_run(config: &ReviewConfig, store: &Arc<DedupStore>) {
+/// Run a live review of `bobmatnyc/trusty-tools#7` the way the runner does:
+/// claim, review, then finalise, posting to `api`.
+///
+/// Why: `run_review_with` posts to the real GitHub API, so the three steps are
+/// joined here with the API root replaced.
+async fn claimed_review(
+    api: &str,
+    config: &ReviewConfig,
+    llm: FakeLlm,
+    store: &Arc<DedupStore>,
+) -> ReviewResult {
     let (owner, repo) = ("bobmatnyc", "trusty-tools");
-    assert_eq!(
-        store.claim(owner, repo, PR, HEAD_SHA).await.expect("claim"),
-        ClaimOutcome::Claimed
-    );
-    let llm = FakeLlm::unparseable_findings();
+    let mut deps = ready_deps(Arc::new(FakeLlm::approves()), None);
+    deps.dedup = Some(Arc::clone(store));
+    let input = run_input(TriggerDecision::ForceLive);
+    let mut started = ReviewResult::new(owner, repo, PR, "t", "u");
+    started.head_sha = HEAD_SHA.to_string();
+    let claimed =
+        crate::pipeline::runner_helpers::claim_slot(config, &input, &deps, started, false).await;
+    if let std::ops::ControlFlow::Break(stopped) = claimed {
+        return stopped;
+    }
     let mut reviewed = review(config, TriggerDecision::ForceDryRun, llm, store).await;
-    assert_eq!(reviewed.verdict, Verdict::Unknown, "{:?}", reviewed.error);
     (reviewed.owner, reviewed.repo) = (owner.to_string(), repo.to_string());
-    let posted = finalize_review_at(
-        &github_accepting_one_review().await,
+    finalize_review_at(
+        api,
         reviewed,
         config,
         TriggerDecision::ForceLive,
@@ -410,9 +432,141 @@ async fn complete_an_earlier_run(config: &ReviewConfig, store: &Arc<DedupStore>)
             dedup: Some(store),
         },
     )
-    .await;
+    .await
+}
+
+/// A config that posts with a fixture token and logs under `dir`.
+fn posting_config(dir: &std::path::Path) -> ReviewConfig {
+    let mut config = hermetic_config();
+    config.log_dir = dir.to_path_buf();
+    config.github_token = "fixture-token".to_string();
+    config
+}
+
+/// Complete the claim for the fixture head by posting a review of it.
+async fn complete_an_earlier_run(config: &ReviewConfig, store: &Arc<DedupStore>) {
+    let (api, _) = github_accepting_reviews().await;
+    // #14413: a posted UNKNOWN no longer completes the claim.
+    let posted = claimed_review(&api, config, FakeLlm::approves(), store).await;
     assert!(posted.posted, "{:?}", posted.error);
-    assert_eq!(posted.verdict, Verdict::Unknown);
+    assert_eq!(posted.verdict, Verdict::Approve);
+}
+
+/// REGRESSION (#14413): a posted UNKNOWN leaves its commit reviewable, and the
+/// review that follows completes the claim.
+/// Test: this test. Fails pre-fix: the second run is skipped as a duplicate.
+#[tokio::test]
+async fn posted_unknown_releases_its_claim_and_a_second_run_reviews() {
+    let (store, dir) = fresh_store();
+    let config = posting_config(dir.path());
+    let (api, posts) = github_accepting_reviews().await;
+
+    let first = claimed_review(&api, &config, FakeLlm::unparseable_findings(), &store).await;
+    assert!(first.posted, "{:?}", first.error);
+    assert_eq!(first.verdict, Verdict::Unknown);
+
+    let second = claimed_review(&api, &config, FakeLlm::approves(), &store).await;
+    assert!(second.posted, "the second run reviews: {:?}", second.error);
+    assert_eq!(second.verdict, Verdict::Approve);
+
+    let third = claimed_review(&api, &config, FakeLlm::approves(), &store).await;
+    assert!(!third.posted, "a finished review is not repeated");
+    assert_eq!(third.verdict, Verdict::Unknown);
+    assert!(crate::run_output::run_is_failure(&third));
+    assert_eq!(posts.load(Ordering::SeqCst), 2);
+}
+
+/// A drain pipeline that posts UNKNOWN to `api`, opening the claim store anew
+/// for each review as a restarted process does.
+struct UnknownDrain {
+    config: ReviewConfig,
+    store_path: std::path::PathBuf,
+    api: String,
+}
+
+#[async_trait]
+impl crate::webhook_drain::ReviewPipeline for UnknownDrain {
+    async fn review(&self, target: &crate::webhook_drain::ReviewTarget) -> anyhow::Result<()> {
+        use crate::pipeline::pr_index::tests::{Registry, two_repo_registry};
+        let store = Arc::new(DedupStore::open(&self.store_path)?);
+        let mut deps = ready_deps(Arc::new(FakeLlm::approves()), None);
+        deps.search = Arc::new(Registry::new(Some(two_repo_registry())));
+        let run = |config: ReviewConfig, _: ReviewInput, _: ReviewDeps| async move {
+            claimed_review(&self.api, &config, FakeLlm::unparseable_findings(), &store).await
+        };
+        crate::webhook_drain::review_target_with(&self.config, deps, target, run).await
+    }
+}
+
+/// #14413: a delivery that cannot be recorded as processed is reprocessed on
+/// every pass, and still posts UNKNOWN at most three times.
+/// What: a plain file sits where the processed ledger's directory belongs.
+/// Test: this test.
+#[tokio::test]
+async fn repeated_drain_passes_post_unknown_at_most_three_times() {
+    use trusty_common::webhook_relay::{DrainPolicy, Inbox, PROCESSED_DIR_NAME, drain_once};
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (api, posts) = github_accepting_reviews().await;
+    let inbox_dir = dir.path().join("inbox");
+    let inbox = Inbox::open(inbox_dir.clone()).expect("inbox");
+    std::fs::write(inbox_dir.join(PROCESSED_DIR_NAME), b"blocked").expect("block the ledger");
+    inbox.take_ownership(&review_requested("d-1")).expect("own");
+
+    let mut seen = Vec::new();
+    for _ in 0..6 {
+        let processor =
+            crate::webhook_drain::ReviewProcessor::with_pipeline(Arc::new(UnknownDrain {
+                config: posting_config(dir.path()),
+                store_path: dir.path().join("dedup.redb"),
+                api: api.clone(),
+            }));
+        let report = drain_once(&inbox, &processor, DrainPolicy::default()).await;
+        assert_eq!(report.scanned, 1, "the delivery is still held: {report:?}");
+        assert_eq!(report.processed, 0, "{report:?}");
+        seen.push(posts.load(Ordering::SeqCst));
+    }
+    assert_eq!(seen, [1, 2, 3, 3, 3, 3], "posts after each pass");
+}
+
+/// #14413: a claim that cannot be released after a posted UNKNOWN is reported,
+/// and stays held so nothing posts again at once.
+/// What: another handle holds the store's lock while the review is finalised.
+/// Test: this test.
+#[tokio::test]
+async fn a_failed_release_after_a_posted_unknown_is_reported() {
+    let (store, dir) = fresh_store();
+    let config = posting_config(dir.path());
+    let (api, _) = github_accepting_reviews().await;
+    assert_eq!(next_claim(&store).await, ClaimOutcome::Claimed);
+    let llm = FakeLlm::unparseable_findings();
+    let reviewed = review(&config, TriggerDecision::ForceDryRun, llm, &store).await;
+
+    let lock = redb::Database::create(dir.path().join("dedup.redb")).expect("hold the lock");
+    let result = finalize_review_at(
+        &api,
+        reviewed,
+        &config,
+        TriggerDecision::ForceLive,
+        true,
+        false,
+        false,
+        PostContext {
+            owner: OWNER,
+            repo: REPO,
+            pr: PR,
+            head_sha: HEAD_SHA,
+            run_mode: RunMode::Cli,
+            dedup: Some(&store),
+        },
+    )
+    .await;
+    drop(lock);
+
+    assert!(result.posted, "{:?}", result.error);
+    let error = result.error.as_deref().unwrap_or_default();
+    assert!(error.contains("claim could not be released"), "{error}");
+    assert!(crate::run_output::run_is_failure(&result), "`run` fails");
+    assert_eq!(next_claim(&store).await, ClaimOutcome::InProgressElsewhere);
 }
 
 /// A run that does not review reports UNKNOWN.
@@ -433,9 +587,7 @@ async fn a_skipped_run_reports_unknown() {
         ("claim completed", "skipped: duplicate"),
     ] {
         let (store, dir) = fresh_store();
-        let mut config = hermetic_config();
-        config.log_dir = dir.path().to_path_buf();
-        config.github_token = "fixture-token".to_string();
+        let config = posting_config(dir.path());
         let inbox = Inbox::open(dir.path().join("inbox")).expect("inbox");
         let pipeline = Arc::new(RecordingDrain {
             config: config.clone(),

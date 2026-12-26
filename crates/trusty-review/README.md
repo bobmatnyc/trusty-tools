@@ -399,7 +399,9 @@ so the ledger is where such a failure shows. `github_issues` makes no GitHub
 call for a local diff, which has no repository.
 
 A repeat review of the same head with different context flags is skipped as a
-duplicate when a dedup store is wired. Push a new head, or clear the claim.
+duplicate when a dedup store is wired. Push a new head, or clear the claim. A
+posted UNKNOWN is not a review: the head can be reviewed again until 3 UNKNOWN
+results were posted for it.
 
 | Retired | Now |
 |---|---|
