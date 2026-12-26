@@ -355,7 +355,8 @@ class SessionRequests(unittest.TestCase):
 
     def test_pairing_request_schema_rejects_unrecognized_options(self):
         for operation, body in [("status", b'{"cmd":"invite"}'), ("invite", b'{"origin":"https://wrong.invalid"}'),
-                                ("approve", b'{"id":"--help"}'), ("workspace", b'{}'),
+                                ("approve", b'{"id":"--help"}'), ("workspace", b'{}'), ("okg", b'{}'),
+                                ("okg", b'{"id":"' + b'1' * 64 + b'","enabled":1}'),
                                 ("workspace", b'{"id":"' + b'1' * 64 + b'","enabled":"false"}')]:
             with self.subTest(operation=operation), self.assertRaises(ValueError):
                 administer_device(operation, body)

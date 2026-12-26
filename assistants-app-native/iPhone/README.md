@@ -45,6 +45,47 @@ A paired device can read three settings in its signed session. It cannot change 
 
 These paths are exact, and every other method and configuration path is refused. A request must use the gateway's own address and carry no `Origin`. A failed read answers `{"error", "kind"}` with fixed text: 503 `unavailable`, or 404 `not_found` when the setting does not exist. The rules are in `NativeSession/phone_reads.py`.
 
+#### Knowledge trees
+
+A paired device can browse, search and open the entries of an assistant's knowledge tree when its switch is on. The switch is separate for each device and off at first. It is turned on at the Mac; the id comes from `mobile_gateway.py devices`:
+
+```sh
+/opt/homebrew/bin/python3 NativeSession/mobile_gateway.py okg <device id> on
+```
+
+`off` closes the trees again, also for a read that is running. A device that is approved anew starts with the switch off.
+
+Each read is `POST /api/console/assistants/{id}/okg/<read>` with a JSON object of at most 8 KiB. All take `limit` (1 to 200) and `cursor`, the `next_cursor` of the answer before.
+
+| `<read>` | Own fields | `items` |
+| --- | --- | --- |
+| `types` | | `type`, `count` |
+| `list` | `type`, optional | entries |
+| `suggest` | `query` | entries |
+| `search` | `query` | entries with `passage` (`field`, `before`, `hit`, `after`) or `null` |
+| `neighbours` | `id` | `label`, `direction`, `state`, `link`, `entry` or `null`, `candidates`, `candidates_total` |
+| `show` | `id` | see below |
+
+Every answer has `version`, `command`, `instance` and `skipped` (`total`, `reasons`). All but `show` have `total`, `limit`, `next_cursor` and `items`; `neighbours` adds `entry`. An entry has `id`, `title`, `type`, `sources` (`source_id`, `kind`, `timestamp`, `trust`) and `sources_total`. `show` has `entry`, `properties` (`name`, `value`, `cut`), `properties_total`, `body` (`text`, `from`, `end`, `total`, `cut`), `links` (`total`, `limit`, `next_cursor`, `items` as in `neighbours`) and `next_cursor` for the next piece of the text. The address or item id of a source stays on the Mac, also as a property, so `sources_total` and `properties_total` can be higher than what is shown.
+
+A refusal is `{"error", "kind"}` with fixed text:
+
+| Status | `kind` | What the app does |
+| --- | --- | --- |
+| 403 | `okg_off` | say that the switch is turned on at the Mac |
+| 400 | `invalid_input` | correct the request |
+| 404 | `not_found` | no such entry |
+| 409 | `ambiguous`, `changed` | send an id; start at the first page |
+| 409 | `superseded` | send the newest typeahead again after a short pause |
+| 429 | `busy` | try again |
+| 500 | `unreadable` | the tree or the entry is damaged |
+| 503 | `outdated`, `unavailable` | update the Mac; try later |
+| 401 | `session` | sign in again |
+
+The checks before the switch (address, session, signature, size) answer with a status and no `kind`, as for the settings. An assistant with a dot in its name has no such route, so the app does not offer it. The rules are in `NativeSession/okg_reads.py` and `NativeSession/okg_switch.py`.
+
+#### Access log
+
 It writes one redacted line per request to `~/Library/Logs/Trusty Mobile Gateway/access.jsonl`. Client addresses are shortened to their /24 (IPv4) or /48 (IPv6) network. `NativeSession/mobile_gateway.py log --since 24h` prints the entries as a table.
 
 ## Local simulator pairing
