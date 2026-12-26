@@ -381,9 +381,9 @@ def _patch_held(rd: RunDir) -> str | None:
 
 def cmd_status(args: argparse.Namespace) -> int:
     rd = _existing(args.run_id)
-    held = _patch_held(rd)
     lives = records.agent_lives(rd)             # before the load: an agent that is ending can still change the result
     state, _ = records.load(rd)
+    held = None if not lives or state.get("stop") or metrics.work_status(state) == "running" else _patch_held(rd)
     doc = metrics.build(state, rd.read_events(), ops.load_transcript(rd))
     print(f"run.work_status={doc['run']['work_status']}")
     print(f"records={metrics.records_state(state)}")
