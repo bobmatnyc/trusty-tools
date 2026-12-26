@@ -274,6 +274,13 @@ pub(super) async fn degraded(state: &Arc<SearchAppState>, name: &str) -> bool {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial]
 async fn memory_mode_reports_itself_and_makes_no_files() {
+    // The handler makes the index, so only the setting can name the engine.
+    if !crate::service::test_isolation::run_isolated(
+        "service::server::tests_14194::memory_mode_reports_itself_and_makes_no_files",
+        &[(crate::core::lexical::WORD_ENGINE_ENV, "memory")],
+    ) {
+        return;
+    }
     let data = IsolatedDataDir::new();
     let name = "word-index-memory-14194";
     let state = mock_state().await;

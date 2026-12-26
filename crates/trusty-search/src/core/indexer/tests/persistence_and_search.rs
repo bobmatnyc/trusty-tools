@@ -22,7 +22,7 @@ async fn test_save_chunks_roundtrip() {
     let path = dir.path().join("chunks.json");
 
     // Phase 1: populate an indexer and snapshot it.
-    let idx = make_indexer();
+    let idx = make_indexer().with_memory_words(); // #14194: reads BM25 itself.
     idx.add_chunk(raw("a", "src/a.rs", "fn authenticate() {}"))
         .await
         .unwrap();
@@ -34,7 +34,7 @@ async fn test_save_chunks_roundtrip() {
 
     // Phase 2: load into a fresh indexer and confirm both corpus and
     // BM25 see the restored chunks.
-    let restored = make_indexer();
+    let restored = make_indexer().with_memory_words();
     let n = restored
         .load_chunks_from_disk(&path)
         .await

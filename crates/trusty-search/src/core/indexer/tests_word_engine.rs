@@ -23,16 +23,24 @@ const FILES: [(&str, &str); 4] = [
     ),
 ];
 
+/// An index over `dir`, on `engine` whatever the setting says.
+///
+/// Why: these tests shared one id. With `TRUSTY_LEXICAL_ENGINE=tantivy` each
+/// index also got a lane in that id's data directory, and one directory belongs
+/// to one lane, so a parallel test closed this one's before it was ready.
+/// What: the engine is named before the corpus is attached. The id follows
+/// `dir`, so a reopen keeps it and no other test has it.
 fn indexer(dir: &Path, engine: WordEngine) -> CodeIndexer {
     let corpus = CorpusStore::open(&dir.join("index.redb")).unwrap();
-    let mut idx = CodeIndexer::new("word-engine-14194", dir);
+    let own = dir.file_name().unwrap().to_string_lossy();
+    let id = format!("word-engine-14194-{}", own.trim_start_matches('.'));
+    let idx = CodeIndexer::new(&*id, dir);
+    let mut idx = match engine {
+        WordEngine::Memory => idx.with_memory_words(),
+        WordEngine::Tantivy => idx.with_lexical_lane(LexicalLane::new(id, dir.join("lexical"))),
+    };
     idx.set_corpus_store(Arc::new(corpus));
-    match engine {
-        WordEngine::Memory => idx,
-        WordEngine::Tantivy => {
-            idx.with_lexical_lane(LexicalLane::new("word-engine-14194", dir.join("lexical")))
-        }
-    }
+    idx
 }
 
 async fn seeded(dir: &Path, engine: WordEngine) -> CodeIndexer {

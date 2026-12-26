@@ -63,13 +63,15 @@ fn make_indexer() -> CodeIndexer {
     let dim = 32;
     let embedder: Arc<dyn Embedder> = Arc::new(MockEmbedder::new(dim));
     let store: Arc<dyn VectorStore> = Arc::new(UsearchStore::new(dim).expect("usearch new"));
-    CodeIndexer::new("test", "/tmp/test").with_components(embedder, store)
+    CodeIndexer::new("test", "/tmp/test")
+        .with_memory_words()
+        .with_components(embedder, store)
 }
 
 /// Indexer with a durable redb corpus but no embedder/store (BM25-only;
 /// mirrors `tests::make_indexer_with_corpus`).
 fn make_indexer_with_corpus(redb_path: &std::path::Path) -> CodeIndexer {
-    let mut idx = CodeIndexer::new("bm25-evict-test", "/tmp/bm25-evict-test");
+    let mut idx = CodeIndexer::new("bm25-evict-test", "/tmp/bm25-evict-test").with_memory_words();
     let store = CorpusStore::open(redb_path).expect("open corpus store");
     idx.set_corpus_store(Arc::new(store));
     idx

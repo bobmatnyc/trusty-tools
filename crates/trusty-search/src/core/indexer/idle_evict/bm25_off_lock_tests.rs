@@ -25,15 +25,17 @@ fn hybrid_indexer(redb_path: &std::path::Path) -> CodeIndexer {
     let dim = 32;
     let embedder: Arc<dyn Embedder> = Arc::new(MockEmbedder::new(dim));
     let store: Arc<dyn VectorStore> = Arc::new(UsearchStore::new(dim).expect("usearch new"));
-    let mut idx =
-        CodeIndexer::new("bm25-off-lock", "/tmp/bm25-off-lock").with_components(embedder, store);
+    let mut idx = CodeIndexer::new("bm25-off-lock", "/tmp/bm25-off-lock")
+        .with_memory_words()
+        .with_components(embedder, store);
     idx.set_corpus_store(Arc::new(CorpusStore::open(redb_path).expect("open corpus")));
     idx
 }
 
 /// BM25-only indexer with a durable redb corpus.
 fn corpus_indexer(redb_path: &std::path::Path) -> CodeIndexer {
-    let mut idx = CodeIndexer::new("bm25-off-lock-lex", "/tmp/bm25-off-lock-lex");
+    let mut idx =
+        CodeIndexer::new("bm25-off-lock-lex", "/tmp/bm25-off-lock-lex").with_memory_words();
     idx.set_corpus_store(Arc::new(CorpusStore::open(redb_path).expect("open corpus")));
     idx
 }

@@ -106,6 +106,9 @@ mod cost_scaled_threshold_tests;
 mod rehydrate_tests;
 #[cfg(test)]
 mod rehydrate_writes_tests;
+// #14194: name the word engine of a test's index, or run a test on both.
+#[cfg(test)]
+pub(crate) mod test_engines;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
