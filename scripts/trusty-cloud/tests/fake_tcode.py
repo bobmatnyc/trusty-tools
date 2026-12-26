@@ -17,13 +17,15 @@ FAKE_TCODE_DIE_AFTER_S (exit 3 that long after the first `task.run`: a dropped p
 user messages of later PM calls), FAKE_TCODE_VERSION (what `--version` prints;
 default: this checkout's HEAD, so the driver's build check passes),
 FAKE_TCODE_BASH_S (how long the coder's bash runs after `tool_started`),
-FAKE_TCODE_NO_REPLY (#14192: a JSON list of the `task.run` numbers, from
+FAKE_TCODE_CODER_MODES (a JSON list: the `coder_mode` of each `task.run` reply, the last one repeated; `"<missing>"`
+leaves the key out, as a tcode from before the field does), FAKE_TCODE_REPLY_S (how long after the run starts its
+reply is sent), FAKE_TCODE_NO_REPLY (#14192: a JSON list of the `task.run` numbers, from
 1, that start their run but get no reply), FAKE_TCODE_LATE_REPLY (the method whose next request releases such a reply,
 followed by a `finished` `session_done`), FAKE_TCODE_IGNORE_TERM (set: SIGTERM does nothing), FAKE_TCODE_REFUSE (a
 method answered with a JSON-RPC error, after FAKE_TCODE_REFUSE_AFTER_S), FAKE_TCODE_BAD_LINE (a JSON line that is no JSON-RPC message, written on
 `session.send`), FAKE_TCODE_PROJECT (where the edit goes when the node's path does not exist here), FAKE_TCODE_MUTE
 (a method that gets no answer and does nothing). The
-request log's `ping` line also holds the serve env's `TCODE_MOCK_LLM`, `HOME`
+request log's `ping` line also holds the serve env's `TCODE_MOCK_LLM`, `TCODE_CADENCE_TURNS`, `HOME`
 and every `AWS_*` name and value, for the mock-run env tests.
 Test: used by `tests.test_flow`.
 """
@@ -144,6 +146,12 @@ def die_later():
     threading.Thread(target=_die, daemon=True).start()
 
 
+def coder_mode():
+    """What this `task.run` reply reports; `micro`, as the real daemon does, unless told otherwise."""
+    modes = json.loads(os.environ.get("FAKE_TCODE_CODER_MODES", '["micro"]'))
+    return modes[min(STATE["runs"], len(modes)) - 1]
+
+
 def release_late_reply(method):
     """#14192: send a withheld `task.run` reply, and an end that claims success, before `method`'s own answer."""
     if method == os.environ.get("FAKE_TCODE_LATE_REPLY") and STATE.get("withheld"):
@@ -166,7 +174,8 @@ def handle(method, params):
             seen = {k: v for k, v in os.environ.items() if k.startswith("AWS_")}
             with open(log, "a") as f:
                 f.write(json.dumps({"method": "serve_env", "params": {
-                    "mock_llm": os.environ.get("TCODE_MOCK_LLM"), "home": os.environ.get("HOME"),
+                    "mock_llm": os.environ.get("TCODE_MOCK_LLM"),
+                    "cadence_turns": os.environ.get("TCODE_CADENCE_TURNS"), "home": os.environ.get("HOME"),
                     "cwd": os.getcwd(), "aws": seen, "names": sorted(os.environ)}}) + "\n")
         return {"pong": True}
     if method == os.environ.get("FAKE_TCODE_REFUSE"):
@@ -187,9 +196,13 @@ def handle(method, params):
             STATE["run"].start()
         die_later()
         STATE["runs"] = STATE.get("runs", 0) + 1
-        return {"session_id": STATE["session_id"], "status": "running", "mode": "daily-driver",
-                "coder_mode": "micro", "binding": {"state": "bound", "root": params["project"]},
-                "result": {"status": "pending"}}
+        reply = {"session_id": STATE["session_id"], "status": "running", "mode": "daily-driver",
+                 "coder_mode": coder_mode(), "binding": {"state": "bound", "root": params["project"]},
+                 "result": {"status": "pending"}}
+        if reply["coder_mode"] == "<missing>":
+            del reply["coder_mode"]
+        time.sleep(float(os.environ.get("FAKE_TCODE_REPLY_S", "0")))
+        return reply
     if method == "session.attach":
         with LOCK:
             STATE["attached"] = True

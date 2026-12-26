@@ -23,6 +23,7 @@ TC_RUN = HERE.parent / "tc-run"
 sys.path.insert(0, str(HERE.parent))
 
 from tc_run import measurements, metrics  # noqa: E402
+from tc_run.rundir import pid_alive  # noqa: E402
 from tests.test_metrics import doc_example, keys  # noqa: E402
 from tests.test_mock_guard import stale_rev  # noqa: E402
 
@@ -57,8 +58,11 @@ class FlowTest(unittest.TestCase):
         return json.dumps(["/usr/bin/env", *knobs, sys.executable, str(HERE / "fake_tcode.py")])
 
     def tearDown(self):
-        if self.run_id:
-            self.tc("teardown", self.run_id, check=False)
+        runs = self.tmp / "runs"
+        for run in sorted(runs.iterdir()) if runs.exists() else ():     # every one: a failed subtest leaves its agent
+            state = json.loads((run / "run.json").read_text()) if (run / "run.json").exists() else {}
+            if run.name == self.run_id or pid_alive(state.get("agent_pid")):
+                self.tc("teardown", run.name, check=False)
 
     def tc(self, *args, check=True, env=None):
         proc = subprocess.run([str(TC_RUN), *args], capture_output=True, text=True,
@@ -122,6 +126,51 @@ class FlowTest(unittest.TestCase):
         self.start()
         self.wait_for(lambda: self.status()["run.work_status"] == "failed", "the task's end")
         self.assertEqual(self.status()["task.ended_as"], "turn_cap_exceeded")
+
+    # -- the reply must confirm the micro coder --------------------------------
+    def assert_ended_for_mode(self, got, statuses):
+        """The run failed for the mode, the session was cancelled, and the tcode process is gone."""
+        path = self.run_dir() / "run.json"
+        self.wait_for(lambda: json.loads(path.read_text()).get("stop"), "the stop")
+        self.wait_for(lambda: not pid_alive(json.loads(path.read_text())["agent_pid"]), "the agent's exit")
+        state = json.loads(path.read_text())
+        self.assertEqual([t["status"] for t in state["tasks"]], statuses)
+        self.assertNotIn("ended_as", state["tasks"][-1])
+        self.assertEqual((state["node_status"], state["stop"]["by"]), ("failed", "mode-check"))
+        self.assertIn('asked for coder_mode "micro"', state["node_error"])
+        self.assertIn(got, state["node_error"])
+        self.assertTrue(self.served("session.cancel"))
+        self.assertFalse(pid_alive(state["local_serve_pid"]))
+        self.assertEqual(json.loads((self.run_dir() / "metrics.json").read_text())["run"]["work_status"], "failed")
+
+    def test_a_first_reply_that_does_not_confirm_micro_fails_the_start_and_ends_the_run(self):
+        for reply, got in (("<missing>", "no coder_mode"), (None, "coder_mode null"),
+                           ("daily-driver", 'coder_mode "daily-driver"'), ("Micro", 'coder_mode "Micro"')):
+            with self.subTest(reply=reply):
+                self.rpc_log.write_text("")
+                self.env["TC_RUN_LOCAL_SERVE"] = self.serve(FAKE_TCODE_CODER_MODES=json.dumps([reply]))
+                proc = self.tc("start", "--node", "local", "--repo", str(self.repo), "--sha", "HEAD",
+                               "--task", "add hello", "--test", "true", check=False)
+                self.run_id = proc.stdout.strip().splitlines()[-1]
+                self.assertEqual(proc.returncode, 1, proc.stdout)
+                self.assertIn(got, proc.stderr)
+                self.assert_ended_for_mode(got, ["failed"])
+                # Never attached, so what the task called is not known: never an empty list, which reads as none.
+                self.assertEqual(json.loads((self.run_dir() / "metrics.json").read_text())["calls"], "unknown")
+
+    def test_a_follow_up_reply_that_loses_micro_fails_and_ends_the_run(self):
+        # The second case: the follow-up is already over (`finished`) when its reply arrives.
+        for reply, got, fake in (("<missing>", "no coder_mode", {}),
+                                 (None, "coder_mode null", {"FAKE_TCODE_SLICES": "0", "FAKE_TCODE_REPLY_S": "1"})):
+            with self.subTest(reply=reply):
+                self.rpc_log.write_text("")
+                self.env["TC_RUN_LOCAL_SERVE"] = self.serve(FAKE_TCODE_CODER_MODES=json.dumps(["micro", reply]), **fake)
+                run_id = self.start()
+                self.wait_for(lambda: self.status()["run.work_status"] == "done", "the first task's end")
+                proc = self.tc("follow-up", run_id, "more", check=False)
+                self.assertEqual(proc.returncode, 1, proc.stdout)
+                self.assertIn(got, proc.stderr)
+                self.assert_ended_for_mode(got, ["done", "failed"])
 
     def test_start_fails_when_the_run_ends_right_after_its_session_starts(self):
         """The session id is on disk in every case; the failure comes at once, 1 s later, or when the node dies."""
@@ -253,6 +302,7 @@ class FlowTest(unittest.TestCase):
         self.wait_for(lambda: self.served("serve_env"), "the fake's ping")
         (seen,) = self.served("serve_env")
         self.assertEqual(seen["mock_llm"], "echo-edit")
+        self.assertEqual(seen["cadence_turns"], "0")
         self.assertEqual(seen["aws"], {"AWS_EC2_METADATA_DISABLED": "true", "AWS_CONFIG_FILE": "/dev/null",
                                        "AWS_SHARED_CREDENTIALS_FILE": "/dev/null"})
         for name in secrets:

@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import Any
 
 from . import gate
-from .guard import NO_CREDENTIAL_ENV
+from .guard import NO_CREDENTIAL_ENV, PM_HISTORY_ENV
 from .rundir import RunDir, remaining_s
 
 RUN_LABEL = "trusty-cloud.run"
@@ -441,7 +441,7 @@ class EvoNode(Node):
     def serve_argv(self) -> list[str]:
         return self._ssh(self._docker(
             "run", "-i", "--rm", "--name", self.container, "--label", f"{RUN_LABEL}={self.run_id}",
-            *self._limits(), *self.model_env(),
+            *self._limits(), *self.model_env(), *(w for k, v in PM_HISTORY_ENV.items() for w in ("-e", f"{k}={v}")),
             "-e", f"{DEADLINE_ENV}={container_deadline_s(self.state)}", "-e", f"{GRACE_ENV}={KILL_GRACE_S}",
             self.state["image"]))
 

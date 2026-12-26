@@ -47,7 +47,8 @@ during the slower steps, then `session.cancel`, save `patch.diff`, remove the co
 same function itself when the tunnel ssh or the forwarder exits, when the signer stops, refuses on budget or
 deadline, dies, or its log cannot be read, at the run deadline (also during boot), when boot fails, when the agent
 gets SIGTERM, SIGINT or SIGHUP (`stop.by` is `signal`), when no reply to `task.run` comes
-within 60 s (`stop.by` is `no-reply`), on the first task and on a follow-up, and when events can no longer be read or
+within 60 s (`stop.by` is `no-reply`), when a `task.run` reply does not confirm the micro coder
+(`stop.by` is `mode-check`), both on the first task and on a follow-up, and when events can no longer be read or
 recorded, e.g. on a full disk (`stop.by` is `events`).
 `teardown` and `cleanup` of a live run go through it too (`stop.by` is `operator`). With no live agent, `stop`, `teardown`
 and `cleanup` share `ops.end_without_agent`: end the run's own tunnel and wait for its end, remove, list, record the stop.
@@ -106,7 +107,7 @@ Mock runs (#14140), local and on the remote node:
   this checkout does not have, or other output prints `tc-run: start refused: tcode check: ...` and exits 1.
 - tcode starts with an empty credential chain: `AWS_EC2_METADATA_DISABLED=true`, `AWS_CONFIG_FILE` and
   `AWS_SHARED_CREDENTIALS_FILE` set to `/dev/null`. Locally its env holds only `PATH`, `LANG`, `LC_*`, `TERM`,
-  `TZ`, `TMPDIR`, `USER`, `LOGNAME` and `SHELL` from the driver's env (no `AWS_*`, no provider key), and its
+  `TZ`, `TMPDIR`, `USER`, `LOGNAME` and `SHELL` from the driver's env (no `AWS_*`, no provider key) and the values the driver sets, and its
   `HOME` and cwd are an empty `/tmp/tc-mock-home-*` directory (no `~/.env.local`, `~/.aws` or
   `~/.trusty-tools`); `teardown` removes it. On the node the container gets only the `-e` values the driver names.
 
@@ -165,6 +166,11 @@ answers on the network, so its output is only a candidate, written when its fing
 - `task.run` always sends `coder_mode: "micro"`, `project: /work`, and pins
   `pm_model` and `model_override` to `bedrock/<model-id>`, with
   `deadline_secs` set to the time left.
+- Mode check: every `task.run` reply, first task and follow-up, must hold `coder_mode: "micro"`. With the key
+  missing, null or another value (a tcode from before the field ignores the request), the task is `failed`, the run
+  is ended (`stop.by` is `mode-check`), and `start` or `follow-up` exits 1 and says what was asked and what came back.
+- PM history: the driver starts every `tcode serve`, on the node and locally, with `TCODE_CADENCE_TURNS=0`, which
+  turns off tcode's compaction every 8 PM turns. Its two size limits stay, so a long history is still compacted.
 - Checkout: the Mac makes a binary diff from the empty tree to the pinned
   SHA (from a local path, or a bare clone of the URL in the run dir) and
   streams it into `docker exec -i <container> sh -c 'git apply --index'` in

@@ -14,7 +14,7 @@ Live on the node it also opens the signer link first (the Studio-side `ssh -R`
 tunnel, which it starts and watches by pid) and starts the forwarder sidecar
 once the coding container answers. Every process starts through the node's `gate.Gate`. Every stop, automatic or
 `tc-run stop`, goes through `stops.end_run`, then `finish` on the main thread; #14192: so does a signal to the agent, a `task.run` whose reply does not
-come within `TASK_REPLY_LIMIT_S`, and an error on the thread that reads or
+come within `TASK_REPLY_LIMIT_S` or does not confirm the micro coder, and an error on the thread that reads or
 records events (`lose_events`).
 Stdio is the transport here, so the live stream is `session.attach`'s
 notifications, not the socket-only `session.events`; resume-by-seq is
@@ -39,6 +39,7 @@ from typing import Any, Callable
 
 from . import ctl, metrics, ops, records, stops
 from .gate import LINKS, Gate, RunEnding
+from .guard import CODER_MODE, mode_problem
 from .nodes import NodeError, driver_lead_s, make_node
 from .rpc import NoReply, RpcError, RpcPipe
 from .rundir import RunDir, now_iso
@@ -305,7 +306,7 @@ class Agent:
     def task_params(self, text: str) -> dict[str, Any]:
         model = self.state["pm_model"]
         params: dict[str, Any] = {
-            "task_description": text, "project": self.node.workdir, "coder_mode": "micro",
+            "task_description": text, "project": self.node.workdir, "coder_mode": CODER_MODE,
             "pm_model": model, "model_override": model, "deadline_secs": ops.remaining_s(self.state),
         }
         if self.state.get("pm_max_turns"):                      # #14192: the PM's turns only, not a worker's
@@ -317,7 +318,7 @@ class Agent:
     def start_task(self, text: str) -> dict[str, Any]:
         """`task.run`: the first task mints the session, a follow-up reuses it.
 
-        No reply ends the run (#14192). A JSON-RPC error does not: tcode refused the task before starting it.
+        No reply, or one that does not confirm the micro coder, ends the run (#14192). A JSON-RPC error does not: tcode refused the task before starting it.
         A closed pipe ends it in `on_eof`.
         """
         assert self.pipe is not None
@@ -349,6 +350,9 @@ class Agent:
             raise
         if self.ending:
             raise RpcError("the run ended before the reply to task.run came")
+        if problem := mode_problem(result):
+            self.end_failed("mode-check", problem, task, (result or {}).get("session_id"))
+            raise RpcError(problem)
         if not self.state.get("session_id"):
             with self.lock:
                 self.state["session_id"] = result["session_id"]
@@ -358,10 +362,11 @@ class Agent:
             self.attached.set()
         return result
 
-    def end_failed(self, by: str, problem: str, task: dict[str, Any]) -> None:
+    def end_failed(self, by: str, problem: str, task: dict[str, Any], session_id: str | None = None) -> None:
         """#14192: end the run, and record the failure as soon as the link is cut: the task may be paid for."""
         def record() -> None:
             with self.lock:
+                self.state["session_id"] = self.state.get("session_id") or session_id       # the stop cancels it
                 task.update(status="failed", ended=now_iso())            # also when `session_done` came first
                 task.pop("ended_as", None)
                 self.fail_node(problem)

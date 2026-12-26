@@ -47,7 +47,8 @@ SIGNER_STOP_REFUSALS = {"budget_exhausted", "deadline_passed"}
 
 
 def end_run(agent: "Agent", by: str, reason: str, on_cut: Callable[[], None] | None = None) -> dict[str, Any]:
-    """Stop the run now; idempotent. `by`: operator|tunnel|forwarder|signer|deadline|node|boot|no-reply|events.
+    """Stop the run now; idempotent. `by`: operator|tunnel|forwarder|signer|deadline|node|boot|no-reply|mode-check|
+    events|signal.
 
     `on_cut` runs right after the model link is cut (`Agent.end_failed` records its task there).
     """
