@@ -203,7 +203,7 @@ export async function withChromium(t, fixture, body,
     };
     // `touch`: a finger; `held`: how long it is down, in ms; null leaves it down.
     const press = async (url, {x, y}, {touch = false, held = 0} = {}) => {
-      const target = (await send("Target.getTargets")).targetInfos.find(info => info.type === "page" && info.url === url);
+      const target = (await send("Target.getTargets")).targetInfos.find(info => info.type === "page" && info.url === new URL(url).href);
       const session = (await send("Target.attachToTarget", {targetId:target.targetId, flatten:true})).sessionId;
       for (const [type, finger] of [["mousePressed", "touchStart"], ["mouseReleased", "touchEnd"]]) {
         if (finger === "touchEnd" && held === null) return;

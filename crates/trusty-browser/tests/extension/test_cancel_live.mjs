@@ -40,6 +40,14 @@ test("reads and clicks exactly under the button are the page's, at 100% and 125%
     each.end();
   }, {prelude:PRELUDE}));
 
+// All the text the marks draw. The page's window.find finds the banner's, which is accepted because it is the same in
+//   every tab: it names no agent, client or site.
+const BANNER = "trusty-browser · An agent is working in this tab";
+const TEXTS = `async tab => (await chrome.scripting.executeScript({target:{tabId:tab}, func:() => {
+  const nodes = document.createTreeWalker(chrome.dom.openOrClosedShadowRoot(trustyOverlay.host), NodeFilter.SHOW_TEXT), out = [];
+  while (nodes.nextNode()) if (nodes.currentNode.parentNode.localName !== "style") out.push(nodes.currentNode.data);
+  return out;
+}}))[0].result`;
 test("neither the page nor its policy can press, read or unstyle the button", {timeout:60000}, t =>
   withChromium(t, FIXTURE, async ({run, url}) => {
     const each = cases(t), {tab} = await worked(run, url);
@@ -48,18 +56,21 @@ test("neither the page nor its policy can press, read or unstyle the button", {t
       assert.deepEqual([at.pointer, at.background], ["auto", "rgb(255, 255, 255)"], JSON.stringify(at));
       assert.ok(at.width > 30, "the page's policy unstyled the button");
     });
-    const attack = await run(PAGE, {tab, call:"attack"});
+    // What the marks say to a screen reader names the work, so the page must not find it; the last text is nowhere.
+    const page = "Some text of the page", none = ["Cancel the agent", "Trusty Browser is controlling", "controlling this tab", "zebra quartz 12983"];
+    const attack = await run(PAGE, {tab, call:"attack", arg:[BANNER, page, ...none]});
     t.diagnostic(`the page's attack: ${JSON.stringify(attack)}`);
     await each.run("the page's scripts", async () => {
       assert.deepEqual([attack.host, attack.wide, attack.root, attack.text, attack.sent, attack.focused, attack.overlay],
         ["div", true, null, "", false, false, "undefined"], JSON.stringify(attack));
-      for (const seen of [attack.selected, ...Object.values(attack.finds).map(find => find.selection)]) {
-        assert.doesNotMatch(seen.replaceAll("Under Cancel", ""), /Cancel|agent is working/);
-      }
+      assert.doesNotMatch(attack.selected.replaceAll("Under Cancel", ""), /Cancel|agent is working/);
     });
     await each.run("window.find", async () => {
-      assert.deepEqual([attack.finds.page.found, attack.finds.nobody.found], [true, false], "the search itself");
-      assert.equal(attack.finds.banner.found, false, "the page's window.find finds the banner's text");
+      t.diagnostic(`window.find: the banner's constant text is ${attack.finds[BANNER].found ? "found, which is accepted" : "not found"}`);
+      assert.deepEqual(await run(TEXTS, tab), [BANNER, "Cancel"], "the marks draw more than their constant text");
+      assert.equal(attack.finds[page].found, true, "the search itself");
+      for (const text of none) assert.equal(attack.finds[text].found, false, `the page finds: ${text}`);
+      for (const [text, {found, selection}] of Object.entries(attack.finds)) assert.equal(selection, found ? text : "", text);
     });
     await each.run("no press", async () => assert.equal(await run(BLOCKED, tab), false, "the page pressed Cancel"));
     each.end();
@@ -102,7 +113,7 @@ test("the user's press ends each kind of work inside 2 s of the press", {timeout
 test("a press works over a dialog, a nested one, one in a closed shadow root, a popover and full screen", {timeout:180000}, t =>
   withChromium(t, FIXTURE, async browser => {
     const {run, press, url} = browser, each = cases(t);
-    const homes = {dialog:"outer", nested:"inner", shadow:"hidden", popover:"html", fullscreen:"html"};
+    const homes = {dialog:"outer", nested:"inner", shadow:"hidden", popover:"html", fullscreen:"stage"};
     for (const [kind, home] of Object.entries(homes)) await each.run(kind, async () => {
       const page = `${url}?${kind}`, {tab, document} = await worked(run, page);
       // Opened after the banner, while the work runs.

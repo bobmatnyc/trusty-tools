@@ -93,7 +93,7 @@
     return document.fullscreenElement ? document.exitFullscreen() : null;
   };
   // Everything a page script can try on the marks, and what it could see of them.
-  window.attack = () => {
+  window.attack = texts => {
     const host = document.documentElement.lastElementChild, box = host.getBoundingClientRect();
     for (let x = 0; x < innerWidth; x += 8) {
       for (const target of [host, document.elementFromPoint(x, 18)]) {
@@ -108,12 +108,12 @@
     try { chrome.runtime.sendMessage({type:"trusty-cancel", x:1, y:1}); sent = true; } catch { /* No such API here. */ }
     getSelection().selectAllChildren(document.documentElement);
     const selected = String(getSelection());
-    // Chrome's own search: a text only the banner has, one only the page has, and one nobody has.
+    // Chrome's own search for each of `texts`, and what the page can read of a match.
     const find = text => {
       getSelection().removeAllRanges();
       return {found:window.find(text, false, false, true), selection:String(getSelection()), at:getSelection().anchorNode?.nodeName ?? null};
     };
-    const finds = {banner:find("An agent is working in this tab"), page:find("Some text of the page"), nobody:find("zebra quartz 12983")};
+    const finds = Object.fromEntries(texts.map(text => [text, find(text)]));
     return {host:host.localName, wide:box.width > 0, root:host.shadowRoot, text:host.textContent, sent,
       finds, selected, focused:document.activeElement === host,
       overlay:typeof globalThis.trustyOverlay};

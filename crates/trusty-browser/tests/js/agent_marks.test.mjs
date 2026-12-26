@@ -217,12 +217,13 @@ test("a page the extension cannot draw on is skipped and the op succeeds", async
 });
 
 // A minimal DOM for indicator_content.js: elements with style, attributes, children and a shadow root, and Chrome's
-//   top layer: `page.open(node, modal)` puts a node on top as a modal dialog (everything outside the last one is then
-//   inert), a popover or full screen; the hit test answers the topmost node that is not inert.
+//   top layer: `page.open(node, modal)` puts a node on top as a modal dialog or full screen (everything outside the last
+//   one is then inert), or as a popover; the hit test answers the topmost node that is not inert. A child of a node
+//   with a shadow root, or of a video, is not drawn.
 function contentPage() {
   const layer = [], modal = [];
   const inside = (n, top) => { for (let x = n; x; x = x.parent || x.host) if (x === top) return true; return false; };
-  const shut = n => n && (n.closed || shut(n.parent || n.host));
+  const shut = n => n && (n.closed || n.parent?.shadow || n.parent?.tagName === "video" || shut(n.parent || n.host));
   const drop = (list, gone) => { for (const n of [...list]) if (inside(n, gone)) list.splice(list.indexOf(n), 1); };
   const under = n => n.children.flatMap(c => [c, ...under(c)]);
   const hit = () => layer.findLast(n => n.isConnected && !shut(n) && (!modal.length || inside(n, modal.at(-1)))) ?? document.body;
@@ -230,7 +231,7 @@ function contentPage() {
     style:{cssText:"", props:{}, setProperty(k, v, p) { this.props[k] = [v, p]; }},
     setAttribute(k, v) { this.attrs[k] = String(v); },
     append(...kids) { for (const k of kids) { k.remove(); k.parent = this; this.children.push(k); } },
-    matches(css) { assert.equal(css, "dialog:modal"); return modal.includes(this); },
+    matches(css) { assert.match(css, /^(dialog)?:modal$/); return modal.includes(this) && (css === ":modal" || isDialog(this)); },
     getRootNode() { let n = this; while (n.parent) n = n.parent; return n.host ? n : document; },
     showPopover() { assert.equal(layer.includes(this), false, "already open"); layer.push(this); },
     // An overlay in a shadow root is that root's hit; the document sees the root's host.
@@ -566,7 +567,7 @@ test("the marks are drawn into a dialog that was open before, also one in a clos
 test("the marks go above what the page opened later, and come back after the page removed them", () => {
   const {page, host, reached} = dialogPage();
   page.send(SHOW);
-  // Full screen, or a popover of the page over the button.
+  // A popover of the page over the button.
   const video = page.node("video");
   page.document.body.append(video);
   page.open(video, false);
@@ -588,6 +589,26 @@ test("the marks go above what the page opened later, and come back after the pag
   assert.equal(reached(), true);
   page.send({action:"clear", claim:"g-1"});
   assert.deepEqual([page.hosts().length, page.looks.size, page.ctx.trustyOverlay], [0, 0, null]);
+});
+
+test("the marks go into the full-screen element, or its shadow root, and wait while a video is full screen", () => {
+  for (const [tag, shadow] of [["div", false], ["x-player", true], ["video", false]]) {
+    const {page, host, reached} = dialogPage(), full = page.node(tag), root = page.document.documentElement;
+    page.document.body.append(full);
+    const inner = shadow ? full.attachShadow({mode:"closed"}) : null;
+    page.send(SHOW);
+    page.open(full, true);
+    assert.equal(reached(), false, "Chrome makes all outside the full-screen element inert");
+    page.look();
+    assert.deepEqual([host().parent === (tag === "video" ? root : inner ?? full), reached()], [true, tag !== "video"], tag);
+    // The page leaves full screen, then takes the element away.
+    page.close(full);
+    page.look(2);
+    assert.equal(reached(), true, tag + " after full screen");
+    full.remove();
+    page.look();
+    assert.deepEqual([host().parent === root, reached()], [true, true], tag + " removed");
+  }
 });
 
 test("a page where no place works is tried less and less often", () => {

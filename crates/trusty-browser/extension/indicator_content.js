@@ -73,22 +73,25 @@
     const box = cancel.getBoundingClientRect(), root = element.getRootNode();
     return root.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === element;
   }
-  // The open modal dialogs under `root`, the last in the document first; a content script sees closed roots too.
+  // The open modal dialogs and full-screen elements under `root`, the last in the document first, each followed by its
+  //   own shadow root, in which a child shows when the element has no slot; a content script sees closed roots too.
   function modals(root, found = []) {
     for (const node of root.querySelectorAll("*")) {
-      if (node.matches("dialog:modal")) found.unshift(node);
       let inner = null;
       try { inner = chrome.dom.openOrClosedShadowRoot(node); } catch { /* An element that cannot have one. */ }
+      if (node.matches(":modal")) found.unshift(...[node, inner].filter(Boolean));
       if (inner) modals(inner, found);
     }
     return found;
   }
-  // Why: Chrome makes everything outside the top modal dialog inert, a popover above it too, so a press on Cancel would
-  //   fall through to the page; and a page that opens a dialog or full screen, or rebuilds its document, would
-  //   cover the marks or take them away (#12983).
-  // What: when the button cannot be pressed, puts the marks into the open modal dialog in which it can, else into the
-  //   document, each time as the newest of the top layer. False when no place works; the marks are then in the document.
+  // Why: Chrome makes everything outside the top modal dialog or the full-screen element inert, a popover above it too,
+  //   so a press on Cancel would fall through to the page; and a page that opens a dialog or full screen, or rebuilds
+  //   its document, would cover the marks or take them away (#12983).
+  // What: when the button cannot be pressed, puts the marks into the open modal dialog or full-screen element in which
+  //   it can, else into the document, each time as the newest of the top layer. False when no place works, as over a
+  //   full-screen video or frame, which shows no child; the marks are then in the document.
   // Test: tests/js/agent_marks.test.mjs `the marks go into the open dialog where the button can be pressed and come back`,
+  //   `the marks go into the full-screen element, or its shadow root, and wait while a video is full screen`,
   //   `the marks go above what the page opened later, and come back after the page removed them`; real Chromium:
   //   tests/extension/test_cancel_live.mjs.
   function place(drawn) {

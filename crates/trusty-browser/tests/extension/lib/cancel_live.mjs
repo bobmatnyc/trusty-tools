@@ -53,8 +53,8 @@ export function cases(t) {
 }
 
 // Why: Chrome shows its "started debugging this browser" bar at the extension's first attach, and the page is then
-//   lower. A capture taken before the bar is up seems to go stale at once: the first run of 26 Dec answered StaleCapture.
-//   That is a matter of page_screenshot, not of what lies under the Cancel button, so the checks there first open the bar.
+//   lower, so a capture taken before the bar is up goes stale at once. That is issue 14448, a matter of page_screenshot
+//   and not of what lies under the Cancel button, so the checks there first open the bar.
 // What: opens it with one capture, prints the page's size before, during the second after and then what a click with the
 //   metrics of that capture answers. A click after a new capture must work, as an agent would do it.
 export async function openBar(t, run, {tab, document}, what) {
@@ -64,8 +64,9 @@ export async function openBar(t, run, {tab, document}, what) {
     assert.equal(shot.ok, true, JSON.stringify(shot).slice(0, 300));
     return shot.result.metrics;
   };
-  // A blank spot of the page.
-  const click = metrics => run(ASK, {op:"page_click_at", tab, document, x:400, y:400, metrics, dialog:"dismiss"});
+  // A blank spot at the right edge, half way down the page as that capture saw it.
+  const click = metrics => run(ASK, {op:"page_click_at", tab, document, x:metrics.css_width - 20,
+    y:Math.floor(metrics.css_height / 2), metrics, dialog:"dismiss"});
   await look();
   const first = await shoot();
   for (let i = 0; i < 10; i++) { await look(); await sleep(100); }
