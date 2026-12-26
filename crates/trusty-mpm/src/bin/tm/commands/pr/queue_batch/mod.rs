@@ -37,6 +37,9 @@ use crate::cli::PrQueueCheckArgs;
 /// helpers and stops the command (#14240).
 pub(super) const CALL_LIMIT: Duration = Duration::from_secs(120);
 
+/// Marks a member that was admitted on a WARN, in both text outputs.
+const WARN_MARK: &str = " (WARN; the input file says no HIGH is open)";
+
 /// What an output describes; only a `live` one may be built (#14240).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -143,7 +146,7 @@ impl<'a> Report<'a> {
         for m in &self.members {
             out += &format!("{} #{} {} tree {}", m.position, m.number, m.head, m.tree);
             if m.on_warn {
-                out += " (WARN; the input file says no HIGH is open)";
+                out += WARN_MARK;
             }
             out += "\n";
         }

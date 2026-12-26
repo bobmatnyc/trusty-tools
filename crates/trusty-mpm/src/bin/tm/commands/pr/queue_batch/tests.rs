@@ -910,6 +910,52 @@ fn git_trial_merges() {
     ));
 }
 
+/// `* merge=union` in the user's attributes file, or in the user's template for
+/// a new repository, would merge `two` onto `one` without a conflict. The build
+/// merges through the same `Scratch`.
+///
+/// The variables that name the two files belong to the process, so the test runs
+/// itself again with them set.
+#[cfg(unix)]
+#[test]
+fn git_user_attributes_and_templates_do_not_change_a_merge() {
+    const AGAIN: &str = "TM_TEST_UNION_ATTRIBUTES";
+    if std::env::var_os(AGAIN).is_some() {
+        let (r, gh, batch, facts) = recorded_round();
+        let live = report(&gh, &args(false), &batch, &r.checkout).expect("runs");
+        let replay = replay_report(&args(false), &batch, &facts, &r.checkout).expect("replays");
+        for text in [live, replay] {
+            assert!(text.contains("text conflict: conflicts in f.txt"), "{text}");
+        }
+        return;
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    for path in ["git/attributes", "template/info/attributes"] {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
+        std::fs::write(path, "* merge=union\n").expect("write");
+    }
+    let (_, module) = module_path!().split_once("::").expect("a crate name");
+    let name = format!("{module}::git_user_attributes_and_templates_do_not_change_a_merge");
+    for (key, value) in [
+        ("XDG_CONFIG_HOME", dir.path().to_path_buf()),
+        ("GIT_TEMPLATE_DIR", dir.path().join("template")),
+    ] {
+        let mut again = std::process::Command::new(std::env::current_exe().expect("this test"));
+        again.args([name.as_str(), "--exact", "--nocapture"]);
+        let out = again
+            .env(AGAIN, "1")
+            .env(key, value)
+            .output()
+            .expect("runs");
+        let text = String::from_utf8_lossy(&out.stdout);
+        // Exactly one test ran, so a wrong name cannot pass.
+        let passed = out.status.success() && text.contains("1 passed");
+        let errors = String::from_utf8_lossy(&out.stderr);
+        assert!(passed, "{key}: {text}{errors}");
+    }
+}
+
 #[test]
 fn git_reads_ancestry_and_changed_paths() {
     let r = repos();

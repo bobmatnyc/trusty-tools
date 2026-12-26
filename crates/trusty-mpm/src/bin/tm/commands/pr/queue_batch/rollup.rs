@@ -22,7 +22,7 @@ use super::super::{EXIT_OK, GhRunner, argv, repo_slug};
 use super::input::is_full_sha;
 use super::select::{Merged, Repo};
 use super::trial::{self, Identity, Scratch};
-use super::{facts, replay};
+use super::{WARN_MARK, facts, replay};
 use crate::cli::PrBatchBuildArgs;
 
 /// How long the plan may take: it asks the crate selector once per changed path.
@@ -43,6 +43,7 @@ struct Member {
     number: u64,
     head: String,
     tree: String,
+    on_warn: bool,
 }
 
 /// Run `tm pr batch-build`: create the branch, print it and its checks, exit 0.
@@ -102,7 +103,9 @@ pub(super) fn build<R: GhRunner>(
         // closing keyword in one, comes along.
         merged = commit;
         tip = scratch.commit(&tree, &tip, &message(m), &who)?;
-        out += &format!("{} #{n} commit {tip} tree {tree}\n", m.position);
+        let mark = if m.on_warn { WARN_MARK } else { "" };
+        let (at, head) = (m.position, &m.head);
+        out += &format!("{at} #{n} {head} commit {tip} tree {tree}{mark}\n");
     }
     let checks = plan(&scratch, &chosen.base_sha, &tip)?;
     scratch.export(checkout, &tip)?;
@@ -206,8 +209,9 @@ fn message(m: &Member) -> String {
 /// Any exit but 0, which includes an unclassified path (exit 5), and a plan
 /// that is for other commits or holds no check.
 ///
-/// Test: `build_stops_at_an_unclassified_path`, `build_refuses_a_plan_without_checks`.
-fn plan(scratch: &Scratch, base: &str, head: &str) -> anyhow::Result<String> {
+/// Test: `build_stops_at_an_unclassified_path`, `build_refuses_an_unusable_plan`,
+/// `build_refuses_a_batch_without_a_plan_script`.
+pub(super) fn plan(scratch: &Scratch, base: &str, head: &str) -> anyhow::Result<String> {
     let tree = scratch.check_out(head)?;
     let script = tree.join("scripts/test_gate.py");
     ensure!(

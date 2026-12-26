@@ -393,7 +393,7 @@ const BATCH_BUILD_LONG_ABOUT: &str = r#"Create the local branch of a merge batch
   tm pr queue-check --batch batch.json --json > selection.json
   tm pr batch-build selection.json
 
-Run it inside a checkout of the repository. It creates the branch rollup/<date>, with today's UTC date, on the base commit of the selection: one commit per PR, in the selected order. It prints the branch, each commit and tree, and the checks that `scripts/test_gate.py plan --tier combined` names for the combined change. It runs none of them.
+Run it inside a checkout of the repository. It creates the branch rollup/<date>, with today's UTC date, on the base commit of the selection: one commit per PR, in the selected order. It prints the branch, each PR with its head, commit, tree and WARN mark, and the checks that `scripts/test_gate.py plan --tier combined` names for the combined change. It runs none of them.
 
 It refuses, and leaves no branch:
 
@@ -406,7 +406,11 @@ It refuses, and leaves no branch:
   an existing rollup/<date>   the branch is never moved or overwritten
   a user.email that is not a users.noreply.github.com address
 
-Labels, reviews and checks are not read again; the selection judged them. The command pushes nothing, merges nothing on GitHub and writes nothing to it. Your files, index and stash stay as they are.
+The plan runs `scripts/test_gate.py` from the combined tree, so scripts of the selected PRs run with your rights and your environment.
+
+The base and the heads are compared with GitHub once, at the start. Holds, reviews and checks are not read again: whoever lands the round must read them, and the heads, again before the merge.
+
+The command pushes nothing, merges nothing on GitHub and writes nothing to it. Your files, index and stash stay as they are.
 
 Exit codes: 0 the branch exists; 2 a refusal or a failed read."#;
 

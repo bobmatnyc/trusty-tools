@@ -183,7 +183,9 @@ impl Scratch {
             "rev-parse",
         )?;
         let dir = tempfile::tempdir().context("cannot create a scratch directory")?;
-        ok(git(dir.path(), &["init", "--quiet", "--bare"]), "init")?;
+        // #14240: a user's template can bring an `info/attributes`.
+        let init = git(dir.path(), &["init", "--quiet", "--bare", "--template="]);
+        ok(Self::plain(init), "init")?;
         let info = dir.path().join("objects/info");
         std::fs::create_dir_all(&info)
             .and_then(|()| std::fs::write(info.join("alternates"), &objects))
@@ -209,12 +211,26 @@ impl Scratch {
         Self::plain(git_bare(self.dir.path(), args))
     }
 
-    /// `cmd` without the user's and the system's configuration.
+    /// `cmd` without the configuration, attributes and `GIT_*` variables of the
+    /// user and the system.
+    ///
+    /// Why: `* merge=union` in a user's attributes turns a conflict into a clean
+    /// merge. Git reads that file from its default place even with no global
+    /// configuration, so `core.attributesFile` must name another one.
+    /// Test: `git_user_attributes_and_templates_do_not_change_a_merge`.
     fn plain(mut cmd: Command) -> Command {
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("GIT_") {
+                cmd.env_remove(name);
+            }
+        }
         cmd.env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_ATTR_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env_remove("GIT_CONFIG_PARAMETERS");
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "core.attributesFile")
+            .env("GIT_CONFIG_VALUE_0", "/dev/null")
+            .env("GIT_TERMINAL_PROMPT", "0");
         cmd
     }
 

@@ -8,7 +8,8 @@ const DATE: &str = "2026-12-26";
 const BRANCH: &str = "refs/heads/rollup/2026-12-26";
 
 /// A stand-in for `scripts/test_gate.py`: it wants a clean checkout at `head`,
-/// holds on `unknown.xyz`, and plans nothing when `no-checks.txt` is there.
+/// holds on `unknown.xyz`, plans nothing when `no-checks.txt` is there, and names
+/// another base when `other-commits.txt` is.
 const PLAN: &str = r#"
 import json, os, subprocess, sys
 args = dict(zip(sys.argv[2::2], sys.argv[3::2]))
@@ -21,7 +22,8 @@ if has("unknown.xyz"):
     print("  unclassified: unknown.xyz")
     sys.exit(5)
 checks = [] if has("no-checks.txt") else [{"id": "test:a"}]
-json.dump({"base": args["--base"], "head": args["--head"], "checks": checks}, open(args["--out"], "w"))
+base = args["--head"] if has("other-commits.txt") else args["--base"]
+json.dump({"base": base, "head": args["--head"], "checks": checks}, open(args["--out"], "w"))
 print("  required  test:a  [stable]  cargo test -p a")
 "#;
 
@@ -157,6 +159,7 @@ impl Batch {
 #[test]
 fn build_makes_one_commit_per_member_with_the_selected_trees() {
     let b = batch(CLEAN);
+    b.edit(|v| v["members"][1]["on_warn"] = json!(true));
     let before = snapshot(&b.checkout);
     let out = b.build().expect("builds");
     b.no_scratch_left();
@@ -201,6 +204,13 @@ fn build_makes_one_commit_per_member_with_the_selected_trees() {
         out.ends_with("  required  test:a  [stable]  cargo test -p a\n"),
         "{out}"
     );
+
+    let lines: Vec<&str> = out.lines().skip(2).collect();
+    for (line, m) in lines.iter().zip(members) {
+        let head = m["head"].as_str().expect("a head");
+        assert!(line.contains(&format!(" {head} commit ")), "{line}");
+        assert_eq!(line.contains("WARN"), m["number"] == json!(2), "{line}");
+    }
 
     // Only objects and the branch with its log are new.
     let mut after = snapshot(&b.checkout);
@@ -374,8 +384,18 @@ fn build_stops_at_an_unclassified_path() {
 }
 
 #[test]
-fn build_refuses_a_plan_without_checks() {
-    batch(["a.txt", "no-checks.txt", "c.txt"]).refused("names no check");
+fn build_refuses_an_unusable_plan() {
+    for path in ["no-checks.txt", "other-commits.txt"] {
+        batch(["a.txt", path, "c.txt"]).refused("for other commits or names no check");
+    }
+}
+
+#[test]
+fn build_refuses_a_batch_without_a_plan_script() {
+    let r = repos();
+    let s = Scratch::open(&r.checkout, &r.main, &[]).expect("opens");
+    let err = rollup::plan(&s, &r.main, &r.main).expect_err("no script");
+    assert!(err.to_string().contains("no scripts/test_gate.py"), "{err}");
 }
 
 #[test]
