@@ -280,7 +280,7 @@ test("a page the extension cannot draw on is skipped and the op succeeds", async
 //   top layer: `page.open(node, modal)` puts a node on top as a modal dialog or full screen (everything outside the last
 //   one is then inert), or as a popover; the hit test answers the topmost node that is not inert. A child of a node
 //   with a shadow root, or of a video, is not drawn.
-function contentPage() {
+function contentPage({seals = true} = {}) {
   const layer = [], modal = [];
   const inside = (n, top) => { for (let x = n; x; x = x.parent || x.host) if (x === top) return true; return false; };
   const shut = n => n && (n.closed || n.parent?.shadow || n.parent?.tagName === "video" || shut(n.parent || n.host));
@@ -308,14 +308,19 @@ function contentPage() {
   const document = {documentElement:node("html"), createElement:node, hidden:false,
     querySelectorAll:() => under(document.documentElement),
     elementFromPoint() { let n = hit(); while (n?.getRootNode() !== document) n = n.getRootNode().host; return n; }};
-  // A canvas with 6 pixels a character: `drawn` holds [text, x, width] since it was last emptied, `fonts` each font set.
+  // A canvas with 6 pixels a character: `drawn` holds [text, x, width] since it was last emptied, `fonts` each font set, `open` each
+  //   text drawn while a script could read the canvas back. As in Chrome, drawing with a filter in the current colour
+  //   ends that until the size is set again; `seals`: whether this Chrome does so.
   const canvas = () => {
-    const made = node("canvas"), drawn = [], fonts = [];
-    const pen = {scale() {}, measureText:text => ({width:6 * [...text].length}), set font(font) { fonts.push(font); },
-      fillText(text, x) { drawn.push([text, x, 6 * [...text].length]); }};
+    const made = node("canvas"), drawn = [], fonts = [], open = [];
+    let clean = true;
+    const pen = {scale() {}, filter:"none", clearRect() {}, fillRect() { if (seals && /currentcolor/.test(this.filter)) clean = false; },
+      getImageData() { if (!clean) throw Object.assign(new Error("tainted"), {name:"SecurityError"}); return {data:[0, 0, 0, 0]}; },
+      measureText:text => ({width:6 * [...text].length}), set font(font) { fonts.push(font); },
+      fillText(text, x) { assert.equal(this.filter, "none"); if (clean) open.push(text); drawn.push([text, x, 6 * [...text].length]); }};
     let width = 300;
-    Object.defineProperty(made, "width", {get:() => width, set(to) { width = to; drawn.length = 0; }});
-    return Object.assign(made, {drawn, fonts, getContext:kind => kind === "2d" ? pen : null});
+    Object.defineProperty(made, "width", {get:() => width, set(to) { width = to; drawn.length = 0; clean = true; }});
+    return Object.assign(made, {drawn, fonts, open, getContext:kind => kind === "2d" ? pen : null});
   };
   document.createElement = tag => tag === "canvas" ? canvas() : node(tag);
   document.body = node("body");
@@ -473,6 +478,19 @@ test("the names are drawn, never written, and nothing outside them changes", () 
   assert.doesNotMatch([...sizes][0], /claude|shop|agent is/);
   // A family the page can define would load by the letters drawn.
   assert.deepEqual([...new Set(line.fonts)], ["600 12px system-ui, sans-serif"]);
+});
+
+// #12983: a page can copy our host into its own canvas; Chrome leaves out only a canvas it refuses to read back.
+test("a name is drawn only on a canvas Chrome refuses to read back", () => {
+  const names = {client:"claude-code", project:"shop"}, line = page => page.hosts()[0].shadow.children[1].children[0];
+  const sealed = contentPage();
+  for (let i = 0; i < 2; i++) sealed.send({...SHOW, ...names}); // Drawn again, the canvas is new and has to be sealed again.
+  assert.match(said(sealed.hosts()[0]), /claude-code is working in shop/);
+  assert.deepEqual(line(sealed).open, []);
+  const bare = contentPage({seals:false});
+  assert.deepEqual(plain(bare.send({...SHOW, ...names})), {shown:true});
+  assert.equal(said(bare.hosts()[0]), "trusty-browser · An agent is working in this tab");
+  assert.equal(labelled(bare), "Trusty Browser is controlling this tab · agent");
 });
 
 test("long and odd names are cut and stay plain text", () => {

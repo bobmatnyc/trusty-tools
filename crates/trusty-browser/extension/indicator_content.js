@@ -197,12 +197,29 @@
     while (kept.length && pen.measureText(kept.join("") + "…").width > width) kept.pop();
     return kept.join("") + "…";
   }
+  // Why: a page can move our host into a canvas of its own and copy it with drawElementImage (HTML in canvas, stable in
+  //   Chrome 159), closed root and all. Chrome leaves a canvas that is not origin-clean out of such a copy, both when it
+  //   paints the copy and when it hands it out (HTMLCanvasPainter::PaintReplaced, GetCanvasSnapshot) (#12983).
+  // What: makes the canvas of `pen` not origin-clean by drawing once with a filter in `currentcolor`, which could show a
+  //   visited link's colour (FilterEffectBuilder, kDropShadow), and empties it. True only when Chrome then refuses to
+  //   read it back, by the same flag; false in a Chrome that does not, where no name may be drawn. A new size makes the
+  //   canvas clean again, so each `write` seals it anew, and no page script runs in between.
+  // Test: tests/js/agent_marks.test.mjs `a name is drawn only on a canvas Chrome refuses to read back`; real Chromium:
+  //   tests/extension/test_banner_copy_live.mjs.
+  function seal(pen) {
+    pen.filter = "drop-shadow(0 0 0 currentcolor)";
+    pen.fillRect(0, 0, 1, 1);
+    pen.filter = "none";
+    pen.clearRect(0, 0, LINE.width, LINE.height);
+    try { pen.getImageData(0, 0, 1, 1); } catch (error) { return error?.name === "SecurityError"; }
+    return false;
+  }
   // Why: the names tell whose work the user has open, so the page must not learn them; but its window.find searches the
   //   text of a closed shadow root too, one guess at a time (#12983).
   // What: the banner's line is drawn as pixels, and the canvas is always LINE in size, so neither its text, its length
   //   nor whether it holds names shows outside the closed root. Each part is drawn by itself: a name in a
   //   right-to-left script does not reorder the rest. A long name is cut; the shorter one keeps its room. A missing
-  //   name leaves the general words. A screen reader gets the uncut names from the label, which no page API returns
+  //   name leaves the general words, and so do both when the canvas cannot be sealed. A screen reader gets the uncut names from the label, which no page API returns
   //   from a closed root. The font is a generic one only: the page can define any other family, and the parts of it
   //   that Chrome then loads would tell the page the letters.
   // Test: tests/js/agent_marks.test.mjs `the names are drawn, never written, and nothing outside them changes`,
@@ -211,11 +228,12 @@
     const scale = Math.max(2, Math.ceil(globalThis.devicePixelRatio || 1)), pen = line.getContext("2d");
     line.width = LINE.width * scale; // Also empties it.
     line.height = LINE.height * scale;
+    pen?.scale(scale, scale);
+    if (!pen || !seal(pen)) client = project = null;
     banner.setAttribute("aria-label", client || project
       ? `Trusty Browser is controlling this tab · ${client || "An agent"} is working in ${project || "this tab"}`
       : "Trusty Browser is controlling this tab · " + workflow);
     if (!pen) return; // The label, the button and the border are left.
-    pen.scale(scale, scale);
     pen.font = "600 12px system-ui, sans-serif";
     pen.fillStyle = "#FFFFFF";
     pen.textBaseline = "middle";
