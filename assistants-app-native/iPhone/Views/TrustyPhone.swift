@@ -101,6 +101,7 @@ struct PhoneChat: View {
         VStack(spacing: 0) { if let thread { chatColumn(phoneInset: 14, fills: editorOpen) { composer(thread) } } }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onAppear { voiceChat.voice.prepare() }
         .onDisappear { voiceChat.disconnect() }
         .onChange(of: store.selection) { voiceChat.disconnect(); editorOpen = false }
         .onChange(of: editing) { if editing { composerActivity += 1 } }
@@ -204,6 +205,10 @@ struct PhoneChat: View {
             if let issue = voice.issue {
                 Text(issue).font(.caption).foregroundStyle(Foundry.secondary).accessibilityLabel(issue)
             }
+            // #14218: also with text in the box, where the placeholder does not show.
+            if voice.sign == .starting, !shown.wrappedValue.isEmpty {
+                Text("Starting microphone…").font(.caption).foregroundStyle(Foundry.secondary).accessibilityHidden(true)
+            }
             if !objects.isEmpty {
                 ScrollView(.horizontal) {
                     HStack {
@@ -232,7 +237,7 @@ struct PhoneChat: View {
                     .id(key)
                     .overlay(alignment: .topLeading) {
                         if shown.wrappedValue.isEmpty && !(capturing && (voice.mode == .dictation || voice.detectsVoice)) {
-                            Text(voice.requesting ? "Starting microphone…" : voice.mode == .standby ? "Say “Hey Trusty”…" : "Message \(thread.assistant)…")
+                            Text(voice.sign == .starting ? "Starting microphone…" : voice.mode == .standby ? "Say “Hey Trusty”…" : "Message \(thread.assistant)…")
                                 .foregroundStyle(.tertiary).lineLimit(1).allowsHitTesting(false)
                         }
                     }
@@ -336,7 +341,7 @@ struct PhoneChat: View {
                 voiceChat.stopReading()
                 if voice.mode == .awake { voice.standby() } else { voice.wake() }
             } label: {
-                Image(systemName: voice.mode == .awake ? "mic.fill" : "mic").frame(width: 44, height: 44)
+                Image(systemName: voice.mode == .awake && !voice.requesting ? "mic.fill" : "mic").frame(width: 44, height: 44)
             }
             .disabled(voice.mode == .muted)
             .accessibilityLabel(voice.mode == .awake ? "Wait for Hey Trusty" : "Listen now")
@@ -348,9 +353,12 @@ struct PhoneChat: View {
                 if voice.mode == .dictation { voice.finishDictation() } else { voice.dictate() }
                 composerActivity += 1
             } label: {
-                Image(systemName: voice.mode == .dictation ? "mic.fill" : "mic").frame(width: 44, height: 44)
-            }.disabled(!ready || voice.requesting)
-            .accessibilityLabel(voice.mode == .dictation ? "Finish dictation" : "Dictate message")
+                Group {
+                    if voice.sign == .starting || voice.sign == .finishing { ProgressView() }
+                    else { Image(systemName: voice.sign == .listening ? "mic.fill" : "mic") }
+                }.frame(width: 44, height: 44)
+            }.disabled(!ready && voice.mode != .dictation)
+            .accessibilityLabel(PhoneDictationLive.label(voice.sign))
             .accessibilityIdentifier("voiceDictate")
         }
         Button {
@@ -361,10 +369,10 @@ struct PhoneChat: View {
             if voiceChat.dialogue { Task { await store.api.prepareSpeech() } }
             composerActivity += 1
         } label: {
-            InteractiveVoiceIcon(mode: voice.mode, level: voice.listening ? voice.level : 0)
-        }.disabled(voice.requesting || (!ready && !voiceChat.dialogue))
+            InteractiveVoiceIcon(mode: voice.requesting ? .off : voice.mode, level: voice.listening ? voice.level : 0)
+        }.disabled(!ready && !voiceChat.dialogue)
         .accessibilityLabel(voiceChat.dialogue ? "Turn off voice conversation" : "Turn on voice conversation")
-        .accessibilityValue(voice.mode == .standby ? "Waiting for Hey Trusty" : voice.mode == .awake ? "Interactive" : voice.mode == .muted ? "Muted" : "Off")
+        .accessibilityValue(voice.requesting ? "Starting microphone" : voice.mode == .standby ? "Waiting for Hey Trusty" : voice.mode == .awake ? "Interactive" : voice.mode == .muted ? "Muted" : "Off")
         .accessibilityIdentifier("voiceDialogue")
     }
 

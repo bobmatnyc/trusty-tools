@@ -29,8 +29,10 @@ final class PhoneAudioRoute: @unchecked Sendable {
         }
     }
 
+    /// Waits a second first (#14218): a new start in that time takes the active session over instead of
+    /// opening it again. The engine is stopped by then, so nothing records in the meantime.
     func release(_ id: UUID) {
-        queue.async { [self] in
+        queue.asyncAfter(deadline: .now() + 1) { [self] in
             guard owner == id else { return }
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             owner = nil

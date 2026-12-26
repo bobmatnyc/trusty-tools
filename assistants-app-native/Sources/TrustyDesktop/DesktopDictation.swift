@@ -9,6 +9,8 @@ import os
 class DesktopDictation {
     private(set) var capturing = false
     private(set) var active = false
+    /// #14218: switched on, and no sound has arrived yet.
+    var starting: Bool { active && !capturing && !finishing }
     private(set) var issue: String?
     private(set) var inputHint: String?
     @ObservationIgnored private var hintTask: Task<Void, Never>?
@@ -120,7 +122,8 @@ class DesktopDictation {
         manualTimeout?.cancel()
         finishDialogueAudio()
         manualTimeout = Task {
-            do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
+            // #14218: a late last result still counts; it ends the wait as soon as it comes.
+            do { try await Task.sleep(for: .milliseconds(1200)) } catch { return }
             finishNow()
         }
     }

@@ -131,6 +131,7 @@ struct DesktopComposer: View {
 
     private var voicePlaceholder: String {
         if let hint = dictation.inputHint { return hint }
+        if dictation.starting { return "Starting microphone…" }
         guard handsFree.wrappedValue, voiceAvailable, !muted.wrappedValue,
               !speaking, speech?.activeID == nil else { return placeholder }
         if !dialogueMicrophone.capturing { return "Starting microphone…" }
@@ -217,12 +218,12 @@ struct DesktopComposer: View {
                 dictation.toggle(keep: keepWords)
                 dictationChanged(dictation.active)
             } label: {
-                Image(systemName: dictation.active ? "mic.fill" : "mic")
-                    .foregroundStyle(dictation.active ? accent : Foundry.secondary)
+                Image(systemName: dictation.capturing ? "mic.fill" : "mic") // #14218: filled when sound arrives.
+                    .foregroundStyle(dictation.capturing ? accent : Foundry.secondary)
                     .frame(width: 34, height: 36).contentShape(Rectangle())
             }.buttonStyle(.plain)
                 .help(dictation.active ? "Finish dictation" : "Dictate into the message box")
-                .accessibilityLabel(dictation.active ? "Finish dictation" : "Dictate into the message box")
+                .accessibilityLabel(dictation.starting ? "Starting microphone, press to cancel" : dictation.active ? "Finish dictation" : "Dictate into the message box")
         }
         WakeDialogue(enabled: handsFree, muted: muted, wakeOnly: wakeOnly, acceptingMessage: $acceptingMessage, parkVoice: parkVoice, draft: $draft, available: voiceAvailable && importing == 0,
                      speaking: speaking, speech: speech, submit: sendVoice, report: report, microphone: dialogueMicrophone, cancelFromEditor: cancelFromEditor)

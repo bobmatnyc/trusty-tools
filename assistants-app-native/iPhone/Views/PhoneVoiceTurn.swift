@@ -159,6 +159,33 @@ struct PhoneHeard {
     }
 }
 
+/// Why: #13447: the microphone opens as soon as a reply ends, and may still hear the end of it in the room.
+/// What: takes out words of the reply that were heard only in the first `tail` after it. Any voice after
+/// that is the user's, so the same words then count.
+/// Test: `PhoneDictationStartTests`.
+struct PhoneEcho {
+    static let tail = Duration.milliseconds(320)
+    let reference: String
+    let ended: ContinuousClock.Instant
+    /// The echo as the recognizer wrote it.
+    private var heard: [String] = []
+
+    init(reference: String, ended: ContinuousClock.Instant = .now) {
+        self.reference = reference
+        self.ended = ended
+    }
+
+    mutating func removed(from text: String, voiced: ContinuousClock.Instant?) -> String {
+        let words = text.split(whereSeparator: \.isWhitespace)
+        if voiced.map({ ended.duration(to: $0) <= Self.tail }) ?? true, PhoneVoiceTurn.matchesPlayback(text, reference: reference) {
+            heard = PhoneHeard(text: text).words
+            return ""
+        }
+        guard !heard.isEmpty, PhoneHeard(text: words.prefix(heard.count).joined(separator: " ")).words == heard else { return text }
+        return words.dropFirst(heard.count).joined(separator: " ")
+    }
+}
+
 /// Only frames captured after the paused output has drained are eligible for recognition.
 struct PhoneInterruptionGate {
     enum Phase { case off, playing, draining, confirming }
