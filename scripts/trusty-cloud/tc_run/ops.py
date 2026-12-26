@@ -7,9 +7,9 @@ clone of a URL into the run dir) and the pinned SHA; `checkout` streams a
 `git archive` tar of that SHA into the coding container's `/work` (`docker
 exec -i ... tar -x`, as the container user, so `tc` owns the files) and
 makes a base commit there. `finalize` exports `patch.diff`, records the
-patched tree id, and runs the test in a SEPARATE step on the node (a
-`--test-image` container, or a scratch checkout over plain ssh), never in
-the coding container, which has no toolchain. `teardown` removes the
+patched tree id, and runs the test in a SEPARATE step (on the remote node
+always a `--test-image` container; a run without that image is refused),
+never in the coding container, which has no toolchain. `teardown` removes the
 container and lists what still carries the run label. `save_mock_requests`
 copies a mock run's `TCODE_MOCK_RECORD` file to `mock-requests.jsonl`
 wherever the patch is saved (finalize, and `stops.save_patch`).
@@ -159,12 +159,14 @@ def finalize(state: dict[str, Any], run_dir: RunDir, node: Node, pipe: RpcPipe |
     """Export the patch, test it in a separate step, write metrics.json.
 
     Idempotent: a run already finalized (and not continued since) writes
-    nothing, so a second call leaves every file byte-identical.
+    nothing, so a second call leaves every file byte-identical. A run whose node
+    cannot run its test is refused before anything is read or recorded.
     """
     if state.get("finalized_at") and run_dir.metrics.exists():
         return "already finalized; nothing written"
     if any(t.get("status") == "running" for t in state.get("tasks") or []):
         raise NodeError("a task is still running; `tc-run stop` it first")
+    node.check_test()
     patch: bytes | None
     if (state.get("stop") or {}).get("patch_saved") and run_dir.patch.exists():
         # #14140: the stop kept the patch before it removed the coding container.

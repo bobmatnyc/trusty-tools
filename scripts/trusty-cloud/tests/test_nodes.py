@@ -106,11 +106,10 @@ class EvoNodeTest(unittest.TestCase):
         self.assertNotIn(nodes.DUMMY_KEY, text)
         self.assertNotIn("hunter2", text)
 
-    def test_test_step_without_an_image_is_a_scratch_checkout_over_ssh(self):
-        argv, _ = evo().test_argv()
-        words = shlex.split(argv[-1])
-        self.assertEqual(words[:3], ["TC_TEST=pytest -q", "sh", "-c"])
-        self.assertIn("mktemp -d", words[3])
+    def test_test_step_without_an_image_is_refused_never_a_scratch_checkout_over_ssh(self):
+        for image in (None, ""):
+            with self.subTest(image=image), self.assertRaisesRegex(nodes.NodeError, "--test-image"):
+                evo(test_image=image).test_argv()
 
     def test_sample_parses_stats_and_cgroup_throttling(self):
         text = ("12.50%|45.6MiB / 1GiB\n---\nusage_usec 10\nnr_periods 40\nnr_throttled 3\n"
@@ -268,7 +267,7 @@ class CliTest(unittest.TestCase):
         self.assertIn("not implemented", proc.stderr)
 
     def test_live_needs_a_signer_url(self):
-        proc = self.base("evo", "--model", "live")
+        proc = self.base("evo", "--test-image", "test:1", "--model", "live")
         self.assertEqual(proc.returncode, 1)
         self.assertIn("--signer-url", proc.stderr)
 

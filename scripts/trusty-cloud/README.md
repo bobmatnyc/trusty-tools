@@ -11,7 +11,7 @@ not part of the driver.
 
 ```
 tc-run start --node evo --repo <path|url> --sha <sha> (--task "<text>" | --task-file <path>) --test "<cmd>"
-             --image <ref> [--test-image <ref>] [--model mock|live|fake-upstream] [--model-id us.amazon.ergo-1.0]
+             --image <ref> --test-image <ref> [--model mock|live|fake-upstream] [--model-id us.amazon.ergo-1.0]
              [--mock-mode echo] [--signer-url <url>] [--cpus N] [--memory SIZE]
              [--deadline-min 30 (at most 30)] [--budget-usd 3] [--pm-max-turns 1000]
              live on the node also: --fwd-image <ref> --signer-log <path> [--signer-port <port>] [--fwd-idle-s 300]
@@ -172,8 +172,9 @@ answers on the network, so its output is only a candidate, written when its fing
   `measurements.json` records the pinned and checked-out tree ids.
 - Finalize: `git diff --cached --binary HEAD` in `/work` is `patch.diff`;
   `git write-tree` there is the patched tree id. The test does NOT run in
-  the coding container. It runs in a second container from `--test-image`
-  (or, without one, a `mktemp -d` scratch checkout over plain ssh on the node):
+  the coding container. On the node it runs in a second container from
+  `--test-image`; `start --node evo` refuses without that image, and so does
+  `finalize` for a saved run that has none. `--node local` runs it on this host:
   the pinned SHA plus the patch are rebuilt there, its tree id is printed,
   and `--test` runs. `metrics.json` records the exit code and both tree ids
   (`tree.tested_matches_patched` in `measurements.json`). A second finalize
@@ -240,10 +241,10 @@ need; it lasts about 10 s (five 2 s slices).
 
 ```
 export TC_NODE_HOST=node.example.invalid   # required for --node evo: the ssh host name of the node
-IMG=trusty-cloud-node:<sha12>
+IMG=trusty-cloud-node:<sha12> TEST_IMG=trusty-cloud-test:<short>   # see 'Test image'
 REPO=https://github.com/<owner>/<public-repo>.git SHA=<sha>
 # Run A: delegation, the coder's edit, and a steer in the next PM request
-A=$(scripts/trusty-cloud/tc-run start --node evo --image $IMG --repo $REPO --sha $SHA \
+A=$(scripts/trusty-cloud/tc-run start --node evo --image $IMG --test-image $TEST_IMG --repo $REPO --sha $SHA \
       --task "add a hello file" --test "test -f tc_mock_edit.txt" --mock-mode echo-edit --cpus 2 --memory 2g)
 scripts/trusty-cloud/tc-run send $A "use tabs" --after-event tool_started:bash   # once the coder's bash starts
 scripts/trusty-cloud/tc-run watch $A --follow
@@ -253,7 +254,7 @@ grep -c . $RUNS/$A/mock-requests.jsonl             # 4: pm, coder, coder, pm
 grep -n '"use tabs"' $RUNS/$A/mock-requests.jsonl  # line 4 only, a pm request
 scripts/trusty-cloud/tc-run teardown $A
 # Run B: send, stop, follow-up
-B=$(scripts/trusty-cloud/tc-run start --node evo --image $IMG --repo $REPO --sha $SHA \
+B=$(scripts/trusty-cloud/tc-run start --node evo --image $IMG --test-image $TEST_IMG --repo $REPO --sha $SHA \
       --task "wait" --test "true" --mock-mode echo-wait --cpus 2 --memory 2g)
 scripts/trusty-cloud/tc-run send $B "use tabs"
 scripts/trusty-cloud/tc-run cancel $B

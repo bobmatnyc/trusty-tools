@@ -167,7 +167,8 @@ class EvoProbeTest(unittest.TestCase):
             self.assertIn(flag, joined)
 
     def test_start_refuses_a_stale_image_before_the_agent_starts(self):
-        argv = ["start", "--node", "evo", "--image", "trusty-cloud-node:0123456789ab", "--repo", "/tmp",
+        argv = ["start", "--node", "evo", "--image", "trusty-cloud-node:0123456789ab", "--test-image", "test:1",
+                "--repo", "/tmp",
                 "--sha", "HEAD", "--task", "t", "--test", "true", "--mock-mode", "echo-edit"]
         stale = version_at(stale_rev(), semver="0.8.4")
         started, real = [], subprocess.Popen

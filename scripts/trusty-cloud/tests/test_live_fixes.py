@@ -70,14 +70,14 @@ def signer_log(path, fake, port=8711):
 def start_args(*extra):
     return cli._parser().parse_args([
         "start", "--node", "evo", "--image", "trusty-cloud-node:0123456789ab", "--repo", "/tmp", "--sha", "HEAD",
-        "--task", "t", "--test", "true", "--signer-url", "http://127.0.0.1:8711",
+        "--test-image", "test:1", "--task", "t", "--test", "true", "--signer-url", "http://127.0.0.1:8711",
         "--fwd-image", "python:3.12-slim@sha256:" + "0" * 64, *extra])
 
 
 def evo_state(**over):
     state = cli.new_state(cli._parser().parse_args([
         "start", "--node", "evo", "--image", "trusty-cloud-node:0123456789ab", "--repo", "/tmp", "--sha", "HEAD",
-        "--task", "t", "--test", "true", "--deadline-min", "30"]), RUN_ID)
+        "--test-image", "test:1", "--task", "t", "--test", "true", "--deadline-min", "30"]), RUN_ID)
     state.update(over)
     return state
 
@@ -534,7 +534,11 @@ class HostKeyTests(unittest.TestCase):
             node = self.link_node(rd, test_image)
             with run, popen:
                 tunnel = node.spawn_tunnel()
-                for _, op in self.operations(node, tunnel):
+                for what, op in self.operations(node, tunnel):
+                    if what == "run_test" and test_image is None:       # #14140: no container, no test and no ssh
+                        with self.assertRaisesRegex(nodes.NodeError, "--test-image"):
+                            op()
+                        continue
                     op()
         return [a for a in seen if a and a[0] == "ssh"]
 

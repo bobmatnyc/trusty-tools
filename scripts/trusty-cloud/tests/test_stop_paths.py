@@ -101,7 +101,7 @@ class NodeCase(unittest.TestCase):
         return [int(pid) for pid, seen in rows if same_process(int(pid), float(seen))]
 
     def start_args(self, *extra):
-        return ["start", "--node", "evo", "--image", "img:1", "--repo", str(self.repo), "--sha", "HEAD", "--task", "t",
+        return ["start", "--node", "evo", "--image", "img:1", "--test-image", "test:1", "--repo", str(self.repo), "--sha", "HEAD", "--task", "t",
                 "--test", "true", "--model", "fake-upstream", "--signer-url", "http://127.0.0.1:8711",
                 "--fwd-image", "fwd:1", "--signer-log", str(self.tmp / "signer.jsonl"), *extra]
 
