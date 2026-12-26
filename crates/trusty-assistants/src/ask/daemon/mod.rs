@@ -15,19 +15,24 @@
 //! - `client` — [`ask_instance`]: start the daemon on demand, then ask;
 //! - `run` — [`run_daemon`], the `ta ask-daemon` body;
 //! - `status` — [`query_status`]: the build a running daemon reports (#13064);
-//! - `turn_timing` — the one `ask turn timing:` line per ask (#13441).
+//! - `turn_timing` — the one `ask turn timing:` line per ask (#13441);
+//! - `activity` — the opt-in model and tool step lines of a turn (#14098).
 //!
 //! Wire protocol: one connection carries one ask. The client writes one
 //! newline-terminated [`AskRequest`] and keeps its write half OPEN; the daemon
 //! writes one newline-terminated [`AskReply`]. EOF on the daemon's read side
 //! therefore means the client is gone, and the daemon drops that ask with any
-//! model call in flight; no answer is logged for it (#12453).
+//! model call in flight; no answer is logged for it (#12453). #14098: a
+//! request with `progress: true` gets zero or more `{"activity": ...}` lines
+//! before its reply line; any other request gets the reply line alone.
 //!
 //! Idle exit: the daemon exits when no connection is open, no ask is in
 //! flight, and its spawner has released it (closed the daemon's stdin). Every
 //! wake-up is an event — an accept, a connection ending, stdin EOF, a signal.
 //! Test: `tests` (in-process) and `tests/ask_daemon.rs` (the built binary).
 
+pub mod activity;
+mod backlog;
 mod client;
 mod run;
 mod server;
@@ -44,6 +49,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use trusty_common::uds::UdsSecurityError;
 
+use crate::ask::attachments_input::AttachmentName;
 use crate::ask::{AskKind, AskOrigin, ClientSurface, FilesSession, ReplyDraft, ThreadRef};
 use crate::assistants::{AssistantError, AssistantHome, AssistantInstanceId};
 
@@ -93,6 +99,14 @@ pub const FILES_PROTOCOL_VERSION: u32 = 4;
 /// Test: `tests::origin_tests::chat_owner_request_at_protocol_5_is_accepted`,
 /// `tests::origin_tests::the_owner_flag_below_protocol_5_stays_chat_and_read_only`.
 pub const OWNER_PROTOCOL_VERSION: u32 = 5;
+
+/// The version a request carrying [`AskRequest::attachments`] is sent at
+/// (#14330). Version 6 is the status request ([`STATUS_PROTOCOL_VERSION`]).
+///
+/// Why: a daemon of an older build drops unknown fields, so it would answer
+/// the question and say nothing of the files. At version 7 it refuses.
+/// Test: `tests::attachments_tests::files_need_their_protocol_a_session_and_a_plain_ask`.
+pub const ATTACHMENTS_PROTOCOL_VERSION: u32 = 7;
 
 /// The oldest version this daemon accepts. A request without a kind is sent
 /// at this version, so a running daemon of an older build still answers it.
@@ -200,9 +214,26 @@ pub struct AskRequest {
     /// Test: `tests::a_request_without_a_client_surface_parses_and_an_unknown_one_is_unknown`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_surface: Option<ClientSurface>,
+    /// #14098: `Some(true)` asks for the turn's model and tool step lines
+    /// ([`activity::ActivityLine`]) before the reply line. Absent or `false`
+    /// gets the reply line alone, as before, and is omitted from the wire.
+    /// Any protocol version carries it; an older daemon ignores it and sends
+    /// the reply line alone.
+    /// Test: `tests::activity_tests::a_progress_turn_writes_model_and_tool_events_in_order`,
+    /// `tests::activity_tests::a_turn_without_progress_writes_only_its_reply_line`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<bool>,
     /// Reply digests and helpfulness only. Never an owner decision.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reply_feedback: Vec<(String, bool)>,
+    /// #14330: the files of this message, as base names in the uploads
+    /// directory of `files_session` ([`AttachmentName`]); any other spelling
+    /// fails the parse. Empty is omitted from the wire, so a request without
+    /// files keeps its bytes. Needs [`ATTACHMENTS_PROTOCOL_VERSION`].
+    /// Test: `tests::attachments_tests::a_request_without_files_keeps_its_bytes`,
+    /// `tests::attachments_tests::files_need_their_protocol_a_session_and_a_plain_ask`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<AttachmentName>,
 }
 
 impl AskRequest {
@@ -223,6 +254,28 @@ impl AskRequest {
             Some(AskOrigin::Chat) if owner => Some(AskOrigin::ChatOwner),
             origin => origin,
         }
+    }
+
+    /// Refuse files on a request that cannot carry them (#14330).
+    ///
+    /// Why: a request that names files must never be answered without them.
+    /// What: with files, the protocol must be
+    /// [`ATTACHMENTS_PROTOCOL_VERSION`], `files_session` must name the
+    /// conversation, and the ask must be a plain one (no thread, no kind).
+    /// Test: `tests::attachments_tests::files_need_their_protocol_a_session_and_a_plain_ask`.
+    fn check_attachments(&self) -> Result<(), String> {
+        let plain = self.thread.is_none() && self.kind.unwrap_or_default() == AskKind::Ask;
+        if self.attachments.is_empty()
+            || (self.protocol == ATTACHMENTS_PROTOCOL_VERSION
+                && self.files_session.is_some()
+                && plain)
+        {
+            return Ok(());
+        }
+        Err(format!(
+            "attachments need protocol {ATTACHMENTS_PROTOCOL_VERSION}, a files_session and a \
+             plain ask"
+        ))
     }
 }
 
@@ -275,6 +328,9 @@ pub enum ReplyErrorKind {
     ProtocolMismatch,
     /// The request was not a valid [`AskRequest`].
     BadRequest,
+    /// #14330: an attached file was refused; the message is safe to show.
+    /// Sent only for a request with files, at version 7.
+    Attachment,
     /// The ask itself failed ([`crate::ask::AskError`]).
     Ask,
 }

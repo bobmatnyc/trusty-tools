@@ -347,7 +347,8 @@ pub(super) fn parse_reply(line: &str, sent: u32) -> Result<String, AskDaemonErro
     match reply.outcome {
         ReplyOutcome::Answer { answer } => Ok(answer),
         ReplyOutcome::Error { kind, message } => Err(match kind {
-            ReplyErrorKind::Ask => AskDaemonError::Ask(message),
+            // #14330: `ta ask` sends no files, so it never gets `Attachment`.
+            ReplyErrorKind::Ask | ReplyErrorKind::Attachment => AskDaemonError::Ask(message),
             // A daemon refusing our version replies in its own, caught above;
             // with equal versions this arm is a malformed refusal.
             ReplyErrorKind::BadRequest | ReplyErrorKind::ProtocolMismatch => {
@@ -403,7 +404,11 @@ pub(super) fn thread_request_line(
         owner_channel: None,
         // #12945: `ta ask` reports no surface.
         client_surface: None,
+        // #14098: `ta ask` reads one reply line, so it asks for no step lines.
+        progress: None,
         reply_feedback: Vec::new(),
+        // #14330: `ta ask` sends no files.
+        attachments: Vec::new(),
     };
     let mut line =
         serde_json::to_string(&request).map_err(|e| AskDaemonError::BadReply(e.to_string()))?;

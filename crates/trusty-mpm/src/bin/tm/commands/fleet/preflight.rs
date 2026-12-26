@@ -686,7 +686,7 @@ fn list_remotes(repo: &Path) -> Result<Vec<String>, DirRefusal> {
 
 /// A `git` command that ignores any inherited `GIT_DIR`-style redirect.
 pub(super) fn git() -> Command {
-    let mut cmd = Command::new("git");
+    let mut cmd = trusty_common::git::command();
     for var in GIT_REDIRECT_VARS {
         cmd.env_remove(var);
     }

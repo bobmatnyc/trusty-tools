@@ -99,6 +99,7 @@ use std::path::{Path, PathBuf};
 
 use crate::commands::pm_guard_bash::build_lease_cwd::{BuildDir, DirChanges};
 use crate::commands::pm_guard_bash::evaluate_credential_print_command;
+use crate::commands::pm_guard_python_text::blank_splats;
 use crate::commands::pm_guard_secret_env_files::evaluate_env_plist_read;
 use crate::commands::pm_guard_secret_nested::evaluate_nested_secret_read_rules;
 use crate::commands::pm_guard_secret_read::{
@@ -394,7 +395,14 @@ fn judge_script(
     let cwd = bases.first().map_or(Path::new("/"), PathBuf::as_path);
     let plain = without_comment_lines(&body);
     let inline = inline_equivalent(&interpreter, &plain);
-    if let Some(rule) = judge_text(&inline, &plain, cwd, checks) {
+    // #12361: a Python splat (`*a`) is an operator, not a glob. A body the
+    // guard cannot read as Python keeps the raw word scan.
+    let splat_free = (family_of(&interpreter) == Some(Family::Python))
+        .then(|| blank_splats(&body))
+        .flatten()
+        .map(|body| without_comment_lines(&body));
+    let named = splat_free.as_deref().unwrap_or(&plain);
+    if let Some(rule) = judge_text(&inline, named, cwd, checks) {
         return Some((rule, None));
     }
     if family_of(&interpreter) != Some(Family::Shell) {
@@ -544,6 +552,8 @@ fn rough_candidates(line: &str) -> Vec<Vec<Candidate>> {
 /// program text, names a secret-bearing file by a word with no bracket or
 /// brace (`.env`, `keys/app.pem`, `.env*`). Residual 9 in the module doc.
 /// #13183: [`Checks::Values`] skips this file-word judge.
+/// #12361: for a Python script `body` comes with its splats blanked
+/// ([`blank_splats`]).
 /// Test: `refuses_a_secret_file_read_in_a_python_script`,
 /// `the_repo_gate_scripts_allow_8879`,
 /// `a_secret_file_script_refusal_names_the_matched_word_12361`.

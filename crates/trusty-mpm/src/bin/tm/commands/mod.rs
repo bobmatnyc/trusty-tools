@@ -254,6 +254,8 @@ pub(crate) mod prompt_feedback_hook;
 pub(crate) mod program_word;
 
 pub(crate) mod pm_guard;
+// #14108: the rules that bind every caller, run once per reading of a command.
+pub(crate) mod pm_guard_absolute;
 // #8939: the Architect's `tm env set|keys` exemption from the #7266 rule.
 pub(crate) mod pm_guard_architect_envfile;
 pub(crate) mod pm_guard_architect_reason;
@@ -333,6 +335,11 @@ mod pm_guard_secret_brackets_tests;
 // #10761: quoted sigils, and a `Grep` glob read by ripgrep's rules.
 #[cfg(test)]
 mod pm_guard_secret_quoting_tests;
+// #12361: Python source read as Python, not as shell text.
+pub(crate) mod pm_guard_python_text;
+// #12361: the three named false refusals and the refusals that bound them.
+#[cfg(test)]
+mod pm_guard_named_refusals_12361_tests;
 pub(crate) mod pm_guard_secret_rg_glob;
 // #7557: the word-list / ref / text-payload position rules, split out of
 // `pm_guard_secret_read` when the structure check pushed it over the cap.
@@ -445,6 +452,7 @@ pub(crate) mod prompt_capture_hook;
 pub(crate) mod pm_guard_min;
 // #8025: `tm status`'s daemon line, derived from the SAME `/health` probe
 // `tm doctor` uses — see its module doc for why the two disagreed.
+pub(crate) mod start_notice;
 pub(crate) mod status_daemon;
 pub(crate) mod statusline;
 pub(crate) mod supervisor;

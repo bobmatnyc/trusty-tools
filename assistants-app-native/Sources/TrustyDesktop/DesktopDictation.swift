@@ -46,16 +46,19 @@ class DesktopDictation {
     @ObservationIgnored private var manualSegments: [String] = []
     @ObservationIgnored private var manualPartial = ""
     @ObservationIgnored private var manualTimeout: Task<Void, Never>?
-    @ObservationIgnored private var onMessage: ((String) -> Void)?
+    /// #13703: receives the words however dictation ends; the composer puts them in the message box.
+    @ObservationIgnored private var onWords: ((String) -> Void)?
     @ObservationIgnored private var finishing = false
+    /// Runs once, after the last words are delivered.
+    @ObservationIgnored private var onFinished: (() -> Void)?
 
-    func toggle(submit: @escaping (String) -> Void) {
+    func toggle(keep: @escaping (String) -> Void) {
         if active {
             finishManualInput()
             return
         }
         editor?.window?.makeFirstResponder(editor)
-        beginMessage(submit: submit)
+        beginMessage(keep: keep)
         let id = generation
         Task {
             let speech = await Self.authorizeSpeech()
@@ -76,9 +79,9 @@ class DesktopDictation {
         }
     }
 
-    func beginMessage(submit: @escaping (String) -> Void) {
+    func beginMessage(keep: @escaping (String) -> Void) {
         cancel()
-        onMessage = submit
+        onWords = keep
         active = true
         issue = nil
     }
@@ -95,7 +98,7 @@ class DesktopDictation {
             manualPartial = ""
         }
         if finishing {
-            if final { deliverManualMessage() }
+            if final { finishNow() }
             return
         }
         guard !manualPartial.isEmpty || !manualSegments.isEmpty else { return }
@@ -118,15 +121,26 @@ class DesktopDictation {
         finishDialogueAudio()
         manualTimeout = Task {
             do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
-            deliverManualMessage()
+            finishNow()
         }
     }
 
-    private func deliverManualMessage() {
+    /// Ends dictation as `finishManualInput` does, then runs `done`; at once when dictation is off (#13703).
+    /// A repeated call during the wait adds nothing.
+    func finish(then done: @escaping () -> Void) {
+        guard active else { done(); return }
+        onFinished = done
+        finishManualInput()
+    }
+
+    /// Ends dictation at once with the words heard so far. Does nothing when dictation is off.
+    func finishNow() {
+        guard active else { return }
         let text = (manualSegments + [manualPartial]).filter { !$0.isEmpty }.joined(separator: " ")
-        let deliver = onMessage
+        let deliver = onWords, done = onFinished
         cancel()
         if !text.isEmpty { deliver?(text) }
+        done?()
     }
 
     // These callbacks may run on Speech or realtime audio queues.
@@ -386,6 +400,7 @@ class DesktopDictation {
     }
 
     private func fail(_ message: String) {
+        finishNow()
         cancel()
         issue = message
     }
@@ -422,7 +437,8 @@ class DesktopDictation {
         recognition = nil
         recognizer = nil
         request = nil
-        onMessage = nil
+        onWords = nil
+        onFinished = nil
         manualTimeout?.cancel()
         manualTimeout = nil
         manualPartial = ""

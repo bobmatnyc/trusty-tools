@@ -13,6 +13,12 @@ mod artifact_claims_tests;
 // #12453 M48: timing spans for cold-start measurement.
 // #13441: `capture` is shared with the daemon's turn-timing tests.
 pub(crate) mod ask_timing_tests;
+// #14330: attached files: the checks, and whole asks that carry them.
+mod attachments_engine_tests;
+mod attachments_guard_tests;
+pub(crate) mod attachments_input_tests;
+mod attachments_notes_tests;
+mod attachments_writes_tests;
 // #12869: a catch-up search keeps files holding fewer of its terms.
 mod catch_up_retrieval_tests;
 // #12831: a cited file must exist.
@@ -101,6 +107,10 @@ mod archive_proposal_gate_tests;
 mod archive_facts_source_tests;
 // #13772: the provider facts source, bound to account and preview.
 mod provider_facts_tests;
+// #13772: unresolved transactions, and delete, trash and send, are refused.
+mod archive_transaction_tests;
+// #13772: the `gmail_archive` review rule, its owner-facing text and its run.
+mod gmail_archive_tests;
 // #12453: `service_directory`, its health states and what it never prints.
 mod service_directory_tests;
 // #12453 M66: the shared instruction rules, once and first, in every prompt.

@@ -82,6 +82,12 @@ struct PhoneSpeechPassages {
         wake()
     }
 
+    /// `id` never speaks, also when none of its text has arrived yet (#13703).
+    func silence(_ id: String) {
+        done.insert(id)
+        if turn == id { cancel() }
+    }
+
     /// The next passage for `id`, waiting while the reply streams; nil once the turn is closed or cancelled.
     func next(_ id: String) async -> String? {
         while true {
@@ -91,6 +97,9 @@ struct PhoneSpeechPassages {
             await withCheckedContinuation { waiter = $0 }
         }
     }
+
+    /// Whether `next` can still hand out a passage for `id` (#14217).
+    func hasMore(_ id: String) -> Bool { turn == id && (!closed || !pending.isEmpty) }
 
     private func feed(_ id: String, _ text: String, final: Bool) {
         guard !done.contains(id) else { return }

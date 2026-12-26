@@ -29,6 +29,12 @@ fn operator_split_cuts_each_redirect_class() {
         ("foo>|bar", &["foo", ">|bar"]),
         ("foo>>|bar", &["foo", ">>|bar"]),
         ("foo>&|bar", &["foo", ">&|bar"]),
+        // zsh's operators that append both outputs.
+        ("foo>>&bar", &["foo", ">>&bar"]),
+        ("foo>>&|bar", &["foo", ">>&|bar"]),
+        ("foo>>&!bar", &["foo", ">>&!bar"]),
+        ("foo a >>& bar", &["foo", "a", ">>&", "bar"]),
+        ("foo a >>&| bar", &["foo", "a", ">>&|", "bar"]),
         ("foo&>|bar", &["foo", "&>|bar"]),
         ("foo>&2", &["foo", ">&2"]),
         ("foo&>bar", &["foo", "&>bar"]),

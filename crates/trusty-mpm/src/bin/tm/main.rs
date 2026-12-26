@@ -268,6 +268,9 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
+    // Before any early dispatch below, so `tm worktrees` prints it too.
+    commands::start_notice::print_for(&cli.command);
+
     // #2405 (LOW fix from PR #2528 review): the universal `config` credential
     // CLI is a lightweight, daemon-less command. Dispatch it BEFORE any
     // daemon-URL resolution (#2517's bounded client + gateway-first
@@ -423,10 +426,15 @@ async fn main() -> anyhow::Result<()> {
     // `tm doctor` check (see `core::doctor::run_doctor`'s doc comment).
     {
         let paths = trusty_mpm::core::paths::FrameworkPaths::default();
-        trusty_mpm::core::stale_skills::run_stale_mpm_skills_migration_once(
-            &paths.root,
-            &paths.claude_skills_dir(),
-        );
+        let skills = paths.claude_skills_dir();
+        // #13351: a sandboxed `tm` never migrates, or marks, a home outside it.
+        let scope = trusty_mpm::core::launch_home::sandbox_scope();
+        if scope.admits(&paths.root) && scope.admits(&skills) {
+            trusty_mpm::core::stale_skills::run_stale_mpm_skills_migration_once(
+                &paths.root,
+                &skills,
+            );
+        }
     }
 
     // #6288 step 1: the sandbox-reached commands run over the daemon's unix
@@ -573,9 +581,10 @@ async fn main() -> anyhow::Result<()> {
             // `--dir` (or the process cwd) is the operator's, not a resolved
             // placement: ADR-0037's rule applies here and only here (#5836).
         }) => {
+            let target = commands::project::resolve_dir(dir.clone())?;
+            trusty_mpm::core::harness_root::refuse_bare_shape_in_a_checkout(&target)?;
             // #8914: `tm launch --account X` pins X on the checkout first.
             if let Some(login) = account.as_deref() {
-                let target = commands::project::resolve_dir(dir.clone())?;
                 let daemon = DaemonClient::with_client(client.clone(), url.clone());
                 commands::session_account::pin_account_for_dir(&daemon, &target, login, token)
                     .await?;

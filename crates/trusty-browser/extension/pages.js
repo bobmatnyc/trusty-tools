@@ -219,6 +219,8 @@ globalThis.TrustyPages = (() => {
   //   modifier keyups. Self-contained: Chrome serializes this one function into the page.
   //   Text a maxlength cut answers ok with truncated, typed and accepted; text a cancelled beforeinput
   //   refused answers TextDropped with typed, accepted and entered (#11352).
+  //   #14340: "type" into a date, time, datetime-local, month, week, color or range input sets its value in one
+  //   step (native, below) and returns a Promise; any field inside a disabled fieldset answers NotEditable.
   // Test: tests/test_pages_dom.py `test_type_emits_key_events_and_enter_submits_the_form`,
   //   `test_type_reports_text_dropped_by_maxlength_or_a_cancelled_beforeinput`,
   //   `test_press_tab_and_shift_tab_follow_the_focus_order`,
@@ -238,9 +240,13 @@ globalThis.TrustyPages = (() => {
       if (!el) return {error:"StaleElement"};
     }
     const KINDS = ["text","search","email","url","tel","password","number"];
+    // #14340: these fields hold a value, not typed text: every partial value sanitizes to "", so `native` sets them.
+    const VALUES = ["date","time","datetime-local","month","week","color","range"];
     const typeOf = node => (node.getAttribute("type") || "text").toLowerCase();
     const isField = node => node?.localName === "textarea" || (node?.localName === "input" && KINDS.includes(typeOf(node)));
-    const writable = node => (isField(node) || node?.isContentEditable === true) && !node.disabled && !node.readOnly;
+    // #14340: one check for every field; `:disabled` also matches a field inside a disabled fieldset.
+    const editable = node => !node.matches(":disabled") && !node.readOnly;
+    const writable = node => (isField(node) || node?.isContentEditable === true) && editable(node);
     // #12246: the secret-field classifier; keep it identical to pageInspect's copy.
     const SECRET = ["current-password","new-password","one-time-code"];
     const secret = node => {
@@ -271,6 +277,8 @@ globalThis.TrustyPages = (() => {
       if (secret(node)) touchedSecret = true;
     };
     const notTypable = () => ({error:"NotTypable"});
+    // #14340: a value field takes its value in one step, before any focus or key event.
+    if (action === "type" && el?.localName === "input" && VALUES.includes(typeOf(el))) return native(el, input);
     if (action === "type" && !writable(el)) return {error:"NotEditable"};
     if (action === "type") { try { guard(el); } catch (error) { if (error === BLOCKED) return notTypable(); throw error; } }
     const NAMED = {Enter:["Enter",13], Tab:["Tab",9], Escape:["Escape",27], Backspace:["Backspace",8],
@@ -516,6 +524,63 @@ globalThis.TrustyPages = (() => {
         node = pressOne(key, /^[A-Z]$/.test(ch) ? ["Shift"] : [], node);
       }
       for (const touched of [...dirty]) commit(touched);
+    }
+    // Why: #14340: a date, time, datetime-local, month, week, color or range input sanitizes each partial value
+    //   to "" and has no selection, so key emulation cannot set it.
+    // What: refuses with no event: NotEditable for a disabled (own attribute or fieldset) or readonly field, or a
+    //   type this browser does not implement; InvalidValue with `cause` malformed, below_min, above_max or
+    //   step_mismatch, judged on a detached probe input carrying the field's type, min, max, step and value
+    //   attribute (the step base). "" clears a date-like field and is malformed for color and range. A value the
+    //   field already holds fires nothing. Otherwise it focuses, checks again, sets the value through the native
+    //   setter, dispatches input then change, and settles after one microtask and one 0 ms task. The reply carries
+    //   `native` and the field's value then (`secret` instead of the value for a secret field); a field gone by
+    //   then answers ValueUnconfirmed. A page that reverts the value later than the settle is not seen.
+    // Test: tests/extension/test_native_values.py `test_each_value_type_is_set`,
+    //   `test_each_cause_refuses_with_no_event`, `test_disabled_fieldset_and_readonly_refuse_with_no_event`,
+    //   `test_a_react_date_field_keeps_the_value`, `test_a_revert_is_reported`,
+    //   `test_a_secret_value_field_never_echoes_its_value`.
+    function native(node, text) {
+      const kind = typeOf(node);
+      if (!editable(node)) return {error:"NotEditable"};
+      const probe = node.ownerDocument.createElement("input");
+      probe.type = kind;
+      if (probe.type !== kind) return {error:"NotEditable"};
+      for (const name of ["min","max","step","value"]) {
+        const attr = node.getAttribute(name);
+        if (attr !== null) probe.setAttribute(name, attr);
+      }
+      probe.value = text;
+      const invalid = cause => ({error:"InvalidValue", cause});
+      if (kind === "color") {
+        if (!/^#[0-9a-f]{6}$/i.test(text)) return invalid("malformed");
+      } else if (kind === "range") {
+        // The HTML valid floating-point number; a range sanitizes its value, so no validity flag is ever set.
+        const FLOAT = /^-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
+        const number = s => FLOAT.test(s ?? "") && Number.isFinite(parseFloat(s)) ? parseFloat(s) : null;
+        const wanted = number(text);
+        if (wanted === null) return invalid("malformed");
+        if (wanted < (number(probe.getAttribute("min")) ?? 0)) return invalid("below_min");
+        if (wanted > (number(probe.getAttribute("max")) ?? 100)) return invalid("above_max");
+        if (parseFloat(probe.value) !== wanted) return invalid("step_mismatch");
+      } else if (text !== "") {
+        if (probe.value === "") return invalid("malformed");
+        if (probe.validity.rangeUnderflow) return invalid("below_min");
+        if (probe.validity.rangeOverflow) return invalid("above_max");
+        if (probe.validity.stepMismatch) return invalid("step_mismatch");
+      }
+      const next = text === "" ? "" : probe.value;
+      // #12246: a secret field's value never comes back, as in a read.
+      const report = () => secret(node) ? {ok:true, native:true, secret:true}
+        : {ok:true, native:true, value:node.value.slice(0, 8192)};
+      if (node.value === next) return report();
+      node.focus();
+      // A focus handler may have removed, retyped, disabled or locked the field.
+      if (!node.isConnected || typeOf(node) !== kind || !editable(node)) return {error:"NotEditable"};
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(node, next);
+      node.dispatchEvent(new Event("input", {bubbles:true, composed:true}));
+      node.dispatchEvent(new Event("change", {bubbles:true}));
+      return new Promise(resolve => queueMicrotask(() => setTimeout(resolve, 0)))
+        .then(() => node.isConnected ? report() : {error:"ValueUnconfirmed"});
     }
   }
 
@@ -1025,6 +1090,8 @@ TrustyPages.commands = deps => {
     return arrived(tabId, wait);
   }
 
+  // #14340: the causes of an InvalidValue refusal (pageKeys native).
+  const VALUE_CAUSES = ["malformed","below_min","above_max","step_mismatch"];
   // #14053: the `next` of a TextDamaged refusal.
   const DAMAGE_NEXT = "The page keeps the content in `after`; nothing was undone. Compare it with `before` and " +
     "repair it, or ask the user to; the same call would edit it again";
@@ -1066,6 +1133,13 @@ TrustyPages.commands = deps => {
         next:DAMAGE_NEXT, before:result.before, after:result.after} : {})});
     }
     if (error === "EditorReplaced") throw unknown("editor_replaced", "inject.text");
+    // #14340: a value field refused the value; anything but one of the four cause tokens is not a known refusal.
+    if (error === "InvalidValue") {
+      if (!VALUE_CAUSES.includes(result.cause)) throw unknown("cause_unknown", "inject.value");
+      throw refuse(error, {tab:req.tab, cause:result.cause});
+    }
+    // #14340: the field left the page before its value could be read back.
+    if (error === "ValueUnconfirmed") throw unknown("value_unconfirmed", "inject.value");
     // #12246: focus on a frame owner no key can reach; nothing was typed. #12437: no `origin` any more.
     if (error === "NotTypable") throw refuse(error, {tab:req.tab});
     const counts = Number.isInteger(result?.typed) && Number.isInteger(result?.accepted);
@@ -1075,6 +1149,12 @@ TrustyPages.commands = deps => {
     }
     if (result?.ok !== true || hit.documentId !== target) throw unknown("reply_unconfirmed", "inject.reply");
     const where = frame ? {frame:{id:frame.id, origin:frame.origin}} : {};
+    // #14340: a value field reports what it holds after the page handled the events; a secret one, null.
+    if (func === pageKeys && result.native === true) {
+      if (result.secret === true) return {document:req.document, value:null, ...where};
+      if (typeof result.value !== "string") throw unknown("value_unreported", "inject.value");
+      return {document:req.document, value:result.value.slice(0, 8192), ...where};
+    }
     // #11352: maxlength cut the typed text; the typing still succeeded.
     if (func === pageKeys && result.truncated === true) {
       if (!counts) throw unknown("truncation_uncounted", "inject.keys");

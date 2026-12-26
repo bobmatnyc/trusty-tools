@@ -334,6 +334,13 @@ impl KgStoreRedb {
         self.db()
     }
 
+    /// Block every read of this store until the guard drops (#14232).
+    /// Test: used by `a_supersession_lookup_past_its_limit_is_partial`.
+    #[cfg(test)]
+    pub(crate) fn hold_reads_for_test(&self) -> std::sync::RwLockWriteGuard<'_, Arc<Database>> {
+        self.state.db.write().expect("kg db handle lock poisoned")
+    }
+
     /// Claim this file's single slot for open-time maintenance writes (#8314).
     ///
     /// Why: an open-time write that waits past its budget leaves a helper

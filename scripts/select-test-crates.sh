@@ -55,6 +55,15 @@
 #      `rust-toolchain.toml`, `.cargo/**`, `clippy.toml`, `rustfmt.toml`,
 #      `deny.toml`                  -> ALL crates (every cargo invocation
 #                                       reads these).
+#   2a. (#14170) A `Cargo.lock` whose two sides differ ONLY in the `version` of
+#      workspace members (their own entry, and the same version where a
+#      dependency list spells it) -> those members, through the reverse
+#      closure, not ALL. `lock_members` below holds the comparison. Any other
+#      difference, a side that cannot be read or parsed, and any doubt
+#                                    -> ALL. The two sides are the ends of
+#                                       --range, HEAD and the index in
+#                                       --staged, or --lock-range in --files;
+#                                       --files alone names no two sides.
 #   3. The affected-crate CI job's own inputs — `.github/workflows/ci.yml`,
 #      this script, `scripts/ci-affected-test-plan.sh`, their selftests, and
 #      the job's helpers `scripts/ci-create-local-main.sh`,
@@ -118,8 +127,27 @@
 #   5. `docs/**`, `website/**`, a root-level `*.md`
 #                                    -> NO crates, except a path that
 #                                       SOURCE_READERS declares (#14170).
-#   6. anything else                -> ALL crates (fail open on an
-#                                       unclassified path).
+#   5a. `assistants-app-native/**` (the Swift app, #14170)
+#                                    -> NO crates, except a path that
+#                                       SOURCE_READERS declares. No crate
+#                                       source, build script, manifest or
+#                                       `include_*!` names the directory; the
+#                                       selftest's drift guard checks that.
+#                                       The launchd rule above still applies.
+#   5b. (#14240) The other tracked top-level paths: `classify_path` holds one
+#      explicit rule per group, with its reason. Most name no crate there and
+#      select what SOURCE_READERS declares.
+#   6. anything else                -> HOLD (#14240): no crate on stdout, each
+#                                       such path on stderr, exit 10, whatever
+#                                       the other paths select. Also held, and
+#                                       checked before rule 1: an absolute path,
+#                                       or one with an empty, `.` or `..`
+#                                       segment.
+#      The way out: find what reads the path, add a rule to `classify_path` (and
+#      a SOURCE_READERS line for a reader) with a selftest case, select again.
+#      Rules match names, so this also works for a deleted file, a former
+#      directory and the files of a removed crate. Such a rule may go once no
+#      range under test contains the deletion.
 #   Rules 2-4: owner ruling 2026-09-23 on #7777. A literal scan that cannot
 #   run (git grep error) fails open to ALL, and so does a canary crate or the
 #   codesign crate that is not a workspace member.
@@ -147,13 +175,31 @@
 #   scripts/select-test-crates.sh --files a.rs b.rs   # explicit path list
 #   scripts/select-test-crates.sh --files -- --odd.rs # `--`-prefixed path
 #   scripts/select-test-crates.sh --range <a>..<b>    # explicit two-dot range
+#   scripts/select-test-crates.sh --lock-range <a>..<b> --files Cargo.lock
+#                                  # the two Cargo.lock sides for rule 2a
 #   scripts/select-test-crates.sh --cargo-args         # `-p a -p b ...`
+#   scripts/select-test-crates.sh --check-tracked      # no crates: does every
+#                                                      # tracked path have a rule?
+#   scripts/select-test-crates.sh --classify-only --range <a>..<b>
+#                                  # no crates: does every changed path have a
+#                                  # rule? Reads no dependency graph. For a
+#                                  # docs-only PR, which runs no tests.
 #
 # Output: one crate `name` per line (default), or a single `-p a -p b ...`
 #   line (--cargo-args). No output at all is a valid, correct answer for a
 #   change set that maps to no crate (docs-only).
+#   stderr carries `select-test-crates: note: ...` lines: each path that selects
+#   ALL (three per reason, then a count) with the reason, the member versions
+#   rule 2a accepted, and each path rule 5a kept from selecting ALL. A
+#   `WARNING:` line means a detection failure, never a rule (#14170).
 #
-# Exit: 0 for every well-formed invocation, including every detection
+#   --check-tracked and --classify-only print nothing on stdout.
+#
+# Exit: 10 when a changed path is unclassified (rule 6), and for nothing else:
+#   a hold, never "no crates" and never "all crates". A failure that keeps the
+#   paths from being classified at all fails open instead; only the changed
+#   paths of a directory under crates/ without a Cargo.toml still hold then.
+#   0 for every other well-formed invocation, including every detection
 #   failure covered by FAIL OPEN above (a bad `--range`, missing value on
 #   `--range`, unresolvable ref, a diff base that is not one commit, `a^!` on
 #   a merge commit, missing `cargo`/`jq`, bash <4 — see below). `a^!` on a
@@ -163,6 +209,9 @@
 #   Exit 3 when a fail-open path cannot name a single crate (bash <4 with no
 #   crate found, no temp dir, an empty fallback scan): empty output would read
 #   as "nothing to test" and turn the plan green.
+#   Exit 3 also for every FAIL OPEN case under --check-tracked and
+#   --classify-only: they have no crates to fall back to, and no answer is no
+#   pass.
 #   A malformed CLI invocation — an argument this parser does not recognize
 #   at all — exits 2 with a usage message on stderr; that scope exclusion is
 #   deliberate (#7777 review) so a real usage typo stays visible to a human
@@ -181,14 +230,19 @@
 
 set -uo pipefail
 
+# The exit code of rule 6. ci-affected-test-plan.sh and lib/gate_plan.py read it.
+HOLD_EXIT=10
+
 MODE="range"
 RANGE_SPEC="origin/main...HEAD"
 CARGO_ARGS_MODE=0
+CLASSIFY_ONLY=0
+LOCK_RANGE=""
 FILES=()
 
 usage() {
   cat <<'EOF'
-Usage: select-test-crates.sh [--staged | --files <path>... | --range <a>..<b>] [--cargo-args]
+Usage: select-test-crates.sh [--staged | [--lock-range <a>..<b>] --files <path>... | --range <a>..<b> | --check-tracked] [--classify-only | --cargo-args]
 EOF
 }
 
@@ -196,6 +250,15 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --staged)
       MODE="staged"
+      shift
+      ;;
+    --check-tracked)
+      MODE="tracked"
+      CLASSIFY_ONLY=1
+      shift
+      ;;
+    --classify-only)
+      CLASSIFY_ONLY=1
       shift
       ;;
     --files)
@@ -225,6 +288,14 @@ while [ $# -gt 0 ]; do
         shift
       fi
       ;;
+    --lock-range)
+      # Same value rule as --range; without a value rule 2a selects ALL.
+      if [ $# -ge 2 ] && [ "${2#--}" = "$2" ]; then
+        LOCK_RANGE="$2"
+        shift
+      fi
+      shift
+      ;;
     --cargo-args)
       CARGO_ARGS_MODE=1
       shift
@@ -243,6 +314,10 @@ done
 
 # #7777: guard bash <4 before the first declare -A, which fails silently and empties the result
 if [ "${BASH_VERSINFO[0]:-0}" -lt 4 ] 2>/dev/null; then
+  if [ "$CLASSIFY_ONLY" = "1" ]; then
+    echo "select-test-crates: ERROR: need bash 4+ to classify the paths" >&2
+    exit 3
+  fi
   echo "select-test-crates: WARNING: running under bash ${BASH_VERSION:-<unknown>} (need bash 4+ for associative arrays) — printing ALL crates" >&2
   BASH32_NAMES=""
   if command -v cargo >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
@@ -300,7 +375,6 @@ DIRMAP_FILE="${TMPDIR_SELF}/dirmap.tsv"
 EDGES_FILE="${TMPDIR_SELF}/edges.tsv"
 
 declare -A NAME_OF_DIR=()
-CRATE_DIRS=()
 ALL_CRATES=()
 
 # ---------------------------------------------------------------------------
@@ -388,6 +462,7 @@ trusty-console crates/trusty-architect/tests/fixtures/serve
 trusty-console crates/trusty-architect/tests/fixtures/serve/tree
 trusty-console crates/trusty-assistants/Cargo.toml
 trusty-console crates/trusty-assistants/src/ask/config.rs
+trusty-console crates/trusty-assistants/src/ask/daemon/activity.rs
 trusty-console crates/trusty-assistants/src/ask/daemon/mod.rs
 trusty-console crates/trusty-assistants/src/ask/daemon/run.rs
 trusty-console crates/trusty-assistants/src/ask/owner_turns.rs
@@ -414,6 +489,7 @@ trusty-console crates/trusty-secrets/src
 trusty-crate-contracts crates/trusty-analyze/tests/support/fake_search.rs
 trusty-installer crates/trusty-architect/Cargo.toml
 trusty-installer crates/trusty-summarizer/Cargo.toml
+trusty-markdown crates/trusty-summarizer/tests/fixtures/stand_in_worker.sh
 trusty-mcp crates/trusty-analyze/src/service/rpc.rs
 trusty-mcp crates/trusty-memory/src/transport/uds.rs
 trusty-mcp crates/trusty-search/src/service/rpc/streams.rs
@@ -434,6 +510,20 @@ trusty-architect docs/specs/DOC-82-portfolio-intent-ledger-dashboard.md # dashbo
 trusty-secrets docs/specs/DOC-74-secrets-integration.md # granted_tests.rs reads it at run time (#14170)
 trusty-mpm CLAUDE.md # project_rules_tests.rs reads the root file at run time (#14170)
 trusty-assistants crates/trusty-console/ui-assistants/src/lib/scheduleBlock.js # prototype/chat/test_schedule_parity.py imports it
+trusty-assistants assistants-app-native/NativeSession # prototype/mobile-gateway/test_session_parity.py imports it (#14170)
+trusty-architect content/skills # replay_tool.rs reads the directory (#14240; so for the lines below)
+trusty-common content # dev_checkout_detects_this_repository resolves the checkout's content
+trusty-review content # tests/support/content.rs and runtime_content_support.rs copy it
+trusty-architect python/trusty-architect/scripts # ledger_fresh.rs runs datg.py
+trusty-mpm python/trusty-architect # the_bundle_provenance_matches_the_shipped_content hashes its files
+trusty-installer workers/summarizer-convert # summarizer_release_tests.rs reads fixtures and rust-toolchain.toml
+trusty-code testdata/claude_md_excludes_parity.json # sources_tests.rs include_str!
+trusty-mpm testdata/claude_md_excludes_parity.json # claude_md_excludes_tests.rs include_str!
+trusty-code .claude/skills # assets/parity_tests.rs loads the project skills
+trusty-mpm issue-state.yaml # project_model_tests.rs and issue/board/tests.rs
+trusty-mpm .trusty-mpm.toml # project_config_tests.rs and project_accounts_tests.rs
+trusty-mpm vendor/hnsw_rs # its feature pass compiles trusty-memory through an optional edge, absent from the default graph
+trusty-sld-lint .sld-lint-allowlist.tsv # lints_real_tree_clean_default_mode
 "
 # The crates ci.yml's detect-ui step asks ci-crate-relevance.sh about. Same
 # list as that step's UI_CRATES and ci-affected-test-plan.sh's UI_CRATES.
@@ -498,6 +588,10 @@ emit_output() {
 # #7777: try cargo metadata first; the shallow scan misses nested members (trusty-agents-ui)
 fail_open() {
   local reason="$1"
+  if [ "$CLASSIFY_ONLY" = "1" ]; then
+    echo "select-test-crates: ERROR: ${reason} — the paths are not classified" >&2
+    exit 3
+  fi
   echo "select-test-crates: WARNING: ${reason} — printing ALL crates" >&2
   local -a crates=()
   if [ ${#ALL_CRATES[@]} -gt 0 ]; then
@@ -528,6 +622,34 @@ fail_open() {
   exit 0
 }
 
+UNCLASSIFIED=()
+ODD_HINT=""
+# hold — rule 6: name the UNCLASSIFIED paths and the next step, and exit.
+hold() {
+  printf 'select-test-crates: unclassified path: %s\n' "${UNCLASSIFIED[@]}" >&2
+  echo "select-test-crates: HOLD: ${#UNCLASSIFIED[@]} unclassified path(s), no crate selected. Run no tests yet: find what reads each path${ODD_HINT}, add a rule to scripts/select-test-crates.sh and a case to scripts/select-test-crates_selftest.sh, then select again." >&2
+  exit "$HOLD_EXIT"
+}
+
+# hold_without_manifest — #14240: the member glob `crates/*` makes cargo fail
+# for the whole workspace while a directory under crates/ has no Cargo.toml,
+# such as one that holds only a README. Then no path can be classified, but the
+# changed paths in such a directory are known to belong to no crate: name them.
+hold_without_manifest() {
+  local root path dir
+  root="$(git rev-parse --show-toplevel 2>/dev/null)" || return 0
+  while IFS= read -r path; do
+    case "$path" in crates/*/*) ;; *) continue ;; esac
+    dir="${path#crates/}"
+    dir="crates/${dir%%/*}"
+    [ -d "${root}/${dir}" ] && [ ! -f "${root}/${dir}/Cargo.toml" ] || continue
+    UNCLASSIFIED+=("$path")
+  done <"${CHANGED_FILE}"
+  [ ${#UNCLASSIFIED[@]} -gt 0 ] || return 0
+  echo "select-test-crates: cargo cannot read the workspace while a directory under crates/ has no Cargo.toml: add its manifest, delete its files, or exclude it in the root Cargo.toml" >&2
+  hold
+}
+
 # ---------------------------------------------------------------------------
 # 1. Resolve the change set.
 # ---------------------------------------------------------------------------
@@ -542,6 +664,12 @@ case "$MODE" in
       git ls-files -z --others --exclude-standard 2>/dev/null
     } | tr '\0' '\n' >"${CHANGED_FILE}"; then
       fail_open "git could not read the staged/untracked change set"
+    fi
+    ;;
+  tracked)
+    if ! git -C "$(git rev-parse --show-toplevel 2>/dev/null)" ls-files -z 2>/dev/null |
+      tr '\0' '\n' >"${CHANGED_FILE}"; then
+      fail_open "git could not list the tracked paths"
     fi
     ;;
   range)
@@ -566,20 +694,28 @@ esac
 # renamed in the change set is absent on disk but still named by crates.
 # `a...b` diffs from merge-base(a, b); `a^!` (single-parent only — a merge
 # failed open above) from `a^`; `a..b` and a lone `a` diff from `a`.
+# DIFF_HEAD is the new side, for rule 2a; a lone `a` has none (the work tree).
 DIFF_BASE=""
+DIFF_HEAD=""
 case "$MODE" in
   staged) DIFF_BASE="HEAD" ;;
   range)
     case "$RANGE_SPEC" in
-      *^!) DIFF_BASE="${RANGE_SPEC%^!}^" ;;
+      *^!)
+        DIFF_BASE="${RANGE_SPEC%^!}^"
+        DIFF_HEAD="${RANGE_SPEC%^!}"
+        ;;
       *...*)
         r_old="${RANGE_SPEC%%...*}"
         r_new="${RANGE_SPEC#*...}"
         DIFF_BASE="$(git merge-base "${r_old:-HEAD}" "${r_new:-HEAD}" 2>/dev/null)"
+        DIFF_HEAD="${r_new:-HEAD}"
         ;;
       *..*)
         r_old="${RANGE_SPEC%%..*}"
         DIFF_BASE="${r_old:-HEAD}"
+        r_new="${RANGE_SPEC#*..}"
+        DIFF_HEAD="${r_new:-HEAD}"
         ;;
       *) DIFF_BASE="$RANGE_SPEC" ;;
     esac
@@ -587,7 +723,7 @@ case "$MODE" in
 esac
 # #7777 review round 2: a base that is not one commit (`a^-`, a failed
 # merge-base, an unborn HEAD) would make every base lookup miss silently.
-if [ "$MODE" != "files" ]; then
+if [ "$MODE" != "files" ] && [ "$MODE" != "tracked" ]; then
   base_of="$RANGE_SPEC"
   [ "$MODE" = "staged" ] && base_of="the staged change set"
   DIFF_BASE="$(git rev-parse -q --verify "${DIFF_BASE}^{commit}" 2>/dev/null)" ||
@@ -608,6 +744,7 @@ command -v cargo >/dev/null 2>&1 || fail_open "cargo not on PATH"
 
 if ! cargo metadata --no-deps --format-version 1 --offline >"${MEMBERS_FILE}" 2>/dev/null; then
   if ! cargo metadata --no-deps --format-version 1 >"${MEMBERS_FILE}" 2>/dev/null; then
+    hold_without_manifest
     fail_open "cargo metadata --no-deps failed"
   fi
 fi
@@ -632,69 +769,180 @@ declare -A IS_MEMBER=()
 while IFS=$'\t' read -r dir name; do
   [ -n "$dir" ] && [ -n "$name" ] || continue
   NAME_OF_DIR["$dir"]="$name"
-  CRATE_DIRS+=("$dir")
   ALL_CRATES+=("$name")
   IS_MEMBER["$name"]=1
 done <"${DIRMAP_FILE}"
 
 # ---------------------------------------------------------------------------
-# 4. Classify each changed path: an owning crate name, ALL, NONE, CANARY
-#    (rule 3) or SCRIPTREF (rule 4).
+# 4. Classify each changed path: an owning crate name, ALL, LOCK (rule 2a),
+#    NONE, NATIVE (rule 5a), UNKNOWN or ODD (rule 6), CANARY (rule 3) or
+#    SCRIPTREF (rule 4).
 # ---------------------------------------------------------------------------
 
-# owning_crate <path> — the crate whose directory is the longest prefix of
-# <path>, on a segment boundary; prints nothing when no crate owns it.
-owning_crate() {
-  local path="$1" d best="" bestlen=-1
-  for d in "${CRATE_DIRS[@]}"; do
-    if [ "$path" = "$d" ] || [ "${path#"$d"/}" != "$path" ]; then
-      if [ ${#d} -gt "$bestlen" ]; then
-        best="$d"
-        bestlen=${#d}
-      fi
-    fi
+# find_owner <path> — sets OWNER to the crate whose directory is the longest
+# prefix of <path>, on a segment boundary; empty when no crate owns it.
+find_owner() {
+  local dir="$1"
+  while :; do
+    OWNER="${NAME_OF_DIR["$dir"]:-}"
+    [ -z "$OWNER" ] && [ "${dir%/*}" != "$dir" ] || return 0
+    dir="${dir%/*}"
   done
-  [ -n "$best" ] && printf '%s\n' "${NAME_OF_DIR[$best]}"
 }
 
-classify_path() {
-  local path="$1" owner
-  owner="$(owning_crate "$path")"
-  if [ -n "$owner" ]; then
-    printf '%s\n' "$owner"
-    return
+# note <text> — a rule's reason, on stderr.
+note() { echo "select-test-crates: note: $1" >&2; }
+
+# lock_members — rule 2a (#14170). Prints `<member> <old> <new>` for each member
+# whose version differs between the two Cargo.lock sides, when nothing else
+# does. Otherwise prints one line with the reason and returns non-zero.
+# Packages compare in order and field by field, so what the rule does not know
+# counts as a change. A registry package with a member's name is no member.
+lock_members() {
+  local old="" new=""
+  case "$MODE" in
+    range)
+      old="${DIFF_BASE}:Cargo.lock"
+      [ -n "$DIFF_HEAD" ] && new="${DIFF_HEAD}:Cargo.lock"
+      ;;
+    staged)
+      old="${DIFF_BASE}:Cargo.lock"
+      new=":Cargo.lock"
+      ;;
+    files)
+      if [ -n "$LOCK_RANGE" ]; then
+        old="${LOCK_RANGE%%..*}:Cargo.lock"
+        new="${LOCK_RANGE#*..}:Cargo.lock"
+      fi
+      ;;
+  esac
+  if [ -z "$old" ] || [ -z "$new" ]; then
+    echo "no two commits to compare"
+    return 1
   fi
-  case "$path" in
-    Cargo.toml | Cargo.lock | rust-toolchain | rust-toolchain.toml | clippy.toml | rustfmt.toml | deny.toml)
-      echo "ALL"
+  # -I: a module in the checkout must not shadow the standard library.
+  python3 -I - "$old" "$new" "${ALL_CRATES[@]}" 2>/dev/null <<'PY'
+import json
+import re
+import subprocess
+import sys
+
+
+def refuse(reason):
+    print(" ".join(str(reason).split()))
+    sys.exit(1)
+
+
+def load(blob, members):
+    """The lock with each member version replaced by a mark, and those versions."""
+    got = subprocess.run(["git", "cat-file", "blob", blob], stdout=subprocess.PIPE)
+    if got.returncode != 0:
+        refuse("cannot read Cargo.lock at " + (blob.partition(":")[0] or "the index"))
+    lock = tomllib.loads(got.stdout.decode("utf-8"))
+    own = {}
+    for package in lock["package"]:
+        if package["name"] in members and "source" not in package:
+            if package["name"] in own:
+                refuse(f"it lists the member {package['name']} twice")
+            own[package["name"]] = package["version"]
+            package["version"] = "<member>"
+    if set(own) != members:
+        refuse("its packages without a source are not the workspace members: "
+               + ", ".join(sorted(members - set(own))))
+    for package in lock["package"]:
+        for n, text in enumerate(package.get("dependencies", [])):
+            name, _, version = text.partition(" ")
+            if version and own.get(name) == version:
+                package["dependencies"][n] = name + " <member>"
+    return lock, own
+
+
+try:
+    import tomllib  # Python 3.11
+
+    members = set(sys.argv[3:])
+    (old, before), (new, after) = (load(blob, members) for blob in sys.argv[1:3])
+    old_list, new_list = ([json.dumps(p, sort_keys=True) for p in lock.pop("package")] for lock in (old, new))
+    if json.dumps(old, sort_keys=True) != json.dumps(new, sort_keys=True):
+        refuse("a field outside the package list changed, such as the lock format version")
+    if old_list != new_list:
+        odd = [p for p in new_list if p not in old_list] + [p for p in old_list if p not in new_list]
+        refuse("package " + json.loads(odd[0])["name"] + " changed in more than a member version" if odd
+               else "the package order changed")
+    moved = [(name, before[name], after[name]) for name in sorted(members) if before[name] != after[name]]
+    if not moved:
+        refuse("it changed, but no member version differs")
+    if any(not re.fullmatch(r"[0-9A-Za-z.+-]+", version) for _, *pair in moved for version in pair):
+        refuse("a member version is malformed")
+    for row in moved:
+        print(*row)
+except Exception as err:
+    refuse(f"{type(err).__name__}: {err}")
+PY
+}
+
+# classify_path <path> — sets CLASS (see above).
+classify_path() {
+  local path="$1"
+  # #14170: an absolute path, or an empty, `.` or `..` segment, defeats the
+  # prefix rules below: the path can name a file outside its apparent directory.
+  case "/${path}/" in
+    *//* | */./* | */../*)
+      CLASS="ODD"
       return
       ;;
-    .cargo/*)
-      echo "ALL"
-      return
+  esac
+  find_owner "$path"
+  CLASS="$OWNER"
+  [ -z "$CLASS" ] || return 0
+  case "$path" in
+    Cargo.lock) CLASS="LOCK" ;;
+    Cargo.toml | rust-toolchain | rust-toolchain.toml | clippy.toml | rustfmt.toml | deny.toml | .cargo/*)
+      CLASS="ALL"
       ;;
     .github/workflows/ci.yml | scripts/select-test-crates.sh | scripts/select-test-crates_selftest.sh | scripts/ci-affected-test-plan.sh | scripts/ci-affected-test-plan-selftest.sh | \
       scripts/ci-create-local-main.sh | scripts/ci-free-disk-space.sh | scripts/ci-apt-install.sh)
-      echo "CANARY"
-      return
+      CLASS="CANARY"
       ;;
-    scripts/* | .github/*)
-      echo "SCRIPTREF"
-      return
-      ;;
+    scripts/* | .github/*) CLASS="SCRIPTREF" ;;
     docs/* | website/*)
-      echo "NONE"
-      return
+      CLASS="NONE"
       ;;
-  esac
-  case "$path" in
-    */*) : ;; # has a directory component, not a root-level file
-    *.md)
-      echo "NONE"
-      return
+    assistants-app-native/*) CLASS="NATIVE" ;;
+    # Rule 5b (#14240). A new top-level path gets its own line, or a place on
+    # one of these, after a `git grep` for what reads it.
+    #
+    # Every crate. nextest.toml: every CI test leg runs under it. mise.toml pins
+    # the Rust version of a host. The last two are not decided: a test can meet
+    # .gitignore through git, and the memory pin through its working directory.
+    .config/nextest.toml | mise.toml | .gitignore | .trusty-tools/trusty-memory.yaml)
+      CLASS="WIDE"
       ;;
+    # Instruction content, read at run time through trusty-agents-common, so its
+    # dependents count too.
+    content/*) CLASS="trusty-agents-common" ;;
+    # Compiled into trusty-memory ([patch.crates-io] in the root Cargo.toml),
+    # and so into trusty-mpm's feature pass (SOURCE_READERS).
+    vendor/hnsw_rs/*) CLASS="trusty-memory" ;;
+    # Only the readers that SOURCE_READERS declares.
+    .claude/skills/* | .sld-lint-allowlist.tsv | .trusty-mpm.toml | issue-state.yaml | \
+      python/trusty-architect/* | testdata/claude_md_excludes_parity.json | workers/summarizer-convert/*)
+      CLASS="NONE"
+      ;;
+    # No crate reads these: other programs, their tests and containers, the
+    # configuration of repository scripts and git hooks, and legal text. The
+    # launchd and added-line rules still apply to them.
+    LICENSE | LICENSE-* | Makefile | install.sh | cliff.toml | .pre-commit-config.yaml | .secrets.baseline | \
+      .dev-dep-edge-allowlist.tsv | .doc-number-allowlist.tsv | .generation-artifact-allowlist.tsv | \
+      .line-cap-allowlist.tsv | .test-pointer-allowlist.tsv | .claude-mpm/* | assistants-app/* | \
+      deploy/systemd/* | docker/* | python/trusty-browser/* | testdata/drift/* | tests/* | \
+      vmtest-harness/* | workers/okf-extract/*)
+      CLASS="NONE"
+      ;;
+    */*) CLASS="UNKNOWN" ;; # has a directory component, not a root-level file
+    *.md) CLASS="NONE" ;;
+    *) CLASS="UNKNOWN" ;;
   esac
-  echo "ALL"
 }
 
 # crates_referencing <path> — rule 4. Prints the owning crate of every `*.rs`
@@ -727,7 +975,8 @@ crates_referencing() {
     case "$content" in
       //* | /\** | \*/* | '* '* | '*') continue ;;
     esac
-    owning_crate "$file"
+    find_owner "$file"
+    [ -n "$OWNER" ] && printf '%s\n' "$OWNER"
   done <<<"$hits"
   return 0
 }
@@ -873,6 +1122,28 @@ added_line_hits() {
     END { for (f in mut) if (f in mark) print "R4 " f }'
 }
 
+# #14240: classify every path before any rule acts, so no other path's answer,
+# and no later fail-open, hides an unclassified one.
+CHANGED=()
+CLASSES=()
+while IFS= read -r path; do
+  [ -n "$path" ] || continue
+  classify_path "$path"
+  CHANGED+=("$path")
+  CLASSES+=("$CLASS")
+  case "$CLASS" in
+    ODD) ODD_HINT=" (an absolute path, or one with an empty, . or .. segment, must be given in git's own form)" ;;
+    UNKNOWN) : ;;
+    *) continue ;;
+  esac
+  UNCLASSIFIED+=("$path")
+done <"${CHANGED_FILE}"
+[ ${#UNCLASSIFIED[@]} -eq 0 ] || hold
+if [ "$CLASSIFY_ONLY" = "1" ]; then
+  [ "$MODE" != "tracked" ] || note "all ${#CHANGED[@]} tracked paths have a rule"
+  exit 0
+fi
+
 ADDED_HITS=""
 ADDED_HITS="$(added_line_hits)" || fail_open "git could not read the added lines of the change set"
 
@@ -880,14 +1151,22 @@ declare -A DIRECT_SET=()
 # Rules 3 and 4 select crates directly, never through the reverse closure.
 declare -A EXTRA_SET=()
 ANY_ALL=0
+# wide <path> <reason> — <path> selects every crate; say so, thrice per reason.
+declare -A WIDE_COUNT=()
+wide() {
+  ANY_ALL=1
+  WIDE_COUNT["$2"]=$((${WIDE_COUNT["$2"]:-0} + 1))
+  [ "${WIDE_COUNT["$2"]}" -gt 3 ] || note "$1: $2 -> ALL crates"
+}
 CANARY_HIT=0
 CODESIGN_HIT=0
 LAUNCHD_HIT=0
 CRED_HIT=0
 case "$ADDED_HITS" in *R1\ *) LAUNCHD_HIT=1 ;; esac
 case "$ADDED_HITS" in *R4\ *) CRED_HIT=1 ;; esac
-while IFS= read -r path; do
-  [ -n "$path" ] || continue
+for n in "${!CHANGED[@]}"; do
+  path="${CHANGED[$n]}"
+  cls="${CLASSES[$n]}"
   # #12648: trusty-common's launchd label scan reads build files of any class.
   launchd_scan_file "$path" && LAUNCHD_HIT=1
   while IFS= read -r c; do
@@ -895,10 +1174,24 @@ while IFS= read -r path; do
     [ -n "${IS_MEMBER[$c]:-}" ] || fail_open "source-reader crate '${c}' is not a workspace member"
     EXTRA_SET["$c"]=1
   done < <(source_readers "$path")
-  cls="$(classify_path "$path")"
   case "$cls" in
-    ALL) ANY_ALL=1 ;;
+    ALL) wide "$path" "every cargo command reads it" ;;
+    WIDE) wide "$path" "it can change the tests of any crate" ;;
+    LOCK)
+      if lock_out="$(lock_members)" && [ -n "$lock_out" ]; then
+        while read -r c old_v new_v; do
+          DIRECT_SET["$c"]=1
+          note "Cargo.lock: member versions only: ${c} ${old_v} -> ${new_v}; selects it and its dependents, not ALL"
+        done <<<"$lock_out"
+      else
+        wide "$path" "${lock_out:-python3 could not compare it (needs 3.11)}"
+      fi
+      ;;
     NONE) : ;;
+    NATIVE)
+      readers="$(source_readers "$path" | sort -u | paste -s -d ' ' -)"
+      note "${path} selects ${readers:-no crate}: only declared readers read the native app"
+      ;;
     CANARY) CANARY_HIT=1 ;;
     SCRIPTREF)
       codesign_script "$path" && CODESIGN_HIT=1
@@ -916,13 +1209,20 @@ while IFS= read -r path; do
         [ -n "$c" ] && EXTRA_SET["$c"]=1
       done <<<"$refs"
       ;;
-    *) DIRECT_SET["$cls"]=1 ;;
+    *)
+      # Rule 5b names a crate by name; an owner is always a member.
+      [ -n "${IS_MEMBER[$cls]:-}" ] || fail_open "crate '${cls}', which reads '${path}', is not a workspace member"
+      DIRECT_SET["$cls"]=1
+      ;;
   esac
-done <"${CHANGED_FILE}"
+done
 
 # ---------------------------------------------------------------------------
 # 5. Workspace-wide input touched: skip the closure, every crate is affected.
 # ---------------------------------------------------------------------------
+for reason in "${!WIDE_COUNT[@]}"; do
+  [ "${WIDE_COUNT["$reason"]}" -le 3 ] || note "and $((WIDE_COUNT["$reason"] - 3)) more: ${reason} -> ALL crates"
+done
 if [ "$ANY_ALL" = "1" ]; then
   emit_output "${ALL_CRATES[@]}"
   exit 0

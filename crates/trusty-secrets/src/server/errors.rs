@@ -163,11 +163,15 @@ pub enum ErrorKind {
     /// session access, e.g. it was started from an SSH login.
     // #10589: the next unused value; named so `set` says why it failed.
     KeychainNoSession = 42,
+    /// A grant or resolve named a site the account's `secrets.header_sites`
+    /// does not list for the key; no backend was opened.
+    // #14196: the next unused value; the reply names the key and the site.
+    SiteNotListed = 43,
 }
 
 impl ErrorKind {
     /// Every kind, for the wire-to-kind lookup and the kind-table tests.
-    pub(crate) const ALL: [Self; 43] = [
+    pub(crate) const ALL: [Self; 44] = [
         Self::InvalidParams,
         Self::ProjectInvalid,
         Self::ProjectUnresolved,
@@ -211,6 +215,7 @@ impl ErrorKind {
         Self::GateRefused,
         Self::KeychainAccessPrompt,
         Self::KeychainNoSession,
+        Self::SiteNotListed,
     ];
 
     /// The kind whose [`ErrorKind::as_str`] is `kind`; `None` for a kind this
@@ -265,6 +270,7 @@ impl ErrorKind {
             Self::GateRefused => "gate_refused",
             Self::KeychainAccessPrompt => "keychain_access_prompt",
             Self::KeychainNoSession => "keychain_no_session",
+            Self::SiteNotListed => "site_not_listed",
             Self::Internal => "internal",
         }
     }
@@ -384,6 +390,10 @@ impl ErrorKind {
             Self::KeychainNoSession => {
                 "the Keychain refused this trusty-secrets server: it was started outside a macOS GUI login session (for example from SSH), so it has no access to the login Keychain; unlock it for this session with `security unlock-keychain ~/Library/Keychains/login.keychain-db`, then end the server with `pkill -x trusty-secrets` and retry, or run the command from a terminal in the GUI login session"
             }
+            // #14196: the reply's own text names the key and the site.
+            Self::SiteNotListed => {
+                "the site is not listed for that key in secrets.header_sites of this account's machine config; the key was not read"
+            }
             Self::Internal => "internal error",
         }
     }
@@ -452,6 +462,8 @@ impl ErrorKind {
             Self::KeychainAccessPrompt => -32089,
             // #10589: the next unused code.
             Self::KeychainNoSession => -32090,
+            // #14196: the next unused code.
+            Self::SiteNotListed => -32091,
         }
     }
 
@@ -476,7 +488,8 @@ impl ErrorKind {
     /// What: for `BackendTimeout` with a note, the message names the backend,
     /// either the seconds this call waited or the at-once refusal, and the
     /// recovery step; `data` adds `waited_ms` and `abandoned_item`. #12590:
-    /// a note carrying a migrate `stop` is that text for any kind. The text
+    /// a note carrying a migrate `stop` is that text for any kind (#14196: so
+    /// is a site refusal's, which names the key and the site). Else the text
     /// is built from the backend id, a duration and a flag alone, never a
     /// vault, key or value. Every other case is [`ErrorKind::to_rpc`].
     /// Test: `server_keychain_timeout_reply_and_audit_name_the_wait_then_the_refusal`,

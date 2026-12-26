@@ -3,7 +3,7 @@
 **Status:** Draft (proposed; epic not yet filed)
 **Spec ID:** `SPEC-RUNTIMES-01~draft` … `SPEC-RUNTIMES-06~draft` (DOC-81)
 **Subsystem:** `trusty-mpm` — `runtime/`, `session_manager/`, `core/` launch, settings, pane-cue and deploy modules; `bin/tm` CLI; daemon spawn and resume routes.
-**Owner:** Bob Matsuoka
+**Owner:** owner
 **Last-updated:** 2026-10-05
 **DOC-N claim:** `DOC-81`, scan-before-claim per [DOC-38 §4.1](./spec-linked-documentation.md#SPEC-SLD-01~draft). The catalog note names `DOC-79` as next free, but open PR [#9176](https://github.com/bobmatnyc/trusty-tools/pull/9176) adds `DOC-79` and `DOC-80`. No tracked file on `origin/main` (de478389ef) and no other open PR names `DOC-81` (checked 2026-10-05). Re-verify before merge.
 **Product requirements:** [PRD-RUNTIMES-01](../prd/PRD-RUNTIMES-01-multi-runtime-launcher.md)

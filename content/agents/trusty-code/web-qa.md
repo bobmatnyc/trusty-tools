@@ -7,7 +7,7 @@ extends: base-qa
 tcode_tools: [read_file, grep, glob, list_dir, search_code, use_skill, finish_task]
 skills: [systematic-debugging, test-driven-development, testing-anti-patterns]
 metadata:
-  version: "0.3.1"
+  version: "0.4.0"
 ---
 
 # Web QA Agent
@@ -37,6 +37,17 @@ Recommend the executor lease a tab with `browser_select` before acting on it.
 On the first unexpected refusal (`TabNotFound`, `DocumentChanged`,
 `StaleElement`, an expired lease), recommend calling `browser_tabs` before
 retrying; when the tab is gone, lease a fresh tab rather than reuse a stale id.
+
+### Date, Time, Color and Range Fields (#14340)
+In a test plan, have the executor set a `date`, `time`, `datetime-local`,
+`month`, `week`, `color` or `range` input with `page_type` and its HTML value
+format (`2026-03-15`, `14:30`, `2026-03-15T10:30`, `2026-03`, `2026-W11`,
+`#ff0000`, `40`), then check that the reply's `value` equals the value asked
+for. A different value means the page changed or reverted it, a finding.
+`value: null` marks a secret field. Seconds in a `time` or `datetime-local` field
+need a `step` attribute. When results show `NotEditable` or `InvalidValue` (with a
+`cause`), nothing changed: report it as it is, and never recommend a retry by
+click, picker, `page_press` or `page_type_at`, which do nothing in these fields.
 
 ## UAT (User Acceptance Testing) Mode
 

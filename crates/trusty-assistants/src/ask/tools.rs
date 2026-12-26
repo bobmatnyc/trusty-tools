@@ -48,6 +48,8 @@ use std::sync::Arc;
 #[path = "approved_write.rs"]
 pub mod approved_write;
 // #13317: the Gmail draft and new Doc or folder tools; same reason.
+#[path = "gmail_archive.rs"]
+pub mod gmail_archive;
 #[path = "google_create.rs"]
 pub mod google_create;
 // #12797: the owner's read of a keyed handoff's state; same reason.
@@ -562,7 +564,12 @@ pub(crate) fn build_registry_with(
         memory_write::register(&mut registry, home, own_for_writes, memory_tools);
     }
     // #13317: the other Google writes, only where the class table names them.
-    register_google_writes(&mut registry, home, &binding);
+    register_google_writes(
+        &mut registry,
+        home,
+        &binding,
+        AskOrigin::is_owner_channel(turn.origin),
+    );
     // #13321: every outside write runs by its `[write_classes]` row.
     if gate_writes {
         // #13772: provider-read facts where an account is bound, else Review.
@@ -602,6 +609,7 @@ pub(crate) fn build_registry_with(
 pub const DIGEST_CUT: &[&str] = &[
     SEND_EMAIL_TOOL_NAME,
     GMAIL_DRAFT_TOOL_NAME,
+    gmail_archive::NAME,
     PROPOSE_HANDOFF_TOOL_NAME,
 ];
 
@@ -641,6 +649,7 @@ fn register_google_writes(
     registry: &mut ToolRegistry,
     home: &AssistantHome,
     binding: &SharedBinding,
+    owner: bool,
 ) {
     if forced_account(&**binding, home.id().as_str(), GWORKSPACE_PROVIDER).is_err() {
         return;
@@ -648,6 +657,9 @@ fn register_google_writes(
     let Ok(classes) = WriteClasses::read(home) else {
         return;
     };
+    if owner && classes.explicitly_approved(gmail_archive::NAME) {
+        registry.register(Arc::new(gmail_archive::Archive::live(home)));
+    }
     register_google_creates(registry, home, &|name| classes.names_tool(name));
     if classes.names_tool(WORKSPACE_EDIT_TOOL_NAME) {
         register_workspace_edit_approved(registry, home);
