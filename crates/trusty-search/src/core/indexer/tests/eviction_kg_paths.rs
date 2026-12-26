@@ -156,68 +156,81 @@ async fn idle_eviction_skips_indexers_without_corpus() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn test_kg_refine_query_none_preserves_all_neighbours() {
-    let idx = make_indexer();
+    on_both(test_kg_refine_query_none_preserves_all_neighbours_on).await;
+}
+
+async fn test_kg_refine_query_none_preserves_all_neighbours_on(on: TestEngine) {
+    let idx = on.indexer(make_indexer()).await;
     // Seed chunk
-    idx.add_chunk(RawChunk {
-        id: "seed:1".to_string(),
-        file: "seed.rs".to_string(),
-        start_line: 1,
-        end_line: 1,
-        content: "fn seed_fn() { neighbour_a(); neighbour_b(); }".to_string(),
-        function_name: Some("seed_fn".to_string()),
-        language: Some("rust".to_string()),
-        chunk_type: crate::core::chunker::ChunkType::Function,
-        calls: vec!["neighbour_a".to_string(), "neighbour_b".to_string()],
-        inherits_from: Vec::new(),
-        chunk_depth: 0,
-        parent_chunk_id: None,
-        child_chunk_ids: Vec::new(),
-        nlp_keywords: Vec::new(),
-        nlp_code_refs: Vec::new(),
-        virtual_terms: Vec::new(),
-    })
+    on.add(
+        &idx,
+        RawChunk {
+            id: "seed:1".to_string(),
+            file: "seed.rs".to_string(),
+            start_line: 1,
+            end_line: 1,
+            content: "fn seed_fn() { neighbour_a(); neighbour_b(); }".to_string(),
+            function_name: Some("seed_fn".to_string()),
+            language: Some("rust".to_string()),
+            chunk_type: crate::core::chunker::ChunkType::Function,
+            calls: vec!["neighbour_a".to_string(), "neighbour_b".to_string()],
+            inherits_from: Vec::new(),
+            chunk_depth: 0,
+            parent_chunk_id: None,
+            child_chunk_ids: Vec::new(),
+            nlp_keywords: Vec::new(),
+            nlp_code_refs: Vec::new(),
+            virtual_terms: Vec::new(),
+        },
+    )
     .await
     .unwrap();
     // Neighbour A — same domain as seed
-    idx.add_chunk(RawChunk {
-        id: "na:1".to_string(),
-        file: "a.rs".to_string(),
-        start_line: 1,
-        end_line: 1,
-        content: "fn neighbour_a() {}".to_string(),
-        function_name: Some("neighbour_a".to_string()),
-        language: Some("rust".to_string()),
-        chunk_type: crate::core::chunker::ChunkType::Function,
-        calls: Vec::new(),
-        inherits_from: Vec::new(),
-        chunk_depth: 0,
-        parent_chunk_id: None,
-        child_chunk_ids: Vec::new(),
-        nlp_keywords: Vec::new(),
-        nlp_code_refs: Vec::new(),
-        virtual_terms: Vec::new(),
-    })
+    on.add(
+        &idx,
+        RawChunk {
+            id: "na:1".to_string(),
+            file: "a.rs".to_string(),
+            start_line: 1,
+            end_line: 1,
+            content: "fn neighbour_a() {}".to_string(),
+            function_name: Some("neighbour_a".to_string()),
+            language: Some("rust".to_string()),
+            chunk_type: crate::core::chunker::ChunkType::Function,
+            calls: Vec::new(),
+            inherits_from: Vec::new(),
+            chunk_depth: 0,
+            parent_chunk_id: None,
+            child_chunk_ids: Vec::new(),
+            nlp_keywords: Vec::new(),
+            nlp_code_refs: Vec::new(),
+            virtual_terms: Vec::new(),
+        },
+    )
     .await
     .unwrap();
     // Neighbour B — unrelated domain
-    idx.add_chunk(RawChunk {
-        id: "nb:1".to_string(),
-        file: "b.rs".to_string(),
-        start_line: 1,
-        end_line: 1,
-        content: "fn neighbour_b() {}".to_string(),
-        function_name: Some("neighbour_b".to_string()),
-        language: Some("rust".to_string()),
-        chunk_type: crate::core::chunker::ChunkType::Function,
-        calls: Vec::new(),
-        inherits_from: Vec::new(),
-        chunk_depth: 0,
-        parent_chunk_id: None,
-        child_chunk_ids: Vec::new(),
-        nlp_keywords: Vec::new(),
-        nlp_code_refs: Vec::new(),
-        virtual_terms: Vec::new(),
-    })
+    on.add(
+        &idx,
+        RawChunk {
+            id: "nb:1".to_string(),
+            file: "b.rs".to_string(),
+            start_line: 1,
+            end_line: 1,
+            content: "fn neighbour_b() {}".to_string(),
+            function_name: Some("neighbour_b".to_string()),
+            language: Some("rust".to_string()),
+            chunk_type: crate::core::chunker::ChunkType::Function,
+            calls: Vec::new(),
+            inherits_from: Vec::new(),
+            chunk_depth: 0,
+            parent_chunk_id: None,
+            child_chunk_ids: Vec::new(),
+            nlp_keywords: Vec::new(),
+            nlp_code_refs: Vec::new(),
+            virtual_terms: Vec::new(),
+        },
+    )
     .await
     .unwrap();
 
