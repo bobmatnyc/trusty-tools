@@ -1,0 +1,2 @@
+Fixed
+- Bundled Architect dashboard page, Goals section: a removed dashboard record is never paired with a goal, a parked record without a ledger goal is on the Parked tab and marked `not in the ledger`, several goals on one record show one main goal and `part of` links, and a failed `GET /api/il` keeps the last answer for 10 minutes, marked old. The poller's session shows as a read-only `helper` row when the server reports it ([#14005](https://github.com/bobmatnyc/trusty-tools/issues/14005))
