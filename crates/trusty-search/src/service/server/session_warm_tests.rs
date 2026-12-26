@@ -148,10 +148,13 @@ impl Fixture {
         corpus
     }
 
-    /// A cold-parked index over an approved root.
+    /// A cold-parked index over an approved root, its corpus file on disk.
     fn parked(&mut self, id: &str) {
         let (guard, root) =
             crate::service::server::test_support::allowlisted_index_root("ts-14194-");
+        let store = root.join(".trusty-search");
+        std::fs::create_dir_all(&store).expect("storage dir");
+        drop(CorpusStore::open(&store.join("index.redb")).expect("corpus"));
         let mut row = PersistedIndex::new(id.to_string(), root);
         row.colocated = true;
         self.state
@@ -591,32 +594,277 @@ async fn a_slow_restore_is_loading_then_warmed() {
     assert_eq!(TEST_DETACHED_RESTORE_STARTS.load(Ordering::SeqCst), 1);
 }
 
-/// Why: the task's own bound frees the slot but is not a failure, and a later
-/// request follows the id again.
+/// Why: a load past the bound is still a load, so it keeps its slot and is not
+/// a failure.
+/// What: two loads stall past a 1 s bound; a third id stays queued until one
+/// of them has really ended.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::serial]
-async fn a_load_past_the_bound_stays_loading() {
+async fn a_load_past_the_bound_keeps_its_slot() {
     let mut fx = Fixture::new().await;
-    fx.evicted("stuck", None, true).await;
+    for id in ["stuck-a", "stuck-b", "third"] {
+        fx.evicted(id, None, true).await;
+    }
     // SAFETY: `serial` keeps every env-var mutator in this crate apart.
     unsafe { std::env::set_var("TRUSTY_WARM_ALL_INDEX_TIMEOUT_SECS", "1") };
-    let handle = fx.handle("stuck");
-    let held = handle.indexer.write().await;
-    fx.ask(&["stuck"]);
+    let (a, b) = (fx.handle("stuck-a"), fx.handle("stuck-b"));
+    let (held_a, held_b) = (a.indexer.write().await, b.indexer.write().await);
+    fx.ask(&["stuck-a", "stuck-b"]);
+    fx.until("stuck-a", "loading").await;
+    fx.until("stuck-b", "loading").await;
+    fx.ask(&["third"]);
     for _ in 0..500 {
-        if fx.row("stuck")["reason"].is_string() {
+        if fx.row("stuck-a")["reason"].is_string() && fx.row("stuck-b")["reason"].is_string() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    let row = fx.row("stuck");
+    tokio::time::sleep(Duration::from_millis(300)).await;
     unsafe { std::env::remove_var("TRUSTY_WARM_ALL_INDEX_TIMEOUT_SECS") };
+    let row = fx.row("stuck-a");
     assert_eq!(row["state"], json!("loading"), "{row}");
-    assert!(!fx.state.warm.is_pinned("stuck"), "no longer followed");
+    assert!(row["reason"].is_string(), "{row}");
+    assert_eq!(fx.row("third")["state"], json!("queued"));
+    assert_eq!(fx.ask(&["stuck-a"])["joined"], json!(["stuck-a"]));
+    drop((held_a, held_b));
+    for id in ["stuck-a", "stuck-b", "third"] {
+        fx.until(id, "warmed").await;
+    }
+}
+
+/// Why: a volume not mounted at session start must not cost a later search its
+/// index (#14194 review).
+/// What: the root is absent, then an empty mount point; each warm fails and
+/// writes nothing there. With the root back, the load works at once.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_warm_that_cannot_restore_leaves_a_later_search_its_try() {
+    let mut fx = Fixture::new().await;
+    fx.parked("p14194-volume");
+    let id = IndexId::new("p14194-volume");
+    let root = fx.rows[0].root_path.clone();
+    let away = root.with_extension("away");
+    std::fs::rename(&root, &away).expect("unmount");
+    fx.ask(&["p14194-volume"]);
+    fx.until("p14194-volume", "failed").await;
+    assert!(!fx.state.cold_store.is_failed(&id));
+
+    std::fs::create_dir(&root).expect("empty mount point");
+    fx.ask(&["p14194-volume"]);
+    fx.until("p14194-volume", "failed").await;
+    let left = std::fs::read_dir(&root).expect("list").count();
+    assert_eq!(left, 0, "nothing is created under the mount point");
+    assert!(!fx.is_resident("p14194-volume"));
+
+    std::fs::remove_dir(&root).expect("clear");
+    std::fs::rename(&away, &root).expect("mount");
+    let query = serde_json::from_value(json!({ "text": "anything" })).expect("query");
+    crate::service::server::search::search_report(&fx.state, "p14194-volume", query)
+        .await
+        .expect("the search loads the index");
+    assert!(fx.is_resident("p14194-volume"));
+}
+
+/// Why: the restore marks an id failed itself when its corpus does not open;
+/// that must not outlive a warm either.
+/// What: a directory stands where the corpus file belongs, then the file is
+/// back and a search loads the index.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_broken_corpus_during_a_warm_is_not_latched() {
+    let mut fx = Fixture::new().await;
+    fx.parked("p14194-broken");
+    let id = IndexId::new("p14194-broken");
+    let redb = fx.rows[0].root_path.join(".trusty-search/index.redb");
+    let good = redb.with_extension("good");
+    std::fs::rename(&redb, &good).expect("set aside");
+    std::fs::create_dir(&redb).expect("not a file");
+    fx.ask(&["p14194-broken"]);
+    fx.until("p14194-broken", "failed").await;
+    assert!(fx.state.cold_store.contains(&id) && !fx.state.cold_store.is_failed(&id));
+
+    std::fs::remove_dir(&redb).expect("clear");
+    std::fs::rename(&good, &redb).expect("put back");
+    let query = serde_json::from_value(json!({ "text": "anything" })).expect("query");
+    crate::service::server::search::search_report(&fx.state, "p14194-broken", query)
+        .await
+        .expect("the search loads the index");
+}
+
+/// Why: opening a damaged corpus moves it aside (#4227). Without the failed
+/// mark the next search would create an empty corpus and call it healthy.
+/// What: the file holds garbage; after the warm a search is refused, as it is
+/// without warming, and no new corpus file appears.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_damaged_corpus_found_by_a_warm_is_refused_not_emptied() {
+    let mut fx = Fixture::new().await;
+    fx.parked("p14194-damaged");
+    let redb = fx.rows[0].root_path.join(".trusty-search/index.redb");
+    std::fs::write(&redb, vec![7u8; 8192]).expect("damage");
+    fx.ask(&["p14194-damaged"]);
+    fx.until("p14194-damaged", "failed").await;
+    let query = serde_json::from_value(json!({ "text": "anything" })).expect("query");
+    let answer =
+        crate::service::server::search::search_report(&fx.state, "p14194-damaged", query).await;
+    assert!(answer.is_err(), "a damaged index must not answer");
+    assert!(!redb.exists());
+}
+
+/// Why: loading an index that may be parked on purpose is worse than a slow
+/// first search.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn an_unreadable_project_map_skips_the_warm() {
+    let mut fx = Fixture::new().await;
+    fx.parked("p14194-unsure");
+    fx.evicted("hot", None, true).await;
+    let path = crate::core::project_map_io::map_path_beside(&fx.dir.path().join("indexes.toml"));
+    std::fs::write(&path, "not = [ toml").expect("write map");
+    fx.ask(&["p14194-unsure", "hot"]);
+    for id in ["p14194-unsure", "hot"] {
+        let row = fx.until(id, "skipped").await;
+        assert!(
+            row["reason"]
+                .as_str()
+                .is_some_and(|r| r.contains("project map")),
+            "{row}"
+        );
+    }
+    assert!(!fx.is_resident("p14194-unsure"));
+    assert!(fx.is_evicted("hot").await);
+}
+
+/// Why: over the cap, making a long-idle index the newest one displaces an
+/// index in use at the next sweep, although nothing new was loaded.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn an_idle_resident_index_over_the_cap_is_not_warmed() {
+    let mut fx = Fixture::small().await;
+    fx.evicted("old", None, true).await;
+    fx.resident("busy-a", None, true).await;
+    fx.resident("busy-b", None, true).await;
+    fx.set_idle("old").await;
+    fx.ask(&["old"]);
+    let row = fx.until("old", "skipped").await;
+    assert!(
+        row["reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("no room")),
+        "{row}"
+    );
+    assert!(fx.is_evicted("old").await);
+}
+
+/// The real residency sweep over `fx`'s own registry file.
+struct Sweep;
+
+impl Sweep {
+    /// Points the data dir the sweep reads at a copy of `fx`'s registry.
+    fn over(fx: &Fixture) -> Self {
+        // SAFETY: `serial` keeps every env-var mutator in this crate apart.
+        unsafe { std::env::set_var("TRUSTY_DATA_DIR", fx.dir.path().join("data")) };
+        let path = crate::service::persistence::indexes_toml_path().expect("path");
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("data dir");
+        save_index_registry_at(&path, &fx.rows).expect("seed");
+        Self
+    }
+
+    async fn run(&self, fx: &Fixture) {
+        crate::service::server::residency_sweep::run_residency_sweep_tick(&fx.state).await;
+    }
+}
+
+impl Drop for Sweep {
+    fn drop(&mut self) {
+        // SAFETY: as in `over`.
+        unsafe { std::env::remove_var("TRUSTY_DATA_DIR") };
+    }
+}
+
+/// Two residents under a cap of 2: `guess`, long idle, and `busy`, in use but
+/// queried longest ago. A third in use, `new`, comes later and exceeds the cap.
+async fn guess_and_busy() -> Fixture {
+    let mut fx = Fixture::small().await;
+    fx.evicted("guess", None, true).await;
+    fx.resident("busy", None, true).await;
+    fx.set_idle("guess").await;
+    fx.rows[0].last_queried_unix = Some(50);
+    fx.rows[1].last_queried_unix = Some(10);
+    fx
+}
+
+async fn add_new(fx: &mut Fixture) {
+    fx.resident("new", None, true).await;
+    fx.rows[2].last_queried_unix = Some(20);
+}
+
+/// Why: the case of the review: the warm made its index the newest, and the
+/// next sweep parked one in use.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_sweep_parks_the_unused_warmed_index_before_one_in_use() {
+    let mut fx = guess_and_busy().await;
+    fx.ask(&["guess"]);
+    fx.until("guess", "warmed").await;
+    add_new(&mut fx).await;
+    let sweep = Sweep::over(&fx);
+    sweep.run(&fx).await;
+    assert!(fx.is_resident("busy") && fx.is_resident("new"));
+    assert!(!fx.is_resident("guess"), "the guess gives way");
+}
+
+/// Why: a loading index cannot be parked, so the sweep waits rather than take
+/// one in use.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_sweep_spares_an_index_in_use_while_a_warm_loads() {
+    let mut fx = guess_and_busy().await;
+    let guess = fx.handle("guess");
+    let held = guess.indexer.write().await;
+    // A held lock reads as "in use"; the row is what the sweep must honour.
+    fx.ask(&["guess"]);
+    fx.until("guess", "loading").await;
+    add_new(&mut fx).await;
+    let sweep = Sweep::over(&fx);
+    sweep.run(&fx).await;
+    for id in ["guess", "busy", "new"] {
+        assert!(fx.is_resident(id), "{id}");
+    }
     drop(held);
-    assert_eq!(fx.ask(&["stuck"])["queued"], json!(["stuck"]));
-    fx.until("stuck", "warmed").await;
+    fx.until("guess", "warmed").await;
+}
+
+/// Why: once searched, a warmed index is an index in use like any other, so
+/// the sweep picks by recency as it does today.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_searched_warmed_index_ranks_like_any_other() {
+    let mut fx = guess_and_busy().await;
+    fx.ask(&["guess"]);
+    fx.until("guess", "warmed").await;
+    add_new(&mut fx).await;
+    let sweep = Sweep::over(&fx);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let query = serde_json::from_value(json!({ "text": "warm_target" })).expect("query");
+    crate::service::server::search::search_report(&fx.state, "guess", query)
+        .await
+        .expect("search");
+    sweep.run(&fx).await;
+    assert!(fx.is_resident("guess") && fx.is_resident("new"));
+    assert!(
+        !fx.is_resident("busy"),
+        "today's rule: the oldest query goes"
+    );
 }
 
 /// Why: the sidecar start is shared, so a burst pays for one embed; a later
