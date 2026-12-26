@@ -287,7 +287,7 @@ fn saves_during_a_flush_are_found_and_survive_it() {
     *index.on_flush.lock().unwrap() = Some(Box::new(move |stage| {
         reached.send(stage)?;
         // An error means the test failed and dropped its end; let go.
-        drop(wait.recv_timeout(Duration::from_secs(60)));
+        let _ = wait.recv_timeout(Duration::from_secs(60));
         Ok(())
     }));
     std::thread::scope(|scope| {
