@@ -176,6 +176,21 @@ register = "rules/register.toml"
         text
     }
 
+    /// Write a tree object as `git ls-tree` prints it, repeats included.
+    fn make_tree(&self, entries: &str) -> String {
+        self.0.write("entries", entries);
+        let input = std::fs::File::open(self.0.path("entries")).expect("open");
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(self.0.path("repo"))
+            .arg("mktree")
+            .stdin(input)
+            .output()
+            .expect("git runs");
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
     /// Give `name` a new key with its own line in the signer list.
     fn list_key(&self, name: &str) {
         self.0.make_key(name);
@@ -728,7 +743,9 @@ fn an_approval_with_an_added_comment_is_refused() {
 #[test]
 fn a_locked_path_in_another_spelling_is_refused() {
     let fx = Exact::new();
-    let broad = SURFACES.replace("]\n", "  { glob = \"**\", mode = \"exempt\" },\n]\n");
+    let more = "  { glob = \"future/**\", mode = \"locked\" },\n  \
+                { glob = \"**\", mode = \"exempt\" },\n]\n";
+    let broad = SURFACES.replace("]\n", more);
     fx.0.sign_rules(&fx.rules(V1, None).replace(SURFACES, &broad));
     fx.write_pin(&fx.first_commit());
     let pin = std::fs::read_to_string(fx.pin_path()).expect("pin");
@@ -736,15 +753,24 @@ fn a_locked_path_in_another_spelling_is_refused() {
     std::fs::write(fx.pin_path(), pin.replace(SURFACES, &broad)).expect("write");
     fx.0.passes(&fx.0.baseline, &[]);
 
-    // By the index: this file system may not hold both files.
+    // By the index alone: this file system may not hold both files.
     let blob = fx.0.git(&["rev-parse", "HEAD:notes/readme.txt"]);
-    let entry = format!("100644,{blob},SRC/Surcharge.sh");
-    let exact_case = ["-c", "core.ignorecase=false"];
-    let add = ["update-index", "--add", "--cacheinfo", &entry];
-    fx.0.git(&[&exact_case[..], &add].concat());
-    let commit = ["commit", "-q", "-m", "another spelling"];
-    fx.0.git(&[&exact_case[..], &commit].concat());
-    let candidate = fx.0.git(&["rev-parse", "HEAD"]);
+    let with_path = |path: &str| {
+        let entry = format!("100644,{blob},{path}");
+        fx.0.git(&["read-tree", &fx.0.baseline]);
+        let ignorecase = "core.ignorecase=false";
+        fx.0.git(&[
+            "-c",
+            ignorecase,
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &entry,
+        ]);
+        let tree = fx.0.git(&["write-tree"]);
+        fx.0.git(&["commit-tree", "-p", &fx.0.baseline, "-m", "spelling", &tree])
+    };
+    let candidate = with_path("SRC/Surcharge.sh");
     fx.0.fails(
         &candidate,
         1,
@@ -753,39 +779,55 @@ fn a_locked_path_in_another_spelling_is_refused() {
     );
     let out = fx.text(&candidate);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
+
+    // A new name in the locked folder's other spelling; no file is in future/.
+    for (path, surface) in [("SRC/new.sh", "src/**"), ("Future/new.sh", "future/**")] {
+        fx.0.fails(
+            &with_path(path),
+            1,
+            &format!(
+                "REFUSE check 3: path {path} is another spelling of a path in locked surface \
+                 {surface:?}"
+            ),
+        );
+    }
 }
 
 /// Two entries of one name: readers do not agree which one counts.
 #[test]
 fn a_tree_that_names_a_path_twice_is_refused() {
     let fx = Exact::new();
-    let make_tree = |entries: String| {
-        fx.0.write("entries", &entries);
-        let input = std::fs::File::open(fx.0.path("entries")).expect("open");
-        let out = std::process::Command::new("git")
-            .arg("-C")
-            .arg(fx.0.path("repo"))
-            .arg("mktree")
-            .stdin(input)
-            .output()
-            .expect("git runs");
-        assert!(out.status.success(), "{out:?}");
-        String::from_utf8_lossy(&out.stdout).trim().to_owned()
-    };
     let blob = fx.0.git(&["rev-parse", "HEAD:src/surcharge.sh"]);
     let other = fx.0.git(&["rev-parse", "HEAD:notes/readme.txt"]);
-    let twice = make_tree(format!(
+    let twice = fx.make_tree(&format!(
         "100644 blob {blob}\tsurcharge.sh\n100644 blob {other}\tsurcharge.sh\n"
     ));
     let src = fx.0.git(&["rev-parse", "HEAD:src"]);
     let root = fx.0.git(&["ls-tree", "HEAD"]);
     assert!(root.contains(&src));
-    let root = make_tree(format!("{}\n", root.replace(&src, &twice)));
+    let root = fx.make_tree(&format!("{}\n", root.replace(&src, &twice)));
     let candidate =
         fx.0.git(&["commit-tree", "-p", "HEAD", "-m", "twice", &root]);
     fx.0.fails(
         &candidate,
         1,
         "REFUSE check 3: the tree names path src/surcharge.sh twice",
+    );
+}
+
+/// No path is there twice, but a reader of one `src` misses the other's files.
+#[test]
+fn a_tree_that_names_a_folder_twice_is_refused() {
+    let fx = Exact::new();
+    let blob = fx.0.git(&["rev-parse", "HEAD:notes/readme.txt"]);
+    let second = fx.make_tree(&format!("100644 blob {blob}\textra.sh\n"));
+    let root = fx.0.git(&["ls-tree", "HEAD"]);
+    let root = fx.make_tree(&format!("{root}\n040000 tree {second}\tsrc\n"));
+    let candidate =
+        fx.0.git(&["commit-tree", "-p", "HEAD", "-m", "twice", &root]);
+    fx.0.fails(
+        &candidate,
+        1,
+        "REFUSE check 3: the tree names path src twice",
     );
 }

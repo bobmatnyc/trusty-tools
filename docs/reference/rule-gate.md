@@ -104,7 +104,7 @@ The gate stops at the first check that fails and lists every finding of that che
 |---|---|
 | 1 | A missing or wrong signature, an expired or malformed ruleset, another project, an adapter or scenario file that does not match or is not listed |
 | 2 | Two results for one input, a repeated rule id, a replaced rule that is still present |
-| 3 | A candidate that does not descend from the baseline, a changed path in no surface, a symlink or a submodule in either tree, a path that is a locked path in another spelling (upper and lower case, Unicode form, invisible characters), a tree that names one path twice, a changed `.gitattributes` without a surface for exactly that path |
+| 3 | A candidate that does not descend from the baseline, a changed path in no surface, a symlink or a submodule in either tree, a path that is a locked path, or would be in a locked surface, in another spelling (upper and lower case, Unicode form, invisible characters), a tree that names one path twice, a changed `.gitattributes` without a surface for exactly that path |
 | 4 | A changed locked path, with `--results-only` |
 | 5 | A signed example whose result is not the expected one |
 | 6 | A result that differs from the baseline and has no signed example, a `head` that is not the candidate, or a result that an exempt path changes, in the baseline or in the candidate |
@@ -148,6 +148,9 @@ surfaces = [
 - `approver` is one name in `allowed_signers`. Another listed key is refused although its signature is valid.
 - `surfaces` allows `locked` and `exempt`. `driven` is an error, because examples alone would judge it. The register must be locked.
 - An exempt surface is a statement that the path holds no rule. Give every rule, default and setting a locked path.
+- An exempt surface around a locked folder, such as `src/**` around `src/rules/**`, does not open another spelling of that folder: `src/Rules/new.sh` is refused (check 3), also when the locked folder is still empty.
+- A locked glob has plain names, `*`, `**` and `{a,b}`. A `?`, a class such as `[A-Z]` or an escape is an error, because it cannot be compared with other spellings.
+- A rename of a locked file that changes only upper and lower case needs two promotions: first to a different name, then to the new one.
 
 **What moves the pin:** a person who can write the pin file changes `baseline` to the promoted commit and `ruleset` to the digest of the new signed ruleset, after the promotion. For a change of a signed result the same person changes `ruleset` before the check, because that ruleset has the new example. Nothing else moves it. No `tm` command writes this file. Until then an approval holds for its one candidate and can be checked again; afterwards it names an old baseline and is refused.
 
@@ -256,7 +259,6 @@ A pass prints `mode=exact approval=<sha256>`, or `mode=exact approval=none` when
 - **Someone who can write the host folder can still do everything:** put their own key in the signer list, name it as approver, and pin any baseline, ruleset and surfaces. The check then passes with `mode=exact`. Only a caller that knows the approver's fingerprint from elsewhere sees it.
 - An agent of the same user can write that folder. It can also skip the command or change the `tm` binary. Nothing runs this check by itself. It needs a place that agents cannot change, for example a required check before the merge and again before the deployment, with the pin and the list held by an administrator.
 - When the pin file is deleted and an old signed `trusty-rules/1` ruleset is put back, a caller that passes `--results-only` gets a pass with `mode=results-only`. A caller that needs exact approvals never passes that flag.
-- A folder in another spelling, such as `SRC/new.sh` beside a locked `src/`, is refused only when no surface names it. Do not use an exempt surface as broad as `**`.
 - Rule code in an exempt path is found only when an example shows it.
 - The approver can sign a change without reading it.
 - A rule that lives outside the repository, for example in a database or an environment variable, is not seen.

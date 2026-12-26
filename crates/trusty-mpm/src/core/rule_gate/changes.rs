@@ -23,22 +23,56 @@ pub struct Surfaces(Vec<Compiled>);
 struct Compiled {
     text: String,
     glob: GlobMatcher,
+    /// Of a locked surface: the same glob, for a [`folded`] path.
+    spelling: Option<GlobMatcher>,
     mode: Mode,
 }
 
+fn matcher(glob: &str) -> Result<GlobMatcher, globset::Error> {
+    let glob = GlobBuilder::new(glob).literal_separator(true).build()?;
+    Ok(glob.compile_matcher())
+}
+
+/// `glob` for folded paths, or `None` when folding could change its meaning.
+///
+/// What: a class, an escape and `?` stand for single characters, and folding
+/// changes their number or range. No other character may fold to glob syntax.
+/// Test: `a_locked_glob_that_cannot_be_folded_is_refused`.
+fn folded_glob(glob: &str) -> Option<String> {
+    let syntax = |text: &str| text.chars().filter(|c| "*?[]{},\\".contains(*c)).count();
+    let key = folded(glob);
+    let safe = !glob.contains(['?', '[', ']', '\\']) && syntax(glob) == syntax(&key);
+    safe.then_some(key)
+}
+
 impl Surfaces {
-    /// Compile the globs; `*` does not cross a `/`, `**` does.
+    /// Compile the globs; `*` does not cross a `/`, `**` does. A locked glob
+    /// that cannot be compared with other spellings is refused.
     pub fn compile(surfaces: &[Surface]) -> Result<Self, GateError> {
         surfaces
             .iter()
             .map(|s| {
-                let glob = GlobBuilder::new(&s.glob)
-                    .literal_separator(true)
-                    .build()
-                    .map_err(|e| refuse(1, format!("surface {:?}: {e}", s.glob)))?;
+                let bad = |e: globset::Error| refuse(1, format!("surface {:?}: {e}", s.glob));
+                let glob = matcher(&s.glob).map_err(bad)?;
+                let spelling = if s.mode == Mode::Locked {
+                    let key = folded_glob(&s.glob).ok_or_else(|| {
+                        refuse(
+                            1,
+                            format!(
+                                "surface {:?}: a locked glob cannot have ?, [, ], \\ or a \
+                                 look-alike of glob syntax; use plain names, * and **",
+                                s.glob
+                            ),
+                        )
+                    })?;
+                    Some(matcher(&key).map_err(bad)?)
+                } else {
+                    None
+                };
                 Ok(Compiled {
                     text: s.glob.clone(),
-                    glob: glob.compile_matcher(),
+                    glob,
+                    spelling,
                     mode: s.mode,
                 })
             })
@@ -55,6 +89,14 @@ impl Surfaces {
             .filter(|s| s.glob.is_match(path))
             .map(|s| s.mode)
             .max()
+    }
+
+    /// The locked surface whose glob, folded, names the folded path `key`.
+    fn locked_spelling(&self, key: &str) -> Option<&str> {
+        self.0
+            .iter()
+            .find(|s| s.spelling.as_ref().is_some_and(|glob| glob.is_match(key)))
+            .map(|s| s.text.as_str())
     }
 
     /// Whether a surface is exactly `path`, not a pattern that covers it.
@@ -208,9 +250,19 @@ pub fn judge_paths(
 /// `path` as a file system that ignores case, Unicode form and invisible
 /// characters compares it. It joins more than any one file system does.
 ///
+/// What: folds each name by itself, because a character such as U+2100 folds
+/// to text with a `/`, which would move the path out of a glob's reach.
 /// Test: `paths_that_a_file_system_joins_have_one_key`.
 fn folded(path: &str) -> String {
-    path.nfkd()
+    let names: Vec<String> = path
+        .split('/')
+        .map(|name| folded_name(name).replace('/', "\u{2044}"))
+        .collect();
+    names.join("/")
+}
+
+fn folded_name(name: &str) -> String {
+    name.nfkd()
         .filter(|c| !is_hidden(*c))
         .flat_map(char::to_uppercase)
         .flat_map(char::to_lowercase)
@@ -218,11 +270,11 @@ fn folded(path: &str) -> String {
         .collect()
 }
 
-/// Refuse a path of either tree that is a locked path in another spelling
-/// (check 3).
+/// Refuse a path of either tree that is a locked path in another spelling, or
+/// that another spelling would put into a locked surface (check 3).
 ///
 /// Why: on a file system that ignores case, a checkout writes both to one
-/// file, so an exempt spelling could replace the rule.
+/// file or folder, so an exempt spelling could replace a rule or add one.
 /// Test: `a_locked_path_in_another_spelling_is_refused`.
 pub fn refuse_spellings(surfaces: &Surfaces, trees: [&[TreeFile]; 2]) -> Result<(), GateError> {
     let paths: BTreeSet<&str> = trees
@@ -239,9 +291,18 @@ pub fn refuse_spellings(surfaces: &Surfaces, trees: [&[TreeFile]; 2]) -> Result<
     let findings: Vec<String> = paths
         .iter()
         .filter_map(|path| {
-            let rule = locked.get(&folded(path)).filter(|rule| *rule != path)?;
+            let key = folded(path);
+            if let Some(rule) = locked.get(&key).filter(|rule| *rule != path) {
+                return Some(format!(
+                    "path {path} is another spelling of locked path {rule}"
+                ));
+            }
+            if surfaces.mode(path) == Some(Mode::Locked) {
+                return None;
+            }
+            let surface = surfaces.locked_spelling(&key)?;
             Some(format!(
-                "path {path} is another spelling of locked path {rule}"
+                "path {path} is another spelling of a path in locked surface {surface:?}"
             ))
         })
         .collect();
@@ -361,6 +422,29 @@ mod tests {
             assert_eq!(folded(one), folded(other), "{one} {other}");
         }
         assert_ne!(folded("src/a"), folded("src/b"));
+        assert_eq!(folded("SRC/\u{2100}").matches('/').count(), 1);
+    }
+
+    #[test]
+    fn a_locked_glob_that_cannot_be_folded_is_refused() {
+        let compile = |glob: &str, mode| {
+            Surfaces::compile(&[Surface {
+                glob: glob.to_owned(),
+                mode,
+            }])
+        };
+        for glob in ["src/[A-Z]*", "src/?.sh", "src/\\*", "src/\u{ff0a}"] {
+            let error = compile(glob, Mode::Locked).expect_err(glob);
+            assert!(
+                error.to_string().contains("a locked glob cannot"),
+                "{error}"
+            );
+            compile(glob, Mode::Exempt).expect("only locked globs are folded");
+        }
+        let s = compile("Src/{Caf\u{e9},b}/*.sh", Mode::Locked).expect("folds");
+        assert!(s.locked_spelling(&folded("src/CAFE\u{301}/X.SH")).is_some());
+        assert!(s.locked_spelling(&folded("src/c/x.sh")).is_none());
+        assert!(s.locked_spelling(&folded("src/b/c/x.sh")).is_none());
     }
 
     #[test]
