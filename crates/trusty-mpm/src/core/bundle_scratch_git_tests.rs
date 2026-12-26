@@ -19,8 +19,8 @@ use super::*;
 /// clone and `$2` the clone's absolute path.
 const GUARDED_SCRIPT: &str = r#"set -euo pipefail
 export GIT_ALLOW_PROTOCOL=file
-export GIT_AUTHOR_NAME=scratch GIT_AUTHOR_EMAIL=scratch@test.invalid
-export GIT_COMMITTER_NAME=scratch GIT_COMMITTER_EMAIL=scratch@test.invalid
+export GIT_AUTHOR_NAME=scratch GIT_AUTHOR_EMAIL=scratch@example.com
+export GIT_COMMITTER_NAME=scratch GIT_COMMITTER_EMAIL=scratch@example.com
 git clone -q "file://$1" "$2"
 git -C "$2" commit -q --allow-empty -m scratch
 git -C "$2" push -q origin HEAD:refs/heads/scratch
@@ -30,7 +30,7 @@ git -C "$2" push -q origin HEAD:refs/heads/scratch
 const UNGUARDED_SCRIPT: &str = r#"git clone -q "file://$1" "$2"
 cd "$2"
 git config user.name t
-git config user.email t@test.invalid
+git config user.email t@example.com
 git commit -q --allow-empty -m scratch
 git push -q origin HEAD:refs/heads/scratch
 "#;
@@ -86,9 +86,9 @@ impl Caller {
             .env("GIT_ALLOW_PROTOCOL", "file")
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_AUTHOR_NAME", "caller")
-            .env("GIT_AUTHOR_EMAIL", "caller@test.invalid")
+            .env("GIT_AUTHOR_EMAIL", "caller@example.com")
             .env("GIT_COMMITTER_NAME", "caller")
-            .env("GIT_COMMITTER_EMAIL", "caller@test.invalid");
+            .env("GIT_COMMITTER_EMAIL", "caller@example.com");
         command
     }
 
