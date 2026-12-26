@@ -537,22 +537,34 @@ async fn settle(
     Ok(())
 }
 
-/// [`tick_store`] over every home; a home whose store fails is reported in
-/// [`TickReport::errors`] and the others still run. #12797: then each
-/// home's [`Poster::notify_finished`] pass, into [`TickReport::handoffs`]
-/// and [`TickReport::handoff_errors`]. #12800: the checks of every home come
-/// last, the homes side by side, so a slow mailbox holds up no ordinary plan
-/// of this tick and no other assistant's check.
-/// Test: `super::tests::check_tick_tests::a_hanging_mail_service_fails_the_look_and_holds_nobody_up`,
-/// `super::tests::run_tests::run_picks_up_a_plan_added_by_another_writer`,
-/// `crate::handoff::tests::notify_tests::the_tick_posts_a_finished_handoff_after_the_plan_slots`.
+/// One whole tick: [`tick_plans`], then [`tick_checks`], in one report.
+/// Test: `super::tests::check_tick_tests::a_hanging_mail_service_fails_the_look_and_holds_nobody_up`.
 pub async fn tick_homes(
     homes: &[AssistantHome],
     poster: &dyn Poster,
     now: DateTime<Utc>,
 ) -> TickReport {
-    let mut report = TickReport::default();
     let since = tokio::time::Instant::now();
+    let (mut report, readable) = tick_plans(homes, poster, now).await;
+    let checks = tick_checks(&readable, poster, later(now, since)).await;
+    report.runs.extend(checks.runs);
+    report.errors.extend(checks.errors);
+    report
+}
+
+/// [`tick_store`] over every home; a home whose store fails is reported in
+/// [`TickReport::errors`] and the others still run. #12797: then each
+/// home's [`Poster::notify_finished`] pass, into [`TickReport::handoffs`]
+/// and [`TickReport::handoff_errors`]. Also returns the homes whose store
+/// could be used, for [`tick_checks`].
+/// Test: `super::tests::run_tests::run_picks_up_a_plan_added_by_another_writer`,
+/// `crate::handoff::tests::notify_tests::the_tick_posts_a_finished_handoff_after_the_plan_slots`.
+pub(super) async fn tick_plans<'a>(
+    homes: &'a [AssistantHome],
+    poster: &dyn Poster,
+    now: DateTime<Utc>,
+) -> (TickReport, Vec<&'a AssistantHome>) {
+    let mut report = TickReport::default();
     let mut readable = Vec::new();
     for home in homes {
         let store = PlanStore::for_home(home);
@@ -568,15 +580,26 @@ pub async fn tick_homes(
         report.handoffs.extend(finished.posted);
         report.handoff_errors.extend(finished.errors);
     }
-    // #12800: a home whose store failed above is already reported.
+    (report, readable)
+}
+
+/// The due checks of `homes` (#12800), the homes side by side, so a slow
+/// mailbox holds up no other assistant's check. It runs after [`tick_plans`],
+/// so it holds up no ordinary plan either.
+/// Test: `super::tests::check_tick_tests::a_hanging_mail_service_fails_the_look_and_holds_nobody_up`.
+pub(super) async fn tick_checks(
+    homes: &[&AssistantHome],
+    poster: &dyn Poster,
+    now: DateTime<Utc>,
+) -> TickReport {
+    let mut report = TickReport::default();
     if let Some(ports) = poster.checks() {
-        let now = later(now, since);
         let mut passes = Vec::new();
-        for home in &readable {
+        for home in homes {
             passes.push(check_home(home, ports, now, LOOK_LIMIT, POST_TIMEOUT));
         }
         let passes = futures::future::join_all(passes).await;
-        for (home, pass) in readable.iter().zip(passes) {
+        for (home, pass) in homes.iter().zip(passes) {
             match pass {
                 Ok(runs) => report.runs.extend(runs),
                 Err(e) => report.errors.push(format!("{}: {e}", home.id())),
