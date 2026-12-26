@@ -224,6 +224,7 @@ struct PhoneChat: View {
                         ForEach(imports.items) { item in AttachmentPendingChip { imports.remove(item.id) } }
                     }
                 }.scrollIndicators(.hidden)
+                .environment(\.isScrollEnabled, true) // #14464: not the value of the notes around it, which stand still at rest
                 AttachmentAnimationNote(items: objects)
                 Text(imports.busy ? "Preparing attachments. You can send when they are ready." : draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                      ? "Add a message. Files are saved with this conversation."

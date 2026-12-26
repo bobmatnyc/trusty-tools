@@ -256,6 +256,8 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
             return try XCTUnwrap(all(window).first { !($0 is UITextView) && $0.bounds.height < 100 && $0.contentSize.width > $0.bounds.width + 1 }, "no row of files wider than the box")
         }
         XCTAssertTrue(try strip().isScrollEnabled, "the files cannot be swiped at rest")
+        let around = sequence(first: try strip() as UIView, next: \.superview).dropFirst().compactMap { $0 as? UIScrollView }.first
+        XCTAssertFalse(try XCTUnwrap(around).isScrollEnabled, "the notes stand still at rest")
         try tapField()
         try await settle()
         XCTAssertTrue(try strip().isScrollEnabled, "the files cannot be swiped in the opened editor")
