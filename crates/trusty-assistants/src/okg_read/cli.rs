@@ -133,7 +133,7 @@ fn printed<T: Serialize>(
     line: impl Fn(&T) -> String,
 ) -> Result<String> {
     if json {
-        return Ok(format!("{}\n", serde_json::to_string(answer)?));
+        return Ok(escaped(&serde_json::to_string(answer)?) + "\n");
     }
     let mut lines: Vec<String> = answer.entry.iter().map(entry_line).collect();
     lines.extend(answer.items.iter().map(line));
@@ -150,6 +150,26 @@ fn printed<T: Serialize>(
         lines.push(format!("more: --cursor {cursor}"));
     }
     Ok(lines.iter().map(|l| inert(l) + "\n").collect())
+}
+
+/// The JSON text `json` with each invisible or control character as `\u….`.
+///
+/// Why: `serde_json` escapes only U+0000 to U+001F, and a terminal may act on
+/// the rest. Such a character can stand only inside a JSON string, so the
+/// parsed value stays the same.
+/// Test: `super::tests::json_output_is_inert`.
+fn escaped(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    for c in json.chars() {
+        if c.is_control() || crate::ask::mail::is_hidden_format(c) {
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                out.push_str(&format!("\\u{unit:04x}"));
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// `s` without characters that move the cursor or hide text: the tree holds

@@ -26,6 +26,8 @@
 
 use std::fs::File;
 use std::io::Read;
+#[cfg(unix)]
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::{Component, Path, PathBuf};
 
 use walkdir::WalkDir;
@@ -194,27 +196,59 @@ pub(crate) type OpenFail = (&'static str, std::io::Error);
 /// Errors carry the report code: a link is `symlink`; a socket or FIFO the
 /// platform refuses to open is `unsupported_format`; else `fetch_error`.
 #[cfg(unix)]
-pub(crate) fn open_beneath(root: &Path, parts: &[&std::ffi::OsStr]) -> Result<File, OpenFail> {
-    use rustix::fs::{Mode, OFlags, open, openat};
+fn open_beneath(root: &Path, parts: &[&std::ffi::OsStr]) -> Result<File, OpenFail> {
+    use rustix::fs::{Mode, open};
+    if parts.is_empty() {
+        return Err(("unsupported_format", std::io::Error::other("not a file")));
+    }
+    let dir = open(root, dir_flags(), Mode::empty())
+        .map_err(|e| ("fetch_error", std::io::Error::from(e)))?;
+    open_below(dir.as_fd(), root, parts)
+}
+
+/// How a folder is opened, to list it or to open what is in it.
+#[cfg(unix)]
+pub(crate) fn dir_flags() -> rustix::fs::OFlags {
+    use rustix::fs::OFlags;
+    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC
+}
+
+/// The part of [`open_beneath`] below a root that is already open.
+///
+/// Why: #14392, a reader that checked its root must not look the root's path
+/// up again. `shown` is that path, for the test seam only.
+/// Test: `fetch_never_reads_through_a_parent_swapped_for_a_symlink`,
+/// `a_root_swapped_for_a_link_is_never_read`.
+#[cfg(unix)]
+pub(crate) fn open_below(
+    root: BorrowedFd<'_>,
+    shown: &Path,
+    parts: &[&std::ffi::OsStr],
+) -> Result<File, OpenFail> {
+    use rustix::fs::{Mode, OFlags, openat};
     use rustix::io::Errno;
     let io = |code: &'static str, e: Errno| (code, std::io::Error::from(e));
-    let dir_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
     let Some((leaf, dirs)) = parts.split_last() else {
         return Err(("unsupported_format", std::io::Error::other("not a file")));
     };
-    let mut dir = open(root, dir_flags, Mode::empty()).map_err(|e| io("fetch_error", e))?;
+    // The folder opened last; `None` is the root itself.
+    let mut below: Option<OwnedFd> = None;
     for d in dirs {
-        dir = openat(&dir, *d, dir_flags | OFlags::NOFOLLOW, Mode::empty()).map_err(|e| {
+        let dir = below.as_ref().map_or(root, |fd| fd.as_fd());
+        let flags = dir_flags() | OFlags::NOFOLLOW;
+        let next = openat(dir, *d, flags, Mode::empty()).map_err(|e| {
             let code = match e {
                 Errno::LOOP | Errno::NOTDIR => "symlink",
                 _ => "fetch_error",
             };
             io(code, e)
         })?;
+        below = Some(next);
     }
-    crate::bundle::ops::walk_seam(&parts.iter().fold(root.to_path_buf(), |p, s| p.join(s)));
+    let dir = below.as_ref().map_or(root, |fd| fd.as_fd());
+    crate::bundle::ops::walk_seam(&parts.iter().fold(shown.to_path_buf(), |p, s| p.join(s)));
     let leaf_flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let fd = openat(&dir, *leaf, leaf_flags, Mode::empty()).map_err(|e| {
+    let fd = openat(dir, *leaf, leaf_flags, Mode::empty()).map_err(|e| {
         let code = match e {
             Errno::LOOP => "symlink",
             Errno::NXIO | Errno::OPNOTSUPP => "unsupported_format",
@@ -227,7 +261,7 @@ pub(crate) fn open_beneath(root: &Path, parts: &[&std::ffi::OsStr]) -> Result<Fi
 
 /// The portable fallback: refuse a link on any component, then open.
 #[cfg(not(unix))]
-pub(crate) fn open_beneath(root: &Path, parts: &[&std::ffi::OsStr]) -> Result<File, OpenFail> {
+fn open_beneath(root: &Path, parts: &[&std::ffi::OsStr]) -> Result<File, OpenFail> {
     let mut probe = root.to_path_buf();
     for part in parts {
         probe.push(part);

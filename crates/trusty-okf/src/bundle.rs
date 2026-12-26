@@ -48,6 +48,7 @@ pub mod paths;
 pub mod put;
 pub mod record;
 pub mod recover;
+#[cfg(unix)]
 pub mod tree;
 pub(crate) mod walk;
 

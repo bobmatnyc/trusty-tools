@@ -23,6 +23,7 @@ use trusty_okf::bundle::graph::{edges, summarise};
 use trusty_okf::bundle::tree::{SkipReason, TreeEntry, read_tree};
 use trusty_okf::format::search_fold::fold_search;
 
+use crate::assistants::home::OKG_DIR;
 use crate::assistants::{AssistantHome, AssistantInstanceId};
 
 pub(crate) mod cli;
@@ -162,13 +163,12 @@ impl Okg {
             .map_err(|_| OkgReadError::InvalidInstance(instance.to_string()))?;
         let home = AssistantHome::under(root, id);
         let name = home.id().to_string();
-        match std::fs::symlink_metadata(home.path()) {
-            Ok(meta) if meta.is_dir() => {}
-            Ok(_) => return Err(OkgReadError::NotOwnTree(name)),
-            Err(_) => return Err(OkgReadError::UnknownInstance(name)),
-        }
-        let tree = read_tree(&home.okg_dir()).map_err(|e| match e {
+        // The home is opened once and never looked up again by its path.
+        let tree = read_tree(home.path(), OKG_DIR).map_err(|e| match e {
             OkfError::PathEscape(_) => OkgReadError::NotOwnTree(name.clone()),
+            OkfError::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound => {
+                OkgReadError::UnknownInstance(name.clone())
+            }
             other => OkgReadError::Read(other),
         })?;
         Ok(Self {

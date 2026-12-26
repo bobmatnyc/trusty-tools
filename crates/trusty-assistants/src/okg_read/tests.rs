@@ -487,22 +487,44 @@ fn text_output_is_inert() {
     let root = two_trees();
     let text = "---\ntype: Trap\ntitle: \"a\\e[2Jb\\u202Ec\"\n---\n";
     write(&root.path().join("alpha/okg"), "notes/trap.md", text);
-    let verb = |json| ReadVerb::List {
+    let verb = ReadVerb::List {
         common: Common {
             instance: "alpha".to_string(),
-            json,
+            json: false,
             limit: None,
             cursor: None,
         },
         kind: Some("Trap".to_string()),
     };
-    let out = render(root.path(), &verb(false)).unwrap();
+    let out = render(root.path(), &verb).unwrap();
     let want = "a [2Jbc  [Trap]  notes/trap\n1 of 1\nnot shown: 3 (damaged 1, link 2)\n";
     assert_eq!(out, want);
-    let out: Value = serde_json::from_str(&render(root.path(), &verb(true)).unwrap()).unwrap();
+}
+
+/// Why (#14392): `--json` at a terminal is printed raw too.
+/// What: a C1 control, a bidi mark and a tag character are escapes in the
+/// output and unchanged once parsed.
+/// Test: itself.
+#[test]
+fn json_output_is_inert() {
+    let root = two_trees();
+    let text = "---\ntype: Trap\ntitle: \"a\\u009B2Jb\\u202Ec\u{e0041}\"\n---\n";
+    write(&root.path().join("alpha/okg"), "notes/trap.md", text);
+    let verb = ReadVerb::List {
+        common: Common {
+            instance: "alpha".to_string(),
+            json: true,
+            limit: None,
+            cursor: None,
+        },
+        kind: Some("Trap".to_string()),
+    };
+    let out = render(root.path(), &verb).unwrap();
+    assert!(out.contains(r"a\u009b2Jb\u202ec\udb40\udc41"), "{out}");
+    let out: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(
         (&out["version"], &out["command"]),
         (&json!(1), &json!("list"))
     );
-    assert_eq!(out["items"][0]["title"], "a\u{1b}[2Jb\u{202e}c");
+    assert_eq!(out["items"][0]["title"], "a\u{9b}2Jb\u{202e}c\u{e0041}");
 }

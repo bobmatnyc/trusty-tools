@@ -245,7 +245,8 @@ approved cannot be declined.
 `ta okg types|list|suggest|search|neighbours <instance> …` reads one
 assistant's knowledge tree (`<home>/okg`) and writes nothing. `--json` prints
 the versioned answer, `--limit` and `--cursor` page it, and each answer counts
-the files it left out. A refused request exits 2.
+the files it left out. Top-level folders starting with `_` or `.` hold ingest
+state, are not part of the tree and are not counted. A refused request exits 2.
 
 ## Where it keeps data
 

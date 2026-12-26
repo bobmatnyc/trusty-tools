@@ -4,28 +4,36 @@
 //! say what it skipped. [`super::Bundle::open`] may recover an interrupted
 //! operation, which writes; [`super::graph::read_graph`] drops a malformed
 //! file without a trace.
-//! What: [`read_tree`] reads every concept file under a root, id-sorted, and
-//! counts each path it did not return by [`SkipReason`]. A symbolic link,
-//! the root included, is never followed: each file is opened component by
-//! component with `O_NOFOLLOW` (`import::open_beneath`). It takes no lock.
-//! Directories at the root starting with `_` or `.` hold build machinery and
-//! are not part of the tree, as in [`super::graph::read_graph`].
+//! What: [`read_tree`] reads every concept file of the bundle in one folder
+//! of a home directory, id-sorted, and counts each path it did not return by
+//! [`SkipReason`]. It takes no lock. The home is opened once, the bundle
+//! folder relative to it, and everything below through that open folder, each
+//! step with `O_NOFOLLOW`: a link is never followed, and a folder swapped for
+//! a link during the read is refused or not noticed, never read.
+//! Folders at the root starting with `_` or `.` hold build machinery and are
+//! not part of the tree, as in [`super::graph::read_graph`].
 //! Test: `tree_reads_concepts_and_counts_every_skip`,
-//! `a_linked_root_is_refused`.
+//! `a_linked_home_or_root_is_refused`,
+//! `a_root_swapped_for_a_link_is_never_read`,
+//! `a_subfolder_swapped_for_a_link_is_never_read`.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
+use std::os::fd::{AsFd, BorrowedFd};
 use std::path::Path;
 
+use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, open, openat, statat};
+use rustix::io::Errno;
 use serde::Serialize;
 
 use crate::OkfError;
+use crate::bundle::ops::walk_seam;
 use crate::bundle::paths::io_err;
 use crate::format::concept::Entity;
 use crate::format::container::is_reserved_file;
 use crate::format::id::ConceptId;
 use crate::format::raw::split_raw;
-use crate::import::{open_beneath, read_checked};
+use crate::import::{dir_flags, open_below, read_checked};
 
 /// Why a path of the tree is not among [`Tree::entries`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -84,28 +92,39 @@ impl Tree {
     }
 }
 
-/// Read the tree at `root`; a missing root is an empty tree.
+/// Read the bundle in the folder `folder` of the directory `home`.
 ///
-/// What: see the module doc. Only an unreadable root is an error; anything
-/// below it that cannot be read is counted. A root that is a link is
-/// [`OkfError::PathEscape`].
+/// What: see the module doc. `folder` is one plain name. A missing `folder`
+/// is an empty tree. A missing or unreadable `home`, or an unreadable
+/// `folder`, is [`OkfError::Io`]; either one being a link or not a directory
+/// is [`OkfError::PathEscape`]. Anything below that cannot be read is counted.
 /// Test: `tree_reads_concepts_and_counts_every_skip`,
-/// `a_linked_root_is_refused`.
-pub fn read_tree(root: &Path) -> Result<Tree, OkfError> {
+/// `a_linked_home_or_root_is_refused`,
+/// `a_root_swapped_for_a_link_is_never_read`.
+pub fn read_tree(home: &Path, folder: &str) -> Result<Tree, OkfError> {
     let mut tree = Tree::default();
-    let meta = match std::fs::symlink_metadata(root) {
-        Ok(meta) => meta,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(tree),
-        Err(e) => return Err(io_err(root, e)),
-    };
-    if !meta.is_dir() {
-        return Err(OkfError::PathEscape(root.to_path_buf()));
+    let root = home.join(folder);
+    if matches!(folder, "" | "." | "..") || folder.contains('/') {
+        return Err(OkfError::PathEscape(root));
     }
+    let failed = |path: &Path, e: Errno| match e {
+        Errno::LOOP | Errno::NOTDIR => OkfError::PathEscape(path.to_path_buf()),
+        _ => io_err(path, e.into()),
+    };
+    let flags = dir_flags() | OFlags::NOFOLLOW;
+    let home_dir = open(home, flags, Mode::empty()).map_err(|e| failed(home, e))?;
+    walk_seam(home);
+    let dir = match openat(&home_dir, folder, flags, Mode::empty()) {
+        Ok(dir) => dir,
+        Err(Errno::NOENT) => return Ok(tree),
+        Err(e) => return Err(failed(&root, e)),
+    };
+    walk_seam(&root);
     let mut files = Vec::new();
-    walk(root, "", &mut files, &mut tree).map_err(|e| io_err(root, e))?;
+    walk(dir.as_fd(), &root, "", &mut files, &mut tree).map_err(|e| failed(&root, e))?;
     files.sort();
     for rel in files {
-        match read_entry(root, &rel) {
+        match read_entry(dir.as_fd(), &root, &rel) {
             Ok(entry) => tree.entries.push(entry),
             Err(reason) => tree.skip(reason),
         }
@@ -114,45 +133,65 @@ pub fn read_tree(root: &Path) -> Result<Tree, OkfError> {
     Ok(tree)
 }
 
-/// Collect the concept file paths under `dir`; `Err` only when `dir` itself
-/// cannot be listed.
-fn walk(dir: &Path, prefix: &str, files: &mut Vec<String>, tree: &mut Tree) -> std::io::Result<()> {
-    for entry in std::fs::read_dir(dir)? {
+/// Collect the concept file paths under the open folder `dir`; `Err` only
+/// when `dir` itself cannot be listed. `root` names the tree for the seam.
+///
+/// What: a name ending in `.md` in any case is collected; [`read_entry`]
+/// refuses and counts the ones that are no concept ID.
+fn walk(
+    dir: BorrowedFd<'_>,
+    root: &Path,
+    prefix: &str,
+    files: &mut Vec<String>,
+    tree: &mut Tree,
+) -> Result<(), Errno> {
+    for entry in Dir::read_from(dir)? {
         let Ok(entry) = entry else {
             tree.skip(SkipReason::Unreadable);
             continue;
         };
-        let name = entry.file_name();
-        let name = name.to_str();
-        if prefix.is_empty() && name.is_some_and(|n| n.starts_with(['.', '_'])) {
+        let raw = entry.file_name();
+        if matches!(raw.to_bytes(), b"." | b"..") {
             continue;
         }
-        let Ok(kind) = entry.file_type() else {
-            tree.skip(SkipReason::Unreadable);
-            continue;
+        let kind = match entry.file_type() {
+            // Some file systems do not report the type in the listing.
+            FileType::Unknown => statat(dir, raw, AtFlags::SYMLINK_NOFOLLOW)
+                .map_or(FileType::Unknown, |s| FileType::from_raw_mode(s.st_mode)),
+            kind => kind,
         };
-        if kind.is_symlink() {
+        if kind == FileType::Symlink {
             tree.skip(SkipReason::Link);
             continue;
         }
-        let Some(name) = name else {
+        let Ok(name) = raw.to_str() else {
             tree.skip(SkipReason::InvalidName);
             continue;
         };
         let rel = format!("{prefix}{name}");
-        if kind.is_dir() {
-            if walk(&entry.path(), &format!("{rel}/"), files, tree).is_err() {
-                tree.skip(SkipReason::Unreadable);
+        if kind == FileType::Directory {
+            if prefix.is_empty() && name.starts_with(['.', '_']) {
+                continue;
             }
-        } else if name.ends_with(".md") && !is_reserved_file(name) {
+            walk_seam(&root.join(&rel));
+            let flags = dir_flags() | OFlags::NOFOLLOW;
+            let listed = openat(dir, raw, flags, Mode::empty())
+                .and_then(|sub| walk(sub.as_fd(), root, &format!("{rel}/"), files, tree));
+            match listed {
+                Ok(()) => {}
+                Err(Errno::LOOP | Errno::NOTDIR) => tree.skip(SkipReason::Link),
+                Err(_) => tree.skip(SkipReason::Unreadable),
+            }
+        } else if name.to_ascii_lowercase().ends_with(".md") && !is_reserved_file(name) {
             files.push(rel);
         }
     }
     Ok(())
 }
 
-/// Read and parse the file at tree-relative `rel`, or say why not.
-fn read_entry(root: &Path, rel: &str) -> Result<TreeEntry, SkipReason> {
+/// Read and parse the file at tree-relative `rel` below the open folder
+/// `dir`, or say why not. `root` names the tree for the seam.
+fn read_entry(dir: BorrowedFd<'_>, root: &Path, rel: &str) -> Result<TreeEntry, SkipReason> {
     let id = ConceptId::parse(rel.strip_suffix(".md").unwrap_or(rel))
         .map_err(|_| SkipReason::InvalidName)?;
     let parts: Vec<&OsStr> = rel.split('/').map(OsStr::new).collect();
@@ -161,7 +200,7 @@ fn read_entry(root: &Path, rel: &str) -> Result<TreeEntry, SkipReason> {
         "too_large" => SkipReason::TooLarge,
         _ => SkipReason::Unreadable,
     };
-    let file = open_beneath(root, &parts).map_err(|(code, _)| reason(code))?;
+    let file = open_below(dir, root, &parts).map_err(|(code, _)| reason(code))?;
     let bytes = read_checked(file).map_err(|(code, _)| reason(code))?;
     let text = String::from_utf8(bytes).map_err(|_| SkipReason::Damaged)?;
     // A half-written file: nothing yet, or a block whose fence never closes.
@@ -176,63 +215,6 @@ fn read_entry(root: &Path, rel: &str) -> Result<TreeEntry, SkipReason> {
     Ok(TreeEntry { id, entity })
 }
 
-#[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-
-    fn write(root: &Path, rel: &str, bytes: &[u8]) {
-        let path = root.join(rel);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, bytes).unwrap();
-    }
-
-    /// Why (#14392): a skipped file must be counted, a link never followed.
-    /// What: two good concepts beside one of each skip.
-    /// Test: self-contained.
-    #[test]
-    fn tree_reads_concepts_and_counts_every_skip() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (root, outside) = (tmp.path().join("okg"), tmp.path().join("outside"));
-        write(&root, "people/ann.md", b"---\ntype: Person\n---\nHi\n");
-        write(&root, "notes/deep/plain.md", b"no frontmatter\n");
-        write(&root, "notes/index.md", b"# generated\n");
-        write(&root, "_sources/x.md", b"---\ntype: X\n---\n");
-        write(&root, "notes/empty.md", b"");
-        write(&root, "notes/half.md", b"---\ntype: Note\ntitle: Ha");
-        write(&root, "notes/yaml.md", b"---\n: : x : :\n---\n");
-        write(&root, "notes/binary.md", b"\xff\xfe\x00");
-        write(&root, "notes/a:b.md", b"---\ntype: Note\n---\n");
-        write(
-            &root,
-            "notes/gone.md",
-            b"---\nsource_status: deleted\n---\nold\n",
-        );
-        write(&outside, "secret.md", b"---\ntype: Note\n---\n");
-        let link = std::os::unix::fs::symlink::<&Path, &Path>;
-        link(&outside.join("secret.md"), &root.join("notes/link.md")).unwrap();
-        link(&outside, &root.join("folder")).unwrap();
-
-        let tree = read_tree(&root).unwrap();
-        let ids: Vec<_> = tree.entries.iter().map(|e| e.id.as_str()).collect();
-        assert_eq!(ids, ["notes/deep/plain", "people/ann"]);
-        let want = [
-            (SkipReason::Damaged, 4),
-            (SkipReason::Deleted, 1),
-            (SkipReason::InvalidName, 1),
-            (SkipReason::Link, 2),
-        ];
-        assert_eq!(tree.skipped, BTreeMap::from(want));
-        assert_eq!(read_tree(&root.join("absent")).unwrap(), Tree::default());
-    }
-
-    /// Why (#14392): a linked root is another tree.
-    /// Test: self-contained.
-    #[test]
-    fn a_linked_root_is_refused() {
-        let tmp = tempfile::tempdir().unwrap();
-        write(tmp.path(), "other/notes/a.md", b"---\ntype: Note\n---\n");
-        let link = tmp.path().join("okg");
-        std::os::unix::fs::symlink(tmp.path().join("other"), &link).unwrap();
-        assert!(matches!(read_tree(&link), Err(OkfError::PathEscape(_))));
-    }
-}
+#[cfg(test)]
+#[path = "tree_tests.rs"]
+mod tests;
