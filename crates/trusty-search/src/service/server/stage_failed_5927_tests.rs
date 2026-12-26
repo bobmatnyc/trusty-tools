@@ -413,6 +413,8 @@ async fn health_counter_wire_shape_is_unchanged_by_the_id_field() {
         ("chat_available", "bool"),
         // #9828: additive embed-sidecar recycle counters; always present.
         ("embedder_recycle", "object"),
+        // #14194: additive; `lexical_state` is absent with `memory`.
+        ("lexical_engine", "string"),
     ];
     for (key, kind) in expected {
         let value = obj
