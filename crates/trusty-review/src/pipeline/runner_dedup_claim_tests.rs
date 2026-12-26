@@ -16,7 +16,9 @@
 //! `a_skipped_run_reports_unknown`,
 //! `posted_unknown_releases_its_claim_and_a_second_run_reviews`,
 //! `repeated_drain_passes_post_unknown_at_most_three_times`,
-//! `a_failed_release_after_a_posted_unknown_is_reported`.
+//! `a_failed_release_after_a_posted_unknown_is_reported`,
+//! `drain_ignores_a_duplicate_of_a_finished_review`,
+//! `drain_retries_a_duplicate_of_an_unfinished_review`.
 
 use super::optional_context_off::{BODY, FakePrSource, HEAD_SHA, billing_diff, hermetic_config};
 use super::*;
@@ -569,13 +571,61 @@ async fn a_failed_release_after_a_posted_unknown_is_reported() {
     assert_eq!(next_claim(&store).await, ClaimOutcome::InProgressElsewhere);
 }
 
+/// Drain one delivery for the fixture head against `store`.
+async fn drain_one(
+    config: &ReviewConfig,
+    store: &Arc<DedupStore>,
+    dir: &std::path::Path,
+) -> trusty_common::webhook_relay::DrainReport {
+    use trusty_common::webhook_relay::{DrainPolicy, Inbox, drain_once};
+    let inbox = Inbox::open(dir.join("inbox")).expect("inbox");
+    inbox.take_ownership(&review_requested("d-1")).expect("own");
+    let processor =
+        crate::webhook_drain::ReviewProcessor::with_pipeline(Arc::new(RecordingDrain {
+            config: config.clone(),
+            store: Arc::clone(store),
+            seen: Default::default(),
+        }));
+    drain_once(&inbox, &processor, DrainPolicy::default()).await
+}
+
+/// REGRESSION (#14413): a delivery for a commit with a finished review is
+/// recorded as ignored and leaves the inbox.
+/// Test: this test. Fails pre-fix: the delivery is kept for a retry.
+#[tokio::test]
+async fn drain_ignores_a_duplicate_of_a_finished_review() {
+    let (store, dir) = fresh_store();
+    let config = posting_config(dir.path());
+    complete_an_earlier_run(&config, &store).await;
+
+    let report = drain_one(&config, &store, dir.path()).await;
+    assert_eq!((report.scanned, report.ignored), (1, 1), "{report:?}");
+    assert!(report.is_clean(), "{report:?}");
+}
+
+/// #14413: a claim held by a running or crashed review proves no finished
+/// review, so the delivery is kept for a retry.
+/// Test: this test.
+#[tokio::test]
+async fn drain_retries_a_duplicate_of_an_unfinished_review() {
+    let (store, dir) = fresh_store();
+    let config = posting_config(dir.path());
+    let claim = store.claim("bobmatnyc", "trusty-tools", PR, HEAD_SHA);
+    assert_eq!(claim.await.expect("claim"), ClaimOutcome::Claimed);
+
+    let report = drain_one(&config, &store, dir.path()).await;
+    assert_eq!((report.scanned, report.retry_pending), (1, 1), "{report:?}");
+    assert_eq!(report.ignored, 0, "{report:?}");
+}
+
 /// A run that does not review reports UNKNOWN.
 ///
 /// Why: a verdict is reported only by a run that reviewed.
 /// What: the claim for the head is held, released or completed; a delivery of
 /// that head then goes through the real inbox drain. It publishes nothing, is
 /// not counted as processed and fails the run. A skipped run also carries
-/// `dry_run` and `NoReviewerOutput`.
+/// `dry_run` and `NoReviewerOutput`, and its delivery is ignored rather than
+/// retried (#14413).
 /// Test: this test.
 #[tokio::test]
 async fn a_skipped_run_reports_unknown() {
@@ -612,7 +662,13 @@ async fn a_skipped_run_reports_unknown() {
         inbox.take_ownership(&review_requested("d-2")).expect("own");
         let report = drain_once(&inbox, &processor, DrainPolicy::default()).await;
         assert_eq!(report.processed, 0, "{case}: {report:?}");
-        assert_eq!(report.retry_pending, report.scanned, "{case}: {report:?}");
+        // #14413: a retry cannot change a duplicate of a finished review.
+        let settled = if case == "claim completed" {
+            report.ignored
+        } else {
+            report.retry_pending
+        };
+        assert_eq!(settled, report.scanned, "{case}: {report:?}");
 
         let result = pipeline.seen.lock().expect("lock").pop().expect("a result");
         let error = result.error.as_deref().unwrap_or_default();
