@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use chrono_tz::Tz;
 
+use super::run_tests::FakeWatch;
 use super::tick_tests::{daily, plan};
 use super::utc;
 use crate::ask::daemon::AskDaemonError;
@@ -23,8 +24,10 @@ use crate::plan::check_account::usable;
 use crate::plan::check_mail::{MailItem, MailPage, MailSource};
 use crate::plan::check_tick::{CheckPorts, LOOK_LIMIT, post_error};
 use crate::plan::rule::Rule;
+use crate::plan::run::run_loop;
 use crate::plan::store::{PLAN_RECORD_VERSION, PlanRecord, PlanStore, RunState};
 use crate::plan::tick::{Poster, TickReport, homes_under, slot_key, tick_homes};
+use crate::plan::watch::StoreEvents;
 
 const CREATED: &str = "2027-01-01T00:00:00Z";
 const SLOT1: &str = "2027-01-01T00:15:00Z";
@@ -792,6 +795,50 @@ async fn a_hanging_mail_service_fails_the_look_and_holds_nobody_up() {
     let why = slow.last_error.expect("a reason");
     assert!(why.contains("no answer in 30 s"), "{why}");
     assert_eq!(slow.position.after, utc(CREATED));
+}
+
+/// The runner prints an ordinary run before the checks start: a stop while a
+/// mailbox hangs must not lose the line of a run already settled.
+#[tokio::test]
+async fn a_stop_during_a_look_keeps_the_line_of_a_settled_plan() {
+    let rig = Rig::new();
+    // `run_loop` reads the wall clock, so both plans are due by it.
+    let created = chrono::Utc::now() - chrono::TimeDelta::minutes(20);
+    let store = rig.store(0);
+    let ordinary = store
+        .add(plan(DEFAULT_CHECK_RULE, Tz::UTC), created)
+        .await
+        .expect("add");
+    let spec = CheckSpec::email("work", Vec::new()).expect("spec");
+    store
+        .add_check(plan(DEFAULT_CHECK_RULE, Tz::UTC), spec, created)
+        .await
+        .expect("add the check");
+    rig.service("work", Service::Hanging);
+
+    // Stop the runner once the look has begun.
+    let shutdown = async {
+        while rig.calls().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    let mut lines = Vec::new();
+    let report = |r: &TickReport| {
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+        lines.extend(r.runs.iter().map(|run| (run.id.clone(), run.state)));
+    };
+    let run = run_loop(
+        rig._root.path(),
+        &rig,
+        StoreEvents::new(),
+        FakeWatch::default(),
+        shutdown,
+        report,
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(20), run)
+        .await
+        .expect("the loop stops while the look hangs");
+    assert_eq!(lines, [(ordinary.id, RunState::Done)]);
 }
 
 /// Criterion 2: a paused check does not look; resumed, it does.
