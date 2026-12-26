@@ -213,6 +213,9 @@ class Node:
     def exec_argv(self, script: str) -> list[str]:
         raise NotImplementedError
 
+    def check_test(self) -> None:
+        """Raise `NodeError` when this node cannot run the run's test step."""
+
     def test_argv(self) -> tuple[list[str], dict[str, str]]:
         raise NotImplementedError
 
@@ -334,8 +337,6 @@ class EvoNode(Node):
         cut to its name, so no env value can reach the file.
         """
         words = shlex.split(argv[-1])
-        if "docker" not in words:
-            return  # the scratch-checkout test step starts no container
         docker = words[words.index("docker"):]
         safe = [w.split("=", 1)[0] if prev == "-e" else w for prev, w in zip(["", *docker], docker)]
         with open(self.run_dir.node_argv_log, "a", encoding="utf-8") as log:
@@ -438,19 +439,25 @@ class EvoNode(Node):
     def exec_argv(self, script: str) -> list[str]:
         return self._ssh(self._docker("exec", "-i", self.container, "sh", "-c", script))
 
+    def check_test(self) -> None:
+        """#14140: the test runs only in a labelled container, which every stop removes; also for an old run.json.
+        Test: `tests.test_evo_test_image.EvoTestImageTest`.
+        """
+        if not (self.state.get("test_image") or "").strip():
+            raise NodeError(f"the test of run {self.run_id} was not run: the run has no test image, and on the node "
+                            "the test runs only in a --test-image container; start a new run with --test-image")
+
     def test_argv(self) -> tuple[list[str], dict[str, str]]:
+        self.check_test()
         # The command reaches the remote side as an env assignment; ssh does
         # not forward local env, so it is part of the quoted remote string.
         cmd = shlex.quote(self.state["test"])
-        image = self.state.get("test_image")
-        if image:
-            remote = shlex.join(self._docker(
-                "run", "-i", "--rm", "--name", f"{self.container}-test",
-                "--label", f"{RUN_LABEL}={self.run_id}",
-                *self._limits(),  # #14140: the test container ran unlimited without them
-                "-e", "TC_TEST", image, "sh", "-c", TEST_SCRIPT))
-            return self._ssh(f"TC_TEST={cmd} {remote}"), {}
-        return self._ssh(f"TC_TEST={cmd} sh -c {shlex.quote(TEST_SCRIPT)}"), {}
+        remote = shlex.join(self._docker(
+            "run", "-i", "--rm", "--name", f"{self.container}-test",
+            "--label", f"{RUN_LABEL}={self.run_id}",
+            *self._limits(),  # #14140: the test container ran unlimited without them
+            "-e", "TC_TEST", self.state["test_image"], "sh", "-c", TEST_SCRIPT))
+        return self._ssh(f"TC_TEST={cmd} {remote}"), {}
 
     def sample(self) -> dict[str, Any] | None:
         fmt = "{{.CPUPerc}}|{{.MemUsage}}"

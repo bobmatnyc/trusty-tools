@@ -93,7 +93,7 @@ class ConcurrentRunsTest(unittest.TestCase):
     def args(self, i, *extra):
         return cli._parser().parse_args([
             "start", "--node", "evo", "--image", "trusty-cloud-node:0123456789ab", "--repo", "/tmp", "--sha",
-            "HEAD", "--task", f"task {i}", "--test", "true", "--model", "fake-upstream",
+            "HEAD", "--test-image", "test:1", "--task", f"task {i}", "--test", "true", "--model", "fake-upstream",
             "--signer-url", "http://127.0.0.1:8711", "--signer-log", str(self.signers[i][2]),
             "--fwd-image", "python:3.12-slim@sha256:" + "0" * 64, "--deadline-min", "30", *extra])
 
