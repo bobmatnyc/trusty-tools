@@ -494,7 +494,7 @@ private struct ExplorerSessionView<Content: View>: View {
     // MARK: Words
 
     func testOnlyTheWebAndMailOpenFromAnEntry() throws {
-        for (link, opens) in [("https://garden.example/a", true), ("HTTP://garden.example", true), ("mailto:river@garden.example", true),
+        for (link, opens) in [("https://garden.example/a", true), ("HTTP://garden.example", true), ("mailto:river@example.com", true),
                               ("trustypair://pair", false), ("tel:123", false), ("sms:123", false), ("file:///private/a", false),
                               ("javascript:alert(1)", false), ("shortcuts://run", false), ("people/ash-field", false), ("//garden.example", false)] {
             XCTAssertEqual(OKGLinks.opens(try XCTUnwrap(URL(string: link), link)), opens, link)
