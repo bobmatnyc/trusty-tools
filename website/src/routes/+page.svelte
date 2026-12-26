@@ -72,8 +72,8 @@
 			<a href={MPM_DEFINITION_HREF} class="text-foundry-primary underline underline-offset-2"
 				>trusty-mpm (the Multi-Agent Project Manager)</a
 			>
-			and trusty-review serve the Model Context Protocol, so they plug into Claude Code and any
-			other MCP client without a bespoke integration.
+			and trusty-review serve the Model Context Protocol, so they plug into Claude Code and any other
+			MCP client without a bespoke integration.
 		</p>
 	</div>
 	<dl class="mt-10 flex flex-wrap gap-x-10 gap-y-4">
