@@ -9,7 +9,7 @@ import XCTest
 @MainActor final class PhoneOKGPictureTests: PictureCase {
     private func picture(_ name: String, _ place: Place, _ look: Look, assistant: String = "sample", atEnd: Bool = false, _ act: (OKGBrowser) throws -> Void = { _ in }) async throws {
         SettingsMac.reset()
-        let browser = OKGBrowser(api: PhoneOKGTests.api(), assistant: assistant)
+        let browser = OKGBrowser(api: PhoneOKGTests.api(), assistant: assistant, session: nil)
         let store = SettingsMac.store()
         _ = try await show(PhoneSettings(store: store, assistant: assistant, picture: AvatarPicture(file: .temporaryDirectory.appending(path: "none.jpg")),
                                          systemSize: look.size, offset: .constant(0), exploring: browser, lock: {}, close: {}), place, look)

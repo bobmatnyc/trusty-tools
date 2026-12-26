@@ -69,7 +69,7 @@ struct PhoneSettings: View {
                 }
                 if let assistant {
                     Section {
-                        Button { exploring = OKGBrowser(api: store.api, assistant: assistant) } label: {
+                        Button { exploring = OKGBrowser(api: store.api, assistant: assistant, session: store) } label: {
                             HStack {
                                 Text("OKG Explorer")
                                 Spacer()

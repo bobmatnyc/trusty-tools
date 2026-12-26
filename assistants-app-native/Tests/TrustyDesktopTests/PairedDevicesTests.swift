@@ -37,7 +37,7 @@ final class PairedDevicesTests: XCTestCase {
         let status = #"{"devices":[{"id":"a","fingerprint":"f","workspace":true,"okg":false},{"id":"b","fingerprint":"f","okg":true},{"id":"c","fingerprint":"f"}],"pending":[]}"#
         let devices = try JSONDecoder().decode(MobileStatus.self, from: Data(status.utf8)).devices
         let files = MobileDevice.Access(name: "Read and edit workspace files", operation: "workspace", on: true)
-        func knowledge(_ on: Bool) -> MobileDevice.Access { .init(name: "Read knowledge (OKG)", operation: "okg", on: on) }
+        func knowledge(_ on: Bool) -> MobileDevice.Access { .init(name: "Read knowledge (OKG)", operation: "okg", on: on, note: "This device can browse and open what every assistant knows, including text from your messages and files.") }
         XCTAssertEqual(devices.map(\.access), [[files, knowledge(false)], [knowledge(true)], []], "off, on, and hidden for an older gateway")
     }
 

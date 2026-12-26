@@ -1,5 +1,13 @@
 import SwiftUI
 
+/// The text of an entry can come from a message, so its links open only the web and a new mail.
+/// Test: `PhoneOKGTests`.
+enum OKGLinks {
+    static func opens(_ url: URL) -> Bool { ["https", "http", "mailto"].contains(url.scheme?.lowercased() ?? "") }
+
+    static var action: OpenURLAction { OpenURLAction { opens($0) ? .systemAction : .discarded } }
+}
+
 /// One entry with its properties, relations, text and sources (#14391). A related entry opens one step deeper.
 /// Test: `PhoneOKGTests`; pictures from `PhoneOKGPictureTests`.
 struct OKGEntryPage: View {
@@ -51,7 +59,7 @@ struct OKGEntryPage: View {
     private var text: some View {
         Section("Text") {
             if state.text.isEmpty { Text("This entry has no text.").foregroundStyle(Foundry.secondary) }
-            else { ReplyTextView(text: OKGWords.withoutBrackets(state.text), streaming: false) }
+            else { ReplyTextView(text: OKGWords.withoutBrackets(state.text), streaming: false).environment(\.openURL, OKGLinks.action) }
             if let problem = state.problem { OKGNotice(problem: problem) { state.again() } }
             else if state.loading { ProgressView("Loading…") }
             else if state.hasMoreText { Button("Show more of the text") { state.moreText() } }

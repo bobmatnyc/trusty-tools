@@ -137,7 +137,7 @@ private struct ExplorerSessionView<Content: View>: View {
                                               challenge: "fixture", configuration: config))
     }
 
-    private func browser(_ assistant: String = "sample") -> OKGBrowser { OKGBrowser(api: Self.api(), assistant: assistant) }
+    private func browser(_ assistant: String = "sample") -> OKGBrowser { OKGBrowser(api: Self.api(), assistant: assistant, session: nil) }
 
     private func wait(_ what: String, until done: () -> Bool) async throws {
         for _ in 0..<100 where !done() { try await Task.sleep(for: .milliseconds(50)) }
@@ -267,7 +267,7 @@ private struct ExplorerSessionView<Content: View>: View {
 
     func testEveryProblemHasItsOwnText() {
         XCTAssertEqual(OKGProblem.off.title(device: "iPad"), "Turn on OKG for this iPad at your Mac")
-        let all: [OKGProblem] = [.off, .session, .noEntry, .ambiguous, .changed, .busy, .damaged, .outdated, .noQuery, .unavailable, .unreachable, .unexpected]
+        let all: [OKGProblem] = [.off, .session, .noEntry, .ambiguous, .changed, .superseded, .busy, .damaged, .outdated, .noQuery, .unavailable, .unreachable, .unexpected]
         XCTAssertEqual(Set(all.map { $0.title(device: "iPad") }).count, all.count)
         XCTAssertTrue(all.allSatisfy { !$0.detail.isEmpty })
         XCTAssertTrue(OKGProblem.off.detail.contains("Read knowledge (OKG)"), "the name of the switch on the Mac")
@@ -305,6 +305,36 @@ private struct ExplorerSessionView<Content: View>: View {
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertTrue(list.items.isEmpty, "nothing comes after the end")
         XCTAssertFalse(list.asked)
+    }
+
+    /// These reads go on after they were ended, as an answer does that had already arrived.
+    func testAnOlderAnswerOfAnEntryIsThrownAway() async throws {
+        var held: [CheckedContinuation<OKGShown, any Error>] = []
+        func shown(_ text: String) throws -> OKGShown {
+            let request = OKGMac.Request(path: "/api/console/assistants/sample/okg/show", fields: [:], raw: "", headers: [:])
+            return try JSONDecoder().decode(OKGShown.self, from: Data(OKGMac.shown(request, OKGMac.river, text: text, next: "10.a", links: [OKGMac.link("grows", OKGMac.fern)]).body.utf8))
+        }
+        let state = OKGEntryState(try sample("people/river-stone", "River Stone")) { _ in
+            try await withCheckedThrowingContinuation { held.append($0) }
+        } relations: { _ in throw OKGProblem.unavailable }
+        state.load()
+        try await wait("first") { held.count == 1 }
+        state.load()
+        try await wait("second") { held.count == 2 }
+        held[1].resume(returning: try shown("new"))
+        try await wait("newest") { state.text == "new" }
+        held[0].resume(returning: try shown("old"))
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(state.text, "new")
+        state.load()
+        try await wait("third") { held.count == 3 }
+        state.clear()
+        held[2].resume(returning: try shown("late"))
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNil(state.shown, "nothing comes after the end")
+        XCTAssertEqual(state.text, "")
+        XCTAssertFalse(state.hasMoreText)
+        XCTAssertTrue(state.links.items.isEmpty)
     }
 
     func testTypingAsksOnceItRests() async throws {
@@ -462,6 +492,14 @@ private struct ExplorerSessionView<Content: View>: View {
     }
 
     // MARK: Words
+
+    func testOnlyTheWebAndMailOpenFromAnEntry() throws {
+        for (link, opens) in [("https://garden.example/a", true), ("HTTP://garden.example", true), ("mailto:river@garden.example", true),
+                              ("trustypair://pair", false), ("tel:123", false), ("sms:123", false), ("file:///private/a", false),
+                              ("javascript:alert(1)", false), ("shortcuts://run", false), ("people/ash-field", false), ("//garden.example", false)] {
+            XCTAssertEqual(OKGLinks.opens(try XCTUnwrap(URL(string: link), link)), opens, link)
+        }
+    }
 
     func testPeopleStandFirst() {
         let types = ["organisation", "Person", "plant"].map { OKGTypeCount(type: $0, count: 1) }

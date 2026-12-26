@@ -8,6 +8,8 @@ struct WorkspaceShell<Chat: View>: View {
     let voiceChat: PhoneVoiceChat
     let systemSize: DynamicTypeSize
     @Binding var offset: Int
+    /// The settings begin in the Explorer; only for tests.
+    var exploring: OKGBrowser?
     #endif
     let lock: () -> Void
     var editingCanvas: (Bool) -> Void = { _ in }
@@ -46,7 +48,7 @@ struct WorkspaceShell<Chat: View>: View {
             conversation
                 .sheet(isPresented: shows(.settings)) {
                     sheet(PhoneSettings(store: store, assistant: store.selection?.assistant ?? store.defaultAgent, picture: picture,
-                                        systemSize: systemSize, offset: $offset, lock: lock) { page = .chat })
+                                        systemSize: systemSize, offset: $offset, exploring: exploring, lock: lock) { page = .chat })
                 }
                 .sheet(isPresented: shows(.assets)) {
                     // No swipe down: an edited file could be open.

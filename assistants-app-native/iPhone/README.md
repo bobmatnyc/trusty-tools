@@ -71,7 +71,7 @@ To regenerate the Xcode project after changing its structure, run `xcodegen gene
 
 ## How TA features appear on iPhone
 
-The gear at the upper right opens the settings over the chat, in three groups: this device, all assistants, and the assistant of the current conversation. The paired phone can read the profile and the sign-ins; other settings are changed on the Mac. The avatar beside the gear shows your initials, or the picture of a contact you choose. The app keeps only a small copy of it, on the device and not in backups; "Remove picture" and "Forget Mac" delete it. OKG Explorer is a page without content until its lists can be read (#14391). The grid menu opens the conversations, and the threads and files.
+The gear at the upper right opens the settings over the chat, in three groups: this device, all assistants, and the assistant of the current conversation. The paired phone can read the profile and the sign-ins; other settings are changed on the Mac. The avatar beside the gear shows your initials, or the picture of a contact you choose. The app keeps only a small copy of it, on the device and not in backups; "Remove picture" and "Forget Mac" delete it. OKG Explorer browses and searches what the assistant knows, read only (#14391). The Mac allows it for each device: Paired Devices, "Read knowledge (OKG)", off at first. What it shows is only in memory and is gone at the lock. The grid menu opens the conversations, and the threads and files.
 
 The TA API owns assistant selection defaults, thread identity and history, project assignments, branch ancestry, and turn outcomes. The iPhone owns presentation, navigation, input focus, and unsent drafts.
 

@@ -5,13 +5,15 @@ import SwiftUI
 /// Why: the owner reads the knowledge on the iPad; the tree itself stays on the Mac.
 /// What: a wide place shows the list and the entry side by side, a narrow one shows one of them. Both show the same way
 /// (`OKGBrowser.steps`), so a change of the width keeps it.
-/// Test: `PhoneOKGTests`; pictures from `PhoneOKGPictureTests`. VoiceOver needs a hand check.
+/// It draws nothing after the lock, and nothing while the app is not active, so that the app switcher has no picture of it.
+/// Test: `PhoneOKGTests`, `PhoneOKGLockTests`; pictures from `PhoneOKGPictureTests`. VoiceOver needs a hand check.
 struct OKGExplorer: View {
     /// The ones the app knows; those without the routes are not offered.
     let assistants: [String]
     let back: () -> Void
     let close: () -> Void
     @State private var browser: OKGBrowser
+    @State private var inactive = false
     @Environment(\.dynamicTypeSize) private var textSize
 
     init(assistants: [String], browser: OKGBrowser, back: @escaping () -> Void, close: @escaping () -> Void) {
@@ -22,8 +24,20 @@ struct OKGExplorer: View {
     static func sideBySide(_ width: CGFloat, _ size: DynamicTypeSize) -> Bool { width >= 600 && !size.isAccessibilitySize }
 
     var body: some View {
+        ZStack {
+            Foundry.canvas.ignoresSafeArea()
+            // Taken away, not popped: a page that slides out would still show its title.
+            if !browser.ended { columns.opacity(inactive ? 0 : 1).accessibilityHidden(inactive) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in inactive = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in inactive = false }
+        .onAppear { browser.start() }
+        .onDisappear { browser.clear() }
+    }
+
+    private var columns: some View {
         @Bindable var browser = browser
-        GeometryReader { area in
+        return GeometryReader { area in
             if Self.sideBySide(area.size.width, textSize) {
                 HStack(spacing: 0) {
                     NavigationStack(path: $browser.listSteps) { home(done: nil) }
@@ -35,9 +49,6 @@ struct OKGExplorer: View {
                 NavigationStack(path: $browser.steps) { home(done: close) }
             }
         }
-        .background(Foundry.canvas)
-        .onAppear { browser.start() }
-        .onDisappear { browser.clear() }
     }
 
     private func home(done: (() -> Void)?) -> some View {

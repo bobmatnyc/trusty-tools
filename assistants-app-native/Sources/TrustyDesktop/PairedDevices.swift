@@ -12,13 +12,16 @@ struct MobileDevice: Decodable, Identifiable, Sendable {
         let name: String
         let operation: String
         let on: Bool
+        var note: String?
         var id: String { operation }
     }
+
+    static let okgNote = "This device can browse and open what every assistant knows, including text from your messages and files."
 
     /// The switches of this device: only what the gateway sends.
     var access: [Access] {
         [("Read and edit workspace files", "workspace", workspace), ("Read knowledge (OKG)", "okg", okg)]
-            .compactMap { name, operation, on in on.map { Access(name: name, operation: operation, on: $0) } }
+            .compactMap { name, operation, on in on.map { Access(name: name, operation: operation, on: $0, note: operation == "okg" ? Self.okgNote : nil) } }
     }
 
     var displayFingerprint: String {
@@ -120,6 +123,10 @@ struct PairedDevicesView: View {
                                                 operate { _ = try await api.pairingRequest(access.operation, id: device.id, enabled: enabled) }
                                             }
                                         )).toggleStyle(.switch)
+                                        if let note = access.note {
+                                            Text(note).font(.callout).foregroundStyle(Foundry.secondary)
+                                                .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+                                        }
                                     }
                                 }
                                 Button("Revoke…") { revokeTarget = device }

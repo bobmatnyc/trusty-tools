@@ -86,6 +86,7 @@ enum OKGListState: Equatable { case waiting, problem(OKGProblem), loading, empty
 
 /// One entity page: the entry, its text in pieces and its relations.
 @MainActor @Observable final class OKGEntryState {
+    typealias Show = @MainActor (_ cursor: String?) async throws -> OKGShown
     let id: String
     let title: String
     private(set) var shown: OKGShown?
@@ -95,15 +96,15 @@ enum OKGListState: Equatable { case waiting, problem(OKGProblem), loading, empty
     let links = OKGList<OKGLink>()
     private var next: String?
     private var end = 0
-    @ObservationIgnored private let api: ChatAPI
-    @ObservationIgnored private let assistant: String
+    @ObservationIgnored private let show: Show
+    @ObservationIgnored private let relations: OKGList<OKGLink>.Read
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var turn = 0
 
     var hasMoreText: Bool { next != nil }
 
-    init(_ entry: OKGEntry, api: ChatAPI, assistant: String) {
-        (id, title, self.api, self.assistant) = (entry.id, entry.title, api, assistant)
+    init(_ entry: OKGEntry, show: @escaping Show, relations: @escaping OKGList<OKGLink>.Read) {
+        (id, title, self.show, self.relations) = (entry.id, entry.title, show, relations)
     }
 
     func load() { read(nil) }
@@ -126,14 +127,11 @@ enum OKGListState: Equatable { case waiting, problem(OKGProblem), loading, empty
         problem = nil
         task = Task {
             do {
-                let answer: OKGShown = try await api.okgWithRetry(.show, assistant, .init(id: id, cursor: cursor))
+                let answer = try await show(cursor)
                 guard mine == turn else { return }
                 if cursor == nil {
                     (shown, text) = (answer, answer.body.text)
-                    let (api, assistant, id) = (api, assistant, id)
-                    links.goOn(from: answer.links.items, total: answer.links.total, next: answer.links.next_cursor) { cursor in
-                        try await api.okgWithRetry(.neighbours, assistant, .init(id: id, cursor: cursor))
-                    }
+                    links.goOn(from: answer.links.items, total: answer.links.total, next: answer.links.next_cursor, relations)
                 } else if answer.body.from == end {
                     text += answer.body.text
                 } else { throw OKGProblem.changed }
@@ -182,13 +180,16 @@ enum OKGStep: Hashable {
 ///
 /// Why: it can hold text from the owner's messages, so it is only in memory and ends with the page, the session and the assistant.
 /// What: a list side (types, one type, a search) and the entries opened after it. `clear` ends every read and forgets all.
-/// Test: `PhoneOKGTests`.
+/// The lock itself ends the browser through `ChatStore.close`; after that it reads nothing and the Explorer draws nothing.
+/// Test: `PhoneOKGTests`, `PhoneOKGLockTests`.
 @MainActor @Observable final class OKGBrowser {
     let assistant: String
     let types = OKGList<OKGTypeCount>()
     let suggestions = OKGList<OKGEntry>()
     let results = OKGList<OKGHit>()
+    private(set) var ended = false
     @ObservationIgnored private let api: ChatAPI
+    @ObservationIgnored private let session: ChatStore?
 
     var query = "" { didSet { if query != oldValue { typed() } } }
 
@@ -207,7 +208,17 @@ enum OKGStep: Hashable {
         set { steps = listSteps + (firstEntry.map { [$0] } ?? []) + newValue }
     }
 
-    init(api: ChatAPI, assistant: String) { (self.api, self.assistant) = (api, assistant) }
+    /// `session` ends this browser when it closes.
+    init(api: ChatAPI, assistant: String, session: ChatStore?) {
+        (self.api, self.assistant, self.session) = (api, assistant, session)
+        session?.atClose = { [weak self] in self?.end() }
+        ended = session?.closed ?? false
+    }
+
+    private func end() {
+        ended = true
+        clear()
+    }
 
     func start() {
         guard !types.asked, ChatAPI.offersOKG(assistant) else { return }
@@ -241,7 +252,7 @@ enum OKGStep: Hashable {
     /// Nothing of the assistant before stays.
     func change(to assistant: String) -> OKGBrowser {
         clear()
-        let other = OKGBrowser(api: api, assistant: assistant)
+        let other = OKGBrowser(api: api, assistant: assistant, session: session)
         other.start()
         return other
     }
@@ -260,12 +271,18 @@ enum OKGStep: Hashable {
     }
 
     private func step(_ entry: OKGEntry) -> OKGStep {
-        let state = OKGEntryState(entry, api: api, assistant: assistant)
-        state.load()
+        let (api, assistant, id) = (api, assistant, entry.id)
+        let state = OKGEntryState(entry) { cursor in
+            try await api.okgWithRetry(.show, assistant, .init(id: id, cursor: cursor))
+        } relations: { cursor in
+            try await api.okgWithRetry(.neighbours, assistant, .init(id: id, cursor: cursor))
+        }
+        if !ended { state.load() }
         return .entry(state)
     }
 
     private func ask<Item>(_ list: OKGList<Item>, _ read: OKGRead, _ fields: OKGFields = .init(), after pause: Duration = .zero) {
+        guard !ended else { return }
         let (api, assistant) = (api, assistant)
         list.ask(after: pause) { cursor in
             var fields = fields
