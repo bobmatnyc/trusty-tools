@@ -5,7 +5,8 @@
 //! What: [`last_logged`] is the newest `YYYY-MM-DDTHH:MxZ` head in the dream
 //! log (`x` reads 0); [`owner_prompts`] reads the owner's human-origin string
 //! turns newer than `since` from every `*.jsonl` transcript (no meta,
-//! sidechain, `<`, `[poll `, resume or caveat turns), cut to 300 characters,
+//! sidechain, `<`, `[poll `, resume or caveat turns, and no secondary user's
+//! message, #13879), cut to 300 characters,
 //! a credential-like prompt dropped whole and counted; [`answered_items`]
 //! classifies answered dashboard items (live and pruned, one per
 //! `(id, answered_at)`) as took-rec, other option or free text;
@@ -27,6 +28,7 @@ use super::cred::looks_like_credential;
 use crate::classify::alerts::iso;
 use crate::poller::steps::usage::{UtcTime, Zone};
 use crate::pystr::{collapse_space, splitlines, strip};
+use crate::secondary::sender::{Guarded, marked};
 use crate::transcript::{parse_chunk, parse_ts};
 
 /// `DREAM_TIME`: the local hour and minute of the daily alert.
@@ -152,7 +154,8 @@ fn human_prompt(v: &Map<String, Value>) -> Option<&str> {
 /// What: as the module doc says; `(epoch, shown text)` oldest first, and the dropped count.
 /// A missing or unlistable directory is no transcripts, as `glob` returns `[]`; a listed
 /// file that cannot be read is a [`ReadError`].
-/// Test: the `prompts` golden, `dream_cli_fails_closed_on_unreadable_transcript`.
+/// Test: the `prompts` golden, `dream_cli_fails_closed_on_unreadable_transcript`,
+/// `a_secondary_users_message_is_not_in_the_dream_brief`.
 pub fn owner_prompts(
     dir: &Path,
     since: Option<f64>,
@@ -174,6 +177,8 @@ pub fn owner_prompts(
         if !data.ends_with(b"\n") {
             data.push(b'\n');
         }
+        // #13879: the guard names the sender in the hook's context, not in the prompt.
+        let guarded = Guarded::scan(&data);
         for rec in parse_chunk(&data, 0, false).records {
             let start = usize::try_from(rec.offset).unwrap_or(usize::MAX);
             let line = data
@@ -188,6 +193,9 @@ pub fn owner_prompts(
                 continue;
             };
             let text = strip(content);
+            if marked(text) || guarded.has(&rec.value) {
+                continue;
+            }
             if text.is_empty() || SKIP_PREFIXES.iter().any(|p| text.starts_with(p)) {
                 continue;
             }
