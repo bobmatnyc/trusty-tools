@@ -155,8 +155,9 @@ answers on the network, so its output is only a candidate, written when its fing
 
 - `start` writes `run.json` and spawns a detached agent (`tc-run _agent`).
   The agent holds the ssh pipe to the container's stdin and stdout, which
-  carry `tcode serve --stdio` JSON-RPC. It prints the run id once the
-  session exists.
+  carry `tcode serve --stdio` JSON-RPC. `start` prints the run id once the
+  first task runs and its events arrive (`run.json` `boot_done`). It exits 1 when the run fails before
+  that, also after the session has started.
 - Events: over stdio the stream is `session.attach` (ring replay, then
   `session.event` notifications); `session.events` is socket-only in tcode.
   The agent appends each envelope once, by rising `seq`, to `events.jsonl`;

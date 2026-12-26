@@ -20,7 +20,7 @@ FAKE_TCODE_BASH_S (how long the coder's bash runs after `tool_started`),
 FAKE_TCODE_NO_REPLY (#14192: a JSON list of the `task.run` numbers, from
 1, that start their run but get no reply), FAKE_TCODE_LATE_REPLY (the method whose next request releases such a reply,
 followed by a `finished` `session_done`), FAKE_TCODE_IGNORE_TERM (set: SIGTERM does nothing), FAKE_TCODE_REFUSE (a
-method answered with a JSON-RPC error), FAKE_TCODE_BAD_LINE (a JSON line that is no JSON-RPC message, written on
+method answered with a JSON-RPC error, after FAKE_TCODE_REFUSE_AFTER_S), FAKE_TCODE_BAD_LINE (a JSON line that is no JSON-RPC message, written on
 `session.send`), FAKE_TCODE_PROJECT (where the edit goes when the node's path does not exist here), FAKE_TCODE_MUTE
 (a method that gets no answer and does nothing). The
 request log's `ping` line also holds the serve env's `TCODE_MOCK_LLM`, `HOME`
@@ -170,6 +170,7 @@ def handle(method, params):
                     "cwd": os.getcwd(), "aws": seen, "names": sorted(os.environ)}}) + "\n")
         return {"pong": True}
     if method == os.environ.get("FAKE_TCODE_REFUSE"):
+        time.sleep(float(os.environ.get("FAKE_TCODE_REFUSE_AFTER_S", "0")))
         raise ValueError(f"{method} refused")
     if method == "task.run":
         if params.get("coder_mode") != "micro" or not params.get("project"):

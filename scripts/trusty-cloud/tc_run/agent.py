@@ -296,6 +296,11 @@ class Agent:
             self.save()
         self.start_task(self.state["task"])
         self.write_metrics()
+        with self.lock:
+            if self.ending:
+                raise RunEnding("the run is ending")
+            self.state["boot_done"] = True      # `start` waits for it: a session id alone does not say the run lives
+            self.save()
 
     def task_params(self, text: str) -> dict[str, Any]:
         model = self.state["pm_model"]

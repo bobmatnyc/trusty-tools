@@ -123,6 +123,24 @@ class FlowTest(unittest.TestCase):
         self.wait_for(lambda: self.status()["run.work_status"] == "failed", "the task's end")
         self.assertEqual(self.status()["task.ended_as"], "turn_cap_exceeded")
 
+    def test_start_fails_when_the_run_ends_right_after_its_session_starts(self):
+        """The session id is on disk in every case; the failure comes at once, 1 s later, or when the node dies."""
+        attach = {"FAKE_TCODE_REFUSE": "session.attach"}
+        dies = {**attach, "FAKE_TCODE_REFUSE_AFTER_S": "9", "FAKE_TCODE_DIE_AFTER_S": "0.5"}
+        for case, fake, want in (("at once", attach, "session.attach refused"),
+                                 ("later", {**attach, "FAKE_TCODE_REFUSE_AFTER_S": "1"}, "session.attach refused"),
+                                 ("node dies", dies, "connection reset")):
+            with self.subTest(case=case):
+                self.env["TC_RUN_LOCAL_SERVE"] = self.serve(**fake)
+                proc = self.tc("start", "--node", "local", "--repo", str(self.repo), "--sha", "HEAD",
+                               "--task", "add hello", "--test", "true", check=False)
+                self.run_id = proc.stdout.strip().splitlines()[-1]
+                self.assertIsNotNone(json.loads((self.run_dir() / "run.json").read_text())["session_id"])
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn("start failed: ", proc.stderr)
+                self.assertIn(want, proc.stderr)
+                self.tc("teardown", self.run_id)
+
     def test_full_rehearsal_flow(self):
         run_id = self.start()
         self.wait_for(lambda: any(e["kind"] == "agent_done" for e in self.events()), "the coder's end")

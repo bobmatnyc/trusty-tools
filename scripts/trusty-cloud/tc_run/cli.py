@@ -4,8 +4,8 @@ Why: an operator drives one trusty-cloud session from the Mac with one
 command; every verb but `start` is a short process that reads the run dir
 or asks the run's agent over `ctl.sock`.
 What: `main(argv)` parses and dispatches. `start` writes `run.json`, spawns
-the detached agent (`tc-run _agent <run-dir>`, `python3 -I`), waits for the
-session id, and prints the run id. `finalize` and `teardown` go through the
+the detached agent (`tc-run _agent <run-dir>`, `python3 -I`), waits until the
+session is attached (exit 1 when the run fails before that), and prints the run id. `finalize` and `teardown` go through the
 agent while it lives and run in-process when it is gone. `cancel` is
 `session.cancel` only (the session takes a follow-up); `stop` ends the run
 (`stops.end_run`: cancel, keep the patch, remove every container, end the
@@ -287,12 +287,14 @@ def cmd_start(args: argparse.Namespace) -> int:
         time.sleep(0.2)
         ended = agent.poll() is not None        # #14192: read before run.json, which then has its last word
         cur = rd.load()
-        if cur.get("session_id"):
+        stop = cur.get("stop")
+        if cur.get("boot_done") and cur.get("node_status") != "failed" and not stop:
             print(run_id)
             return 0
-        if ended or cur.get("node_status") == "failed":
+        if ended or stop or cur.get("node_status") == "failed":     # also when the session has started
             print(run_id)
-            why = "a verb ended it first" if (rd.path / records.NO_START).exists() else "the agent ended; see agent.log"
+            why = "a verb ended it first" if (rd.path / records.NO_START).exists() else \
+                f"stopped by {stop['by']}" if stop else "the agent ended; see agent.log"
             print(f"tc-run: start failed: {cur.get('node_error') or why}", file=sys.stderr)
             return 1
     print(run_id)
