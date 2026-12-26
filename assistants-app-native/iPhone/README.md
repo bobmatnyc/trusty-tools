@@ -9,9 +9,17 @@
 
 The paired device can reconnect over cellular or Wi-Fi while the Mac is awake, online and signed in with the chat service running. Revoke an individual device from **Paired devices**. Pair again after replacing a device or if its biometric key becomes unavailable.
 
+### Photos and files
+
+A chosen, pasted or dropped image is made smaller on the device, saved as a JPEG or PNG, and sent without its location, time and camera data. HEIC is converted. The original file is not changed. The message box shows progress and Send waits; only the X, or deleting the conversation, cancels an item. Otherwise it finishes in its own conversation, also after a lock or in another conversation. If iOS ends the app in the background, unsent text and files are lost. An image that cannot be read, is over 50 MB or is over 64 megapixels is not attached, and a message says why. Of an animation only the first picture is sent, and the message box says so. Other files are sent as they are, up to 5 MB.
+
+A file needs no name. The message box and the sent message show a preview or the kind of file, never its name; VoiceOver reads the name, or the kind, such as “Image attachment”.
+
 ### Voice in the chat composer
 
-Tap the microphone to dictate one message. Pause when finished or tap the microphone again to send. While you speak, the words appear in the composer after any typed draft. The completed text appears in the conversation, and an existing typed draft stays in the composer.
+Tap the message box to open a larger editor in the centre of the screen. Tap the close button or outside it to return; the text and files stay.
+
+Tap the microphone to dictate. The words appear in the message box after any typed text. Pause, or tap the microphone again, to finish. Nothing is sent until you tap Send; only the voice conversation sends by itself.
 
 Tap the waveform button to enable two-way voice while Trusty is open. Say “Hey Trusty” or tap the microphone to start a conversation. Replies appear in the transcript and play in Marin’s voice. Tap the stop square to interrupt playback. The pause control mutes listening, the active microphone returns to wake-word standby, and the waveform button turns voice conversation off. Hands-free mode uses on-device English speech recognition.
 

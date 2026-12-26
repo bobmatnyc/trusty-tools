@@ -37,6 +37,8 @@ mod config_dir_deploy_12048;
 mod daemon_env_isolation;
 mod inproject_cold_start;
 mod tm_prompt_9879;
+// The folder check answers before the account step of a session start.
+mod start_account_step_bare_folder;
 // #12077 part 4c: the Architect arm of the bin's sandbox launch-files test.
 mod launch_files_sandbox_architect_12077;
 // #11821 P2: a broken install.toml fails clone and delete paths closed.

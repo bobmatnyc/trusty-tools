@@ -14,7 +14,6 @@
 //! Test: `doctor_session_target_dir_tests.rs`.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use trusty_mpm::core::build_lease::target_dir::{
     SharedDirs, TargetPlan, plan_with_worktree, resolve_pool,
@@ -270,9 +269,7 @@ fn resolved(path: &Path) -> PathBuf {
 /// Test: `gather_lists_a_worktree_holding_a_local_target`,
 /// `gather_is_undetermined_outside_a_git_repository`.
 fn worktree_roots(dir: &Path) -> Result<Vec<PathBuf>, String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    let out = trusty_common::git::command_in(dir)
         .args(["worktree", "list", "--porcelain"])
         .output()
         .map_err(|e| e.to_string())?;
