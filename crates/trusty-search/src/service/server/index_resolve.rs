@@ -114,8 +114,7 @@ async fn restore_for_warm(
     entry: PersistedIndex,
     failed: Arc<AtomicBool>,
 ) {
-    let corpus = corpus_file(&entry).filter(|p| p.exists());
-    let Some(corpus) = corpus.filter(|_| entry.root_path.exists()) else {
+    let Some(corpus) = corpus_on_disk(&entry) else {
         failed.store(true, Ordering::Relaxed);
         return;
     };
@@ -132,15 +131,17 @@ async fn restore_for_warm(
     }
 }
 
-/// `entry`'s corpus file, resolved without creating a directory under its root.
-fn corpus_file(entry: &PersistedIndex) -> Option<std::path::PathBuf> {
-    if entry.colocated {
+/// `entry`'s corpus file when root and file exist. Creates nothing under the
+/// root.
+fn corpus_on_disk(entry: &PersistedIndex) -> Option<std::path::PathBuf> {
+    let path = if entry.colocated {
         let dir = crate::service::colocated_storage::COLOCATED_DIR_NAME;
         let file = crate::service::storage_layout::REDB_FILE;
         Some(entry.root_path.join(dir).join(file))
     } else {
         crate::service::persistence::corpus_redb_path_for_entry(entry).ok()
-    }
+    };
+    path.filter(|p| entry.root_path.exists() && p.exists())
 }
 
 /// The one resolver behind both entry points; `warm` is the warm's flag.
@@ -176,6 +177,16 @@ async fn resolve_or_load(
             &state.cold_store,
             index_id,
         ));
+    }
+    // #14194: before the refusal check below, whose path helper creates the
+    // storage directory. Bounded, since the volume may be stalled.
+    if let (Some(failed), Some(entry)) = (&warm, state.cold_store.get_persisted(index_id)) {
+        let wait = volume_probe_timeout();
+        let probe = tokio::task::spawn_blocking(move || corpus_on_disk(&entry).is_some());
+        if !matches!(tokio::time::timeout(wait, probe).await, Ok(Ok(true))) {
+            failed.store(true, Ordering::Relaxed);
+            return Err(index_loading_response(index_id, wait.as_secs()));
+        }
     }
     // #12819: answer before running a restore whose corpus open is refused.
     if let Some(retry_after) = super::corpus_refusal::corpus_open_refused(state, index_id).await {
