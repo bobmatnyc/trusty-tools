@@ -12,6 +12,7 @@ on `127.0.0.1:47617`.
 | `mobile_sessions.py` | Sessions: open, `/mobile/renew`, the 12 h sign-in cap, retire, 2 rows per phone (#13125). Same file as `assistants-app-native/NativeSession/mobile_sessions.py`; `test_session_parity.py` fails if the copies differ |
 | `gateway.py` | Base request handler: route allowlist, size limits, forwarding; the sign-in cap clocks |
 | `marin_speech.py` | Speech relay and its credential-scoped worker. Same rules as `assistants-app-native/NativeSession/marin_speech.py`; `test_session_parity.py` fails if they differ |
+| `spoken_numbers.py` | How the speech check reads simple numbers; the same file as in `NativeSession` |
 | `approve.swift` | Touch ID helper that signs a pairing approval |
 | `access_log.py` | Access log (M50) |
 
@@ -30,12 +31,12 @@ belong in this repo.
 |---|---|
 | `{"audio": "<base64>"}` | 24 kHz signed 16-bit PCM, in reading order |
 | `{"skipped": n}` | n passages were left out at this place: the provider spoke other words twice |
-| `{"done": true}` | End; audio followed every `skipped` line |
-| `{"error": "<text>"}` | The end is missing: the last passage was refused, or the synthesis failed |
+| `{"done": true}` | End; every passage was spoken |
+| `{"error": "<text>"}` | End; a passage was left out, or the synthesis failed. After a `skipped` line the passages behind it are still sent first |
 
 A request that fails before any audio gets a 503. Each request that ends
 without its complete audio writes one line `speech ended: reason=...` to
-stderr, without text: `passages_skipped`, `refused`, `provider_error`,
+stderr, without text: `refused` (with `skipped=n`), `provider_error`,
 `empty_audio`, `cut_stream`, `timed_out`, `client_closed`, `worker_failed`
 and others.
 

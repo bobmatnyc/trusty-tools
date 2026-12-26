@@ -22,7 +22,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 HERE = Path(__file__).resolve().parent
 NATIVE = HERE.parents[3] / "assistants-app-native" / "NativeSession"
-SHARED = ("gateway", "marin_speech", "mobile_sessions", "mobile_gateway", "access_log")
+SHARED = ("gateway", "marin_speech", "spoken_numbers", "mobile_sessions", "mobile_gateway", "access_log")
 CAP_NAMES = ("SIGN_IN_CAP", "SLEEP_CLOCK")
 
 

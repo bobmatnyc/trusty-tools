@@ -522,11 +522,18 @@ class PassagesContinue(unittest.TestCase):
     TEXT = f"Yes, {MIDDLE} {LAST}"
     WRONG = MIDDLE.replace("Catherine", "Katherine")
 
+    def speak(self, ws, text=None):
+        """The frames of a request that must end as refused."""
+        frames = []
+        with self.assertRaises(marin_speech.SpeechRefused):
+            for frame in marin_speech.render(ws, text or self.TEXT):
+                frames.append(frame)
+        return frames
+
     def test_refused_passage_does_not_end_the_request(self):
         self.assertEqual(list(marin_speech.speech_passages(self.TEXT)), ["Yes,", MIDDLE, LAST])
         ws = provider(spoken("Yes,", FIRST), spoken(self.WRONG, BAD), spoken(self.WRONG, BAD), spoken(LAST, LATER))
-        self.assertEqual(list(marin_speech.render(ws, self.TEXT)),
-                         [pcm_frame(FIRST), {"skipped": 1}, pcm_frame(LATER)])
+        self.assertEqual(self.speak(ws), [pcm_frame(FIRST), {"skipped": 1}, pcm_frame(LATER)])
         self.assertEqual(ws.send.call_count, 4)  # one more try for the refused passage, never two
 
     def test_second_try_is_spoken_in_place(self):
@@ -536,16 +543,15 @@ class PassagesContinue(unittest.TestCase):
 
     def test_refused_first_passage_is_reported_with_the_first_audio(self):
         ws = provider(spoken("Yeah,", BAD), spoken("Yeah,", BAD), spoken(MIDDLE, FIRST), spoken(LAST, LATER))
-        self.assertEqual(list(marin_speech.render(ws, self.TEXT)),
-                         [{"skipped": 1}, pcm_frame(FIRST), pcm_frame(LATER)])
+        self.assertEqual(self.speak(ws), [{"skipped": 1}, pcm_frame(FIRST), pcm_frame(LATER)])
+
+    def test_refused_first_passage_is_never_a_success(self):
+        ws = provider(spoken("Unless it snows,", BAD), spoken("Unless it snows,", BAD), spoken("cancel the trip.", LATER))
+        self.assertEqual(self.speak(ws, "Unless it rains, cancel the trip."), [{"skipped": 1}, pcm_frame(LATER)])
 
     def test_refused_last_passage_ends_with_an_error(self):
         ws = provider(spoken("Yes,", FIRST), spoken(MIDDLE, LATER), spoken("Then stay.", BAD), spoken("Then stay.", BAD))
-        frames = []
-        with self.assertRaises(marin_speech.SpeechRefused):
-            for frame in marin_speech.render(ws, self.TEXT):
-                frames.append(frame)
-        self.assertEqual(frames, [pcm_frame(FIRST), pcm_frame(LATER), {"skipped": 1}])
+        self.assertEqual(self.speak(ws), [pcm_frame(FIRST), pcm_frame(LATER), {"skipped": 1}])
 
     def test_long_first_sentence_with_clauses_then_more_sentences(self):
         text = ("First, we walk to the station, buy two tickets, and wait for the early train; " * 4
@@ -555,7 +561,7 @@ class PassagesContinue(unittest.TestCase):
         self.assertGreater(len(parts), 3)
         responses = [spoken(part, bytes([number, 0])) for number, part in enumerate(parts)]
         responses[1:2] = [spoken("Other words.", BAD)] * 2
-        self.assertEqual(list(marin_speech.render(provider(*responses), text)),
+        self.assertEqual(self.speak(provider(*responses), text),
                          [pcm_frame(b"\x00\x00"), {"skipped": 1}]
                          + [pcm_frame(bytes([number, 0])) for number in range(2, len(parts))])
 
@@ -578,6 +584,8 @@ class CertainReadings(unittest.TestCase):
         read [the guide](https://example.com/a) now. | read the guide now.
         ask Dr. Smith first. | ask Doctor Smith first.
         Dr. Smith is in | Doctor Smith is in
+        it costs $1,250. | it costs $1250.
+        see ([the guide](https://a.example/x)), then go. | see the guide, then go.
     """
     REFUSED = """
         ask Catherine first. | ask Katherine first.
@@ -595,6 +603,21 @@ class CertainReadings(unittest.TestCase):
         12 Elm Dr. Smith lives there | 12 Elm Doctor Smith lives there
         ask Dr. Smith first. | ask Drive Smith first.
         ask Mr. Smith first. | ask Mrs. Smith first.
+        It costs $1,250. | It costs €1250.
+        up 1,250% | up 1250
+        -1,250 | 1250
+        $5[1](https://a.example/x) | fifty-one dollars
+        Room 12[3](https://a.example/x) | Room one hundred twenty three
+        it costs $5.[10](https://a.example/x) | it costs five dollars ten cents
+        it costs [5](https://a.example/x)0 | it costs fifty
+        by 16:10 | by four ten pm
+        at 14:30 in the video | at two thirty pm in the video
+        turn on the Dr. King side | turn on the Doctor King side
+        a Dr. King street | a Doctor King street
+        on this Dr. King street | on this Doctor King street
+        on that Dr. King street | on that Doctor King street
+        on elm Dr. North of here | on elm Doctor North of here
+        we live on elm Dr. We like it | we live on elm Doctor We like it
     """
 
     def rows(self, table):
@@ -627,14 +650,15 @@ class EndReasons(unittest.TestCase):
     def test_skipped_passage_reaches_the_client_and_the_log(self):
         lines, handler = self.serve(self.AUDIO, {"skipped": 1}, self.AUDIO, {"done": True})
         self.assertEqual([json.loads(frame) for frame in handler.wfile.getvalue().splitlines()],
-                         [self.AUDIO, {"skipped": 1}, self.AUDIO, {"done": True}])
+                         [self.AUDIO, {"skipped": 1}, self.AUDIO, {"error": marin_speech.PART_UNSPOKEN}])
         self.assertEqual(len(lines), 1)
-        self.assertRegex(lines[0], r"reason=passages_skipped status=200 .* frames=2 audio_bytes=4 skipped=1$")
+        self.assertRegex(lines[0], r"reason=refused status=200 .* frames=2 audio_bytes=4 skipped=1$")
 
     def test_skip_before_the_first_audio_starts_the_stream(self):
         lines, handler = self.serve({"skipped": 2}, self.AUDIO, {"done": True})
         handler.send_response.assert_called_once_with(200)
-        self.assertRegex(lines[0], r"reason=passages_skipped .* skipped=2$")
+        self.assertEqual(json.loads(handler.wfile.getvalue().splitlines()[-1]), {"error": marin_speech.PART_UNSPOKEN})
+        self.assertRegex(lines[0], r"reason=refused .* skipped=2$")
 
     def test_missing_end_is_named_and_a_failure_is_an_interruption(self):
         for reason, message in (("refused", marin_speech.PART_UNSPOKEN), ("cut_stream", marin_speech.INTERRUPTED)):
