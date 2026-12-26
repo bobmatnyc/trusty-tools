@@ -47,7 +47,7 @@ const CHECKPOINT_ATTEMPTS: u32 = 3;
 /// other value logs a WARN and uses the default. Each checkpoint holds the
 /// index write lock for the whole save, so queries stall for that time.
 /// Test: `checkpoint_cadence_fires_at_either_threshold`.
-struct Cadence {
+pub(super) struct Cadence {
     chunks: usize,
     every: Duration,
     since: usize,
@@ -55,7 +55,7 @@ struct Cadence {
 }
 
 impl Cadence {
-    fn from_env() -> Self {
+    pub(super) fn from_env() -> Self {
         fn positive<T: std::str::FromStr + PartialOrd + Default>(key: &str) -> Option<T> {
             let v = std::env::var(key).ok()?;
             let n = v.parse::<T>().ok().filter(|n| *n > T::default());
@@ -82,12 +82,12 @@ impl Cadence {
     }
 
     /// Count `n` committed chunks; `true` when a snapshot is due.
-    fn record(&mut self, n: usize) -> bool {
+    pub(super) fn record(&mut self, n: usize) -> bool {
         self.since += n;
         self.since >= self.chunks || self.last.elapsed() >= self.every
     }
 
-    fn reset(&mut self) {
+    pub(super) fn reset(&mut self) {
         self.since = 0;
         self.last = Instant::now();
     }
@@ -169,9 +169,9 @@ where
     }
     // #10294: every exit after a commit makes the committed waves durable.
     match (ended, checkpoint(&access, true).await) {
-        (Ok(()), Ok(())) => Ok(out),
+        (Ok(()), Ok(_)) => Ok(out),
         (Ok(()), Err(save)) => Err(save),
-        (Err(e), Ok(())) => Err(e),
+        (Err(e), Ok(_)) => Err(e),
         (Err(e), Err(save)) => Err(e.context(format!("and the final checkpoint failed: {save:#}"))),
     }
 }
@@ -220,34 +220,39 @@ where
 /// What: resolves the store and target under a short guard, then saves with
 /// no guard held, so a long save does not block a queued writer (#8600).
 /// Nothing to save (no store, a quarantined index, no resolvable path) is
-/// `Ok`. Each attempt that fails waits 250 ms × attempt before the next.
+/// `Ok(false)`. #14269: `Ok(true)` only when the LIVE snapshot now holds the
+/// store, not on a refused save or a staging target. Each attempt that fails
+/// waits 250 ms × attempt before the next.
 /// `compact` first runs the `IfDue` compaction the incremental persist runs
 /// outside a reindex, or starts it for when writes go quiet (#9450).
 /// Test: `a_failed_checkpoint_fails_the_pass_instead_of_settling_ready`,
 /// `a_finished_pass_compacts_a_churned_graph`.
-async fn checkpoint<F, Fut, G>(access: &F, compact: bool) -> Result<()>
+pub(super) async fn checkpoint<F, Fut, G>(access: &F, compact: bool) -> Result<bool>
 where
     F: Fn() -> Fut,
     Fut: Future<Output = G>,
     G: Deref<Target = CodeIndexer>,
 {
-    let (store, path, quiet) = {
+    let (store, path, quiet, live) = {
         let indexer = access().await;
+        // Read before the target is resolved, so a flag that flips between the
+        // two never calls a staging save live.
+        let staged = indexer.is_reindex_staging();
         let Some((store, path)) = indexer.vector_checkpoint_target()? else {
-            return Ok(());
+            return Ok(false);
         };
         let reindexing = indexer.is_reindex_staging();
         let quiet = (compact && !reindexing)
             .then(|| (indexer.index_id.clone(), indexer.reindex_staging_probe()));
-        (store, path, quiet)
+        (store, path, quiet, !staged && !reindexing)
     };
     if let Some((index_id, probe)) = quiet {
         compact_if_due(&store, index_id, probe).await;
     }
     let mut attempt = 1;
     loop {
-        match store.save_to(&path).await {
-            Ok(()) => return Ok(()),
+        match store.save_to_checked(&path).await {
+            Ok(written) => return Ok(written && live),
             Err(e) if attempt >= CHECKPOINT_ATTEMPTS => {
                 return Err(e).with_context(|| {
                     format!(

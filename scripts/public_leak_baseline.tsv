@@ -3,7 +3,10 @@
 # ARCH_ID rows for tests/fixtures/ledger_steps_dash/{gen.py,golden.json} and tests/ledger_dash_cycle.rs
 # (trusty-architect, #12301): the ar-T24 and ar-T99 ids are synthetic test task ids. The pinned
 # task regex needs the ar- prefix, and that prefixed path is the behaviour under test.
-.claude/skills/cargo-publish/SKILL.md	OPERATOR_PATH	1
+# HOSTNAME rows raised for 2.0.2 in trusty-common changelog.d, src/credentials/dotenv.rs
+# and trusty-mpm src/core/old_layout.rs: each new hit is the file name `.env.local` in prose, not a host.
+# EMAIL rows raised for 2.0.2 in trusty-mpm pm_guard_bash/tmux_kill_server_tests.rs and
+# pm_guard_min/rules_tests.rs: each new hit is the git@github.com SSH remote form, not an address.
 .claude/skills/cargo-publish/SKILL.md	RULING_DATED	3
 .github/workflows/capabilities-drift.yml	RULING_DATED	1
 .github/workflows/ci.yml	ARCH_ID	2
@@ -17,7 +20,7 @@
 CLAUDE.md	BRIEF_PATH	1
 CLAUDE.md	EVO_HOST	3
 CLAUDE.md	HOSTNAME	1
-CLAUDE.md	RULING_DATED	4
+CLAUDE.md	RULING_DATED	3
 Cargo.toml	EMAIL	1
 Cargo.toml	HOSTNAME	1
 Cargo.toml	RULING_DATED	2
@@ -170,11 +173,9 @@ crates/trusty-assistants/src/llm/provider_pin.rs	HOSTNAME	3
 crates/trusty-assistants/src/operations/agent_channels/round_trip_tests.rs	SLACK_ID	2
 crates/trusty-assistants/src/registry/mod.rs	EMAIL	4
 crates/trusty-assistants/src/registry/tests.rs	EMAIL	3
-crates/trusty-assistants/src/registry/tests.rs	OPERATOR_PATH	3
 crates/trusty-assistants/src/skills/manifest/builtin/functions.rs	RULING_DATED	4
 crates/trusty-assistants/src/skills/manifest/builtin/ops.rs	RULING_DATED	1
 crates/trusty-assistants/src/skills/manifest/tests.rs	RULING_DATED	1
-crates/trusty-assistants/src/stores/status_tests.rs	OPERATOR_PATH	1
 crates/trusty-assistants/src/test_env.rs	HOSTNAME	3
 crates/trusty-assistants/src/tools/okg/tests.rs	EMAIL	1
 crates/trusty-browser/README.md	HOSTNAME	1
@@ -268,6 +269,7 @@ crates/trusty-common/CHANGELOG.md	OPERATOR_PATH	1
 crates/trusty-common/CHANGELOG.md	RULING_DATED	3
 crates/trusty-common/Cargo.toml	HOSTNAME	5
 crates/trusty-common/Cargo.toml	RULING_DATED	1
+crates/trusty-common/changelog.d/14108-0-71-5-changed.md	HOSTNAME	1
 crates/trusty-common/contracts.json	BRIEF_PATH	1
 crates/trusty-common/src/bin_resolve.rs	OPERATOR_PATH	7
 crates/trusty-common/src/catchup/git.rs	EMAIL	1
@@ -291,7 +293,7 @@ crates/trusty-common/src/credentials/authority.rs	HOSTNAME	1
 crates/trusty-common/src/credentials/bounded_store.rs	HOSTNAME	7
 crates/trusty-common/src/credentials/bounded_store/tests.rs	HOSTNAME	2
 crates/trusty-common/src/credentials/dotenv.rs	EMAIL	4
-crates/trusty-common/src/credentials/dotenv.rs	HOSTNAME	56
+crates/trusty-common/src/credentials/dotenv.rs	HOSTNAME	58
 crates/trusty-common/src/credentials/mod.rs	HOSTNAME	3
 crates/trusty-common/src/credentials/redact.rs	HOSTNAME	4
 crates/trusty-common/src/credentials/resolver.rs	HOSTNAME	9
@@ -428,7 +430,6 @@ crates/trusty-memory/src/engine/filter/secret/paths_urls_9748_tests.rs	OPERATOR_
 crates/trusty-memory/src/engine/filter/secret/shapes.rs	RULING_DATED	1
 crates/trusty-memory/src/engine/filter_tests.rs	EMAIL	12
 crates/trusty-memory/src/engine/filter_tests.rs	HOSTNAME	5
-crates/trusty-memory/src/engine/filter_tests.rs	OPERATOR_PATH	2
 crates/trusty-memory/src/engine/filter_tests.rs	RULING_DATED	2
 crates/trusty-memory/src/engine/filter_tests.rs	SLACK_ID	8
 crates/trusty-memory/src/engine/maintenance_log.rs	RULING_DATED	1
@@ -611,7 +612,7 @@ crates/trusty-mpm/src/bin/tm/commands/pm_guard_bash/tests.rs	EVO_HOST	2
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_bash/tests.rs	OPERATOR_PATH	3
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_bash/tmux_exact_target.rs	RULING_DATED	3
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_bash/tmux_exact_target_tests.rs	RULING_DATED	4
-crates/trusty-mpm/src/bin/tm/commands/pm_guard_bash/tmux_kill_server_tests.rs	EMAIL	1
+crates/trusty-mpm/src/bin/tm/commands/pm_guard_bash/tmux_kill_server_tests.rs	EMAIL	2
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_bash/worktree_remove.rs	RULING_DATED	3
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_bash/worktree_remove_ancestry_tests.rs	EMAIL	1
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_bash/worktree_remove_rechecks.rs	RULING_DATED	1
@@ -623,14 +624,14 @@ crates/trusty-mpm/src/bin/tm/commands/pm_guard_kuzu_store_tests.rs	OPERATOR_PATH
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_kuzu_store_tests.rs	RULING_DATED	2
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_min/facts_tests.rs	OPERATOR_PATH	2
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_min/replay_tests.rs	EMAIL	1
-crates/trusty-mpm/src/bin/tm/commands/pm_guard_min/rules_tests.rs	EMAIL	4
+crates/trusty-mpm/src/bin/tm/commands/pm_guard_min/rules_tests.rs	EMAIL	5
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_min/shadow_tests.rs	EMAIL	2
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_secret_brackets_tests.rs	HOSTNAME	1
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_secret_fp_10548_tests.rs	HOSTNAME	2
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_secret_handling_tests.rs	HOSTNAME	1
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_secret_printed_text.rs	BRIEF_PATH	1
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_secret_read.rs	HOSTNAME	1
-crates/trusty-mpm/src/bin/tm/commands/pm_guard_secret_read.rs	OPERATOR_PATH	3
+crates/trusty-mpm/src/bin/tm/commands/pm_guard_secret_read.rs	OPERATOR_PATH	2
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_secret_substitution_read_tests.rs	HOSTNAME	1
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_trust_anchor.rs	RULING_DATED	1
 crates/trusty-mpm/src/bin/tm/commands/pm_guard_trust_anchor_egress.rs	EVO_HOST	1
@@ -673,7 +674,6 @@ crates/trusty-mpm/src/bin/tm/formatters/info_box/render.rs	RULING_DATED	1
 crates/trusty-mpm/src/bin/tm/generate/doctor.rs	RULING_DATED	1
 crates/trusty-mpm/src/bin/tm/tests_behavior_b_tests.rs	EMAIL	2
 crates/trusty-mpm/src/bin/tm/tests_behavior_c_tests.rs	EMAIL	12
-crates/trusty-mpm/src/bin/tm/tests_behavior_c_tests.rs	OPERATOR_PATH	2
 crates/trusty-mpm/src/bin/tm/tests_behavior_c_tests.rs	ORG_ALIAS	7
 crates/trusty-mpm/src/bin/trusty-mpm.rs	RULING_DATED	1
 crates/trusty-mpm/src/channels/ask_owner_tests.rs	SLACK_ID	7
@@ -761,6 +761,7 @@ crates/trusty-mpm/src/core/mcp_session_env_tests.rs	EMAIL	3
 crates/trusty-mpm/src/core/mcp_test/tests.rs	EVO_HOST	1
 crates/trusty-mpm/src/core/memory_import/tests.rs	EVO_HOST	1
 crates/trusty-mpm/src/core/model_inject.rs	OPERATOR_PATH	3
+crates/trusty-mpm/src/core/old_layout.rs	HOSTNAME	1
 crates/trusty-mpm/src/core/output_style.rs	RULING_DATED	1
 crates/trusty-mpm/src/core/output_style_floor.rs	RULING_DATED	1
 crates/trusty-mpm/src/core/output_style_floor_tests.rs	RULING_DATED	1
@@ -1298,7 +1299,7 @@ docs/reference/pr-stacks.md	RULING_DATED	1
 docs/reference/presence-devices.md	PUB_DECISION_ID	3
 docs/reference/presence-devices.md	PUB_OWNER_RULING	4
 docs/reference/release-workflow.md	PUB_DECISION_ID	1
-docs/reference/release-workflow.md	PUB_OWNER_RULING	8
+docs/reference/release-workflow.md	PUB_OWNER_RULING	7
 docs/reference/release-workflow.md	RULING_DATED	4
 docs/reference/semver-gate.md	PUB_DECISION_ID	1
 docs/reference/semver-gate.md	PUB_OWNER_RULING	4
@@ -1371,7 +1372,6 @@ docs/specs/DOC-48-tcode-workstreams.md	RULING_DATED	1
 docs/specs/DOC-50-tcode-tui-claude-code-clone.md	PUB_OWNER_RULING	2
 docs/specs/DOC-52-shared-workstream-definition.md	PUB_OWNER_RULING	6
 docs/specs/DOC-52-shared-workstream-definition.md	RULING_DATED	2
-docs/specs/DOC-58-knowledge-kd-attached-indexes.md	OPERATOR_PATH	1
 docs/specs/DOC-58-knowledge-kd-attached-indexes.md	PUB_OWNER_RULING	1
 docs/specs/DOC-60-bus-based-agent-messaging.md	PUB_OWNER_RULING	5
 docs/specs/DOC-61-canonical-agent-standard.md	PUB_OWNER_RULING	6
@@ -1490,7 +1490,6 @@ docs/trusty-assistants/research/skills-system-sources.md	HOSTNAME	1
 docs/trusty-assistants/research/skills-system-sources.md	OPERATOR_PATH	8
 docs/trusty-assistants/research/tauri-chat-interface-design.md	HOSTNAME	1
 docs/trusty-assistants/research/tauri-chat-interface-design.md	OPERATOR_PATH	1
-docs/trusty-assistants/research/test-infrastructure-survey-2026-04-26.md	OPERATOR_PATH	1
 docs/trusty-assistants/research/tm-tmux-manager-spec.md	OPERATOR_PATH	3
 docs/trusty-assistants/research/token-tracking-infrastructure-2026-05.md	OPERATOR_PATH	4
 docs/trusty-assistants/research/ui-surface-spec-2026-05.md	OPERATOR_PATH	3

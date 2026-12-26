@@ -2,16 +2,20 @@
 //!
 //! Why: cost estimation (trusty-review's `compare` ranking, tga's SM accounting)
 //! needs one pricing source rather than three hard-coded tables. This is the
-//! seed the epic references ("pricing from trusty-review"), consolidating
-//! tcode's Claude rates and trusty-review's GPT-5/Gemini rates into one lookup.
+//! seed the epic references ("pricing from trusty-review"): Claude's published
+//! prices (`claude_pricing`, #13818) and trusty-review's GPT-5/Gemini rates.
 //! Rates are a documented BEST-EFFORT snapshot — the provider's authoritative
 //! `usage.cost` (carried on [`crate::inference::Usage::cost_usd`]) is always
 //! preferred when present; this table is the offline/CI fallback.
-//! What: [`Pricing`] (USD per MILLION tokens, four buckets) and [`pricing`], a
-//! substring lookup returning `Some(Pricing)` for known families, `None`
-//! otherwise.
-//! Test: inline `tests` — `claude_family_rates`, `claude_5_fable_and_mythos_rates`,
-//! `gpt5_and_gemini_rates`, `unknown_model_is_none`, `estimate_matches_hand_calc`.
+//! What: [`Pricing`] (USD per MILLION tokens, four buckets) and [`pricing`],
+//! returning `None` for a model with no known price: Claude by exact version,
+//! GPT-5 and Gemini by substring. [`pricing_for_prompt`] also prices a model
+//! whose rate depends on the prompt size.
+//! Test: `pricing_claude_tests.rs`, and inline `tests` — `claude_family_rates`,
+//! `claude_5_fable_and_mythos_rates`, `gpt5_and_gemini_rates`,
+//! `unknown_model_is_none`, `estimate_matches_hand_calc`.
+
+use super::claude_pricing;
 
 /// USD-per-million-tokens pricing for one model family.
 ///
@@ -31,7 +35,8 @@ pub struct Pricing {
     pub output: f64,
     /// USD per million cache-read tokens.
     pub cache_read: f64,
-    /// USD per million cache-write tokens.
+    /// USD per million cache-write tokens; for Claude, the 5-minute cache. The
+    /// 1-hour rate is [`super::cache_write_1h_rate`].
     pub cache_write: f64,
 }
 
@@ -59,65 +64,23 @@ impl Pricing {
 
 /// Best-effort per-million pricing for a model slug.
 ///
-/// Why: the registry's pricing query. Substring matching (rather than exact
-/// slugs) keeps version-stamped point releases priced without a table churn.
-/// What: returns `Some(Pricing)` for the Claude, GPT-5, and Gemini families this
-/// project uses; `None` for anything unrecognised (the caller then relies on the
-/// provider's authoritative cost or reports "unknown"). Claude opus/sonnet/haiku
-/// rates are from tcode `perf::pricing`; the Fable/Mythos rates are from the
-/// bundled `claude-api` skill's published model table (see the arm's comment);
-/// GPT-5/Gemini rates from trusty-review `llm::openrouter` (OpenRouter pricing
-/// page, best-effort, 2026 snapshot).
-/// Test: `claude_family_rates`, `claude_5_fable_and_mythos_rates`,
-/// `gpt5_and_gemini_rates`, `unknown_model_is_none`.
+/// Why: the registry's pricing query, for a caller that knows the model and not
+/// the size of one request.
+/// What: `None` means the price is unknown; report it so, never as `0`. A Claude
+/// model is priced by its exact version from the published table (#13818): an
+/// unlisted version is `None`, and so is Haiku 5.5, whose price depends on the
+/// prompt size of each request (use [`pricing_for_prompt`]). GPT-5 and Gemini
+/// match by substring, with rates from trusty-review `llm::openrouter`
+/// (OpenRouter pricing page, best-effort, 2026 snapshot).
+/// Test: `every_claude_version_has_its_published_price`,
+/// `an_unlisted_claude_version_has_no_price`, `gpt5_and_gemini_rates`,
+/// `unknown_model_is_none`.
 pub fn pricing(model: &str) -> Option<Pricing> {
+    // #13818: a Claude id never falls through to another vendor's row.
+    if claude_pricing::is_claude(model) {
+        return claude_pricing::flat(model);
+    }
     let m = model.to_ascii_lowercase();
-
-    // ── Claude family ──
-    // #6972: the Fable/Mythos tier carries no `opus`/`sonnet`/`haiku` substring,
-    // so before this arm existed a `claude-fable-5-1` parent session priced as
-    // `None` and the divert savings ledger declined every row. Rates are the
-    // published Anthropic first-party figures for `claude-fable-5`,
-    // `claude-fable-5-1` and `claude-mythos-5-1` — $10.00 input / $50.00 output
-    // per million tokens — from the bundled `claude-api` skill's model table
-    // (cached 2026-06-24); Mythos 5.1 is the same underlying model at the same
-    // price. `cache_read` is Fable 5.1's published $0.25/Mtok; Mythos 5.1's is
-    // open at launch and inherits it rather than a fabricated figure. No
-    // cache-write rate is published for the family, so it stays 0.0 under this
-    // module's documented convention. Matched FIRST because it is the most
-    // specific Claude arm.
-    if m.contains("claude-fable") || m.contains("claude-mythos") {
-        return Some(Pricing {
-            input: 10.0,
-            output: 50.0,
-            cache_read: 0.25,
-            cache_write: 0.0,
-        });
-    }
-    if m.contains("claude-haiku") || m.contains("haiku-3") || m.contains("haiku-4") {
-        return Some(Pricing {
-            input: 0.80,
-            output: 4.0,
-            cache_read: 0.08,
-            cache_write: 1.0,
-        });
-    }
-    if m.contains("claude-opus") || m.contains("opus-4") {
-        return Some(Pricing {
-            input: 15.0,
-            output: 75.0,
-            cache_read: 1.50,
-            cache_write: 18.75,
-        });
-    }
-    if m.contains("claude-sonnet") || m.contains("sonnet-4") {
-        return Some(Pricing {
-            input: 3.0,
-            output: 15.0,
-            cache_read: 0.30,
-            cache_write: 3.75,
-        });
-    }
 
     // ── GPT-5 family (source: trusty-review llm::openrouter) ──
     if m.contains("gpt-5.5-pro") {
@@ -190,19 +153,38 @@ pub fn pricing(model: &str) -> Option<Pricing> {
     None
 }
 
+/// Pricing for one request whose prompt size is known.
+///
+/// Why (#13818): Haiku 5.5 bills a whole request at a higher price once its
+/// prompt passes 100,000 tokens.
+/// What: `prompt_tokens` counts all input tokens of ONE request, cache reads and
+/// writes included. Never pass a sum over several requests: each is priced
+/// alone. Same as [`pricing`] for every model with one price.
+/// Test: `haiku_5_5_is_priced_by_the_prompt_size_of_one_request`.
+pub fn pricing_for_prompt(model: &str, prompt_tokens: u64) -> Option<Pricing> {
+    if claude_pricing::is_claude(model) {
+        return claude_pricing::for_prompt(model, prompt_tokens);
+    }
+    pricing(model)
+}
+
 // ── Tests ────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+#[path = "pricing_claude_tests.rs"]
+mod claude_tests;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Why: the Claude rates must match the authoritative tcode table.
+    /// Why: a routed Claude slug must price as the version it names.
     /// Test: itself.
     #[test]
     fn claude_family_rates() {
         let haiku = pricing("anthropic/claude-haiku-4-5").expect("haiku priced");
-        assert_eq!(haiku.input, 0.80);
-        assert_eq!(haiku.output, 4.0);
+        assert_eq!(haiku.input, 1.0);
+        assert_eq!(haiku.output, 5.0);
         let sonnet = pricing("bedrock/us.anthropic.claude-sonnet-4-6").expect("sonnet priced");
         assert_eq!(sonnet.input, 3.0);
         let opus = pricing("claude-opus-4-1").expect("opus priced");
@@ -217,34 +199,31 @@ mod tests {
     /// Test: itself.
     #[test]
     fn claude_5_fable_and_mythos_rates() {
-        for slug in [
-            "claude-fable-5-1",
-            "claude-fable-5",
-            "claude-mythos-5-1",
-            "anthropic/claude-fable-5-1",
-            "bedrock/us.anthropic.claude-mythos-5-1",
+        for (slug, cache_read) in [
+            ("claude-fable-5-1", 0.25),
+            ("claude-fable-5", 1.0),
+            ("claude-mythos-5-1", 0.25),
+            ("anthropic/claude-fable-5-1", 0.25),
+            ("bedrock/us.anthropic.claude-mythos-5-1", 0.25),
         ] {
             let p = pricing(slug).unwrap_or_else(|| panic!("{slug} must be priced, not None"));
             assert_eq!(p.input, 10.0, "{slug} input rate");
             assert_eq!(p.output, 50.0, "{slug} output rate");
-            assert_eq!(p.cache_read, 0.25, "{slug} cache-read rate");
+            assert_eq!(p.cache_read, cache_read, "{slug} cache-read rate");
+            assert_eq!(p.cache_write, 12.50, "{slug} cache-write rate");
         }
     }
 
-    /// Why (#6972): the Fable arm is matched before opus/sonnet/haiku, so it must
-    /// not swallow a slug from another tier — and adding it must not have moved
-    /// any existing Claude rate. Opus 5 and Sonnet 5 already priced through the
-    /// bare `claude-opus` / `claude-sonnet` substrings before this change; this
-    /// pins that they still resolve to the same rates they did.
+    /// Why (#13818): Opus 5 and Sonnet 5 had the prices of Opus 4 and Sonnet 4.
     /// Test: itself.
     #[test]
-    fn claude_5_opus_and_sonnet_keep_their_existing_rates() {
+    fn claude_5_opus_and_sonnet_have_their_own_rates() {
         let opus = pricing("claude-opus-5").expect("opus 5 priced");
-        assert_eq!(opus.input, 15.0);
-        assert_eq!(opus.output, 75.0);
+        assert_eq!(opus.input, 5.0);
+        assert_eq!(opus.output, 25.0);
         let sonnet = pricing("claude-sonnet-5").expect("sonnet 5 priced");
-        assert_eq!(sonnet.input, 3.0);
-        assert_eq!(sonnet.output, 15.0);
+        assert_eq!(sonnet.input, 2.0);
+        assert_eq!(sonnet.output, 10.0);
     }
 
     /// Why: the GPT-5 and Gemini families must price via substring, most-specific

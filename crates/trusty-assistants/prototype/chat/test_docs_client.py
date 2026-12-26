@@ -23,6 +23,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from test_stream_reader import STREAM_STUB
+
 PAGE = Path(__file__).resolve().parent / "static" / "index.html"
 BIG = 6 * 1024 * 1024
 
@@ -54,8 +56,7 @@ const byId = {};
 global.document = { getElementById: (id) => (byId[id] = byId[id] || node("div")),
   createElement: (tag) => node(tag), createElementNS: (ns, tag) => node(tag), createTextNode: text };
 global.window = global;
-global.EventSource = function () { this.addEventListener = () => {}; this.close = () => {}; };
-const BIG = %BIG%;
+""" + STREAM_STUB + r"""const BIG = %BIG%;
 const FOLDERS = {
   "0:": [{ name: "notes", dir: true, size: null }, { name: "a.md", dir: false, size: 5 }, { name: "big.pdf", dir: false, size: BIG }],
   "0:notes": [{ name: "b.txt", dir: false, size: 3 }],

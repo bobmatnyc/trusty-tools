@@ -543,15 +543,18 @@ impl UsearchStore {
     pub async fn save(&self, hnsw_path: &Path) -> Result<()> {
         self.save_with_publisher(hnsw_path, super::snapshot_publish::publish_snapshot)
             .await
+            .map(|_| ())
     }
 
     /// Share the complete save path with per-call publication fault tests.
+    /// `Ok(true)` when the snapshot now holds this store, `Ok(false)` when a
+    /// data-loss guard refused the write (#14269).
     /// Test: `super::snapshot_tests::sidecar_rename_failure_preserves_previous_snapshot`.
     pub(super) async fn save_with_publisher(
         &self,
         hnsw_path: &Path,
         publish: impl FnOnce(&Path, &StoreKeyMap) -> Result<()> + Send,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         // #6961: the graph and maps are captured and published under one
         // outer gate shared by all mutation entry points. Inner locks alone
         // permit a map update to race graph serialization.
@@ -580,7 +583,7 @@ impl UsearchStore {
                     "usearch: skipping save for {} — index is in view mode, snapshot is clean",
                     hnsw_path.display()
                 );
-                return Ok(());
+                return Ok(true);
             }
             // Save was requested to a different path than the view source.
             // Promote first so we can actually write the index out.
@@ -737,7 +740,7 @@ impl UsearchStore {
                 // #1717: a partial in-memory index may hold vectors the
                 // on-disk snapshot lacks — adopting disk here could discard
                 // live state, so this refusal stays terminal.
-                SaveVerdict::RefusedShrink => return Ok(()),
+                SaveVerdict::RefusedShrink => return Ok(false),
                 // #4707: the empty-over-populated refusal above proves the
                 // on-disk snapshot is strictly better than what we hold. Take
                 // it, so the vector lane recovers without a reindex instead of
@@ -759,7 +762,7 @@ impl UsearchStore {
                             hnsw_path.display()
                         ),
                     }
-                    return Ok(());
+                    return Ok(false);
                 }
             }
         }
@@ -795,7 +798,7 @@ impl UsearchStore {
                 *path_guard = Some(hnsw_path.to_path_buf());
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Load a previously-saved HNSW snapshot and its key sidecar.

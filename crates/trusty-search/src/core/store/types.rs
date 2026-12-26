@@ -320,6 +320,15 @@ pub trait VectorStore: Send + Sync {
         Ok(())
     }
 
+    /// [`Self::save_to`] that reports whether the snapshot was written (#14269).
+    ///
+    /// Why: `save_to` answers `Ok` when a data-loss guard refuses the write.
+    /// What: `Ok(true)` when the file holds this store, `Ok(false)` on a refusal.
+    /// Test: `a_refused_snapshot_save_stores_no_hash`.
+    async fn save_to_checked(&self, path: &Path) -> Result<bool> {
+        self.save_to(path).await.map(|()| true)
+    }
+
     /// Rewrite the in-memory chunk-ID → u64 key mapping from absolute to
     /// root-relative paths, returning the number of keys rewritten.
     ///

@@ -92,6 +92,9 @@ struct PhoneSpeechPassages {
         }
     }
 
+    /// Whether `next` can still hand out a passage for `id` (#14217).
+    func hasMore(_ id: String) -> Bool { turn == id && (!closed || !pending.isEmpty) }
+
     private func feed(_ id: String, _ text: String, final: Bool) {
         guard !done.contains(id) else { return }
         if turn != id {

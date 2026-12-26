@@ -500,7 +500,7 @@ Per-file failures and their record `kind`:
 | `worker_crashed` | The worker exited mid-file; the message has its exit status and stderr tail |
 | `worker_timeout` | No answer within `convert.timeout_ms`; the worker is killed |
 | `worker_output_too_large` | The answer exceeded `convert.max_output_bytes`; the worker is killed |
-| `worker_protocol` | A garbled answer, or a worker of another version or build; the message names both builds |
+| `worker_protocol` | A garbled answer, a worker of another version or build (the message names both builds), or a worker that does not serve the output asked for, such as a 0.2.2 worker asked for Markdown |
 | `conversion_failed` | The worker reported a parse error; the worker stays in use |
 | `no_text_extracted` | The document converted to empty text, as a scanned PDF does |
 | `empty_summary` | The summary mode produced an empty summary, as an extractive mode does on text with no prose sentences; nothing is cached |
@@ -508,10 +508,30 @@ Per-file failures and their record `kind`:
 After a crash, timeout or oversize answer the next file starts a fresh
 worker, and the batch goes on.
 
+A worker that holds more than 64 MB after a document is also replaced: the
+host returns the answer, ends that worker, and starts a fresh one when the
+next document needs it (about 8 ms). This is not a failure and no record
+shows it (#14377). The figure is the physical footprint on macOS, and
+anonymous plus swapped memory (`RssAnon` + `VmSwap`) on Linux. When it
+cannot be read, as on any other system, workers are kept and the host prints
+one warning on stderr, which is `server.log` for the warm server.
+
+On macOS, Linux and other Unix systems a worker also exits by itself within
+a second of its host process dying, SIGKILL included, even while it is stuck
+in a document (#13950, `src/worker/watch.rs`). On other targets a worker
+whose host is killed runs until its conversion ends.
+
+The worker protocol is version 1 and changes only by adding opt-in request
+fields (#13965; the rule is in `src/worker/proto.rs`, "Versioning"). The
+worker's hello lists the outputs it serves. A host asking for Markdown
+refuses a worker whose hello does not list it, so a 0.2.2 worker, which
+serves plain text only, is never used for Markdown; the summarizer, which
+asks for plain text, still uses it.
+
 ```toml
 [convert]
 # worker = "/path/to/trusty-summarizer-convert"
-workers = 2                     # worker processes kept, each serves many files
+workers = 2                     # worker processes kept; each serves files until it holds over 64 MB
 timeout_ms = 60000              # per file
 start_timeout_ms = 10000        # worker start-up and hello
 max_output_bytes = 67108864     # one file's answer (the JSON line with its text)
@@ -529,15 +549,18 @@ the worker.
 The library and CLI are `crates/trusty-summarizer`, a member of the
 trusty-tools workspace (MSRV 1.94). The converter worker is
 `workers/summarizer-convert`, its own Cargo workspace with its own
-`Cargo.lock` and `rust-toolchain.toml` (rustc 1.98.1), because Xberg
-1.3.10 needs Rust 1.98. The root `[workspace] exclude` keeps it out of the
-workspace; `scripts/check_worker_dir_excluded.sh` guards that. The worker
-depends on the library by path, for the wire format.
+`Cargo.lock` and `rust-toolchain.toml` (rustc 1.98.1, the toolchain CI and
+the release build use). Its minimum is Rust 1.94, the same as the library's
+(#13966; its README, "Toolchain"). The root `[workspace] exclude` keeps it
+out of the workspace; `scripts/check_worker_dir_excluded.sh` guards that.
+The worker depends on the library with default features off, by path and
+`version = "0.3"`, for the wire format, and is published to crates.io as
+`trusty-summarizer-convert`.
 
 | Part | Toolchain | Manifest and lockfile |
 |---|---|---|
 | Library and CLI | workspace toolchain (MSRV 1.94) | `crates/trusty-summarizer/Cargo.toml`, root `Cargo.lock` |
-| Converter worker | rustc 1.98.1 | `workers/summarizer-convert/Cargo.toml`, `workers/summarizer-convert/Cargo.lock` |
+| Converter worker | rustc 1.98.1 pin (MSRV 1.94) | `workers/summarizer-convert/Cargo.toml`, `workers/summarizer-convert/Cargo.lock` |
 
 Library and CLI, from the repository root:
 
@@ -548,8 +571,8 @@ cargo test -p trusty-summarizer --no-fail-fast
 ```
 
 Converter worker, from the repository root (binaries in
-`workers/summarizer-convert/target/debug`). The size tests run the
-`trusty-summarizer` binary from the same directory, so build it there
+`workers/summarizer-convert/target/debug`). The size and orphan tests run
+the `trusty-summarizer` binary from the same directory, so build it there
 first:
 
 ```sh
@@ -560,8 +583,11 @@ cargo test --locked --manifest-path workers/summarizer-convert/Cargo.toml --no-f
 
 The release archive must carry both binaries side by side, so a release
 install converts PDF and Office files with no further step (`workers/summarizer-convert/tests/release_layout.rs` pins that layout).
-From source, install both binaries into one directory, so the CLI finds the
-worker beside itself:
+Install both binaries into one directory, so the CLI finds the worker beside
+itself. `trusty-summarizer-convert` is not on crates.io yet, and crates.io does
+not yet carry this trusty-summarizer version
+([#13966](https://github.com/bobmatnyc/trusty-tools/issues/13966)), so install
+both from a checkout, at the repository root:
 
 ```sh
 cargo install --locked --path crates/trusty-summarizer

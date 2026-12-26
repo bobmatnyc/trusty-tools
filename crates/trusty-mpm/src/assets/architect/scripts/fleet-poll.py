@@ -31,7 +31,8 @@ self-refresh step in fleet_poll_selfrefresh.py (#10571). This file keeps the
 cycle, the state file and main, and re-exports every moved name. Each cycle
 also runs the Architect watchdog (fleet_poll_watchdog.py, architect-watchdog.py),
 the Intent Ledger cadence jobs (il-cron.py) and the clear-signal check
-(ctx-watch.py), and appends their findings as alerts.
+(ctx-watch.py), and appends their findings as alerts. After the cycle, once a UTC day,
+il_check.py checks that every live session has a readable Intent Ledger (#14005).
 Config (env, all optional): ARCHITECT_SESSION (default tm-architect),
 ARCHITECT_POLL_SESSION (default <ARCHITECT_SESSION>-poll),
 ARCHITECT_INBOX_DIR (default <root>/inbox), ARCHITECT_QUIET_SESSIONS_FILE
@@ -111,6 +112,7 @@ self_ctx = _load_by_path("self_ctx", "self-ctx.py")
 quiet_sessions = _load_by_path("quiet_sessions", "quiet-sessions.py")
 owner_answers = _load_by_path("owner_answers", "owner_answers.py")  # #10670: the answer store
 fleet_poll_deps = _load_by_path("fleet_poll_deps", "fleet_poll_deps.py")  # PR-B2: dep_degraded
+il_check = _load_by_path("il_check", "il_check.py")  # #14005: the daily ledger check
 pm_intake = _load_by_path("pm_intake", "pm_intake.py")  # #10764: the PM-message queue
 watchdog = _load_by_path("architect_watchdog", "architect-watchdog.py")
 il_cron = _load_by_path("il_cron", "il-cron.py")
@@ -301,6 +303,7 @@ def main(argv=None):
                 save_state(state)
         except Exception as e:  # one bad cycle must not stop the poller
             log(f"ERROR {type(e).__name__}: {e}", args.dry_run)
+        il_check.step(ROOT, dry_run=args.dry_run, log=log)  # #14005: outside cycle(), which stops early when tmux is down; never raises
         if args.once or args.dry_run:
             return 0
         time.sleep(args.interval)

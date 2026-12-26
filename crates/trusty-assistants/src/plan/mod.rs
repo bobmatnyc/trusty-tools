@@ -18,6 +18,8 @@
 
 // #12836: the launchd agent, the runner verbs, the loop and the tick.
 pub mod agent;
+// #13389: the variables a reinstall keeps.
+mod agent_env;
 // #12837: the missed-run rule.
 pub mod catchup;
 pub mod cli;

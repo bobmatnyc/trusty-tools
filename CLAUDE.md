@@ -73,8 +73,10 @@ in the PR body.** Risk maps to rung (1–2 Low, 3–4 Normal, 5–6 High).
 | 2 | Test-only stabilization — flake fix, fixture, test harness | Low | `fmt --check` + `test -p <crate> --no-fail-fast`, flake re-run ~10× |
 | 3 | Localized behavior inside one crate | Normal | `fmt --check` + `check` + `clippy` + `test --no-fail-fast` `-p <crate>`, + one regression test that failed before |
 | 4 | **Cross-crate change** — public API or shared library | Normal → High | Rung 3 on the library, then `SKIP_UI_BUILD=1 check --workspace` + `test -p <consumer> --no-fail-fast` for **each direct dependent** |
-| 5 | Cross-crate contract, persistence, security, process lifecycle, **release tooling** | High | Rung 4 + `--include-ignored` integration coverage, failure-path tests, `code-critic` round |
+| 5 | Cross-crate contract, persistence, security, process lifecycle, **release tooling** | High | Rung 4 + failure-path tests, `code-critic` round |
 | 6 | **UI / API surface** — Svelte UIs, MCP schemas, HTTP routes | High | Rung 3/4 for Rust + the UI package's test/build + one binary smoke run |
+
+🔴 **High risk (rungs 5–6): before merge, run the `#[ignore]` tests that check the changed behaviour**, not those that merely run a changed line. The reviewer names them or states there are none; the PR lists the ignored tests not run. [Rule](docs/reference/test-ladder-baseline.md#ignored-tests).
 
 🔴 **Scope down, never scope away** — never green a red gate by deleting,
 `#[ignore]`-ing, `cfg`-gating, `--exclude`-ing, or `--lib`-narrowing; a bare

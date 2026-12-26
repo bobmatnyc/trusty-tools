@@ -31,7 +31,9 @@
 
 use std::path::Path;
 
-use super::worktree_registry::{list_registered_worktrees, registry_root_for};
+use super::worktree_registry::{
+    is_bare_shaped, parse_worktree_list, registry_root_for, registry_stdout,
+};
 
 /// The only `git worktree remove` stderr CONSISTENT with "git has nothing
 /// registered at this path".
@@ -126,8 +128,8 @@ fn carries_git_entry(path: &Path) -> bool {
 /// Why: `git worktree list --porcelain` is the registry itself — a structured
 /// answer, not a message to be pattern-matched. When it disagrees with the
 /// removal command's stderr, the registry wins and the path is protected.
-/// What: `None` from [`list_registered_worktrees`] is an unanswerable probe,
-/// never an empty registry, so it yields
+/// What: an error from [`registry_stdout`] is an unanswerable probe, never an
+/// empty registry, so it yields
 /// [`Undetermined`](GitProtection::Undetermined). Paths are compared
 /// canonicalised on both sides because git records resolved paths (`/private/var`
 /// on macOS) while callers hold the unresolved spelling; a `path` that cannot be
@@ -137,7 +139,7 @@ fn carries_git_entry(path: &Path) -> bool {
 /// `a_registered_worktree_is_protected_even_when_git_says_otherwise`,
 /// `an_unregistered_directory_inside_a_repo_is_unclaimed`.
 fn registry_verdict(root: &Path, path: &Path) -> GitProtection {
-    let Some(registered) = list_registered_worktrees(root) else {
+    let Ok(listing) = registry_stdout(root, &["worktree", "list", "--porcelain"]) else {
         return GitProtection::Undetermined(
             "git's worktree registry could not be read for the owning checkout".into(),
         );
@@ -149,7 +151,7 @@ fn registry_verdict(root: &Path, path: &Path) -> GitProtection {
                 .into(),
         );
     };
-    let found = registered
+    let found = parse_worktree_list(&listing)
         .into_iter()
         .find(|w| w.path.canonicalize().unwrap_or_else(|_| w.path.clone()) == canonical);
     match found {
@@ -217,8 +219,9 @@ pub(super) fn protection_after_failed_removal(
 /// What: three gates, each fail-closed.
 ///   1. `path` carries a `.git` entry → it IS a checkout or worktree, however
 ///      broken. Refuse.
-///   2. no ancestor carries a `.git` entry → positively outside any repository,
-///      so nothing can be claiming it. [`Unclaimed`](GitProtection::Unclaimed).
+///   2. no ancestor carries a `.git` entry or is itself a git directory
+///      ([`is_bare_shaped`]) → positively outside any repository, so nothing
+///      can be claiming it. [`Unclaimed`](GitProtection::Unclaimed).
 ///      The path is canonicalised first: a relative path would otherwise walk a
 ///      truncated ancestor chain, miss the project's `.git`, and land back on
 ///      the permissive answer.
@@ -229,7 +232,8 @@ pub(super) fn protection_after_failed_removal(
 /// Test: `a_stale_worktree_pointer_is_protected`,
 /// `an_unreadable_git_entry_is_protected`,
 /// `a_directory_no_repository_claims_is_unclaimed`,
-/// `an_unregistered_leftover_under_a_repo_is_unclaimed`.
+/// `an_unregistered_leftover_under_a_repo_is_unclaimed`,
+/// `a_leftover_below_a_bare_clone_is_kept`.
 pub(super) fn protection_without_registry_root(path: &Path) -> GitProtection {
     if carries_git_entry(path) {
         return GitProtection::Protected(
@@ -246,19 +250,19 @@ pub(super) fn protection_without_registry_root(path: &Path) -> GitProtection {
     let ancestor_repo = canonical
         .ancestors()
         .skip(1)
-        .any(|a| a.join(".git").symlink_metadata().is_ok());
+        .any(|a| carries_git_entry(a) || is_bare_shaped(a));
     if !ancestor_repo {
         return GitProtection::Unclaimed;
     }
     let Some(parent) = canonical.parent() else {
         return GitProtection::Undetermined(
-            "an ancestor carries a .git entry but the path has no parent to ask about".into(),
+            "an ancestor is a git repository but the path has no parent to ask about".into(),
         );
     };
     let Some(root) = registry_root_for(parent) else {
         return GitProtection::Undetermined(
-            "an ancestor carries a .git entry but git would not name the checkout that \
-             owns it"
+            "an ancestor is a git repository but git would not name the checkout that \
+             owns the path"
                 .into(),
         );
     };

@@ -758,7 +758,7 @@ pub async fn ingest_hook(
     // cwd correlation and the managed SessionEnd below skip it.
     let headless = crate::core::headless_prompt::payload_is_headless(&post.payload);
     if post.event == HookEvent::SessionStart && state.session(session).is_none() {
-        // #13910: the record's workdir is the payload's canonical `cwd`.
+        // #13910: the record's workdir is the session's canonical folder.
         let workdir = session_start_workdir(&post.payload);
         let mut new_session = Session::new(session, workdir, ControlModel::Tmux, None);
         new_session.status = SessionStatus::Active;
@@ -822,11 +822,23 @@ pub async fn ingest_hook(
 ///
 /// Why: a blank workdir grouped the record under no folder, though the hook
 /// payload names the directory the session runs in.
-/// What: the payload's non-blank `cwd`, canonicalized as
+/// What: `session_cwd`, the folder Claude Code reported to `tm hook`,
+/// canonicalized, when it is an absolute path to an existing directory. Else
+/// the non-blank `cwd` (the hook process's folder), canonicalized as
 /// `correlate_session_start` does (`/tmp` and `/private/tmp` agree on macOS);
 /// the raw `cwd` when it cannot be canonicalized; "" when the payload has none.
-/// Test: `a_session_start_records_the_payload_cwd_as_its_workdir_13910`.
+/// Test: `a_session_start_records_the_payload_cwd_as_its_workdir_13910`,
+/// `a_hook_session_start_lists_the_payload_cwd_as_its_workdir_13910`.
 fn session_start_workdir(payload: &serde_json::Value) -> String {
+    let reported = payload["session_cwd"]
+        .as_str()
+        .map(std::path::Path::new)
+        .filter(|dir| dir.is_absolute())
+        .and_then(|dir| std::fs::canonicalize(dir).ok())
+        .filter(|dir| dir.is_dir());
+    if let Some(dir) = reported {
+        return dir.to_string_lossy().into_owned();
+    }
     match payload["cwd"].as_str() {
         Some(cwd) if !cwd.trim().is_empty() => std::fs::canonicalize(cwd)
             .map(|p| p.to_string_lossy().into_owned())

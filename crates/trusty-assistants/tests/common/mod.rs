@@ -5,7 +5,8 @@
 //! through here and `tests/bin_spawn_guard.rs` fails on any that does not.
 //! What: [`ta`] and [`tagent`] return a `Command` whose `$HOME` and working
 //! directory are the caller's `TempDir`, with every variable in
-//! `SANDBOX_SCRUB` removed — the same list the process-start hook removes. Taking a `TempDir`, not a
+//! `SANDBOX_SCRUB` removed — the same list the process-start hook removes.
+//! [`python_with_ta`] does the same for a Python script that spawns `ta`. Taking a `TempDir`, not a
 //! path, is what keeps the home temporary. Including this module also installs
 //! the process-start HOME sandbox (`src/test_home_sandbox.rs`) in the test
 //! binary itself.
@@ -27,6 +28,15 @@ pub fn ta(home: &TempDir) -> Command {
 /// `tagent`, the one-release alias, under the temporary home `home`.
 pub fn tagent(home: &TempDir) -> Command {
     sandboxed(env!("CARGO_BIN_EXE_tagent"), home)
+}
+
+/// `python3` under the temporary home `home`, for a script that spawns the
+/// built `ta` itself: the binary's path is in `TA_TEST_BIN`.
+/// Test: `architect_profile_contract`.
+pub fn python_with_ta(home: &TempDir) -> Command {
+    let mut cmd = sandboxed("python3", home);
+    cmd.env("TA_TEST_BIN", env!("CARGO_BIN_EXE_ta"));
+    cmd
 }
 
 fn sandboxed(bin: &str, home: &TempDir) -> Command {

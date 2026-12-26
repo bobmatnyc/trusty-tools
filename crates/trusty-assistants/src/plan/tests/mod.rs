@@ -7,6 +7,8 @@
 
 // #12836: the agent, the runner loop and the tick.
 mod agent_tests;
+// #13389: what a reinstall keeps, and when it refuses.
+mod agent_env_tests;
 // #12837: missed runs after downtime.
 mod catchup_tests;
 mod cli_tests;
@@ -14,6 +16,8 @@ mod cli_tests;
 mod late_reply_tests;
 // #13141: loading the agent, against a fake launchctl.
 mod load_tests;
+// #14119: a plan resumed after its slot passed.
+mod resume_tests;
 mod rule_tests;
 mod run_tests;
 mod store_tests;

@@ -118,6 +118,49 @@ fn add_list_pause_resume_delete_print_one_json_object_each() {
     assert!(left.iter().all(|p| p["id"] != id));
 }
 
+/// #14119: resuming a `--once` plan long after its time says it was missed.
+#[test]
+fn resuming_a_long_overdue_once_plan_reports_it_missed() {
+    let line = |kind: &str, id: &str, rest: &str| {
+        format!(r#"{{"kind":"{kind}","v":1,"id":"{id}","at":"2020-01-01T00:00:00Z"{rest}}}"#)
+    };
+    let created = r#","assistant":"demo-a","title":"t","instruction":"i","rule":{"kind":"once","at":"2020-01-02T09:00"},"tz":"UTC","next_run":"2020-01-02T09:00:00Z""#;
+    let home = home();
+    let store = store_of(&home, "demo-a");
+    std::fs::create_dir_all(store.parent().expect("stores")).expect("stores");
+    let mut text = String::new();
+    for id in ["aaaaaaaaaaaa", "bbbbbbbbbbbb"] {
+        text += &format!(
+            "{}\n{}\n",
+            line("created", id, created),
+            line("paused", id, "")
+        );
+    }
+    // Only the first record of a late resume reached the disk.
+    let id = "cccccccccccc";
+    let half = r#","next_run":"2020-01-02T09:00:00Z""#;
+    text += &format!(
+        "{}\n{}\n{}\n",
+        line("created", id, created),
+        line("paused", id, ""),
+        line("resumed", id, half).replace("2020-01-01T00", "2020-02-01T00")
+    );
+    std::fs::write(&store, text).expect("seed");
+    let again = json(&ta(&home, &["resume", id, "--json"]));
+    assert_eq!(again["state"], "missed", "{again}");
+
+    let missed = json(&ta(&home, &["resume", "aaaaaaaaaaaa", "--json"]));
+    assert_eq!(missed["state"], "missed", "{missed}");
+    assert_eq!(missed["next_run"], Value::Null);
+    assert_eq!(missed["misses"], 1);
+
+    let out = ta(&home, &["resume", "bbbbbbbbbbbb"]);
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    assert!(said.starts_with("not resumed"), "{said}");
+    assert!(said.contains("recorded as missed"), "{said}");
+}
+
 #[test]
 fn an_invalid_rule_exits_2_with_a_message() {
     let home = home();

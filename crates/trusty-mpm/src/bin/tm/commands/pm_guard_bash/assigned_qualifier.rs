@@ -13,6 +13,7 @@
 //! `qualifier_shapes_in_raw_text_13941`,
 //! `text_with_no_qualifier_shape_is_not_code_13941`.
 
+use super::pattern;
 use crate::commands::pm_guard_bash::heredoc::{blank_spans, data_bodies};
 
 /// Whether `command` holds text a zsh glob qualifier may run as code.
@@ -20,7 +21,8 @@ use crate::commands::pm_guard_bash::heredoc::{blank_spans, data_bodies};
 /// Why: see the module doc.
 /// What: the text is `command` with each here-document body that does not
 /// expand blanked: zsh neither globs nor expands such a body. The text holds
-/// code when it holds `(#q`, or when a qualifier list holds one of the
+/// code when it holds `(#q`, when it makes zsh read a value as a pattern
+/// (`assigned_pattern.rs`), or when a qualifier list holds one of the
 /// shapes [`shape_at`] names. A list is the text from a `(` to its matching
 /// `)` by depth, quotes ignored, or to the end when none matches. What
 /// follows the `)` does not matter: a `)` inside the code can end the list
@@ -30,12 +32,7 @@ use crate::commands::pm_guard_bash::heredoc::{blank_spans, data_bodies};
 /// Work is linear in the text: one stack pass pairs the parentheses, and a
 /// prefix count answers each list.
 ///
-/// Known limits, not flagged (See #13941):
-/// 1. `*(N$x)`: a `$` later in the list; flagging it refuses real-04 and real-08. Open.
-/// 2. `*(ezcmdz)`: a letter as the `e` delimiter.
-/// 3. `$~q` or `setopt globsubst`: the qualifier is built at run time.
-/// 4. `cd` inside qualifier code or a sourced file.
-/// 5. `*($1)`: positional parameters.
+/// The check reads the command text only. See #13941.
 ///
 /// Test: `qualifier_shapes_in_raw_text_13941`,
 /// `text_with_no_qualifier_shape_is_not_code_13941`,
@@ -48,6 +45,13 @@ pub(super) fn runs_qualifier_code(command: &str) -> bool {
         .map(|body| body.span)
         .collect();
     let text = blank_spans(command, &literal);
+    pattern::reads_values_as_patterns(&text) || holds_qualifier_code(&text)
+}
+
+/// Whether `text` holds a qualifier list with a code shape: the reading of
+/// [`runs_qualifier_code`] past its here-document step. #13972 calls it on
+/// text with the quoted parentheses hidden (`live_text.rs`).
+pub(super) fn holds_qualifier_code(text: &str) -> bool {
     if text.contains("(#q") {
         return true;
     }

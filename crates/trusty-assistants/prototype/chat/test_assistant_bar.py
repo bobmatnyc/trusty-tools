@@ -42,6 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_assistants import MockCase  # noqa: E402
 from test_layout import chrome  # noqa: E402
+from test_stream_reader import STREAM_STUB  # noqa: E402
 from test_threads_client import HARNESS as BASE_HARNESS  # noqa: E402
 
 PAGE = Path(__file__).resolve().parent / "static" / "index.html"
@@ -112,16 +113,26 @@ const snap = () => ({
 """
 
 
-# #12453: /api/threads lists a thread of "late", an assistant missing from /api/assistants; the owner opens
-# it from All threads while Mock A is selected.
+# #12453: "late" is an assistant missing from /api/assistants. The server's list may still name one of its
+# threads; the page never shows it. Mode "race": a reload drew late's saved thread, the owner pressed New chat,
+# and the assistant list, now without late, arrives before the answer to that press.
 STALE_NODE = BASE_HARNESS[: BASE_HARNESS.index("const calls = [];")] + r"""
 const ASSISTANTS = JSON.parse(process.argv[3]);
 const LATE = { id: "thr_" + "7".repeat(16), assistant: "late", name: "late plan", name_source: "model", project: "notes",
   project_source: "root", parent: null, created: 1, updated: 2, turn_count: 0 };
-global.fetch = async (url) => {
+const race = process.argv[4] === "race";
+let answerNew = null;
+if (race) global.sessionStorage = { setItem() {}, getItem: (k) => (k !== "trusty.chat.session.v1" ? null : JSON.stringify([
+  ["selected", { aid: "late", tid: LATE.id }], ["assistants", [{ id: "late", name: "Late One" }]],
+  ["/api/assistants/late/threads/" + LATE.id, { ...LATE, turns: [] }]])) };
+global.fetch = async (url, opts) => {
   let body = { roots: [], turns: [] };
+  if (opts && opts.method === "POST" && url === "/api/assistants/late/threads") {
+    await new Promise((r) => { answerNew = r; });
+    return { ok: true, status: 200, json: async () => ({ ...LATE, name: "New thread", name_source: "new" }) };
+  }
   if (url === "/api/assistants") body = { mode: "console", backend: "fixture", default: ASSISTANTS[0].id, assistants: ASSISTANTS };
-  else if (url === "/api/threads") body = { threads: [LATE], assistants: ["late"], projects: [] };
+  else if (url.startsWith("/api/threads?assistant=")) body = { threads: [LATE], assistants: ["late"], projects: [] };
   else if (url.startsWith("/api/threads")) body = { threads: [], assistants: [] };
   else if (url === "/api/assistants/late/threads/" + LATE.id) body = { ...LATE, turns: [] };
   return { ok: true, status: 200, json: async () => body };
@@ -131,8 +142,18 @@ const strip = document.getElementById("assistant");
 const snap = () => ({ chrome: byId.chrome.style.cssText, bar_icon: byId["ab-icon"].textContent, bar_name: byId["ab-name"].textContent,
   expanded: byId["ab-current"].attrs["aria-expanded"], selected: strip.children.map((t) => t.attrs["aria-checked"]),
   tabindex: strip.children.map((t) => t.tabIndex), tab_ids: strip.children.map((t) => t.id) });
+// The stand-in DOM's remove() does nothing; the menu's items need the real one here.
+strip.append = (x) => { strip.children.push(x); x.remove = () => strip.children.splice(strip.children.indexOf(x), 1); };
 (async () => {
   new Function(code)();
+  if (race) {
+    const out = { restored: snap() };
+    byId["new-btn"].onclick(); await tick(); await tick();
+    out.load = snap();
+    answerNew(); await tick();
+    out.opened = snap();
+    console.log(JSON.stringify(out)); return;
+  }
   await tick(); await tick();
   const out = { load: snap() };
   byId["menu-btn"].onclick(); await tick();
@@ -140,19 +161,18 @@ const snap = () => ({ chrome: byId.chrome.style.cssText, bar_icon: byId["ab-icon
   let row = null;
   const find = (n) => { if (n.dataset && n.dataset.threadId === LATE.id) row = n; (n.children || []).forEach(find); };
   find(byId["threads-list"]);
-  if (!row) throw new Error("no row for the late thread");
-  row.onclick(); await tick(); await tick();
+  out.foreignVisible = !!row;
   out.opened = snap();
   console.log(JSON.stringify(out));
 })().catch((e) => { console.error(e); process.exit(1); });
 """
 
 
-def run_node(assistants: list[dict[str, Any]], harness: str = NODE) -> dict[str, Any]:
+def run_node(assistants: list[dict[str, Any]], harness: str = NODE, mode: str = "") -> dict[str, Any]:
     with tempfile.TemporaryDirectory() as d:
         script = Path(d) / "harness.js"
         script.write_text(harness, encoding="utf-8")
-        run = subprocess.run(["node", str(script), str(PAGE), json.dumps(assistants)],
+        run = subprocess.run(["node", str(script), str(PAGE), json.dumps(assistants), mode],
                              capture_output=True, text=True, timeout=60, check=False)
     if run.returncode != 0:
         raise AssertionError(run.stderr)
@@ -219,16 +239,25 @@ class LookTests(unittest.TestCase):
         self.assertEqual(css_vars(sw["chrome"])["--ta-color"], palette()[slot("mock-b")])
         self.assertNotEqual(load["chrome"], sw["chrome"], "a switch must recolour bar 1")
 
-    def test_an_assistant_missing_from_the_list_gets_a_neutral_bar_one(self) -> None:
+    def test_an_unlisted_assistant_cannot_replace_the_current_assistant(self) -> None:
         # #12453: bar 1 never shows an assistant other than the current one.
         got = run_node(self.fixture(), STALE_NODE)
         load, opened = got["load"], got["opened"]
         self.assertEqual(load["bar_name"], "Mock A")
-        self.assertEqual((opened["bar_name"], opened["bar_icon"]), ("late", "?"), "bar 1 kept the previous assistant")
-        self.assertNotIn("--ta-color", opened["chrome"], "bar 1 kept an assistant colour")
-        self.assertEqual(opened["selected"], ["false"] * len(FIXTURE), "a tab is marked selected")
+        self.assertFalse(got["foreignVisible"])
+        self.assertEqual(opened, load)
         self.assertIn('id="events" role="region" aria-labelledby="ab-name"', PAGE.read_text())
         self.assertIn('aria-controls="assistant" aria-expanded="false"', PAGE.read_text())
+        self.assertEqual(opened["tabindex"], [-1] * len(FIXTURE), "menu items must not be in the tab order")
+
+    def test_an_assistant_missing_from_the_list_gets_a_neutral_bar_one(self) -> None:
+        # #12453: New chat pressed on a restored assistant that the server no longer lists.
+        got = run_node(self.fixture(), STALE_NODE, "race")
+        self.assertEqual((got["restored"]["bar_name"], got["load"]["bar_name"]), ("Late One", "Mock A"))
+        opened = got["opened"]
+        self.assertEqual((opened["bar_name"], opened["bar_icon"]), ("late", "?"), "bar 1 kept the previous assistant")
+        self.assertNotIn("--ta-color", opened["chrome"], "bar 1 kept an assistant colour")
+        self.assertEqual(opened["selected"], ["false"] * len(FIXTURE), "a menu item is marked selected")
         self.assertEqual(opened["tabindex"], [-1] * len(FIXTURE), "menu items must not be in the tab order")
 
 
@@ -289,7 +318,7 @@ class ContrastTests(unittest.TestCase):
     def theme(self, dark: bool) -> dict[str, str]:
         css = TOKENS.read_text(encoding="utf-8")
         block = css.split("[data-theme='dark']", 1)[1] if dark else css.split(":root {", 1)[1]
-        return {k: v.strip() for k, v in css_vars(block.split("}", 1)[0]).items() if k in ("--trusty-card-bg", "--trusty-text-primary")}
+        return {k: v.strip() for k, v in css_vars(block.split("}", 1)[0]).items() if k in ("--trusty-card-bg", "--trusty-text-primary", "--trusty-content-bg")}
 
     def glyphs(self, colour: str, dark: bool) -> dict[str, float]:
         ink = ink_on(colour)
@@ -332,6 +361,7 @@ class ContrastTests(unittest.TestCase):
 # A stand-in fetch for the frame: five assistants and, for each, one saved thread.
 STUB = r"""
 (function () {
+""" + STREAM_STUB + r"""
   const A = __ASSISTANTS__, PICK = __PICK__, THEME = __THEME__;
   const para = "The plan for this week keeps the review on Tuesday and moves the release check to Thursday, after the fixture data is refreshed. ";
   // #12453: a code block whose one line is wider than the column; it must keep the full column.
@@ -362,8 +392,7 @@ STUB = r"""
     return json({ error: "not in the stand-in" }, 404);
   };
   // Each stream is kept so the probe can fire its events (chunk, failure, done, error).
-  window.__streams = [];
-  window.EventSource = function () { this.l = {}; this.addEventListener = (k, f) => { this.l[k] = f; }; this.close = () => {}; window.__streams.push(this); };
+  window.__streams = sources; window.__fire = fire;
   addEventListener("load", () => setTimeout(() => {
     if (THEME) document.documentElement.dataset.theme = THEME;
     if (PICK) document.querySelector('[role="menuitemradio"][data-aid="' + PICK + '"]').click();
@@ -422,13 +451,14 @@ async function stream(id) {
   const last = () => [...d.querySelectorAll(".thread:not([hidden]) .ev.assistant .bubble")].pop();
   const state = () => { const b = last(), s = b.querySelector(":scope > .stream"); return { lines: lines(b), cls: b.parentElement.className,
     kids: [...b.children].map((c) => c.className), w: s ? s.getBoundingClientRect().width : null, bubble_w: b.getBoundingClientRect().width }; };
+  const fire = w.__fire;
   let es = await send("stream check");
-  es.l.chunk({ data: JSON.stringify({ text: PROSE }) }); await sleep(50);
+  await fire(es, "chunk", { text: PROSE }); await sleep(50);
   const streaming = state();
-  es.l.failure({ data: JSON.stringify({ error: "backend down" }) }); es.l.done({}); await sleep(300);
+  await fire(es, "failure", { error: "backend down" }); await fire(es, "done", {}); await sleep(300);
   const failed = state();
   es = await send("again");
-  es.l.chunk({ data: JSON.stringify({ text: PROSE }) }); es.onerror();
+  await fire(es, "chunk", { text: PROSE }); await es.drop();
   // #13125: the server still runs the turn; the clock jumps past FOLLOW_MS (240 s) so the stream-error re-read stops.
   const realNow = w.Date.now; w.Date.now = () => realNow() + 241000;
   await sleep(300); w.Date.now = realNow;
@@ -445,7 +475,7 @@ function measure(id) {
     font: { plex: d.fonts.check("17px 'IBM Plex Sans'"), faces: [...d.fonts].filter((f) => f.family.includes("Plex Sans")).map((f) => f.status),
       family: cs(p).fontFamily },
     top_el: (d.elementFromPoint(4, 4) || {}).closest ? !!d.elementFromPoint(4, 4).closest("#assistant-bar") : false,
-    bar: box(bar), bar_bg: cs(bar).backgroundColor, bar_ink: cs($("ab-name")).color, bar_icon: $("ab-icon").textContent,
+    bar: box(bar), badge_bg: cs($("ab-icon")).backgroundColor, bar_bg: cs(bar).backgroundColor, bar_ink: cs($("ab-name")).color, bar_icon: $("ab-icon").textContent,
     bar_name: $("ab-name").textContent, bar_transition: cs(bar).transitionDuration,
     header: box(hdr), header_line: [cs(hdr).borderTopWidth, cs(hdr).borderTopColor], header_has_switch: !!hdr.querySelector("#assistant"),
     title: $("thread-title").textContent, sub: $("thread-sub").textContent, project: box($("hdr-project")), new_btn: box($("new-btn")), more_btn: box($("more-btn")),
@@ -474,7 +504,7 @@ async function keyboard(id) {
   if (!d.getElementById("assistant").hidden || d.activeElement !== button) throw Error("Escape did not dismiss");
   button.click(); key("Home"); d.activeElement.click(); await sleep(300);
   return { start: start.dataset.aid, right, end, wrap, still, after: sel().dataset.aid, focus: d.activeElement.id, closed: d.getElementById("assistant").hidden,
-    tabindex: tabs().map((t) => t.tabIndex), bar_bg: w.getComputedStyle(d.getElementById("assistant-bar")).backgroundColor,
+    tabindex: tabs().map((t) => t.tabIndex), badge_bg: w.getComputedStyle(d.getElementById("ab-icon")).backgroundColor, bar_bg: w.getComputedStyle(d.getElementById("assistant-bar")).backgroundColor,
     line: w.getComputedStyle(d.querySelector("header")).borderTopColor };
 }
 addEventListener("load", async () => {
@@ -520,7 +550,7 @@ class BarBrowserTests(MockCase):
                         "pill": max(self.got[k]["owner"]["lines"]), "pill_first": self.got[k]["owner"]["lines"][0]} for k in WIDTHS}
         print("\nchars per line:", json.dumps(per_line), file=sys.stderr)
 
-    def test_bar_one_is_first_full_width_44px_in_the_assistant_colour(self) -> None:
+    def test_bar_one_is_first_full_width_44px_with_coloured_badge(self) -> None:
         uat = palette()[slot("uat")]
         for k, g in self.got.items():
             if k not in WIDTHS:
@@ -528,17 +558,18 @@ class BarBrowserTests(MockCase):
             self.assertTrue(g["top_el"], f"{k}: bar 1 is not the first element")
             self.assertEqual((g["bar"]["top"], g["bar"]["left"], g["bar"]["w"]), (0, 0, g["inner"]), k)
             self.assertTrue(40 <= g["bar"]["h"] <= 48, f"{k}: bar 1 is {g['bar']['h']} px high")
-            self.assertEqual(g["bar_bg"], rgb(uat), k)
-            self.assertEqual(g["bar_ink"], "rgb(255, 255, 255)", k)
+            self.assertEqual(g["badge_bg"], rgb(uat), k)
+            self.assertEqual(g["bar_bg"], rgb("#f5efe7"), k)
+            self.assertEqual(g["bar_ink"], rgb("#2b1c12"), k)
             self.assertEqual((g["bar_icon"], g["bar_name"]), ("U", "uat helper"), k)
             self.assertEqual(g["bar_transition"], "0s", f"{k}: reduced motion keeps a transition")
 
-    def test_bar_two_is_the_thread_header_with_a_3px_line_and_no_switch(self) -> None:
+    def test_bar_two_is_the_thread_header_with_a_neutral_line_and_no_switch(self) -> None:
         uat = palette()[slot("uat")]
         for k in WIDTHS:
             g = self.got[k]
             self.assertLessEqual(abs(g["header"]["top"] - g["bar"]["bottom"]), 0.5, f"{k}: bar 2 is not under bar 1")
-            self.assertEqual(g["header_line"], ["3px", rgb(uat)], k)
+            self.assertEqual(g["header_line"], ["1px", rgb("#d8c9b4")], k)
             self.assertFalse(g["header_has_switch"], k)
             self.assertEqual(g["title"], "Week plan for uat", k)
             self.assertIn("notes", g["sub"], k)
@@ -572,7 +603,8 @@ class BarBrowserTests(MockCase):
         self.assertTrue(k["closed"])
         self.assertEqual(k["tabindex"], [-1] * 5)
         color = rgb(palette()[slot("mock-a")])
-        self.assertEqual((k["bar_bg"], k["line"]), (color, color), "a switch must recolour bar 1 and the line")
+        self.assertEqual(k["badge_bg"], color)
+        self.assertEqual((k["bar_bg"], k["line"]), (rgb("#f5efe7"), rgb("#d8c9b4")))
 
     def test_the_column_spans_the_window_less_the_gutters_24px_on_phones_to_32px(self) -> None:
         # #13125: --gutter is clamp(24px, 7vw, 32px): 24 px at 320, 27.3 px at 390, 32 px from about 457 px up.

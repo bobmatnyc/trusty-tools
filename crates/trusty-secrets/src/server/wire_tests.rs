@@ -54,6 +54,14 @@ mod copy_source_tests;
 #[path = "remote_tests.rs"]
 mod remote_tests;
 
+// #14196: the destination check; it shares this module's helpers.
+#[path = "header_sites_tests.rs"]
+mod header_sites_tests;
+
+// The checkout a project directory belongs to; it shares these helpers.
+#[path = "git_checkout_tests.rs"]
+mod git_checkout_tests;
+
 /// The project vault of the fixture's `Acme/Web` remote.
 const PROJECT_VAULT: &str = "trusty/acme/web";
 /// A value whose text appears nowhere else in the crate.

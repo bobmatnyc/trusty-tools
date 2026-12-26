@@ -93,24 +93,42 @@ class SessionRequests(unittest.TestCase):
         # See #12453: each refusal in owner_token() still forwards, with no owner header.
         path = "/api/assistants/demo/threads/thr_1234567890abcdef/delete"
         self.server.owner_admin = True
+        # #14092: "missing" is never created; "symlink" and "foreign_uid" are set up below.
         cases = (("group_other_bits", b"a" * 40, 0o644), ("directory", None, 0o700),
                  ("31_bytes", b"a" * 31, 0o600), ("4097_bytes", b"a" * 4097, 0o600),
-                 ("outside_33_126", b"a" * 20 + b"\x7f" + b"a" * 20, 0o600))
+                 ("outside_33_126", b"a" * 20 + b"\x7f" + b"a" * 20, 0o600),
+                 ("empty", b"", 0o600), ("missing", None, None), ("fifo", None, 0o600),
+                 ("symlink", None, None), ("foreign_uid", b"a" * 40, 0o600))
+        if os.geteuid() != 0:  # root reads a 0o000 file, so this arm needs a normal user
+            cases += (("permission_error", b"a" * 40, 0o000),)
         with tempfile.TemporaryDirectory() as temp:
+            valid = Path(temp) / "valid"
+            valid.write_bytes(b"a" * 40)
+            valid.chmod(0o600)
             for name, content, mode in cases:
                 with self.subTest(case=name):
                     proof = Path(temp) / name
-                    if content is None:
+                    if name == "symlink":
+                        proof.symlink_to(valid)
+                    elif name == "fifo":
+                        os.mkfifo(proof, mode)
+                    elif content is None and mode is not None:
                         proof.mkdir()
-                    else:
+                    elif content is not None:
                         proof.write_bytes(content)
-                    proof.chmod(mode)
+                    if mode is not None and name != "fifo":
+                        proof.chmod(mode)
                     self.server.mac_owner_file = proof
                     self.upstream.return_value.request.reset_mock()
                     self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]
-                    self.assertEqual(self.request("POST", path, self.headers("POST", path, b"{}"), b"{}"), 200)
+                    # Seam: the real fstat st_uid is compared with a patched effective uid (no root needed).
+                    uid = valid.stat().st_uid + 1 if name == "foreign_uid" else os.geteuid()
+                    with patch("gateway.os.geteuid", return_value=uid):
+                        status = self.request("POST", path, self.headers("POST", path, b"{}"), b"{}")
+                    self.assertEqual(status, 200)
                     sent = self.upstream.return_value.request.call_args.kwargs["headers"]
-                    self.assertNotIn("X-TA-Owner-Token", sent)
+                    # A failure names the case only, never the header value.
+                    self.assertFalse("X-TA-Owner-Token" in sent, f"{name}: an owner header was sent")
 
     def test_unsigned_post_with_valid_owner_file_is_refused(self):
         # See #12453: a valid token file never stands in for a signature.
@@ -170,7 +188,7 @@ class SessionRequests(unittest.TestCase):
                     sent = self.upstream.return_value.request.call_args
                     self.assertEqual(sent.args, (method, path))
                     self.assertEqual(sent.kwargs["body"], payload or None)
-                    self.assertEqual(sent.kwargs["headers"].get("Origin"), headers.get("Origin"))
+                    self.assertEqual(sent.kwargs["headers"].get("Origin"), "http://127.0.0.1:12345")
 
     def test_remote_grant_cannot_read_config_and_owner_writes_require_origin(self):
         path = "/api/console/assistants/settings/profile"
@@ -239,6 +257,7 @@ class SessionRequests(unittest.TestCase):
     def test_thread_actions_require_signed_target_and_payload(self):
         tid = "thr_0123456789abcdef"
         for method, tail, body in [("GET", "projects", b""), ("POST", f"threads/{tid}/project", b'{"project":"notes"}'),
+                                   ("POST", f"threads/{tid}/feedback", b'{"turn_id":"turn_1","feedback":"up"}'),
                                    ("POST", f"threads/{tid}/delete", b"{}")]:
             path = "/api/assistants/assistant/" + tail
             self.upstream.return_value.getresponse.return_value.read1.side_effect = [b"{}", b""]

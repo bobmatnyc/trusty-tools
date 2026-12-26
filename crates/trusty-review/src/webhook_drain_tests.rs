@@ -417,3 +417,71 @@ async fn drain_keeps_a_delivery_whose_index_cannot_be_resolved() {
     assert!(err.to_string().contains("acme/unindexed"), "{err:#}");
     assert_eq!(seen, None);
 }
+
+/// #14133: every outcome a finished review can hand the drain. `posts` is
+/// whether the run was meant to post.
+#[test]
+fn retry_reason_covers_every_outcome() {
+    use crate::models::Verdict::{Approve, ApproveWithReservations as Partial, Unknown};
+    let unread = Some("coverage partial: `src/a.rs`");
+    // (outcome, posts, posted, verdict, error, retried)
+    let table = [
+        ("posted", true, true, Approve, None, false),
+        ("posted, unread file", true, true, Partial, unread, false),
+        ("posted, UNKNOWN", true, true, Unknown, None, false),
+        (
+            "post failed",
+            true,
+            false,
+            Approve,
+            Some("post failed"),
+            true,
+        ),
+        ("dry run", false, false, Approve, None, false),
+        ("dry run, unread file", false, false, Partial, unread, false),
+        (
+            "live, UNKNOWN",
+            true,
+            false,
+            Unknown,
+            Some("LLM error"),
+            true,
+        ),
+        (
+            "dry run, UNKNOWN",
+            false,
+            false,
+            Unknown,
+            Some("LLM error"),
+            true,
+        ),
+        (
+            "dry run, UNKNOWN, no error",
+            false,
+            false,
+            Unknown,
+            None,
+            false,
+        ),
+        ("dry run, limit only", false, false, Partial, None, false),
+        (
+            "duplicate",
+            true,
+            false,
+            Approve,
+            Some("skipped: duplicate"),
+            true,
+        ),
+    ];
+    for (outcome, posts, posted, verdict, error, retried) in table {
+        let mut result = ReviewResult::new("o", "r", 42, "PR #42", "");
+        result.posted = posted;
+        result.verdict = verdict;
+        result.error = error.map(str::to_string);
+        let reason = retry_reason(&result, posts);
+        assert_eq!(reason.is_some(), retried, "{outcome}: {reason:?}");
+        if let (true, Some(error)) = (retried, error) {
+            assert_eq!(reason.as_deref(), Some(error), "{outcome}");
+        }
+    }
+}

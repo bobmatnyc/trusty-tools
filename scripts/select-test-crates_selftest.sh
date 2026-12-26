@@ -177,8 +177,36 @@ assert_eq "deny.toml prints all crates" \
 # #7777 ruling (c): was "scripts/** prints all crates".
 assert_eq "an unreferenced scripts/** path prints nothing" \
   "" "$(run scripts/some-gate.sh)"
-assert_eq "an unknown path prints all crates (fail open)" \
-  "${ALL_EIGHT}" "$(run some/unclassified/path.rs)"
+
+# #14240: a path no rule knows holds the selection. hold_case <label> <paths
+# to be named, space-separated> <selector args>... runs in HOLD_DIR.
+echo "fixture: an unclassified path holds the selection (#14240)"
+HOLD_EXIT=10
+HOLD_DIR="${FIXTURE}"
+HOLD_ERR="${WORK}/hold.stderr"
+HOLD_SCRIPT="${SCRIPT}"
+hold_case() {
+  local label="$1" named="$2" out rc
+  shift 2
+  out="$(cd "${HOLD_DIR}" && bash "${HOLD_SCRIPT}" "$@" 2>"${HOLD_ERR}")"
+  rc=$?
+  assert_eq "${label} -> hold, no crate" "exit ${HOLD_EXIT}, stdout ''" "exit ${rc}, stdout '${out}'"
+  assert_eq "${label}: every path is named, and no other" "${named}" \
+    "$(sed -n 's/^select-test-crates: unclassified path: //p' "${HOLD_ERR}" | sort | paste -s -d ' ' -)"
+  assert_eq "${label}: stderr gives the next step" "1" \
+    "$(grep -c 'HOLD: .*scripts/select-test-crates\.sh.*scripts/select-test-crates_selftest\.sh' "${HOLD_ERR}")"
+}
+hold_case "an unknown path" "some/unclassified/path.rs" --files some/unclassified/path.rs
+hold_case "four unknown paths" "a/b new.txt q/r z/y" --files a/b z/y new.txt q/r
+hold_case "an unknown path after a crate's file" "odd/x" --files crates/leaf/src/lib.rs odd/x
+hold_case "an unknown path before a crate's file" "odd/x" --files odd/x crates/leaf/src/lib.rs
+hold_case "an unknown path beside a docs file" "odd/x" --files docs/a.md odd/x
+hold_case "an unknown path beside a path that selects ALL" "odd/x" --files Cargo.toml odd/x Cargo.lock
+hold_case "an unknown path beside the canary, which fails open here" "odd/x" \
+  --files .github/workflows/ci.yml odd/x
+hold_case "an unknown path with --cargo-args" "odd/x" --cargo-args --files odd/x crates/leaf/src/lib.rs
+hold_case "a directory under crates/ that is no member" "crates/nobody/src/lib.rs" \
+  --files crates/nobody/src/lib.rs
 
 echo "fixture: a broken cargo prints all crates and exits 0"
 cat >"${STUB_DIR}/cargo" <<'EOF'
@@ -190,6 +218,33 @@ broken_out="$(cd "${FIXTURE}" && PATH="${STUB_DIR}:${PATH}" bash "${SCRIPT}" --f
 broken_exit=$?
 assert_eq "broken cargo metadata -> all crates" "${ALL_EIGHT}" "${broken_out}"
 assert_eq "broken cargo metadata -> exit 0" "0" "${broken_exit}"
+assert_eq "broken cargo metadata: no path can be classified -> all crates" "${ALL_EIGHT}" \
+  "$(cd "${FIXTURE}" && PATH="${STUB_DIR}:${PATH}" bash "${SCRIPT}" --files odd/x 2>/dev/null)"
+
+# --classify-only: what a docs-only PR pays. It holds an unclassified path,
+# prints no crate, and never needs the dependency graph.
+echo "fixture: --classify-only checks the paths and selects nothing (#14240)"
+hold_case "--classify-only: a README in a directory that is no member" "crates/nobody/README.md" \
+  --classify-only --files docs/a.md crates/nobody/README.md crates/leaf/README.md
+classify() { # <PATH prefix> <selector args>... — exit code and stdout
+  local out path="$1"
+  shift
+  out="$(cd "${FIXTURE}" && PATH="${path}${PATH}" bash "${SCRIPT}" --classify-only "$@" 2>/dev/null)"
+  echo "exit $?, stdout '${out}'"
+}
+NO_GRAPH="${WORK}/no-graph"
+mkdir -p "${NO_GRAPH}"
+printf '#!/usr/bin/env bash\ncase " $* " in *" --no-deps "*) exec "%s" "$@" ;; esac\ntouch "%s"\nexit 7\n' \
+  "$(command -v cargo)" "${WORK}/graph-read" >"${NO_GRAPH}/cargo"
+chmod +x "${NO_GRAPH}/cargo"
+assert_eq "--classify-only: known paths -> no crate, exit 0" "exit 0, stdout ''" \
+  "$(classify "${NO_GRAPH}:" --files docs/a.md crates/leaf/README.md crates/mid/changelog.d/1.md)"
+assert_eq "--classify-only: the dependency graph is not read" "no" \
+  "$([ -e "${WORK}/graph-read" ] && echo yes || echo no)"
+# No answer is no pass, and there is no crate list to fall back to.
+assert_eq "--classify-only: a broken cargo -> exit 3, no crate" "exit 3, stdout ''" \
+  "$(classify "${STUB_DIR}:" --files docs/a.md)"
+assert_eq "--classify-only: an empty range -> exit 3, no crate" "exit 3, stdout ''" "$(classify "" --range "")"
 
 echo "fixture: --cargo-args mode"
 assert_eq "isolated --cargo-args -> -p isolated" \
@@ -212,6 +267,9 @@ echo "fixture: --staged mode sees an untracked file"
 staged_out="$(cd "${FIXTURE}" && bash "${SCRIPT}" --staged 2>/dev/null)"
 assert_eq "untracked crates/top/src/extra.rs -> top (--staged sees untracked too)" \
   "top" "${staged_out}"
+mkdir -p "${FIXTURE}/odd" && echo x >"${FIXTURE}/odd/untracked"
+hold_case "--staged: an untracked unknown path beside a crate's file" "odd/untracked" --staged
+rm -rf "${FIXTURE}/odd"
 rm -f "${FIXTURE}/crates/top/src/extra.rs"
 
 echo "fixture: empty change set fails open"
@@ -262,6 +320,63 @@ assert_eq "--range with an unresolvable ref fails open -> all crates" \
 assert_eq "--range --cargo-args does not swallow --cargo-args as the range value" \
   "-p base -p consumer1 -p consumer2 -p devonly -p isolated -p leaf -p mid -p top" \
   "$(cd "${FIXTURE}" && bash "${SCRIPT}" --range --cargo-args 2>/dev/null)"
+
+# ---------------------------------------------------------------------------
+# #14240: both sides of a delete and of a rename are classified, and a rule
+# for a path that is gone releases the hold.
+# ---------------------------------------------------------------------------
+echo "fixture: deleted and renamed unclassified paths (#14240)"
+hr() { (cd "${FIXTURE}" && "$@") >/dev/null 2>&1; }
+hr mkdir -p old
+hr bash -c 'echo 1 >old/a; echo 2 >old/b; echo // >crates/leaf/src/extra.rs; git add -A; git commit -qm old'
+HR_BASE="$(cd "${FIXTURE}" && git rev-parse HEAD)"
+hr git rm -q old/a
+hr git commit -qm delete
+hold_case "a deleted unknown path" "old/a" --range "${HR_BASE}..HEAD"
+hr git reset -q --hard "${HR_BASE}"
+hr git mv old/a crates/leaf/src/a
+hr git commit -qm out
+hold_case "a rename out of an unknown directory" "old/a" --range "${HR_BASE}..HEAD"
+hr git reset -q --hard "${HR_BASE}"
+hr git mv crates/leaf/src/extra.rs old/extra.rs
+hr git commit -qm in
+hold_case "a rename into an unknown directory" "old/extra.rs" --range "${HR_BASE}..HEAD"
+hr git reset -q --hard "${HR_BASE}"
+hr git mv old new
+hr git commit -qm both
+hold_case "a renamed unknown directory" "new/a new/b old/a old/b" --range "${HR_BASE}..HEAD"
+# The way out for a path that is gone: rules match names, not files.
+sed 's#^    docs/\* | website/\*)$#    docs/* | website/* | old/* | new/*)#' "${SCRIPT}" >"${WORK}/with-rule.sh"
+assert_eq "a rule for the former directory releases the hold" "exit 0, stdout ''" \
+  "$(out="$(cd "${FIXTURE}" && bash "${WORK}/with-rule.sh" --range "${HR_BASE}..HEAD" 2>/dev/null)"; echo "exit $?, stdout '${out}'")"
+hr git reset -q --hard "${HR_BASE}"
+# A crate removed, its changelog left behind, then the leftover removed too.
+# The leftover directory matches the member glob `crates/*`, so cargo cannot
+# read the workspace at all; the path must be named all the same.
+hr bash -c 'echo log >crates/isolated/CHANGELOG.md; git add -A; git commit -qm log'
+hr git rm -q crates/isolated/Cargo.toml crates/isolated/src/lib.rs
+hr git commit -qm "remove the crate"
+LEFT_BASE="$(cd "${FIXTURE}" && git rev-parse HEAD)"
+hr bash -c 'echo more >>crates/isolated/CHANGELOG.md; git commit -qam edit'
+hold_case "a leftover changelog of a removed crate" "crates/isolated/CHANGELOG.md" \
+  --classify-only --range "${LEFT_BASE}..HEAD"
+hold_case "a leftover changelog, full selection" "crates/isolated/CHANGELOG.md" --range "${LEFT_BASE}..HEAD"
+hold_case "a leftover changelog, tracked paths" "crates/isolated/CHANGELOG.md" --check-tracked
+assert_eq "a leftover elsewhere does not hold other paths: cargo is broken -> no answer" "exit 3, stdout ''" \
+  "$(classify "" --files crates/leaf/README.md)"
+hr bash -c 'echo "exclude = [\"crates/isolated\"]" >>Cargo.toml'
+hold_case "a leftover changelog, its directory excluded" "crates/isolated/CHANGELOG.md" \
+  --classify-only --range "${LEFT_BASE}..HEAD"
+sed 's#^    docs/\* | website/\*)$#    docs/* | website/* | crates/isolated/*)#' "${SCRIPT}" >"${WORK}/with-rule.sh"
+left_rule() { out="$(cd "${FIXTURE}" && bash "${WORK}/with-rule.sh" --classify-only --range "${LEFT_BASE}..HEAD" 2>/dev/null)"; echo "exit $?, stdout '${out}'"; }
+assert_eq "excluded, a rule for the removed crate releases its leftover" "exit 0, stdout ''" "$(left_rule)"
+hr git checkout -q -- Cargo.toml
+hr git rm -q crates/isolated/CHANGELOG.md
+hr git commit -qm "remove the leftover"
+hold_case "a deleted leftover of a removed crate" "crates/isolated/CHANGELOG.md" \
+  --classify-only --range "${LEFT_BASE}..HEAD"
+assert_eq "deleted, a rule for the removed crate releases its leftover" "exit 0, stdout ''" "$(left_rule)"
+hr git reset -q --hard "${RANGE_SHA}"
 
 # ---------------------------------------------------------------------------
 # nested workspace member reached through an early fail-open (#7777 review
@@ -739,8 +854,10 @@ version = "0.1.0"
 edition = "2021"' crates/fresh/src/lib.rs 'pub fn x() {}')"
 sa git rm -rq crates/gone
 sa git commit -qm "delete crate"
-assert_eq "anchor R6: a crate manifest deleted -> all crates (fails open)" \
-  "${SR_ALL}" "$(cd "${SR_ADD}" && bash "${SCRIPT}" --range "${SA_BASE}..HEAD" 2>/dev/null)"
+# #14240: the files of a removed crate belong to no member, so they hold.
+HOLD_DIR="${SR_ADD}"
+hold_case "anchor R6: a crate manifest deleted" "$(cd "${SR_ADD}" && git diff --name-only "${SA_BASE}..HEAD" | sort | paste -s -d ' ' -)" \
+  --range "${SA_BASE}..HEAD"
 sa git reset -q --hard "${SA_BASE}"
 
 # The literal scan needs git; outside a repo it must fail open, never answer
@@ -755,6 +872,214 @@ trusty-common
 trusty-console
 trusty-mpm
 trusty-search" "$(cd "${SR_NOGIT}" && bash "${SCRIPT}" --files scripts/check_changelog_fragment.sh 2>/dev/null)"
+
+# ---------------------------------------------------------------------------
+# #14170: Cargo.lock (rule 2a) and assistants-app-native/ (rule 5a).
+#   m1 <── m2 (dependency)   lone   — the members
+#   ext, and a registry package that is also called m1 — not members
+# Each case edits a committed lock file and reads the two commits.
+# ---------------------------------------------------------------------------
+echo "fixture: Cargo.lock member versions and the native app paths (#14170)"
+LK="${WORK}/lock"
+for c in m1 m2 lone; do
+  mkdir -p "${LK}/crates/${c}/src"
+  : >"${LK}/crates/${c}/src/lib.rs"
+  printf '[package]\nname = "%s"\nversion = "0.1.0"\nedition = "2021"\n' "$c" >"${LK}/crates/${c}/Cargo.toml"
+done
+printf '\n[dependencies]\nm1 = { path = "../m1" }\n' >>"${LK}/crates/m2/Cargo.toml"
+printf '[workspace]\nresolver = "2"\nmembers = ["crates/*"]\n' >"${LK}/Cargo.toml"
+mkdir -p "${LK}/assistants-app-native/iPhone"
+echo base >"${LK}/assistants-app-native/project.yml"
+cat >"${LK}/Cargo.lock" <<'EOF'
+# This file is automatically @generated by Cargo.
+version = 4
+
+[[package]]
+name = "ext"
+version = "1.0.0"
+source = "registry+https://example.invalid/index"
+checksum = "aa"
+
+[[package]]
+name = "lone"
+version = "0.1.0"
+dependencies = [
+ "ext",
+ "m1 0.0.9",
+]
+
+[[package]]
+name = "m1"
+version = "0.0.9"
+source = "registry+https://example.invalid/index"
+checksum = "bb"
+
+[[package]]
+name = "m1"
+version = "0.1.0"
+
+[[package]]
+name = "m2"
+version = "0.1.0"
+dependencies = [
+ "ext",
+ "m1 0.1.0",
+]
+EOF
+lk() { (cd "${LK}" && "$@") >/dev/null 2>&1; }
+lk git init -q .
+lk git config user.email selftest
+lk git config user.name selftest
+lk git add -A
+lk git commit -qm base
+LK_BASE="$(cd "${LK}" && git rev-parse HEAD)"
+LK_ALL="lone
+m1
+m2"
+LK_ERR="${WORK}/lock.stderr"
+# A member bump as cargo writes it: the package entry and the dependency text.
+LK_BUMP='perl -0pi -e '\''s/(name = "m1"\nversion = ")0\.1\.0/${1}0.2.0/; s/"m1 0\.1\.0"/"m1 0.2.0"/'\'' Cargo.lock'
+# lk_commit <shell command> — run it on the base in the fixture and commit.
+lk_commit() {
+  lk git reset -q --hard "${LK_BASE}"
+  lk bash -c "$1"
+  lk git add -A
+  lk git commit -qm change
+}
+# lk_sel <selector args> — the selection; stderr goes to LK_ERR.
+lk_sel() { (cd "${LK}" && bash "${SCRIPT}" "$@" 2>"${LK_ERR}"); }
+# lk_case <label> <expected> <text wanted on stderr> <shell command>
+lk_case() {
+  lk_commit "$4"
+  [ "$(cd "${LK}" && git rev-parse HEAD)" != "${LK_BASE}" ] || fail "$1: the fixture edit changed nothing"
+  assert_eq "$1" "$2" "$(lk_sel --range "${LK_BASE}..HEAD")"
+  lk_said "$1" "$3"
+}
+# lk_said <label> <text> — the last selection's stderr holds the text.
+lk_said() {
+  CASES=$((CASES + 1))
+  grep -qF -- "$2" "${LK_ERR}" || fail "$1: stderr lacks '$2': $(cat "${LK_ERR}")"
+}
+# lk_edit <perl substitution> — an edit of the whole lock text.
+lk_edit() { printf "perl -0pi -e '%s' Cargo.lock" "$1"; }
+
+lk_case "lock: a member version and its dependency text -> member + dependents" \
+  "m1
+m2" "member versions only: m1 0.1.0 -> 0.2.0" "${LK_BUMP}"
+lk_case "lock: a member nothing depends on -> that member" \
+  "lone" "member versions only: lone 0.1.0 -> 0.1.1" "$(lk_edit 's/(name = "lone"\nversion = ")0.1.0/${1}0.1.1/')"
+lk_case "lock: an external version changed -> all" \
+  "${LK_ALL}" "package ext" "$(lk_edit 's/1\.0\.0/1.0.1/')"
+lk_case "lock: an external source changed -> all" \
+  "${LK_ALL}" "package ext" "$(lk_edit 's/example.invalid/other.invalid/')"
+lk_case "lock: an external checksum changed -> all" \
+  "${LK_ALL}" "package ext" "$(lk_edit 's/"aa"/"ab"/')"
+lk_case "lock: an external package added -> all" \
+  "${LK_ALL}" "package new" "$(lk_edit 's/\z/\n[[package]]\nname = "new"\nversion = "1.0.0"\nsource = "registry+x"\n/')"
+lk_case "lock: an external package removed -> all" \
+  "${LK_ALL}" "package ext" "$(lk_edit 's/\[\[package\]\]\nname = "ext".*?\n\n//s')"
+lk_case "lock: a dependency dropped beside a member bump -> all" \
+  "${LK_ALL}" "package m2" "${LK_BUMP}; $(lk_edit 's/(name = "m2".*)\n "ext",/$1/s')"
+lk_case "lock: a dependency moved from the member to its registry namesake -> all" \
+  "${LK_ALL}" "package m2" "${LK_BUMP}; $(lk_edit 's/"m1 0\.2\.0"/"m1 0.0.9"/')"
+lk_case "lock: the lock format version changed -> all" \
+  "${LK_ALL}" "outside the package list" "${LK_BUMP}; $(lk_edit 's/version = 4/version = 3/')"
+lk_case "lock: a sourced package with a member's name changed version -> all" \
+  "${LK_ALL}" "package m1" "$(lk_edit 's/version = "0\.0\.9/version = "0.0.10/')"
+lk_case "lock: a member gained a source -> all" \
+  "${LK_ALL}" "workspace members" "$(lk_edit 's/(name = "m1"\nversion = "0\.1\.0")/$1\nsource = "registry+x"/')"
+lk_case "lock: a member removed -> all" \
+  "${LK_ALL}" "workspace members" "$(lk_edit 's/\[\[package\]\]\nname = "lone".*?\n\n//s')"
+lk_case "lock: a package without a source that is no member, added -> all" \
+  "${LK_ALL}" "package vendored" "$(lk_edit 's/\z/\n[[package]]\nname = "vendored"\nversion = "1.0.0"\n/')"
+lk_case "lock: a member listed twice -> all" \
+  "${LK_ALL}" "m1 twice" "$(lk_edit 's/\z/\n[[package]]\nname = "m1"\nversion = "0.3.0"\n/')"
+lk_case "lock: only a comment changed -> all" \
+  "${LK_ALL}" "no member version differs" "$(lk_edit 's/\A/# note\n/')"
+lk_case "lock: unparsable at the head -> all" \
+  "${LK_ALL}" "TOMLDecodeError" "$(lk_edit 's/\z/[[package\n/')"
+lk_case "lock: deleted at the head -> all" \
+  "${LK_ALL}" "cannot read Cargo.lock" "rm Cargo.lock"
+# The same two doubts at the base: compare the commit above with the bump.
+lk_commit "$(lk_edit 's/\z/[[package\n/')"
+LK_BAD="$(cd "${LK}" && git rev-parse HEAD)"
+lk_commit "rm Cargo.lock"
+LK_GONE="$(cd "${LK}" && git rev-parse HEAD)"
+lk_commit "${LK_BUMP}"
+assert_eq "lock: unparsable at the base -> all" "${LK_ALL}" "$(lk_sel --range "${LK_BAD}..HEAD")"
+lk_said "lock: unparsable at the base" "TOMLDecodeError"
+assert_eq "lock: absent at the base -> all" "${LK_ALL}" "$(lk_sel --range "${LK_GONE}..HEAD")"
+lk_said "lock: absent at the base" "cannot read Cargo.lock"
+# A lock that never matched the workspace gives no basis for a comparison.
+for doubt in "not the workspace members|$(lk_edit 's/\[\[package\]\]\nname = "lone".*?\n\n//s')" \
+  "m2 twice|$(lk_edit 's/\z/\n[[package]]\nname = "m2"\nversion = "0.3.0"\n/')"; do
+  lk_commit "${doubt#*|}"
+  LK_ODD="$(cd "${LK}" && git rev-parse HEAD)"
+  lk bash -c "${LK_BUMP}"
+  lk git add -A
+  lk git commit -qm bump
+  assert_eq "lock: ${doubt%%|*}, on both sides -> all" "${LK_ALL}" "$(lk_sel --range "${LK_ODD}..HEAD")"
+  lk_said "lock: ${doubt%%|*}, on both sides" "${doubt%%|*}"
+done
+lk_commit "${LK_BUMP}"
+# Every way to name the two sides.
+lk git reset -q --hard HEAD
+assert_eq "lock: --range a...b reads the merge base" "m1
+m2" "$(lk_sel --range "${LK_BASE}...HEAD")"
+assert_eq "lock: --range <sha>^! reads the parent" "m1
+m2" "$(lk_sel --range "HEAD^!")"
+lk git reset -q --hard HEAD
+assert_eq "lock: --range with one commit has no second side -> all" "${LK_ALL}" "$(lk_sel --range "${LK_BASE}")"
+lk git reset -q --hard HEAD
+assert_eq "lock: --files has no two commits -> all" "${LK_ALL}" "$(lk_sel --files Cargo.lock)"
+assert_eq "lock: --lock-range names them for --files" "m1
+m2" "$(lk_sel --lock-range "${LK_BASE}..HEAD" --files -- Cargo.lock)"
+assert_eq "lock: --lock-range that resolves to nothing -> all" \
+  "${LK_ALL}" "$(lk_sel --lock-range "no-such..HEAD" --files -- Cargo.lock)"
+lk git reset -q --hard "${LK_BASE}"
+lk bash -c "${LK_BUMP}; git add Cargo.lock"
+assert_eq "lock: --staged reads HEAD and the index" "m1
+m2" "$(lk_sel --staged)"
+# A python3 that cannot run the comparison (none, or older than 3.11).
+mkdir -p "${WORK}/stub-python"
+printf '#!/usr/bin/env bash\nexit 1\n' >"${WORK}/stub-python/python3"
+chmod +x "${WORK}/stub-python/python3"
+lk_commit "${LK_BUMP}"
+assert_eq "lock: python3 cannot compare -> all" "${LK_ALL}" \
+  "$(PATH="${WORK}/stub-python:${PATH}" lk_sel --range "${LK_BASE}..HEAD")"
+lk_said "lock: python3 cannot compare" "python3 could not compare"
+
+LK_APP="echo x >assistants-app-native/project.yml; echo x >assistants-app-native/iPhone/a.swift"
+lk_case "native app: its files -> nothing, each named" \
+  "" "assistants-app-native/project.yml selects no crate" "${LK_APP}"
+lk_said "native app: the second file is named too" "assistants-app-native/iPhone/a.swift selects no crate"
+HOLD_DIR="${LK}"
+for look in assistants-app-native-x/a.swift assistants-app-nativ/a.swift \
+  other/assistants-app-native/a.swift Assistants-app-native/a.swift assistants-app-native.yml; do
+  hold_case "native app: look-alike ${look}" "${look}" --files "${look}"
+done
+assert_eq "native app: assistants-app/ has its own rule (#14240) -> nothing" "" "$(lk_sel --files assistants-app/a.swift)"
+# A path that is not in git's own form can hide the file it names.
+for odd in assistants-app-native/../crates/m1/src/lib.rs docs/../crates/m1/src/lib.rs \
+  crates/lone/../m1/src/lib.rs ../x docs/.. .. \
+  scripts/./go.sh docs/. ./docs/a.md scripts//go.sh scripts/ /docs/a.md; do
+  hold_case "odd path ${odd}" "${odd}" --files "${odd}"
+done
+assert_eq "dots inside a name are no parent segment -> nothing" "" \
+  "$(lk_sel --files docs/a..b/x docs/.../x docs/..a docs/a.. docs/.a .github/x assistants-app-native/a..b/x)"
+assert_eq "dots inside a name under a crate -> that crate" "lone" "$(lk_sel --files crates/lone/a..b/.../x)"
+lk_commit "${LK_APP}; mkdir strange; echo x >strange/file.xyz"
+hold_case "native app beside an unknown path" "strange/file.xyz" --range "${LK_BASE}..HEAD"
+lk_commit "${LK_BUMP}; mkdir strange; echo x >strange/file.xyz"
+hold_case "a member bump beside an unknown path" "strange/file.xyz" --range "${LK_BASE}..HEAD"
+lk_case "native app beside a member bump -> the member + dependents" \
+  "m1
+m2" "assistants-app-native/project.yml selects no crate" "${LK_APP}; ${LK_BUMP}"
+lk_said "native app beside a member bump: the lock rule is named" "member versions only: m1"
+lk_case "native app beside an external change in the lock -> all" \
+  "${LK_ALL}" "package ext" "${LK_APP}; $(lk_edit 's/1\.0\.0/1.0.1/')"
+lk_case "a member bump beside Cargo.toml -> all" \
+  "${LK_ALL}" "Cargo.toml: every cargo command reads it" "${LK_BUMP}; echo '# x' >>Cargo.toml"
 
 # ---------------------------------------------------------------------------
 # #7777 review round 3: a fail-open that can name no crate used to exit 0 with
@@ -864,6 +1189,99 @@ live_has "live: trusty-memory transport/uds.rs -> trusty-mcp" \
   trusty-mcp crates/trusty-memory/src/transport/uds.rs
 live_has "live: trusty-events src/** (directory read) -> trusty-console" \
   trusty-console crates/trusty-events/src/lib.rs
+# #14170: trusty-installer's `architect_binaries_match_src_bin_and_release_yml`
+# lists trusty-architect's autodiscovered binaries through `cargo metadata`, so
+# any change to a file under src/bin selects trusty-installer. Real ranges in a
+# two-crate fixture, so a deleted file and a rename's old side are covered.
+AB="${WORK}/archbins"
+for c in trusty-architect trusty-installer bystander; do
+  mkdir -p "${AB}/crates/${c}/src"
+  : >"${AB}/crates/${c}/src/lib.rs"
+  printf '[package]\nname = "%s"\nversion = "0.1.0"\nedition = "2021"\n' "$c" >"${AB}/crates/${c}/Cargo.toml"
+done
+mkdir -p "${AB}/crates/trusty-architect/src/bin"
+echo 'fn main() {}' >"${AB}/crates/trusty-architect/src/bin/old.rs"
+printf '[workspace]\nresolver = "2"\nmembers = ["crates/*"]\n' >"${AB}/Cargo.toml"
+printf 'Cargo.lock\ntarget/\n' >"${AB}/.gitignore"
+ab() { (cd "${AB}" && "$@") >/dev/null 2>&1; }
+ab git init -q .
+ab git config user.email selftest
+ab git config user.name selftest
+ab git add .
+ab git commit -qm base
+AB_BASE="$(cd "${AB}" && git rev-parse HEAD)"
+# ab_range <shell command> — run it in the fixture, commit, print the selection
+# for base..head, and rewind.
+ab_range() {
+  ab bash -c "$1"
+  ab git add -A
+  ab git commit -qm change
+  (cd "${AB}" && bash "${SCRIPT}" --range "${AB_BASE}..HEAD" 2>/dev/null)
+  ab git reset -q --hard "${AB_BASE}"
+}
+AB_WANT="trusty-architect
+trusty-installer"
+AB_BIN="crates/trusty-architect/src/bin"
+assert_eq "architect src/bin: a file added -> + trusty-installer" \
+  "${AB_WANT}" "$(ab_range "echo 'fn main() {}' >${AB_BIN}/new.rs")"
+assert_eq "architect src/bin: a file added in a subdirectory" \
+  "${AB_WANT}" "$(ab_range "mkdir ${AB_BIN}/sub && echo 'fn main() {}' >${AB_BIN}/sub/main.rs")"
+assert_eq "architect src/bin: a file edited" \
+  "${AB_WANT}" "$(ab_range "echo '// edit' >>${AB_BIN}/old.rs")"
+assert_eq "architect src/bin: a file deleted" \
+  "${AB_WANT}" "$(ab_range "git rm -q ${AB_BIN}/old.rs")"
+assert_eq "architect src/bin: a file renamed" \
+  "${AB_WANT}" "$(ab_range "git mv ${AB_BIN}/old.rs ${AB_BIN}/renamed.rs")"
+assert_eq "architect src/bin: a file moved out, only the old side is under it" \
+  "${AB_WANT}" "$(ab_range "git mv ${AB_BIN}/old.rs crates/trusty-architect/src/old.rs")"
+assert_eq "architect src outside bin/ -> no trusty-installer" \
+  "trusty-architect" "$(ab_range "echo '// edit' >crates/trusty-architect/src/bin_util.rs")"
+# #14170: the documents that crate tests read at run time. The class of
+# every other docs/** and root *.md path stays "nothing" (cases above).
+assert_eq "live: docs/reference/guard-policies.md -> trusty-mpm" \
+  "trusty-mpm" "$(live_run docs/reference/guard-policies.md)"
+assert_eq "live: root CLAUDE.md -> trusty-mpm" \
+  "trusty-mpm" "$(live_run CLAUDE.md)"
+assert_eq "live: SPEC-PMINSTR-01 -> trusty-mpm" \
+  "trusty-mpm" "$(live_run docs/specs/SPEC-PMINSTR-01-p1-p2-instruction-restructure.md)"
+assert_eq "live: DOC-82 -> trusty-architect" \
+  "trusty-architect" "$(live_run docs/specs/DOC-82-portfolio-intent-ledger-dashboard.md)"
+assert_eq "live: DOC-74 -> trusty-secrets" \
+  "trusty-secrets" "$(live_run docs/specs/DOC-74-secrets-integration.md)"
+assert_eq "live: a sibling doc and docs/CLAUDE.md -> nothing" \
+  "" "$(live_run docs/reference/guard-policies-x.md docs/CLAUDE.md)"
+# #14170: a Python test of trusty-assistants imports NativeSession; no crate
+# reads another native app file.
+assert_eq "live: assistants-app-native/NativeSession -> trusty-assistants" \
+  "trusty-assistants" "$(live_run assistants-app-native/NativeSession/gateway.py)"
+assert_eq "live: the other native app files -> nothing" \
+  "" "$(live_run assistants-app-native/project.yml assistants-app-native/Sources/TrustyDesktop/ChatAPI.swift)"
+# Drift guard: a crate whose code names the directory must be a declared reader.
+assert_eq "drift guard: crates that name assistants-app-native are its declared readers" \
+  "$(cd "${REPO_ROOT}" && git grep -l assistants-app-native -- 'crates/*' ':!*.md' | cut -d/ -f2 | sort -u)" \
+  "$(awk '/^SOURCE_READERS="/ { on = 1; next } on && /^"/ { exit } on && $2 ~ /^assistants-app-native/ { print $1 }' "${SCRIPT}" | sort -u)"
+# #14170: the real change that selected all crates for these two reasons. The
+# set is computed from that commit's own tree, in a clone.
+R5_BASE="511812f9f5"
+R5_HEAD="10f6b9c60ef2"
+if (cd "${REPO_ROOT}" && git cat-file -e "${R5_BASE}^{commit}" && git cat-file -e "${R5_HEAD}^{commit}") 2>/dev/null; then
+  r5_out=""
+  if git clone -q -s -n "${REPO_ROOT}" "${WORK}/round5" 2>/dev/null &&
+    (cd "${WORK}/round5" && git checkout -q "${R5_HEAD}") 2>/dev/null; then
+    r5_out="$(cd "${WORK}/round5" && bash "${SCRIPT}" --range "${R5_BASE}..${R5_HEAD}" 2>/dev/null)"
+  fi
+  assert_eq "real commit: ${R5_HEAD} over ${R5_BASE} -> nine crates" "trusty-analyze
+trusty-architect
+trusty-assistants
+trusty-code
+trusty-code-gui
+trusty-console
+trusty-crate-contracts
+trusty-mpm
+trusty-review" "${r5_out}"
+else
+  echo "  SKIP: NOT TESTED, the clone lacks ${R5_BASE} or ${R5_HEAD} (real commit case)"
+fi
 # Drift guard: the derived lines are exactly what the planner's own
 # source-readers-scan comment prints today. A new source-reading test fails
 # here until its line is added; a stale line fails until it is removed.
@@ -882,6 +1300,61 @@ sed 's#^trusty-mcp crates/trusty-memory/src/transport/uds.rs$#no-such-crate crat
 assert_eq "live: SOURCE_READERS non-member crate -> all crates" \
   "$(live_run Cargo.lock)" \
   "$(cd "${REPO_ROOT}" && bash "${WORK}/select-test-crates-nonmember.sh" --files crates/trusty-memory/src/transport/uds.rs 2>/dev/null)"
+
+# #14240: no tracked path is unclassified. The guard asks the real classifier
+# about every tracked file, so a new top-level path fails here, with its name,
+# until scripts/select-test-crates.sh has a rule for it.
+echo "live: every tracked path has a rule (#14240)"
+tracked_err="${WORK}/tracked.stderr"
+(cd "${REPO_ROOT}" && bash "${SCRIPT}" --check-tracked >/dev/null 2>"${tracked_err}")
+tracked_rc=$?
+n_tracked="$(cd "${REPO_ROOT}" && git ls-files | wc -l | tr -d ' ')"
+if [ "${tracked_rc}" -eq 0 ] && [ "${n_tracked}" -gt 1000 ] &&
+  grep -qx "select-test-crates: note: all ${n_tracked} tracked paths have a rule" "${tracked_err}"; then
+  assert_eq "guard: every tracked path has a rule" "0" "${tracked_rc}"
+else
+  fail "guard: exit ${tracked_rc}; add a rule to scripts/select-test-crates.sh and a case here for: $(tail -n 5 "${tracked_err}")"
+fi
+# The guard can fail: without the LICENSE rule it names LICENSE.
+sed 's/^    LICENSE | LICENSE-\*/    NO-SUCH-FILE/' "${SCRIPT}" >"${WORK}/no-license-rule.sh"
+HOLD_DIR="${REPO_ROOT}"
+HOLD_SCRIPT="${WORK}/no-license-rule.sh"
+hold_case "guard: a tracked path without a rule" "LICENSE" --check-tracked
+HOLD_SCRIPT="${SCRIPT}"
+# The rules added for the paths that had none. What reads each path is in the
+# selector, at the rule or at its SOURCE_READERS line.
+live_all="$(live_run Cargo.toml)"
+for p in .config/nextest.toml mise.toml .gitignore .trusty-tools/trusty-memory.yaml; do
+  assert_eq "live: ${p} -> all crates" "${live_all}" "$(live_run "${p}")"
+done
+assert_eq "live: paths no crate reads -> nothing" "" "$(live_run LICENSE install.sh cliff.toml \
+  .pre-commit-config.yaml .secrets.baseline .dev-dep-edge-allowlist.tsv .doc-number-allowlist.tsv \
+  .generation-artifact-allowlist.tsv .line-cap-allowlist.tsv .test-pointer-allowlist.tsv \
+  .claude-mpm/INSTRUCTIONS.md assistants-app/server.py deploy/systemd/trusty-search.service \
+  docker/sled/launch.sh python/trusty-browser/pyproject.toml testdata/drift/mem-search/baseline.json \
+  tests/test-install-path.sh vmtest-harness/vmtest workers/okf-extract/src/main.rs)"
+assert_eq "live: Makefile names a launchd label -> trusty-common" "trusty-common" "$(live_run Makefile)"
+while read -r p want; do
+  assert_eq "live: ${p} -> its readers" "${want}" "$(live_run "${p}" | paste -s -d ' ' -)"
+done <<'EOF'
+.claude/skills/cargo-commands/SKILL.md trusty-code
+.sld-lint-allowlist.tsv trusty-sld-lint
+.trusty-mpm.toml trusty-mpm
+issue-state.yaml trusty-mpm
+python/trusty-architect/skills/x.md trusty-mpm
+python/trusty-architect/scripts/datg.py trusty-architect trusty-mpm
+testdata/claude_md_excludes_parity.json trusty-code trusty-mpm
+workers/summarizer-convert/rust-toolchain.toml trusty-installer
+EOF
+# Read at run time by a library, or compiled in: the dependents count too.
+for c in trusty-agents-common trusty-architect trusty-assistants trusty-code trusty-common trusty-mpm trusty-review; do
+  live_has "live: content/skills/tm.md -> ${c}" "${c}" content/skills/tm.md
+done
+# trusty-mpm reaches it only through an optional edge, which its feature pass
+# turns on and the default dependency graph does not show.
+for c in trusty-memory trusty-assistants trusty-crate-contracts trusty-mpm; do
+  live_has "live: vendor/hnsw_rs -> ${c}" "${c}" vendor/hnsw_rs/src/lib.rs
+done
 
 # #12648: build files the launchd label scan reads select trusty-common.
 echo "live: this repo's own launchd label scan scope (#12648)"

@@ -1,13 +1,14 @@
 ---
-title: "The Architect: One Session That Manages the Rest"
+title: "The Architect Is Released With trusty-mpm 2.0.0"
 slug: the-architect
-summary: "The Architect is an AI session that represents you across your project sessions, carries your decisions into them, and checks the results."
+summary: "The Architect ships with trusty-mpm 2.0.0. It is an AI session that represents you across your project sessions, carries your decisions into them, and checks the results."
 kind: feature
 status: ready
-hero: S3-goals-directed.png
-hero_alt: "The Architect dashboard's directed goals in rank order, each with a progress bar"
-author: Bob
+date: 2026-12-23
+author: bobmatnyc
 ---
+
+The Architect is released with [trusty-mpm 2.0.0](https://github.com/bobmatnyc/trusty-tools/releases/tag/trusty-mpm-v2.0.0). Run the installer, then `tm architect`, and it starts.
 
 I asked the Architect that coordinates my projects to review how well memory was working. It sent out a read-only investigation. The review found old session summaries outranking recent decisions, and test messages sitting in live project memory. The Architect checked those findings against the stored records and separated the new problems from work already on the roadmap. Then it brought me a recommendation.
 
@@ -67,10 +68,21 @@ These are the jobs the Architect does in the current release.
 
 ## How to Start
 
-Start with one project and one goal.
+Start with one project and one goal. The Architect ships in the [trusty-mpm 2.0.0 release](https://github.com/bobmatnyc/trusty-tools/releases/tag/trusty-mpm-v2.0.0).
 
-1. Install trusty-mpm. The current release is 1.15.0. The installer does not start a session: `curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh`. If you prefer cargo, run `cargo install trusty-mpm --locked`. You need Claude Code, git and tmux.
-2. Run `tm fleet init`. Setup creates a folder called architect under your trusty-mpm-projects directory, or in the folder you name with `--dir`. It is a local-only project with no remote, and setup starts the session. Setup is safe to repeat. Add `--no-launch` to set up without starting, and check with `tm fleet status`. From then on, `tm architect` starts the Architect or reattaches to it.
+1. Before you run the installer, install Claude Code, git, curl, tmux and python3 3.9 or newer. On Ubuntu, run `sudo apt-get update && sudo apt-get install -y curl ca-certificates git python3 tmux` (as root, leave out `sudo`), and install Claude Code separately.
+
+   Run the installer. It installs trusty-mpm (`tm`), the services it needs and the Architect's files. It does not start a session.
+
+   ```bash
+   curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
+   ```
+
+   Then open a new terminal, or run `export PATH="$HOME/.cargo/bin:$PATH"`.
+
+   On Linux, the installer does not start the memory and search services. Start them with `trusty-memory start` and `trusty-search start`. On Linux, `trusty-search start` may print Terminated and exit with status 143; the service still starts, and `trusty-search health` confirms it.
+
+2. Run `tm architect`. The installer prints this as its next step. It starts the Architect and attaches to it, and later runs reattach to it. The Architect's project is a folder called architect under your trusty-mpm-projects directory. It is a local-only project with no remote. Check its state with `tm fleet status`.
 3. Tell the Architect your goals in conversation, in rank order. For example: quick builds, effective tests, managed worktrees. It keeps them in a goals file, ranks them, and maps each coding session to one.
 4. Add the projects it should watch with `tm fleet project add <project>`, which adds a registered project to the Architect's watch list. The same command group has `remove` and `list`.
 5. Let it run for a day, then open the dashboard in your browser at the local address the Architect reports. Its queue of decisions and questions for you is there, and the Architect also keeps a plain-text log of what it did. Look for questions it answered from your earlier decisions and for the ones it brought to you. Correct any answer that is wrong.
@@ -79,13 +91,10 @@ Check its recommendations against what you would have decided before you add mor
 
 ## What Is Coming
 
-The Architect itself is in the current release. These parts are not yet something you can install, and I am marking them as coming:
-
-- The Architect release is coming in 2.0.0. Still being finished for it: installing the Architect by default, moving its helper scripts to Rust, and dashboard views.
-- The Architect already has a dashboard page in the current release, which you open in your browser at the local address the Architect reports. A dashboard view follows in 2.4.0.
+The Architect has a dashboard page in 2.0.0, which you open in your browser at the local address the Architect reports. A dashboard view follows in 2.4.0.
 
 ## Where to Go Next
 
-- Read the [2.0.0 milestone](https://github.com/bobmatnyc/trusty-tools/milestone/97) to see where the Architect sits among the planned releases.
+- Read the [trusty-mpm 2.0.0 release](https://github.com/bobmatnyc/trusty-tools/releases/tag/trusty-mpm-v2.0.0) for what else changed in it.
 - Read [install and run tm](https://github.com/bobmatnyc/trusty-tools/blob/main/docs/getting-started/install-and-run-tm.md) for setup, and the [trusty-mpm page](https://trustytools.dev/tools/trusty-mpm) for how project managers and specialist agents fit together.
 - Browse the source and issue tracker at [trusty-tools on GitHub](https://github.com/bobmatnyc/trusty-tools).
