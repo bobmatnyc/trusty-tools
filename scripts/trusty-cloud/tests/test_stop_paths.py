@@ -362,7 +362,7 @@ class NotGoneTest(RealAgentCase):
     def ending(self, verb, run_id):
         return [*verb, *([] if "--all" in verb else [run_id])]
 
-    def start_with(self, order):
+    def start_with(self, order, *extra):
         """`tc-run start` in this process; `order(launch, rd)` runs where it would start the agent."""
         real = subprocess.Popen
 
@@ -372,7 +372,7 @@ class NotGoneTest(RealAgentCase):
             return order(lambda: real(argv, **kw), RunDir(Path(argv[-1])))
 
         with mock.patch.object(cli.subprocess, "Popen", popen):
-            return self.verb(*self.start_args("--wait-s", "60"))
+            return self.verb(*self.start_args("--wait-s", "60", *extra))
 
     def test_a_run_ended_before_its_agent_has_the_lock_never_starts(self):
         for verb in self.ENDING:

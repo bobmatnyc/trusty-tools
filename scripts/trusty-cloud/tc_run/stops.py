@@ -48,7 +48,7 @@ SIGNER_STOP_REFUSALS = {"budget_exhausted", "deadline_passed"}
 
 def end_run(agent: "Agent", by: str, reason: str, on_cut: Callable[[], None] | None = None) -> dict[str, Any]:
     """Stop the run now; idempotent. `by`: operator|tunnel|forwarder|signer|deadline|node|boot|no-reply|mode-check|
-    events|signal.
+    events|signal|completion.
 
     `on_cut` runs right after the model link is cut (`Agent.end_failed` records its task there).
     """
@@ -71,7 +71,7 @@ def _end_run(agent: "Agent", by: str, reason: str, on_cut: Callable[[], None] | 
     cancelled = agent.attempt("cancel the session", lambda: cancel_session(agent))
     agent.attempt("end the local serve process", agent.node.end_serve)
     patch_saved = agent.attempt("save the patch", lambda: save_patch(agent), False)
-    cleanup, detail = remove_all(agent)
+    cleanup, detail, left = remove_all(agent)
     record = {"by": by, "reason": reason, "at": now_iso(), "cancel": cancelled, "patch_saved": patch_saved,
               "errors": agent.stop_errors}
     if not agent.booted:
@@ -84,34 +84,37 @@ def _end_run(agent: "Agent", by: str, reason: str, on_cut: Callable[[], None] | 
             elif by == "operator" and task["status"] == "failed":
                 task["status"] = task_status            # its call failed because this stop cut the link
                 task.pop("ended_as", None)
-        if by == "operator":
+        if by in ("operator", "completion"):
             agent.state["node_status"] = "decommissioning"
         else:
             agent.state["node_status"] = "failed"
             agent.state["node_error"] = f"stopped by {by}: {reason}"
         agent.state["times"]["ended"] = agent.state["times"].get("ended") or record["at"]
         agent.state["stop"] = record
-        settle(agent, cleanup, detail)
+        settle(agent, cleanup, detail, left)
         agent.attempt("save run.json", agent.save)
     return record
 
 
-def remove_all(agent: "Agent") -> tuple[str, str | None]:
-    """Remove the containers and the node folder, and prove it with a listing: (result, detail)."""
-    cleanup, _, detail = agent.attempt("remove the containers", lambda: prove_removed(agent.node, agent.log),
+def remove_all(agent: "Agent") -> tuple[str, str | None, list[str] | None]:
+    """Remove the containers and the node folder, and prove it with a listing: (result, detail, left)."""
+    cleanup, left, detail = agent.attempt("remove the containers", lambda: prove_removed(agent.node, agent.log),
                                        ("unproven", None, "the removal failed; see stop.errors"))
     agent.attempt("end the model link", agent.end_link)
-    return cleanup, detail
+    return cleanup, detail, left
 
 
-def settle(agent: "Agent", cleanup: str, detail: str | None) -> None:
-    """Record what the last listing proved, and write the metrics."""
+def settle(agent: "Agent", cleanup: str, detail: str | None, left: list[str] | None) -> None:
+    """Record what the last listing proved, and write the metrics. #14187: a completed run needs no `teardown` verb."""
     with agent.lock:
         agent.state["stop"]["cleanup"] = cleanup
         record_cleanup(agent.state, cleanup, "stop", detail)
         if cleanup == "unproven":                       # metrics.json schema 1: the teardown check failed
             agent.state["node_status"] = "failed"
             agent.state["teardown"] = {"result": "failed", "leftover": None, "at": now_iso()}
+        elif agent.state["stop"]["by"] == "completion":
+            agent.state["node_status"] = "decommissioned" if cleanup == "clean" else "failed"
+            agent.state["teardown"] = {"result": cleanup, "leftover": left, "at": now_iso()}
         write_figures(agent)
 
 

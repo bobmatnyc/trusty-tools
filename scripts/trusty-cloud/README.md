@@ -14,6 +14,7 @@ tc-run start --node evo --repo <path|url> --sha <sha> (--task "<text>" | --task-
              --image <ref> --test-image <ref> [--model mock|live|fake-upstream] [--model-id us.amazon.ergo-1.0]
              [--mock-mode echo] [--signer-url <url>] [--cpus N] [--memory SIZE]
              [--deadline-min 30 (at most 30)] [--budget-usd 3] [--pm-max-turns 1000]
+             [--follow-up-wait-s 60 (0 to 600)]
              live on the node also: --fwd-image <ref> --signer-log <path> [--signer-port <port>] [--fwd-idle-s 300]
 tc-run watch <run-id> [--after-seq N] [--follow] [--json]
 tc-run send <run-id> ("<text>" | --text-file <path>)       # session.send; prints queued:true|false
@@ -41,6 +42,25 @@ and the link opens as for `live`. `start` reads the signer's last `start` line i
 fake upstream for `live`, the real Bedrock for `fake-upstream`, and a signer that has not started. Such a run is
 never acceptance: `metrics.json` `run.accepted` is `false`, and `run.json`/`measurements.json` say
 `upstream: fake`.
+
+A run ends by itself when its work is done (#14187, `tc_run/completion.py`). After the last task has ended (done, failed
+or cancelled) it waits `--follow-up-wait-s` (default 60 s, at most 600 s, `0` for none). Each `send`, `follow-up`,
+`cancel` or `finalize` in that time is served and starts the wait again; the run deadline bounds all of it. Then the driver
+cuts the model link, saves the patch, runs the test step, writes `metrics.json`, and removes everything, in that order.
+From the start of that end every further request is refused with "the run is complete and is ending by itself", so none
+is accepted and lost; a request that came first is served, and the run goes on.
+
+- `status` prints `stop.by=completion` and `cleanup=clean`, and `metrics.json` has `teardown.result: clean`. No `finalize`
+  or `teardown` is needed; both still work and write nothing.
+- A removal that is not proven gives `cleanup=unproven` (`leftovers` when the listing still names something) and
+  `node.status=failed`; `tc-run cleanup <run-id>` settles it. While the agent has not ended yet, `status` prints
+  `cleanup=ending (...)`, never `clean`.
+- A step that fails (no patch, no test result, a full disk) is in `run.json` `stop.errors` and printed as `stop.error=`;
+  the run ends in any case. With a saved patch and no test result, `tc-run finalize` tests it.
+- `stop`, `teardown`, the deadline, a signal or a dead node during the automatic test step cuts that step. Then that stop
+  is the recorded cause and there is no test result.
+- The signer does not end with the run: the operator ends it (`kill <pid>`, the pid that `status` prints), or its own
+  deadline does (at most 30 min). See the signer paragraph below. With the link gone, nothing on the node can reach it.
 
 `stop` runs `tc_run/stops.py` `end_run`: end the tunnel and forwarder ssh, so no paid model call can start
 during the slower steps, then `session.cancel`, save `patch.diff`, remove the coding, forwarder and test containers, clear the run's socket path, record `stop` in `run.json`. The driver runs the

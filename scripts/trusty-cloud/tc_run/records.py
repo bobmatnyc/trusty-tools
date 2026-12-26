@@ -58,6 +58,14 @@ def hold_if_agent_gone(rd: RunDir, state: dict[str, Any]) -> int | None:
     return hold(rd) if state.get("agent_lock") or shown and rd.path.name not in shown else None
 
 
+def agent_lives(rd: RunDir) -> bool:
+    """Whether an agent of this run may still live. Reads only: unlike `agent_gone`, it keeps no run from starting."""
+    fd = hold_if_agent_gone(rd, rd.load())
+    if fd is not None:
+        os.close(fd)
+    return fd is None
+
+
 def agent_gone(rd: RunDir, state: dict[str, Any]) -> bool:
     """Whether the agent is proven gone."""
     fd = hold_if_agent_gone(rd, state)

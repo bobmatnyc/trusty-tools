@@ -12,7 +12,7 @@ container's own `timeout` (start.sh) ends it at `deadline_s` regardless. The mai
 every 5 min. If the pipe drops without a shutdown, `node_status` becomes `failed` with the reason.
 Live on the node it also opens the signer link first (the Studio-side `ssh -R`
 tunnel, which it starts and watches by pid) and starts the forwarder sidecar
-once the coding container answers. Every process starts through the node's `gate.Gate`. Every stop, automatic or
+once the coding container answers. Every process starts through the node's `gate.Gate`. A run whose work is done ends itself (`completion`). Every stop, automatic or
 `tc-run stop`, goes through `stops.end_run`, then `finish` on the main thread; #14192: so does a signal to the agent, a `task.run` whose reply does not
 come within `TASK_REPLY_LIMIT_S` or does not confirm the micro coder, and an error on the thread that reads or
 records events (`lose_events`).
@@ -38,6 +38,7 @@ import traceback
 from typing import Any, Callable
 
 from . import ctl, metrics, ops, records, stops
+from .completion import Completion
 from .gate import LINKS, Gate, RunEnding
 from .guard import CODER_MODE, mode_problem
 from .nodes import NodeError, driver_lead_s, make_node
@@ -63,6 +64,7 @@ class Agent:
         self.ending = False                     # set first by stops.end_run
         self.cause: Any = None                  # the first `end_run`'s (by, reason, on_cut)
         self.booted = False
+        self.completion = Completion(self)
         self.end_lock = threading.RLock()       # held by stops.end_run; never taken while holding `self.lock`
         self.stop_errors: list[str] = []        # what failed during the stop; `state["stop"]["errors"]`
         self.workers: list[threading.Thread] = []       # threads that may use the node; `finish` waits for them
@@ -238,7 +240,7 @@ class Agent:
             self.stop.set()
 
     def on_child_exit(self, name: str, code: int) -> None:
-        if self.ending or self.expect_exit:
+        if self.ending or self.expect_exit or self.completion.claimed:      # a completed run cuts its link itself
             return
         what = {4: " (tunnel down)", 5: " (idle timeout: a silent call was cut)"}.get(code, "") \
             if name == "forwarder" else ""
@@ -248,7 +250,9 @@ class Agent:
     def watch_signer(self) -> None:
         """Stop the run when the signer (same host, its JSON log) stops, refuses on budget/deadline, or dies."""
         if self.state.get("signer_log"):
-            stops.SignerWatch(self.state["signer_log"], lambda r: self.auto_stop("signer", r), self.stop,
+            # A completed run makes no more calls, so its signer may end.
+            stops.SignerWatch(self.state["signer_log"],
+                              lambda r: self.completion.claimed or self.auto_stop("signer", r), self.stop,
                               expect_fake=self.state.get("upstream") == "fake").start()
 
     def open_link(self) -> None:
@@ -378,17 +382,22 @@ class Agent:
         op = req.get("op")
         if op == "ping":
             return {"ok": True}
-        if op == "finalize":
-            with self.lock:
-                msg = ops.finalize(self.state, self.rd, self.node, self.pipe)
-                self.save()
-            return {"ok": True, "message": msg}
         if op == "shutdown":
             stops.end_run(self, "operator", "tc-run teardown")      # #14192: a run already ended keeps its record
             self.stop.set()
             return {"ok": True}
         if op == "stop":
             return {"ok": True, "result": stops.end_run(self, "operator", "tc-run stop")}
+        with self.completion.request():
+            return self.serve_request(op, req)
+
+    def serve_request(self, op: Any, req: dict[str, Any]) -> dict[str, Any]:
+        """The ops that a completed run no longer takes."""
+        if op == "finalize":
+            with self.lock:
+                msg = ops.finalize(self.state, self.rd, self.node, self.pipe)
+                self.save()
+            return {"ok": True, "message": msg}
         if self.pipe is None or self.pipe.closed:
             return {"ok": False, "error": f"node is not connected ({self.state.get('node_error') or 'booting'})"}
         sid = self.state.get("session_id")
@@ -535,6 +544,8 @@ class Agent:
             self.auto_stop("boot", f"boot: {exc}")      # a run already ended keeps its first stop record
         last_write = time.monotonic()
         while not self.stop.wait(1.0):
+            if not self.completion.claimed and self.completion.due():
+                self.completion.finish_run()
             if time.monotonic() - last_write >= METRICS_EVERY_S and not self.state.get("finalized_at"):
                 self.write_metrics()
                 last_write = time.monotonic()
