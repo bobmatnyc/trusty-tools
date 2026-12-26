@@ -39,6 +39,8 @@ async fn get(root: &Path, uri: &str) -> (StatusCode, Value) {
             Request::builder()
                 .uri(uri)
                 .header("host", host)
+                // #14320: the console page's read header.
+                .header("x-ta-console-read", "1")
                 .body(Body::empty())
                 .expect("request"),
         )

@@ -176,7 +176,7 @@ fn is_real_project_rejects_temp_dirs() {
 #[test]
 fn is_real_project_accepts_normal_dirs() {
     // Normal home-directory project
-    let e = make_entry("/Users/masa/Projects/trusty-agents");
+    let e = make_entry("/Users/user/Projects/trusty-agents");
     assert!(
         e.is_real_project(),
         "normal home project should be accepted"
@@ -190,7 +190,7 @@ fn is_real_project_accepts_normal_dirs() {
     );
 
     // Project whose name happens to contain "tmp" but not as a prefix
-    let e = make_entry("/Users/masa/projects/dumptruck");
+    let e = make_entry("/Users/user/projects/dumptruck");
     assert!(
         e.is_real_project(),
         "name containing tmp (not prefix) should be accepted"
@@ -215,7 +215,7 @@ fn discover_active_projects_excludes_temp_dirs() {
         open_prs_count: None,
     };
     let real_entry = entry_with_times(
-        "/Users/masa/Projects/myapp",
+        "/Users/user/Projects/myapp",
         Some(now - chrono::Duration::days(1)),
         None,
     );

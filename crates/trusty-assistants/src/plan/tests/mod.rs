@@ -7,6 +7,8 @@
 
 // #12836: the agent, the runner loop and the tick.
 mod agent_tests;
+// #13389: what a reinstall keeps, and when it refuses.
+mod agent_env_tests;
 // #12837: missed runs after downtime.
 mod catchup_tests;
 mod cli_tests;

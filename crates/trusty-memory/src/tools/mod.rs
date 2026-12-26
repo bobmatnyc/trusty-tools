@@ -83,6 +83,9 @@ pub mod recall_open;
 // #11613: every per-palace tool's bounded open, ahead of its handler.
 #[cfg(feature = "server")]
 pub(crate) mod palace_gate;
+// #14232: exact matches in the final cut of every recall tool.
+#[cfg(feature = "server")]
+pub(crate) mod recall_exact;
 #[cfg(feature = "server")]
 pub mod recall_ops;
 #[cfg(feature = "server")]

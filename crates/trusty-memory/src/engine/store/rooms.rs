@@ -142,12 +142,19 @@ impl RoomRecord {
 /// Test: `filter_id_falls_back_to_legacy_fold`,
 /// `filter_id_prefers_registered_room`.
 pub(crate) fn resolve_room_filter_id(kg: &KnowledgeGraph, room: &RoomType) -> Uuid {
+    resolve_room_filter(kg, room).0
+}
+
+/// [`resolve_room_filter_id`], and whether the registry could be read
+/// (#14232): after a read error the legacy fold may name no room at all, so
+/// exact lookup must not report "nothing in this room".
+pub(crate) fn resolve_room_filter(kg: &KnowledgeGraph, room: &RoomType) -> (Uuid, bool) {
     match kg.store().lookup_room_id(&default_wing_key(room)) {
-        Ok(Some(id)) => id,
-        Ok(None) => room_to_uuid(room),
+        Ok(Some(id)) => (id, true),
+        Ok(None) => (room_to_uuid(room), true),
         Err(e) => {
             tracing::warn!("room filter lookup failed, using legacy fold: {e:#}");
-            room_to_uuid(room)
+            (room_to_uuid(room), false)
         }
     }
 }
