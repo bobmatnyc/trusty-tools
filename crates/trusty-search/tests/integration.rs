@@ -53,6 +53,7 @@ mod registry_isolation;
 mod reindex_quantize_env_conflict_8737;
 mod residency_cold_park;
 mod serve_no_http_9542;
+mod serve_session_warm_14194;
 mod src_bin_coverage_7694;
 // #9993 G6: read-only storage probe (one ignored sandbox test + helper tests).
 mod storage_probe;

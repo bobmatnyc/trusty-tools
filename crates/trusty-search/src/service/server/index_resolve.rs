@@ -17,6 +17,7 @@
 //!
 //! Test: `service::server::tests_5349`.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -30,6 +31,7 @@ use crate::service::lazy_loader::{
     LazyRestoreOutcome,
 };
 use crate::service::lazy_restore::restore_index_on_demand;
+use crate::service::persistence::PersistedIndex;
 use crate::service::warm_boot::reprobe::root_answers;
 use crate::service::warm_boot::{
     restore_one_index_bounded, volume_probe_timeout, warmboot_index_timeout,
@@ -75,6 +77,77 @@ use super::state::SearchAppState;
 pub(super) async fn resolve_or_load_index(
     state: &Arc<SearchAppState>,
     index_id: &IndexId,
+) -> Result<Arc<IndexHandle>, (StatusCode, Json<serde_json::Value>)> {
+    resolve_or_load(state, index_id, None).await
+}
+
+/// [`resolve_or_load_index`] for a session warm (#14194).
+///
+/// Why: same gate, same restore, so a search joins it; but a warm is a guess
+/// and must leave no failed mark behind.
+/// What: a restore this call starts raises `failed` instead of marking the id
+/// failed, and answers `index_loading` with the cold entry kept. An index with
+/// no corpus file on disk is not restored: a restore would create an empty one,
+/// for example under the empty mount point of an absent volume.
+/// Test: `a_warm_that_cannot_restore_leaves_a_later_search_its_try`,
+/// `a_broken_corpus_during_a_warm_is_not_latched`.
+pub(super) async fn resolve_or_load_for_warm(
+    state: &Arc<SearchAppState>,
+    index_id: &IndexId,
+    failed: &Arc<AtomicBool>,
+) -> Result<Arc<IndexHandle>, (StatusCode, Json<serde_json::Value>)> {
+    resolve_or_load(state, index_id, Some(Arc::clone(failed))).await
+}
+
+/// Restore `entry` for a session warm; a failure raises `failed` (#14194).
+///
+/// Why: one failure must still latch. An open that finds a damaged corpus
+/// moves the file aside (#4227), so a later search would create an empty one
+/// and answer from it as healthy. A search's own restore latches there too.
+/// What: with the file there before and gone after, in a storage directory that
+/// still exists, the id is marked failed. Any other failure keeps the entry.
+/// Test: `a_damaged_corpus_found_by_a_warm_is_refused_not_emptied`,
+/// `a_broken_corpus_during_a_warm_is_not_latched`.
+async fn restore_for_warm(
+    state: &Arc<SearchAppState>,
+    embedder: &Arc<dyn crate::core::embed::Embedder>,
+    entry: PersistedIndex,
+    failed: Arc<AtomicBool>,
+) {
+    let corpus = corpus_file(&entry).filter(|p| p.exists());
+    let Some(corpus) = corpus.filter(|_| entry.root_path.exists()) else {
+        failed.store(true, Ordering::Relaxed);
+        return;
+    };
+    let id = IndexId::new(entry.id.clone());
+    {
+        let _mark = state
+            .cold_store
+            .begin_warm_restore(&id, Arc::clone(&failed));
+        restore_index_on_demand(state, embedder, entry).await;
+    }
+    let moved_aside = !corpus.exists() && corpus.parent().is_some_and(|dir| dir.exists());
+    if failed.load(Ordering::Relaxed) && moved_aside {
+        state.cold_store.mark_failed(&id);
+    }
+}
+
+/// `entry`'s corpus file, resolved without creating a directory under its root.
+fn corpus_file(entry: &PersistedIndex) -> Option<std::path::PathBuf> {
+    if entry.colocated {
+        let dir = crate::service::colocated_storage::COLOCATED_DIR_NAME;
+        let file = crate::service::storage_layout::REDB_FILE;
+        Some(entry.root_path.join(dir).join(file))
+    } else {
+        crate::service::persistence::corpus_redb_path_for_entry(entry).ok()
+    }
+}
+
+/// The one resolver behind both entry points; `warm` is the warm's flag.
+async fn resolve_or_load(
+    state: &Arc<SearchAppState>,
+    index_id: &IndexId,
+    warm: Option<Arc<AtomicBool>>,
 ) -> Result<Arc<IndexHandle>, (StatusCode, Json<serde_json::Value>)> {
     // #9169: a parked id is refused even while still resident, never redirected.
     if let Some(refusal) = super::project_park::parked_refusal_json(state, &index_id.0).await {
@@ -161,15 +234,27 @@ pub(super) async fn resolve_or_load_index(
             };
             // #12810: a timeout maps to `StillRunning` (retryable), a panic to
             // `Failed`; see `LazyRestoreOutcome`'s `From` impl.
-            LazyRestoreOutcome::from(
+            let warm_flag = warm.clone();
+            let outcome = LazyRestoreOutcome::from(
                 restore_one_index_bounded(entry, move |en| async move {
                     let _in_flight = in_flight;
                     #[cfg(test)]
                     test_detached_restore_delay(&en.id);
-                    restore_index_on_demand(&s, &e, en).await;
+                    match warm_flag {
+                        Some(failed) => restore_for_warm(&s, &e, en, failed).await,
+                        None => restore_index_on_demand(&s, &e, en).await,
+                    }
                 })
                 .await,
-            )
+            );
+            match (outcome, warm) {
+                // #14194: a panic would latch in the loader, past the mark.
+                (LazyRestoreOutcome::Failed, Some(failed)) => {
+                    failed.store(true, Ordering::Relaxed);
+                    LazyRestoreOutcome::StillRunning
+                }
+                (outcome, _) => outcome,
+            }
         },
     )
     .await;

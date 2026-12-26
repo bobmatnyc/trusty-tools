@@ -2,25 +2,25 @@
 //!
 //! Why: split from `session_warm` so the bookkeeping and the loading each stay
 //! readable. Loading goes through the paths a search uses
-//! (`resolve_or_load_index`, `warm_corpus`), so a search that arrives midway
+//! (the shared resolver, `warm_corpus`), so a search that arrives midway
 //! joins the same restore or rehydrate and keeps its own deadline.
 //! What: [`spawn`] starts one task per id; each checks the memory ceiling and
 //! the resident cap, loads, rehydrates, starts the embedder and stamps the
 //! index as used. It never reindexes, creates, unparks or evicts anything.
 //! Test: `session_warm_tests.rs`.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Json;
 use serde_json::Value;
 
-use super::index_resolve::resolve_or_load_index;
+use super::index_resolve::resolve_or_load_for_warm;
 use super::session_warm::SessionWarmState;
 use super::state::SearchAppState;
 use super::warm_all::{WarmConfig, WarmStartRequest};
 use crate::core::registry::{IndexHandle, IndexId};
-use crate::service::persistence::PersistedIndex;
 
 /// How often a task re-checks a restore that outlasted the load wait.
 const RESTORE_POLL: Duration = Duration::from_millis(250);
@@ -88,14 +88,18 @@ async fn follow(state: Arc<SearchAppState>, id: String) {
     state.warm.session.finish(&id, verdict, reason);
 }
 
-/// Wait for a slot, check the limits, then load within the per-index bound.
+/// Wait for a slot, check the limits, then load.
 ///
-/// What: the slot is held until the load really ended or the bound passed, so
-/// a restore that outlives its wait still counts as one of the two. Past the
-/// bound the verdict is `Loading`: the detached load goes on by itself.
+/// What: the slot is held until the load has really ended, however long that
+/// takes, so there are never more than two. Past the per-index bound only the
+/// row's reason changes. A load that never ends keeps its slot: session
+/// warming then runs on the other one, and searches are not affected.
+/// A deliberately parked id, and any id while the project map cannot be read,
+/// is skipped before anything is touched.
 /// Test: `a_slow_restore_is_loading_then_warmed`,
 /// `at_most_two_indexes_load_at_once`,
-/// `a_load_past_the_bound_stays_loading`.
+/// `a_load_past_the_bound_keeps_its_slot`,
+/// `an_unreadable_project_map_skips_the_warm`.
 async fn warm_in_slot(state: &Arc<SearchAppState>, id: &str) -> Result<(), Verdict> {
     let index_id = IndexId::new(id.to_string());
     let session = &state.warm.session;
@@ -105,18 +109,26 @@ async fn warm_in_slot(state: &Arc<SearchAppState>, id: &str) -> Result<(), Verdi
         .await
         .map_err(|e| failed(format!("no warm slot: {e}")))?;
     let config = WarmConfig::resolve(&WarmStartRequest::default()).map_err(failed)?;
-    check_memory(config.max_rss_mb, state.warm.rss_mb()).map_err(skipped)?;
-    admit(state, &index_id).map_err(skipped)?;
-    match tokio::time::timeout(config.index_timeout, make_ready(state, &index_id)).await {
-        Ok(verdict) => verdict,
-        Err(_) => Err((
-            SessionWarmState::Loading,
-            format!(
-                "still loading after {}s; the load goes on, the warm no longer follows it",
-                config.index_timeout.as_secs()
-            ),
-        )),
+    if super::project_park::is_parked_strict(state, id).map_err(skipped)? {
+        return Err(skipped("index_parked"));
     }
+    check_memory(config.max_rss_mb, state.warm.rss_mb()).map_err(skipped)?;
+    let started_unix = crate::core::project_map::now_unix();
+    let guess = admit(state, &index_id).map_err(skipped)?;
+    let mut ready = std::pin::pin!(make_ready(state, &index_id));
+    let verdict = match tokio::time::timeout(config.index_timeout, &mut ready).await {
+        Ok(verdict) => verdict,
+        Err(_) => {
+            let secs = config.index_timeout.as_secs();
+            session.loading(id, Some(format!("still loading after {secs}s")));
+            ready.await
+        }
+    };
+    // Also after a failed rehydrate: the restore may have made it resident.
+    if guess && state.registry.get(&index_id).is_some() {
+        session.note_unused(id, started_unix);
+    }
+    verdict
 }
 
 /// Give a cold-parked index's restore the embedder it needs (bounded).
@@ -145,89 +157,19 @@ pub(super) fn check_memory(max: Option<u64>, rss: Option<u64>) -> Result<(), Str
 
 /// Admit `id` under the resident cap and mark it loading, as one step.
 ///
-/// Why: a warm must not make the residency sweep park an index someone uses.
-/// What: a resident id, and one that cannot be loaded anyway, is admitted at
-/// once; the resolver reports the latter. A parked id is admitted when it fits
-/// the cap, counting the other parked ids loading now, or when every index the
-/// sweep would then park is past its own idle window.
-/// Test: `a_cap_full_of_active_indexes_skips_and_parks_nothing`,
-/// `a_cap_with_an_idle_index_admits_the_warm`.
-fn admit(state: &SearchAppState, id: &IndexId) -> Result<(), String> {
+/// What: `Ok(true)` when the warm is a guess: the index was not in use, so it
+/// ranks behind every index in use until something uses it.
+/// Test: `a_cap_full_of_active_indexes_skips_and_parks_nothing`.
+fn admit(state: &SearchAppState, id: &IndexId) -> Result<bool, String> {
     let session = &state.warm.session;
     let _one = session.admission.lock().unwrap_or_else(|e| e.into_inner());
-    if state.registry.get(id).is_none() {
-        if let Some(entry) = state.cold_store.get_persisted(id) {
-            check_room(state, entry)?;
-        }
+    let loadable = state.registry.get(id).is_some() || state.cold_store.contains(id);
+    if loadable {
+        super::session_warm_room::check_room(state, id)?;
     }
+    let guess = super::session_warm_room::is_speculative(state, id);
     session.loading(&id.0, None);
-    Ok(())
-}
-
-/// Would loading `entry` push out an index inside its idle window?
-///
-/// What: runs the sweep's own selection (`ids_to_park`) over the resident
-/// indexes plus the ones being warmed, each stamped as used now.
-fn check_room(state: &SearchAppState, entry: PersistedIndex) -> Result<(), String> {
-    let cap = crate::service::lazy_loader::resolve_max_resident_indexes_for(state.machine_tier).cap;
-    let Some(cap) = cap else {
-        return Ok(());
-    };
-    let mut incoming = vec![entry];
-    for id in state.warm.session.loading_ids() {
-        let id = IndexId::new(id);
-        if state.registry.get(&id).is_none() {
-            incoming.extend(state.cold_store.get_persisted(&id));
-        }
-    }
-    let resident = state.registry.list();
-    if resident.len() + incoming.len() <= cap {
-        return Ok(());
-    }
-    let full = format!("no room: the resident cap of {cap} is full");
-    let entries = super::facet_route::registry_entries(state)
-        .ok_or_else(|| format!("{full} and the index registry could not be read"))?;
-    let mut ranked: Vec<PersistedIndex> = entries
-        .into_iter()
-        .filter(|e| resident.iter().any(|id| id.0 == e.id))
-        .collect();
-    let now = crate::core::project_map::now_unix();
-    ranked.extend(incoming.into_iter().map(|mut e| {
-        e.last_queried_unix = Some(now);
-        e
-    }));
-    let members = state
-        .residency_pins
-        .members(
-            std::time::Instant::now(),
-            &super::residency_pins::registered_in(state),
-        )
-        .unwrap_or_default();
-    for victim in crate::service::lazy_loader::ids_to_park(ranked, cap, &members) {
-        if !is_past_idle_window(state, &victim.id) {
-            return Err(format!("{full} and '{}' is still in use", victim.id));
-        }
-    }
-    Ok(())
-}
-
-/// Is resident `id` past the idle window the eviction ticker applies to it?
-///
-/// What: `false`, so not evictable, when it is not resident, is warm-pinned,
-/// has its lock held, or idle eviction is off.
-fn is_past_idle_window(state: &SearchAppState, id: &str) -> bool {
-    let base = crate::core::indexer::idle_evict_secs();
-    if base == 0 || state.warm.is_pinned(id) {
-        return false;
-    }
-    let Some(handle) = state.registry.get(&IndexId::new(id.to_string())) else {
-        return false;
-    };
-    let past = match handle.indexer.try_read() {
-        Ok(indexer) => indexer.idle_duration() >= indexer.cost_scaled_idle_threshold(base),
-        Err(_) => false,
-    };
-    past
+    Ok(guess)
 }
 
 /// Load, rehydrate, start the embedder, stamp as used.
@@ -245,13 +187,13 @@ async fn make_ready(state: &Arc<SearchAppState>, id: &IndexId) -> Result<(), Ver
         return Err(failed(format!("the index has no readable corpus: {code}")));
     }
     start_embedder_once(state, id, &handle).await;
-    crate::core::indexer::warm_corpus(&handle.indexer)
+    crate::core::indexer::warm_corpus_untraced(&handle.indexer)
         .await
         .map_err(failed)?;
-    // #14194: neither step above moves the idle clock, so without these the
-    // next eviction tick or residency sweep would undo the warm.
+    // #14194: no step above moves the idle clock, so without this the next
+    // eviction tick would undo the warm. The persisted query stamp stays as it
+    // is: only a real query ranks an index above others.
     handle.indexer.read().await.touch_activity();
-    super::query_stamp::record_query_stamp(state, id).await;
     Ok(())
 }
 
@@ -265,15 +207,16 @@ fn error_code(body: &Value) -> String {
 /// Resolve `id`, following a restore that outlasts the load wait.
 ///
 /// What: `index_loading` with a restore in flight keeps the row `loading` and
-/// polls until that restore ends; the caller owns the overall bound. With no
-/// restore in flight (a stalled volume, a refused corpus open) it is skipped:
-/// retrying is the first search's decision. A permanent restore failure is
-/// `failed`; every other refusal (unknown, parked, no embedder) is `skipped`.
+/// polls until that restore ends. With no restore in flight (a stalled volume,
+/// a refused corpus open) it is skipped: retrying is the first search's
+/// decision. A restore that failed is `failed`, here only: the cold entry
+/// stays, so a search makes its own try. Every other refusal (unknown, parked, no embedder) is `skipped`.
 /// Test: `a_slow_restore_is_loading_then_warmed`,
 /// `unknown_and_failed_ids_say_why_and_do_not_stop_the_other`,
 /// `a_deliberately_parked_index_stays_parked`.
 async fn load(state: &Arc<SearchAppState>, id: &IndexId) -> Result<Arc<IndexHandle>, Verdict> {
-    let code = match resolve_or_load_index(state, id).await {
+    let restore_failed = Arc::new(AtomicBool::new(false));
+    let code = match resolve_or_load_for_warm(state, id, &restore_failed).await {
         Ok(handle) => return Ok(handle),
         Err((_, Json(body))) => error_code(&body),
     };
@@ -294,9 +237,9 @@ async fn load(state: &Arc<SearchAppState>, id: &IndexId) -> Result<Arc<IndexHand
     }
     match state.registry.get(id) {
         Some(handle) => Ok(handle),
-        None if followed || state.cold_store.is_failed(id) => {
-            Err(failed("the restore ended without loading the index"))
-        }
+        None if followed || restore_failed.load(Ordering::Relaxed) => Err(failed(
+            "the index could not be restored now; a search will try again",
+        )),
         None => Err(skipped("index_loading: it cannot be restored right now")),
     }
 }

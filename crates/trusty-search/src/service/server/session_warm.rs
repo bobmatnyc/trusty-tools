@@ -6,10 +6,12 @@
 //! What: [`SessionWarm`] holds one row per requested id; [`session_start_report`]
 //! answers `search.warm.start` when it carries `index_ids`; the work itself is
 //! in `session_warm_run`. Nothing on the search path reads this state.
+//! A restore during a warm may start the same embedding backfill for missing
+//! vectors that a first search's restore would start.
 //! Off unless [`SESSION_WARM_ENV`] is on in the daemon's environment.
 //! Test: `session_warm_tests.rs`.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -94,6 +96,13 @@ struct EmbedKick {
     outcome: Option<(&'static str, Option<String>, u64)>,
 }
 
+/// When an index was last warmed on a guess, for "used since?".
+#[derive(Debug, Clone, Copy)]
+pub(super) struct WarmedAt {
+    pub(super) started_unix: u64,
+    pub(super) ended: std::time::Instant,
+}
+
 /// Per-id progress of every session warm.
 ///
 /// Why: concurrent sessions ask for the same ids, so one shared object decides
@@ -105,6 +114,9 @@ pub(crate) struct SessionWarm {
     enabled: AtomicBool,
     rows: Mutex<BTreeMap<String, Row>>,
     embed: Mutex<EmbedKick>,
+    /// Warmed on a guess and not known to be used since; the residency sweep
+    /// parks these before an index in use.
+    unused: Mutex<HashMap<String, WarmedAt>>,
     pub(super) admission: Mutex<()>,
     pub(super) slots: Arc<Semaphore>,
 }
@@ -115,6 +127,7 @@ impl Default for SessionWarm {
             enabled: AtomicBool::new(session_warm_switch().unwrap_or(false)),
             rows: Mutex::new(BTreeMap::new()),
             embed: Mutex::new(EmbedKick::default()),
+            unused: Mutex::new(HashMap::new()),
             admission: Mutex::new(()),
             slots: Arc::new(Semaphore::new(SESSION_WARM_CONCURRENCY)),
         }
@@ -184,8 +197,30 @@ impl SessionWarm {
         }
     }
 
-    /// Stop following `id` with its verdict. `Loading` is a legal verdict: the
-    /// detached load outlasted the time a task follows it.
+    /// Record a warm that was a guess, begun at `started_unix` and ending now.
+    pub(super) fn note_unused(&self, id: &str, started_unix: u64) {
+        let at = WarmedAt {
+            started_unix,
+            ended: std::time::Instant::now(),
+        };
+        let mut unused = self.unused.lock().unwrap_or_else(|e| e.into_inner());
+        unused.insert(id.to_string(), at);
+    }
+
+    /// Keep the guesses `still` confirms; their ids and warm times.
+    pub(super) fn retain_unused(
+        &self,
+        still: impl Fn(&str, &WarmedAt) -> bool,
+    ) -> HashMap<String, u64> {
+        let mut unused = self.unused.lock().unwrap_or_else(|e| e.into_inner());
+        unused.retain(|id, at| still(id, at));
+        unused
+            .iter()
+            .map(|(id, at)| (id.clone(), at.started_unix))
+            .collect()
+    }
+
+    /// Stop following `id` with its verdict.
     ///
     /// What: a no-op when `id` is no longer active, so the panic guard cannot
     /// overwrite a verdict. The last active id ends the burst.

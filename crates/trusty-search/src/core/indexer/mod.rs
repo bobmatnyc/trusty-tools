@@ -80,7 +80,7 @@ pub mod typeahead;
 mod types;
 // #9027: warm-all rehydrates a corpus to completion.
 mod warm;
-pub(crate) use warm::warm_corpus;
+pub(crate) use warm::{warm_corpus, warm_corpus_untraced};
 
 pub(crate) use ingest::deferred::VectorCoverage;
 /// #10294: the per-wave deferred-embed driver `service::reindex` runs.
