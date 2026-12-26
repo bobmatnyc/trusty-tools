@@ -4,7 +4,8 @@
 //! assistant bound to that palace got tm's prompts from `memory_list` and could
 //! forget them, since trusty-memory leaves the room out of recall only.
 //! What: a `uds_mock` daemon holding one own fact and two captured prompts,
-//! whose `memory_list` honours `room`, `tag` and `limit` as the daemon does,
+//! whose `memory_list` honours `room`, `tag` and `limit` as the daemon does and
+//! cuts its reply at the daemon's byte ceiling ([`uds_mock::byte_capped`]),
 //! driven through `run_in_policy` (the ta tool path) and `execute_in_palace`
 //! (the ask's own-palace tools).
 //! Test: this module IS the test surface.
@@ -52,8 +53,20 @@ fn rows() -> Rows {
     ]))
 }
 
+/// The `(method, params)` calls a mock daemon received.
+type Calls = Arc<Mutex<Vec<(String, Value)>>>;
+
 /// A daemon over `rows` that records each `(method, params)` it receives.
-async fn daemon(rows: Rows, calls: Arc<Mutex<Vec<(String, Value)>>>) -> uds_mock::MockMemoryDaemon {
+async fn daemon(rows: Rows, calls: Calls) -> uds_mock::MockMemoryDaemon {
+    daemon_honouring_full(rows, calls, |_| true).await
+}
+
+/// [`daemon`], ignoring `full` in a list whose arguments `honours` rejects.
+async fn daemon_honouring_full(
+    rows: Rows,
+    calls: Calls,
+    honours: fn(&Value) -> bool,
+) -> uds_mock::MockMemoryDaemon {
     uds_mock::spawn(move |method: &str, params: Value| {
         let (rows, calls, method) = (rows.clone(), calls.clone(), method.to_string());
         Box::pin(async move {
@@ -76,7 +89,12 @@ async fn daemon(rows: Rows, calls: Arc<Mutex<Vec<(String, Value)>>>) -> uds_mock
                     if params["hide_retired"] == json!(true) {
                         out["hide_retired"] = json!(true);
                     }
-                    Ok(out)
+                    let mut asked = params.clone();
+                    if !honours(&params) {
+                        asked["full"] = json!(false);
+                    }
+                    // #14051: the real daemon cuts the reply here.
+                    Ok(uds_mock::byte_capped(&asked, out))
                 }
                 "memory_forget" => {
                     let id = params["drawer_id"]
@@ -127,7 +145,7 @@ fn listed(text: &str) -> Vec<String> {
 }
 
 /// The methods `calls` received, in order.
-fn methods(calls: &Arc<Mutex<Vec<(String, Value)>>>) -> Vec<String> {
+fn methods(calls: &Calls) -> Vec<String> {
     calls
         .lock()
         .expect("calls")
@@ -349,4 +367,162 @@ async fn a_prompts_room_of_ten_thousand_drawers_still_lists_and_forgets() {
     .await;
     assert!(matches!(forgot, ToolResult::Success(_)), "{forgot:?}");
     assert_eq!(rows.lock().expect("rows").len(), 10_002);
+}
+
+/// `prompts` captured prompts, then `facts` own facts of `width` characters.
+/// The last prompt's id is [`prompt_id`]`(prompts - 1)`.
+fn crowded(prompts: u64, facts: u64, width: usize) -> Rows {
+    let tags = || vec!["prompt-capture".to_string()];
+    let captured = (0..prompts).map(|n| {
+        let text = format!("tm prompt {n}");
+        (prompt_id(n), "prompts".to_string(), tags(), text)
+    });
+    let own = (0..facts).map(|n| {
+        let id = format!("7b0c1f2e-0000-4000-a000-{n:012x}");
+        let text = format!("{FACT} {n:0width$}");
+        (id, "general".to_string(), tags(), text)
+    });
+    Arc::new(Mutex::new(captured.chain(own).collect()))
+}
+
+/// The drawer id of [`crowded`]'s prompt `n`.
+fn prompt_id(n: u64) -> String {
+    format!("7b0c1f2e-0000-4000-9000-{n:012x}")
+}
+
+/// `tool` with `args` on the ta tool path and on the ask's own-palace tools.
+async fn on_both_paths(socket: &Path, tool: &str, args: &Value) -> [(&'static str, ToolResult); 2] {
+    let bound = run_in_policy(socket, &policy(), tool, args.clone(), Replaces::Refused).await;
+    let ask = execute_in_palace(socket, "assistant", PALACE, tool, args.clone()).await;
+    [("bound", bound), ("ask", ask)]
+}
+
+/// The error message of `result`; a success is a test failure.
+fn refusal(path: &str, result: ToolResult) -> String {
+    match result {
+        ToolResult::Error { message, .. } => message,
+        ToolResult::Success(text) => {
+            let head: String = text.chars().take(200).collect();
+            panic!("{path}: expected an error, got {head}")
+        }
+    }
+}
+
+/// Why: #14051 — the room tests hold only while the mock cuts a reply as the
+/// daemon does: under 48 KiB, flagged, and whole only for `full: true`.
+#[test]
+fn the_mock_cuts_a_reply_at_the_daemons_ceiling() {
+    let drawers: Vec<Value> = (0..7_000)
+        .map(|n| json!({ "drawer_id": prompt_id(n) }))
+        .collect();
+    let reply = json!({ "drawers": drawers });
+    let cut = uds_mock::byte_capped(&json!({}), reply.clone());
+    let kept = cut["drawers"].as_array().map_or(0, Vec::len);
+    assert!(kept > 1 && kept < 7_000, "{kept}");
+    assert!(cut.to_string().len() <= 49_152);
+    assert_eq!(cut["truncated"], json!(true));
+    assert_eq!(cut["withheld"], json!(7_000 - kept));
+    let whole = uds_mock::byte_capped(&json!({ "full": true }), reply);
+    assert_eq!(whole["drawers"].as_array().map(Vec::len), Some(7_000));
+    assert_eq!(whole["truncated"], json!(false));
+}
+
+/// Why: #14051 — with 7,000 prompts the lookup without `full` read a few
+/// hundred, so the list hid every own drawer. All fifteen are listed, and no
+/// prompt.
+#[tokio::test]
+async fn a_list_past_the_reply_ceiling_shows_every_own_drawer_and_no_prompt() {
+    let daemon = daemon(crowded(7_000, 15, 2), Arc::default()).await;
+    for (path, result) in on_both_paths(daemon.socket(), "memory_list", &json!({})).await {
+        let text = match result {
+            ToolResult::Success(text) => text,
+            ToolResult::Error { message, .. } => panic!("{path}: {message}"),
+        };
+        let listed = listed(&text);
+        assert_eq!(listed.len(), 15, "{path}: {listed:?}");
+        assert!(listed.iter().all(|t| t.starts_with(FACT)), "{path}");
+    }
+}
+
+/// Why: #14051 — a prompt the cut lookup withheld was forgettable. The last of
+/// 7,000 is refused on both paths, nothing is sent, and it stays.
+#[tokio::test]
+async fn a_forget_of_a_prompt_past_the_reply_ceiling_is_refused() {
+    let (rows, calls) = (crowded(7_000, 1, 2), Arc::default());
+    let daemon = daemon(Arc::clone(&rows), Arc::clone(&calls)).await;
+    let args = json!({ "drawer_id": prompt_id(6_999) });
+    for (path, result) in on_both_paths(daemon.socket(), "memory_forget", &args).await {
+        let message = refusal(path, result);
+        assert!(message.contains(NOT_IN_PALACE), "{path}: {message}");
+    }
+    assert!(!methods(&calls).contains(&"memory_forget".to_string()));
+    assert_eq!(rows.lock().expect("rows").len(), 7_001);
+}
+
+/// Why: #14051 — a prompts lookup the daemon cut even so is no exclusion set:
+/// the list is an error that says so, never an empty or partial page, and the
+/// list itself is not sent.
+#[tokio::test]
+async fn a_list_on_a_cut_prompts_lookup_is_a_clear_error() {
+    let calls = Arc::default();
+    let daemon = daemon_honouring_full(crowded(7_000, 15, 2), Arc::clone(&calls), |_| false).await;
+    for (path, result) in on_both_paths(daemon.socket(), "memory_list", &json!({})).await {
+        let message = refusal(path, result);
+        assert!(message.contains("cut short"), "{path}: {message}");
+    }
+    assert_eq!(methods(&calls), ["memory_list", "memory_list"]);
+}
+
+/// Why: #14051 — on a cut prompts lookup a forget cannot tell a prompt from an
+/// own drawer, so neither is forgotten and the error says why.
+#[tokio::test]
+async fn a_forget_on_a_cut_prompts_lookup_deletes_nothing() {
+    let (rows, calls) = (crowded(7_000, 1, 2), Arc::default());
+    let daemon = daemon_honouring_full(Arc::clone(&rows), Arc::clone(&calls), |_| false).await;
+    let own = "7b0c1f2e-0000-4000-a000-000000000000".to_string();
+    for id in [prompt_id(6_999), own] {
+        let args = json!({ "drawer_id": id });
+        for (path, result) in on_both_paths(daemon.socket(), "memory_forget", &args).await {
+            let message = refusal(path, result);
+            assert!(message.contains("cut short"), "{path} {id}: {message}");
+        }
+    }
+    assert!(!methods(&calls).contains(&"memory_forget".to_string()));
+    assert_eq!(rows.lock().expect("rows").len(), 7_001);
+}
+
+/// Why: #14051 — a whole lookup but a cut list: the page can be all prompts,
+/// so dropping them would read as "nothing saved". It is an error instead.
+#[tokio::test]
+async fn a_cut_list_page_is_a_clear_error() {
+    let rows = crowded(2, 100, 2_000);
+    let honours = |params: &Value| params["room"] == json!("prompts");
+    let daemon = daemon_honouring_full(rows, Arc::default(), honours).await;
+    for (path, result) in on_both_paths(daemon.socket(), "memory_list", &json!({})).await {
+        let message = refusal(path, result);
+        assert!(message.contains("cut short"), "{path}: {message}");
+    }
+}
+
+/// Why: #14051 — reading the list whole must not send the model an unbounded
+/// page: own drawers over the daemon's 48 KiB are cut here, and the counts are
+/// of own drawers only.
+#[tokio::test]
+async fn a_long_own_page_is_cut_to_the_ceiling_and_says_how_much_is_missing() {
+    let daemon = daemon(crowded(2, 100, 2_000), Arc::default()).await;
+    let args = json!({ "limit": 100 });
+    for (path, result) in on_both_paths(daemon.socket(), "memory_list", &args).await {
+        let text = match result {
+            ToolResult::Success(text) => text,
+            ToolResult::Error { message, .. } => panic!("{path}: {message}"),
+        };
+        let reply: Value = serde_json::from_str(&text).expect("json");
+        let page = &reply["result"];
+        let shown = listed(&text).len();
+        assert!(shown > 0 && shown < 100, "{path}: {shown}");
+        assert!(page.to_string().len() <= 49_152, "{path}");
+        assert_eq!(page["truncated"], json!(true), "{path}");
+        assert_eq!(page["returned"], json!(shown), "{path}");
+        assert_eq!(page["withheld"], json!(100 - shown), "{path}");
+    }
 }

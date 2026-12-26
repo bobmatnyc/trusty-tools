@@ -144,7 +144,7 @@ impl std::fmt::Display for RepoIdentity {
 /// with the root and the bound and returns `None` without the second probe.
 /// Test: `derive_returns_no_identity_when_git_stalls_13137`.
 fn derive_with(dir: &Path, git_bin: &OsStr, timeout: Duration) -> Option<RepoIdentity> {
-    match github_path::origin_remote_url_from(Command::new(git_bin), dir, timeout) {
+    match github_path::origin_remote_url_from(crate::git::command_with(git_bin), dir, timeout) {
         Ok(Some(url)) => {
             if let Some(gp) = github_path::parse_github_path(url.trim()) {
                 return Some(RepoIdentity::GitHub(gp));
@@ -157,7 +157,7 @@ fn derive_with(dir: &Path, git_bin: &OsStr, timeout: Duration) -> Option<RepoIde
             return None;
         }
     }
-    root_commit_sha(Command::new(git_bin), dir, timeout).map(RepoIdentity::ContentHash)
+    root_commit_sha(crate::git::command_with(git_bin), dir, timeout).map(RepoIdentity::ContentHash)
 }
 
 /// Log a failed identity probe, naming the root and the bound (#13137).

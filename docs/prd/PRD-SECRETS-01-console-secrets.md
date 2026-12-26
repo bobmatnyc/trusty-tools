@@ -2,7 +2,7 @@
 
 **ID:** PRD-SECRETS-01  
 **Status:** Draft — scheduled for 2.0.0. Implementation starts after the search dashboard work.  
-**Owner:** Product / Bob Matsuoka  
+**Owner:** Product / owner  
 **Version:** v1  
 **Last-updated:** 2026-10-01  
 **Related specs/ADRs:** [DOC-74](../specs/DOC-74-secrets-integration.md) (the HOW), [DOC-45](../specs/DOC-45-credential-authority-model.md), [ADR-0018](../adr/0018-loopback-only-doctrine.md), [ADR-0032](../adr/0032-no-service-owns-http-console-is-the-only-http-surface.md)  

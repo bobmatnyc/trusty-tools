@@ -42,8 +42,7 @@ pub struct CommitSummary {
 /// Test: `git_commits_since_returns_commits`, `git_commits_since_filters_by_date`,
 /// `git_commits_since_nonrepo_returns_empty`.
 pub fn git_commits_since(repo: &Path, since: Option<DateTime<Utc>>) -> Vec<CommitSummary> {
-    let mut cmd = std::process::Command::new("git");
-    cmd.arg("-C").arg(repo);
+    let mut cmd = crate::git::command_in(repo);
     cmd.arg("log");
     cmd.arg("--format=%H|%s|%an|%aI");
     if let Some(ts) = since {
@@ -75,9 +74,7 @@ pub fn git_branches_changed_since(repo: &Path, since: Option<DateTime<Utc>>) -> 
         Some(ts) => ts,
         None => return vec![],
     };
-    let branch_output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo)
+    let branch_output = crate::git::command_in(repo)
         .arg("branch")
         .arg("--format=%(refname:short)")
         .output();
@@ -95,9 +92,7 @@ pub fn git_branches_changed_since(repo: &Path, since: Option<DateTime<Utc>>) -> 
     branches
         .into_iter()
         .filter(|branch| {
-            let check = std::process::Command::new("git")
-                .arg("-C")
-                .arg(repo)
+            let check = crate::git::command_in(repo)
                 .arg("log")
                 .arg(branch)
                 .arg(format!("--since={}", ts.to_rfc3339()))
@@ -170,9 +165,7 @@ pub struct GitStatusSnapshot {
 /// reports `last_commit`/`uncommitted_summary`.
 /// Test: see the `tests` module below.
 pub fn capture_git_status(repo: &Path) -> GitStatusSnapshot {
-    let branch = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo)
+    let branch = crate::git::command_in(repo)
         .args(["rev-parse", "--abbrev-ref", "HEAD"])
         .output()
         .ok()
@@ -180,9 +173,7 @@ pub fn capture_git_status(repo: &Path) -> GitStatusSnapshot {
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|s| !s.is_empty());
 
-    let last_commit = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo)
+    let last_commit = crate::git::command_in(repo)
         .args(["log", "-1", "--format=%h %s"])
         .output()
         .ok()
@@ -190,9 +181,7 @@ pub fn capture_git_status(repo: &Path) -> GitStatusSnapshot {
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|s| !s.is_empty());
 
-    let uncommitted_summary = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo)
+    let uncommitted_summary = crate::git::command_in(repo)
         .args(["status", "--porcelain"])
         .output()
         .ok()

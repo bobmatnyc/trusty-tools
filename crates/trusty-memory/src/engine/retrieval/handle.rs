@@ -233,6 +233,8 @@ pub struct PalaceHandle {
     pub(crate) last_accessed: Arc<AtomicU64>,
     /// #9881: recall accesses not yet written; see `access.rs`.
     pub(crate) accesses: Arc<super::access::AccessLog>,
+    /// #14232: whether recalls of this palace look up exact terms.
+    pub(super) exact_lookup: Arc<AtomicBool>,
     /// #9390 test seam: set by [`Self::fail_next_verify_record_for_test`].
     #[cfg(any(test, feature = "embedder-test-support"))]
     pub(crate) fail_next_verify_record: Arc<AtomicBool>,
@@ -322,6 +324,7 @@ impl PalaceHandle {
             write_mutex: Arc::new(tokio::sync::Mutex::new(())),
             commit_mutex: Arc::new(tokio::sync::Mutex::new(())),
             last_accessed: Arc::new(AtomicU64::new(now_epoch_secs())),
+            exact_lookup: super::exact::switch_from_env(),
             #[cfg(any(test, feature = "embedder-test-support"))]
             fail_next_verify_record: Arc::default(),
         }
@@ -635,6 +638,7 @@ impl PalaceHandle {
             commit_mutex: Arc::new(tokio::sync::Mutex::new(())),
             // #7087: an on-disk open is not an access — see the field doc.
             last_accessed: Arc::new(AtomicU64::new(NEVER_ACCESSED)),
+            exact_lookup: super::exact::switch_from_env(),
             #[cfg(any(test, feature = "embedder-test-support"))]
             fail_next_verify_record: Arc::default(),
         };
@@ -920,24 +924,29 @@ impl PalaceHandle {
     /// [`EngineError`]; a `KgError` from the metadata delete is
     /// [`EngineError::Kg`] and prints only its own text (Q7b).
     /// #13235: the removal record names caller `library`; in-crate surfaces
-    /// call `forget_by` with their own caller. A journal that refuses the
-    /// record is an error after the delete (`UnauditedRemoval`).
+    /// call `forget_by` with their own caller. #14232: a journal that refuses
+    /// the record is an error, and nothing was removed.
     pub async fn forget(&self, id: Uuid) -> std::result::Result<ForgetOutcome, EngineError> {
         use crate::engine::maintenance_log::DeletionCaller;
         self.forget_by(id, DeletionCaller::Library).await
     }
 
-    /// [`Self::forget`] without the survivor journal; returns the removed row.
+    /// The body of every handle-level removal; returns the removed row.
     ///
-    /// Why (#9172): maintenance deletions journal their own record, and the
-    /// removed row is what a journal record copies.
-    /// What: the forget body; the row is `None` when no such drawer existed.
-    /// `Err` means nothing was deleted. #8729: the L1 snapshot save runs after
-    /// the redb delete, so its result comes back beside the row instead of
-    /// replacing it, and the caller can journal the copy before surfacing it.
-    /// Test: `dedup_survivor_tests::forgetting_a_dedup_survivor_writes_a_journal_record`,
-    /// `maintenance_log_tests::a_failed_snapshot_save_after_the_delete_still_journals_the_copy`.
-    pub(crate) async fn forget_removing(&self, id: Uuid) -> Result<(Option<Drawer>, Result<()>)> {
+    /// Why (#9172): each entry point journals its own record. #14232: the
+    /// record comes first, so no drawer goes without one.
+    /// What: under the write lock, calls `journal` with the row (`None` when no
+    /// such drawer exists), then removes. An error of `journal` stops the
+    /// removal. `Err` means nothing was deleted. #8729: the L1 snapshot save
+    /// runs after the redb delete, so its result comes back beside the row
+    /// instead of replacing it.
+    /// Test: `maintenance_log_tests::a_blocked_journal_removes_nothing`,
+    /// `maintenance_log_tests::a_delete_that_fails_after_its_record_keeps_the_drawer`.
+    pub(crate) async fn forget_removing(
+        &self,
+        id: Uuid,
+        journal: impl FnOnce(Option<&Drawer>) -> Result<()>,
+    ) -> Result<(Option<Drawer>, Result<()>)> {
         // Idle-to-disk: a forget is a genuine user access. Suppressed during
         // dream cycles (which forget merged/pruned drawers) via `touch`.
         self.touch();
@@ -972,6 +981,8 @@ impl PalaceHandle {
         // remember/forget can change the answer underneath the removals below.
         let removed = self.drawers.read().iter().find(|d| d.id == id).cloned();
         let existed = removed.is_some();
+        // #14232: a refused record stops here, with nothing removed.
+        journal(removed.as_ref())?;
 
         // Drop persistent metadata first so cold restart doesn't resurrect this
         // drawer (issue #32). #5231: this runs before the other removals so a

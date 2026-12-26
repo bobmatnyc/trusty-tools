@@ -48,6 +48,7 @@ fn filter_drawers_by_deny_tags_handles_edge_cases() {
         tags: tags.iter().map(|s| s.to_string()).collect(),
         layer: Some(2),
         score: Some(0.9),
+        exact: Vec::new(),
     };
 
     // Empty deny list → passthrough.
@@ -225,6 +226,7 @@ fn compose_injection_truncates_at_cap() {
             tags: vec!["tag1".into()],
             layer: Some(2),
             score: Some(0.9),
+            exact: Vec::new(),
         })
         .collect();
     let triples: Vec<RawTriple> = (0..5)
@@ -291,6 +293,7 @@ fn relevance_floor_drops_all_noise_drawers() {
             // The exact value `rescore_l1_by_similarity` assigns an essential
             // drawer the HNSW search never returned.
             score: Some(0.15),
+            exact: Vec::new(),
         })
         .collect();
     let out = filter_drawers_by_relevance_floor(noise, DEFAULT_RELEVANCE_FLOOR);
@@ -316,6 +319,7 @@ fn relevance_floor_keeps_high_scoring_drawer() {
         tags: Vec::new(),
         layer: Some(2),
         score: Some(score),
+        exact: Vec::new(),
     };
     let mixed = vec![
         make("genuine on-topic hit about rust integration", 0.56),
@@ -343,6 +347,7 @@ fn relevance_floor_keeps_drawer_without_score() {
         tags: Vec::new(),
         layer: Some(2),
         score: None,
+        exact: Vec::new(),
     }];
     let out = filter_drawers_by_relevance_floor(drawers, DEFAULT_RELEVANCE_FLOOR);
     assert_eq!(out.kept.len(), 1, "unknown score must not mean dropped");
@@ -364,6 +369,7 @@ fn compose_injection_announces_withheld_drawers() {
             tags: Vec::new(),
             layer: Some(2),
             score: Some(0.7),
+            exact: Vec::new(),
         })
         .collect();
     let out = compose_injection(None, &drawers, 3, &[], Some("alpha"));
@@ -465,6 +471,7 @@ fn project_scope_drops_foreign_cwd_drawer() {
         tags,
         layer: Some(2),
         score: Some(0.7),
+        exact: Vec::new(),
     };
     let drawers = vec![
         mk("acme", vec!["creator:cwd=/Users/bob/Acme/cto".to_string()]),
@@ -622,6 +629,7 @@ fn project_scope_keeps_a_repo_root_writer_when_the_session_is_in_a_crate() {
             tags: vec![format!("creator:cwd={cwd}")],
             layer: Some(2),
             score: Some(0.7),
+            exact: Vec::new(),
         }
     };
     let out = filter_drawers_by_project_scope(
@@ -659,6 +667,7 @@ fn project_scope_keeps_in_tree_writers_and_drops_prefix_siblings() {
         tags: vec![format!("creator:cwd={cwd}")],
         layer: Some(2),
         score: Some(0.7),
+        exact: Vec::new(),
     };
     let worktree = format!("{root}/.claude/worktrees/agent-abc123");
     let nested = format!("{root}/crates/trusty-memory/src");
@@ -683,6 +692,7 @@ fn project_scope_keeps_in_tree_writers_and_drops_prefix_siblings() {
         tags: vec!["worktree".into()],
         layer: Some(2),
         score: Some(0.7),
+        exact: Vec::new(),
     };
     let empty_cwd = mk("   ");
     let open = filter_drawers_by_project_scope(vec![untagged, empty_cwd], Some(root));
@@ -722,6 +732,7 @@ fn project_scope_counts_what_it_drops() {
         tags: vec![format!("creator:cwd={cwd}")],
         layer: Some(2),
         score: Some(0.7),
+        exact: Vec::new(),
     };
     let out = filter_drawers_by_project_scope(
         vec![
@@ -786,6 +797,7 @@ fn session_project_root_is_none_inside_a_separate_git_dir_child() {
         tags: vec![format!("creator:cwd={cwd}")],
         layer: Some(2),
         score: Some(0.7),
+        exact: Vec::new(),
     };
     let out = filter_drawers_by_project_scope(vec![drawer], resolved.as_deref());
     assert_eq!(
@@ -1818,7 +1830,7 @@ fn injection_drops_provenance_tags() {
         "tokio",
         "creator:version=0.21.2",
         "creator:source=mcp",
-        "creator:cwd=/Users/masa/trusty-mpm-projects/bobmatnyc/trusty-tools/.base",
+        "creator:cwd=/work/example/.base",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -2086,7 +2098,7 @@ async fn prompt_context_logs_recall_query_shape() {
         "<task-notification>\n\
          <task-id>a23c46a0439fa7881</task-id>\n\
          <tool-use-id>toolu_01PvoC76SpHX65DVbJi7sPes</tool-use-id>\n\
-         <output-file>/private/tmp/claude-502/-Users-masa-projects/tasks/a23.output</output-file>\n\
+         <output-file>/private/tmp/claude-502/-work-example-projects/tasks/a23.output</output-file>\n\
          <status>completed</status>\n\
          <summary>Agent \"rust integration\" finished</summary>\n\
          <result>{long_result}</result>\n\
@@ -2232,4 +2244,139 @@ fn compose_injection_keeps_a_kg_fact_tier_s_did_not_render() {
         1,
         "the Tier S fact is still rendered exactly once: {out}"
     );
+}
+
+/// Exact lookup end to end (#14232, S8 on the prompt hook): the prompt is cut
+/// before it is sent, and the number asked for is in the part that is lost.
+#[cfg(feature = "server")]
+#[tokio::test]
+async fn a_shortened_prompt_still_finds_the_number() {
+    let _guard = crate::commands::env_test_lock().lock().await;
+    let (state, _data_dir_tmp, _project_dir_tmp, project_dir, slug, daemon) =
+        spin_up_test_daemon_with_palace("prompt-ctx-exact").await;
+    let long = format!("{} Closes #5290.", "The build was green again. ".repeat(30));
+    for (text, tags) in [
+        (long.as_str(), json!([])),
+        (
+            "a raw prompt about #5290 and what came after it",
+            json!(["user-prompt"]),
+        ),
+    ] {
+        let args = json!({ "palace": slug, "text": text, "room": "General", "tags": tags });
+        crate::tools::dispatch_tool(&state, "memory_remember", args)
+            .await
+            .expect("memory_remember");
+    }
+    let id = crate::engine::palace::PalaceId::new(&slug);
+    let handle = state.registry.open_palace(&state.data_root, &id);
+    handle.expect("open palace").set_exact_lookup(true);
+
+    // The unit with the number is far past what the embedder can read.
+    let filler = "Please look at how the garden was planned last year.\n\n".repeat(400);
+    let prompt = format!("{filler}What about #5290?\n\n{filler}");
+    let shaped = shape_recall_query(&prompt, configured_query_budget());
+    assert!(!shaped.text.contains("5290"), "the prompt must lose it");
+    let payload = json!({
+        "hook_event_name": "UserPromptSubmit",
+        "cwd": project_dir.to_string_lossy(),
+        "prompt": prompt,
+    })
+    .to_string();
+    let body = build_injection_body(&payload).await;
+    daemon.shutdown().await;
+
+    let line = body.lines().next().unwrap_or_default();
+    assert!(line.starts_with("2 shown of 2 that hold #5290."), "{body}");
+    assert!(line.contains("1 of them held back here"), "{body}");
+    assert!(body.contains("Closes #5290."), "cut around it: {body}");
+    assert!(!body.contains("a raw prompt"), "{body}");
+
+    // The backfill report still counts the memory whose preview was cut.
+    let logs = state.data_root.join("logs");
+    let index = crate::commands::backfill_report::log_index::InjectionIndex::scan_dir(&logs);
+    let index = index.expect("scan the hook log");
+    let usual = format::drawer_preview(&long);
+    assert!(!body.contains(&usual), "the preview was cut: {body}");
+    assert_eq!(index.injections_for(&slug, &usual), 1);
+}
+
+/// A dead daemon is not "no memory" (#14232, section 7 "Failures"). With the
+/// switch off the hook prints nothing, as it always did.
+#[tokio::test]
+async fn a_dead_daemon_is_said_in_one_line() {
+    let _guard = crate::commands::env_test_lock().lock().await;
+    let tmp = tempfile::tempdir().expect("tempdir");
+    // SAFETY: `env_test_lock()` is held, serialising every env writer in this test binary.
+    unsafe { std::env::set_var(trusty_common::DATA_DIR_OVERRIDE_ENV, tmp.path()) };
+    let payload = json!({ "cwd": tmp.path().to_string_lossy(), "prompt": "what about it?" });
+    let payload = payload.to_string();
+    let body = build_body(&payload, true).await;
+    let quiet = build_body("", true).await;
+    let off = build_body(&payload, false).await;
+    unsafe { std::env::remove_var(trusty_common::DATA_DIR_OVERRIDE_ENV) };
+    assert_eq!(body, "Memory search did not answer this turn.\n");
+    assert_eq!(quiet, "", "no prompt, no search, no line");
+    assert_eq!(off, "", "with the switch off nothing changes");
+}
+
+/// The body deadline has the same line, and none without a prompt.
+#[test]
+fn a_late_search_is_said_in_one_line() {
+    let payload = json!({ "cwd": "/tmp/project-a", "prompt": "what about it?" });
+    assert_eq!(
+        no_answer_body(&payload.to_string(), true),
+        "Memory search did not answer this turn.\n"
+    );
+    assert_eq!(no_answer_body("", true), "");
+    assert_eq!(no_answer_body(&payload.to_string(), false), "");
+}
+
+/// Cases N7 and I1 of S8 on the prompt hook (#14232): an aged status note and
+/// the holder of a name, both asked for in the part of the prompt that is cut.
+#[cfg(feature = "server")]
+#[tokio::test]
+async fn a_shortened_prompt_still_finds_an_aged_note_and_a_name() {
+    let _guard = crate::commands::env_test_lock().lock().await;
+    let (state, _data_dir_tmp, _project_dir_tmp, project_dir, slug, daemon) =
+        spin_up_test_daemon_with_palace("prompt-ctx-exact-more").await;
+    for (text, tags) in [
+        (
+            "status: #5290 waits for a second review by the team",
+            json!(["status", "snapshot"]),
+        ),
+        (
+            "the sort after fuse_bm25_into_recall uses the drawer id",
+            json!([]),
+        ),
+    ] {
+        let args = json!({ "palace": slug, "text": text, "room": "General", "tags": tags });
+        crate::tools::dispatch_tool(&state, "memory_remember", args)
+            .await
+            .expect("memory_remember");
+    }
+    let id = crate::engine::palace::PalaceId::new(&slug);
+    let handle = state.registry.open_palace(&state.data_root, &id);
+    let handle = handle.expect("open palace");
+    handle.set_exact_lookup(true);
+    for drawer in handle.drawers.write().iter_mut() {
+        drawer.created_at = chrono::Utc::now() - chrono::Duration::days(60);
+    }
+
+    let filler = "Please look at how the garden was planned last year.\n\n".repeat(400);
+    let prompt = format!("{filler}Why #5290 and fuse_bm25_into_recall?\n\n{filler}");
+    let payload = json!({
+        "hook_event_name": "UserPromptSubmit",
+        "cwd": project_dir.to_string_lossy(),
+        "prompt": prompt,
+    })
+    .to_string();
+    let body = build_injection_body(&payload).await;
+    daemon.shutdown().await;
+    for held in ["#5290 waits", "after fuse_bm25_into_recall uses"] {
+        assert!(body.contains(held), "`{held}` in:\n{body}");
+    }
+    for counted in ["holds #5290.", "holds fuse_bm25_into_recall."] {
+        let line = body.lines().next().unwrap_or_default();
+        assert!(line.contains(counted), "`{counted}` in: {line}");
+    }
 }

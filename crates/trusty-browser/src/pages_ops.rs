@@ -87,6 +87,8 @@ const KEEP_LEASE: &[&str] = &[
     "TextDamaged",
     // #12440: a hidden tab's read that forced no frame changed nothing.
     crate::pages_frames::NOT_PAINTED,
+    // #14340: a refused value changed nothing.
+    "InvalidValue",
 ];
 
 pub(crate) fn hosted(origin: Option<&str>) -> Result<Option<String>, Stop> {
@@ -333,6 +335,7 @@ pub async fn run(
             "page_scroll" => pages::SCROLLED,
             "page_select" => pages::SELECTED,
             "page_drag" => pages::DRAGGED,
+            "page_type" if raw.get("value").is_some() => pages::TYPED, // #14340
             _ if cut => pages::CUT,
             _ => pages::DONE,
         };

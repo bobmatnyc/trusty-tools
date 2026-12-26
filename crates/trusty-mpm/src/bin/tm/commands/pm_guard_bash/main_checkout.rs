@@ -73,7 +73,7 @@
 //! `git merge` and `git rebase` the same lexical way, but it returns the verb
 //! and the directory
 //! instead of a reason: the caller then asks the daemon's directory-keyed
-//! `live_shared_tree_writers` who else is writing there and denies only when
+//! `Questions::writers_in` who else is writing there and denies only when
 //! the answer is non-empty. That second half is what makes the rule safe to
 //! state by verb alone. A solo session updating its own checkout is ordinary
 //! work and stays allowed; only a HEAD move under another live writer is
@@ -142,9 +142,11 @@ use crate::commands::pm_guard_bash::io_islands::{
 };
 use trusty_mpm::daemon::services::delegation_records::DelegationRecordView;
 
+use super::checkout_questions::{DocsCommit, HeadMove, every_question};
 use super::shell_groups::{self, Step};
 use super::{
-    PathEnv, git_dash_c_override, operator_checkouts, resolve_target_path, unresolved_target,
+    PathEnv, body_reading, git_dash_c_override, operator_checkouts, resolve_target_path,
+    unresolved_target,
 };
 use crate::commands::hook_rewrite::first_command_token;
 use crate::commands::pm_guard::is_source_code_path;
@@ -205,7 +207,12 @@ pub(crate) fn evaluate_main_checkout_destructive_command(
 ) -> Option<String> {
     // #13887: the rule's text work counts on the deadline's text clock.
     let _text = crate::commands::pm_guard_text_clock::stretch();
-    evaluate_main_checkout_destructive_command_in(command, cwd, &PathEnv::from_process())
+    let judge =
+        || evaluate_main_checkout_destructive_command_in(command, cwd, &PathEnv::from_process());
+    // #14108: refused as 2.0.0 reads it, or with its bodies read.
+    judge()
+        .or_else(|| body_reading::in_bodies(command, judge))
+        .or_else(|| body_reading::in_operands(command, judge))
 }
 
 /// [`evaluate_main_checkout_destructive_command`] against an explicit
@@ -354,13 +361,38 @@ pub(crate) enum CommitVerdict {
 /// `grouped_commits_outside_a_main_checkout_and_grouped_reads_stay_allowed`,
 /// `a_cd_inside_eval_persists_9127`, `commit_or_reset_behind_coproc_must_deny_9127`,
 /// `commit_in_a_shape_the_walker_cannot_place_is_refused_9127`.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "#14108: the hook asks about every commit")
+)]
 pub(crate) fn evaluate_main_checkout_commit_command(
     command: &str,
     cwd: &Path,
 ) -> Option<CommitVerdict> {
+    first_commit(main_checkout_commits(command, cwd))
+}
+
+/// The answers of [`main_checkout_commits`] as one verdict: its refusal, or its
+/// first question.
+fn first_commit(found: Result<Vec<DocsCommit>, String>) -> Option<CommitVerdict> {
+    match found {
+        Err(reason) => Some(CommitVerdict::Deny(reason)),
+        Ok(commits) => {
+            let (root, dirs) = commits.into_iter().next()?;
+            Some(CommitVerdict::DocsOnly { root, dirs })
+        }
+    }
+}
+
+/// Every docs-only commit [`evaluate_main_checkout_commit_command`] describes,
+/// in any body reading (#14108); `Err` refuses the command unasked.
+/// Test: `a_docs_commit_in_a_handler_body_asks_the_daemon`.
+pub(crate) fn main_checkout_commits(command: &str, cwd: &Path) -> Result<Vec<DocsCommit>, String> {
     // #13887: the rule's text work counts on the deadline's text clock.
     let _text = crate::commands::pm_guard_text_clock::stretch();
-    evaluate_main_checkout_commit_command_in(command, cwd, &PathEnv::from_process())
+    every_question(command, || {
+        commits_as_read(command, cwd, &PathEnv::from_process())
+    })
 }
 
 /// [`evaluate_main_checkout_commit_command`] against an explicit environment.
@@ -369,16 +401,20 @@ pub(crate) fn evaluate_main_checkout_commit_command(
 /// the unresolved-target rule (#7234) needs `$HOME` absent, and this is the
 /// seam that pins it without touching process-global env.
 /// Test: `commit_deny_names_a_surviving_tilde_rather_than_the_checkout`.
+#[cfg(test)]
 fn evaluate_main_checkout_commit_command_in(
     command: &str,
     cwd: &Path,
     env: &PathEnv,
 ) -> Option<CommitVerdict> {
+    first_commit(commits_as_read(command, cwd, env))
+}
+
+/// [`main_checkout_commits`] in the reading in force, against `env`.
+fn commits_as_read(command: &str, cwd: &Path, env: &PathEnv) -> Result<Vec<DocsCommit>, String> {
     // #9127: fail closed — grouping that does not parse cannot be placed.
     if !shell_groups::grouped_steps(command).parsed && shell_groups::mentions_git_commit(command) {
-        return Some(CommitVerdict::Deny(
-            shell_groups::UNPARSED_GROUP_COMMIT_REASON.to_string(),
-        ));
+        return Err(shell_groups::UNPARSED_GROUP_COMMIT_REASON.to_string());
     }
     // `main_checkout_root` rather than `is_main_checkout` for the reason #5769
     // gave the HEAD-move rule: `cd crates/foo && git commit` resolves a
@@ -395,36 +431,46 @@ fn evaluate_main_checkout_commit_command_in(
         .find(|(_, target, _)| cd_tracking::is_overflow(target))
         && let Some(unresolved) = unresolved_target(target)
     {
-        return Some(CommitVerdict::Deny(unresolved_directory_deny_reason(
+        return Err(unresolved_directory_deny_reason(
             COMMIT_UNRESOLVED_HEADLINE,
             verb,
             &unresolved.shown,
             &unresolved.token,
-        )));
+        ));
     }
-    let (verb, target, tail, root) = targets.into_iter().find_map(|(verb, target, tail)| {
-        main_checkout_root(&target).map(|root| (verb, target, tail, root))
-    })?;
+    // #14108: every one of them, not the first.
+    let commits: Vec<_> = targets
+        .into_iter()
+        .filter_map(|(verb, target, tail)| {
+            main_checkout_root(&target).map(|root| (verb, target, tail, root))
+        })
+        .collect();
+    let Some((_, _, _, first_root)) = commits.first() else {
+        return Ok(Vec::new());
+    };
     // #7234: that upward walk is exactly what an unresolved component subverts.
     // `git -C ~/scratch/repo commit` with `$HOME` unset leaves `~` literal, the
     // path is joined onto the launch directory, and the walk finds the LAUNCH
     // directory's `.git` — so the refusal named a checkout the command never
     // addressed. Asked before the index is read, because a target this cannot
     // place is refused whatever is staged.
-    if let Some(unresolved) = unresolved_target(&target) {
-        return Some(CommitVerdict::Deny(unresolved_directory_deny_reason(
+    if let Some((verb, unresolved)) = commits
+        .iter()
+        .find_map(|(verb, target, ..)| unresolved_target(target).map(|u| (verb, u)))
+    {
+        return Err(unresolved_directory_deny_reason(
             COMMIT_UNRESOLVED_HEADLINE,
-            &verb,
+            verb,
             &unresolved.shown,
             &unresolved.token,
-        )));
+        ));
     }
     // #5788 review, CRITICAL 1: one index read authorises at most one commit,
     // and only when nothing between the read and that commit can change the
     // index. Asked before the staged set is even read, because a composition
     // this cannot vouch for is refused whatever is staged.
     if !command_is_a_lone_commit(command) {
-        return Some(CommitVerdict::Deny(composed_commit_deny_reason(&root)));
+        return Err(composed_commit_deny_reason(first_root));
     }
     // #8485: a disposable clone under the session scratchpad shares no HEAD with
     // anyone — the same canonicalized proof the destructive rule uses (#8339).
@@ -432,15 +478,19 @@ fn evaluate_main_checkout_commit_command_in(
     // first-segment-only answer let `git -C <pad>/c commit; git -C <main>
     // commit -a` through (the #5788 CRITICAL-1 shape).
     if every_commit_lands_in_a_scratchpad_clone(command, cwd, env) {
-        return None;
+        return Ok(Vec::new());
     }
-    Some(classify_staged_commit(
-        &tail,
-        staged_paths(&target),
-        &target,
-        root,
-        operator_checkouts::is_documents_repo,
-    ))
+    commits
+        .into_iter()
+        .map(|(_, target, tail, root)| {
+            let staged = staged_paths(&target);
+            let documents = operator_checkouts::is_documents_repo;
+            match classify_staged_commit(&tail, staged, &target, root, documents) {
+                CommitVerdict::Deny(reason) => Err(reason),
+                CommitVerdict::DocsOnly { root, dirs } => Ok((root, dirs)),
+            }
+        })
+        .collect()
 }
 
 /// Whether every `git commit` target in `command` is a scratchpad clone (#8485).
@@ -672,15 +722,34 @@ fn commit_flags_leave_the_index_authoritative(tail: &[String]) -> bool {
 /// keyed a directory no record could match.
 /// Test: `main_checkout_head_move_*`, and end to end in
 /// `tests/tm_hook_pm_guard.rs`.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "#14108: the hook asks about every move")
+)]
 pub(crate) fn main_checkout_head_move(
     command: &str,
     cwd: &Path,
 ) -> Option<Result<(String, PathBuf, PathBuf), String>> {
+    match main_checkout_head_moves(command, cwd) {
+        Err(reason) => Some(Err(reason)),
+        Ok(moves) => moves.into_iter().next().map(Ok),
+    }
+}
+
+/// Every HEAD move [`main_checkout_head_move`] describes, in any body reading
+/// (#14108); `Err` refuses the command unasked.
+/// Test: `every_checkout_a_command_moves_is_asked_about`.
+pub(crate) fn main_checkout_head_moves(command: &str, cwd: &Path) -> Result<Vec<HeadMove>, String> {
     // #13887: the rule's text work counts on the deadline's text clock.
     let _text = crate::commands::pm_guard_text_clock::stretch();
+    every_question(command, || head_moves_as_read(command, cwd))
+}
+
+/// [`main_checkout_head_moves`] in the reading in force (#14108).
+fn head_moves_as_read(command: &str, cwd: &Path) -> Result<Vec<HeadMove>, String> {
     // #9127 critic r4 HIGH: an unplaced `eval "cd <wt>"` must not place it.
     if let Some(reason) = shell_groups::unplaced_git_verb_reason(command, starts_a_head_move) {
-        return Some(Err(reason));
+        return Err(reason);
     }
     let targets =
         git_verb_targets_with_tail(command, cwd, &PathEnv::from_process(), starts_a_head_move);
@@ -692,17 +761,17 @@ pub(crate) fn main_checkout_head_move(
         .iter()
         .find_map(|(verb, target, _)| unresolved_target(target).map(|u| (verb, u)))
     {
-        return Some(Err(unresolved_directory_deny_reason(
+        return Err(unresolved_directory_deny_reason(
             DESTRUCTIVE_UNRESOLVED_HEADLINE,
             verb,
             &unresolved.shown,
             &unresolved.token,
-        )));
+        ));
     }
-    let (verb, target, root) = targets
+    Ok(targets
         .into_iter()
-        .find_map(|(verb, target, _)| main_checkout_root(&target).map(|r| (verb, target, r)))?;
-    Some(Ok((verb, target, root)))
+        .filter_map(|(verb, target, _)| main_checkout_root(&target).map(|r| (verb, target, r)))
+        .collect())
 }
 
 /// Flags that operate on an operation already in progress rather than start a

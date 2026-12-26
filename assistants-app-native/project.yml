@@ -12,11 +12,20 @@ targets:
       - Sources/TrustyDesktop/TranscriptScroll.swift
       - Sources/TrustyDesktop/Foundry.swift
       - Sources/TrustyDesktop/TurnActivity.swift
+      - Sources/TrustyDesktop/StepTable.swift
       - Sources/TrustyDesktop/ChatAPI.swift
+      - Sources/TrustyDesktop/AttachmentImage.swift
+      - Sources/TrustyDesktop/AttachmentMark.swift
+      - Sources/TrustyDesktop/AttachmentImports.swift
       - Sources/TrustyDesktop/ConversationCache.swift
       - Sources/TrustyDesktop/LocalIdentifiers.swift
       - Sources/TrustyDesktop/ChatStore.swift
       - Sources/TrustyDesktop/ReplyFeedback.swift
+      - Sources/TrustyDesktop/OwnerRequest.swift
+      - Sources/TrustyDesktop/OwnerRequestAnswer.swift
+      - Sources/TrustyDesktop/OwnerRequestView.swift
+      - Sources/TrustyDesktop/VoiceDelivery.swift
+      - Sources/TrustyDesktop/ComposerStage.swift
       - Sources/TrustyDesktop/RequestSigning.swift
       - Sources/TrustyDesktop/WorkspaceShell.swift
       - Sources/TrustyDesktop/WorkspaceAPI.swift
@@ -60,7 +69,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(TA_APP_ID_PREFIX).iphoneprototype
         CODE_SIGN_STYLE: Automatic
         MARKETING_VERSION: "0.1"
-        CURRENT_PROJECT_VERSION: 25
+        CURRENT_PROJECT_VERSION: 26
         PRODUCT_NAME: Trusty
         SWIFT_VERSION: "6.0"
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -72,7 +81,13 @@ targets:
   TrustyMobileTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [iPhone/Tests]
+    sources:
+      - iPhone/Tests
+      - Tests/TrustyDesktopTests/AttachmentImageTests.swift
+      - Tests/TrustyDesktopTests/AttachmentImportsTests.swift
+      - Tests/TrustyDesktopTests/AttachmentMarkTests.swift
+      - Tests/TrustyDesktopTests/OwnerRequestTests.swift
+      - Tests/TrustyDesktopTests/OwnerRequestStoreTests.swift
     dependencies:
       - target: Trusty
     configFiles:

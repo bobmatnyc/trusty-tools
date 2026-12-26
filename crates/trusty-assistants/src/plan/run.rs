@@ -21,8 +21,8 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use tokio::time::Instant;
 
-use super::store::{PlanState, PlanStore};
-use super::tick::{Poster, TickReport, homes_under, tick_homes};
+use super::store::{Plan, PlanState, PlanStore};
+use super::tick::{Poster, TickReport, homes_under, tick_checks, tick_plans};
 use super::watch::{EventSink, StoreEvents, StoreWatch, WATCH_FAILED};
 
 /// The shortest sleep before a due plan, so a store that keeps failing
@@ -43,7 +43,7 @@ pub(super) const MIN_WAIT: Duration = Duration::from_secs(1);
 /// `super::tests::run_tests::a_missed_wake_is_caught_by_the_safety_check`.
 pub const SAFETY_CHECK: Duration = Duration::from_secs(600);
 
-/// The earliest next run of an active plan under `root`, if any.
+/// The earliest wake time ([`Plan::wake_at`]) of an active plan under `root`, if any.
 async fn earliest(root: &Path) -> Option<DateTime<Utc>> {
     let mut best: Option<DateTime<Utc>> = None;
     for home in homes_under(root).ok()? {
@@ -53,7 +53,7 @@ async fn earliest(root: &Path) -> Option<DateTime<Utc>> {
         for t in fold
             .live()
             .filter(|p| p.state == PlanState::Active)
-            .filter_map(|p| p.next_run)
+            .filter_map(Plan::wake_at)
         {
             best = Some(best.map_or(t, |b| b.min(t)));
         }
@@ -114,13 +114,16 @@ fn fault_report(why: &str) -> TickReport {
 /// failed arm is reported and retried on the next check. `shutdown` is
 /// polled during the pass and the wait; a pass it interrupts is dropped, and
 /// the slot it had claimed stays `running` (retried, or settled failed when
-/// the next slot fires).
+/// the next slot fires). #12800: the ordinary plans are reported before the
+/// checks start, so a stop during a look loses no line of a settled run; the
+/// checks give a second report only when they have something to say.
 /// Test: `super::tests::run_tests::run_picks_up_a_plan_added_by_another_writer`,
 /// `super::tests::run_tests::only_the_safety_check_runs_without_a_change_or_a_due_plan`,
 /// `super::tests::run_tests::a_watcher_error_runs_one_pass_and_rearms_at_the_safety_check`,
 /// `super::tests::run_tests::a_failing_arm_is_retried_only_at_the_safety_check`,
 /// `super::tests::run_tests::a_silently_dead_watch_is_rearmed_at_the_next_safety_check`,
-/// `super::tests::run_tests::shutdown_during_a_post_returns_at_once`.
+/// `super::tests::run_tests::shutdown_during_a_post_returns_at_once`,
+/// `super::tests::check_tick_tests::a_stop_during_a_look_keeps_the_line_of_a_settled_plan`.
 pub async fn run_loop<W, S, R>(
     root: &Path,
     poster: &dyn Poster,
@@ -149,11 +152,19 @@ pub async fn run_loop<W, S, R>(
         });
         // #12836 critic fix 2: a signal mid-pass ends the loop at once; the
         // claim in flight is left `running` for the next runner to settle.
-        let pass = tokio::select! {
+        let (pass, readable) = tokio::select! {
             () = &mut shutdown => return,
-            pass = tick_homes(&homes, poster, Utc::now()) => pass,
+            pass = tick_plans(&homes, poster, Utc::now()) => pass,
         };
+        // #12800: before the checks, which wait on a store and a mailbox.
         report(&pass);
+        let checks = tokio::select! {
+            () = &mut shutdown => return,
+            checks = tick_checks(&readable, poster, Utc::now()) => checks,
+        };
+        if !(checks.runs.is_empty() && checks.errors.is_empty()) {
+            report(&checks);
+        }
         let due = earliest(root)
             .await
             .map(|t| Instant::now() + wait_for(t, Utc::now()));

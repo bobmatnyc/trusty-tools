@@ -81,7 +81,9 @@ gh project item-add <project-number> --owner <owner> \
 
 `--parent` takes the tracker's issue number and creates the native sub-issue
 link in the same call. `<type>` is one of `bug`, `enhancement`, `refactor`,
-`chore`, `documentation`, `epic`; `<milestone>` is the tracker's. A phase that
+`chore`, `documentation`, `epic`; `<milestone>` is the tracker's, except that a
+`bug` phase never inherits a feature milestone (`tm-ticketing`, "Choosing the
+milestone"). A phase that
 must wait on another takes `--blocked-by <number>` on the same `create`.
 
 To adopt an issue that already exists as a phase: retitle it to the phase

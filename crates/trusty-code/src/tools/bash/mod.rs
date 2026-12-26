@@ -6,13 +6,15 @@
 //! output and self-correct without aborting the loop.
 //! What: `BashTool` implements `ToolExecutor`; it runs a command via `sh -c`
 //! inside `tokio::process::Command`, enforces a configurable timeout, kills the
-//! child (and its process group on Unix) on expiry, captures stdout + stderr
-//! (each truncated to 100 KB), and returns a structured result that includes
-//! the exit code, captured output, and a timeout flag.
+//! child (and its process group on Unix) on expiry, drains stdout + stderr
+//! (each kept to its first and last 50 KiB, see [`capture`]), and returns the
+//! captured output with separate timeout, truncation, signal and exit-code
+//! lines.
 //! Test: Unit tests live in `bash::tests`; they cover fast success, non-zero
 //! exit, timeout-kill, cwd honoring, stdout/stderr truncation, registry
 //! registration, and dispatch.
 
+mod capture;
 mod sandbox;
 #[cfg(test)]
 mod tests;
@@ -22,17 +24,23 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::time::timeout;
 
 use crate::tools::traits::{ServiceTier, ToolExecutor, ToolResult};
 
+use capture::{Capture, drain, render};
 use sandbox::Sandbox;
 pub use sandbox::{SandboxError, SandboxedBashTool};
 
-/// Maximum bytes captured from stdout or stderr before truncation.
+/// Maximum bytes kept from stdout or stderr; past it, the middle is dropped.
 pub(crate) const MAX_OUTPUT_BYTES: usize = 100 * 1024; // 100 KB
+
+/// How long a timed-out call keeps reading what the pipes still hold.
+///
+/// Why: #13820: a descendant in another session can hold a pipe open after
+/// the group kill, so the read after a timeout must be bounded.
+const POST_KILL_DRAIN: Duration = Duration::from_millis(250);
 
 /// Default command timeout in seconds.
 const DEFAULT_TIMEOUT_SECS: u64 = 120;
@@ -53,10 +61,14 @@ pub const BASH_TOOL_NAME: &str = "bash";
 /// can read failing test output and iterate.
 /// What: Wraps `tokio::process::Command` launched via `sh -c`; enforces a
 /// configurable per-call timeout; kills the child process group (POSIX) on
-/// expiry; truncates large outputs.
+/// expiry; keeps the head and tail of large outputs.
 /// Test: `bash::tests::fast_command_exit_zero`, `nonzero_exit_is_recoverable`,
 /// `timeout_kills_child`, `cwd_is_honored`, `stdout_truncation`,
-/// `registry_registration_and_dispatch`.
+/// `registry_registration_and_dispatch`,
+/// `output_over_the_cap_keeps_head_and_tail_with_a_marker`,
+/// `a_signal_is_not_reported_as_exit_minus_one`,
+/// `a_timeout_returns_the_output_captured_so_far`,
+/// `a_command_writing_over_1_mib_finishes_without_blocking`.
 pub struct BashTool {
     /// Working directory for the spawned process. `None` means inherit the
     /// tcode process's current directory.
@@ -238,14 +250,15 @@ impl BashTool {
         let mut stderr_handle = child.stderr.take().expect("stderr is piped");
 
         // ── Read stdout + stderr + wait with timeout ───────────────────────
+        // #13820: the captures live outside the timed future, so a timeout
+        // still has the bytes read so far.
+        let mut stdout_capture = Capture::new(MAX_OUTPUT_BYTES);
+        let mut stderr_capture = Capture::new(MAX_OUTPUT_BYTES);
         let run_result = timeout(call_timeout, async {
-            let mut stdout_bytes = Vec::new();
-            let mut stderr_bytes = Vec::new();
-
-            // Read both streams concurrently to avoid pipe deadlocks.
-            let (stdout_res, stderr_res, wait_res) = tokio::join!(
-                read_capped(&mut stdout_handle, MAX_OUTPUT_BYTES),
-                read_capped(&mut stderr_handle, MAX_OUTPUT_BYTES),
+            // Read both streams to EOF concurrently, so neither pipe fills.
+            let ((), (), wait_res) = tokio::join!(
+                drain(&mut stdout_handle, &mut stdout_capture),
+                drain(&mut stderr_handle, &mut stderr_capture),
                 async {
                     let reaped = child.wait().await;
                     // #12707: the pgid may be reused once the shell is
@@ -254,12 +267,7 @@ impl BashTool {
                     reaped
                 }
             );
-
-            stdout_bytes.extend_from_slice(&stdout_res);
-            stderr_bytes.extend_from_slice(&stderr_res);
-
-            let status = wait_res?;
-            Ok::<_, std::io::Error>((stdout_bytes, stderr_bytes, status))
+            wait_res
         })
         .await;
 
@@ -286,45 +294,39 @@ impl BashTool {
                 // or the case where setsid failed and we fall back to the child
                 // itself).
                 let _ = child.kill().await;
-                let _ = child.wait().await;
+                // #13820: report the real status, or none, never a made-up code.
+                let status = child.wait().await.ok();
                 group_guard.disarm();
+                // #13820: take what the pipes still buffer, bounded because a
+                // descendant outside the group may hold them open.
+                let _ = timeout(POST_KILL_DRAIN, async {
+                    tokio::join!(
+                        drain(&mut stdout_handle, &mut stdout_capture),
+                        drain(&mut stderr_handle, &mut stderr_capture)
+                    )
+                })
+                .await;
 
+                // #13820: keep the output captured so far.
+                let report = render(&stdout_capture, &stderr_capture, status, true);
                 ToolResult::err(format!(
-                    "bash: command timed out after {timeout_secs}s and was killed\ncommand: {command}"
+                    "bash: command timed out after {timeout_secs}s and was killed\ncommand: {command}\n\n{report}"
                 ))
             }
 
             // ── Completed (exit 0 or non-zero) ────────────────────────────
-            Ok(Ok((stdout_bytes, stderr_bytes, status))) => {
+            Ok(Ok(status)) => {
                 // The shell exited on its own; its group is not ours to kill.
                 group_guard.disarm();
-                let stdout = lossy_truncated(&stdout_bytes, MAX_OUTPUT_BYTES);
-                let stderr = lossy_truncated(&stderr_bytes, MAX_OUTPUT_BYTES);
-                let exit_code = status.code().unwrap_or(-1);
-
-                let mut out = String::new();
-                if !stdout.is_empty() {
-                    out.push_str("stdout:\n");
-                    out.push_str(&stdout);
-                    if !stdout.ends_with('\n') {
-                        out.push('\n');
-                    }
-                }
-                if !stderr.is_empty() {
-                    if !out.is_empty() {
-                        out.push('\n');
-                    }
-                    out.push_str("stderr:\n");
-                    out.push_str(&stderr);
-                    if !stderr.ends_with('\n') {
-                        out.push('\n');
-                    }
-                }
-                out.push_str(&format!("exit_code: {exit_code}"));
-
                 // Non-zero exit is a *recoverable* result (failing pytest output
                 // should be fed back to the model, not abort the loop).
-                ToolResult::ok(out)
+                // #13820: a signal is its own line, not exit code -1.
+                ToolResult::ok(render(
+                    &stdout_capture,
+                    &stderr_capture,
+                    Some(status),
+                    false,
+                ))
             }
 
             // ── IO error from wait() ───────────────────────────────────────
@@ -374,47 +376,5 @@ impl Drop for ProcessGroupGuard {
                 libc::kill(-pgid, libc::SIGKILL);
             }
         }
-    }
-}
-
-/// Read up to `cap` bytes from an async reader without exceeding memory.
-///
-/// Why: Commands like `find /` can produce GB of output; we must bound
-/// memory without blocking the executor.
-/// What: Reads the full stream into a `Vec<u8>` capped at `cap` bytes;
-/// silently discards the remainder (the caller appends a truncation notice).
-/// Test: `bash::tests::stdout_truncation`.
-pub(crate) async fn read_capped<R: AsyncReadExt + Unpin>(reader: &mut R, cap: usize) -> Vec<u8> {
-    let mut buf = Vec::with_capacity(cap.min(4096));
-    let mut tmp = [0u8; 4096];
-    loop {
-        match reader.read(&mut tmp).await {
-            Ok(0) => break,
-            Ok(n) => {
-                let remaining = cap.saturating_sub(buf.len());
-                if remaining == 0 {
-                    break;
-                }
-                buf.extend_from_slice(&tmp[..n.min(remaining)]);
-            }
-            Err(_) => break,
-        }
-    }
-    buf
-}
-
-/// Convert bytes to a lossy UTF-8 string, appending a truncation notice when
-/// the captured byte count exactly equals `cap`.
-///
-/// Why: The LLM needs text; raw bytes are not useful. The truncation notice
-/// tells the model that output was cut so it can adjust.
-/// What: Calls `String::from_utf8_lossy`, then checks for truncation.
-/// Test: `bash::tests::stdout_truncation`.
-pub(crate) fn lossy_truncated(bytes: &[u8], cap: usize) -> String {
-    let s = String::from_utf8_lossy(bytes).into_owned();
-    if bytes.len() >= cap {
-        format!("{s}\n[... output truncated at {cap} bytes ...]")
-    } else {
-        s
     }
 }

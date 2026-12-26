@@ -60,8 +60,9 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// #13420: the Architect panel shows a sent message's wait, scrolls to a new reply, keeps its selected thread
 /// and labels an unread one, which panel_link.js stores;
 /// #14053: pages_text.js holds page_replace_text, which pages.js wires in;
-/// #12440: a hidden tab's read that forces no frame refuses NotPainted.
-const EMBEDDED_SIGNATURE: &str = "32577a02355644805a1b2a9285e211c000e7f1347443a9526717f16fa3ac6643";
+/// #12440: a hidden tab's read that forces no frame refuses NotPainted;
+/// #14340: pages.js sets date, time, color and range fields through page_type.
+const EMBEDDED_SIGNATURE: &str = "e89505c9a3d699a125e6d95b37bf3bcdd01b24e347a1543c59c4520d12c3555a";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

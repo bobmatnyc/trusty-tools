@@ -1478,7 +1478,7 @@ fn dotted_capitalised_filenames_are_not_flagged() {
             "Agents.app.bak-20260729-000028.zip",
         ),
         ("milestone label", "Milestone-1.3.5-Release-Candidate"),
-        ("person-dated note", "Bob.Matsuoka-20260804-notes.md"),
+        ("person-dated note", "Example.Developer-20260804-notes.md"),
         // Underscore is an identifier delimiter too (#4739): these were false
         // positives on origin/main for the same reason, one delimiter over.
         ("snake_case capitalised", "Trusty_Agents_20260804"),
@@ -2135,7 +2135,7 @@ const RECURRENCE_FALSE_POSITIVES: &[(&str, &str)] = &[
         "#5513",
         "https://github.com/bobmatnyc/trusty-tools/pull/4723",
     ),
-    ("#5513", "file:///Users/masa/trusty-tools/crates/common"),
+    ("#5513", "file:///Users/example/trusty-tools/crates/common"),
     ("#5513", "mongodb://cluster0.mongodb.net/analytics-store"),
     // #4977 — the paths and CamelCase filenames the tightened slash-path branch
     // must keep admitting while it stops admitting blobs.
@@ -2641,7 +2641,7 @@ fn bare_github_urls_are_not_flagged() {
         // The four ex-residue tokens from #4312 round 3.
         "https://github.com/bobmatnyc/trusty-tools/pull/4723",
         "https://github.com/bobmatnyc/trusty-tools/issues/4312",
-        "file:///Users/masa/trusty-tools/crates/common",
+        "file:///Users/example/trusty-tools/crates/common",
         "mongodb://cluster0.mongodb.net/analytics-store",
         // Further ordinary shapes of the same class.
         "https://github.com/bobmatnyc/trusty-tools/pull/4967#issuecomment-1",

@@ -31,7 +31,8 @@
 //!   [`not_found_note`] appended. A refused save counts (#13345): its reply
 //!   names the outcome and the existing path.
 //! - [`builds_or_revises`]: [`BUILD`] or a revise verb; the writing flow's
-//!   by-title reply skips such a request (#12832 item 11).
+//!   by-title reply skips such a request (#12832 item 11). [`builds_title`]
+//!   is the narrower test for a request that opens with the verb (#14319).
 //!
 //! Test: `super::tests::source_lookup_tests` — the whole module.
 
@@ -46,6 +47,7 @@ use trusty_code::llm::{FunctionCall, ToolCall};
 use trusty_code::tools::{ToolRegistry, ToolResult};
 
 use super::live_state::ToolCallRecord;
+use super::okg_docs;
 use super::okg_search::OKG_SEARCH_TOOL_NAME;
 use super::read_saved::READ_SAVED_MARKDOWN_TOOL_NAME;
 use super::save_markdown::SAVE_MARKDOWN_TOOL_NAME;
@@ -136,6 +138,27 @@ static REVISE: LazyLock<Regex> = LazyLock::new(|| {
 /// `super::tests::writing_tests::a_rewrite_request_for_a_missing_title_keeps_the_model_text`.
 pub fn builds_or_revises(question: &str) -> bool {
     BUILD.is_match(question) || REVISE.is_match(question)
+}
+
+/// Whether `question` opens with a verb of [`BUILD`] or [`REVISE`] and names
+/// `title` after it in the same sentence.
+///
+/// Why: #14319 — [`builds_or_revises`] also takes "Did you update …?" and a
+/// verb in a quoted mail; a tied title there must not stop the request.
+/// What: the verb is the first word of [`okg_docs::request_of`]; `you finish`,
+/// `then make` and `based on` are no opening verb.
+/// Test: `super::tests::writing_unit_tests::only_an_opening_verb_builds_a_title`.
+pub fn builds_title(question: &str, title: &str) -> bool {
+    let request = okg_docs::request_of(question);
+    [&*BUILD, &*REVISE]
+        .into_iter()
+        .filter_map(|verbs| verbs.find(request))
+        .filter(|verb| verb.start() == 0 && !verb.as_str().contains(char::is_whitespace))
+        .any(|verb| {
+            let rest = okg_docs::sentence_of(&request[verb.end()..]);
+            let words = |s: &str| format!(" {} ", okg_docs::normalize(s));
+            words(rest).contains(&words(title))
+        })
 }
 
 /// One `okg_search` hit line: `path:line: text`; group 1 is the text.

@@ -74,7 +74,7 @@ fn ops_in(ops: &[(usize, OperatorCtx)], (start, end): (usize, usize)) -> &[(usiz
 /// Test: `heredoc_bodies_*`.
 pub(super) struct HeredocBodies {
     spans: Vec<(usize, usize)>,
-    frames: Vec<(usize, usize)>,
+    pub(super) frames: Vec<(usize, usize)>,
     data: Vec<DataBody>,
     /// #9155: every body whose delimiter was unquoted, data or shell source.
     expanding: Vec<(usize, usize)>,

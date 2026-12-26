@@ -274,11 +274,35 @@ pub(crate) fn checkout_origin(checkout: &Path) -> Result<Option<String>, String>
     match crate::core::remote_mode::remote_mode(checkout) {
         Ok(RemoteMode::Origin(origin)) => Ok(Some(origin)),
         Ok(RemoteMode::LocalOnly { .. } | RemoteMode::NotARepository) => Ok(None),
-        Err(e) => Err(format!(
-            "tm: cannot start session: git cannot read the origin of {} ({e}), so tm cannot \
-             tell whether its gh account is pinned. No token was injected.",
-            checkout.display()
-        )),
+        Err(e) => Err(unreadable_origin(checkout, &e)),
+    }
+}
+
+/// The refusal for a checkout whose origin git cannot read (#9750).
+fn unreadable_origin(checkout: &Path, e: &str) -> String {
+    format!(
+        "tm: cannot start session: git cannot read the origin of {} ({e}), so tm cannot \
+         tell whether its gh account is pinned. No token was injected.",
+        checkout.display()
+    )
+}
+
+/// [`checkout_origin`] for an interactive launch, which may start in a bare
+/// repository.
+///
+/// Why: git reads a bare repository only when the call names it, so
+/// [`checkout_origin`] refuses every start there.
+/// What: in a bare repository outside a checkout, the origin read by naming
+/// its git directory; a failed read is the same refusal. Anywhere else
+/// [`checkout_origin`], so a relaunch keeps its behaviour.
+/// Test: `start_bare_shape_outside_a_checkout_passes_the_account_step`,
+/// `start_bare_shape_with_an_unproven_account_is_refused`,
+/// `start_bare_shape_that_git_cannot_read_is_refused`.
+fn launch_origin(checkout: &Path) -> Result<Option<String>, String> {
+    match crate::core::harness_root::bare_git_dir_outside_a_checkout(checkout) {
+        Some(git_dir) => crate::core::git_origin::origin_url_of_bare(&git_dir)
+            .map_err(|e| unreadable_origin(checkout, &e)),
+        None => checkout_origin(checkout),
     }
 }
 
@@ -290,14 +314,14 @@ pub(crate) fn checkout_origin(checkout: &Path) -> Result<Option<String>, String>
 /// What: `account` (the `--account` flag) is an account-only pin; otherwise
 /// [`session_pin_with`] over the host's registry and `[accounts]` table. Then
 /// [`check_pin`] with the real `gh` and `GET /user`. `Ok(())` for an unpinned
-/// checkout; an `Err` when git cannot read the origin ([`checkout_origin`]).
+/// checkout; an `Err` when git cannot read the origin (`launch_origin`).
 /// Blocking; run it off the async executor.
 /// Test: `a_launch_check_whose_origin_git_cannot_read_is_refused`; the other
 /// decisions are [`session_pin_with`]'s and [`check_pin`]'s.
 pub fn check_launch_login(checkout: &Path, account: Option<&str>) -> Result<(), String> {
     use crate::core::gh_account_proof::{CliTokenProbe, HttpUserCheck};
     // #9750: a git error reading `origin` refuses the launch.
-    let Some(origin) = checkout_origin(checkout)? else {
+    let Some(origin) = launch_origin(checkout)? else {
         return Ok(());
     };
     let aliases = SshHostAliases::for_current_user();

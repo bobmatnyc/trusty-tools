@@ -178,6 +178,8 @@ pub struct AppState {
     pub(crate) assistants_ask_limits: crate::assistants_uds::ask::AskLimits,
     /// #11748 review: one permit per in-flight ask.
     pub(crate) assistants_ask_permits: Arc<tokio::sync::Semaphore>,
+    /// #14392: the bounds and the running typeahead of the okg read routes.
+    pub(crate) assistants_okg: Arc<crate::assistants_uds::okg_routes::OkgRuns>,
     /// #12453, #13070: the owner login and token file; `None` (the default)
     /// means no ask is ever the owner's.
     pub(crate) assistants_owner: Option<Arc<crate::assistants_uds::owner_config::OwnerConfig>>,
@@ -322,6 +324,7 @@ impl AppState {
             assistants_ask_permits: Arc::new(tokio::sync::Semaphore::new(
                 crate::assistants_uds::ask_route::MAX_CONCURRENT_ASKS,
             )),
+            assistants_okg: Arc::default(),
             assistants_owner: None,
             assistants_plan_owner_login: None,
             events: Arc::new(crate::events_uds::EventsRelay::new()),

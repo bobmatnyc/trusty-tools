@@ -54,15 +54,39 @@ Two backends:
   `mock-b`, from `mock_stream.py`, for tests only. They are synthetic chat
   and not real assistants.
 
-Four actions sit inside the same chat screen:
+Five actions sit inside the same chat screen:
 
 - **Attach.** The composer's "+" icon takes one file at a time; a
   drop on the composer or a pasted file or image goes through the same code
-  (5 MB cap per file, off while a turn runs). The turn shows a chip with the name and size. The file is written to
+  (5 MB cap per file, off while a turn runs). An image is converted in the
+  browser first; see "Photos". The turn shows a chip with the name and size. The file is written to
   `<data dir>/<assistant>/attachments/<id>-<name>` on this machine (see "Directories"), with the name stripped to
-  a safe basename. Nothing is uploaded anywhere. In live mode the console's
-  ask route takes `{"question"}` only (`deny_unknown_fields`), so file
-  content is not sent to the assistant, and a turn needs question text.
+  a safe basename. In live mode the files go to the assistant's model with
+  that message (#14330), and a turn needs question text. See "Attached files
+  in a live turn".
+- **Photos (#14350).** Every image, small ones too, is decoded in the browser,
+  drawn upright at up to 5 megapixels and encoded anew before the upload, so its
+  location and other source metadata stay on the device. A JPEG or HEIC becomes a
+  JPEG; any other image becomes a PNG, or a JPEG on white when the PNG is over
+  3.75 MB. Of an animated GIF, WebP, PNG or AVIF only the first picture is sent,
+  and a note under the thread says so. The content decides the type, not the name. Send waits; the "x" on
+  the chip or leaving the thread cancels; a note by the message field names what
+  leaving cancelled. An image is refused, never sent as it
+  is, when it is over 50 MB or 64 megapixels, damaged, still too large, HEIC in a
+  browser that cannot read it, camera RAW, TIFF, JPEG 2000 or Photoshop. An SVG
+  goes up as text, or is refused when it embeds a picture. A browser with strict
+  fingerprint protection may alter the converted pixels; the page cannot tell. The file input has no `accept`, since a list
+  of image types would hide text files. iPhone Safari is likely to hand over a
+  library photo as JPEG and a file from Files unchanged, HEIC included (read in
+  WebKit's source, not tested on an iPhone). An image from the document folders
+  keeps the 5 MB read limit.
+- **Write in the larger editor (#12453).** A click or tap on the message field
+  opens the same form as a larger editor in the centre of the visible window,
+  clear of a phone keyboard. Escape, the close button or a tap outside closes
+  it, and Send sends and closes it. Focus alone does not open it. Each thread
+  keeps its own unsent text, caret and attachments, in page memory only; a
+  refused send puts them back in the thread they came from. A refused or
+  shortened attachment is named in the open editor as well as in the transcript.
 - **Attach from documents (#12595).** With one or more `--doc-root` folders,
   a folder icon beside the paperclip ("Attach from documents") opens a dialog
   that lists those folders only. Navigate folders, tick one or more files in
@@ -120,9 +144,9 @@ Four actions sit inside the same chat screen:
   plans unavailable" with the reason behind a closed toggle. There is no file
   fallback: only `ta` computes a next run and a cadence.
 - **Schedule confirm card** (#13112). When an owner turn's final answer holds
-  one fenced `schedule` JSON block (`{instruction, rule, title?}`, the
-  console's rule shape), a card under the answer shows the instruction, the
-  schedule in plain words, `Times are in <browser zone>`, "Drafts only, never
+  one fenced `schedule` JSON block (`{instruction, rule, title?, tz?}`,
+  the console's rule shape), a card under the answer shows the instruction, the
+  schedule in plain words, `Times are in <zone>`, "Drafts only, never
   sends" when the instruction mails or messages someone (email, mail,
   message, send, forward, notify, DM, text, WhatsApp, SMS, Slack, "post ...
   to", "reply to ..."; not "reply with ..." or "reply only ..."), and Create
@@ -132,10 +156,14 @@ Four actions sit inside the same chat screen:
   paused", "Ran on <time> (plan <id>)", "Missed its run time"), so a reloaded
   card never makes a second plan, and a list that cannot be read keeps Create
   off. Create is off while its POST runs. Create posts `{instruction, rule,
-  title?, tz, origin_thread}` to `POST /api/plans` with the browser's zone and
+  title?, tz, origin_thread}` to `POST /api/plans` with the zone shown and
   the card's thread id; a 400 shows `ta`'s message in the card, and success
   names the new plan's id. A block that does not parse shows a short note; a
-  request for several days a week is refused with a note. A thread whose
+  request for several days a week is refused with a note. The zone is the
+  block's `tz` when the owner named one, else the browser's. A `tz` that is no
+  known zone name (`UTC`, `GMT` or `Area/City`) is refused with a note, never
+  replaced. A plan in another zone is no duplicate: a block with no `tz` names
+  it beside Create ("Already scheduled in UTC (plan <id>)") (#14325). A thread whose
   origin is not `owner` or `branch`, or a turn naming another origin, gets no
   card. The rules repeat the console page's `lib/scheduleBlock.js`.
 - **Scheduled results in their thread** (#13112). Opening a thread reads the
@@ -150,6 +178,15 @@ Four actions sit inside the same chat screen:
   each set by one step of the real request: `waiting` (turn posted, no reply
   bytes), `working` (stream open, or a tool step whose content stays hidden),
   `replying` (text arriving), then `finished` or `failed`. No timer sets it.
+- **Live steps (#14098).** From the send to the end of the turn, one line sits
+  under the prompt: earlier steps as icons, then the newest step's icon and
+  words. It shows only stream events; with none it shows the turn's own state.
+  Words and icons come from `STEP_TABLE`, the same table as the native apps'
+  `StepTable.swift` (`test_step_row.py` compares them); an unknown tool gets a
+  neutral icon and its name as words. The line goes when the turn ends; the
+  "Worked for" fold stays and lists each tool step in the same words with its
+  own end: `done`, `failed`, or `ended` when the turn stopped or the stream was
+  lost before the step reported one.
 - **Stop (#12984).** While a turn of the assistant on screen runs, a Stop
   button sits above the composer; it is hidden otherwise. Stop closes the
   page's stream, posts `<prefix>/chat/cancel/<turn id>` and then shows the
@@ -953,6 +990,9 @@ the tool markers carry only `{"state": ...}`, that no tool name, argument or
 result appears in the browser stream, and that the server-side record holds
 them under the turn id.
 
+`test_ask_attachments.py` checks that a live turn's files reach the ask or
+refuse the turn, and that its tables equal the ask daemon's (#14330).
+
 `test_workspace.py` checks that an attachment round-trips its name and size
 and cannot escape the run directory, that a clip keeps its source turn id,
 that a brief from two clips contains both, and that each share target
@@ -987,7 +1027,8 @@ covers brief links per assistant, brief persistence and the tasks route
 against a stub console; `test_drawer_client.py` runs the page script under
 Node for the drawer, the tasks panel states and the turn activity, driven by
 a real mock-server stream; `test_composer_client.py` checks that the icon,
-a drop and a pasted file upload through one path. `test_doc_roots.py`
+a drop and a pasted file upload through one path; `test_photo_prep.py` checks
+the photo conversion under Node, and in Chrome and WebKit. `test_doc_roots.py`
 builds a temp tree with escaping and in-root symlinks and checks every
 refusal (unknown root id, NUL, absolute, `..`, hidden, file and parent-folder
 symlinks out), two roots, no roots, a nested listing, the 5 MB cap, the
@@ -1005,7 +1046,7 @@ and roots attached through the shared attach path, and the 5 MB refusal.
 | `GET /api/build` | `{"build": "<12 hex>"}`, the build id fixed at start (`build_id.py`); `GET /` carries it in `<meta id="ta-build">` |
 | `GET /api/assistants` | `{"mode", "backend", "default", "assistants": [{"id", "name", "instructions", "state", "answering"}]}`; `502` when the console list fails |
 | `POST /api/chat/turn` `{"text": "...", "thread_id"?, "kind"?}` | `{"turn_id": "turn_...", "attachments", "thread"}`; no `thread_id` starts a thread; an unknown one is 404. `kind` may be `"digest"` only (any other value is 400, no console call); the console ask then carries `kind: "digest"` (#13525) |
-| `GET /api/chat/stream/<turn_id>` | Server-Sent Events. Mock: `chunk` `{"text"}`, `tool` `{"state": "running"\|"done"}`, then `done`. Live: one `chunk` or one `failure` `{"error"}`, then `done`. Mock: one `file` `{"name", "size", "kind", "url", "preview"?}` after a tool step that produced a file. Either mode: at most one `viz` after the text, before `done`, and one `thread` `{"id", "name", "project", "project_source"}` when the reply named the thread. One read per turn; a second read answers 410. |
+| `GET /api/chat/stream/<turn_id>` | Server-Sent Events. Mock: `chunk` `{"text"}`, `tool` `{"state": "running"\|"done"}`, then `done`. Live: one `chunk` or one `failure` `{"error"}`, then `done`; before them, for a request with `X-TA-Progress: 1` only, `progress`, `inference` and `tool` `{"state", "name"?, "ms"?}` with state `running`, `done`, `failed` or `ended` (#14098). Mock: one `file` `{"name", "size", "kind", "url", "preview"?}` after a tool step that produced a file. Either mode: at most one `viz` after the text, before `done`, and one `thread` `{"id", "name", "project", "project_source"}` when the reply named the thread. One read per turn; a second read answers 410. |
 | `GET /api/chat/history` | `{"mode": "mock"\|"console", "backend", "turns": [{"at", "question", "answer", "viz", "turn_id"}]}`; `502` with `{"error"}` when the console fails |
 | `POST /api/chat/attach?name=<file>` (raw body, 5 MB cap; header `X-Doc-Root: <root id>` for a picked file) | `{"id", "name", "size", "root"?}`; pass the ids as `"attachments"` on the next turn |
 | `GET /api/threads?assistant=<id>` | `{"threads": [summary], "assistants", "projects": [entry]}`, every registered assistant's threads (or one's), newest first, no turns; each summary carries `turn_count` and `waiting` (open requests); `projects` has one `{"name", "title", "path"}` per document root and per project the threads use |
@@ -1071,7 +1112,7 @@ the files are written only. No route serves it.
 | Tool markers and `ToolLedger` entries, live mode | absent: the console ask returns the final answer only |
 | `ToolLedger` | fixture standing in for the Intent Ledger |
 | Attach, clip, brief and share controls in the page | real prototype UI |
-| Attachment storage | real, local data dir only (`<data dir>/<id>/attachments/`); nothing uploaded |
+| Attachment storage | real, local data dir (`<data dir>/<id>/attachments/`); in live mode the ask sends the files to the assistant's model |
 | Clips (excerpt checked against the reply, source turn id) | real prototype behaviour, in memory; live mode checks against the real reply |
 | Brief text | fixture: a fixed template over the selected text; no model |
 | Share previews (Slack, Google Docs, Notion) and destination labels | fixture: preview only, nothing sent, posted or created; no connector credential read |
@@ -1112,6 +1153,8 @@ the files are written only. No route serves it.
 - `request_routes.py`: the answer and dismiss routes.
 - `project_registry.py`: project titles and home folders from the `ta` project registry, read-only.
 - `turn_stream.py`: the mock and live turn streams and each turn's work record.
+- `turn_post.py`: the checks on a posted turn.
+- `ask_attachments.py`: the files of a live turn: the refusals, and the copies the ask daemon reads.
 - `turn_files.py`: produced files and the attachment and produced-file routes.
 - `static/index.html`: the page (HTML, CSS and JavaScript in one file).
 - `workspace.py`: attachments, clips, briefs (kept in `briefs.json`) and share previews.
@@ -1119,12 +1162,47 @@ the files are written only. No route serves it.
 - `doc_roots.py`: the document-root guard (`DocRoots.resolve`, `listdir`, `read`, the fd walk `walk_dirs` with `open_folder` and `open_parent`, `DocRootError`).
 - `doc_routes.py`: the read-only `/api/docs/` routes and the `--doc-root` flag.
 - `origin_guard.py`: the same-origin rule (`origin_allowed`) and the `Host` rule for every GET (`host_allowed`).
-- `test_app_dirs.py`, `test_server.py`, `test_workspace.py`, `test_live.py`, `test_assistants.py`, `test_status_switch.py`, `test_viz.py`, `test_viz_client.py`, `test_pending_action.py`, `test_pending_action_client.py`, `test_drawer.py`, `test_drawer_client.py`, `test_composer_client.py`, `test_doc_roots.py`, `test_docs_client.py`, `test_get_host.py`, `test_ledger.py`, `test_longform.py`, `test_longform_failures.py`, `test_threads.py`, `test_threads_client.py`, `test_threads_view.py`, `test_requests.py`, `test_request_form.py`, `test_transcript.py`, `test_reply_render.py`, `test_reload.py`: the browser-free tests.
+- `test_app_dirs.py`, `test_server.py`, `test_workspace.py`, `test_live.py`, `test_assistants.py`, `test_status_switch.py`, `test_viz.py`, `test_viz_client.py`, `test_pending_action.py`, `test_pending_action_client.py`, `test_drawer.py`, `test_drawer_client.py`, `test_composer_client.py`, `test_doc_roots.py`, `test_docs_client.py`, `test_get_host.py`, `test_ledger.py`, `test_longform.py`, `test_longform_failures.py`, `test_threads.py`, `test_threads_client.py`, `test_threads_view.py`, `test_stream_reader.py`, `test_requests.py`, `test_request_form.py`, `test_transcript.py`, `test_reply_render.py`, `test_reload.py`: the browser-free tests.
+- `test_editor_browser.py`: the larger editor and per-thread drafts in headless Chrome (skipped without Chrome).
 - `test_layout.py`: composer, drawer, document-picker and reading layout in headless Chrome (skipped without Chrome).
+- `test_photo_prep.py`: the photo conversion, under Node and in Chrome and WebKit.
 - `test_stop_browser.py`: the Stop control in headless Chrome (live and mock), plus a Stop that reaches a finished turn (Node).
 - `test_turn_recovery_browser.py`: a reload while a live turn runs, and a reload over a turn never streamed, in headless Chrome.
 - `test_assistant_bar.py`: the assistant bar, dropdown, looks and full-width column (Node; Chrome parts skipped without Chrome).
 - `.run/`: with `--run-dir .run`, the pid file, ledger file and attachments at run time; git-ignored.
+
+## Attached files in a live turn (#14330)
+
+A live turn's files reach the assistant's model as part of that message:
+a PNG, JPEG or WebP image as an image, a UTF-8 text file inside a fence that
+marks it as data. The bytes decide the type, so a pasted image with no file
+name is accepted. `ask_attachments.py` refuses the turn when it is posted,
+with the reason, and the page puts the text and files back in the message box:
+
+| Refused | Limit |
+|---|---|
+| HEIC, GIF, PDF and every other binary file | |
+| a file whose name says another type than its bytes | |
+| an image for a model not known to read images | the assistant's `[ask] model` |
+| a large image | 3.75 MB, 8,000 pixels a side, 24 megapixels; 10 MB for all images |
+| long text | 128 KB for all text files |
+| files with `/code`, `/code-status` or a digest turn | |
+
+For the length of the ask the files are copied to
+`<assistants-dir>/<id>/attachments/<thread id>/uploads/`, so a chat server
+without `--assistants-dir` refuses files. The ask daemon checks each file
+again; what it alone finds, such as a damaged image, ends the turn as failed
+with the reason. A daemon or console that predates files refuses the ask, and
+the turn fails. A later turn gets one line for each earlier file (name, type,
+size), never its content; the assistant keeps those notes in
+`stores/ask-turn-files.jsonl`, and a lost file costs only that line. A chat
+server that stops during an ask leaves its copies; the next start, or the
+next turn with files, removes the ones over an hour old.
+
+A turn with files changes nothing without your approval step: the assistant
+saves, corrects or forgets no memory, saves no file, and makes no task,
+calendar event, draft or document. The reply then ends with one line that
+says so; send the request again without files.
 
 ## Usage costs
 

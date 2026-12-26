@@ -11,6 +11,8 @@ on:
       - "crates/trusty-assistants/prototype/chat/**"
       - "crates/trusty-assistants/tests/fixtures/chat_contract.json"
       - "crates/trusty-assistants/tests/fixtures/name_lines.json"
+      - "crates/trusty-assistants/tests/fixtures/step_cases.json"
+      - "assistants-app-native/Sources/TrustyDesktop/StepTable.swift"
       - "crates/trusty-assistants/tests/tui_contract.rs"
       - "docs/design/UI/design-system/**"
       - ".github/workflows/assistants-chat-prototype.yml"
