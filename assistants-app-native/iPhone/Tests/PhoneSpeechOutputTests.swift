@@ -119,7 +119,7 @@ import XCTest
     }
 
     private func makeOutput(_ source: MadeUpSource, _ player: MadeUpPlayer) -> PhoneSpeechOutput {
-        PhoneSpeechOutput(player: player, source: { try await source.speak($0, receive: $1) }, retryPause: {})
+        PhoneSpeechOutput(player: player, source: { try await source.speak($0, receive: $1) })
     }
 
     private func makeChat(_ source: MadeUpSource, _ player: MadeUpPlayer,
@@ -133,7 +133,7 @@ import XCTest
         return (chat, store)
     }
 
-    /// Speaks `passages`; `failed` runs for each sentence reported as failed.
+    /// Speaks `passages`; `failed` runs for each message about a failed sentence.
     private func speak(_ passages: [String], _ output: PhoneSpeechOutput,
                        prepare: @escaping @MainActor () -> Void = {},
                        failed: @escaping @MainActor () -> Void = {}) -> Task<Void, Error> {
@@ -141,7 +141,7 @@ import XCTest
         return Task {
             var left = passages
             try await output.speak(next: { left.isEmpty ? nil : left.removeFirst() }, api: api,
-                                   prepareNext: prepare, onSentenceFailed: { _ in failed() }, beforePlay: {}, onSpeechPlayed: { _ in })
+                                   prepareNext: prepare, onPartUnspoken: failed, beforePlay: {}, onSpeechPlayed: { _ in })
         }
     }
 
@@ -435,7 +435,7 @@ import XCTest
         await until("sentence 3 is spoken") { player.order == [1000, 3000] }
         XCTAssertTrue(chat.speaking)
         XCTAssertEqual(store.errors[key]?.contains("was not spoken"), true, "shown at once, before the reply ends")
-        XCTAssertEqual(source.requests.filter { $0 == Self.sentences[1] }.count, 2, "one retry")
+        XCTAssertEqual(source.requests.filter { $0 == Self.sentences[1] }.count, 1, "no second try")
         await settle()
         player.playAll()
         await until("the reply ends") { !chat.speaking }
@@ -443,15 +443,93 @@ import XCTest
         chat.disconnect()
     }
 
-    func testARetryThatWorksIsNotAFailure() async throws {
-        let source = MadeUpSource([Self.sentences[1]: [.fails, .audio(frames: 100)]]), player = MadeUpPlayer()
-        var failures = 0
-        let run = speak(Self.sentences, makeOutput(source, player), failed: { failures += 1 })
-        await until("every sentence is spoken") { player.order == [1000, 2000, 3000] }
+    func testTheMessageComesOnceAndThreeFailuresMustBeInARow() async {
+        let passages = (1...7).map { "\($0) is here." }
+        let source = MadeUpSource(Dictionary(uniqueKeysWithValues: [1, 2, 4, 5, 7].map { (passages[$0 - 1], [.fails]) }))
+        let player = MadeUpPlayer()
+        var messages = 0
+        let run = speak(passages, makeOutput(source, player), failed: { messages += 1 })
+        await until("every sentence is requested once") { source.requests == passages }
         await settle()
         player.playAll()
-        try await outcome(run, source).get()
-        XCTAssertEqual(failures, 0)
+        if case .failure(let error) = await outcome(run, source) {
+            XCTAssertEqual(error.localizedDescription, UnspokenReply.part)
+        } else { XCTFail("the user must see it") }
+        XCTAssertEqual(player.order, [3000, 6000])
+        XCTAssertEqual(messages, 1)
+    }
+
+    func testAPartTheServerLeavesOutDoesNotEndTheReply() async {
+        typealias Gateway = SpeechStreamGateway
+        let end = #"{"done":true}"#, skipped = #"{"skipped":1}"#, refused = #"{"error":"Marin left out part of this reply."}"#
+        let one = Gateway.audio(1000), two = Gateway.audio(2000), three = Gateway.audio(3000), four = Gateway.audio(4000)
+        let cases: [(name: String, answers: [[String]], heard: [Int16], problem: String?)] = [
+            ("nothing left out", [[one, end], [two, end], [three, end]], [1000, 2000, 3000], nil),
+            ("in the middle of a sentence", [[one, end], [two, skipped, four, end], [three, end]], [1000, 2000, 4000, 3000], UnspokenReply.part),
+            ("the start of a sentence", [[one, end], [skipped, two, end], [three, end]], [1000, 2000, 3000], UnspokenReply.part),
+            ("the last passage of the first sentence", [[one, refused], [two, end], [three, end]], [1000, 2000, 3000], UnspokenReply.part),
+            ("a whole sentence", [[one, end], [refused], [three, end]], [1000, 3000], UnspokenReply.part)
+        ]
+        for (name, answers, heard, problem) in cases {
+            Gateway.answers.withLock { $0 = answers }
+            let player = MadeUpPlayer(), store = ChatStore(api: makeAPI(Gateway.self))
+            store.selection = key
+            store.messages[key] = [Message(id: "t1", fromUser: false, text: Self.text, replyTurnID: "t1")]
+            let chat = PhoneVoiceChat(output: PhoneSpeechOutput(player: player))
+            chat.attach(store: store, key: key)
+            chat.voice.simulateRecognition([], mode: .awake)
+            chat.read("t1", store: store, key: key)
+            await until("\(name): all that has audio is queued in order") { player.order == heard }
+            XCTAssertTrue(Gateway.answers.withLock { $0.isEmpty }, "\(name): one request per sentence")
+            XCTAssertTrue(chat.speaking, "\(name): the microphone waits for the last audio")
+            await until("\(name): the stream is read to its end") { store.errors[key] == problem }
+            XCTAssertNil(chat.heldTurn, "\(name): the text shows")
+            // The end of the last stream may still be on its way, so play until the reply ends.
+            await until("\(name): the reply ends") { player.playAll(); return !chat.speaking }
+            XCTAssertEqual(store.errors[key], problem, name)
+            chat.disconnect()
+        }
+    }
+
+    func testAServerThatGoesAwayEndsTheReplyAfterTheQueuedAudio() async {
+        let passages = (1...9).map { "\($0) is here." }
+        let source = MadeUpSource(Dictionary(uniqueKeysWithValues: passages.dropFirst().map { ($0, [.fails]) })), player = MadeUpPlayer()
+        let (chat, store) = makeChat(source, player)
+        store.messages[key] = [Message(id: "t1", fromUser: false, text: passages.joined(separator: " "), replyTurnID: "t1")]
+        chat.read("t1", store: store, key: key)
+        await until("three sentences fail in a row") { source.requests.count == 4 }
+        await settle()
+        XCTAssertEqual(source.requests, Array(passages.prefix(4)), "no further request")
+        XCTAssertTrue(chat.speaking)
+        XCTAssertGreaterThan(player.unplayed, 0, "queued audio is not cut")
+        player.playAll()
+        await until("the reply ends after the queued audio") { !chat.speaking }
+        XCTAssertEqual(store.errors[key], UnspokenReply.rest(begun: true, ChatError("Made-up failure.")))
+        chat.disconnect()
+    }
+
+    func testStopInTheGapAfterAFailedSentenceEndsEverything() async {
+        let ends: [(String, @MainActor (PhoneVoiceChat) -> Void)] = [
+            ("stop", { $0.stopReading() }),
+            ("question", { $0.voice.onUtterance?("A new question") }),
+            ("disconnect", { $0.disconnect() })
+        ]
+        for (name, end) in ends {
+            let source = MadeUpSource([Self.sentences[1]: [.fails], Self.sentences[2]: [.held(frames: 100)]]), player = MadeUpPlayer()
+            let (chat, store) = makeChat(source, player)
+            chat.read("t1", store: store, key: key)
+            await until("\(name): sentence 3 is requested") { source.isHolding }
+            player.playAll() // Sentence 1 ends; silence begins.
+            await settle()
+            XCTAssertTrue(chat.playbackLive, "\(name): the microphone stays closed in the gap")
+            end(chat)
+            XCTAssertFalse(chat.speaking, name)
+            XCTAssertFalse(chat.playbackLive, name)
+            source.release() // The answer arrives late.
+            await settle()
+            XCTAssertEqual(player.order, [1000], "\(name): no late audio")
+            chat.disconnect()
+        }
     }
 
     func testASentenceThatBreaksOffIsNotSpokenTwice() async {
@@ -471,7 +549,7 @@ import XCTest
         let source = MadeUpSource(Dictionary(uniqueKeysWithValues: passages.map { ($0, [.fails]) }))
         let run = speak(passages, makeOutput(source, MadeUpPlayer()))
         if case .success = await outcome(run, source) { XCTFail("the user must see that speech failed") }
-        XCTAssertEqual(Set(source.requests).count, PhoneSpeechOutput.failedSentenceLimit)
+        XCTAssertEqual(source.requests, Array(passages.prefix(3)), "not one try per sentence")
     }
 
     func testABrokenPlayerEndsTheReplyAtOnce() async {

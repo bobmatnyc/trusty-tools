@@ -185,7 +185,7 @@ final class ReplySpeech {
     func progress(_ id: String, text: String, final: Bool, stream: @escaping Stream) {
         let offset = progressiveID == id ? consumed : 0
         let remaining = text.dropFirst(offset)
-        var boundary = remaining.range(of: #"[.!?。！？](?=\s)|\n"#, options: [.regularExpression, .backwards])
+        var boundary = remaining.range(of: #"[.!?。！？](?<!\bDr\.)(?=\s)|\n"#, options: [.regularExpression, .backwards])
         // A long opening sentence can start playing at its first substantial clause.
         // Keep subsequent passages sentence-sized to avoid extra synthesis requests.
         if !final, offset == 0, boundary == nil,
@@ -199,12 +199,7 @@ final class ReplySpeech {
             guard !passage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             let (queue, writer) = AsyncStream<String>.makeStream()
             let hold = paused
-            toggle(id, text: text, cacheAudio: false) { _, receive in
-                for await part in queue {
-                    try Task.checkCancellation()
-                    try await stream(part, receive)
-                }
-            }
+            start(id, text: text, parts: queue, cacheAudio: false, stream: stream)
             setPaused(hold)
             progressiveID = id
             passages = writer
@@ -212,7 +207,8 @@ final class ReplySpeech {
         guard let passages else { return } // Stopped or superseded.
         consumed = offset + passage.count
         let plain = String(DesktopReply.formatted(passage).characters).trimmingCharacters(in: .whitespacesAndNewlines)
-        if !plain.isEmpty {
+        // #14217: the server refuses text without a word, such as "---".
+        if plain.contains(where: { $0.isLetter || $0.isNumber }) {
             spokenText = String(DesktopReply.formatted(String(text.prefix(consumed))).characters)
             passages.yield(plain)
         }
@@ -225,7 +221,13 @@ final class ReplySpeech {
         passages = nil
     }
 
-    func toggle(_ id: String, text: String, cacheAudio: Bool = true, stream: @escaping Stream) {
+    func toggle(_ id: String, text: String, stream: @escaping Stream) {
+        start(id, text: text, parts: AsyncStream { $0.yield(text); $0.finish() }, cacheAudio: true, stream: stream)
+    }
+
+    /// Speaks `parts` in order, one request each. A part that fails leaves the queued audio alone and the next
+    /// part follows, without a second try (#14217).
+    private func start(_ id: String, text: String, parts: AsyncStream<String>, cacheAudio: Bool, stream: @escaping Stream) {
         let same = activeID == id
         stop()
         error = nil
@@ -238,6 +240,7 @@ final class ReplySpeech {
         activeID = id
         spokenText = text
         task = Task {
+            var begun = false
             do {
                 try Task.checkCancellation()
                 if cacheAudio, let cached = cache.object(forKey: text as NSString) {
@@ -251,45 +254,80 @@ final class ReplySpeech {
                 } else {
                     var collected = Data()
                     var cacheable = cacheAudio
-                    var received = false
-                    try await stream(text) { data in
-                        try self.enqueue(data, token: token)
-                        received = true
-                        if cacheable && collected.count + data.count <= 6 * 1024 * 1024 {
-                            collected.append(data)
-                        } else {
-                            cacheable = false
-                            collected.removeAll()
+                    var failure: (any Error)?
+                    var failedInRow = 0
+                    for await part in parts {
+                        try Task.checkCancellation()
+                        var received = false
+                        do {
+                            try await stream(part) { data in
+                                try self.enqueue(data, token: token)
+                                received = true
+                                if cacheable && collected.count + data.count <= 6 * 1024 * 1024 {
+                                    collected.append(data)
+                                } else {
+                                    cacheable = false
+                                    collected.removeAll()
+                                }
+                            }
+                            guard received else { throw ChatError("Marin returned no audio.") }
+                        } catch {
+                            guard generation == token else { return }
+                            if error is PlayerFailure { throw error }
+                            if failure == nil { report(UnspokenReply.part, id) }
+                            failure = error
                         }
+                        guard generation == token else { return }
+                        begun = begun || received
+                        failedInRow = received ? 0 : failedInRow + 1
+                        if failedInRow == UnspokenReply.failureLimit { break }
                     }
                     guard token == generation else { return }
-                    guard received else { throw ChatError("Marin returned no audio.") }
-                    if cacheable { cache.setObject(collected as NSData, forKey: text as NSString, cost: collected.count) }
+                    if let failure {
+                        cacheable = false
+                        if failedInRow == UnspokenReply.failureLimit || !begun {
+                            report(UnspokenReply.rest(begun: begun, failure), id)
+                        }
+                    }
+                    if cacheable, !collected.isEmpty { cache.setObject(collected as NSData, forKey: text as NSString, cost: collected.count) }
                 }
                 complete = true
                 finishIfDrained()
             } catch {
                 guard generation == token else { return }
                 stop()
-                errorID = id
-                self.error = error.localizedDescription
+                report(UnspokenReply.rest(begun: begun, (error as? PlayerFailure)?.cause ?? error), id)
             }
         }
     }
+
+    /// The line under the reply. There is one per reply.
+    private func report(_ problem: String, _ id: String) {
+        errorID = id
+        error = problem
+    }
+
+    /// The Mac can no longer play. This ends the reply; a part that fails does not.
+    private struct PlayerFailure: Error { let cause: any Error }
 
     private func enqueue(_ data: Data, token: UUID) throws {
         try Task.checkCancellation()
         guard token == generation else { throw CancellationError() }
         if output == nil {
-            output = try makeOutput()
+            do { output = try makeOutput() } catch { throw PlayerFailure(cause: error) }
             output?.setPaused(paused)
             renderStart = .now
         }
         pending += 1
-        try output?.enqueue(data) { [weak self] in
-            guard let self, self.generation == token else { return }
-            self.pending -= 1
-            self.finishIfDrained()
+        do {
+            try output?.enqueue(data) { [weak self] in
+                guard let self, self.generation == token else { return }
+                self.pending -= 1
+                self.finishIfDrained()
+            }
+        } catch {
+            pending -= 1
+            throw error is ChatError ? error : PlayerFailure(cause: error) // A `ChatError`: this audio is unusable.
         }
     }
 

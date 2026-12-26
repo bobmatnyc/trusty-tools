@@ -152,10 +152,10 @@ final class PhoneVoiceChat {
                 }, prepareNext: {
                     // #14217: a warm speech worker serves one request, so warm the next sentence's too.
                     if self.reply.hasMore(turn) { Task { await store.api.prepareSpeech() } }
-                }, onSentenceFailed: { problem in
+                }, onPartUnspoken: {
                     guard self.generation == id else { return }
                     self.heldTurn = nil // #14217: show the text that was not spoken.
-                    store.errors[key] = Self.unspoken(problem)
+                    store.errors[key] = UnspokenReply.part
                 }) {
                     firstPCM = .now
                     VoiceTiming.mark("first_pcm", turn: turn)
@@ -190,8 +190,11 @@ final class PhoneVoiceChat {
                     }
                 }
             } catch {
-                if !Task.isCancelled, generation == id, store.selection == key {
-                    store.errors[key] = Self.unspoken(error)
+                let problem = error is PhonePlaybackError ? UnspokenReply.rest(begun: playbackLive, error) : error.localizedDescription
+                // The message about a part shows since that part failed, unless a reload cleared it.
+                if !Task.isCancelled, generation == id, store.selection == key,
+                   problem != UnspokenReply.part || store.errors[key] == nil {
+                    store.errors[key] = problem
                 }
             }
             guard generation == id else { return }
@@ -202,10 +205,6 @@ final class PhoneVoiceChat {
             voice.setPlayback(active: false, text: "")
             voice.setWaiting(false)
         }
-    }
-
-    private static func unspoken(_ problem: any Error) -> String {
-        "Voice playback: part of this reply was not spoken. " + problem.localizedDescription
     }
 
     func stopReading() {

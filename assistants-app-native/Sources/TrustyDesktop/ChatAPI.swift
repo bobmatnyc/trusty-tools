@@ -323,6 +323,7 @@ extension ChatAPI {
         _ = try? await session.transport.data(for: signed)
     }
 
+    /// Throws after the last audio when the server left a part out, as when it breaks off (#14217).
     /// Decode audio on the transport executor. Only playback and its controls need the main actor.
     func speak(_ text: String, receive: @MainActor @Sendable (Data) async throws -> Void) async throws {
         var request = URLRequest(url: session.base.appending(path: "speech"),
@@ -332,19 +333,37 @@ extension ChatAPI {
         request.httpBody = try JSONEncoder().encode(["text": text])
         let (bytes, response) = try await session.transport.bytes(for: session.signed(request))
         guard let http = response as? HTTPURLResponse else { throw ChatError("Couldn’t connect to voice playback.") }
-        struct Frame: Decodable { let audio: Data?; let done: Bool?; let error: String? }
+        struct Frame: Decodable { let audio: Data?; let done: Bool?; let error: String?; let skipped: Int? }
         try await withTaskCancellationHandler {
+            var leftOut = false
             for try await line in bytes.lines where !line.isEmpty {
                 try Task.checkCancellation()
                 let frame = try JSONDecoder().decode(Frame.self, from: Data(line.utf8))
                 if let error = frame.error { throw ChatError(error) }
                 guard http.statusCode == 200, http.mimeType == "application/x-ndjson" else { throw ChatError("Voice playback is unavailable.") }
                 if let audio = frame.audio { try await receive(audio) }
-                if frame.done == true { return }
+                if frame.skipped != nil { leftOut = true } // The passages after it still come.
+                if frame.done == true {
+                    if leftOut { throw ChatError(UnspokenReply.part) }
+                    return
+                }
             }
             throw ChatError("The voice stream ended early. Try reading the reply again.")
         } onCancel: {
             bytes.task.cancel()
         }
+    }
+}
+
+/// Why: #14217: one part that fails must not end a spoken reply, and a server that is away must not get one try per part.
+/// What: the rule and the messages that the iPhone and the Mac share. A part that gave some audio is no failure here.
+/// Test: `PhoneSpeechOutputTests`, `ReplySpeechTests`.
+enum UnspokenReply {
+    /// This many parts in a row without any audio end the reply.
+    static let failureLimit = 3
+    static let part = "Part of this reply was not spoken. The full text is in the chat."
+    /// Speech gave up: `begun` tells whether any of the reply was spoken.
+    static func rest(begun: Bool, _ problem: any Error) -> String {
+        (begun ? "The rest of this reply was not spoken. " : "This reply was not spoken. ") + problem.localizedDescription
     }
 }

@@ -19,11 +19,51 @@ private final class SignedSpeechFixture: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
+/// The server leaves out a passage between two others.
+private final class SkippedSpeechFixture: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": "application/x-ndjson"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        for frame in ["{\"audio\":\"AAABAA==\"}", "{\"skipped\":1}", "{\"audio\":\"AQAAAA==\"}", "{\"done\":true}"] {
+            client?.urlProtocol(self, didLoad: Data((frame + "\n").utf8))
+        }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
+/// Speaks a part as its own text. A part in `failing` ends without audio, one in `breaking` after it,
+/// and `held` waits for `release`, also when it is cancelled, as a late network answer can.
+@MainActor private final class TestSpeechSource {
+    var failing: Set<String> = [], breaking: Set<String> = [], held: String?
+    private(set) var requests: [String] = []
+    private var waiting: CheckedContinuation<Void, Never>?
+    func release() { waiting?.resume(); waiting = nil }
+    func speak(_ text: String, receive: @MainActor @Sendable (Data) throws -> Void) async throws {
+        requests.append(text)
+        if text == held { await withCheckedContinuation { waiting = $0 } }
+        if failing.contains(text) { throw ChatError("Made-up failure.") }
+        try receive(Data(text.utf8))
+        if breaking.contains(text) { throw ChatError("Made-up break.") }
+    }
+}
+
 @MainActor private final class TestAudioOutput: ReplyAudioOutput {
     var buffers: [Data] = []
     var completions: [@MainActor @Sendable () -> Void] = []
     var stopped = false
-    func enqueue(_ data: Data, played: @escaping @MainActor @Sendable () -> Void) {
+    var problem: (any Error)?
+    var heard: [String] { buffers.map { String(decoding: $0, as: UTF8.self) } }
+    func playAll() {
+        let played = completions
+        completions = []
+        played.forEach { $0() }
+    }
+    func enqueue(_ data: Data, played: @escaping @MainActor @Sendable () -> Void) throws {
+        if let problem { throw problem }
         buffers.append(data)
         completions.append(played)
     }
@@ -31,6 +71,111 @@ private final class SignedSpeechFixture: URLProtocol, @unchecked Sendable {
 }
 
 @MainActor final class ReplySpeechTests: XCTestCase {
+    private func until(_ what: String, line: UInt = #line, _ ready: () -> Bool) async throws {
+        for _ in 0..<600 where !ready() { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(ready(), what, line: line)
+    }
+
+    /// Streams `parts` one by one, as a reply arrives, and completes the reply.
+    private func stream(_ parts: [String], _ speech: ReplySpeech, _ source: TestSpeechSource) {
+        var text = ""
+        for (index, part) in parts.enumerated() {
+            text += part + "\n"
+            speech.progress("a", text: text, final: index == parts.count - 1) { try await source.speak($0, receive: $1) }
+        }
+    }
+
+    func testAPartThatFailsLeavesTheRestOfTheReply() async throws {
+        let cases: [(failing: Set<String>, breaking: Set<String>, heard: [String])] = [
+            (["One."], [], ["Two.", "Three."]), (["Two."], [], ["One.", "Three."]), ([], ["One."], ["One.", "Two.", "Three."]),
+            (["Three."], [], ["One.", "Two."])
+        ]
+        for (failing, breaking, heard) in cases {
+            let output = TestAudioOutput(), source = TestSpeechSource(), speech = ReplySpeech { output }
+            source.failing = failing
+            source.breaking = breaking
+            stream(["One.", "Two.", "Three."], speech, source)
+            try await until("\(heard): the rest is spoken in order") { output.heard == heard && source.requests.count == 3 }
+            try await until("\(heard): the message shows") { speech.error == UnspokenReply.part }
+            XCTAssertEqual(speech.errorID, "a")
+            XCTAssertEqual(speech.activeID, "a", "the last audio has not played")
+            XCTAssertFalse(output.stopped, "queued audio is not cut")
+            // The last answer may still be on its way, so play until the reply ends.
+            try await until("\(heard): the reply ends") { output.playAll(); return speech.activeID == nil }
+            XCTAssertEqual(source.requests, ["One.", "Two.", "Three."], "no second try")
+            XCTAssertEqual(speech.error, UnspokenReply.part)
+        }
+    }
+
+    func testAServerThatIsAwayGetsThreeTries() async throws {
+        let parts = ["One.", "Two.", "Three.", "Four.", "Five.", "Six."]
+        for begun in [false, true] {
+            let output = TestAudioOutput(), source = TestSpeechSource(), speech = ReplySpeech { output }
+            source.failing = Set(begun ? Array(parts.dropFirst()) : parts)
+            stream(parts, speech, source)
+            let problem = UnspokenReply.rest(begun: begun, ChatError("Made-up failure."))
+            try await until("begun \(begun): it gives up with a message") { speech.error == problem }
+            XCTAssertEqual(speech.activeID, begun ? "a" : nil, "queued audio plays to its end")
+            output.playAll()
+            XCTAssertNil(speech.activeID)
+            XCTAssertEqual(source.requests, Array(parts.prefix(begun ? 4 : 3)))
+        }
+    }
+
+    func testStopInTheGapAfterAFailedPartEndsEverything() async throws {
+        let output = TestAudioOutput(), source = TestSpeechSource(), speech = ReplySpeech { output }
+        source.failing = ["Two."]
+        source.held = "Three."
+        stream(["One.", "Two.", "Three.", "Four."], speech, source)
+        try await until("part 3 is requested") { source.requests.count == 3 }
+        output.playAll() // Silence begins.
+        XCTAssertEqual(speech.activeID, "a", "the microphone stays closed in the gap")
+        speech.stop()
+        XCTAssertNil(speech.activeID)
+        source.release() // The answer arrives late.
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(output.heard, ["One."])
+        XCTAssertEqual(source.requests.count, 3)
+        XCTAssertNil(speech.activeID)
+        XCTAssertEqual(speech.error, UnspokenReply.part, "no message about the stop")
+    }
+
+    func testABrokenPlayerEndsTheReplyAndUnusableAudioDoesNot() async throws {
+        for (problem, requests) in [(URLError(.unknown) as any Error, 1), (ChatError("Received invalid voice audio."), 2)] {
+            let output = TestAudioOutput(), source = TestSpeechSource(), speech = ReplySpeech { output }
+            output.problem = problem
+            stream(["One.", "Two."], speech, source)
+            try await until("the reply ends with a message") { speech.activeID == nil && speech.error != nil }
+            XCTAssertEqual(source.requests.count, requests)
+        }
+    }
+
+    func testATitleStaysWithItsNameAndALineWithoutAWordIsNotRequested() async throws {
+        let output = TestAudioOutput(), source = TestSpeechSource(), speech = ReplySpeech { output }
+        speech.progress("a", text: "I saw Dr. Le", final: false) { try await source.speak($0, receive: $1) }
+        XCTAssertNil(speech.activeID)
+        stream(["I saw Dr. Lee.", "---", "Bye."], speech, source)
+        try await until("both sentences are spoken") { output.heard == ["I saw Dr. Lee.", "Bye."] }
+        XCTAssertEqual(source.requests, ["I saw Dr. Lee.", "Bye."])
+        XCTAssertNil(speech.error)
+        speech.stop()
+    }
+
+    func testAPassageTheServerLeavesOutIsShownAndTheRestIsSpoken() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SkippedSpeechFixture.self]
+        let session = NativeSession(port: 1, signer: .init(), challenge: "fixture", process: Process(),
+                                    input: Pipe().fileHandleForWriting, configuration: config)
+        defer { session.close() }
+        let api = ChatAPI(session: session), output = TestAudioOutput()
+        let speech = ReplySpeech { output }
+        speech.toggle("one", text: "First, second. Third.") { try await api.speak($0, receive: $1) }
+        try await until("the message shows") { speech.error == UnspokenReply.part }
+        XCTAssertEqual(output.buffers, [Data([0, 0, 1, 0]), Data([1, 0, 0, 0])])
+        XCTAssertFalse(output.stopped)
+        try await until("it ends after its last audio") { output.playAll(); return speech.activeID == nil }
+    }
+
     func testDelayedPlaybackWaveformIsRemovedButIndependentInputSurvives() throws {
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 4000, channels: 1))
         var seed: UInt64 = 5

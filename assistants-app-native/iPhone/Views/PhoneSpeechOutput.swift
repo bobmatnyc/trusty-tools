@@ -2,8 +2,8 @@ import Foundation
 
 /// Why: #14217: a spoken reply must reach its last sentence although the server can need 10 s or more for one.
 /// What: requests a reply's sentences in order and hands their signed 24 kHz PCM to a player. It reads ahead,
-/// so the next sentence is requested while earlier audio still plays. A sentence that fails before any audio is
-/// tried once more; one that fails for good is reported and the next one is spoken.
+/// so the next sentence is requested while earlier audio still plays. A sentence that fails is not tried again, as
+/// the server did that already: the first one is reported and the next sentence is spoken.
 /// Test: `PhoneSpeechOutputTests`, `PlaybackOnsetTests`.
 @MainActor
 final class PhoneSpeechOutput {
@@ -11,12 +11,9 @@ final class PhoneSpeechOutput {
 
     /// Unplayed audio kept on the phone: 60 s of PCM, about 6 MB in the player.
     static let readAheadFrames = 60 * 24_000
-    /// This many failed sentences in a row end the reply, so a lost connection does not retry for minutes.
-    static let failedSentenceLimit = 3
 
     private let player: any PhoneSpeechPlayer
     private let testSource: Source?
-    private let retryPause: @MainActor () async throws -> Void
     private var generation: UUID?
     private var task: Task<Void, Error>?
     private var played: AsyncStream<Void>.Continuation?
@@ -25,21 +22,20 @@ final class PhoneSpeechOutput {
     private var foundSpeech = false
     private var sentenceHasAudio = false
 
-    /// `source` replaces the gateway in tests; `retryPause` lets them run without waiting.
-    init(player: any PhoneSpeechPlayer, source: Source? = nil,
-         retryPause: @escaping @MainActor () async throws -> Void = { try await Task.sleep(for: .seconds(1)) }) {
+    /// `source` replaces the gateway in tests.
+    init(player: any PhoneSpeechPlayer, source: Source? = nil) {
         self.player = player
         testSource = source
-        self.retryPause = retryPause
     }
 
     /// Plays each passage `next` hands out, in order, in one playback generation (#13694).
     /// `prepareNext` runs when a sentence is requested and again at its first audio.
-    /// Throws after the last audio has played when a sentence was not spoken in full.
+    /// `onPartUnspoken` runs once, at the first sentence that was not spoken in full; then it also throws,
+    /// after the last audio has played.
     func speak(next: @escaping @MainActor () async -> String?, api: ChatAPI,
                onRequest: @escaping @MainActor () -> Void = {},
                prepareNext: @escaping @MainActor () -> Void = {},
-               onSentenceFailed: @escaping @MainActor (any Error) -> Void = { _ in },
+               onPartUnspoken: @escaping @MainActor () -> Void = {},
                beforePlay: @escaping @MainActor () -> Void,
                onSpeechPlayed: @escaping @MainActor (ContinuousClock.Instant) -> Void) async throws {
         stop()
@@ -57,7 +53,7 @@ final class PhoneSpeechOutput {
         let stream = Task {
             var failure: (any Error)?
             var failedInRow = 0
-            while failedInRow < Self.failedSentenceLimit, let text = await next() {
+            while failedInRow < UnspokenReply.failureLimit, let text = await next() {
                 try check(id)
                 // #14217: the server answers 503 for text without a word, such as "---".
                 guard text.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
@@ -75,16 +71,19 @@ final class PhoneSpeechOutput {
                 }
                 if let problem {
                     // #14217: one failed sentence no longer drops the rest of the reply.
+                    if failure == nil { onPartUnspoken() }
                     failure = problem
-                    failedInRow += 1
-                    onSentenceFailed(problem)
-                } else { failedInRow = 0 }
+                }
+                failedInRow = sentenceHasAudio ? 0 : failedInRow + 1
             }
             if scheduledFrames > 0 {
                 for await _ in events where scheduledFrames == 0 { break }
             }
             try check(id)
-            if let failure { throw failure }
+            if let failure {
+                let gaveUp = failedInRow == UnspokenReply.failureLimit || !playbackStarted
+                throw ChatError(gaveUp ? UnspokenReply.rest(begun: playbackStarted, failure) : UnspokenReply.part)
+            }
         }
         task = stream
         defer { if generation == id { stop() } }
@@ -103,36 +102,19 @@ final class PhoneSpeechOutput {
         guard generation == id else { throw CancellationError() }
     }
 
-    /// One sentence. Returns the problem when it failed for good; throws when playback itself ended.
-    /// Audio already handed to the player is never requested again, so no words repeat.
+    /// One sentence. Returns the problem when it was not spoken in full; throws when playback itself ended.
     private func request(_ text: String, id: UUID, source: Source,
                          receive: @escaping @MainActor @Sendable (Data) async throws -> Void) async throws -> (any Error)? {
         sentenceHasAudio = false
         do {
-            try await attempt(text, id: id, source: source, receive: receive)
-            return nil
-        } catch {
+            try await source(text, receive)
             try check(id)
-            if error is PhonePlaybackError { throw error }
-            if sentenceHasAudio { return error }
-        }
-        try await retryPause()
-        try check(id)
-        do {
-            try await attempt(text, id: id, source: source, receive: receive)
-            return nil
+            return sentenceHasAudio ? nil : ChatError("Marin returned no audio.")
         } catch {
             try check(id)
             if error is PhonePlaybackError { throw error }
             return error
         }
-    }
-
-    private func attempt(_ text: String, id: UUID, source: Source,
-                         receive: @escaping @MainActor @Sendable (Data) async throws -> Void) async throws {
-        try await source(text, receive)
-        try check(id)
-        guard sentenceHasAudio else { throw ChatError("Marin returned no audio.") }
     }
 
     // Reject silence and very low-level leading noise before marking audio played.
