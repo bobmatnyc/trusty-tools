@@ -443,7 +443,7 @@ impl CodeIndexer {
             ),
             Err(e) => tracing::warn!("index '{index_id}': redb corpus write task panicked ({e})"),
         }
-        self.mark_words_unsaved(&written); // #14194
+        self.mark_words_unsaved(written); // #14194
         false
     }
 

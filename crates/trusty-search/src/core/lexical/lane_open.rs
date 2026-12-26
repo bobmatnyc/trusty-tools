@@ -26,10 +26,19 @@ const PAGE: usize = 1_000;
 /// One rebuild runs at a time in the daemon.
 static REBUILD: Mutex<()> = Mutex::new(());
 
-/// Let every rebuild wait in its queue, as behind another index's long one.
+/// Let every rebuild wait in its queue, as behind another index's long one,
+/// until the returned sender is dropped.
 #[cfg(test)]
-pub(crate) fn hold_rebuilds() -> MutexGuard<'static, ()> {
-    REBUILD.lock().unwrap_or_else(PoisonError::into_inner)
+pub(crate) fn hold_rebuilds() -> std::sync::mpsc::Sender<()> {
+    let (free, wait) = std::sync::mpsc::channel::<()>();
+    let (held, is_held) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _queue = REBUILD.lock().unwrap_or_else(PoisonError::into_inner);
+        held.send(()).unwrap();
+        let _ = wait.recv();
+    });
+    is_held.recv().unwrap();
+    free
 }
 
 impl LexicalLane {
