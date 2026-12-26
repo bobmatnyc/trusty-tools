@@ -113,7 +113,15 @@ pub(crate) struct IngestArgs {
 pub(crate) async fn run(argv_tail: &[String]) -> Result<()> {
     use clap::Parser as _;
     let argv = std::iter::once(format!("{BIN_NAME} okg")).chain(argv_tail[1..].iter().cloned());
-    let args = match OkgParser::parse_from(argv).verb {
+    let parsed = match OkgParser::try_parse_from(argv) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            // #14392: with `--json` a read verb's refusal is JSON too.
+            crate::okg_read::cli::note_usage_error(&argv_tail[1..], &e)?;
+            e.exit()
+        }
+    };
+    let args = match parsed.verb {
         OkgVerb::Ingest(args) => args,
         OkgVerb::Read(verb) => return crate::okg_read::cli::run(&verb),
     };

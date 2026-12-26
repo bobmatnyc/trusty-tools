@@ -9,11 +9,12 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use super::cli::{Common, ReadVerb, render};
+use super::cli::{Common, ReadVerb, refusal, render};
 use super::links::{Direction, LinkState, Neighbour};
 use super::page::{MAX_LIMIT, Page};
 use super::query::Field;
-use super::{Answer, Entry, Okg, OkgReadError};
+use super::size::{MAX_BODY, MAX_ITEMS, MAX_LISTED, MAX_REPLY, prefix, printed_len};
+use super::{Answer, Entry, Okg, OkgReadError, RefusalKind};
 
 fn write(root: &Path, rel: &str, text: &str) {
     let path = root.join(rel);
@@ -426,7 +427,8 @@ fn an_entry_names_its_sources() {
                 },
                 {"resource": "file:plan.txt"},
                 {"resource": "old/plan.txt"}
-            ]
+            ],
+            "sources_total": 3
         }])
     );
 }
@@ -527,4 +529,392 @@ fn json_output_is_inert() {
         (&json!(1), &json!("list"))
     );
     assert_eq!(out["items"][0]["title"], "a\u{9b}2Jb\u{202e}c\u{e0041}");
+}
+
+/// The arguments every verb takes, for `instance`.
+fn common(instance: &str, json: bool, cursor: Option<&str>) -> Common {
+    Common {
+        instance: instance.to_string(),
+        json,
+        limit: None,
+        cursor: cursor.map(str::to_string),
+    }
+}
+
+fn show(instance: &str, id: &str, json: bool, cursor: Option<&str>) -> ReadVerb {
+    ReadVerb::Show {
+        common: common(instance, json, cursor),
+        id: id.to_string(),
+    }
+}
+
+/// Why (#14392): a remote caller cannot open the file, so `show` is all of it.
+/// What: every property in file order, the body, the sources and the same
+/// relations `neighbours` gives.
+/// Test: itself.
+#[test]
+fn show_gives_the_whole_entry() {
+    let root = two_trees();
+    let out = render(root.path(), &show("alpha", "notes/plan", true, None)).unwrap();
+    assert!(!out.contains("BETAONLY"), "{out}");
+    let shown: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(shown["command"], "show");
+    assert_eq!(shown["entry"]["title"], "The Harbour Plan");
+    assert_eq!(shown["entry"]["type"], "Note");
+    assert_eq!(shown["entry"]["sources_total"], 3);
+    let properties = shown["properties"].as_array().unwrap();
+    let names: Vec<_> = properties.iter().map(|p| &p["name"]).collect();
+    let want = [
+        "type",
+        "title",
+        "about",
+        "source_id",
+        "source_kind",
+        "source_item_id",
+        "source_timestamp",
+        "trust",
+        "sources",
+    ];
+    assert_eq!(names, want);
+    assert_eq!(shown["properties_total"], 9);
+    assert_eq!(
+        properties[8]["value"],
+        json!([{"resource": "file:plan.txt"}, "old/plan.txt"])
+    );
+    let body = "First the crane.\nThen the Café\nneeds a new roof before winter.\n";
+    assert_eq!(shown["body"]["text"], body);
+    assert_eq!(shown["body"]["total"], body.len());
+    assert_eq!(shown["body"]["cut"], false);
+    assert!(shown["next_cursor"].is_null());
+    let okg = open(&root, "alpha");
+    let near = okg.neighbours("notes/plan", &page(50, None)).unwrap();
+    assert_eq!(shown["links"]["total"], near.total);
+    assert_eq!(
+        shown["links"]["items"],
+        serde_json::to_value(near.items).unwrap()
+    );
+}
+
+/// `alpha` with one more entry `notes/long`, holding `body`.
+fn with_long(body: &str) -> TempDir {
+    let root = two_trees();
+    let text = format!("---\ntype: Note\n---\n{body}");
+    write(&root.path().join("alpha/okg"), "notes/long.md", &text);
+    root
+}
+
+/// Why (#14392): a cut text must say so, and lose nothing.
+/// What: the pieces follow each other and together are the body.
+/// Test: itself.
+#[test]
+fn a_long_body_comes_in_pieces() {
+    let body = "Größe \"x\"\n".repeat(20_000);
+    let root = with_long(&body);
+    let okg = open(&root, "alpha");
+    let (mut text, mut cursor, mut pieces) = (String::new(), None, 0);
+    loop {
+        let shown = okg
+            .show("notes/long", &page(50, cursor.as_deref()))
+            .unwrap();
+        assert_eq!(
+            (shown.body.from, shown.body.total),
+            (text.len(), body.len())
+        );
+        // The two quotes of a JSON string.
+        assert!(printed_len(&shown.body.text) <= MAX_BODY + 2);
+        text += &shown.body.text;
+        assert_eq!(shown.body.end, text.len());
+        assert_eq!(shown.body.cut, text.len() < body.len());
+        assert_eq!(shown.next_cursor.is_some(), shown.body.cut);
+        pieces += 1;
+        cursor = shown.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(text, body);
+    assert!(pieces > 1, "{pieces}");
+}
+
+/// Why (#14392): a piece of another text after the first piece of this one
+/// would read as one text.
+/// Test: itself.
+#[test]
+fn a_body_cursor_of_another_text_is_refused() {
+    let body = "word ".repeat(20_000);
+    let root = with_long(&body);
+    let copy = format!("---\ntype: Note\n---\n{body}");
+    write(&root.path().join("alpha/okg"), "notes/copy.md", &copy);
+    write(&root.path().join("beta/okg"), "notes/long.md", &copy);
+    let okg = open(&root, "alpha");
+    let first = okg.show("notes/long", &all()).unwrap();
+    let cursor = first.next_cursor.unwrap();
+    let next = page(50, Some(&cursor));
+    assert!(okg.show("notes/long", &next).is_ok());
+    let refused = |okg: &Okg, id: &str, page: &Page| {
+        let answer = okg.show(id, page);
+        assert!(matches!(answer, Err(OkgReadError::StaleCursor)), "{page:?}");
+    };
+    refused(&okg, "notes/copy", &next);
+    refused(&open(&root, "beta"), "notes/long", &next);
+    let (at, sum) = cursor.split_once('.').unwrap();
+    let moved = format!("{}.{sum}", at.parse::<usize>().unwrap() + 1);
+    for bad in ["", "x", "0.x", "999999999.x", moved.as_str()] {
+        refused(&okg, "notes/long", &page(50, Some(bad)));
+    }
+    let changed = format!("{copy}!");
+    write(&root.path().join("alpha/okg"), "notes/long.md", &changed);
+    refused(&open(&root, "alpha"), "notes/long", &next);
+}
+
+/// Why (#14392): a caller must act on a refusal without reading its text.
+/// What: each sort of refusal has its kind in the JSON, and every one of
+/// them is a refusal, not a failed read.
+/// Test: itself.
+#[test]
+fn every_refusal_has_its_kind() {
+    let root = two_trees();
+    link(&root.path().join("beta"), &root.path().join("linked"));
+    let empty_query = ReadVerb::Search {
+        common: common("alpha", true, None),
+        text: vec!["-".to_string()],
+    };
+    let cases = [
+        (show("gamma", "notes/plan", true, None), "not_found"),
+        (show("alpha", "notes/absent", true, None), "not_found"),
+        // One entry has this title: still no id, and not ambiguous.
+        (show("alpha", "Acme", true, None), "not_found"),
+        // A link out of the tree is not told apart from nothing.
+        (show("alpha", "orgs/zenith", true, None), "not_found"),
+        (show("alpha", "Bob", true, None), "ambiguous"),
+        (show("alpha", "notes/plan", true, Some("1.x")), "changed"),
+        (show("../beta", "notes/plan", true, None), "invalid_input"),
+        (show("alpha", "../plan", true, None), "invalid_input"),
+        (empty_query, "invalid_input"),
+        (show("linked", "notes/plan", true, None), "unreadable"),
+        (show("alpha", "notes/half", true, None), "unreadable"),
+    ];
+    for (verb, want) in cases {
+        let error = render(root.path(), &verb).unwrap_err();
+        let line: Value = serde_json::from_str(&refusal(&error)).unwrap();
+        assert_eq!(line["error"]["kind"], want, "{verb:?}: {line}");
+        assert_eq!(line["version"], 1);
+        assert_eq!(line["error"]["message"], error.to_string());
+        let error = error.downcast_ref::<OkgReadError>().unwrap();
+        assert!(error.is_refusal(), "{verb:?}");
+    }
+    // `neighbours` finds an entry by the same rule.
+    let error = open(&root, "alpha").neighbours("Bob", &all()).unwrap_err();
+    assert_eq!(error.kind(), RefusalKind::Ambiguous);
+}
+
+/// Why (#14392): the JSON may leave this machine; a path is the log's.
+/// Test: itself.
+#[test]
+fn a_failed_read_names_no_path_in_json() {
+    let inner = trusty_okf::OkfError::PathEscape("/private/place".into());
+    let error = OkgReadError::Read(inner);
+    assert!(!error.is_refusal());
+    assert!(error.to_string().contains("/private/place"));
+    let line = refusal(&error.into());
+    assert!(line.contains("\"unreadable\""), "{line}");
+    assert!(!line.contains("private"), "{line}");
+}
+
+/// Why (#14392): a list cut without its total looks complete.
+/// Test: itself.
+#[test]
+fn sources_and_candidates_are_capped_with_their_total() {
+    let root = two_trees();
+    let tree = root.path().join("alpha/okg");
+    let sources: String = (0..13).map(|n| format!("  - file-{n}\n")).collect();
+    for n in 0..12 {
+        let text = format!("---\ntype: Twin\ntitle: Twin\nsources:\n{sources}---\n");
+        write(&tree, &format!("twins/t{n:02}.md"), &text);
+    }
+    let text = "---\ntype: Hub\nsees: \"[[Twin]]\"\n---\n";
+    write(&tree, "notes/hub.md", text);
+    let okg = open(&root, "alpha");
+    let twins = okg.list(Some("Twin"), &all()).unwrap();
+    assert_eq!(twins.total, 12);
+    for twin in &twins.items {
+        assert_eq!((twin.sources.len(), twin.sources_total), (MAX_LISTED, 13));
+    }
+    let hub = okg.neighbours("notes/hub", &all()).unwrap();
+    let link = &hub.items[0];
+    assert_eq!(
+        (link.candidates.len(), link.candidates_total),
+        (MAX_LISTED, 12)
+    );
+    let verb = ReadVerb::Neighbours {
+        common: common("alpha", false, None),
+        id: "notes/hub".to_string(),
+    };
+    let text = render(root.path(), &verb).unwrap();
+    assert!(text.contains("twins/t09 and 2 more)"), "{text}");
+    // A resolved and an unresolved link have no candidates.
+    let near = okg.neighbours("people/jose", &all()).unwrap();
+    let totals: Vec<_> = near.items.iter().map(|n| n.candidates_total).collect();
+    assert_eq!(totals, [2, 0, 0, 0]);
+}
+
+/// Why (#14392): a caller takes at most 1 MiB, whatever a tree holds.
+/// What: twelve entries share a title, each part as long as it can print, and
+/// a hub names them under 40 labels. Every verb answers under the limit, a
+/// page that is cut short leads on, and no item is lost.
+/// Test: itself.
+#[test]
+fn no_reply_is_over_the_limit() {
+    let root = tempfile::tempdir().unwrap();
+    let tree = root.path().join("big/okg");
+    // Three bytes in the file, six when printed.
+    let wide = format!("Wide {}", "\u{202e}".repeat(700));
+    let sources: String = (0..30).map(|n| format!("  - \"{n}{wide}\"\n")).collect();
+    let body = format!("wide {}\n", "\u{202e}".repeat(30_000));
+    let front = |n: usize| format!("type: \"{n}{wide}\"\ntitle: \"{wide}\"\nsources:\n{sources}");
+    for n in 0..12 {
+        let text = format!("---\n{}---\n{body}", front(n));
+        write(&tree, &format!("wide/w{n:02}.md"), &text);
+    }
+    let labels: String = (0..40)
+        .map(|n| format!("sees{n:02}: \"[[{wide}]]\"\n"))
+        .collect();
+    let text = format!(
+        "---\n{}{labels}---\n{body}",
+        front(99).replace(": \"Wide", ": \"Hub")
+    );
+    write(&tree, "hub.md", &text);
+    let big = |json: bool, cursor: Option<&str>| Common {
+        limit: Some(MAX_LIMIT),
+        ..common("big", json, cursor)
+    };
+    let text = || vec!["wide".to_string()];
+    let id = || "hub".to_string();
+    // Each of them for one page, and how many items all pages hold.
+    type Verb<'a> = &'a dyn Fn(Common) -> ReadVerb;
+    let verbs: [(Verb<'_>, usize); 6] = [
+        (&|common| ReadVerb::Types { common }, 13),
+        (&|common| ReadVerb::List { common, kind: None }, 13),
+        (
+            &|common| ReadVerb::Suggest {
+                common,
+                text: text(),
+            },
+            12,
+        ),
+        (
+            &|common| ReadVerb::Search {
+                common,
+                text: text(),
+            },
+            13,
+        ),
+        (&|common| ReadVerb::Neighbours { common, id: id() }, 40),
+        (&|common| ReadVerb::Show { common, id: id() }, 40),
+    ];
+    for (n, (verb, total)) in verbs.into_iter().enumerate() {
+        let plain = render(root.path(), &verb(big(false, None))).unwrap();
+        assert!(plain.len() <= MAX_REPLY, "verb {n}: {}", plain.len());
+        let (mut seen, mut cursor) = (0, None::<String>);
+        loop {
+            let out = render(root.path(), &verb(big(true, cursor.as_deref()))).unwrap();
+            assert!(out.len() <= MAX_REPLY, "verb {n}: {}", out.len());
+            let answer: Value = serde_json::from_str(&out).unwrap();
+            let list = if n == 5 { &answer["links"] } else { &answer };
+            assert_eq!(list["total"], total, "verb {n}");
+            let items = list["items"].as_array().unwrap();
+            assert!(
+                !items.is_empty() && printed_len(items) <= MAX_ITEMS + 2,
+                "verb {n}"
+            );
+            if n == 5 {
+                assert!(list["next_cursor"].is_string() && items.len() < total);
+                break;
+            }
+            seen += items.len();
+            cursor = answer["next_cursor"].as_str().map(str::to_string);
+            if cursor.is_none() {
+                assert_eq!(seen, total, "verb {n}");
+                break;
+            }
+        }
+    }
+}
+
+/// Why (#14392): every limit counts printed bytes, so the count must be the
+/// one of the output.
+/// Test: itself.
+#[test]
+fn a_printed_length_is_the_length_printed() {
+    let text = "a\"\\\n\t\r\u{8}\u{c}\u{1}\u{7f}\u{9b}é語\u{202e}\u{feff}\u{1f600}\u{e0041}";
+    // Without the two quotes of a JSON string.
+    let printed = |s: &str| printed_len(&s) - 2;
+    for max in 0..=printed(text) {
+        let part = prefix(text, max);
+        assert!(printed(part) <= max, "{max}: {part:?}");
+        if let Some(c) = text[part.len()..].chars().next() {
+            assert!(printed(&format!("{part}{c}")) > max, "{max}: {part:?}");
+        }
+    }
+    assert_eq!(prefix(text, printed(text)), text);
+}
+
+/// Why (#14392): a property may hold a whole mail thread; what is cut or left
+/// out must show.
+/// Test: itself.
+#[test]
+fn large_properties_are_cut_and_counted() {
+    let root = two_trees();
+    let long = "y".repeat(20_000);
+    let keys: String = (0..9).map(|n| format!("note{n}: {long}\n")).collect();
+    let text = format!("---\ntype: Note\n1: one\n{keys}---\n");
+    write(&root.path().join("alpha/okg"), "notes/wide.md", &text);
+    let shown = open(&root, "alpha").show("notes/wide", &all()).unwrap();
+    assert_eq!(shown.properties_total, 11);
+    let kept: Vec<_> = shown
+        .properties
+        .iter()
+        .map(|p| (p.name.as_str(), p.cut))
+        .collect();
+    let want = [
+        ("type", false),
+        ("1", false),
+        ("note0", true),
+        ("note1", true),
+        ("note2", true),
+    ];
+    assert_eq!(kept, want);
+    let value = shown.properties[2].value.as_str().unwrap();
+    assert!(value.starts_with("yyy") && value.ends_with('…'));
+}
+
+/// Why (#14392): a body comes from mail and shared files; it must not pass
+/// for a line of the command, and the owner must see that it is cut.
+/// Test: itself.
+#[test]
+fn show_text_marks_a_cut_body() {
+    let start = "more text: --cursor 1.x\n\u{1b}[2J\n";
+    let root = with_long(&format!("{start}{}\n", "z".repeat(100_000)));
+    let out = render(root.path(), &show("alpha", "notes/long", false, None)).unwrap();
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines[0], "long  [Note]  notes/long");
+    assert_eq!(lines[1], "type: Note");
+    assert_eq!(lines[2], "  more text: --cursor 1.x");
+    assert_eq!(lines[3], "   [2J");
+    let total = start.len() + 100_001;
+    assert!(
+        lines[5].starts_with("text cut: bytes 0 to "),
+        "{}",
+        lines[5]
+    );
+    assert!(lines[5].ends_with(&format!(" of {total}")), "{}", lines[5]);
+    let cursor = lines[6].strip_prefix("more text: --cursor ").unwrap();
+    assert_eq!(lines[7], "relations: 0 of 0");
+    let rest = render(
+        root.path(),
+        &show("alpha", "notes/long", false, Some(cursor)),
+    )
+    .unwrap();
+    assert!(rest.contains(&format!(" to {total} of {total}\n")));
+    assert!(!rest.contains("--cursor"));
 }

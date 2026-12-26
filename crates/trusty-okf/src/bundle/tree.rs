@@ -17,7 +17,7 @@
 //! `a_root_swapped_for_a_link_is_never_read`,
 //! `a_subfolder_swapped_for_a_link_is_never_read`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::path::Path;
@@ -84,6 +84,8 @@ pub struct Tree {
     pub entries: Vec<TreeEntry>,
     /// How many paths were left out, per reason.
     pub skipped: BTreeMap<SkipReason, usize>,
+    /// The ids of the files counted as damaged, too large or unreadable.
+    pub unread: BTreeSet<String>,
 }
 
 impl Tree {
@@ -126,7 +128,17 @@ pub fn read_tree(parent: &Path, folder: &str) -> Result<Tree, OkfError> {
     for rel in files {
         match read_entry(dir.as_fd(), &root, &rel) {
             Ok(entry) => tree.entries.push(entry),
-            Err(reason) => tree.skip(reason),
+            Err(reason) => {
+                tree.skip(reason);
+                // #14392: a caller asking for this id must not hear "not found".
+                if matches!(
+                    reason,
+                    SkipReason::Damaged | SkipReason::TooLarge | SkipReason::Unreadable
+                ) {
+                    let id = rel.strip_suffix(".md").unwrap_or(&rel);
+                    tree.unread.insert(id.to_string());
+                }
+            }
         }
     }
     tree.entries.sort_by(|a, b| a.id.cmp(&b.id));

@@ -242,11 +242,23 @@ approved cannot be declined.
 
 ## Read an assistant's OKG
 
-`ta okg types|list|suggest|search|neighbours <instance> …` reads one
+`ta okg types|list|suggest|search|neighbours|show <instance> …` reads one
 assistant's knowledge tree (`<home>/okg`) and writes nothing. `--json` prints
 the versioned answer, `--limit` and `--cursor` page it, and each answer counts
 the files it left out. Top-level folders starting with `_` or `.` hold ingest
-state, are not part of the tree and are not counted. A refused request exits 2.
+state, are not part of the tree and are not counted.
+
+`show <instance> <id>` prints one whole entry: its properties, text, sources
+and relations. A long text is marked as cut; `--cursor` asks for the next piece.
+
+No reply is over 1 MiB. A page may hold fewer items than `--limit` and then
+leads on with its cursor. An entry shows at most 10 sources and an ambiguous
+link at most 10 candidates, with `sources_total` and `candidates_total`.
+
+A refused request exits 2, a failed read 1. With `--json` both also print
+`{"version", "error": {"kind", "message"}}`. The kinds are `not_found`,
+`ambiguous` (the text is no id and several entries have it as a name),
+`changed` (the cursor does not fit any more), `invalid_input` and `unreadable`.
 
 ## Where it keeps data
 
