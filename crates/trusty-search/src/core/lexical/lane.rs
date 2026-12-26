@@ -9,7 +9,7 @@
 //! changes wait in a queue and queries go without the word lane.
 //! Locks, in the order they are taken: `dir_lock`, the corpus store's change
 //! order, `inner`, then the engine's own.
-//! Test: `core::lexical::tests`.
+//! Test: `core::lexical::tests_lane`.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -430,5 +430,12 @@ impl LexicalLane {
     /// Wait until no thread of a discarded lane writes files any more.
     pub(crate) fn wait_for_writers(&self) {
         drop(self.dir_lock.lock().unwrap_or_else(PoisonError::into_inner));
+    }
+}
+
+#[cfg(test)]
+impl LexicalLane {
+    pub(super) fn skip_retry_pause(&self) {
+        self.lock().retry_at = None;
     }
 }

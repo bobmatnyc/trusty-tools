@@ -536,7 +536,6 @@ pub(crate) async fn index_status_report(
     body["profile"] =
         super::profile_apply::stored_label(state.registry_path_override.as_deref(), &index_id.0)
             .into();
-    // #10664: the corpus embedder stamp against the running embedder, report-only.
     // #14194: which word index is in use, and its state with `tantivy`. The
     // `json!` above is at the macro recursion limit.
     body["lexical_engine"] = indexer.word_engine().as_str().into();
@@ -547,6 +546,7 @@ pub(crate) async fn index_status_report(
         body["lexical_rebuild_reason"] = l.rebuild_reason.into();
         body["lexical_last_error"] = l.last_error.into();
     }
+    // #10664: the corpus embedder stamp against the running embedder, report-only.
     body["embedder_identity"] = indexer
         .embedder_identity_check()
         .await

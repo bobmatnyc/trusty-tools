@@ -9,7 +9,7 @@
 //! per-store lock that hands each committed change to the word index in commit
 //! order. It is written with either word engine, so a daemon that ran on
 //! `memory` for a while is noticed after a switch back.
-//! Test: `every_chunk_write_moves_the_stamp`, and `core::lexical::tests`.
+//! Test: `core::lexical::tests_lane::every_chunk_write_reaches_the_word_index`.
 
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -193,6 +193,12 @@ impl CorpusStore {
     /// Send later chunk changes of this store to `lane`.
     pub(crate) fn bind_lexical(&self, lane: Arc<LexicalLane>) {
         *self.changes.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(lane);
+    }
+
+    /// Stop telling a lane, as if this store had been opened by itself.
+    #[cfg(test)]
+    pub(crate) fn unbind_lexical(&self) {
+        *self.changes.0.lock().unwrap() = None;
     }
 
     /// Run `f` with the current change state while no chunk change can land.

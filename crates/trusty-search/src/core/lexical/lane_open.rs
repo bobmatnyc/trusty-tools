@@ -7,7 +7,7 @@
 //! it is whole. Chunks changed meanwhile wait in the lane's queue and are
 //! applied before the first query. [`LexicalLane::finish_reindex`] drops the
 //! chunks a forced reindex left behind.
-//! Test: `core::lexical::tests`.
+//! Test: `core::lexical::tests_lane`.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
