@@ -217,7 +217,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
 #compose.editor #editor-bar { display: flex; flex: none; align-items: center; justify-content: space-between; margin: 0 0 var(--trusty-space-2) var(--trusty-space-2); font-weight: 700; }
 #compose.editor #editor-close { width: 44px; height: 44px; padding: 0; justify-content: center; border-radius: 50%; }
 #compose.editor #update-bar, #compose.editor #update-chip { display: none; }
-/* An attachment's refusal or note, while the transcript that also holds it is covered. */
+/* An attachment's refusal or note while the editor covers the transcript, and what leaving a thread cancelled. */
 #editor-note { flex: none; max-height: 30%; overflow-y: auto; margin: 0 var(--trusty-space-2) var(--trusty-space-2); color: var(--trusty-danger); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 #editor-note:empty { display: none; }
 #compose.editor #pending { flex: none; max-height: 30%; overflow-y: auto; }
@@ -2143,7 +2143,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     if (!v || !v.jobs.length) return;
     const jobs = v.jobs;
     v.jobs = [];
-    jobs.forEach((job) => { job.ctl.abort(); attachFail("attach cancelled: " + job.name + " was not ready when you left the thread", aid); });
+    jobs.forEach((job) => { job.ctl.abort(); leftNote(job.name + " was not ready", aid); });
     if (aid === current) { renderPending(); refreshHeader(); }
   }
 
@@ -2467,7 +2467,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       try { const f = new File([await (await getOk(docUrl("read", p.root, p.path))).blob()], p.name); f.docRoot = p.root; files.push(f); } // #12617
       catch (e) { attachFail("attach failed: " + p.name + " could not be read: " + e.message); }
     }
-    if (aid !== current || view(aid).threadId !== tid) { attachFail("attach cancelled: the documents were not ready when you left the thread", aid); return; } // #14350
+    if (aid !== current || view(aid).threadId !== tid) { leftNote("the documents were not ready", aid); return; } // #14350
     attachFiles(files);
   };
   // The field grows with its text; the CSS max-height (8 lines) caps it, then it scrolls.
@@ -2482,7 +2482,10 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     $("compose").style.setProperty("--vv-top", vv.offsetTop + "px");
     $("compose").style.setProperty("--vv-height", vv.height + "px");
   }
-  function editorNote(msg) { const n = $("editor-note"); if (editorInert) n.textContent = [n.textContent, msg].filter(Boolean).join("\n"); }
+  function editorNote(msg, always) { const n = $("editor-note"); if (editorInert || always) n.textContent = [n.textContent, msg].filter(Boolean).join("\n"); }
+  // #14350: by the message field, not in a transcript: opening the next thread redraws that and replaces the status.
+  // It stays until a message is sent or the larger editor closes.
+  function leftNote(what, aid) { const msg = "attach cancelled: " + what + " when you left the thread"; say(msg, aid); editorNote(msg, true); }
   function openEditor() {
     if (editorInert) return;
     const form = $("compose"), space = $("editor-space");
@@ -3276,7 +3279,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const atts = v.pending;
     v.pending = [];
     renderPending();
-    $("text").value = ""; fitText(); closeEditor(true);
+    $("text").value = ""; fitText(); closeEditor(true); $("editor-note").textContent = "";
     const digest = text.startsWith(DIGEST_PREFIX) && text.slice(DIGEST_PREFIX.length).trim(); // #13525
     if (digest) send(current, digest, atts, "digest");
     else send(current, text, atts);
