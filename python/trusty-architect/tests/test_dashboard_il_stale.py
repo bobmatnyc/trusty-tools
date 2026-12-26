@@ -4,6 +4,8 @@ The ilLedgers block of the shipped page runs under node with a clock and a serve
 """
 import json
 
+import pytest
+
 from test_dashboard_goal_ledger import SRC, case, needs_node, node, page, region
 from test_dashboard_live_progress import fn_src
 from test_dashboard_progress import FAKE
@@ -14,16 +16,23 @@ const cls = (n) => ({ toggle(c, on) { const s = new Set(n.className.split(" ").f
 Object.defineProperty(N.prototype, "classList", { get() { return cls(this); } });
 N.prototype.querySelector = () => null;
 const nodes = {}, $ = (id) => nodes[id] || (nodes[id] = new N("div"));
-const document = { documentElement: { getAttribute: () => "architect" }, getElementById: $, createElement: (t) => new N(t), createTextNode: (t) => Object.assign(new N("#text"), { _t: t }) };
+const listeners = {}, on = (name, f) => { listeners[name] = f; };
+const document = { visibilityState: "visible", addEventListener: on, documentElement: { getAttribute: () => "architect" }, getElementById: $, createElement: (t) => new N(t), createTextNode: (t) => Object.assign(new N("#text"), { _t: t }) };
 const localStorage = { getItem: () => null, setItem() {} }, handed = [];
-const window = { onLedgers: (view, error) => handed.push([!!view, error]) };
-let now = 0, reply = null, tick = null;
+const window = { addEventListener: on, onLedgers: (view, error) => handed.push([!!view, error]) };
+let now = 0, reply = null, tick = null, clock = null;
+const waiting = [];
 Date.now = () => now;
-const setTimeout = (f) => f(), setInterval = (f) => { tick = f; };
-function XMLHttpRequest() { this.open = () => {}; this.send = () => { if (reply == null) return this.onerror(); this.status = reply[0]; this.responseText = reply[1]; this.onload(); }; }
-const at = (minutes, answer) => { now = minutes * 60000; reply = answer; tick ? tick() : null; return {
+const setTimeout = (f) => f(), setInterval = (f, ms) => { if (ms === 30000) tick = f; else clock = f; };
+function XMLHttpRequest() { this.open = () => {}; const end = (a) => { if (a == null) return this.onerror(); this.status = a[0]; this.responseText = a[1]; this.onload(); };
+  this.send = () => { if (reply === "open") waiting.push(end); else end(reply); }; }
+const seen = () => ({
   sum: $("il-sum").textContent, count: $("n-il").textContent, check: $("il-check").textContent, checkBad: /bad/.test($("il-check").className),
-  goalsCheck: $("goals-check").hidden, rows: $("il-rows").textContent, old: /il-old/.test($("il-rows").className), handed: handed[handed.length - 1] }; };
+  goalsCheck: $("goals-check").hidden, rows: $("il-rows").textContent, old: /il-old/.test($("il-rows").className), handed: handed[handed.length - 1], open: waiting.length });
+const at = (minutes, answer) => { now = minutes * 60000; reply = answer; tick(); return seen(); };
+/* The Mac sleeps until `minutes`; `how` is what the browser does first on waking. The new read stays open. */
+const wake = (minutes, how) => { now = minutes * 60000; reply = "open"; if (how === "clock") { if (clock) clock(); } else if (how === "visibility") { if (listeners.visibilitychange) listeners.visibilitychange(); } else if (listeners.pageshow) listeners.pageshow({ persisted: true }); return seen(); };
+const arrive = (i, minutes, answer) => { now = minutes * 60000; waiting[i](answer); return seen(); };
 """
 BODY = {"totals": {"sessions": 1, "errors": 0, "items_open": 0, "items_answered": 0, "tasks_open": 1, "tasks_running": 0},
         "sessions": [{"session": "tm-architect", "architect": True, "project": "/work/il", "error": None, "goals": [], "items": [], "tasks": [],
@@ -31,12 +40,15 @@ BODY = {"totals": {"sessions": 1, "errors": 0, "items_open": 0, "items_answered"
         "daily_check": {"status": "ok", "result": "ok", "age_s": 60, "sessions": 1}}
 
 
-def run(*steps, first=True):
+def scenario(steps, first=True):
     block = SRC[SRC.index("/* BEGIN ilLedgers"):SRC.index("/* END ilLedgers */")]
     block = block[block.index("(function () {"):]
-    js = "[%s]" % ", ".join("at(%d, %s)" % (m, json.dumps(a)) for m, a in steps)
     start = json.dumps([200, json.dumps(BODY)]) if first else "null"
-    return node(FAKE + HARNESS + "reply = %s;\n" % start + region("dailyCheck") + block + "console.log(JSON.stringify(%s));" % js)
+    return node(FAKE + HARNESS + "reply = %s;\n" % start + region("dailyCheck") + block + "clock && clock(); console.log(JSON.stringify([%s]));" % steps)
+
+
+def run(*steps, first=True):
+    return scenario(", ".join("at(%s, %s)" % (m, json.dumps(a)) for m, a in steps), first)
 
 
 GOOD = [200, json.dumps(BODY)]
@@ -73,3 +85,36 @@ def test_the_goals_say_that_they_are_old():
     assert got[:2] == [False, True] and got[3:] == ["ok", 1]
     assert got[2] == "Old goal data, not current. The last good answer is 4 min old; GET /api/il: no answer."
     assert '"Old data \\u00b7 "' in fn_src(SRC, "renderGoals")
+
+
+@needs_node
+@pytest.mark.parametrize("how", ["clock", "visibility", "pageshow"])
+def test_a_wake_marks_the_old_answer_before_the_new_read_ends(how):
+    soon, = scenario('wake(3, "%s")' % how)
+    assert soon["old"] and soon["checkBad"] and "3 min old" in soon["sum"] and soon["handed"][0] is True and soon["open"] == 1, soon
+    late, = scenario('wake(480, "%s")' % how)
+    assert "tm-architect" not in late["rows"] and late["handed"][0] is False and late["sum"].startswith("unavailable") and late["open"] == 1, late
+
+
+@needs_node
+@pytest.mark.parametrize("arrives, kept", [(3.5, True), (480, False)])
+def test_an_answer_asked_before_a_sleep_never_looks_fresh(arrives, kept):
+    _, got = scenario('at(0.5, "open"), arrive(0, %s, %s)' % (arrives, json.dumps(GOOD)))
+    assert got["checkBad"] and got["handed"] != [True, ""] and got["handed"][0] is kept, got
+    assert ("tm-architect" in got["rows"]) is kept and got["old"] is kept
+    if kept:
+        assert "3 min old" in got["sum"], got["sum"]
+
+
+@needs_node
+def test_a_read_from_before_the_sleep_changes_nothing_after_a_newer_answer():
+    *_, failed, answered = scenario('at(0.5, "open"), wake(480, "clock"), arrive(1, 480, %s), arrive(0, 480, null), arrive(0, 480, %s)'
+                                    % (json.dumps(GOOD), json.dumps([200, "{}"])))
+    for got in (failed, answered):
+        assert (got["old"], got["checkBad"], got["handed"]) == (False, False, [True, ""]) and "tm-architect" in got["rows"], got
+
+
+@needs_node
+def test_a_running_clock_and_a_hidden_page_start_no_read():
+    got, = scenario('(now = 5000, reply = "open", clock(), document.visibilityState = "hidden", listeners.visibilitychange(), seen())')
+    assert got["open"] == 0 and not got["old"], got

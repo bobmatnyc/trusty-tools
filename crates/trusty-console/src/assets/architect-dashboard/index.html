@@ -7444,8 +7444,8 @@ function dailyCheckView(c) {
   }
   /* The Goals section is painted from the same answer. */
   function hand(view, error) { setTimeout(function () { if (window.onLedgers) window.onLedgers(view, error); }, 0); }   // its own task: a paint error there is no bad reply here
-  /* #14005: the last good answer and when it came. A failed poll keeps it for KEEP_MS, always marked old. */
-  var KEEP_MS = 10 * 60 * 1000, good = null;
+  /* #14005: the last good answer and when it was asked for. It is marked old after a failed read or past FRESH_MS, and dropped past KEEP_MS. */
+  var FRESH_MS = 60 * 1000, KEEP_MS = 10 * 60 * 1000, good = null;
   function old(msg, ms) {
     var min = Math.floor(ms / 60000), age = min < 1 ? "less than 1 min" : min + " min";
     var why = "The last good answer is " + age + " old; " + msg, was = dailyCheckView(good.data.daily_check);
@@ -7453,7 +7453,8 @@ function dailyCheckView(c) {
     check({ bad: true, line: "Old data, not current. " + why + ". Last known " + was.line, items: was.items });
     rows.classList.add("il-old"); hand(good.data, why);
   }
-  function fail(why) {
+  function fail(why, sent) {
+    if (good && sent < good.at) return;   // #14005: a newer read has answered
     var msg = "GET /api/il: " + (why || "no answer"), ms = good ? Date.now() - good.at : 0;
     last = "";
     if (good && ms <= KEEP_MS) { old(msg, ms); return; }
@@ -7463,7 +7464,7 @@ function dailyCheckView(c) {
     check({ bad: true, line: "Daily ledger check: not known, GET /api/il did not answer.", items: [] });
     hand(null, msg);
   }
-  function show(text) {
+  function show(text, sent) {
     if (text !== last) {
       var d = JSON.parse(text), t = d.totals;
       var sum = (t.tasks_open + t.tasks_running) + " tasks · " + (t.items_open + t.items_answered) + " items" + (t.errors ? " · " + t.errors + " unreadable" : "");
@@ -7472,16 +7473,23 @@ function dailyCheckView(c) {
       document.getElementById("il-sum").textContent = sum;
       paint(); check(dailyCheckView(data.daily_check)); hand(data, "");
     }
-    good = { at: Date.now(), data: data };
+    good = { at: sent, data: data };
+    if (Date.now() - sent > FRESH_MS) fail("the answer came late");   // #14005: asked before a sleep
   }
   function poll() {
-    var x = new XMLHttpRequest(); x.open("GET", "/api/il"); x.timeout = 8000;
-    x.onload = function () { if (x.status === 200) { try { show(x.responseText); } catch (_) { fail("bad reply"); } } else fail(x.status); };
-    x.onerror = x.ontimeout = function () { fail(""); };
+    if (good && Date.now() - good.at > FRESH_MS) fail("waiting for an answer");   // #14005: say so before the read ends
+    var x = new XMLHttpRequest(), sent = Date.now(); x.open("GET", "/api/il"); x.timeout = 8000;
+    x.onload = function () { if (good && sent < good.at) return; if (x.status === 200) { try { show(x.responseText, sent); } catch (_) { fail("bad reply"); } } else fail(x.status); };
+    x.onerror = x.ontimeout = function () { fail("", sent); };
     x.send();
   }
   sec.open = true;   /* heading row hidden: the header session picker selects; the ledger rows always show */
   poll(); setInterval(poll, 30000);
+  /* #14005: a sleep stops the timers and may fire no event, so a jump of the wall clock starts a read. */
+  var ticked = Date.now();
+  setInterval(function () { var now = Date.now(), slept = now - ticked > 10000; ticked = now; if (slept) poll(); }, 1000);
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState !== "hidden") poll(); });
+  window.addEventListener("pageshow", function (e) { if (e.persisted) poll(); });
 })();
 /* END ilLedgers */
 </script>
