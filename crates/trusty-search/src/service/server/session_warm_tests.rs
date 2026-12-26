@@ -721,23 +721,26 @@ async fn the_switch_off_queues_nothing() {
     fx.evicted("mine", None, true).await;
     fx.state.warm.session.set_enabled(false);
     let body = fx.ask(&["mine"]);
-    assert_eq!(body["enabled"], json!(false), "{body}");
+    assert_eq!(body["session_warm"], json!("off"), "{body}");
     assert_eq!(body["queued"], json!([]));
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(fx.is_evicted("mine").await);
     let status = warm_status_report(&fx.state);
-    assert_eq!(status["session"]["enabled"], json!(false));
+    assert_eq!(status["session"]["session_warm"], json!("off"));
     assert_eq!(status["session"]["indexes"], json!([]));
 }
 
+/// Why: a mistyped switch must stop the daemon, not pick an arm.
 /// Test: this test.
 #[test]
-fn the_switch_is_off_unless_spelled_on() {
-    for on in ["1", "true", "ON", " on "] {
-        assert!(switch_on(Some(on)), "{on}");
-    }
-    for off in [None, Some(""), Some("0"), Some("off"), Some("yes please")] {
-        assert!(!switch_on(off), "{off:?}");
+fn the_switch_accepts_only_off_and_on() {
+    let parse = |v: Option<&str>| parse_switch(v.map(std::ffi::OsStr::new));
+    assert_eq!(parse(None), Ok(false));
+    assert_eq!(parse(Some("off")), Ok(false));
+    assert_eq!(parse(Some("on")), Ok(true));
+    for bad in ["", "1", "true", "ON", "on "] {
+        let why = parse(Some(bad)).expect_err(bad);
+        assert!(why.contains("TRUSTY_SESSION_WARM"), "{why}");
     }
 }
 

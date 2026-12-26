@@ -21,7 +21,7 @@ use tokio::time::Instant;
 
 use super::state::SearchAppState;
 
-/// Env var: `1`, `true` or `on` enables session warming. Read at daemon start.
+/// Env var: `on` or `off` (default). Read once, at daemon start.
 pub(crate) const SESSION_WARM_ENV: &str = "TRUSTY_SESSION_WARM";
 /// Most indexes one request may warm, the vector sibling included.
 pub(crate) const MAX_SESSION_WARM_IDS: usize = 2;
@@ -30,13 +30,33 @@ pub(crate) const SESSION_WARM_CONCURRENCY: usize = 2;
 /// Finished rows kept for the status; the oldest go first.
 const MAX_FINISHED_ROWS: usize = 64;
 
-/// `true` for the spellings that switch session warming on.
-/// Test: `the_switch_is_off_unless_spelled_on`.
-pub(crate) fn switch_on(raw: Option<&str>) -> bool {
-    raw.is_some_and(|v| {
-        let v = v.trim();
-        v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("on")
-    })
+/// The switch as the daemon's environment spells it: `on`, or `off` when unset.
+///
+/// Why: a trial run with a mistyped switch would measure the wrong arm, so the
+/// daemon refuses to start on anything else.
+/// What: `Err` names the variable, the value and the two valid spellings.
+/// Test: `the_switch_accepts_only_off_and_on`.
+pub fn session_warm_switch() -> Result<bool, String> {
+    parse_switch(std::env::var_os(SESSION_WARM_ENV).as_deref())
+}
+
+fn parse_switch(raw: Option<&std::ffi::OsStr>) -> Result<bool, String> {
+    match raw.map(|v| v.to_string_lossy()).as_deref() {
+        None | Some("off") => Ok(false),
+        Some("on") => Ok(true),
+        Some(other) => Err(format!(
+            "{SESSION_WARM_ENV}={other:?} is not valid: use \"on\" or \"off\" (default off)"
+        )),
+    }
+}
+
+/// The switch as status and answers spell it.
+fn switch_word(on: bool) -> &'static str {
+    if on {
+        "on"
+    } else {
+        "off"
+    }
 }
 
 /// Where one id stands.
@@ -92,7 +112,7 @@ pub(crate) struct SessionWarm {
 impl Default for SessionWarm {
     fn default() -> Self {
         Self {
-            enabled: AtomicBool::new(switch_on(std::env::var(SESSION_WARM_ENV).ok().as_deref())),
+            enabled: AtomicBool::new(session_warm_switch().unwrap_or(false)),
             rows: Mutex::new(BTreeMap::new()),
             embed: Mutex::new(EmbedKick::default()),
             admission: Mutex::new(()),
@@ -233,7 +253,7 @@ impl SessionWarm {
                 |(state, error, took)| json!({ "state": state, "error": error, "took_ms": took }),
             );
         json!({
-            "enabled": self.enabled.load(Ordering::Relaxed),
+            "session_warm": switch_word(self.enabled.load(Ordering::Relaxed)),
             "indexes": rows,
             "embedder": embedder,
         })
@@ -247,7 +267,7 @@ impl SessionWarm {
 /// [`MAX_SESSION_WARM_IDS`] distinct ids, or `extras` (a window or concurrency
 /// sent along) — an empty list must never fall
 /// through to the warm-everything form. With the switch off nothing is queued
-/// and the body says `enabled: false`. Otherwise each id not already under way
+/// and the body says `session_warm: "off"`. Otherwise each id not already under way
 /// is queued; `queued` and `joined` name them. Unknown ids are accepted here
 /// and reported as skipped in the status.
 /// Test: `a_list_is_validated_before_anything_runs`,
@@ -288,7 +308,7 @@ pub(super) fn session_start_report(
         (Vec::new(), Vec::new())
     };
     let body = json!({
-        "enabled": enabled,
+        "session_warm": switch_word(enabled),
         "queued": queued,
         "joined": joined,
         "max_index_ids": MAX_SESSION_WARM_IDS,
