@@ -4,7 +4,7 @@
 //! compared with, who approves, or which paths hold rules.
 //! What: [`load`] reads `<signers_root>/<project>/pin.toml`, beside the signer
 //! list. Its presence alone turns exact approvals on for the project. Nothing
-//! in the gate writes it: a person moves `baseline` after a promotion.
+//! in the gate writes it: a person moves `baseline` and `ruleset`.
 //! Test: this file's unit tests; `tests/rule_gate_exact.rs`.
 
 use std::path::Path;
@@ -14,8 +14,9 @@ use serde::{Deserialize, Serialize};
 use super::changes::Surfaces;
 use super::error::{GateError, refuse, refuse_all, tool};
 use super::git::Repo;
-use super::policy::{Mode, Ruleset, Surface, is_commit_id};
-use super::signature::{keep_outside, read_if_present};
+use super::policy::{Mode, Ruleset, Surface, is_commit_id, is_sha256};
+use super::policy_files::sha256_hex;
+use super::signature::{Verified, keep_outside, read_if_present};
 
 /// The pin's file name in the project's signer folder.
 pub const PIN_FILE: &str = "pin.toml";
@@ -40,6 +41,8 @@ pub struct Pin {
     pub repository: Repository,
     /// The promoted commit every change is compared with.
     pub baseline: String,
+    /// SHA-256 of the one `rules.toml` that is valid now.
+    pub ruleset: String,
     /// The one name in the signer list whose signature counts.
     pub approver: String,
     /// Path of the rule register in the repository.
@@ -71,7 +74,10 @@ pub fn load(
 /// The error of a project that needs a pin and has none.
 pub fn missing(signers_root: &Path, project: &str) -> GateError {
     let path = signers_root.join(project).join(PIN_FILE);
-    tool(format!("there is no pin {}", path.display()))
+    tool(format!(
+        "there is no pin {}; only --results-only runs without one",
+        path.display()
+    ))
 }
 
 fn parse(bytes: &[u8], project: &str) -> Result<Pin, String> {
@@ -90,6 +96,9 @@ fn parse(bytes: &[u8], project: &str) -> Result<Pin, String> {
         if !is_commit_id(id) {
             return Err(format!("{name} is not a full commit id"));
         }
+    }
+    if !is_sha256(&pin.ruleset) {
+        return Err("ruleset is not a SHA-256".into());
     }
     for (name, text) in [
         ("approver", &pin.approver),
@@ -119,10 +128,13 @@ fn parse(bytes: &[u8], project: &str) -> Result<Pin, String> {
 impl Pin {
     /// Refuse a signed ruleset that does not follow this pin (check 1).
     ///
-    /// What: the format, the signer, the baseline and every surface. So no
-    /// policy folder, also an old signed one, can pick a weaker check.
-    /// Test: `a_ruleset_that_leaves_the_pin_is_refused`.
-    pub fn accept(&self, rules: &Ruleset, principal: &str) -> Result<(), GateError> {
+    /// What: the format, the signer, the baseline, every surface, and the
+    /// digest. So no policy folder, also an old signed one, can pick a weaker
+    /// check or fewer examples.
+    /// Test: `an_older_signed_ruleset_is_refused`,
+    /// `a_ruleset_that_leaves_the_pin_is_refused`.
+    pub fn accept(&self, rules: &Ruleset, signed: &Verified) -> Result<(), GateError> {
+        let principal = &signed.principal;
         let mut findings = Vec::new();
         if !rules.exact() {
             findings.push(format!(
@@ -131,7 +143,7 @@ impl Pin {
                 super::policy::EXACT_FORMAT
             ));
         }
-        if principal != self.approver {
+        if *principal != self.approver {
             findings.push(format!(
                 "{principal:?} signed the ruleset, but the approver is {:?}",
                 self.approver
@@ -151,6 +163,13 @@ impl Pin {
         };
         findings.extend(absent(&rules.surfaces, &self.surfaces, "ruleset"));
         findings.extend(absent(&self.surfaces, &rules.surfaces, "pin"));
+        let digest = sha256_hex(&signed.bytes);
+        if digest != self.ruleset {
+            findings.push(format!(
+                "rules.toml has sha256 {digest}, but the pin names {}",
+                self.ruleset
+            ));
+        }
         if findings.is_empty() {
             Ok(())
         } else {
@@ -187,11 +206,13 @@ pub(super) mod tests {
 
     pub(crate) fn sample() -> String {
         let id = "a".repeat(40);
+        let ruleset = sha256_hex(b"rules");
         format!(
             r#"format = "trusty-rules-pin/1"
 project = "parcels"
 repository = {{ name = "parcels-engine", first_commit = "{id}" }}
 baseline = "{id}"
+ruleset = "{ruleset}"
 approver = "rules-signer"
 register = "rules/register.toml"
 surfaces = [
@@ -232,6 +253,7 @@ surfaces = [
                 "first_commit",
             ),
             ("\"rules-signer\"", "\" \"", "approver"),
+            ("ruleset = \"", "ruleset = \"0", "ruleset is not"),
             (
                 "\"src/**\", mode = \"locked\"",
                 "\"src/**\", mode = \"driven\"",
@@ -262,10 +284,19 @@ surfaces = [
             policy::parse(policy::tests::sample().as_bytes()).expect("the sample is valid");
         rules.format = EXACT_FORMAT.into();
         rules.surfaces = pin.surfaces.clone();
-        pin.accept(&rules, "rules-signer").expect("follows the pin");
+        let signed = |bytes: &[u8], who: &str| Verified {
+            bytes: bytes.to_vec(),
+            principal: who.into(),
+            fingerprint: "SHA256:toy".into(),
+        };
+        let accept = |rules: &Ruleset, who: &str| pin.accept(rules, &signed(b"rules", who));
+        accept(&rules, "rules-signer").expect("follows the pin");
+        let old = pin.accept(&rules, &signed(b"old rules", "rules-signer"));
+        let old = old.expect_err("another digest").to_string();
+        assert!(old.contains("but the pin names"), "{old}");
 
         let refused = |rules: &Ruleset, who: &str, needle: &str| {
-            let error = pin.accept(rules, who).expect_err(needle);
+            let error = accept(rules, who).expect_err(needle);
             assert_eq!(error.exit_code(), 1, "{error}");
             assert!(error.to_string().contains(needle), "{needle}: {error}");
         };

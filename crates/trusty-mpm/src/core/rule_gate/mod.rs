@@ -7,7 +7,8 @@
 //! something: 1 the signature, expiry and digests of the policy; 2 rules that
 //! contradict each other; 3 changed paths no surface names; 4 changes to
 //! locked paths; 5 every signed example; 6 every result that differs from the
-//! baseline, or that an exempt file changes. A project with a pin replaces
+//! baseline, or that an exempt file changes. That is the results-only check,
+//! which the caller must ask for. The normal check needs a pin and replaces
 //! check 4 by two more, before any candidate code runs: 7 the rule register of
 //! both commits; 8 a signed approval of exactly the changes between them. The
 //! pin is a host file, so neither the candidate nor the policy folder turns
@@ -60,6 +61,8 @@ pub struct CheckRequest {
     pub candidate: String,
     /// A build output to name in the record.
     pub artifact: Option<PathBuf>,
+    /// Judge results only. Refused when the project has a pin.
+    pub results_only: bool,
     /// The time limit of one adapter run.
     pub adapter_timeout: Duration,
 }
@@ -143,6 +146,7 @@ pub fn approval_text(request: &TextRequest) -> Result<Approval, GateError> {
     changes::judge_paths(&repo, &surfaces, &pin.baseline, &candidate)?;
     let old_tree = changes::tree_files(&repo, &surfaces, &pin.baseline)?;
     let new_tree = changes::tree_files(&repo, &surfaces, &candidate)?;
+    changes::refuse_spellings(&surfaces, [&old_tree, &new_tree])?;
     let approval = expected_approval(&pin, &surfaces, &old_tree, &new_tree, &candidate)?;
     if approval.changes.is_empty() {
         return Err(tool(format!(
@@ -167,33 +171,26 @@ fn expected_approval(
     Ok(Approval::expected(pin, candidate, changes))
 }
 
-/// The pin that applies to a verified ruleset, or `None` without one.
+/// The project's pin, or `None` when the caller asked for results only.
 ///
-/// What: a pin makes exact approvals a must, whatever the ruleset says. An
-/// exact ruleset without a pin is an error.
-/// Test: `a_missing_pin_is_an_error`, `the_policy_cannot_choose_a_weaker_check`.
-fn pin_for(
-    request: &CheckRequest,
-    repo: &git::Repo,
-    rules: &policy::Ruleset,
-    principal: &str,
-) -> Result<Option<pin::Pin>, GateError> {
+/// What: no pin is an error unless the caller asked. With a pin the caller may
+/// not ask.
+/// Test: `without_a_pin_only_the_flag_checks_results`,
+/// `a_missing_pin_is_an_error`.
+fn pin_for(request: &CheckRequest, repo: &git::Repo) -> Result<Option<pin::Pin>, GateError> {
     let places = [
         ("the repository", repo.top()),
         ("the policy folder", request.policy.as_path()),
     ];
     let pin = pin::load(&request.signers_root, &request.project, &places)?;
-    match &pin {
-        Some(pin) => {
-            pin.accept(rules, principal)?;
-            pin.accept_repository(repo)?;
-        }
-        None if rules.exact() => {
-            return Err(pin::missing(&request.signers_root, &request.project));
-        }
-        None => {}
+    match (&pin, request.results_only) {
+        (Some(_), true) => Err(refuse(
+            1,
+            "the project has a pin, so --results-only is not allowed",
+        )),
+        (None, false) => Err(pin::missing(&request.signers_root, &request.project)),
+        _ => Ok(pin),
     }
-    Ok(pin)
 }
 
 fn judge(request: &CheckRequest) -> Result<Admission, GateError> {
@@ -205,10 +202,24 @@ fn judge(request: &CheckRequest) -> Result<Admission, GateError> {
         )));
     }
     let repo = git::Repo::open(&request.repo)?;
+    let pin = pin_for(request, &repo)?;
     let verified = signature::verify_policy(request, repo.top())?;
     let rules = policy::parse(&verified.bytes)?;
     rules.accept(&request.project, &verified.principal, chrono::Utc::now())?;
-    let pin = pin_for(request, &repo, &rules, &verified.principal)?;
+    match &pin {
+        Some(pin) => {
+            pin.accept(&rules, &verified)?;
+            pin.accept_repository(&repo)?;
+        }
+        // The signer asked for more than the caller does.
+        None if rules.exact() => {
+            return Err(refuse(
+                1,
+                "the ruleset needs exact approvals, so --results-only is not allowed",
+            ));
+        }
+        None => {}
+    }
     let files = policy_files::load(&request.policy, &rules)?;
     let plan = verdict::Plan::build(&rules, &files)?;
 
@@ -225,6 +236,7 @@ fn judge(request: &CheckRequest) -> Result<Admission, GateError> {
     }
     let old_tree = changes::tree_files(&repo, &surfaces, &baseline)?;
     let new_tree = changes::tree_files(&repo, &surfaces, &candidate)?;
+    changes::refuse_spellings(&surfaces, [&old_tree, &new_tree])?;
     let note = match &pin {
         None => None,
         Some(pin) => {

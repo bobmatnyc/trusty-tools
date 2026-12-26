@@ -41,6 +41,8 @@ pub struct ApprovalNote {
 #[derive(Debug, Clone, Serialize)]
 pub struct Admission {
     pub format: &'static str,
+    /// `exact` or `results-only`.
+    pub mode: &'static str,
     pub project: String,
     pub ruleset_version: u64,
     pub candidate: String,
@@ -77,6 +79,10 @@ impl Admission {
                 None => "trusty-rules-record/1",
                 Some(_) => "trusty-rules-record/2",
             },
+            mode: match approval {
+                None => "results-only",
+                Some(_) => "exact",
+            },
             project: rules.project.clone(),
             ruleset_version: rules.version,
             candidate,
@@ -97,18 +103,19 @@ impl Admission {
 
     /// The one line a pass prints.
     ///
-    /// What: only a project with exact approvals has the `approval=` word, so
-    /// a caller can tell which kind of check passed.
-    /// Test: `the_exact_approved_change_passes`.
+    /// What: ends with `mode=results-only`, or with `mode=exact approval=...`.
+    /// Test: `the_exact_approved_change_passes`,
+    /// `without_a_pin_only_the_flag_checks_results`.
     pub fn pass_line(&self) -> String {
         let approval = self.approval.as_ref().map_or(String::new(), |note| {
             format!(" approval={}", note.sha256.as_deref().unwrap_or("none"))
         });
         format!(
-            "PASS signer={} candidate={} artifact={}{approval}",
+            "PASS signer={} candidate={} artifact={} mode={}{approval}",
             self.signer_fingerprint,
             self.candidate,
-            self.artifact_sha256.as_deref().unwrap_or("none")
+            self.artifact_sha256.as_deref().unwrap_or("none"),
+            self.mode
         )
     }
 }

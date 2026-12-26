@@ -50,6 +50,8 @@ pub(crate) const V2: &[(i64, i64)] = &[(6, 0), (7, 0), (8, 700)];
 pub(crate) struct Fixture {
     dir: tempfile::TempDir,
     pub(crate) baseline: String,
+    /// Whether [`Self::tm`] asks for the check of a project without a pin.
+    pub(crate) results_only: bool,
 }
 
 impl Fixture {
@@ -59,6 +61,7 @@ impl Fixture {
         let mut fx = Self {
             dir,
             baseline: String::new(),
+            results_only: true,
         };
         for folder in ["repo", "home", "policy", "keys"] {
             std::fs::create_dir(fx.path(folder)).expect("mkdir");
@@ -96,12 +99,7 @@ impl Fixture {
         let out = Command::new("git")
             .arg("-C")
             .arg(self.path("repo"))
-            .args([
-                "-c",
-                "user.name=toy",
-                "-c",
-                "user.email=toy@example.com",
-            ])
+            .args(["-c", "user.name=toy", "-c", "user.email=toy@example.com"])
             .args([
                 "-c",
                 "commit.gpgsign=false",
@@ -240,6 +238,7 @@ examples = [
             .args(["rules", "check", "--project", "parcels", "--policy"])
             .arg(self.path("policy"))
             .args(["--candidate", candidate])
+            .args(self.results_only.then_some("--results-only"))
             .args(extra)
             .output()
             .expect("tm runs")
@@ -591,6 +590,7 @@ fn check_within(fx: &Fixture, candidate: &str, limit: Duration) -> GateError {
         policy: fx.path("policy"),
         candidate: candidate.to_owned(),
         artifact: None,
+        results_only: true,
         adapter_timeout: limit,
     };
     std::fs::write(fx.record(), "{}").expect("plant an old record");
@@ -648,7 +648,7 @@ fn the_adapter_gets_a_cleared_environment() {
         .current_dir(fx.path("repo"))
         .args(["rules", "check", "--project", "parcels", "--policy"])
         .arg(fx.path("policy"))
-        .args(["--candidate", &candidate])
+        .args(["--candidate", &candidate, "--results-only"])
         .output()
         .expect("tm runs");
     assert_eq!(out.status.code(), Some(0), "{out:?}");
@@ -667,6 +667,7 @@ fn a_signer_list_inside_the_repository_is_an_error() {
         policy: fx.path("policy"),
         candidate: fx.baseline.clone(),
         artifact: None,
+        results_only: true,
         adapter_timeout: rule_gate::ADAPTER_TIMEOUT,
     };
     let error = rule_gate::check(&request).expect_err("must not pass");
@@ -825,6 +826,7 @@ fn check_in_process(fx: &Fixture, candidate: &str) -> Result<rule_gate::Admissio
         policy: fx.path("policy"),
         candidate: candidate.to_owned(),
         artifact: None,
+        results_only: true,
         adapter_timeout: rule_gate::ADAPTER_TIMEOUT,
     })
 }
@@ -891,7 +893,7 @@ fn a_git_in_the_repository_is_not_run() {
         .current_dir(fx.path("repo"))
         .args(["rules", "check", "--project", "parcels", "--policy"])
         .arg(fx.path("policy"))
-        .args(["--candidate", &fx.baseline])
+        .args(["--candidate", &fx.baseline, "--results-only"])
         .output()
         .expect("tm runs");
     assert_eq!(out.status.code(), Some(0), "{out:?}");
@@ -928,7 +930,7 @@ fn a_linked_worktree_is_judged() {
         .current_dir(linked)
         .args(["rules", "check", "--project", "parcels", "--policy"])
         .arg(fx.path("policy"))
-        .args(["--candidate", "HEAD"])
+        .args(["--candidate", "HEAD", "--results-only"])
         .output()
         .expect("tm runs");
     assert_eq!(out.status.code(), Some(0), "{out:?}");
@@ -952,6 +954,7 @@ fn a_moved_work_tree_setting_is_ignored() {
         policy: fx.path("policy"),
         candidate: fx.baseline.clone(),
         artifact: None,
+        results_only: true,
         adapter_timeout: rule_gate::ADAPTER_TIMEOUT,
     })
     .expect_err("must not pass");
@@ -971,7 +974,7 @@ fn a_closed_stdout_is_a_tool_error() {
         .current_dir(fx.path("repo"))
         .args(["rules", "check", "--project", "parcels", "--policy"])
         .arg(fx.path("policy"))
-        .args(["--candidate", &fx.baseline])
+        .args(["--candidate", &fx.baseline, "--results-only"])
         .stdout(writer)
         .stderr(Stdio::piped())
         .spawn()

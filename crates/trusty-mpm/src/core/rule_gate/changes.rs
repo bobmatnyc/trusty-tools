@@ -6,9 +6,12 @@
 //! [`refuse_locked`] is check 4. [`tree_files`] returns the raw files of one commit. Renames are not followed: both paths are judged.
 //! Test: this file's unit tests and `tests/rule_gate_check.rs`.
 
-use globset::{GlobBuilder, GlobMatcher};
+use std::collections::{BTreeMap, BTreeSet};
 
-use super::error::{GateError, refuse, refuse_all, tool};
+use globset::{GlobBuilder, GlobMatcher};
+use unicode_normalization::UnicodeNormalization as _;
+
+use super::error::{GateError, is_hidden, refuse, refuse_all, tool};
 use super::git::Repo;
 use super::policy::{Mode, Surface};
 
@@ -202,29 +205,86 @@ pub fn judge_paths(
     Ok(changed)
 }
 
+/// `path` as a file system that ignores case, Unicode form and invisible
+/// characters compares it. It joins more than any one file system does.
+///
+/// Test: `paths_that_a_file_system_joins_have_one_key`.
+fn folded(path: &str) -> String {
+    path.nfkd()
+        .filter(|c| !is_hidden(*c))
+        .flat_map(char::to_uppercase)
+        .flat_map(char::to_lowercase)
+        .nfkd()
+        .collect()
+}
+
+/// Refuse a path of either tree that is a locked path in another spelling
+/// (check 3).
+///
+/// Why: on a file system that ignores case, a checkout writes both to one
+/// file, so an exempt spelling could replace the rule.
+/// Test: `a_locked_path_in_another_spelling_is_refused`.
+pub fn refuse_spellings(surfaces: &Surfaces, trees: [&[TreeFile]; 2]) -> Result<(), GateError> {
+    let paths: BTreeSet<&str> = trees
+        .into_iter()
+        .flatten()
+        .map(|file| file.path.as_str())
+        .collect();
+    let mut locked: BTreeMap<String, &str> = BTreeMap::new();
+    for path in &paths {
+        if surfaces.mode(path) == Some(Mode::Locked) {
+            locked.entry(folded(path)).or_insert(path);
+        }
+    }
+    let findings: Vec<String> = paths
+        .iter()
+        .filter_map(|path| {
+            let rule = locked.get(&folded(path)).filter(|rule| *rule != path)?;
+            Some(format!(
+                "path {path} is another spelling of locked path {rule}"
+            ))
+        })
+        .collect();
+    if findings.is_empty() {
+        Ok(())
+    } else {
+        Err(refuse_all(3, findings))
+    }
+}
+
 /// The raw files of `commit`, exempt paths included and marked.
 ///
 /// What: a symlink or submodule among them is refused, because the gate does
 /// not write it and the adapter would not see it. An exempt one is refused in
-/// either commit, because each of them also runs with its exempt files.
-/// Test: `a_link_or_submodule_in_the_tree_is_refused`.
+/// either commit, because each of them also runs with its exempt files. A tree
+/// that names a file or a folder twice is refused, because a reader of the
+/// first entry and a reader of the last one see different content.
+/// Test: `a_tree_that_names_a_path_twice_is_refused`,
+/// `a_link_or_submodule_in_the_tree_is_refused`.
 pub fn tree_files(
     repo: &Repo,
     surfaces: &Surfaces,
     commit: &str,
 ) -> Result<Vec<TreeFile>, GateError> {
     let bad = || tool("git ls-tree printed an unknown format");
-    let out = repo.read(&["ls-tree", "-r", "-z", "--full-tree", commit], None)?;
+    let out = repo.read(&["ls-tree", "-r", "-t", "-z", "--full-tree", commit], None)?;
     let (mut files, mut ids) = (Vec::new(), Vec::new());
+    let mut seen = BTreeSet::new();
     for entry in out.split(|b| *b == 0).filter(|e| !e.is_empty()) {
         let tab = entry.iter().position(|b| *b == b'\t').ok_or_else(bad)?;
         let head = std::str::from_utf8(&entry[..tab]).map_err(|_| bad())?;
         let path = plain_path(&entry[tab + 1..])?;
         let exempt = surfaces.mode(path) == Some(Mode::Exempt);
         let words: Vec<&str> = head.split(' ').collect();
-        let [mode, _kind, id] = words[..] else {
+        let [mode, kind, id] = words[..] else {
             return Err(bad());
         };
+        if !seen.insert(path) {
+            return Err(refuse(3, format!("the tree names path {path} twice")));
+        }
+        if kind == "tree" {
+            continue;
+        }
         if !is_plain(mode) {
             let kind = if exempt { "exempt path " } else { "" };
             return Err(refuse(
@@ -288,6 +348,19 @@ mod tests {
         assert!(!is_plain(changes[1].after));
         assert!(parse_changes(b"").expect("empty").is_empty());
         assert!(parse_changes(b"garbage\0x\0").is_err());
+    }
+
+    #[test]
+    fn paths_that_a_file_system_joins_have_one_key() {
+        for (one, other) in [
+            ("src/Rule.py", "SRC/rule.PY"),
+            ("src/caf\u{e9}", "src/cafe\u{301}"),
+            ("src/stra\u{df}e", "src/STRASSE"),
+            ("src/ru\u{200c}le", "src/rule"),
+        ] {
+            assert_eq!(folded(one), folded(other), "{one} {other}");
+        }
+        assert_ne!(folded("src/a"), folded("src/b"));
     }
 
     #[test]

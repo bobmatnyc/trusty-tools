@@ -13,7 +13,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use super::error::{GateError, refuse, refuse_all, tool};
+use super::error::{GateError, is_hidden, refuse, refuse_all, shown};
 use super::pin::{Pin, Repository};
 use super::signature::Verified;
 
@@ -66,16 +66,30 @@ impl fmt::Display for Change {
             None => "absent".to_owned(),
         };
         let (old, new) = (show(&self.old), show(&self.new));
-        write!(
-            f,
+        let line = format!(
             "rule {} path {} | old: {old} | new: {new}",
             self.rule, self.path
-        )
+        );
+        f.write_str(&shown(&line))
     }
 }
 
+/// `text` as a TOML string in which every hidden character is an escape.
+fn quoted(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' | '\\' => out.extend(['\\', c]),
+            c if is_hidden(c) => out.push_str(&format!("\\U{:08X}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 /// The text the approver signs.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Approval {
     format: String,
@@ -103,13 +117,48 @@ impl Approval {
 
     /// The exact text to sign as `approval.toml`.
     ///
-    /// # Errors
-    ///
-    /// [`GateError::Tool`] when the text cannot be encoded.
-    ///
+    /// Why: the check compares bytes, so the layout is written here and does
+    /// not depend on a library's version.
     /// Test: `the_printed_text_is_read_back_the_same`.
-    pub fn text(&self) -> Result<String, GateError> {
-        toml::to_string(self).map_err(|e| tool(format!("cannot encode the approval: {e}")))
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        for (key, value) in [
+            ("format", &self.format),
+            ("project", &self.project),
+            ("approver", &self.approver),
+            ("baseline", &self.baseline),
+            ("candidate", &self.candidate),
+        ] {
+            out.push_str(&format!("{key} = {}\n", quoted(value)));
+        }
+        out.push_str(&format!(
+            "\n[repository]\nname = {}\nfirst_commit = {}\n",
+            quoted(&self.repository.name),
+            quoted(&self.repository.first_commit)
+        ));
+        for change in &self.changes {
+            out.push_str(&format!(
+                "\n[[changes]]\nrule = {}\npath = {}\n",
+                quoted(&change.rule),
+                quoted(&change.path)
+            ));
+            for (side, state) in [("old", &change.old), ("new", &change.new)] {
+                let Some(state) = state else { continue };
+                out.push_str(&format!("\n[changes.{side}]\n"));
+                if let Some(version) = state.version {
+                    out.push_str(&format!("version = {version}\n"));
+                }
+                if let Some(scope) = &state.scope {
+                    out.push_str(&format!("scope = {}\n", quoted(scope)));
+                }
+                out.push_str(&format!(
+                    "mode = {}\nsha256 = {}\n",
+                    quoted(&state.mode),
+                    quoted(&state.sha256)
+                ));
+            }
+        }
+        out
     }
 
     fn parse(bytes: &[u8]) -> Result<Self, GateError> {
@@ -130,8 +179,11 @@ impl Approval {
 /// Check 8: a change needs the approver's signature under exactly `expected`.
 ///
 /// What: with no change and no file there is nothing to approve. A file that
-/// is there must fit, also when no rule changed. Lists every difference.
-/// Test: `an_approval_with_any_other_content_is_refused`.
+/// is there must fit, also when no rule changed. Lists every difference; when
+/// there is none, the bytes must be those of [`Approval::text`], so no comment
+/// can tell the signer something else.
+/// Test: `an_approval_with_an_added_comment_is_refused`,
+/// `an_approval_with_any_other_content_is_refused`.
 pub(super) fn judge(expected: &Approval, signed: Option<&Verified>) -> Result<(), GateError> {
     let Some(signed) = signed else {
         if expected.changes.is_empty() {
@@ -190,6 +242,16 @@ pub(super) fn judge(expected: &Approval, signed: Option<&Verified>) -> Result<()
             "the approval names a change that is not there: {change}"
         ));
     }
+    let text = expected.text();
+    if findings.is_empty() && signed.bytes != text.as_bytes() {
+        let given = signed.bytes.split(|b| *b == b'\n');
+        let same = given.zip(text.split('\n'));
+        let line = same.take_while(|(a, b)| *a == b.as_bytes()).count() + 1;
+        findings.push(format!(
+            "approval.toml is not byte for byte what approval-text prints; \
+             the first difference is in line {line}"
+        ));
+    }
     if findings.is_empty() {
         Ok(())
     } else {
@@ -240,15 +302,24 @@ mod tests {
     #[test]
     fn the_printed_text_is_read_back_the_same() {
         let approval = sample();
-        let text = approval.text().expect("text");
+        let text = approval.text();
         assert_eq!(Approval::parse(text.as_bytes()).expect("parses"), approval);
+        let mut odd = sample();
+        odd.changes[0].path = "a\u{ad}\n\\\"\u{e0041}é".into();
+        let shown = odd.text();
+        assert!(
+            shown.contains(r#"path = "a\U000000AD\U0000000A\\\"\U000E0041é""#),
+            "{shown}"
+        );
+        assert_eq!(Approval::parse(shown.as_bytes()).expect("parses"), odd);
+        assert!(!odd.changes[0].to_string().chars().any(is_hidden));
         judge(&approval, Some(&signed(&text))).expect("fits");
     }
 
     #[test]
     fn an_approval_with_any_other_content_is_refused() {
         let approval = sample();
-        let text = approval.text().expect("text");
+        let text = approval.text();
         let block = text.rfind("[[changes]]").expect("a change");
         let refused = |text: &str, needle: &str| {
             let error = judge(&approval, Some(&signed(text))).expect_err(needle);
@@ -301,6 +372,18 @@ mod tests {
         refused(&text[..block], "does not name rule R-2");
         refused(&format!("{text}{}", &text[block..]), "R-2 path src/b twice");
         refused("", "has format \"\"");
+
+        // The same content in another layout.
+        refused(
+            &format!("# one word more\n{text}"),
+            "difference is in line 1",
+        );
+        refused(&format!("{text}\n"), "not byte for byte");
+        refused(
+            &text.replacen("format = ", "format  = ", 1),
+            "not byte for byte",
+        );
+        refused(&text.replace('\n', "\r\n"), "difference is in line 1");
 
         let mut other = signed(&text);
         other.principal = "pilot".into();

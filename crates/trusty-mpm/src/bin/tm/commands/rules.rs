@@ -62,7 +62,7 @@ fn run_text(
         project: args.project,
         candidate: args.candidate,
     })?;
-    let text = approval.text()?;
+    let text = approval.text();
     // The person must see the changes before the text counts as printed.
     for change in &approval.changes {
         writeln!(io::stderr(), "CHANGE {change}").map_err(cannot_print)?;
@@ -99,6 +99,7 @@ fn answer(
         policy: args.policy,
         candidate: args.candidate,
         artifact: args.artifact,
+        results_only: args.results_only,
         adapter_timeout: rule_gate::ADAPTER_TIMEOUT,
     })
 }
@@ -122,6 +123,7 @@ mod tests {
                 policy: policy.path().to_owned(),
                 candidate: "HEAD".into(),
                 artifact: None,
+                results_only: false,
             };
             let error = answer(args, home, repo).expect_err("an error");
             assert_eq!(error.exit_code(), 2, "{error}");

@@ -2,7 +2,7 @@
 
 The gate refuses to promote a change of a business rule that has no signed approval. It runs the rule code of a signed baseline commit and of a candidate commit on the same inputs, and compares the results.
 
-A project with a pin needs more: a signed approval that names every changed rule file exactly. See "Exact approvals". Without a pin the gate judges results only, so a change that no example shows passes.
+The project needs a pin, and every changed rule file needs a signed approval that names it exactly. See "Exact approvals". Without a pin the command is an error (exit 2). With `--results-only` a project without a pin is judged by results alone, so a change that no example shows passes.
 
 It uses no model, no daemon and no network.
 
@@ -12,9 +12,9 @@ It uses no model, no daemon and no network.
 - **Candidate code can keep running.** The gate ends the adapter's process group. A child that starts its own process group escapes, and it can write a record later. It can also affect a later check: it can change the signer list, the object store and the programs the gate uses.
 - **A record alone proves nothing.** Decide on the exit code of the command, never on `admission.json` alone.
 - **It protects nothing against an agent of the same user.** Such an agent can edit the signer list, set `HOME`, run a different binary, or skip the command.
-- Without a pin it judges only the inputs in the examples and scenarios.
+- With `--results-only` it judges only the inputs in the examples and scenarios.
 - It does not show that the artifact was built from the candidate. The record is not signed.
-- Without a pin, an older signed ruleset that has not expired can be put back.
+- With `--results-only`, an older signed ruleset that has not expired can be put back. With a pin only the ruleset whose digest the pin names is valid.
 - It trusts the repository's object store. Git does not compare a stored object with its id when it reads it, and the gate does not either. With a forged object store, a pass can name a commit whose real content was never judged. Run `git fsck` first when you do not trust the store. Its result holds only until candidate code runs again.
 
 ## Command
@@ -22,18 +22,20 @@ It uses no model, no daemon and no network.
 Run it inside the candidate's repository:
 
 ```bash
-tm rules check --project <slug> --policy <dir> --candidate <commit> [--artifact <file>]
+tm rules check --project <slug> --policy <dir> --candidate <commit> [--artifact <file>] [--results-only]
 ```
 
 | Exit | Meaning | Output |
 |---|---|---|
-| 0 | Pass | `PASS signer=SHA256:... candidate=<commit> artifact=<sha256 or none>` on stdout, and `<policy>/admission.json` |
+| 0 | Pass | `PASS signer=SHA256:... candidate=<commit> artifact=<sha256 or none> mode=...` on stdout, and `<policy>/admission.json` |
 | 1 | Refused | One `REFUSE check <n>: ...` line per finding on stderr |
 | 2 | The check could not run | `ERROR: ...` on stderr |
 
 Any other exit code is not a pass. The command removes an old `admission.json` before it does anything else and again after a refusal or an error. A pass that cannot be printed is an error. Control characters in file names and messages are printed as escapes such as `\n`. A command line that does not parse also exits 2, but it names no policy folder, so nothing is removed.
 
-Compare the printed fingerprint with the fingerprint of the signer's key.
+The line ends with `mode=exact approval=<sha256 or none>` or with `mode=results-only`. The record has the same `mode`.
+
+**A caller must compare the printed fingerprint with the fingerprint of the approver's key, which it keeps itself.** `mode=exact` or `approval=` alone is not enough: whoever can write the host folder can name another key.
 
 ## Policy folder
 
@@ -102,8 +104,8 @@ The gate stops at the first check that fails and lists every finding of that che
 |---|---|
 | 1 | A missing or wrong signature, an expired or malformed ruleset, another project, an adapter or scenario file that does not match or is not listed |
 | 2 | Two results for one input, a repeated rule id, a replaced rule that is still present |
-| 3 | A candidate that does not descend from the baseline, a changed path in no surface, a symlink or a submodule in either tree, a changed `.gitattributes` without a surface for exactly that path |
-| 4 | A changed locked path, in a project without a pin |
+| 3 | A candidate that does not descend from the baseline, a changed path in no surface, a symlink or a submodule in either tree, a path that is a locked path in another spelling (upper and lower case, Unicode form, invisible characters), a tree that names one path twice, a changed `.gitattributes` without a surface for exactly that path |
+| 4 | A changed locked path, with `--results-only` |
 | 5 | A signed example whose result is not the expected one |
 | 6 | A result that differs from the baseline and has no signed example, a `head` that is not the candidate, or a result that an exempt path changes, in the baseline or in the candidate |
 | 7, 8 | See "Exact approvals" |
@@ -129,6 +131,7 @@ format = "trusty-rules-pin/1"
 project = "parcels"
 repository = { name = "parcels-engine", first_commit = "<full commit id>" }
 baseline = "<full commit id>"
+ruleset = "<sha256 of rules.toml>"
 approver = "rules-signer"
 register = "rules/register.toml"
 surfaces = [
@@ -138,13 +141,15 @@ surfaces = [
 ]
 ```
 
-- The pin alone turns exact approvals on. With a pin, a `trusty-rules/1` ruleset is refused. A `trusty-rules-exact/1` ruleset without a pin is an error.
+- Without a pin the check exits 2. With a pin, `--results-only` and a `trusty-rules/1` ruleset are refused. A `trusty-rules-exact/1` ruleset is refused with `--results-only`.
+- `ruleset` is the output of `shasum -a 256 rules.toml`. Any other ruleset is refused, also an older one that the approver signed for the same baseline.
+- The location check covers only the work tree the command runs in, so do not keep the pin or the list in another work tree of the repository.
 - `first_commit` is the output of `git rev-list --first-parent --max-parents=0 <baseline>`. A shallow clone shows another one and is refused.
 - `approver` is one name in `allowed_signers`. Another listed key is refused although its signature is valid.
 - `surfaces` allows `locked` and `exempt`. `driven` is an error, because examples alone would judge it. The register must be locked.
 - An exempt surface is a statement that the path holds no rule. Give every rule, default and setting a locked path.
 
-**What moves the pin:** a person who can write the pin file changes `baseline` to the promoted commit, after the promotion. Nothing else does. No `tm` command writes this file. Until then an approval holds for its one candidate and can be checked again; afterwards it names an old baseline and is refused.
+**What moves the pin:** a person who can write the pin file changes `baseline` to the promoted commit and `ruleset` to the digest of the new signed ruleset, after the promotion. For a change of a signed result the same person changes `ruleset` before the check, because that ruleset has the new example. Nothing else moves it. No `tm` command writes this file. Until then an approval holds for its one candidate and can be checked again; afterwards it names an old baseline and is refused.
 
 ### The ruleset
 
@@ -219,9 +224,17 @@ mode = "100644"
 sha256 = "<sha256>"
 ```
 
+The signed file must be byte for byte what the command prints. An added comment, blank line or other layout is refused. Characters that a person cannot see are printed as escapes; in a scope or a locked path they are refused.
+
 A missing `old` means the rule did not own the file before; a missing `new` means it does not own it now. A renamed file has one entry for each path.
 
-A digest shows that content differs, not what it means. The approver also reads `git diff <baseline> <candidate>`. Then sign as below, with `approval.toml` in place of `rules.toml`. The approval holds for that commit id only: a squash, a rebase or a merge commit has another id and needs its own approval.
+A digest shows that content differs, not what it means. The approver also reads the change itself, with a command that follows no replace ref, external program, text conversion or rename:
+
+```bash
+git --no-replace-objects diff --no-ext-diff --no-textconv --no-renames --text <baseline> <candidate>
+```
+
+Then sign as below, with `approval.toml` in place of `rules.toml`. The approval holds for that commit id only: a squash, a rebase or a merge commit has another id and needs its own approval.
 
 ### Checks with a pin
 
@@ -230,18 +243,20 @@ A digest shows that content differs, not what it means. The approver also reads 
 | 1 | Also: a ruleset with another format, signer, baseline or surface than the pin, a repository with another first commit |
 | 3 | Also: any path of either commit in no surface |
 | 7 | A missing or malformed register, a register for another repository, a repeated id, a locked file without a rule, a listed file that is not locked, a changed rule whose version did not go up |
-| 8 | A rule change without an approval; an approval that is unsigned, edited, signed by another key than the approver's, of another format, or for another project, repository, baseline or candidate; a change it does not name, names twice, names differently, or names although it is not there |
+| 8 | A rule change without an approval; an approval that is unsigned, edited, signed by another key than the approver's, of another format, or for another project, repository, baseline or candidate; a change it does not name, names twice, names differently, or names although it is not there; a text that is not byte for byte the printed one |
 
 The order is 1, 2, 3, 7, 8, 5, 6. No candidate code runs before check 8 has passed. Checks 5 and 6 can still refuse an approved change, so a change of a signed result also needs a ruleset with the new example and `head`.
 
 A change of exempt paths needs no approval. An `approval.toml` that is in the policy folder must fit all the same, so remove a used one.
 
-A pass prints `approval=<sha256>`, or `approval=none` when no rule changed, at the end of the `PASS` line. Without a pin that word is missing. The record has format `trusty-rules-record/2` and lists the changes.
+A pass prints `mode=exact approval=<sha256>`, or `mode=exact approval=none` when no rule changed, at the end of the `PASS` line. The record has format `trusty-rules-record/2` and lists the changes.
 
 ### What a pin does not protect against
 
-- An agent of the same user can skip the command, or change the pin, the signer list or the `tm` binary. Nothing runs this check by itself. It needs a place that agents cannot change, for example a required check before the merge and again before the deployment, with the pin and the list held by an administrator.
-- When the pin file is deleted and an old signed `trusty-rules/1` ruleset is put back, the project is checked by results only. A caller that needs exact approvals must look for `approval=` in the `PASS` line.
+- **Someone who can write the host folder can still do everything:** put their own key in the signer list, name it as approver, and pin any baseline, ruleset and surfaces. The check then passes with `mode=exact`. Only a caller that knows the approver's fingerprint from elsewhere sees it.
+- An agent of the same user can write that folder. It can also skip the command or change the `tm` binary. Nothing runs this check by itself. It needs a place that agents cannot change, for example a required check before the merge and again before the deployment, with the pin and the list held by an administrator.
+- When the pin file is deleted and an old signed `trusty-rules/1` ruleset is put back, a caller that passes `--results-only` gets a pass with `mode=results-only`. A caller that needs exact approvals never passes that flag.
+- A folder in another spelling, such as `SRC/new.sh` beside a locked `src/`, is refused only when no surface names it. Do not use an exempt surface as broad as `**`.
 - Rule code in an exempt path is found only when an example shows it.
 - The approver can sign a change without reading it.
 - A rule that lives outside the repository, for example in a database or an environment variable, is not seen.

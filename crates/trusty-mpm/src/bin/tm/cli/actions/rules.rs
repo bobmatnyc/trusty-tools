@@ -49,6 +49,10 @@ pub(crate) struct RulesCheckArgs {
     /// The commit to judge.
     #[arg(long)]
     pub(crate) candidate: String,
+    /// Compare results only, for a project without a pin. A rule change that
+    /// no example shows then passes. Refused when the project has a pin.
+    #[arg(long)]
+    pub(crate) results_only: bool,
     /// A build output to name in the record by its SHA-256.
     #[arg(long)]
     pub(crate) artifact: Option<PathBuf>,
@@ -105,6 +109,7 @@ mod tests {
         assert_eq!(args.policy, std::path::Path::new("/p"));
         assert_eq!(args.candidate, "abc");
         assert_eq!(args.artifact, None);
+        assert!(!args.results_only, "the weaker check is never the default");
         assert!(
             Cli::try_parse_from(&line[..7]).is_err(),
             "--candidate is required"

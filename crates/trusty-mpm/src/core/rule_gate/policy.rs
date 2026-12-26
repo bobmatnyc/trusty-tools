@@ -129,6 +129,10 @@ pub(super) fn is_commit_id(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && is_lower_hex(text)
 }
 
+pub(super) fn is_sha256(text: &str) -> bool {
+    text.len() == 64 && is_lower_hex(text)
+}
+
 /// Whether `text` is a plain relative path inside `folder`.
 fn is_path_in(text: &str, folder: &str) -> bool {
     let path = Path::new(text);
@@ -198,7 +202,7 @@ impl Ruleset {
                 if !is_path_in(path, folder) {
                     return Some(format!("{path:?} is not a file path in {folder}/"));
                 }
-                if digest.len() != 64 || !is_lower_hex(digest) {
+                if !is_sha256(digest) {
                     return Some(format!("the digest of {path:?} is not a SHA-256"));
                 }
             }

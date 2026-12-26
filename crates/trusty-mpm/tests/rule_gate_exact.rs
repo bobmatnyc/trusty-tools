@@ -72,12 +72,13 @@ impl Exact {
     /// The toy repository at a baseline with a register, pinned and signed.
     fn new() -> Self {
         let mut fx = Fixture::new();
+        fx.results_only = false;
         let first = fx.baseline.clone();
         fx.write("repo/rules/register.toml", REGISTER);
         fx.baseline = fx.commit();
         let exact = Self(fx);
-        exact.write_pin(&first);
         exact.0.sign_rules(&exact.rules(V1, None));
+        exact.write_pin(&first);
         exact
     }
 
@@ -87,19 +88,32 @@ impl Exact {
             .join(PIN_FILE)
     }
 
-    /// Pin the fixture's baseline, as a person does after a promotion.
+    /// Pin the fixture's baseline and its ruleset, as a person does after a
+    /// promotion.
     fn write_pin(&self, first: &str) {
         let pin = format!(
             r#"format = "trusty-rules-pin/1"
 project = "parcels"
 repository = {{ name = "parcels-engine", first_commit = "{first}" }}
 baseline = "{}"
+ruleset = "{}"
 approver = "rules-signer"
 register = "rules/register.toml"
 {SURFACES}"#,
-            self.0.baseline
+            self.0.baseline,
+            sha(&self.0.read("policy/rules.toml"))
         );
         std::fs::write(self.pin_path(), pin).expect("write");
+    }
+
+    fn first_commit(&self) -> String {
+        self.0.git(&["rev-list", "--max-parents=0", "HEAD"])
+    }
+
+    /// Sign a new ruleset and pin it.
+    fn sign_and_pin_rules(&self, text: &str) {
+        self.0.sign_rules(text);
+        self.write_pin(&self.first_commit());
     }
 
     /// The exact ruleset over the fixture's baseline.
@@ -338,8 +352,9 @@ fn the_exact_approved_change_passes() {
     assert_eq!(record["approval"]["changes"][1]["rule"], "R-1");
     let out = fx.0.tm(&candidate, &[]);
     let line = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert_eq!(record["mode"], "exact");
     assert!(
-        line.ends_with(&format!(" approval={}\n", sha(&text))),
+        line.ends_with(&format!(" mode=exact approval={}\n", sha(&text))),
         "{line}"
     );
 
@@ -365,7 +380,7 @@ fn a_change_outside_the_rules_passes_without_an_approval() {
     fx.0.passes(&notes, &[]);
     let out = fx.0.tm(&notes, &[]);
     let line = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert!(line.ends_with(" approval=none\n"), "{line}");
+    assert!(line.ends_with(" mode=exact approval=none\n"), "{line}");
 }
 
 /// The printed text is complete, and printing changes nothing.
@@ -450,7 +465,7 @@ fn a_used_approval_is_refused_after_the_pin_has_moved() {
         )],
     );
     fx.0.baseline = candidate.clone();
-    fx.0.sign_rules(&fx.rules(V1, None));
+    fx.sign_and_pin_rules(&fx.rules(V1, None));
     let again = fx.commit(&[
         ("src/surcharge.sh", RULE),
         (
@@ -478,7 +493,7 @@ fn an_approval_for_another_repository_is_refused() {
     let fx = Exact::new();
     let candidate = fx.commit_untested();
     let text = fx.printed(&candidate);
-    let first = fx.0.git(&["rev-list", "--max-parents=0", "HEAD"]);
+    let first = fx.first_commit();
     let wrong = "b".repeat(40);
     fx.sign_approval(&text.replace("parcels-engine", "letters-engine"), "key");
     fx.0.fails(
@@ -528,6 +543,7 @@ fn only_the_approver_can_approve() {
         &rules.replace("signer = \"rules-signer\"", "signer = \"pilot\""),
     );
     fx.0.sign_as("pilot", NAMESPACE);
+    fx.write_pin(&fx.first_commit());
     fx.0.fails(
         &candidate,
         1,
@@ -535,7 +551,7 @@ fn only_the_approver_can_approve() {
     );
 }
 
-/// Each policy here is signed by the approver, for example an old one.
+/// Each policy here is signed by the approver and pinned by its digest.
 #[test]
 fn the_policy_cannot_choose_a_weaker_check() {
     let fx = Exact::new();
@@ -543,14 +559,14 @@ fn the_policy_cannot_choose_a_weaker_check() {
     let rules = fx.rules(V1, None);
     let src = "\"src/**\", mode = \"locked\"";
     assert!(rules.contains(src));
-    fx.0.sign_rules(&rules.replace(src, "\"src/**\", mode = \"exempt\""));
+    fx.sign_and_pin_rules(&rules.replace(src, "\"src/**\", mode = \"exempt\""));
     fx.0.fails(
         &candidate,
         1,
         "REFUSE check 1: surface \"src/**\" Exempt is only in the ruleset\n\
          REFUSE check 1: surface \"src/**\" Locked is only in the pin",
     );
-    fx.0.sign_rules(&rules.replace("trusty-rules-exact/1", "trusty-rules/1"));
+    fx.sign_and_pin_rules(&rules.replace("trusty-rules-exact/1", "trusty-rules/1"));
     fx.0.fails(
         &candidate,
         1,
@@ -566,7 +582,10 @@ fn a_missing_pin_is_an_error() {
     fx.approve(&candidate);
     let pin = std::fs::read(fx.pin_path()).expect("pin");
     std::fs::remove_file(fx.pin_path()).expect("remove");
-    let missing = format!("ERROR: there is no pin {}", fx.pin_path().display());
+    let missing = format!(
+        "ERROR: there is no pin {}; only --results-only runs without one",
+        fx.pin_path().display()
+    );
     fx.0.fails(&candidate, 2, &missing);
     let out = fx.text(&candidate);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
@@ -600,6 +619,7 @@ fn a_pin_inside_the_repository_is_an_error() {
         policy: fx.0.path("policy"),
         candidate: fx.0.baseline.clone(),
         artifact: None,
+        results_only: false,
         adapter_timeout: rule_gate::ADAPTER_TIMEOUT,
     })
     .expect_err("must not pass");
@@ -624,6 +644,148 @@ fn an_approved_change_must_still_fit_the_signed_examples() {
         1,
         "REFUSE check 5: rule R-1 input {kind:\"standard\",weight_kg:6} expected 700 got 0",
     );
-    fx.0.sign_rules(&fx.rules(V2, Some(&candidate)));
+    fx.sign_and_pin_rules(&fx.rules(V2, Some(&candidate)));
     fx.0.passes(&candidate, &[]);
+}
+
+/// A project without a pin: no pass by default, and the flag is named.
+#[test]
+fn without_a_pin_only_the_flag_checks_results() {
+    let mut toy = Fixture::new();
+    toy.write("repo/src/surcharge.sh", &untested_rule());
+    let candidate = toy.commit();
+    let record = toy.passes(&candidate, &[]);
+    assert_eq!(record["mode"], "results-only");
+    let out = toy.tm(&candidate, &[]);
+    let line = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        line.ends_with(" artifact=none mode=results-only\n"),
+        "{line}"
+    );
+
+    toy.results_only = false;
+    toy.fails_naming(
+        &candidate,
+        2,
+        &["ERROR: there is no pin ", "--results-only"],
+    );
+
+    // With a pin the flag is refused, also for unchanged content.
+    let mut fx = Exact::new();
+    fx.0.results_only = true;
+    fx.0.fails(
+        &fx.0.baseline,
+        1,
+        "REFUSE check 1: the project has a pin, so --results-only is not allowed",
+    );
+    // Without the pin, a ruleset for exact approvals does not follow the flag.
+    std::fs::remove_file(fx.pin_path()).expect("remove");
+    fx.0.fails(
+        &fx.0.baseline,
+        1,
+        "REFUSE check 1: the ruleset needs exact approvals, so --results-only is not allowed",
+    );
+}
+
+/// The older one has the same baseline and surfaces, but fewer examples.
+#[test]
+fn an_older_signed_ruleset_is_refused() {
+    let fx = Exact::new();
+    let now = fx.rules(V1, None);
+    let old = fx.rules(&V1[..1], None);
+    fx.0.sign_rules(&old);
+    fx.0.fails(
+        &fx.0.baseline,
+        1,
+        &format!(
+            "REFUSE check 1: rules.toml has sha256 {}, but the pin names {}",
+            sha(&old),
+            sha(&now)
+        ),
+    );
+    fx.0.sign_rules(&now);
+    fx.0.passes(&fx.0.baseline, &[]);
+}
+
+/// The approver signed it, but it says more than the command prints.
+#[test]
+fn an_approval_with_an_added_comment_is_refused() {
+    let fx = Exact::new();
+    let candidate = fx.commit_untested();
+    let text = fx.printed(&candidate);
+    fx.sign_approval(&text.replacen("\n\n", "\n# wording only\n\n", 1), "key");
+    fx.0.fails(
+        &candidate,
+        1,
+        "REFUSE check 8: approval.toml is not byte for byte what approval-text prints; \
+         the first difference is in line 6",
+    );
+    fx.approve(&candidate);
+    fx.0.passes(&candidate, &[]);
+}
+
+/// Git keeps `src/` and `SRC/` apart; a checkout on macOS writes one file.
+#[test]
+fn a_locked_path_in_another_spelling_is_refused() {
+    let fx = Exact::new();
+    let broad = SURFACES.replace("]\n", "  { glob = \"**\", mode = \"exempt\" },\n]\n");
+    fx.0.sign_rules(&fx.rules(V1, None).replace(SURFACES, &broad));
+    fx.write_pin(&fx.first_commit());
+    let pin = std::fs::read_to_string(fx.pin_path()).expect("pin");
+    assert!(pin.contains(SURFACES));
+    std::fs::write(fx.pin_path(), pin.replace(SURFACES, &broad)).expect("write");
+    fx.0.passes(&fx.0.baseline, &[]);
+
+    // By the index: this file system may not hold both files.
+    let blob = fx.0.git(&["rev-parse", "HEAD:notes/readme.txt"]);
+    let entry = format!("100644,{blob},SRC/Surcharge.sh");
+    let exact_case = ["-c", "core.ignorecase=false"];
+    let add = ["update-index", "--add", "--cacheinfo", &entry];
+    fx.0.git(&[&exact_case[..], &add].concat());
+    let commit = ["commit", "-q", "-m", "another spelling"];
+    fx.0.git(&[&exact_case[..], &commit].concat());
+    let candidate = fx.0.git(&["rev-parse", "HEAD"]);
+    fx.0.fails(
+        &candidate,
+        1,
+        "REFUSE check 3: path SRC/Surcharge.sh is another spelling of locked path \
+         src/surcharge.sh",
+    );
+    let out = fx.text(&candidate);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+}
+
+/// Two entries of one name: readers do not agree which one counts.
+#[test]
+fn a_tree_that_names_a_path_twice_is_refused() {
+    let fx = Exact::new();
+    let make_tree = |entries: String| {
+        fx.0.write("entries", &entries);
+        let input = std::fs::File::open(fx.0.path("entries")).expect("open");
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(fx.0.path("repo"))
+            .arg("mktree")
+            .stdin(input)
+            .output()
+            .expect("git runs");
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    let blob = fx.0.git(&["rev-parse", "HEAD:src/surcharge.sh"]);
+    let other = fx.0.git(&["rev-parse", "HEAD:notes/readme.txt"]);
+    let twice = make_tree(format!(
+        "100644 blob {blob}\tsurcharge.sh\n100644 blob {other}\tsurcharge.sh\n"
+    ));
+    let src = fx.0.git(&["rev-parse", "HEAD:src"]);
+    let root = fx.0.git(&["ls-tree", "HEAD"]);
+    assert!(root.contains(&src));
+    let root = make_tree(format!("{}\n", root.replace(&src, &twice)));
+    let candidate =
+        fx.0.git(&["commit-tree", "-p", "HEAD", "-m", "twice", &root]);
+    fx.0.fails(
+        &candidate,
+        1,
+        "REFUSE check 3: the tree names path src/surcharge.sh twice",
+    );
 }

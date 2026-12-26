@@ -333,6 +333,7 @@ mod tests {
             ("\"R-1\"", "\"R 1\"", "rule id \"R 1\""),
             ("\"all\"", "\" \"", "empty scope"),
             ("\"all\"", "\"a\\u202Eb\"", "hidden characters"),
+            ("\"all\"", "\"a\\u00ADb\"", "hidden characters"),
             ("[\"src/a\"]", "[]", "rule R-1 lists no file"),
             ("[\"src/a\"]", "[\"src/a\", \"src/a\"]", "lists src/a twice"),
             (
