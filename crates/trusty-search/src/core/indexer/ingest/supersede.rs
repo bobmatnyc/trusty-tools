@@ -77,10 +77,18 @@ impl Default for PathWriteLocks {
 impl PathWriteLocks {
     /// Lock the stripe that `path` hashes to.
     pub(crate) async fn lock(&self, path: &str) -> PathWriteGuard<'_> {
+        self.lock_stripe(Self::stripe_of(path)).await
+    }
+
+    /// The stripe index `path` hashes to.
+    fn stripe_of(path: &str) -> usize {
         use std::hash::{Hash as _, Hasher as _};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         path.hash(&mut hasher);
-        let stripe = usize::try_from(hasher.finish() % PATH_LOCK_STRIPES as u64).unwrap_or(0);
+        usize::try_from(hasher.finish() % PATH_LOCK_STRIPES as u64).unwrap_or(0)
+    }
+
+    async fn lock_stripe(&self, stripe: usize) -> PathWriteGuard<'_> {
         PathWriteGuard {
             _stripe: self.stripes[stripe].lock().await,
             released: &self.released,
@@ -130,6 +138,26 @@ impl CodeIndexer {
     /// Test: `concurrent_puts_to_one_path_store_the_hash_of_the_committed_chunks`.
     pub(crate) async fn lock_path_for_write(&self, path: &str) -> PathWriteGuard<'_> {
         self.path_write_locks.lock(path).await
+    }
+
+    /// Take the write lock of every path in `paths` (#14269).
+    ///
+    /// Why: a batch write must exclude `index_file` on each of its files from
+    /// the hash forget to the hash save, as `index_file` excludes itself.
+    /// What: locks each distinct stripe once, in index order, so two batches
+    /// cannot deadlock. A caller must hold no path lock already.
+    /// Test: `a_rescan_batch_waits_for_another_writer_of_the_same_file`.
+    pub(super) async fn lock_paths_for_write<'p>(
+        &self,
+        paths: impl Iterator<Item = &'p str>,
+    ) -> Vec<PathWriteGuard<'_>> {
+        let stripes: std::collections::BTreeSet<usize> =
+            paths.map(PathWriteLocks::stripe_of).collect();
+        let mut guards = Vec::with_capacity(stripes.len());
+        for stripe in stripes {
+            guards.push(self.path_write_locks.lock_stripe(stripe).await);
+        }
+        guards
     }
 
     /// Live-corpus writes finished on this indexer since it was built (#10738).

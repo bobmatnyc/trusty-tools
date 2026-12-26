@@ -175,6 +175,7 @@ impl Assigned {
     /// ([`home::segment`]) in `home_scopes`, and returns whether `command`
     /// binds it in the shell that runs it; an `eval` string runs there too.
     fn scan(&mut self, command: &str, depth: usize) -> bool {
+        charge(Site::TextRead, command.len());
         let (text, _) = split_heredoc_bodies(command);
         let mut inners = Vec::new();
         let mut bound = false;
@@ -199,6 +200,10 @@ impl Assigned {
             inners.extend(inner.map(|inner| (inner, scope)));
         }
         let inners_only: Vec<&String> = inners.iter().map(|(inner, _)| inner).collect();
+        // #13972: the quotes of the whole text, so a message line is text.
+        let live = (!self.base_mode)
+            .then(|| unmodeled::live_lines(&text))
+            .flatten();
         for line in text.lines() {
             let words = line_words(line);
             spend(words.len() * inners_only.len());
@@ -215,7 +220,8 @@ impl Assigned {
             // #12322: `read`, `for` and the other assigning builtins.
             self.add_line_sources(&words);
             // #13887: `unset`, `local`, arrays, loops and the like.
-            self.unmodeled.note(&words);
+            let marks = unmodeled::marks_of(live.as_deref(), &text, line, &words);
+            self.unmodeled.note(&words, marks.as_deref());
         }
         // #13020: the command-position reading takes its sources from the
         // lexed assignments; the base reading takes every `NAME=$(…)`.
@@ -462,6 +468,7 @@ impl Assigned {
             }
             AnchorWrite::DirChange(_)
             | AnchorWrite::ProgramDir { .. }
+            | AnchorWrite::Unseen
             | AnchorWrite::Literal(_) => Vec::new(),
         })
     }
@@ -518,9 +525,21 @@ fn read_writes(
         return Ok(writes);
     }
     let mut out = Vec::with_capacity(writes.len());
+    // #13972 fix round: the last wrapper directory's slot in `out`, and how
+    // many of its program's writes are still to come; it counts their
+    // readings too.
+    let mut wrapper: Option<(usize, usize)> = None;
     for mut write in writes {
         assigned.read_directory(&mut write);
         let extra = assigned.write_readings(&write)?;
+        if let AnchorWrite::ProgramDir { program, .. } = &write {
+            wrapper = Some((out.len(), *program));
+        } else if let Some((slot, left)) = wrapper.as_mut().filter(|(_, left)| *left > 0) {
+            *left -= 1;
+            if let Some(AnchorWrite::ProgramDir { program, .. }) = out.get_mut(*slot) {
+                *program += extra.len();
+            }
+        }
         out.push(write);
         out.extend(extra);
     }
@@ -593,7 +612,7 @@ fn carries(write: &AnchorWrite, text: &str) -> bool {
         AnchorWrite::DirChange(dirs) | AnchorWrite::ProgramDir { dirs, .. } => {
             dirs.iter().any(|w| w.contains(text))
         }
-        AnchorWrite::Literal(_) => false,
+        AnchorWrite::Literal(_) | AnchorWrite::Unseen => false,
     }
 }
 
@@ -687,6 +706,7 @@ fn is_shell_name(s: &str) -> bool {
 // #13887: shell forms that change a value the readers do not follow.
 #[path = "assigned_unmodeled.rs"]
 mod unmodeled;
+pub(crate) use unmodeled::{UnseenReads, names_read_past, unseen_order};
 
 // #13941: zsh glob-qualifier code in the raw command text.
 #[path = "assigned_qualifier.rs"]
