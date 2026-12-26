@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use tantivy::index::SegmentComponent;
 use tantivy::merge_policy::LogMergePolicy;
 use tantivy::{Index, IndexReader, IndexWriter, ReloadPolicy};
 
@@ -212,10 +213,16 @@ impl TantivyIndex {
     fn read_checked(dir: &Path) -> Result<(Index, CommitRecord)> {
         let index = Index::open_in_dir(dir)?;
         let metas = index.load_metas()?;
+        // Tantivy also lists the deletes file of a segment that has none. Every
+        // other listed file must be there; a reader opens without some of them.
+        let no_deletes: Vec<_> = metas
+            .segments
+            .iter()
+            .filter(|s| !s.has_deletes())
+            .map(|s| s.relative_path(SegmentComponent::Delete))
+            .collect();
         for file in metas.list_segment_files() {
-            // Tantivy lists optional files too; only a deletes file and a store
-            // can be absent, and opening the reader fails if a needed one is.
-            if !dir.join(&file).exists() {
+            if no_deletes.contains(&file) {
                 continue;
             }
             let whole = index
