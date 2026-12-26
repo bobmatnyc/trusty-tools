@@ -35,7 +35,7 @@ enum ReplyMarkdownSample {
 
     | Item | Price | Note |
     |------|------:|------|
-    | Soil | **12** | two bags, delivered with the pear tree |
+    | Soil | **12** | two bags, delivered |
     | Rope | 3 | `a|b` |
 
     > Plant after the last frost.
@@ -52,6 +52,17 @@ enum ReplyMarkdownSample {
     """
 }
 
+/// The rules, also for the web page (#14390):
+/// 1. A line break stays. Neighbouring paragraphs are divided by a blank line. A fence starts with 3 or more of ` or ~.
+/// 2. Heading: 1 to 6 `#`, then a space and text; closing `#` after a space go. Rule: 3 or more of one of - * _, also right below text.
+/// 3. List markers: `-`, `*`, `•`, or digits with `.` or `)`, then a space and text. `+` is no marker, and a line that starts with `+` ends an item.
+/// 4. A bullet shows as `•`; if its text starts with a digit or currency sign, also after * _ ` ~, the written `-` or `*` shows.
+/// 5. Numbers show as written ("01.", "4)"). While every number so far is "1", they count up; from the first other number on, they stay as written.
+/// 6. In a paragraph, only a bullet or the number 1 starts a list. Two spaces more than the marker's indent belong to its item.
+/// 7. A quote needs a space, `>` or the line end after `>`. If `> ` and a digit or currency sign start it, all its lines stay text.
+/// 8. Code stays as written up to its closing fence or the end; the text after the opening marks shows when it has more than one word.
+/// 9. Table: a row with `|`, then a `|---|` line with as many cells. `\|` and `|` in inline code are text. A wide table scrolls sideways.
+/// 10. From a line that starts with "Pending action " on, everything is verbatim. While arriving, a last line of marks only waits.
 final class ReplyMarkdownTests: XCTestCase {
     private func blocks(_ text: String) -> [ReplyBlock] {
         var document = ReplyDocument()
@@ -91,7 +102,7 @@ final class ReplyMarkdownTests: XCTestCase {
 
     func testOrdinaryTextIsNotTakenForMarks() {
         for text in ["#tag", "C# is a language", "#123 is open", "####### seven", "-5 degrees", "-- a remark", "— a dash", "--",
-                     "1.5 litres", "2+2", ">5 people", "in\n1986. We moved", "a | b", "*so* it is", "x\ny"] { plain(text) }
+                     "1.5 litres", "2+2", ">5 people", ">= 5 items", ">$100", "> 5 people", "> €5\n> or more", "a\n> 5\n> b", "+ 5", "in\n1986. We moved", "a | b", "*so* it is", "x\ny"] { plain(text) }
     }
 
     func testRulesStandAlsoRightBelowText() {
@@ -110,6 +121,31 @@ final class ReplyMarkdownTests: XCTestCase {
         XCTAssertEqual(blocks("1. a\n1. b\n1. c"), [.list([item("1.", "a"), item("2.", "b"), item("3.", "c")])])
         XCTAssertEqual(blocks("3. a\n7. b"), [.list([item("3.", "a"), item("7.", "b")])])
         XCTAssertEqual(blocks("- a\n\nafter"), [.list([item("•", "a")]), .paragraphs(["after"])])
+    }
+
+    func testSignsBeforeFiguresStay() {
+        XCTAssertEqual(blocks("Balance: 100\n- 20\n+ 5"), [.paragraphs(["Balance: 100"]), .list([item("-", "20")]), .paragraphs(["+ 5"])])
+        XCTAssertEqual(blocks("* $5\n- **20** less\n- a 5"), [.list([item("*", "$5"), item("-", "**20** less"), item("•", "a 5")])])
+    }
+
+    func testNumbersStayAsWritten() {
+        func markers(_ numbers: [String]) -> [String] {
+            guard case .list(let items)? = blocks(numbers.map { $0 + " x" }.joined(separator: "\n")).first else { return [] }
+            return items.map(\.marker)
+        }
+        for written in [["1.", "2.", "2.", "4."], ["01.", "02."], ["01.", "1."], ["2)", "2)"]] { XCTAssertEqual(markers(written), written) }
+        // What has been shown does not change when the next item arrives.
+        XCTAssertEqual(markers(["1.", "1."]), ["1.", "2."])
+        XCTAssertEqual(markers(["1.", "1.", "2.", "1."]), ["1.", "2.", "2.", "1."])
+    }
+
+    func testARunningQuoteMayHoldFigures() {
+        XCTAssertEqual(blocks("> Costs:\n> 5 a day\n>\n> $6"), [.quote([.paragraphs(["Costs:\n5 a day", "$6"])])])
+    }
+
+    func testMoreThanALanguageNameShowsAboveTheCode() {
+        XCTAssertEqual(blocks("```sh save this file\nx\n```"), [.code("x", note: "sh save this file")])
+        XCTAssertEqual(blocks("``` sh \nx\n```"), [.code("x")])
     }
 
     func testCodeIsNotChanged() {

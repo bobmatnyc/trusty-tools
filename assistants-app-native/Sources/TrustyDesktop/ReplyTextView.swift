@@ -33,6 +33,7 @@ private struct ReplyBlockView: View {
     let block: ReplyBlock
     let first: Bool
     @Environment(\.replyTextSize) private var size
+    @ScaledMetric(relativeTo: .body) private var cellWidth: CGFloat = 220
 
     var body: some View {
         switch block {
@@ -43,8 +44,12 @@ private struct ReplyBlockView: View {
                 .padding(.top, first ? 0 : level < 3 ? 10 : 4)
         case .paragraphs(let all): InlineText(paragraphs: all)
         case .verbatim(let text): Text(verbatim: text)
-        case .code(let text):
-            Text(verbatim: text).font(ReplyFont.code(size: size)).lineSpacing(2)
+        case .code(let text, note: let note):
+            VStack(alignment: .leading, spacing: 6) {
+                if !note.isEmpty { Text(verbatim: note).foregroundStyle(Foundry.secondary) }
+                Text(verbatim: text)
+            }
+                .font(ReplyFont.code(size: size)).lineSpacing(2)
                 .padding(10).frame(maxWidth: .infinity, alignment: .leading)
                 .background(Foundry.raised, in: .rect(cornerRadius: 8))
         case .rule:
@@ -73,22 +78,48 @@ private struct ReplyBlockView: View {
         }.padding(.leading, 4)
     }
 
+    /// A table wider than the column scrolls sideways.
     private func table(_ rows: [[String]]) -> some View {
+        ViewThatFits(in: .horizontal) {
+            grid(rows)
+            ScrollView(.horizontal) { grid(rows) }
+        }.background(Foundry.raised, in: .rect(cornerRadius: 8))
+    }
+
+    private func grid(_ rows: [[String]]) -> some View {
         Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 8) {
             ForEach(rows.indices, id: \.self) { i in
                 GridRow {
                     ForEach(rows[i].indices, id: \.self) { j in
-                        InlineText(paragraphs: [rows[i][j]]).fontWeight(i == 0 ? .semibold : nil)
+                        CellWidth(widest: size.map { $0 * 16 } ?? cellWidth) {
+                            InlineText(paragraphs: [rows[i][j]]).fontWeight(i == 0 ? .semibold : nil)
+                        }
                     }
                 }
-                if i < rows.count - 1 { Rectangle().fill(Foundry.border).frame(height: 1).accessibilityHidden(true) }
+                if i < rows.count - 1 { Rectangle().fill(Foundry.border).frame(height: 1).gridCellUnsizedAxes(.horizontal).accessibilityHidden(true) }
             }
         }
-        .padding(10).background(Foundry.raised, in: .rect(cornerRadius: 8))
+        .padding(10)
     }
 
     private static func voiceOverLevel(_ level: Int) -> AccessibilityHeadingLevel {
         [.h1, .h2, .h3, .h4, .h5, .h6][min(max(level, 1), 6) - 1]
+    }
+}
+
+/// A table cell as wide as its text, at most `widest`; longer text wraps there. It never gets narrower than that,
+/// so a table that does not fit is seen as such.
+private struct CellWidth: Layout {
+    let widest: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let cell = subviews.first else { return .zero }
+        let whole = cell.sizeThatFits(.unspecified)
+        return whole.width <= widest ? whole : cell.sizeThatFits(.init(width: widest, height: nil))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: .init(width: bounds.width, height: bounds.height))
     }
 }
 

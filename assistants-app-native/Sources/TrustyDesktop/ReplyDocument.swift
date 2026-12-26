@@ -43,7 +43,7 @@ enum ReplyInline {
     static func onlyMarks(_ line: Substring) -> Bool {
         let marks = line.filter { !$0.isWhitespace }
         if marks.isEmpty { return false }
-        if marks.allSatisfy({ "#-*_`~>+•|:".contains($0) }) { return true }
+        if marks.allSatisfy({ "#-*_`~>•|:".contains($0) }) { return true }
         return marks.count <= 3 && marks.dropLast().allSatisfy(\.isNumber) && (marks.last == "." || marks.last == ")")
     }
 

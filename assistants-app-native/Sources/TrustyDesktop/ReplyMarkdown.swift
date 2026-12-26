@@ -5,7 +5,8 @@ indirect enum ReplyBlock: Equatable, Sendable {
     case heading(level: Int, text: String)
     /// Neighbouring paragraphs stay in one block, so one selection can span them.
     case paragraphs([String])
-    case code(String)
+    /// `note` is the text after the opening marks when it is more than a language name.
+    case code(String, note: String = "")
     case rule
     case list([ReplyItem])
     case quote([ReplyBlock])
@@ -49,7 +50,7 @@ enum ReplyMarkdown {
                 i += 1
                 let body = i
                 while i < end, !fence.closes(lines[i]) { i += 1 }
-                found.append((first, .code(joined(lines[body..<i].map { dedent($0, by: fence.indent) }[...]))))
+                found.append((first, .code(joined(lines[body..<i].map { dedent($0, by: fence.indent) }[...]), note: fence.note)))
                 if i < end { i += 1 }
             } else if let (level, text) = heading(lines[i]) {
                 found.append((first, .heading(level: level, text: text)))
@@ -57,7 +58,7 @@ enum ReplyMarkdown {
             } else if isRule(lines[i]) {
                 found.append((first, .rule))
                 i += 1
-            } else if isQuote(lines[i]) {
+            } else if isQuote(lines[i]), !quotesFigure(lines[i]) {
                 var inner: [Substring] = []
                 while i < end, isQuote(lines[i]) {
                     let rest = lines[i].drop { $0 == " " }.dropFirst()
@@ -98,15 +99,17 @@ enum ReplyMarkdown {
     /// item, because models often indent less than CommonMark asks.
     private static func items(_ lines: [Substring], _ i: inout Int, _ end: Int, depth: Int) -> [ReplyItem] {
         var items: [ReplyItem] = []
-        var previous: (written: Int, shown: Int)?
+        var ones = 0
         while i < end, !isRule(lines[i]), let marker = Marker(lines[i]) {
-            var shown = "•"
-            if let number = marker.number {
-                // "1. 1. 1." counts up; other numbers stay as written.
-                let value = previous.map { $0.written == number ? $0.shown + 1 : number } ?? number
-                previous = (number, value)
-                shown = "\(value)\(marker.sign)"
-            }
+            var shown = marker.written
+            if marker.number != nil {
+                // "1. 1. 1." counts up, any other number stays as written. An item's number depends only on the
+                // items above it, so it never changes when more of the list arrives.
+                if shown.dropLast() == "1", ones >= 0 {
+                    ones += 1
+                    shown = "\(ones)\(shown.suffix(1))"
+                } else { ones = -1 }
+            } else if !startsWithFigure(marker.text.drop { "*_`~".contains($0) }) { shown = "•" }
             var inner = [marker.text]
             var strip = marker.width
             i += 1
@@ -122,7 +125,7 @@ enum ReplyMarkdown {
                     strip = min(strip, indent(line))
                     inner.append(dedent(line, by: strip))
                     i += 1
-                } else if !blank(inner[inner.count - 1]), !interrupts(lines, i, end), Marker(line) == nil {
+                } else if !blank(inner[inner.count - 1]), !interrupts(lines, i, end), Marker(line) == nil, line.first != "+" {
                     inner.append(line.drop { $0 == " " || $0 == "\t" }) // The item's text goes on without an indent.
                     i += 1
                 } else { break }
@@ -135,7 +138,9 @@ enum ReplyMarkdown {
 
     /// Whether a line ends the paragraph above it. Only a list that starts with 1 does: "in / 1986. We" is prose.
     private static func interrupts(_ lines: [Substring], _ i: Int, _ end: Int) -> Bool {
-        if Fence(lines[i]) != nil || heading(lines[i]) != nil || isRule(lines[i]) || isQuote(lines[i]) { return true }
+        if Fence(lines[i]) != nil || heading(lines[i]) != nil || isRule(lines[i]) { return true }
+        // Below a "> 5" that stayed text, the next ">" lines stay text too.
+        if isQuote(lines[i]) { return !quotesFigure(lines[i]) && !isQuote(lines[i - 1]) }
         if let marker = Marker(lines[i]) { return marker.number.map { $0 == 1 } ?? true }
         return startsTable(lines, i, end)
     }
@@ -177,10 +182,20 @@ enum ReplyMarkdown {
         return marks.allSatisfy { $0 == mark }
     }
 
-    /// ">5" is a comparison, not a quote.
+    /// ">= 5" and ">$100" are comparisons, not quotes.
     private static func isQuote(_ line: Substring) -> Bool {
         let rest = line.drop { $0 == " " }
-        return rest.first == ">" && rest.dropFirst().first?.isNumber != true
+        guard rest.first == ">" else { return false }
+        return rest.dropFirst().first.map { $0 == ">" || $0.isWhitespace } ?? true
+    }
+
+    /// "> 5 people": a quote does not start here, but a running one may go on.
+    private static func quotesFigure(_ line: Substring) -> Bool {
+        startsWithFigure(line.drop { $0 == " " }.dropFirst().drop { $0 == " " || $0 == "\t" })
+    }
+
+    private static func startsWithFigure(_ text: Substring) -> Bool {
+        text.first.map { $0.isNumber || $0.isCurrencySymbol } ?? false
     }
 
     private struct Marker {
@@ -189,7 +204,8 @@ enum ReplyMarkdown {
         let width: Int
         /// nil for a bullet.
         var number: Int?
-        var sign = ""
+        /// The marker with its own digits and sign: "-", "01.", "2)".
+        let written: String
         let text: Substring
 
         init?(_ line: Substring) {
@@ -197,14 +213,14 @@ enum ReplyMarkdown {
             let rest = line.drop { $0 == " " || $0 == "\t" }
             var size = 1
             guard let first = rest.first else { return nil }
-            if !"-*+•".contains(first) {
+            if !"-*•".contains(first) {
                 let digits = rest.prefix { $0.isASCII && $0.isNumber }
                 guard digits.count <= 9, let value = Int(digits), let end = rest.dropFirst(digits.count).first,
                       end == "." || end == ")" else { return nil }
                 number = value
-                sign = String(end)
                 size = digits.count + 1
             }
+            written = String(rest.prefix(size))
             let after = rest.dropFirst(size)
             text = after.drop { $0 == " " || $0 == "\t" }
             guard after.first == " " || after.first == "\t", !text.isEmpty else { return nil }
@@ -216,6 +232,7 @@ enum ReplyMarkdown {
         let mark: Character
         let count: Int
         let indent: Int
+        var note = ""
 
         init?(_ line: Substring) {
             indent = ReplyMarkdown.indent(line)
@@ -225,6 +242,8 @@ enum ReplyMarkdown {
             count = rest.prefix { $0 == first }.count
             // "```a```" on one line is inline code.
             guard count >= 3, first == "~" || !rest.dropFirst(count).contains("`") else { return nil }
+            let info = rest.dropFirst(count).trimmingCharacters(in: .whitespaces)
+            if info.contains(where: \.isWhitespace) { note = info }
         }
 
         func closes(_ line: Substring) -> Bool {
