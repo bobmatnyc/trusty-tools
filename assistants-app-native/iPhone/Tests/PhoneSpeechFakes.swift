@@ -62,7 +62,7 @@ import XCTest
         case .lost(let code): throw URLError(code)
         case .breaksOff:
             try await send(value, 100, receive)
-            throw ChatError("Made-up break.")
+            throw URLError(.networkConnectionLost)
         }
     }
 

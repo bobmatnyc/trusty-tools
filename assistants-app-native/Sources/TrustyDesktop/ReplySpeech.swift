@@ -279,7 +279,9 @@ final class ReplySpeech {
                         }
                         guard generation == token else { return }
                         begun = begun || received
-                        failedInRow = received ? 0 : failedInRow + 1
+                        // A server that does not answer is not asked again: each wait is 65 s long.
+                        let timedOut = !received && (failure as? URLError)?.code == .timedOut
+                        failedInRow = received ? 0 : timedOut ? UnspokenReply.failureLimit : failedInRow + 1
                         if failedInRow == UnspokenReply.failureLimit { break }
                     }
                     guard token == generation else { return }

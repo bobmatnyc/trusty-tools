@@ -36,16 +36,17 @@ private final class SkippedSpeechFixture: URLProtocol, @unchecked Sendable {
 }
 
 /// Speaks a part as its own text. A part in `failing` ends without audio, one in `breaking` after it,
-/// and `held` waits for `release`, also when it is cancelled, as a late network answer can.
+/// one in `silent` times out, and `held` waits for `release`, also when it is cancelled, as a late network answer can.
 @MainActor private final class TestSpeechSource {
-    var failing: Set<String> = [], breaking: Set<String> = [], held: String?
+    var failing: Set<String> = [], breaking: Set<String> = [], silent: Set<String> = [], held: String?
     private(set) var requests: [String] = []
     private var waiting: CheckedContinuation<Void, Never>?
     func release() { waiting?.resume(); waiting = nil }
     func speak(_ text: String, receive: @MainActor @Sendable (Data) throws -> Void) async throws {
         requests.append(text)
         if text == held { await withCheckedContinuation { waiting = $0 } }
-        if failing.contains(text) { throw ChatError("Made-up failure.") }
+        if failing.contains(text) { throw ChatError("Made-up failure. Made-up advice.") }
+        if silent.contains(text) { throw URLError(.timedOut) }
         try receive(Data(text.utf8))
         if breaking.contains(text) { throw ChatError("Made-up break.") }
     }
@@ -113,13 +114,25 @@ private final class SkippedSpeechFixture: URLProtocol, @unchecked Sendable {
             let output = TestAudioOutput(), source = TestSpeechSource(), speech = ReplySpeech { output }
             source.failing = Set(begun ? Array(parts.dropFirst()) : parts)
             stream(parts, speech, source)
-            let problem = UnspokenReply.rest(begun: begun, ChatError("Made-up failure."))
+            let problem = (begun ? "The rest of this reply" : "This reply") + " was not spoken. Made-up failure."
             try await until("begun \(begun): it gives up with a message") { speech.error == problem }
             XCTAssertEqual(speech.activeID, begun ? "a" : nil, "queued audio plays to its end")
             output.playAll()
             XCTAssertNil(speech.activeID)
             XCTAssertEqual(source.requests, Array(parts.prefix(begun ? 4 : 3)))
         }
+    }
+
+    func testAServerThatDoesNotAnswerIsNotAskedAgain() async throws {
+        let output = TestAudioOutput(), source = TestSpeechSource(), speech = ReplySpeech { output }
+        source.silent = ["Two."]
+        stream(["One.", "Two.", "Three."], speech, source)
+        try await until("it gives up with a message") { speech.error == UnspokenReply.rest(begun: true, URLError(.timedOut)) }
+        XCTAssertEqual(source.requests, ["One.", "Two."])
+        XCTAssertEqual(speech.activeID, "a", "queued audio plays to its end")
+        XCTAssertFalse(output.stopped)
+        output.playAll()
+        XCTAssertNil(speech.activeID)
     }
 
     func testStopInTheGapAfterAFailedPartEndsEverything() async throws {

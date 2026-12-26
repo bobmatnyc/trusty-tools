@@ -362,8 +362,11 @@ enum UnspokenReply {
     /// This many parts in a row without any audio end the reply.
     static let failureLimit = 3
     static let part = "Part of this reply was not spoken. The full text is in the chat."
-    /// Speech gave up: `begun` tells whether any of the reply was spoken.
+    /// Speech gave up: `begun` tells whether any of the reply was spoken. Of a speech error only the first sentence
+    /// shows; the second one is advice for a single request, such as "Try again shortly."
     static func rest(begun: Bool, _ problem: any Error) -> String {
-        (begun ? "The rest of this reply was not spoken. " : "This reply was not spoken. ") + problem.localizedDescription
+        var reason = problem.localizedDescription
+        if problem is ChatError, let end = reason.range(of: ". ") { reason = String(reason[..<end.lowerBound]) + "." }
+        return (begun ? "The rest of this reply was not spoken. " : "This reply was not spoken. ") + reason
     }
 }
