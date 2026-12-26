@@ -1,3 +1,0 @@
-Fixed
-
-- HTML converts without changes to the page's content, in the library, the CLI and the MCP server. Title, meta, canonical and base tags no longer add broken front matter. Code blocks keep every line: a line above a line of only `-` or `=` is no longer made a heading, and no blank line is added before a `#` line. A `<br>` is now a Markdown hard line break. A page with a title and no body text now fails with `no_text_extracted`, and a table over 100,000 cells converts instead of failing with `security_limit`. Install the matching `trusty-summarizer-convert` too: a worker built before this fix is still accepted, and still gives the old output (#14355)

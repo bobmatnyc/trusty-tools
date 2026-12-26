@@ -38,7 +38,8 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
 
     private func mount(_ store: ChatStore, style: UIUserInterfaceStyle = .light, textSize: DynamicTypeSize = .large) async throws -> UIHostingController<AnyView> {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
-        let chat = PhoneChat(store: store, systemSize: textSize, offset: .constant(0), assets: {}, settings: {})
+        let chat = PhoneChat(store: store, assets: {}, settings: {}, picture: AvatarPicture(file: .temporaryDirectory.appending(path: "none.jpg")),
+                             voiceChat: PhoneVoiceChat())
             .dynamicTypeSize(textSize).foregroundStyle(Foundry.text).background(Foundry.canvas).tint(Foundry.accent)
         let host = UIHostingController(rootView: AnyView(chat))
         window = UIWindow(windowScene: scene)

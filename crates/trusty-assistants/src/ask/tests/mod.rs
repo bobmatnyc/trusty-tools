@@ -23,6 +23,8 @@ mod attachments_writes_tests;
 mod catch_up_retrieval_tests;
 // #12831: a cited file must exist.
 mod cited_sources_tests;
+// #14110: an offset from a clock time is calculated, with its day.
+mod clock_offset_tests;
 mod config_tests;
 // #12881: a coverage total must be stated by a source read in the ask.
 mod coverage_totals_tests;
@@ -66,6 +68,8 @@ mod mcp_startup_tests;
 mod mcp_retry_tests;
 // #12981: the `metro-north` read-only MCP server, exactly two tools.
 mod metro_north_scope_tests;
+// #12800: the turn of a routine check has no tool.
+mod check_turn_tests;
 mod recall_tests;
 // #12453 R11: the persistent state block.
 mod state_tests;

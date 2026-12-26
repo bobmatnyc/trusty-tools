@@ -86,26 +86,62 @@ pub fn framed(value: &Json, shape: Shape) -> Result<Json, Refusal> {
     Ok(value.clone())
 }
 
-/// Why a `page_read` of a hidden tab ran without a forced frame (#12440).
+/// Why a `page_read` of a hidden tab forced no frame (#12440): the `reason` of [`NOT_PAINTED`].
 pub const UNPAINTED: &[&str] = &["debugger_busy", "timed_out", "capture_failed"];
 
-/// Why: a read of a hidden tab first forces one rendering frame; when it
-/// cannot, it still reads and says why, and a read without the note must stay
-/// byte for byte what it was (#12440).
-/// What: when `read` is true, splits the optional `unpainted` key off a worker
-/// result; its value must be one of [`UNPAINTED`], else `BrowserRefused`.
-/// Returns the rest, for the op's own shape check, and the note. With `read`
-/// false the result passes unchanged, so the shape check refuses the key.
-/// Test: `a_read_names_why_it_forced_no_frame_or_is_refused`.
-pub fn unpainted(raw: &Json, read: bool) -> Result<(Json, Option<Json>), Refusal> {
-    let (true, Json::Object(pairs), Some(note)) = (read, raw, raw.get("unpainted")) else {
-        return Ok((raw.clone(), None));
-    };
-    if !note.as_str().is_some_and(|r| UNPAINTED.contains(&r)) {
-        return Err(refused());
+/// The refusal of a `page_read` of a hidden tab that could not force a frame (#12440).
+pub const NOT_PAINTED: &str = "NotPainted";
+
+/// The `next` step of a [`NOT_PAINTED`] refusal.
+pub const PAINT_NEXT: &str = "Call page_read again; the frame may land on a later read. \
+If it still refuses, bring the tab to the front with browser_switch, then read";
+
+/// Why: a hidden tab that drew no frame may still show a streamed page's
+/// loading fallback, so its read must never answer ok (#12440).
+/// What: the [`NOT_PAINTED`] refusal naming `reason` and [`PAINT_NEXT`].
+pub fn not_painted(reason: &str) -> Refusal {
+    Refusal::new(NOT_PAINTED)
+        .with("reason", reason)
+        .with("next", PAINT_NEXT)
+}
+
+/// Why: a worker's [`NOT_PAINTED`] refusal names its `reason`, which
+/// `REFUSAL_FIELDS` does not relay, and no `next` step (#12440).
+/// What: a [`NOT_PAINTED`] refusal from the worker's reply `observed` is
+/// rebuilt by [`not_painted`] with the reply's `reason` when it is one of
+/// [`UNPAINTED`], else with `unknown`; any other refusal passes unchanged.
+/// Test: `a_worker_not_painted_refusal_names_its_reason_and_next_step`.
+pub fn with_paint_reason(refusal: Refusal, observed: &Json) -> Refusal {
+    if refusal.code != NOT_PAINTED {
+        return refusal;
     }
-    let rest = pairs.iter().filter(|(k, _)| k != "unpainted").cloned();
-    Ok((Json::Object(rest.collect()), Some(note.clone())))
+    let reason = observed.get("reason").and_then(Json::as_str);
+    let reason = reason
+        .filter(|r| UNPAINTED.contains(r))
+        .unwrap_or("unknown");
+    let tab = refusal.details.into_iter().filter(|(k, _)| k == "tab");
+    let mut out = not_painted(reason);
+    out.details.splice(0..0, tab);
+    out
+}
+
+/// Why: an extension older than this broker (trusty-browser 0.13.1 and
+/// before) answered a hidden tab's unpainted read ok, with a bare
+/// `unpainted` note beside a text that could be the loading fallback, so a
+/// caller read the placeholder as the page (#12440).
+/// What: when `read` is true and the worker result carries `unpainted`, the
+/// read is refused [`NOT_PAINTED`] with that reason (`BrowserRefused` when it
+/// is not one of [`UNPAINTED`]), never answered. Any other result passes
+/// unchanged; with `read` false the op's shape check refuses the key.
+/// Test: `an_unpainted_read_is_refused_never_answered_ok`.
+pub fn painted(raw: &Json, read: bool) -> Result<Json, Refusal> {
+    let (true, Some(note)) = (read, raw.get("unpainted")) else {
+        return Ok(raw.clone());
+    };
+    match note.as_str().filter(|r| UNPAINTED.contains(r)) {
+        Some(reason) => Err(not_painted(reason)),
+        None => Err(refused()),
+    }
 }
 
 /// One action result's `frame`: the child frame a frame-scoped ref acted in (#11808).
@@ -236,23 +272,48 @@ mod tests {
         assert_eq!(child_hosts(&parse(&format!("{{{READ}}}"))), None);
     }
 
-    // #12440: a read may name why no frame was forced; only a read, and only a known reason.
+    // #12440: an older extension's ok read with an `unpainted` note is refused, never answered ok.
     #[test]
-    fn a_read_names_why_it_forced_no_frame_or_is_refused() {
+    fn an_unpainted_read_is_refused_never_answered_ok() {
         let plain = parse(&format!("{{{READ}}}"));
-        assert_eq!(unpainted(&plain, true).ok(), Some((plain.clone(), None)));
-        let noted = parse(&format!(r#"{{{READ},"unpainted":"debugger_busy"}}"#));
-        let (rest, note) = unpainted(&noted, true).unwrap_or_else(|e| panic!("{e:?}"));
-        assert_eq!(rest, plain);
-        assert_eq!(note, Some(Json::from("debugger_busy")));
-        assert!(framed(&rest, pages::READ).is_ok());
+        assert_eq!(painted(&plain, true).ok(), Some(plain.clone()));
+        for reason in UNPAINTED {
+            let noted = parse(&format!(r#"{{{READ},"unpainted":"{reason}"}}"#));
+            let refusal = painted(&noted, true).expect_err(reason);
+            assert_eq!(refusal, not_painted(reason));
+            let reply = refusal.response().dumps(false).expect("dumps");
+            assert!(!reply.contains("Admin"), "{reply}");
+        }
         for bad in [r#""why""#, "1", "null"] {
             let text = format!(r#"{{{READ},"unpainted":{bad}}}"#);
-            assert!(unpainted(&parse(&text), true).is_err(), "{text}");
+            assert_eq!(painted(&parse(&text), true), Err(refused()), "{text}");
         }
-        let (kept, none) = unpainted(&noted, false).unwrap_or_else(|e| panic!("{e:?}"));
-        assert_eq!((kept.clone(), none), (noted, None));
+        let noted = parse(&format!(r#"{{{READ},"unpainted":"timed_out"}}"#));
+        let kept = painted(&noted, false).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(kept, noted);
         assert!(framed(&kept, pages::READ).is_err());
+    }
+
+    // #12440: the worker's NotPainted names a known reason, the tab and the next step.
+    #[test]
+    fn a_worker_not_painted_refusal_names_its_reason_and_next_step() {
+        let worker = Refusal::new(NOT_PAINTED).with("tab", 7_i64);
+        let reply = parse(r#"{"ok":false,"error":"NotPainted","tab":7,"reason":"timed_out"}"#);
+        let out = with_paint_reason(worker.clone(), &reply);
+        assert_eq!(
+            out.response().dumps(false).expect("dumps"),
+            format!(
+                r#"{{"ok":false,"error":"NotPainted","tab":7,"reason":"timed_out","next":"{PAINT_NEXT}"}}"#
+            )
+        );
+        let odd = parse(r#"{"ok":false,"error":"NotPainted","tab":7,"reason":"https://x.test/"}"#);
+        let out = with_paint_reason(worker, &odd);
+        assert_eq!(
+            out.details[1],
+            ("reason".to_string(), Json::from("unknown"))
+        );
+        let other = Refusal::new("StaleElement").with("tab", 7_i64);
+        assert_eq!(with_paint_reason(other.clone(), &odd), other);
     }
 
     // #11808: a frame action's result keeps its op shape and names one child.

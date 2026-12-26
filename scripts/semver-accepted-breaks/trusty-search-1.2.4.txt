@@ -1,0 +1,21 @@
+crate   trusty-search
+version 1.2.4
+reason  Additive public library items since 1.2.2, plus RescanError::Busy (#14284) and the file watcher change. No crate on crates.io depends on trusty-search. Under the internal numbering policy a public-API break never forces a major version. See docs/reference/semver-gate.md.
+accept  auto_trait_impl_removed FileWatcher UnwindSafe
+accept  auto_trait_impl_removed FileWatcher RefUnwindSafe
+accept  constructible_struct_adds_field field AllowlistEntry.allow_sensitive_path
+accept  constructible_struct_adds_field field AllowlistEntry.download_cloud_docs
+accept  constructible_struct_adds_field field AllowlistEntry.sensitive_classes
+accept  constructible_struct_adds_field field CreateIndexRequest.extra_extensions
+accept  constructible_struct_adds_field field IndexConfig.extra_extensions
+accept  constructible_struct_adds_field field IndexHandle.extra_extensions
+accept  constructible_struct_adds_field field WalkDiagnostics.skipped_by_reason
+accept  constructible_struct_adds_field field WalkDiagnostics.skipped_cloud_only_total
+accept  constructible_struct_adds_field field WalkOptions.extra_extensions
+accept  constructible_struct_adds_field field WalkResult.cloud_only
+accept  constructible_struct_adds_field field WalkResult.unreadable
+accept  constructible_struct_adds_field field WalkResult.unsupported_ext
+accept  constructible_struct_adds_field field WarmBootSummary.indexes_skipped_external
+accept  enum_no_repr_variant_discriminant_changed variant RescanError::Held
+accept  enum_no_repr_variant_discriminant_changed variant RescanError::Remove
+accept  enum_variant_added variant RescanError:Busy

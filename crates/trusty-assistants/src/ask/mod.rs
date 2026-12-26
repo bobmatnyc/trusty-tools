@@ -100,6 +100,8 @@ pub mod bound_account;
 pub mod calendar;
 // #12831: a cited file that does not exist is not presented as a source.
 pub mod cited_sources;
+// #12800: the turn of a routine check; no tool, no engine read.
+mod check_turn;
 mod code_command;
 pub mod config;
 pub mod conflicts;
@@ -522,6 +524,7 @@ impl AskEngine {
     /// `tests::engine_tests::paraphrase_recall_never_crosses_into_another_home`,
     /// `tests::engine_tests::an_open_task_from_thirty_turns_back_is_recalled`,
     /// `tests::state_tests::a_stopped_engine_refuses_before_the_model`,
+    /// `tests::state_tests::a_relay_only_engine_refuses_before_the_model`,
     /// `tests::decline_reply_tests::an_owner_decline_reply_declines_and_runs_no_model`.
     pub async fn ask_with_cancel(
         &self,
@@ -546,6 +549,10 @@ impl AskEngine {
         // instance was stopped refuses its next ask.
         // #13112: when the ask was received, before recall and the model call.
         let asked_at = chrono::Utc::now().to_rfc3339();
+        // #14124: `architect` runs no model turn, `/code` included.
+        if self.home.id().is_relay_only() {
+            return Err(AskError::RelayOnly);
+        }
         if let Some(reason) = crate::lifecycle::refusal(&self.home) {
             return Err(AskError::Stopped(reason));
         }
@@ -744,9 +751,9 @@ impl AskEngine {
         let registry = tool_fence::fenced(live_state::logged_into(tools.registry, calls.clone()));
         // #14330: outermost, so a withheld write is no call of the turn.
         let registry = attachments_writes::withheld(registry, &self.home, attached);
-        // See #12453: `/code` and `/code-status` answer without the model.
+        // See #12453: `/code`, `/code-status` and (#14110) a clock offset need no model.
         if let Some(done) =
-            code_command::turn(self, question, &registry, &calls, slack_offered).await
+            code_command::turn(self, question, window, &registry, &calls, slack_offered).await
         {
             return Ok(done);
         }

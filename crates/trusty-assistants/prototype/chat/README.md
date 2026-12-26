@@ -1234,7 +1234,30 @@ session through the advisory MCP inbox. The assistant checks the exact
 session, reads status, sends only the current question with an opaque thread
 reference, then waits for a reply. No pane input, model handoff, digest,
 attachments, delegated approvals or history replay. A pending reply can be
-checked with `/reply` in the original thread. Stopping the wait does not
+checked with `/reply`, `/check` or `any reply?` in the original thread. The answer
+quotes the request it is about, and names a later message of the thread that has
+no confirmed delivery; nothing is sent again. Stopping the wait does not
 withdraw a delivered message. Delivery receipts are saved in that thread.
 Only local same-origin or authenticated owner requests can start a relay.
+Architect is reached only through this relay (#14124). Without
+`TA_ARCHITECT_ROOT` the server refuses the message with "relay not
+configured"; it never asks the model. `/code` and `/code-status`, a request
+form answer and the documents page are refused too. The assistant stays in
+the picker.
 The bridge itself does not call a model or bill an additional TA inference.
+It therefore follows only the rules of the packaged profile
+(`assets/architect`) that need no model, and never sends the profile text. A
+reply is shown with its source and date and never runs anything. `PROFILE_RULES`
+in `test_architect_chat.py` lists every profile sentence with the test that
+pins it, and fails when the profile text changes.
+
+A message that is nothing but a verdict ("approve", "yes, approved", "reject
+D12") is refused before anything is sent or stored, and the user is sent to
+the Architect dashboard (`architect_chat.is_approval`). Every other text is
+relayed: a question ("why was D12 rejected?"), a permission request, and a
+verdict in other words ("go ahead") or with a reason.
+A decision id is `D` and two characters out of the digits and the letters
+without `l` and `o`, in any letter case, with or without a session prefix
+(`Dzz`, `xy-D0z`); `D12`, `#12` and `PR #12` count too, and so do several
+verdicts in one message. A word of that shape reads as an id, so "Dan
+approved" is refused.

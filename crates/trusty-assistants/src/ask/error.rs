@@ -22,6 +22,11 @@ pub enum AskError {
     #[error("{0}")]
     Stopped(String),
 
+    /// #14124: the instance is reached only through the Architect relay;
+    /// nothing was read or sent.
+    #[error("{}", crate::assistants::instance::RELAY_ONLY_REFUSAL)]
+    RelayOnly,
+
     /// #12453: the saved agenda or the handoff ledger could not be read, so
     /// the ask does not run as if the instance had no goals or delegations.
     #[error("cannot read the instance's saved state: {0}")]

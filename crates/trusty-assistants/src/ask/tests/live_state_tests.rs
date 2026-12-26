@@ -403,6 +403,116 @@ async fn a_natural_live_state_question_triggers_one_engine_read() {
     }
 }
 
+/// `typed` exactly as the chat server sends it to the console: `typed`, then
+/// the text the server added in `prototype/chat/fixtures/window_ask.json`.
+/// `test_request_note.py` holds the server to the same file, so a change to
+/// the server's wording turns that test or the tests using this one red.
+pub(super) fn as_window_sends(typed: &str) -> String {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("prototype/chat/fixtures/window_ask.json");
+    let raw = std::fs::read_to_string(&path).expect("read window_ask.json");
+    let ask: serde_json::Value = serde_json::from_str(&raw).expect("window_ask.json is JSON");
+    let sent = ask["sent"].as_str().expect("sent");
+    let added = sent
+        .strip_prefix(ask["typed"].as_str().expect("typed"))
+        .expect("the sent question starts with the typed one");
+    assert!(!added.is_empty(), "the server adds text to the question");
+    format!("{typed}{added}")
+}
+
+/// REGRESSION (#12850, web chat): a natural live-state task question sent by
+/// the chat server, its added text included, gets exactly one engine read,
+/// as the same question does through `ta ask`; the model still gets the
+/// added text, so it can name the thread.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_natural_question_from_web_chat_triggers_one_engine_read() {
+    for typed in NATURAL_QUESTIONS {
+        let question = as_window_sends(typed);
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = seeded(&tmp);
+        let (toml, calls) = fixture(tmp.path(), false);
+        let llm = Arc::new(Scripted::new(vec![text(&from_history())]));
+        let answer = ready(&home, &llm, &toml).await.ask(&question).await;
+        assert_one_read(&question, answer, &calls, &llm);
+        let asked = llm.requests()[0]
+            .messages
+            .iter()
+            .any(|m| m.role == "user" && m.content.as_deref() == Some(question.as_str()));
+        assert!(asked, "{typed:?}: the model gets the naming request");
+    }
+}
+
+/// REGRESSION (#12850, web chat): when the engine read replaces an answer
+/// that ignored it, nothing of that answer is returned, its thread-name line
+/// included: the line could carry a stale title, a stale id or a wrong count
+/// into the stored thread name.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_replaced_web_answer_leaves_no_stale_thread_name() {
+    for reply in [
+        "Return exhibit badge is next.\n\nthread-name: Return exhibit badge",
+        "P14 return exhibit badge\n\nthread-name: P14 return exhibit badge",
+        "You have three overdue tasks.\n\nthread-name: Three overdue tasks",
+    ] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = seeded(&tmp);
+        let (toml, calls) = fixture(tmp.path(), false);
+        let llm = Arc::new(Scripted::new(vec![text(reply)]));
+        let question = as_window_sends("What is on my task list now?");
+        let answer = ready(&home, &llm, &toml).await.ask(&question).await;
+        assert_eq!(call_count(&calls), 1, "one engine read: {answer:?}");
+        let answer = answer.expect("the ask answers");
+        assert!(answer.contains(FIXTURE_ID), "the read: {answer}");
+        let lower = answer.to_lowercase();
+        for stale in [STALE_TITLE, "p14", "three overdue", "thread-name:"] {
+            assert!(!lower.contains(stale), "{reply:?}: {stale:?} in: {answer}");
+        }
+    }
+}
+
+/// #12850: a web answer that uses the engine read is returned byte for byte,
+/// its closing thread-name line included, so the reply names the thread.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_web_answer_using_the_read_keeps_its_thread_name_line() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = seeded(&tmp);
+    let (toml, calls) = fixture(tmp.path(), false);
+    let reply = format!(
+        "The first open task is \"{FIXTURE_TITLE}\" with ID `{FIXTURE_ID}`.\n\n\
+         thread-name: Task list check"
+    );
+    let llm = Arc::new(Scripted::new(vec![text(&reply)]));
+    let question = as_window_sends("What is my first open task?");
+    let answer = ready(&home, &llm, &toml).await.ask(&question).await;
+    assert_eq!(call_count(&calls), 1, "one engine read: {answer:?}");
+    assert_eq!(answer.expect("the ask answers"), reply);
+}
+
+/// #12850: the owner's own request to reply, write or draft starts no task
+/// read in web chat either.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_web_request_to_reply_or_write_reads_no_task_connector() {
+    for typed in [
+        "Can you reply to my boss about my open tasks?",
+        "Please write my boss a note on my open tasks.",
+    ] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let home = seeded(&tmp);
+        let (toml, calls) = fixture(tmp.path(), false);
+        let llm = Arc::new(Scripted::new(vec![text("Which of them should it name?")]));
+        let answer = ready(&home, &llm, &toml)
+            .await
+            .ask(&as_window_sends(typed))
+            .await;
+        assert_eq!(call_count(&calls), 0, "{typed:?}: no read: {answer:?}");
+        answer.expect("the ask answers");
+        assert_eq!(llm.requests().len(), 1, "{typed:?}: one model request");
+    }
+}
+
 /// REGRESSION (#12850, criterion 2): with the task connector registered and
 /// the seed replayed, recap, drafting and write questions get no task read;
 /// the model's answer comes back byte for byte after one request.

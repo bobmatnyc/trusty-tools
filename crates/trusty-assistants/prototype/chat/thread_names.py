@@ -48,7 +48,9 @@ def ask_text(question: str) -> str:
     naming request stays last because the name line ends the reply, after any
     ``ta-request`` fence (#12453 Part F).
     What: ``question + owner_requests.FORMAT_NOTE + NAME_REQUEST``; nothing of
-    either addition is stored or shown (``strip_request``).
+    either addition is stored or shown (``strip_request``). #12850: the ask
+    engine takes both off by exact text (``owner_question`` in
+    ``src/ask/owner_turns.rs``); change the wording or the order there too.
     Test: ``test_request_note.NoteSendTests``.
     """
     return question + owner_requests.FORMAT_NOTE + NAME_REQUEST  # #12453: the request note rides on every ask

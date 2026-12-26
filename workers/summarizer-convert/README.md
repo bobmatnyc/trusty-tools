@@ -14,15 +14,18 @@ separate process, so a parser crash or hang costs one file.
 
 Install it next to the CLI, so the CLI finds the worker beside itself:
 
-This crate is not on crates.io yet, and crates.io does not yet carry the
-trusty-summarizer version it needs
-([#13966](https://github.com/bobmatnyc/trusty-tools/issues/13966)). Until
-then, install both from a checkout, at the repository root:
+```sh
+cargo install --locked trusty-summarizer trusty-summarizer-convert
+```
+
+With [trusty-markdown](https://crates.io/crates/trusty-markdown):
 
 ```sh
-cargo install --locked --path crates/trusty-summarizer
-cargo install --locked --path workers/summarizer-convert
+cargo install --locked trusty-markdown trusty-summarizer-convert
 ```
+
+The worker must match the program that starts it: after an upgrade, install
+both again, and restart running MCP sessions.
 
 The CLI also finds the worker through `convert.worker` in its config,
 `$TRUSTY_SUMMARIZER_CONVERT`, or `PATH`. `trusty-summarizer worker` reports
@@ -34,15 +37,10 @@ time.
 
 ### Publish order
 
-The worker depends on `trusty-summarizer = "0.3"`, which resolves only once
-trusty-summarizer 0.3.0 is on crates.io. Publish in this order:
-
-1. trusty-summarizer 0.3.0
-2. trusty-summarizer-convert (this crate)
-3. trusty-markdown
-
-Until step 1, `cargo publish --dry-run` here fails with "failed to select a
-version for the requirement `trusty-summarizer = "^0.3"`" (#13966).
+The crates publish in this order: trusty-mcp 0.2.6, trusty-summarizer 0.3.0,
+`trusty-summarizer-convert`, then trusty-markdown 0.6.0.
+This crate and trusty-markdown depend on `trusty-summarizer = "0.3"`, and
+trusty-markdown also on `trusty-mcp = "0.2.6"`.
 
 ## Toolchain
 

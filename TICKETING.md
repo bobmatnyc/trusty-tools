@@ -37,7 +37,7 @@ crate's label before #11632 renamed the crate; older issues still carry it),
 `trusty-code-tui`, `trusty-common`, `trusty-computer`, `trusty-console`, `trusty-controller`,
 `trusty-crate-contracts`, `trusty-embedderd`,
 `trusty-embedderd-py`, `trusty-events`, `trusty-gworkspace`, `trusty-installer`,
-`trusty-mcp`, `trusty-memory`, `trusty-mpm`, `trusty-okf`, `trusty-review`,
+`trusty-markdown`, `trusty-mcp`, `trusty-memory`, `trusty-mpm`, `trusty-okf`, `trusty-review`,
 `trusty-progress`, `trusty-publish-guard`, `trusty-search`, `trusty-secrets`, `trusty-sld-lint`,
 `trusty-summarizer`, `trusty-websearch`, `tc-services`, `cto-assistant`.
 
