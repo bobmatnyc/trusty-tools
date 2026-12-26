@@ -965,7 +965,6 @@ impl CodeIndexer {
     /// in `indexer::rehydrate_tests`.
     pub fn lane_degraded(&self) -> bool {
         self.lane_degraded.load(Ordering::Relaxed)
-            || self.lexical.as_ref().is_some_and(|lane| lane.degraded()) // #14194
     }
 
     /// Which chunk-id shapes the path filter accepts for THIS index (#6581).
@@ -1301,6 +1300,9 @@ impl CodeIndexer {
     /// What: `Option::take` on `self.corpus`.
     /// Test: `tests::test_force_reindex_atomic_corpus_swap`.
     pub fn take_corpus_store(&mut self) -> Option<Arc<crate::core::corpus::CorpusStore>> {
+        if let Some(lane) = &self.lexical {
+            lane.detach(); // #14194: no worker opens the store again.
+        }
         self.corpus.take()
     }
 

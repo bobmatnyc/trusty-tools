@@ -11,8 +11,9 @@
 //! order, `inner`, then the engine's own.
 //! Test: `core::lexical::tests_lane`.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -63,6 +64,14 @@ pub struct LaneStatus {
     pub last_error: Option<String>,
 }
 
+/// One answer of the word lane.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WordAnswer {
+    pub hits: Vec<(String, f32)>,
+    /// redb refused a newer text of some chunk, so older words may have matched.
+    pub stale: bool,
+}
+
 pub(super) struct Inner {
     pub(super) corpus: Weak<CorpusStore>,
     /// Goes up when the current work or index is no longer wanted.
@@ -86,16 +95,22 @@ pub struct LexicalLane {
     pub(super) engine: RwLock<Option<Arc<TantivyIndex>>>,
     pub(super) state: watch::Sender<LaneState>,
     /// Held by whoever writes files: a flush, an open or a rebuild.
-    pub(super) dir_lock: Mutex<()>,
+    /// One lock per directory in this process, whichever lane uses it.
+    pub(super) dir_lock: Arc<Mutex<()>>,
     pub(super) flush_now: AtomicBool,
-    /// A query went without the word lane and none has succeeded since.
-    missed: AtomicBool,
+    /// Chunks whose newest text redb refused, so the index has older words.
+    unsaved: Mutex<BTreeSet<String>>,
+    /// Held while a worker of this lane has the corpus store open.
+    pub(super) reading: Mutex<()>,
+    #[cfg(test)]
+    pub(super) on_read: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
 impl LexicalLane {
     /// A closed lane whose files belong in `dir`. Touches no file.
     pub fn new(index_id: impl Into<String>, dir: PathBuf) -> Arc<Self> {
         Arc::new(Self {
+            dir_lock: super::owner::dir_lock(&dir),
             index_id: index_id.into(),
             dir,
             inner: Mutex::new(Inner {
@@ -111,9 +126,11 @@ impl LexicalLane {
             }),
             engine: RwLock::new(None),
             state: watch::Sender::new(LaneState::Closed),
-            dir_lock: Mutex::new(()),
             flush_now: AtomicBool::new(false),
-            missed: AtomicBool::new(false),
+            unsaved: Mutex::default(),
+            reading: Mutex::default(),
+            #[cfg(test)]
+            on_read: Mutex::default(),
         })
     }
 
@@ -129,7 +146,7 @@ impl LexicalLane {
             return None;
         }
         match crate::service::persistence::index_data_dir(index_id) {
-            Ok(dir) => Some(Self::new(index_id, dir.join("lexical"))),
+            Ok(dir) => Some(Self::new(index_id, super::owner::word_dir(&dir, index_id))),
             Err(e) => {
                 tracing::error!(
                     "index '{index_id}': no data directory for the Tantivy word index \
@@ -163,6 +180,9 @@ impl LexicalLane {
     /// swap, as with `memory`). Otherwise the files are checked, and rebuilt if
     /// they do not match, on a thread of their own.
     pub fn attach(self: &Arc<Self>, corpus: &Arc<CorpusStore>) {
+        // #14194: a relocated index gets a new lane while the old one still
+        // serves. The old one stops first; `dir_lock` waits for its last flush.
+        super::owner::claim(self, true);
         corpus.bind_lexical(Arc::clone(self));
         let followed = corpus.with_change_state(|now| {
             let mut inner = self.lock();
@@ -266,7 +286,8 @@ impl LexicalLane {
         let waiting = inner.retry_at.is_some_and(|t| Instant::now() < t);
         let state = *self.state.borrow();
         let idle = matches!(state, LaneState::Closed | LaneState::Failed);
-        if idle && !waiting && inner.corpus.strong_count() > 0 {
+        let wanted = idle && !waiting && inner.corpus.strong_count() > 0;
+        if wanted && super::owner::claim(self, false) {
             self.reopen(inner, false);
         }
     }
@@ -289,10 +310,15 @@ impl LexicalLane {
             return;
         }
         if let Some(engine) = self.open_engine() {
-            match engine.save(changes, step.after) {
-                Ok(()) => self.start_flusher(&mut inner),
-                Err(e) => self.rebuild(&mut inner, format!("save: {e:#}")),
+            let ids: Vec<String> = changes.keys().cloned().collect();
+            // A panic half way leaves the index half changed: rebuild as well.
+            let save = std::panic::AssertUnwindSafe(|| engine.save(changes, step.after));
+            match std::panic::catch_unwind(save) {
+                Ok(Ok(())) => self.start_flusher(&mut inner),
+                Ok(Err(e)) => self.rebuild(&mut inner, format!("save: {e:#}")),
+                Err(_) => self.rebuild(&mut inner, "a save panicked".to_string()),
             }
+            self.saved(ids.iter().map(String::as_str));
             drop(inner);
             self.relieve(&engine);
             return;
@@ -305,6 +331,7 @@ impl LexicalLane {
         if inner.base.is_none() {
             inner.base = step.before;
         }
+        self.saved(changes.keys().map(String::as_str));
         inner.queued.extend(changes);
         inner.queued_to = Some(step.after);
     }
@@ -334,14 +361,14 @@ impl LexicalLane {
     }
 
     /// Run `query` off the async threads. `None` means the word lane has no
-    /// answer now, which [`Self::degraded`] then reports; never an error.
+    /// answer now, which the caller reports with its own answer; never an error.
     async fn ask<T: Send + 'static>(
         self: &Arc<Self>,
         budget: Duration,
         query: impl FnOnce(&TantivyIndex) -> anyhow::Result<T> + Send + 'static,
     ) -> Option<T> {
         let engine = self.ready(budget).await;
-        let answer = match engine {
+        match engine {
             Some(engine) => {
                 let used = Arc::clone(&engine);
                 match tokio::task::spawn_blocking(move || query(&used)).await {
@@ -351,9 +378,7 @@ impl LexicalLane {
                 }
             }
             None => None,
-        };
-        self.missed.store(answer.is_none(), Ordering::Relaxed);
-        answer
+        }
     }
 
     /// Rebuild after a failed read, unless `engine` was already replaced.
@@ -373,38 +398,41 @@ impl LexicalLane {
         self.open_engine().is_some_and(|e| Arc::ptr_eq(&e, engine))
     }
 
-    /// The best `k` chunks holding a word of `text`, in a fixed order.
+    /// The best `k` chunks holding a word of `text`, in a fixed order, and
+    /// whether some of them may have been matched by older words. `None`: no
+    /// answer from this lane.
     pub async fn search(
         self: &Arc<Self>,
         text: &str,
         filter: WordFilter,
         k: usize,
         budget: Duration,
-    ) -> Option<Vec<(String, f32)>> {
+    ) -> Option<WordAnswer> {
         let text = text.to_string();
-        self.ask(budget, move |index| index.search(&text, &filter, k))
-            .await
+        let before = self.may_be_stale();
+        let hits = self
+            .ask(budget, move |index| index.search(&text, &filter, k))
+            .await?;
+        Some(WordAnswer {
+            hits,
+            stale: before || self.may_be_stale(),
+        })
     }
 
     /// Chunks holding every word of `text`, and the live chunk count. `None`
-    /// also when no word of `text` is indexed: the caller then scans.
+    /// also when no word of `text` is indexed or older words may match: the
+    /// caller then scans.
     pub async fn containing_all(
         self: &Arc<Self>,
         text: &str,
         budget: Duration,
     ) -> Option<(Vec<String>, u64)> {
         let text = text.to_string();
-        self.ask(budget, move |index| index.containing_all(&text))
+        let ids = self
+            .ask(budget, move |index| index.containing_all(&text))
             .await
-            .flatten()
-    }
-
-    /// `true` while word results are missing: a rebuild runs, the lane failed,
-    /// or the last query had to go without it.
-    pub fn degraded(&self) -> bool {
-        let state = *self.state.borrow();
-        matches!(state, LaneState::Rebuilding | LaneState::Failed)
-            || (state != LaneState::Ready && self.missed.load(Ordering::Relaxed))
+            .flatten();
+        ids.filter(|_| !self.may_be_stale())
     }
 
     pub fn state(&self) -> LaneState {
@@ -431,6 +459,53 @@ impl LexicalLane {
         let mut inner = self.lock();
         inner.corpus = Weak::new();
         self.close(&mut inner);
+        drop(inner);
+        super::owner::release(self);
+    }
+
+    /// Another lane took over this one's directory. It opens again only when
+    /// that lane is gone.
+    pub(super) fn give_way(&self) {
+        self.close(&mut self.lock());
+    }
+
+    /// The corpus is being taken out of the indexer. The index stays open; no
+    /// worker reads the store from now on, except one that holds it already
+    /// (see [`Self::readers_gone`]).
+    pub(crate) fn detach(&self) {
+        self.lock().corpus = Weak::new();
+    }
+
+    /// Wait, at most `bound`, until no worker holds a store this lane was
+    /// detached or moved away from. `false` when the time ran out.
+    ///
+    /// Why: a reindex renames the corpus file and opens it again, which fails
+    /// while redb still has it open for one page of a rebuild.
+    pub(crate) async fn readers_gone(self: &Arc<Self>, bound: Duration) -> bool {
+        let lane = Arc::clone(self);
+        let quiet = tokio::task::spawn_blocking(move || {
+            drop(lane.reading.lock().unwrap_or_else(PoisonError::into_inner));
+        });
+        matches!(tokio::time::timeout(bound, quiet).await, Ok(Ok(())))
+    }
+
+    /// redb refused the newest text of `ids`; answers may hold older words.
+    pub(crate) fn mark_unsaved<'i>(&self, ids: impl Iterator<Item = &'i str>) {
+        let mut unsaved = self.unsaved.lock().unwrap_or_else(PoisonError::into_inner);
+        unsaved.extend(ids.map(str::to_string));
+    }
+
+    /// redb holds the newest text of `ids`, or they are deleted.
+    pub(crate) fn saved<'i>(&self, ids: impl Iterator<Item = &'i str>) {
+        let mut unsaved = self.unsaved.lock().unwrap_or_else(PoisonError::into_inner);
+        if !unsaved.is_empty() {
+            ids.for_each(|id| drop(unsaved.remove(id)));
+        }
+    }
+
+    fn may_be_stale(&self) -> bool {
+        let unsaved = self.unsaved.lock().unwrap_or_else(PoisonError::into_inner);
+        !unsaved.is_empty()
     }
 
     /// Wait until no thread of a discarded lane writes files any more.
@@ -446,6 +521,16 @@ pub(crate) static TANTIVY_IDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 #[cfg(test)]
 impl LexicalLane {
+    /// Rebuild although nothing is wrong.
+    pub(crate) fn rebuild_now(self: &Arc<Self>) {
+        self.rebuild(&mut self.lock(), "a test asked".to_string());
+    }
+
+    /// Run `hook` whenever a rebuild has read a page and still has the store.
+    pub(crate) fn on_page_read(&self, hook: impl Fn() + Send + 'static) {
+        *self.on_read.lock().unwrap() = Some(Box::new(hook));
+    }
+
     pub(super) fn skip_retry_pause(&self) {
         self.lock().retry_at = None;
     }

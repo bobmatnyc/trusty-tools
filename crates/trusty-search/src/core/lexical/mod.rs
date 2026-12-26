@@ -8,6 +8,9 @@
 //! each index has a [`LexicalLane`]: it follows redb through the change number
 //! in `core::corpus::change_stamp`, and opens, rebuilds and flushes the files.
 //! redb stays the source of truth; a mismatch or damage ends in a rebuild.
+//! After another version of trusty-search has run on the same data, delete
+//! `indexes/*/lexical`: an older version edits redb without moving the change
+//! number, so files with older words would open.
 //! Limits of the trial: unflushed changes are not replayed after a kill, the
 //! index is rebuilt; batches always pass through memory; there is no `compare`.
 //! Test: `core::lexical::tests`, `core::indexer::tests_word_engine`.
@@ -20,6 +23,7 @@ mod index;
 mod lane;
 mod lane_flush;
 mod lane_open;
+mod owner;
 mod schema;
 mod snapshot;
 #[cfg(test)]
@@ -30,7 +34,9 @@ mod tests_lane;
 pub use filter::WordFilter;
 #[cfg(test)]
 pub(crate) use lane::TANTIVY_IDS;
-pub use lane::{LaneState, LaneStatus, LexicalLane};
+pub use lane::{LaneState, LaneStatus, LexicalLane, WordAnswer};
+#[cfg(test)]
+pub(crate) use lane_open::hold_rebuilds;
 
 /// Changed chunk id -> new document text, or `None` when it was deleted.
 pub(crate) type Changes = BTreeMap<String, Option<String>>;

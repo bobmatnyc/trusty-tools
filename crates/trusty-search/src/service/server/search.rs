@@ -871,6 +871,7 @@ pub(crate) async fn search_report(
         mut results,
         mut dropped,
         exact_match,
+        word_lane_degraded,
         vector_lane_error,
         timings,
         ..
@@ -910,7 +911,8 @@ pub(crate) async fn search_report(
     // otherwise indistinguishable from a genuine empty match. Mirrors how
     // `WarmBootSummary.warm_boot_degraded` surfaces warm-boot degradation
     // on `/health`, just scoped to a single query instead of a boot.
-    let bm25_lane_degraded = indexer.lane_degraded();
+    // #14194: with Tantivy, what this query got, not the state by now.
+    let bm25_lane_degraded = word_lane_degraded || indexer.lane_degraded();
     // #9235: converged-but-truncated, the steady-state sibling of the above.
     let bm25 = indexer.bm25_truncation().await;
     if filtered_out > 0 {

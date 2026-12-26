@@ -185,6 +185,7 @@ impl CorpusStore {
         if let Some(step) = step {
             order.moved(self, step, &removed, &[]);
         }
+        order.saved(ids.iter().map(String::as_str));
         Ok(removed)
     }
 

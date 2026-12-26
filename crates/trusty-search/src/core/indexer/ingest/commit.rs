@@ -144,6 +144,9 @@ impl CodeIndexer {
 
         self.commit_embeddings_cache(&all_chunks, embeddings).await;
         // #9230: an incremental write stamps the corpus only when this landed.
+        if self.corpus.is_none() {
+            self.mark_words_unsaved(&all_chunks); // #14194
+        }
         let corpus_write_failed = self.corpus.is_some()
             && !self
                 .commit_corpus_to_redb(&all_chunks, &entities_by_file)
@@ -423,6 +426,7 @@ impl CodeIndexer {
              #4122).",
             self.index_id
         );
+        let written = chunks;
         let chunks = chunks.to_vec();
         let entities = entities_by_file.to_vec();
         let index_id = self.index_id.clone();
@@ -439,6 +443,7 @@ impl CodeIndexer {
             ),
             Err(e) => tracing::warn!("index '{index_id}': redb corpus write task panicked ({e})"),
         }
+        self.mark_words_unsaved(&written); // #14194
         false
     }
 

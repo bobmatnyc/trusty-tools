@@ -99,6 +99,8 @@ pub struct SearchOutcome {
     pub dropped: SearchDrops,
     /// Whether an exact-match floor applied, and to which literal (#7675).
     pub exact_match: ExactMatchReport,
+    /// #14194: Tantivy gave this query no answer, or one with older words.
+    pub word_lane_degraded: bool,
     /// #8348: the query embed failed and the vector lane was skipped; the
     /// embedder's error text. `None` when the lane ran or was never asked for.
     pub vector_lane_error: Option<String>,
@@ -396,7 +398,7 @@ impl CodeIndexer {
             None => Vec::new(),
         };
         clock.enter(QueryPhase::Lexical);
-        let mut bm25_results = bm25_fut.await?;
+        let (mut bm25_results, word_lane_degraded) = bm25_fut.await?;
         // #10498: the engine's scores, before the injection below.
         let bm25_raw = bm25_raw::snapshot(&bm25_results);
         self.inject_entity_exact_match(&intent, &query.text, beta, &mut bm25_results)
@@ -582,6 +584,7 @@ impl CodeIndexer {
             results: result,
             dropped,
             exact_match,
+            word_lane_degraded,
             vector_lane_error,
             timings: clock.finish(self.hnsw_promotions(), query_rehydrate_waited_ms()),
         })

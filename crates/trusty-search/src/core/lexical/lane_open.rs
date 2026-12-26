@@ -10,7 +10,7 @@
 //! Test: `core::lexical::tests_lane`.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use anyhow::{Context, Result};
@@ -26,11 +26,17 @@ const PAGE: usize = 1_000;
 /// One rebuild runs at a time in the daemon.
 static REBUILD: Mutex<()> = Mutex::new(());
 
+/// Let every rebuild wait in its queue, as behind another index's long one.
+#[cfg(test)]
+pub(crate) fn hold_rebuilds() -> MutexGuard<'static, ()> {
+    REBUILD.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl LexicalLane {
     /// Bring the lane to `Ready`. Returns early when `epoch` is over.
     pub(super) fn open_or_rebuild(self: &Arc<Self>, epoch: u64, rebuild: bool) -> Result<()> {
-        let _dir = self.dir_lock.lock().unwrap_or_else(PoisonError::into_inner);
         if !rebuild {
+            let _dir = self.dir_lock.lock().unwrap_or_else(PoisonError::into_inner);
             let Some((stamp, rows)) = self.begin(epoch, false)? else {
                 return Ok(());
             };
@@ -60,7 +66,10 @@ impl LexicalLane {
             }
             self.state.send_replace(LaneState::Rebuilding);
         }
+        // The queue for a rebuild is waited in without `dir_lock`, so a park or
+        // a delete never waits for another index's rebuild.
         let _one = REBUILD.lock().unwrap_or_else(PoisonError::into_inner);
+        let _dir = self.dir_lock.lock().unwrap_or_else(PoisonError::into_inner);
         let Some((stamp, _)) = self.begin(epoch, true)? else {
             return Ok(());
         };
@@ -82,6 +91,7 @@ impl LexicalLane {
     /// changed since. `current` starts the queue again from redb as it is now.
     /// `None` when `epoch` is over or the corpus is gone.
     fn begin(&self, epoch: u64, current: bool) -> Result<Option<(ChangeStamp, Option<u64>)>> {
+        let _reading = self.start_reading();
         let Some(corpus) = self.corpus_of(epoch) else {
             return Ok(None);
         };
@@ -105,6 +115,12 @@ impl LexicalLane {
         })
     }
 
+    /// Must be held, and taken first, while a worker has the corpus store:
+    /// [`Self::readers_gone`] waits for it.
+    fn start_reading(&self) -> MutexGuard<'_, ()> {
+        self.reading.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// The corpus while `epoch` lasts. Kept only briefly: a park or a swap
     /// waits until every reference to the store is gone.
     fn corpus_of(&self, epoch: u64) -> Option<Arc<CorpusStore>> {
@@ -113,7 +129,7 @@ impl LexicalLane {
             return None;
         }
         let corpus = inner.corpus.upgrade();
-        if corpus.is_none() {
+        if corpus.is_none() && self.open_engine().is_none() {
             // Detached. The next attach, query or write starts again.
             inner.base = None;
             inner.queued.clear();
@@ -132,13 +148,19 @@ impl LexicalLane {
         let mut builder = Builder::create(&building)?;
         let (mut last, mut docs, mut unreadable) = (None::<String>, 0u64, 0u64);
         loop {
+            let reading = self.start_reading();
             let Some(corpus) = self.corpus_of(epoch) else {
                 drop(builder);
                 remove_dir(&building)?;
                 return Ok(None);
             };
             let page = corpus.lexical_page(last.as_deref(), PAGE)?;
+            #[cfg(test)]
+            if let Some(hook) = &*self.on_read.lock().unwrap_or_else(PoisonError::into_inner) {
+                hook();
+            }
             drop(corpus);
+            drop(reading);
             for (id, text) in &page.docs {
                 builder.add(id, text)?;
             }
@@ -189,6 +211,7 @@ impl LexicalLane {
     /// taken for a left-over. A chunk missing from the index means it followed
     /// the reindex wrongly; it is then rebuilt.
     pub(super) fn finish_reindex(self: &Arc<Self>, epoch: u64) -> Result<()> {
+        let _reading = self.start_reading();
         let (Some(corpus), Some(engine)) = (self.corpus_of(epoch), self.open_engine()) else {
             return Ok(());
         };

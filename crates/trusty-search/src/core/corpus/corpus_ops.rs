@@ -12,7 +12,7 @@
 use anyhow::{Context, Result};
 use redb::{Database, ReadableDatabase, ReadableTable, ReadableTableMetadata};
 
-use super::change_stamp::stamp_change;
+use super::change_stamp::{insert_chunks, stamp_change, stamp_if_changed};
 use super::store_impl::CorpusStore;
 use super::tables::{CHUNKS_TABLE, ENTITIES_TABLE, FILE_HASHES_TABLE};
 use crate::core::chunker::RawChunk;
@@ -107,19 +107,14 @@ impl CorpusStore {
         }
         let order = self.change_order();
         let txn = self.db.begin_write().context("begin chunk upsert txn")?;
+        let changed;
         {
             let mut table = txn.open_table(CHUNKS_TABLE)?;
-            for chunk in chunks {
-                let bytes = serde_json::to_vec(chunk)
-                    .with_context(|| format!("serialize chunk {}", chunk.id))?;
-                table
-                    .insert(chunk.id.as_str(), bytes.as_slice())
-                    .with_context(|| format!("insert chunk {}", chunk.id))?;
-            }
+            changed = insert_chunks(&mut table, chunks)?;
         }
-        let step = stamp_change(&txn)?; // #14194
+        let step = stamp_if_changed(&txn, &changed)?; // #14194
         txn.commit().context("commit chunk upsert txn")?;
-        order.upserted(self, step, chunks);
+        order.upserted(self, step, &changed, chunks);
         Ok(())
     }
 
@@ -179,19 +174,14 @@ impl CorpusStore {
         }
         let order = self.change_order();
         let txn = self.db.begin_write().context("begin batch upsert txn")?;
+        let changed;
         {
             // Single atomic transaction covering both tables. Table handles
             // live only inside this scope so they are dropped before commit.
             let mut chunks_tbl = txn
                 .open_table(CHUNKS_TABLE)
                 .context("open chunks table for batch upsert")?;
-            for chunk in chunks {
-                let bytes = serde_json::to_vec(chunk)
-                    .with_context(|| format!("serialize chunk {}", chunk.id))?;
-                chunks_tbl
-                    .insert(chunk.id.as_str(), bytes.as_slice())
-                    .with_context(|| format!("insert chunk {}", chunk.id))?;
-            }
+            changed = insert_chunks(&mut chunks_tbl, chunks)?;
             let mut entities_tbl = txn
                 .open_table(ENTITIES_TABLE)
                 .context("open entities table for batch upsert")?;
@@ -203,15 +193,9 @@ impl CorpusStore {
                     .with_context(|| format!("insert entities for {file}"))?;
             }
         }
-        // #14194: a batch of entities alone changes no chunk.
-        let step = match chunks {
-            [] => None,
-            _ => Some(stamp_change(&txn)?),
-        };
+        let step = stamp_if_changed(&txn, &changed)?; // #14194
         txn.commit().context("commit batch upsert txn")?;
-        if let Some(step) = step {
-            order.upserted(self, step, chunks);
-        }
+        order.upserted(self, step, &changed, chunks);
         Ok(())
     }
 

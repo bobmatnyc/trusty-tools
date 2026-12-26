@@ -293,10 +293,11 @@ impl TantivyIndex {
         state.pending.len() + state.flushing.len()
     }
 
-    /// `true` when a disk commit has something to write.
+    /// `true` when changes are not on disk yet, also while a flush writes them:
+    /// it can fail and give them back.
     pub(super) fn dirty(&self) -> bool {
         let state = self.lock();
-        !state.pending.is_empty() || state.record_moved
+        !state.pending.is_empty() || !state.flushing.is_empty() || state.record_moved
     }
 
     /// `true` when `chunks` changes wait, or the oldest waits for `age`.

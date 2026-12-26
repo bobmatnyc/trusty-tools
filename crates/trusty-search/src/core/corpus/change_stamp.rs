@@ -112,6 +112,40 @@ pub(super) fn stamp_change(txn: &WriteTransaction) -> Result<ChangeStep> {
     Ok(ChangeStep { before, after })
 }
 
+/// [`stamp_change`] when a row changed; `None` leaves the number as it is.
+pub(super) fn stamp_if_changed(
+    txn: &WriteTransaction,
+    changed: &[&RawChunk],
+) -> Result<Option<ChangeStep>> {
+    match changed {
+        [] => Ok(None),
+        _ => stamp_change(txn).map(Some),
+    }
+}
+
+/// Write `chunks` and return those whose stored bytes were different.
+///
+/// Why: every stop writes all resident chunks again. Counted as changes, they
+/// would send the whole word index to disk, or make the next start rebuild it.
+/// Test: `core::lexical::tests_lane::writing_the_same_rows_again_changes_nothing`.
+pub(super) fn insert_chunks<'c>(
+    table: &mut redb::Table<'_, &'static str, &'static [u8]>,
+    chunks: &'c [RawChunk],
+) -> Result<Vec<&'c RawChunk>> {
+    let mut changed = Vec::new();
+    for chunk in chunks {
+        let bytes =
+            serde_json::to_vec(chunk).with_context(|| format!("serialize chunk {}", chunk.id))?;
+        let before = table
+            .insert(chunk.id.as_str(), bytes.as_slice())
+            .with_context(|| format!("insert chunk {}", chunk.id))?;
+        if before.is_none_or(|b| b.value() != bytes.as_slice()) {
+            changed.push(chunk);
+        }
+    }
+    Ok(changed)
+}
+
 /// Give a staging corpus its own identity and record what it was copied from.
 ///
 /// Why: an incremental reindex starts from an exact copy, so the word index of
@@ -144,12 +178,25 @@ impl ChangeOrder<'_> {
         }
     }
 
-    /// `chunks` were inserted or replaced.
-    pub(super) fn upserted(&self, store: &CorpusStore, step: ChangeStep, chunks: &[RawChunk]) {
-        self.tell(store, step, || {
-            let text = |c: &RawChunk| (c.id.clone(), Some(CodeIndexer::bm25_doc_text(c)));
-            chunks.iter().map(text).collect()
-        });
+    /// `written` are in redb now; `changed` of them were different before.
+    pub(super) fn upserted(
+        &self,
+        store: &CorpusStore,
+        step: Option<ChangeStep>,
+        changed: &[&RawChunk],
+        written: &[RawChunk],
+    ) {
+        if let Some(step) = step {
+            self.moved(store, step, &[], changed);
+        }
+        self.saved(written.iter().map(|c| c.id.as_str()));
+    }
+
+    /// redb holds what the indexer last sent for `ids`.
+    pub(super) fn saved<'i>(&self, ids: impl Iterator<Item = &'i str>) {
+        if let Some(lane) = self.0.as_ref() {
+            lane.saved(ids);
+        }
     }
 
     /// `ids` were deleted, then `chunks` inserted.
