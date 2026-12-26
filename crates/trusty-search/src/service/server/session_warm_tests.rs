@@ -279,6 +279,24 @@ async fn a_vectorless_pin_warms_its_sibling_and_no_third_index() {
     assert!(fx.is_evicted("aaa-foreign").await);
 }
 
+/// Why: finding the sibling can wait on its lock (a reindex holds it); the
+/// session's own index must be ready regardless.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn a_busy_sibling_does_not_hold_up_the_pin() {
+    let mut fx = Fixture::new().await;
+    fx.evicted("wt", Some("acme/widget"), false).await;
+    fx.evicted("base", Some("acme/widget"), true).await;
+    let base = fx.handle("base");
+    let held = base.indexer.write().await;
+    fx.ask(&["wt"]);
+    fx.until("wt", "warmed").await;
+    assert_eq!(fx.row("base"), Value::Null, "still being looked up");
+    drop(held);
+    fx.until("base", "warmed").await;
+}
+
 /// Why: a pin that has vectors answers semantic queries itself.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread")]

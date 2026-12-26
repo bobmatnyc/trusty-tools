@@ -43,25 +43,26 @@ fn failed(why: impl Into<String>) -> Verdict {
 
 /// Warm `ids` in the background, plus the vector sibling when allowed.
 ///
-/// What: the sibling is resolved here, off the caller's path, because it reads
-/// the registry file. It is queued before the first id starts, so both belong
-/// to one burst.
-/// Test: `a_vectorless_pin_warms_its_sibling_and_no_third_index`.
-pub(super) fn spawn(state: &Arc<SearchAppState>, mut ids: Vec<String>, may_add_sibling: bool) {
+/// What: the requested ids start first. The sibling is resolved after them,
+/// off the caller's path: that reads the registry file and may wait on a busy
+/// sibling's lock, which must not hold up the session's own index.
+/// Test: `a_vectorless_pin_warms_its_sibling_and_no_third_index`,
+/// `a_busy_sibling_does_not_hold_up_the_pin`,
+/// `a_second_request_adds_its_ids`.
+pub(super) fn spawn(state: &Arc<SearchAppState>, ids: Vec<String>, may_add_sibling: bool) {
+    let pin = ids.first().filter(|_| may_add_sibling).cloned();
+    for id in ids {
+        tokio::spawn(follow(Arc::clone(state), id));
+    }
+    let Some(pin) = pin.map(IndexId::new) else {
+        return;
+    };
     let state = Arc::clone(state);
     tokio::spawn(async move {
-        if may_add_sibling {
-            if let Some(first) = ids.first() {
-                let pin = IndexId::new(first.clone());
-                if let Some(sibling) = super::facet_route::sibling_to_warm(&state, &pin).await {
-                    if state.warm.session.enqueue(&sibling.0) {
-                        ids.push(sibling.0);
-                    }
-                }
+        if let Some(sibling) = super::facet_route::sibling_to_warm(&state, &pin).await {
+            if state.warm.session.enqueue(&sibling.0) {
+                follow(state, sibling.0).await;
             }
-        }
-        for id in ids {
-            tokio::spawn(follow(Arc::clone(&state), id));
         }
     });
 }
