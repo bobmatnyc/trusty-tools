@@ -7,8 +7,8 @@
 //! `open_tab`; [`clear`] sends `on: false` after a `release` and at session end,
 //! and the worker takes the marks away. A session that sent no `describe` (an older
 //! `trusty-browser-mcp`) sends neither, and its marks end by the worker's timer.
-//! The worker's answer is ignored: an older extension refuses the op and keeps
-//! its banner without names. No name reaches a page, a reply or the audit log.
+//! Nothing waits for the worker (`peer_conn/notes.rs`): an older extension refuses
+//! the op and keeps its banner without names. No name reaches a page, a reply or the audit log.
 //! Test: `tests/parity_pages/marks.rs`; `names_become_one_short_harmless_line` below.
 
 use std::collections::HashMap;
@@ -39,8 +39,6 @@ struct Label {
 #[derive(Default)]
 pub(crate) struct State {
     labels: Mutex<HashMap<u64, Label>>,
-    /// One `tab_mark` at a time, so one holder's late clear never follows the next holder's names.
-    gate: tokio::sync::Mutex<()>,
 }
 
 impl State {
@@ -58,10 +56,13 @@ impl State {
     }
 }
 
-/// Characters that draw nothing or turn the text around: bidi controls, joiners, tags.
+/// Characters that draw nothing, or only a blank, or turn the text around: Unicode's
+/// default-ignorable ones, the bidi controls and the blank Braille pattern.
 fn unseen(c: char) -> bool {
-    matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
-        | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
+    matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+        | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
+        | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}'
+        | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
 }
 
 /// `raw` as one line of at most [`LONGEST`] visible characters; `None` when nothing is left.
@@ -112,49 +113,48 @@ pub(crate) fn describe(core: &Core, session: u64, request: &Json) -> Json {
     Json::object([("ok", Json::Bool(true))])
 }
 
-/// `label` names the tab's marks; `None` takes them away.
-async fn send(core: &Core, peer: &Arc<Peer>, grant: &str, tab: i64, label: Option<Label>) {
+/// `label` names the tab's marks; `None` takes them away. Waits for nothing.
+fn send(core: &Core, peer: &Arc<Peer>, grant: &str, tab: i64, label: Option<Label>) {
     let on = label.is_some();
     let label = label.unwrap_or_default();
     let name = |v: Option<String>| v.map_or(Json::Null, Json::from);
     let args = vec![
-        ("tab", Json::Int(tab)),
         ("client", name(label.client)),
         ("project", name(label.project)),
         ("on", Json::Bool(on)),
     ];
-    let _ = peer.page(&*core.entropy, TAB_MARK, grant, args).await;
+    peer.note(&*core.entropy, TAB_MARK, grant, tab, args);
 }
 
 /// Name `session`'s agent in the banner of `tab`, which it has just leased.
 ///
-/// Test: `a_described_session_names_its_tabs_and_clears_them` in `tests/parity_pages/marks.rs`.
-pub(crate) async fn show(core: &Core, session: &Session, peer: &Arc<Peer>, tab: i64) {
-    let Some(label) = core.marks.of(session.id) else {
-        return;
-    };
-    let _gate = core.marks.gate.lock().await;
-    send(core, peer, &session.grant, tab, Some(label)).await;
+/// Test: `a_described_session_names_its_tabs_and_clears_them`,
+/// `a_silent_worker_holds_no_op_for_a_name` in `tests/parity_pages/marks.rs`.
+pub(crate) fn show(core: &Core, session: &Session, peer: &Arc<Peer>, tab: i64) {
+    if let Some(label) = core.marks.of(session.id) {
+        send(core, peer, &session.grant, tab, Some(label));
+    }
 }
 
 /// Take the marks off `tab`, whose lease a described session under `grant` just lost.
 ///
-/// What: sends nothing when some session holds the tab by now: the marks are its own.
+/// What: sends nothing when some session holds the tab by now: the marks are its
+/// own. The note is queued under the lease table's lock, so the next holder's
+/// names always come after it.
 /// Test: `a_described_session_names_its_tabs_and_clears_them`,
 /// `a_late_clear_spares_the_next_holder` in `tests/parity_pages/marks.rs`.
-pub(crate) async fn clear(core: &Core, grant: &str, peer: &Arc<Peer>, tab: i64) {
-    let _gate = core.marks.gate.lock().await;
+pub(crate) fn clear(core: &Core, grant: &str, peer: &Arc<Peer>, tab: i64) {
     let now = core.lease_clock.now();
-    if core.lock().active(&peer.generation, tab, now).is_some() {
-        return;
+    let mut leases = core.lock();
+    if leases.active(&peer.generation, tab, now).is_none() {
+        send(core, peer, grant, tab, None);
     }
-    send(core, peer, grant, tab, None).await;
 }
 
 /// [`clear`] after a `release`, when the session described itself.
-pub(crate) async fn released(core: &Core, session: &Session, peer: &Arc<Peer>, tab: i64) {
+pub(crate) fn released(core: &Core, session: &Session, peer: &Arc<Peer>, tab: i64) {
     if core.marks.of(session.id).is_some() {
-        clear(core, &session.grant, peer, tab).await;
+        clear(core, &session.grant, peer, tab);
     }
 }
 
@@ -172,6 +172,11 @@ mod tests {
             (" a\u{0}b\r\n\tc\u{85}d\u{7f} ", Some("a b c d")),
             ("\u{202e}gnp.exe\u{2066}\u{200f}\u{61c}", Some("gnp.exe")),
             ("a\u{200b}\u{feff}\u{e0041}b", Some("ab")),
+            (
+                "\u{34f}\u{115f}\u{1160}\u{17b4}\u{180b}\u{2800}\u{3164}\u{ffa0}\u{1d173}",
+                None,
+            ),
+            ("\u{2800}shop\u{fe0f}\u{e0100}", Some("shop")),
             (
                 "<img src=x onerror=alert(1)>",
                 Some("<img src=x onerror=alert(1)>"),

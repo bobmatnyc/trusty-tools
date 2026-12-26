@@ -148,36 +148,85 @@ async fn a_malformed_describe_is_refused_and_the_session_goes_on() {
     rig.broker.close().await;
 }
 
-/// While the release waits for its turn, another session takes the tab: its
-/// names stay, since the late clear is not sent.
+/// Nobody answers a `tab_mark`, more often than a wedged worker may stay silent:
+/// each op is answered at once, also another session's, and the browser link
+/// stays. The answers that come late are dropped.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_late_clear_spares_the_next_holder() {
+async fn a_silent_worker_holds_no_op_for_a_name() {
     let mut rig = rig().await;
     let mut b = attach(rig.dir.path()).await;
     for agent in [&mut rig.a, &mut b] {
         describe(agent, DESCRIBE).await;
     }
+    let mut held = Vec::new();
+    for agent in [&mut rig.a, &mut b] {
+        for _ in 0..2 {
+            let began = std::time::Instant::now();
+            send_json(agent, SELECT).await;
+            answer(&mut rig.worker, PROBED).await;
+            let lease = lease_of(agent).await;
+            held.push(recv_json(&mut rig.worker).await);
+            release(agent, &lease).await;
+            assert_eq!(wire(&recv_json(agent).await), r#"{"ok":true}"#);
+            held.push(recv_json(&mut rig.worker).await);
+            assert!(began.elapsed() < Duration::from_secs(4), "an op waited");
+        }
+    }
+    // Longer than a command waits for its answer.
+    tokio::time::sleep(Duration::from_millis(8500)).await;
+    let on = |cmd: &Json| {
+        assert_eq!(cmd.get("op").and_then(Json::as_str), Some("tab_mark"));
+        cmd.get("on") == Some(&Json::Bool(true))
+    };
+    assert_eq!(
+        held.iter().map(on).collect::<Vec<_>>(),
+        [true, false].repeat(4)
+    );
+    for cmd in &held {
+        let id = cmd.get("id").and_then(Json::as_str).expect("id");
+        let late = format!(r#"{{"id":"{id}","ok":true,"email":"alpha@example.test","tab":7}}"#);
+        send_json(&mut rig.worker, &late).await;
+    }
+    send_json(&mut rig.a, SELECT).await;
+    answer(&mut rig.worker, PROBED).await;
+    lease_of(&mut rig.a).await;
+    rig.broker.close().await;
+}
+
+/// The release resets the emulation first; another session takes the tab
+/// meanwhile, and its marks stay, since the late clear is not sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_late_clear_spares_the_next_holder() {
+    let mut rig = rig().await;
+    describe(&mut rig.a, DESCRIBE).await;
     send_json(&mut rig.a, SELECT).await;
     answer(&mut rig.worker, PROBED).await;
     marked(&mut rig.worker, 7, r#""claude-code""#, r#""shop""#, true).await;
     let lease = lease_of(&mut rig.a).await;
-    // `b` opens a tab and its mark waits for the worker, so it holds the turn.
-    let open = r#"{"op":"open_tab","url":"https://example.test/x","request_id":"o1"}"#;
-    send_json(&mut b, open).await;
-    let opened = r#"{"tab":12,"window":1,"access":true,"document":"d","origin":"https://example.test","title":"t"}"#;
-    answer(&mut rig.worker, opened).await;
-    let held = recv_json(&mut rig.worker).await;
+    let emulate = format!(
+        r#"{{"op":"page_emulate","lease":"{lease}","javascript":true,"color_scheme":"dark","width":0,"height":0}}"#
+    );
+    send_json(&mut rig.a, &emulate).await;
+    let set = r#"{"javascript":true,"color_scheme":"dark","width":0,"height":0}"#;
+    answer(&mut rig.worker, set).await;
+    let done = wire(&recv_json(&mut rig.a).await);
+    assert!(done.contains(r#""ok":true"#), "{done}");
     release(&mut rig.a, &lease).await;
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    let reset = recv_json(&mut rig.worker).await;
+    // `c` holds the tab from here; its probe waits for the reset.
     let mut c = attach(rig.dir.path()).await;
     send_json(&mut c, SELECT).await;
-    answer(&mut rig.worker, PROBED).await;
-    lease_of(&mut c).await;
-    let id = held.get("id").and_then(Json::as_str).expect("id");
-    let done =
-        format!(r#"{{"id":"{id}","ok":true,"email":"alpha@example.test","result":true,"tab":12}}"#);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let id = reset.get("id").and_then(Json::as_str).expect("id");
+    let back = r#"{"javascript":true,"color_scheme":null,"width":0,"height":0}"#;
+    let done = format!(
+        r#"{{"id":"{id}","ok":true,"email":"alpha@example.test","result":{back},"tab":7}}"#
+    );
     send_json(&mut rig.worker, &done).await;
     assert_eq!(wire(&recv_json(&mut rig.a).await), r#"{"ok":true}"#);
+    let next = answer(&mut rig.worker, PROBED).await;
+    assert_eq!(next.get("op").and_then(Json::as_str), Some("page_tab"));
+    lease_of(&mut c).await;
     quiet(&mut rig.worker).await;
     rig.broker.close().await;
 }

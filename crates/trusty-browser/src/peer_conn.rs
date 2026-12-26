@@ -28,6 +28,8 @@ use crate::refusal::{
 };
 use crate::wire::write_frame;
 
+// #12983: frames nobody waits for.
+mod notes;
 // `Peer.command`: the route-checked command behind the lease indicator (port phase 3).
 mod command;
 
@@ -53,6 +55,16 @@ struct Waits {
     timeouts: u32,
 }
 
+impl Waits {
+    /// Drop a later reply to `ident` quietly; keeps the newest [`EXPIRED_KEEP`].
+    fn remember(&mut self, ident: &str) {
+        if self.expired.len() >= EXPIRED_KEEP {
+            self.expired.pop_front();
+        }
+        self.expired.push_back(ident.to_owned());
+    }
+}
+
 /// A connected, authenticated worker.
 pub struct Peer {
     /// Profile id.
@@ -70,6 +82,8 @@ pub struct Peer {
     writer: tokio::sync::Mutex<OwnedWriteHalf>,
     // #12660: pending, expired and the timeout run share one lock (`Waits`).
     waits: Mutex<Waits>,
+    /// #12983: notes not yet written, oldest first (`notes.rs`).
+    notes: Mutex<Vec<(i64, Json)>>,
     killed: Notify,
 }
 
@@ -121,6 +135,7 @@ impl Peer {
             route: route.clone(),
             writer: tokio::sync::Mutex::new(writer),
             waits: Mutex::new(Waits::default()),
+            notes: Mutex::new(Vec::new()),
             killed: Notify::new(),
         })
     }
@@ -190,10 +205,7 @@ impl Peer {
             if waits.pending.remove(ident).is_none() {
                 return false;
             }
-            if waits.expired.len() >= EXPIRED_KEEP {
-                waits.expired.pop_front();
-            }
-            waits.expired.push_back(ident.to_owned());
+            waits.remember(ident);
             waits.timeouts += 1;
             waits.timeouts >= WEDGED_AFTER
         };
@@ -247,10 +259,7 @@ impl Peer {
         for (k, v) in args {
             frame.insert(k, v);
         }
-        let sent = {
-            let mut w = self.writer.lock().await;
-            write_frame(&mut *w, &frame).await
-        };
+        let sent = self.write(&frame).await;
         let observed = match sent {
             Ok(()) => tokio::time::timeout(Duration::from_secs_f64(wait), rx).await,
             Err(_) => {
@@ -334,7 +343,13 @@ impl Peer {
 
     /// Write a frame that is not a command (the hello acknowledgement).
     pub async fn send(&self, frame: &Json) -> Result<(), crate::wire::WireError> {
+        self.write(frame).await
+    }
+
+    /// Write `frame`, after the notes that were left before it (#12983).
+    async fn write(&self, frame: &Json) -> Result<(), crate::wire::WireError> {
         let mut w = self.writer.lock().await;
+        self.write_notes(&mut w).await?;
         write_frame(&mut *w, frame).await
     }
 }

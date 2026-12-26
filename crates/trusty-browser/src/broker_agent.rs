@@ -165,7 +165,7 @@ pub async fn agent(core: Arc<Core>, stream: UnixStream) {
     for (peer, claim) in held {
         clear(&core, peer.as_deref(), &claim).await;
         if let Some(peer) = peer.filter(|_| described) {
-            crate::marks::clear(&core, &session.grant, &peer, claim.tab).await; // #12983
+            crate::marks::clear(&core, &session.grant, &peer, claim.tab); // #12983
         }
     }
     crate::emulation::reconcile(&core).await; // #11371: reset the session's emulated tabs.
