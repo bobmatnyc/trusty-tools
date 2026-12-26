@@ -87,6 +87,7 @@ targets:
       - iPhone/Tests
       - Tests/TrustyDesktopTests/ReplyMarkdownTests.swift
       - Tests/TrustyDesktopTests/ReplyMarkdownPictureTests.swift
+      - Tests/TrustyDesktopTests/ReplyLayoutTests.swift
       - Tests/TrustyDesktopTests/AttachmentImageTests.swift
       - Tests/TrustyDesktopTests/AttachmentImportsTests.swift
       - Tests/TrustyDesktopTests/AttachmentMarkTests.swift

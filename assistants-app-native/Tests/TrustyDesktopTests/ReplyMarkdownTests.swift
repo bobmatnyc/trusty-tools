@@ -33,6 +33,9 @@ enum ReplyMarkdownSample {
 
     #### Costs
 
+    1. Compare the prices.
+    2) Keep the receipts.
+
     | Item | Price | Note |
     |------|------:|------|
     | Soil | **12** | two bags, delivered |
@@ -93,7 +96,7 @@ final class ReplyMarkdownTests: XCTestCase {
             case .verbatim: "verbatim"
             }
         }
-        XCTAssertEqual(kinds, ["h2", "p2", "rule", "h3", "list5", "h4", "table3", "table2", "quote", "code", "p1"])
+        XCTAssertEqual(kinds, ["h2", "p2", "rule", "h3", "list5", "h4", "list2", "table3", "table2", "quote", "code", "p1"])
     }
 
     func testHeadingsLoseTheirMarksAndKeepTheirLevel() {

@@ -3,7 +3,7 @@ import SwiftUI
 /// A reply on the Mac, iPhone and iPad (#14390), the same while it arrives and when it is opened again.
 ///
 /// Why: both apps drew a reply as one `Text`, which has no hanging indent, separator or heading.
-/// What: one view for each block. SwiftUI draws a block again only when its text changed.
+/// What: one view for each block. SwiftUI draws a block again only when its text changed. Every text has `wholeText()`.
 /// Test: `ReplyMarkdownTests`; pictures from `ReplyMarkdownPictureTests`.
 struct ReplyTextView: View {
     let text: String
@@ -43,11 +43,11 @@ private struct ReplyBlockView: View {
                 .accessibilityAddTraits(.isHeader).accessibilityHeading(Self.voiceOverLevel(level))
                 .padding(.top, first ? 0 : level < 3 ? 10 : 4)
         case .paragraphs(let all): InlineText(paragraphs: all)
-        case .verbatim(let text): Text(verbatim: text)
+        case .verbatim(let text): Text(verbatim: text).wholeText()
         case .code(let text, note: let note):
             VStack(alignment: .leading, spacing: 6) {
-                if !note.isEmpty { Text(verbatim: note).font(.caption).foregroundStyle(Foundry.secondary) }
-                Text(verbatim: text)
+                if !note.isEmpty { Text(verbatim: note).font(.caption).foregroundStyle(Foundry.secondary).wholeText() }
+                Text(verbatim: text).wholeText()
             }
                 .font(ReplyFont.code(size: size)).lineSpacing(2)
                 .padding(10).frame(maxWidth: .infinity, alignment: .leading)
@@ -69,7 +69,7 @@ private struct ReplyBlockView: View {
             ForEach(items.indices, id: \.self) { i in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(verbatim: widest).hidden()
-                        .overlay(alignment: .trailing) { Text(verbatim: items[i].marker).foregroundStyle(Foundry.secondary) }
+                        .overlay(alignment: .trailing) { Text(verbatim: items[i].marker).foregroundStyle(Foundry.secondary).fixedSize() }
                         .monospacedDigit().fixedSize()
                     ReplyBlocks(blocks: items[i].blocks)
                 }
@@ -82,7 +82,7 @@ private struct ReplyBlockView: View {
         ViewThatFits(in: .horizontal) {
             grid(rows)
             ScrollView(.horizontal) { grid(rows) }
-        }.background(Foundry.raised, in: .rect(cornerRadius: 8))
+        }.wholeText().background(Foundry.raised, in: .rect(cornerRadius: 8))
     }
 
     private func grid(_ rows: [[String]]) -> some View {
@@ -122,12 +122,18 @@ private struct CellWidth: Layout {
     }
 }
 
+private extension View {
+    /// Takes the full height at its width. A stack that divides its height among nested stacks can offer a text less than
+    /// it needs, and the text then ends in "…".
+    func wholeText() -> some View { fixedSize(horizontal: false, vertical: true) }
+}
+
 /// Neighbouring paragraphs in one `Text`. A growing reply formats only the paragraph that changed.
 private struct InlineText: View {
     let paragraphs: [String]
     @State private var cache = Cache()
 
-    var body: some View { Text(cache.formatted(paragraphs)) }
+    var body: some View { Text(cache.formatted(paragraphs)).wholeText() }
 
     @MainActor private final class Cache {
         private var done: [(source: String, text: AttributedString)] = []
