@@ -68,8 +68,8 @@ final class PhoneVoiceInput: @unchecked Sendable {
     /// afresh; a loud sound that came in this very moment stays.
     func activate(_ request: SFSpeechAudioBufferRecognitionRequest, id: UUID = UUID(), last: Double? = nil) {
         state.withLockUnchecked {
-            if let last {
-                if $0.request != nil { $0.recent = $0.given.with(limit: last).with(limit: $0.recent.limit) } // Else it holds newer sound.
+            if let last, $0.request != nil { // Else `recent` holds newer sound, perhaps with the reply's tail: its mark stays.
+                $0.recent = $0.given.with(limit: last).with(limit: $0.recent.limit)
                 $0.reading.sounded = $0.reading.loud
             }
             for buffer in $0.recent.buffers { request.append(buffer) }

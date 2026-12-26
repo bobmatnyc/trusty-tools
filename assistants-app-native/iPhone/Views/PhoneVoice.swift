@@ -367,7 +367,7 @@ final class PhoneVoice {
         if finishingAt == nil, let replyEnded, !echoOver, replyEnded.duration(to: now) >= PhoneReplyEcho.settled,
            firstText == nil, reading.loud == nil {
             echoOver = true
-            startRecognitionReplacingTask(last: 0.3) // The start of an answer may be in there.
+            startRecognitionReplacingTask(last: 0.6) // All after the reply's tail: a soft word may be in there.
         }
         if let finishingAt {
             let waited = finishingAt.duration(to: now)

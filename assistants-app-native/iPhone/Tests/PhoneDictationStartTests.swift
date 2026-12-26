@@ -169,6 +169,7 @@ import XCTest
     /// The approval takes "yes" and "yes <id>"; the reply itself may have said it.
     func testAYesAfterAReplyThatSaysYesWaitsForSend() async throws {
         for (reply, words, waits) in [("Shall I send it? Say yes.", "Yes.", true), ("Say yes 7 to send it.", "yes 7", true),
+                                      ("Say yes pa-1a2b to send it.", "yes pa-1a2b", true),
                                       ("Shall I send it?", "Yes.", false), ("I sent it yesterday.", "yes", false),
                                       ("Say yes to send it.", "yes but change the subject", false),
                                       ("Say yes to send it.", "yesterday", false)] {
@@ -200,6 +201,30 @@ import XCTest
         input.receive(sound(6))
         XCTAssertEqual(second.heard, [3, 4, 5, 6])
         XCTAssertEqual(input.reading.sounded, input.reading.loud)
+    }
+
+    /// A very quiet word 0.4 to 1 s after the reply: all sound after its 0.32 s tail goes to the next request.
+    func testAQuietWordSoonAfterAReplyIsHeardAgain() async throws {
+        let voice = makeVoice()
+        try await start(voice, dialogue: true)
+        voice.setPlayback(active: true, text: "Which one?")
+        voice.setPlayback(active: false)
+        let before = requests.count
+        for _ in 1...10 { microphone.hear(level: 0.002) } // 0.1 s each.
+        try await wait("the request after the reply's tail") { requests.count > before }
+        XCTAssertEqual(requests.last?.heard.count, 6)
+        voice.stop()
+    }
+
+    /// A request that ended by itself leaves its sound, perhaps the reply's tail, to the next one: so the mark stays.
+    func testSoundBetweenTwoRequestsKeepsItsMark() {
+        let input = PhoneVoiceInput(), second = NotedRequest(), id = UUID()
+        input.activate(NotedRequest(), id: id)
+        input.receive(sound(level: 0.005))
+        input.reported(id, text: false, ended: true)
+        input.activate(second, last: 0.6)
+        XCTAssertEqual(second.heard.count, 1)
+        XCTAssertNotNil(input.reading.sounded)
     }
 
     /// The kept "yes" stays in the box: the next turn sends its own words only.
