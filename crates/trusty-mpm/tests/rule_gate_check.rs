@@ -668,6 +668,11 @@ struct Checking {
 impl Checking {
     /// Start the check with its temporary folders under `<fixture>/tmp`.
     fn start(fx: &Fixture, candidate: &str, stdout: Stdio) -> Self {
+        Self::start_ignoring(fx, candidate, stdout, None)
+    }
+
+    /// As [`Self::start`], with one signal ignored from the start.
+    fn start_ignoring(fx: &Fixture, candidate: &str, stdout: Stdio, ignored: Option<i32>) -> Self {
         use std::os::unix::process::CommandExt as _;
         std::fs::create_dir_all(fx.path("tmp")).expect("mkdir");
         let stderr = std::fs::File::create(fx.path("stderr")).expect("create");
@@ -679,12 +684,19 @@ impl Checking {
             .args(["--candidate", candidate])
             .stdout(stdout)
             .stderr(stderr);
-        // SAFETY: `signal` is async-signal-safe. The test may itself run with
-        // these signals ignored, and tm keeps that.
+        // SAFETY: `signal` is async-signal-safe. Each of the three signals is
+        // set: a test run started with `&` or `nohup` inherits ignored ones.
         unsafe {
-            cmd.pre_exec(|| {
+            cmd.pre_exec(move || {
                 for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
-                    libc::signal(signal, libc::SIG_DFL);
+                    let action = if ignored == Some(signal) {
+                        libc::SIG_IGN
+                    } else {
+                        libc::SIG_DFL
+                    };
+                    if libc::signal(signal, action) == libc::SIG_ERR {
+                        return Err(std::io::Error::last_os_error());
+                    }
                 }
                 Ok(())
             });
@@ -725,6 +737,7 @@ impl Drop for Checking {
         }
         let running = children(self.tm.id()).into_iter().map(|(pid, _)| pid);
         self.groups.extend(running);
+        // SIGKILL, for tm and the groups: no process can ignore it.
         let _ = self.tm.kill();
         let _ = self.tm.wait();
         for group in &self.groups {
@@ -773,7 +786,8 @@ fn a_stopped_check_leaves_nothing_behind() {
     }
 }
 
-/// A named pipe in place of a commit makes git wait forever.
+/// A named pipe in place of a commit makes git wait forever. An ignored SIGINT
+/// stays ignored: the first signal that counts is the SIGTERM after it.
 #[cfg(unix)]
 #[test]
 fn a_stopped_check_ends_its_git() {
@@ -784,7 +798,7 @@ fn a_stopped_check_ends_its_git() {
     let made = Command::new("mkfifo").arg(&object).status();
     assert!(made.expect("mkfifo runs").success());
 
-    let mut check = Checking::start(&fx, id, Stdio::null());
+    let mut check = Checking::start_ignoring(&fx, id, Stdio::null(), Some(libc::SIGINT));
     let tm = check.tm.id();
     let git = until("git hangs", || {
         children(tm)
@@ -793,6 +807,7 @@ fn a_stopped_check_ends_its_git() {
             .map(|(pid, _)| pid)
     });
     check.groups.push(git);
+    check.signal(libc::SIGINT);
     check.signal(libc::SIGTERM);
     check.is_stopped_by(&fx, libc::SIGTERM);
     until("git ends", || (!runs(&git.to_string())).then_some(()));
