@@ -5,6 +5,7 @@ import path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { installCommand, TOOLS } from '../src/lib/tools';
 import { FLAGSHIPS, MPM_DEFINITION_HREF, RELEASED_FLAGSHIPS, SITE_URL } from '../src/lib/site';
+import { describeDownload } from '../src/lib/analytics/downloads';
 import { AUDIENCES } from '../src/lib/install/audiences';
 import { DELIVERY_ORDER } from '../src/lib/articles/articles';
 import { parseArticleMeta, splitFrontMatter } from '../src/lib/articles/frontmatter';
@@ -597,6 +598,32 @@ describe('production build', () => {
 		// Vite 8's minifier writes string literals as template literals, hence the backtick.
 		expect(bundle).toMatch(/\{\s*mode:\s*["'`]production["'`]\s*,/);
 		expect(bundle).not.toMatch(/\{\s*mode:\s*["'`]development["'`]\s*,/);
+	});
+
+	/**
+	 * Why: a new download link that `describeDownload` does not accept goes
+	 * uncounted without an error.
+	 * What: every link in the built pages that names an archive, a `/downloads/`
+	 * path or a release asset must be eligible. The Architect plugin is the one
+	 * known today, which also proves the scan finds links in rendered markdown.
+	 */
+	it('counts every file download the site links', () => {
+		const looksLikeFile =
+			/\/downloads\/|\/releases\/(?:latest\/)?download\/|\.(?:zip|t?gz|xz|dmg|pkg|deb|rpm|exe|msi|whl)(?:[?#]|$)/i;
+		const pages = readdirSync(STATIC, { recursive: true, encoding: 'utf8' }).filter((name) =>
+			name.endsWith('.html')
+		);
+		const files = new Set<string>();
+		for (const name of pages) {
+			const html = readFileSync(path.join(STATIC, name), 'utf8');
+			for (const [, href] of html.matchAll(/<a\b[^>]*\bhref="([^"]+)"/g)) {
+				if (looksLikeFile.test(href)) files.add(href);
+			}
+		}
+		expect([...files]).toContain('/downloads/architect-communication-0.1.0.zip');
+		for (const href of files) {
+			expect(describeDownload(href, SITE_URL), `${href} is not counted`).not.toBeNull();
+		}
 	});
 
 	it('renders real documentation, with rewritten links and no blob/main', () => {
