@@ -240,6 +240,14 @@ recorded in the instance's `pending_actions.jsonl`; the write never runs,
 and a later `ta approve` of the id is refused. An action that was already
 approved cannot be declined.
 
+## Read an assistant's OKG
+
+`ta okg types|list|suggest|search|neighbours <instance> …` reads one
+assistant's knowledge tree (`<home>/okg`) and writes nothing. `--json` prints
+the versioned answer, `--limit` and `--cursor` page it, and each answer counts
+the files it left out. Top-level folders starting with `_` or `.` hold ingest
+state, are not part of the tree and are not counted. A refused request exits 2.
+
 ## Where it keeps data
 
 The rename did not move any data:

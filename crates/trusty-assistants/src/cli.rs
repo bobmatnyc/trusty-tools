@@ -76,6 +76,8 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " okg ingest <instance> --root <dir> --source-id <id> [--ext …] [--exclude …]\n                        Ingest a document root into an assistant's OKG, no model turn\n  ",
     env!("TA_BIN_NAME"),
+    " okg types|list|suggest|search|neighbours <instance> … [--json]\n                        Read an assistant's OKG; writes nothing (`okg --help`)\n  ",
+    env!("TA_BIN_NAME"),
     " plan add|list|pause|resume|delete|tick|run …\n                        Schedule an instruction for an assistant (`plan --help`)\n  ",
     env!("TA_BIN_NAME"),
     " tasks lists|list-new|add|show|edit|done|reopen|cancel|share …\n                        An assistant's native task lists (`tasks --help`)\n  ",
@@ -195,7 +197,8 @@ enum Command {
     Agenda,
     /// #12453 I6: `tui [--url <server>]`, the terminal chat.
     Tui,
-    /// #12453: `okg ingest <instance> …`, a model-free doc-store ingest.
+    /// #12453: `okg ingest <instance> …`, a model-free doc-store ingest;
+    /// #14392: and the read verbs.
     Okg,
     /// #12835: `plan add|list|pause|resume|delete …`.
     Plan,
