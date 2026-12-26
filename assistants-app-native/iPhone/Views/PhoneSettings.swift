@@ -102,7 +102,11 @@ private struct ProfilePage: View {
     var body: some View {
         Form {
             Section {
-                LoadedRows(waiting: "Loading profile…", read: { try await store.api.readProfile() }) { profile in
+                LoadedRows(waiting: "Loading profile…", read: {
+                    let profile = try await store.api.readProfile()
+                    store.userName = profile.name // The initials beside the gear follow.
+                    return profile
+                }) { profile in
                     ForEach(TAProfile.Field.allCases, id: \.self) { field in
                         let value = profile.fields[field] ?? ""
                         LabeledContent(field.title, value: value.isEmpty ? "Not set" : value)

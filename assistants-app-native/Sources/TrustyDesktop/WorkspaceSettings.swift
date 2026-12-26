@@ -246,7 +246,6 @@ struct AssistantSignIns: View {
     let assistant: String
     @State private var accounts: [TASignIns.Account]?
     @State private var problem: String?
-    @State private var revision = 0
 
     var body: some View {
         Group {
@@ -266,18 +265,20 @@ struct AssistantSignIns: View {
                 }
             } else if let problem {
                 Text(problem).foregroundStyle(.secondary)
-                Button("Retry sign-ins") { revision += 1 }
-            } else { ProgressView("Checking accounts…") }
+                Button("Retry sign-ins") { self.problem = nil }
+            } else {
+                // The read belongs to this row alone: on the group it would start again with each new row.
+                ProgressView("Checking accounts…").task { await read() }
+            }
         }
-        .task(id: revision) {
-            do {
-                problem = nil
-                let result = try await api.signIns(assistant)
-                try Task.checkCancellation()
-                accounts = result.accounts
-                problem = nil
-            } catch { if !Task.isCancelled { problem = error.localizedDescription } }
-        }
+    }
+
+    private func read() async {
+        do {
+            let result = try await api.signIns(assistant)
+            try Task.checkCancellation()
+            accounts = result.accounts
+        } catch { if !Task.isCancelled { problem = error.localizedDescription } }
     }
 }
 

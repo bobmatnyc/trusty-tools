@@ -12,6 +12,8 @@ import SwiftUI
     static let side = 256
     private(set) var image: UIImage?
     @ObservationIgnored private let file: URL
+    /// Written in full before it replaces `file`, so a full disk or an ended app leaves the old picture.
+    private var next: URL { file.appendingPathExtension("new") }
 
     init(file: URL = .applicationSupportDirectory.appending(path: "avatar.jpg")) { self.file = file }
 
@@ -25,22 +27,26 @@ import SwiftUI
         }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            // Out of the backup before it holds anything, and kept so by writing into the same file.
-            if !FileManager.default.fileExists(atPath: file.path) {
-                try Data().write(to: file, options: .completeFileProtection)
-            }
-            var target = file, values = URLResourceValues()
+            // Out of the backup before it holds anything; the move keeps that and the protection.
+            try Data().write(to: next, options: .completeFileProtection)
+            var target = next, values = URLResourceValues()
             values.isExcludedFromBackup = true
             try target.setResourceValues(values)
-            try small.write(to: file, options: .completeFileProtection)
-        } catch { throw ChatError("The picture could not be saved on this device.") }
+            try small.write(to: next, options: .completeFileProtection)
+            guard rename(next.path, file.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        } catch {
+            try? FileManager.default.removeItem(at: next)
+            throw ChatError("The picture could not be saved on this device.")
+        }
         image = made
     }
 
     func remove() throws {
-        do { try FileManager.default.removeItem(at: file) }
-        catch CocoaError.fileNoSuchFile {}
-        catch { throw ChatError("The picture could not be removed. Try again.") }
+        for url in [next, file] {
+            do { try FileManager.default.removeItem(at: url) }
+            catch CocoaError.fileNoSuchFile {}
+            catch { throw ChatError("The picture could not be removed. Try again.") }
+        }
         image = nil
     }
 

@@ -122,6 +122,24 @@ final class SettingsMac: URLProtocol, @unchecked Sendable {
     }
 
     /// A row that comes up again after its answer must not start the next read.
+    func testSignInsAreReadOnce() async throws {
+        for refuses in [false, true] {
+            SettingsMac.reset(refuses: refuses)
+            try await mount(PhoneSettings(store: SettingsMac.store(), assistant: "sample", picture: picture(), systemSize: .large,
+                                          offset: .constant(0), path: [.signIns("sample")], lock: {}, close: {}))
+            try await Task.sleep(for: .seconds(1))
+            XCTAssertEqual(SettingsMac.requests.filter { $0.hasSuffix("/sign-ins") }.count, 1, refuses ? "refused" : "answered")
+        }
+    }
+
+    func testTheProfilePageUpdatesTheInitials() async throws {
+        let store = SettingsMac.store()
+        store.userName = "Old Name"
+        try await mount(PhoneSettings(store: store, assistant: "sample", picture: picture(), systemSize: .large,
+                                      offset: .constant(0), path: [.profile], lock: {}, close: {}))
+        try await wait("the name of the profile") { store.userAvatar.initials == "RS" }
+    }
+
     func testARefusedReadIsNotRepeated() async throws {
         SettingsMac.reset(refuses: true)
         try await mount(PhoneSettings(store: SettingsMac.store(), assistant: "sample", picture: picture(), systemSize: .large,
@@ -239,11 +257,26 @@ final class SettingsMac: URLProtocol, @unchecked Sendable {
         XCTAssertNotNil(picture.image)
     }
 
+    func testAPictureThatCannotBeSavedLeavesTheOldOne() throws {
+        let picture = picture()
+        try picture.use(try original())
+        let file = folder.appending(path: "avatar.jpg")
+        let before = try Data(contentsOf: file)
+        // No new file fits here, as on a full disk; the old file itself could still be overwritten.
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        XCTAssertThrowsError(try picture.use(try original(.systemRed)))
+        XCTAssertEqual(try Data(contentsOf: file), before)
+        XCTAssertNotNil(picture.image)
+    }
+
     func testRemoveAndForgetMacDeleteThePicture() throws {
         let file = folder.appending(path: "avatar.jpg")
         let picture = picture()
         try picture.use(try original())
+        try Data([1]).write(to: folder.appending(path: "avatar.jpg.new")) // left by an app that ended
         try picture.remove()
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [])
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
         XCTAssertNil(picture.image)
         XCTAssertNoThrow(try picture.remove(), "there is none")
