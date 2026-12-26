@@ -9,10 +9,17 @@ Fixed
   the file missing until the retry (Refs #5264).
 - A save seen by the watcher no longer removes the file's entries before the
   new ones are embedded, so a search finds the old ones until then, and a failed
-  embedding keeps them. A save that could not be written to the index is retried
-  by a rescan, except when the chunk cap refused it. A file that can never be
-  embedded is retried without end, at most every 5 minutes, and each retry walks
-  the whole tree. An entry that the symbol graph still names but a save has
+  embedding keeps them. An entry that the symbol graph still names but a save has
   replaced no longer takes the place of a search result. The symbol graph
   follows a save 2 to 3 seconds after the last write, or within about 60 seconds
   while writes go on (Refs #5264).
+- A save that could not be written to the index is now retried by a rescan,
+  except when the chunk cap refused it. Known limits (Refs #5264):
+  - If only the write of the new entries to the on-disk store fails, the failure
+    is logged and no rescan follows. The running daemon still finds the file.
+  - A file that can never be embedded is retried without end: after 5 seconds,
+    then at growing intervals of up to 5 minutes. Each retry walks the whole
+    tree.
+  - A rescan writes changed files in batches of up to 256. A batch that fails
+    ends that rescan: its other files, the later batches and the removal of
+    deleted files wait for a retry that gets past it.
