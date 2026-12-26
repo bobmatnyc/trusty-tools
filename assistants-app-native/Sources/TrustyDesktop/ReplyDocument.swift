@@ -13,7 +13,7 @@ struct ReplyDocument {
     private(set) var linesRead = 0
 
     mutating func update(_ text: String, streaming: Bool) -> [ReplyBlock] {
-        if !text.hasPrefix(settledText) { (settledText, settled) = ("", []) }
+        if !text.utf8.starts(with: settledText.utf8) { (settledText, settled) = ("", []) }
         let start = text.utf8.index(text.startIndex, offsetBy: settledText.utf8.count)
         var lines = ReplyMarkdown.lines(of: text[start...])
         linesRead += lines.count
@@ -21,11 +21,11 @@ struct ReplyDocument {
         if streaming, let last = lines.last, ReplyInline.onlyMarks(last) { lines.removeLast() }
         var found = ReplyMarkdown.parse(lines)
         if let open = found.lastIndex(where: { $0.line < complete }), open > 0 {
-            settled += found[..<open].map(\.block)
+            settled += found[..<open].map { $0.block }
             settledText = String(text[..<lines[found[open].line].startIndex])
             found.removeFirst(open)
         }
-        var tail = found.map(\.block)
+        var tail = found.map { $0.block }
         if streaming, let last = tail.popLast() { tail.append(ReplyInline.closed(last)) }
         return ReplyMarkdown.merged(settled + tail)
     }

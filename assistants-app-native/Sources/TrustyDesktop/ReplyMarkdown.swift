@@ -83,7 +83,7 @@ enum ReplyMarkdown {
     }
 
     static func blocks(_ lines: [Substring], depth: Int = 0) -> [ReplyBlock] {
-        merged(parse(lines, depth: depth).map(\.block))
+        merged(parse(lines, depth: depth).map { $0.block })
     }
 
     static func merged(_ blocks: [ReplyBlock]) -> [ReplyBlock] {

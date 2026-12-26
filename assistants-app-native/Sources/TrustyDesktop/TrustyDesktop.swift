@@ -390,7 +390,7 @@ private struct Transcript: View {
                     .id(message.id)
                 }
                 if LiveActivityRow.atEnd(messages, store: store, key: key) { LiveActivityRow(store: store, key: key) }
-            }.modifier(DesktopChatColumn()).padding(.vertical, 32)
+            }.environment(\.replyTextSize, pointSize).modifier(DesktopChatColumn()).padding(.vertical, 32)
         }
         .onChange(of: messages.last?.text) { _, _ in
             guard autoRead, store.selection == key, let reply = messages.last,
@@ -414,28 +414,11 @@ private struct Transcript: View {
 private struct DesktopReplyText: View {
     let text: String
     let streaming: Bool
-    @State private var formatted: AttributedString?
-
-    var body: some View {
-        Group {
-            if let formatted, !streaming { Text(formatted) }
-            else { Text(verbatim: text) }
-        }
-        .task(id: streaming ? nil : text) {
-            formatted = nil
-            guard !streaming else { return }
-            let source = text
-            let rendered = await Task.detached { DesktopReply.formatted(source) }.value
-            if !Task.isCancelled { formatted = rendered }
-        }
-    }
+    var body: some View { ReplyTextView(text: text, streaming: streaming) }
 }
 
 enum DesktopReply {
-    static func formatted(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
-    }
+    static func formatted(_ text: String) -> AttributedString { ReplyInline.formatted(text) }
 }
 
 private struct ConversationTextCommands: Commands {

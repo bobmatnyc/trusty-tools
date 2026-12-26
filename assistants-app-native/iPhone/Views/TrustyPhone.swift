@@ -394,7 +394,7 @@ struct PhoneChat: View {
 /// Why: a fixed 22 pt left the phone transcript cramped (#13125); this is the native match of the web
 /// chat's `clamp(24px, 7vw, 32px)` from #13126.
 /// What: 7 % of the window width, held between 24 and 32 pt: 24 on a 320 pt phone, 27.3 at 390, 32 from
-/// about 457 up. Lists and code sit in the same `Text`, so they move with it. iPad keeps its own inset.
+/// about 457 up. Lists and code are in the same column, so they move with it. iPad keeps its own inset.
 /// Test: `TranscriptGutterTests`.
 enum TranscriptGutter {
     static let minimum: CGFloat = 24
@@ -410,7 +410,6 @@ struct PhoneMessage: View {
     var threadKey: ThreadKey? = nil
     let message: Message
     let streaming: Bool
-    @State private var rendered: AttributedString?
     let canBranch: Bool
     let branch: () -> Void
     var body: some View {
@@ -429,17 +428,8 @@ struct PhoneMessage: View {
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 if message.replyTurnID != nil, !streaming { ReplyWork(message: message) }
-                Group {
-                    if !streaming, let rendered { Text(rendered) }
-                    else { Text(verbatim: message.text) }
-                }
+                ReplyTextView(text: message.text, streaming: streaming)
                 .font(.body).lineSpacing(4).textSelection(.enabled)
-                .task(id: streaming ? nil : message.text) {
-                    guard !streaming else { rendered = nil; return }
-                    let source = message.text
-                    let formatted = await Self.format(source)
-                    if !Task.isCancelled { rendered = formatted }
-                }
                 if let store, let key = threadKey, let turn = message.replyTurnID, !streaming {
                     HStack(spacing: 0) {
                         Button("Copy reply", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
@@ -461,9 +451,6 @@ struct PhoneMessage: View {
                 }
             }
         }
-    }
-    private nonisolated static func format(_ text: String) async -> AttributedString? {
-        try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
     }
 }
 
