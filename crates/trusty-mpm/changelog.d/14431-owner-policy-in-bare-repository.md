@@ -1,0 +1,2 @@
+Fixed
+- A launch in a bare repository applies the owner policy again, also outside the managed repos root, and its harness state goes to the repository directory. Worktrees of a bare clone outside that root get the policy too. When git cannot read a repository and its path names no owner, the launch is refused with the git error, and `tm doctor` reports it; before, the policy was skipped without a message ([#14431](https://github.com/bobmatnyc/trusty-tools/issues/14431))

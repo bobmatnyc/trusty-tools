@@ -58,6 +58,17 @@ pub(super) fn check_owner_config_at(
     config_dir: Option<&Path>,
 ) -> DoctorCheck {
     let resolution = resolve(inputs);
+    // #14431: the launch refuses here, so the row must not read "no owner".
+    if let Outcome::Unresolved { reason } = &resolution.outcome {
+        return DoctorCheck::new(
+            CHECK_NAME,
+            CheckStatus::Fail,
+            format!(
+                "cannot tell which owner {} belongs to, because {reason}; a launch there is refused",
+                inputs.cwd.display()
+            ),
+        );
+    }
     let (Some(owner), Some(file)) = (&resolution.owner, &resolution.file) else {
         return ok(format!(
             "none: {} belongs to no owner",
@@ -66,7 +77,7 @@ pub(super) fn check_owner_config_at(
     };
     let file = file.display();
     match &resolution.outcome {
-        Outcome::NoOwner => ok(format!(
+        Outcome::NoOwner | Outcome::Unresolved { .. } => ok(format!(
             "none: {} belongs to no owner",
             inputs.cwd.display()
         )),

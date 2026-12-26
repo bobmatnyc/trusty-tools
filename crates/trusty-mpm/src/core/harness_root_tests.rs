@@ -582,3 +582,57 @@ fn memoized_harness_dir_matches_harness_dir_in_a_repo_13115() {
         "one probe set per distinct dir"
     );
 }
+
+/// #14431: git answers in a bare repository only a call that names it, and the
+/// refusal read as "outside git", so harness state went to the queried folder.
+#[test]
+fn harness_root_for_a_bare_repository_is_its_directory_14431() {
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let bare = tmp.path().join("foo.git");
+    let base = tmp.path().join("proj").join(".base");
+    for dir in [&bare, &base] {
+        std::fs::create_dir_all(dir).unwrap();
+        git(dir, &["init", "-q", "--bare"]);
+    }
+    for (dir, want) in [
+        (bare.clone(), bare.clone()),
+        (bare.join("refs"), bare.clone()),
+        (base.clone(), tmp.path().join("proj")),
+    ] {
+        let found = harness_root_for(&dir).expect("a bare repository resolves");
+        assert_eq!(canon(&found), canon(&want), "{}", dir.display());
+    }
+}
+
+/// #14431: a checkout can carry a folder shaped like a bare repository, so tm
+/// never names one there; it reports the failure instead of a root.
+#[test]
+fn a_bare_repository_inside_a_checkout_has_no_root_14431() {
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let repo = tmp.path().join("proj");
+    init_repo(&repo);
+    git(&repo, &["init", "-q", "--bare", "vendor.git"]);
+    let embedded = repo.join("vendor.git");
+    let why = try_harness_root_for(&embedded).expect_err("git is not told to read it");
+    assert!(why.contains("bare repository"), "{why}");
+    assert_eq!(harness_root_for(&embedded), None);
+}
+
+/// #14431: a git failure in a repository is an error; a folder with no
+/// repository, or with an empty `.git` directory, is `None` as before.
+#[test]
+fn a_failed_git_read_is_not_no_repository_14431() {
+    let tmp = crate::test_support::hermetic_temp_dir();
+    let repo = tmp.path().join("proj");
+    init_repo(&repo);
+    probe_seam::reset(true);
+    let failed = try_harness_root_for(&repo);
+    probe_seam::reset(false);
+    assert!(failed.is_err(), "{failed:?}");
+
+    let plain = tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    assert_eq!(try_harness_root_for(&plain), Ok(None));
+    std::fs::create_dir(plain.join(".git")).unwrap();
+    assert_eq!(try_harness_root_for(&plain), Ok(None));
+}

@@ -29,7 +29,7 @@
 //! launches with NO `--settings` and a notice that says the policy was not
 //! applied. Every arm prints its notice; none refuses the launch — except an
 //! unresolved repos root: a broken `install.toml` refuses it ([`ProvisionError`],
-//! #11821 df-D1w).
+//! #11821 df-D1w), and an owner git could not tell refuses it (#14431).
 //! #12127: the same file carries the four launch keys `prepare_session`
 //! recorded for the cwd (`outputStyle`, `model`, `autoMemoryEnabled`,
 //! `skillOverrides`), so a launch with recorded keys always gets a file; a
@@ -275,13 +275,16 @@ pub fn settings_path_at(state_root: &Path, body: &str) -> PathBuf {
 /// #12127: [`ProvisionError::LaunchKeys`] for an unreadable or malformed
 /// record, [`ProvisionError::Write`] when a body carrying launch keys cannot
 /// be written; both refuse the launch rather than run without the keys.
+/// #14431: [`ProvisionError::OwnerUnresolved`] when the owner is not known.
 ///
 /// Test: every test in `carrier_tests.rs`;
 /// `the_carrier_payload_carries_the_launch_keys_12127`,
 /// `an_unresolvable_project_identity_refuses_the_carrier_when_a_project_record_exists_12077`,
 /// `an_unresolvable_project_identity_warns_and_launches_with_no_project_record_12077`,
 /// `a_malformed_record_refuses_the_carrier_12127`,
-/// `an_unwritable_launch_key_body_refuses_the_carrier_12127`.
+/// `an_unwritable_launch_key_body_refuses_the_carrier_12127`,
+/// `a_launch_in_a_bare_repository_applies_the_owner_policy_14431`,
+/// `a_launch_whose_owner_git_cannot_tell_is_refused_14431`.
 pub fn provision_settings_at(inputs: &CarrierInputs<'_>) -> Result<LaunchSettings, ProvisionError> {
     // #12127: before the owner lookup, so a bad record refuses with nothing recorded.
     let mut launch = crate::core::session_launch::read_launch_keys(inputs.cwd)?.unwrap_or_default();
@@ -301,6 +304,13 @@ pub fn provision_settings_at(inputs: &CarrierInputs<'_>) -> Result<LaunchSetting
         repos_root: inputs.repos_root,
         state_root: inputs.state_root,
     });
+    // #14431: an unknown owner is not "no owner"; refuse before any write.
+    if let Outcome::Unresolved { reason } = &resolution.outcome {
+        return Err(ProvisionError::OwnerUnresolved {
+            cwd: inputs.cwd.to_path_buf(),
+            reason: reason.clone(),
+        });
+    }
     let mut notices: Vec<String> = resolution_notice(&resolution).into_iter().collect();
     notices.extend(project.warning);
     // #12077 part 4c: built at carrier time on every launch, never recorded.
@@ -430,7 +440,11 @@ fn resolution_notice(resolution: &OwnerResolution) -> Option<String> {
              ({err}); the owner layer is off for this launch, but a later bad file would \
              fall back to that stale record"
         )),
-        Outcome::NoOwner | Outcome::NoFile { .. } | Outcome::Loaded(_) => None,
+        // `Unresolved` refuses the launch before a notice is asked for.
+        Outcome::NoOwner
+        | Outcome::Unresolved { .. }
+        | Outcome::NoFile { .. }
+        | Outcome::Loaded(_) => None,
     }
 }
 
@@ -478,6 +492,18 @@ pub enum ProvisionError {
          install.toml is broken ({0}); fix ~/.trusty-tools/install.toml or set TRUSTY_MPM_REPOS_ROOT" // path-literal: allow
     )]
     ReposRoot(#[from] trusty_common::install_paths::InstallPathsError),
+    /// #14431: git could not read the repository, so its owner is not known.
+    #[error(
+        "owner launch policy refused: tm cannot tell which owner {cwd} belongs to, because \
+         {reason}. Refusing the launch rather than run it without the owner's policy; repair \
+         the repository or start in its checkout"
+    )]
+    OwnerUnresolved {
+        /// The session's working directory.
+        cwd: PathBuf,
+        /// Why git gave no answer.
+        reason: String,
+    },
     /// #12127: the launch-settings record could not be read.
     #[error(transparent)]
     LaunchKeys(#[from] crate::core::session_launch::LaunchKeysError),

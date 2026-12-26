@@ -799,3 +799,58 @@ fn no_state_root_refuses_the_launch_12077() {
         .expect_err("no state root refuses");
     assert!(matches!(err, ProvisionError::StateRoot), "{err}");
 }
+
+/// `fx`'s launch from `cwd`, a folder outside the repos root.
+fn provision_outside(fx: &Fx, cwd: &Path) -> Result<LaunchSettings, ProvisionError> {
+    provision_settings_at(&CarrierInputs {
+        cwd,
+        repos_root: &fx.repos,
+        state_root: &fx.state,
+        claude_json_dir: Some(&fx.claude),
+        profile: SessionProfile::Pm,
+        hooks: None,
+    })
+}
+
+/// #14431: a launch in a bare repository outside the repos root ran without
+/// the owner layer and without a message.
+#[test]
+fn a_launch_in_a_bare_repository_applies_the_owner_policy_14431() {
+    let fx = Fx::new(USER);
+    fx.owner("[mcp]\ndeny = [\"heygen\"]\n");
+    let bare = fx.claude.with_file_name("tool.git");
+    let url = "https://github.com/acme/tool.git";
+    for args in [
+        &["init", "-q", "--bare"][..],
+        &["remote", "add", "origin", url],
+    ] {
+        let status = std::process::Command::new("git")
+            .arg(format!("--git-dir={}", bare.display()))
+            .args(args)
+            .status()
+            .expect("run git");
+        assert!(status.success(), "git {args:?} failed");
+    }
+    let settings = provision_outside(&fx, &bare).expect("the launch provisions");
+    assert_eq!(
+        body_of(&settings)["deniedMcpServers"],
+        json!([{"serverName": "heygen"}])
+    );
+}
+
+/// #14431, Fail-Open Check: when git cannot read the repository, the owner is
+/// unknown, so the launch is refused instead of running without the policy.
+#[test]
+fn a_launch_whose_owner_git_cannot_tell_is_refused_14431() {
+    let fx = Fx::new(USER);
+    let broken = fx.claude.with_file_name("broken");
+    std::fs::create_dir_all(&broken).unwrap();
+    std::fs::write(broken.join(".git"), "gitdir: /nonexistent/14431\n").unwrap();
+    let err = provision_outside(&fx, &broken).expect_err("an unknown owner must refuse");
+    assert!(
+        matches!(err, ProvisionError::OwnerUnresolved { .. }),
+        "{err}"
+    );
+    assert!(err.to_string().contains("Refusing the launch"), "{err}");
+    assert!(!fx.settings_dir().exists(), "nothing written");
+}
