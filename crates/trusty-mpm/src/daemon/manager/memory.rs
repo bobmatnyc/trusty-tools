@@ -326,7 +326,7 @@ mod live {
     use trusty_memory::engine::palace::{Palace, PalaceId, RoomType};
     use trusty_memory::engine::registry::PalaceRegistry;
     use trusty_memory::engine::retrieval::{
-        PalaceHandle, RecallResult, RememberOptions, recall_with_default_embedder,
+        CheckedRecall, PalaceHandle, RecallRequest, RememberOptions, recall_with_report,
     };
     use trusty_memory::engine::store::{OpenIntent, PalaceStore};
 
@@ -347,7 +347,7 @@ mod live {
     ///
     /// Why: a small fixed top-k keeps phase-1a recall bounded and deterministic;
     /// later phases can make it configurable if a digest needs a wider window.
-    /// What: the `top_k` passed to `recall_with_default_embedder`.
+    /// What: the `top_k` of the engine recall.
     /// Test: `portfolio_memory_remember_then_recall_round_trips`.
     const PORTFOLIO_RECALL_TOP_K: usize = 8;
 
@@ -426,7 +426,7 @@ mod live {
         /// recreated over. Both branches are scoped entirely to `self.palace_id`.
         /// Test: `portfolio_palace_provisions_and_is_idempotent`,
         /// `portfolio_ensure_palace_never_rewrites_metadata_of_a_present_but_unopenable_palace`.
-        fn ensure_palace(&self) -> PortfolioMemoryResult<Arc<PalaceHandle>> {
+        pub(super) fn ensure_palace(&self) -> PortfolioMemoryResult<Arc<PalaceHandle>> {
             if let Some(handle) = self.registry.get(&self.palace_id) {
                 return Ok(handle);
             }
@@ -511,12 +511,18 @@ mod live {
         /// Why: feeds later-phase framing ("what changed since the last digest")
         /// from the manager's own durable observations. Scoped to the portfolio
         /// palace only, so recall can never surface another namespace's facts.
-        /// What: ensures the palace, then runs `recall_with_default_embedder`
-        /// against the bound handle with [`PORTFOLIO_RECALL_TOP_K`].
-        /// Test: `portfolio_memory_remember_then_recall_round_trips`.
-        pub async fn recall(&self, query: &str) -> PortfolioMemoryResult<Vec<RecallResult>> {
+        /// What: ensures the palace, then runs the engine's `recall_with_report`
+        /// against the bound handle with [`PORTFOLIO_RECALL_TOP_K`]. #14232: the
+        /// answer also says what the search for numbers and names checked;
+        /// `text_search` is `None` with exact lookup off.
+        /// Test: `portfolio_memory_remember_then_recall_round_trips`,
+        /// `portfolio_recall_reports_the_exact_lookup`.
+        pub async fn recall(&self, query: &str) -> PortfolioMemoryResult<CheckedRecall> {
             let handle = self.ensure_palace()?;
-            recall_with_default_embedder(&handle, query, PORTFOLIO_RECALL_TOP_K)
+            // #14232: exact lookup follows the palace, which read this
+            // process's setting when it was opened.
+            let request = RecallRequest::new(query, PORTFOLIO_RECALL_TOP_K);
+            recall_with_report(&handle, &request)
                 .await
                 .map_err(|source| PortfolioMemoryError::Operation {
                     op: "recall",

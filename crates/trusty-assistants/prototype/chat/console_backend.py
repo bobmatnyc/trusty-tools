@@ -270,7 +270,8 @@ class ConsoleBackend:
     def ask(self, question: str, instance: str = INSTANCE, key: Optional[str] = None,
             thread_key: Optional[str] = None, thread: Optional[str] = None,
             kind: Optional[str] = None, on_activity: Optional[Callable[[Any], None]] = None,
-            reply_feedback: Optional[list[tuple[str, bool]]] = None) -> str:
+            reply_feedback: Optional[list[tuple[str, bool]]] = None,
+            attachments: Optional[list[str]] = None) -> str:
         """One question to ``instance``; the final answer text, or ``BackendError``.
 
         With ``key``, ``cancel(key)`` from another thread stops it: ``Cancelled`` (#12453 I7).
@@ -284,7 +285,9 @@ class ConsoleBackend:
         #14098: with ``on_activity`` the ask sends ``X-TA-Progress: 1`` and each step ``activity`` object of
         the console's ``application/x-ndjson`` answer goes to ``on_activity`` as it arrives; the final line's
         ``status`` and ``body`` are then read as the plain answer is. Without it the request is unchanged.
-        Test: ``test_thread_key.py``, ``test_write_tools.AskOwnerTests``, ``test_draft_dialog.AskDraftsTests``,
+        #14330: ``attachments``, upload names of ``thread`` (``ask_attachments.staged``), go in the body as
+        ``attachments``; none leaves the body unchanged. A console without them answers 400, a failure.
+        Test: ``test_ask_attachments.LiveTurnTests``, ``test_thread_key.py``, ``test_write_tools.AskOwnerTests``, ``test_draft_dialog.AskDraftsTests``,
         ``test_live_steps.BackendStepTests``.
         """
         path = f"/api/console/assistants/{check_instance(instance)}/ask"
@@ -299,6 +302,8 @@ class ConsoleBackend:
             if kind != ASK_KIND_DIGEST:
                 raise BackendError(f"bad ask kind {kind!r}: only {ASK_KIND_DIGEST!r}")
             payload["kind"] = kind
+        if attachments:
+            payload["attachments"] = attachments
         body = self._call("POST", path, payload, ASK_TIMEOUT, key, on_activity)
         answer = body.get("answer")
         files = body.get("files", [])

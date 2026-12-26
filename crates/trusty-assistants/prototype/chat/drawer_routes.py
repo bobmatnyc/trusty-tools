@@ -197,8 +197,8 @@ def plans_state(backend: Optional[ConsoleBackend], aid: str) -> dict[str, Any]:
 def plan_body(body: Any) -> dict[str, Any]:
     """The create body the page's confirm card may send, or ``ValueError`` (#13112).
 
-    Why: the card creates a plan only from the owner's click, with the browser's
-    zone; the proxy passes nothing else to the console.
+    Why: the card creates a plan only from the owner's click, with the zone
+    it shows (#14325); the proxy passes nothing else to the console.
     What: a JSON object with only ``PLAN_BODY_KEYS``: a non-blank ``instruction``,
     a ``rule`` object (the console and ``ta`` validate its fields), a non-blank
     ``tz``, an optional string ``title`` and an optional ``origin_thread``, the
@@ -215,7 +215,7 @@ def plan_body(body: Any) -> dict[str, Any]:
     if not isinstance(body.get("rule"), dict):
         raise ValueError("rule must be an object")
     if not isinstance(body.get("tz"), str) or not body["tz"].strip():
-        raise ValueError("tz must name the browser's time zone")
+        raise ValueError("tz must name a time zone")
     if "title" in body and not isinstance(body["title"], str):
         raise ValueError("title must be text")
     if "origin_thread" in body and not (isinstance(body["origin_thread"], str) and ORIGIN_THREAD_RE.match(body["origin_thread"])):

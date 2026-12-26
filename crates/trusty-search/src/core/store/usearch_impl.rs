@@ -298,6 +298,12 @@ impl VectorStore for UsearchStore {
         self.save(path).await
     }
 
+    // #14269: a refused save must not vouch for the vectors.
+    async fn save_to_checked(&self, path: &Path) -> Result<bool> {
+        self.save_with_publisher(path, super::snapshot_publish::publish_snapshot)
+            .await
+    }
+
     /// Rewrite the in-memory `id_to_key` / `key_to_id` maps under one write-lock
     /// pair, applying `remap` to every stored id. Returns the count rewritten.
     ///

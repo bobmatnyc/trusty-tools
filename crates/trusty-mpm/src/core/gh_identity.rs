@@ -692,6 +692,8 @@ mod tests {
 
     /// Serialise env mutation so the token-env tests cannot race each other
     /// or the workspace-root tests across the shared test process.
+    /// A test that writes a credential variable is also `#[serial]`: that group,
+    /// not this lock, keeps it out of a live `CredentialSandbox`.
     fn env_lock() -> std::sync::MutexGuard<'static, ()> {
         crate::core::trusty_tools_config::env_test_lock()
     }
@@ -826,6 +828,7 @@ mod tests {
     /// token spellings), not the one it just set.
     /// Test: itself.
     #[test]
+    #[serial_test::serial]
     fn token_env_binding_removes_the_config_dir() {
         // SAFETY: single-threaded test setup for a name no other test reads.
         unsafe { std::env::set_var("TM_TEST_6668_TOKEN", "t") };
@@ -892,6 +895,7 @@ mod tests {
     /// (the secret is never in config) → `GH_TOKEN`.
     /// Test: itself.
     #[test]
+    #[serial_test::serial]
     fn resolve_token_env_present() {
         let _g = env_lock();
         let name = "TM_TEST_GH_TOKEN_PRESENT_LIB";
@@ -931,6 +935,7 @@ mod tests {
     /// present (precedence ordering).
     /// Test: itself.
     #[test]
+    #[serial_test::serial]
     fn precedence_config_dir_beats_token_env() {
         let _g = env_lock();
         let name = "TM_TEST_GH_TOKEN_PRECEDENCE_LIB";
@@ -953,6 +958,7 @@ mod tests {
     /// (so the account caveat never triggers when a usable token exists).
     /// Test: itself.
     #[test]
+    #[serial_test::serial]
     fn precedence_token_env_beats_account() {
         let _g = env_lock();
         let name = "TM_TEST_GH_TOKEN_BEATS_ACCOUNT_LIB";
@@ -1243,6 +1249,7 @@ mod tests {
     /// Why: `GH_TOKEN`'s VALUE must never appear in a diagnostic string.
     /// Test: itself.
     #[test]
+    #[serial_test::serial]
     fn describe_redacts_token() {
         let _g = env_lock();
         let name = "TM_TEST_GH_TOKEN_DESCRIBE";

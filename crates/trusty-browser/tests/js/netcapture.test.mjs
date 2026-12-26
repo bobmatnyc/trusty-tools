@@ -9,8 +9,8 @@ import test from "node:test";
 import vm from "node:vm";
 
 const dir = new URL("../../extension/", import.meta.url);
-const [readJs, emulationJs, framesJs, timingJs, netcapJs, pagesJs] = await Promise.all(
-  ["pages_read.js", "emulation.js", "pages_frames.js", "timing.js", "netcapture.js", "pages.js"]
+const [readJs, emulationJs, framesJs, timingJs, masksJs, netcapJs, pagesJs] = await Promise.all(
+  ["pages_read.js", "emulation.js", "pages_frames.js", "timing.js", "header_masks.js", "netcapture.js", "pages.js"]
     .map(f => readFile(new URL(f, dir), "utf8")));
 const email = "qa@example.org";
 const CANARY = "CANARY-13580-js";
@@ -85,7 +85,7 @@ function worker({busy = false, failEnable = false, events = traffic, bodies = {}
     }},
   };
   const ctx = vm.createContext({chrome, URL, TextEncoder, TextDecoder, Date, crypto, setTimeout:timeout, clearTimeout});
-  for (const source of [readJs, emulationJs, framesJs, timingJs, netcapJs, pagesJs]) vm.runInContext(source, ctx);
+  for (const source of [readJs, emulationJs, framesJs, timingJs, masksJs, netcapJs, pagesJs]) vm.runInContext(source, ctx);
   const cmds = ctx.TrustyPages.commands({identity:async () => email, grant:async () => ({scope:"profile"}),
     ended:async () => {}, remember:async () => {}, originOf:async () => null});
   const send = async frame => {

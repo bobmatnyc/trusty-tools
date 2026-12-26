@@ -37,6 +37,9 @@ use trusty_mpm::core::memory_verbs::{
 /// index — `--json` is where the full text lives.
 const SNIPPET_CHARS: usize = 160;
 
+/// Printed for a `text_search` report without a readable `note` (#14232).
+const NOTE_MISSING: &str = "The daemon did not say what its search for exact matches checked.";
+
 /// Run one no-MCP memory verb.
 ///
 /// Why: keeps `commands::memory`'s dispatcher one arm per action.
@@ -191,7 +194,9 @@ pub(crate) async fn run_forget_fact_key(
 /// daemon's own `status`, its reason when it skipped, and the drawer id when it
 /// stored. A palace index (the #6318 answer to a recall with no palace) prints
 /// the hint the daemon supplied. A `refusal` adds a WARNING line (#9142).
-/// Test: cosmetic; exercised through `tests/memory_verbs_socket.rs`.
+/// A recall ends with [`exact_note`], when there is one (#14232).
+/// Test: `a_recall_ends_with_the_note_of_the_exact_lookup`; the rest is
+/// cosmetic and exercised through `tests/memory_verbs_socket.rs`.
 fn print_summary(outcome: &MemoryVerbOutcome, refusal: Option<&str>) {
     let palace = outcome.palace.as_deref().unwrap_or("(none resolved)");
     match outcome.count {
@@ -212,6 +217,10 @@ fn print_summary(outcome: &MemoryVerbOutcome, refusal: Option<&str>) {
                 println!("{hint}");
             }
             println!("\n{count} hit(s) from palace {palace}");
+            // #14232: last, so what could not be checked is not scrolled past.
+            if let Some(note) = exact_note(&outcome.result) {
+                println!("{note}");
+            }
         }
         None => {
             let status = outcome
@@ -233,6 +242,26 @@ fn print_summary(outcome: &MemoryVerbOutcome, refusal: Option<&str>) {
             }
         }
     }
+}
+
+/// What the daemon says about the numbers and names of the question (#14232).
+///
+/// Why: "0 hits" must not read as "no memory holds it" when part of the search
+/// failed, and a holder below the snippet's first line is otherwise not seen.
+/// What: the `note` of `text_search`, when the question has a literal or the
+/// state is not `ok`. `None` without the field: exact lookup is off, or the
+/// daemon predates it. A report that has something to say but no note gives a
+/// line that says so, never silence.
+/// Test: `a_recall_ends_with_the_note_of_the_exact_lookup`,
+/// `a_recall_without_an_exact_lookup_prints_no_note`.
+pub(crate) fn exact_note(result: &Value) -> Option<String> {
+    let report = result.get("text_search").filter(|r| !r.is_null())?;
+    let asked = report["exact"].as_array().is_some_and(|e| !e.is_empty());
+    if !asked && report["state"].as_str() == Some("ok") {
+        return None;
+    }
+    let note = report["note"].as_str().filter(|n| !n.trim().is_empty());
+    Some(note.unwrap_or(NOTE_MISSING).to_string())
 }
 
 /// One line of `content`, capped at [`SNIPPET_CHARS`] characters.

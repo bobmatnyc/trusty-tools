@@ -17,7 +17,7 @@ use super::chunk_backfill::{SliceReport, SliceStop};
 use super::embed_store::{ChunkPlanner, TooManyChunks};
 use super::handle::PalaceHandle;
 use crate::engine::embed::Embedder;
-use crate::engine::maintenance_log::{self, DeletionCaller, DeletionReason, MaintenanceDeletion};
+use crate::engine::maintenance_log::{self, DeletionReason, MaintenanceDeletion};
 use crate::engine::palace::Drawer;
 use crate::engine::store::embed_ledger;
 use crate::engine::store::vector::VectorStore;
@@ -34,7 +34,8 @@ use uuid::Uuid;
 pub(crate) const PART_CHUNKS: usize = 1024;
 
 const SPLIT_OF: &str = "split-of:";
-const SPLIT_PART: &str = "split-part:";
+/// Prefix of the `split-part:k/N` tag. #14285: reclaim counts the parts by it.
+pub(crate) const SPLIT_PART: &str = "split-part:";
 
 /// The tag every part of `head` carries.
 pub(crate) fn split_of_tag(head: Uuid) -> String {
@@ -265,48 +266,36 @@ impl PalaceHandle {
         }
     }
 
-    /// Forget every part of the split headed by `head`.
-    ///
-    /// Why (D0c): forgetting the head must not leave its text recallable in
-    /// the tails; each removal is journalled (#9283) so the doctor
-    /// drawer-count check explains the drop.
-    /// What: finds drawers tagged `split-of:<head>` and runs
-    /// `forget_removing` plus the user-forget record on each. Runs even when
-    /// the head is already gone, so a retried forget finishes the cascade.
-    /// Returns the first error after trying every part. #13235: each part's
-    /// record names `caller`, and a refused record counts as that error.
-    /// Test: `forget_head_removes_every_part`, `forget_part_removes_only_that_part`,
-    /// `forget_head_journals_every_part`.
-    pub(crate) async fn forget_split_parts(
-        &self,
-        head: Uuid,
-        caller: DeletionCaller,
-    ) -> anyhow::Result<()> {
+    /// Every part of the split headed by `head`, the head left out.
+    pub(crate) fn split_parts(&self, head: Uuid) -> Vec<Drawer> {
         let tag = split_of_tag(head);
-        let parts: Vec<Uuid> = self
-            .drawers
+        self.drawers
             .read()
             .iter()
             .filter(|d| d.id != head && d.tags.contains(&tag))
-            .map(|d| d.id)
-            .collect();
+            .cloned()
+            .collect()
+    }
+
+    /// Forget `parts`, the parts of a split whose head was forgotten.
+    ///
+    /// Why (D0c): forgetting the head must not leave its text recallable in
+    /// the tails.
+    /// What: runs `forget_removing` on each. #14232: the caller has recorded
+    /// every part before it removed the head, so nothing is journalled here. It
+    /// passes the same list, so no part goes without a record. Returns the
+    /// first error after trying every part; a retried forget of the head
+    /// finishes the cascade.
+    /// Test: `forget_head_removes_every_part`, `forget_part_removes_only_that_part`,
+    /// `forget_head_journals_every_part`,
+    /// `every_part_is_recorded_before_the_first_removal`.
+    pub(crate) async fn forget_split_parts(&self, parts: &[Drawer]) -> anyhow::Result<()> {
         let mut first_error = None;
-        for part in parts {
-            match self.forget_removing(part).await {
-                Ok((removed, l1_saved)) => {
-                    if let Some(drawer) = &removed
-                        && let Err(e) = maintenance_log::record_user_forget(self, drawer, caller)
-                    {
-                        first_error.get_or_insert(e);
-                    }
-                    if let Err(e) = l1_saved {
-                        first_error.get_or_insert(e);
-                    }
-                }
-                Err(e) => {
-                    tracing::warn!(drawer = %part, "#9735: forget a split part: {e:#}");
-                    first_error.get_or_insert(e.context(format!("forget split part {part}")));
-                }
+        for part in parts.iter().map(|d| d.id) {
+            let removal = self.forget_removing(part, |_| Ok(())).await;
+            if let Err(e) = removal.and_then(|(_, l1_saved)| l1_saved) {
+                tracing::warn!(drawer = %part, "#9735: forget a split part: {e:#}");
+                first_error.get_or_insert(e.context(format!("forget split part {part}")));
             }
         }
         first_error.map_or(Ok(()), Err)

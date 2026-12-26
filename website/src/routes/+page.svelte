@@ -5,6 +5,7 @@
 		FLAGSHIPS,
 		GITHUB_URL,
 		INSTALL_OPTIONS,
+		MPM_DEFINITION_HREF,
 		STABLE_SET
 	} from '$lib/site';
 	import NewsletterHome from '$lib/components/NewsletterHome.svelte';
@@ -67,8 +68,12 @@
 		</p>
 		<p class="text-foundry-secondary">
 			Each crate versions, tags, and publishes independently, and everything is MIT licensed.
-			trusty-search, trusty-memory, trusty-mpm and trusty-review serve the Model Context Protocol,
-			so they plug into Claude Code and any other MCP client without a bespoke integration.
+			trusty-search, trusty-memory,
+			<a href={MPM_DEFINITION_HREF} class="text-foundry-primary underline underline-offset-2"
+				>trusty-mpm (the Multi-Agent Project Manager)</a
+			>
+			and trusty-review serve the Model Context Protocol, so they plug into Claude Code and any other
+			MCP client without a bespoke integration.
 		</p>
 	</div>
 	<dl class="mt-10 flex flex-wrap gap-x-10 gap-y-4">

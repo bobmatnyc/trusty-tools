@@ -29,7 +29,6 @@
 //! Test: the `tests` module below.
 
 use std::path::Path;
-use std::process::Command;
 
 /// Set this to `1` to install from a source behind `origin/main` anyway.
 ///
@@ -72,15 +71,11 @@ pub enum SourceFreshness {
 /// Test: `head_at_origin_main_is_current`, `head_behind_origin_main_is_behind`,
 /// `a_directory_that_is_not_a_repo_is_unknown`.
 pub fn probe_source_freshness(dir: &Path) -> SourceFreshness {
-    let _ = Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    let _ = trusty_common::git::command_in(dir)
         .args(["fetch", "--quiet", "origin", "main"])
         .output();
 
-    let output = match Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    let output = match trusty_common::git::command_in(dir)
         .args(["merge-base", "--is-ancestor", "origin/main", "HEAD"])
         .output()
     {

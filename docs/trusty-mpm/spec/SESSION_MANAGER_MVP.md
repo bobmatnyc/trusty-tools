@@ -1,7 +1,7 @@
 # trusty-mpm — Session Manager Daemon: MVP Spec
 
 > **Status:** Draft v2 · 2026-06-14
-> **Author:** Bob Matsuoka
+> **Author:** bobmatnyc
 > **Crate:** `crates/trusty-mpm/` (edition 2024, `publish = false`)
 > **Parent epic:** [#380](https://github.com/bobmatnyc/trusty-tools/issues/380)
 > **Relationship to roadmap:** Refocuses the M1 "standalone metaharness POC" milestone;

@@ -45,6 +45,8 @@ pub const CODE_REFUSED: i64 = -32006;
 
 /// The drawer was removed, but its audit record could not be written (#13235).
 ///
+/// #14232: this daemon no longer answers it; a record that cannot be written
+/// stops the removal. The code stays reserved, and clients still read it.
 /// Why: a caller that made a recovery copy before the removal must keep it on
 /// this outcome and drop it on every other failure, so it needs a code of its
 /// own rather than `-32603`. `-32007` is `PalaceOpening`.
@@ -70,7 +72,8 @@ pub enum ErrorKind {
     Refused,
     /// The daemon could not complete the call.
     Internal,
-    /// #13235: the drawer was removed; its audit record was lost.
+    /// #13235: the drawer was removed; its audit record was lost. #14232: no
+    /// longer answered.
     UnauditedRemoval,
 }
 

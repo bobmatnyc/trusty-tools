@@ -158,11 +158,12 @@ fn too_old(entry: &LedgerEntry, now: DateTime<Utc>) -> Option<String> {
 
 /// Post one turn for each newly finished keyed handoff of `home`.
 ///
-/// What: see the module doc. A stopped instance, or one with no handoff
-/// ledger, is skipped with no read and no write. Keys run in key order; one
+/// What: see the module doc. A stopped instance, the relay-only `architect`
+/// (#14124), or one with no handoff ledger is skipped with no read and no write. Keys run in key order; one
 /// key's failure is reported and the others still run.
 /// Test: `super::tests::notify_tests::a_finished_key_posts_one_turn_and_records_it`,
 /// `super::tests::notify_tests::every_other_key_posts_nothing_and_writes_nothing`,
+/// `super::tests::notify_tests::a_relay_only_instance_gets_no_finished_turn`,
 /// `super::tests::notify_tests::a_crash_after_the_post_never_posts_a_second_turn`,
 /// `super::tests::notify_tests::a_crash_before_the_post_posts_once_on_the_next_tick`,
 /// `super::tests::notify_tests::an_unreadable_target_posts_nothing_and_writes_nothing`,
@@ -175,7 +176,8 @@ pub async fn notify_home(
     poster: &dyn FinishPoster,
 ) -> NotifyPass {
     let mut pass = NotifyPass::default();
-    if crate::lifecycle::refusal(home).is_some() {
+    // #14124: a post to `architect` is always refused, so none is tried.
+    if home.id().is_relay_only() || crate::lifecycle::refusal(home).is_some() {
         return pass;
     }
     let path = Ledger::path_for(home);

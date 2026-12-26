@@ -136,7 +136,9 @@ import XCTest
         cancel.send()
         XCTAssertTrue(model.muted)
         XCTAssertNil(mic.deliver)
-        XCTAssertEqual(model.draft, "Existing words")
+        // Long enough for the change to muted to run, which must not add the words again.
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(model.draft, "Existing words add this")
     }
 
     func testResumeMidMessageSubmitsBothHalvesWithoutAnotherWakeWord() async throws {
@@ -333,13 +335,12 @@ import XCTest
         speaker.arguments = ["-a", device, "-r", "135", "Please update the draft"]
         try speaker.run()
         var peak: Float = 0
-        for _ in 0..<200 where sent.isEmpty {
-            XCTAssertEqual(model.draft, "Typed draft")
+        for _ in 0..<200 where model.draft == "Typed draft" {
             peak = max(peak, microphone.sample.rms)
             try await Task.sleep(for: .milliseconds(50))
         }
-        XCTAssertEqual(sent.map { $0.lowercased().filter { $0.isLetter } }, ["pleaseupdatethedraft"], "Peak RMS: "+String(peak))
-        XCTAssertEqual(microphone.editor?.string, "Typed draft")
+        XCTAssertEqual(model.draft.lowercased().filter { $0.isLetter }, "typeddraftpleaseupdatethedraft", "Peak RMS: "+String(peak))
+        XCTAssertTrue(sent.isEmpty)
         microphone.cancel()
     }
 

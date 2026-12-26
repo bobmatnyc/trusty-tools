@@ -12,6 +12,8 @@
 //! the fold as [`PlanState::Deleted`] so its id is never reused, but it is
 //! not live and never due. #12836: `fired`/`settled` set the next run and the
 //! `last_*` fields; #12837: `skipped` and a fire's `skipped` count `misses`.
+//! #12800: a plan may carry a check ([`super::check`]); a plan without one is
+//! written and read byte for byte as before.
 //! Test: `super::tests::store_tests` — the whole module.
 
 use std::collections::BTreeMap;
@@ -23,127 +25,24 @@ use serde::{Deserialize, Serialize};
 
 use super::PlanError;
 use super::catchup::{Decision, decide, resume_records};
+// #12800: the optional check of a plan.
+use super::check::{CheckSpec, CheckState, check_rule, hide_from_older};
+// #12800: the record type lives beside this file, for the SLOC cap.
+pub use super::record::{PLAN_RECORD_VERSION, PlanRecord};
 use super::rule::{Rule, Schedule, next_run, parse_zone};
 use crate::assistants::AssistantHome;
-use crate::handoff::ledger::{JsonlRecord, LockedJsonl};
+use crate::handoff::ledger::LockedJsonl;
 
 /// File name of the plan store inside the home's `stores/` directory.
 pub const PLANS_FILE: &str = "plans.jsonl";
 
-/// Record format version written by this build.
-pub const PLAN_RECORD_VERSION: u32 = 1;
+/// Why a check is refused when another check of the home reads another
+/// account (#12800).
+pub(super) const ONE_ACCOUNT: &str =
+    "this assistant has checks on two mail accounts; all its checks must read the same one";
 
 /// Hex characters in a minted plan id.
 const PLAN_ID_LEN: usize = 12;
-
-/// One plan store line.
-/// Test: `super::tests::store_tests::a_restart_reads_the_same_fold`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum PlanRecord {
-    /// A new plan, with its first next run.
-    Created {
-        v: u32,
-        id: String,
-        at: DateTime<Utc>,
-        assistant: String,
-        title: String,
-        instruction: String,
-        rule: Rule,
-        tz: String,
-        next_run: Option<DateTime<Utc>>,
-        /// #12837: a recurring check; a missed gap is skipped, not run.
-        #[serde(default, skip_serializing_if = "is_false")]
-        monitor: bool,
-        /// #13112: the ta-chat thread whose card created the plan; absent on
-        /// an older line and on a plan made anywhere else.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        origin_thread: Option<String>,
-    },
-    /// The plan stops being due until resumed.
-    Paused {
-        v: u32,
-        id: String,
-        at: DateTime<Utc>,
-    },
-    /// The plan is active again from `next_run`: the first slot after `at`,
-    /// or for a `once` its one slot, which may be past (#14119).
-    Resumed {
-        v: u32,
-        id: String,
-        at: DateTime<Utc>,
-        next_run: Option<DateTime<Utc>>,
-    },
-    /// The plan is gone for good.
-    Deleted {
-        v: u32,
-        id: String,
-        at: DateTime<Utc>,
-    },
-    /// #12836: `slot` was claimed and is about to be posted with thread
-    /// `key`; the plan's next run moves to `next_run`. Written before the post.
-    Fired {
-        v: u32,
-        id: String,
-        at: DateTime<Utc>,
-        slot: DateTime<Utc>,
-        key: String,
-        thread: String,
-        next_run: Option<DateTime<Utc>>,
-        /// #12837: earlier due slots this one run stood in for.
-        #[serde(default, skip_serializing_if = "is_zero")]
-        skipped: u32,
-    },
-    /// #12837: `count` due slots were dropped without a run (a monitor's gap,
-    /// or a `once` past its grace); the next run moves to `next_run`.
-    Skipped {
-        v: u32,
-        id: String,
-        at: DateTime<Utc>,
-        count: u32,
-        next_run: Option<DateTime<Utc>>,
-    },
-    /// #12836: the post for `slot` finished.
-    Settled {
-        v: u32,
-        id: String,
-        at: DateTime<Utc>,
-        slot: DateTime<Utc>,
-        state: RunState,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        error: Option<String>,
-    },
-}
-
-impl PlanRecord {
-    /// The plan id the record is about.
-    pub fn id(&self) -> &str {
-        match self {
-            Self::Created { id, .. }
-            | Self::Paused { id, .. }
-            | Self::Resumed { id, .. }
-            | Self::Deleted { id, .. }
-            | Self::Fired { id, .. }
-            | Self::Settled { id, .. }
-            | Self::Skipped { id, .. } => id,
-        }
-    }
-}
-
-impl JsonlRecord for PlanRecord {
-    const VERSION: u32 = PLAN_RECORD_VERSION;
-    fn version(&self) -> u32 {
-        match self {
-            Self::Created { v, .. }
-            | Self::Paused { v, .. }
-            | Self::Resumed { v, .. }
-            | Self::Deleted { v, .. }
-            | Self::Fired { v, .. }
-            | Self::Settled { v, .. }
-            | Self::Skipped { v, .. } => *v,
-        }
-    }
-}
 
 /// A plan's state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -205,6 +104,11 @@ pub struct Plan {
     /// #13112: see [`PlanRecord::Created`]'s `origin_thread`; omitted when absent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub origin_thread: Option<String>,
+    /// #12800: the check and where it stands; both omitted without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<CheckSpec>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check_state: Option<CheckState>,
 }
 
 impl Plan {
@@ -252,6 +156,8 @@ impl PlanFold {
                 next_run,
                 monitor,
                 origin_thread,
+                check,
+                check_run,
                 ..
             } = record
             {
@@ -264,7 +170,7 @@ impl PlanFold {
                     tz: tz.clone(),
                     state: PlanState::Active,
                     created_at: *at,
-                    next_run: *next_run,
+                    next_run: check_run.or(*next_run),
                     last_slot: None,
                     last_state: None,
                     last_thread: None,
@@ -274,6 +180,8 @@ impl PlanFold {
                     monitor: *monitor,
                     misses: 0,
                     origin_thread: origin_thread.clone(),
+                    check: check.clone(),
+                    check_state: check.as_ref().map(|_| CheckState::new(*at)),
                 });
                 continue;
             }
@@ -284,13 +192,23 @@ impl PlanFold {
                 continue;
             };
             let (state, next) = match record {
-                PlanRecord::Paused { .. } => {
+                PlanRecord::Paused { edit, .. } => {
                     plan.resumed_at = None;
+                    plan.apply_edit(edit.as_ref());
                     (PlanState::Paused, None)
                 }
-                PlanRecord::Resumed { at, next_run, .. } => {
-                    plan.resumed_at = Some(*at);
-                    (PlanState::Active, *next_run)
+                PlanRecord::Resumed {
+                    at,
+                    next_run,
+                    edit,
+                    check_run,
+                    ..
+                } => {
+                    // #12800: an edit is not a resume, so its time stays.
+                    if !plan.apply_edit(edit.as_ref()) {
+                        plan.resumed_at = Some(*at);
+                    }
+                    (PlanState::Active, check_run.or(*next_run))
                 }
                 PlanRecord::Deleted { .. } => (PlanState::Deleted, None),
                 // #12836: a fired `once` has no next run and is complete.
@@ -300,8 +218,16 @@ impl PlanFold {
                     thread,
                     next_run,
                     skipped,
+                    batch,
+                    check_run,
                     ..
                 } => {
+                    let next_run = check_run.or(*next_run);
+                    if let Some(check) = &mut plan.check_state {
+                        // #12800: a re-claim of the same slot keeps its batch.
+                        let held = check.batch.take().filter(|_| plan.last_slot == Some(*slot));
+                        check.batch = batch.clone().or(held);
+                    }
                     plan.fired_at = Some(*at);
                     plan.misses = plan.misses.saturating_add(*skipped);
                     plan.last_slot = Some(*slot);
@@ -312,27 +238,44 @@ impl PlanFold {
                         (PlanState::Active, None) => PlanState::Complete,
                         (state, _) => state,
                     };
-                    (state, *next_run)
+                    (state, next_run)
                 }
                 PlanRecord::Settled {
-                    slot, state, error, ..
+                    at,
+                    slot,
+                    state,
+                    error,
+                    check: note,
+                    ..
                 } => {
                     if plan.last_slot == Some(*slot) {
                         plan.last_state = Some(*state);
                         plan.last_error = error.clone();
+                        if let Some(check) = &mut plan.check_state {
+                            // #12800: a look that posted nothing has no thread.
+                            if check.batch.is_none() {
+                                plan.last_thread = None;
+                            }
+                            let thread = plan.last_thread.as_deref();
+                            check.settle(*at, *state, error.as_deref(), thread, note.as_ref());
+                        }
                     }
                     continue;
                 }
                 // #12837: a `once` skipped past its grace is missed.
                 PlanRecord::Skipped {
-                    count, next_run, ..
+                    count,
+                    next_run,
+                    check_run,
+                    ..
                 } => {
+                    let next_run = check_run.or(*next_run);
                     plan.misses = plan.misses.saturating_add(*count);
                     let state = match (plan.state, next_run) {
                         (PlanState::Active, None) => PlanState::Missed,
                         (state, _) => state,
                     };
-                    (state, *next_run)
+                    (state, next_run)
                 }
                 PlanRecord::Created { .. } => continue,
             };
@@ -352,6 +295,13 @@ impl PlanFold {
         self.plans
             .values()
             .filter(|p| p.state != PlanState::Deleted)
+    }
+
+    /// The account of every check that is not deleted, paused ones included.
+    pub(super) fn check_accounts(&self) -> impl Iterator<Item = &str> {
+        self.live()
+            .filter_map(|p| p.check.as_ref())
+            .map(|check| check.account.as_str())
     }
 
     /// The plans to run at `now`: active, with a next run at or before it.
@@ -434,6 +384,34 @@ impl PlanStore {
     /// `super::tests::store_tests::an_unlinked_repeat_makes_two_plans`,
     /// `super::tests::store_tests::a_linked_add_after_delete_makes_a_new_plan`.
     pub async fn add(&self, new: NewPlan, now: DateTime<Utc>) -> Result<Plan, PlanError> {
+        self.add_with(new, None, now).await
+    }
+
+    /// [`Self::add`] for a plan that looks at `check` first (#12800). The
+    /// caller has checked that the home may read the account
+    /// (`super::check_account`); a second account in one store is refused here.
+    /// Test: `super::tests::check_store_tests::a_check_is_an_ordinary_plan_with_one_more_field`,
+    /// `super::tests::check_store_tests::one_home_checks_one_account_only`.
+    pub async fn add_check(
+        &self,
+        new: NewPlan,
+        check: CheckSpec,
+        now: DateTime<Utc>,
+    ) -> Result<Plan, PlanError> {
+        check_rule(&new.rule)?;
+        if new.monitor {
+            return Err(PlanError::Check("a check takes no --monitor".to_string()));
+        }
+        self.add_with(new, Some(check), now).await
+    }
+
+    /// [`Self::add`], with the plan's check when it has one.
+    async fn add_with(
+        &self,
+        new: NewPlan,
+        check: Option<CheckSpec>,
+        now: DateTime<Utc>,
+    ) -> Result<Plan, PlanError> {
         let schedule = Schedule {
             rule: new.rule.clone(),
             tz: new.tz,
@@ -456,10 +434,17 @@ impl PlanStore {
                             && p.instruction == new.instruction
                             && p.rule == new.rule
                             && p.tz == new.tz.name()
+                            && p.check == check
                     })
                 }) {
                     minted = same.id.clone();
                     return Ok(None);
+                }
+                // #12800: all checks of one home read one account.
+                if let Some(check) = &check
+                    && fold.check_accounts().any(|a| a != check.account)
+                {
+                    return Err(PlanError::Check(ONE_ACCOUNT.to_string()));
                 }
                 minted = loop {
                     let id = uuid::Uuid::new_v4().simple().to_string()[..PLAN_ID_LEN].to_string();
@@ -479,6 +464,8 @@ impl PlanStore {
                     next_run: Some(first),
                     monitor: new.monitor,
                     origin_thread: new.origin_thread,
+                    check,
+                    check_run: None,
                 }))
             })
             .await?;
@@ -496,6 +483,7 @@ impl PlanStore {
                         v: PLAN_RECORD_VERSION,
                         id: id.to_string(),
                         at: now,
+                        edit: None,
                     }),
                 )
             })
@@ -579,25 +567,20 @@ impl PlanStore {
             return Ok(fold);
         }
         for record in records {
-            log.append(record)?;
+            // #12800: an older build must not see a check plan as due.
+            let is_check = matches!(&record, PlanRecord::Created { check: Some(_), .. })
+                || fold.get(record.id()).is_some_and(|p| p.check.is_some());
+            log.append(hide_from_older(record, is_check))?;
         }
         Ok(PlanFold::from_records(log.records()))
     }
 }
 
 /// The live-or-deleted plan `id` in `fold`.
-fn found(fold: &PlanFold, id: &str) -> Result<Plan, PlanError> {
+pub(super) fn found(fold: &PlanFold, id: &str) -> Result<Plan, PlanError> {
     fold.plans.get(id).cloned().ok_or_else(|| unknown(id))
 }
 
-fn is_false(b: &bool) -> bool {
-    !*b
-}
-
-fn is_zero(n: &u32) -> bool {
-    *n == 0
-}
-
-fn unknown(id: &str) -> PlanError {
+pub(super) fn unknown(id: &str) -> PlanError {
     PlanError::UnknownPlan(id.to_string())
 }

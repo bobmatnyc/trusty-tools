@@ -41,7 +41,7 @@
 //! **Which REMOTE is the one the branch was pushed to (#7850).** `origin` is
 //! not always that remote. In `breezeblue-ai/breeze-tts` local `main` tracks
 //! `fork` (`bobmatnyc/breeze-tts`) because `origin` 403s for the operator's
-//! account; `fix/matsuoka-respelling` merged as `bobmatnyc/breeze-tts#5`, and
+//! account; a fix branch pushed to that fork had a merged pull request, and
 //! the removal gate refused the worktree because it searched `origin` for a
 //! pull request that had never been opened there. The lookup now resolves the
 //! branch's push remote through git's own three keys

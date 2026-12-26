@@ -152,6 +152,19 @@ fn a_markdown_host_refuses_a_v022_worker_at_the_hello() {
     assert_eq!(requests(tmp.path()), "", "a document was sent: {msg}");
 }
 
+/// #14382: a worker from before the memory limit ignores the setting and
+/// converts as it did, without a limit.
+#[test]
+fn a_worker_without_a_memory_limit_still_converts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let stub = v022_worker(tmp.path());
+    let plain = WorkerConverter::new(&ConvertConfig {
+        memory_limit_mb: 1,
+        ..config(&stub)
+    });
+    assert_eq!(convert(&plain).unwrap(), "hello");
+}
+
 /// Plain text, the summarizer's use, keeps working with a 0.2.2 worker: the
 /// reason protocol 1 was kept rather than bumped.
 #[test]

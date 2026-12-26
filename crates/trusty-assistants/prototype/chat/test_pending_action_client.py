@@ -25,6 +25,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from test_stream_reader import STREAM_STUB
+
 PAGE = Path(__file__).resolve().parent / "static" / "index.html"
 
 HEADER = "Pending action wa-0000000001 (reply yes to approve):"
@@ -67,11 +69,7 @@ global.document = { getElementById: (id) => (byId[id] = byId[id] || node("div"))
 global.window = global;
 document.body = node("body");
 global.isSecureContext = true;
-const sources = [];
-global.EventSource = function (url) { this.l = {}; sources.push(this); };
-EventSource.prototype.addEventListener = function (k, f) { this.l[k] = f; };
-EventSource.prototype.close = function () {};
-const SAVED = { id: "thr_" + "1".repeat(16), assistant: "uat", name: "Saved", name_source: "model", project: "p", updated: 1,
+""" + STREAM_STUB + r"""const SAVED = { id: "thr_" + "1".repeat(16), assistant: "uat", name: "Saved", name_source: "model", project: "p", updated: 1,
   turns: CASES.map((c, i) => Object.assign({ turn_id: "h" + i, at: "09:00", text: "q", attachments: [], reply: c.reply, state: "done" },
     c.viz ? { viz: c.viz } : {}, c.request ? { request: c.request } : {})) };
 global.fetch = async (url) => {
@@ -107,10 +105,10 @@ const out = { history: [] };
   // A live turn: the raw answer streams in, the viz takeaway replaces it, the stream ends and the reply is drawn.
   byId.text.value = "go"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
   const es = sources[sources.length - 1];
-  es.l.chunk({ data: JSON.stringify({ text: process.argv[4] }) });
+  await fire(es, "chunk", { text: process.argv[4] });
   out.live_streaming = describe(bubbleOf(replies()[n0]));
-  es.l.viz({ data: JSON.stringify(JSON.parse(process.argv[5])) });
-  es.l.done({ data: "{}" }); await tick(); await tick();
+  await fire(es, "viz", JSON.parse(process.argv[5]));
+  await fire(es, "done", {}); await tick(); await tick();
   out.live = describe(bubbleOf(replies()[n0]));
   console.log(JSON.stringify(out));
 })();

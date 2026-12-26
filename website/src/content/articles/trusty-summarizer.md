@@ -4,7 +4,7 @@ slug: trusty-summarizer
 summary: "trusty-summarizer gives coding agents a fast outline, summary and keyword lookup for a long file, so they read the part they need instead of the whole document. Released."
 kind: feature
 status: ready
-author: Bob
+author: bobmatnyc
 ---
 
 An agent that opens a 60-page PDF to answer one question has loaded 59 pages it didn't need. Every one of those pages costs tokens, and the answer is no better for them.

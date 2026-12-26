@@ -4,15 +4,15 @@
 //! Why (#13950): one binary for the CLI and the MCP server (Architect
 //! ruling: simplest first).
 //! What: `trusty-markdown [PATH|-] [--format F] [--worker PATH]
-//! [--timeout-ms N] [--max-bytes N]`. With no path, or `-`, it reads stdin
+//! [--timeout-ms N] [--memory-limit-mb N] [--max-bytes N]`. With no path, or `-`, it reads stdin
 //! and sniffs the format unless `--format` names it. Markdown goes to
 //! stdout, ending in a newline. A failure prints
 //! `trusty-markdown: error: <kind>: <message>` to stderr and exits 1; a
 //! usage error exits 2. No URL input exists: a URL is read as a file name.
 //! A file named `mcp` is converted as `./mcp`.
 //!
-//! `trusty-markdown mcp [--root DIR]... [--worker PATH] [--max-bytes N]`
-//! serves MCP on stdin
+//! `trusty-markdown mcp [--root DIR]... [--worker PATH]
+//! [--memory-limit-mb N] [--max-bytes N]` serves MCP on stdin
 //! and stdout. The allowed roots are the `--root` directories, else the
 //! working directory; they are canonicalized at start, printed to stderr,
 //! and reported in `initialize`. A missing root exits 1.
@@ -26,6 +26,7 @@ use clap::{Parser, Subcommand};
 use trusty_markdown::mcp::{Server, serve_stdio};
 use trusty_markdown::roots::Roots;
 use trusty_markdown::{DEFAULT_MAX_INPUT_BYTES, Format, MarkdownConverter, Options};
+use trusty_summarizer::worker::memory_limit::DEFAULT_MEMORY_LIMIT_MB;
 
 #[derive(Parser)]
 #[command(
@@ -47,6 +48,9 @@ struct Cli {
     /// Time allowed for one document in the worker, in milliseconds.
     #[arg(long, value_name = "MS")]
     timeout_ms: Option<u64>,
+    /// Memory the worker may use, in MB; a document that needs more is refused.
+    #[arg(long, value_name = "MB", default_value_t = DEFAULT_MEMORY_LIMIT_MB, value_parser = clap::value_parser!(u64).range(1..))]
+    memory_limit_mb: u64,
     /// Largest input, in bytes.
     #[arg(long, value_name = "BYTES", default_value_t = DEFAULT_MAX_INPUT_BYTES)]
     max_bytes: u64,
@@ -63,6 +67,9 @@ enum Command {
         /// The converter worker binary (default: beside this binary, then PATH).
         #[arg(long, value_name = "PATH")]
         worker: Option<PathBuf>,
+        /// Memory each worker may use, in MB; a document that needs more is refused.
+        #[arg(long, value_name = "MB", default_value_t = DEFAULT_MEMORY_LIMIT_MB, value_parser = clap::value_parser!(u64).range(1..))]
+        memory_limit_mb: u64,
         /// Largest file a call reads, in bytes.
         #[arg(long, value_name = "BYTES", default_value_t = DEFAULT_MAX_INPUT_BYTES)]
         max_bytes: u64,
@@ -79,8 +86,9 @@ fn main() -> ExitCode {
         Some(Command::Mcp {
             roots,
             worker,
+            memory_limit_mb,
             max_bytes,
-        }) => mcp(roots, worker, max_bytes),
+        }) => mcp(roots, worker, memory_limit_mb, max_bytes),
         None => convert(cli),
     }
 }
@@ -91,6 +99,7 @@ fn convert(cli: Cli) -> ExitCode {
         ..Options::default()
     };
     options.convert.worker = cli.worker;
+    options.convert.memory_limit_mb = cli.memory_limit_mb;
     // One document per run: one worker process is enough.
     options.convert.workers = 1;
     if let Some(ms) = cli.timeout_ms {
@@ -123,7 +132,12 @@ fn convert(cli: Cli) -> ExitCode {
     }
 }
 
-fn mcp(dirs: Vec<PathBuf>, worker: Option<PathBuf>, max_bytes: u64) -> ExitCode {
+fn mcp(
+    dirs: Vec<PathBuf>,
+    worker: Option<PathBuf>,
+    memory_limit_mb: u64,
+    max_bytes: u64,
+) -> ExitCode {
     let fail = |e: String| {
         eprintln!("trusty-markdown mcp: error: {e}");
         ExitCode::from(1)
@@ -148,6 +162,7 @@ fn mcp(dirs: Vec<PathBuf>, worker: Option<PathBuf>, max_bytes: u64) -> ExitCode 
         ..Options::default()
     };
     options.convert.worker = worker;
+    options.convert.memory_limit_mb = memory_limit_mb;
     match serve_stdio(Server::new(MarkdownConverter::new(&options), roots)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => fail(e),

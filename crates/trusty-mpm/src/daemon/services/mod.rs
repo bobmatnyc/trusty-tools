@@ -24,6 +24,8 @@ pub mod delegation_unbound;
 pub mod delegation_repair_caller;
 pub(crate) mod delegation_repair_probe;
 pub mod delegation_tracker;
+#[cfg(test)]
+mod git_call_options_tests;
 pub mod hook_service;
 // #8994 S3a: the ledger reclaim pass, run inside the merged-PR reclaim tick.
 pub(crate) mod ledger_reclaim;

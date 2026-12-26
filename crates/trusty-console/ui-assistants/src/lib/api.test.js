@@ -17,6 +17,14 @@ describe('createApi', () => {
     expect(new URL(call.url).origin).toBe(new URL(document.baseURI).origin);
   });
 
+  test('turns is a GET that sends the page read header', async () => {
+    const fake = fakeConsole();
+    await createApi(fake.fetchImpl).turns('izzie', 50);
+    const [call] = fake.calls;
+    expect(call).toMatchObject({ route: 'turns', id: 'izzie', method: 'GET' });
+    expect(call.init.headers).toEqual({ 'X-TA-Console-Read': '1' });
+  });
+
   test('a non-2xx answer throws with the status and the body strings', async () => {
     const fake = fakeConsole({
       ask: () => [503, { error: 'assistant not running', instance: 'izzie', hint: 'run `ta ask-daemon izzie`' }],
