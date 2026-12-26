@@ -8,6 +8,8 @@
 <button id="full">Full screen</button>
 <button id="starter">Open the dialog</button>
 <script nonce="qa">
+  // By name the window finds an element only outside shadow trees, and `cover` puts #stage into one.
+  const [stage, full, starter] = ["stage", "full", "starter"].map(id => document.getElementById(id));
   // The targets stand where the test puts them (lib/cancel_under.mjs PLACE), by script: the policy allows no style.
   for (const id of ["target", "field"]) {
     document.getElementById(id).addEventListener("click", e => { document.body.dataset.clicks = (document.body.dataset.clicks || "") + (e.isTrusted ? "" : "untrusted ") + id + ","; });
@@ -42,35 +44,48 @@
       over.showPopover();
     }
   };
+  // The user's clicks that reach the page, by what they were on; none of a press on Cancel may.
+  window.landed = [];
+  document.addEventListener("click", e => { if (e.isTrusted) landed.push(e.target.id || e.target.localName); });
   // A dialog with a half-typed field, and a log of what its own handlers see. `closes`: how a press outside its box
-  // closes it: "any" is the browser's own light dismiss, otherwise the event a site listens for.
+  // closes it: "any" is the browser's own light dismiss, otherwise the event a site listens for; "remove TYPE" takes
+  // the dialog out of the page, before anyone else hears of the event, and "swallow TYPE" keeps the event from all others.
+  let draft = null, half = null;
   window.draft = closes => {
-    const made = document.createElement("dialog"), form = document.createElement("form"), field = document.createElement("input");
+    const made = draft = document.createElement("dialog"), form = document.createElement("form"), field = half = document.createElement("input");
     made.id = "draft";
     form.method = "dialog";
-    field.id = "half";
     form.append(field);
     made.append(form);
-    if (closes === "any") made.setAttribute("closedby", "any");
-    else if (closes) made.addEventListener(closes, e => {
+    const outside = e => {
       const box = made.getBoundingClientRect();
-      if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) made.close();
-    });
+      return e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom;
+    };
+    const [how, type] = closes?.split(" ") ?? [];
+    if (closes === "any") made.setAttribute("closedby", "any");
+    else if (type) window.addEventListener(type, e => { if (how === "remove") made.remove(); else e.stopImmediatePropagation(); }, true);
+    else if (closes) window.addEventListener(closes, e => { if (made.open && outside(e)) made.close(); }, true);
     document.body.append(made);
     made.showModal();
     field.focus();
     field.value = "half typed";
     field.setSelectionRange(2, 6);
     window.seen = [];
+    landed.length = 0;
     for (const type of ["close", "cancel", "input", "change", "submit", "reset", "blur", "focus"]) {
       made.addEventListener(type, () => seen.push(type), true);
     }
   };
-  window.draftState = () => {
-    const made = document.getElementById("draft"), field = document.getElementById("half");
-    return {open:made.open, focused:document.activeElement === field, value:field.value,
-      selection:[field.selectionStart, field.selectionEnd], seen};
+  // The same, but as most sites do it: the listener is the dialog's own.
+  window.own = closes => {
+    window.draft();
+    draft.addEventListener(closes, e => {
+      const box = draft.getBoundingClientRect();
+      if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) draft.close();
+    });
   };
+  window.draftState = () => ({open:draft.isConnected && draft.open, focused:document.activeElement === half, value:half.value,
+    selection:[half.selectionStart, half.selectionEnd], seen, landed});
   // Takes away what `cover` made, with everything in it but the targets.
   window.uncover = () => {
     document.body.append(stage);
@@ -82,8 +97,8 @@
     const host = document.documentElement.lastElementChild, box = host.getBoundingClientRect();
     for (let x = 0; x < innerWidth; x += 8) {
       for (const target of [host, document.elementFromPoint(x, 18)]) {
-        for (const type of ["mousedown", "mouseup", "click"]) {
-          target?.dispatchEvent(new MouseEvent(type, {bubbles:true, composed:true, clientX:x, clientY:18}));
+        for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
+          target?.dispatchEvent(new PointerEvent(type, {bubbles:true, composed:true, isPrimary:true, clientX:x, clientY:18}));
         }
       }
     }
@@ -92,8 +107,15 @@
     let sent = false;
     try { chrome.runtime.sendMessage({type:"trusty-cancel", x:1, y:1}); sent = true; } catch { /* No such API here. */ }
     getSelection().selectAllChildren(document.documentElement);
+    const selected = String(getSelection());
+    // Chrome's own search: a text only the banner has, one only the page has, and one nobody has.
+    const find = text => {
+      getSelection().removeAllRanges();
+      return {found:window.find(text, false, false, true), selection:String(getSelection()), at:getSelection().anchorNode?.nodeName ?? null};
+    };
+    const finds = {banner:find("An agent is working in this tab"), page:find("Some text of the page"), nobody:find("zebra quartz 12983")};
     return {host:host.localName, wide:box.width > 0, root:host.shadowRoot, text:host.textContent, sent,
-      found:window.find("Cancel"), selected:String(getSelection()), focused:document.activeElement === host,
+      finds, selected, focused:document.activeElement === host,
       overlay:typeof globalThis.trustyOverlay};
   };
 </script>

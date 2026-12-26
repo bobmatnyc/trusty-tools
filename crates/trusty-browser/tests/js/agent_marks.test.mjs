@@ -235,7 +235,11 @@ function contentPage() {
     showPopover() { assert.equal(layer.includes(this), false, "already open"); layer.push(this); },
     // An overlay in a shadow root is that root's hit; the document sees the root's host.
     elementFromPoint() { return hit(); }, querySelectorAll() { return under(this); },
-    on:{}, addEventListener(name, fn) { this.on[name] = fn; },
+    // Each type's listeners in order; `on.click(event)` runs those of a click.
+    heard:{}, on:{}, addEventListener(name, fn) {
+      (this.heard[name] ??= []).push(fn);
+      this.on[name] = event => { for (const each of this.heard[name]) each(event); };
+    },
     getBoundingClientRect:() => ({left:300, right:500, top:6, bottom:30}),
     remove() { drop(layer, this); drop(modal, this); if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); this.parent = null; },
     get isConnected() { let n = this; while (n.parent || n.host) n = n.parent || n.host; return n === document.documentElement; },
@@ -245,24 +249,43 @@ function contentPage() {
     elementFromPoint() { let n = hit(); while (n?.getRootNode() !== document) n = n.getRootNode().host; return n; }};
   document.body = node("body");
   document.documentElement.append(document.body);
-  const timers = new Map(), sent = [], looks = new Set();
+  const timers = new Map(), sent = [], looks = new Set(), early = new Map();
   let serial = 0, listener;
   const ctx = vm.createContext({document, setInterval:(fn, ms) => { const look = {fn, ms}; looks.add(look); return look; },
     clearInterval:look => looks.delete(look), chrome:{dom:{openOrClosedShadowRoot:n => n.shadow ?? null}, runtime:{id:"ext", sendMessage:async m => { sent.push(m); }, onMessage:{addListener(fn) { listener = fn; }}}},
     setTimeout:(fn, ms) => { timers.set(++serial, {fn, ms}); return serial; }, clearTimeout:t => timers.delete(t)});
   ctx.window = ctx.top = ctx;
+  // What the content script hears first at the window, before the event goes down to its target.
+  ctx.addEventListener = (type, fn, capture) => { assert.equal(capture, true); early.set(fn, type); };
+  ctx.removeEventListener = (type, fn, capture) => { assert.equal(capture, true); early.delete(fn); };
   vm.runInContext(contentSource, ctx);
   const send = message => {
     let out;
     listener({type:"trusty-control-indicator", ...message}, {id:"ext"}, r => { out = r; });
     return out;
   };
+  // An event of the user at `target`: the window's capture, then `target` itself. The page outside the marks gets it
+  //   unless it is kept from it: `out.page`.
+  const fire = (type, target, more = {}) => {
+    const out = {type, isTrusted:true, isPrimary:true, button:0, pointerId:1, detail:type === "click" ? 1 : 0, clientX:410, clientY:18,
+      prevented:false, page:true, stopped:false, preventDefault() { out.prevented = true; },
+      stopPropagation() { out.page = false; }, stopImmediatePropagation() { out.page = false; out.stopped = true; }, ...more};
+    // Outside the closed root the target of an event on the button is the root's host.
+    const root = target.getRootNode?.();
+    out.target = root?.host ?? target;
+    for (const [fn, heard] of [...early]) if (heard === type && !out.stopped) fn(out);
+    out.target = target;
+    if (!out.stopped) target.on?.[type]?.(out);
+    return out;
+  };
+  // One pass over the timers of at most `ms`, as time goes by.
+  const wait = ms => { for (const [id, timer] of [...timers]) if (timer.ms <= ms && timers.delete(id)) timer.fn(); };
   // The next look of the content script, `n` times.
   const look = (n = 1) => { for (; n > 0; n--) for (const {fn} of [...looks]) fn(); };
   const open = (n, isModal) => { drop(layer, n); n.closed = false; layer.push(n); if (isModal) modal.push(n); };
   const close = n => { for (const list of [layer, modal]) if (list.includes(n)) list.splice(list.indexOf(n), 1); n.closed = isDialog(n); };
   const isDialog = n => n.tagName === "dialog";
-  return {ctx, document, timers, send, sent, looks, look, open, close, node, layer, hit:() => document.elementFromPoint(),
+  return {ctx, window:vm.runInContext("window", ctx), document, timers, early, fire, wait, send, sent, looks, look, open, close, node, layer, hit:() => document.elementFromPoint(),
     hosts:() => document.documentElement.children.filter(n => n !== document.body)};
 }
 
@@ -362,6 +385,116 @@ test("only a trusted click on the button sends the cancel", () => {
   const down = event();
   cancel.on.mousedown(down);
   assert.deepEqual([down.prevented, cancel.attrs.tabindex], [true, "-1"]);
+});
+
+// The button of the marks that are drawn now.
+const cancelOf = page => page.ctx.trustyOverlay.host.shadow.children[1].children[0];
+const SENT = {type:"trusty-cancel", x:410, y:18};
+
+test("one press sends one cancel, at its pointerdown", () => {
+  const page = contentPage();
+  page.send(SHOW);
+  const button = cancelOf(page), sent = () => plain(page.sent.splice(0));
+  for (let i = 0; i < 2; i++) {
+    page.fire("pointerdown", button);
+    assert.deepEqual(sent(), [SENT], "the page may close the dialog next");
+    for (const type of ["mousedown", "pointerup", "mouseup", "click"]) {
+      assert.equal(page.fire(type, button).page, false, type);
+    }
+    assert.deepEqual(sent(), [], "a second cancel of one press");
+  }
+  // A keyboard and a screen reader click without a press; so does a mouse whose pointerdown the page swallowed.
+  for (const more of [{detail:0, clientX:0, clientY:0}, {detail:1}]) {
+    page.fire("click", button, more);
+    assert.equal(page.sent.splice(0).length, 1, JSON.stringify(more));
+  }
+  // Neither a script, a second finger nor another button of the mouse or pen.
+  for (const more of [{isTrusted:false}, {isPrimary:false}, {button:2}]) {
+    page.fire("pointerdown", button, more);
+    assert.deepEqual([sent(), page.early.size], [[], 0], JSON.stringify(more));
+  }
+  // A held press that ran out of time has sent already; a key pressed meanwhile is a press of its own.
+  page.fire("pointerdown", button);
+  page.wait(5000);
+  assert.equal(page.early.size, 0);
+  page.fire("click", button);
+  assert.deepEqual(sent(), [SENT]);
+  page.fire("pointerdown", button);
+  page.fire("click", button, {detail:0});
+  page.fire("click", button);
+  assert.equal(sent().length, 2);
+});
+
+test("the marks stay until the press ends, and its click reaches no page element", () => {
+  const {page, outer, host} = dialogPage(), body = page.document.body;
+  const drawn = () => page.hosts().length;
+  page.send(SHOW);
+  const down = () => page.fire("pointerdown", cancelOf(page)), gone = () => page.send({action:"clear", claim:"g-1"});
+  down();
+  gone();
+  assert.equal(drawn(), 1, "the button goes while it is held");
+  // Neither a look, a screenshot nor the agent's next point moves the button from under the finger.
+  const banner = host().shadow.children[1];
+  page.open(outer, true);
+  page.look();
+  page.send({action:"conceal", on:true});
+  page.send({action:"point", claim:"g-1", x:410, y:18});
+  assert.deepEqual([host().parent, host().style.props.display, banner.className], [page.document.documentElement, undefined, "banner"]);
+  page.close(outer);
+  page.fire("pointerup", cancelOf(page));
+  assert.equal(drawn(), 1, "the button goes before its click");
+  page.fire("click", cancelOf(page));
+  assert.deepEqual([drawn(), page.early.size, page.ctx.trustyOverlay], [0, 0, null]);
+  // The page closed the dialog under the button: Chrome gives the click to a parent, and the page must not get it.
+  page.send(SHOW);
+  down();
+  gone();
+  const lost = page.fire("click", body);
+  assert.deepEqual([lost.page, lost.prevented, drawn(), page.early.size], [false, true, 0, 0]);
+  assert.equal(page.fire("click", body).page, true, "a later click of the user is kept from the page");
+  // A script's click and a key's are not of this press; a press elsewhere ends this one, and its click arrives.
+  page.send(SHOW);
+  down();
+  for (const more of [{isTrusted:false}, {detail:0}]) assert.equal(page.fire("click", body, more).page, true);
+  gone();
+  page.fire("pointerdown", body, {pointerId:1});
+  assert.deepEqual([drawn(), page.fire("click", body).page], [0, true]);
+  // An op under another claim during the press keeps the marks, and the old clear does not end them.
+  page.send(SHOW);
+  down();
+  gone();
+  const same = host();
+  page.send({...SHOW, claim:"g-2"});
+  page.fire("click", cancelOf(page));
+  assert.deepEqual([host(), drawn()], [same, 1]);
+  page.send({action:"clear", claim:"g-2"});
+  assert.equal(drawn(), 0);
+});
+
+test("the marks go in bounded time when the end of a press never arrives", () => {
+  const ends = {
+    "nothing at all":[page => { page.wait(4999); }, 1, page => page.wait(5000)],
+    "a pointercancel":[page => page.fire("pointercancel", page.document.body, {pointerId:2}), 1, page => page.fire("pointercancel", page.document.body)],
+    "the window's blur":[page => page.fire("blur", page.document.body), 1, page => page.fire("blur", page.window)],
+    "a pointerup without a click":[page => page.fire("pointerup", page.document.body), 1, page => page.wait(500)]};
+  for (const [what, [before, left, last]] of Object.entries(ends)) {
+    const page = contentPage();
+    page.send(SHOW);
+    page.fire("pointerdown", cancelOf(page));
+    page.send({action:"clear", claim:"g-1"});
+    before(page);
+    assert.equal(page.hosts().length, left, what);
+    last(page);
+    assert.deepEqual([page.hosts().length, page.early.size, page.looks.size], [0, 0, 0], what);
+  }
+  // The marks' own time runs out during a press: they go when it ends.
+  const page = contentPage();
+  page.send(SHOW);
+  page.fire("pointerdown", cancelOf(page));
+  [...page.timers.values()].find(timer => timer.ms === SHOW.ttl_ms).fn();
+  assert.equal(page.hosts().length, 1);
+  page.fire("click", cancelOf(page));
+  assert.equal(page.hosts().length, 0);
 });
 
 test("the banner moves away from the agent's next click point and only from there", () => {
@@ -510,22 +643,23 @@ test("the ref's click point is found under the marks", async () => {
 });
 
 test("the agent's own trusted click on the button cancels nothing and is not reported as done", async () => {
-  const f = await codeFixture();
-  const {grant} = await connectGrant(f);
-  // The banner did not move away: each release of the agent's click also presses Cancel.
-  const cmd = f.chrome.debugger.sendCommand;
-  const cancel = at => f.chrome.runtime.onMessage.fire({type:"trusty-cancel", ...at},
-    {id:"jabfhcolknbbdajilgpficniedhcfahc", frameId:0, tab:{id:7}}, () => {});
-  f.chrome.debugger.sendCommand = async (d, method, params) => {
-    if (params?.type === "mouseReleased") cancel({x:params.x, y:params.y});
-    return cmd(d, method, params);
-  };
-  const r = await f.command("page_click", {grant, tab:7, document:"doc-7", ref:"1.0"});
-  assert.equal(r.error, "Obscured", JSON.stringify(r));
-  assert.equal(f.ctx.TrustyCancel.blocked(7), false);
-  // The user's press elsewhere on the button, or there after a while, does cancel.
-  await cancel({x:60, y:20});
-  assert.equal(f.ctx.TrustyCancel.blocked(7), true);
+  // The banner did not move away, so the agent's click also presses Cancel. The message leaves at its pointerdown, or
+  //   at the click when the page swallowed that.
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    const f = await codeFixture(), {grant} = await connectGrant(f), cmd = f.chrome.debugger.sendCommand;
+    const cancel = at => f.chrome.runtime.onMessage.fire({type:"trusty-cancel", ...at},
+      {id:"jabfhcolknbbdajilgpficniedhcfahc", frameId:0, tab:{id:7}}, () => {});
+    f.chrome.debugger.sendCommand = async (d, method, params) => {
+      if (params?.type === type) cancel({x:params.x, y:params.y});
+      return cmd(d, method, params);
+    };
+    const r = await f.command("page_click", {grant, tab:7, document:"doc-7", ref:"1.0"});
+    assert.equal(r.error, "Obscured", type + " " + JSON.stringify(r));
+    assert.equal(f.ctx.TrustyCancel.blocked(7), false, type);
+    // The user's press elsewhere on the button, or there after a while, does cancel.
+    await cancel({x:60, y:20});
+    assert.equal(f.ctx.TrustyCancel.blocked(7), true, type);
+  }
 });
 
 test("marks that cannot be drawn change no answer", async () => {

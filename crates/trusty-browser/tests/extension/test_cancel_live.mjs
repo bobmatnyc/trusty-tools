@@ -16,35 +16,53 @@
 import assert from "node:assert/strict";
 import {createServer} from "node:http";
 import test from "node:test";
-import {BLOCKED, FIXTURE, PAGE, PRELUDE, button, cancelled, capture, handBack, read, worked} from "./lib/cancel_live.mjs";
-import {ASK, underButton} from "./lib/cancel_under.mjs";
+import {BLOCKED, FIXTURE, PAGE, PRELUDE, button, cancelled, capture, cases, handBack, openBar, read, worked} from "./lib/cancel_live.mjs";
+import {ASK, HIDE, underButton} from "./lib/cancel_under.mjs";
 import {OPEN, sleep, withChromium} from "./lib/chromium.mjs";
 
 test("reads and clicks exactly under the button are the page's, at 100% and 125% zoom and over a dialog", {timeout:180000}, t =>
   withChromium(t, FIXTURE, async ({run, url}) => {
+    const each = cases(t);
     for (const [zoom, kind] of [[1, null], [1.25, null], [1, "dialog"], [1, "nested"]]) {
-      const {tab, document} = await worked(run, `${url}?${zoom}${kind}`);
-      await run("([tab, zoom]) => chrome.tabs.setZoom(tab, zoom)", [tab, zoom]);
-      if (kind) await run(PAGE, {tab, call:"cover", arg:kind});
-      const {home} = await button(run, tab, `${zoom} ${kind}`);
-      assert.equal(home, {dialog:"outer", nested:"inner"}[kind] ?? "html");
-      await underButton({run, tab, document, zoom});
-      await run("([tab, zoom]) => chrome.tabs.setZoom(tab, zoom)", [tab, 1]);
-      t.diagnostic(`zoom ${zoom}, ${kind ?? "the bare page"}: the same with and without the marks`);
+      await each.run(`zoom ${zoom}, ${kind ?? "the bare page"}`, async () => {
+        await run(HIDE, false); // A case that failed can have left the marks off.
+        const at = await worked(run, `${url}?${zoom}${kind}`), {tab, document} = at;
+        await run("([tab, zoom]) => chrome.tabs.setZoom(tab, zoom)", [tab, zoom]);
+        try {
+          await openBar(t, run, at, `zoom ${zoom}, ${kind ?? "the bare page"}`);
+          if (kind) await run(PAGE, {tab, call:"cover", arg:kind});
+          const {home} = await button(run, tab, `${zoom} ${kind}`);
+          assert.equal(home, {dialog:"outer", nested:"inner"}[kind] ?? "html");
+          await underButton({run, tab, document, zoom});
+        } finally { await run("([tab, zoom]) => chrome.tabs.setZoom(tab, zoom)", [tab, 1]); }
+      });
     }
+    each.end();
   }, {prelude:PRELUDE}));
 
 test("neither the page nor its policy can press, read or unstyle the button", {timeout:60000}, t =>
   withChromium(t, FIXTURE, async ({run, url}) => {
-    const {tab} = await worked(run, url);
+    const each = cases(t), {tab} = await worked(run, url);
     const at = await button(run, tab, "the bare page");
-    assert.deepEqual([at.pointer, at.background], ["auto", "rgb(255, 255, 255)"], JSON.stringify(at));
-    assert.ok(at.width > 30, "the page's policy unstyled the button");
+    await each.run("the policy", async () => {
+      assert.deepEqual([at.pointer, at.background], ["auto", "rgb(255, 255, 255)"], JSON.stringify(at));
+      assert.ok(at.width > 30, "the page's policy unstyled the button");
+    });
     const attack = await run(PAGE, {tab, call:"attack"});
-    assert.deepEqual([attack.host, attack.wide, attack.root, attack.text, attack.sent, attack.found, attack.focused, attack.overlay],
-      ["div", true, null, "", false, false, false, "undefined"], JSON.stringify(attack));
-    assert.doesNotMatch(attack.selected, /Cancel|agent is working/);
-    assert.equal(await run(BLOCKED, tab), false, "the page pressed Cancel");
+    t.diagnostic(`the page's attack: ${JSON.stringify(attack)}`);
+    await each.run("the page's scripts", async () => {
+      assert.deepEqual([attack.host, attack.wide, attack.root, attack.text, attack.sent, attack.focused, attack.overlay],
+        ["div", true, null, "", false, false, "undefined"], JSON.stringify(attack));
+      for (const seen of [attack.selected, ...Object.values(attack.finds).map(find => find.selection)]) {
+        assert.doesNotMatch(seen.replaceAll("Under Cancel", ""), /Cancel|agent is working/);
+      }
+    });
+    await each.run("window.find", async () => {
+      assert.deepEqual([attack.finds.page.found, attack.finds.nobody.found], [true, false], "the search itself");
+      assert.equal(attack.finds.banner.found, false, "the page's window.find finds the banner's text");
+    });
+    await each.run("no press", async () => assert.equal(await run(BLOCKED, tab), false, "the page pressed Cancel"));
+    each.end();
   }, {prelude:PRELUDE}));
 
 test("the user's press ends each kind of work inside 2 s of the press", {timeout:120000}, async t => {
@@ -59,13 +77,13 @@ test("the user's press ends each kind of work inside 2 s of the press", {timeout
   const origin = `http://127.0.0.1:${server.address().port}`;
   try {
     await withChromium(t, FIXTURE, async browser => {
-      const {run} = browser, other = await run(OPEN, origin + "/other");
+      const {run} = browser, each = cases(t), other = await run(OPEN, origin + "/other");
       const kinds = {
         "a network capture":(tab, document) => capture(tab, document),
         "a scroll":(tab, document) => ({op:"page_scroll", tab, document, to:"down", ref:null, wait_ms:5000}),
         "a navigation not committed":tab => ({op:"page_navigate", tab, url:origin + "/slow"}),
       };
-      for (const [what, ask] of Object.entries(kinds)) {
+      for (const [what, ask] of Object.entries(kinds)) await each.run(what, async () => {
         const url = `${origin}/${encodeURIComponent(what)}`, {tab, document} = await worked(run, url);
         await cancelled(t, browser, {ask:ask(tab, document), tab, url, what});
         if (what.startsWith("a navigation")) {
@@ -75,16 +93,17 @@ test("the user's press ends each kind of work inside 2 s of the press", {timeout
         await handBack(run, tab);
         assert.equal((await run(ASK, {op:"page_reload", tab})).ok, true, what);
         assert.equal((await run(ASK, {op:"page_reload", tab:other.tab})).ok, true, "another tab was hit");
-      }
+      });
+      each.end();
     }, {prelude:PRELUDE});
   } finally { server.closeAllConnections(); server.close(); }
 });
 
 test("a press works over a dialog, a nested one, one in a closed shadow root, a popover and full screen", {timeout:180000}, t =>
   withChromium(t, FIXTURE, async browser => {
-    const {run, press, url} = browser;
+    const {run, press, url} = browser, each = cases(t);
     const homes = {dialog:"outer", nested:"inner", shadow:"hidden", popover:"html", fullscreen:"html"};
-    for (const [kind, home] of Object.entries(homes)) {
+    for (const [kind, home] of Object.entries(homes)) await each.run(kind, async () => {
       const page = `${url}?${kind}`, {tab, document} = await worked(run, page);
       // Opened after the banner, while the work runs.
       const open = async () => {
@@ -101,9 +120,12 @@ test("a press works over a dialog, a nested one, one in a closed shadow root, a 
       await read(run, tab);
       assert.equal((await button(run, tab, kind + ", drawn anew")).home, home);
       await run(PAGE, {tab, call:"uncover"});
-      assert.equal((await button(run, tab, kind + ", taken away")).home, "html");
+      const gone = Date.now(), back = await button(run, tab, kind + ", taken away");
+      t.diagnostic(`${kind}, taken away: the marks were pressable in ${back.home} after ${Date.now() - gone} ms`);
+      assert.equal(back.home, "html");
       assert.equal(await run(BLOCKED, tab), false);
-    }
+    });
+    each.end();
   }, {prelude:PRELUDE}));
 
 const NAME = "x-preview-invented", VALUE = "invented value 12983";

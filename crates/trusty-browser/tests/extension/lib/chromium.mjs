@@ -201,11 +201,15 @@ export async function withChromium(t, fixture, body,
         await loaded();
       }};
     };
-    const press = async (url, {x, y}) => {
+    // `touch`: a finger; `held`: how long it is down, in ms; null leaves it down.
+    const press = async (url, {x, y}, {touch = false, held = 0} = {}) => {
       const target = (await send("Target.getTargets")).targetInfos.find(info => info.type === "page" && info.url === url);
       const session = (await send("Target.attachToTarget", {targetId:target.targetId, flatten:true})).sessionId;
-      for (const type of ["mousePressed", "mouseReleased"]) {
-        await send("Input.dispatchMouseEvent", {type, x, y, button:"left", clickCount:1}, session);
+      for (const [type, finger] of [["mousePressed", "touchStart"], ["mouseReleased", "touchEnd"]]) {
+        if (finger === "touchEnd" && held === null) return;
+        if (finger === "touchEnd") await sleep(held);
+        if (touch) await send("Input.dispatchTouchEvent", {type:finger, touchPoints:finger === "touchStart" ? [{x, y}] : []}, session);
+        else await send("Input.dispatchMouseEvent", {type, x, y, button:"left", clickCount:1}, session);
       }
       await send("Target.detachFromTarget", {sessionId:session}).catch(() => {});
     };
