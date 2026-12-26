@@ -139,6 +139,11 @@ fn the_mirrored_constants_match_the_source() {
         INSTANCE,
         "c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.')",
     );
+    // #14124: the instance the ask route refuses as `relay_only`.
+    declares(
+        INSTANCE,
+        &format!("pub const RELAY_ONLY_ID: &str = \"{RELAY_ONLY_ID}\";"),
+    );
     // #12453: the stop marker the ask route refuses on.
     declares(
         "trusty-assistants/src/lifecycle/mod.rs",

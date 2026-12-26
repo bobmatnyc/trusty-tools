@@ -413,7 +413,7 @@ class ChatHandler(BaseHTTPRequestHandler):
         try:
             if self.server.backend is None:  # #12617: both emitters strip the thread-name line
                 turn_stream.emit_script(self, assistant, turn_id)
-            elif architect_chat.configured(assistant.id) and assistant.kind_of(turn_id) == "architect-direct":
+            elif assistant.id == architect_chat.ARCHITECT:  # #14124: never the model; the relay refuses for itself
                 turn_stream.emit_architect(self, assistant, turn_id)
             else:  # #13070: a valid owner token picks the console's tailnet listener
                 backend = self.server.owner_route.pick(self.headers, self.server.backend, turn_id)

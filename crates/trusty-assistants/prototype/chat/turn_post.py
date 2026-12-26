@@ -37,7 +37,6 @@ def post_turn(server: Any, assistant: Any, body: dict[str, Any]) -> dict[str, An
         raise WorkspaceError(HTTPStatus.BAD_REQUEST, f'kind must be "{ASK_KIND_DIGEST}" or absent')
     if server.backend is not None:
         ask_attachments.check(server, assistant, body, text, atts)  # #14330: refused before a thread is made
-    # A direct coding command belongs to the normal scoped ask engine, never the fleet inbox.
-    if architect_chat.configured(assistant.id) and text.split(maxsplit=1)[0] not in ("/code", "/code-status"):
-        body = dict(body, kind="architect-direct")
+    if assistant.id == architect_chat.ARCHITECT:  # #14124: check_turn admitted it; the relay alone answers
+        body = dict(body, kind=architect_chat.KIND)
     return thread_routes.start_turn(server, assistant, body, text, atts)  # #12617: every turn has a thread
