@@ -40,11 +40,15 @@ globalThis.TrustyPages = (() => {
   function pageTarget(ref) {
     const el = globalThis.__trustyBrowserRefs?.resolve?.(ref);
     if (!el) return {error:"StaleElement"};
+    const atPoint = (root, x, y) => { // #12983: the element there without our own marks (indicator_content.js).
+      const hit = root?.elementFromPoint?.(x, y), own = globalThis.trustyOverlay;
+      return hit && hit === own ? root.elementsFromPoint(x, y).find(e => e !== own) ?? null : hit;
+    };
     el.scrollIntoView({block:"center", inline:"center", behavior:"instant"});
     const box = el.getBoundingClientRect();
     let x = box.left + box.width / 2, y = box.top + box.height / 2;
     for (let node = el; ;) {
-      const root = node.getRootNode(), hit = root.elementFromPoint?.(x, y);
+      const root = node.getRootNode(), hit = atPoint(root, x, y);
       if (!hit || !(hit === node || node.contains(hit))) return {error:"Obscured"};
       if (root.host) { node = root.host; continue; }
       const frame = root.defaultView?.frameElement;
@@ -67,9 +71,13 @@ globalThis.TrustyPages = (() => {
   //   FrameUnreachable. Either way nothing was clicked. Self-contained for injection.
   // Test: tests/extension/test_debugger_uat.py `test_another_extensions_frame_refuses_then_the_script_click_lands`.
   function pageScriptClick({x, y}) {
-    let hit = document.elementFromPoint(x, y);
+    const atPoint = (root, x, y) => { // #12983: the element there without our own marks (indicator_content.js).
+      const hit = root?.elementFromPoint?.(x, y), own = globalThis.trustyOverlay;
+      return hit && hit === own ? root.elementsFromPoint(x, y).find(e => e !== own) ?? null : hit;
+    };
+    let hit = atPoint(document, x, y);
     for (let depth = 0; hit && depth < 32; depth++) {
-      const inner = hit.shadowRoot?.elementFromPoint?.(x, y);
+      const inner = atPoint(hit.shadowRoot, x, y);
       if (inner && inner !== hit) { hit = inner; continue; }
       if (!["iframe","frame"].includes(hit.localName)) break;
       let doc = null;
@@ -78,7 +86,7 @@ globalThis.TrustyPages = (() => {
       const at = hit.getBoundingClientRect(), css = hit.ownerDocument.defaultView.getComputedStyle(hit);
       x -= at.left + hit.clientLeft + parseFloat(css.paddingLeft);
       y -= at.top + hit.clientTop + parseFloat(css.paddingTop);
-      hit = doc.elementFromPoint(x, y);
+      hit = atPoint(doc, x, y);
     }
     if (!hit) return {error:"Obscured"};
     if (typeof hit.click === "function") hit.click();
@@ -136,11 +144,15 @@ globalThis.TrustyPages = (() => {
       }
       // #12246: the click point's element, followed down the same chain; a focus that lags the click (into an
       //   out-of-process child) or moved after it does not contain that element, and refuses.
+      const atPoint = (root, x, y) => { // #12983: the element there without our own marks (indicator_content.js).
+        const hit = root?.elementFromPoint?.(x, y), own = globalThis.trustyOverlay;
+        return hit && hit === own ? root.elementsFromPoint(x, y).find(e => e !== own) ?? null : hit;
+      };
       let x = point?.x, y = point?.y;
-      let hit = Number.isFinite(x) && Number.isFinite(y) ? document.elementFromPoint(x, y) : null;
+      let hit = Number.isFinite(x) && Number.isFinite(y) ? atPoint(document, x, y) : null;
       for (;;) {
         if (!hit) return unknown;
-        const inner = rootOf(hit)?.elementFromPoint?.(x, y);
+        const inner = atPoint(rootOf(hit), x, y);
         if (inner && inner !== hit) { hit = inner; continue; }
         if (!owner(hit)) break;
         const doc = hit.contentDocument;
@@ -149,7 +161,7 @@ globalThis.TrustyPages = (() => {
         x -= box.left + hit.clientLeft + parseFloat(css.paddingLeft);
         y -= box.top + hit.clientTop + parseFloat(css.paddingTop);
         if (!Number.isFinite(x) || !Number.isFinite(y)) return unknown;
-        hit = doc.elementFromPoint(x, y);
+        hit = atPoint(doc, x, y);
       }
       // #12246: true when the composed path up from `from`, across shadow roots, reaches `to`.
       const holds = (from, to) => {
@@ -1363,18 +1375,23 @@ TrustyPages.commands = deps => {
       const witness = frame ? await frameActs.watch(req, frame, () => aborted || stop.stopped) : null;
       let seen = null;
       // #12983: the agent's pointer at the point, drawn before the input; it takes no pointer events.
+      //   A banner under the point moves away; a click its Cancel button took all the same is not the user's, and
+      //   the page did not get it.
+      const mine = cancels.aim(req.tab, at);
       await marks.point?.(req.tab, req.document, at);
       try {
         await drive(send, at);
         stage = "settle";
         await raw("Runtime.evaluate", {expression:"new Promise(done => setTimeout(done, 100))", awaitPromise:true})
           .catch(() => {});
+        if (mine.hit) throw refuse("Obscured");
         if (witness) stage = "witness";
         // A dialog Chrome would not close leaves the page blocked: the outcome is not the one reported.
         if (!(await answered)) throw unknown("dialog_left_open", "act.dialog");
         // #12255: a click the child did not see says where the top document saw it land, if anywhere.
         if (witness) seen = await frameActs.witnessed(req, frame, witness);
       } finally {
+        mine.done();
         // #12255: every other way out removes the witnesses too; witnessed uses executeScript, not raw.
         if (witness && !seen) await frameActs.witnessed(req, frame, witness);
       }
