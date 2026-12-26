@@ -54,7 +54,7 @@ Two backends:
   `mock-b`, from `mock_stream.py`, for tests only. They are synthetic chat
   and not real assistants.
 
-Four actions sit inside the same chat screen:
+Five actions sit inside the same chat screen:
 
 - **Attach.** The composer's "+" icon takes one file at a time; a
   drop on the composer or a pasted file or image goes through the same code
@@ -79,6 +79,13 @@ Four actions sit inside the same chat screen:
   library photo as JPEG and a file from Files unchanged, HEIC included (read in
   WebKit's source, not tested on an iPhone). An image from the document folders
   keeps the 5 MB read limit.
+- **Write in the larger editor (#12453).** A click or tap on the message field
+  opens the same form as a larger editor in the centre of the visible window,
+  clear of a phone keyboard. Escape, the close button or a tap outside closes
+  it, and Send sends and closes it. Focus alone does not open it. Each thread
+  keeps its own unsent text, caret and attachments, in page memory only; a
+  refused send puts them back in the thread they came from. A refused or
+  shortened attachment is named in the open editor as well as in the transcript.
 - **Attach from documents (#12595).** With one or more `--doc-root` folders,
   a folder icon beside the paperclip ("Attach from documents") opens a dialog
   that lists those folders only. Navigate folders, tick one or more files in
@@ -1155,6 +1162,7 @@ the files are written only. No route serves it.
 - `doc_routes.py`: the read-only `/api/docs/` routes and the `--doc-root` flag.
 - `origin_guard.py`: the same-origin rule (`origin_allowed`) and the `Host` rule for every GET (`host_allowed`).
 - `test_app_dirs.py`, `test_server.py`, `test_workspace.py`, `test_live.py`, `test_assistants.py`, `test_status_switch.py`, `test_viz.py`, `test_viz_client.py`, `test_pending_action.py`, `test_pending_action_client.py`, `test_drawer.py`, `test_drawer_client.py`, `test_composer_client.py`, `test_doc_roots.py`, `test_docs_client.py`, `test_get_host.py`, `test_ledger.py`, `test_longform.py`, `test_longform_failures.py`, `test_threads.py`, `test_threads_client.py`, `test_threads_view.py`, `test_stream_reader.py`, `test_requests.py`, `test_request_form.py`, `test_transcript.py`, `test_reply_render.py`, `test_reload.py`: the browser-free tests.
+- `test_editor_browser.py`: the larger editor and per-thread drafts in headless Chrome (skipped without Chrome).
 - `test_layout.py`: composer, drawer, document-picker and reading layout in headless Chrome (skipped without Chrome).
 - `test_photo_prep.py`: the photo conversion, under Node and in Chrome and WebKit.
 - `test_stop_browser.py`: the Stop control in headless Chrome (live and mock), plus a Stop that reaches a finished turn (Node).

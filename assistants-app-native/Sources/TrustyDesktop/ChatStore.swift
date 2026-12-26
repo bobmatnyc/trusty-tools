@@ -27,7 +27,8 @@ final class ChatStore {
     let cache: ConversationCache?
     private var restored = false
     private var historyGeneration: [ThreadKey: Int] = [:]
-    init(api: ChatAPI, cache: ConversationCache? = nil) {
+    init(api: ChatAPI, cache: ConversationCache? = nil, draftBox: DraftBox? = nil) {
+        self.draftBox = draftBox ?? DraftBox()
         self.api = api
         self.cache = cache
     }
@@ -109,8 +110,18 @@ final class ChatStore {
     private(set) var streamingReplyText: [ThreadKey: String] = [:]
     private(set) var completedSpeechTurn: [ThreadKey: String] = [:]
     private(set) var latestCompletedTurn: [ThreadKey: String] = [:]
-    var drafts: [ThreadKey: String] = [:]
-    var attachments: [ThreadKey: [DraftAttachment]] = [:]
+    let draftBox: DraftBox
+    /// #13703: a lock ends the session, and a request on it can only fail.
+    @ObservationIgnored private var closed = false
+    func close() { closed = true }
+    var drafts: [ThreadKey: String] {
+        get { draftBox.drafts }
+        set { draftBox.drafts = newValue }
+    }
+    var attachments: [ThreadKey: [DraftAttachment]] {
+        get { draftBox.attachments }
+        set { draftBox.attachments = newValue }
+    }
 
     func addAttachments(_ files: [DraftAttachment], to key: ThreadKey) {
         guard !files.isEmpty else { return }
@@ -291,6 +302,9 @@ final class ChatStore {
 
     func stop(_ key: ThreadKey) async {
         guard let turn = activeTurns[key], stopping.insert(key).inserted else { return }
+        #if os(iOS)
+        replyStopAsked?(turn)
+        #endif
         do {
             let receipt = try await api.stop(turn, in: key)
             guard receipt.turn_id == turn else { throw ChatError("Unexpected cancellation receipt.") }
@@ -306,6 +320,8 @@ final class ChatStore {
     @ObservationIgnored private(set) var lastDeviceInferenceTurn: [ThreadKey: String] = [:]
     /// The turn and the text received, when a reply stream ends without a completed reply (#14217).
     @ObservationIgnored var replyCutShort: (@MainActor (String, String) -> Void)?
+    /// The turn, at the moment the user presses Stop and before the server answers (#13703).
+    @ObservationIgnored var replyStopAsked: (@MainActor (String) -> Void)?
     #endif
 
     func send(_ key: ThreadKey, voiceText: String? = nil, onAccepted: ((String) -> Void)? = nil) async {
@@ -331,7 +347,7 @@ final class ChatStore {
         let original = voiceText ?? drafts[key, default: ""]
         let files = voiceText == nil ? attachments[key] ?? [] : []
         let text = original.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !editingThreads.contains(key), messages[key] != nil, busy.insert(key).inserted else { return nil }
+        guard !closed, !text.isEmpty, !editingThreads.contains(key), messages[key] != nil, busy.insert(key).inserted else { return nil }
         historyGeneration[key, default: 0] += 1
         streamingReplyText[key] = nil
         started[key] = .now
@@ -488,7 +504,8 @@ final class ChatStore {
             replyCutShort?(turn, messages[key]?.last(where: { $0.id == turn })?.text ?? "")
         }
         #endif
-        if stopping.contains(key), let turn = activeTurns[key] {
+        // #13703: a lock can end a stopped reply; its session takes no more requests.
+        if !closed, stopping.contains(key), let turn = activeTurns[key] {
             do {
                 let history = try await api.history(key)
                 messages[key] = history.turns.flatMap(\.messages)

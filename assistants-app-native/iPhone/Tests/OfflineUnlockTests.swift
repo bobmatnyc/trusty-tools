@@ -33,7 +33,35 @@ private final class ReachableMac: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
+/// Accepts a request and never answers it.
+private final class SilentMac: URLProtocol, @unchecked Sendable {
+    static let started = OSAllocatedUnfairLock<AsyncStream<Void>.Continuation?>(initialState: nil)
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() { Self.started.withLock { _ = $0?.yield() } }
+    override func stopLoading() {}
+}
+
 @MainActor final class OfflineUnlockTests: XCTestCase {
+    /// #14210: without the refusal, the later requests raise an exception that ends the test process.
+    func testALockEndsARunningRequestAndRefusesLaterOnes() async throws {
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        SilentMac.started.withLock { $0 = signal }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SilentMac.self]
+        let transport = SessionTransport(configuration: config)
+        let request = URLRequest(url: URL(string: "https://offline.invalid/api")!)
+        let running = Task { _ = try await transport.data(for: request) }
+        for await _ in started { break }
+        transport.invalidateAndCancel()
+        do { try await running.value; XCTFail("the running request must end") } catch {}
+        // The last running request has returned, so the session is invalidated now.
+        do { _ = try await transport.data(for: request); XCTFail("refused") }
+        catch { XCTAssertEqual((error as? URLError)?.code, .cancelled) }
+        do { _ = try await transport.bytes(for: request); XCTFail("refused") }
+        catch { XCTAssertEqual((error as? URLError)?.code, .cancelled) }
+    }
+
     func testOfflineUnlockAndReconnectUseOneLocalAuthentication() async throws {
         let invite = try PairingInvitation(URL(string: "trustypair://pair?origin=https://offline.invalid&token=abcdefghijklmnopqrstuv")!)
         var pair = try PairedMac(invitation: invite, context: LAContext())
@@ -69,6 +97,7 @@ private final class ReachableMac: URLProtocol, @unchecked Sendable {
         XCTAssertEqual(ReachableMac.directoryRequests.withLock { $0 }, initialCount + 1)
         XCTAssertTrue(gate.store?.cache === cache)
         XCTAssertEqual(authCount, 1)
+        gate.store?.drafts[thread] = "Dictated, not sent"
         gate.lock()
         await gate.unlock()
         XCTAssertNil(gate.localCache)
@@ -77,6 +106,78 @@ private final class ReachableMac: URLProtocol, @unchecked Sendable {
         gate.enteredBackground()
         await gate.unlock()
         XCTAssertEqual(authCount, 2)
+        XCTAssertEqual(gate.store?.drafts[thread], "Dictated, not sent", "#13703: an app switch keeps unsent words")
+    }
+
+    /// #13703: the lock ends the session while Send waits for the last dictated words.
+    func testALockDuringTheSendWaitKeepsTheWordsAndStartsNoRequest() async throws {
+        let invite = try PairingInvitation(URL(string: "trustypair://pair?origin=https://offline.invalid&token=abcdefghijklmnopqrstuv")!)
+        var pair = try PairedMac(invitation: invite, context: LAContext())
+        pair.pendingToken = nil
+        pair.identity = "offline-test"
+        let gate = PhoneGate(loadPair: { pair }, authorize: { _ in }, handshakeConfiguration: {
+            let config = URLSessionConfiguration.ephemeral
+            config.protocolClasses = [ReachableMac.self]
+            return config
+        })
+        await gate.unlock()
+        let store = try XCTUnwrap(gate.store)
+        let key = ThreadKey(assistant: "sample", thread: "thread")
+        store.selection = key
+        store.messages[key] = []
+        store.drafts[key] = "Book"
+        let chat = PhoneVoiceChat()
+        chat.attach(store: store, key: key)
+        chat.voice.simulateRecognition(["a table"], mode: .dictation)
+        let sending = Task { await chat.send(store: store, key: key) }
+        for _ in 0..<100 where !chat.voice.awaitsLastResult { try await Task.sleep(for: .milliseconds(2)) }
+        XCTAssertTrue(chat.voice.awaitsLastResult)
+        gate.lock()
+        await sending.value // At most half a second.
+        XCTAssertEqual(store.messages[key]?.count, 0)
+        XCTAssertNil(store.errors[key], "no request starts on the closed session")
+        chat.disconnect()
+        gate.enteredBackground()
+        await gate.unlock()
+        XCTAssertFalse(try XCTUnwrap(gate.store) === store)
+        XCTAssertEqual(gate.store?.drafts[key], "Book a table")
+        gate.lock()
+    }
+
+    /// #13703: held words need an unlock, and another pairing or a forgotten Mac never gets them.
+    func testHeldDraftsStayWithTheirPairingAndGoWhenItIsForgotten() async throws {
+        func pairing() throws -> PairedMac {
+            let link = URL(string: "trustypair://pair?origin=https://offline.invalid&token=abcdefghijklmnopqrstuv")!
+            var pair = try PairedMac(invitation: PairingInvitation(link), context: LAContext())
+            pair.pendingToken = nil
+            pair.identity = "offline-test"
+            return pair
+        }
+        var pair = try pairing()
+        let gate = PhoneGate(loadPair: { pair }, authorize: { _ in }, handshakeConfiguration: {
+            let config = URLSessionConfiguration.ephemeral
+            config.protocolClasses = [ReachableMac.self]
+            return config
+        })
+        let key = ThreadKey(assistant: "offline-test", thread: "held")
+        await gate.unlock()
+        gate.store?.drafts[key] = "Held"
+        gate.enteredBackground()
+        XCTAssertNil(gate.store, "nothing to show or read while locked")
+        XCTAssertNil(gate.localCache)
+        await gate.unlock()
+        XCTAssertEqual(gate.store?.drafts[key], "Held")
+        gate.enteredBackground()
+        pair = try pairing()
+        await gate.unlock()
+        XCTAssertNotNil(gate.store)
+        XCTAssertNil(gate.store?.drafts[key], "another pairing")
+        gate.store?.drafts[key] = "Held"
+        gate.forget()
+        gate.enteredBackground()
+        await gate.unlock()
+        XCTAssertNotNil(gate.store)
+        XCTAssertNil(gate.store?.drafts[key], "a forgotten Mac")
     }
 
     func testCancelledAuthenticationStaysLocked() async throws {

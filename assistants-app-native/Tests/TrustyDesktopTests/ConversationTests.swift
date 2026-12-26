@@ -217,17 +217,17 @@ final class ConversationTests: XCTestCase {
         XCTAssertThrowsError(try DesktopAttachmentSource.file(file).load())
     }
 
-    func testManualMicSendsFinalRevisionOnceWhenClickedAgain() {
-        var sent: [String] = []
+    func testManualMicKeepsFinalRevisionOnceWhenClickedAgain() {
+        var kept: [String] = []
         let mic = DesktopDictation()
-        mic.beginMessage { sent.append($0) }
+        mic.beginMessage { kept.append($0) }
         mic.receiveManual("change", final: false)
         mic.receiveManual("change the time", final: false)
-        XCTAssertTrue(sent.isEmpty)
+        XCTAssertTrue(kept.isEmpty)
         mic.toggle { _ in XCTFail("A second click should finish the current turn") }
         mic.receiveManual("Change the time.", final: true)
         mic.receiveManual("late result", final: true)
-        XCTAssertEqual(sent, ["Change the time."])
+        XCTAssertEqual(kept, ["Change the time."])
         XCTAssertFalse(mic.active)
     }
 
@@ -238,7 +238,7 @@ final class ConversationTests: XCTestCase {
         editor.setSelectedRange(selection)
         let microphone = DesktopDictation()
         microphone.beginMessage { _ in XCTFail("Cancelled speech must not send") }
-        editor.cancelListening = { microphone.cancel(); return true }
+        editor.escape = { microphone.cancel(); return true }
         microphone.receiveManual("replacement", final: false)
         let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
             timestamp: 0, windowNumber: 0, context: nil, characters: "\u{1b}",

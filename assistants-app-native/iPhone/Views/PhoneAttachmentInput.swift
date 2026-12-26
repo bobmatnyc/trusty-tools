@@ -21,11 +21,24 @@ struct PhoneDraftEditor: UIViewRepresentable {
     @Binding var editing: Bool
     /// #13703: read-only while live dictation words show, so typed keys are never dropped.
     var readOnly = false
+    var selection: Binding<NSRange?> = .constant(nil)
+    /// The opened editor fills the height it is given; at rest the field grows to six lines.
+    var fills = false
+    /// A tap in the text. Focus set by the app does not call it.
+    var tapped: () -> Void = {}
+    /// Escape on a hardware keyboard.
+    var escape: () -> Void = {}
     let receive: ([NSItemProvider]) -> Void
     @ScaledMetric(relativeTo: .body) private var pointSize: CGFloat = 17
 
     final class Editor: UITextView {
         var receive: (([NSItemProvider]) -> Void)?
+        var escape: (() -> Void)?
+        override var keyCommands: [UIKeyCommand]? {
+            guard escape != nil else { return super.keyCommands }
+            return [UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escapePressed))]
+        }
+        @objc private func escapePressed() { escape?() }
         override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
             if action == #selector(paste(_:)), UIPasteboard.general.hasImages || UIPasteboard.general.hasURLs ||
                 UIPasteboard.general.contains(pasteboardTypes: [trustyAttachmentType.identifier, UTType.pdf.identifier]) {
@@ -40,9 +53,18 @@ struct PhoneDraftEditor: UIViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, UITextViewDelegate {
+    final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
         var owner: PhoneDraftEditor
+        var restore: NSRange?
         init(_ owner: PhoneDraftEditor) { self.owner = owner }
+        @objc func tapped(_ tap: UITapGestureRecognizer) {
+            owner.tapped()
+            if let view = tap.view as? UITextView, view.isEditable { view.becomeFirstResponder() }
+        }
+        func gestureRecognizer(_ one: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+        func textViewDidChangeSelection(_ view: UITextView) {
+            if restore == nil { owner.selection.wrappedValue = view.selectedRange }
+        }
         func textViewDidChange(_ view: UITextView) { owner.text = view.text }
         func textViewDidBeginEditing(_ view: UITextView) { owner.editing = true }
         func textViewDidEndEditing(_ view: UITextView) { owner.editing = false }
@@ -51,7 +73,12 @@ struct PhoneDraftEditor: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> Editor {
         let view = Editor()
+        context.coordinator.restore = selection.wrappedValue
         view.delegate = context.coordinator
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped))
+        tap.cancelsTouchesInView = false
+        tap.delegate = context.coordinator
+        view.addGestureRecognizer(tap)
         view.backgroundColor = .clear
         view.pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.data.identifier, UTType.fileURL.identifier])
         view.font = .systemFont(ofSize: pointSize)
@@ -65,13 +92,19 @@ struct PhoneDraftEditor: UIViewRepresentable {
     func updateUIView(_ view: Editor, context: Context) {
         context.coordinator.owner = self
         view.receive = receive
+        view.escape = fills ? escape : nil
         if view.font?.pointSize != pointSize { view.font = .systemFont(ofSize: pointSize) }
         if view.text != text && view.markedTextRange == nil { view.text = text }
+        if let range = context.coordinator.restore {
+            context.coordinator.restore = nil
+            if NSMaxRange(range) <= (text as NSString).length { view.selectedRange = range }
+        }
         if view.isEditable == readOnly { view.isEditable = !readOnly }
         if (!editing || readOnly) && view.isFirstResponder { view.resignFirstResponder() }
     }
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: Editor, context: Context) -> CGSize? {
         guard let width = proposal.width else { return nil }
+        if fills, let height = proposal.height, height.isFinite { return CGSize(width: width, height: height) }
         let line = uiView.font?.lineHeight ?? 20
         let height = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         return CGSize(width: width, height: ceil(min(line * 6, max(line, height))))
