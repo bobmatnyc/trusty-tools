@@ -652,7 +652,10 @@ impl ActiveHeaders {
                 // The tab may be another session's by now, and so its headers.
                 worker.live(owner)?;
                 self.end(|o| same_tab(o, owner));
-                self.send_clear(owner, worker).await?;
+                // #12983: the clear ran, but the user has the tab.
+                if let Some(cancelled) = self.send_clear(owner, worker).await? {
+                    return Err(cancelled);
+                }
                 return Ok(done(owner, Json::Null, Vec::new()));
             }
         };
@@ -708,13 +711,24 @@ impl ActiveHeaders {
     /// Chrome confirmed that.
     /// Test: `a_refused_clear_drops_the_connection`,
     /// `a_tab_or_op_the_worker_does_not_have_counts_as_cleared`.
-    async fn send_clear(&self, to: &Owner, worker: &impl Worker) -> Result<(), Refusal> {
+    ///
+    /// `Some` is the refusal for an agent's own clear of a tab the user
+    /// cancelled (#12983); the clear is confirmed all the same.
+    async fn send_clear(
+        &self,
+        to: &Owner,
+        worker: &impl Worker,
+    ) -> Result<Option<Refusal>, Refusal> {
         let command = Command {
             to: to.clone(),
             args: args(to.tab, Json::Null, Vec::new()),
         };
+        let mut cancelled = None;
         let refused = match worker.send(command).await {
-            Ok(result) if confirms(&result, 0) => None,
+            Ok(result) if confirms(&result, 0) => {
+                cancelled = crate::refusal::cancelled_result(&result, to.tab);
+                None
+            }
             Ok(_) => Some(Refusal::new("BrowserRefused")),
             // A closed tab, or an extension without the op, holds no rule.
             Err(exc) if ["TabNotFound", "InvalidOperation"].contains(&exc.code.as_str()) => None,
@@ -722,7 +736,7 @@ impl ActiveHeaders {
         };
         let Some(refused) = refused else {
             self.tab_closed(&to.generation, to.tab);
-            return Ok(());
+            return Ok(cancelled);
         };
         worker.drop_connection(&to.generation);
         self.worker_gone(&to.generation);
