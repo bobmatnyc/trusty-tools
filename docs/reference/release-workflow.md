@@ -1461,6 +1461,8 @@ cargo mutants --in-diff <scratch>/crate.diff --package <crate> -j <N> -o <scratc
 - Keep scratch and target directories outside the checkout, and remove them afterwards.
 - Calibration: the 2026-12 pilot took about 27 s per mutant at `-j 1`, about 108 CPU-minutes and about 395k agent tokens for 111 mutants, confirmation included.
 
+**Proof-covered functions.** A function with a passing Kani proof that asserts its full input-to-output mapping may be excluded from `cargo mutants --in-diff` runs, for example with `--exclude-re`. List each excluded function here with its harness name. Independent mutation sampling still runs for code that no proof covers. Replacement rule and non-vacuity checks: [test-ladder-baseline.md](test-ladder-baseline.md#formal-proofs-kani-when-a-proof-is-written-and-when-a-test-stays).
+
 **Gap to issue.**
 1. A finder agent reads the tests nearest each MISSED mutant and proposes at most 5 candidates.
 2. A second agent reruns each candidate alone (`-f`/`-F`, one mutant) and agrees or rejects it. Exclude equivalent mutants and code a unit test cannot reach, such as real-Keychain paths.

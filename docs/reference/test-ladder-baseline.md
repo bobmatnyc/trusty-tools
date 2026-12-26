@@ -375,6 +375,53 @@ which is exactly what let #7813's defect through: the exact resolved exe path
 was wrong, but it still started with `/`, so `starts_with('/')` never caught
 it. Refs #7813.
 
+## Formal Proofs (Kani): When a Proof Is Written and When a Test Stays
+
+A Kani proof here is a bounded model check of a production function. It lives
+in the same crate under `#[cfg(kani)]` and runs on demand on the Linux build
+host through `scripts/kani_prove.sh`, at one pinned Kani version. It is not a CI
+gate. A CI job would be a separate proposal. A passing proof covers the inputs
+within the harness's stated bounds and assumptions, and nothing outside them.
+
+**Write a proof** for a pure function with a small or finite input domain:
+enums, `Option` presence, small integers, short byte strings. Choose a proof
+when the unit tests sample a domain that the proof can cover exhaustively
+within its bound.
+
+**A test stays** for:
+- integration tests and JSON or wire-format tests;
+- a regression test for a reported bug;
+- anything outside the proof's bound, such as large inputs or string contents;
+- IO, time, async or global state;
+- any property that no proof asserts.
+
+**Replacement rule.** A unit test is retired only when all five hold:
+1. The proof asserts the same property, including the exact error, not only an
+   Ok/Err split.
+2. The proof passes on the Linux build host.
+3. A deliberate fault that the test would catch makes the proof fail.
+4. A Kani CI job runs the proof. A proof that runs only on demand retires
+   nothing, and no proof is a CI gate today.
+5. The retiring commit cites the proof's harness name.
+
+**Non-vacuity.** A proof that cannot reach a branch proves nothing about it.
+Every branch reachable inside the bound carries a `kani::cover!`. The runner
+fails unless the cover total equals `EXPECTED_COVERS` in `scripts/kani_prove.sh` (9 for the first proof) and
+every cover is satisfied. Its fault modes run on a temporary copy of the
+function: `--faulty=revise` deletes the `Revise` arm, `--faulty=swap` exchanges
+two rejection reasons, and `--faulty=all` runs both. `revise` passes only when
+both the Ok/Err assertion and the reason assertion fail. `swap` passes only
+when the reason assertion fails and the Ok/Err assertion does not. Run
+`--faulty=all` before retiring any test.
+
+**First proof:** `verdict_proofs::validate_ok_iff_spec` in
+`trusty-delegation-guard`, for `DgVerdict::validate` (#13954). The proof
+fully covers two `validate` unit tests: `allow_with_failure_category_is_rejected`
+and `revise_without_rule_ref_is_rejected`. It covers `status_and_verdict_must_agree`
+for 4 of its 5 cases. The 301-character `mismatch` case lies outside the bound,
+so the unit tests (`mismatch_of_301_*`) keep it. All three tests stay until a
+Kani CI job exists, because the proof runs only on demand.
+
 ## How Much Gate Output the PR Body Owes
 
 A PR body may summarise a **passing** gate as command + counts + scope —
