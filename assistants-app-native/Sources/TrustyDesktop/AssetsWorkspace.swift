@@ -85,7 +85,7 @@ struct AssetsWorkspace: View {
     var body: some View {
         Group {
             if showAccount {
-                WorkspaceSettings(store: store, close: { showAccount = false }, lock: lock)
+                WorkspaceSettings(store: store, close: { showAccount = false })
             } else if let editingSection, let name = editingAssistant {
                 LocalAssistantPage(name: name, page: editingSection) { self.editingSection = nil }
             } else if let filing {
@@ -133,6 +133,15 @@ struct AssetsWorkspace: View {
     }
 
     #if os(macOS)
+    /// Threads and Media are browsers, not settings.
+    private var tabScope: SettingScope? {
+        switch tab {
+        case .assistants: selectedName.map(SettingScope.assistant)
+        case .projects: .project
+        case .threads, .media: nil
+        }
+    }
+
     private var settingsSidebar: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button(action: close) { Label("Back to chat", systemImage: "chevron.backward") }
@@ -157,6 +166,7 @@ struct AssetsWorkspace: View {
                 Label("Account & devices", systemImage: "person.crop.circle")
             }.buttonStyle(.plain).padding(.vertical, 7)
             Button(action: lock) { Label("Lock session", systemImage: "lock") }
+                .help("Lock the session on this Mac")
                 .buttonStyle(.plain).foregroundStyle(Foundry.secondary)
         }.padding(20).frame(width: 218).background(Foundry.raised)
     }
@@ -205,7 +215,10 @@ struct AssetsWorkspace: View {
         VStack(spacing: 0) {
             #if os(macOS)
             HStack {
-                Text(tab.rawValue).font(.title.bold()).accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(tab.rawValue).font(.title.bold()).accessibilityAddTraits(.isHeader)
+                    if let tabScope { Text(tabScope.label).font(.callout).foregroundStyle(Foundry.secondary).lineLimit(1) }
+                }
                 Spacer()
                 Button { revision += 1 } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(.plain).accessibilityLabel("Refresh settings")
