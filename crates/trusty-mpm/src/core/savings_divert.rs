@@ -329,7 +329,7 @@ pub(crate) fn resolve_session_price(root: &Path, session_id: &str) -> Option<Par
 
 /// `resolve_session_price` for a caller that must report why it has no price.
 ///
-/// Why (#13629): `tm savings record read` exits non-zero on a row it cannot
+/// Why (#13629): the CLI that books a read exits non-zero on a row it cannot
 /// price, and must name the model.
 /// What: the same sources and price table. One difference: a statusline record
 /// that exists but cannot be read is an error, not a config-chain guess, unless
