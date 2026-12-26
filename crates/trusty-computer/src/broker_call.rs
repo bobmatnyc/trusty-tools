@@ -409,6 +409,12 @@ impl<L: Launcher> Inner<L> {
         } else {
             self.drive(driver_tool, &driver_args, grant.scope)
         };
+        // #13511: a menu the driver could not front records the window order in front of it.
+        if tool == "invoke_menu"
+            && let Some(order) = self.menu_refusal_order(&reply, grant.scope)
+        {
+            rec.insert("window_order".into(), order);
+        }
         if tool == permissions::DRIVER_TOOL && reply["ok"] == json!(true) {
             // #13162: three statuses, the third from the broker's own preflight.
             reply["result"] = permissions::report(&reply["result"], self.host.post_event_access());
