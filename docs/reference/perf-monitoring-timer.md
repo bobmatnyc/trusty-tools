@@ -9,7 +9,9 @@
 | `scripts/perf_timer.sh` | Dispatcher: configuration, clocks, the tick |
 | `scripts/lib/perf_timer_gate.sh` | Time bounds, process-group kill, tick lock, R3 busy gate |
 | `scripts/lib/perf_timer_status.sh` | Status writes, log trimming, output pruning |
-| `scripts/lib/perf_timer_wt.sh` | Daily refresh of the timer worktree |
+| `scripts/lib/perf_timer_wt.sh` | Daily update of the timer checkout |
+| `scripts/lib/perf_timer_health.sh` | Tick checks: overdue results, health checks, alerts; their repeat in a long tick |
+| `scripts/perf_alert_deliver.py` | Sends due alerts to the Architect inbox, once each |
 | `scripts/lib/perf_timer_routines.sh` | R1, R2, R2b, R3 |
 | `scripts/perf_proc_mem_sample.py` | R1 sampler |
 | `scripts/perf_timer_selftest.sh` | Self-test (temp dirs and stubs only) |
@@ -19,20 +21,37 @@
 
 ## Where the code comes from
 
-- **Install copy** (`.trusty-mpm/perf/timer-bin/`, written by `perf_timer_install.sh`): the dispatcher, `lib/`, the R1 sampler and the self-test, taken from one commit; `SOURCE_COMMIT` holds its sha. launchd runs only this copy, with `PERF_REPO_ROOT` set to the main checkout. It changes only when someone reinstalls.
-- **Timer worktree** (`.trusty-mpm/perf/timer-checkout/`, detached at `origin/main`, refreshed daily): the R2, R2b and R3 scripts (`perf_sampler.sh`, `drift_test_mem_search.py` and its libs), `perf_status_write.sh` and `testdata/`.
+- **Install copy** (`.trusty-mpm/perf/timer-bin/`, written by `perf_timer_install.sh`): the dispatcher, `lib/`, the R1 sampler, the alert delivery and the self-test, taken from one commit; `SOURCE_COMMIT` holds its sha. launchd runs only this copy, with `PERF_REPO_ROOT` set to the main checkout. It changes only when someone reinstalls.
+- **Timer checkout** (a detached worktree of `origin/main`, updated daily: the one `.trusty-mpm/perf/timer-checkouts/current` names, else the hand-made `.trusty-mpm/perf/timer-checkout/`): `perf_health_checks.py`, the R2, R2b and R3 scripts (`perf_sampler.sh`, `drift_test_mem_search.py` and its libs), `perf_status_write.sh` and `testdata/`.
 - **Main checkout**: the cwd of every routine and the home of `.trusty-mpm/perf/`. No timer code runs from it, except the status writer when the worktree is missing.
 
 ## Schedule and routines
 
 One tick every 15 minutes (`StartInterval 900`, `RunAtLoad false`). Every routine runs in the foreground of the tick, under one lock.
 
+- **Tick checks**, first in every tick, at any load (#14231): overdue results, `scripts/perf_health_checks.py tick` (limit 180 s), alert delivery, then R1. While a longer routine runs, launchd starts no second tick, so the running tick repeats these checks every 15 minutes in the background.
 - **R1**, every tick: `perf_proc_mem_sample.py` reads `launchctl list`, `ps`, swap, memory pressure and `vm_stat`, and appends one row. Read-only. Limit 300 s.
-- **R2**, once a day in the 03:00-06:59 local window: `scripts/perf_sampler.sh --tool memory`, then `--tool search`. It calls only allowlisted read methods on the daemon sockets. Limit 1200 s per tool. A sampler exit 30 (host load too high) is a busy skip, retried on the next tick in the window.
-- **R2b**, once a day in the same window after R2, behind the busy gate: `scripts/drift_test_mem_search.py --lanes search` against `testdata/drift/mem-search/baseline.json`. Read-only. Limit 900 s.
+- **R2**, once a day in the 03:00-06:59 local window: `scripts/perf_sampler.sh --tool memory`, then `--tool search`. It calls only allowlisted read methods on the daemon sockets. Limit 1200 s per tool. It runs at any load and records it.
+- **R2b**, once a day at any hour, behind the busy gate: `scripts/drift_test_mem_search.py --lanes search` against `testdata/drift/mem-search/baseline.json`. Read-only. Limit 900 s. `alert` when a search lane has recall@10 under 0.70 or more than 10% degraded answers; other findings are `warn`.
 - **R3**, 14 days after its last start, behind the busy gate: `scripts/drift_test_mem_search.py --dream`. It writes and then deletes `drift-*-test-*` palaces on the live trusty-memory daemon. Limit 3600 s. With no start stamp, R3 is due at the first idle tick.
 
-Before R2, once a day, the timer refreshes its detached worktree of `origin/main` (`git fetch`, then `checkout --detach --force origin/main` only if the worktree is clean; limit 300 s). R2, R2b and R3 take their scripts and test data from that worktree, never from the main checkout. Without the worktree they write `failed` and run nothing.
+Before R2, once a day, the timer updates its checkout (limit 600 s): `git fetch`, a new sparse worktree of `origin/main` (root files, `scripts/`, `testdata/`) under `timer-checkouts/`, then one rename of the file `timer-checkouts/current`. An update killed at any moment leaves the old checkout or the new one in use. The next update removes a half-built one and clean old ones. A checkout with local changes gives `timer-checkout alert` (`failed` when the update failed too, which does not count as a result) and is never changed or removed; remove it with `git worktree remove` after a look at its changes. R2, R2b and R3 take their scripts and test data from the checkout in use, never from the main checkout. Without one they write `failed` and run nothing.
+
+## Overdue results and alerts
+
+`status.json` holds `stale-results`: `alert` when the newest result (`ok`, `warn` or `alert`) of `health-checks` or `proc-mem` is older than 60 minutes, or that of a daily run (`sampler-memory`, `sampler-search`, `drift-daily`, `timer-checkout`) older than 36 hours.
+
+One line goes to the Architect inbox per change of state (`trusty-architect-inbox notify`, kind `blocker` when something goes bad, `fyi` when it recovers), never per tick. Sources: the health checks, an overdue result, drift recall or degraded answers past the limit, a dirty checkout, and health checks that are missing or fail. All go through `timer-state/health/alerts-due.jsonl`. A failed send stays due for the next tick. After a kill between a send and its record, the next run looks for the alert's id in the inbox file and sends again only if it is not there. `alert-delivery` in `status.json` is `failed` when a send fails or the command or the inbox location is missing.
+
+## Health checks
+
+`scripts/perf_health_data.json` lists every call, check and limit, and what is not checked and why. The calls go to the daemon sockets. No trusty CLI is run, because the CLI starts a daemon that is down; a stopped daemon is reported as `unreachable`.
+
+- **The checks query one Search index (`trusty-tools-4e2cf878`) every 15 minutes, so that index never becomes idle.** Anything the daemon does for an idle index does not happen to this one, and its memory is part of every Search footprint recorded here.
+- Each degraded flag of Search is its own check (`search.flag.*`), so a lasting one does not hide a new one. `results_may_be_stale` is not checked: it is true after every pull until the next reindex or reconcile.
+- `search.freshness` compares the corpus file's time (`meta.last_indexed` of a query) with the newest commit of the main checkout that touches `crates/*/src/*.rs`. A file-watcher update moves that time, and so does a daemon start, so a stale index can look fresh for 24 h after a start.
+- `search.chunks` stays bad until the count is back within 10% of the count before the loss. After a deliberate removal, accept the new count between two ticks: delete `search.chunks` from `series` and from `checks` in `timer-state/health/state.json`.
+- The memory counts are recorded as `warn` and never send an alert.
 
 ## Busy gate (R2b and R3)
 
@@ -55,18 +74,20 @@ The job signals only processes it started. R1, R2 and status writes run under `b
 Everything goes under `<repo>/.trusty-mpm/perf/` (excluded locally through `.git/info/exclude`, not by `.gitignore`; `PERF_DIR` overrides it):
 
 - `timer.log` (trimmed to 2000 lines over 1 MiB), `timer-launchd.log` (cleared over 64 KiB)
+- `health-initialized`: the health checks ran their `init` here. Delete it only for a deliberate fresh start, together with `timer-state/health/`; with it present, a missing health state file is an alert
 - `status.json`, through `scripts/perf_status_write.sh`
-- `timer-state/` (lock, day stamps, R3 start stamp, group pid files)
+- `timer-state/` (lock, day stamps, `result-<tool>` times, R3 start stamp, group pid files, `health/` with `alerts-due.jsonl` and `alerts-sent.jsonl`)
 - `proc-mem/<YYYY-MM>.ndjson` and `proc-mem/findings.ndjson` (R1; newest 6 months kept)
 - `<tool>/sampler/timer-<UTC>/` (R2), `drift-daily/` (R2b), `drift-checkup/` (R3); removed after 90 days
-- `timer-checkout/`, the detached worktree; `timer-bin/` and `timer-bin.prev/`, the install copy and the previous one
+- `timer-checkout/` and `timer-checkouts/`, the detached worktrees; `timer-bin/` and `timer-bin.prev/`, the install copy and the previous one
 
 R3 also appends to `~/.trusty-tools/drift/mem-search/runs.jsonl`.
 
 ## Install and upgrade
 
 1. Create the timer worktree once, from the main checkout: `git worktree add --detach .trusty-mpm/perf/timer-checkout origin/main`.
-2. From a clean checkout at the commit to install (the main checkout or any worktree), run:
+2. Tell the timer where the Architect inbox is: write that directory's absolute path as the only line of `.trusty-mpm/perf/architect-inbox-dir` (not committed). Without it no alert can be delivered, so the installer refuses: it prints an error, exits 1 and changes nothing.
+3. From a clean checkout at the commit to install (the main checkout or any worktree), run:
 
    ```bash
    scripts/perf_timer_install.sh --plist-out "$TMPDIR/com.trusty.perf-monitoring.plist"
@@ -74,11 +95,11 @@ R3 also appends to `~/.trusty-tools/drift/mem-search/runs.jsonl`.
    ```
 
    The script copies the timer files from that commit into `<main checkout>/.trusty-mpm/perf/timer-bin` (a temp dir, then a rename; the old copy becomes `timer-bin.prev`), records the sha in `SOURCE_COMMIT`, and renders the plist (`__REPO__` = main checkout, `__BIN__` = install dir). `--repo` and `--dest` override both. It never runs `launchctl` and never writes `~/Library/LaunchAgents`; it prints those steps.
-3. Optional: to delay the first R3 by 14 days, write `date +%s` to `.trusty-mpm/perf/timer-state/r3-last`.
-4. Operator: copy the rendered plist to `~/Library/LaunchAgents/` and run the printed `launchctl bootout` and `launchctl bootstrap gui/$(id -u) ...` commands.
-5. Verify: `launchctl print gui/$(id -u)/com.trusty.perf-monitoring` shows `run interval = 900`. After the first tick, `timer.log` holds an R1 line and `status.json` is updated.
+4. Optional: to delay the first R3 by 14 days, write `date +%s` to `.trusty-mpm/perf/timer-state/r3-last`.
+5. Operator: copy the rendered plist to `~/Library/LaunchAgents/` and run the printed `launchctl bootout` and `launchctl bootstrap gui/$(id -u) ...` commands.
+6. Verify: `launchctl print gui/$(id -u)/com.trusty.perf-monitoring` shows `run interval = 900`. After the first tick, `timer.log` holds an R1 line and `status.json` is updated.
 
-An upgrade is step 2 alone: the next tick runs the new copy. Re-bootstrap only when the plist changed.
+An upgrade is step 3 alone: the next tick runs the new copy. If the timer checkout has no health script yet, the first tick writes `health-checks skipped`, sends no alert and updates the checkout. A script still missing on the next tick is an alert. Re-bootstrap only when the plist changed.
 
 ## Rollback
 
@@ -95,9 +116,10 @@ An upgrade is step 2 alone: the next tick runs the new copy. Re-bootstrap only w
 
 ## Accepted gaps
 
-- While R3 runs (up to an hour), other ticks are skipped, so R1 has a gap.
+- A stopped timer cannot report itself; something else has to watch it.
+- A daily run that has no result yet counts from the first tick that looks for it, so its first overdue alert comes 36 h after the install.
 - The install swap is two renames; a tick that starts between them fails to start, and the next tick runs normally.
-- A night the host sleeps from before the window until after the next midnight is not reported as a skipped R2 or R2b.
+- A night the host sleeps from before the window until after the next midnight is not reported as a skipped R2; it shows as an overdue result after 36 h.
 - A SIGTERM between the R3 runner's start and its trap line exits without forwarding; launchd's group kill or the next tick's orphan reap covers it.
 - If writing `timer-state/r3-first-due` fails, a stamp-less overdue skip stays silent.
 - An empty start time in a pgid file (`ps` failed at start) is logged as "leader gone" and nothing is signalled.

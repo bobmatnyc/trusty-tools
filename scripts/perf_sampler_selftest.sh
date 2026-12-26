@@ -253,15 +253,55 @@ else
 	bad "envelope keys" "memory $km vs search $ks"
 fi
 
-# 4. L1 exactly 8 is not above the stop line: the run completes.
-run_case load-8 memory "8.00"
+# 3b. #14231: with no --load-stop a busy host is sampled, and the load recorded.
+run_case load-any memory "60.50,71.25,66.00"
+if [ "$rc" = 0 ] && jq -e '.outcome == "ok" and .sampling.good == 3 and .sampling.under_load == 3
+	and .load.max_l1 == 71.25 and .load.stop_above_l1 == null' "$env" >/dev/null &&
+	[ "$(jq -s -c 'map(.load1)' "$out/samples.ndjson")" = "[60.50,71.25,66.00]" ]; then
+	pass "L1 60-71, no stop: $(summary), max_l1 $(jq .load.max_l1 "$env") recorded"
+else
+	bad "L1 60-71, no stop" "got '$rc $(summary)' $(jq -s -c 'map(.load1)' "$out/samples.ndjson")"
+fi
+# 3c. #14231: a daemon that answers after 6 s is still a good sample. Real nc
+# against a fake daemon on a temp socket.
+slow="$(mktemp -d /tmp/pss.XXXXXX)"
+python3 -I - "$slow/s" "$work/rpc" <<'EOF' &
+import os, socket, subprocess, sys, time
+srv = socket.socket(socket.AF_UNIX)
+srv.bind(sys.argv[1])
+srv.listen(4)
+srv.settimeout(60)
+for delay in (6, 0):  # memory.status, then console_metrics
+    conn, _ = srv.accept()
+    req = conn.makefile().readline()
+    time.sleep(delay)
+    env = dict(os.environ, STUB_CALLS=os.devnull)
+    conn.sendall(subprocess.run([sys.argv[2], "s", req], env=env, capture_output=True).stdout)
+    conn.close()
+EOF
+slow_pid=$!
+for _ in $(seq 1 20); do [ -S "$slow/s" ] && break; sleep 0.5; done
+rc=0
+"$SAMPLER" --tool memory --socket "$slow/s" --max-samples 1 --load-stop 9999 --out-dir "$work/slow" >/dev/null 2>&1 || rc=$?
+env="$work/slow/envelope.json"
+if [ "$rc" = 0 ] && [ "$(jq .sampling.good "$env")" = 1 ]; then
+	pass "memory.status answered after 6 s: $(summary)"
+else
+	bad "memory.status answered after 6 s" "got '$rc $(summary)' $(jq -r .reason "$env" 2>/dev/null)"
+fi
+kill "$slow_pid" 2>/dev/null || true
+wait "$slow_pid" 2>/dev/null || true
+rm -rf "$slow"
+
+# 4. L1 exactly 8 is not above --load-stop 8: the run completes.
+run_case load-8 memory "8.00" --load-stop 8
 if [ "$rc" = 0 ] && [ "$(summary)" = "ok good=3 results=$(jq '.results | length' "$work/env-memory.json")" ]; then
 	pass "L1 8.00: runs, $(summary)"
 else
 	bad "L1 8.00" "got '$rc $(summary)'"
 fi
 # 5. L1 above 8 before any sample: skipped, no daemon call, no results.
-run_case load-skip search "8.01"
+run_case load-skip search "8.01" --load-stop 8
 if [ "$rc" = 30 ] && jq -e '.outcome == "skipped" and .results == [] and .sampling.good == 0
 	and (.reason | test("1-minute load 8.01 > 8"))' "$env" >/dev/null && [ ! -s "$calls" ]; then
 	pass "L1 8.01 first: exit 30, skipped ($(jq -r .reason "$env")), no call made"
@@ -269,7 +309,7 @@ else
 	bad "L1 8.01 first" "got '$rc $(summary)', calls $(wc -l <"$calls" | tr -d ' ')"
 fi
 # 6. L1 above 8 after one good sample: stopped, the reason recorded, exit 31.
-run_case load-stop memory "1.00,9.10"
+run_case load-stop memory "1.00,9.10" --load-stop 8
 if [ "$rc" = 31 ] && jq -e '.outcome == "stopped" and .sampling.good == 1
 	and (.reason | test("1-minute load 9.10 > 8; stopped after 1 good"))' "$env" >/dev/null; then
 	pass "L1 9.10 mid-run: exit 31, stopped ($(jq -r .reason "$env"))"

@@ -72,6 +72,8 @@ prune_bounded() {
 # ---- status ---------------------------------------------------------------
 # Record one status line via perf_status_write.sh, serialized by a short lock
 # because the script does read-modify-write on status.json.
+# A graded run (ok, warn, alert) that was written also stamps
+# timer-state/result-<tool>, which check_stale reads.
 # $1 tool, $2 verdict, $3 reason, $4 job
 write_status() {
 	tool="$1"
@@ -99,6 +101,7 @@ write_status() {
 	if [ -n "$out" ]; then
 		printf '%s\n' "$out" | while IFS= read -r line; do log info "$line"; done
 	fi
+	case "$rc:$verdict" in 0:ok | 0:warn | 0:alert) now_epoch >"$STATE/result-$tool" ;; esac
 	log_bound_rc "status write ($tool $verdict)" "$STATUS_WRITE_LIMIT_S" "$rc"
 	rm -rf "$STATUS_LOCK"
 	return 0

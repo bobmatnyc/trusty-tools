@@ -15,7 +15,8 @@
 #   --plist-out it renders scripts/launchd/com.trusty.perf-monitoring.plist
 #   from the same commit, replacing __REPO__ and __BIN__. It never runs
 #   launchctl and never writes to ~/Library/LaunchAgents; it prints the
-#   commands for the operator instead.
+#   commands for the operator instead. It refuses, exit 1 and nothing changed,
+#   when REPO/.trusty-mpm/perf/architect-inbox-dir names no existing directory.
 #   REPO (default: the main checkout of this repository, from
 #   `git rev-parse --git-common-dir`) is where .trusty-mpm/perf lives; DEST
 #   defaults to REPO/.trusty-mpm/perf/timer-bin.
@@ -48,9 +49,24 @@ REPO="$(cd "$REPO" && pwd)"
 DEST="${DEST:-$REPO/.trusty-mpm/perf/timer-bin}"
 case "$DEST" in /*) ;; *) DEST="$PWD/$DEST" ;; esac
 
+# #14231: without a usable inbox location every alert is undeliverable, and the
+# only sign would be a status nobody reads. Refuse before anything changes.
+inbox_file="$REPO/.trusty-mpm/perf/architect-inbox-dir"
+inbox="$(head -n 1 "$inbox_file" 2>/dev/null || true)"
+case "$inbox" in /*) ;; *) inbox="" ;; esac
+if [ -z "$inbox" ] || [ ! -d "$inbox" ]; then
+	{
+		echo "ERROR: NOT INSTALLED. The timer could not deliver any alert."
+		echo "  $inbox_file must hold the absolute path of the existing Architect inbox directory."
+		echo "  Write it, then run this again."
+	} >&2
+	exit 1
+fi
+
 SHA="$(git -C "$SRC" rev-parse HEAD)"
-FILES="perf_timer.sh perf_timer_selftest.sh perf_proc_mem_sample.py
-lib/perf_timer_gate.sh lib/perf_timer_status.sh lib/perf_timer_wt.sh lib/perf_timer_routines.sh"
+FILES="perf_timer.sh perf_timer_selftest.sh perf_proc_mem_sample.py perf_alert_deliver.py
+lib/perf_timer_gate.sh lib/perf_timer_status.sh lib/perf_timer_wt.sh lib/perf_timer_routines.sh
+lib/perf_timer_health.sh"
 
 mkdir -p "$(dirname "$DEST")"
 stage="$(mktemp -d "$(dirname "$DEST")/.timer-bin.XXXXXX")"
