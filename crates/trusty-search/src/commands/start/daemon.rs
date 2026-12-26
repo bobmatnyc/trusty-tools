@@ -435,6 +435,9 @@ pub async fn handle_start(args: super::StartArgs, verbose: bool) -> Result<()> {
     // Source daemon.env into the current environment (env var > file > default).
     crate::service::load_daemon_env();
 
+    // #14194: a mistyped trial switch stops the start instead of picking an arm.
+    crate::service::server::session_warm_switch().map_err(anyhow::Error::msg)?;
+
     // Issue #747 Fix D: warn on stale TRUSTY_DEVICE=cpu (Apple Silicon).
     crate::commands::startup_checks::warn_if_stale_cpu_device_on_apple_silicon();
 

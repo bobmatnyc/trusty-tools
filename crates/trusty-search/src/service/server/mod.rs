@@ -123,6 +123,7 @@ mod vector_health;
 mod warm_all;
 // #14194: warm one session's indexes at its start.
 mod session_warm;
+pub use session_warm::session_warm_switch;
 mod session_warm_run;
 
 // cfg(test) sub-modules — each < 500 lines
