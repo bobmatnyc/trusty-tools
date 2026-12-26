@@ -96,12 +96,7 @@ impl Fixture {
         let out = Command::new("git")
             .arg("-C")
             .arg(self.path("repo"))
-            .args([
-                "-c",
-                "user.name=toy",
-                "-c",
-                "user.email=toy@example.com",
-            ])
+            .args(["-c", "user.name=toy", "-c", "user.email=toy@example.com"])
             .args([
                 "-c",
                 "commit.gpgsign=false",
