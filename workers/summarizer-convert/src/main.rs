@@ -14,18 +14,25 @@
 //! `output: markdown` gets Xberg's Markdown renderer instead, answered with
 //! status `markdown` and no `[table ...]` blocks (Markdown renders tables).
 //! #14355: HTML to Markdown is the one exception, see `html_markdown`.
-//! Test: `workers/summarizer-convert/tests/worker.rs`
+//! #14382: a document that needs more memory than the limit ends the process
+//! (`worker::memory_limit`).
+//! Test: `workers/summarizer-convert/tests/worker.rs`, `tests/memory_limit.rs`
 
 mod tables;
 
 use std::io::{self, BufRead, BufWriter, Read, Write};
 use std::process::ExitCode;
 
+use trusty_summarizer::worker::memory_limit::LimitedAlloc;
 use trusty_summarizer::worker::proto::{Hello, OutputKind, Request, Response, WORKER_BIN};
 use trusty_summarizer::worker::watch::exit_when_host_is_gone;
 use xberg::core::config::{ExtractInput, ExtractionConfig, OutputFormat};
 use xberg::extraction::convert_html_to_markdown;
 use xberg::{ConversionOptions, ImageExtractionConfig, XbergError};
+
+/// #14382: every allocation of this process counts against its memory limit.
+#[global_allocator]
+static ALLOC: LimitedAlloc = LimitedAlloc::new();
 
 /// Format name to MIME type, for the formats this worker converts.
 const FORMATS: &[(&str, &str)] = &[
@@ -214,7 +221,11 @@ fn main() -> ExitCode {
         println!("{WORKER_BIN} {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
-    match serve() {
+    let served = ALLOC
+        .limit_from_env()
+        .map_err(io::Error::other)
+        .and_then(|()| serve());
+    match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("trusty-summarizer-convert: error: {e}");

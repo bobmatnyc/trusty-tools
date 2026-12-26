@@ -39,6 +39,7 @@ use std::path::{Component, Path, PathBuf};
 
 use super::{AnchorWrite, Anchors, Placed, Resolved, dequote, has_shell_pattern, place, resolve};
 use crate::commands::pm_guard_bash::anchor_verbs::{Assigned, names_read_past, opaque_dest};
+use crate::commands::pm_guard_bash::body_reading::reads_bodies;
 use crate::commands::pm_guard_work_budget::{RESOLVE, spend};
 
 /// How a directory follows from the command.
@@ -141,6 +142,11 @@ impl WorkDirs {
     /// The bases a relative path is placed against, `None` for no base.
     pub(super) fn bases(&self) -> impl Iterator<Item = Option<&Path>> {
         self.bases.iter().map(Option::as_deref)
+    }
+
+    /// Every directory the command spells, with a body read (#14108); else none.
+    pub(super) fn in_bodies(&self) -> &[PathBuf] {
+        if reads_bodies() { &self.spelled } else { &[] }
     }
 
     /// The directories a literal relative write is judged in beside
@@ -302,6 +308,9 @@ fn walk(from: &Path, path: &Path) -> PathBuf {
 /// shown, and every other write that [`starts_in_cwd`] is refused (#13972).
 /// Ruling 04:19Z: only a write after the [`AnchorWrite::Unseen`] mark; one
 /// before it is judged as with no unseen code.
+/// #14108: with a body read, no write is refused for want of a directory, so a
+/// pattern word is placed in each spelled one too; a glob delete after a `cd`
+/// stays the module doc's residual.
 /// Test: `a_relative_write_after_a_cd_into_a_fenced_tree_is_refused_followup`,
 /// `a_program_directory_keeps_the_hook_directory_judged_followup`,
 /// `a_wrapper_directory_places_only_its_own_program_after_unseen_code_13972`,
@@ -342,7 +351,15 @@ pub(super) fn judge_writes(
             if in_base.is_some() || extra.is_empty() {
                 return in_base;
             }
-            let word = literal?;
+            let Some(word) = literal else {
+                if !reads_bodies() || matches!(write, AnchorWrite::Delete(_)) {
+                    return None;
+                }
+                return extra.iter().find_map(|spelled| {
+                    spend(write_size(write) + path_work(Some(&spelled.dir)));
+                    anchors.judge(write, Some(&spelled.dir), home)
+                });
+            };
             extra.iter().find_map(|spelled| {
                 spend(write_size(write) + path_work(Some(&spelled.dir)));
                 let (write, base) = spelled.place(write, &word);

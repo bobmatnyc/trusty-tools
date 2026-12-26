@@ -314,3 +314,47 @@ fn stdio_server_refuses_a_missing_root() {
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&output.stderr).contains("allowed root"));
 }
+
+/// #14382: over the server's option a call is an error naming the limit, and
+/// the next call converts.
+#[cfg(unix)]
+#[test]
+fn the_memory_limit_reaches_the_servers_worker_and_names_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, body) in [("over.html", "limit"), ("next.html", "setting")] {
+        write(dir.path(), name, body.as_bytes());
+    }
+    let mut child = Command::new(BIN)
+        .args(["mcp", "--memory-limit-mb", "7", "--root"])
+        .arg(dir.path())
+        .arg("--worker")
+        .arg(common::stand_in())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let mut call = |path: &str| -> (String, Value) {
+        let ask = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": TOOL, "arguments": {"path": path}}});
+        writeln!(stdin, "{ask}").unwrap();
+        let mut answer = String::new();
+        out.read_line(&mut answer).unwrap();
+        let result = serde_json::from_str::<Value>(&answer).unwrap()["result"].take();
+        let text = result["content"][0]["text"].as_str().unwrap();
+        (text.to_string(), result["isError"].clone())
+    };
+    let (text, is_error) = call("over.html");
+    assert_eq!(is_error, true, "{text}");
+    assert!(
+        text.starts_with("worker_memory_limit: ") && text.contains("limit of 7 MB"),
+        "{text}"
+    );
+    let (text, is_error) = call("next.html");
+    assert_eq!(is_error, false, "{text}");
+    assert!(text.ends_with(" 7"), "{text}");
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}

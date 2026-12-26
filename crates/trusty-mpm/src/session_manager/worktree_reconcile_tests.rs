@@ -88,17 +88,17 @@ fn record_at(state: ManagedSessionState, workspace: Option<PathBuf>) -> SessionR
     }
 }
 
-/// Register `worktree` a SECOND time, in the `.base` clone's registry.
+/// Register `worktree` a SECOND time, in the registry of the clone `second`.
 ///
 /// Why: git will not create this state through its own porcelain — a worktree
 /// belongs to one repository — but the state is real and #4288 names it as
 /// residual 3: a hand-copied administrative directory (`cp -r`) leaves two
 /// registries listing one path. Forging the admin directory by hand is the only
 /// way to reach it, and it is exactly what `cp -r` produces.
-/// What: writes `<repo>/.base/worktrees/<dup>/{gitdir,commondir,HEAD}` pointing
+/// What: writes `<second>/.git/worktrees/<dup>/{gitdir,commondir,HEAD}` pointing
 /// at `worktree`, which is all `git worktree list` reads to enumerate an entry.
-fn forge_duplicate_registration(repo: &std::path::Path, worktree: &std::path::Path) {
-    let admin = repo.join(".base").join("worktrees").join("forged-dup");
+fn forge_duplicate_registration(second: &std::path::Path, worktree: &std::path::Path) {
+    let admin = second.join(".git").join("worktrees").join("forged-dup");
     std::fs::create_dir_all(&admin).expect("create the forged admin dir");
     std::fs::write(
         admin.join("gitdir"),
@@ -108,7 +108,7 @@ fn forge_duplicate_registration(repo: &std::path::Path, worktree: &std::path::Pa
     std::fs::write(admin.join("commondir"), "../..\n").expect("write commondir");
     let head = Command::new("git")
         .arg("-C")
-        .arg(repo)
+        .arg(second)
         .args(["rev-parse", "HEAD"])
         .output()
         .expect("resolve HEAD");
@@ -143,10 +143,10 @@ fn entry_for<'a>(report: &'a ReconcileReport, path: &std::path::Path) -> &'a Rec
 /// "workspace_path not in `git worktree list` => orphan" rule may exist. This
 /// test is the mechanical form of that claim. Its fixture is the decisive
 /// counterexample from the issue: two worktrees under the SAME path prefix
-/// (`<proj>/.base/.worktrees/`), registered in two DIFFERENT registries.
+/// (`<proj>/.worktrees/`), registered in two DIFFERENT registries.
 ///
-/// It goes RED when: a path-shape rule maps `B` to `.base`; only one anchor is
-/// probed so `B` is missing; the key is path-derived (the `root` failure #4269
+/// It goes RED when: a path-shape rule maps `A` to `<proj>`; only one anchor is
+/// probed so `A` is missing; the key is path-derived (the `root` failure #4269
 /// names) so a move changes it; the key derives from `RepoIdentity`, the origin
 /// URL, or `project_index_id` so a remote change moves it; or any rule treats a
 /// `workspace_path` absent from `git worktree list` as an orphan.
@@ -154,17 +154,18 @@ fn entry_for<'a>(report: &'a ReconcileReport, path: &std::path::Path) -> &'a Rec
 fn reconcile_keys_on_the_git_registry_not_the_path() {
     let fx = GitWorktreeFixture::new();
 
-    // A is registered in the `.base` BARE clone's registry; B is registered in
-    // the PROJECT checkout's registry — and both live under the identical
-    // `<proj>/.base/.worktrees/` prefix.
-    let a = fx.add_base_clone_worktree("A");
-    let base_worktrees = fx.repo.join(".base").join(".worktrees");
-    let b = fx.add_worktree_at(&base_worktrees, "B");
+    // A is registered in a SECOND clone's registry; B is registered in the
+    // PROJECT checkout's registry — and both live under the identical
+    // `<proj>/.worktrees/` prefix.
+    let second = fx.second_clone();
+    let shared = fx.repo.join(".worktrees");
+    let a = GitWorktreeFixture::add_worktree_of(&second, &shared, "A");
+    let b = fx.add_worktree_at(&shared, "B");
 
-    let base_common = canonical(&fx.repo.join(".base"));
+    let second_common = canonical(&second.join(".git"));
     let repo_common = canonical(&fx.repo.join(".git"));
     assert_ne!(
-        base_common, repo_common,
+        second_common, repo_common,
         "the two registries must genuinely differ, or this fixture proves nothing"
     );
 
@@ -172,13 +173,13 @@ fn reconcile_keys_on_the_git_registry_not_the_path() {
     let key_a = worktree_key(&a).expect("A must have a git-derived key");
     let key_b = worktree_key(&b).expect("B must have a git-derived key");
     assert_eq!(
-        key_a.common_dir, base_common,
-        "A is registered in the .base clone; its common-dir must be .base"
+        key_a.common_dir, second_common,
+        "A lives under the project's prefix but is registered in the second \
+         clone — a path-shape rule gets this one wrong"
     );
     assert_eq!(
         key_b.common_dir, repo_common,
-        "B lives under the .base/ prefix but is registered in the PROJECT \
-         checkout — a path-shape rule gets this one wrong"
+        "B is registered in the PROJECT checkout"
     );
     assert_eq!(key_a.admin_dir.as_deref(), Some("A"));
     assert_eq!(key_b.admin_dir.as_deref(), Some("B"));
@@ -191,18 +192,18 @@ fn reconcile_keys_on_the_git_registry_not_the_path() {
         .filter(|e| e.admission == Some(Admission::Admitted))
         .map(|e| e.path.clone())
         .collect();
+    // A lies outside the project whose registry holds it, so only B may be
+    // proposed; A is still reported, with the verdict that says why.
+    assert_eq!(admitted, vec![canonical(&b)]);
+    assert_eq!(report.counts.admitted, 1);
     assert_eq!(
-        admitted.len(),
-        2,
-        "exactly A and B are reclaim candidates; got {admitted:?}"
+        entry_for(&report, &a).admission,
+        Some(Admission::OutsideProject)
     );
-    assert!(admitted.contains(&canonical(&a)), "got {admitted:?}");
-    assert!(admitted.contains(&canonical(&b)), "got {admitted:?}");
-    assert_eq!(report.counts.admitted, 2);
-    // In-scope item 2: the EXCLUDED set is reported too — here the project's
-    // main checkout and the bare `.base` record, each with its own reason.
+    // In-scope item 2: the EXCLUDED set is reported too — here A and the two
+    // main checkouts, each with its own reason.
     assert_eq!(
-        report.counts.excluded, 2,
+        report.counts.excluded, 3,
         "the excluded set must be REPORTED, not silently dropped; got {:?}",
         report.entries
     );
@@ -211,8 +212,8 @@ fn reconcile_keys_on_the_git_registry_not_the_path() {
         Some(Admission::MainCheckout)
     );
     assert_eq!(
-        entry_for(&report, &fx.repo.join(".base")).admission,
-        Some(Admission::Bare)
+        entry_for(&report, &second).admission,
+        Some(Admission::MainCheckout)
     );
 
     // ── mutation 1: `git worktree move` ──────────────────────────────────
@@ -220,7 +221,7 @@ fn reconcile_keys_on_the_git_registry_not_the_path() {
     std::fs::create_dir_all(&elsewhere).expect("create move destination parent");
     let a2 = elsewhere.join("A2");
     git_ok(
-        &fx.repo.join(".base"),
+        &second,
         &[
             "worktree",
             "move",
@@ -339,9 +340,9 @@ fn key_is_none_for_a_plain_directory_inside_a_checkout() {
 #[test]
 fn two_registries_claiming_one_path_keep_both_verdicts() {
     let fx = GitWorktreeFixture::new();
-    fx.add_base_clone_worktree("seed");
+    let second = fx.second_clone();
     let contested = fx.add_worktree("claimed-twice");
-    forge_duplicate_registration(&fx.repo, &contested);
+    forge_duplicate_registration(&second, &contested);
     let uncontested = fx.add_worktree("claimed-once");
     let records = vec![
         record_at(ManagedSessionState::Active, Some(contested.clone())),
@@ -362,17 +363,24 @@ fn two_registries_claiming_one_path_keep_both_verdicts() {
         .filter_map(|r| r.registry_root.clone())
         .collect();
     got_roots.sort();
-    let mut want_roots = vec![canonical(&fx.repo), canonical(&fx.repo.join(".base"))];
+    let mut want_roots = vec![canonical(&fx.repo), canonical(&second)];
     want_roots.sort();
     assert_eq!(
         got_roots, want_roots,
         "each row must name the registry that produced it"
     );
-    assert!(
-        rows.iter()
-            .all(|r| r.admission == Some(Admission::Admitted)),
-        "both verdicts must be preserved, not collapsed; got {rows:?}"
-    );
+    for row in &rows {
+        let want = if row.registry_root == Some(canonical(&fx.repo)) {
+            Admission::Admitted
+        } else {
+            Admission::OutsideProject
+        };
+        assert_eq!(
+            row.admission,
+            Some(want),
+            "both verdicts must be preserved, not collapsed; got {rows:?}"
+        );
+    }
     assert!(
         rows.iter()
             .all(|r| r.contested && r.state == ReconcileState::Unknown),
@@ -535,24 +543,23 @@ fn a_dirty_ownerless_worktree_is_unknown_not_orphaned() {
 /// Why: a bare repository HAS no working tree, so `rev-parse --show-toplevel`
 /// exiting 128 is git answering correctly. The row was falling into the generic
 /// no-key branch and printing "repair the registry (`git worktree repair`)"
-/// while discarding the `Admission::Bare` verdict it already held. Every managed
-/// project has a `.base` clone, so that wrong line would appear on one of the
-/// most common rows in the report — and on the real machine, where ~95% of rows
-/// are UNKNOWN, the reason line is the only text distinguishing them.
+/// while discarding the `Admission::Bare` verdict it already held. On the real
+/// machine, where ~95% of rows are UNKNOWN, the reason line is the only text
+/// distinguishing them.
 ///
 /// The same applies to a worktree whose directory is gone: git already said why
 /// there is no key, and it is not a repair.
 #[test]
 fn a_bare_clone_reports_its_bare_verdict_not_a_repair_instruction() {
     let fx = GitWorktreeFixture::new();
-    fx.add_base_clone_worktree("seed");
-    let base = fx.repo.join(".base");
     let vanished = fx.add_worktree("directory-removed");
     std::fs::remove_dir_all(&vanished).expect("remove the worktree directory");
+    // A project whose own `.git` is bare: git reports its main record as bare.
+    git_ok(&fx.repo, &["config", "core.bare", "true"]);
 
     let report = reconcile_worktrees(&fx.repos_root, &[], &[], Utc::now(), &[]);
 
-    let bare = entry_for(&report, &base);
+    let bare = entry_for(&report, &fx.repo);
     assert_eq!(
         bare.admission,
         Some(Admission::Bare),

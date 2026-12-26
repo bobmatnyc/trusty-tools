@@ -431,8 +431,8 @@ impl CommandExecutor {
             // Best-effort: a workspace that was never a git worktree makes this a
             // no-op, and a git that fails has nothing to do with the teardown that
             // already succeeded.
-            let out = std::process::Command::new("git")
-                .args(["-C", &dir.to_string_lossy(), "worktree", "prune"])
+            let out = trusty_common::git::command_in(&dir)
+                .args(["worktree", "prune"])
                 .output();
             if let Err(e) = out {
                 tracing::debug!(dir = %dir.display(), "git worktree prune failed: {e}");
