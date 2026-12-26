@@ -142,17 +142,15 @@ def ungrouped(text):
 
 
 # Why: a correct reading of "at 14:00" was refused (#14217).
-# What: writes out the few forms with one certain reading: the label of a web link that stands alone ("$5[1](...)"
-# is not "$51"), "Dr." before a name but not after one ("Elm Dr."), and 13:00 to 23:59 after a word that makes it
-# a time (not "16:10" as a ratio).
+# What: writes out the few forms with one certain reading: "Dr." before a name but not after one ("Elm Dr."), and
+# 13:00 to 23:59 after a word that makes it a time (not "16:10" as a ratio).
 # Test: `test_certain_readings`, `test_uncertain_readings_are_refused`
 def certain_form(passage):
-    text = re.sub(r"(?<![^\s(])\[([^\[\]]+)\]\(https?://[^\s()]+\)(?![^\s.,;:!?)]|[.,:]\w)", r"\1", passage)
-    return AFTERNOON.sub(lambda time: f"{time[1]}{int(time[2]) - 12}{time[3]} pm", DOCTOR.sub(r"\1Doctor", text))
+    return AFTERNOON.sub(lambda time: f"{time[1]}{int(time[2]) - 12}{time[3]} pm", DOCTOR.sub(r"\1Doctor", passage))
 
 
 # Whether the transcript speaks `passage`, as written or in its certain form. A certain form with a digit is
-# compared by `simple_form` only: `spoken_words` drops "$", "%", "-" and ".", so "5 [1](...)" would be "5.1".
+# compared by `simple_form` only: `spoken_words` drops "$", "%", "-" and ".".
 def same_reading(passage, transcript):
     certain = certain_form(passage)
     if same_speech(passage, transcript) or not re.search(r"\d", certain) and same_speech(certain, transcript):

@@ -581,12 +581,9 @@ class CertainReadings(unittest.TestCase):
         we meet at 14:00 today. | we meet at two PM today.
         we meet at 14:00. | we meet at 2 p.m.
         open until 21:05 | open until nine oh five pm
-        read [the guide](https://example.com/a) now. | read the guide now.
         ask Dr. Smith first. | ask Doctor Smith first.
         Dr. Smith is in | Doctor Smith is in
         it costs $1,250. | it costs $1250.
-        see ([the guide](https://a.example/x)), then go. | see the guide, then go.
-        read [chapter 5](https://a.example/x) now. | read chapter five now.
     """
     REFUSED = """
         ask Catherine first. | ask Katherine first.
@@ -611,6 +608,14 @@ class CertainReadings(unittest.TestCase):
         Room 12[3](https://a.example/x) | Room one hundred twenty three
         it costs $5.[10](https://a.example/x) | it costs five dollars ten cents
         it costs [5](https://a.example/x)0 | it costs fifty
+        read [the guide](https://example.com/a) now. | read the guide now.
+        see ([the guide](https://a.example/x)), then go. | see the guide, then go.
+        read [chapter 5](https://a.example/x) now. | read chapter five now.
+        [C#](https://a.example/x) | C
+        [A+](https://a.example/x) | A
+        one hundred [five](https://a.example/x) | 105
+        five [ten](https://a.example/x) | 5:10
+        [We're](https://a.example/x) here. | Were here.
         Use version 5 [1](https://a.example/x) | Use version 5.1
         It costs $5 [10](https://a.example/x) | It costs $5.10
         costs [$5](https://a.example/x) | costs €5
