@@ -4,6 +4,14 @@ use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
 use trusty_common::search_rpc;
 
+pub(crate) mod at_start;
+mod load;
+mod repair;
+
+use load::Registration;
+// #13766: shared with the ask's bound search (`ask::okg_index`).
+pub(crate) use repair::{chunks, empty_text};
+
 /// #10740: the OKG binding admits every concept path except these trees
 /// (SPEC-OKF-01 §5.3.1 rule 1, D3). Literal entries, so the §5.3.1 rule 4
 /// exclusion proof can read them back from `search.index.config.get`.
@@ -21,6 +29,62 @@ pub(crate) fn matches(root: &Path, value: &Value) -> bool {
         .and_then(|p| std::fs::canonicalize(p).ok())
         .zip(root.canonicalize().ok())
         .is_some_and(|(a, b)| a == b)
+}
+
+/// How the own index is registered; an error when its root is another's.
+/// Test: `a_parked_index_with_a_foreign_root_is_never_loaded`.
+async fn registered(socket: &Path, store: &ProtectedStore) -> anyhow::Result<Registration> {
+    let indexes = call(
+        socket,
+        search_rpc::METHOD_INDEXES_LIST,
+        json!({"details":true}),
+    )
+    .await?;
+    let list = indexes
+        .get("indexes")
+        .and_then(Value::as_array)
+        .or_else(|| indexes.as_array())
+        .ok_or_else(|| anyhow::anyhow!("Search returned an invalid index catalogue"))?;
+    let own = |v: &&Value| {
+        v.get("id")
+            .or_else(|| v.get("index_id"))
+            .and_then(Value::as_str)
+            == Some(store.index_id.as_str())
+    };
+    // #13766: search lists an index that is not in memory apart (#8727).
+    let parked = indexes.get("parked").and_then(Value::as_array);
+    let (existing, how) = if let Some(row) = list.iter().find(own) {
+        (row, Registration::Loaded)
+    } else if let Some(row) = parked.and_then(|rows| rows.iter().find(own)) {
+        (row, Registration::Parked)
+    } else {
+        return Ok(Registration::Absent);
+    };
+    anyhow::ensure!(
+        matches(&store.root, existing),
+        "Protected index is registered to another root; no changes were made"
+    );
+    Ok(how)
+}
+
+async fn index_status(socket: &Path, store: &ProtectedStore) -> anyhow::Result<Value> {
+    let params = json!({"index_id":store.index_id});
+    call(socket, search_rpc::METHOD_INDEX_STATUS, params).await
+}
+
+async fn config(socket: &Path, store: &ProtectedStore) -> anyhow::Result<Value> {
+    let params = json!({"index_id":store.index_id});
+    call(socket, "search.index.config.get", params).await
+}
+
+async fn set_config(socket: &Path, store: &ProtectedStore, body: Value) -> anyhow::Result<()> {
+    let params = json!({"index_id":store.index_id,"body":body});
+    let reply = call(socket, "search.index.config.set", params).await?;
+    // #10740: a 200 reply can still report a failed purge of excluded files.
+    if let Some(error) = reply.pointer("/profile_purge/error") {
+        anyhow::bail!("Search could not purge excluded bookkeeping files: {error}");
+    }
+    Ok(())
 }
 
 /// Observe or provision only the fixed Assistant-owned index; never relabel a foreign root.
@@ -42,38 +106,29 @@ pub(super) async fn status(socket: Option<&Path>, store: &ProtectedStore, create
 /// Bind the protected OKG at `socket`, creating it when `create` is set.
 /// Why: the binding decides which bundle paths trusty-search admits (#10740).
 /// What: creates the index with [`OKG_EXCLUDE_GLOBS`] and no allowlist, or
-/// reconciles an existing `assistant-okg-` binding to carry them.
+/// reconciles an existing `assistant-okg-` binding to carry them and to drop
+/// the allowlist an older `ta` wrote (#13766). A parked index is loaded first,
+/// with one query. It asks for no reindex of its own; the owner rebuilds.
 /// Test: `new_okg_binding_admits_every_concept_and_no_bookkeeping`,
 /// `existing_okg_binding_gains_exclusions_and_drops_indexed_bookkeeping`,
 /// `failed_bookkeeping_removal_is_retried_on_the_next_bind`,
-/// `config_set_purge_error_fails_the_bind`.
+/// `config_set_purge_error_fails_the_bind`,
+/// `bind_clears_the_legacy_include_paths_and_starts_no_reindex`,
+/// `a_bind_loads_and_corrects_a_parked_legacy_index`,
+/// `a_new_index_asks_for_no_reindex`.
 pub(super) async fn at(
     socket: &Path,
     store: &ProtectedStore,
     create: bool,
 ) -> anyhow::Result<Value> {
-    let indexes = call(
-        socket,
-        search_rpc::METHOD_INDEXES_LIST,
-        json!({"details":true}),
-    )
-    .await?;
-    let list = indexes
-        .get("indexes")
-        .and_then(Value::as_array)
-        .or_else(|| indexes.as_array())
-        .ok_or_else(|| anyhow::anyhow!("Search returned an invalid index catalogue"))?;
-    let existing = list.iter().find(|v| {
-        v.get("id")
-            .or_else(|| v.get("index_id"))
-            .and_then(Value::as_str)
-            == Some(store.index_id.as_str())
-    });
-    if let Some(existing) = existing {
-        anyhow::ensure!(
-            matches(&store.root, existing),
-            "Protected index is registered to another root; no changes were made"
-        );
+    let found = registered(socket, store).await?;
+    if found == Registration::Loaded {
+        // Bound below.
+    } else if found == Registration::Parked {
+        if !create {
+            return Ok(load::parked(store));
+        }
+        load::load(socket, store, 1, Duration::ZERO).await?;
     } else if create {
         // #10740: no `include_paths` allowlist — a concept can sit in any directory.
         let request = json!({"id":store.index_id,"root_path":store.root,"follow_links":false,"exclude_globs":OKG_EXCLUDE_GLOBS,"extensions":["md"]});
@@ -95,17 +150,10 @@ pub(super) async fn at(
             call(socket, search_rpc::METHOD_INDEX_CREATE, request).await?;
         }
     } else {
-        return Ok(
-            json!({"connected":false,"index_id":store.index_id,"reason":"Protected OKG has not been registered with trusty-search"}),
-        );
+        return Ok(load::unlisted(socket, store).await);
     }
     if store.index_id.starts_with("assistant-okg-") && create {
-        let config = call(
-            socket,
-            "search.index.config.get",
-            json!({"index_id":store.index_id}),
-        )
-        .await?;
+        let config = config(socket, store).await?;
         let extensions = config
             .get("extensions")
             .and_then(Value::as_array)
@@ -117,7 +165,6 @@ pub(super) async fn at(
         }
         // #10740: an existing binding gains the literal exclusions, keeping any
         // other entries it already carries.
-        // #10740: residual — legacy include_paths; cleared via #10739
         let mut globs = config
             .get("exclude_globs")
             .and_then(Value::as_array)
@@ -131,17 +178,13 @@ pub(super) async fn at(
         if !missing.is_empty() {
             body.insert("exclude_globs".into(), Value::Array(globs));
         }
+        // #13766: an older `ta` wrote `include_paths: ["notes"]`; cleared
+        // here, and the owner runs the rebuild.
+        if repair::stale_include(store, &config) {
+            body.insert("include_paths".into(), json!([]));
+        }
         if !body.is_empty() {
-            let reply = call(
-                socket,
-                "search.index.config.set",
-                json!({"index_id":store.index_id,"body":body}),
-            )
-            .await?;
-            // #10740: a 200 reply can still report a failed purge of excluded files.
-            if let Some(error) = reply.pointer("/profile_purge/error") {
-                anyhow::bail!("Search could not purge excluded bookkeeping files: {error}");
-            }
+            set_config(socket, store, Value::Object(body)).await?;
         }
         if wrong_extensions {
             // Reconcile old generated indexes to remove formerly indexed bookkeeping documents.
@@ -157,12 +200,13 @@ pub(super) async fn at(
         // #10740: every bind re-checks, so a removal that failed earlier is retried.
         scrub_bookkeeping(socket, store).await?;
     }
-    let status = call(
-        socket,
-        search_rpc::METHOD_INDEX_STATUS,
-        json!({"index_id":store.index_id}),
-    )
-    .await?;
+    verdict(socket, store).await
+}
+
+/// The index's status, and whether it is this OKG's and serves it.
+/// Test: `an_empty_index_over_documents_is_not_connected_and_says_why`.
+async fn verdict(socket: &Path, store: &ProtectedStore) -> anyhow::Result<Value> {
+    let status = index_status(socket, store).await?;
     anyhow::ensure!(
         matches(&store.root, &status),
         "Search did not confirm this Assistant's protected OKG root"
@@ -182,9 +226,14 @@ pub(super) async fn at(
         .get("status")
         .or_else(|| status.get("index_status"))
         .and_then(Value::as_str);
-    let connected = !failed && status_text == Some("ready");
+    // #13766: `ready` alone hid an index that held none of the documents.
+    let reason = if failed || status_text != Some("ready") {
+        Some("Search has not reported this protected index ready".to_owned())
+    } else {
+        repair::empty_reason(socket, store, &status).await
+    };
     Ok(
-        json!({"connected":connected,"index_id":store.index_id,"status":status,"reason":if connected {None} else {Some("Search has not reported this protected index ready")}}),
+        json!({"connected":reason.is_none(),"index_id":store.index_id,"status":status,"reason":reason}),
     )
 }
 
@@ -301,6 +350,11 @@ fn approve_owned_root(store: &ProtectedStore, config: Option<&Path>) -> anyhow::
 }
 
 #[cfg(test)]
+mod repair_tests;
+#[cfg(test)]
+use repair::check_at_start;
+
+#[cfg(test)]
 mod tests {
     use crate::knowledge::ProtectedStore;
     use serde_json::{Value, json};
@@ -311,19 +365,49 @@ mod tests {
 
     /// The daemon side of the fake: its config, its indexed paths, every call.
     #[derive(Default)]
-    struct Daemon {
-        listed: Option<Value>,
-        config: Value,
-        indexed: BTreeSet<String>,
-        calls: Vec<(String, Value)>,
+    pub(super) struct Daemon {
+        pub(super) listed: Option<Value>,
+        pub(super) config: Value,
+        pub(super) indexed: BTreeSet<String>,
+        pub(super) calls: Vec<(String, Value)>,
         /// `files.remove` calls still to refuse, as a busy daemon does.
-        refuse_removes: usize,
+        pub(super) refuse_removes: usize,
         /// A `profile_purge.error` for the `config.set` reply to carry.
-        purge_error: Option<String>,
+        pub(super) purge_error: Option<String>,
+        /// #13766: the status reply's `chunk_count`; `None` leaves it out.
+        pub(super) chunks: Option<u64>,
+        /// The status reply's `status`; `None` is `ready`.
+        pub(super) state: Option<&'static str>,
+        /// Calls of a method still to refuse, with no effect.
+        pub(super) refuse: Option<(&'static str, usize)>,
+        /// `config.set` calls still to refuse, as search does during a walk.
+        pub(super) walking_sets: usize,
+        /// What somebody else changes while the first such call is refused.
+        pub(super) meanwhile: Option<fn(&mut Daemon)>,
+        /// The index is listed under `parked`; only a query loads it.
+        pub(super) parked: bool,
+        /// Queries still to answer `index_loading`.
+        pub(super) loading: usize,
+        /// How long the query that loads the index takes.
+        pub(super) load_takes: std::time::Duration,
+    }
+
+    /// What a parked index answers everything but a query with.
+    fn cold(d: &Daemon, method: &str) -> Option<crate::uds_mock::RpcError> {
+        let code = match method {
+            search_rpc::METHOD_INDEX_STATUS if d.listed.is_none() => -32004,
+            search_rpc::METHOD_INDEX_CREATE => return None,
+            _ if !d.parked => return None,
+            search_rpc::METHOD_INDEX_STATUS => -32002,
+            "search.chunks.list" => -32004,
+            _ if method.starts_with("search.index.") => -32004,
+            _ => return None,
+        };
+        Some(crate::uds_mock::RpcError::new(code, "index_not_resident"))
     }
 
     /// A fake trusty-search that keeps `config.set` and `files.remove` effects.
-    async fn fake(
+    pub(super) async fn fake(
         root: &Path,
         daemon: Daemon,
     ) -> (crate::uds_mock::MockMemoryDaemon, Arc<Mutex<Daemon>>) {
@@ -339,10 +423,52 @@ mod tests {
                     Err(crate::uds_mock::RpcError::new(-32050, "remove_files_busy"))
                 });
             }
+            if method == "search.index.config.set" && d.walking_sets > 0 {
+                d.walking_sets -= 1;
+                if let Some(change) = d.meanwhile.take() {
+                    change(&mut d);
+                }
+                return Box::pin(async {
+                    Err(crate::uds_mock::RpcError::new(
+                        search_rpc::CODE_CONFLICT,
+                        "a reindex or component catch-up is already in progress",
+                    ))
+                });
+            }
+            if let Some((refused, left)) = d.refuse.as_mut()
+                && *refused == method
+                && *left > 0
+            {
+                *left -= 1;
+                return Box::pin(async { Err(crate::uds_mock::RpcError::new(-32050, "refused")) });
+            }
+            if let Some(error) = cold(&d, method) {
+                return Box::pin(async { Err(error) });
+            }
             let reply = match method {
+                search_rpc::METHOD_INDEXES_LIST if d.parked => {
+                    json!({"indexes": [], "parked": d.listed.iter().collect::<Vec<_>>()})
+                }
                 search_rpc::METHOD_INDEXES_LIST => json!({"indexes": d.listed.iter().collect::<Vec<_>>()}),
+                "search.query" if d.parked && d.loading > 0 => {
+                    d.loading -= 1;
+                    return Box::pin(async {
+                        Err(crate::uds_mock::RpcError::new(-32002, "index_loading"))
+                    });
+                }
+                "search.query" => {
+                    let (shared, takes) = (shared.clone(), d.load_takes);
+                    return Box::pin(async move {
+                        tokio::time::sleep(takes).await;
+                        let mut d = shared.lock().unwrap();
+                        d.parked = false;
+                        Ok(json!({"results": []}))
+                    });
+                }
                 search_rpc::METHOD_INDEX_CREATE => {
                     d.config = json!({"extensions": params["extensions"], "exclude_globs": params["exclude_globs"]});
+                    d.listed = Some(json!({"id": params["id"], "root_path": params["root_path"]}));
+                    d.chunks = Some(0);
                     json!({"created": true})
                 }
                 "search.index.config.get" => d.config.clone(),
@@ -371,7 +497,14 @@ mod tests {
                     });
                     json!({})
                 }
-                search_rpc::METHOD_INDEX_STATUS => json!({"root_path": root, "status": "ready"}),
+                search_rpc::METHOD_INDEX_STATUS => {
+                    let mut status =
+                        json!({"root_path": root, "status": d.state.unwrap_or("ready")});
+                    if let Some(chunks) = d.chunks {
+                        status["chunk_count"] = json!(chunks);
+                    }
+                    status
+                }
                 _ => json!({}),
             };
             Box::pin(async move { Ok(reply) })
@@ -380,7 +513,7 @@ mod tests {
         (mock, state)
     }
 
-    fn store(root: &Path) -> ProtectedStore {
+    pub(super) fn store(root: &Path) -> ProtectedStore {
         ProtectedStore {
             root: root.to_path_buf(),
             index_id: "assistant-okg-twin".into(),
