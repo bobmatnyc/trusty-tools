@@ -421,3 +421,38 @@ fn assert_no_key_in(dir: &Path, key: &str) {
         }
     }
 }
+
+/// #14382: the memory limit of the configuration reaches the server's
+/// workers, and one refused document leaves the others converted.
+#[test]
+fn a_document_over_the_memory_limit_is_one_record_from_the_server() {
+    let worker = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/stand_in_worker.sh"
+    );
+    let env = Env::new(&format!(
+        "[convert]\nworkers = 1\nmemory_limit_mb = 7\nworker = {worker:?}\n"
+    ));
+    let docs = env.tmp.path().join("docs");
+    std::fs::write(docs.join("a.html"), "limit").unwrap();
+    std::fs::write(docs.join("b.docx"), "setting").unwrap();
+    let out = env.summarize(&[]);
+    env.pid();
+    let found = records(&out);
+    let of = |name: &str| {
+        let path = format!("docs/{name}");
+        found.iter().find(|r| r["path"] == path.as_str()).unwrap()
+    };
+    let error = &of("a.html")["error"];
+    assert_eq!(error["kind"], "worker_memory_limit", "{error}");
+    assert!(
+        error["message"].as_str().unwrap().contains("limit of 7 MB"),
+        "{error}"
+    );
+    assert!(of("a.html").get("summary").is_none());
+    assert!(
+        of("b.docx")["summary"].as_str().unwrap().ends_with(" 7"),
+        "{}",
+        of("b.docx")
+    );
+}

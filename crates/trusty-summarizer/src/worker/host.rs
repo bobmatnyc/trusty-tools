@@ -8,9 +8,10 @@
 //! `convert.workers` processes alive and reuses each one for many files, so
 //! a batch pays start-up once per process, not once per file. Each request
 //! has a time limit and a response-size limit. A process that crashes, times
-//! out or exceeds the size limit is killed and dropped; the file gets an
-//! [`Error::Worker`] naming the failure, and the next file starts a fresh
-//! process. A healthy process goes back to the pool, unless it still holds
+//! out or exceeds the size limit is killed and dropped, and one that reaches
+//! its memory limit ends itself ([`crate::worker::memory_limit`]); the file
+//! gets an [`Error::Worker`] naming the failure, and the next file starts a
+//! fresh process. A healthy process goes back to the pool, unless it still holds
 //! more than 64 MiB after its answer (`crate::worker::memory`): then it is
 //! ended and the next file starts a fresh one. #13950: when this
 //! process itself is killed, none of that runs; the worker then ends itself
@@ -29,6 +30,7 @@ use crate::config::ConvertConfig;
 use crate::convert::{ConvertInput, Converter, Converters};
 use crate::error::{Error, Result, WorkerFailure};
 use crate::worker::memory::MemoryWatch;
+use crate::worker::memory_limit::{MEMORY_LIMIT_ENV, MEMORY_LIMIT_EXIT};
 use crate::worker::proto::{
     BUILD_NAME, CONVERTER_NAME, HOST_CONVERTER_NAME, HOST_MARKDOWN_CONVERTER_NAME, Hello,
     OutputKind, Request, Response, WORKER_BIN, build_of,
@@ -158,12 +160,7 @@ fn missing(why: &str) -> Error {
 pub fn probe(config: &ConvertConfig) -> Result<PathBuf> {
     let program = locate_worker(config.worker.as_deref()).map_err(|m| missing(&m))?;
     // Dropping the process kills it; only the hello matters here.
-    Process::start(
-        &program,
-        Duration::from_millis(config.start_timeout_ms),
-        config.max_output_bytes,
-        OutputKind::Plain,
-    )?;
+    Process::start(&program, config, OutputKind::Plain)?;
     Ok(program)
 }
 
@@ -253,12 +250,7 @@ impl WorkerConverter {
             if pool.live < self.limits.workers {
                 pool.live += 1;
                 drop(pool);
-                let started = Process::start(
-                    program,
-                    Duration::from_millis(self.limits.start_timeout_ms),
-                    self.limits.max_output_bytes,
-                    self.output,
-                );
+                let started = Process::start(program, &self.limits, self.output);
                 if started.is_err() {
                     self.release(None);
                 }
@@ -366,19 +358,18 @@ struct Process {
     lines: Receiver<Line>,
     stderr: Arc<Mutex<Vec<u8>>>,
     stderr_reader: Option<std::thread::JoinHandle<()>>,
+    memory_limit_mb: u64,
 }
 
 impl Process {
     /// Starts the worker and checks its hello line: this build and protocol,
     /// and (#13965) `want` among the outputs it serves.
-    fn start(
-        program: &Path,
-        timeout: Duration,
-        max_line: u64,
-        want: OutputKind,
-    ) -> Result<Process> {
+    fn start(program: &Path, limits: &ConvertConfig, want: OutputKind) -> Result<Process> {
+        let timeout = Duration::from_millis(limits.start_timeout_ms);
+        let max_line = limits.max_output_bytes;
         let fail = |failure, message: String| Error::Worker { failure, message };
         let mut child = Command::new(program)
+            .env(MEMORY_LIMIT_ENV, limits.memory_limit_mb.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -434,6 +425,7 @@ impl Process {
             lines,
             stderr: tail,
             stderr_reader: Some(stderr_reader),
+            memory_limit_mb: limits.memory_limit_mb,
         };
         let hello = match process.next_line(Instant::now() + timeout, "start") {
             Ok(line) => line,
@@ -579,7 +571,7 @@ impl Process {
 
     /// Kills the process and describes `failure`, with the exit status and
     /// the end of its stderr for a crash.
-    fn failure(&mut self, failure: WorkerFailure, timeout: Duration, during: &str) -> Error {
+    fn failure(&mut self, mut failure: WorkerFailure, timeout: Duration, during: &str) -> Error {
         let message = match failure {
             WorkerFailure::Timeout => format!(
                 "no answer within the {} ms limit during {during}; worker killed",
@@ -598,7 +590,15 @@ impl Process {
                 let tail = self.stderr.lock().unwrap_or_else(|p| p.into_inner());
                 let tail = String::from_utf8_lossy(&tail);
                 let tail = tail.trim();
-                if tail.is_empty() {
+                // #14382: the status was collected above; this reads it again.
+                if matches!(self.child.try_wait(), Ok(Some(s)) if s.code() == Some(MEMORY_LIMIT_EXIT))
+                {
+                    failure = WorkerFailure::MemoryLimit;
+                    format!(
+                        "more memory needed during {during} than the convert.memory_limit_mb limit of {} MB; the worker stopped",
+                        self.memory_limit_mb
+                    )
+                } else if tail.is_empty() {
                     format!("worker exited during {during}: {status}")
                 } else {
                     format!("worker exited during {during}: {status}; stderr: {tail}")
@@ -781,6 +781,63 @@ mod tests {
         assert_eq!(pid_for(&converter, "two"), kept);
         assert!(is_running(kept));
         assert_eq!(converter.pool.lock().unwrap().live, 1);
+    }
+
+    /// #14382: in both outputs a document over the memory limit is one named
+    /// error with nothing of the partial answer, the stopped worker's memory is
+    /// not read, and the next document gets a new worker.
+    #[cfg(unix)]
+    #[test]
+    fn a_document_over_the_memory_limit_is_one_error_and_the_next_converts() {
+        static READINGS: AtomicU64 = AtomicU64::new(0);
+        for output in [OutputKind::Plain, OutputKind::Markdown] {
+            READINGS.store(0, Ordering::Relaxed);
+            let mut converter = stand_in(1, |_| {
+                READINGS.fetch_add(1, Ordering::Relaxed);
+                Ok(0)
+            });
+            converter.output = output;
+            converter.limits.memory_limit_mb = 7;
+            converter.limits.workers = 2;
+            let other = converter.acquire().unwrap();
+            let first = pid_for(&converter, "one");
+            let error = converter
+                .convert(&ConvertInput {
+                    path: Path::new("a.pdf"),
+                    bytes: b"limit",
+                    format: "pdf",
+                })
+                .unwrap_err();
+            assert_eq!(error.kind(), "worker_memory_limit", "{output:?}: {error}");
+            let text = error.to_string();
+            assert!(text.contains("memory_limit_mb limit of 7 MB"), "{text}");
+            assert!(!text.contains("part"), "{text}");
+            assert_eq!(READINGS.load(Ordering::Relaxed), 1);
+            assert!(!is_running(first), "{first} was left running");
+            assert_ne!(pid_for(&converter, "two"), first);
+            assert!(is_running(other.child.id() as i32));
+            assert_eq!(converter.pool.lock().unwrap().live, 2);
+        }
+    }
+
+    /// #14382: a library caller's own [`ConvertConfig`] reaches the worker.
+    #[cfg(unix)]
+    #[test]
+    fn the_worker_is_started_with_the_memory_limit() {
+        for (set, want) in [(None, "512"), (Some(7), "7")] {
+            let mut converter = stand_in(RECYCLE_ABOVE, |_| Ok(0));
+            if let Some(mb) = set {
+                converter.limits.memory_limit_mb = mb;
+            }
+            let answer = converter
+                .convert(&ConvertInput {
+                    path: Path::new("a.html"),
+                    bytes: b"setting",
+                    format: "html",
+                })
+                .unwrap();
+            assert_eq!(answer.split_once(' ').unwrap().1, want);
+        }
     }
 
     /// Runs itself again in a child process, whose stderr it reads.

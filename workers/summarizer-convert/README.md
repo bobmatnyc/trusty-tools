@@ -63,7 +63,13 @@ until stdin closes. The host ends a worker that holds more than 64 MB after
 an answer and starts another for the next document (#14377). On macOS,
 Linux and other Unix systems a worker also exits
 within a second of its host dying, even during a conversion: it watches for
-its stdout losing its reader. The hello names the converter build, the protocol
+its stdout losing its reader. A document that needs more memory than the
+worker's limit ends the process with exit status 86 and one line on stderr;
+the host reports `worker_memory_limit` and starts another worker for the next
+document (#14382). The limit is in MB, from `TRUSTY_CONVERT_MEMORY_LIMIT_MB`,
+which the host sets from `convert.memory_limit_mb`; without it the limit is
+512. A value that is not a whole number of at least 1 ends the worker with
+status 1 before its hello. The hello names the converter build, the protocol
 version and the outputs served:
 
 ```json
