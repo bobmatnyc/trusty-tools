@@ -1,4 +1,5 @@
-//! `ta okg ingest`: seed one assistant's OKG from a document root (#12453).
+//! `ta okg ingest`: seed one assistant's OKG from a document root (#12453),
+//! and the `ta okg` parser; its read verbs are `crate::okg_read`.
 //!
 //! Why: the only doc-store ingest was the model tool `okg_ingest_docstore`,
 //! so seeding an assistant's graph took a model turn. The operator needs one
@@ -60,7 +61,7 @@ pub(crate) struct ItemsFailed(pub usize);
 #[derive(clap::Parser, Debug)]
 #[command(
     name = concat!(env!("TA_BIN_NAME"), " okg"),
-    about = "Build an assistant's knowledge graph (OKG) without a model turn."
+    about = "Build or read an assistant's knowledge graph (OKG) without a model turn."
 )]
 struct OkgParser {
     #[command(subcommand)]
@@ -74,6 +75,9 @@ enum OkgVerb {
     /// content hash, so a rerun reports 0 new. The document root is only read.
     #[command(after_help = AFTER_HELP)]
     Ingest(IngestArgs),
+    // #14392: the verbs that only read an assistant's own OKG.
+    #[command(flatten)]
+    Read(crate::okg_read::cli::ReadVerb),
 }
 
 /// `ta okg ingest`'s arguments.
@@ -109,7 +113,10 @@ pub(crate) struct IngestArgs {
 pub(crate) async fn run(argv_tail: &[String]) -> Result<()> {
     use clap::Parser as _;
     let argv = std::iter::once(format!("{BIN_NAME} okg")).chain(argv_tail[1..].iter().cloned());
-    let OkgVerb::Ingest(args) = OkgParser::parse_from(argv).verb;
+    let args = match OkgParser::parse_from(argv).verb {
+        OkgVerb::Ingest(args) => args,
+        OkgVerb::Read(verb) => return crate::okg_read::cli::run(&verb),
+    };
     let home = crate::ask::daemon::resolve_home(None, &args.instance)?;
     let policy = crate::tools::okg::docstore_policy();
     let outcome = ingest(&home, &args, &policy).await?;

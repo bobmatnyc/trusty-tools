@@ -144,6 +144,21 @@ fn is_edge_field(key: &str) -> bool {
     !base_envelope().iter().any(|f| f.name == key)
 }
 
+/// The relationship edges `entity` holds, as `(frontmatter key, link target)`
+/// in file order.
+///
+/// Why: #14392, one rule for what an edge is, shared by every graph reader.
+/// Test: `graph_reads_triples_definitions_and_skips_links`.
+pub fn edges(entity: &Entity) -> Vec<(String, String)> {
+    let Value::Mapping(map) = &entity.frontmatter else {
+        return Vec::new();
+    };
+    map.iter()
+        .filter_map(|(k, v)| Some((k.as_str().filter(|k| is_edge_field(k))?, v)))
+        .flat_map(|(k, v)| link_values(v).into_iter().map(|t| (k.to_string(), t)))
+        .collect()
+}
+
 /// Sorted names of the entries in `dir` that pass `keep`, skipping links.
 fn listing(
     dir: &Path,
@@ -207,21 +222,13 @@ pub fn read_graph(root: &Path) -> Result<Graph, OkfError> {
                 summary: summarise(&entity),
                 path: rel.clone(),
             });
-            let Value::Mapping(map) = &entity.frontmatter else {
-                continue;
-            };
-            for (key, value) in map {
-                let Some(predicate) = key.as_str().filter(|k| is_edge_field(k)) else {
-                    continue;
-                };
-                for object in link_values(value) {
-                    graph.triples.push(Triple {
-                        subject: subject.clone(),
-                        predicate: predicate.to_string(),
-                        object,
-                        provenance: rel.clone(),
-                    });
-                }
+            for (predicate, object) in edges(&entity) {
+                graph.triples.push(Triple {
+                    subject: subject.clone(),
+                    predicate,
+                    object,
+                    provenance: rel.clone(),
+                });
             }
         }
     }
