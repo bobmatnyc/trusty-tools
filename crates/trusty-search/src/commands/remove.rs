@@ -84,4 +84,35 @@ mod tests {
         assert!(text.starts_with("daemon returned"), "{text}");
         assert!(text.contains("unknown index: idx"), "{text}");
     }
+
+    /// Why: #14185 — a removal refused while the index loads is lost when the
+    /// file is still on disk, and the bare `index_loading` did not say so.
+    /// What: the real refusal of a daemon whose warm boot restores the index.
+    /// Test: this test.
+    #[tokio::test]
+    #[serial_test::parallel]
+    async fn remove_says_a_lost_removal_must_be_repeated_14185() {
+        use trusty_search::core::registry::{IndexId, IndexRegistry};
+        use trusty_search::service::persistence::{save_index_registry_at, PersistedIndex};
+        use trusty_search::service::{rpc::writes, SearchAppState};
+
+        let dir = tempfile::tempdir().expect("scratch dir");
+        std::fs::write(dir.path().join("a.rs"), "fn a() {}\n").expect("a.rs");
+        let registry = dir.path().join("indexes.toml");
+        let row = PersistedIndex::new("cli-remove-14185", dir.path());
+        save_index_registry_at(&registry, &[row]).expect("registry");
+        let state = SearchAppState::new(IndexRegistry::new()).with_registry_path(registry);
+        let state = std::sync::Arc::new(state);
+        let id = IndexId::new("cli-remove-14185");
+        let _load = state.cold_store.begin_restore(&id).expect("free");
+        let router = writes::register(trusty_common::uds::server::RpcRouter::new(), &state);
+        let daemon = crate::commands::mock_socket::serve(router).await;
+
+        let err = remove_file(&daemon.client, &id.0, std::path::Path::new("a.rs"))
+            .await
+            .expect_err("the index is loading")
+            .to_string();
+        assert!(err.contains("removal was not applied"), "{err}");
+        assert!(err.contains("must be repeated"), "{err}");
+    }
 }

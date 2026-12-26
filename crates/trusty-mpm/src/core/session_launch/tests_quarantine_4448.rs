@@ -496,3 +496,44 @@ fn the_wiring_module_never_deletes() {
         );
     }
 }
+
+/// Why: #14185 — a launch whose index trusty-search refused said nothing. The
+/// parts are tested beside `search_index`; this is the call site.
+/// What: a search daemon that refuses every call; `prepare_session` succeeds
+/// and its notices name the index.
+/// Test: this test.
+#[test]
+#[serial_test::serial]
+fn prepare_session_notices_an_index_trusty_search_refused_14185() {
+    let tmp_home = tempdir().unwrap();
+    let _home = EnvVarGuard::home(tmp_home.path());
+    let data_dir = tempdir().unwrap();
+    let _data = EnvVarGuard::set(
+        trusty_common::data_dir::DATA_DIR_OVERRIDE_ENV,
+        data_dir.path(),
+    );
+    // #4255: the calls go to this test's own socket, never the operator's.
+    let _allow = EnvVarGuard::set_str(trusty_common::test_harness::ALLOW_PRODUCTION_ENV, "1");
+    let socket_dir = tempdir().unwrap();
+    let socket = socket_dir.path().join("s.sock");
+    let _daemon = crate::uds_mock::spawn_blocking_at(socket.clone(), |_, _| {
+        Box::pin(async { Err(crate::uds_mock::RpcError::new(-32009, "index_held")) })
+    });
+    let _socket_env =
+        EnvVarGuard::set(trusty_common::search_rpc::TRUSTY_SEARCH_SOCKET_ENV, &socket);
+    let tmp = tempdir().unwrap();
+    let project = tmp.path();
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    let fw = managed_fixture(tmp_home.path(), project);
+
+    let report = prepare_session(&fw, project).expect("prep succeeds");
+
+    assert!(
+        report
+            .asset_notices
+            .iter()
+            .any(|n| n.contains("did not confirm this project's index")),
+        "{:?}",
+        report.asset_notices
+    );
+}

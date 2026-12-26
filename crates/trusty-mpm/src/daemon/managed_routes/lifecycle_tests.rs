@@ -1423,3 +1423,86 @@ async fn a_spawn_opted_in_off_a_reachable_workspace_server_creates_nothing_12077
     let worktrees = fx.checkout.join(".claude").join("worktrees");
     assert!(!worktrees.exists(), "a worktree was created");
 }
+
+/// Spawn against a trusty-search answering `search`, whose restore fails. The
+/// one session runs; answers the route's error.
+async fn spawn_with_failed_restore(
+    search: crate::session_manager::index_shutdown::tests::Answer,
+) -> String {
+    use crate::session_manager::index_shutdown::tests::{healthy_memory, rig};
+    let _claude = crate::test_support::fake_claude_on_path(); // #7862
+    let fx = decommissioned_widget_on_main().await;
+    let search = rig(search, healthy_memory()).await;
+    let mgr = fx.state.session_manager().await;
+    let _ = mgr.index_restore_socket.set(search.search_socket());
+    let err = spawn_managed(
+        &fx.state,
+        ManagedSessionId::new(),
+        on_main_params(&fx.checkout),
+    )
+    .await
+    .expect_err("a failed restore is the spawn's error");
+    let left = mgr.list().await;
+    assert!(
+        left.len() == 1 && left[0].state == ManagedSessionState::Active,
+        "{err}: {left:?}"
+    );
+    err
+}
+
+/// Why: #14185 — an unpark that queued no reindex was a silent success.
+/// What: with no promise either, it is the spawn's error naming the index, and
+/// the session keeps running.
+/// Test: itself.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_spawn_whose_unpark_queued_no_reindex_runs_and_answers_the_error_14185() {
+    use crate::session_manager::index_restore::tests::unpark_without_reindex;
+    let loading = serde_json::json!({ "error": "index_loading", "reindex_deferred": false });
+    let err = spawn_with_failed_restore(unpark_without_reindex(503, loading)).await;
+    assert!(err.contains("widget-idx"), "{err}");
+}
+
+/// Why: #14185 guard — a project map that cannot be read must not cost the
+/// operator the session.
+/// Test: itself.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_spawn_with_an_unreadable_map_runs_and_answers_the_error_14185() {
+    use crate::session_manager::index_restore::{METHOD_MAP, tests::unreadable_map};
+    let err = spawn_with_failed_restore(unreadable_map()).await;
+    assert!(err.contains(METHOD_MAP), "{err}");
+}
+
+/// Why: #14185 — `tm session new` shows the warning only if the route answers
+/// it.
+/// What: the field is set for a promised reindex and a serve-only index, and
+/// absent for a running reindex.
+/// Test: itself.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_spawn_answers_why_the_index_is_not_refreshed_14185() {
+    use crate::daemon::rpc::managed::outcome::RouteBody;
+    use crate::session_manager::index_restore::tests::tolerated_unparks;
+    use crate::session_manager::index_shutdown::tests::{healthy_memory, rig};
+    for (arm, answer) in tolerated_unparks() {
+        let fx = decommissioned_widget_on_main().await;
+        let search = rig(answer, healthy_memory()).await;
+        let mgr = fx.state.session_manager().await;
+        let _ = mgr.index_restore_socket.set(search.search_socket());
+        let request = serde_json::from_value(serde_json::json!({
+            "repo_url": fx.checkout, "ref": "main", "task": "",
+            "ephemeral": true, "force_new": true,
+        }))
+        .expect("SpawnRequest");
+
+        let got = super::super::cores::spawn_core(&fx.state, request).await;
+
+        assert_eq!(got.status, 201, "{arm}: {got:?}");
+        let RouteBody::Json(body) = got.body else {
+            panic!("{arm}: not a JSON answer");
+        };
+        let warned = body["search_index_warning"].is_string();
+        assert_eq!(warned, arm != "running", "{arm}: {body}");
+    }
+}

@@ -86,7 +86,8 @@ pub(super) fn detach(
             ))
         });
         let outcome = match steps {
-            Ok(()) => RouteOutcome::ok(&record_to_summary(record)),
+            Ok(()) => RouteOutcome::ok(&record_to_summary(record))
+                .with_index_warning(task.mgr.index_warning(&record.id)),
             Err(why) => RouteOutcome::text(500, roll_back(&task, why).await),
         };
         if let Err(outcome) = tx.send(outcome)

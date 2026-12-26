@@ -295,6 +295,11 @@ async fn poll_until_ready(
 
         match daemon.get(&status_url).send().await {
             Ok(resp) if resp.status().is_success() => {
+                // #14185: the ready answer may carry an index warning.
+                let resp = resp.index_warning(|warning| {
+                    spinner.clone().finish_and_clear();
+                    crate::commands::managed_route::print_index_warning(warning);
+                });
                 let status: ProvisionStatus = resp.json().await.unwrap_or_default();
                 match status.state.as_str() {
                     "ready" => {

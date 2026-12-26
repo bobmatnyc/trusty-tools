@@ -273,9 +273,11 @@ pub(crate) async fn reindex_after_unpark(
 ///
 /// Why: #11417 — `search.project.ensure` re-activates a parked index through
 /// this same path rather than a second one.
-/// What: `Err` is the load path's own refusal; the index is then not live.
+/// What: `Err` is the load path's own refusal; the index is then not live. On
+/// `index_loading` the daemon owes the reindex and the watcher (#14185).
 /// Test: `park_and_unpark_keep_the_corpus_and_queue_a_reindex`,
-/// `ensure_reports_an_unpark_that_cannot_load_as_an_error`.
+/// `ensure_reports_an_unpark_that_cannot_load_as_an_error`,
+/// `an_unpark_refused_while_loading_reindexes_after_the_load_14185`.
 pub(crate) async fn reload_after_unpark(
     state: &Arc<SearchAppState>,
     index_id: &str,
@@ -290,9 +292,9 @@ pub(crate) async fn reload_after_unpark(
             ));
         };
         state.cold_store.register_cold_entries(vec![entry]);
-        super::index_resolve::resolve_or_load_index(state, &id)
-            .await
-            .map_err(|(status, Json(body))| (status, body))?;
+        // #14185: refused while loading, the reindex runs after the load.
+        let change = super::deferred_reindex::Change::Reindex;
+        super::deferred_reindex::loaded_or_deferred(state, &id, change).await?;
     }
     // #10989: a park stops the watcher; the unpark starts it (a no-op when watched).
     if let Some(handle) = state.registry.get(&id) {

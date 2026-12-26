@@ -211,9 +211,12 @@ pub struct ColdIndexStore {
     /// #12810: ids whose restore is running, possibly detached after its
     /// deadline. Held by a [`RestoreInFlight`] guard until the restore ends.
     restores_in_flight: Arc<DashMap<IndexId, ()>>,
+    /// #14185: ids owed a reindex once their load ends; one task per id.
+    deferred_reindexes: Arc<DashMap<IndexId, ()>>,
 }
 
 /// Marks one id's restore as running; dropping it clears the mark (#12810).
+/// The same guard marks a deferred reindex (#14185), in a set of its own.
 ///
 /// Why: a bounded restore keeps running on the blocking pool after its
 /// deadline. A second restore started meanwhile opens the same redb file.
@@ -774,12 +777,24 @@ impl ColdIndexStore {
     /// already running; otherwise the guard that holds the mark.
     /// Test: `cold_store_restore_in_flight_guard_clears_on_drop`.
     pub fn begin_restore(&self, id: &IndexId) -> Option<RestoreInFlight> {
-        match self.restores_in_flight.entry(id.clone()) {
+        Self::claim(&self.restores_in_flight, id)
+    }
+
+    /// Claim the one deferred reindex `id` may have (#14185); `None` while a
+    /// task already owes it.
+    /// Test: `a_second_refusal_starts_no_second_task_14185`.
+    pub(crate) fn begin_deferred_reindex(&self, id: &IndexId) -> Option<RestoreInFlight> {
+        Self::claim(&self.deferred_reindexes, id)
+    }
+
+    /// Insert `id` into `set`, or `None` when it is already there.
+    fn claim(set: &Arc<DashMap<IndexId, ()>>, id: &IndexId) -> Option<RestoreInFlight> {
+        match set.entry(id.clone()) {
             dashmap::mapref::entry::Entry::Occupied(_) => None,
             dashmap::mapref::entry::Entry::Vacant(v) => {
                 v.insert(());
                 Some(RestoreInFlight {
-                    set: Arc::clone(&self.restores_in_flight),
+                    set: Arc::clone(set),
                     id: id.clone(),
                 })
             }

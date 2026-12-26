@@ -39,7 +39,7 @@ use crate::core::gh_account::{GH_DOCTOR_TIMEOUT, GhAuthProbe};
 use crate::core::gh_login_probe::probe_gh_login;
 use crate::core::trusty_tools_config::GithubConfig;
 use crate::daemon::error::DaemonError;
-use crate::daemon::project_adoption::{RegisterProjectResponse, adopt_pre_existing_worktrees};
+use crate::daemon::project_adoption::{RegisterProjectResponse, finish_registration};
 use crate::daemon::state::DaemonState;
 use crate::project::{Project, ProjectStoreError};
 
@@ -191,7 +191,7 @@ pub async fn list_projects_registry_op(
 /// `commit_name`/`commit_email` for every field the body omits, persists via
 /// [`ProjectRegistry::register`](crate::project::ProjectRegistry::register),
 /// runs the SHARED worktree backfill
-/// ([`crate::daemon::project_adoption::adopt_pre_existing_worktrees`], #7357),
+/// ([`crate::daemon::project_adoption::finish_registration`], #7357),
 /// and returns 201 with the stored record plus that adoption report. A
 /// decommissioned or archived project keeps both flags, and the body's
 /// `inactive_reason` names a session start as the way back (#11969).
@@ -300,9 +300,9 @@ pub async fn register_project_registry_op(
     // #7357: the CLI transport (`tm projects register` → this body) used to
     // persist the record and adopt nothing, so the fix reached only the MCP
     // tool. Both now call the one shared function.
-    let adoption = adopt_pre_existing_worktrees(state, &project);
     // #11969: a decommissioned project stays so; the response says how to revive it.
-    Ok(RegisterProjectResponse::new(project, adoption))
+    // #14185: it also carries a refused search index.
+    Ok(finish_registration(state, project).await)
 }
 
 /// Fold a register-time `--gh-config-dir` into a project's `github` binding

@@ -414,3 +414,75 @@ async fn post_projects_names_the_reason_only_while_the_project_is_inactive_11998
         "{archived:#}"
     );
 }
+
+/// Why: #14185 — the caller learns that the project's index was refused, and a
+/// clean registration keeps its old shape.
+/// Test: this test.
+#[tokio::test]
+async fn register_response_carries_the_search_index_error_14185() {
+    let project: Project = serde_json::from_value(serde_json::json!({
+        "name": "demo", "repo_url": "/no/such/dir-14185", "default_branch": "main",
+    }))
+    .expect("project");
+    let mut response = RegisterProjectResponse::new(project, BackfillReport::default());
+    let clean = serde_json::to_value(&response).expect("json");
+    assert!(clean.get("search_index_error").is_none(), "{clean}");
+
+    response.search_index_error = Some("index_loading".into());
+    let body = serde_json::to_value(&response).expect("json");
+    let read: crate::client::http_client::projects::RegisteredProject =
+        serde_json::from_value(body).expect("the tm client reads it");
+    assert_eq!(read.search_index_error.as_deref(), Some("index_loading"));
+    let read: crate::client::http_client::projects::RegisteredProject =
+        serde_json::from_value(clean).expect("an older daemon's body");
+    assert_eq!(read.search_index_error, None);
+}
+
+/// Why: #14185 — the registration itself, not only its response type, must
+/// carry a refused index to the caller.
+/// What: `finish_registration` against a trusty-search stand-in that refuses,
+/// then one that ensures the index.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::serial]
+async fn finish_registration_reports_a_refused_index_14185() {
+    use crate::secret_source::test_env::EnvVarGuard;
+    let _allow = EnvVarGuard::set(trusty_common::test_harness::ALLOW_PRODUCTION_ENV, "1");
+    let _host = EnvVarGuard::set(crate::core::host_state_gate::ALLOW_HOST_STATE_ENV, "1");
+    let checkout = tempfile::tempdir().expect("checkout");
+    let project: Project = serde_json::from_value(serde_json::json!({
+        "name": "demo", "repo_url": checkout.path(), "default_branch": "main",
+        "project_key": "acme/demo",
+    }))
+    .expect("project");
+    let state = isolated_state().await;
+    let refusing = crate::uds_mock::spawn(|_, _| {
+        Box::pin(async {
+            Err(crate::uds_mock::RpcError::new(
+                -32009,
+                "project_root_overlap",
+            ))
+        })
+    })
+    .await;
+    let ensuring = crate::uds_mock::spawn(crate::uds_mock::always(serde_json::json!({
+        "index_id": "demo", "created": true, "reindex_queued": true,
+    })))
+    .await;
+    for (daemon, want) in [(refusing, Some("project_root_overlap")), (ensuring, None)] {
+        let _socket = EnvVarGuard::set(
+            trusty_common::search_rpc::TRUSTY_SEARCH_SOCKET_ENV,
+            daemon.socket(),
+        );
+        let error = finish_registration(&state, project.clone())
+            .await
+            .search_index_error;
+        match want {
+            Some(want) => assert!(
+                error.as_deref().is_some_and(|e| e.contains(want)),
+                "{error:?}"
+            ),
+            None => assert_eq!(error, None),
+        }
+    }
+}
