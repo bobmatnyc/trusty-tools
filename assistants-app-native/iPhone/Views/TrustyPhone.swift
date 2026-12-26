@@ -220,7 +220,7 @@ struct PhoneChat: View {
                 AttachmentAnimationNote(items: objects)
                 Text(imports.busy ? "Preparing attachments. You can send when they are ready." : draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                      ? "Add a message. Files are saved with this conversation."
-                     : "Files stay in this conversation. The assistant receives your text.")
+                     : "Files stay in this conversation. The assistant receives your text and files.")
                     .font(.caption).foregroundStyle(Foundry.secondary)
             }
             ComposerRow(expanded: editorOpen, spacing: 4) {

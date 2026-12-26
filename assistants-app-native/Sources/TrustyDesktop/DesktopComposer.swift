@@ -91,7 +91,7 @@ struct DesktopComposer: View {
                 AttachmentAnimationNote(items: attachments).padding(.horizontal, 18).padding(.top, 3)
                 Text(imports.busy ? "Preparing attachments. You can send when they are ready." : draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                      ? "Add a message. Files stay in this conversation."
-                     : "Files stay in this conversation. The assistant receives your text.")
+                     : "Files stay in this conversation. The assistant receives your text and files.")
                     .font(.caption).foregroundStyle(Foundry.secondary).padding(.horizontal, 18).padding(.top, 3)
             }
             inputRow
