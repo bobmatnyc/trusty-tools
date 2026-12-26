@@ -7,9 +7,8 @@
 //! What: [`CodeIndexer::stamp_incremental_commit`] writes "now" into the held
 //! corpus; [`CodeIndexer::record_incremental_commit`] logs a failure of it.
 //! The callers (`index_file_outcome`, `index_files_batch_inner`, and the
-//! delete paths through [`CodeIndexer::purge_file_committed`],
-//! [`CodeIndexer::remove_file_committed`] and
-//! [`CodeIndexer::remove_chunk_ids_committed`]) stamp only after their rows
+//! delete paths through [`CodeIndexer::purge_file_committed`] and
+//! [`CodeIndexer::remove_file_committed`]) stamp only after their rows
 //! reached or left redb, never on a refused, failed or no-op write. A failed
 //! delete is returned to the caller with memory unchanged, never retried
 //! warn-only.
@@ -18,7 +17,7 @@
 
 use anyhow::{Context, Result};
 
-use super::super::{CodeIndexer, RedbChunkDelete};
+use super::super::CodeIndexer;
 use crate::core::registry::IndexId;
 
 /// #9230: test-only fault seam. The stamp write fails for each index id listed
@@ -155,12 +154,12 @@ impl CodeIndexer {
 
     /// Drop chunk `ids` from every store; `Ok(true)` when they left redb (#9230).
     ///
-    /// Why: the watcher's delete must stamp the corpus when it committed, and
-    /// keep the ids for a retry when redb refused.
+    /// Why: tests remove by id; #5264 took the watcher's early delete, its last
+    /// production caller, away.
     /// What: removes fail-closed. A failed redb delete is an `Err` with the
     /// ids still in memory. Empty `ids` is `Ok(false)`.
-    /// Test: `watcher_delete_stamps_only_when_committed`,
-    /// `watcher_edit_delete_stamps_only_when_committed`.
+    /// Test: `test_remove_chunk_ids_removes_from_results`.
+    #[cfg(test)]
     pub(crate) async fn remove_chunk_ids_committed(&self, ids: &[String]) -> Result<bool> {
         if ids.is_empty() {
             return Ok(false);
@@ -169,7 +168,7 @@ impl CodeIndexer {
         // the re-attached corpus brings the file back; refuse before memory
         // changes so the watcher keeps the ids for a retry.
         let _live_write = self.admit_live_write()?; // #12064: seen by the carryover check
-        self.remove_chunks_from_stores(ids, RedbChunkDelete::FailClosed)
+        self.remove_chunks_from_stores(ids, super::super::RedbChunkDelete::FailClosed)
             .await?;
         Ok(true)
     }
