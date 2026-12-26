@@ -584,7 +584,8 @@ fn a_header_that_leaves_too_little_room_is_dropped() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn a_shrinking_file_leaves_no_old_window_behind() {
-    let r = rig(Some(WINDOW));
+    let mut r = rig(Some(WINDOW));
+    r.indexer = r.indexer.with_memory_words(); // #14194: reads BM25 itself.
     r.indexer
         .index_file("src/a.rs", &long_fn("oldtailmarker"))
         .await

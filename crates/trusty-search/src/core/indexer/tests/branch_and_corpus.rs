@@ -231,7 +231,7 @@ async fn test_corpus_store_roundtrip() {
 
     // Phase 1: index two files into an indexer with a durable corpus.
     {
-        let idx = make_indexer_with_corpus(&redb_path);
+        let idx = memory_indexer_with_corpus(&redb_path);
         idx.index_files_batch(&[
             ("src/auth.rs".into(), "fn authenticate() {}".into()),
             ("src/token.rs".into(), "fn verify_token() {}".into()),
@@ -251,7 +251,7 @@ async fn test_corpus_store_roundtrip() {
     }
 
     // Phase 2: a fresh indexer warm-boots from the redb corpus — no reindex.
-    let restored = make_indexer_with_corpus(&redb_path);
+    let restored = memory_indexer_with_corpus(&redb_path);
     let n = restored
         .load_chunks_from_redb()
         .await

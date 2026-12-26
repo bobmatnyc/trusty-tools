@@ -25,6 +25,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::test_engines::{on_both, TestEngine};
 use super::{CodeIndexer, SearchQuery};
 use crate::core::corpus::CorpusStore;
 
@@ -33,7 +34,7 @@ use crate::core::corpus::CorpusStore;
 /// `search::lanes_tests::make_indexer_with_corpus` — duplicated per that
 /// same sibling-test-file convention rather than exposed cross-file).
 fn make_indexer_with_corpus(redb_path: &std::path::Path) -> CodeIndexer {
-    let mut idx = CodeIndexer::new("rehydrate-test", "/tmp/rehydrate-test");
+    let mut idx = CodeIndexer::new("rehydrate-test", "/tmp/rehydrate-test").with_memory_words();
     let store = CorpusStore::open(redb_path).expect("open corpus store");
     idx.set_corpus_store(Arc::new(store));
     idx
@@ -220,19 +221,18 @@ async fn detached_rehydrate_survives_caller_cancellation() {
 #[tokio::test]
 #[serial_test::serial]
 async fn rehydrate_dedupes_concurrent_callers_onto_one_scan() {
-    let dir = tempfile::tempdir().unwrap();
-    let redb_path = dir.path().join("index.redb");
-    let idx = Arc::new(make_indexer_with_corpus(&redb_path));
+    on_both(rehydrate_dedupes_concurrent_callers_onto_one_scan_on).await;
+}
+
+async fn rehydrate_dedupes_concurrent_callers_onto_one_scan_on(on: TestEngine) {
+    // #14194: the word files are built here, because a query never waits for
+    // that. This test is about the rehydrate alone.
+    let idx = CodeIndexer::new("rehydrate-dedupe", "/tmp/rehydrate-dedupe");
+    let idx = Arc::new(on.indexer(idx).await);
 
     idx.index_files_batch(&[("src/auth.rs".into(), "fn authenticate() {}".into())])
         .await
         .expect("index batch");
-
-    // #14194: a new Tantivy index builds its files in the background, and a
-    // query never waits for that. This test is about the rehydrate alone.
-    if let Some(lane) = idx.lexical_lane() {
-        lane.settled().await.expect("the word files are built");
-    }
 
     tokio::time::sleep(Duration::from_millis(5)).await;
     idx.evict_bm25_entities_if_idle(Duration::from_nanos(1))
