@@ -23,6 +23,8 @@ mod attachments_writes_tests;
 mod catch_up_retrieval_tests;
 // #12831: a cited file must exist.
 mod cited_sources_tests;
+// #14110: an offset from a clock time is calculated, with its day.
+mod clock_offset_tests;
 mod config_tests;
 // #12881: a coverage total must be stated by a source read in the ask.
 mod coverage_totals_tests;
