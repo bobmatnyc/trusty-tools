@@ -20,7 +20,8 @@ struct ReplyDocument {
         let complete = lines.count - 1
         if streaming, let last = lines.last, ReplyInline.onlyMarks(last) { lines.removeLast() }
         var found = ReplyMarkdown.parse(lines)
-        if let open = found.lastIndex(where: { $0.line < complete }), open > 0 {
+        // One complete line more than the block's first: a table begins only with its second line.
+        if let open = found.lastIndex(where: { $0.line + 1 < complete }), open > 0 {
             settled += found[..<open].map { $0.block }
             settledText = String(text[..<lines[found[open].line].startIndex])
             found.removeFirst(open)
