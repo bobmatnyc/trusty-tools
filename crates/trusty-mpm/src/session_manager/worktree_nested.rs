@@ -48,7 +48,10 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use super::worktree_safety::{DirtyWorktree, count_dirty_files, git_stdout, inspect_dirt_at};
+use super::worktree_registry::is_bare_shaped;
+use super::worktree_safety::{
+    DirtyWorktree, command_stdout, count_dirty_files, git_command, git_stdout, inspect_dirt_at,
+};
 
 /// Directory names whose contents are regenerable build/cache output (#4118).
 ///
@@ -377,7 +380,7 @@ fn inspect_nested_root(root: &Path, candidate: &Path) -> Option<DirtyWorktree> {
 /// Test: `object_store_dies_with_is_false_for_a_registered_worktree`,
 /// `object_store_dies_with_is_true_for_a_self_contained_clone`.
 pub(super) fn object_store_dies_with(root: &Path, candidate: &Path) -> Result<bool, String> {
-    let raw = git_stdout(
+    let raw = ask(
         root,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )?;
@@ -415,6 +418,7 @@ pub(super) fn object_store_dies_with(root: &Path, candidate: &Path) -> Result<bo
 /// `inspect_dirt_reports_self_contained_clone_holding_only_a_stash`,
 /// `inspect_dirt_reports_nested_bare_repo_holding_the_only_copy`,
 /// `inspect_dirt_allows_an_empty_nested_bare_repo`,
+/// `inspect_dirt_reports_a_nested_git_directory_that_is_not_bare`,
 /// `inspect_dirt_allows_fully_pushed_self_contained_clone`.
 fn self_contained_dirt(root: &Path) -> Option<DirtyWorktree> {
     let bare = match is_bare_repository(root) {
@@ -428,6 +432,15 @@ fn self_contained_dirt(root: &Path) -> Option<DirtyWorktree> {
             ));
         }
     };
+    if !bare && is_bare_shaped(root) {
+        // Its working tree is somewhere else, so no question here covers it.
+        return Some(DirtyWorktree::new(
+            root,
+            "a git directory that is not bare and has no working tree here".to_string(),
+            0,
+            0,
+        ));
+    }
     let files = match if bare { Ok(0) } else { count_dirty_files(root) } {
         Ok(n) => n,
         Err(e) => {
@@ -486,6 +499,38 @@ fn self_contained_dirt(root: &Path) -> Option<DirtyWorktree> {
     ))
 }
 
+/// [`git_stdout`] in `root`, which is named when it has no `.git` entry.
+///
+/// Why: git answers for a repository without a `.git` entry only when the call
+/// names it. Nothing vouches for such a directory, so the call is limited to
+/// reading what lies in it.
+/// What: for an [`is_bare_shaped`] root, `--git-dir=.` with the settings below,
+/// which keep a read-only command from starting another program or reaching a
+/// remote. Any other root gets the plain [`git_stdout`]. Pass reading
+/// subcommands only, never `status`.
+/// Test: `inspect_dirt_reports_nested_bare_repo_holding_the_only_copy`,
+/// `inspect_dirt_allows_an_empty_nested_bare_repo`,
+/// `scan_does_not_descend_into_a_bare_repos_object_store`.
+fn ask(root: &Path, args: &[&str]) -> Result<String, String> {
+    if !is_bare_shaped(root) {
+        return git_stdout(root, args);
+    }
+    let mut cmd = git_command(
+        root,
+        &[
+            "-c",
+            "log.showSignature=false",
+            "-c",
+            "core.fsmonitor=false",
+            "--git-dir=.",
+        ],
+    );
+    cmd.args(args)
+        .env("GIT_ALLOW_PROTOCOL", "none")
+        .env("GIT_NO_LAZY_FETCH", "1");
+    command_stdout(cmd, args)
+}
+
 /// Is `root` a bare repository — one with no working tree (#4166)?
 ///
 /// Why: [`self_contained_dirt`]'s working-tree leg is not merely useless on a
@@ -496,7 +541,7 @@ fn self_contained_dirt(root: &Path) -> Option<DirtyWorktree> {
 /// Anything else is an `Err` the caller turns into DIRTY.
 /// Test: `inspect_dirt_allows_an_empty_nested_bare_repo`.
 fn is_bare_repository(root: &Path) -> Result<bool, String> {
-    let raw = git_stdout(root, &["rev-parse", "--is-bare-repository"])?;
+    let raw = ask(root, &["rev-parse", "--is-bare-repository"])?;
     match raw.trim() {
         "true" => Ok(true),
         "false" => Ok(false),
@@ -514,7 +559,7 @@ fn is_bare_repository(root: &Path) -> Result<bool, String> {
 /// What: `rev-list --count --all --not --remotes`.
 /// Test: `inspect_dirt_reports_self_contained_clone_with_work_on_another_branch`.
 pub(crate) fn count_local_only_commits(root: &Path) -> Result<usize, String> {
-    let raw = git_stdout(
+    let raw = ask(
         root,
         &["rev-list", "--count", "--all", "--not", "--remotes"],
     )?;
@@ -534,11 +579,11 @@ pub(crate) fn count_local_only_commits(root: &Path) -> Result<usize, String> {
 /// an `Err`. Only then is the reflog walked for a count.
 /// Test: `inspect_dirt_reports_self_contained_clone_holding_only_a_stash`.
 pub(crate) fn count_stash_entries(root: &Path) -> Result<usize, String> {
-    let listed = git_stdout(root, &["for-each-ref", "--format=%(refname)", "refs/stash"])?;
+    let listed = ask(root, &["for-each-ref", "--format=%(refname)", "refs/stash"])?;
     if listed.trim().is_empty() {
         return Ok(0);
     }
-    let log = git_stdout(root, &["reflog", "show", "--format=%H", "refs/stash"])?;
+    let log = ask(root, &["reflog", "show", "--format=%H", "refs/stash"])?;
     Ok(log.lines().filter(|l| !l.trim().is_empty()).count())
 }
 

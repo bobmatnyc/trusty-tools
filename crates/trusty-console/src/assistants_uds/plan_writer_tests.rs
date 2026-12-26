@@ -43,6 +43,7 @@ fn fake_ta() -> &'static Path {
              d=\"$TA_ASSISTANTS_DIR/.fake-ta\"\n\
              n=$(ls \"$d/calls\" | wc -l | tr -d ' ')\n\
              printf '%s\\0' \"$@\" > \"$d/calls/$n\"\n\
+             if [ -f \"$d/respond.sh\" ]; then . \"$d/respond.sh\"; exit; fi\n\
              case \"$2\" in\n list) printf '%s' \"$(cat \"$d/list.json\")\" ;;\n \
              *) printf '%s' \"$(cat \"$d/one.json\")\" ;;\nesac\n",
         )

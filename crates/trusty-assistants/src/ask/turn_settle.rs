@@ -199,6 +199,12 @@ impl AskEngine {
         cancel: Arc<AtomicBool>,
         clock: &Arc<AskClock>,
     ) -> Result<AskOutcome, AskError> {
+        // #12800: a check turn's text is a stranger's; it gets no tool at all.
+        if self.origin == Some(super::AskOrigin::Check) {
+            return self
+                .ask_check(thread, question, instructions, limits, cancel, clock)
+                .await;
+        }
         // #12453 M48: the thread history read is this path's pre-model memory read.
         clock.mark(ask_timing::PHASE_MEMORY_RECALL_START, "source=thread");
         let recall_started = clock.elapsed_ms();
@@ -259,7 +265,8 @@ impl AskEngine {
                     live_state::guard_answer(&answer, &turn, &text, instructions)
                 });
                 // #12832: as in a plain ask.
-                let settle = writing::settle(&answer, &text, &turn.calls, &self.home);
+                let owner = self.reader().owner; // #14319
+                let settle = writing::settle(&answer, &text, &turn.calls, &self.home, owner);
                 let answer = step_timing::timed("writing_settle", settle).await;
                 // #12832, #12841: as in a plain ask.
                 // #13178: the owner's request is read too.
@@ -325,7 +332,8 @@ impl AskEngine {
         let answer = step_timing::sync("guard_answer", || {
             live_state::guard_answer(answer, turn, question, instructions)
         });
-        let settle = writing::settle(&answer, question, &turn.calls, &self.home);
+        let owner = self.reader().owner; // #14319
+        let settle = writing::settle(&answer, question, &turn.calls, &self.home, owner);
         let answer = step_timing::timed("writing_settle", settle).await;
         let (answer, slack) = step_timing::sync("settle_turn_saves", || {
             settled_saves(

@@ -264,9 +264,7 @@ pub fn worktree_name_collides(base_path: &Path, worktree_name: &str) -> bool {
         return true;
     }
     let branch_ref = format!("refs/heads/{}", worktree_branch_for(worktree_name));
-    trusty_common::git::command()
-        .arg("-C")
-        .arg(base_path)
+    trusty_common::git::command_in(base_path)
         .args(["rev-parse", "--verify", "--quiet"])
         .arg(&branch_ref)
         .output()
@@ -488,10 +486,8 @@ pub fn create_session_worktree_unchecked(
         "inproject: creating per-session worktree"
     );
 
-    let mut add_cmd = trusty_common::git::command();
+    let mut add_cmd = trusty_common::git::command_in(base_path);
     add_cmd
-        .arg("-C")
-        .arg(base_path)
         .args(["worktree", "add", "-b"])
         .arg(&branch)
         .arg(&worktree_path);
@@ -611,9 +607,7 @@ pub fn create_session_worktree_unchecked(
 /// the fail-safe direction.
 /// Test: `push_pin_detection_matches_effective_config`.
 fn push_is_pinned_to_current(worktree_path: &Path) -> bool {
-    trusty_common::git::command()
-        .arg("-C")
-        .arg(worktree_path)
+    trusty_common::git::command_in(worktree_path)
         .args(["config", "--get", "push.default"])
         .output()
         .ok()
@@ -623,9 +617,7 @@ fn push_is_pinned_to_current(worktree_path: &Path) -> bool {
 
 fn configure_session_branch_tracking(base_path: &Path, worktree_path: &Path) {
     // Step 1: enable per-worktree config on the shared base repo (idempotent).
-    let enable_worktree_config = trusty_common::git::command()
-        .arg("-C")
-        .arg(base_path)
+    let enable_worktree_config = trusty_common::git::command_in(base_path)
         .args(["config", "extensions.worktreeConfig", "true"])
         .output();
     match enable_worktree_config {
@@ -650,9 +642,7 @@ fn configure_session_branch_tracking(base_path: &Path, worktree_path: &Path) {
 
     // Step 2: scope push.default=current to THIS worktree only, so `git push`
     // always targets `origin/session/<name>` and never the default branch.
-    let set_push_default = trusty_common::git::command()
-        .arg("-C")
-        .arg(worktree_path)
+    let set_push_default = trusty_common::git::command_in(worktree_path)
         .args(["config", "--worktree", "push.default", "current"])
         .output();
     match set_push_default {
@@ -702,9 +692,7 @@ fn configure_session_branch_tracking(base_path: &Path, worktree_path: &Path) {
     let default_branch = super::inproject_hygiene::get_default_branch(base_path)
         .unwrap_or_else(|| "main".to_string());
     let upstream = format!("origin/{default_branch}");
-    let set_upstream = trusty_common::git::command()
-        .arg("-C")
-        .arg(worktree_path)
+    let set_upstream = trusty_common::git::command_in(worktree_path)
         .args(["branch", &format!("--set-upstream-to={upstream}")])
         .output();
     match set_upstream {

@@ -175,3 +175,27 @@ fn worker_formats_convert_from_path_and_stdin() {
         assert!(md.contains(common::SURVEY_TEXT[0]), "stdin {ext}: {md:?}");
     }
 }
+
+/// #14382: the option reaches the worker, and a document over it exits 1
+/// with nothing on stdout.
+#[cfg(unix)]
+#[test]
+fn the_memory_limit_reaches_the_worker_and_names_itself() {
+    let w = common::stand_in();
+    let args = ["-", "--format", "html"];
+    let limited = [&args[..], &["--memory-limit-mb", "7"]].concat();
+    for (args, want) in [(&args[..], " 512\n"), (&limited, " 7\n")] {
+        let md = stdout(&run(args, &w, Some(b"setting")));
+        assert!(md.ends_with(want), "{md:?}");
+    }
+    let out = run(&limited, &w, Some(b"limit"));
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{error}");
+    assert!(out.stdout.is_empty(), "{:?}", out.stdout);
+    assert!(
+        error.contains("error: worker_memory_limit: ") && error.contains("limit of 7 MB"),
+        "{error}"
+    );
+    let out = run(&["-", "--memory-limit-mb", "0"], &w, None);
+    assert_eq!(out.status.code(), Some(2), "a usage error");
+}

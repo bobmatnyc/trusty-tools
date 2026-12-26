@@ -1060,8 +1060,16 @@ pub(crate) fn count_session_branch_unpushed(path: &Path) -> Result<usize, String
 /// Test: `inspect_dirt_treats_missing_path_as_dirty`,
 /// `a_wedged_git_is_killed_within_the_ceiling`.
 pub(crate) fn git_stdout(dir: &Path, args: &[&str]) -> Result<String, String> {
+    command_stdout(git_command(dir, args), args)
+}
+
+/// The body of [`git_stdout`], for a prepared git command; `args` names it in
+/// an error.
+///
+/// Test: `inspect_dirt_reports_nested_bare_repo_holding_the_only_copy`.
+pub(super) fn command_stdout(cmd: Command, args: &[&str]) -> Result<String, String> {
     // #8306: bounded — a wedged git is killed and reported, never waited on.
-    let out = bounded_git_output(git_command(dir, args))
+    let out = bounded_git_output(cmd)
         .map_err(|e| format!("`git {}` could not be run: {e}", args.join(" ")))?;
     if !out.status.success() {
         return Err(format!(
@@ -1148,11 +1156,14 @@ pub(crate) fn git_command(dir: &Path, args: &[&str]) -> Command {
 /// exactly that redirect.
 /// What: [`git_command`] plus `worktree remove --force <path>`. `path` is passed
 /// as a `Path` rather than a `&str` so a non-UTF-8 name is not coerced lossily
-/// (#1840).
+/// (#1840). `repo_root` is a registry root, so the command goes through
+/// [`registry_command`](super::worktree_registry::registry_command).
 /// Test: `worktree_remove_command_strips_repository_redirecting_env`,
-/// `worktree_remove_command_ends_in_the_target_path`.
+/// `worktree_remove_command_ends_in_the_target_path`,
+/// `a_worktree_of_a_bare_clone_and_its_branch_are_removed`.
 pub(crate) fn worktree_remove_command(repo_root: &Path, path: &Path) -> Command {
-    let mut cmd = git_command(repo_root, &["worktree", "remove", "--force"]);
+    let mut cmd =
+        super::worktree_registry::registry_command(repo_root, &["worktree", "remove", "--force"]);
     cmd.arg(path);
     cmd
 }
@@ -1247,29 +1258,20 @@ pub(crate) fn dirt_verdict(
 /// forever. Git resolves the owning repository from the candidate itself, so
 /// the answer no longer depends on where the worktree is parked.
 ///
-/// Returns `true` (agree — deletion may proceed, subject to the caller's other
-/// checks) when the probe cannot be answered at all: this check is an
-/// ADDITIONAL safety net on top of the sentinel/store checks, not a
-/// replacement for them, so a missing `git` binary or a transient failure
-/// never blocks a deletion those checks already approved. It is emphatically
-/// NOT the fail-safe gate; that role belongs to [`inspect_dirt`], which fails
-/// toward DIRTY. Returns `true` only when `candidate`'s canonicalized path
-/// appears among the registered worktrees.
-///
-/// The exception is a TIMEOUT (#8306): git was running and did not answer, so
-/// something in this worktree is wedged. That answers `false` — disagree, keep
-/// the tree — never the "unanswerable" `true`.
+/// Returns `true` only when `candidate`'s canonicalized path appears among the
+/// registered worktrees. Every git error answers `false` — a timeout (#8306),
+/// a refusal, a missing `git`: git did not confirm the worktree, so the tree
+/// is kept.
 /// Test: `git_worktree_list_agrees_true_for_real_worktree`,
 ///       `git_worktree_list_agrees_false_for_untracked_dir`,
 ///       `git_worktree_list_agrees_true_for_worktree_registered_to_parent_repo`
 ///       (#4207 — fails against the grandparent rule),
+///       `git_worktree_list_agrees_false_when_git_cannot_answer`,
 ///       `a_timed_out_worktree_list_disagrees`.
 pub(crate) fn git_worktree_list_agrees(candidate: &Path) -> bool {
-    let worktrees = match super::worktree_registry::probe_registered_worktrees(candidate) {
-        Ok(worktrees) => worktrees,
-        // #8306: a timeout is unknown, never agreement.
-        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => return false,
-        Err(_) => return true, // best-effort: an unanswerable probe must never block a delete
+    // Any error is unknown, never agreement (#8306).
+    let Some(worktrees) = super::worktree_registry::list_registered_worktrees(candidate) else {
+        return false;
     };
     let canonical_candidate =
         std::fs::canonicalize(candidate).unwrap_or_else(|_| candidate.to_path_buf());

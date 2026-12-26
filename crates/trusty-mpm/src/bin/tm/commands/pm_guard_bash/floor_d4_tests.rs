@@ -771,6 +771,35 @@ fn live_repo(dir: &Path, branch: &str) {
     );
 }
 
+/// The guard does not read a bare repository git finds only by its directory,
+/// so it denies a push from one and says where to run it; the same push from a
+/// checkout passes.
+#[test]
+fn a_push_in_a_bare_directory_is_denied() {
+    let bare = tempfile::tempdir().expect("tempdir");
+    let checkout = tempfile::tempdir().expect("tempdir");
+    let url = "https://example.invalid/r.git";
+    run_git(bare.path(), &["init", "-q", "--bare", "-b", "feat"]);
+    run_git(
+        bare.path(),
+        &["--git-dir=.", "remote", "add", "origin", url],
+    );
+    live_repo(checkout.path(), "feat");
+    for command in ["git push origin feat", "git push", "git push -f origin"] {
+        let why = evaluate_d4_floor(command, bare.path(), &LiveGit);
+        assert!(
+            why.as_deref()
+                .is_some_and(|w| w.contains("normal checkout or a linked worktree")),
+            "{command}: {why:?}"
+        );
+        assert_eq!(
+            evaluate_d4_floor(command, checkout.path(), &LiveGit),
+            None,
+            "expected allow: {command}"
+        );
+    }
+}
+
 /// Judged from the main checkout (on `main`): a `cd` into the feature
 /// worktree is never followed, so each row's push is judged as written —
 /// the directory is unknown and the force-push denies. The last two are the

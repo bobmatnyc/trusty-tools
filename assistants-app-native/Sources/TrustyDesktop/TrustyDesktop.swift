@@ -3,16 +3,18 @@ import SwiftUI
 struct DesktopView: View {
     @Bindable var store: ChatStore
     let openSettings: () -> Void
+    /// Each thread's composer owns one; tests supply a silent one.
+    var makeDialogueMicrophone: @MainActor () -> DesktopDictation = { DesktopDictation() }
     @AppStorage("conversationTextStep") private var textStep = 0
     @State private var voiceMuted = false
-    @State private var queuedVoice: (key: ThreadKey, text: String, conversational: Bool)?
+    @State private var queuedVoice: (key: ThreadKey, text: String)?
     @State private var wakeOnly = false
-    @State private var handsFree = false
+    @State var handsFree = false
     @State private var speech = ReplySpeech()
     @State private var dictatingThread: ThreadKey?
+    @State private var editorOpen = false
     @AppStorage("desktop.sidebarVisible") private var sidebarVisible = true
     @AppStorage("desktop.threadOrder") private var order = ThreadOrder.modified
-    @State private var showUsage = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let sidebarWidth: CGFloat = 265
     private let accent = Foundry.accent
@@ -25,11 +27,12 @@ struct DesktopView: View {
             .frame(width: sidebarVisible ? sidebarWidth : 0, alignment: .trailing)
             .clipped()
             .disabled(!sidebarVisible)
-            .accessibilityHidden(!sidebarVisible)
+            .accessibilityHidden(!sidebarVisible || editorOpen)
 
             conversation
                 .foregroundStyle(Foundry.text)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .zIndex(1) // the opened editor's scrim covers the sidebar
         }
         .task { await store.loadDirectory() }
         .task(id: store.busy) { await store.monitorRequests() }
@@ -65,23 +68,13 @@ struct DesktopView: View {
                 .help("Switch assistant")
             }
             ToolbarItem {
-                Button { showUsage = true } label: { Image(systemName: "dollarsign.circle") }
-                    .help("Usage costs").accessibilityLabel("Usage costs")
-            }
-            ToolbarItem {
                 Button {
                     if let id = store.activeAssistant { Task { await store.create(id) } }
                 } label: { Label("New thread", systemImage: "square.and.pencil") }
                 .help("New thread").disabled(store.creating || store.activeAssistant == nil)
             }
             ToolbarItem(placement: .primaryAction) {
-                Button(action: openSettings) {
-                    Image(systemName: "gearshape").font(.system(size: 16, weight: .medium))
-                        .frame(width: 28, height: 28).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Settings").accessibilityIdentifier("desktop.settings")
-                .help("Settings (⌘,)")
+                SettingsGear(avatar: store.userAvatar, open: openSettings)
             }
             ToolbarItem(placement: .navigation) {
                 Button {
@@ -96,21 +89,26 @@ struct DesktopView: View {
                 .keyboardShortcut("s", modifiers: [.control, .command])
             }
         }
-        .focusedSceneValue(\.openTrustySettings, showUsage ? nil : openSettings)
-        .sheet(isPresented: $showUsage) { DesktopUsage(api: store.api) }
+        .task(id: store.directoryError == nil) { await store.loadUserName() } // runs again after a reconnect
+        .focusedSceneValue(\.openTrustySettings, openSettings)
         .onChange(of: handsFree) { _, enabled in
             wakeOnly = enabled
-            if !enabled { queuedVoice = nil; speech.stop() }
+            if !enabled { keepQueuedVoice(); speech.stop() }
         }
-        .onChange(of: store.selection) { _, _ in queuedVoice = nil }
+        .onChange(of: store.selection) { _, _ in keepQueuedVoice(); editorOpen = false }
         .onChange(of: store.busy) { _, busy in
             guard let queuedVoice, !busy.contains(queuedVoice.key) else { return }
             self.queuedVoice = nil
-            submitVoice(queuedVoice.text, in: queuedVoice.key, conversational: queuedVoice.conversational)
+            submitVoice(queuedVoice.text, in: queuedVoice.key)
         }
-        .onChange(of: voiceMuted) { _, muted in if muted { queuedVoice = nil } }
+        .onChange(of: voiceMuted) { _, muted in if muted { keepQueuedVoice() } }
+        .onDisappear { keepQueuedVoice() } // #13703: Settings, Assets and a lock close this view.
         .tint(accent)
         .frame(minWidth: 770, minHeight: 570)
+    }
+
+    private func closeEditor() {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { editorOpen = false }
     }
 
     private var sidebar: some View {
@@ -146,21 +144,23 @@ struct DesktopView: View {
             && dictatingThread == nil
     }
 
-    private func submitVoice(_ text: String, in key: ThreadKey, conversational: Bool) {
-        func canSend() -> Bool {
-            guard store.selection == key, store.messages[key] != nil else { return false }
-            return conversational ? handsFree && !voiceMuted && !wakeOnly && voiceInputAvailable(key) : !handsFree
-        }
-        guard canSend() else { return }
-        if let id = store.currentTurn(in: key) ?? speech.activeID { speech.abandonProgress(id) }
-        if store.busy.contains(key) {
-            queuedVoice = (key, text, conversational)
+    private func keepQueuedVoice() {
+        if let queuedVoice { store.draftBox.append(queuedVoice.text, to: queuedVoice.key) }
+        queuedVoice = nil
+    }
+
+    /// Only the hands-free conversation reaches this; dictation fills the message box (#13703).
+    private func submitVoice(_ text: String, in key: ThreadKey) {
+        func interactive() -> Bool { handsFree && !voiceMuted && !wakeOnly && voiceInputAvailable(key) }
+        if interactive(), let id = store.currentTurn(in: key) ?? speech.activeID { speech.abandonProgress(id) }
+        if interactive(), store.busy.contains(key) {
+            keepQueuedVoice()
+            queuedVoice = (key, text)
             Task { await store.stop(key) }
         } else {
             Task {
-                guard canSend() else { return }
-                async let preparation: Void = conversational ? store.api.prepareVoice() : ()
-                await store.send(key, voiceText: text)
+                async let preparation: Void = interactive() ? store.api.prepareVoice() : ()
+                await VoiceDelivery.deliver(text, to: key, in: store, interactive: interactive)
                 await preparation
             }
         }
@@ -168,7 +168,9 @@ struct DesktopView: View {
 
     @ViewBuilder private var conversation: some View {
         if let thread = store.threads.first(where: { $0.key == store.selection }) {
-            VStack(alignment: .leading, spacing: 0) {
+            ComposerStage(expanded: editorOpen, leading: sidebarVisible ? sidebarWidth : 0,
+                          restingWidth: DesktopChatColumn.layout().contentWidth) {
+                VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 4) {
                     ThreadTitle(name: thread.name) { title in
                         try await store.rename(thread.key, to: title)
@@ -190,6 +192,8 @@ struct DesktopView: View {
                     HStack { Text(problem); Button("Reload") { Task { await store.load(thread.key) } } }
                         .padding(.horizontal, 16)
                 }
+                }.accessibilityHidden(editorOpen)
+                ComposerScrim(shown: editorOpen, close: closeEditor)
                 let draft = Binding(get: { store.drafts[thread.key, default: ""] }, set: { store.drafts[thread.key] = $0 })
                 DesktopComposer(draft: draft, pointSize: DesktopText.pointSize(step: textStep, base: 16),
                                 placeholder: "Message \(thread.assistant)…",
@@ -207,18 +211,18 @@ struct DesktopView: View {
                                 replyStarted: store.started[thread.key],
                                 replyStatus: store.stopping.contains(thread.key) ? "Stopping" : store.activity[thread.key] ?? "Sending",
                                 attachments: store.attachments[thread.key, default: []],
-                                addAttachments: { store.addAttachments($0, to: thread.key) },
+                                imports: store.draftBox.imports(thread.key),
                                 removeAttachment: { id in store.attachments[thread.key]?.removeAll { $0.id == id } },
                                 report: { store.errors[thread.key] = $0 },
                                 handsFree: $handsFree, muted: $voiceMuted, wakeOnly: $wakeOnly,
                                 parkVoice: {
-                                    queuedVoice = nil
+                                    keepQueuedVoice()
                                     speech.stop()
                                     if let id = store.currentTurn(in: thread.key) { speech.abandonProgress(id) }
                                 },
                                 voiceAvailable: voiceInputAvailable(thread.key), speaking: speech.activeID != nil,
                                 speech: speech,
-                                sendVoice: { submitVoice($0, in: thread.key, conversational: handsFree) },
+                                sendVoice: { submitVoice($0, in: thread.key) },
                                 dictationChanged: { active in
                                     if active {
                                         speech.stop()
@@ -226,9 +230,11 @@ struct DesktopView: View {
                                     } else if dictatingThread == thread.key {
                                         dictatingThread = nil
                                     }
-                                })
+                                },
+                                selection: store.draftBox.selection(thread.key), expanded: $editorOpen,
+                                dialogueMicrophone: makeDialogueMicrophone())
                 .id(thread.key)
-                .modifier(DesktopChatColumn()).padding(.bottom, 24)
+                .modifier(DesktopChatColumn(fills: editorOpen)).padding(.bottom, editorOpen ? 0 : 24)
             }.background(Foundry.canvas)
         } else if let agent = store.activeAssistant, store.assistants.contains(agent) {
             VStack {
@@ -305,7 +311,7 @@ private struct Transcript: View {
 
 
     private func speakProgress(_ message: Message, final: Bool) {
-        speech.progress(message.id, text: message.text, final: final) { text, receive in
+        speech.progress(message.id, text: ReplyPart.spoken(message.text, final: final), final: final) { text, receive in
             try await store.api.speak(text, receive: receive)
         }
     }
@@ -322,7 +328,10 @@ private struct Transcript: View {
                             if message.fromUser {
                                 Text(verbatim: message.text)
                             } else {
-                                DesktopReplyText(text: message.text, streaming: store.isStreaming(message, in: key))
+                                let streaming = store.isStreaming(message, in: key)
+                                ReplyBody(message: message, streaming: streaming, store: store, key: key) {
+                                    DesktopReplyText(text: $0, streaming: streaming)
+                                }
                             }
                         }
                         .textSelection(.enabled).font(Font(DesktopText.native(size: pointSize)))
@@ -340,7 +349,7 @@ private struct Transcript: View {
                                 } label: { Label("Copy reply", systemImage: "doc.on.doc") }
                                 .help("Copy reply")
                                 Button {
-                                    speech.toggle(message.id, text: message.text) { text, receive in
+                                    speech.toggle(message.id, text: ReplyPart.spoken(message.text, final: true)) { text, receive in
                                         try await store.api.speak(text, receive: receive)
                                     }
                                 } label: {
@@ -365,10 +374,7 @@ private struct Transcript: View {
                             Text(problem).font(.caption).foregroundStyle(Foundry.secondary)
                         }
                         if message.fromUser {
-                            ForEach(Array(message.attachmentNames.enumerated()), id: \.offset) { _, name in
-                                Label(name, systemImage: "paperclip")
-                                    .font(.caption).foregroundStyle(Foundry.secondary).textSelection(.enabled)
-                            }
+                            AttachmentMarks(names: message.attachmentNames)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: message.fromUser ? .trailing : .leading)
@@ -376,7 +382,7 @@ private struct Transcript: View {
                     .id(message.id)
                 }
                 if LiveActivityRow.atEnd(messages, store: store, key: key) { LiveActivityRow(store: store, key: key) }
-            }.modifier(DesktopChatColumn()).padding(.vertical, 32)
+            }.environment(\.replyTextSize, pointSize).modifier(DesktopChatColumn()).padding(.vertical, 32)
         }
         .onChange(of: messages.last?.text) { _, _ in
             guard autoRead, store.selection == key, let reply = messages.last,
@@ -400,28 +406,11 @@ private struct Transcript: View {
 private struct DesktopReplyText: View {
     let text: String
     let streaming: Bool
-    @State private var formatted: AttributedString?
-
-    var body: some View {
-        Group {
-            if let formatted, !streaming { Text(formatted) }
-            else { Text(verbatim: text) }
-        }
-        .task(id: streaming ? nil : text) {
-            formatted = nil
-            guard !streaming else { return }
-            let source = text
-            let rendered = await Task.detached { DesktopReply.formatted(source) }.value
-            if !Task.isCancelled { formatted = rendered }
-        }
-    }
+    var body: some View { ReplyTextView(text: text, streaming: streaming) }
 }
 
 enum DesktopReply {
-    static func formatted(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
-    }
+    static func formatted(_ text: String) -> AttributedString { ReplyInline.formatted(text) }
 }
 
 private struct ConversationTextCommands: Commands {
@@ -473,7 +462,13 @@ struct TrustyDesktopApp: App {
 }
 
 private struct DesktopChatColumn: ViewModifier {
+    /// The opened editor takes the width `ComposerStage` gives it.
+    var fills = false
+    static func layout(fills: Bool = false) -> ChatColumn {
+        fills ? .full : ChatColumn(referenceWidth: DesktopComposer.maxWidth, minimumInset: 16)
+    }
     func body(content: Content) -> some View {
-        ChatColumn(referenceWidth: DesktopComposer.maxWidth, minimumInset: 16) { content }
+        let column = Self.layout(fills: fills)
+        column { content }
     }
 }

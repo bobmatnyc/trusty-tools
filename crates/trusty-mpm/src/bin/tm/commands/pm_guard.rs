@@ -118,7 +118,7 @@
 //! reported incident was made of — passed every check in this file. Two rules
 //! close it, both placed with the destructive rule and ahead of the same two
 //! exemptions, because ADR-0044 binds the PM AND every agent it dispatches:
-//! [`crate::commands::pm_guard_bash::evaluate_main_checkout_commit_command`]
+//! [`crate::commands::pm_guard_bash::main_checkout_commits`]
 //! classifies `git commit` in a main checkout — since ADR-0049 on what is
 //! STAGED rather than on the verb, so a documents-and-configuration staged set
 //! is permitted (then subject to the HEAD-move rule's live-writer query below,
@@ -134,7 +134,7 @@
 //! those three and ahead of the same two exemptions.
 //! [`crate::commands::pm_guard_bash::deny_main_checkout_head_move`] classifies
 //! `git merge` and `git rebase` aimed at a main checkout, and then asks
-//! [`crate::commands::pm_guard_dispatch::live_shared_tree_writers`] — the
+//! `Questions::writers_in` — the
 //! daemon's directory-keyed writer query, the same one the #4480 dispatch guard
 //! decides on — who else is writing there. The deny fires only when both halves
 //! are positively answered, so a solo session's `git merge` in its own checkout
@@ -210,20 +210,17 @@
 //! exercises the stdin→decision→stdout path (and the env bypasses / sub-agent
 //! exemption / fail-open) end to end through the real binary.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::commands::hook_stdin::read_stdin_payload_or_deny;
 use crate::commands::misc::{SUB_AGENT_ENV, hooks_disabled};
+use crate::commands::pm_guard_absolute::{Caller, deny_every_reading};
 use crate::commands::pm_guard_accounts;
-use crate::commands::pm_guard_bash::worktree_remove::live_root_removal::delete_refusal;
+use crate::commands::pm_guard_bash::plain_reading::{judge, readings};
 use crate::commands::pm_guard_bash::{
-    CommitVerdict, DispatchIdentity, SHELL_EDIT_REASON, WorktreeRemoveVerdict,
-    deny_linked_worktree_head_move, deny_main_checkout_head_move, docs_commit_deny_reason,
-    evaluate_bash_command, evaluate_main_checkout_commit_command,
-    evaluate_main_checkout_destructive_command, evaluate_main_checkout_head_switch,
-    evaluate_read_only_dispatch_command, evaluate_secret_file_copy_command, evaluate_worktree_add,
-    evaluate_worktree_remove_command, extract_shell_edit_target, print_deny_then_audit,
-    removal_recheck_deny, unclassifiable_reason,
+    DispatchIdentity, SHELL_EDIT_REASON, WorktreeRemoveVerdict, evaluate_bash_command,
+    evaluate_worktree_remove_command, extract_shell_edit_target, past_edit, print_deny_then_audit,
+    removal_recheck_deny,
 };
 use crate::commands::pm_guard_budget::{self, BudgetDecision, DEFAULT_FILE_CHANGE_BUDGET};
 use crate::commands::pm_guard_build_lease;
@@ -238,16 +235,12 @@ use crate::commands::{
 };
 // #7172: split out of this file to keep it under the 500-SLOC cap; re-exported
 // so every existing `pm_guard::build_pretooluse_*` path still resolves.
-use crate::commands::pm_guard_architect_envfile::gate_secret_file_read;
 use crate::commands::pm_guard_floor::{self, ArchitectGate};
-use crate::commands::pm_guard_protected_paths::{ProtectedEnv, evaluate as protected_paths};
 // #10641: every deny goes through `refuse`, which names the policy entry.
 use crate::commands::pm_guard_refusal::{emit, refuse};
 pub(crate) use crate::commands::pm_guard_response::build_pretooluse_context_response;
 use crate::commands::pm_guard_routing::{GENERIC_ENGINEER_HINT, delegation_hint_for_path};
 use crate::commands::pm_guard_worktree_grant;
-use crate::commands::pm_guard_write_boundary;
-use crate::commands::{pm_guard_stale_copy, pm_guard_trust_anchor};
 use trusty_mpm::core::agent_cost::{self, AgentCostConfig, BudgetStatus};
 use trusty_mpm::core::config::MpmConfig;
 use trusty_mpm::core::guard_policy;
@@ -451,203 +444,15 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
     // #8722: every deny below records the call it refused through this.
     let refused = DenyContext::from_payload(url, &payload);
 
-    if tool_name == "Bash" {
-        let command = tool_input
-            .and_then(|v| v.get("command"))
-            .and_then(|v| v.as_str())
-            .unwrap_or_default();
-        // ABSOLUTE guard (#6660) — FIRST, ahead of every Bash rule below and
-        // ahead of Guard 4's subagent short-circuit, because it answers a
-        // question those rules all presuppose: can the guard establish what
-        // this command would run at all? Each rule below reads the command
-        // through the shared segment splitter and skips what it cannot lex, so
-        // a wrapper with unbalanced quoting, `$'…'` quoting the lexer mangles,
-        // or nesting past the descent budget silently satisfied every one of
-        // them. Placing the refusal here rather than inside each rule is what
-        // keeps a rule added later from inheriting the same hole.
-        // #10567: `$'…'` stays refused here; a decode must track bash quoting (df-D8r).
-        if let Some(reason) = unclassifiable_reason(command) {
-            refuse(&refused, &guard_policy::UNCLASSIFIABLE_COMMAND, &reason).await; // #9001
-            return Ok(());
-        }
-        // #8439: a read-only dispatch runs only allowlisted read shapes. ABSOLUTE
-        // and ahead of Guards 1/4, because the caller it binds is always an agent.
-        // #8571: the payload's session id binds a read-only cp/rm to its scratchpad.
-        if let Some(reason) = evaluate_read_only_dispatch_command(command, &payload) {
-            refuse(&refused, &guard_policy::READ_ONLY_DISPATCH, &reason).await;
-            return Ok(());
-        }
-        // #7497 joins #3955 here: same placement, same reason. `evaluate_worktree_add`
-        // runs the temp-root denylist and the `disk.max_usage_pct` threshold.
-        if let Some(reason) = evaluate_worktree_add(command, &hook_cwd) {
-            refuse(&refused, &guard_policy::WORKTREE_ADD, &reason).await;
-            return Ok(());
-        }
-        // ABSOLUTE guard (issue #4031) — the same placement, and for the same
-        // structural reason, as the worktree-tmp guard directly above: an
-        // agent with script drift can `rm -rf` another session's worktree, or
-        // a filesystem root, just as easily as it could provision a worktree
-        // under /tmp, so a rule reachable only after Guard 1/4 would be a
-        // no-op for exactly the calling pattern (a dispatched agent) it exists
-        // to catch. Unlike the sibling `evaluate_worktree_remove_command`
-        // below (PM-exempt, agent-only), this denies EVERY caller — the PM
-        // included — because none of its denylisted targets (a filesystem
-        // root, the repo root, a `.git` directory, a worktree root) is ever
-        // legitimate for anyone. See `pm_guard_bash::destructive_delete` for
-        // the target-path classifier and what stays allowed (ordinary file
-        // cleanup, `cargo clean`, `git clean -fd`, and — untouched by this
-        // rule entirely — `git worktree remove` and `git branch -D`).
-        // #8878: a root-class target already denied in the floor; D5 exempts
-        // the Architect from the worktree class only.
-        // #12224: the live-root rule runs first, for every caller, so a refusal
-        // names the live session or pane holding the directory; `delete_refusal`
-        // then applies this rule.
-        if let Some((policy, reason)) = delete_refusal(command, &hook_cwd, architect.is_architect())
-        {
-            refuse(&refused, policy, &reason).await;
-            return Ok(());
-        }
-        // ABSOLUTE guard (issue #7122) — the same placement, and for the same
-        // structural reason, as the destructive-delete guard directly above:
-        // the reported incident was a dispatched `local-ops` agent, so a rule
-        // reachable only after Guard 1/4 would be a no-op for exactly the
-        // calling pattern it exists to catch. Denies EVERY caller — the PM
-        // included — because a raw shell `cp`/`mv` of a secret-shaped file
-        // into a worktree is never legitimate for anyone; see
-        // `pm_guard_bash::secret_file_copy` for the source-basename denylist
-        // and the sanctioned alternative (absolute-path reference, or the
-        // gitignore-verified `untracked_sync` channel).
-        if let Some(reason) = evaluate_secret_file_copy_command(command, &hook_cwd) {
-            refuse(&refused, &guard_policy::SECRET_FILE_COPY, &reason).await;
-            return Ok(());
-        }
-        // ABSOLUTE guard (ADR-0037) — the same placement, and for the same
-        // structural reason, as the worktree-tmp guard directly above: the
-        // incident it exists for was an AGENT dispatched by another session,
-        // so a rule that ran after Guard 1 or Guard 4 would be a no-op for
-        // exactly the calling pattern it must catch. See
-        // `pm_guard_bash::main_checkout` for the scope this piercing is drawn
-        // to (irreversible destruction of another session's uncommitted work,
-        // nothing wider) and for why no daemon is consulted.
-        // #8878 D5: the Architect is exempt from the main-checkout rules below.
-        if let Some(reason) = evaluate_main_checkout_destructive_command(command, &hook_cwd)
-            && !architect.is_architect()
-        {
-            refuse(&refused, &guard_policy::MAIN_CHECKOUT_DESTRUCTIVE, &reason).await;
-            return Ok(());
-        }
-        // #8572: ABSOLUTE, same placement and reason as the rule above — the
-        // incident was a dispatched agent switching HEAD over the operator's
-        // uncommitted edit. See `pm_guard_bash::head_switch`.
-        if let Some(reason) =
-            evaluate_main_checkout_head_switch(command, &hook_cwd, caller_is_subagent)
-        {
-            refuse(&refused, &guard_policy::HEAD_SWITCH, &reason).await;
-            return Ok(());
-        }
-        // ABSOLUTE guard (ADR-0044 decision 1, enforced by ADR-0048, amended by
-        // ADR-0049) — the same placement and the same reason as the two above.
-        // A commit is where a write becomes permanent on a branch other
-        // sessions are standing on, and the reported incident is a commit
-        // landing on another workstream's branch. See
-        // `pm_guard_bash::main_checkout` for why branch-MOVING verbs are
-        // deliberately not folded in here.
-        //
-        // ADR-0049 makes this two-armed rather than one. A staged set of
-        // documents and configuration is permitted, and then takes decision
-        // 10's concurrency test — a docs commit moves the shared HEAD exactly
-        // as far as a source commit does, so the same directory-keyed writer
-        // query decides it. Everything else still denies outright.
-        match evaluate_main_checkout_commit_command(command, &hook_cwd)
-            .filter(|_| !architect.is_architect())
-        {
-            Some(CommitVerdict::Deny(reason)) => {
-                refuse(&refused, &guard_policy::MAIN_CHECKOUT_COMMIT, &reason).await;
-                return Ok(());
-            }
-            Some(CommitVerdict::DocsOnly { root, dirs }) => {
-                let keys: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
-                let (live, records) = pm_guard_dispatch::live_shared_tree_writers_in(
-                    url, session_id, &keys, &payload,
-                )
-                .await;
-                if !live.is_empty() {
-                    let reason = docs_commit_deny_reason(&root, &live, &records);
-                    refuse(&refused, &guard_policy::DOCS_COMMIT, &reason).await;
-                    return Ok(());
-                }
-            }
-            None => {}
-        }
-        // ABSOLUTE guard (ADR-0048 decision 10, narrowed by ADR-0053) — the
-        // same placement and the same reason as the three above. `git merge`
-        // and `git rebase` move
-        // the shared HEAD under whoever else is standing on it. Unlike its
-        // neighbours the verb alone is not the whole decision: the directory
-        // must be a main checkout AND the daemon must report another live
-        // writer in it, so a solo session updating its own checkout is never
-        // denied and a daemon that cannot answer allows. The query is made only
-        // after both lexical halves match, so ordinary Bash traffic never pays
-        // for it. #9127: a HEAD move the guard cannot place is refused unasked.
-        let head_move = (command, hook_cwd.as_path());
-        if deny_main_checkout_head_move(url, session_id, &payload, head_move, &architect).await {
-            return Ok(());
-        }
-        // #8161: the same move aimed at a LINKED worktree — see that module.
-        let linked = (command, hook_cwd.as_path(), caller_is_subagent);
-        if deny_linked_worktree_head_move(url, session_id, &payload, linked, &architect).await {
-            return Ok(());
-        }
-    }
-
-    // ABSOLUTE guard (issue #7266) — the `secret_file_copy` rule above screens
-    // only where a secret-shaped file GOES; this one screens the verb that
-    // prints its bytes (`sed -n '38,46p' terraform.tfvars`). It denies EVERY
-    // caller, for a Bash command and a `Read` alike. See `pm_guard_secret_read`.
-    // #8523: a launchd plist is judged by CONTENT, so it needs the hook cwd.
-    // #8878 D8: under a bypass `pm_guard_floor` runs this same rule instead.
-    // #8939: one gated decision on both paths; the Architect's `tm env` shapes pass.
-    // #8625: the deny names its own audit label (`kuzu-store-read`, ruling Q7).
-    // #13183: an operator `[pm_guard.rules]` key may lift its script-body
-    // file-word, unread-body and computed-command arms only.
-    if let Some(deny) =
-        gate_secret_file_read(&refused, tool_name, tool_input, &hook_cwd, &architect).await
-    {
-        refuse(&refused, guard_policy::for_rule(deny.rule), &deny.reason).await;
-        return Ok(());
-    }
-
-    // ABSOLUTE guard (ADR-0044 decision 1, enforced by ADR-0048) — the write
-    // boundary for edit tools, placed with the Bash rules above and ahead of
-    // Guards 1 and 4 for the identical structural reason: ADR-0044 binds "the
-    // PM and every agent it dispatches", and both exemptions early-return
-    // ALLOW precisely for the dispatched agents this rule exists to bind. It
-    // is NOT routed through `evaluate_tool` — that path asks who is writing
-    // and is budgeted and subagent-exempt, while this one asks where the write
-    // lands and holds for everyone. DO NOT move it below either exemption.
-    // #8878 D5: the process-bound Architect is exempt.
-    if let Some(reason) =
-        pm_guard_write_boundary::evaluate_main_checkout_write(tool_name, tool_input, &hook_cwd)
-        && !architect.is_architect()
-    {
-        refuse(&refused, &guard_policy::MAIN_CHECKOUT_WRITE, &reason).await;
-        return Ok(());
-    }
-    // #8878: the trust-anchor floor, ahead of Guards 1 and 4 — a subagent,
-    // even the Architect's, is "an agent" under the ruling. #10574: the
-    // stale-copy guard binds the same population, the Architect exempt.
-    if pm_guard_trust_anchor::deny_trust_anchor_write(url, &payload).await
-        || pm_guard_stale_copy::gate(&refused, &payload, &architect).await
-    {
-        return Ok(());
-    }
-    // #8928 step 7: Write/Edit to settings, `.mcp.json`, git config or hooks,
-    // a hook-run path, or skill/agent frontmatter `hooks:`; ahead of Guards 1/4.
-    let env = ProtectedEnv::ambient();
-    if let Some(reason) = protected_paths(tool_name, tool_input, Some(&hook_cwd), &env)
-        && !architect.is_architect()
-    {
-        refuse(&refused, &guard_policy::PROTECTED_PATH_WRITE, &reason).await;
+    // #14108: the absolute rules, over every reading of the command.
+    let caller = Caller {
+        url,
+        session_id,
+        hook_cwd: &hook_cwd,
+        is_subagent: caller_is_subagent,
+        architect: &architect,
+    };
+    if deny_every_reading(&caller, &payload, &refused).await {
         return Ok(());
     }
 
@@ -699,9 +504,13 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
     // GitHub rather than from the agent's claim, that the tree is clean,
     // pushed, and merged. Every one of those fails CLOSED, unlike the
     // caller-context resolver above.
-    if tool_name == "Bash" {
-        let command = tool_input
-            .and_then(|v| v.get("command"))
+    // #14108: every reading; a target already re-checked is not asked again.
+    let mut rechecked: Vec<PathBuf> = Vec::new();
+    for reading in readings(&payload).iter().filter(|_| tool_name == "Bash") {
+        let _form = reading.enter();
+        let command = reading
+            .payload
+            .pointer("/tool_input/command")
             .and_then(|v| v.as_str())
             .unwrap_or_default();
         match evaluate_worktree_remove_command(
@@ -715,6 +524,7 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
                 refuse(&refused, &guard_policy::WORKTREE_REMOVE, &reason).await;
                 return Ok(());
             }
+            WorktreeRemoveVerdict::ReCheck { target } if rechecked.contains(&target) => {}
             WorktreeRemoveVerdict::ReCheck { target } => {
                 // The daemon owner query (`_or_deny`, keyed on the TARGET) and
                 // every re-check run under one deadline that DENIES on expiry.
@@ -726,6 +536,7 @@ pub(crate) async fn pm_guard(url: &str, started: std::time::Instant) -> anyhow::
                         .await;
                     return Ok(());
                 }
+                rechecked.push(target);
             }
         }
     }
@@ -1099,7 +910,8 @@ pub(crate) fn payload_is_subagent_dispatch(payload: &serde_json::Value) -> bool 
 /// WebFetch, `mcp__*`, …).
 /// Test: `evaluate_tool_denies_source_code_edits`,
 /// `evaluate_tool_allows_pm_orchestration_state`,
-/// `evaluate_tool_allows_read_and_task`, `evaluate_tool_delegates_bash`.
+/// `evaluate_tool_allows_read_and_task`, `evaluate_tool_delegates_bash`,
+/// `a_refused_program_in_another_reading_beats_a_file_change_14108`.
 pub(crate) fn evaluate_tool(
     tool_name: &str,
     tool_input: Option<&serde_json::Value>,
@@ -1112,7 +924,10 @@ pub(crate) fn evaluate_tool(
             .and_then(|v| v.get("command"))
             .and_then(|v| v.as_str())
             .unwrap_or_default();
-        return evaluate_bash_command(command);
+        // #14108: in every reading of the command, a file change last.
+        let mut edit = None;
+        let rule = |text: &str| past_edit(&mut edit, evaluate_bash_command(text));
+        return judge(command, rule).or(edit);
     }
     None
 }
@@ -1468,6 +1283,26 @@ mod tests {
             "agent_type": "rust-engineer",
             "tool_name": "Edit"
         })));
+    }
+
+    /// #14108: each command changes a file as written, and names a refused
+    /// program in its plain form alone.
+    #[test]
+    fn a_refused_program_in_another_reading_beats_a_file_change_14108() {
+        for command in [
+            ">out.txt make all",
+            ">>out.txt make all",
+            "true; >out.txt make all",
+            "coproc make all > out.txt",
+        ] {
+            assert_eq!(
+                evaluate_tool("Bash", Some(&serde_json::json!({ "command": command }))),
+                Some(crate::commands::pm_guard_bash::BUILD_TEST_REASON),
+                "{command}"
+            );
+        }
+        let edit = serde_json::json!({ "command": ">out.txt echo a" });
+        assert_eq!(evaluate_tool("Bash", Some(&edit)), Some(SHELL_EDIT_REASON));
     }
 
     #[test]

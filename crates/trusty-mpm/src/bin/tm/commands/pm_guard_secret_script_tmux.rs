@@ -162,10 +162,8 @@ fn git(dir: &Path, args: &[&str], input: Option<&str>) -> Option<String> {
 /// [`git`], running the process.
 fn git_run(dir: &Path, args: &[&str], input: Option<&str>) -> Option<String> {
     use std::io::Write;
-    use std::process::{Command, Stdio};
-    let mut child = Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    use std::process::Stdio;
+    let mut child = trusty_common::git::command_in(dir)
         .args(args)
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")

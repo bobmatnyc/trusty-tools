@@ -27,6 +27,10 @@ mod data_design;
 #[path = "bundle_issue_cluster_tests.rs"]
 mod issue_cluster;
 
+// #13857: the shipped milestone-selection order.
+#[path = "bundle_milestone_order_tests.rs"]
+mod milestone_order;
+
 /// A skill file's text from the checkout's content (#9012: skills are runtime
 /// content, no longer compiled-in constants).
 fn skill_text(path: &str) -> &'static str {

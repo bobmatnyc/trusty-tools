@@ -30,8 +30,8 @@ use super::ask::{AskFailure, AskLimits};
 use super::ask_body::{parse_question, read_body};
 use super::ask_progress::AskCall;
 use super::routes::{
-    blocking, error, instances_or_500, list_handler, stopped_refusal, turns_handler,
-    unknown_instance,
+    blocking, error, instances_or_500, list_handler, relay_only_refusal, stopped_refusal,
+    turns_handler, unknown_instance,
 };
 use super::write_guard::{
     PlanWriteGuard, require_owner_access, require_plan_writer, require_same_origin,
@@ -315,6 +315,11 @@ async fn ask(
         } else {
             "list_failed"
         };
+        return resp;
+    }
+    // #14124: `architect` is never dialed, `/code` included.
+    if let Some(resp) = relay_only_refusal(&id) {
+        log.outcome = "relay_only";
         return resp;
     }
     // #12453: a stopped instance is refused before its socket is dialed.

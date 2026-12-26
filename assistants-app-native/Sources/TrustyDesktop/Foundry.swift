@@ -4,6 +4,8 @@ import SwiftUI
 struct ChatColumn: Layout {
     let referenceWidth: CGFloat
     var minimumInset: CGFloat = 0
+    /// No side margins at any width.
+    static let full = ChatColumn(referenceWidth: .greatestFiniteMagnitude)
 
     func contentWidth(in width: CGFloat) -> CGFloat {
         let inset = max(minimumInset, (width - referenceWidth) / 4)

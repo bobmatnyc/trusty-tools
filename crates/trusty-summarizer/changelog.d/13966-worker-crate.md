@@ -1,3 +1,0 @@
-Added
-
-- The converter worker `trusty-summarizer-convert` is publishable to crates.io, so `cargo install --locked trusty-summarizer trusty-summarizer-convert` installs both binaries side by side. It links this crate with default features off (no fastembed, no ONNX Runtime download at build time) and declares Rust 1.94 as its minimum; the 1.98.1 toolchain in its directory is a pin, not a requirement. The release archive is unchanged: its CLI build turns on the worker's `summarizer-backends` feature. Publish order: trusty-summarizer 0.3.0 first, since the worker requires `trusty-summarizer = "0.3"` from crates.io, then `trusty-summarizer-convert`, then trusty-markdown (#13966)

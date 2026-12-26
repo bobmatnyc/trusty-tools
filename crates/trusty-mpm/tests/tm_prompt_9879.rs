@@ -593,3 +593,55 @@ async fn a_timed_out_run_leaves_its_record_stopped() {
         text(&events.stdout)
     );
 }
+
+/// Make `dir` a folder with the layout of a bare repository.
+fn write_bare_shape(dir: &Path) {
+    for sub in ["objects", "refs"] {
+        std::fs::create_dir_all(dir.join(sub)).expect("mkdir");
+    }
+    std::fs::write(dir.join("HEAD"), "ref: refs/heads/main\n").expect("HEAD");
+}
+
+/// `tm prompt` refuses a bare-shaped folder inside a checkout before `claude`
+/// starts and before anything is prepared there.
+#[test]
+fn prompt_bare_shape_in_a_checkout_is_refused_before_any_write() {
+    for below in ["data", "data/refs"] {
+        let mut s = Scratch::new("success");
+        write_bare_shape(&s.project.join("data"));
+        let dir = s.project.join(below);
+        s.project = dir.clone();
+        let (out, _) = s.tm(&["Reply with PONG", "--timeout-secs", "120"], "");
+        assert_failed_without_result(&out, 2, "a bare-shaped folder");
+        let stderr = text(&out.stderr);
+        assert!(stderr.contains("Start in the project folder"), "{stderr}");
+        assert!(s.argv().is_empty(), "claude was started");
+        for name in [".claude", ".trusty-mpm", "CLAUDE.md"] {
+            assert!(!dir.join(name).exists(), "{name} was written");
+        }
+    }
+}
+
+/// An empty `--dir` means the current folder, so that folder is judged.
+#[test]
+fn start_with_an_empty_path_in_a_bare_shape_is_refused() {
+    let s = Scratch::new("success");
+    let folder = s.project.join("data");
+    write_bare_shape(&folder);
+    for args in [&["connect", ""][..], &["session", "start", "--dir", ""][..]] {
+        let out = tm_command_in(&s.home)
+            .args(["--url", "http://127.0.0.1:9"])
+            .args(args)
+            .current_dir(&folder)
+            .env("TRUSTY_MPM_SOCKET", s.root.join("no.sock"))
+            .stdin(Stdio::null())
+            .output()
+            .expect("spawn tm");
+        let stderr = text(&out.stderr);
+        assert!(!out.status.success(), "{args:?} must fail: {stderr}");
+        assert!(
+            stderr.contains("Start in the project folder"),
+            "{args:?}: {stderr}"
+        );
+    }
+}

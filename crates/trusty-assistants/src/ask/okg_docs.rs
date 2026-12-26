@@ -16,10 +16,13 @@
 //! - [`closest_titles`], [`named_title`] and [`editor_link`].
 //! - [`requested_title`] and [`title_match`]: an explicit by-title request
 //!   and the document with exactly that title (#12832 item 11).
+//! - [`same_title`]: every document an equal title leaves open, and
+//!   [`opens_title`]: a request to open the document of a title (#14319).
 //!
 //! It reads only; it never writes, spawns, connects or walks a folder.
 //! Test: `super::tests::writing_unit_tests`.
 
+use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -55,7 +58,13 @@ pub fn terms(query: &str) -> Vec<String> {
 /// `noon` does not match `afternoon`.
 /// Test: `super::tests::writing_unit_tests::a_term_matches_only_at_a_word_start`.
 pub fn has_term(text: &str, term: &str) -> bool {
-    text.match_indices(term).any(|(i, _)| {
+    term_starts(text, term).next().is_some()
+}
+
+/// Every byte offset where the [`has_term`] rule finds `term` (#14392).
+/// Test: `super::tests::writing_unit_tests::a_term_matches_only_at_a_word_start`.
+pub(crate) fn term_starts<'a>(text: &'a str, term: &'a str) -> impl Iterator<Item = usize> + 'a {
+    text.match_indices(term).map(|(i, _)| i).filter(move |&i| {
         !text[..i]
             .chars()
             .next_back()
@@ -322,10 +331,47 @@ pub fn named_title<'a>(question: &str, docs: &'a [Document]) -> Option<(&'a Docu
         .max_by_key(|(_, t)| normalize(t).len())
 }
 
-/// #12832 item 11: `by title:` and the title, up to a sentence or line end.
+/// #12832 item 11: `by title:` and the rest of its line (group 1), with the
+/// double-quoted text it starts with, if any (group 2). #14319: unquoted,
+/// [`written_title`] ends the title.
 static BY_TITLE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\bby\s+title\s*:\s*([^\n]+?)\s*(?:[.!?](?:\s|$)|\n|$)").expect("static regex")
+    Regex::new(r#"(?i)\bby\s+title\s*:\s*(["“]([^"”\n]+)["”][^\n]*|[^\n]+)"#).expect("static regex")
 });
+
+/// #14319: a mark that can end an unquoted `by title:` title.
+static TITLE_END: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[.!?](?:\s|$)").expect("static regex"));
+
+/// The title at the start of `line`, by its writing alone.
+///
+/// Why: #14319 — "Dr. Smith Notes" was cut to "Dr", and the reply said that
+/// "Dr" was not found.
+/// What: the title ends at the first [`TITLE_END`], unless the text goes on
+/// past it: the mark follows a single word or one of up to three letters
+/// (`Vol.`, `Notes of Dr.`), and the next piece is no new sentence, since it
+/// starts with a digit or lowercase letter or has no lowercase word.
+/// Test: `super::tests::writing_unit_tests::a_by_title_title_ends_where_the_next_sentence_starts`.
+fn written_title(line: &str) -> &str {
+    let mut from = 0;
+    for end in TITLE_END.find_iter(line) {
+        let mut piece = line[from..end.start()].split_whitespace();
+        let short = match (piece.next(), piece.next_back()) {
+            (_, Some(last)) => last.chars().count() <= 3,
+            _ => true,
+        };
+        let next = TITLE_END.split(&line[end.end()..]).next().unwrap_or("");
+        let lower = |word: &str| word.starts_with(char::is_lowercase);
+        let goes_on = next
+            .trim_start()
+            .starts_with(|c: char| c.is_lowercase() || c.is_numeric())
+            || !next.trim().is_empty() && !next.split_whitespace().any(lower);
+        if !(short && goes_on) {
+            return &line[..end.start()];
+        }
+        from = end.end();
+    }
+    line
+}
 
 /// #12832 item 11: a document noun after `the|my|our`, then `titled`,
 /// `called` or `named`, then a title in double quotes (group 2).
@@ -408,15 +454,13 @@ fn titled_in(question: &str) -> Option<Match<'_>> {
 /// question this matches is a lookup only without a build or revise verb:
 /// `writing::lookup_title` decides that, not this function.
 /// What: two forms, case-insensitive, the first in this order:
-/// `by title:` then the title, which ends at the first `.`, `!` or `?`
-/// followed by a space or the text's end, or at a line end (so the second
-/// sentence of "by title: Noon Lantern. Give me the link." is not part of
-/// it, and a title holding such a mark is cut there); or `the|my|our`, up to
+/// `by title:` then the title in double quotes, or up to the line's end or the
+/// next sentence ([`written_title`], so the second sentence of "by title: Noon
+/// Lantern. Give me the link." is not part of it); or `the|my|our`, up to
 /// three `OWN_SAVED` words, one of them `saved` (#13415, `titled_in`), one of
 /// `draft|document|doc|manuscript|article|file`, one of
 /// `titled|called|named`, and a title in straight or curly double quotes,
-/// which ends at the closing quote. Double quotes around a `by title:` title
-/// are trimmed. Any other question is `None`: `by title` with no colon,
+/// which ends at the closing quote. Any other question is `None`: `by title` with no colon,
 /// `titled` after another noun or without quotes, an empty title.
 /// Test: `super::tests::writing_unit_tests::modifier_words_before_the_noun_name_the_same_title`,
 /// `super::tests::writing_tests::a_by_title_request_for_a_missing_title_says_not_found`,
@@ -425,24 +469,273 @@ fn titled_in(question: &str) -> Option<Match<'_>> {
 pub fn requested_title(question: &str) -> Option<String> {
     let found = BY_TITLE
         .captures(question)
-        .and_then(|c| c.get(1))
-        .or_else(|| titled_in(question))?;
-    let title = found.as_str().trim();
+        .and_then(|c| match c.get(2) {
+            Some(quoted) => Some(quoted.as_str()),
+            None => c.get(1).map(|line| written_title(line.as_str())),
+        })
+        .or_else(|| titled_in(question).map(|found| found.as_str()))?;
+    let title = found.trim();
     let title = title
         .trim_matches(|c: char| matches!(c, '"' | '“' | '”'))
         .trim();
     (!title.is_empty()).then(|| title.to_string())
 }
 
-/// The document with a title equal to `title` once both are [`normalize`]d,
+/// The line after `by title:` cut at its first [`TITLE_END`], quotes and all.
+///
+/// Why: #14319 — "Lantern. Thanks" can be the title "Lantern" and a word of
+/// thanks: `writing` searches for both, and a saved file of either will do.
+/// Test: `super::tests::okg_index_tests::a_saved_file_read_for_a_cut_title_keeps_the_answer`,
+/// `super::tests::writing_tests::words_after_a_title_do_not_crowd_it_out_of_the_search`.
+pub fn cut_title(question: &str) -> Option<&str> {
+    let line = BY_TITLE.captures(question)?.get(1)?.as_str();
+    TITLE_END.split(line).next().map(str::trim)
+}
+
+/// The first document with a title equal to `title` once both are [`normalize`]d,
 /// and that title; a one-word title counts (#12832 item 11, Architect
-/// ruling: only on the explicit by-title form, which is this caller).
+/// ruling: only on the explicit by-title form, [`asked_title`]).
 /// Test: `super::tests::writing_tests::a_one_word_title_is_looked_up_only_on_the_by_title_form`.
 pub fn title_match<'a>(title: &str, docs: &'a [Document]) -> Option<(&'a Document, &'a str)> {
     let want = normalize(title);
     docs.iter()
         .flat_map(|d| d.titles.iter().map(move |t| (d, t.as_str())))
         .find(|(_, t)| !want.is_empty() && normalize(t) == want)
+}
+
+/// [`title_match`] for a by-title request, with the end of the title settled by
+/// the titles there are.
+///
+/// Why: #14319 — the writing alone does not tell where "What now? The Long Road"
+/// ends.
+/// What: the longest title of `docs` that is `asked` ([`requested_title`]) or
+/// that the line after `by title:` holds up to a sentence end
+/// ([`sentence_of`]). Quotes at its start can stand round a part of the title
+/// (`"Noon" Lantern`), never round more than it. A `;` ends no title, so "Noon;
+/// Lantern" is not "Noon".
+/// Test: `super::tests::writing_tests::a_by_title_request_takes_a_title_with_a_mark_whole`,
+/// `super::tests::writing_tests::a_sentence_after_a_by_title_title_is_no_part_of_it`,
+/// `super::tests::writing_tests::quotes_round_a_part_of_a_title_do_not_end_it`.
+pub fn asked_title<'a>(
+    asked: &str,
+    question: &str,
+    docs: &'a [Document],
+) -> Option<(&'a Document, &'a str)> {
+    let (line, quoted) = BY_TITLE
+        .captures(question)
+        .and_then(|c| {
+            let line = c.get(1)?;
+            let quoted = c.get(2).map_or(0, |quoted| quoted.end() - line.start());
+            Some((line.as_str(), quoted))
+        })
+        .unwrap_or_default();
+    let want = normalize(asked);
+    let title = docs
+        .iter()
+        .flat_map(|doc| &doc.titles)
+        .filter(|title| {
+            let held = sentence_of(line, title);
+            let words = normalize(title);
+            let ends = held.len() > quoted && !line[held.len()..].starts_with(';');
+            words == want || ends && words == normalize(held)
+        })
+        .max_by_key(|title| normalize(title).len())?;
+    title_match(title, docs)
+}
+
+/// The documents of `docs` titled `title` (compared [`normalize`]d), one per
+/// source file, less those `question` rules out.
+///
+/// Why: #14319 — the first of several equal titles was taken silently.
+/// What: a source path or exact OKG path in `question` picks its document, so
+/// a path from the list settles the tie, and `noon.md` is the document in the
+/// top folder, not `a/noon.md`. A path inside a longer one of the list
+/// (`Copy of noon.md`) does not count. Two exact paths leave both; a bare
+/// `noon.md` also leaves the file of that name in a folder `question` names: a
+/// wrong pick is worse than a second question. With no exact path the longest
+/// file name or end of a path picks, and one that two folders share does not.
+/// Test: `super::tests::writing_unit_tests::equal_titles_stay_open_until_a_path_picks_one`,
+/// `super::tests::writing_unit_tests::an_exact_path_counts_more_than_a_file_name`,
+/// `super::tests::writing_unit_tests::a_named_folder_keeps_the_tie_open`,
+/// `super::tests::writing_unit_tests::a_path_inside_a_longer_one_does_not_count`.
+pub fn same_title<'a>(title: &str, question: &str, docs: &'a [Document]) -> Vec<&'a Document> {
+    let want = normalize(title);
+    let mut out: Vec<&Document> = Vec::new();
+    for doc in docs {
+        if doc.titles.iter().any(|t| normalize(t) == want)
+            && !out.iter().any(|d| d.source == doc.source)
+        {
+            out.push(doc);
+        }
+    }
+    // Every place where `question` holds a path or file name of one of them.
+    let at = |path: &str| -> Vec<Range<usize>> {
+        let found = question.match_indices(path);
+        found.map(|(at, _)| at..at + path.len()).collect()
+    };
+    let source = |doc: &Document| doc.source.display().to_string();
+    let file = |doc: &Document| {
+        let file = doc.source.file_name().unwrap_or_default();
+        file.to_string_lossy().into_owned()
+    };
+    let spans: Vec<Range<usize>> = out
+        .iter()
+        .flat_map(|doc| [at(&source(doc)), at(&doc.rel), at(&file(doc))])
+        .flatten()
+        .collect();
+    // `noon.md` inside `Copy of noon.md` is the copy's name, not this path.
+    let whole = |span: &Range<usize>| {
+        !spans
+            .iter()
+            .any(|s| s.start <= span.start && span.end <= s.end && s.len() > span.len())
+    };
+    // The end of a longer path or name (`b/noon.md`) is not this OKG path.
+    let in_name = |c: char| c.is_alphanumeric() || "._-".contains(c);
+    let exact: Vec<&Document> = out
+        .iter()
+        .copied()
+        .filter(|doc| {
+            at(&source(doc)).iter().any(whole)
+                || at(&doc.rel).iter().any(|span| {
+                    let before = &question[..span.start];
+                    whole(span) && !before.ends_with('/') && !before.ends_with(in_name)
+                })
+        })
+        .collect();
+    if exact.is_empty() {
+        // The longest file name or OKG path, also at the end of a longer path
+        // (`./a/noon.md`), picks.
+        let held = |doc: &Document| {
+            let ends_path = |span: &Range<usize>| !question[..span.start].ends_with(in_name);
+            let rel = at(&doc.rel).iter().any(ends_path);
+            let rel = if rel { doc.rel.len() } else { 0 };
+            let file = file(doc);
+            rel.max(if question.contains(&file) {
+                file.len()
+            } else {
+                0
+            })
+        };
+        let best = out.iter().map(|d| held(d)).max().unwrap_or(0);
+        out.retain(|d| held(d) == best);
+        return out;
+    }
+    // A bare file name leaves open the file of that name in a named folder.
+    let bare = match exact.as_slice() {
+        [doc] if !doc.rel.contains('/') && at(&source(doc)).is_empty() => Some(*doc),
+        _ => None,
+    };
+    let named = |doc: &Document| {
+        bare.is_some_and(|bare| {
+            let rest = normalize(&question.replace(bare.rel.as_str(), " "));
+            let rest = format!(" {rest} ").replace(&format!(" {want} "), " | ");
+            let own = folders(bare);
+            file(doc) == bare.rel
+                && folders(doc)
+                    .iter()
+                    .any(|f| !own.contains(f) && rest.contains(&format!(" {f} ")))
+        })
+    };
+    out.retain(|d| exact.iter().any(|e| e.source == d.source) || named(d));
+    out
+}
+
+/// The [`normalize`]d names of the folders `doc` lies in, by its OKG path and
+/// its source path.
+fn folders(doc: &Document) -> Vec<String> {
+    [Path::new(&doc.rel), doc.source.as_path()]
+        .into_iter()
+        .filter_map(Path::parent)
+        .flat_map(Path::components)
+        .map(|part| normalize(&part.as_os_str().to_string_lossy()))
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+/// #14319: what may stand before the verb that opens a request.
+static LEAD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^\s*(?:please,?\s+)?(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?)?")
+        .expect("static regex")
+});
+
+/// `question` from its first word after `please` and `can|could|would|will
+/// you` on (#14319).
+/// Test: `super::tests::writing_unit_tests::only_an_opening_verb_builds_a_title`.
+pub fn request_of(question: &str) -> &str {
+    &question[LEAD.find(question).map_or(0, |lead| lead.end())..]
+}
+
+/// #14319: the end of a sentence; the dot in `v1.2` or `a.md` is none.
+static SENTENCE_END: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[.!?;](?:\s|$)|\n").expect("static regex"));
+
+/// `text` up to the end of its first sentence (#14319).
+///
+/// What: a mark inside `title`, as in "Dr. Smith Notes", ends no sentence. The
+/// title counts as written, in any case: "at noon. Lantern" is not the title
+/// "Noon Lantern".
+/// Test: `super::tests::writing_unit_tests::only_an_opening_verb_builds_a_title`,
+/// `super::tests::writing_unit_tests::a_mark_in_a_title_ends_no_sentence`.
+pub fn sentence_of<'a>(text: &'a str, title: &str) -> &'a str {
+    let words: Vec<String> = title.split_whitespace().map(regex::escape).collect();
+    let written = Regex::new(&format!("(?i){}", words.join(r"[^\S\n]+"))).ok();
+    let in_title = |end: &Match<'_>| {
+        written.iter().any(|title| {
+            title
+                .find_iter(text)
+                .any(|t| t.start() <= end.start() && end.end() <= t.end())
+        })
+    };
+    let end = SENTENCE_END.find_iter(text).find(|end| !in_title(end));
+    &text[..end.map_or(text.len(), |end| end.start())]
+}
+
+/// #14319: a verb that asks to see a document, as the first word of
+/// [`request_of`].
+static OPENS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(?:open|show|read|find|locate|display|(?:pull|bring|look)\s+up)\s")
+        .expect("static regex")
+});
+
+/// #14319: the nouns [`TITLED`] takes for a document.
+const NOUNS: &[&str] = &["draft", "document", "doc", "manuscript", "article", "file"];
+
+/// Whether `question` asks to open the document titled `title`.
+///
+/// Why: #14319 — a title in another request ("Schedule a call about Weekly
+/// Review") must not stop it, so only a phrasing that cannot mean anything
+/// else counts.
+/// What: an [`OPENS`] verb that opens the request, then, in its sentence,
+/// only `me`, a determiner, [`OWN_SAVED`] words, [`NOUNS`] or
+/// `titled|called|named`, then the title; and a noun stands before the title
+/// or right after it, or nothing follows it.
+/// Test: `super::tests::writing_unit_tests::only_a_plain_request_opens_a_title`.
+pub fn opens_title(question: &str, title: &str) -> bool {
+    let written = title;
+    let title = normalize(title);
+    let request = request_of(question);
+    OPENS.find(request).is_some_and(|verb| {
+        let rest = normalize(sentence_of(&request[verb.end()..], written));
+        let mut rest = rest.as_str();
+        let mut noun = false;
+        loop {
+            if let Some(after) = rest.strip_prefix(title.as_str())
+                && (after.is_empty() || after.starts_with(' '))
+            {
+                let next = after.split_whitespace().next();
+                return noun || next.is_none_or(|word| NOUNS.contains(&word));
+            }
+            let Some((word, tail)) = rest.split_once(' ') else {
+                return false;
+            };
+            let filler = ["me", "the", "my", "our", "titled", "called", "named"];
+            noun |= NOUNS.contains(&word);
+            if !NOUNS.contains(&word) && !OWN_SAVED.contains(&word) && !filler.contains(&word) {
+                return false;
+            }
+            rest = tail;
+        }
+    })
 }
 
 /// The editor link that opens `file`: [`EDITOR_ROUTE`] and the path,

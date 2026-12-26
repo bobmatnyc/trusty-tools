@@ -9,8 +9,9 @@
 //! What: one JSON file, [`owner_projects_path`], holds every [`Project`].
 //! [`list_at`] and [`get_at`] read it; [`set_at`] applies one [`Action`]
 //! under one file lock, comparing the revision first. The revision is the
-//! SHA-256 of the file text; every project a verb prints carries it. There
-//! is no delete.
+//! SHA-256 of the file text; every project a verb prints carries it. Each
+//! write stores a fresh random `write_id`, so no two writes give one text
+//! and a revision is never issued twice (#14120). There is no delete.
 //! Test: `tests` — the whole module.
 
 pub mod actions;
@@ -103,11 +104,19 @@ impl Project {
     }
 }
 
-/// The whole owner file: `{"projects": [...]}`.
+/// The whole owner file: `{"projects": [...], "write_id": "<uuid>"}`.
+///
+/// What: `write_id` is replaced by a random v4 UUID on every write and never
+/// printed. A file without one (written before #14120) reads as empty.
+/// Test: `tests::a_list_without_the_new_field_loads_and_is_checked`.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct OwnerFile {
     #[serde(default)]
     pub projects: Vec<Project>,
+    // #14120: random, not a counter: an older `ta` drops this field when it
+    // rewrites the file, and a counter would then restart.
+    #[serde(default)]
+    write_id: String,
 }
 
 /// `<home>/.trusty-agents/owner-projects.json`.
@@ -190,18 +199,33 @@ pub fn get_at(path: &Path, id: &str) -> Result<Value, SettingsError> {
 /// a known instance for `link`). Then, under one file lock, an update's
 /// `revision` is compared with the file's ([`SettingsError::StaleRevision`]
 /// on a mismatch, writing nothing), the change is applied and the file is
-/// written. An update with no `revision` is [`SettingsError::Invalid`]; a
-/// create needs none. The answer is the written project with the new
-/// revision, taken from the text written, not from a second read.
+/// written with a fresh `write_id`, so its revision is new. An update with
+/// no `revision` is [`SettingsError::Invalid`]; a create needs none. The
+/// answer is the written project with the new revision, taken from the text
+/// written, not from a second read.
 /// Test: `tests::create_returns_a_random_id_and_the_full_project`,
 /// `tests::a_stale_revision_is_refused_and_writes_nothing`,
 /// `tests::an_update_without_a_revision_is_invalid`,
-/// `tests::a_lost_race_is_stale_and_keeps_the_winner`.
+/// `tests::a_lost_race_is_stale_and_keeps_the_winner`,
+/// `tests::inverse_and_no_op_writes_never_repeat_a_revision`.
 pub fn set_at(
     path: &Path,
     assistants_root: &Path,
     action: Action,
     revision: Option<&str>,
+) -> Result<Value, SettingsError> {
+    set_with_clock(path, assistants_root, action, revision, Utc::now)
+}
+
+// #14120: the seam that lets a test hold the clock still.
+/// [`set_at`], reading the time from `clock` once, under the file lock.
+/// Test: `tests::hide_then_show_at_one_instant_never_repeats_a_revision`.
+fn set_with_clock(
+    path: &Path,
+    assistants_root: &Path,
+    action: Action,
+    revision: Option<&str>,
+    clock: impl FnOnce() -> DateTime<Utc>,
 ) -> Result<Value, SettingsError> {
     if matches!(action, Action::Update { .. }) && revision.is_none() {
         return Err(SettingsError::Invalid(format!(
@@ -228,7 +252,9 @@ pub fn set_at(
             None => OwnerFile::default(),
             Some(_) => parse(raw)?,
         };
-        let id = action.apply(&mut file, Utc::now())?;
+        let id = action.apply(&mut file, clock())?;
+        // #14120: two writes in one second that cancel out must still differ.
+        file.write_id = uuid::Uuid::new_v4().simple().to_string();
         let text = serde_json::to_string_pretty(&file).map_err(|e| {
             SettingsError::Failed(format!("the owner project list cannot be written: {e}"))
         })? + "\n";

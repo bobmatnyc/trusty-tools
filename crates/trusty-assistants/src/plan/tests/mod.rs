@@ -11,6 +11,12 @@ mod agent_tests;
 mod agent_env_tests;
 // #12837: missed runs after downtime.
 mod catchup_tests;
+// #12800: the optional check of a plan: its flags, its mail look, its records
+// and its tick.
+mod check_cli_tests;
+mod check_mail_tests;
+mod check_store_tests;
+mod check_tick_tests;
 mod cli_tests;
 // #13876: a turn the daemon finished and the tick did not hear about.
 mod late_reply_tests;

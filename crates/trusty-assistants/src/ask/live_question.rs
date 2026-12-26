@@ -41,6 +41,9 @@
 //! | What is a good strategy for my open tasks? | no | advice |
 //! | Which of my open tasks should I do first? | yes | all four hold |
 //!
+//! The rule reads the user's own words: [`super::live_state::engine_read_for`]
+//! takes off the text the chat server adds before it asks this rule.
+//!
 //! A question naming `list_tasks` is read whatever this rule says
 //! ([`super::live_state::named_read`]). A natural question is read only when
 //! the task connector is registered and takes no required argument;
@@ -48,6 +51,8 @@
 //! Test: `super::tests::live_state_unit_tests::natural_task_questions_follow_the_trigger_table`,
 //! `super::tests::live_state_unit_tests::advice_questions_about_tasks_are_no_live_read`,
 //! `super::tests::live_state_tests::a_natural_live_state_question_triggers_one_engine_read`,
+//! `super::tests::live_state_tests::a_natural_question_from_web_chat_triggers_one_engine_read`,
+//! `super::tests::live_state_tests::a_web_request_to_reply_or_write_reads_no_task_connector`,
 //! `super::tests::live_state_tests::recap_and_draft_questions_read_no_task_connector`,
 //! `super::tests::live_state_tests::an_advice_question_about_tasks_keeps_the_models_answer`,
 //! `super::tests::live_state_tests::an_event_turn_keeps_the_answer_to_an_advice_question`,

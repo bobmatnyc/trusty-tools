@@ -268,6 +268,9 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
+    // Before any early dispatch below, so `tm worktrees` prints it too.
+    commands::start_notice::print_for(&cli.command);
+
     // #2405 (LOW fix from PR #2528 review): the universal `config` credential
     // CLI is a lightweight, daemon-less command. Dispatch it BEFORE any
     // daemon-URL resolution (#2517's bounded client + gateway-first
@@ -308,6 +311,8 @@ async fn main() -> anyhow::Result<()> {
         // #8994: `tm worktrees` reads and appends the worktree ledger only.
         Some(Command::Worktrees(args)) => return commands::worktrees::run(args).await,
         Some(Command::WhatsNew) => return commands::whats_new::run(), // #11003
+        // #13833: typed after `tcode` in the pane; writes the store, never the daemon.
+        Some(Command::RunFinished { status }) => commands::run_finished::exit(status).await,
         // #10119: `tm channels routes` reads config.yaml and route files only.
         Some(Command::Channels { action }) => return commands::channels_routes::run(action),
         _ => {}
@@ -580,9 +585,10 @@ async fn main() -> anyhow::Result<()> {
             // `--dir` (or the process cwd) is the operator's, not a resolved
             // placement: ADR-0037's rule applies here and only here (#5836).
         }) => {
+            let target = commands::project::resolve_dir(dir.clone())?;
+            trusty_mpm::core::harness_root::refuse_bare_shape_in_a_checkout(&target)?;
             // #8914: `tm launch --account X` pins X on the checkout first.
             if let Some(login) = account.as_deref() {
-                let target = commands::project::resolve_dir(dir.clone())?;
                 let daemon = DaemonClient::with_client(client.clone(), url.clone());
                 commands::session_account::pin_account_for_dir(&daemon, &target, login, token)
                     .await?;
@@ -785,7 +791,9 @@ async fn main() -> anyhow::Result<()> {
         // #11001: `tm il` is daemon-less too, dispatched in the early match.
         // #11821 P6b: `tm paths` too; all three are dispatched early.
         Some(Command::Config(_) | Command::Il { .. } | Command::Paths { .. }) => unreachable!(),
-        Some(Command::WhatsNew | Command::Channels { .. }) => unreachable!("dispatched early"),
+        Some(Command::WhatsNew | Command::Channels { .. } | Command::RunFinished { .. }) => {
+            unreachable!("dispatched early")
+        }
         Some(Command::Rules { .. }) => unreachable!("dispatched early"),
         // Unreachable for the same reason as `Config`: the #2997 disclaim-exec
         // shim returned early right after `Config` above, before this match.
