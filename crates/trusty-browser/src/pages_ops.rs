@@ -85,6 +85,8 @@ const KEEP_LEASE: &[&str] = &[
     "LinkInRange",
     "EmbeddedContent",
     "TextDamaged",
+    // #14340: a refused value changed nothing.
+    "InvalidValue",
 ];
 
 pub(crate) fn hosted(origin: Option<&str>) -> Result<Option<String>, Stop> {
@@ -331,6 +333,7 @@ pub async fn run(
             "page_scroll" => pages::SCROLLED,
             "page_select" => pages::SELECTED,
             "page_drag" => pages::DRAGGED,
+            "page_type" if raw.get("value").is_some() => pages::TYPED, // #14340
             _ if cut => pages::CUT,
             _ => pages::DONE,
         };
