@@ -29,7 +29,7 @@ pub(super) struct Fx {
     pub(super) root: PathBuf,
     pub(super) id: IndexId,
     pub(super) indexer: Arc<RwLock<CodeIndexer>>,
-    tracker: IndexedFiles,
+    pub(super) tracker: IndexedFiles,
     pub(super) corpus: Arc<CorpusStore>,
 }
 
@@ -69,7 +69,7 @@ impl Fx {
 
     /// Drop everything a daemon exit drops: hashes, tracked files and the
     /// indexer. The new indexer loads its chunks from redb, as a boot does.
-    async fn restart(&mut self) {
+    pub(super) async fn restart(&mut self) {
         hashes_for(&self.id).clear();
         let mut fresh = CodeIndexer::new(&self.id.0, &self.root);
         fresh.set_corpus_store(self.corpus.clone());
@@ -86,7 +86,7 @@ impl Fx {
     }
 
     /// The text of every chunk redb holds for `file`.
-    fn durable_text(&self, file: &str) -> String {
+    pub(super) fn durable_text(&self, file: &str) -> String {
         let chunks = self.corpus.load_all_chunks().expect("chunk rows");
         chunks
             .into_iter()

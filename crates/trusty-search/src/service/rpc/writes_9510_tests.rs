@@ -48,6 +48,16 @@ fn rooted(tmp: &Path) -> (PathBuf, PathBuf) {
     (root, alias)
 }
 
+/// Put `content` on disk at `<root>/src/auth.rs`, the file a test then pushes.
+///
+/// Why (#14284): a search starts the watcher, whose rescan removes rows with
+/// no file on disk. The rename lets that rescan read no half-written file.
+fn save(root: &Path, content: &str) {
+    let staged = root.with_file_name("staged.rs");
+    std::fs::write(&staged, content).expect("write the staged file");
+    std::fs::rename(&staged, root.join(FILE)).expect("move it into the root");
+}
+
 /// Why (#9510): an absolute in-root `index-file` path was stored verbatim, so
 /// each re-add added a second copy of the file beside its root-relative
 /// chunks, and a `path_prefix` search could not reach the new copy.
@@ -64,6 +74,7 @@ async fn index_file_by_an_absolute_in_root_path_replaces_its_chunks_9510() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let (root, alias) = rooted(tmp.path());
     let (state, rpc) = served(SearchAppState::new(planted_registry("ia", &root))).await;
+    save(&root, CONTENT);
     let put = serde_json::json!({ "path": FILE, "content": CONTENT });
     let reply = http_body(put_file(&state, "ia", put).await);
     assert_eq!(reply["indexed"], true, "{reply}");
@@ -78,6 +89,7 @@ async fn index_file_by_an_absolute_in_root_path_replaces_its_chunks_9510() {
         let term = format!("rotate_secret_9510_{n}");
         let content = format!("fn {term}(token: &str) -> bool {{ verify(token) }}\n");
         let absolute = absolute.display().to_string();
+        save(&root, &content);
         let put = serde_json::json!({ "path": absolute, "content": content });
         let reply = if n == 0 {
             rpc_ok(
@@ -211,6 +223,7 @@ async fn index_file_by_an_absolute_path_purges_a_pre_fix_verbatim_key_9510() {
     let absolute = root.join(FILE).display().to_string();
     let term = "purge_stale_copy_9510";
     let content = format!("fn {term}(token: &str) -> bool {{ verify(token) }}\n");
+    save(&root, &content);
     {
         let handle = state.registry.get(&IndexId::new("ia")).expect("resident");
         let indexer = handle.indexer.read().await;
