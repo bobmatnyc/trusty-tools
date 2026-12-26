@@ -28,8 +28,8 @@ const SOURCE: &str = "src/auth.rs";
 
 /// A corpus where the prose and data files match every query term more often
 /// than the source file does.
-async fn corpus() -> CodeIndexer {
-    let idx = make_indexer();
+async fn corpus(on: &TestEngine) -> CodeIndexer {
+    let idx = on.indexer(make_indexer()).await;
     for (file, body) in [
         (
             PROSE,
@@ -45,7 +45,7 @@ async fn corpus() -> CodeIndexer {
             "fn login() { authenticate(user); /* TODO retry */ }",
         ),
     ] {
-        idx.add_chunk(raw(&format!("{file}:1:1"), file, body))
+        on.add(&idx, raw(&format!("{file}:1:1"), file, body))
             .await
             .expect("add chunk");
     }
@@ -84,7 +84,11 @@ async fn scores(idx: &CodeIndexer, text: &str, mode: Option<&str>) -> HashMap<St
 #[tokio::test]
 #[serial_test::parallel]
 async fn unset_mode_never_penalises_prose_or_data_for_any_intent() {
-    let idx = corpus().await;
+    on_both(unset_mode_never_penalises_prose_or_data_for_any_intent_on).await;
+}
+
+async fn unset_mode_never_penalises_prose_or_data_for_any_intent_on(on: TestEngine) {
+    let idx = corpus(&on).await;
     for (text, intent) in QUERIES {
         assert_eq!(
             QueryClassifier::classify_with_domain(text, &[]),
@@ -116,7 +120,11 @@ async fn unset_mode_never_penalises_prose_or_data_for_any_intent() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn explicit_code_mode_still_penalises_prose_and_data() {
-    let idx = corpus().await;
+    on_both(explicit_code_mode_still_penalises_prose_and_data_on).await;
+}
+
+async fn explicit_code_mode_still_penalises_prose_and_data_on(on: TestEngine) {
+    let idx = corpus(&on).await;
     for (text, intent) in QUERIES {
         let all = scores(&idx, text, Some("all")).await;
         let code = scores(&idx, text, Some("code")).await;
