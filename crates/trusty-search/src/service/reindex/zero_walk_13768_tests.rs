@@ -3,7 +3,9 @@
 //! Why: a forced reindex staged an empty corpus and promoted it over the live
 //! one, and an incremental run over an absent root pruned every file.
 //! What: each test drives the real `run_reindex` over a data-dir index with a
-//! redb corpus, a BM25 lane and a vector store, so the corpus outlives its root.
+//! redb corpus, a word index and a vector store, so the corpus outlives its
+//! root. The word index is the configured engine's, and [`rules_hold_on_tantivy`]
+//! runs the rules a second time on the engine that is not the default (#14194).
 //! Test: this file.
 
 use std::path::{Path, PathBuf};
@@ -12,6 +14,7 @@ use std::sync::Arc;
 use crate::core::corpus::CorpusStore;
 use crate::core::embed::MockEmbedder;
 use crate::core::indexer::CodeIndexer;
+use crate::core::lexical::{LexicalLane, WordFilter};
 use crate::core::registry::{IndexHandle, IndexId};
 use crate::core::store::UsearchStore;
 use crate::service::reindex::{spawn_reindex_awaitable, ReindexProgress, ReindexStatus};
@@ -29,7 +32,8 @@ pub(super) struct Index {
     fx: Fixture,
 }
 
-/// Every store's content: chunk ids, file hashes, warm chunks, BM25 hits, vectors.
+/// Every store's content: chunk ids, file hashes, warm chunks, the word
+/// index's hits per word (BM25's or Tantivy's), vectors.
 #[derive(Debug, PartialEq)]
 pub(super) struct Stored {
     pub(super) chunk_ids: Vec<String>,
@@ -37,6 +41,41 @@ pub(super) struct Stored {
     warm_chunks: usize,
     bm25_hits: Vec<usize>,
     vectors: Option<usize>,
+}
+
+/// The hits of Tantivy for `word`, once the index is open and holds as many
+/// chunks as redb: it opens, rebuilds and ends a reindex in the background.
+async fn tantivy_hits(lane: &Arc<LexicalLane>, word: &str, chunks: usize) -> Vec<(String, f32)> {
+    let long = std::time::Duration::from_secs(30);
+    let whole = async {
+        lane.settled().await.expect("the word index opens");
+        while lane.status().chunks != Some(chunks as u64) {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    if tokio::time::timeout(long, whole).await.is_err() {
+        panic!("redb holds {chunks} chunks: {:?}", lane.status());
+    }
+    let answer = lane.search(word, WordFilter::default(), 5, long).await;
+    let answer = answer.expect("the word index answers");
+    assert!(!answer.stale, "redb refused no write here");
+    answer.hits
+}
+
+/// Run each of `tests` of the module `module` alone in a child process with
+/// Tantivy configured, and name every one that fails (#14194).
+pub(super) fn rules_hold_on_tantivy(module: &str, tests: &[&str]) {
+    let on_tantivy = |test: &&&str| {
+        let name = format!("service::reindex::{module}::{test}");
+        let envs = [(crate::core::lexical::WORD_ENGINE_ENV, "tantivy")];
+        let run = || crate::service::test_isolation::run_isolated(&name, &envs);
+        std::panic::catch_unwind(run).is_err()
+    };
+    let broken: Vec<_> = tests.iter().filter(on_tantivy).collect();
+    assert!(
+        broken.is_empty(),
+        "these rules fail on Tantivy: {broken:#?}"
+    );
 }
 
 impl Index {
@@ -122,15 +161,15 @@ impl Index {
         chunk_ids.sort();
         let mut hashes = corpus.load_file_hashes().expect("hashes");
         hashes.sort();
+        // #14194: a test must not pass on an engine it did not ask for.
+        assert_eq!(indexer.word_engine(), crate::core::lexical::word_engine());
         let mut bm25_hits = Vec::new();
         for word in WORDS {
-            bm25_hits.push(
-                indexer
-                    .bm25_search(word, 5, None)
-                    .await
-                    .expect("bm25")
-                    .len(),
-            );
+            let hits = match indexer.lexical_lane() {
+                Some(lane) => tantivy_hits(lane, word, chunk_ids.len()).await,
+                None => indexer.bm25_search(word, 5, None).await.expect("bm25"),
+            };
+            bm25_hits.push(hits.len());
         }
         Stored {
             chunk_ids,
@@ -360,4 +399,30 @@ async fn an_incremental_reindex_still_prunes_beside_a_dangling_symlink() {
     assert!(diag.last_walk_files_skipped > 0, "setup: {diag:?}");
     let after = index.stored().await;
     assert!(after.chunk_ids.is_empty(), "{after:?}");
+}
+
+/// Why (#14194): these rules protect the word index too, and it is another
+/// store with Tantivy. The default run would check the in-memory one only.
+/// Test: this test.
+#[test]
+#[serial_test::parallel]
+fn the_zero_walk_rules_hold_on_tantivy() {
+    rules_hold_on_tantivy(
+        "zero_walk_13768_tests",
+        &[
+            "a_forced_reindex_over_zero_files_keeps_every_store",
+            "an_incremental_reindex_over_an_absent_root_prunes_nothing",
+            "an_incremental_reindex_still_prunes_when_every_file_was_deleted",
+            "an_incremental_reindex_over_an_empty_root_keeps_its_files",
+        ],
+    );
+    #[cfg(unix)]
+    rules_hold_on_tantivy(
+        "zero_walk_13768_tests",
+        &[
+            "an_incremental_reindex_over_an_unreadable_root_prunes_nothing",
+            "an_incremental_reindex_over_an_unreadable_subdirectory_prunes_nothing",
+            "an_incremental_reindex_still_prunes_beside_a_dangling_symlink",
+        ],
+    );
 }

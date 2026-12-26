@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use super::zero_walk_13768_tests::Index;
+use super::zero_walk_13768_tests::{rules_hold_on_tantivy, Index};
 use crate::service::reindex::auto_launch::{run_force_rebuild, LaunchMaps, LaunchOutcome};
 use crate::service::reindex::{spawn_reindex_awaitable, ReindexProgress, ReindexStatus};
 
@@ -599,4 +599,29 @@ async fn an_incremental_reindex_never_opens_an_unwalked_file() {
         ReindexStatus::Complete
     );
     assert_eq!(files(&index).await, vec!["alphazero.rs", "betazulu.rs"]);
+}
+
+/// Why (#14194): see `the_zero_walk_rules_hold_on_tantivy`. The list holds each
+/// test here that seeds the shared index or compares every store.
+/// Test: this test.
+#[cfg(unix)]
+#[test]
+#[serial_test::parallel]
+fn the_unread_walk_rules_hold_on_tantivy() {
+    rules_hold_on_tantivy(
+        "unread_walk_13873_tests",
+        &[
+            "a_forced_reindex_with_an_unreadable_subdirectory_keeps_every_store",
+            "a_forced_reindex_with_an_unreadable_stored_file_keeps_every_store",
+            "a_forced_reindex_with_an_absent_additional_root_keeps_every_store",
+            "a_forced_reindex_beside_a_never_indexed_unreadable_folder_completes",
+            "an_incremental_reindex_keeps_the_file_of_an_unresolved_link",
+            "a_forced_reindex_names_the_evicted_cloud_file_it_leaves_out",
+            "a_forced_reindex_with_an_evicted_and_an_unreadable_file_is_refused",
+            "an_incremental_reindex_keeps_an_evicted_cloud_file_and_stamps",
+            "an_incremental_reindex_never_opens_an_unwalked_file",
+            "a_prune_counts_an_admitted_file_the_walk_missed",
+            "a_prune_that_cannot_list_the_stored_files_counts_a_failure",
+        ],
+    );
 }
