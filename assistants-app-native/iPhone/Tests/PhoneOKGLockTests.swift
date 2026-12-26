@@ -96,6 +96,26 @@ private struct GateView: View {
         XCTAssertEqual(OKGMac.requests.count, asked)
     }
 
+    /// A change on the Mac or a new letter empties a list that is on the screen.
+    func testAListMayEmptyUnderItsRows() async throws {
+        let (_, browser, entry, _, sheet) = try await open()
+        XCTAssertFalse(entry.links.items.isEmpty)
+        OKGMac.reset { request in request.fields["cursor"] == nil ? OKGMac.page(request, []) : OKGMac.refusal(409, "changed") }
+        entry.links.more()
+        try await wait("the relations begin anew") { entry.links.restarted && entry.links.state == .empty }
+        XCTAssertGreaterThan(try shades(of: sheet), 8, "the entry is still drawn")
+        OKGMac.reset()
+        browser.steps = []
+        browser.query = "river"
+        browser.search()
+        try await wait("the results") { browser.results.state == .complete }
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertGreaterThan(try shades(of: sheet), 8, "the results are drawn")
+        browser.query = "rive"
+        XCTAssertTrue(browser.results.items.isEmpty)
+        XCTAssertGreaterThan(try shades(of: sheet), 8, "the page is still drawn")
+    }
+
     /// The system takes the picture of the app switcher after this notice.
     func testAnInactiveAppShowsNoEntry() async throws {
         let (_, _, entry, root, sheet) = try await open()

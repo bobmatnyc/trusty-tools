@@ -216,6 +216,16 @@ private struct OKGTypePage: View {
     }
 }
 
+/// Rows over the items as they were when the list was drawn. SwiftUI can ask for an old row once more after the list got
+/// shorter; an index into the list itself then ends the app.
+/// Test: `PhoneOKGLockTests.testAListMayEmptyUnderItsRows`.
+struct OKGItems<Item, Row: View>: View {
+    let items: [Item]
+    @ViewBuilder let row: (Item) -> Row
+
+    var body: some View { ForEach(items.indices, id: \.self) { row(items[$0]) } }
+}
+
 /// The entries of a list, then what the list says at its end.
 private struct OKGRows<Item: Decodable & Sendable, Row: View>: View {
     let list: OKGList<Item>
@@ -225,7 +235,7 @@ private struct OKGRows<Item: Decodable & Sendable, Row: View>: View {
 
     var body: some View {
         if list.restarted { Text("The knowledge changed. The list begins anew.").foregroundStyle(Foundry.secondary) }
-        ForEach(list.items.indices, id: \.self) { row(list.items[$0]) }
+        OKGItems(items: list.items, row: row)
         OKGListEnd(list: list, waiting: waiting, empty: empty)
     }
 }

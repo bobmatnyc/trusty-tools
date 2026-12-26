@@ -25,7 +25,7 @@ struct OKGEntryPage: View {
                 }
                 properties(shown)
                 Section("Relations") {
-                    ForEach(state.links.items.indices, id: \.self) { OKGLinkRow(browser: browser, link: state.links.items[$0]) }
+                    OKGItems(items: state.links.items) { OKGLinkRow(browser: browser, link: $0) }
                     OKGListEnd(list: state.links, waiting: "Loading relations…", empty: "This entry has no relations.")
                 }
                 text
