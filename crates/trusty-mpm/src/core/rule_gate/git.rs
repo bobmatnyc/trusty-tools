@@ -98,11 +98,7 @@ impl Repo {
             return Err(tool(format!("{name:?} is not a commit name")));
         }
         let spec = format!("{name}^{{commit}}");
-        let out = git(
-            &self.top,
-            &["rev-parse", "--verify", "--quiet", &spec],
-            None,
-        )?;
+        let out = self.git(&["rev-parse", "--verify", "--quiet", &spec], None)?;
         if !out.status.success() {
             return Err(tool(format!(
                 "commit {name:?} was not found in {}",
