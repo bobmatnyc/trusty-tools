@@ -370,6 +370,10 @@ test("the content banner sits in a closed shadow root and only its button takes 
   const [host] = page.hosts();
   assert.match(host.style.cssText, /pointer-events: none !important/);
   assert.match(host.style.cssText, /border: 3px solid #B7410E !important/);
+  // The glow: inside the box that covers the page, so it moves nothing, and without motion.
+  assert.match(host.style.cssText, /position: fixed !important;\s+inset: 0 !important/);
+  assert.match(host.style.cssText, /box-shadow: inset 0 0 28px 6px rgba\(183, 65, 14, \.55\) !important/);
+  assert.doesNotMatch(host.style.cssText + host.shadow.children[0].textContent, /animation|transition|@keyframes/);
   assert.equal(host.shadow.mode, "closed");
   const [style, banner] = host.shadow.children;
   assert.match(style.textContent, /div \{ all: initial; pointer-events: none; \}/);

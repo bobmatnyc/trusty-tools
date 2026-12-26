@@ -212,7 +212,9 @@
     active.concealed = on;
     active.element.style.setProperty("display", on ? "none" : "block", "important");
   }
-  // #12983: the host keeps the 3px border; the banner is a small pill at the top centre, of one size whatever it says.
+  // #12983: the host keeps the 3px border and the glow inside it. The glow stands still, so it asks nothing of a user who
+  //   wants less motion, costs no frames and shows a page nothing in document.getAnimations(). A fixed box above the
+  //   page moves nothing in it. The banner is a small pill at the top centre, of one size whatever it says.
   //   A page narrower than the pill cuts the line, never the button.
   function draw() {
     const element = document.createElement("div");
@@ -223,6 +225,7 @@
       display: block !important;
       box-sizing: border-box !important;
       border: 3px solid #B7410E !important;
+      box-shadow: inset 0 0 28px 6px rgba(183, 65, 14, .55) !important;
       z-index: 2147483647 !important;
       pointer-events: none !important;
     `;
