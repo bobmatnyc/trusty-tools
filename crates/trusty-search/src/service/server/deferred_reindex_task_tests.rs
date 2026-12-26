@@ -11,6 +11,7 @@ use super::deferred_reindex::{attempt, can_retry, run, Backoff, Ended, Step};
 use super::deferred_reindex_tests::{cold_index, warm_booting, Fixture};
 use super::state::SearchAppState;
 use crate::core::registry::{IndexId, IndexRegistry};
+use crate::service::colocated_storage::COLOCATED_DIR_NAME;
 use crate::service::persistence::PersistedIndex;
 use crate::service::rpc::writes;
 
@@ -143,6 +144,51 @@ async fn a_removal_is_not_promised_while_the_root_is_away_14185() {
     let body = serde_json::json!({ "path": "src/gone.rs" });
     let promised = promise(&fx, writes::METHOD_INDEX_FILE_REMOVE, body).await;
     assert_eq!(promised, false);
+}
+
+/// Why: an empty root may be an unmounted volume, so the reindex after the load
+/// keeps its files (#14432); a promised removal would leave them searchable.
+/// What: an additional root, then the primary one, holds nothing but the
+/// entries the deletion proof does not count. No removal under it is promised,
+/// by key, by absolute path or by prefix, and the caller is told to repeat it.
+/// The same removal is promised while its root holds a file.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn a_removal_is_not_promised_while_its_root_is_empty_14185() {
+    let (fx, _load) = warm_booting("root-empty-14185").await;
+    let extra = fx.data.path().join("extra");
+    std::fs::create_dir(&extra).expect("extra root");
+    let row = PersistedIndex {
+        additional_roots: vec![extra.clone()],
+        ..fx.entry.clone()
+    };
+    let registry = fx.data.path().join("indexes.toml");
+    crate::service::persistence::save_index_registry_at(&registry, &[row]).expect("registry");
+    let file = writes::METHOD_INDEX_FILE_REMOVE;
+    let files = writes::METHOD_INDEX_FILES_REMOVE;
+    let refused = async |method: &str, body: serde_json::Value| {
+        let data = fx.loading_refusal(method, body.clone()).await;
+        assert_eq!(data["reindex_deferred"], false, "{body}: {data}");
+        let message = data["message"].as_str().unwrap_or_default();
+        assert!(message.contains("must be repeated"), "{body}: {data}");
+    };
+
+    let in_extra = serde_json::json!({ "path": "@root1/gone.rs" });
+    refused(file, in_extra.clone()).await;
+    refused(file, serde_json::json!({ "path": extra.join("gone.rs") })).await;
+    let both = serde_json::json!({ "paths": ["src/gone.rs", "@root1/gone.rs"] });
+    refused(files, both).await;
+    std::fs::write(extra.join("other.rs"), "fn other() {}\n").expect("other.rs");
+    assert_eq!(promise(&fx, file, in_extra).await, true);
+
+    let in_primary = serde_json::json!({ "path": "src/gone.rs" });
+    assert_eq!(promise(&fx, file, in_primary.clone()).await, true);
+    std::fs::remove_dir_all(fx.root.join("src")).expect("empty the root");
+    std::fs::write(fx.root.join(".DS_Store"), "").expect(".DS_Store");
+    std::fs::create_dir_all(fx.root.join(COLOCATED_DIR_NAME)).expect("index folder");
+    refused(file, in_primary).await;
+    refused(files, serde_json::json!({ "path_prefix": "src" })).await;
 }
 
 /// Why: a loaded index takes writes at once, whatever else is still owed.

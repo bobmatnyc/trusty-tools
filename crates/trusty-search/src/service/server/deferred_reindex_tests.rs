@@ -293,8 +293,8 @@ async fn pushed_content_that_is_not_on_disk_is_not_promised_14185() {
 }
 
 /// The refused removals that name a file still on disk: one file, a list whose
-/// other file is gone, and a prefix.
-fn removals_of_files_on_disk() -> [(&'static str, serde_json::Value); 3] {
+/// other file is gone, a prefix, and a file spelled as a folder.
+fn removals_of_files_on_disk() -> [(&'static str, serde_json::Value); 4] {
     [
         (
             writes::METHOD_INDEX_FILE_REMOVE,
@@ -307,6 +307,10 @@ fn removals_of_files_on_disk() -> [(&'static str, serde_json::Value); 3] {
         (
             writes::METHOD_INDEX_FILES_REMOVE,
             serde_json::json!({ "path_prefix": "src" }),
+        ),
+        (
+            writes::METHOD_INDEX_FILES_REMOVE,
+            serde_json::json!({ "path_prefix": "src/keep.rs/" }),
         ),
     ]
 }
