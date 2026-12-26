@@ -22,6 +22,7 @@
 //! It reads only; it never writes, spawns, connects or walks a folder.
 //! Test: `super::tests::writing_unit_tests`.
 
+use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -473,6 +474,16 @@ pub fn requested_title(question: &str) -> Option<String> {
     (!title.is_empty()).then(|| title.to_string())
 }
 
+/// The unquoted title after `by title:` cut at its first [`TITLE_END`].
+///
+/// Why: #14319 — "Lantern. Thanks" can be the title "Lantern" and a word of
+/// thanks; with no document of either title a saved file can tell.
+/// Test: `super::tests::okg_index_tests::a_saved_file_read_for_a_cut_title_keeps_the_answer`.
+pub fn cut_title(question: &str) -> Option<&str> {
+    let line = BY_TITLE.captures(question)?.get(2)?.as_str();
+    TITLE_END.split(line).next().map(str::trim)
+}
+
 /// The first document with a title equal to `title` once both are [`normalize`]d,
 /// and that title; a one-word title counts (#12832 item 11, Architect
 /// ruling: only on the explicit by-title form, [`asked_title`]).
@@ -520,13 +531,15 @@ pub fn asked_title<'a>(
 /// Why: #14319 — the first of several equal titles was taken silently.
 /// What: a source path or exact OKG path in `question` picks its document, so
 /// a path from the list settles the tie, and `noon.md` is the document in the
-/// top folder, not `a/noon.md`. Beside it stays every document whose own path
-/// or folder the rest of `question` names: a wrong pick is worse than a second
-/// question. With no such path the longest file name picks, and one that two
-/// folders share does not.
+/// top folder, not `a/noon.md`. A path inside a longer one of the list
+/// (`Copy of noon.md`) does not count. Two exact paths leave both; a bare
+/// `noon.md` also leaves the file of that name in a folder `question` names: a
+/// wrong pick is worse than a second question. With no exact path the longest
+/// file name or end of a path picks, and one that two folders share does not.
 /// Test: `super::tests::writing_unit_tests::equal_titles_stay_open_until_a_path_picks_one`,
 /// `super::tests::writing_unit_tests::an_exact_path_counts_more_than_a_file_name`,
-/// `super::tests::writing_unit_tests::a_named_folder_keeps_the_tie_open`.
+/// `super::tests::writing_unit_tests::a_named_folder_keeps_the_tie_open`,
+/// `super::tests::writing_unit_tests::a_path_inside_a_longer_one_does_not_count`.
 pub fn same_title<'a>(title: &str, question: &str, docs: &'a [Document]) -> Vec<&'a Document> {
     let want = normalize(title);
     let mut out: Vec<&Document> = Vec::new();
@@ -537,40 +550,73 @@ pub fn same_title<'a>(title: &str, question: &str, docs: &'a [Document]) -> Vec<
             out.push(doc);
         }
     }
-    // The end of a longer path or name (`b/noon.md`) is not this OKG path.
-    let in_path = |c: char| c.is_alphanumeric() || "/._-".contains(c);
-    let is_exact = |doc: &Document| {
-        question.contains(&doc.source.display().to_string())
-            || question
-                .match_indices(doc.rel.as_str())
-                .any(|(at, _)| !question[..at].ends_with(in_path))
+    // Every place where `question` holds a path or file name of one of them.
+    let at = |path: &str| -> Vec<Range<usize>> {
+        let found = question.match_indices(path);
+        found.map(|(at, _)| at..at + path.len()).collect()
     };
-    let exact: Vec<&Document> = out.iter().copied().filter(|d| is_exact(d)).collect();
+    let source = |doc: &Document| doc.source.display().to_string();
+    let file = |doc: &Document| {
+        let file = doc.source.file_name().unwrap_or_default();
+        file.to_string_lossy().into_owned()
+    };
+    let spans: Vec<Range<usize>> = out
+        .iter()
+        .flat_map(|doc| [at(&source(doc)), at(&doc.rel), at(&file(doc))])
+        .flatten()
+        .collect();
+    // `noon.md` inside `Copy of noon.md` is the copy's name, not this path.
+    let whole = |span: &Range<usize>| {
+        !spans
+            .iter()
+            .any(|s| s.start <= span.start && span.end <= s.end && s.len() > span.len())
+    };
+    // The end of a longer path or name (`b/noon.md`) is not this OKG path.
+    let in_name = |c: char| c.is_alphanumeric() || "._-".contains(c);
+    let exact: Vec<&Document> = out
+        .iter()
+        .copied()
+        .filter(|doc| {
+            at(&source(doc)).iter().any(whole)
+                || at(&doc.rel).iter().any(|span| {
+                    let before = &question[..span.start];
+                    whole(span) && !before.ends_with('/') && !before.ends_with(in_name)
+                })
+        })
+        .collect();
     if exact.is_empty() {
+        // The longest file name or OKG path, also at the end of a longer path
+        // (`./a/noon.md`), picks.
         let held = |doc: &Document| {
-            let file = doc.source.file_name().unwrap_or_default();
-            let file = file.to_string_lossy();
-            if question.contains(file.as_ref()) {
+            let ends_path = |span: &Range<usize>| !question[..span.start].ends_with(in_name);
+            let rel = at(&doc.rel).iter().any(ends_path);
+            let rel = if rel { doc.rel.len() } else { 0 };
+            let file = file(doc);
+            rel.max(if question.contains(&file) {
                 file.len()
             } else {
                 0
-            }
+            })
         };
         let best = out.iter().map(|d| held(d)).max().unwrap_or(0);
         out.retain(|d| held(d) == best);
         return out;
     }
-    let mut rest = question.to_string();
-    for doc in &exact {
-        rest = rest.replace(&doc.source.display().to_string(), " ");
-        rest = rest.replace(doc.rel.as_str(), " ");
-    }
-    let rest = format!(" {} ", normalize(&rest)).replace(&format!(" {want} "), " | ");
-    let own: Vec<String> = exact.iter().flat_map(|doc| folders(doc)).collect();
+    // A bare file name leaves open the file of that name in a named folder.
+    let bare = match exact.as_slice() {
+        [doc] if !doc.rel.contains('/') && at(&source(doc)).is_empty() => Some(*doc),
+        _ => None,
+    };
     let named = |doc: &Document| {
-        folders(doc)
-            .iter()
-            .any(|f| !own.contains(f) && rest.contains(&format!(" {f} ")))
+        bare.is_some_and(|bare| {
+            let rest = normalize(&question.replace(bare.rel.as_str(), " "));
+            let rest = format!(" {rest} ").replace(&format!(" {want} "), " | ");
+            let own = folders(bare);
+            file(doc) == bare.rel
+                && folders(doc)
+                    .iter()
+                    .any(|f| !own.contains(f) && rest.contains(&format!(" {f} ")))
+        })
     };
     out.retain(|d| exact.iter().any(|e| e.source == d.source) || named(d));
     out

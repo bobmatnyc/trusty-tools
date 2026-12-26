@@ -430,7 +430,11 @@ pub async fn settle(
             }
         }
         // #13415: a saved file is outside the OKG; its answer stays.
-        (Some(asked), None) if read_saved_file(asked, calls) => {}
+        // #14319: the file can hold the title as cut at its first mark too.
+        (Some(asked), None)
+            if read_saved_file(asked, calls)
+                || okg_docs::cut_title(question).is_some_and(|cut| read_saved_file(cut, calls)) => {
+        }
         (Some(asked), None) => out = titled_reply(asked, None, &docs, &out),
         (Some(asked), Some(Named { doc, title, .. }))
             if !names(&out, &doc.source)

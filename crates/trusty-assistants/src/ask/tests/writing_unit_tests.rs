@@ -263,6 +263,29 @@ fn a_named_folder_keeps_the_tie_open() {
     }
 }
 
+/// #14319: a path that lies only inside a longer one of the tied documents does
+/// not count, and the end of a longer path still picks its document.
+#[test]
+fn a_path_inside_a_longer_one_does_not_count() {
+    let docs = [
+        doc("Copy of noon.md", &["Noon Lantern"]),
+        doc("a/noon.md", &["Noon Lantern"]),
+        doc("noon.md", &["Noon Lantern"]),
+    ];
+    for (question, want) in [
+        ("Open Noon Lantern, Copy of noon.md", "Copy of noon.md"),
+        ("Open Noon Lantern, /okg/Copy of noon.md", "Copy of noon.md"),
+        ("Open Noon Lantern, ./a/noon.md", "a/noon.md"),
+        ("Open Noon Lantern, ~/okg/a/noon.md", "a/noon.md"),
+        ("Open a Noon Lantern, a/noon.md", "a/noon.md"),
+        ("Open a Noon Lantern, Copy of noon.md", "Copy of noon.md"),
+    ] {
+        let all = same_title("Noon Lantern", question, &docs);
+        let open: Vec<&str> = all.iter().map(|d| d.rel.as_str()).collect();
+        assert_eq!(open, [want], "{question}");
+    }
+}
+
 /// #14319: an unquoted `by title:` title ends where the next sentence starts;
 /// a mark inside it does not cut it, and quotes end it for certain.
 #[test]
