@@ -186,7 +186,7 @@ async fn a_queued_rebuild_marks_replies_and_does_not_hold_up_a_park() {
 }
 
 /// A chat model that answers one word.
-struct Echo;
+pub(super) struct Echo;
 
 #[async_trait::async_trait]
 impl trusty_common::ChatProvider for Echo {
