@@ -325,10 +325,11 @@ pub fn named_title<'a>(question: &str, docs: &'a [Document]) -> Option<(&'a Docu
         .max_by_key(|(_, t)| normalize(t).len())
 }
 
-/// #12832 item 11: `by title:`, then the title in double quotes (group 1), or
-/// the rest of the line (group 2, #14319: [`written_title`] ends it).
+/// #12832 item 11: `by title:` and the rest of its line (group 1), with the
+/// double-quoted text it starts with, if any (group 2). #14319: unquoted,
+/// [`written_title`] ends the title.
 static BY_TITLE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)\bby\s+title\s*:\s*(?:["“]([^"”\n]+)["”]|([^\n]+))"#).expect("static regex")
+    Regex::new(r#"(?i)\bby\s+title\s*:\s*(["“]([^"”\n]+)["”][^\n]*|[^\n]+)"#).expect("static regex")
 });
 
 /// #14319: a mark that can end an unquoted `by title:` title.
@@ -462,9 +463,9 @@ fn titled_in(question: &str) -> Option<Match<'_>> {
 pub fn requested_title(question: &str) -> Option<String> {
     let found = BY_TITLE
         .captures(question)
-        .and_then(|c| match c.get(1) {
+        .and_then(|c| match c.get(2) {
             Some(quoted) => Some(quoted.as_str()),
-            None => c.get(2).map(|line| written_title(line.as_str())),
+            None => c.get(1).map(|line| written_title(line.as_str())),
         })
         .or_else(|| titled_in(question).map(|found| found.as_str()))?;
     let title = found.trim();
@@ -474,13 +475,14 @@ pub fn requested_title(question: &str) -> Option<String> {
     (!title.is_empty()).then(|| title.to_string())
 }
 
-/// The unquoted title after `by title:` cut at its first [`TITLE_END`].
+/// The line after `by title:` cut at its first [`TITLE_END`], quotes and all.
 ///
 /// Why: #14319 — "Lantern. Thanks" can be the title "Lantern" and a word of
-/// thanks; with no document of either title a saved file can tell.
-/// Test: `super::tests::okg_index_tests::a_saved_file_read_for_a_cut_title_keeps_the_answer`.
+/// thanks: `writing` searches for both, and a saved file of either will do.
+/// Test: `super::tests::okg_index_tests::a_saved_file_read_for_a_cut_title_keeps_the_answer`,
+/// `super::tests::writing_tests::words_after_a_title_do_not_crowd_it_out_of_the_search`.
 pub fn cut_title(question: &str) -> Option<&str> {
-    let line = BY_TITLE.captures(question)?.get(2)?.as_str();
+    let line = BY_TITLE.captures(question)?.get(1)?.as_str();
     TITLE_END.split(line).next().map(str::trim)
 }
 
@@ -495,23 +497,32 @@ pub fn title_match<'a>(title: &str, docs: &'a [Document]) -> Option<(&'a Documen
         .find(|(_, t)| !want.is_empty() && normalize(t) == want)
 }
 
-/// [`title_match`] for a by-title request, with the end of an unquoted title
-/// settled by the titles there are.
+/// [`title_match`] for a by-title request, with the end of the title settled by
+/// the titles there are.
 ///
 /// Why: #14319 — the writing alone does not tell where "What now? The Long Road"
 /// ends.
 /// What: the longest title of `docs` that is `asked` ([`requested_title`]) or
 /// that the line after `by title:` holds up to a sentence end
-/// ([`sentence_of`]). A `;` ends no title, so "Noon; Lantern" is not "Noon".
+/// ([`sentence_of`]). Quotes at its start can stand round a part of the title
+/// (`"Noon" Lantern`), never round more than it. A `;` ends no title, so "Noon;
+/// Lantern" is not "Noon".
 /// Test: `super::tests::writing_tests::a_by_title_request_takes_a_title_with_a_mark_whole`,
-/// `super::tests::writing_tests::a_sentence_after_a_by_title_title_is_no_part_of_it`.
+/// `super::tests::writing_tests::a_sentence_after_a_by_title_title_is_no_part_of_it`,
+/// `super::tests::writing_tests::quotes_round_a_part_of_a_title_do_not_end_it`.
 pub fn asked_title<'a>(
     asked: &str,
     question: &str,
     docs: &'a [Document],
 ) -> Option<(&'a Document, &'a str)> {
-    let line = BY_TITLE.captures(question).and_then(|c| c.get(2));
-    let line = line.map_or("", |line| line.as_str());
+    let (line, quoted) = BY_TITLE
+        .captures(question)
+        .and_then(|c| {
+            let line = c.get(1)?;
+            let quoted = c.get(2).map_or(0, |quoted| quoted.end() - line.start());
+            Some((line.as_str(), quoted))
+        })
+        .unwrap_or_default();
     let want = normalize(asked);
     let title = docs
         .iter()
@@ -519,7 +530,8 @@ pub fn asked_title<'a>(
         .filter(|title| {
             let held = sentence_of(line, title);
             let words = normalize(title);
-            words == want || words == normalize(held) && !line[held.len()..].starts_with(';')
+            let ends = held.len() > quoted && !line[held.len()..].starts_with(';');
+            words == want || ends && words == normalize(held)
         })
         .max_by_key(|title| normalize(title).len())?;
     title_match(title, docs)

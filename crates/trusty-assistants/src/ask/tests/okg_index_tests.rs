@@ -418,6 +418,19 @@ async fn a_saved_file_read_for_a_cut_title_keeps_the_answer() {
     assert_eq!(out, reply);
 }
 
+/// #14319: the same with the words in quotes.
+#[tokio::test]
+async fn a_saved_file_read_for_a_quoted_cut_title_keeps_the_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = home_with_saved_files(&tmp);
+    let read = saved_read(&home, json!({ "name": "dusk-orchard.md" })).await;
+    assert!(read.ok, "{}", read.text);
+    let reply = "It says that the lamp is lit.";
+    let question = "Open my draft by title: \"Orchard. Thanks\"";
+    let (out, _) = after_model(&home, question, reply, std::slice::from_ref(&read)).await;
+    assert_eq!(out, reply);
+}
+
 /// #13415: with no read of the asked file this turn, the not-found reply
 /// still replaces an invented answer: no call, an unknown name (a success
 /// that lists the names), a refused path, a failed read, another file.

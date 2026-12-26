@@ -21,6 +21,7 @@ use trusty_code::tools::{ToolExecutor, ToolResult};
 use trusty_okf::build::policy::DocStorePolicy;
 
 use super::{Scripted, empty_servers, instance, text, tool_call};
+use crate::ask::okg_index::TOP_K;
 use crate::ask::{
     AskEngine, AskOrigin, OKG_SEARCH_TOOL_NAME, OkgSearchTool, Origin, PROPOSE_HANDOFF_TOOL_NAME,
     ThreadRef,
@@ -1029,6 +1030,40 @@ async fn a_sentence_after_a_by_title_title_is_no_part_of_it() {
         "{answer}"
     );
     assert!(!answer.contains("/docs?file="), "{answer}");
+}
+
+/// #14319: quotes round a part of a title do not end it when the rest of the
+/// line completes the title of a document.
+#[tokio::test]
+async fn quotes_round_a_part_of_a_title_do_not_end_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let drafts = [("lamp.md", "Noon Lantern"), ("harbor.md", OTHER_TITLE)];
+    let (home, sources) = titled_home(&tmp, &drafts).await;
+    let llm = Arc::new(Scripted::new(vec![text(NO_ACCESS)]));
+    let question = "Open my draft by title: \"Noon\" Lantern";
+    let answer = ask(&home, &tmp, llm, question).await;
+    assert!(answer.contains(&link(&sources[0])), "{answer}");
+}
+
+/// #14319: documents that hold a title and the words after it fill the first
+/// search; the title is found all the same.
+#[tokio::test]
+async fn words_after_a_title_do_not_crowd_it_out_of_the_search() {
+    let tmp = tempfile::tempdir().unwrap();
+    let crowd: Vec<(String, String)> = (0..TOP_K)
+        .map(|n| (format!("b{n}.md"), format!("Lantern Thanks {n}")))
+        .collect();
+    let mut drafts = vec![("a.md", "Lantern")];
+    drafts.extend(
+        crowd
+            .iter()
+            .map(|(file, title)| (file.as_str(), title.as_str())),
+    );
+    let (home, sources) = titled_home(&tmp, &drafts).await;
+    let llm = Arc::new(Scripted::new(vec![text(NO_ACCESS)]));
+    let question = "Open my draft by title: Lantern. Thanks";
+    let answer = ask(&home, &tmp, llm, question).await;
+    assert!(answer.contains(&link(&sources[0])), "{answer}");
 }
 
 /// #14319: the path of one tied document, given with the title, picks it.

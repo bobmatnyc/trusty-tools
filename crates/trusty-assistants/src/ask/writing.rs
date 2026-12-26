@@ -130,15 +130,30 @@ static HOSTED_LINK: LazyLock<Regex> = LazyLock::new(|| {
         .expect("static regex")
 });
 
-/// The documents a search of `home`'s own index returns for `query`.
+/// The documents a search of `home`'s own index returns for the title `asked`,
+/// else for `question`.
 ///
 /// Why: #13620 — a walk over every OKG file's head cost 27-111 s per ask.
 /// What: [`OkgIndex::documents_for`]: the bound index only, one head read
 /// per hit file, never a walk; a refusal is returned, never read as "no
-/// documents".
-/// Test: `super::tests::okg_index_tests::an_ordinary_ask_and_a_title_ask_walk_nothing`.
-async fn documents(home: &AssistantHome, query: &str) -> Result<Vec<Document>, Refused> {
-    OkgIndex::for_home(home).documents_for(query).await
+/// documents". #14319: a title that can end earlier ([`okg_docs::cut_title`])
+/// is searched for in that form too, so extra words push no document out.
+/// Test: `super::tests::okg_index_tests::an_ordinary_ask_and_a_title_ask_walk_nothing`,
+/// `super::tests::writing_tests::words_after_a_title_do_not_crowd_it_out_of_the_search`.
+async fn documents(
+    home: &AssistantHome,
+    asked: Option<&str>,
+    question: &str,
+) -> Result<Vec<Document>, Refused> {
+    let index = OkgIndex::for_home(home);
+    let query = asked.unwrap_or(question);
+    let mut docs = index.documents_for(query).await?;
+    if let Some(cut) = asked.and(okg_docs::cut_title(question))
+        && okg_docs::normalize(cut) != okg_docs::normalize(query)
+    {
+        docs.extend(index.documents_for(cut).await?);
+    }
+    Ok(docs)
 }
 
 /// The document a title in `question` names.
@@ -219,7 +234,7 @@ pub async fn read_titled(
     // #12832 item 11: a by-title lookup is read by its whole title.
     let asked = lookup_title(question);
     // #13620: a refused search skips the title read; `settle` adds the note.
-    let docs = match documents(home, asked.as_deref().unwrap_or(question)).await {
+    let docs = match documents(home, asked.as_deref(), question).await {
         Ok(docs) => docs,
         Err(e) => {
             tracing::warn!(error = %e, "ask: title read skipped");
@@ -416,7 +431,7 @@ pub async fn settle(
     let mut out = relative_links(answer);
     // #12832 item 11: only a lookup by title may replace the answer.
     let asked = lookup_title(question);
-    let docs = match documents(home, asked.as_deref().unwrap_or(question)).await {
+    let docs = match documents(home, asked.as_deref(), question).await {
         Ok(docs) => docs,
         Err(e) => return unsearched(out, &e, asked.is_some(), question, calls, home),
     };
