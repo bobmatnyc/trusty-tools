@@ -21,6 +21,7 @@ pub(crate) mod kg;
 pub(crate) mod lanes;
 pub(crate) mod lexical_lane;
 pub(crate) mod materialize;
+mod outcome;
 pub(crate) mod path_filter;
 pub(crate) mod timings;
 pub(crate) mod vector_only;
@@ -56,7 +57,8 @@ use drops::SearchDrops;
 use embed_degrade::PrecomputedQueryVector;
 use exact::ExactMatchReport;
 use materialize::PageFilters;
-use timings::{fetch_scoped, QueryPhase, SearchTimings, StageClock};
+pub use outcome::SearchOutcome;
+use timings::{fetch_scoped, QueryPhase, StageClock};
 
 /// #2203: a balanced intent (`Unknown`; `Keyword` since #9027) in `Code` mode
 /// down-ranks non-code files instead of dropping them, so a short NL query can
@@ -78,34 +80,6 @@ fn soft_doc_downrank(intent: &QueryIntent, mode: super::SearchMode) -> bool {
 fn hard_file_filter(intent: &QueryIntent, mode: super::SearchMode) -> Option<super::SearchMode> {
     let keeps_all = matches!(mode, super::SearchMode::All) || soft_doc_downrank(intent, mode);
     (!keeps_all).then_some(mode)
-}
-
-/// Everything one search produced: the page, the drop tally, and the
-/// exact-match verdict.
-///
-/// Why: `search_with_drops` returned a 2-tuple, and #7675 adds a third piece of
-/// per-query accounting the response `meta` block has to carry. A named struct
-/// keeps the next addition from widening the tuple again.
-/// What: the materialised results, the [`SearchDrops`] tally, and the
-/// [`ExactMatchReport`] saying whether a literal floor decided the top hit.
-/// Test: `search_meta_reports_the_exact_match_floor` in
-/// `service::server::tests_search`.
-#[derive(Debug)]
-#[non_exhaustive]
-pub struct SearchOutcome {
-    /// The ranked page, already filtered and truncated to `top_k`.
-    pub results: Vec<CodeChunk>,
-    /// How many candidates were retrieved and then discarded, per site.
-    pub dropped: SearchDrops,
-    /// Whether an exact-match floor applied, and to which literal (#7675).
-    pub exact_match: ExactMatchReport,
-    /// #14194: Tantivy gave this query no answer, or one with older words.
-    pub word_lane_degraded: bool,
-    /// #8348: the query embed failed and the vector lane was skipped; the
-    /// embedder's error text. `None` when the lane ran or was never asked for.
-    pub vector_lane_error: Option<String>,
-    /// #10195: milliseconds per stage, for the search log line and `meta`.
-    pub timings: SearchTimings,
 }
 
 /// Score assigned to grep-fallback hits (issue #75). Intentionally tiny so
