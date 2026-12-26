@@ -59,7 +59,11 @@ async fn the_word_index_follows_reindex_park_reload_and_delete() {
     let status = ready(&state, name).await;
     assert_eq!(status["lexical_rebuild_reason"], serde_json::Value::Null);
 
-    let (code, body) = delete_answer(&state, name, DeleteIndexParams::default()).await;
+    let params = DeleteIndexParams {
+        delete_data: true,
+        ..Default::default()
+    };
+    let (code, body) = delete_answer(&state, name, params).await;
     assert!(code.is_success(), "{code}: {body}");
     assert!(!files.exists(), "a removed index loses its word files");
 }
