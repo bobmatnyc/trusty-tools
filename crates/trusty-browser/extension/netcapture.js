@@ -280,6 +280,10 @@ globalThis.TrustyNetCapture = (() => {
     if (req.include_bodies && req.url_filter === null) throw refuse("InvalidRequest");
     at("claim");
     const turn = await deps.claim(req.tab);
+    if (deps.stopped?.()) { // #12983: cancelled while it waited for its turn.
+      await turn.release(turn.own);
+      throw refuse("BrowserDisconnected", {tab:req.tab, reason:"capture_cancelled", site:"netcapture.cancel"});
+    }
     const run = {grant:req.grant, tab:req.tab, stopped:false, lost:false};
     const masks = watch(); // #14102: this capture's header values, kept until it ends.
     const tabId = req.tab, sessions = new Map(), byKey = new Map(), early = new Map(), entries = [], pending = [];
@@ -391,7 +395,7 @@ globalThis.TrustyNetCapture = (() => {
       if (req.reload || req.until === "navigation") { at("page_enable"); await cdp("Page.enable", {}); state.page = true; }
       at("auto_attach");
       await cdp("Target.setAutoAttach", {autoAttach:true, waitForDebuggerOnStart:false, flatten:true});
-      if (req.reload) { at("reload"); state.loaded = false; await cdp("Page.reload", {ignoreCache:false}); }
+      if (req.reload && !run.stopped) { at("reload"); state.loaded = false; await cdp("Page.reload", {ignoreCache:false}); }
       at("record");
       for (;;) {
         const now = Date.now();
@@ -489,5 +493,6 @@ globalThis.TrustyNetCapture = (() => {
     // #13580: a capture, and any buffer it left, ends with its grant and with the native link (worker.js).
     async cancelGrant(grant) { drop(r => r.grant === grant); },
     async cancelAll() { drop(() => true); },
+    async cancelTab(tab) { drop(r => r.tab === tab); }, // #12983: the user's Cancel.
   };
 })();

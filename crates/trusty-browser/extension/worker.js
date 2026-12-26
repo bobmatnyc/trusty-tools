@@ -1,7 +1,7 @@
 importScripts("indicator.js", "pages.js", "codes.js", "panel_link.js");
 // #14102: header rules outlive the worker that set them, so each start removes them first; connect waits for it.
 void TrustyHeaders.ready().catch(() => {});
-chrome.tabs?.onRemoved?.addListener(tab => { void TrustyHeaders.closed(tab); });
+chrome.tabs?.onRemoved?.addListener(tab => { TrustyCancel.closed(tab); void TrustyHeaders.closed(tab); });
 const origin = "chrome-extension://" + chrome.runtime.id;
 let connection = null;
 let connecting = false;
@@ -150,7 +150,7 @@ async function connect() {
       // #12982: Chrome fires no onDisconnect for a port the worker closes; only a refusal keeps its stamp.
       if (phase !== "refused") keepAssets(null);
       void TrustyControlIndicator.clearAll();
-      void TrustyEmulation.resetAll(); void globalThis.TrustyTiming?.cancelAll(); void globalThis.TrustyNetCapture?.cancelAll(); void TrustyHeaders.lost(); // #11371, #13486, #13580, #14102: nor any emulation, observation, capture or header.
+      void TrustyEmulation.resetAll(); void globalThis.TrustyTiming?.cancelAll(); void globalThis.TrustyNetCapture?.cancelAll(); void TrustyHeaders.lost(); TrustyCancel.reset(); // #11371, #13486, #13580, #14102, #12983: nor any emulation, observation, capture, header or cancelled tab.
       lost();
       clearTimeout(timeout);
       port.disconnect();
@@ -162,7 +162,7 @@ async function connect() {
         connection = null;
         keepAssets(null); // #12982: a closed link expects nothing.
         void TrustyControlIndicator.clearAll();
-        void TrustyEmulation.resetAll(); void globalThis.TrustyTiming?.cancelAll(); void globalThis.TrustyNetCapture?.cancelAll(); void TrustyHeaders.lost(); // #11371, #13486, #13580, #14102: nor any emulation, observation, capture or header.
+        void TrustyEmulation.resetAll(); void globalThis.TrustyTiming?.cancelAll(); void globalThis.TrustyNetCapture?.cancelAll(); void TrustyHeaders.lost(); TrustyCancel.reset(); // #11371, #13486, #13580, #14102, #12983: nor any emulation, observation, capture, header or cancelled tab.
         lost();
         clearTimeout(timeout);
         // #11529: before the acknowledgement the failure is the pairing's, not an idle port.
@@ -242,7 +242,7 @@ function reconnect() {
   settleReady(false);
   keepAssets(null); // #12982: the dropped link's stamp goes with it.
   void TrustyControlIndicator.clearAll();
-  void TrustyEmulation.resetAll(); void globalThis.TrustyTiming?.cancelAll(); void globalThis.TrustyNetCapture?.cancelAll(); void TrustyHeaders.lost(); // #11371, #13486, #13580, #14102: nor any emulation, observation, capture or header.
+  void TrustyEmulation.resetAll(); void globalThis.TrustyTiming?.cancelAll(); void globalThis.TrustyNetCapture?.cancelAll(); void TrustyHeaders.lost(); TrustyCancel.reset(); // #11371, #13486, #13580, #14102, #12983: nor any emulation, observation, capture, header or cancelled tab.
   const port = connection;
   connection = null;
   port?.disconnect();
@@ -297,6 +297,12 @@ const pageOps = () => pageCommands ||= TrustyPages.commands({identity, ended:(gr
 const codes = TrustyCodes({bootstrap, identity, online, reconnect:() => reconnect()});
 const codeTypes = ["status","connect","pair","unpair","grants","revoke_grant","revoke_grants"];
 chrome.runtime.onMessage.addListener((msg,sender,reply) => {
+  // #12983: the Cancel button of our own banner, in the top frame of the tab it stops; the tab is the sender's, never
+  //   one a message names. Test: tests/js/cancel.test.mjs `only the banner of the tab itself cancels it`.
+  if (sender.id === chrome.runtime.id && msg?.type === "trusty-cancel") {
+    if (sender.frameId === 0 && Number.isInteger(sender.tab?.id)) TrustyCancel.cancel(sender.tab.id, msg);
+    return;
+  }
   if (panel.claims(msg, sender)) return panel.message(msg, reply); // #13300
   if (sender.id !== chrome.runtime.id || sender.url !== origin + "/setup.html" || !codeTypes.includes(msg?.type)) return;
   // Owner ruling Dqw 2026-11-16: the broker's reason code reaches the popup.

@@ -23,6 +23,8 @@ const masksSource = await readFile(new URL("../../extension/header_masks.js",imp
 const headersSource = await readFile(new URL("../../extension/headers.js",import.meta.url),"utf8");
 // #14053: the range replacement pages.js loads.
 const textSource = await readFile(new URL("../../extension/pages_text.js",import.meta.url),"utf8");
+// #12983: the user's Cancel pages.js loads.
+const cancelSource = await readFile(new URL("../../extension/cancel.js",import.meta.url),"utf8");
 // #13300: the Architect side panel's link to the broker.
 const panelSource = await readFile(new URL("../../extension/panel_link.js",import.meta.url),"utf8");
 // #12437: getManifest answers the real manifest, so the worker keeps exactly the host patterns it declares.
@@ -32,8 +34,8 @@ const manifest = JSON.parse(await readFile(new URL("../../extension/manifest.jso
 const scripts = {"pages.js":pagesSource, "pages_read.js":readSource, "emulation.js":emulationSource,
   "pages_frames.js":framesSource, "codes.js":codesSource, "indicator.js":indicatorSource,
   "panel_link.js":panelSource, "timing.js":timingSource, "netcapture.js":netcapSource,
-  "header_masks.js":masksSource, "headers.js":headersSource, "pages_text.js":textSource};
-const loader = ctx => (...files) => { for (const file of files) vm.runInContext(scripts[file], ctx); };
+  "cancel.js":cancelSource, "header_masks.js":masksSource, "headers.js":headersSource, "pages_text.js":textSource};
+const loader = (ctx, patch) => (...files) => { for (const file of files) vm.runInContext(patch(file, scripts[file]), ctx); };
 const id = "jabfhcolknbbdajilgpficniedhcfahc";
 // #11356: every page_read frame carries its read controls.
 const READ = {scope_ref:null, max_chars:50000, viewport_only:false, include_text:false};
@@ -59,10 +61,12 @@ const ENROLLED = {enrollment:{profile, key:secret, email, workflow:"w", url:rout
 const PAIRED = {pairing:{profile:"5f0c6b1e-2d4a-4c8e-9b7a-1e2f3a4b5c6d", email, key:"b".repeat(64)}};
 
 // A browser with explicit tabs, a fake broker behind both native hosts, and the real worker table.
+// `patch(file, text)` edits a source, to show what a test does without a guard, or a switch's other setting (#12983).
 // #12437: `origins` are per-site host permissions an earlier build acquired, `refuse` the ones whose removal
 //   Chrome rejects, `scripts` the registered content script ids; `logs` collects console.error calls.
 async function codeFixture({session:seed = {}, held = false, tabs:layout, live = [], local:localSeed = ENROLLED,
-  ack, stamp:manifestStamp = null, incarnation:life = "epoch-1", origins:granted = [], refuse = [], scripts:registered = []} = {}) {
+  ack, stamp:manifestStamp = null, incarnation:life = "epoch-1", origins:granted = [], refuse = [], scripts:registered = [],
+  patch = (_, text) => text} = {}) {
   const logs = [], sent = [], ran = [], queries = [], updates = [], brokerCalls = [], alarms = [], badge = [], cdp = [], switches = [], focused = [];
   // #12983: tab groups by id ({id, windowId, title, color}); a tab's `group` is its groupId (-1 when none).
   const groups = new Map(); let groupSerial = 100;
@@ -247,7 +251,7 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
       sendCommand:async ({tabId}, method, params) => {
         cdp.push({tab:tabId, method, params});
         const t = tabs.get(tabId);
-        if (t.hang === method) return new Promise(done => { t.release = () => done({}); });
+        if (t.hang === method) return new Promise(done => { const before = t.release; t.release = () => { before?.(); done({}); }; });
         if (t.dialogFails && method === "Page.handleJavaScriptDialog") throw new Error("No dialog is showing");
         if (t.dialog && method === "Input.dispatchMouseEvent" && params.type === "mousePressed")
           await chrome.debugger.onEvent.fire({tabId}, "Page.javascriptDialogOpening", t.dialog);
@@ -257,7 +261,7 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
   };
   const ctx = vm.createContext({chrome, crypto:webcrypto, TextEncoder, URL, console:{error:(...a) => logs.push(a.join(" "))},
     setTimeout:(fn, ms) => { timers.set(++serial, {fn, ms}); return serial; }, clearTimeout:t => timers.delete(t)});
-  ctx.importScripts = loader(ctx);
+  ctx.importScripts = loader(ctx, patch);
   vm.runInContext(source, ctx);
   await settle();
   // The broker's pairing acknowledgement; `liveIds` defaults to everything the fake broker lists.
@@ -289,7 +293,7 @@ async function codeFixture({session:seed = {}, held = false, tabs:layout, live =
     return plain(reply);
   });
   const table = () => plain(sessionStore.grants || {});
-  return {chrome, native, logs, registered, sent, ran, cdp, queries, updates, switches, focused, brokerCalls, alarms, badge, timers, tabs, perms, failures, groups, injected, marks,
+  return {ctx, chrome, native, logs, registered, sent, ran, cdp, queries, updates, switches, focused, brokerCalls, alarms, badge, timers, tabs, perms, failures, groups, injected, marks,
     sessionStore, localStore, command, popup, table, handshake, live:ok, fakeBroker, reloads:() => reloads,
     setBroker(fn){ broker = fn; },
     end:(grant, last, reason = "closed") => command("grant_end", {grant, reason, last}),

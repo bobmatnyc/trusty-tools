@@ -324,6 +324,14 @@ globalThis.TrustyHeaders = (() => {
       kill(job => job.tab === tab, "DebuggerBusy");
       await cleanup(tab);
     },
+    // #12983: the user cancelled the tab. `live` goes first, so `free` holds the tab from now on until Chrome
+    //   confirms the removal, also when the queue or the removal stalls.
+    // Test: tests/extension/test_cancel_headers.mjs.
+    async cancelled(tab) {
+      if (marks.has(tab)) marks.get(tab).live = false;
+      kill(job => job.tab === tab, "UserCancelled");
+      await cleanup(tab);
+    },
     // Resolves once the grant's rules are gone, or after ANSWER_MS while the removal goes on.
     async ended(grant) {
       const tabs = new Set([...jobs].filter(job => job.grant === grant).map(job => job.tab));

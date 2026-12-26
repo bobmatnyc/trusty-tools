@@ -16,7 +16,8 @@ globalThis.TrustyEmulation = (() => {
   //   debugger is already attached"); DevTools, another extension or a raw CDP client do not block it. Any
   //   other refusal names the page itself, such as a frame of another extension.
   // #12438: ATTACH_WAIT bounds Chrome's answer to an attach, so TURN_WAIT plus it stays under act's 5 s bound.
-  const turns = new Map(), TURN_WAIT = 2000, ATTACH_WAIT = 2000, BYPASS_WAIT = 1500, ALREADY = /already attached/i;
+  const turns = new Map(), TURN_WAIT = 2000, ATTACH_WAIT = 2000, BYPASS_WAIT = 1500, RESET_WAIT = 1500,
+    ALREADY = /already attached/i;
   const ours = "another Trusty Browser command on this tab is still running; retry after it returns";
   const DEFAULTS = {javascript:true, color_scheme:null, width:0, height:0};
   const side = v => Number.isInteger(v) && v >= 0 && v <= 10000;
@@ -49,7 +50,11 @@ globalThis.TrustyEmulation = (() => {
     if (!entry?.emulating) return;
     entry.emulating = false;
     // Detaching alone drops the overrides; the explicit defaults cover a Chrome that keeps them.
-    await send(tabId, DEFAULTS).catch(() => {});
+    // #12983: bounded, so a page that never answers cannot keep the attachment, and with it the overrides.
+    let timer;
+    await Promise.race([send(tabId, DEFAULTS).catch(() => {}),
+      new Promise(done => { timer = setTimeout(done, RESET_WAIT); })]);
+    clearTimeout(timer);
     // #14102: headers may use the attachment, or have begun to while the defaults were sent.
     if (held.get(tabId) !== entry || entry.headers || entry.emulating) return;
     held.delete(tabId);
@@ -219,6 +224,8 @@ globalThis.TrustyEmulation = (() => {
   }
   return {
     spec, apply, reset,
+    // #12983: `req` asks for the defaults, so it only removes state.
+    resets:req => plain(req),
     held:tabId => held.has(tabId),
     bypass, holdForHeaders, releaseHeaders,
     headers:tabId => held.get(tabId)?.headers === true,

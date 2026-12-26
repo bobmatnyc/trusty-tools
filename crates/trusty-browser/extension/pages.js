@@ -16,6 +16,8 @@ if (!globalThis.TrustyHeaders && typeof importScripts === "function") importScri
 if (!globalThis.TrustyNetCapture && typeof importScripts === "function") importScripts("netcapture.js");
 // #14053: the rich-text range replacement (page_replace_text), under its own guard.
 if (!globalThis.TrustyPageText && typeof importScripts === "function") importScripts("pages_text.js");
+// #12983: the user's Cancel on a tab, under its own guard.
+if (!globalThis.TrustyCancel && typeof importScripts === "function") importScripts("cancel.js");
 globalThis.TrustyPages = (() => {
   // Returns [origin, title, url, visibilityState] and changes nothing; the InjectionResult supplies the documentId.
   // #12440: visibilityState tells page_read the tab draws no frames (a background tab or a hidden window).
@@ -827,10 +829,14 @@ TrustyPages.commands = deps => {
   const marks = globalThis.TrustyControlIndicator ?? {};
   // #12983: tab ops that only look at the tab, or end it, do not mark it as worked in. #13486: page_timing draws
   //   nothing into the page it measures.
-  const UNMARKED = ["page_tab","page_downloads","page_close_tab","page_timing","page_capture_network",
-    "page_capture_fetch"]; // #13580: a capture draws nothing into the page either.
+  //   A capture shows the banner, whose drawing sends no request, so the user can cancel it.
+  const UNMARKED = ["page_tab","page_downloads","page_close_tab","page_timing","page_capture_fetch"];
   // #13580: the capture ops exist where netcapture.js is loaded (the worker always loads it).
   const netcap = globalThis.TrustyNetCapture;
+  const cancels = globalThis.TrustyCancel;
+  // #12983: the Cancel watch (cancel.js `start`) of each command under way.
+  const stops = new WeakMap();
+  const stopOf = req => stops.get(req);
   const headers = globalThis.TrustyHeaders; // #14102: absent in some unit tests.
   // #14053: one line of text; a control character in the replacement would press a key or split the block.
   const line = v => typeof v === "string" && v.length <= 8192 && !/\p{Cc}/u.test(v);
@@ -1077,12 +1083,30 @@ TrustyPages.commands = deps => {
     return {access, document, origin, settled};
   }
 
+  // Why: a cancelled navigation must not go on loading (#12983).
+  // What: at the user's Cancel, ends `wait` and stops the load: window.stop() in the current document, then, while
+  //   the tab still loads (a navigation that has not committed belongs to no document yet), CDP Page.stopLoading.
+  //   Best effort; the command's answer has left before.
+  // Test: tests/js/cancel.test.mjs `a cancelled navigation stops loading`.
+  function pageStop() { window.stop(); }
+  const halts = (req, wait) => stopOf(req).hook(async () => {
+    wait.cancel();
+    const brief = work => Promise.race([work.catch(() => {}), new Promise(done => setTimeout(done, 500))]);
+    await brief(chrome.scripting.executeScript({target:{tabId:req.tab, frameIds:[0]}, func:pageStop}));
+    if ((await chrome.tabs.get(req.tab)).status !== "loading") return;
+    const turn = await TrustyEmulation.claim(req.tab);
+    try { await brief(chrome.debugger.sendCommand({tabId:req.tab}, "Page.stopLoading", {})); } finally {
+      await turn.release(turn.own);
+    }
+  });
+
   // Why: history and reload act on the explicit tab through chrome.tabs, so they need no page access and
   //   no extension reload path (#11292). What: goBack/goForward reject when the tab has no such history
   //   entry, which answers NoHistory with nothing changed; reload keeps the cache.
   // Test: tests/test_worker.mjs `back, forward and reload report where the tab landed`.
-  async function step(tabId, method) {
-    const wait = settle(tabId);
+  async function step(req, method) {
+    const tabId = req.tab, wait = settle(tabId);
+    halts(req, wait);
     try {
       await (method === "reload" ? chrome.tabs.reload(tabId, {bypassCache:false}) : chrome.tabs[method](tabId));
     } catch {
@@ -1118,6 +1142,7 @@ TrustyPages.commands = deps => {
   async function injected(req, func, args, frame) {
     const target = frame ? frame.document : req.document;
     let hit;
+    stopOf(req).check(); // #12983: a script that was sent cannot be stopped, so none is sent after a Cancel.
     try {
       [hit] = await chrome.scripting.executeScript({target:{tabId:req.tab, documentIds:[target]}, func,
         args:args(frame ? frame.childRef : req.ref)});
@@ -1250,10 +1275,12 @@ TrustyPages.commands = deps => {
     const changed = now => refuse("DocumentChanged", {tab:req.tab, access:now.access, document:now.document});
     // #11294: once act returns, its leftover work must not reach a later attachment to this tab.
     let aborted = false;
+    const stop = stopOf(req); // #12983: nor may anything be sent once the user pressed Cancel.
     // #12438: the step reached, named on a refusal or a lost outcome. From `dispatch` on, input was sent.
     let stage = "attach";
     const debuggee = {tabId:req.tab}, raw = async (method, params = {}) => {
       if (aborted) throw unknown("after_return", "act.raw");
+      stop.check();
       if (method.startsWith("Input.")) stage = "dispatch";
       return chrome.debugger.sendCommand(debuggee, method, params);
     };
@@ -1272,6 +1299,7 @@ TrustyPages.commands = deps => {
     };
     // #11371: an emulated tab keeps its attachment; act() shares it and leaves it attached.
     // #12244: a refused attach names its holder and a next step; our own leftover is freed and retried.
+    stop.check();
     const {own, release} = await claimed(req).catch(error => { throw staged(error, stage); });
     stage = "page_enable";
     // #12660: set once focus emulation is on; a shared (emulation) attachment has it turned off again.
@@ -1288,7 +1316,7 @@ TrustyPages.commands = deps => {
       timer = setTimeout(() => reject(unknown("timed_out", "act.bound")), 5000);
     });
     try {
-      await Promise.race([bound, steps()]);
+      await Promise.race([bound, stop.over, steps()]);
     } catch (error) {
       // An error Chrome threw carries no fields: name it as failure() and frameActs.tag would, plus the stage.
       const named = frame ? unknown("frame_exception", "frames.tag") : unknown("exception", "failure");
@@ -1332,7 +1360,7 @@ TrustyPages.commands = deps => {
       }
       // #12255: no witness is installed once act() has returned.
       if (frame) stage = "frame_watch";
-      const witness = frame ? await frameActs.watch(req, frame, () => aborted) : null;
+      const witness = frame ? await frameActs.watch(req, frame, () => aborted || stop.stopped) : null;
       let seen = null;
       // #12983: the agent's pointer at the point, drawn before the input; it takes no pointer events.
       await marks.point?.(req.tab, req.document, at);
@@ -1414,6 +1442,7 @@ TrustyPages.commands = deps => {
     try { point = await (aim || (() => targetOf(req, frame)))(); } catch (error) { throw unclicked(refused, error); }
     // #12983: a child frame's point is in its own viewport, so only a top-document click shows the pointer.
     if (!frame) await marks.point?.(req.tab, req.document, point);
+    stopOf(req).check(); // #12983
     let hit, timer;
     const bound = new Promise(done => { timer = setTimeout(() => done(null), SCRIPT_WAIT); });
     try {
@@ -1481,14 +1510,16 @@ TrustyPages.commands = deps => {
     let aborted = false;
     const shotOf = params => {
       if (aborted) throw unknown("capture_after_return", "capture.raw");
+      stopOf(req).check(); // #12983
       return chrome.debugger.sendCommand(debuggee, "Page.captureScreenshot", params);
     };
     // #11371: as in act, an emulated tab's attachment is shared and left attached.
+    stopOf(req).check(); // #12983
     const {own, release} = await claimed(req);
     let timer;
     const bound = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("capture")), 6000); });
     try {
-      return await Promise.race([bound, shoot()]);
+      return await Promise.race([bound, stopOf(req).over, shoot()]);
     } finally {
       aborted = true;
       clearTimeout(timer);
@@ -1546,7 +1577,8 @@ TrustyPages.commands = deps => {
   //   `a read whose frame capture hangs refuses NotPainted after the bound and detaches`; real Chromium in
   //   tests/extension/test_streamed_read.mjs.
   const PAINT_WAIT = 2000;
-  async function painted(tabId) {
+  async function painted(req) {
+    const tabId = req.tab;
     let turn = null, ended = false, late = false, timer;
     const end = async () => {
       if (!turn || ended) return;
@@ -1555,7 +1587,7 @@ TrustyPages.commands = deps => {
     };
     const work = (async () => {
       try { turn = await TrustyEmulation.claim(tabId); } catch { return "debugger_busy"; }
-      if (late) { await end(); return "timed_out"; }
+      if (late || stopOf(req).stopped) { await end(); return "timed_out"; } // #12983
       await chrome.debugger.sendCommand({tabId}, "Page.captureScreenshot",
         {format:"jpeg", quality:1, captureBeyondViewport:false});
       return null;
@@ -1563,7 +1595,7 @@ TrustyPages.commands = deps => {
     const bound = new Promise(done => {
       timer = setTimeout(() => { late = true; done("timed_out"); }, PAINT_WAIT);
     });
-    try { return await Promise.race([work, bound]); } finally {
+    try { return await Promise.race([work, bound, stopOf(req).over]); } finally {
       clearTimeout(timer);
       await end();
     }
@@ -1588,7 +1620,9 @@ TrustyPages.commands = deps => {
       // #12440: a hidden tab draws one frame first, so a streamed swap waiting on a frame has run. A read that
       //   could not force one refuses NotPainted with the `reason`: its DOM may still hold a loading fallback,
       //   so it is never answered ok.
-      const unpainted = await hidden(req.tab) ? await painted(req.tab) : null;
+      const unhidden = !await hidden(req.tab);
+      stopOf(req).check(); // #12983: no debugger for a cancelled read.
+      const unpainted = unhidden ? null : await painted(req);
       if (unpainted) throw refuse("NotPainted", {tab:req.tab, reason:unpainted});
       const options = {scope_ref:req.scope_ref, max_chars:req.max_chars, viewport_only:req.viewport_only,
         include_text:req.include_text};
@@ -1712,6 +1746,7 @@ TrustyPages.commands = deps => {
     async page_navigate(req) {
       if (!urlAllowed(req.url)) throw refuse("InvalidUrl");
       const wait = settle(req.tab);
+      halts(req, wait); // #12983
       try { await chrome.tabs.update(req.tab, {url:req.url}); } catch {
         wait.cancel();
         throw refuse("TabNotFound", {tab:req.tab});
@@ -1719,12 +1754,23 @@ TrustyPages.commands = deps => {
       await deps.remember(req.tab, new URL(req.url).origin);
       return arrived(req.tab, wait);
     },
-    page_back:req => step(req.tab, "goBack"), page_forward:req => step(req.tab, "goForward"),
-    page_reload:req => step(req.tab, "reload"),
-    page_emulate:req => TrustyEmulation.apply(req),
-    page_timing:req => TrustyTiming.observe(req, {probe, hidden, claim:TrustyEmulation.claim}), // #13486
-    page_capture_network:req => netcap.capture(req, {probe, claim:TrustyEmulation.claim,
-      headers:TrustyEmulation.headers, bypass:TrustyEmulation.bypass}), // #13580, #14102
+    page_back:req => step(req, "goBack"), page_forward:req => step(req, "goForward"),
+    page_reload:req => step(req, "reload"),
+    page_emulate(req) {
+      const done = TrustyEmulation.apply(req).then(state => cancels.noted(req.tab, state));
+      // #12983: an emulation that lands after the Cancel's own reset goes too.
+      stopOf(req).hook(() => done.catch(() => {}).then(() => TrustyEmulation.reset(req.tab)));
+      return done;
+    },
+    page_timing(req) { // #13486
+      stopOf(req).hook(() => TrustyTiming.cancel(req.tab)); // #12983
+      return TrustyTiming.observe(req, {probe, hidden, claim:TrustyEmulation.claim, stopped:() => stopOf(req).stopped});
+    },
+    page_capture_network(req) {
+      // #12983: cancel.js ends a running capture; `stopped` covers one that has not begun to record.
+      return netcap.capture(req, {probe, claim:TrustyEmulation.claim, stopped:() => stopOf(req).stopped,
+        headers:TrustyEmulation.headers, bypass:TrustyEmulation.bypass}); // #13580, #14102
+    },
     page_capture_fetch:req => netcap.fetch(req), // #13580
     // #11293: focus changes browser-wide state, so a tab grant may not switch even to its own tab.
     async page_switch(req, row) {
@@ -1738,6 +1784,10 @@ TrustyPages.commands = deps => {
   };
 
   // #14102: `live` answers whether the port `req` came on still stands.
+  // #12983: a command on a tab ends at the user's Cancel at once: `served` goes on alone, and its hooks and checks
+  //   stop what it can still stop. page_headers is not raced, since the broker reads an unfinished answer to it as a
+  //   lost one: its set ends by headers.js `cancelled`. page_open_tab has no banner before its tab has loaded.
+  // Test: tests/js/cancel.test.mjs.
   async function command(req, live = () => true) {
     const spec = SPECS[req.op];
     if (!spec) throw refuse("InvalidOperation");
@@ -1746,11 +1796,26 @@ TrustyPages.commands = deps => {
     if (Object.keys(req).length !== keys.length || !keys.every(k => Object.hasOwn(req, k)) ||
         typeof req.email !== "string" || typeof req.grant !== "string" || !req.grant ||
         !Object.entries(spec).every(([k, ok]) => ok(req[k]))) throw refuse("InvalidRequest");
-    // #14102: takes its tab's queue before any wait, needs no row for a clear, and draws nothing into the page.
-    if (req.op === "page_headers") {
-      const result = await headers.command(req, {identity:deps.identity, grant:deps.grant, live});
-      return {id:req.id, ok:true, email:req.email, result, tab:req.tab};
-    }
+    if (!("tab" in spec)) return served(req, spec);
+    const stop = cancels.start(req.tab);
+    stops.set(req, stop);
+    try {
+      return await (req.op === "page_headers" ? headered(req, live, stop) : Promise.race([served(req, spec), stop.over]));
+    } finally { stop.end(); }
+  }
+  // #14102: takes its tab's queue before any wait, needs no row for a clear, and draws nothing into the page.
+  async function headered(req, live, stop) {
+    cancels.admit(req);
+    // #12983: a set the user cancelled is refused and leaves no rule; a clear goes on.
+    const over = () => stop.stopped && req.origin !== null;
+    let result;
+    try {
+      result = await headers.command(req, {identity:deps.identity, grant:deps.grant, live:() => live() && !over()});
+    } catch (error) { throw over() ? cancels.refusal(req.tab) : error; }
+    if (over()) throw cancels.refusal(req.tab);
+    return {id:req.id, ok:true, email:req.email, result:cancels.noted(req.tab, result), tab:req.tab};
+  }
+  async function served(req, spec) {
     if (await deps.identity() !== req.email) throw refuse("ProfileMismatch");
     if (req.op === "grant_end") {
       const gone = headers?.ended(req.grant); // #14102: first, so no set of the grant installs from here on.
@@ -1768,10 +1833,15 @@ TrustyPages.commands = deps => {
     if ("tab" in spec) {
       if (row.scope === "tab" && req.tab !== row.tab) throw refuse("OutOfScope", {tab:req.tab});
       try { await chrome.tabs.get(req.tab); } catch { throw refuse("TabNotFound", {tab:req.tab}); }
+      cancels.admit(req); // #12983: a tab the user cancelled.
+      if (req.op === "page_tab") await cancels.settled(req.tab);
       await headers?.free(req.tab); // #14102 N1: no op on a tab an earlier set may still reach.
       await TrustyEmulation.guard(req); // #11371: another grant never sees this tab emulated.
       // #12983: the tab the agent acts on shows the banner but keeps its own group (AC3); this never fails the op.
-      if (!UNMARKED.includes(req.op)) await marks.working?.(req.tab, req.grant);
+      const extra = req.op === "page_capture_network" ? req.window_ms : 0;
+      if (!UNMARKED.includes(req.op)) await marks.working?.(req.tab, req.grant, {extra});
+      stopOf(req).check(); // #12983: the user can press Cancel as soon as the banner shows.
+      if (req.op === "page_tab") cancels.selected(req.tab, stopOf(req));
     }
     const result = await run[req.op](req, row);
     return {id:req.id, ok:true, email:req.email, result, ...("tab" in spec ? {tab:req.tab} : {})};
