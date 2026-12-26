@@ -14,6 +14,8 @@ targets:
       - Sources/TrustyDesktop/ReplyDocument.swift
       - Sources/TrustyDesktop/ReplyTextView.swift
       - Sources/TrustyDesktop/Foundry.swift
+      - Sources/TrustyDesktop/OKGExplorer.swift
+      - Sources/TrustyDesktop/SettingsGear.swift
       - Sources/TrustyDesktop/TurnActivity.swift
       - Sources/TrustyDesktop/StepTable.swift
       - Sources/TrustyDesktop/ChatAPI.swift

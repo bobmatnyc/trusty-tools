@@ -1,4 +1,3 @@
-#if os(macOS)
 import SwiftUI
 
 /// The signed-in user beside the gear. Without a known name it is a neutral person symbol.
@@ -29,6 +28,7 @@ extension ChatStore {
     }
 }
 
+#if os(macOS)
 /// #14212: the avatar only shows who is signed in; the gear is the one button that opens settings.
 struct SettingsGear: View {
     let avatar: UserAvatar

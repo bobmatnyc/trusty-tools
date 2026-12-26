@@ -1,13 +1,19 @@
 import SwiftUI
 
-/// #14212: which assistants or device a setting applies to. Shown on the Mac only.
+/// #14212: which assistants or device a setting applies to.
 enum SettingScope: Equatable {
     case allAssistants, thisMac, project, assistant(String)
+
+    #if os(macOS)
+    private static let device = "This Mac"
+    #else
+    private static let device = "This device"
+    #endif
 
     var label: String {
         switch self {
         case .allAssistants: "All assistants"
-        case .thisMac: "This Mac"
+        case .thisMac: Self.device
         case .project: "One project and its assigned assistants"
         case .assistant(let name): "Only " + name
         }
