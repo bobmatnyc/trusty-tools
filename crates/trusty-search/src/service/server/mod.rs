@@ -119,6 +119,8 @@ mod typeahead;
 mod typeahead_tests;
 // #6699: the vector-lane health both `/indexes/:id/status` and `/indexes` report.
 mod vector_health;
+// #14194: the `lexical_*` keys of status and health.
+mod lexical_health;
 // #9027: warm every registered index ahead of an all-index search.
 mod warm_all;
 
