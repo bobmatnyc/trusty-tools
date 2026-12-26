@@ -9,11 +9,14 @@
 //! carries its own fence. Every other tool, including any tool added later,
 //! is fenced ([`is_fenced`]). [`fenced`] wraps a registry so each fenced
 //! tool's result, success or error, reaches the model inside
-//! [`TOOL_RESULT_FENCE`] via [`UntrustedFence::wrap_exact`]: the bytes are
+//! [`TOOL_RESULT_FENCE`] via `UntrustedFence::wrap_exact`: the bytes are
 //! kept, and a line naming the tag has `<` escaped, so content cannot close
 //! the fence early. The engine applies it outside the call log, so the
 //! recorded call text stays raw for the answer checks; [`fenced_body`] gives
 //! the engine's own reads the text back.
+//! #14446: a result over [`MAX_TOOL_RESULT_BYTES`] is cut here, the one place
+//! every tool result of an ask passes. A cut result is always fenced and ends
+//! with a line naming the fence's tag, which no result text can write bare.
 //! Test: `super::tests::tool_fence_tests` — the whole module.
 
 use std::sync::Arc;
@@ -25,10 +28,18 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 use super::about_me::ABOUT_ME_TOOL_NAME;
 use super::mail::SEND_EMAIL_TOOL_NAME;
 use super::propose_handoff::PROPOSE_HANDOFF_TOOL_NAME;
-use super::read_saved::READ_SAVED_MARKDOWN_TOOL_NAME;
+use super::read_saved::{MAX_READ_BYTES, READ_SAVED_MARKDOWN_TOOL_NAME, cut};
 use super::save_markdown::SAVE_MARKDOWN_TOOL_NAME;
 use super::service_directory::SERVICE_DIRECTORY_TOOL_NAME;
-use crate::untrusted::{TOOL_RESULT_FENCE, UntrustedFence};
+use crate::untrusted::TOOL_RESULT_FENCE;
+
+/// The most bytes of one tool result the model is sent (#14446): about 18,000 tokens of English prose, so four fit the smallest window an ask assumes (128,000) beside a 30,000-token prompt.
+/// Base64, dense JSON and CJK text take more tokens. The limit is per result: nothing limits the sum of parallel calls.
+/// Test: `super::tests::tool_fence_tests::a_result_at_the_limit_is_unchanged_and_one_byte_more_is_cut`.
+pub const MAX_TOOL_RESULT_BYTES: usize = 72 * 1024;
+
+// #14446: a whole saved file with its frame must fit, or a revision loses text.
+const _: () = assert!(MAX_TOOL_RESULT_BYTES >= MAX_READ_BYTES + 4 * 1024);
 
 /// The tools whose result is NOT fenced, each with why. Deny by default: a
 /// tool missing here is fenced.
@@ -58,6 +69,13 @@ pub fn is_fenced(name: &str) -> bool {
     !UNFENCED_TOOLS.iter().any(|(tool, _)| *tool == name)
 }
 
+/// Everything [`UntrustedFence::wrap_exact`](crate::untrusted::UntrustedFence::wrap_exact)
+/// writes before the text of a [`TOOL_RESULT_FENCE`].
+fn fence_head() -> String {
+    let fence = &TOOL_RESULT_FENCE;
+    format!("{}\n\n{}\n", fence.preamble(), fence.open())
+}
+
 /// The text inside a [`TOOL_RESULT_FENCE`] that [`fence_result`] made, or
 /// `text` unchanged when it is not one.
 ///
@@ -65,39 +83,70 @@ pub fn is_fenced(name: &str) -> bool {
 /// result's lines; the model still sees the fenced text.
 /// Test: `super::tests::tool_fence_tests::the_body_of_a_fenced_result_is_the_original_text`.
 pub fn fenced_body(text: &str) -> &str {
-    let fence = &TOOL_RESULT_FENCE;
-    let head = format!("{}\n\n{}\n", fence.preamble(), fence.open());
-    let tail = format!("\n{}", fence.close());
-    text.strip_prefix(head.as_str())
+    let tail = format!("\n{}", TOOL_RESULT_FENCE.close());
+    text.strip_prefix(fence_head().as_str())
         .and_then(|rest| rest.strip_suffix(tail.as_str()))
         .unwrap_or(text)
 }
 
-/// `result` with its text inside `fence`; telemetry and `recoverable` kept.
+/// `text`, the result of tool `name`, as the model is sent it.
+///
+/// Why: #14446 — one 5 MB result ended the turn; the owner and the model must
+/// both learn that text is missing.
+/// What: fenced when [`is_fenced`]. A text over [`MAX_TOOL_RESULT_BYTES`],
+/// counted after the fence's escaping, keeps its first bytes, is fenced
+/// whatever the tool, ends with the cut line inside the fence, and logs one
+/// warning with the tool's name and both sizes, no argument and no text. Both
+/// sizes count the escaped text, so kept is never more than original.
+/// Test: `super::tests::tool_fence_tests::an_oversized_result_is_cut_and_says_so`,
+/// `super::tests::tool_fence_tests::result_text_cannot_imitate_the_cut_line`,
+/// `super::tests::tool_fence_tests::a_cut_is_logged_once_without_text`.
+fn shown(name: &str, text: &str) -> String {
+    if !is_fenced(name) && text.len() <= MAX_TOOL_RESULT_BYTES {
+        return text.to_string();
+    }
+    let fenced = TOOL_RESULT_FENCE.wrap_exact(text);
+    let body = fenced_body(&fenced);
+    if body.len() <= MAX_TOOL_RESULT_BYTES {
+        return fenced;
+    }
+    let kept = cut(body, MAX_TOOL_RESULT_BYTES);
+    let (original_bytes, kept_bytes) = (body.len(), kept.len());
+    tracing::warn!(tool = %name, original_bytes, kept_bytes, "ask: tool result cut");
+    format!(
+        "{}{kept}\n<outside_tool_result_cut tool=\"{name}\" original_bytes=\"{original_bytes}\" \
+         kept_bytes=\"{kept_bytes}\"/> The result was cut here; the rest is not shown. Ask for \
+         less, or say that you read only a part.\n{}",
+        fence_head(),
+        TOOL_RESULT_FENCE.close(),
+    )
+}
+
+/// `result` of tool `name` with its text as [`shown`]; telemetry and
+/// `recoverable` kept.
 /// Test: `super::tests::tool_fence_tests::a_closing_marker_in_a_result_cannot_close_the_fence`,
 /// `super::tests::tool_fence_tests::an_error_result_is_fenced_and_stays_recoverable`.
-pub fn fence_result(fence: &UntrustedFence, result: ToolResult) -> ToolResult {
+pub fn fence_result(name: &str, result: ToolResult) -> ToolResult {
     match result {
         ToolResult::Success { text, telemetry } => ToolResult::Success {
-            text: fence.wrap_exact(&text),
+            text: shown(name, &text),
             telemetry,
         },
         ToolResult::Error {
             message,
             recoverable,
         } => ToolResult::Error {
-            message: fence.wrap_exact(&message),
+            message: shown(name, &message),
             recoverable,
         },
     }
 }
 
-/// One registered tool whose result is fenced when `fence` is set.
+/// One registered tool whose result passes [`fence_result`].
 struct FencedTool {
     name: String,
     schema: Value,
     inner: Arc<ToolRegistry>,
-    fence: bool,
 }
 
 #[async_trait]
@@ -112,15 +161,12 @@ impl ToolExecutor for FencedTool {
 
     async fn execute(&self, args: Value) -> ToolResult {
         let result = self.inner.dispatch(&self.name, args).await;
-        if self.fence {
-            fence_result(&TOOL_RESULT_FENCE, result)
-        } else {
-            result
-        }
+        fence_result(&self.name, result)
     }
 }
 
-/// `registry` with every [`is_fenced`] tool's result fenced; the same names
+/// `registry` with every [`is_fenced`] tool's result fenced and every
+/// oversized result cut ([`shown`]); the same names
 /// and schemas. A schema with no function name cannot be dispatched by name
 /// and is warned about and left out, as [`super::live_state::logged_into`]
 /// does.
@@ -137,7 +183,6 @@ pub fn fenced(registry: ToolRegistry) -> ToolRegistry {
             continue;
         };
         out.register(Arc::new(FencedTool {
-            fence: is_fenced(&name),
             name,
             schema,
             inner: Arc::clone(&inner),
