@@ -7,6 +7,11 @@ Fixed
   top-level `index_changing`. `grep`, `search_similar`, typeahead and the UI
   chat neither wait nor report this. A failed or cancelled commit still leaves
   the file missing until the retry (Refs #14411).
+- Known cost: searches are slower during a large rescan. While 1,024 files were
+  rescanned, the median search time rose from 0.08 to 1.54 seconds, and 14 of 20
+  answers carried the mark above (one run per side, debug build, mock embedder).
+  The slowest searches took 7 to 9 seconds with or without this change
+  (Refs #14411).
 - A save seen by the watcher no longer removes the file's entries before the
   new ones are embedded, so a search finds the old ones until then, and a failed
   embedding keeps them. An entry that the symbol graph still names but a save has
