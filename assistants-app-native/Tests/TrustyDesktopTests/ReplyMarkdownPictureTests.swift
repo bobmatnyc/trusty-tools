@@ -67,8 +67,8 @@ import XCTest
             try save(large, name + "-large")
             // Here every table fits; in the others the widest one scrolls.
             try save(try image(streaming: false, scheme: scheme, wide: true), name + "-wide")
-            XCTAssertEqual(large.width, saved.width)
-            XCTAssertGreaterThan(large.height, saved.height)
+            // Both pages are equally wide in points; a very tall picture has fewer pixels for each point.
+            XCTAssertGreaterThan(Double(large.height) / Double(large.width), Double(saved.height) / Double(saved.width))
         }
     }
 }
