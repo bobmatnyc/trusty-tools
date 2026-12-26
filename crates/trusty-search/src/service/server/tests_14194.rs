@@ -174,19 +174,7 @@ async fn a_queued_rebuild_marks_replies_and_does_not_hold_up_a_park() {
     ready(&state, name).await;
     drop(handle);
     assert!(!degraded(&state, name).await);
-    let queue = tokio::task::spawn_blocking(|| {
-        let (free, wait) = std::sync::mpsc::channel::<()>();
-        let (held, is_held) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _queue = hold_rebuilds();
-            held.send(()).unwrap();
-            drop(wait.recv());
-        });
-        is_held.recv().unwrap();
-        free
-    })
-    .await
-    .unwrap();
+    let queue = tokio::task::spawn_blocking(hold_rebuilds).await.unwrap();
     lane_of(&state, name).await.rebuild_now();
     assert!(degraded(&state, name).await, "no word hits in this reply");
     let parked = tokio::time::timeout(Duration::from_secs(20), park(&state, entry)).await;
