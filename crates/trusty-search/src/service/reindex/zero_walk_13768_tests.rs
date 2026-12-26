@@ -62,6 +62,21 @@ async fn tantivy_hits(lane: &Arc<LexicalLane>, word: &str, chunks: usize) -> Vec
     answer.hits
 }
 
+/// How many chunks the word index itself finds for `word`.
+async fn word_hits(indexer: &CodeIndexer, word: &str) -> usize {
+    // #14194: a test must not pass on an engine it did not ask for.
+    assert_eq!(indexer.word_engine(), crate::core::lexical::word_engine());
+    let hits = match indexer.lexical_lane() {
+        Some(lane) => {
+            let corpus = indexer.corpus_store().expect("a corpus is attached");
+            let chunks = corpus.list_chunk_ids().expect("chunk ids").len();
+            tantivy_hits(lane, word, chunks).await
+        }
+        None => indexer.bm25_search(word, 5, None).await.expect("bm25"),
+    };
+    hits.len()
+}
+
 /// Run each of `tests` of the module `module` alone in a child process with
 /// Tantivy configured, and name every one that fails (#14194).
 pub(super) fn rules_hold_on_tantivy(module: &str, tests: &[&str]) {
@@ -161,15 +176,9 @@ impl Index {
         chunk_ids.sort();
         let mut hashes = corpus.load_file_hashes().expect("hashes");
         hashes.sort();
-        // #14194: a test must not pass on an engine it did not ask for.
-        assert_eq!(indexer.word_engine(), crate::core::lexical::word_engine());
         let mut bm25_hits = Vec::new();
         for word in WORDS {
-            let hits = match indexer.lexical_lane() {
-                Some(lane) => tantivy_hits(lane, word, chunk_ids.len()).await,
-                None => indexer.bm25_search(word, 5, None).await.expect("bm25"),
-            };
-            bm25_hits.push(hits.len());
+            bm25_hits.push(word_hits(&indexer, word).await);
         }
         Stored {
             chunk_ids,
@@ -178,6 +187,33 @@ impl Index {
             bm25_hits,
             vectors: indexer.vector_count().await,
         }
+    }
+
+    /// The word index finds each of `stay` and none of `gone` (#14194).
+    ///
+    /// Why: a file's chunk rows can be right while its words are not.
+    pub(super) async fn assert_words(&self, stay: &[&str], gone: &[&str]) {
+        let indexer = self.handle.indexer.read().await;
+        for word in stay {
+            assert!(word_hits(&indexer, word).await > 0, "{word} must be found");
+        }
+        for word in gone {
+            assert_eq!(word_hits(&indexer, word).await, 0, "{word} must be gone");
+        }
+    }
+
+    /// Close the corpus as one that failed to open: what it holds is unknown.
+    pub(super) async fn fail_corpus(&self) {
+        let mut indexer = self.handle.indexer.write().await;
+        drop(indexer.take_corpus_store());
+        indexer.corpus_open_failed = true;
+    }
+
+    /// Open the corpus of index `id` again from disk.
+    pub(super) async fn reopen_corpus(&self, id: &str) {
+        let live = crate::service::persistence::corpus_redb_path(id).expect("live path");
+        let corpus = Arc::new(CorpusStore::open(&live).expect("reopen"));
+        self.handle.indexer.write().await.set_corpus_store(corpus);
     }
 
     /// The run was refused: the reason is recorded and no staging file is left.
@@ -217,14 +253,7 @@ async fn a_forced_reindex_over_zero_files_keeps_every_store() {
 
     // A restart: close the corpus and open it again from disk.
     drop(index.handle.indexer.write().await.take_corpus_store());
-    let live = crate::service::persistence::corpus_redb_path(id).expect("live path");
-    let reopened = CorpusStore::open(&live).expect("reopen");
-    index
-        .handle
-        .indexer
-        .write()
-        .await
-        .set_corpus_store(Arc::new(reopened));
+    index.reopen_corpus(id).await;
     assert_eq!(index.stored().await, before, "the old corpus is on disk");
 
     // One file back: the next forced run replaces the index as before.
@@ -286,20 +315,28 @@ async fn an_incremental_reindex_over_an_unreadable_root_prunes_nothing() {
 }
 
 /// Why: a quarantined corpus cannot be counted, and unknown is not empty.
+/// What: the index holds two files and no warm chunk, so only the failed open
+/// can refuse the run. #14194: opened again, it still answers for their words.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::serial]
 async fn a_forced_reindex_over_zero_files_is_refused_when_the_count_is_unknown() {
-    let index = Index::new("ts-13768-unknown");
+    let id = "ts-13768-unknown";
+    let index = Index::seeded(id).await;
+    index.remove_files();
     {
-        let mut indexer = index.handle.indexer.write().await;
-        drop(indexer.take_corpus_store());
-        indexer.corpus_open_failed = true;
+        let indexer = index.handle.indexer.read().await;
+        assert!(indexer.reclaim_memory_now().await > 0, "setup");
+        assert_eq!(indexer.in_memory_chunk_count().await, 0, "setup");
     }
+    index.fail_corpus().await;
     assert_eq!(index.reindex(true).await, ReindexStatus::Failed);
+    index.reopen_corpus(id).await;
+    index.assert_words(&WORDS, &[]).await;
 }
 
 /// Why: criterion 4. An empty index over an empty root has nothing to lose.
+/// What: #14194: the word index is empty after it, and takes the next file.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::serial]
@@ -310,6 +347,11 @@ async fn a_forced_reindex_over_zero_files_completes_on_an_empty_index() {
     assert!(!diag.walk_refused, "{diag:?}");
     let reason = diag.last_walk_error.unwrap_or_default();
     assert!(reason.contains("zero files"), "{reason}");
+
+    index.assert_words(&[], &WORDS).await;
+    index.write_files();
+    assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
+    index.assert_words(&WORDS, &[]).await;
 }
 
 /// Why: a readable root whose indexed files were all deleted, but which keeps
@@ -403,6 +445,7 @@ async fn an_incremental_reindex_still_prunes_beside_a_dangling_symlink() {
 
 /// Why (#14194): these rules protect the word index too, and it is another
 /// store with Tantivy. The default run would check the in-memory one only.
+/// What: every rule of this file, each in a process with Tantivy configured.
 /// Test: this test.
 #[test]
 #[serial_test::parallel]
@@ -412,6 +455,8 @@ fn the_zero_walk_rules_hold_on_tantivy() {
         &[
             "a_forced_reindex_over_zero_files_keeps_every_store",
             "an_incremental_reindex_over_an_absent_root_prunes_nothing",
+            "a_forced_reindex_over_zero_files_is_refused_when_the_count_is_unknown",
+            "a_forced_reindex_over_zero_files_completes_on_an_empty_index",
             "an_incremental_reindex_still_prunes_when_every_file_was_deleted",
             "an_incremental_reindex_over_an_empty_root_keeps_its_files",
         ],
