@@ -1041,6 +1041,8 @@ async fn the_switch_off_queues_nothing() {
 /// Why: a mistyped switch must stop the daemon, not pick an arm.
 /// Test: this test.
 #[test]
+// #14194: every test of a registry-reaching file joins the unnamed group.
+#[serial_test::parallel]
 fn the_switch_accepts_only_off_and_on() {
     let parse = |v: Option<&str>| parse_switch(v.map(std::ffi::OsStr::new));
     assert_eq!(parse(None), Ok(false));
