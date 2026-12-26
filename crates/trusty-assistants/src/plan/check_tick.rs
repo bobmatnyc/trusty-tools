@@ -265,7 +265,7 @@ impl Pass<'_> {
         };
         Ok(Some(RunOutcome {
             id: plan.id.clone(),
-            assistant: plan.assistant.clone(),
+            assistant: self.home.id().to_string(),
             slot,
             thread: thread_id(thread.origin, &thread.key),
             key: thread.key,
@@ -339,7 +339,10 @@ impl Pass<'_> {
             }
             _ => return failed(NO_BATCH),
         };
-        let post = self.ports.post_check(&plan.assistant, &text, thread);
+        // #12800: the home that holds this store, not the name in the record. A
+        // renamed home keeps its plans, and another home may have the old name.
+        let owner = self.home.id().as_str();
+        let post = self.ports.post_check(owner, &text, thread);
         let why = match tokio::time::timeout(self.post_limit, post).await {
             Ok(Ok(_)) => return Ok(End::Done(note)),
             Ok(Err(why)) => why,

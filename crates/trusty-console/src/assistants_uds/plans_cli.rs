@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 
 use super::{ASSISTANTS_DIR_ENV, InstanceId, TA_BIN_NAME};
@@ -33,6 +33,11 @@ pub const TA_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Longest refusal message served, in characters.
 pub const MAX_MESSAGE_CHARS: usize = 500;
+
+/// `ta`'s refusal of a label (`plan/check.rs` `checked_selection`).
+/// Test: `tests::the_plan_contract_matches_the_source`.
+pub const LABEL_REASON: &str =
+    "a label takes 1 to 100 of A-Z a-z 0-9 _ . / - and does not start with -";
 
 /// The body of `POST /api/console/assistants/{id}/plans`.
 ///
@@ -54,7 +59,75 @@ pub struct CreateBody {
     /// [`valid_origin_thread`] in [`add_args`].
     #[serde(default)]
     pub origin_thread: Option<String>,
+    /// #12800: a look for new items before each run; absent, never `null`.
+    #[serde(default, deserialize_with = "present")]
+    pub check: Option<CheckBody>,
     pub rule: RuleBody,
+}
+
+/// The check of a new plan (#12800), in the shape of `ta`'s `CheckSpec`
+/// (`plan/check.rs`). `ta` decides which source, account and labels pass.
+/// Test: `plans_tests::a_check_body_maps_to_the_check_flags_or_is_refused`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckBody {
+    pub source: String,
+    pub account: String,
+    /// The labels to look in; empty leaves `ta`'s default.
+    #[serde(default)]
+    pub selection: Vec<String>,
+}
+
+/// The body of `POST …/plans/{plan_id}/edit` (#12800): what `ta plan edit`
+/// changes, the rule and a check's labels. No other field is taken, so the
+/// account of a check cannot be changed here.
+/// Test: `plans_tests::an_edit_body_maps_to_ta_plan_edit_arguments`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EditBody {
+    #[serde(default)]
+    pub rule: Option<RuleBody>,
+    #[serde(default)]
+    pub selection: Option<Vec<String>>,
+}
+
+/// The words `ta plan edit <plan_id>` gets for `body`. An empty body gives
+/// none, and `ta` refuses it.
+///
+/// # Errors
+///
+/// As [`rule_args`] and [`select_text`].
+/// Test: `plans_tests::an_edit_body_maps_to_ta_plan_edit_arguments`.
+pub fn edit_args(body: &EditBody) -> Result<Vec<OsString>, String> {
+    let mut args = match &body.rule {
+        Some(rule) => rule_args(rule)?,
+        None => Vec::new(),
+    };
+    if let Some(labels) = &body.selection {
+        args.extend(["--select".into(), select_text(labels)?]);
+    }
+    Ok(args.into_iter().map(OsString::from).collect())
+}
+
+/// A present field's value.
+///
+/// Why: serde reads `"check": null` as no check, and a plan without one runs
+/// with tools; a client that named a check must not get that plan.
+fn present<'de, D: Deserializer<'de>>(de: D) -> Result<Option<CheckBody>, D::Error> {
+    CheckBody::deserialize(de).map(Some)
+}
+
+/// `labels` as the one `--select` value.
+///
+/// # Errors
+///
+/// `ta`'s own label reason for a label with a comma, which `ta` would read as
+/// two labels. Every other label goes to `ta`, which judges it.
+fn select_text(labels: &[String]) -> Result<String, String> {
+    if labels.iter().any(|l| l.contains(',')) {
+        return Err(LABEL_REASON.to_owned());
+    }
+    Ok(labels.join(","))
 }
 
 /// One rule, in the shape of `ta`'s `Rule` (`plan/rule.rs`). Values pass to
@@ -143,13 +216,33 @@ fn every_text(secs: u64) -> Option<String> {
     }
 }
 
+/// The rule flag and its values.
+///
+/// # Errors
+///
+/// A message when `rule.secs` is not a whole number of minutes.
+fn rule_args(rule: &RuleBody) -> Result<Vec<String>, String> {
+    Ok(match rule {
+        RuleBody::Once { at } => vec!["--once".into(), at.clone()],
+        RuleBody::Every { secs } => {
+            let text = every_text(*secs)
+                .ok_or_else(|| format!("rule.secs {secs} is not a whole number of minutes"))?;
+            vec!["--every".into(), text]
+        }
+        RuleBody::Hourly => vec!["--hourly".into()],
+        RuleBody::Daily { at } => vec!["--daily".into(), at.clone()],
+        RuleBody::Weekly { weekday, at } => vec!["--weekly".into(), weekday.clone(), at.clone()],
+        RuleBody::Monthly { day, at } => vec!["--monthly".into(), day.to_string(), at.clone()],
+    })
+}
+
 /// The `ta plan add … --json` arguments for `body`, one list item per word.
 ///
 /// # Errors
 ///
 /// A message when `rule.secs` is not a whole number of minutes, or when
 /// `origin_thread` is not 1 to 64 of `[A-Za-z0-9_-]`. `--origin-thread` is
-/// passed only when the body has it.
+/// passed only when the body has it. #12800: or when a label holds a comma.
 /// Test: `plans_tests::a_create_body_maps_to_ta_plan_add_arguments`,
 /// `plans_tests::origin_thread_passes_only_when_present_and_valid`.
 pub fn add_args(id: &InstanceId, body: &CreateBody) -> Result<Vec<OsString>, String> {
@@ -164,22 +257,7 @@ pub fn add_args(id: &InstanceId, body: &CreateBody) -> Result<Vec<OsString>, Str
     if let Some(title) = &body.title {
         args.extend(["--title".into(), title.clone()]);
     }
-    match &body.rule {
-        RuleBody::Once { at } => args.extend(["--once".into(), at.clone()]),
-        RuleBody::Every { secs } => {
-            let text = every_text(*secs)
-                .ok_or_else(|| format!("rule.secs {secs} is not a whole number of minutes"))?;
-            args.extend(["--every".into(), text]);
-        }
-        RuleBody::Hourly => args.push("--hourly".into()),
-        RuleBody::Daily { at } => args.extend(["--daily".into(), at.clone()]),
-        RuleBody::Weekly { weekday, at } => {
-            args.extend(["--weekly".into(), weekday.clone(), at.clone()]);
-        }
-        RuleBody::Monthly { day, at } => {
-            args.extend(["--monthly".into(), day.to_string(), at.clone()]);
-        }
-    }
+    args.extend(rule_args(&body.rule)?);
     if let Some(tz) = &body.tz {
         args.extend(["--tz".into(), tz.clone()]);
     }
@@ -192,6 +270,14 @@ pub fn add_args(id: &InstanceId, body: &CreateBody) -> Result<Vec<OsString>, Str
             return Err("origin_thread must be 1 to 64 of A-Z a-z 0-9 _ -".to_owned());
         }
         args.extend(["--origin-thread".into(), thread.clone()]);
+    }
+    // #12800: no flag without the field, so an older `ta` keeps working.
+    if let Some(check) = &body.check {
+        args.extend(["--check".into(), check.source.clone()]);
+        args.extend(["--account".into(), check.account.clone()]);
+        if !check.selection.is_empty() {
+            args.extend(["--select".into(), select_text(&check.selection)?]);
+        }
     }
     args.push("--json".into());
     Ok(args.into_iter().map(OsString::from).collect())
@@ -339,6 +425,71 @@ pub fn cli_message(stderr: &str, root: &Path) -> String {
         "ta refused the request".to_owned()
     } else {
         reason
+    }
+}
+
+/// `text` with `root` as `<assistants root>` and every other absolute path as
+/// `<path>` (#12800).
+///
+/// Why: a stored error may name a file of this host, and no body names a path.
+/// What: a path starts with `/x`, `~/` or `file:///` at the start of a word or
+/// after a quote, bracket, `=` or `:`; it ends at white space, or at the
+/// closing quote when quoted, so a quoted path may hold spaces. A URL and
+/// `a/b` stay.
+/// Test: `plans_tests::a_stored_error_names_no_path`.
+pub fn hide_paths(text: &str, root: &Path) -> String {
+    let root = root.display().to_string();
+    let text = match root.is_empty() {
+        true => text.to_owned(),
+        false => text.replace(&root, "<assistants root>"),
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut before = ' ';
+    let mut rest = text.as_str();
+    while let Some(c) = rest.chars().next() {
+        let bare = rest.strip_prefix('/').is_some_and(|r| {
+            r.starts_with(|n: char| n.is_alphanumeric() || matches!(n, '.' | '_'))
+        });
+        let starts = bare || rest.starts_with("~/") || rest.starts_with("file:///");
+        if starts && (before.is_whitespace() || "'\"`([{<=:,".contains(before)) {
+            let quote = matches!(before, '\'' | '"' | '`').then_some(before);
+            let end = quote
+                .and_then(|q| rest.find(q))
+                .or_else(|| rest.find(|n: char| n.is_whitespace() || "'\"`)]}>,;".contains(n)))
+                .unwrap_or(rest.len());
+            let path = &rest[..end];
+            out.push_str("<path>");
+            // Punctuation after a bare path belongs to the sentence.
+            out.push_str(&path[path.trim_end_matches([':', '.']).len()..]);
+            rest = &rest[end..];
+            before = '>';
+            continue;
+        }
+        out.push(c);
+        before = c;
+        rest = &rest[c.len_utf8()..];
+    }
+    out
+}
+
+/// [`hide_paths`] on every `last_error` in `value`, a plan or a list of them.
+/// Test: `the_plan_list_names_no_local_path` (`tests/assistants_plans.rs`).
+pub fn hide_error_paths(value: &mut serde_json::Value, root: &Path) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            for (key, field) in fields {
+                match field {
+                    serde_json::Value::String(why) if key == "last_error" => {
+                        *why = hide_paths(why, root);
+                    }
+                    other => hide_error_paths(other, root),
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            items.iter_mut().for_each(|i| hide_error_paths(i, root));
+        }
+        _ => {}
     }
 }
 

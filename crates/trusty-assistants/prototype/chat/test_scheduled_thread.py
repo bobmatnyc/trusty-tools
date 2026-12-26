@@ -76,6 +76,17 @@ class ScheduledTurnsTests(unittest.TestCase):
         self.assertEqual(got, [{"at": "2027-01-05T08:00:00+00:00", "answer": "mine", "plan": "a1"}])
         self.assertEqual(self.console.calls, ["plans", "turns"])
 
+    def test_a_routine_check_keeps_its_name_and_failure(self) -> None:  # #12800
+        check = {"title": "New post", "failed": True}
+        self.console.turn_list = [{**run("a1", "This check failed: x"), "check": check}]
+        # The real client reads the console's answer; a malformed ``check`` is dropped, the run stays.
+        self.console.turn_list.append({**run("a1", "x"), "check": {"title": 5, "failed": True}})
+        client = ConsoleBackend()
+        client._call = lambda *_args: {"turns": self.console.turn_list}  # type: ignore[method-assign]
+        self.console.turns = lambda limit, instance: ConsoleBackend.turns(client, limit, instance)  # type: ignore[method-assign]
+        got = drawer_routes.scheduled_turns(self.console, "uat", TID)
+        self.assertEqual([t.get("check") for t in got], [check, None])
+
     def test_another_threads_plan_shows_only_there(self) -> None:
         got = drawer_routes.scheduled_turns(self.console, "uat", OTHER)
         self.assertEqual([t["answer"] for t in got], ["another thread's"])

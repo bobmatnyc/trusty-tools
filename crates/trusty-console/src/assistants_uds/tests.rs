@@ -932,11 +932,25 @@ fn the_plan_contract_matches_the_source() {
         "\"--tz\"",
         "\"--monitor\"",
         "\"--origin-thread\"",
+        "\"--check\"",
+        "\"--account\"",
+        "\"--select\"",
         "\"--json\"",
     ] {
         declares(PLAN_CLI, flag);
     }
+    // #12800: a label with a comma is refused here with `ta`'s own reason.
+    declares(
+        "trusty-assistants/src/plan/check.rs",
+        &format!("\"{}\"", plans_cli::LABEL_REASON),
+    );
     declares(PLAN_CLI, "\"pause\" | \"resume\" | \"delete\" =>");
+    declares(PLAN_CLI, "\"edit\" =>");
+    // #12800: `PlanCheck.svelte` shows no failure for this reason.
+    declares(
+        "trusty-console/ui-assistants/src/PlanCheck.svelte",
+        check_runs::CANCELLED,
+    );
     // #13112: `valid_origin_thread` mirrors `origin_thread_from`.
     declares(PLAN_CLI, "let safe = (1..=64).contains(&raw.len())");
     declares(
@@ -1016,6 +1030,44 @@ fn the_thread_fields_match_the_source() {
         &format!("format!(\"{PLAN_KEY_PREFIX}{{id}}@{{}}\", slot.timestamp())"),
     );
     declares(PLAN_TICK, "origin: Origin::Task,");
+}
+
+/// #12800: the plan-store lines and the thread origin `check_runs` reads exist
+/// in `ta` with the same names.
+#[test]
+fn the_check_records_match_the_source() {
+    use super::check_runs::{CANCELLED, PLANS_FILE};
+    const RECORD: &str = "trusty-assistants/src/plan/record.rs";
+    const STORE: &str = "trusty-assistants/src/plan/store.rs";
+    const CHECK_TICK: &str = "trusty-assistants/src/plan/check_tick.rs";
+    for shape in [
+        "#[serde(tag = \"kind\", rename_all = \"snake_case\")]\npub enum PlanRecord {",
+        "    Created {\n        v: u32,\n        id: String,\n        at: DateTime<Utc>,",
+        "        title: String,",
+        "        check: Option<CheckSpec>,",
+        "    Settled {\n        v: u32,\n        id: String,\n        at: DateTime<Utc>,",
+        "        state: RunState,",
+        "        error: Option<String>,",
+    ] {
+        declares(RECORD, shape);
+    }
+    declares(
+        STORE,
+        "#[serde(rename_all = \"snake_case\")]\npub enum RunState {",
+    );
+    declares(STORE, "    Failed,\n}");
+    declares(
+        STORE,
+        &format!("pub const PLANS_FILE: &str = \"{PLANS_FILE}\";"),
+    );
+    declares(
+        PLAN_TICK,
+        &format!("pub const CANCELLED: &str = \"{CANCELLED}\";"),
+    );
+    declares(
+        CHECK_TICK,
+        "origin: Origin::Event,\n        key: slot_key(&plan.id, slot),",
+    );
 }
 
 /// #13112: a scheduled turn's plan id is the `<id>` of `plan_<id>@<slot>`,

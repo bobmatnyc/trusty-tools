@@ -102,6 +102,8 @@ pub mod calendar;
 pub mod cited_sources;
 // #12800: the turn of a routine check; no tool, no engine read.
 mod check_turn;
+// #12800: how an answer proposes a routine check.
+mod check_proposal;
 mod code_command;
 pub mod config;
 pub mod conflicts;

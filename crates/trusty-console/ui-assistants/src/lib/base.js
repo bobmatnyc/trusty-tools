@@ -68,7 +68,7 @@ export function planUrl(id, planId) {
  * `POST /api/console/assistants/{id}/plans/{planId}/{action}`.
  * @param {string} id
  * @param {string} planId
- * @param {'pause' | 'resume'} action
+ * @param {'pause' | 'resume' | 'edit'} action
  */
 export function planActionUrl(id, planId, action) {
   return `${planUrl(id, planId)}/${action}`;

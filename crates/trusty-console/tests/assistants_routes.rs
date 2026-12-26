@@ -430,6 +430,147 @@ async fn turns_serves_finished_scheduled_turns_with_origin() {
     assert_eq!(body["turns"][0]["question"], "q1");
 }
 
+/// A `created` line of a plan as `ta` writes one; `check` for a routine check.
+fn created(id: &str, title: &str, check: bool) -> Value {
+    let mut line = json!({
+        "kind": "created", "v": 1, "id": id, "at": "2026-11-23T00:00:00Z",
+        "assistant": "izzie", "title": title, "instruction": "Tell me what is new",
+        "rule": {"kind": "every", "secs": 900}, "tz": "UTC", "next_run": null,
+    });
+    if check {
+        line["check"] = json!({"source": "email", "account": "demo", "selection": ["INBOX"]});
+    }
+    line
+}
+
+/// A `settled` line of `id`; `items` for a look that worked, else the reason.
+fn settled(id: &str, minute: u32, end: Result<u32, &str>) -> Value {
+    let at = format!("2026-11-23T00:{minute:02}:05.250Z");
+    let slot = format!("2026-11-23T00:{minute:02}:00Z");
+    let mut line = json!({"kind": "settled", "v": 1, "id": id, "at": at, "slot": slot});
+    match end {
+        Ok(items) => {
+            line["state"] = json!("done");
+            line["check"] = json!({"items": items, "position": {"after": slot}});
+        }
+        Err(why) => {
+            line["state"] = json!("failed");
+            line["error"] = json!(why);
+        }
+    }
+    line
+}
+
+/// Write `lines` as `<home>/stores/plans.jsonl`.
+fn write_plans(root: &Path, id: &str, lines: &[Value]) {
+    let stores = root.join(id).join("stores");
+    std::fs::create_dir_all(&stores).expect("mkdir");
+    let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    std::fs::write(stores.join("plans.jsonl"), text).expect("write");
+}
+
+/// #12800: the result of a routine check is served with the check's name; the
+/// messages its turn carried are not. Every other event thread stays out,
+/// also one whose key looks like a plan's.
+#[tokio::test]
+async fn turns_serves_a_check_result_and_no_other_event() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    instance(dir.path(), "izzie");
+    let plans = [
+        created("c1", "New post", true),
+        created("p1", "Plain", false),
+    ];
+    write_plans(dir.path(), "izzie", &plans);
+    for (n, key) in [
+        "plan_c1@100",
+        "handoff_finished:k1",
+        "plan_p1@100",
+        "plan_unknown@100",
+        "plan_c1@soon",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let at = "2026-11-23T00:15:09+00:00";
+        let body = thread_json("event", key, "done", at, Some("2 new messages"));
+        write_thread(dir.path(), "izzie", &format!("thr_{n:016}.json"), &body);
+    }
+
+    let (status, body) = get(dir.path(), "/api/console/assistants/izzie/turns").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["turns"],
+        json!([{
+            "at": "2026-11-23T00:15:09+00:00",
+            "asked_at": "2026-11-23T00:00:00+00:00",
+            "question": "Routine check \"New post\"",
+            "answer": "2 new messages",
+            "origin": "scheduled",
+            "plan": "c1",
+            "check": {"title": "New post", "failed": false},
+        }])
+    );
+    assert_eq!((&body["total"], &body["skipped"]), (&json!(1), &json!(0)));
+}
+
+/// #12800: a check that failed is served as a failure, once per reason until
+/// it works again, also with no thread file at all. Nothing new, a plan the
+/// owner paused meanwhile and the failure of an ordinary plan are not served.
+#[tokio::test]
+async fn turns_serves_a_check_failure_once_and_nothing_new_never() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    instance(dir.path(), "izzie");
+    let home = dir.path().join("izzie");
+    let path = format!("cannot read {}/config.toml or /srv/other/x", home.display());
+    let lines = [
+        created("c1", "New post", true),
+        created("p1", "Plain", false),
+        settled("c1", 15, Ok(0)),
+        settled("c1", 16, Err("no answer in 30 s")),
+        settled("c1", 17, Err("no answer in 30 s")),
+        settled("p1", 18, Err("an ordinary plan")),
+        settled(
+            "c1",
+            19,
+            Err("plan deleted or paused after its claim; not posted"),
+        ),
+        settled("c1", 20, Err(&path)),
+        settled("c1", 21, Ok(0)),
+        settled("c1", 22, Err("no answer in 30 s")),
+    ];
+    write_plans(dir.path(), "izzie", &lines);
+
+    let (status, body) = get(dir.path(), "/api/console/assistants/izzie/turns").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let turns = body["turns"].as_array().expect("turns");
+    let shown: Vec<(&str, &str)> = turns
+        .iter()
+        .filter_map(|t| Some((t["at"].as_str()?, t["answer"].as_str()?)))
+        .collect();
+    let failed = |why: &str| {
+        format!("This check failed: {why}. The next run looks for the same messages again.")
+    };
+    let (hang, hidden) = (
+        failed("no answer in 30 s"),
+        failed("cannot read <assistant home>/config.toml or <path>"),
+    );
+    assert_eq!(
+        shown,
+        [
+            ("2026-11-23T00:16:05.250Z", hang.as_str()),
+            ("2026-11-23T00:20:05.250Z", hidden.as_str()),
+            ("2026-11-23T00:22:05.250Z", hang.as_str()),
+        ]
+    );
+    for turn in turns {
+        assert_eq!(turn["check"], json!({"title": "New post", "failed": true}));
+        assert_eq!(turn["plan"], "c1");
+    }
+    let (_, body) = get(dir.path(), "/api/console/assistants/izzie/turns?limit=1").await;
+    assert_eq!(body["turns"].as_array().map(Vec::len), Some(1));
+    assert_eq!(body["total"], 3);
+}
+
 /// #13112: more finished plan threads than `limit` keep only the newest
 /// `limit` turns; `total` still counts every finished one read.
 #[tokio::test]
