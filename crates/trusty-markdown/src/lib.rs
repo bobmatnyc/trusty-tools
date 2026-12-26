@@ -81,7 +81,7 @@ pub enum Error {
 impl Error {
     /// A short code: `io`, `too_large`, `output_too_large`,
     /// `unsupported_format`, `invalid_text`, `csv`, or the summarizer's code for a worker error
-    /// (`worker_missing`, `conversion_failed`, `no_text_extracted`, ...).
+    /// (`worker_missing`, `worker_memory_limit`, `conversion_failed`, `no_text_extracted`, ...).
     pub fn kind(&self) -> &'static str {
         match self {
             Error::Io(_) => "io",

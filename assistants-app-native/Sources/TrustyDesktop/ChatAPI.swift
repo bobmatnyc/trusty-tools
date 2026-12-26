@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 #if os(iOS)
 import UIKit
 #endif
@@ -31,17 +32,23 @@ struct DraftAttachment: Identifiable, Sendable {
     static let maxBytes = 5 * 1024 * 1024
     static let maxCount = 5
     let id = UUID()
+    /// Empty for an item that came without one (#14329).
     let name: String
     let data: Data
+    let type: UTType?
+    /// #14350: the file was an animation; the composer says that one picture of it is sent.
+    let firstFrameOnly: Bool
     var uploaded: UploadedAttachment?
 
-    init(name: String, data: Data) {
+    init(name: String, data: Data, type: UTType? = nil, firstFrameOnly: Bool = false) {
         self.name = name
         self.data = data
+        self.type = type
+        self.firstFrameOnly = firstFrameOnly
     }
 
     var filenameSegment: String {
-        Data(name.utf8).base64EncodedString().replacingOccurrences(of: "+", with: "-")
+        Data(uploadName.utf8).base64EncodedString().replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
     }
 }
