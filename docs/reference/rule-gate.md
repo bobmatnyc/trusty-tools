@@ -6,11 +6,14 @@ It uses no model, no daemon and no network.
 
 ## What it does not do
 
-- **It is not a sandbox.** The adapter runs candidate code with your user rights. That code can read the policy folder, the examples and your files, and it can print false results.
+- **It is not a sandbox.** The adapter runs candidate code with your user rights. That code can read the policy folder, the examples and your files, and it can print false results. It can also write and delete files, the policy folder and the record included, use the network, and find your real home folder.
+- **Candidate code can keep running.** The gate ends the adapter's process group. A child that starts its own process group escapes, and it can write a record later.
+- **A record alone proves nothing.** Decide on the exit code of the command, never on `admission.json` alone.
 - **It protects nothing against an agent of the same user.** Such an agent can edit the signer list, set `HOME`, run a different binary, or skip the command.
 - It judges only the inputs in the examples and scenarios.
 - It does not show that the artifact was built from the candidate. The record is not signed.
 - An older signed ruleset that has not expired can be put back.
+- It trusts the repository's object store. Git does not compare a stored object with its id when it reads it, and the gate does not either. Run `git fsck` first when you do not trust the store.
 
 ## Command
 
@@ -26,7 +29,7 @@ tm rules check --project <slug> --policy <dir> --candidate <commit> [--artifact 
 | 1 | Refused | One `REFUSE check <n>: ...` line per finding on stderr |
 | 2 | The check could not run | `ERROR: ...` on stderr |
 
-Any other exit code is not a pass. The command removes an old `admission.json` before it does anything else, so a refusal or an error leaves no record. A command line that does not parse also exits 2, but it names no policy folder, so nothing is removed.
+Any other exit code is not a pass. The command removes an old `admission.json` before it does anything else and again after a refusal or an error. A pass that cannot be printed is an error. Control characters in file names and messages are printed as escapes such as `\n`. A command line that does not parse also exits 2, but it names no policy folder, so nothing is removed.
 
 Compare the printed fingerprint with the fingerprint of the signer's key.
 
@@ -45,6 +48,10 @@ The signer list is `~/.trusty-mpm/rules/<project>/allowed_signers`. The gate rea
 ```
 rules-signer namespaces="trusty-rules" ssh-ed25519 AAAA...
 ```
+
+Give each key one plain name and `namespaces="trusty-rules"`. Do not use `cert-authority`: it accepts every key that authority signs. The gate reads no revocation list; to revoke a key, delete its line.
+
+`rules.toml`, the signature, the signer list, the policy files and the artifact must be regular files.
 
 ## rules.toml
 
@@ -93,23 +100,28 @@ The gate stops at the first check that fails and lists every finding of that che
 |---|---|
 | 1 | A missing or wrong signature, an expired or malformed ruleset, another project, an adapter or scenario file that does not match or is not listed |
 | 2 | Two results for one input, a repeated rule id, a replaced rule that is still present |
-| 3 | A candidate that does not descend from the baseline, a changed path in no surface, a symlink or a submodule |
+| 3 | A candidate that does not descend from the baseline, a changed path in no surface, a symlink or a submodule in either tree, a changed `.gitattributes` without a surface for exactly that path |
 | 4 | A changed locked path |
 | 5 | A signed example whose result is not the expected one |
-| 6 | A result that differs from the baseline and has no signed example, or a `head` that is not the candidate |
+| 6 | A result that differs from the baseline and has no signed example, a `head` that is not the candidate, or a result that an exempt path changes |
 
 Renames are not followed: the old path and the new path are both judged.
 
+A `.gitattributes` file can change what a checkout or an archive contains, and the gate does not see that. To accept such a change, add a surface whose glob is that path, for example `src/.gitattributes`.
+
+An unchanged symlink or submodule in an exempt path of the baseline is ignored; in the candidate it is refused, because the gate cannot run with it.
+
 ## Adapter
 
-The gate starts `adapter_command` twice, for the baseline and then for the candidate. Each run has its own temporary folder.
+The gate starts `adapter_command` for the baseline, then for the candidate, both without the exempt paths. If the candidate has exempt paths, it runs a third time with them, and every result must stay the same. Each run has its own temporary folder with mode 0700.
 
 - The working directory holds a copy of `adapter/`.
-- The last argument is the absolute path of the commit's files, without the exempt paths.
+- The last argument is the absolute path of the commit's files.
 - Stdin has one line per input: `{"id":0,"input":{"kind":"standard","weight_kg":6}}`.
 - Stdout has one line per input, in any order: `{"id":0,"result":700}`. Write messages to stderr.
 - The environment has only `PATH`, `HOME`, `TMPDIR`, `LC_ALL` and `TZ`.
-- After 120 seconds the adapter and its process group are killed. A child that starts its own process group is not.
+- When the adapter ends, and after 120 seconds in any case, its process group is killed. A child that starts its own process group is not.
+- It may print at most 16 MiB on stdout and on stderr.
 
 A non-zero exit, a missing, repeated or extra line, or a result that is not a whole number is a tool error (exit 2).
 
@@ -117,6 +129,7 @@ A non-zero exit, a missing, repeated or extra line, or a result that is not a wh
 
 - `--project` picks the signer list and must equal the signed `project`. Otherwise a ruleset could choose a list that holds another key.
 - Exempt paths are removed before the adapter runs. Rule code that is moved into an exempt path cannot run, so the check does not pass.
+- The candidate also runs with its exempt paths. Rule code that loads an exempt file only when it exists would otherwise pass here and act differently in the real checkout. `changed_exempt` in the record lists the exempt paths that changed.
 
 ## Sign a ruleset
 
