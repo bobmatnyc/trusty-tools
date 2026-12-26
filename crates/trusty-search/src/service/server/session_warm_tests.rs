@@ -23,6 +23,9 @@ use crate::service::server::index_resolve::{
 use crate::service::server::warm_all::{warm_start_report, warm_status_report, WarmStartRequest};
 use trusty_common::machine_tier::MemoryTier;
 
+/// The one source file of a [`Fixture`] index.
+const TARGET: &str = "fn warm_target() {}\n";
+
 const LONG_IDLE: Duration = Duration::from_secs(100_000);
 
 fn low_rss() -> Option<u64> {
@@ -103,9 +106,14 @@ impl Fixture {
     }
 
     /// A resident index of `repo` holding one file, with or without vectors.
+    ///
+    /// #14194: the file is on disk and its hash is stored, as after a reindex.
+    /// A search starts the watcher, whose first rescan removes a stored file
+    /// that is gone from disk (#14284), so a later search found nothing.
     async fn resident(&mut self, id: &str, repo: Option<&str>, vectors: bool) -> Arc<CorpusStore> {
         let root = self.dir.path().join(id);
-        std::fs::create_dir_all(&root).expect("root");
+        std::fs::create_dir_all(root.join("src")).expect("root");
+        std::fs::write(root.join("src/a.rs"), TARGET).expect("source");
         let corpus = Arc::new(CorpusStore::open(&root.join("index.redb")).expect("corpus"));
         let mut indexer = CodeIndexer::new(id, &root);
         if vectors {
@@ -116,9 +124,13 @@ impl Fixture {
         }
         indexer.set_corpus_store(Arc::clone(&corpus));
         indexer
-            .index_files_batch(&[("src/a.rs".into(), "fn warm_target() {}\n".into())])
+            .index_files_batch(&[("src/a.rs".into(), TARGET.into())])
             .await
             .expect("index batch");
+        let hash = crate::service::reindex::hash::hash_content(TARGET);
+        corpus
+            .upsert_file_hashes(&[("src/a.rs", hash.as_str())])
+            .expect("hash");
         let mut handle = IndexHandle::bare(
             IndexId::new(id),
             Arc::new(tokio::sync::RwLock::new(indexer)),
@@ -1018,6 +1030,60 @@ async fn a_search_answers_the_same_with_during_and_without_warming() {
         .session
         .finish("q", SessionWarmState::Failed, None);
     assert_eq!(search().await, plain, "after a warm that did nothing");
+}
+
+/// Why (#14194): the test above once got `[]` with `bm25_lane_degraded: false`.
+/// Its file was in the index but not on disk, so the rescan that the first
+/// search starts removed it between two searches. The empty reply was right.
+/// What: a rescan leaves the fixture's file alone, and the same search answers
+/// after an eviction. With the file deleted a rescan empties the index; the
+/// reply is then empty and does not claim a missing word lane.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn a_rescan_removes_the_file_of_a_search_only_when_it_left_the_disk() {
+    let mut fx = Fixture::new().await;
+    let corpus = fx.evicted("rescanned", None, false).await;
+    let handle = fx.handle("rescanned");
+    let rescan = || async {
+        let root = handle.root_path.canonicalize().expect("root");
+        crate::service::watch_rescan::reconcile_after_rescan(
+            &handle.id,
+            &root,
+            &handle.root_path,
+            &handle.indexer,
+            &crate::service::indexed_files::IndexedFiles::new(),
+        )
+        .await
+        .expect("rescan")
+    };
+
+    // Asked at the indexer, so no watcher starts and takes part.
+    let stats = rescan().await;
+    assert_eq!((stats.files_removed, stats.files_unchanged), (0, 1));
+    assert!(corpus.chunk_count().expect("count") > 0);
+    {
+        let indexer = handle.indexer.read().await;
+        if let Some(lane) = indexer.lexical_lane() {
+            lane.settled().await.expect("the word files are built");
+        }
+        let query = crate::core::indexer::SearchQuery {
+            text: "warm_target".to_string(),
+            ..Default::default()
+        };
+        let found = indexer.search_with_outcome(&query).await.expect("search");
+        assert!(!found.results.is_empty(), "the file is still found");
+    }
+
+    std::fs::remove_file(handle.root_path.join("src/a.rs")).expect("delete");
+    assert_eq!(rescan().await.files_removed, 1);
+    assert_eq!(corpus.chunk_count().expect("count"), 0);
+    let query = serde_json::from_value(json!({ "text": "warm_target" })).expect("query");
+    let body = crate::service::server::search::search_report(&fx.state, "rescanned", query)
+        .await
+        .expect("search");
+    assert_eq!(body["results"], json!([]), "{body}");
+    assert_eq!(body["meta"]["bm25_lane_degraded"], json!(false), "{body}");
 }
 
 /// Why: the default is off, and off must load nothing.

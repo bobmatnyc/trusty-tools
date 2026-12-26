@@ -135,12 +135,12 @@ pub(crate) async fn chat_report(
     };
 
     // 1. Search the index for context (best-effort — empty context is fine).
-    let (context_snippet, sources) =
+    let (context_snippet, sources, word_lane_degraded) =
         match search_for_context(state.as_ref(), &req.index_id, &req.message, top_k).await {
-            Ok(pair) => pair,
+            Ok(found) => found,
             Err(e) => {
                 tracing::warn!("chat: search for context failed: {e}");
-                (String::new(), Vec::new())
+                (String::new(), Vec::new(), false)
             }
         };
 
@@ -224,13 +224,18 @@ pub(crate) async fn chat_report(
     }
 
     let model = provider.model().to_string();
-    Ok(serde_json::json!({
+    let mut body = serde_json::json!({
         "reply": reply,
         "answer": reply,
         "sources": sources,
         "model": model,
         "provider": provider.name(),
-    }))
+    });
+    // #14194: present only when true, so the in-memory reply is unchanged.
+    if word_lane_degraded {
+        body["word_lane_degraded"] = true.into();
+    }
+    Ok(body)
 }
 
 /// Run a hybrid search and format the results as both an LLM-ready context
@@ -239,7 +244,8 @@ pub(crate) async fn chat_report(
 /// Why: The chat endpoint needs the formatted context for the system prompt
 /// *and* the structured chunks so callers (MCP, CLI) can cite sources.
 /// What: Performs a `top_k` search on `index_id` with `query`, returns
-/// `(context_string, sources_json_array)`.
+/// `(context_string, sources_json_array, word_lane_degraded)`; the flag says
+/// the word lane gave no answer, or one with older words (#14194).
 /// Test: With an unknown index_id, returns Err. With a valid index, the
 /// returned context contains `[File: ...]` markers and `sources.len() <= top_k`.
 async fn search_for_context(
@@ -247,7 +253,7 @@ async fn search_for_context(
     index_id: &str,
     query: &str,
     top_k: usize,
-) -> Result<(String, Vec<serde_json::Value>), String> {
+) -> Result<(String, Vec<serde_json::Value>, bool), String> {
     use crate::core::{indexer::SearchQuery, registry::IndexId};
     let id = IndexId::new(index_id.to_string());
     let handle = state
@@ -273,7 +279,9 @@ async fn search_for_context(
         lexical_limit: None,
     };
     let indexer = handle.indexer.read().await;
-    let results = indexer.search(&q).await.map_err(|e| e.to_string())?;
+    let found = indexer.search_with_outcome(&q).await;
+    let found = found.map_err(|e| e.to_string())?;
+    let results = found.results;
     let mut out = String::new();
     let mut sources: Vec<serde_json::Value> = Vec::with_capacity(results.len());
     for (i, r) in results.iter().enumerate() {
@@ -298,5 +306,5 @@ async fn search_for_context(
             "match_reason": r.match_reason,
         }));
     }
-    Ok((out, sources))
+    Ok((out, sources, found.word_lane_degraded))
 }
