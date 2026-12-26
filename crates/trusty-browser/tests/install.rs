@@ -67,7 +67,7 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// active values in netcapture.js, and emulation.js shares its attachment with them;
 /// #12983: cancel.js ends the work in a tab at the user's Cancel, which worker.js takes and pages.js obeys;
 /// pages.js takes the broker's tab_mark, and the banner names whose work it is and leaves at the release.
-const EMBEDDED_SIGNATURE: &str = "66d48df28a99999cd7d60904820b1d17000c8e0062f13ccadbb429c4c9741ba1";
+const EMBEDDED_SIGNATURE: &str = "50f0b0f0eef61fbe2aa9acb172d4af04565d841eb00d3923e8b918c4a4cb97f6";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

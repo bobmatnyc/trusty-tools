@@ -475,8 +475,9 @@ test("the names are drawn, never written, and nothing outside them changes", () 
     sizes.add(JSON.stringify(outside(host)));
   }
   assert.equal(sizes.size, 1, "a name changes something outside the drawing");
-  assert.doesNotMatch([...sizes][0], /claude|shop|agent is/);
+  assert.doesNotMatch([...sizes][0], /claude|shop/);
   // A family the page can define would load by the letters drawn.
+  assert.equal(line.textContent, "trusty-browser · An agent is working in this tab"); // Where Chrome draws no canvas.
   assert.deepEqual([...new Set(line.fonts)], ["600 12px system-ui, sans-serif"]);
 });
 

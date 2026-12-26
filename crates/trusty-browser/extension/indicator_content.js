@@ -219,8 +219,8 @@
   // What: the banner's line is drawn as pixels, and the canvas is always LINE in size, so neither its text, its length
   //   nor whether it holds names shows outside the closed root. Each part is drawn by itself: a name in a
   //   right-to-left script does not reorder the rest. A long name is cut; the shorter one keeps its room. A missing
-  //   name leaves the general words, and so do both when the canvas cannot be sealed. A screen reader gets the uncut names from the label, which no page API returns
-  //   from a closed root. The font is a generic one only: the page can define any other family, and the parts of it
+  //   name leaves the general words, and so do both when the canvas cannot be sealed. A screen reader gets the
+  //   uncut names from the label, which no page API returns from a closed root. The font is a generic one only: the page can define any other family, and the parts of it
   //   that Chrome then loads would tell the page the letters.
   // Test: tests/js/agent_marks.test.mjs `the names are drawn, never written, and nothing outside them changes`,
   //   `long and odd names are cut and stay plain text`; real Chromium: tests/extension/test_banner_names_live.mjs.
@@ -287,7 +287,7 @@
         background: #B7410E;
         box-shadow: 0 1px 4px rgba(0,0,0,.35); }
       canvas { all: initial; pointer-events: none; display: block; flex: 0 1 auto; min-width: 0; object-fit: cover;
-        object-position: left; }
+        object-position: left; overflow: hidden; white-space: nowrap; color: #FFFFFF; font: 600 12px/16px system-ui, sans-serif; }
       .low { top: auto; bottom: 6px; }
       .ring { position: fixed; display: block; width: 28px; height: 28px; margin: -14px 0 0 -14px;
         box-sizing: border-box; border: 3px solid #B7410E; border-radius: 50%; background: rgba(183,65,14,.2); }
@@ -299,6 +299,8 @@
     banner.setAttribute("role", "status");
     const line = document.createElement("canvas");
     line.style.cssText = `width: ${LINE.width}px; height: ${LINE.height}px;`;
+    // Chrome draws no canvas in a page whose JavaScript is off, but this text in its place; elsewhere it is not shown.
+    line.textContent = "trusty-browser · An agent is working in this tab";
     const cancel = button(element), drawn = {element, root, banner, line, cancel, concealed:false};
     banner.append(line, cancel);
     root.append(style, banner);

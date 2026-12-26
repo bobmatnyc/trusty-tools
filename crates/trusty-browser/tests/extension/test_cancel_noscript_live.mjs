@@ -9,7 +9,7 @@
 //   `a press works when JavaScript was off before the banner was drawn`.
 import assert from "node:assert/strict";
 import test from "node:test";
-import {FIXTURE, PRELUDE, button, cancelled, capture, handBack, read, worked} from "./lib/cancel_live.mjs";
+import {FIXTURE, PRELUDE, button, cancelled, capture, handBack, line, read, worked} from "./lib/cancel_live.mjs";
 import {ASK} from "./lib/cancel_under.mjs";
 import {sleep, withChromium} from "./lib/chromium.mjs";
 
@@ -49,5 +49,8 @@ test("a press works when JavaScript was off before the banner was drawn", {timeo
     assert.equal(moved.ok, true, JSON.stringify(moved));
     const document = await read(run, tab);
     assert.equal(await run(PLACED, tab), "", "the page's scripts still run");
+    // Chrome draws no canvas here; the banner must say all the same what it is.
+    const {pixels} = await line(browser, tab, url);
+    assert.ok(pixels > 300, `the banner's line has ${pixels} white pixels`);
     await pressed(t, browser, {tab, document, url}, "scripts off before the banner");
   }, {prelude:PRELUDE}));

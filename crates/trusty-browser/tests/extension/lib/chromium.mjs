@@ -6,6 +6,7 @@
 //   the extension's service worker over --remote-debugging-pipe and hands the body `run(fn, arg)`, which
 //   evaluates `fn(arg)` in the worker, and `openPage(file, width, height)` for an extension page (#13420).
 //   `press(url, {x, y})` is the user's mouse on the tab at `url`, sent past the extension's own debugger (#12983).
+//   `shoot(url, clip)` is what the user sees of that tab.
 //   `restartWorker()` stops the worker, wakes it and hands back the new one's `run` (#14102). `prelude` is source
 //   that runs first in every worker of the copy; `hosts` replaces the granted hosts. The
 //   browser, server and copy are removed afterwards.
@@ -201,6 +202,14 @@ export async function withChromium(t, fixture, body,
         await loaded();
       }};
     };
+    // A picture of the box `clip` of the tab at `url`, as a base64 PNG; no debugger bar, no concealed marks (#12983).
+    const shoot = async (url, {x, y, width, height}) => {
+      const target = (await send("Target.getTargets")).targetInfos.find(info => info.type === "page" && info.url === new URL(url).href);
+      const session = (await send("Target.attachToTarget", {targetId:target.targetId, flatten:true})).sessionId;
+      try {
+        return (await send("Page.captureScreenshot", {format:"png", clip:{x, y, width, height, scale:1}}, session)).data;
+      } finally { await send("Target.detachFromTarget", {sessionId:session}).catch(() => {}); }
+    };
     // `touch`: a finger; `held`: how long it is down, in ms; null leaves it down;
     //   `twice`: a mouse presses again that many ms after its release, as in a double-click.
     const press = async (url, {x, y}, {touch = false, held = 0, twice = null} = {}) => {
@@ -231,7 +240,7 @@ export async function withChromium(t, fixture, body,
       await send("Target.createTarget", {url:old.url.replace(/worker\.js$/, "setup.html")});
       return runIn(await attachWorker(send));
     };
-    return await body({run, openPage, press, restartWorker, url:`http://127.0.0.1:${server.address().port}/`});
+    return await body({run, openPage, press, shoot, restartWorker, url:`http://127.0.0.1:${server.address().port}/`});
   } catch (error) {
     failed = true;
     throw error;
