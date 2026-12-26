@@ -1,0 +1,326 @@
+[
+ {
+  "commit": "60d8a97750",
+  "from": "freeze named in issue 12028; PR 12097: every recording replays clean against it",
+  "paths": [
+   "replay/aliases",
+   "replay/architect_config",
+   "replay/brief-id",
+   "replay/il_agent",
+   "replay/il_timeline",
+   "replay/level_lint",
+   "replay/ruling_pack",
+   "replay/spec_drift_check",
+   "replay/stale-tasks",
+   "replay/stalled_tasks",
+   "replay/state-archive",
+   "replay/task_wait_check",
+   "replay/verify_claim"
+  ]
+ },
+ {
+  "commit": "60d8a97750",
+  "from": "issue 12087, acceptance criteria",
+  "paths": [
+   "replay/gh-session-track"
+  ]
+ },
+ {
+  "commit": "0fbbc81eed",
+  "from": "tests/fixtures/replay/README.md, the section of each script",
+  "paths": [
+   "replay/architect_mcp",
+   "replay/dashboard-db",
+   "replay/dashboard_add",
+   "replay/dashboard_attach",
+   "replay/dashboard_derive",
+   "replay/dashboard_ids",
+   "replay/dashboard_jsonl",
+   "replay/dashboard_qual",
+   "replay/dashboard_schema",
+   "replay/dashboard_store",
+   "replay/dashboard_updates",
+   "replay/ids36",
+   "replay/owner_answers",
+   "replay/pending-answers",
+   "replay/questions_rc",
+   "dashboard-db",
+   "owner_answers",
+   "dashboard/tally_corpus.json"
+  ]
+ },
+ {
+  "commit": "ed5ef9b910",
+  "from": "tests/fixtures/replay/README.md, the section of each script",
+  "paths": [
+   "replay/architect_mcp/reply-second.json",
+   "replay/architect_mcp/reply-force.json",
+   "replay/architect_mcp/reply-identical.json"
+  ]
+ },
+ {
+  "commit": "2088d57a4b",
+  "from": "tests/fixtures/replay/README.md, the section of each script",
+  "paths": [
+   "replay/statusline-tee"
+  ]
+ },
+ {
+  "commit": "2088d57a4b",
+  "from": "tests/fixtures/9801/README.md",
+  "paths": [
+   "9801"
+  ]
+ },
+ {
+  "commit": "29498ef7cf",
+  "from": "tests/fixtures/replay/README.md, the section of each script",
+  "paths": [
+   "replay/factory_tasks",
+   "replay/goal_reconcile",
+   "replay/task_pulse",
+   "replay/task_reconcile"
+  ]
+ },
+ {
+  "commit": "13d3208646",
+  "from": "tests/fixtures/replay/README.md, the section of each script",
+  "paths": [
+   "replay/dashboard_feed",
+   "replay/board_feed"
+  ]
+ },
+ {
+  "commit": "2b2096bf06",
+  "from": "tests/fixtures/replay/README.md, the section of each script",
+  "paths": [
+   "replay/task_steer",
+   "replay/il_agent/handback-pct-stale.json",
+   "replay/dashboard-db/footer-reminders.json",
+   "replay/dashboard-db/footer-reminders-json.json",
+   "replay/dashboard_ids/functions.json",
+   "replay/dashboard_ids/floor.json",
+   "replay/brief-id/next-empty.json",
+   "replay/brief-id/next-mixed.json",
+   "replay/brief-id/dashes-before-command.json",
+   "replay/brief-id/assign-new.json",
+   "replay/brief-id/assign-no-h1.json",
+   "replay/brief-id/assign-fence.json",
+   "replay/brief-id/help.json",
+   "replay/brief-id/help-assign.json",
+   "replay/brief-id/bad-arg-assign-path.json",
+   "replay/brief-id/help-next.json",
+   "replay/brief-id/next-request-empty.json",
+   "replay/brief-id/next-request.json",
+   "replay/brief-id/assign-request-link.json",
+   "replay/brief-id/assign-link-missing.json",
+   "replay/brief-id/assign-link-not-pair.json",
+   "replay/brief-id/assign-wrong-family.json",
+   "replay/brief-id/assign-bad-registry.json",
+   "replay/brief-id/find-request.json",
+   "replay/brief-id/find-linked.json",
+   "replay/brief-id/list-linked.json"
+  ]
+ },
+ {
+  "commit": "052219389e",
+  "from": "tests/fixtures/replay/README.md, the section of each script",
+  "paths": [
+   "replay/work_driver"
+  ]
+ },
+ {
+  "commit": "8f07e79e0f",
+  "from": "tests/fixtures/replay/README.md, the section of each script",
+  "paths": [
+   "replay/dashboard-db/batch-ok.json",
+   "replay/dashboard-db/create-options-bad.json",
+   "replay/dashboard-db/create-options-not-list.json",
+   "replay/dashboard-db/create-subs-bad-rec.json",
+   "replay/dashboard-db/create-subs-dup.json",
+   "replay/dashboard-db/create-subs-empty.json",
+   "replay/dashboard-db/create-subs-ok.json",
+   "replay/dashboard-db/jsonl-batch.json",
+   "replay/dashboard-db/jsonl-set.json",
+   "replay/dashboard-db/set-allow-id.json",
+   "replay/dashboard-db/set-json-file.json",
+   "replay/dashboard-db/set-json-stdin.json",
+   "replay/dashboard-db/set-replace.json",
+   "replay/dashboard-db/validate-untitled.json"
+  ]
+ },
+ {
+  "commit": "c825fbee21",
+  "from": "tests/fixtures/runtime_selftest/source.json",
+  "paths": [
+   "replay/runtime_selftest"
+  ]
+ },
+ {
+  "commit": "6ef3c3d5ad",
+  "from": "source.txt in each directory (trusty-tools commit)",
+  "paths": [
+   "replay/architect_config_bundled",
+   "replay/technical_level/table.json",
+   "replay/technical_level/values.json",
+   "replay/technical_level/read-jsonl.json",
+   "replay/technical_level/read-no-key.json",
+   "replay/technical_level/read-no-store.json",
+   "replay/technical_level/read-non-string.json",
+   "replay/technical_level/read-set.json",
+   "replay/technical_level/read-unknown-value.json"
+  ]
+ },
+ {
+  "commit": "60d8a97750",
+  "from": "freeze named in issue 12028; PR 12097: every recording replays clean against it; the runs that print no hook line were not re-recorded",
+  "paths": [
+   "replay/technical_level"
+  ]
+ },
+ {
+  "commit": "f2741d4",
+  "from": "README.md in each directory; usage.py and input-state.py at 988152c",
+  "paths": [
+   "a3",
+   "p1b"
+  ]
+ },
+ {
+  "commit": "67b4e04d13",
+  "from": "tests/fixtures/a3/README.md",
+  "paths": [
+   "a3/band.jsonl",
+   "a3/host.jsonl",
+   "a3/corpus_a3.json"
+  ]
+ },
+ {
+  "commit": "052219389e",
+  "from": "tests/fixtures/parity/source.json",
+  "paths": [
+   "parity"
+  ]
+ },
+ {
+  "commit": "06fd9c9f8e",
+  "from": "PR 13615: the il golden is regenerated at this freeze",
+  "paths": [
+   "il/golden",
+   "il/steps.jsonl"
+  ]
+ },
+ {
+  "commit": "2b2096bf06",
+  "from": "tests/fixtures/il/generate_checks.py",
+  "paths": [
+   "il/apply_cases.json",
+   "il/check_cases.json"
+  ]
+ },
+ {
+  "commit": "2b2096bf06",
+  "from": "PR 13018 and tests/fixtures/reminders/gen.py",
+  "paths": [
+   "reminders"
+  ]
+ },
+ {
+  "commit": "173d4f752f",
+  "from": "tests/fixtures/dashboard/pending/README.md gives the sha256 of dashboard_derive.py; this trusty-tools commit holds that file",
+  "paths": [
+   "dashboard/pending/goldens.json"
+  ]
+ },
+ {
+  "commit": "240965496a",
+  "from": "tests/fixtures/dashboard/pending/README.md",
+  "paths": [
+   "dashboard/pending/isotime.json"
+  ]
+ },
+ {
+  "commit": "unknown",
+  "from": "README.md or generator names the Architect scripts, no commit",
+  "paths": [
+   "a4",
+   "build",
+   "chat",
+   "commit_hooks/expected.json",
+   "instructions",
+   "share",
+   "transcript/goldens.json",
+   "tasks_w3d2/build.json",
+   "tasks_w3d2/factory.json",
+   "tasks_w3d2/goals.json",
+   "tasks_w3d2/reconcile.json",
+   "tasks_w3d2/steer.json",
+   "tasks_w3d2/tag.json"
+  ]
+ },
+ {
+  "commit": "unknown",
+  "from": "tests/fixtures/dashboard/README.md dates only derived.tally (0fbbc81eed)",
+  "paths": [
+   "dashboard"
+  ]
+ },
+ {
+  "commit": "unknown",
+  "from": "recorded from python/trusty-architect/scripts at an unnamed trusty-tools commit",
+  "paths": [
+   "ledger/writer",
+   "tasks_w3d2/pulse.json",
+   "tasks_w3d3"
+  ]
+ },
+ {
+  "commit": "unknown",
+  "from": "regen_il.py names the prototype datg.py, no commit",
+  "paths": [
+   "ledger/il"
+  ]
+ },
+ {
+  "commit": "unknown",
+  "from": "no generator is committed",
+  "paths": [
+   "tasks_track"
+  ]
+ },
+ {
+  "commit": "unknown",
+  "from": "cut from the output of a running fleet-poll.py; tests/parity_window6.rs names no commit",
+  "paths": [
+   "parity6"
+  ]
+ },
+ {
+  "commit": "unknown",
+  "from": "rewritten by hand to the 12897 rule, not recorded (tests/fixtures/replay/README.md)",
+  "paths": [
+   "replay/task_tag"
+  ]
+ },
+ {
+  "commit": "input",
+  "from": "not Python output: made-up or scrubbed input",
+  "paths": [
+   "briefs",
+   "commit_hooks",
+   "container_rule.json",
+   "dashboard/pending/cases.json",
+   "dashboard/pending/derive_cases.json",
+   "il/base_datg",
+   "il/legacy_datg",
+   "il/ilio",
+   "inbox",
+   "ledger",
+   "merge_check",
+   "profiles",
+   "serve",
+   "serve_answer",
+   "transcript"
+  ]
+ }
+]

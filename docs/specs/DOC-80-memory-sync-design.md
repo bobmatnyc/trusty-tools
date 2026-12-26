@@ -27,7 +27,7 @@ spec_refs:
 **Status:** Draft (design proposal; no runtime implementation authorized)
 **Spec ID:** `SPEC-MEMSYNC-01~draft` … `SPEC-MEMSYNC-11~draft` (DOC-80)
 **Subsystem:** `trusty-memory` (sync connector and dream worker child processes, daemon RPCs, status); `trusty-common` (`memory_core` record model and dream passes, changed only through the Architect); remote memory-store API (see [ADR-0069](../adr/0069-remote-memory-store-api-spec-location.md)); reference endpoint (see [ADR-0070](../adr/0070-memory-store-reference-implementation-repository.md))
-**Owner:** Bob Matsuoka (rulings); runtime owner assigned by the Architect (implementation)
+**Owner:** owner (rulings); runtime owner assigned by the Architect (implementation)
 **Last-updated:** 2026-10-04 (r2: review findings, owner decisions on OQ-1 to OQ-4, dream worker)
 **Requirements:** [DOC-79](./DOC-79-memory-sync-requirements.md). Requirement IDs (`R-…`) and conformance cases (`C-…`) below refer to it.
 **Decisions:** [ADR-0068](../adr/0068-memory-sync-and-dream-run-as-daemon-supervised-child-processes.md), [ADR-0069](../adr/0069-remote-memory-store-api-spec-location.md), [ADR-0070](../adr/0070-memory-store-reference-implementation-repository.md), all Proposed.

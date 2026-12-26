@@ -7,14 +7,17 @@
 //! What: fans `<binary> config --json` out to each selected member (via
 //! `probe::spawn_member_json`), collects the per-member envelopes (or the error
 //! when a member is absent / non-conformant), and renders a human summary or a
-//! `--json` aggregate object keyed by member.
+//! `--json` aggregate object keyed by member. A member whose CLI has no
+//! `config --json` is skipped, not failed (#13764). A bare run leaves out an
+//! internal member that is absent (#13859).
 //!
 //! Test: `tests` covers the aggregate shaping (`ConfigAggregate`) and the
-//! unknown-member guard; the `config --json` spawn is side-effecting.
+//! unknown-member guard; `tests/config_skip_13764.rs` runs the real binary
+//! against stub members.
 
 use serde::Serialize;
 
-use super::probe::spawn_member_json;
+use super::probe::{is_confirmed_absent, spawn_member_json, VerbUnsupported};
 use super::stable_set::{default_scope_with, is_on_host, select_members, StableMember};
 use crate::output::render_json;
 
@@ -74,9 +77,10 @@ pub struct ConfigAggregate {
     pub command: &'static str,
     /// Per-member config outcomes in stable-set order.
     pub members: Vec<MemberConfig>,
-    /// Members resolved but never spawned because they have no `config` verb
-    /// to forward: the control plane itself (#5805) and trusty-architect
-    /// (#12265) — see [`partition_forwardable`]. Absent when empty.
+    /// Members with no `config --json` to forward. Some are never spawned (the
+    /// control plane #5805, trusty-architect #12265; see
+    /// [`partition_forwardable`]); the rest refused the verb when spawned
+    /// (#13764, [`VerbUnsupported`]). Absent when empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub skipped: Vec<String>,
     /// Whether every member's config was obtained.
@@ -135,18 +139,24 @@ fn resolve(
 /// Handle `tctl config [<members>…]`.
 ///
 /// Why: Phase-2 entry point — show each selected member's effective config.
-/// What: resolves members through [`resolve`] (empty = the bare scope, #13770;
-/// unknown → exit 3), drops the control plane from the spawn list
-/// ([`partition_forwardable`], #5805), fetches each
+/// What: resolves members through [`resolve`] (empty = the bare scope, #13770,
+/// less an absent internal member, #13859; unknown → exit 3), drops the control
+/// plane from the spawn list ([`partition_forwardable`], #5805), fetches each
 /// remaining member's `config --json`, builds + renders the aggregate, returns
-/// the exit code. A selection that names ONLY the control plane is exit 3: it
-/// resolves to a real member, but that member has no config envelope to
-/// forward, and reporting an empty aggregate as exit 0 would be the same
-/// vacuous success #5806 fixed elsewhere.
-/// Test: `tests::run_naming_only_the_installer_is_a_usage_error`; the spawn
-/// itself is side-effecting and the aggregation is tested via `ConfigAggregate`.
+/// the exit code. A member that refuses the verb ([`VerbUnsupported`]) is
+/// skipped; every other error is a failure (#13764). A selection that NAMES
+/// only members without the verb is exit 3: they resolve, but there is no
+/// config envelope to forward, and reporting an empty aggregate as exit 0 would
+/// be the same vacuous success #5806 fixed elsewhere. Bare `tctl config` names
+/// nobody, so there it is exit 0.
+/// Test: `tests::run_naming_only_the_installer_is_a_usage_error`, and
+/// `bare_config_skips_members_without_the_verb_and_exits_0`,
+/// `a_member_that_fails_is_never_reported_as_skipped`,
+/// `bare_config_ignores_an_absent_internal_member_13859`,
+/// `naming_an_absent_internal_member_still_fails_13859`,
+/// `naming_only_a_member_without_the_verb_is_a_usage_error`.
 pub fn run(members: &[String], json: bool) -> i32 {
-    let (selected, unknown) = resolve(members, is_on_host);
+    let (mut selected, unknown) = resolve(members, is_on_host);
     if !unknown.is_empty() {
         let msg = format!("unknown member(s): {}", unknown.join(", "));
         if json {
@@ -157,10 +167,36 @@ pub fn run(members: &[String], json: bool) -> i32 {
         return 3;
     }
 
-    let (forward, skipped) = partition_forwardable(&selected);
-    if forward.is_empty() {
+    if members.is_empty() {
+        // #13859: `tctl install` never installs an internal member.
+        selected.retain(|m| {
+            let StableMember { internal, .. } = m;
+            !(*internal && is_confirmed_absent(&m.binary))
+        });
+    }
+    let (forward, mut skipped) = partition_forwardable(&selected);
+    let mut records = Vec::new();
+    for m in &forward {
+        let (config, error) = match spawn_member_json(&m.binary, "config") {
+            Ok(v) => (Some(v), None),
+            // #13764: no `config --json` is a skip; any other error is a failure.
+            Err(e) if e.is::<VerbUnsupported>() => {
+                skipped.push(m.crate_name.clone());
+                continue;
+            }
+            Err(e) => (None, Some(e.to_string())),
+        };
+        records.push(MemberConfig {
+            member: m.crate_name.clone(),
+            ok: error.is_none(),
+            config,
+            error,
+        });
+    }
+
+    if records.is_empty() && !members.is_empty() {
         let msg = format!(
-            "{} has no `config` verb to forward to (the control plane, whose config \
+            "{} has no `config --json` verb to forward to (the control plane, whose config \
              surface is `tctl config` itself, or a member that does not speak the \
              contract verbs). Name another member, or run `tctl config` bare.",
             skipped.join(", ")
@@ -172,24 +208,6 @@ pub fn run(members: &[String], json: bool) -> i32 {
         }
         return 3;
     }
-
-    let records: Vec<MemberConfig> = forward
-        .iter()
-        .map(|m| match spawn_member_json(&m.binary, "config") {
-            Ok(v) => MemberConfig {
-                member: m.crate_name.clone(),
-                ok: true,
-                config: Some(v),
-                error: None,
-            },
-            Err(e) => MemberConfig {
-                member: m.crate_name.clone(),
-                ok: false,
-                config: None,
-                error: Some(e.to_string()),
-            },
-        })
-        .collect();
 
     let aggregate = ConfigAggregate::build(records, skipped);
     if json {
@@ -226,7 +244,7 @@ fn print_human(aggregate: &ConfigAggregate) {
         }
     }
     for name in &aggregate.skipped {
-        println!("  {name:<18} skipped (no config verb to forward)");
+        println!("  {name:<18} skipped (no `config --json` verb to forward)");
     }
 }
 

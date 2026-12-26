@@ -423,10 +423,15 @@ async fn main() -> anyhow::Result<()> {
     // `tm doctor` check (see `core::doctor::run_doctor`'s doc comment).
     {
         let paths = trusty_mpm::core::paths::FrameworkPaths::default();
-        trusty_mpm::core::stale_skills::run_stale_mpm_skills_migration_once(
-            &paths.root,
-            &paths.claude_skills_dir(),
-        );
+        let skills = paths.claude_skills_dir();
+        // #13351: a sandboxed `tm` never migrates, or marks, a home outside it.
+        let scope = trusty_mpm::core::launch_home::sandbox_scope();
+        if scope.admits(&paths.root) && scope.admits(&skills) {
+            trusty_mpm::core::stale_skills::run_stale_mpm_skills_migration_once(
+                &paths.root,
+                &skills,
+            );
+        }
     }
 
     // #6288 step 1: the sandbox-reached commands run over the daemon's unix

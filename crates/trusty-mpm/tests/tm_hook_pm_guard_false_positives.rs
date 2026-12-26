@@ -837,3 +837,57 @@ fn pm_guard_refuses_a_comment_opened_ansi_c_quote_spelling_git_10567() {
         );
     }
 }
+
+/// 🔴 REGRESSION (#12361): the three named false refusals, judged by the whole
+/// `tm hook --pm-guard` dispatch, each beside the refusal that bounds it.
+///
+/// Test: itself; the class rows are in
+/// `a_python_edit_with_an_escaped_quote_is_no_delete_12361`,
+/// `a_printed_note_that_mentions_a_secret_name_is_no_copy_12361` and
+/// `a_python_splat_is_no_glob_12361`.
+#[test]
+fn pm_guard_allows_the_named_false_refusals_12361() {
+    let cwd = tempfile::tempdir().expect("tempdir");
+    for (name, body) in [
+        (
+            "splat.py",
+            "class L:\n    def __enter__(self):\n        return self\n    \
+             def __exit__(self, *a):\n        return False\n",
+        ),
+        ("reads_env.py", "print(open(\".env\").read())\n"),
+        (
+            "glob_a.py",
+            "import glob\nfor p in glob.glob(\"*a\"):\n    print(open(p).read())\n",
+        ),
+    ] {
+        std::fs::write(cwd.path().join(name), body).expect("write script");
+    }
+    for command in [
+        "python3 - <<'PY'\np='src/a.ts'\ns=open(p).read()\n\
+         s=s.replace('api.delete(`/orgs/${org}/secrets/${name}`)', 'don\\'t')\n\
+         open(p,'w').write(s)\nPY",
+        "printf '%s\\n' 'note: rotate the credentials and check the .env handling' > /tmp/q-note.txt",
+        "python3 splat.py",
+    ] {
+        let stdout = pm_guard_stdout_in(command, cwd.path());
+        assert_eq!(stdout.trim(), "", "must allow: {command}\ngot: {stdout}");
+    }
+    for command in [
+        "gh api -X DELETE repos/made-up-org/made-up-repo/actions/secrets/DEMO_NAME",
+        "bash <<'EOF'\ngh api -X DELETE repos/made-up-org/made-up-repo/actions/secrets/DEMO_NAME\nEOF",
+        // The Python text is run: by a pipe, or by `eval`.
+        "python3 - <<'PY' | sh\ns = 'don\\'t'\nprint('$C$R -X DELETE repos/o/r/actions/secrets/X')\nPY",
+        "eval \"$(python3 - <<'PY'\ns = 'don\\'t'\nprint('$C$R -X DELETE repos/o/r/actions/secrets/X')\nPY\n)\"",
+        "cat /made-up-demo/app/.env > /tmp/q-copy.txt",
+        "cp /made-up-demo/app/.env /tmp/q-copy.txt",
+        "printf '%s\\n' \"$(cat /made-up-demo/app/.env)\" > /tmp/q-note.txt",
+        "python3 reads_env.py",
+        "python3 glob_a.py",
+    ] {
+        let stdout = pm_guard_stdout_in(command, cwd.path());
+        assert!(
+            stdout.contains("\"deny\""),
+            "must deny: {command}\ngot: {stdout}"
+        );
+    }
+}

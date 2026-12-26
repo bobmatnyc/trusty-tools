@@ -334,7 +334,6 @@ crates/trusty-mpm/src/core/session_launch/settings.rs	deploy_output_style_writes
 crates/trusty-mpm/src/core/sm/agent/chat.rs	chat_inference_error_surfaces
 crates/trusty-mpm/src/core/sm/agent/chat.rs	chat_records_round
 crates/trusty-mpm/src/core/sm/agent/chat.rs	chat_unknown_provider_is_inference_error
-crates/trusty-mpm/src/core/sm/agent/chat.rs	chat_works_without_memory_feature
 crates/trusty-mpm/src/core/sm/agent/chat_action.rs	truncate_result_is_char_safe
 crates/trusty-mpm/src/core/sm/agent/chat_action.rs	truncate_result_keeps_short_input
 crates/trusty-mpm/src/core/sm/agent/chat_action_protocol.rs	inject_submit_arg_defaults_to_enter

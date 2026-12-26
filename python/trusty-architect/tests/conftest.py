@@ -88,3 +88,9 @@ def _owner_provenance_files_in_tmp(tmp_path, monkeypatch):
 def _no_live_tm_health(monkeypatch):
     """PR-B2: no cycle test dials the operator's tm socket; test_fleet_poll_deps.py injects its readings."""
     monkeypatch.setenv("TM_HEALTH", "off")
+
+
+@pytest.fixture(autouse=True)
+def _no_daily_ledger_check(monkeypatch):
+    """#14005: no poller test asks the operator's tmux servers or reads a real ledger; test_il_check.py turns it on over a fake."""
+    monkeypatch.setenv("IL_CHECK", "off")

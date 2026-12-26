@@ -25,11 +25,12 @@ use trusty_code::mcp::composed_name;
 use trusty_code::tools::{ToolRegistry, ToolResult};
 
 use super::provider_facts::{
-    BuiltFacts, ProviderMessage, build_facts, parse_gmail_message, preview_digest,
+    BuiltFacts, ProviderMessage, build_facts, parse_gmail_message, preview_digest, shown_of,
 };
 use super::{
-    Decision, Evaluated, FactsCheck, MessageFacts, MessageFactsSource, SharedFacts,
-    archive_eligibility, is_archive_or_label, message_ids, no_code_facts,
+    Decision, Evaluated, FactsCheck, MessageFacts, MessageFactsSource, Preview, SharedFacts,
+    archive_eligibility, archive_path, change_refusal, is_archive_or_label, message_ids,
+    no_code_facts, selection_refusal, transaction_refusal,
 };
 use crate::ask::bound_account::forced_account;
 use crate::ask::gw_backend::GWORKSPACE_PROVIDER;
@@ -153,6 +154,7 @@ impl MessageFactsSource for ProviderFacts {
         let evaluated = Evaluated {
             account: account.clone(),
             digest: key.preview_digest.clone(),
+            shown: shown_of(&msg),
         };
         let now = Instant::now();
         if let Some(held) = self.record(&account, id)
@@ -221,10 +223,17 @@ pub fn facts_for(loaded: &ToolRegistry, binding: SharedBinding, assistant: &str)
 /// needs the proposal's `check`, a current account equal to its account, a
 /// `reader`, and for every named message a re-read as that account whose
 /// [`preview_digest`] equals the recorded one and whose rebuilt facts are
-/// still eligible. Anything else is a JSON body with `status: "not_run"` and
-/// the message's `decision: "review"` and reason.
+/// still eligible. #13772: a `gmail_archive` message must instead still be
+/// in `INBOX`, carry the sender and subject recorded for the owner, and pass
+/// [`selection_refusal`] with the rest of the selection, the rule its screen
+/// used. A message whose transaction is now unresolved or unclear, and a call
+/// `change_refusal` names (such as a move to trash), do not run. Anything
+/// else is a JSON body with `status: "not_run"` and the message's
+/// `decision: "review"` and reason.
 /// Test: `crate::ask::tests::provider_facts_tests::a_message_changed_after_approval_does_not_run`,
-/// `crate::ask::tests::provider_facts_tests::an_approved_run_with_no_recorded_check_or_reader_does_not_run`.
+/// `crate::ask::tests::provider_facts_tests::an_approved_run_with_no_recorded_check_or_reader_does_not_run`,
+/// `crate::ask::tests::gmail_archive_tests::cut_off_important_and_action_mail_is_refused_on_both_paths`,
+/// `crate::ask::tests::gmail_archive_tests::a_recorded_sender_or_subject_unlike_the_mailbox_does_not_run`.
 pub async fn recheck_approved(
     tool: &str,
     args: &Value,
@@ -245,6 +254,9 @@ pub async fn recheck_approved(
         })
         .to_string()
     };
+    if let Some(reason) = change_refusal(args) {
+        return Err(refuse("", reason));
+    }
     let Some(check) = check else {
         return Err(refuse("", "no facts were recorded with the proposal"));
     };
@@ -267,6 +279,8 @@ pub async fn recheck_approved(
             "the call does not name the messages that were checked",
         ));
     }
+    let archive = tool == crate::ask::tools::gmail_archive::NAME;
+    let mut paths = Vec::with_capacity(ids.len());
     for id in ids {
         let Some(was) = check.digests.get(&id) else {
             return Err(refuse(&id, "no facts were recorded for this message"));
@@ -277,12 +291,38 @@ pub async fn recheck_approved(
                 "the message could not be read again before the run",
             ));
         };
+        let facts = build_facts(&msg).facts;
+        // #13772: before the digest, so the owner reads this reason for a
+        // message that names a transaction since the proposal.
+        if facts.preview == Preview::Complete
+            && let Some(reason) = transaction_refusal(&facts)
+        {
+            return Err(refuse(&id, reason));
+        }
         if preview_digest(&msg) != *was {
             return Err(refuse(&id, "the message changed since the proposal"));
         }
-        if archive_eligibility(&build_facts(&msg).facts) != Decision::ArchiveEligible {
+        if archive {
+            // #13772: the owner approved this sender and subject; a stored
+            // line naming others is not what he saw.
+            if check.shown.get(&id) != Some(&shown_of(&msg)) {
+                return Err(refuse(&id, "the sender or subject is not the one shown"));
+            }
+            if !msg.label_ids.iter().any(|label| label == "INBOX") {
+                return Err(refuse(&id, "the message is no longer in the inbox"));
+            }
+            let path = archive_path(&facts);
+            if selection_refusal(&[path]).is_some() {
+                return Err(refuse(&id, "the message is no longer available for review"));
+            }
+            paths.push(path);
+        } else if archive_eligibility(&facts) != Decision::ArchiveEligible {
             return Err(refuse(&id, "the message is no longer archive-eligible"));
         }
+    }
+    // #13772 (Architect ruling): the same selection rule as `screen_call`.
+    if let Some(reason) = selection_refusal(&paths) {
+        return Err(refuse("", reason));
     }
     Ok(())
 }

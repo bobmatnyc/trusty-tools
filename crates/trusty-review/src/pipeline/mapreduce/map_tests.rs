@@ -525,3 +525,41 @@ async fn map_per_file_request_carries_the_per_model_cap() {
         assert_eq!(seen, vec![expected, expected], "caps {caps:?}");
     }
 }
+
+/// #14133: a reply that does not parse is `Failed`, with its usage kept beside
+/// the outcome; a reply that parses has nothing unread.
+#[tokio::test]
+async fn map_unread_reply_is_failed_with_its_usage() {
+    let pm = pr_meta();
+    let context = ReviewContext::default();
+    let voice = VoiceConfig::default();
+    let c = ctx(&pm, &context, &voice);
+    let units = vec![review_unit("src/a.rs", "+fn a() {}")];
+
+    let llm: Arc<dyn LlmProvider> = Arc::new(RecordingLlm::with_response(r#"{"verdict":"APP"#));
+    let chunk = run_map_stage_graded(&units, &llm, &c, 1, &super::no_sections)
+        .await
+        .remove(0);
+    assert!(
+        matches!(
+            &chunk.outcome,
+            MapOutcome::Failed { file, error, hunk_oversized: false }
+                if file == "src/a.rs" && error.contains("not parsed")
+        ),
+        "{:?}",
+        chunk.outcome
+    );
+    let unread = chunk.unread.expect("the reply is kept");
+    assert_eq!(
+        (unread.tokens.input_tokens, unread.tokens.output_tokens),
+        (10, 5)
+    );
+    assert!(unread.findings.is_empty());
+
+    let llm: Arc<dyn LlmProvider> = Arc::new(RecordingLlm::approving());
+    let chunk = run_map_stage_graded(&units, &llm, &c, 1, &super::no_sections)
+        .await
+        .remove(0);
+    assert!(matches!(chunk.outcome, MapOutcome::Reviewed { .. }));
+    assert!(chunk.unread.is_none());
+}

@@ -35,8 +35,10 @@ WORKER_TARGET="${CARGO_TARGET_DIR:-$ROOT/target}/summarizer-convert"
 
 # The worker directory's rust-toolchain.toml applies only with it as the cwd.
 cd "$ROOT/workers/summarizer-convert"
+# #13966: the release build's features, so the CLI keeps its default backends.
 CARGO_TARGET_DIR="$WORKER_TARGET" cargo build \
-  -p trusty-summarizer -p trusty-summarizer-convert
+  -p trusty-summarizer -p trusty-summarizer-convert \
+  --features trusty-summarizer-convert/summarizer-backends
 cd "$ROOT"
 
 TRUSTY_SUMMARIZER_BIN="$WORKER_TARGET/debug/trusty-summarizer" \

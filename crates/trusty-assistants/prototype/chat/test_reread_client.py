@@ -77,14 +77,13 @@ const show = (state) => { document.visibilityState = state; if (docL.visibilityc
   }
   byId.text.value = "what is the plan"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
   const es = sources[sources.length - 1];
-  let closed = false; es.close = () => { closed = true; };
-  es.onopen(); fire(es, "chunk", { text: "Partial " });
+  await es.open(); await fire(es, "chunk", { text: "Partial " });
   server.turns[0] = { ...server.turns[0], state: "done", reply: "Recovered reply from the saved turn" };
   const before = reads();
   if (mode === "visible") { show("hidden"); show("visible"); }
-  else es.onerror(); // the gateway dropped the stream
+  else await es.drop(); // the gateway dropped the stream
   await tick(); await tick();
-  out.first = { ...snap(), closed, reread: reads() - before };
+  out.first = { ...snap(), closed: es.closed, reread: reads() - before };
   if (mode === "auth") {
     await sleep(1300); out.auth = { ...snap(), reread: reads() - before };
     await sleep(2500); out.later = { ...snap(), reread: reads() - before };

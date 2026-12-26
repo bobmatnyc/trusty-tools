@@ -4,11 +4,17 @@
 
 ✓ **Claude Code** — You need Claude Code installed. If not, install it from https://claude.com/download.
 
-✓ **Git & tmux** — Standard Unix tools. `tctl install` checks for them and prints an install hint for each one it cannot find.
+✓ **git and tmux** — Standard Unix tools. `tctl install` checks for them and prints an install hint for each one it cannot find.
 
-✓ **rtk** — `tm compress` shells out to it; without it `tm` falls back to a slower native compressor. macOS: `brew install rtk`. Linux: the installer prints no remedy; see https://github.com/rtk-ai/rtk. Do not run `rtk init`.
+✓ **curl** — The installer is fetched with `curl`, which it also needs to run.
 
-✓ **cargo and uv** — `tctl install --help` states that the install requires `cargo` and, for the orchestrator (`trusty-mpm`), `uv` on `PATH`. `cargo` is also the fallback when no prebuilt binary exists for your platform.
+✓ **python3 3.9 or newer** — The Architect's setup runs it. The installer refuses to install anything without it (`--no-service` skips that setup and the check). macOS: `brew install python3`.
+
+On Ubuntu, run `sudo apt-get update && sudo apt-get install -y curl ca-certificates git python3 tmux` (as root, leave out `sudo`), and install Claude Code separately.
+
+✓ **rtk** (optional) — `tm compress` shells out to it; without it `tm` falls back to a slower native compressor. macOS: `brew install rtk`. Linux: the installer prints no remedy; see https://github.com/rtk-ai/rtk. Do not run `rtk init`.
+
+✓ **cargo** (fallback only) — The installer downloads prebuilt binaries. It runs `cargo install` only when it cannot get one.
 
 ✓ **Network access** — The install downloads prebuilt binaries and the content bundle from GitHub, and falls back to `cargo install` (crates.io). When a build is already installed and the crates.io version lookup fails, the installer refuses to replace it and changes nothing. For the offline content route, see [Content step](#content-step-tm-content-update).
 
@@ -25,9 +31,15 @@ You do not configure any crate by hand.
 1. **Run the installer.** It installs `trusty-mpm` (`tm`), the services it
    needs and the Architect's files. It does not start a session.
 
+   Before you run the installer, install Claude Code, git, curl, tmux and python3 3.9 or newer. On Ubuntu, run `sudo apt-get update && sudo apt-get install -y curl ca-certificates git python3 tmux` (as root, leave out `sudo`), and install Claude Code separately.
+
    ```bash
    curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.sh | sh
    ```
+
+   Then open a new terminal, or run `export PATH="$HOME/.cargo/bin:$PATH"`.
+
+   On Linux, the installer does not start the memory and search services. Start them with `trusty-memory start` and `trusty-search start`. On Linux, `trusty-search start` may print Terminated and exit with status 143; the service still starts, and `trusty-search health` confirms it.
 
 2. **Run `tm architect`.** The installer prints this as its next step. It
    starts the Architect and attaches to it:
@@ -98,7 +110,7 @@ curl -sSf https://raw.githubusercontent.com/bobmatnyc/trusty-tools/main/install.
 2. Downloads the latest prebuilt `trusty-installer` release.
 3. Verifies the binary's SHA-256 checksum against the published value.
 4. Installs `trusty-installer` and creates a `tctl` alias to `~/.cargo/bin`.
-5. Offers to add `~/.cargo/bin` to your `$PATH` if it's not already there.
+5. Adds `~/.cargo/bin` to your `$PATH` if a new shell would not find it (with bash at a terminal, it asks first).
 6. Runs `tctl install` (interactive) to begin the full stack install.
 
 **Non-interactive mode** (for CI/scripts):
@@ -132,7 +144,7 @@ This command:
 - Automatically installs trusty-mpm **and its transitive dependencies** (trusty-memory, trusty-search) in the correct order.
 - Prefers prebuilt binaries (fast download + verify). Falls back to `cargo install` if prebuilts are unavailable.
 - Health-gates each installation (verifies the binary exists and responds to `--version`).
-- Starts daemons as system services (launchd on macOS, systemd on Linux). `tctl install` places no Linux service units.
+- Starts daemons as launchd services on macOS. On Linux it places no service units; start memory and search with `trusty-memory start` and `trusty-search start`.
 - Runs `tm content update` once `trusty-mpm` is placed; see [Content step](#content-step-tm-content-update).
 
 **Flags** (`tctl install --help` is authoritative):
@@ -177,7 +189,7 @@ Check the status of all daemons:
 tctl status
 ```
 
-**Example output (trimmed; `tctl status` is authoritative):** the real output has one row per stable-set member, in this order: `trusty-search`, `trusty-memory`, `trusty-analyze`, `trusty-review`, `tga`, `trusty-events`, `trusty-console`, `trusty-architect`, `trusty-summarizer`, `trusty-mpm`, `trusty-installer` (11 rows). The health values and the verdict depend on your host.
+**Example output (trimmed; `tctl status` is authoritative):** the real output has one row per stable-set member, in this order: `trusty-search`, `trusty-memory`, `trusty-analyze`, `trusty-review`, `tga`, `trusty-events`, `trusty-console`, `trusty-architect`, `trusty-summarizer`, `trusty-browser`, `trusty-mpm`, `trusty-installer` (12 rows). The health values and the verdict depend on your host.
 ```
 tctl status — stack summary
   trusty-search      <version>    up
@@ -286,18 +298,29 @@ Use the graceful restart convention (SIGTERM, not SIGKILL):
 # if the new one fails to load.
 trusty-search service install
 trusty-memory service install
-
-# trusty-mpm's daemon is supervised rather than self-installing, so it restarts
-# via kickstart:
-launchctl kickstart -k gui/$(id -u)/com.trusty.mpm
 ```
 
-Do not hand-run a `launchctl bootout` / `bootstrap` pair against a plist path.
-The legacy file `com.trusty.trusty-search.plist` does not exist, because
-`service install` deletes it as a legacy alias of `com.trusty.search`. A bootout/bootstrap pair also cannot evict a unit registered under a
-different label, and leaves the daemon down if the bootstrap fails.
+trusty-mpm's daemon is supervised rather than self-installing, so unload it, wait
+for it to exit, then load it:
 
-On Linux, the repository ships two units. Neither is installed for you: copy them in place yourself.
+```bash
+launchctl bootout gui/$(id -u)/com.trusty.mpm;
+for i in $(seq 30); do launchctl print gui/$(id -u)/com.trusty.mpm >/dev/null 2>&1 || break; sleep 1; done;
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.trusty.mpm.plist
+```
+
+Do not use `kickstart -k` for `com.trusty.mpm`: it keeps the old service
+settings and skips the session drain. Before you restart it, follow
+[Restart the daemon and dependent services](../reference/install-checkpoint.md#5-restart-the-daemon-and-dependent-services).
+
+For `trusty-search` and `trusty-memory`, do not replace `service install` with a
+hand-run `launchctl bootout` / `bootstrap` pair. The legacy file
+`com.trusty.trusty-search.plist` does not exist, because `service install`
+deletes it as a legacy alias of `com.trusty.search`. A hand-run pair also cannot
+evict a unit registered under a different label, and leaves the daemon down if
+the bootstrap fails.
+
+On Linux, the repository ships service units, including these two. Neither is installed for you: copy them in place yourself.
 
 ```bash
 # trusty-search: a system unit (deploy/systemd/trusty-search.service)
@@ -369,7 +392,7 @@ Every name should print nothing.
 
 1. **Check for missing tools:**
    ```bash
-   which claude git tmux cargo uv rtk
+   which claude git curl tmux python3 rtk
    ```
    If any are missing, `tctl install` prints an install hint for the ones it checks. Install them, then re-run.
 

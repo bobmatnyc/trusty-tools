@@ -300,6 +300,8 @@ const TRUSTY_TOOLS: ShippedSkill = ShippedSkill {
         // #12441: the text that gave the index-memory-limit default as
         // memory-limit; the daemon sets 75% of host RAM at start.
         "b38719727540f36bb369f39d63afdb3ade72d233ef8f20d8d32711d1a5ca72dc",
+        // #13970: the text with no trusty-markdown row or section.
+        "201d52dde9033faee3f43d3cc45ada2202e82a1d28c6fa7bc78743591b97c2fb",
     ],
 };
 

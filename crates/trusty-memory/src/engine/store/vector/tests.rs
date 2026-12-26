@@ -526,3 +526,66 @@ use crate::engine::store::kg_store::VECTOR_KEYS as VECTOR_KEYS_FOR_TEST;
 // #9275: `{uuid}#n` chunk rows read as one drawer.
 #[path = "chunk_tests.rs"]
 mod chunk_tests;
+
+/// Why (#14232): an exact match is scored by its true similarity, and "no
+/// vector" is an answer of its own.
+#[tokio::test]
+async fn similarity_by_id_matches_search_and_leaves_out_a_drawer_without_a_vector() {
+    let dir = tempdir().unwrap();
+    let store = UsearchStore::new(dir.path().join("test.usearch"), 384).unwrap();
+    let query = unit_vec(384, 0);
+    let (whole, split, bare) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let mut far = vec![0.0; 384];
+    far[0] = 1.0;
+    store.upsert(whole, unit_vec(384, 90)).await.unwrap();
+    // The best of a split drawer's rows counts, wherever it sits.
+    store
+        .upsert_chunks(split, vec![far, unit_vec(384, 40)])
+        .await
+        .unwrap();
+
+    let by_id = store
+        .similarities(&query, &[whole, split, bare])
+        .await
+        .unwrap();
+    let hits = store.search(&query, 10).await.unwrap();
+    assert_eq!(hits.len(), 2);
+    for hit in hits {
+        let own = by_id[&hit.drawer_id];
+        assert!(
+            (own - hit.score).abs() < 1e-5,
+            "{own} against {}",
+            hit.score
+        );
+    }
+    assert!(!by_id.contains_key(&bare));
+}
+
+/// Why (#14232): a query the store cannot compare is a failure, not a zero.
+#[tokio::test]
+async fn similarity_by_id_refuses_a_query_of_another_dimension() {
+    let dir = tempdir().unwrap();
+    let store = UsearchStore::new(dir.path().join("test.usearch"), 384).unwrap();
+    let id = Uuid::new_v4();
+    store.upsert(id, unit_vec(384, 1)).await.unwrap();
+    assert!(store.similarities(&[1.0, 0.0], &[id]).await.is_err());
+}
+
+/// Why (#14232): vectors of another model give meaningless similarities, so
+/// the lookup must fail rather than report them or report "no vector".
+#[tokio::test]
+async fn similarity_by_id_is_an_error_while_the_identity_is_blocked() {
+    use crate::engine::store::embedder_identity::{EmbedderIdentity, IdentityCheck};
+    let dir = tempdir().unwrap();
+    let store = UsearchStore::new(dir.path().join("test.usearch"), 384).unwrap();
+    let id = Uuid::new_v4();
+    store.upsert(id, unit_vec(384, 1)).await.unwrap();
+    store.identity_gate().record(
+        IdentityCheck::Mismatch {
+            stored: EmbedderIdentity::new("model-a", 384, false),
+            active: EmbedderIdentity::new("model-b", 384, false),
+        },
+        None,
+    );
+    assert!(store.similarities(&unit_vec(384, 1), &[id]).await.is_err());
+}

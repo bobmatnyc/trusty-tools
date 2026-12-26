@@ -656,6 +656,7 @@ const MCP_STATUS_DEGRADED_CONTEXT: &str = "degraded_context";
 /// Test: `wrap_result_never_carries_a_reviewer_model_fallback`,
 /// `wrap_result_infra_unavailable_sets_error_and_sentinel`,
 /// `wrap_result_degraded_stays_isError_false` (in `tools_tests.rs`),
+/// `wrap_result_names_the_files_past_a_limit`,
 /// `wrap_result_names_a_suppressed_reject_without_is_error`,
 /// `wrap_result_names_an_all_withheld_approve`,
 /// `wrap_result_names_the_status_of_a_clean_review`.
@@ -705,11 +706,18 @@ fn wrap_result(result: &ReviewResult) -> Value {
             "mcp_status".to_string(),
             Value::String(MCP_STATUS_DEGRADED_CONTEXT.to_string()),
         );
-        if let Some(reason) = result.error.as_deref() {
-            obj.insert(
-                "degraded_reason".to_string(),
-                Value::String(reason.to_string()),
-            );
+        // #14133: a review only past a limit has no `error`, so name its files.
+        let over_limit = &result.over_limit_files;
+        let reason = result.error.clone().or_else(|| {
+            (!over_limit.is_empty()).then(|| {
+                format!(
+                    "partial review; past the call or character limit: {}",
+                    over_limit.join(", ")
+                )
+            })
+        });
+        if let Some(reason) = reason {
+            obj.insert("degraded_reason".to_string(), Value::String(reason));
         }
     }
     envelope

@@ -284,7 +284,8 @@ async fn store_other_io_error_propagates() {
 /// separate lock descriptor), so nothing but the file lock serialises them —
 /// against the pre-fix store this loses entries and can corrupt the file.
 /// What: 6 concurrent tasks each upsert 5 distinct projects into one directory;
-/// all 30 must be present afterwards.
+/// all 30 must be present afterwards. A lock wait that runs out is retried
+/// only when another writer published during it (#13796).
 /// Test: this IS the test.
 #[tokio::test]
 async fn store_concurrent_tasks_do_not_lose_writes() {
@@ -295,10 +296,7 @@ async fn store_concurrent_tasks_do_not_lose_writes() {
         handles.push(tokio::spawn(async move {
             let mut store = ProjectStore::load(&root).await.expect("load");
             for i in 0..5u32 {
-                store
-                    .upsert(make_project(&format!("t{task}-{i}")))
-                    .await
-                    .expect("concurrent upsert");
+                upsert_while_others_publish(&mut store, &root, &format!("t{task}-{i}")).await;
             }
         }));
     }
@@ -314,6 +312,35 @@ async fn store_concurrent_tasks_do_not_lose_writes() {
         "lost concurrent upserts: {} of 30",
         all.len()
     );
+}
+
+/// The number of projects published in `root`'s store, read without the lock.
+async fn published(root: &std::path::Path) -> usize {
+    let mut store = ProjectStore::load(root).await.expect("load");
+    store.all().await.expect("all").len()
+}
+
+/// Upsert `name`, retrying a lock wait that ran out while another writer
+/// published; any other failure panics.
+// #13796: under slow disk writes, 29 queued fsyncing writers can outlast the
+// product's 10 s lock wait. The limit is an event, not the clock: a timeout
+// with no publish during it fails. Each retry needs a new publish, and at most
+// 30 happen, so the retries are bounded by that count.
+async fn upsert_while_others_publish(store: &mut ProjectStore, root: &std::path::Path, name: &str) {
+    loop {
+        let before = published(root).await;
+        match store.upsert(make_project(name)).await {
+            Ok(()) => return,
+            Err(ProjectStoreError::Lock(msg)) if msg.contains("timed out") => {
+                let after = published(root).await;
+                assert!(
+                    after > before,
+                    "lock wait ran out with no writer publishing: {msg}"
+                );
+            }
+            Err(e) => panic!("concurrent upsert: {e}"),
+        }
+    }
 }
 
 /// Repeated contention on the same store must complete, not deadlock.

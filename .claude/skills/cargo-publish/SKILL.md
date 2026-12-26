@@ -22,6 +22,12 @@ Every publish follows this exact sequence:
 0. scripts/check-publish-ready.sh <crate>   — MANDATORY, MUST PASS
 1. Pre-flight checks (fmt, clippy, tests)
 2. cargo publish --dry-run
+2a. Full `ci.yml` run green at the exact candidate commit — MANDATORY
+    (#14240). A changed commit needs a new run, the release PR's squash commit
+    included: release-workflow.md, step 4a. Check the result by hand before
+    step 4 (its step 4c). A LARGE release also requires the plain
+    `cargo test --workspace --no-fail-fast` run at that commit, which the CI run
+    does not replace, plus the additions in release-workflow.md, "Release lane".
 2b. scripts/preflight-publish.sh --check-only <crate>  — MANDATORY, MUST PASS
     BEFORE TAGGING (#6508): decides whether tagging is allowed. Tags here are
     immutable (#6178), so a failure found only AFTER tagging strands the
@@ -118,9 +124,12 @@ the expected pre-tag state, not a failure — `--check-only` reports it as
 same reason `merged-main` fails and `tag-parity` reports `TAG-MISSING`.**
 `.github/workflows/pre-publish.yml` has not run at the branch tip yet, so
 CHECK 8 reports no gating run found. Dispatch it first, before the first
-`--check-only` run of the session:
+`--check-only` run of the session. It needs a green full `ci.yml` run on the
+same commit, and a push to main no longer provides one (#14170): dispatch that
+first and wait for it, per release-workflow.md step 4a.
 
 ```bash
+gh workflow run ci.yml --ref <branch>   # wait for green, then:
 gh workflow run pre-publish.yml --ref <branch> -f sha=$(git rev-parse HEAD)
 ```
 
@@ -655,7 +664,7 @@ cargo search <crate-name> | head -3
 
 ```bash
 # 1. Inside worktree, change to repo root
-cd /Volumes/Kemono/Users/masa/Projects/trusty-tools/.claude/worktrees/publish-<crate>
+cd <repo root>/.claude/worktrees/publish-<crate>
 
 # 2. Verify on origin/main (git status should be clean from worktree creation)
 git status
@@ -864,6 +873,11 @@ Before declaring a publish complete:
 - [ ] `scripts/check-publish-ready.sh <crate>` (or `make publish-check CRATE=<crate>`) passed
 - [ ] Pre-flight checks passed (fmt, clippy, tests, check)
 - [ ] Dry-run succeeded
+- [ ] Full `ci.yml` run green at the exact commit being tagged and published,
+      checked by hand before the tag push; LARGE: the plain
+      `cargo test --workspace --no-fail-fast` run and the release-lane additions
+      are green at that commit too
+      ([step 4a](../../../docs/reference/release-workflow.md#release-steps))
 - [ ] `scripts/preflight-publish.sh --check-only <crate>` passed — MANDATORY
       before tagging (#6508); tags are immutable, so this is what catches a
       semver/changelog/gate failure before it can strand one

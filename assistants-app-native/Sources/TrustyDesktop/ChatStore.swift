@@ -65,6 +65,14 @@ final class ChatStore {
         let version = DispatchTime.now().uptimeNanoseconds
         Task { await cache.save(rows, thread: key, version: version) }
     }
+    func rate(_ key: ThreadKey, turn: String, rating: ReplyRating?) async throws {
+        try await api.rate(key, turn: turn, rating: rating)
+        guard let i = messages[key]?.firstIndex(where: { $0.replyTurnID == turn }) else { return }
+        historyGeneration[key, default: 0] += 1
+        messages[key]?[i].feedback = rating
+        saveMessages(key)
+    }
+
     var defaultAgent: String?
     var threads: [ThreadItem] = []
     var assistants: [String] = []
@@ -296,6 +304,8 @@ final class ChatStore {
 
     #if os(iOS)
     @ObservationIgnored private(set) var lastDeviceInferenceTurn: [ThreadKey: String] = [:]
+    /// The turn and the text received, when a reply stream ends without a completed reply (#14217).
+    @ObservationIgnored var replyCutShort: (@MainActor (String, String) -> Void)?
     #endif
 
     func send(_ key: ThreadKey, voiceText: String? = nil, onAccepted: ((String) -> Void)? = nil) async {
@@ -336,7 +346,7 @@ final class ChatStore {
                     uploaded.append(previous)
                     continue
                 }
-                activity[key] = "Uploading " + file.name
+                activity[key] = StepTable.row("upload").label // #14098: never the file name
                 let item = try await api.upload(file, to: key)
                 uploaded.append(item)
                 if let i = attachments[key]?.firstIndex(where: { $0.id == file.id }) {
@@ -399,16 +409,18 @@ final class ChatStore {
                 }
                 pending = ""
             }
-            defer { flushTask?.cancel(); flush() }
+            defer {
+                flushTask?.cancel(); flush()
+                observed.end() // #14098: a lost stream leaves no step out of the summary
+                if let i = messages[key]?.lastIndex(where: { $0.id == turn }) { messages[key]?[i].steps = observed.steps }
+            }
             try await api.stream(receipt) { kind, event in
-                let count = observed.timeline.count
+                let (count, shown) = (observed.steps.count, (observed.live, observed.answering))
                 observed.receive(kind, event)
                 if self.activity[key] != observed.status { self.activity[key] = observed.status }
-                if count != observed.timeline.count {
-                    self.turnActivity[key] = observed
-                    if let i = messages[key]?.lastIndex(where: { $0.id == turn }) {
-                        messages[key]?[i].steps = observed.steps
-                    }
+                if shown != (observed.live, observed.answering) { self.turnActivity[key] = observed }
+                if count != observed.steps.count, let i = messages[key]?.lastIndex(where: { $0.id == turn }) {
+                    messages[key]?[i].steps = observed.steps
                 }
                 if kind == "progress", event.state == "reply_received" {
                     self.streamingReplyText[key] = turn
@@ -470,6 +482,12 @@ final class ChatStore {
             }
         } catch { errors[key] = error.localizedDescription }
 
+        #if os(iOS)
+        // #14217: a failed, cancelled or stopped turn never becomes `completedSpeechTurn`.
+        if completed == nil, let turn = activeTurns[key] {
+            replyCutShort?(turn, messages[key]?.last(where: { $0.id == turn })?.text ?? "")
+        }
+        #endif
         if stopping.contains(key), let turn = activeTurns[key] {
             do {
                 let history = try await api.history(key)

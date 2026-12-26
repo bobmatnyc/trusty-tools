@@ -66,6 +66,8 @@ mod daemon_no_tcp_6288_s3;
 mod daemon_sigterm_survival_10597;
 // #9121: `tm daemon --sandbox` refuses secret-carrying envs, never printing values.
 mod sandbox_daemon_9121;
+// #13351: a sandboxed `tm` stays inside the sandbox whatever env it inherits.
+mod sandbox_home_13351;
 // #9557: a sandbox daemon reaches only its own tmux server.
 mod sandbox_tmux_9557;
 mod services_integration;
@@ -179,6 +181,7 @@ mod tm_hook_work_budget;
 // #10973: a compression-opportunity row per tool result.
 mod tm_hook_opportunity_10973;
 mod tm_hook_pretooluse_rewrite;
+mod tm_savings_breakdown_10973;
 // #7684: the project-rules carrier under each bypass and with pm-guard off.
 mod tm_hook_rules_carrier_7684;
 // #11536: the divert worker's narrower variable keeps the rules carrier.

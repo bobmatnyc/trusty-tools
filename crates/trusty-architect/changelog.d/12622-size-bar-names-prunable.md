@@ -1,0 +1,2 @@
+Fixed
+- The PM ledger's size-bar refusal now gives a step that makes the refused write fit: `prune --answered-hours 0`, with the records it archives, when that is enough; else the records in the store to close; else it says that the write itself is too large. It named the three largest records before, whether or not they could be closed or were in the store; `ledger::writer::show_warning` gives the warning `show` owes once `state.json` is past the 8 KB bar (#12622).

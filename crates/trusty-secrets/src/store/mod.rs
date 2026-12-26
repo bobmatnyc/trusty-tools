@@ -70,6 +70,8 @@ pub mod vercel;
 pub(crate) mod file;
 #[cfg(unix)]
 mod file_controls;
+// #14196: the sites a key's value may go to as a request header.
+pub mod header_sites;
 mod index;
 // #7519 P3: the Keeper Commander backend; spawns `keeper` through `cli`.
 #[cfg(all(unix, feature = "cli-backends"))]
@@ -150,6 +152,9 @@ pub use vault_blob::BlobFallback;
 #[cfg(test)]
 #[path = "config_scope_tests.rs"]
 mod config_scope_tests;
+#[cfg(test)]
+#[path = "git_checkout_tests.rs"]
+pub(crate) mod git_checkout_tests;
 #[cfg(test)]
 #[path = "index_tests.rs"]
 mod index_tests;

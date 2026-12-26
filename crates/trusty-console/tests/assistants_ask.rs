@@ -417,6 +417,83 @@ async fn ask_with_a_bad_client_surface_is_400_and_never_dials() {
     assert!(!seen.to_string().to_lowercase().contains(MARKER), "{seen}");
 }
 
+/// #14330: upload names go to the daemon at protocol 7, which a daemon
+/// without them refuses; that refusal is a visible failure, not an answer.
+#[tokio::test]
+async fn ask_forwards_attachments_at_protocol_7() {
+    let name = "att_0123456789abcdef-shot 1.png";
+    let body = json!({
+        "question": "look", "thread_id": "thr_0123456789abcdef", "attachments": [name]
+    })
+    .to_string();
+    let fx = Fixture::new(&["izzie"]);
+    let reply = reply_line(&json!({
+        "protocol": 7, "daemon_pid": 1, "outcome": "answer", "answer": "seen"
+    }));
+    let daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, reply);
+    let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(
+        daemon.await.expect("daemon task").request,
+        json!({
+            "protocol": 7, "question": "look", "files_session": "thr_0123456789abcdef",
+            "origin": "chat", "attachments": [name]
+        })
+    );
+
+    let fx = Fixture::new(&["izzie"]);
+    let old = reply_line(&json!({
+        "protocol": 4, "daemon_pid": 1, "outcome": "error", "kind": "protocol_mismatch",
+        "message": "the client speaks protocol 7, this daemon speaks 1 to 5"
+    }));
+    let _daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, old);
+    let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{got}");
+    assert_eq!(got["kind"], "protocol_mismatch", "{got}");
+}
+
+/// #14330: names that are not upload names, too many of them, and files on
+/// an ask that cannot carry them are refused before any dial.
+#[tokio::test]
+async fn ask_with_bad_attachments_is_400_and_never_dials() {
+    let good = "att_0123456789abcdef-a.txt";
+    let session = "thr_0123456789abcdef";
+    let fx = Fixture::new(&["izzie"]);
+    for body in [
+        json!({ "question": "q", "attachments": [good] }),
+        json!({ "question": "q", "thread_id": session, "attachments": [good], "kind": "digest" }),
+        json!({ "question": "q", "thread_id": session, "attachments": vec![good; 6] }),
+        json!({ "question": "q", "thread_id": session, "attachments": ["/etc/hosts"] }),
+        json!({ "question": "q", "thread_id": session,
+                "attachments": ["att_0123456789abcdef-../../x"] }),
+        json!({ "question": "q", "thread_id": session, "attachments": ["notes.txt"] }),
+    ] {
+        // No daemon listens, so a dial would be 503.
+        let (status, got) = post_ask(fx.state(), "izzie", &body.to_string(), Some(ORIGIN)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {got}");
+        assert!(got.to_string().contains("attachments"), "{got}");
+    }
+}
+
+/// #14330: a file the daemon refuses is `422` with the daemon's reason.
+#[tokio::test]
+async fn ask_with_a_refused_file_is_422_with_the_reason() {
+    let fx = Fixture::new(&["izzie"]);
+    let reply = reply_line(&json!({
+        "protocol": 7, "daemon_pid": 1, "outcome": "error", "kind": "attachment",
+        "message": "a.pdf: PDF files are not supported"
+    }));
+    let _daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, reply);
+    let body = json!({
+        "question": "q", "thread_id": "thr_0123456789abcdef",
+        "attachments": ["att_0123456789abcdef-a.pdf"]
+    });
+    let (status, got) = post_ask(fx.state(), "izzie", &body.to_string(), Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{got}");
+    assert_eq!(got["kind"], "attachment", "{got}");
+    assert_eq!(got["error"], "a.pdf: PDF files are not supported", "{got}");
+}
+
 /// #12453: a malformed window-thread key is refused before any dial.
 #[tokio::test]
 async fn ask_with_a_bad_thread_key_is_400() {
@@ -875,4 +952,189 @@ async fn a_client_hangup_mid_ask_closes_the_daemon_stream() {
         "the daemon stream stayed open after the client hung up: {read:?}"
     );
     server.abort();
+}
+
+// ─── #14098: the opt-in live step stream ─────────────────────────────────────
+
+/// POST `body` with `X-TA-Progress: <progress>`; status, content type and
+/// the raw body text.
+async fn post_ask_progress(
+    state: AppState,
+    id: &str,
+    body: &str,
+    progress: &str,
+) -> (StatusCode, String, String) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let host = listener.local_addr().expect("addr").to_string();
+    let router = guard_loopback_listener(build_router(state), &listener).expect("loopback guard");
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!("/api/console/assistants/{id}/ask"))
+        .header("host", host.clone())
+        .header("content-type", "application/json")
+        .header("origin", format!("http://{host}"))
+        .header("x-ta-progress", progress)
+        .body(Body::from(body.to_owned()))
+        .expect("request");
+    let resp = router.oneshot(req).await.expect("router response");
+    let status = resp.status();
+    let kind = resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    let bytes = resp.into_body().collect().await.expect("body").to_bytes();
+    (
+        status,
+        kind,
+        String::from_utf8(bytes.to_vec()).expect("utf-8"),
+    )
+}
+
+/// One daemon activity line.
+fn activity_line(value: Value) -> Vec<u8> {
+    reply_line(&json!({ "activity": value }))
+}
+
+/// The body's lines as JSON values.
+fn ndjson(text: &str) -> Vec<Value> {
+    text.lines()
+        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}")))
+        .collect()
+}
+
+/// Why: #14098 requirement 1 — with the header, the daemon's model and tool
+/// steps reach the caller in order, checked and re-encoded, then one final
+/// line with the plain route's status and body.
+#[tokio::test]
+async fn ask_with_progress_streams_checked_steps_then_one_final_line() {
+    let fx = Fixture::new(&["izzie"]);
+    let mut lines = Vec::new();
+    lines.extend(activity_line(
+        json!({"kind": "model", "state": "running", "at_ms": 1}),
+    ));
+    lines.extend(activity_line(
+        json!({"kind": "model", "state": "done", "at_ms": 9, "ms": 8, "text": "SECRET14098"}),
+    ));
+    lines.extend(activity_line(
+        json!({"kind": "tool", "state": "running", "name": "gmail_search", "at_ms": 10}),
+    ));
+    // Not a plain name: dropped, never passed on.
+    lines.extend(activity_line(
+        json!({"kind": "tool", "state": "running", "name": "/private/x", "at_ms": 10}),
+    ));
+    lines.extend(activity_line(
+        json!({"kind": "tool", "state": "done", "name": "gmail_search", "at_ms": 30, "ms": 20}),
+    ));
+    lines.extend(answer("forty-two"));
+    let daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, lines);
+    let (status, kind, text) =
+        post_ask_progress(fx.state(), "izzie", &question("what is it?"), "1").await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert_eq!(kind, "application/x-ndjson");
+    assert_eq!(
+        ndjson(&text),
+        vec![
+            json!({"activity": {"kind": "model", "state": "running", "at_ms": 1}}),
+            json!({"activity": {"kind": "model", "state": "done", "at_ms": 9, "ms": 8}}),
+            json!({"activity": {"kind": "tool", "state": "running", "name": "gmail_search", "at_ms": 10}}),
+            json!({"activity": {"kind": "tool", "state": "done", "name": "gmail_search", "at_ms": 30, "ms": 20}}),
+            json!({"status": 200, "body": {"instance": "izzie", "answer": "forty-two", "files": [], "owner": false}}),
+        ]
+    );
+    let seen = daemon.await.expect("daemon task");
+    assert_eq!(
+        seen.request,
+        json!({ "protocol": 1, "question": "what is it?", "origin": "chat", "progress": true })
+    );
+}
+
+/// Why: #14098 requirement 1 — any header value but `1` is the plain route:
+/// one JSON body and no `progress` in the daemon request.
+#[tokio::test]
+async fn ask_with_another_progress_value_is_the_plain_route() {
+    let fx = Fixture::new(&["izzie"]);
+    let daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, answer("forty-two"));
+    let (status, kind, text) =
+        post_ask_progress(fx.state(), "izzie", &question("what is it?"), "0").await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert_eq!(kind, "application/json");
+    assert_eq!(
+        serde_json::from_str::<Value>(&text).expect("json"),
+        json!({ "instance": "izzie", "answer": "forty-two", "files": [], "owner": false })
+    );
+    let seen = daemon.await.expect("daemon task");
+    assert_eq!(
+        seen.request,
+        json!({ "protocol": 1, "question": "what is it?", "origin": "chat" })
+    );
+}
+
+/// Why: #14098 requirement 1 — a daemon that hangs up mid-step leaves no
+/// open step: the console settles it as failed before the final `502` line.
+#[tokio::test]
+async fn ask_with_progress_settles_the_open_step_when_the_daemon_hangs_up() {
+    let fx = Fixture::new(&["izzie"]);
+    let lines = activity_line(
+        json!({"kind": "tool", "state": "running", "name": "web_search", "at_ms": 4}),
+    );
+    let _daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, lines);
+    let (status, _, text) = post_ask_progress(fx.state(), "izzie", &question("q"), "1").await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let got = ndjson(&text);
+    assert_eq!(got.len(), 3, "{text}");
+    assert_eq!(
+        got[1],
+        json!({"activity": {"kind": "tool", "state": "failed", "name": "web_search", "at_ms": 4}})
+    );
+    assert_eq!(got[2]["status"], 502);
+    assert_eq!(got[2]["body"]["kind"], "disconnected");
+}
+
+/// Why: #14098 — a refusal before the dial is the plain refusal, header or
+/// not; a daemon that is not running is found at the dial, so it is the
+/// stream's one final line with the plain `503` body.
+#[tokio::test]
+async fn ask_with_progress_refuses_before_the_dial_as_before() {
+    let fx = Fixture::new(&["izzie"]);
+    let (status, kind, text) = post_ask_progress(fx.state(), "nosuch", &question("q"), "1").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{text}");
+    assert_eq!(kind, "application/json");
+    let (status, kind, text) = post_ask_progress(fx.state(), "izzie", &question("q"), "1").await;
+    assert_eq!(
+        (status, kind.as_str()),
+        (StatusCode::OK, "application/x-ndjson"),
+        "{text}"
+    );
+    let got = ndjson(&text);
+    assert_eq!(got.len(), 1, "{text}");
+    assert_eq!(got[0]["status"], 503);
+    assert_eq!(got[0]["body"]["error"], "assistant not running");
+}
+
+#[tokio::test]
+async fn reply_feedback_is_scoped_and_separate_from_the_question() {
+    let fx = Fixture::new(&["izzie"]);
+    let daemon = fake_daemon(
+        &fx.socket("izzie"),
+        Duration::ZERO,
+        reply_line(
+            &json!({"protocol": 4, "daemon_pid": 4242, "outcome": "answer", "answer": "ok"}),
+        ),
+    );
+    let key = "thr_0000000000000000";
+    let mut body = json!({"question": "continue", "thread_key": key, "thread_id": key,
+        "reply_feedback": [["yes", true]]});
+    let (status, _) = post_ask(fx.state(), "izzie", &body.to_string(), Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    body["reply_feedback"] = json!([["a".repeat(64), false]]);
+    let (status, got) = post_ask(fx.state(), "izzie", &body.to_string(), Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    let request = daemon.await.expect("daemon task").request;
+    assert_eq!(request["question"], "continue");
+    assert_eq!(request["reply_feedback"], body["reply_feedback"]);
+    assert_eq!(request["origin"], "chat");
 }

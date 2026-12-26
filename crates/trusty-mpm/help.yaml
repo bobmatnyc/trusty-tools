@@ -180,7 +180,7 @@ commands:
       - name: note
         description: Note to post as an issue comment for the audit trail (repeatable)
       - name: runtime
-        description: "Runtime backend for the spawned session: claude-code (default) or tcode"
+        description: "Runtime backend for the spawned session: claude-code (default), tcode or tcode-micro"
   issue:
     description: YAML-configurable issue state-management (labels/transitions/assignee); gh default
     examples:

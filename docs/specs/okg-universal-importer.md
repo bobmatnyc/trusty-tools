@@ -2,7 +2,7 @@
 
 **Status:** Draft  
 **Subsystem:** trusty-kb — format extraction / connector framework / ingest engine; trusty-agents — connector adapters, assistant-facing tools, deterministic CLI surface  
-**Owner:** Engineering (trusty-agents / trusty-kb) / Bob Matsuoka  
+**Owner:** Engineering (trusty-agents / trusty-kb) / owner  
 **Last-updated:** 2026-07-25  
 **Spec ID:** `SPEC-OKGIMPORT-01~draft` … `SPEC-OKGIMPORT-07~draft` (DOC-55)  
 **Builds on:** DOC-54 [Trusty Agents Product Specification](./trusty-agents-product-spec.md) §5.1 (the `[[stores]]` config leg); the shipped OKG ingestion engine (#3881 / PR #3883); the OKG store binding (#3878)  

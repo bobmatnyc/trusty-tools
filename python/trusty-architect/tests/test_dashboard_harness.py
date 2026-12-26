@@ -15,6 +15,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "scripts"))
@@ -371,6 +372,10 @@ class TestCache(unittest.TestCase):
 class TestEndpoint(Fx):
     def setUp(self):
         super().setUp()
+        for name, answer in (("tmux_sessions", {"tm-a", "tm-b", "tm-c", "tm-d"}), ("pane_cwds", {})):   # #14005: never the host's own tmux
+            patch = mock.patch.object(dh, name, lambda answer=answer: answer)
+            patch.start()
+            self.addCleanup(patch.stop)
         self.store = ds.Store(os.path.join(self._tmp.name, "q"))
         self.store.set("sessions", "S01", {"name": "tm-a", "goal": "G01 · Ship it", "summary": "s"}, None)
         page = os.path.join(self._tmp.name, "index.html")

@@ -466,13 +466,11 @@ fn project_file(fx: &Fixture, rel: &str, body: &str) {
 /// The cited false positives the `secrets` key lifts (#13183), each a
 /// command that reads no credential, with the rule that refuses it today.
 /// The fixture files are written by [`cited_false_positive_files`].
-fn cited_false_positives() -> [(&'static str, &'static str); 4] {
+fn cited_false_positives() -> [(&'static str, &'static str); 3] {
     use crate::commands::pm_guard_secret_script::COMPUTED_COMMAND_RULE;
     [
         // #12361 refusal 2: a script path computed at run time.
         ("python3 -I $D/scan.py", SECRET_FILE_READ_RULE),
-        // #12361 (2026-12-03, datg.py): Python varargs `*a` read as a glob.
-        ("python3 varargs.py", SECRET_FILE_READ_RULE),
         // #10567: P4 released scripts/package_content.sh (line 42 comment ending in a backslash); fixture now synthetic
         // A script body the bash parser cannot read (an ERROR node).
         ("bash unparsed.sh", SECRET_FILE_READ_RULE),
@@ -503,7 +501,8 @@ const UNPARSED_BODY: &str = "#!/bin/bash\necho fake-ok )\n";
 /// 🔴 REGRESSION (#13183 AC1): with `secrets = false`, each cited false
 /// positive from #10567 and #12361 passes, on the guarded path's gated
 /// decision and on the bypass floor, and records no exemption (so no audit
-/// line and no grant). Each is refused with the key on.
+/// line and no grant). Each is refused with the key on. #12361: the Python
+/// varargs script passes with the key on too.
 #[test]
 fn secrets_off_lifts_the_cited_false_positives_13183() {
     let fx = fixture();
@@ -529,6 +528,25 @@ fn secrets_off_lifts_the_cited_false_positives_13183() {
             "key off, bypassed: {command}"
         );
     }
+    // #12361: `*a` in Python is a splat, not a glob, so no key is needed.
+    let call = bash(&fx, "python3 varargs.py");
+    let input = call.get("tool_input");
+    let on = ArchitectGate::new(&call, pm_env(&fx), || allowlist(&fx));
+    let deny = evaluate_secret_file_read_gated("Bash", input, &fx.project, &on);
+    assert_eq!(deny.map(|d| d.rule), None, "key on: varargs.py");
+    assert_eq!(
+        bypass_floor_rule(&fx, &call, || allowlist(&fx)),
+        None,
+        "key on, bypassed: varargs.py"
+    );
+    let off = ArchitectGate::new(&call, pm_env(&fx), || secrets_off(&fx));
+    let deny = evaluate_secret_file_read_gated("Bash", input, &fx.project, &off);
+    assert_eq!(deny.map(|d| d.rule), None, "key off: varargs.py");
+    assert_eq!(
+        bypass_floor_rule(&fx, &call, || secrets_off(&fx)),
+        None,
+        "key off, bypassed: varargs.py"
+    );
 }
 
 /// 🔴 REGRESSION (#13183 AC2): with `secrets = false`, the GP-007 checks the

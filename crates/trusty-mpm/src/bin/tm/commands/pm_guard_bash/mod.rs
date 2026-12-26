@@ -70,6 +70,8 @@ use worktree_add_argv::{git_dash_c_override, worktree_add_target_token};
 // #8572: an agent's branch switch in a dirty main checkout.
 mod head_switch;
 mod heredoc;
+// #13972: a closed here-document taken out of the text, its operator with it.
+mod heredoc_cut;
 // #9180: the program words of a here-document operator line.
 mod heredoc_line;
 // #8161: HEAD moves into a linked worktree a live agent stands in.

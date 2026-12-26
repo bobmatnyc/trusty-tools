@@ -28,6 +28,8 @@
 // #13772: the code facts source and its account- and preview-bound records.
 pub mod facts_records;
 pub mod provider_facts;
+// #13772: the transaction state the provider facts carry.
+mod transactions;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -43,6 +45,7 @@ use serde_json::{Value, json};
 pub const MAIL_LABEL_TOOLS: &[&str] = &[
     "modify_gmail_messages",
     "mcp__gworkspace__modify_gmail_messages",
+    crate::ask::tools::gmail_archive::NAME,
 ];
 
 /// Argument keys that add or remove labels on a write call.
@@ -81,6 +84,17 @@ pub trait MessageFactsSource: Send + Sync {
 pub struct Evaluated {
     pub account: String,
     pub digest: String,
+    /// #13772: the sender and subject code read from the same message.
+    pub shown: Shown,
+}
+
+/// The sender and subject of one message as the provider sent them, read by
+/// code from its headers ([`provider_facts::shown_of`]), never from model
+/// text. An absent header is an empty string.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Shown {
+    pub sender: String,
+    pub subject: String,
 }
 
 /// What an eligible archive or label proposal was evaluated against: the
@@ -90,6 +104,10 @@ pub struct Evaluated {
 pub struct FactsCheck {
     pub account: String,
     pub digests: BTreeMap<String, String>,
+    /// #13772: each message's code-read sender and subject, shown to the
+    /// owner in the proposal, the review and the Touch ID text.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub shown: BTreeMap<String, Shown>,
 }
 
 /// The source the ask path uses today: no code builds message facts yet, so
@@ -129,6 +147,20 @@ pub enum Preview {
     Missing,
 }
 
+/// The state of a transaction (a refund, payment or order) a message is about.
+/// A missing state is `Unclear`. Only `NotMentioned` lets a message into an
+/// archive proposal (#13772).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Transaction {
+    /// Code found no transaction in the message.
+    NotMentioned,
+    /// The message says it is not finished.
+    Unresolved,
+    /// The message names one, whatever it says of it.
+    #[default]
+    Unclear,
+}
+
 /// Where a fact about the message came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Basis {
@@ -163,6 +195,8 @@ pub struct MessageFacts {
     pub important: Signal,
     pub preview: Preview,
     pub basis: Vec<Basis>,
+    /// #13772: the state of a transaction the message is about.
+    pub transaction: Transaction,
 }
 
 /// The rule's answer for one message, with a reason the owner can read.
@@ -192,20 +226,52 @@ impl Decision {
     }
 }
 
+/// Why a message is kept back for its transaction, in words for the owner, or
+/// `None` when no transaction holds it.
+///
+/// Why: #13772 — an unconfirmed refund never enters an archive proposal, and
+/// an unclear state counts as unresolved.
+/// Test: `crate::ask::tests::archive_transaction_tests::an_open_or_unclear_transaction_is_never_proposed`.
+pub fn transaction_refusal(facts: &MessageFacts) -> Option<&'static str> {
+    match facts.transaction {
+        Transaction::NotMentioned => None,
+        Transaction::Unresolved => Some(
+            "it was kept back because it is about a transaction that is not finished, \
+             such as an unconfirmed refund",
+        ),
+        Transaction::Unclear => {
+            Some("it was kept back because it may be about a transaction and its state is unclear")
+        }
+    }
+}
+
 /// Whether `facts` make the message archive-eligible.
 ///
 /// Why: #13772 — one pure rule, so no prompt text can archive an important
 /// message.
-/// What: in order: an incomplete or missing preview gives `Review`; an action
-/// or important information gives `Keep`; an unknown action or importance
-/// gives `Review`; a basis made only of guesses (or none) gives `Review`.
-/// Only what is left is `ArchiveEligible`.
+/// What: in order: an incomplete or missing preview gives `Review`; an
+/// unresolved transaction gives `Keep` and an unclear one `Review`, or `Keep`
+/// beside an action or important information, which alone give `Keep` too; an
+/// unknown action or importance gives `Review`; a basis made only of guesses
+/// (or none) gives `Review`. Only what is left is `ArchiveEligible`.
 /// Test: `crate::ask::tests::archive_eligibility_tests::the_four_cases_and_each_failing_condition`.
 pub fn archive_eligibility(facts: &MessageFacts) -> Decision {
     match facts.preview {
         Preview::Truncated => return Decision::Review("the preview is incomplete"),
         Preview::Missing => return Decision::Review("the message content was not read"),
         Preview::Complete => {}
+    }
+    if let Some(reason) = transaction_refusal(facts) {
+        // #13772: a known action or importance still keeps it; the reason
+        // names the transaction.
+        let keep = facts.transaction == Transaction::Unresolved
+            || facts.action == Signal::Yes
+            || facts.important == Signal::Yes;
+        return if keep {
+            Decision::Keep(reason)
+        } else {
+            Decision::Review(reason)
+        };
     }
     if facts.action == Signal::Yes {
         return Decision::Keep("it asks the owner to act");
@@ -223,6 +289,51 @@ pub fn archive_eligibility(facts: &MessageFacts) -> Decision {
         return Decision::Review("only a model or keyword guess supports archiving it");
     }
     Decision::ArchiveEligible
+}
+
+/// The labels under `keys` of `args`, trimmed; a bare string counts as one.
+fn labels_under<'a>(args: &'a Value, keys: &[&str]) -> Vec<&'a str> {
+    let mut found = Vec::new();
+    for value in keys.iter().filter_map(|k| args.get(*k)) {
+        found.extend(value.as_str().map(str::trim));
+        for item in value.as_array().into_iter().flatten() {
+            found.extend(item.as_str().map(str::trim));
+        }
+    }
+    found
+}
+
+/// Why an archive or label call is refused for the change it asks for,
+/// whatever the messages are, or `None`.
+///
+/// Why: #13772 — no eligibility and no approval may turn a label call into a
+/// delete, or an archive into another label change.
+/// What: refuses an added `TRASH` or `SPAM` label (in any case) or a deleting
+/// `action`, and a removal of `INBOX` that comes with any other change.
+/// Test: `crate::ask::tests::archive_transaction_tests::a_delete_or_mixed_label_change_is_refused_for_eligible_mail`.
+pub(crate) fn change_refusal(args: &Value) -> Option<&'static str> {
+    let added = labels_under(args, &["add_label_ids", "addLabelIds"]);
+    let removed = labels_under(args, &["remove_label_ids", "removeLabelIds"]);
+    let action = args.get("action").and_then(Value::as_str).unwrap_or("");
+    let bins = ["TRASH", "SPAM"];
+    if added
+        .iter()
+        .any(|l| bins.iter().any(|bin| l.eq_ignore_ascii_case(bin)))
+        || ["trash", "delete", "spam"].contains(&action)
+    {
+        return Some(
+            "this call moves mail to trash or spam, which amounts to a delete; this \
+             assistant never deletes mail",
+        );
+    }
+    let inbox = removed
+        .iter()
+        .filter(|l| l.eq_ignore_ascii_case("INBOX"))
+        .count();
+    if inbox > 0 && (!added.is_empty() || inbox < removed.len()) {
+        return Some("an archive may only remove INBOX; this call changes other labels too");
+    }
+    None
 }
 
 /// Whether a call of `tool` with `args` archives or labels mail.
@@ -256,6 +367,56 @@ pub(crate) fn message_ids(args: &Value) -> Vec<String> {
         ids.push(id.to_string());
     }
     ids
+}
+
+/// How a `gmail_archive` selection may treat one message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArchivePath {
+    /// [`Decision::ArchiveEligible`]: may share a proposal with others.
+    Eligible,
+    /// A complete preview with no known action or importance, but not
+    /// eligible: only a single-message manual review (#13772 Review path).
+    ManualReview,
+    /// Cut off, missing, important or action mail, or mail that names a
+    /// transaction: never proposed.
+    Refused,
+}
+
+/// The [`ArchivePath`] of one message's code-built `facts`.
+/// Test: `crate::ask::tests::gmail_archive_tests::unknown_mail_is_a_single_message_review_only`.
+// #13772 (Architect ruling): unknown mail is manual review only, never automatic.
+pub fn archive_path(facts: &MessageFacts) -> ArchivePath {
+    match archive_eligibility(facts) {
+        Decision::ArchiveEligible => ArchivePath::Eligible,
+        Decision::Keep(_) => ArchivePath::Refused,
+        Decision::Review(_) if facts.preview != Preview::Complete => ArchivePath::Refused,
+        // #13772: an unclear transaction is not even a manual review.
+        Decision::Review(_) if transaction_refusal(facts).is_some() => ArchivePath::Refused,
+        Decision::Review(_) => ArchivePath::ManualReview,
+    }
+}
+
+/// Why a `gmail_archive` selection of messages on `paths` is refused, or
+/// `None` when it may be proposed (at screen) or run (at recheck).
+///
+/// Why: #13772 — screen and recheck apply one rule, so a selection the
+/// owner approved cannot run under a looser one.
+/// What: any [`ArchivePath::Refused`] message refuses the whole selection;
+/// a [`ArchivePath::ManualReview`] message is allowed only alone; a
+/// selection of eligible messages passes.
+/// Test: `crate::ask::tests::gmail_archive_tests::unknown_mail_is_a_single_message_review_only`,
+/// `crate::ask::tests::gmail_archive_tests::cut_off_important_and_action_mail_is_refused_on_both_paths`.
+pub fn selection_refusal(paths: &[ArchivePath]) -> Option<&'static str> {
+    if paths.contains(&ArchivePath::Refused) {
+        return Some("it includes cut-off, important or action mail; keep it");
+    }
+    if paths.len() > 1 && paths.contains(&ArchivePath::ManualReview) {
+        return Some(
+            "mail whose action or importance is unknown is proposed one message at a time, \
+             as a manual review",
+        );
+    }
+    None
 }
 
 /// The decision for message `id` from `source`'s code-built facts, or
@@ -295,8 +456,12 @@ pub async fn screen_proposal(
 /// [`screen_proposal`], answering on a pass what the call was evaluated
 /// against: `Ok(None)` for a call that is not an archive or label call,
 /// `Ok(Some(check))` for an all-eligible one whose every message names its
-/// account and digest, `Ok(None)` too when the source names none.
-/// Test: `crate::ask::tests::provider_facts_tests::a_message_changed_after_approval_does_not_run`.
+/// account and digest, `Ok(None)` too when the source names none. #13772:
+/// a `gmail_archive` call passes only when every message has code facts
+/// with evidence and the selection passes [`selection_refusal`]. A call that
+/// `change_refusal` names is refused whatever the facts say.
+/// Test: `crate::ask::tests::provider_facts_tests::a_message_changed_after_approval_does_not_run`,
+/// `crate::ask::tests::gmail_archive_tests::unknown_mail_is_a_single_message_review_only`.
 // #13772 fix round: the check is recorded with the proposal.
 pub async fn screen_call(
     tool: &str,
@@ -305,6 +470,44 @@ pub async fn screen_call(
 ) -> Result<Option<FactsCheck>, String> {
     if !is_archive_or_label(tool, args) {
         return Ok(None);
+    }
+    if let Some(reason) = change_refusal(args) {
+        return Err(format!("Nothing was run or proposed: {reason}."));
+    }
+    if tool == crate::ask::tools::gmail_archive::NAME {
+        if !crate::ask::tools::gmail_archive::valid(args) {
+            return Err("Invalid archive selection.".into());
+        }
+        let (mut checked, mut paths) = (Vec::new(), Vec::new());
+        let mut kept: Vec<String> = Vec::new();
+        for id in message_ids(args) {
+            let Some((facts, Some(evidence))) = source.facts_with_digest(&id).await else {
+                return Err(
+                    "Could not verify every selected message. Nothing was proposed.".into(),
+                );
+            };
+            paths.push(archive_path(&facts));
+            if facts.preview == Preview::Complete
+                && let Some(reason) = transaction_refusal(&facts)
+            {
+                kept.push(format!("message {id}: {reason}"));
+            }
+            checked.push((id, Some(evidence)));
+        }
+        // #13772: name each message kept back for its transaction, and why.
+        if !kept.is_empty() {
+            return Err(format!(
+                "Nothing was proposed. Tell the owner this mail stays in the inbox, and why: {}.",
+                kept.join("; ")
+            ));
+        }
+        // #13772 (Architect ruling): the same rule as `recheck_approved`.
+        if let Some(reason) = selection_refusal(&paths) {
+            return Err(format!("Nothing was proposed: the selection {reason}."));
+        }
+        return facts_check(checked)
+            .map(Some)
+            .ok_or_else(|| "Archive selection spans accounts.".into());
     }
     let ids = message_ids(args);
     let mut decisions: Vec<(String, Decision)> = Vec::with_capacity(ids.len().max(1));
@@ -342,16 +545,18 @@ pub async fn screen_call(
 /// digest, else `None` (an approved run is then refused).
 fn facts_check(evaluated: Vec<(String, Option<Evaluated>)>) -> Option<FactsCheck> {
     let mut account: Option<String> = None;
-    let mut digests = BTreeMap::new();
+    let (mut digests, mut shown) = (BTreeMap::new(), BTreeMap::new());
     for (id, e) in evaluated {
         let e = e?;
         if account.get_or_insert_with(|| e.account.clone()) != &e.account {
             return None;
         }
-        digests.insert(id, e.digest);
+        digests.insert(id.clone(), e.digest);
+        shown.insert(id, e.shown);
     }
     Some(FactsCheck {
         account: account?,
         digests,
+        shown,
     })
 }

@@ -162,6 +162,11 @@ pub enum PrepError {
     /// Test: `isolated_prep_refuses_a_bad_install_toml_11821`.
     #[error("refusing to prepare the session: {0}")]
     InstallPaths(#[from] trusty_common::install_paths::InstallPathsError),
+    /// #13351: `TRUSTY_SANDBOX=1` with no sandbox dir, so the user tier is
+    /// unknown. Fatal: refused before any write, never `<home>/.claude`.
+    /// Test: `an_unknown_sandbox_dir_refuses_isolated_prep_and_leaves_the_home_byte_identical_13351`.
+    #[error("refusing to prepare the session: {0}")]
+    Sandbox(String),
 }
 
 impl PrepError {
@@ -184,6 +189,7 @@ impl PrepError {
                 | Self::ClaudeVersion(_)
                 | Self::LaunchKeys(_)
                 | Self::InstallPaths(_) // #11821: unknown config dir refuses
+                | Self::Sandbox(_) // #13351: unknown sandbox dir refuses
         )
     }
 }

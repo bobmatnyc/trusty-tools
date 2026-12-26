@@ -17,8 +17,8 @@ implementation so a parse-error fix or a `serverInfo` change lands once.
 | (crate root) | `Request`, `Response`, `JsonRpcError`, `error_codes`, `initialize_response`, `run_stdio_loop` |
 | `service` | `ServiceDescriptor` — the registration contract a linked service implements to contribute tools to a merged OpenRPC document |
 | `openrpc` | `OpenRpcBuilder`, `discover_response` — build the `rpc.discover` manifest |
-| `daemon_bridge` | `DaemonBridgeConfig`, `ensure_daemon_up` — probe/spawn/poll a service's HTTP daemon before entering the dispatch loop |
-| `single_flight` | `StartLock`, `ensure_daemon_up_single_flight` — `flock(2)`-guarded variant so N concurrent bridge processes start exactly one daemon |
+| `daemon_bridge` | `DaemonBridgeConfig`, `ensure_daemon_up` — probe/spawn/poll a service's HTTP daemon before entering the dispatch loop. Behind the default `daemon-bridge` feature |
+| `single_flight` | `StartLock`, `ensure_daemon_up_single_flight` — `flock(2)`-guarded variant so N concurrent bridge processes start exactly one daemon. Behind the default `daemon-bridge` feature |
 | `daemon_bridge_json_rpc` | `UdsBridgeConfig`, `DaemonBridgeJsonRpc`, `run_stdio_bridge` — the shared stdio↔UDS JSON-RPC forwarder. **Feature-gated**, see below |
 | `bin/trusty-mcp` | `trusty-mcp <service>` — the one stdio MCP bridge binary, driving the forwarder against any trusty daemon's socket. **Feature-gated**, see below |
 
@@ -26,9 +26,10 @@ implementation so a parse-error fix or a `serverInfo` change lands once.
 
 | Feature | Default | What it turns on |
 |---|---|---|
+| `daemon-bridge` | on | The `daemon_bridge` and `single_flight` modules, and with them the crate's only dependency on `reqwest`. A consumer that needs only the JSON-RPC wire types sets `default-features = false` (#13964) |
 | `daemon-bridge-json-rpc` | off | The `daemon_bridge_json_rpc` module, and with it the crate's only dependency on `trusty-common` (its `uds` feature) |
 
-Everything else in this crate is pure `serde` / `tokio` / `reqwest`. The
+Everything else in this crate is pure `serde` / `tokio`, plus `reqwest` under `daemon-bridge`. The
 forwarder needs `trusty_common::uds`'s framed client, and that is a much heavier
 edge than a crate every MCP server links should carry unconditionally — so it is
 opt-in and the default rlib stays as lean as it is. Prove the edge is

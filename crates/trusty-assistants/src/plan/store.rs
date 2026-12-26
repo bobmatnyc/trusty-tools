@@ -22,6 +22,7 @@ use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 
 use super::PlanError;
+use super::catchup::{Decision, decide, resume_records};
 use super::rule::{Rule, Schedule, next_run, parse_zone};
 use crate::assistants::AssistantHome;
 use crate::handoff::ledger::{JsonlRecord, LockedJsonl};
@@ -65,7 +66,8 @@ pub enum PlanRecord {
         id: String,
         at: DateTime<Utc>,
     },
-    /// The plan is active again from `next_run`, the first slot after `at`.
+    /// The plan is active again from `next_run`: the first slot after `at`,
+    /// or for a `once` its one slot, which may be past (#14119).
     Resumed {
         v: u32,
         id: String,
@@ -191,6 +193,10 @@ pub struct Plan {
     /// #12836: when the last slot was claimed; not part of the JSON view.
     #[serde(skip)]
     pub fired_at: Option<DateTime<Utc>>,
+    /// #14119: when the plan was last resumed, `None` once it is paused again;
+    /// not part of the JSON view.
+    #[serde(skip)]
+    pub resumed_at: Option<DateTime<Utc>>,
     /// #12837: a recurring check whose missed gap is skipped, not run.
     pub monitor: bool,
     /// #12837: due slots that never ran on their own: the gap one catch-up
@@ -264,6 +270,7 @@ impl PlanFold {
                     last_thread: None,
                     last_error: None,
                     fired_at: None,
+                    resumed_at: None,
                     monitor: *monitor,
                     misses: 0,
                     origin_thread: origin_thread.clone(),
@@ -277,8 +284,14 @@ impl PlanFold {
                 continue;
             };
             let (state, next) = match record {
-                PlanRecord::Paused { .. } => (PlanState::Paused, None),
-                PlanRecord::Resumed { next_run, .. } => (PlanState::Active, *next_run),
+                PlanRecord::Paused { .. } => {
+                    plan.resumed_at = None;
+                    (PlanState::Paused, None)
+                }
+                PlanRecord::Resumed { at, next_run, .. } => {
+                    plan.resumed_at = Some(*at);
+                    (PlanState::Active, *next_run)
+                }
                 PlanRecord::Deleted { .. } => (PlanState::Deleted, None),
                 // #12836: a fired `once` has no next run and is complete.
                 PlanRecord::Fired {
@@ -490,24 +503,32 @@ impl PlanStore {
         found(&fold, id)
     }
 
-    /// Resume a paused plan from the first slot after `now`; the slots it
-    /// missed while paused are skipped. Resuming an active plan changes
-    /// nothing.
-    /// Test: `super::tests::store_tests::resume_skips_the_paused_slots`.
+    /// Resume a paused plan at `now`.
+    ///
+    /// What: a recurring plan resumes at its first slot after `now`; the
+    /// slots it missed while paused are skipped. #14119: a `once` plan keeps
+    /// its one slot, or becomes `missed` past the grace
+    /// ([`resume_records`]). Resuming any other plan changes nothing, except
+    /// an active `once` that no tick will run: one with no next run, which an
+    /// older build left behind, or one past the grace. It is settled like a
+    /// paused one, so a missed plan is never answered as active.
+    /// Test: `super::tests::store_tests::resume_skips_the_paused_slots`,
+    /// `super::tests::resume_tests` — the whole module.
     pub async fn resume(&self, id: &str, now: DateTime<Utc>) -> Result<Plan, PlanError> {
         let fold = self
-            .apply(|fold| {
+            .apply_many(|fold| {
                 let plan = fold.get(id).ok_or_else(|| unknown(id))?;
+                // #14119: active with no next run (an older resume), or past
+                // the grace (a late resume whose `skipped` write failed).
+                let stuck = plan.state == PlanState::Active
+                    && matches!(plan.rule, Rule::Once { .. })
+                    && (plan.next_run.is_none()
+                        || matches!(decide(plan, now), Decision::Skip { .. }));
                 // #12836: only a paused plan resumes; a complete one stays so.
-                if plan.state != PlanState::Paused {
-                    return Ok(None);
+                if plan.state != PlanState::Paused && !stuck {
+                    return Ok(Vec::new());
                 }
-                Ok(Some(PlanRecord::Resumed {
-                    v: PLAN_RECORD_VERSION,
-                    id: id.to_string(),
-                    at: now,
-                    next_run: next_run(&plan.schedule()?, now),
-                }))
+                resume_records(plan, now)
             })
             .await?;
         found(&fold, id)

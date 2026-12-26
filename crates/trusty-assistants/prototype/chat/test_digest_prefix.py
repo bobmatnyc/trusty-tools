@@ -89,7 +89,7 @@ class AskKindTests(unittest.TestCase):
 STEPS = r"""
   const turns = () => calls.filter((c) => /chat\/turn$/.test(c.url)).map((c) => c.body);
   const say = async (t) => { byId.text.value = t; byId.compose.onsubmit({ preventDefault() {} }); await tick();
-    fire(sources[sources.length - 1], "done", {}); await tick(); };
+    await fire(sources[sources.length - 1], "done", {}); await tick(); };
   await say("/digest " + ASK);
   await say("hello there");
   await say("/digestive biscuits");

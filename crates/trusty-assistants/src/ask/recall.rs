@@ -23,6 +23,7 @@
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
+use super::file_claims::line_in;
 use super::recall_concepts::concept;
 use super::turn_log::TurnRecord;
 
@@ -188,8 +189,22 @@ fn render(line: usize, turn: &TurnRecord) -> String {
         "[turn {line} · {at}] Q: {q} / A: {a}",
         at = turn.at,
         q = clip(&turn.question, half),
-        a = clip(&turn.answer, half),
+        a = clip_answer(&turn.answer, half),
     )
+}
+
+/// [`clip`] of `answer` that keeps its file line: a cut that would drop the
+/// line shortens the text before it instead (#14330).
+/// Test: `super::tests::attachments_guard_tests::a_kept_claim_comes_back_with_its_line`.
+fn clip_answer(answer: &str, max: usize) -> String {
+    let cut = clip(answer, max);
+    match line_in(answer) {
+        Some(line) if !cut.contains(line) => {
+            let room = max.saturating_sub(line.chars().count() + 1);
+            format!("{} {line}", clip(answer, room))
+        }
+        _ => cut,
+    }
 }
 
 /// `text` on one line, cut to at most `max` characters (never bytes); a cut

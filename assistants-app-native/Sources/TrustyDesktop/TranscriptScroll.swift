@@ -65,9 +65,17 @@ struct TranscriptFollow {
     }
 
     mutating func resume() { following = true }
+
+    /// #14098: a send (a new turn start) brings the view back to the latest row; the end of a turn does not.
+    /// Test: `TranscriptScrollTests.testASendResumesFollowingAndTheTurnEndDoesNot`.
+    static func resumesOnSend(from old: ContinuousClock.Instant?, to new: ContinuousClock.Instant?) -> Bool {
+        new != nil && new != old
+    }
 }
 
 struct TranscriptScroll<Content: View>: View {
+    /// #14098: a new value (a send) resumes following, so the live row is in view.
+    var resumeOn: ContinuousClock.Instant? = nil
     @State private var layout = TranscriptLayout()
     @State private var follow = TranscriptFollow()
     @Namespace private var coordinateSpace
@@ -94,6 +102,12 @@ struct TranscriptScroll<Content: View>: View {
                 }
                 .scrollIndicators(.hidden, axes: .vertical)
                 .coordinateSpace(name: coordinateSpace)
+                .onChange(of: resumeOn) { old, new in
+                    if TranscriptFollow.resumesOnSend(from: old, to: new) {
+                        follow.resume()
+                        proxy.scrollTo(end, anchor: .bottom)
+                    }
+                }
                 .overlay(alignment: .leading) { TranscriptTicks(layout: layout) }
                 .overlay(alignment: .bottom) {
                     if !follow.following {

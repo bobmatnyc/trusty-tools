@@ -133,6 +133,13 @@ tokio::task_local! {
     static APPROVED_ACCOUNT: String;
 }
 
+/// Only the approved runner sets the bound Google account for a write.
+pub(crate) fn in_approved_scope() -> bool {
+    APPROVED_ACCOUNT
+        .try_with(|account| !account.is_empty())
+        .unwrap_or(false)
+}
+
 /// Run `fut` with every gworkspace [`forced_account`] inside it held to
 /// `account`.
 ///
