@@ -106,11 +106,13 @@ Approve the Touch ID prompt on the Mac. Leave the pairing command running during
 
 The iPhone holds the session private key in memory. The Mac signs a grant for its public key after Touch ID. The verifier then checks the signature on each chat request. The pairing helper exchanges public data through the simulator app container.
 
-The growing composer keeps a draft per thread. Send changes the composer arrow to a stop square. The surrounding clock sweeps once per minute and shows elapsed time. One line under the prompt shows the turn's steps, from the server's model and tool events only; the words and icons are in `StepTable.swift`. It goes when the turn ends, and the reply keeps its "Worked for" list. Reply chunks appear as they arrive. The console ask currently supplies its final answer in one chunk. Text in the transcript is selectable.
+The growing composer keeps a draft per thread. Send changes the composer arrow to a stop square. The surrounding clock sweeps once per minute and shows elapsed time. One line under the prompt shows the turn's steps, from the server's model and tool events only; the words and icons are in `StepTable.swift`. It goes when the turn ends, and the reply keeps its "Worked for" list. Reply chunks appear as they arrive. The console ask currently supplies its final answer in one chunk. Text in the transcript is selectable. Replies show Markdown headings, separators, lists, quotes, tables and code, the same while they arrive and when opened again; the Mac app uses the same code (`ReplyMarkdown.swift`, `ReplyTextView.swift`). List marks and numbers show as written. Copy reply gives the original text. A selection stays within one block, such as a list item or a run of paragraphs; that is the price of the list indents.
 
 To regenerate the Xcode project after changing its structure, run `xcodegen generate` from the project directory.
 
 ## How TA features appear on iPhone
+
+The gear at the upper right opens the settings over the chat, in three groups: this device, all assistants, and the assistant of the current conversation. The paired phone can read the profile and the sign-ins; other settings are changed on the Mac. The avatar beside the gear shows your initials, or the picture of a contact you choose. The app keeps only a small copy of it, on the device and not in backups; "Remove picture" and "Forget Mac" delete it. OKG Explorer browses and searches what the assistant knows, read only (#14391). The Mac allows it for each device: Paired Devices, "Read knowledge (OKG)", off at first. What it shows is only in memory and is gone at the lock. The grid menu opens the conversations, and the threads and files.
 
 The TA API owns assistant selection defaults, thread identity and history, project assignments, branch ancestry, and turn outcomes. The iPhone owns presentation, navigation, input focus, and unsent drafts.
 

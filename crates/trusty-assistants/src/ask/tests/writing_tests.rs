@@ -21,6 +21,7 @@ use trusty_code::tools::{ToolExecutor, ToolResult};
 use trusty_okf::build::policy::DocStorePolicy;
 
 use super::{Scripted, empty_servers, instance, text, tool_call};
+use crate::ask::okg_index::TOP_K;
 use crate::ask::{
     AskEngine, AskOrigin, OKG_SEARCH_TOOL_NAME, OkgSearchTool, Origin, PROPOSE_HANDOFF_TOOL_NAME,
     ThreadRef,
@@ -924,6 +925,145 @@ async fn a_title_tie_asks_which_document_and_opens_none() {
         assert!(llm.requests().is_empty(), "{question}: the model ran");
     }
     assert_eq!(bytes(), before);
+}
+
+/// #14319: a title that holds a sentence mark is recognised in an open and in a
+/// revise request: two matches ask which one, one match runs as before. The
+/// last file's stem is a second spelling of its title, without the mark.
+#[tokio::test]
+async fn a_tied_title_with_a_mark_inside_asks_which() {
+    for (title, stem) in [
+        ("Dr. Smith Notes", "dr-smith-notes.md"),
+        ("Vol. 2 Notes", "vol-2-notes.md"),
+        ("Why? Notes", "why-notes.md"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (tied, _) = titled_home(&tmp, &[("again.md", title), (stem, title)]).await;
+        let other = tempfile::tempdir().unwrap();
+        let (single, sources) = titled_home(&other, &[(stem, title)]).await;
+        for question in [
+            format!("Revise my {title} draft"),
+            format!("Open my {title} draft"),
+        ] {
+            let llm = Arc::new(Scripted::new(vec![text("A shorter text.")]));
+            let answer = ask(&tied, &tmp, llm.clone(), &question).await;
+            assert!(answer.contains("Which one"), "{question}: {answer}");
+            assert!(llm.requests().is_empty(), "{question}: the model ran");
+
+            let llm = Arc::new(Scripted::new(vec![text("A shorter text.")]));
+            let answer = ask(&single, &other, llm.clone(), &question).await;
+            assert_eq!(llm.requests().len(), 1, "the model gets: {question}");
+            assert!(answer.contains(&link(&sources[0])), "{question}: {answer}");
+        }
+    }
+}
+
+/// #14319: the by-title forms take a title with a mark whole: two matches ask
+/// which one, one match is opened, and no match names the title as written.
+#[tokio::test]
+async fn a_by_title_request_takes_a_title_with_a_mark_whole() {
+    for (title, stem) in [
+        ("Dr. Smith Notes", "dr-smith-notes.md"),
+        ("Vol. 2 Notes", "vol-2-notes.md"),
+        ("Why? Notes", "why-notes.md"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (tied, _) = titled_home(&tmp, &[("again.md", title), (stem, title)]).await;
+        let one = tempfile::tempdir().unwrap();
+        let (single, sources) = titled_home(&one, &[(stem, title)]).await;
+        let no = tempfile::tempdir().unwrap();
+        let (none, _) = titled_home(&no, &[("harbor.md", OTHER_TITLE)]).await;
+        for (form, lookup) in [
+            ("Find my draft by title: {}", true),
+            ("Open my draft by title: {}. Give me the editor link.", true),
+            ("Open my draft by title: \"{}\"", true),
+            ("Open my draft titled \"{}\"", true),
+            ("Revise my draft by title: {}", false),
+            ("Revise my draft by title: \"{}\"", false),
+            ("Expand my draft titled \"{}\"", false),
+        ] {
+            let question = form.replace("{}", title);
+            let model = || Arc::new(Scripted::new(vec![text(NO_ACCESS)]));
+            let llm = model();
+            let answer = ask(&tied, &tmp, llm.clone(), &question).await;
+            assert!(answer.contains("Which one"), "{question}: {answer}");
+            assert!(llm.requests().is_empty(), "{question}: the model ran");
+
+            let answer = ask(&single, &one, model(), &question).await;
+            assert!(answer.contains(&link(&sources[0])), "{question}: {answer}");
+
+            if lookup {
+                let answer = ask(&none, &no, model(), &question).await;
+                let not_found = format!("The title \"{title}\" was not found");
+                assert!(answer.contains(&not_found), "{question}: {answer}");
+            }
+        }
+        // A build request: the tie is asked before the model.
+        let question = format!("Summarize my draft titled \"{title}\"");
+        let llm = Arc::new(Scripted::new(vec![text(NO_ACCESS)]));
+        let answer = ask(&tied, &tmp, llm.clone(), &question).await;
+        assert!(answer.contains("Which one"), "{question}: {answer}");
+        assert!(llm.requests().is_empty(), "{question}: the model ran");
+    }
+}
+
+/// #14319: words of the next sentence complete no title, and a title is found
+/// also where only the documents tell its end.
+#[tokio::test]
+async fn a_sentence_after_a_by_title_title_is_no_part_of_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let drafts = [
+        ("lamp.md", "Noon Lantern"),
+        ("road.md", "Which way? The Long road"),
+    ];
+    let (home, sources) = titled_home(&tmp, &drafts).await;
+    let llm = Arc::new(Scripted::new(vec![text(NO_ACCESS)]));
+    let question = "Open my draft by title: Which way? The Long road. Give me the link.";
+    let answer = ask(&home, &tmp, llm, question).await;
+    assert!(answer.contains(&link(&sources[1])), "{answer}");
+
+    let llm = Arc::new(Scripted::new(vec![text(NO_ACCESS)]));
+    let question = "Open my draft by title: Noon. Lantern oil is low";
+    let answer = ask(&home, &tmp, llm, question).await;
+    assert!(
+        answer.contains("The title \"Noon\" was not found"),
+        "{answer}"
+    );
+    assert!(!answer.contains("/docs?file="), "{answer}");
+}
+
+/// #14319: quotes round a part of a title do not end it when the rest of the
+/// line completes the title of a document.
+#[tokio::test]
+async fn quotes_round_a_part_of_a_title_do_not_end_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let drafts = [("lamp.md", "Noon Lantern"), ("harbor.md", OTHER_TITLE)];
+    let (home, sources) = titled_home(&tmp, &drafts).await;
+    let llm = Arc::new(Scripted::new(vec![text(NO_ACCESS)]));
+    let question = "Open my draft by title: \"Noon\" Lantern";
+    let answer = ask(&home, &tmp, llm, question).await;
+    assert!(answer.contains(&link(&sources[0])), "{answer}");
+}
+
+/// #14319: documents that hold a title and the words after it fill the first
+/// search; the title is found all the same.
+#[tokio::test]
+async fn words_after_a_title_do_not_crowd_it_out_of_the_search() {
+    let tmp = tempfile::tempdir().unwrap();
+    let crowd: Vec<(String, String)> = (0..TOP_K)
+        .map(|n| (format!("b{n}.md"), format!("Lantern Thanks {n}")))
+        .collect();
+    let mut drafts = vec![("a.md", "Lantern")];
+    drafts.extend(
+        crowd
+            .iter()
+            .map(|(file, title)| (file.as_str(), title.as_str())),
+    );
+    let (home, sources) = titled_home(&tmp, &drafts).await;
+    let llm = Arc::new(Scripted::new(vec![text(NO_ACCESS)]));
+    let question = "Open my draft by title: Lantern. Thanks";
+    let answer = ask(&home, &tmp, llm, question).await;
+    assert!(answer.contains(&link(&sources[0])), "{answer}");
 }
 
 /// #14319: the path of one tied document, given with the title, picks it.

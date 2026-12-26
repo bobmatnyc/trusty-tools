@@ -34,6 +34,7 @@ pub(crate) enum PrCmd {
     #[command(long_about = MERGE_LONG_ABOUT)]
     Merge(PrMergeArgs),
     /// Report, per open PR on a base branch, whether it is mergeable.
+    #[command(long_about = QUEUE_CHECK_LONG_ABOUT)]
     QueueCheck(PrQueueCheckArgs),
     /// Reclaim everything a merged PR made obsolete: branches, worktrees, claims.
     #[command(long_about = CLEANUP_LONG_ABOUT)]
@@ -317,12 +318,45 @@ pub(crate) struct PrMergeArgs {
     pub(crate) repo: Option<String>,
 }
 
+/// `tm pr queue-check --help` text.
+///
+/// Why (#14240): the `--batch` input file is written by hand or by a script,
+/// and `--help` is where its author looks.
+/// Test: `cli_parses_pr_queue_check_batch`, `input_accepts_the_help_example`.
+const QUEUE_CHECK_LONG_ABOUT: &str = r#"Report, per open PR on a base branch, whether it is mergeable.
+
+With --batch <FILE>, choose the PRs of one merge batch instead: print which PRs of the file enter, in which order, and one reason for each PR that does not. Run it inside a checkout of the repository; trial merges use a scratch directory. The command only reads: it writes nothing to GitHub or to the checkout.
+
+The file is JSON, one entry per candidate PR:
+
+  {"prs": [
+    {"number": 101, "head": "1111111111111111111111111111111111111111"},
+    {"number": 102, "head": "2222222222222222222222222222222222222222",
+     "merge_after": 101, "no_open_high": true},
+    {"number": 103, "head": "3333333333333333333333333333333333333333", "pair": 104},
+    {"number": 104, "head": "4444444444444444444444444444444444444444", "pair": 103},
+    {"number": 105, "head": "5555555555555555555555555555555555555555",
+     "exclude": "owed check too late"}
+  ]}
+
+  number        the PR
+  head          the full sha the scan passed; every fact must hold at this sha
+  merge_after   optional: a PR that must be on the base branch or earlier in the batch
+  pair          optional: a PR that must land together with this one; both entries say so
+  no_open_high  optional: true states that no HIGH finding is open, which admits a WARN
+  exclude       optional: a reason set by hand, one of: critic block, no scan, no D03, owed check too late, text conflict, local check failed, removed after failure
+
+Order: merge_after first, then the lower PR number; a pair stands together at its lower number; PRs that change the test selector or gate scripts go last. A batch holds at most 8 PRs.
+
+Exit codes with --batch: 0 the selection is complete, even when it is empty; 2 the file, GitHub or git could not be read in full, and no list is printed."#;
+
 /// Flags for `tm pr queue-check`.
 ///
 /// Why: the merge-queue procedure names a base branch and, optionally, one PR
 /// to check rather than the whole queue.
-/// What: the base branch, an optional single PR, `--repo`, and `--json`.
-/// Test: `cli_parses_pr_queue_check`.
+/// What: the base branch, an optional single PR, `--repo`, `--json`, and the
+/// `--batch` input file (#14240).
+/// Test: `cli_parses_pr_queue_check`, `cli_parses_pr_queue_check_batch`.
 #[derive(Debug, clap::Args)]
 pub(crate) struct PrQueueCheckArgs {
     /// Check only this PR instead of every open PR on `--base`.
@@ -336,9 +370,15 @@ pub(crate) struct PrQueueCheckArgs {
     #[arg(long)]
     pub(crate) repo: Option<String>,
 
-    /// Emit the same verdicts as a JSON array instead of one line per PR.
+    /// Emit the same verdicts as a JSON array instead of one line per PR; with
+    /// `--batch`, the selection as one JSON object.
     #[arg(long)]
     pub(crate) json: bool,
+
+    /// Choose a merge batch from the PRs in this JSON file; `--help` documents
+    /// the format.
+    #[arg(long, value_name = "FILE", conflicts_with = "pr")]
+    pub(crate) batch: Option<PathBuf>,
 }
 
 /// Flags for `tm pr cleanup` (#7275).

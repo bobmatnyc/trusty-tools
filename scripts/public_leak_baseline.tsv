@@ -1619,8 +1619,6 @@ python/trusty-architect/tests/test_dashboard_doc_links.py	ARCH_ID	2
 python/trusty-architect/tests/test_dashboard_doc_links.py	BRIEF_PATH	1
 python/trusty-architect/tests/test_dashboard_doc_links.py	RULING_DATED	3
 python/trusty-architect/tests/test_dashboard_factory_goal.py	RULING_DATED	1
-python/trusty-architect/tests/test_dashboard_goal_done.py	RULING_DATED	1
-python/trusty-architect/tests/test_dashboard_goal_park.py	RULING_DATED	1
 python/trusty-architect/tests/test_dashboard_goalprogress.py	RULING_DATED	2
 python/trusty-architect/tests/test_dashboard_harness.py	ARCH_ID	8
 python/trusty-architect/tests/test_dashboard_harness.py	RULING_DATED	5

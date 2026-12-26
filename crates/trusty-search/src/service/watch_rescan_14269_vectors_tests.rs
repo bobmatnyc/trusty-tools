@@ -24,8 +24,8 @@ const DIM: usize = 8;
 /// Answers each text with its own vector, counts the calls and keeps the last
 /// vector it gave.
 #[derive(Default)]
-struct RecordingEmbedder {
-    calls: AtomicUsize,
+pub(super) struct RecordingEmbedder {
+    pub(super) calls: AtomicUsize,
     last: std::sync::Mutex<Vec<f32>>,
 }
 
@@ -59,7 +59,7 @@ impl Embedder for RecordingEmbedder {
 
 /// An [`Fx`] with an embedder and a vector store, holding `a.rs` and `b.rs`
 /// with their vectors. The snapshot goes to the colocated directory.
-async fn vector_fixture() -> (Fx, Arc<RecordingEmbedder>, Arc<dyn VectorStore>) {
+pub(super) async fn vector_fixture() -> (Fx, Arc<RecordingEmbedder>, Arc<dyn VectorStore>) {
     let fx = Fx::new().await;
     let embedder = Arc::new(RecordingEmbedder::default());
     let store: Arc<dyn VectorStore> = Arc::new(UsearchStore::new(DIM).expect("store"));
@@ -81,12 +81,12 @@ fn snapshot_path(fx: &Fx) -> std::path::PathBuf {
 }
 
 /// What a kill leaves of the vectors: the store read back from its snapshot.
-async fn after_a_kill(fx: &Fx) -> UsearchStore {
+pub(super) async fn after_a_kill(fx: &Fx) -> UsearchStore {
     let loaded = UsearchStore::load_from(&snapshot_path(fx)).await;
     loaded.expect("load").expect("a snapshot on disk")
 }
 
-async fn only_id(fx: &Fx, file: &str) -> String {
+pub(super) async fn only_id(fx: &Fx, file: &str) -> String {
     let ids = fx.indexer.read().await.chunk_ids_for_file(file).await;
     assert_eq!(ids.len(), 1, "{file}: {ids:?}");
     ids[0].clone()

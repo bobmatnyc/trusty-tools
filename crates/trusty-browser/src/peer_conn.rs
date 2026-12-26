@@ -306,7 +306,10 @@ impl Peer {
                 }
                 // #12639: an extension older than the broker sends PermissionNeeded with no remedy,
                 // and every worker sends InvalidUrl bare.
-                crate::refusal::with_url_policy(crate::refusal::with_access_next(refusal))
+                let refusal =
+                    crate::refusal::with_url_policy(crate::refusal::with_access_next(refusal));
+                // #12440: NotPainted names its reason and next step.
+                crate::pages_frames::with_paint_reason(refusal, &observed)
             };
             if let Some(frame) = frame {
                 refusal = refusal.with("frame", frame);

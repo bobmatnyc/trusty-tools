@@ -287,8 +287,18 @@ pub fn named_read(question: &str) -> Option<String> {
 /// The tool `question` makes the engine read, and whether the question
 /// named it: a named [`ENGINE_READS`] tool first, else [`TASK_READ`] for a
 /// natural live task question (#12850).
-/// Test: `super::tests::live_state_unit_tests::natural_task_questions_follow_the_trigger_table`.
+///
+/// Why: the chat server adds text to every question ("end your reply with
+/// …"), and its words must neither block nor start a read.
+/// What: decides on [`super::owner_turns::owner_question`], which takes off
+/// only the server's exact text, once, at the very end. Any other text counts
+/// as the user's, a look-alike included.
+/// Test: `super::tests::live_state_unit_tests::natural_task_questions_follow_the_trigger_table`,
+/// `super::tests::live_state_unit_tests::the_text_the_chat_server_adds_never_changes_the_engine_read`,
+/// `super::tests::live_state_unit_tests::text_that_looks_like_the_servers_addition_does_not_lift_the_veto`.
 pub fn engine_read_for(question: &str) -> Option<(String, bool)> {
+    // #12850: the user's own words decide, not the chat server's.
+    let question = super::owner_turns::owner_question(question);
     if let Some(tool) = named_read(question) {
         return Some((tool, true));
     }
@@ -574,7 +584,8 @@ fn json_strings(value: &Value, out: &mut String) {
 /// What: a turn with no successful [`LIVE_TOOLS`] call returns `answer`
 /// byte for byte. After an engine read ([`Turn::engine_read`]), an answer
 /// that holds none of the read's values ([`backed`], whole token) is
-/// replaced by [`render_read`]. Otherwise each [`claims`] span not backed by
+/// replaced by [`render_read`] alone, its closing thread-name line dropped
+/// with it (#12850). Otherwise each [`claims`] span not backed by
 /// the live results, `question` or `instructions` becomes [`UNVERIFIED`] and
 /// [`UNVERIFIED_NOTE`] is appended; with none, `answer` is returned as is.
 /// #14330: a delivered text file backs the ids and titles it holds; with a
@@ -583,7 +594,8 @@ fn json_strings(value: &Value, out: &mut String) {
 /// `super::tests::live_state_tests::a_compliant_answer_after_the_engine_read_is_kept_byte_for_byte`,
 /// `super::tests::live_state_tests::every_task_id_in_the_answer_comes_from_this_turns_tool_result`,
 /// `super::tests::live_state_tests::a_non_task_answer_is_left_byte_identical`,
-/// `super::tests::live_state_tests::a_fenced_code_block_is_left_untouched`.
+/// `super::tests::live_state_tests::a_fenced_code_block_is_left_untouched`,
+/// `super::tests::live_state_unit_tests::a_replaced_answer_leaves_nothing_behind_its_name_line_included`.
 pub fn guard_answer(answer: &str, turn: &Turn, question: &str, instructions: &str) -> String {
     let given = format!("{question}\n{instructions}").to_lowercase();
     let mut evidence = given.clone();
@@ -608,6 +620,7 @@ pub fn guard_answer(answer: &str, turn: &Turn, question: &str, instructions: &st
             .any(|v| backed(v, &lower))
     {
         tracing::warn!(tool = %tool, "ask: the answer used nothing the engine read returned; read rendered");
+        // #12850: the read alone; a thread-name line can repeat the stale answer.
         return render_read(tool, &call.text);
     }
     // #14330: an id or title in a delivered text file is that file's; one on

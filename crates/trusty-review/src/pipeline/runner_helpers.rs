@@ -760,6 +760,8 @@ pub(super) async fn claim_slot(
             );
             result.verdict = Verdict::Unknown;
             result.error = Some("skipped: duplicate of a completed review".to_string());
+            // #14413: the only state that proves a finished review.
+            result.duplicate_of_finished = true;
             result.dry_run = true;
             // #1877: `result.findings` is empty here (no LLM call happened
             // yet) but keep the sync explicit rather than relying on the

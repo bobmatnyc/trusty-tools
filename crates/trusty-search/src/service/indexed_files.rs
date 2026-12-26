@@ -1,6 +1,6 @@
 //! Service-level mapping from `PathBuf` → chunk IDs currently in the index.
 //!
-//! Why: `CodeIndexer` exposes `add_chunk` / `remove_chunk_ids_committed` keyed by chunk ID,
+//! Why: `CodeIndexer` exposes `add_chunk` / `purge_file_committed` keyed by chunk ID,
 //! but the [`crate::service::watcher::FileWatcher`] only knows file paths. We must
 //! remember which chunk IDs a given file produced so a subsequent
 //! `WatchEvent::Removed` can drop them. Tracking this in core would couple
@@ -25,6 +25,8 @@ use tokio::sync::RwLock;
 #[derive(Clone, Default)]
 pub struct IndexedFiles {
     inner: Arc<RwLock<HashMap<PathBuf, Vec<String>>>>,
+    /// #14284: the index's one rescan retry; its watch loops share it here.
+    rescan_retry: Arc<crate::service::rescan_retry::RescanRetry>,
 }
 
 impl IndexedFiles {
@@ -44,6 +46,11 @@ impl IndexedFiles {
     /// per-chunk removal from the indexer.
     pub async fn take(&self, path: &Path) -> Option<Vec<String>> {
         self.inner.write().await.remove(path)
+    }
+
+    /// The rescan retry every watch loop of this index shares (#14284).
+    pub(crate) fn rescan_retry(&self) -> &Arc<crate::service::rescan_retry::RescanRetry> {
+        &self.rescan_retry
     }
 
     /// Snapshot of every file path currently tracked.

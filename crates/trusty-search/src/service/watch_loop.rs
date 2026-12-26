@@ -1,7 +1,7 @@
 //! Glue between [`crate::service::watcher::FileWatcher`] and `CodeIndexer`.
 //!
 //! Why: The watcher emits raw filesystem events; the indexer wants
-//! `index_file` / `remove_chunk_ids_committed` calls. This module bridges them and
+//! `index_file` / `purge_file_committed` calls. This module bridges them and
 //! maintains an [`IndexedFiles`] side-map so that file deletions can locate
 //! the chunk IDs that need to come out of the HNSW + corpus.
 //!
@@ -27,10 +27,10 @@ use tokio::task::JoinHandle;
 use crate::core::file_events::FileEventKind;
 use crate::service::indexed_files::IndexedFiles;
 use crate::service::walker::{rel_path_is_credential, should_skip_path_with_caps};
-use crate::service::watch_rescan::RescanFollowUp;
+use crate::service::watch_rescan::{RescanError, RescanFollowUp};
 // #7434: which root a watch covers, and its slot in the index's root table.
 use crate::service::watch_roots::WatchedRoot;
-use crate::service::watcher::{host_watch_mode, FileWatcher, WatchEvent};
+use crate::service::watcher::{host_watch_mode, start_sends_rescan, FileWatcher, WatchEvent};
 use crate::service::watcher_teardown::{
     drop_bounded_async, drop_bounded_blocking, WatcherGuard, WATCHER_TEARDOWN_BOUND,
 };
@@ -166,9 +166,14 @@ pub fn spawn_watch_loop(
 /// — every root of the index — because its deletion sweep walks the shared
 /// `IndexedFiles`, and a pass that knew only this root would evict every other
 /// root's files. `registry`, when present, is the live #7379 policy lookup.
+/// #14284: a start on an index with stored rows gets one rescan. On macOS a
+/// root with a top-level folder gets it from the watcher itself, stored rows or
+/// not, and the first reindex may wait for it.
 /// Test: `every_index_root_is_watched`,
+/// `a_watch_start_applies_an_offline_delete_on_every_backend`,
 /// `a_stuck_root_start_does_not_block_the_other_roots`,
-/// `rescan_covers_every_root`.
+/// `rescan_covers_every_root`,
+/// `a_failed_root_start_leaves_no_rescan_outstanding`.
 pub(crate) fn spawn_watch_loop_for_root(
     watched: WatchedRoot,
     table: Vec<WatchedRoot>,
@@ -179,14 +184,19 @@ pub(crate) fn spawn_watch_loop_for_root(
     registry: Option<crate::core::registry::IndexRegistry>,
 ) -> Result<WatcherTask> {
     let (tx, mut rx) = mpsc::unbounded_channel::<WatchEvent>();
-    // Retained so a failed dropped-event reconcile — and an undecidable live
-    // admission — can re-arm on this loop's own channel. The gate is what keeps
-    // the two callers to one outstanding timer (#7396). See
-    // `watch_rescan::RescanGate`.
-    let rescan_gate = crate::service::watch_rescan::RescanGate::new(tx.clone());
     // #9339: `FileWatcher::start` is bounded per root path (`start_bounded`).
     let root_path = watched.raw().to_path_buf();
-    let watcher = FileWatcher::start(root_path.clone(), tx)?;
+    // #14284: a start owes one rescan, which applies what changed while
+    // nothing watched. The OS watch asks for it only on some hosts and roots.
+    let start_rescan = (!start_sends_rescan(&root_path)).then(|| tx.clone());
+    let watcher = FileWatcher::start(root_path.clone(), tx.clone())?;
+    // Retained so a failed dropped-event reconcile — and an undecidable live
+    // admission — can re-arm on this loop's own channel. The gate is what keeps
+    // the two callers to one outstanding timer (#7396), and #14284 the loops of
+    // one index to one between them. See `watch_rescan::RescanGate`.
+    // #14284: made only once the watch runs, because a dropped gate hands a
+    // retry to the index's other loops. Events sent so far wait in `rx`.
+    let rescan_gate = crate::service::watch_rescan::RescanGate::for_index(tx, &indexed_files);
 
     // Canonicalize the root exactly as the reindex walker does (issue #402).
     // `std::fs::canonicalize` resolves symlinks so that the macOS `/var` →
@@ -203,6 +213,14 @@ pub(crate) fn spawn_watch_loop_for_root(
     let index_label = index_id.to_string();
 
     let join = tokio::spawn(async move {
+        if let Some(tx) = start_rescan {
+            // #14284: an index with no stored rows has nothing to reconcile.
+            let owed = crate::service::watch_rescan::holds_rows(&indexer).await;
+            if owed {
+                // The receiver is `rx`, held by this task: this cannot fail.
+                let _ = tx.send(WatchEvent::Rescan);
+            }
+        }
         // Consecutive failed reconciles, driving the retry backoff. Reset to 0
         // by the first pass that actually succeeds.
         let mut rescan_failures: u32 = 0;
@@ -282,6 +300,10 @@ pub(crate) fn spawn_watch_loop_for_root(
                                  rescan — some files could not be read or removed; will retry",
                             );
                         }
+                        // #14284: not a failure; the retry is armed above.
+                        Err(busy @ RescanError::Busy { .. }) => {
+                            tracing::info!(attempt = retry_attempt, "rescan deferred: {busy}");
+                        }
                         Err(err) => {
                             tracing::error!(
                                 index_id = %index_id,
@@ -336,8 +358,16 @@ pub(crate) fn spawn_watch_loop_for_root(
                 WatchEvent::Removed(path) => {
                     // #6524: same key `handle_removed` looks the file up by.
                     record_file_event(&file_events, FileEventKind::Removed, &watched, &path).await;
-                    handle_removed_in_root(&path, &index_id, &watched, &indexer, &indexed_files)
-                        .await;
+                    // #14284: only a proven deletion removes the file.
+                    crate::service::index_admission::apply_removed(
+                        &index_id,
+                        &path,
+                        &watched,
+                        &indexer,
+                        &indexed_files,
+                        &rescan_gate,
+                    )
+                    .await;
                 }
             }
         }
@@ -435,9 +465,9 @@ pub fn watcher_relative_path(canonical_root: &Path, raw_root: &Path, event_path:
     event_path.to_string_lossy().into_owned()
 }
 
-/// Re-chunk the file and merge it into the indexer. Stale chunks from a
-/// previous version of the same file are removed first so we don't accumulate
-/// dead entries on edit.
+/// Re-chunk the file and merge it into the indexer. Chunks of the previous
+/// version stay until the new ones are embedded, then leave with the commit
+/// (#14411).
 ///
 /// Every chunk this function leaves in the corpus is recorded in
 /// `indexed_files`, including on the `index_file` error path — see the comment
@@ -446,8 +476,10 @@ pub fn watcher_relative_path(canonical_root: &Path, raw_root: &Path, event_path:
 ///
 /// Test: `partial_commit_at_cap_then_delete_leaves_no_orphan_chunks` and
 /// `partial_commit_at_cap_then_edit_replaces_the_landed_chunk` in
-/// `tests/watcher_chunk_cap_orphans_100.rs`; the #9230 stale-chunk delete by
-/// `watcher_edit_delete_stamps_only_when_committed`.
+/// `tests/watcher_chunk_cap_orphans_100.rs`; the #9230 stamp by
+/// `watcher_edit_delete_stamps_only_when_committed`; #14411 by
+/// `a_search_while_a_watcher_save_embeds_finds_the_old_rows`,
+/// `a_watcher_save_whose_embedding_fails_keeps_the_old_rows`.
 ///
 /// Public so that integration test can call it directly instead of racing real
 /// OS watcher events for a state the debouncer makes hard to hit on purpose;
@@ -481,11 +513,13 @@ pub async fn handle_modified(
 /// chunks are replaced.
 /// What: the pre-#7434 body keyed by `watched.corpus_path(path)`; for the
 /// primary root that is byte-identical to `watcher_relative_path`. #13137:
-/// returns the typed read failure when the file could not be read, so the
-/// caller settles it with `index_admission::settle_read_failure` (a
-/// transient one is deferred to a rescan); `None` otherwise.
+/// returns the typed failure when the file could not be read, so the caller
+/// settles it with `index_admission::settle_read_failure` (a transient one is
+/// deferred to a rescan). #14411: a write that failed is transient too, unless
+/// the chunk cap refused it; `None` otherwise.
 /// Test: `modified_file_under_additional_root_updates_its_root_relative_chunks`,
-/// `edit_whose_read_times_out_is_deferred_to_rescan_not_dropped`.
+/// `edit_whose_read_times_out_is_deferred_to_rescan_not_dropped`,
+/// `a_watcher_save_whose_embedding_fails_arms_a_rescan`.
 #[doc(hidden)]
 pub async fn handle_modified_in_root(
     path: &Path,
@@ -578,60 +612,24 @@ pub async fn handle_modified_in_root(
     // silently breaking branch-boost (`set.contains("src/lib.rs")`) as well
     // as making the index non-portable across worktrees and CI machines.
     //
-    // Compute the relative key first so the stale-chunk removal and the
-    // subsequent record both use the same key (the relative path string).
+    // Compute the relative key first so the tracker, the write and the
+    // subsequent record all use the same key (the relative path string).
     // This also ensures a subsequent Removed event — which computes the same
     // relative key — finds the entry even when `notify` delivers a different
     // symlink form for the delete event.
     // #7434: keyed through the watch's own root (`@root<n>/…` off the primary).
     let path_str = watched.corpus_path(path);
 
-    // #3049 round 4: acquired BEFORE the stale-chunk removal below, not just
-    // before `index_file`. `remove_chunk_ids_committed` deletes from redb
-    // (fail-closed, #9212), so the removal is a durable write of its
-    // own; taking the guard after it left that loop racing a delete's
-    // `remove_dir_all`. Held to the end of the function, which covers the
-    // `index_file` write too.
+    // #3049 round 4: held to the end of the function, so no part of the
+    // durable write below races a delete's `remove_dir_all`.
     let _teardown_guard = crate::service::reindex::acquire_index_teardown_read(index_id).await;
 
-    // Drop any prior chunks for this file before re-indexing.
-    if let Some(stale_ids) = indexed_files
+    // #14411: only the tracker entry goes now. `index_file_outcome` embeds first,
+    // then replaces the stored rows, so a search or a failed embed keeps them.
+    let mut old_ids = indexed_files
         .take(&std::path::PathBuf::from(&path_str))
         .await
-    {
-        let idx = indexer.read().await;
-        // #9230: fail-closed and stamped, so an edit whose new content commits
-        // no chunks still moves `reindexed_unix`. A refused delete keeps the
-        // ids and their entry, and this edit is retried on the next event.
-        // #14269: the hash goes first, or an exit before `index_file` below
-        // leaves it over no rows and the next rescan skips the file. Under the
-        // path lock, released before `index_file` takes it.
-        let path_lock = idx.lock_path_for_write(&path_str).await;
-        let removed = match crate::service::reindex::hash::forget_file_hash(
-            index_id, &idx, &path_str,
-        )
-        .await
-        {
-            Ok(()) => idx.remove_chunk_ids_committed(&stale_ids).await,
-            Err(err) => Err(err),
-        };
-        drop(path_lock);
-        match removed {
-            Ok(true) => {
-                idx.rebuild_symbol_graph_now().await;
-                idx.record_incremental_commit(&path_str).await;
-            }
-            Ok(false) => {}
-            Err(err) => {
-                tracing::warn!(?err, file = %path_str, "watcher stale-chunk delete failed; kept for retry (#9230)");
-                drop(idx);
-                indexed_files
-                    .record(std::path::PathBuf::from(&path_str), stale_ids)
-                    .await;
-                return None;
-            }
-        }
-    }
+        .unwrap_or_default();
     let (chunks, _entities) = chunk_ast(&path_str, &content);
     let new_ids: Vec<String> = chunks.iter().map(|c| c.id.clone()).collect();
 
@@ -656,24 +654,22 @@ pub async fn handle_modified_in_root(
         // did fit. Returning without recording anything would leave those
         // committed chunks untracked: a later delete finds no `IndexedFiles`
         // entry, `handle_removed` returns early, and they stay in the corpus,
-        // BM25 and HNSW forever, with a later edit's stale-removal pass
-        // skipped the same way.
+        // BM25 and HNSW forever.
         //
         // Recorded from the corpus rather than from `new_ids` above, which is
         // what the file PARSED into, not what landed. When the two disagree
         // the corpus is the set a removal has to act on, so reading it here
-        // cannot leave a real chunk untracked. Error paths that commit nothing
-        // (the quarantine refusal, an embed failure) return an empty set and
-        // record nothing, which is also correct — the stale-removal pass above
-        // already took this file's prior entry.
-        // #10209: an unreadable corpus falls back to the parsed ids, a
-        // superset of what landed; removing an id that never landed is harmless.
+        // cannot leave a real chunk untracked. Error paths that change nothing
+        // (an embed failure, a refused delete) read the old rows back (#14411).
+        // #10209: an unreadable corpus falls back to the old and the parsed ids,
+        // a superset of what is stored; removing an id that is not is harmless.
         let landed = idx.file_chunk_ids(&path_str).await.unwrap_or_else(|e| {
             tracing::warn!(
                 ?path,
                 "landed-chunk read failed; tracking parsed ids: {e:#}"
             );
-            new_ids
+            old_ids.extend(new_ids);
+            old_ids
         });
         drop(idx);
         if !landed.is_empty() {
@@ -681,7 +677,9 @@ pub async fn handle_modified_in_root(
                 .record(std::path::PathBuf::from(&path_str), landed)
                 .await;
         }
-        return None;
+        // #14411: without a retry the old rows answer until the next save.
+        return (!err.is::<crate::core::indexer::ChunkCapRefusal>())
+            .then(|| crate::core::extract::ReadFailure::Transient(format!("{err:#}")));
     }
     drop(idx);
 
@@ -694,17 +692,19 @@ pub async fn handle_modified_in_root(
     None
 }
 
-/// Drop every chunk we previously recorded for `path` from the indexer.
+/// Drop everything the index holds for the deleted file `path`.
 ///
 /// Why: `WatchEvent::Removed` fires after a file is deleted. We must look up
 /// the chunk IDs that were recorded when the file was indexed and evict them
 /// from the HNSW + BM25 corpus so deleted files do not silently linger.
 ///
 /// What: normalizes the event path to the same repo-root-relative key used by
-/// `handle_modified` when it recorded the chunks, removes those chunk IDs,
-/// rebuilds the symbol graph once, and stamps the corpus when the delete
-/// left redb (#9230). A failed redb delete keeps the ids and re-records the
-/// entry, so a later event or rescan retries it. Uses `watcher_relative_path` with both
+/// `handle_modified` when it recorded the chunks, removes the file's chunks,
+/// hash and entities, rebuilds the symbol graph once, and stamps the corpus
+/// when the delete left redb (#9230). #14284: a file the tracker does not hold
+/// is removed only when it is proven deleted and the index stores chunks for
+/// it. A failed redb delete keeps the ids and re-records the entry, so a
+/// later event or rescan retries it. Uses `watcher_relative_path` with both
 /// the canonical and raw roots so that even when `notify` delivers the path
 /// in a different symlink form (e.g. `/var/…` vs `/private/var/…` on macOS)
 /// the lookup still hits the entry stored by `handle_modified`.
@@ -715,7 +715,8 @@ pub async fn handle_modified_in_root(
 /// `tests/watcher_chunk_cap_orphans_100.rs` covers the case where the entry it
 /// looks up was written by `handle_modified`'s error arm; the #9230 stamp by
 /// `watcher_delete_stamps_only_when_committed`; the #14269 hash removal by
-/// `a_watcher_delete_of_a_skipped_file_takes_its_chunks_and_its_hash`.
+/// `a_watcher_delete_of_a_skipped_file_takes_its_chunks_and_its_hash`; #14284
+/// by `a_live_delete_of_an_untracked_file_removes_it`.
 ///
 /// Public for that integration test on the same terms as `handle_modified`.
 #[doc(hidden)]
@@ -729,7 +730,8 @@ pub async fn handle_removed(
 ) {
     // #7434: see `handle_modified`'s wrapper.
     let watched = WatchedRoot::from_pair(canonical_root, raw_root);
-    handle_removed_in_root(path, index_id, &watched, indexer, indexed_files).await;
+    // A failure is logged there, and only a watch loop can arm a retry.
+    let _ = handle_removed_in_root(path, index_id, &watched, indexer, indexed_files).await;
 }
 
 /// [`handle_removed`] for one root of a multi-root index (#7434).
@@ -739,7 +741,12 @@ pub async fn handle_removed(
 /// answering) or hits a same-named primary-root file.
 /// What: the pre-#7434 body keyed by `watched.corpus_path(path)`; the #9230
 /// fail-closed delete and its stamp apply unchanged to every root's key.
-/// Test: `a_failed_delete_under_an_additional_root_withholds_its_stamp`.
+/// #14284: `Some` is a store read or a delete that failed. Nothing was removed,
+/// and the caller arms the rescan that tries again.
+/// Test: `a_failed_delete_under_an_additional_root_withholds_its_stamp`,
+/// `a_live_delete_whose_purge_fails_is_retried_by_a_rescan`,
+/// `a_live_delete_whose_store_read_fails_is_retried_by_a_rescan`,
+/// `a_live_delete_of_an_unknown_file_does_not_stop_a_reindex`.
 #[doc(hidden)]
 pub async fn handle_removed_in_root(
     path: &Path,
@@ -747,48 +754,64 @@ pub async fn handle_removed_in_root(
     watched: &WatchedRoot,
     indexer: &Arc<RwLock<CodeIndexer>>,
     indexed_files: &IndexedFiles,
-) {
+) -> Option<anyhow::Error> {
     // Compute the same relative key that handle_modified stored so the
     // lookup succeeds even when notify delivers a different symlink form
     // for the delete event (e.g. /var vs /private/var on macOS).
     let rel_key = watched.corpus_path(path);
-    let Some(ids) = indexed_files
-        .take(&std::path::PathBuf::from(&rel_key))
-        .await
-    else {
-        return;
-    };
-    if ids.is_empty() {
-        return;
+    let key = std::path::PathBuf::from(&rel_key);
+    let tracked = indexed_files.take(&key).await;
+    // #14284: the tracker is empty after a restart, so the stored rows answer
+    // for a file it does not hold.
+    if tracked.is_none()
+        && crate::service::deletion_proof::for_event(watched, path)
+            != crate::service::deletion_proof::Presence::Deleted
+    {
+        return None;
     }
     // #3049: the removal mutates the corpus — same guard as `handle_modified`.
     let _teardown_guard = crate::service::reindex::acquire_index_teardown_read(index_id).await;
     let idx = indexer.read().await;
+    // #14269: under the path lock, so a write of the same file never stores its
+    // hash over rows this delete then takes.
+    let path_lock = idx.lock_path_for_write(&rel_key).await;
+    if tracked.is_none() {
+        // #14284: most deletes are of files the index never held. Read under
+        // the lock, so another writer of the file is seen; nothing is written,
+        // so it must not count as a live write and stop a running reindex.
+        match idx.chunk_ids_by_file([rel_key.clone()].into()).await {
+            Ok(held) if held.values().all(Vec::is_empty) => {
+                path_lock.release_unwritten();
+                return None;
+            }
+            Ok(_) => {}
+            Err(err) => {
+                path_lock.release_unwritten();
+                tracing::warn!(?err, file = %rel_key, "watcher delete: stored chunks unreadable (#14284)");
+                return Some(err);
+            }
+        }
+    }
     // #9230: fail-closed, so a delete whose rows left redb stamps the corpus;
     // a refused one keeps the ids in memory and re-tracks them for a retry.
-    // #14269: the hash goes before the rows, or the same content restored later
-    // is hash-skipped by a rescan and never indexed. Under the path lock, so a
-    // write of the same file never stores its hash between the two steps.
-    let path_lock = idx.lock_path_for_write(&rel_key).await;
-    let removed =
-        match crate::service::reindex::hash::forget_file_hash(index_id, &idx, &rel_key).await {
-            Ok(()) => idx.remove_chunk_ids_committed(&ids).await,
-            Err(err) => Err(err),
-        };
+    // #14284: chunk, hash and entity rows leave redb in one transaction.
+    let purged = idx.purge_file_committed(index_id, &rel_key).await;
     drop(path_lock);
-    match removed {
-        Ok(committed) => {
-            idx.rebuild_symbol_graph_now().await;
+    match purged {
+        Ok((removed, committed)) => {
+            if removed > 0 {
+                idx.rebuild_symbol_graph_now().await;
+            }
             if committed {
                 idx.record_incremental_commit(&rel_key).await;
             }
+            None
         }
         Err(err) => {
             tracing::warn!(?err, file = %rel_key, "watcher delete failed; kept for retry (#9230)");
             drop(idx);
-            indexed_files
-                .record(std::path::PathBuf::from(&rel_key), ids)
-                .await;
+            indexed_files.record(key, tracked.unwrap_or_default()).await;
+            Some(err)
         }
     }
 }

@@ -17,18 +17,16 @@ struct TrustyMark: View {
 
 struct PhoneChat: View {
     @Bindable var store: ChatStore
-    let systemSize: DynamicTypeSize
-    @Binding var offset: Int
     let assets: () -> Void
     let settings: () -> Void
+    let picture: AvatarPicture
+    let voiceChat: PhoneVoiceChat
     @Environment(\.horizontalSizeClass) private var widthClass
     @State private var showThreads = false
     @State private var editing = false
     @State private var editorOpen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var composerActivity = 0
-    @AppStorage("deviceBedrockTextOnly") private var deviceBedrockTextOnly = false
-    @State private var voiceChat = PhoneVoiceChat()
     @State private var pickerKey: ThreadKey?
     @State private var pickingFiles = false
     @State private var width: CGFloat = 0
@@ -37,18 +35,15 @@ struct PhoneChat: View {
     var body: some View {
         ComposerStage(expanded: editorOpen, restingWidth: composerWidth) {
         VStack(spacing: 0) {
-            HStack {
-                WorkspaceMenu(assets: assets, settings: settings) {
-                    Button("Conversations", systemImage: "bubble.left.and.bubble.right") {
-                        editing = false
-                        showThreads = true
-                    }
-                    if thread?.assistant == "izzie" {
-                        Toggle("Direct Bedrock (text only, no tools)", isOn: $deviceBedrockTextOnly)
-                    }
-                }
-                TextSizeMenu(systemSize: systemSize, offset: $offset)
-                Spacer()
+            HStack(spacing: 0) {
+                WorkspaceMenu(conversations: {
+                    editing = false
+                    showThreads = true
+                }, files: {
+                    editing = false
+                    assets()
+                })
+                Spacer(minLength: 4)
                 Menu {
                     ForEach(store.assistants, id: \.self) { agent in
                         Button {
@@ -67,18 +62,24 @@ struct PhoneChat: View {
                     HStack(spacing: 8) {
                         TrustyMark(size: 24)
                         Text(thread?.assistant ?? store.defaultAgent ?? "Trusty Assistants")
-                            .font(.system(.headline, design: .serif, weight: .semibold)).lineLimit(1)
+                            .font(.system(.headline, design: .serif, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
                         Image(systemName: "chevron.down").font(.caption2)
                     }.frame(minHeight: 44)
                 }.accessibilityLabel("Choose assistant").disabled(store.creating || store.assistants.isEmpty)
-                Spacer()
+                Spacer(minLength: 4)
                 Button {
                     editing = false
                     if let agent = thread?.assistant ?? store.defaultAgent { Task { await store.create(agent) } }
                 } label: {
                     Image(systemName: "square.and.pencil").frame(width: 44, height: 44)
                 }.accessibilityLabel("New thread").disabled((thread?.assistant ?? store.defaultAgent) == nil || store.creating)
+                PhoneGear(avatar: store.userAvatar, picture: picture.image) {
+                    editing = false
+                    settings()
+                }
             }
+            // Larger symbols would leave their 44 points and push the avatar out of a narrow window.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .foregroundStyle(Foundry.text).padding(.horizontal, 12)
             Divider()
             if let problem = store.directoryError {
@@ -103,6 +104,7 @@ struct PhoneChat: View {
         .onDisappear { voiceChat.disconnect() }
         .onChange(of: store.selection) { voiceChat.disconnect(); editorOpen = false }
         .onChange(of: editing) { if editing { composerActivity += 1 } }
+        .task(id: store.directoryError == nil) { picture.load(); await store.loadUserName() }
         .task { await store.loadDirectory() }
         .task(id: store.busy) { await store.monitorRequests() }
         .task(id: store.selection) {
@@ -394,7 +396,7 @@ struct PhoneChat: View {
 /// Why: a fixed 22 pt left the phone transcript cramped (#13125); this is the native match of the web
 /// chat's `clamp(24px, 7vw, 32px)` from #13126.
 /// What: 7 % of the window width, held between 24 and 32 pt: 24 on a 320 pt phone, 27.3 at 390, 32 from
-/// about 457 up. Lists and code sit in the same `Text`, so they move with it. iPad keeps its own inset.
+/// about 457 up. Lists and code are in the same column, so they move with it. iPad keeps its own inset.
 /// Test: `TranscriptGutterTests`.
 enum TranscriptGutter {
     static let minimum: CGFloat = 24
@@ -429,7 +431,7 @@ struct PhoneMessage: View {
             VStack(alignment: .leading, spacing: 10) {
                 if message.replyTurnID != nil, !streaming { ReplyWork(message: message) }
                 ReplyBody(message: message, streaming: streaming, store: store, key: threadKey) {
-                    PhoneReplyText(text: $0, streaming: streaming)
+                    ReplyTextView(text: $0, streaming: streaming)
                 }
                 .font(.body).lineSpacing(4).textSelection(.enabled)
                 if let store, let key = threadKey, let turn = message.replyTurnID, !streaming {
@@ -453,27 +455,6 @@ struct PhoneMessage: View {
                 }
             }
         }
-    }
-}
-
-private struct PhoneReplyText: View {
-    let text: String
-    let streaming: Bool
-    @State private var rendered: AttributedString?
-    var body: some View {
-        Group {
-            if !streaming, let rendered { Text(rendered) }
-            else { Text(verbatim: text) }
-        }
-        .task(id: streaming ? nil : text) {
-            guard !streaming else { rendered = nil; return }
-            let source = text
-            let formatted = await Self.format(source)
-            if !Task.isCancelled { rendered = formatted }
-        }
-    }
-    private nonisolated static func format(_ text: String) async -> AttributedString? {
-        try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
     }
 }
 

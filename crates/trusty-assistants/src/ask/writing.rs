@@ -130,15 +130,30 @@ static HOSTED_LINK: LazyLock<Regex> = LazyLock::new(|| {
         .expect("static regex")
 });
 
-/// The documents a search of `home`'s own index returns for `query`.
+/// The documents a search of `home`'s own index returns for the title `asked`,
+/// else for `question`.
 ///
 /// Why: #13620 — a walk over every OKG file's head cost 27-111 s per ask.
 /// What: [`OkgIndex::documents_for`]: the bound index only, one head read
 /// per hit file, never a walk; a refusal is returned, never read as "no
-/// documents".
-/// Test: `super::tests::okg_index_tests::an_ordinary_ask_and_a_title_ask_walk_nothing`.
-async fn documents(home: &AssistantHome, query: &str) -> Result<Vec<Document>, Refused> {
-    OkgIndex::for_home(home).documents_for(query).await
+/// documents". #14319: a title that can end earlier ([`okg_docs::cut_title`])
+/// is searched for in that form too, so extra words push no document out.
+/// Test: `super::tests::okg_index_tests::an_ordinary_ask_and_a_title_ask_walk_nothing`,
+/// `super::tests::writing_tests::words_after_a_title_do_not_crowd_it_out_of_the_search`.
+async fn documents(
+    home: &AssistantHome,
+    asked: Option<&str>,
+    question: &str,
+) -> Result<Vec<Document>, Refused> {
+    let index = OkgIndex::for_home(home);
+    let query = asked.unwrap_or(question);
+    let mut docs = index.documents_for(query).await?;
+    if let Some(cut) = asked.and(okg_docs::cut_title(question))
+        && okg_docs::normalize(cut) != okg_docs::normalize(query)
+    {
+        docs.extend(index.documents_for(cut).await?);
+    }
+    Ok(docs)
 }
 
 /// The document a title in `question` names.
@@ -153,7 +168,7 @@ struct Named<'a> {
 /// by-title lookup, else the longest title the question holds.
 fn named<'a>(asked: Option<&str>, question: &str, docs: &'a [Document]) -> Option<Named<'a>> {
     let (_, title) = match asked {
-        Some(asked) => okg_docs::title_match(asked, docs),
+        Some(asked) => okg_docs::asked_title(asked, question, docs),
         None => okg_docs::named_title(question, docs),
     }?;
     let all = okg_docs::same_title(title, question, docs);
@@ -206,6 +221,7 @@ pub enum TitleRead {
 /// `super::tests::writing_tests::a_scheduled_turn_names_every_tied_document`,
 /// `super::tests::writing_tests::another_request_holding_a_tied_title_runs`,
 /// `super::tests::writing_tests::none_of_these_is_not_asked_again`,
+/// `super::tests::writing_tests::a_tied_title_with_a_mark_inside_asks_which`,
 /// `super::tests::source_lookup_tests::a_failed_read_of_an_unparsed_title_gives_the_not_found_reply`.
 pub async fn read_titled(
     question: &str,
@@ -218,7 +234,7 @@ pub async fn read_titled(
     // #12832 item 11: a by-title lookup is read by its whole title.
     let asked = lookup_title(question);
     // #13620: a refused search skips the title read; `settle` adds the note.
-    let docs = match documents(home, asked.as_deref().unwrap_or(question)).await {
+    let docs = match documents(home, asked.as_deref(), question).await {
         Ok(docs) => docs,
         Err(e) => {
             tracing::warn!(error = %e, "ask: title read skipped");
@@ -232,8 +248,12 @@ pub async fn read_titled(
     let start = question.trim_start().to_lowercase();
     let wanted = !start.starts_with("none of these")
         && (asked.is_some()
-            || source_lookup::builds_title(question, title)
-            || okg_docs::opens_title(question, title));
+            || all.iter().flat_map(|doc| &doc.titles).any(|written| {
+                // One spelling can hold a mark another lacks (`dr-smith-notes`).
+                okg_docs::normalize(written) == okg_docs::normalize(title)
+                    && (source_lookup::builds_title(question, written)
+                        || okg_docs::opens_title(question, written))
+            }));
     if reader.can_answer && wanted && all.len() > 1 {
         tracing::info!(
             matches = all.len(),
@@ -411,7 +431,7 @@ pub async fn settle(
     let mut out = relative_links(answer);
     // #12832 item 11: only a lookup by title may replace the answer.
     let asked = lookup_title(question);
-    let docs = match documents(home, asked.as_deref().unwrap_or(question)).await {
+    let docs = match documents(home, asked.as_deref(), question).await {
         Ok(docs) => docs,
         Err(e) => return unsearched(out, &e, asked.is_some(), question, calls, home),
     };
@@ -425,7 +445,11 @@ pub async fn settle(
             }
         }
         // #13415: a saved file is outside the OKG; its answer stays.
-        (Some(asked), None) if read_saved_file(asked, calls) => {}
+        // #14319: the file can hold the title as cut at its first mark too.
+        (Some(asked), None)
+            if read_saved_file(asked, calls)
+                || okg_docs::cut_title(question).is_some_and(|cut| read_saved_file(cut, calls)) => {
+        }
         (Some(asked), None) => out = titled_reply(asked, None, &docs, &out),
         (Some(asked), Some(Named { doc, title, .. }))
             if !names(&out, &doc.source)

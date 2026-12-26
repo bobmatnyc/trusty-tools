@@ -263,6 +263,7 @@ package to its manifest, source, and documentation, use the
 | Crate | Description |
 |---|---|
 | `trusty-installer` | Install/upgrade orchestrator (bins: `trusty-installer`, `tctl` alias) |
+| `trusty-markdown` | Converts local documents to Markdown: library, CLI and MCP stdio server (bin: `trusty-markdown`) |
 | `trusty-okf` | OKF knowledge-bundle builder: format, profiles, build, import (bin: `trusty-okf`) |
 | `trusty-publish-guard` | Internal release parity checker |
 | `trusty-sld-lint` | Spec-linked documentation linter |
