@@ -1,0 +1,3 @@
+Added
+
+- A project with a host pin (`~/.trusty-mpm/rules/<project>/pin.toml`) needs a signed approval of exactly the rule changes between the pinned baseline and the candidate. `tm rules check` refuses any changed, added, removed or renamed locked path that the approval does not name with its rule, version, scope, mode and digest, also when no example shows the change. A rule register in the repository gives each locked file an owner. `tm rules approval-text --project <slug> --candidate <commit>` prints the text to sign; it signs nothing. A project without a pin is checked as before. It gives no protection against an agent of the same user. See `docs/reference/rule-gate.md`.

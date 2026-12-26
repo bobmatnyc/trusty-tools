@@ -14,8 +14,10 @@ use serde::{Deserialize, Serialize};
 
 use super::error::{GateError, refuse};
 
-/// The only ruleset format this gate reads.
+/// A ruleset judged by results: a driven path may change without approval.
 const FORMAT: &str = "trusty-rules/1";
+/// The same fields for a project whose rule changes need an exact approval.
+pub(super) const EXACT_FORMAT: &str = "trusty-rules-exact/1";
 
 /// One field of an input: text, a whole number or a flag. Never a float.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -59,7 +61,7 @@ pub enum Mode {
 }
 
 /// One surface: the paths a glob names and how they are judged.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Surface {
     pub glob: String,
@@ -123,7 +125,7 @@ fn is_lower_hex(text: &str) -> bool {
         .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn is_commit_id(text: &str) -> bool {
+pub(super) fn is_commit_id(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && is_lower_hex(text)
 }
 
@@ -152,9 +154,14 @@ pub fn parse(bytes: &[u8]) -> Result<Ruleset, GateError> {
 }
 
 impl Ruleset {
+    /// Whether this ruleset asks for an exact approval of every rule change.
+    pub fn exact(&self) -> bool {
+        self.format == EXACT_FORMAT
+    }
+
     /// The first reason this ruleset is not valid by itself.
     fn fault(&self) -> Option<String> {
-        if self.format != FORMAT {
+        if self.format != FORMAT && !self.exact() {
             return Some(format!("format is {:?}, not {FORMAT:?}", self.format));
         }
         if !is_slug(&self.project) {

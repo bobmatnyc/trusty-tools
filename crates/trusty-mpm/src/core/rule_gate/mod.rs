@@ -7,27 +7,37 @@
 //! something: 1 the signature, expiry and digests of the policy; 2 rules that
 //! contradict each other; 3 changed paths no surface names; 4 changes to
 //! locked paths; 5 every signed example; 6 every result that differs from the
-//! baseline, or that an exempt file changes. No model, no daemon and no network is used. The adapter runs
+//! baseline, or that an exempt file changes. A project with a pin replaces
+//! check 4 by two more, before any candidate code runs: 7 the rule register of
+//! both commits; 8 a signed approval of exactly the changes between them. The
+//! pin is a host file, so neither the candidate nor the policy folder turns
+//! them off. [`approval_text`] prints what check 8 wants signed. No model, no daemon and no network is used. The adapter runs
 //! candidate code with the caller's rights: this is not a sandbox. See
 //! `docs/reference/rule-gate.md`.
-//! Test: `tests/rule_gate_check.rs` end to end; each submodule has unit tests.
+//! Test: `tests/rule_gate_check.rs` and `tests/rule_gate_exact.rs` end to end; each submodule has unit tests.
 
 mod adapter;
+mod approval;
 mod changes;
 mod error;
 mod git;
 mod host;
+mod pin;
 mod policy;
 mod policy_files;
 mod record;
+mod register;
 mod signature;
 mod verdict;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+pub use approval::{Approval, Change, State};
 pub use error::{EXIT_REFUSED, EXIT_TOOL_ERROR, GateError, Refusal};
-pub use record::{Admission, RECORD_FILE, ResultRow, remove as remove_record};
+pub use pin::{PIN_FILE, Repository};
+pub use record::{Admission, ApprovalNote, RECORD_FILE, ResultRow, remove as remove_record};
+pub use signature::APPROVAL_FILE;
 
 use error::{refuse, tool};
 use verdict::Side;
@@ -86,13 +96,108 @@ pub fn check(request: &CheckRequest) -> Result<Admission, GateError> {
     judged
 }
 
-fn judge(request: &CheckRequest) -> Result<Admission, GateError> {
-    if !policy::is_slug(&request.project) {
+fn require_slug(project: &str) -> Result<(), GateError> {
+    if policy::is_slug(project) {
+        return Ok(());
+    }
+    Err(tool(format!(
+        "--project {project:?} is not a slug of a-z, 0-9 and -"
+    )))
+}
+
+/// What [`approval_text`] needs.
+#[derive(Debug, Clone)]
+pub struct TextRequest {
+    /// A directory inside the candidate's repository.
+    pub repo: PathBuf,
+    /// The pinned folder with one signer folder per project.
+    pub signers_root: PathBuf,
+    pub project: String,
+    /// The commit to approve.
+    pub candidate: String,
+}
+
+/// The approval of every rule change between the pin and a candidate.
+///
+/// Why: the approver signs a text that names each change, and nobody should
+/// write that text by hand.
+/// What: reads the pin and the two commits. It runs no candidate code, signs
+/// nothing, reads no key and writes nothing. A candidate that checks 3 or 7
+/// refuse gets no text.
+///
+/// # Errors
+///
+/// [`GateError::Refused`] as in [`check`]; [`GateError::Tool`] without a pin,
+/// or when no rule changed, because an empty approval approves nothing.
+///
+/// Test: `the_printed_text_is_what_the_check_accepts`.
+pub fn approval_text(request: &TextRequest) -> Result<Approval, GateError> {
+    require_slug(&request.project)?;
+    let repo = git::Repo::open(&request.repo)?;
+    let places = [("the repository", repo.top())];
+    let pin = pin::load(&request.signers_root, &request.project, &places)?
+        .ok_or_else(|| pin::missing(&request.signers_root, &request.project))?;
+    pin.accept_repository(&repo)?;
+    let candidate = repo.commit(&request.candidate)?;
+    let surfaces = changes::Surfaces::compile(&pin.surfaces)?;
+    changes::judge_paths(&repo, &surfaces, &pin.baseline, &candidate)?;
+    let old_tree = changes::tree_files(&repo, &surfaces, &pin.baseline)?;
+    let new_tree = changes::tree_files(&repo, &surfaces, &candidate)?;
+    let approval = expected_approval(&pin, &surfaces, &old_tree, &new_tree, &candidate)?;
+    if approval.changes.is_empty() {
         return Err(tool(format!(
-            "--project {:?} is not a slug of a-z, 0-9 and -",
-            request.project
+            "no rule changed between the pin {} and {candidate}: there is nothing to sign",
+            pin.baseline
         )));
     }
+    Ok(approval)
+}
+
+/// Check 7, then the approval that fits every change of the two trees.
+fn expected_approval(
+    pin: &pin::Pin,
+    surfaces: &changes::Surfaces,
+    old_tree: &[changes::TreeFile],
+    new_tree: &[changes::TreeFile],
+    candidate: &str,
+) -> Result<Approval, GateError> {
+    let old = register::read("baseline", pin, surfaces, old_tree)?;
+    let new = register::read("candidate", pin, surfaces, new_tree)?;
+    let changes = register::changes(&old, &new, &pin.register)?;
+    Ok(Approval::expected(pin, candidate, changes))
+}
+
+/// The pin that applies to a verified ruleset, or `None` without one.
+///
+/// What: a pin makes exact approvals a must, whatever the ruleset says. An
+/// exact ruleset without a pin is an error.
+/// Test: `a_missing_pin_is_an_error`, `the_policy_cannot_choose_a_weaker_check`.
+fn pin_for(
+    request: &CheckRequest,
+    repo: &git::Repo,
+    rules: &policy::Ruleset,
+    principal: &str,
+) -> Result<Option<pin::Pin>, GateError> {
+    let places = [
+        ("the repository", repo.top()),
+        ("the policy folder", request.policy.as_path()),
+    ];
+    let pin = pin::load(&request.signers_root, &request.project, &places)?;
+    match &pin {
+        Some(pin) => {
+            pin.accept(rules, principal)?;
+            pin.accept_repository(repo)?;
+        }
+        None if rules.exact() => {
+            return Err(pin::missing(&request.signers_root, &request.project));
+        }
+        None => {}
+    }
+    Ok(pin)
+}
+
+fn judge(request: &CheckRequest) -> Result<Admission, GateError> {
+    require_slug(&request.project)?;
     if !request.policy.is_dir() {
         return Err(tool(format!(
             "policy folder {} does not exist",
@@ -103,6 +208,7 @@ fn judge(request: &CheckRequest) -> Result<Admission, GateError> {
     let verified = signature::verify_policy(request, repo.top())?;
     let rules = policy::parse(&verified.bytes)?;
     rules.accept(&request.project, &verified.principal, chrono::Utc::now())?;
+    let pin = pin_for(request, &repo, &rules, &verified.principal)?;
     let files = policy_files::load(&request.policy, &rules)?;
     let plan = verdict::Plan::build(&rules, &files)?;
 
@@ -112,7 +218,25 @@ fn judge(request: &CheckRequest) -> Result<Admission, GateError> {
     }
     let candidate = repo.commit(&request.candidate)?;
     let surfaces = changes::Surfaces::compile(&rules.surfaces)?;
-    let changed_exempt = changes::judge_paths(&repo, &surfaces, &baseline, &candidate)?;
+    let changed = changes::judge_paths(&repo, &surfaces, &baseline, &candidate)?;
+
+    if pin.is_none() {
+        changes::refuse_locked(&changed.locked)?;
+    }
+    let old_tree = changes::tree_files(&repo, &surfaces, &baseline)?;
+    let new_tree = changes::tree_files(&repo, &surfaces, &candidate)?;
+    let note = match &pin {
+        None => None,
+        Some(pin) => {
+            let expected = expected_approval(pin, &surfaces, &old_tree, &new_tree, &candidate)?;
+            let signed = signature::verify_approval(request, repo.top())?;
+            approval::judge(&expected, signed.as_ref())?;
+            Some(ApprovalNote {
+                sha256: signed.map(|s| policy_files::sha256_hex(&s.bytes)),
+                changes: expected.changes,
+            })
+        }
+    };
 
     // Hashed before any candidate code runs.
     let artifact_sha256 = request
@@ -125,9 +249,7 @@ fn judge(request: &CheckRequest) -> Result<Admission, GateError> {
         let limit = request.adapter_timeout;
         adapter::run(&rules, &files, tree, with_exempt, plan.inputs(), limit)
     };
-    let old_tree = changes::tree_files(&repo, &surfaces, &baseline)?;
     let before = run(&old_tree, false)?;
-    let new_tree = changes::tree_files(&repo, &surfaces, &candidate)?;
     let after = run(&new_tree, false)?;
     plan.judge(&before, &after, &candidate, rules.head.as_deref())?;
     // Both sides: a baseline that needs an exempt file shows a false old result.
@@ -145,7 +267,8 @@ fn judge(request: &CheckRequest) -> Result<Admission, GateError> {
         &verified,
         candidate,
         artifact_sha256,
-        changed_exempt,
+        changed.exempt,
         plan.rows(&before, &after),
+        note,
     ))
 }

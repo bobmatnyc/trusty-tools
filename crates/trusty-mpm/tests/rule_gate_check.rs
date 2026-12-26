@@ -20,7 +20,7 @@ use crate::common;
 const KEYGEN: &str = "/usr/bin/ssh-keygen";
 
 /// The toy rule: a heavy standard parcel costs 700.
-const RULE: &str = r#"surcharge() {
+pub(crate) const RULE: &str = r#"surcharge() {
   if [ "$1" -gt 5 ] && [ "$2" = standard ]; then echo 700; else echo 0; fi
 }
 "#;
@@ -43,18 +43,18 @@ done
 
 const SCENARIOS: &str = r#"[{"weight_kg":6,"kind":"gift"},{"weight_kg":30,"kind":"standard"}]"#;
 
-const V1: &[(i64, i64)] = &[(5, 0), (6, 700)];
+pub(crate) const V1: &[(i64, i64)] = &[(5, 0), (6, 700)];
 /// The approved change: the limit moves from 5 to 7.
-const V2: &[(i64, i64)] = &[(6, 0), (7, 0), (8, 700)];
+pub(crate) const V2: &[(i64, i64)] = &[(6, 0), (7, 0), (8, 700)];
 
-struct Fixture {
+pub(crate) struct Fixture {
     dir: tempfile::TempDir,
-    baseline: String,
+    pub(crate) baseline: String,
 }
 
 impl Fixture {
     /// A repository at its baseline, the pinned signer list and policy v1.
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut fx = Self {
             dir,
@@ -78,21 +78,21 @@ impl Fixture {
         fx
     }
 
-    fn path(&self, relative: &str) -> PathBuf {
+    pub(crate) fn path(&self, relative: &str) -> PathBuf {
         self.dir.path().join(relative)
     }
 
-    fn write(&self, relative: &str, text: &str) {
+    pub(crate) fn write(&self, relative: &str, text: &str) {
         let path = self.path(relative);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
         std::fs::write(path, text).expect("write");
     }
 
-    fn read(&self, relative: &str) -> String {
+    pub(crate) fn read(&self, relative: &str) -> String {
         std::fs::read_to_string(self.path(relative)).expect("read")
     }
 
-    fn git(&self, args: &[&str]) -> String {
+    pub(crate) fn git(&self, args: &[&str]) -> String {
         let out = Command::new("git")
             .arg("-C")
             .arg(self.path("repo"))
@@ -121,7 +121,7 @@ impl Fixture {
     }
 
     /// Commit everything in the work tree and return the commit id.
-    fn commit(&self) -> String {
+    pub(crate) fn commit(&self) -> String {
         self.git(&["add", "-A"]);
         self.git(&["commit", "-q", "-m", "toy change"]);
         self.git(&["rev-parse", "HEAD"])
@@ -145,7 +145,7 @@ impl Fixture {
     }
 
     /// Make a throwaway-test-key in the fixture's own directory.
-    fn make_key(&self, name: &str) {
+    pub(crate) fn make_key(&self, name: &str) {
         let status = Command::new(KEYGEN)
             .args(["-q", "-t", "ed25519", "-N", "", "-C", "throwaway-test-key"])
             .arg("-f")
@@ -165,12 +165,16 @@ impl Fixture {
         std::fs::write(list, format!("{options} {public}")).expect("write");
     }
 
-    fn sign_as(&self, key: &str, namespace: &str) {
-        let _ = std::fs::remove_file(self.path("policy/rules.toml.sig"));
+    pub(crate) fn sign_as(&self, key: &str, namespace: &str) {
+        self.sign_file("policy/rules.toml", key, namespace);
+    }
+
+    pub(crate) fn sign_file(&self, file: &str, key: &str, namespace: &str) {
+        let _ = std::fs::remove_file(self.path(&format!("{file}.sig")));
         let status = Command::new(KEYGEN)
             .args(["-q", "-Y", "sign", "-n", namespace, "-f"])
             .arg(self.path("keys").join(key))
-            .arg(self.path("policy/rules.toml"))
+            .arg(self.path(file))
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .status()
@@ -178,13 +182,13 @@ impl Fixture {
         assert!(status.success());
     }
 
-    fn sign_rules(&self, text: &str) {
+    pub(crate) fn sign_rules(&self, text: &str) {
         self.write("policy/rules.toml", text);
         self.sign_as("key", "trusty-rules");
     }
 
     /// A ruleset over the policy files as they are now.
-    fn rules(&self, examples: &[(i64, i64)], head: Option<&str>) -> String {
+    pub(crate) fn rules(&self, examples: &[(i64, i64)], head: Option<&str>) -> String {
         let digest = |file: &str| {
             hex::encode(Sha256::digest(
                 std::fs::read(self.path("policy").join(file)).expect("policy file"),
@@ -230,7 +234,7 @@ examples = [
         )
     }
 
-    fn tm(&self, candidate: &str, extra: &[&str]) -> Output {
+    pub(crate) fn tm(&self, candidate: &str, extra: &[&str]) -> Output {
         common::tm_command_in(&self.path("home"))
             .current_dir(self.path("repo"))
             .args(["rules", "check", "--project", "parcels", "--policy"])
@@ -241,13 +245,13 @@ examples = [
             .expect("tm runs")
     }
 
-    fn record(&self) -> PathBuf {
+    pub(crate) fn record(&self) -> PathBuf {
         self.path("policy").join(RECORD_FILE)
     }
 
     /// The check passes and writes a record; returns the record.
     #[track_caller]
-    fn passes(&self, candidate: &str, extra: &[&str]) -> serde_json::Value {
+    pub(crate) fn passes(&self, candidate: &str, extra: &[&str]) -> serde_json::Value {
         let out = self.tm(candidate, extra);
         let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
         assert_eq!(out.status.code(), Some(0), "{out:?}");
@@ -261,7 +265,7 @@ examples = [
     /// The check ends with `code`, prints exactly `lines` on stderr, prints no
     /// pass, and leaves no record although one was there before.
     #[track_caller]
-    fn fails(&self, candidate: &str, code: i32, lines: &str) {
+    pub(crate) fn fails(&self, candidate: &str, code: i32, lines: &str) {
         let shown = self.fails_somehow(candidate, code);
         assert_eq!(shown.trim_end(), lines);
     }
@@ -280,7 +284,7 @@ examples = [
     }
 
     #[track_caller]
-    fn fails_naming(&self, candidate: &str, code: i32, needles: &[&str]) {
+    pub(crate) fn fails_naming(&self, candidate: &str, code: i32, needles: &[&str]) {
         let shown = self.fails_somehow(candidate, code);
         for needle in needles {
             assert!(shown.contains(needle), "{needle:?} not in {shown}");

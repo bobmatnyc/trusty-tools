@@ -26,10 +26,17 @@ pub const EXIT_REFUSED: i32 = 1;
 /// Exit code when the check could not be carried out.
 pub const EXIT_TOOL_ERROR: i32 = 2;
 
+/// Whether `text` is shown to a person exactly as it is.
+///
+/// Test: `a_finding_cannot_print_a_line_of_its_own`.
+pub(super) fn is_plain(text: &str) -> bool {
+    shown(text) == text
+}
+
 /// One failed check with every finding inside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
-    /// The number of the failed check, 1 to 6.
+    /// The number of the failed check, 1 to 8.
     pub check: u8,
     /// One sentence per finding.
     pub findings: Vec<String>,
@@ -96,6 +103,7 @@ mod tests {
             refuse(3, text).to_string(),
             format!("REFUSE check 3: {safe}")
         );
+        assert!(is_plain("a \"b\"") && !is_plain(text));
         assert_eq!(tool(text).to_string(), format!("ERROR: {safe}"));
     }
 }

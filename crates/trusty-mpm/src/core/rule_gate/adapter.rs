@@ -67,7 +67,7 @@ pub fn run(
         fs::create_dir(dir).map_err(io)?;
     }
     for file in tree.iter().filter(|file| with_exempt || !file.exempt) {
-        write_file(&tree_dir, &file.path, &file.bytes, file.executable)?;
+        write_file(&tree_dir, &file.path, &file.bytes, file.mode == "100755")?;
     }
     for (path, bytes) in &files.adapter {
         write_file(&policy_dir, path, bytes, true)?;

@@ -2,8 +2,8 @@
 //!
 //! What: [`judge_paths`] refuses a candidate that does not descend from the
 //! baseline, a changed path no surface names, a changed `.gitattributes`
-//! (check 3) and a changed locked path (check 4), and returns the changed
-//! exempt paths. [`tree_files`] returns the raw files of one commit. Renames are not followed: both paths are judged.
+//! (check 3), and returns the changed locked and exempt paths;
+//! [`refuse_locked`] is check 4. [`tree_files`] returns the raw files of one commit. Renames are not followed: both paths are judged.
 //! Test: this file's unit tests and `tests/rule_gate_check.rs`.
 
 use globset::{GlobBuilder, GlobMatcher};
@@ -46,7 +46,7 @@ impl Surfaces {
     /// The strictest mode that names `path`, or `None`.
     ///
     /// Test: `the_strictest_surface_wins`.
-    fn mode(&self, path: &str) -> Option<Mode> {
+    pub(super) fn mode(&self, path: &str) -> Option<Mode> {
         self.0
             .iter()
             .filter(|s| s.glob.is_match(path))
@@ -64,7 +64,8 @@ impl Surfaces {
 #[derive(Debug)]
 pub struct TreeFile {
     pub path: String,
-    pub executable: bool,
+    /// The git file mode, `100644` or `100755`.
+    pub mode: String,
     pub exempt: bool,
     pub bytes: Vec<u8>,
 }
@@ -126,8 +127,24 @@ fn parse_changes(out: &[u8]) -> Result<Vec<Change<'_>>, GateError> {
     Ok(changes)
 }
 
-/// Checks 3 and 4 over every path that differs between the two commits;
-/// returns the changed exempt paths.
+/// The changed paths a surface names, by how they are judged.
+#[derive(Debug, Default)]
+pub struct ChangedPaths {
+    pub locked: Vec<String>,
+    pub exempt: Vec<String>,
+}
+
+/// Check 4 of a project without exact approvals: no locked path may change.
+pub fn refuse_locked(locked: &[String]) -> Result<(), GateError> {
+    if locked.is_empty() {
+        return Ok(());
+    }
+    let findings = locked.iter().map(|p| format!("locked path {p} changed"));
+    Err(refuse_all(4, findings.collect()))
+}
+
+/// Check 3 over every path that differs between the two commits; returns the
+/// changed locked and exempt paths.
 ///
 /// What: a `.gitattributes` file changes what a checkout or an archive holds,
 /// which the gate does not see, so it needs a surface of its own.
@@ -137,7 +154,7 @@ pub fn judge_paths(
     surfaces: &Surfaces,
     baseline: &str,
     candidate: &str,
-) -> Result<Vec<String>, GateError> {
+) -> Result<ChangedPaths, GateError> {
     if !repo.is_ancestor(baseline, candidate)? {
         return Err(refuse(
             3,
@@ -155,7 +172,7 @@ pub fn judge_paths(
         candidate,
     ];
     let out = repo.read(&args, None)?;
-    let (mut unknown, mut locked, mut exempt) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut unknown, mut changed) = (Vec::new(), ChangedPaths::default());
     for change in parse_changes(&out)? {
         let path = plain_path(change.path)?;
         // 000000 is the absent side of an added or deleted file.
@@ -174,18 +191,15 @@ pub fn judge_paths(
         }
         match surfaces.mode(path) {
             None => unknown.push(format!("changed path {path} is in no surface")),
-            Some(Mode::Locked) => locked.push(format!("locked path {path} changed")),
-            Some(Mode::Exempt) => exempt.push(path.to_owned()),
+            Some(Mode::Locked) => changed.locked.push(path.to_owned()),
+            Some(Mode::Exempt) => changed.exempt.push(path.to_owned()),
             Some(Mode::Driven) => {}
         }
     }
     if !unknown.is_empty() {
         return Err(refuse_all(3, unknown));
     }
-    if !locked.is_empty() {
-        return Err(refuse_all(4, locked));
-    }
-    Ok(exempt)
+    Ok(changed)
 }
 
 /// The raw files of `commit`, exempt paths included and marked.
@@ -219,15 +233,15 @@ pub fn tree_files(
             ));
         }
         ids.push(id.to_owned());
-        files.push((path.to_owned(), mode == "100755", exempt));
+        files.push((path.to_owned(), mode.to_owned(), exempt));
     }
     let blobs = repo.blobs(&ids)?;
     Ok(files
         .into_iter()
         .zip(blobs)
-        .map(|((path, executable, exempt), bytes)| TreeFile {
+        .map(|((path, mode, exempt), bytes)| TreeFile {
             path,
-            executable,
+            mode,
             exempt,
             bytes,
         })

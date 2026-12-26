@@ -2,6 +2,8 @@
 
 The gate refuses to promote a change of a business rule that has no signed approval. It runs the rule code of a signed baseline commit and of a candidate commit on the same inputs, and compares the results.
 
+A project with a pin needs more: a signed approval that names every changed rule file exactly. See "Exact approvals". Without a pin the gate judges results only, so a change that no example shows passes.
+
 It uses no model, no daemon and no network.
 
 ## What it does not do
@@ -10,9 +12,9 @@ It uses no model, no daemon and no network.
 - **Candidate code can keep running.** The gate ends the adapter's process group. A child that starts its own process group escapes, and it can write a record later. It can also affect a later check: it can change the signer list, the object store and the programs the gate uses.
 - **A record alone proves nothing.** Decide on the exit code of the command, never on `admission.json` alone.
 - **It protects nothing against an agent of the same user.** Such an agent can edit the signer list, set `HOME`, run a different binary, or skip the command.
-- It judges only the inputs in the examples and scenarios.
+- Without a pin it judges only the inputs in the examples and scenarios.
 - It does not show that the artifact was built from the candidate. The record is not signed.
-- An older signed ruleset that has not expired can be put back.
+- Without a pin, an older signed ruleset that has not expired can be put back.
 - It trusts the repository's object store. Git does not compare a stored object with its id when it reads it, and the gate does not either. With a forged object store, a pass can name a commit whose real content was never judged. Run `git fsck` first when you do not trust the store. Its result holds only until candidate code runs again.
 
 ## Command
@@ -101,9 +103,10 @@ The gate stops at the first check that fails and lists every finding of that che
 | 1 | A missing or wrong signature, an expired or malformed ruleset, another project, an adapter or scenario file that does not match or is not listed |
 | 2 | Two results for one input, a repeated rule id, a replaced rule that is still present |
 | 3 | A candidate that does not descend from the baseline, a changed path in no surface, a symlink or a submodule in either tree, a changed `.gitattributes` without a surface for exactly that path |
-| 4 | A changed locked path |
+| 4 | A changed locked path, in a project without a pin |
 | 5 | A signed example whose result is not the expected one |
 | 6 | A result that differs from the baseline and has no signed example, a `head` that is not the candidate, or a result that an exempt path changes, in the baseline or in the candidate |
+| 7, 8 | See "Exact approvals" |
 
 Renames are not followed: the old path and the new path are both judged.
 
@@ -112,6 +115,137 @@ A `.gitattributes` file can change what a checkout or an archive contains, and t
 A symlink or submodule in an exempt path is refused in both trees, because the gate cannot run with it. This also holds when it is unchanged.
 
 The gate runs no program that the repository's git config names. A repository, or a linked worktree's main repository, that belongs to another user is a tool error (exit 2).
+
+## Exact approvals
+
+The comparison of results sees only the inputs somebody wrote down. In a project with a pin the gate does not judge whether a change matters: every byte, mode, version and scope that differs in a locked path needs the approver's signature under a text that names it. A pure clean-up of a rule file needs one too.
+
+### The pin
+
+`~/.trusty-mpm/rules/<project>/pin.toml`, beside `allowed_signers`. Both must be outside the repository and the policy folder.
+
+```toml
+format = "trusty-rules-pin/1"
+project = "parcels"
+repository = { name = "parcels-engine", first_commit = "<full commit id>" }
+baseline = "<full commit id>"
+approver = "rules-signer"
+register = "rules/register.toml"
+surfaces = [
+  { glob = "src/**", mode = "locked" },
+  { glob = "rules/**", mode = "locked" },
+  { glob = "tests/**", mode = "exempt" },
+]
+```
+
+- The pin alone turns exact approvals on. With a pin, a `trusty-rules/1` ruleset is refused. A `trusty-rules-exact/1` ruleset without a pin is an error.
+- `first_commit` is the output of `git rev-list --first-parent --max-parents=0 <baseline>`. A shallow clone shows another one and is refused.
+- `approver` is one name in `allowed_signers`. Another listed key is refused although its signature is valid.
+- `surfaces` allows `locked` and `exempt`. `driven` is an error, because examples alone would judge it. The register must be locked.
+- An exempt surface is a statement that the path holds no rule. Give every rule, default and setting a locked path.
+
+**What moves the pin:** a person who can write the pin file changes `baseline` to the promoted commit, after the promotion. Nothing else does. No `tm` command writes this file. Until then an approval holds for its one candidate and can be checked again; afterwards it names an old baseline and is refused.
+
+### The ruleset
+
+`rules.toml` has the same fields with `format = "trusty-rules-exact/1"`. Its `baseline` and `surfaces` must equal the pin's and the approver must sign it, so sign a new one after each promotion.
+
+### The register
+
+A file in the repository, itself locked:
+
+```toml
+format = "trusty-rules-register/1"
+repository = "parcels-engine"
+
+[[rules]]
+id = "R-1"
+version = 2
+scope = "standard parcels"
+files = ["src/surcharge.sh"]
+```
+
+- Every locked file except the register belongs to at least one rule. Defaults and settings are entries too. `files` has exact paths, no patterns.
+- When a file, the file list or the scope of a rule changes, its `version` must go up. When rules share a file, all of them change with it: no tool can show which one was meant.
+- The gate compares `scope` as text. It does not judge whether the code has that scope; the approver does.
+
+### The approval
+
+`<policy>/approval.toml` and `approval.toml.sig`. Print it inside the repository:
+
+```bash
+tm rules approval-text --project <slug> --candidate <commit> > approval.toml
+```
+
+The command prints one `CHANGE` line per rule and path on stderr, with old and new. It signs nothing, reads no key and runs no candidate code. When no rule changed it exits 2, because there is nothing to sign.
+
+```toml
+format = "trusty-rules-approval/1"
+project = "parcels"
+approver = "rules-signer"
+baseline = "<full commit id>"
+candidate = "<full commit id>"
+
+[repository]
+name = "parcels-engine"
+first_commit = "<full commit id>"
+
+[[changes]]
+rule = "(register)"
+path = "rules/register.toml"
+
+[changes.old]
+mode = "100644"
+sha256 = "<sha256>"
+
+[changes.new]
+mode = "100644"
+sha256 = "<sha256>"
+
+[[changes]]
+rule = "R-1"
+path = "src/surcharge.sh"
+
+[changes.old]
+version = 1
+scope = "standard parcels"
+mode = "100644"
+sha256 = "<sha256>"
+
+[changes.new]
+version = 2
+scope = "standard parcels"
+mode = "100644"
+sha256 = "<sha256>"
+```
+
+A missing `old` means the rule did not own the file before; a missing `new` means it does not own it now. A renamed file has one entry for each path.
+
+A digest shows that content differs, not what it means. The approver also reads `git diff <baseline> <candidate>`. Then sign as below, with `approval.toml` in place of `rules.toml`. The approval holds for that commit id only: a squash, a rebase or a merge commit has another id and needs its own approval.
+
+### Checks with a pin
+
+| Check | Refuses |
+|---|---|
+| 1 | Also: a ruleset with another format, signer, baseline or surface than the pin, a repository with another first commit |
+| 3 | Also: any path of either commit in no surface |
+| 7 | A missing or malformed register, a register for another repository, a repeated id, a locked file without a rule, a listed file that is not locked, a changed rule whose version did not go up |
+| 8 | A rule change without an approval; an approval that is unsigned, edited, signed by another key than the approver's, of another format, or for another project, repository, baseline or candidate; a change it does not name, names twice, names differently, or names although it is not there |
+
+The order is 1, 2, 3, 7, 8, 5, 6. No candidate code runs before check 8 has passed. Checks 5 and 6 can still refuse an approved change, so a change of a signed result also needs a ruleset with the new example and `head`.
+
+A change of exempt paths needs no approval. An `approval.toml` that is in the policy folder must fit all the same, so remove a used one.
+
+A pass prints `approval=<sha256>`, or `approval=none` when no rule changed, at the end of the `PASS` line. Without a pin that word is missing. The record has format `trusty-rules-record/2` and lists the changes.
+
+### What a pin does not protect against
+
+- An agent of the same user can skip the command, or change the pin, the signer list or the `tm` binary. Nothing runs this check by itself. It needs a place that agents cannot change, for example a required check before the merge and again before the deployment, with the pin and the list held by an administrator.
+- When the pin file is deleted and an old signed `trusty-rules/1` ruleset is put back, the project is checked by results only. A caller that needs exact approvals must look for `approval=` in the `PASS` line.
+- Rule code in an exempt path is found only when an example shows it.
+- The approver can sign a change without reading it.
+- A rule that lives outside the repository, for example in a database or an environment variable, is not seen.
+- A rule id that was removed can be used again later for another rule.
 
 ## Adapter
 

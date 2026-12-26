@@ -10,6 +10,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
+use super::approval::Change;
 use super::error::{GateError, tool};
 use super::policy::{Input, Ruleset};
 use super::policy_files::sha256_hex;
@@ -26,6 +27,14 @@ pub struct ResultRow {
     pub baseline: i64,
     /// The candidate's result.
     pub candidate: i64,
+}
+
+/// The rule changes a pass admitted in a project with exact approvals.
+#[derive(Debug, Clone, Serialize)]
+pub struct ApprovalNote {
+    /// Of `approval.toml`; none when no rule changed.
+    pub sha256: Option<String>,
+    pub changes: Vec<Change>,
 }
 
 /// Everything a pass was decided on.
@@ -48,6 +57,9 @@ pub struct Admission {
     /// RFC 3339, UTC.
     pub checked_at: String,
     pub results: Vec<ResultRow>,
+    /// Only in a project with exact approvals (record format 2).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub approval: Option<ApprovalNote>,
 }
 
 impl Admission {
@@ -58,9 +70,13 @@ impl Admission {
         artifact_sha256: Option<String>,
         changed_exempt: Vec<String>,
         results: Vec<ResultRow>,
+        approval: Option<ApprovalNote>,
     ) -> Self {
         Self {
-            format: "trusty-rules-record/1",
+            format: match approval {
+                None => "trusty-rules-record/1",
+                Some(_) => "trusty-rules-record/2",
+            },
             project: rules.project.clone(),
             ruleset_version: rules.version,
             candidate,
@@ -75,13 +91,21 @@ impl Admission {
             signer_fingerprint: verified.fingerprint.clone(),
             checked_at: chrono::Utc::now().to_rfc3339(),
             results,
+            approval,
         }
     }
 
     /// The one line a pass prints.
+    ///
+    /// What: only a project with exact approvals has the `approval=` word, so
+    /// a caller can tell which kind of check passed.
+    /// Test: `the_exact_approved_change_passes`.
     pub fn pass_line(&self) -> String {
+        let approval = self.approval.as_ref().map_or(String::new(), |note| {
+            format!(" approval={}", note.sha256.as_deref().unwrap_or("none"))
+        });
         format!(
-            "PASS signer={} candidate={} artifact={}",
+            "PASS signer={} candidate={} artifact={}{approval}",
             self.signer_fingerprint,
             self.candidate,
             self.artifact_sha256.as_deref().unwrap_or("none")

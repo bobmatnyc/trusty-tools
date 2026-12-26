@@ -125,7 +125,7 @@ pub(crate) use projects::{
     ClearableConfigField, ConfigAction, ProjectsAction, SettableConfigField,
 };
 pub(crate) use repair::RepairAction;
-pub(crate) use rules::{RulesAction, RulesCheckArgs};
+pub(crate) use rules::{RulesAction, RulesCheckArgs, RulesTextArgs};
 pub(crate) use savings::{SavingsAction, SavingsGroupArg, SavingsRecordKind};
 pub(crate) use secrets::{ArgText, ImportFormat, SecretsAction};
 pub(crate) use services::ServicesAction;

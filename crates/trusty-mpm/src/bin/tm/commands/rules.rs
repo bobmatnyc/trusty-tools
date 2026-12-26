@@ -1,4 +1,4 @@
-//! `tm rules check`: run the rule gate and map its answer to an exit code.
+//! `tm rules check` and `tm rules approval-text`: run the rule gate and map its answer to an exit code.
 //!
 //! Why: a script that promotes a change needs one exit code per outcome.
 //! What: [`run`] calls `rule_gate::check` for the repository in the current
@@ -11,22 +11,18 @@
 use std::io::{self, Write as _};
 use std::path::PathBuf;
 
-use trusty_mpm::core::rule_gate::{self, Admission, CheckRequest, GateError};
+use trusty_mpm::core::rule_gate::{self, Admission, CheckRequest, GateError, TextRequest};
 
-use crate::cli::{RulesAction, RulesCheckArgs};
+use crate::cli::{RulesAction, RulesCheckArgs, RulesTextArgs};
 
 /// Dispatch `tm rules <action>`; a refusal or error ends the process.
 pub(crate) fn run(action: RulesAction) -> anyhow::Result<()> {
-    let RulesAction::Check(args) = action;
-    let policy = args.policy.clone();
-    let printed = answer(args, dirs::home_dir(), std::env::current_dir()).and_then(|record| {
-        // `println!` panics on a closed stdout.
-        writeln!(io::stdout(), "{}", record.pass_line()).map_err(|e| {
-            let removed = rule_gate::remove_record(&policy);
-            let error = GateError::Tool(format!("cannot print the result: {e}"));
-            removed.err().unwrap_or(error)
-        })
-    });
+    let printed = match action {
+        RulesAction::Check(args) => run_check(args),
+        RulesAction::ApprovalText(args) => {
+            run_text(args, dirs::home_dir(), std::env::current_dir())
+        }
+    };
     match printed {
         Ok(()) => Ok(()),
         Err(e) => {
@@ -34,6 +30,54 @@ pub(crate) fn run(action: RulesAction) -> anyhow::Result<()> {
             std::process::exit(e.exit_code());
         }
     }
+}
+
+fn cannot_print(error: io::Error) -> GateError {
+    GateError::Tool(format!("cannot print the result: {error}"))
+}
+
+fn run_check(args: RulesCheckArgs) -> Result<(), GateError> {
+    let policy = args.policy.clone();
+    answer(args, dirs::home_dir(), std::env::current_dir()).and_then(|record| {
+        // `println!` panics on a closed stdout.
+        writeln!(io::stdout(), "{}", record.pass_line()).map_err(|e| {
+            let removed = rule_gate::remove_record(&policy);
+            removed.err().unwrap_or(cannot_print(e))
+        })
+    })
+}
+
+/// Print each change on stderr, then the text to sign on stdout.
+///
+/// Test: `the_printed_text_is_what_the_check_accepts`.
+fn run_text(
+    args: RulesTextArgs,
+    home: Option<PathBuf>,
+    repo: io::Result<PathBuf>,
+) -> Result<(), GateError> {
+    let (home, repo) = places(home, repo)?;
+    let approval = rule_gate::approval_text(&TextRequest {
+        repo,
+        signers_root: rule_gate::signers_root(&home),
+        project: args.project,
+        candidate: args.candidate,
+    })?;
+    let text = approval.text()?;
+    // The person must see the changes before the text counts as printed.
+    for change in &approval.changes {
+        writeln!(io::stderr(), "CHANGE {change}").map_err(cannot_print)?;
+    }
+    write!(io::stdout(), "{text}").map_err(cannot_print)
+}
+
+fn places(
+    home: Option<PathBuf>,
+    repo: io::Result<PathBuf>,
+) -> Result<(PathBuf, PathBuf), GateError> {
+    let home = home.ok_or_else(|| GateError::Tool("cannot resolve the home directory".into()))?;
+    let repo =
+        repo.map_err(|e| GateError::Tool(format!("cannot read the current directory: {e}")))?;
+    Ok((home, repo))
 }
 
 /// Check `args` for the repository at `repo`, with the signers under `home`.
@@ -47,9 +91,7 @@ fn answer(
     repo: io::Result<PathBuf>,
 ) -> Result<Admission, GateError> {
     rule_gate::remove_record(&args.policy)?;
-    let home = home.ok_or_else(|| GateError::Tool("cannot resolve the home directory".into()))?;
-    let repo =
-        repo.map_err(|e| GateError::Tool(format!("cannot read the current directory: {e}")))?;
+    let (home, repo) = places(home, repo)?;
     rule_gate::check(&CheckRequest {
         repo,
         signers_root: rule_gate::signers_root(&home),
