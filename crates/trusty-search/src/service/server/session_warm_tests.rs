@@ -650,6 +650,7 @@ async fn a_warm_that_cannot_restore_leaves_a_later_search_its_try() {
     fx.ask(&["p14194-volume"]);
     fx.until("p14194-volume", "failed").await;
     assert!(!fx.state.cold_store.is_failed(&id));
+    assert!(!root.exists(), "the missing root is not created");
 
     std::fs::create_dir(&root).expect("empty mount point");
     fx.ask(&["p14194-volume"]);
