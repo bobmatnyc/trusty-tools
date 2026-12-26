@@ -7,7 +7,6 @@ import SwiftUI
 /// (`OKGBrowser.steps`), so a change of the width keeps it.
 /// Test: `PhoneOKGTests`; pictures from `PhoneOKGPictureTests`. VoiceOver needs a hand check.
 struct OKGExplorer: View {
-    let api: ChatAPI
     /// The ones the app knows; those without the routes are not offered.
     let assistants: [String]
     let back: () -> Void
@@ -15,8 +14,8 @@ struct OKGExplorer: View {
     @State private var browser: OKGBrowser
     @Environment(\.dynamicTypeSize) private var textSize
 
-    init(assistants: [String], browser: OKGBrowser, api: ChatAPI, back: @escaping () -> Void, close: @escaping () -> Void) {
-        (self.api, self.assistants, self.back, self.close) = (api, assistants, back, close)
+    init(assistants: [String], browser: OKGBrowser, back: @escaping () -> Void, close: @escaping () -> Void) {
+        (self.assistants, self.back, self.close) = (assistants, back, close)
         _browser = State(initialValue: browser)
     }
 
@@ -68,12 +67,8 @@ struct OKGExplorer: View {
         }
     }
 
-    /// Nothing of the assistant before stays.
     private func choose(_ assistant: String) {
-        guard assistant != browser.assistant else { return }
-        browser.clear()
-        browser = OKGBrowser(api: api, assistant: assistant)
-        browser.start()
+        if assistant != browser.assistant { browser = browser.change(to: assistant) }
     }
 }
 
@@ -150,7 +145,7 @@ private struct OKGHome: View {
     @ViewBuilder private var picker: some View {
         if assistants.contains(where: { $0 != browser.assistant }) {
             Section {
-                Picker("Assistant", selection: Binding(get: { browser.assistant }, set: choose)) {
+                Picker("Assistant", selection: Binding(get: { browser.assistant }, set: { choose($0) })) {
                     // A choice must be in its list, also one that is not offered.
                     ForEach(assistants.contains(browser.assistant) ? assistants : [browser.assistant] + assistants, id: \.self) { Text($0) }
                 }
@@ -231,10 +226,12 @@ struct OKGListEnd<Item: Decodable & Sendable>: View {
     let empty: String
 
     var body: some View {
-        if let problem = list.problem { OKGNotice(problem: problem) { list.again() } }
-        else if list.loading { if list.items.isEmpty { ProgressView(waiting) } else { ProgressView("Loading…") } }
-        else if list.asked, list.items.isEmpty { Text(empty).foregroundStyle(Foundry.secondary) }
-        else if list.hasMore {
+        switch list.state {
+        case .problem(let problem): OKGNotice(problem: problem) { list.again() }
+        case .loading: ProgressView(list.items.isEmpty ? waiting : "Loading…")
+        case .empty: Text(empty).foregroundStyle(Foundry.secondary)
+        case .waiting, .complete: EmptyView()
+        case .more:
             Button { list.more() } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Show more")

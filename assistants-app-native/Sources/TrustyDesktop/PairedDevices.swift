@@ -8,6 +8,19 @@ struct MobileDevice: Decodable, Identifiable, Sendable {
     /// #14391: may read the assistants' knowledge. An older gateway does not send it.
     let okg: Bool?
 
+    struct Access: Equatable, Identifiable {
+        let name: String
+        let operation: String
+        let on: Bool
+        var id: String { operation }
+    }
+
+    /// The switches of this device: only what the gateway sends.
+    var access: [Access] {
+        [("Read and edit workspace files", "workspace", workspace), ("Read knowledge (OKG)", "okg", okg)]
+            .compactMap { name, operation, on in on.map { Access(name: name, operation: operation, on: $0) } }
+    }
+
     var displayFingerprint: String {
         stride(from: 0, to: min(fingerprint.count, 16), by: 4)
             .map { fingerprint.dropFirst($0).prefix(4).uppercased() }
@@ -100,8 +113,14 @@ struct PairedDevicesView: View {
                         ForEach(devices) { device in
                             row(device) {
                                 VStack(alignment: .trailing, spacing: 6) {
-                                    access("Read and edit workspace files", device.workspace, "workspace", device)
-                                    access("Read knowledge (OKG)", device.okg, "okg", device)
+                                    ForEach(device.access) { access in
+                                        Toggle(access.name, isOn: Binding(
+                                            get: { access.on },
+                                            set: { enabled in
+                                                operate { _ = try await api.pairingRequest(access.operation, id: device.id, enabled: enabled) }
+                                            }
+                                        )).toggleStyle(.switch)
+                                    }
                                 }
                                 Button("Revoke…") { revokeTarget = device }
                             }
@@ -170,16 +189,6 @@ struct PairedDevicesView: View {
             button()
         }
         .padding(10).background(Foundry.raised, in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    /// Hidden when the gateway does not know this access.
-    @ViewBuilder private func access(_ name: String, _ on: Bool?, _ operation: String, _ device: MobileDevice) -> some View {
-        if let on {
-            Toggle(name, isOn: Binding(
-                get: { on },
-                set: { enabled in operate { _ = try await api.pairingRequest(operation, id: device.id, enabled: enabled) } }
-            )).toggleStyle(.switch)
-        }
     }
 
     private func operate(_ action: @escaping @MainActor () async throws -> Void) {

@@ -38,7 +38,7 @@ struct PhoneSettings: View {
         ZStack {
             settings.opacity(exploring == nil ? 1 : 0).allowsHitTesting(exploring == nil).accessibilityHidden(exploring != nil)
             if let exploring {
-                OKGExplorer(assistants: store.assistants, browser: exploring, api: store.api, back: { self.exploring = nil }, close: close)
+                OKGExplorer(assistants: store.assistants, browser: exploring, back: { self.exploring = nil }, close: close)
             }
         }
         .foregroundStyle(Foundry.text).tint(Foundry.accent)

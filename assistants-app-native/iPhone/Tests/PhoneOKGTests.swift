@@ -26,8 +26,8 @@ final class OKGMac: URLProtocol, @unchecked Sendable {
             while case let count = stream.read(&buffer, maxLength: buffer.count), count > 0 { body.append(contentsOf: buffer.prefix(count)) }
             stream.close()
         }
-        let fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: String]
-        let seen = Request(path: url.path, fields: fields ?? [:], raw: String(decoding: body, as: UTF8.self), headers: request.allHTTPHeaderFields ?? [:])
+        let fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+        let seen = Request(path: url.path, fields: fields?.compactMapValues { $0 as? String } ?? [:], raw: String(decoding: body, as: UTF8.self), headers: request.allHTTPHeaderFields ?? [:])
         let answer = Self.state.withLock { $0.requests.append(seen); return $0.answer } ?? Self.garden
         let (status, text) = answer(seen)
         guard status > 0, let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil) else {
@@ -145,7 +145,7 @@ private struct ExplorerSessionView<Content: View>: View {
     }
 
     private func entry(_ step: OKGStep?) throws -> OKGEntryState {
-        guard case .entry(let state) = try XCTUnwrap(step) else { throw XCTSkip("no entry") }
+        guard case .entry(let state) = try XCTUnwrap(step) else { throw ChatError("This step is no entry.") }
         return state
     }
 
@@ -171,6 +171,7 @@ private struct ExplorerSessionView<Content: View>: View {
         try await wait("show") { OKGMac.requests.count == 6 }
         XCTAssertEqual(OKGMac.requests.map(\.path), ["types", "list", "list", "suggest", "search", "show"].map { "/api/console/assistants/sample/okg/" + $0 })
         XCTAssertEqual(OKGMac.requests.map(\.fields), [[:], ["type": "person"], [:], ["query": "river"], ["query": "river"], ["id": "people/river-stone"]])
+        XCTAssertEqual(OKGMac.requests.first?.raw, #"{"limit":200}"#)
         for request in OKGMac.requests {
             XCTAssertFalse(request.raw.contains("null"), request.raw)
             XCTAssertNil(request.headers["Origin"])
@@ -178,18 +179,98 @@ private struct ExplorerSessionView<Content: View>: View {
         }
     }
 
-    func testEveryRefusalHasItsOwnText() {
-        let cases: [(Int, String?, OKGProblem)] = [
-            (403, "okg_off", .off), (401, "session", .session), (404, "not_found", .noEntry), (409, "changed", .changed), (409, "superseded", .superseded),
-            (429, "busy", .busy), (500, "unreadable", .damaged), (503, "outdated", .outdated), (503, "unavailable", .unavailable), (400, "invalid_input", .noQuery),
-            (401, nil, .session), (404, nil, .outdated), (403, nil, .unavailable), (409, nil, .unavailable), (400, nil, .unavailable)]
-        for (status, kind, problem) in cases {
-            XCTAssertEqual(OKGProblem(status: status, body: Data(OKGMac.refusal(status, kind).body.utf8)), problem, "\(status) \(kind ?? "-")")
+    private static let refusals: [(status: Int, kind: String?, problem: OKGProblem)] = [
+        (403, "okg_off", .off), (401, "session", .session), (404, "not_found", .noEntry), (409, "ambiguous", .ambiguous), (409, "changed", .changed),
+        (409, "superseded", .superseded), (429, "busy", .busy), (500, "unreadable", .damaged), (503, "outdated", .outdated),
+        (503, "unavailable", .unavailable), (400, "invalid_input", .unexpected), (401, nil, .session), (404, nil, .outdated),
+        (403, nil, .unavailable), (409, nil, .unavailable), (400, nil, .unavailable), (413, nil, .unavailable), (0, nil, .unreachable)]
+
+    /// Through the real reads: a list and an entry show the problem, never an empty answer, and "Try again" reads anew.
+    func testNoRefusalLooksLikeAnEmptyAnswer() async throws {
+        for (status, kind, problem) in Self.refusals {
+            let name = "\(status) \(kind ?? "-")"
+            OKGMac.reset { _ in OKGMac.refusal(status, kind) }
+            let browser = browser()
+            browser.start()
+            browser.open(try sample("people/river-stone", "River Stone"))
+            let state = try entry(browser.steps.last)
+            try await wait(name) { browser.types.problem != nil && state.problem != nil }
+            XCTAssertEqual(browser.types.state, .problem(problem), name)
+            XCTAssertEqual(state.problem, problem, name)
+            XCTAssertNil(state.shown, name)
+            OKGMac.reset()
+            browser.types.again()
+            state.again()
+            try await wait(name + ", again") { browser.types.state == .complete && state.shown != nil && state.problem == nil }
+            browser.clear()
         }
-        XCTAssertEqual(OKGProblem(URLError(.cannotConnectToHost)), .unreachable)
+    }
+
+    func testARefusedSearchShowsItsProblem() async throws {
+        for (status, kind, problem) in [(400, "invalid_input", OKGProblem.noQuery), (403, "okg_off", .off)] {
+            OKGMac.reset { _ in OKGMac.refusal(status, kind) }
+            let browser = browser()
+            browser.query = "river"
+            try await wait("titles") { browser.suggestions.state == .problem(problem) }
+            browser.search()
+            try await wait("results") { browser.results.state == .problem(problem) }
+            browser.clear()
+        }
+    }
+
+    /// The switch can be turned off, and the Mac can go away, after a page was shown.
+    func testARefusalAfterAnAnswerShowsItsProblem() async throws {
+        OKGMac.reset { request in
+            request.fields["cursor"] != nil ? OKGMac.refusal(403, "okg_off")
+                : request.read == "show" ? OKGMac.shown(request, OKGMac.river, text: "one ", end: 4, next: "4.a", links: [OKGMac.link("grows", OKGMac.fern)], linksTotal: 2, linksNext: "1.b")
+                : OKGMac.page(request, [OKGMac.river], total: 2, next: "1.a")
+        }
+        let browser = browser()
+        browser.open(type: nil)
+        guard case .type(let type) = browser.steps[0] else { return XCTFail("no list") }
+        browser.open(try sample("people/river-stone", "River Stone"))
+        let state = try entry(browser.steps.last)
+        try await wait("answers") { type.list.state == .more && state.shown != nil }
+        type.list.more()
+        state.moreText()
+        state.links.more()
+        try await wait("problems") { type.list.problem != nil && state.problem != nil && state.links.problem != nil }
+        XCTAssertEqual(type.list.state, .problem(.off))
+        XCTAssertEqual(state.links.state, .problem(.off))
+        XCTAssertEqual(state.problem, .off)
+        OKGMac.reset { _ in OKGMac.refusal(500, "unreadable") }
+        browser.query = "river"
+        try await wait("titles") { browser.suggestions.state == .problem(.damaged) }
+        XCTAssertTrue(browser.suggestions.items.isEmpty)
+    }
+
+    /// Only the last page can say that there is nothing.
+    func testAnEmptyPageBeforeTheLastIsNotTheEnd() async throws {
+        OKGMac.reset { request in OKGMac.page(request, [], total: 3, next: request.fields["cursor"] == nil ? "3.a" : nil) }
+        let browser = browser()
+        browser.open(type: nil)
+        guard case .type(let type) = browser.steps[0] else { return XCTFail("no list") }
+        XCTAssertEqual(type.list.state, .loading)
+        try await wait("more") { type.list.state == .more }
+        type.list.more()
+        try await wait("empty") { type.list.state == .empty }
+    }
+
+    func testAnAnswerThatIsNotTheContractIsAProblem() async throws {
+        for body in ["", "<html></html>", "{}", #"{"version":1,"command":"types","instance":"sample"}"#] {
+            OKGMac.reset { _ in (200, body) }
+            let browser = browser()
+            browser.start()
+            try await wait(body) { browser.types.state == .problem(.unexpected) }
+        }
+    }
+
+    func testEveryProblemHasItsOwnText() {
         XCTAssertEqual(OKGProblem.off.title(device: "iPad"), "Turn on OKG for this iPad at your Mac")
-        let all: [OKGProblem] = [.off, .session, .noEntry, .changed, .busy, .damaged, .outdated, .noQuery, .unavailable, .unreachable, .unexpected]
+        let all: [OKGProblem] = [.off, .session, .noEntry, .ambiguous, .changed, .busy, .damaged, .outdated, .noQuery, .unavailable, .unreachable, .unexpected]
         XCTAssertEqual(Set(all.map { $0.title(device: "iPad") }).count, all.count)
+        XCTAssertTrue(all.allSatisfy { !$0.detail.isEmpty })
+        XCTAssertTrue(OKGProblem.off.detail.contains("Read knowledge (OKG)"), "the name of the switch on the Mac")
     }
 
     func testAnAnswerForAnotherAssistantIsThrownAway() async throws {
@@ -228,7 +309,10 @@ private struct ExplorerSessionView<Content: View>: View {
 
     func testTypingAsksOnceItRests() async throws {
         let browser = browser()
-        for text in ["r", "ri", "riv"] { browser.query = text }
+        for text in ["r", "ri", "riv"] {
+            browser.query = text
+            try await Task.sleep(for: .milliseconds(40))
+        }
         try await wait("titles") { !browser.suggestions.items.isEmpty }
         XCTAssertEqual(OKGMac.requests.map(\.fields), [["query": "riv"]])
         browser.query = " - "
@@ -325,6 +409,31 @@ private struct ExplorerSessionView<Content: View>: View {
     }
 
     // MARK: The end
+
+    func testAnotherAssistantBeginsEmpty() async throws {
+        OKGMac.reset { request in
+            if request.path.contains("/sample/") { Thread.sleep(forTimeInterval: 0.4) }
+            return OKGMac.garden(request)
+        }
+        let first = browser()
+        first.open(type: "person")
+        guard case .type(let type) = first.steps[0] else { return XCTFail("no list") }
+        first.open(try sample("people/river-stone", "River Stone"))
+        let state = try entry(first.steps.last)
+        try await wait("entry") { state.shown != nil && type.list.state == .more }
+        first.query = "river"
+        first.search()
+        try await wait("the search is on its way") { OKGMac.requests.last?.read == "search" }
+        let second = first.change(to: "second")
+        try await wait("types of the second") { second.types.state == .complete }
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertEqual(second.assistant, "second")
+        XCTAssertTrue(second.steps.isEmpty && second.query.isEmpty)
+        XCTAssertTrue(first.steps.isEmpty && first.query.isEmpty)
+        XCTAssertNil(state.shown)
+        XCTAssertEqual([type.list.state, first.results.state, first.suggestions.state, first.types.state], [.waiting, .waiting, .waiting, .waiting])
+        XCTAssertEqual(OKGMac.requests.last?.path, "/api/console/assistants/second/okg/types")
+    }
 
     func testTheEndOfTheSessionForgetsAll() async throws {
         let session = ExplorerSession(), browser = browser(), store = SettingsMac.store()

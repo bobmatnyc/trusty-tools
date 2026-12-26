@@ -13,6 +13,7 @@ struct OKGFields: Encodable, Sendable {
     var query: String?
     var id: String?
     var cursor: String?
+    var limit: Int?
 }
 
 struct OKGSource: Decodable, Hashable, Sendable {
@@ -157,22 +158,22 @@ enum OKGWords {
 
 /// Why a read has no answer. Each has its own text.
 enum OKGProblem: Error, Equatable {
-    case off, session, noEntry, changed, superseded, busy, damaged, outdated, noQuery, unavailable, unreachable, unexpected
+    case off, session, noEntry, ambiguous, changed, superseded, busy, damaged, outdated, noQuery, unavailable, unreachable, unexpected
 
-    init(status: Int, body: Data) {
+    init(status: Int, body: Data, read: OKGRead) {
         struct Refusal: Decodable { let kind: String? }
         self = switch (try? JSONDecoder().decode(Refusal.self, from: body))?.kind {
         case "okg_off": .off
-        case "session": .session
         case "not_found": .noEntry
+        case "ambiguous": .ambiguous
         case "changed": .changed
         case "superseded": .superseded
         case "busy": .busy
         case "unreadable": .damaged
         case "outdated": .outdated
-        case "invalid_input": .noQuery
-        case "unavailable": .unavailable
-        // Without a kind the gateway refused before the read: 404 comes from one that has no such route.
+        // Only a search has words to correct; for another read it is a mistake of the app.
+        case "invalid_input": read == .suggest || read == .search ? .noQuery : .unexpected
+        // `session`, `unavailable`, or no kind: refused before the read. Such a 404 comes from a gateway without the route.
         default: status == 401 ? .session : status == 404 ? .outdated : .unavailable
         }
     }
@@ -190,6 +191,7 @@ enum OKGProblem: Error, Equatable {
         case .off: "Turn on OKG for this \(device) at your Mac"
         case .session: "This session has ended"
         case .noEntry: "This entry is not there any more"
+        case .ambiguous: "Several entries have this name"
         case .changed: "The knowledge changed"
         case .superseded, .busy: "Your Mac is busy with other reads"
         case .damaged: "This can’t be read"
@@ -206,6 +208,7 @@ enum OKGProblem: Error, Equatable {
         case .off: "On your Mac, open Paired Devices and turn on “Read knowledge (OKG)” for this device. Then try again."
         case .session: "Lock the session in the settings, then unlock it."
         case .noEntry: "It was moved or deleted on your Mac. Go back to the list."
+        case .ambiguous: "Go back and open the entry from a list."
         case .changed: "Load it again from the start."
         case .superseded, .busy, .unavailable: "Try again shortly."
         case .damaged: "The files on your Mac are damaged or too large."
@@ -235,7 +238,7 @@ extension ChatAPI {
             let (data, response) = try await session.transport.data(for: session.signed(request))
             try Task.checkCancellation()
             guard let http = response as? HTTPURLResponse else { throw OKGProblem.unexpected }
-            guard http.statusCode == 200 else { throw OKGProblem(status: http.statusCode, body: data) }
+            guard http.statusCode == 200 else { throw OKGProblem(status: http.statusCode, body: data, read: read) }
             let answer = try JSONDecoder().decode(Answer.self, from: data)
             guard answer.version == 1, answer.command == read.rawValue, answer.instance == assistant else { throw OKGProblem.unexpected }
             return answer

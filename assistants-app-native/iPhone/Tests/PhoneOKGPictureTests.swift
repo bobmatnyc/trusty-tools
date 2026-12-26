@@ -7,7 +7,7 @@ import XCTest
 /// What: the real settings page with the Explorer open, a stub gateway and invented knowledge.
 /// Test: this file fails when a page does not get its data or a picture is one flat colour. It does not judge the look.
 @MainActor final class PhoneOKGPictureTests: PictureCase {
-    private func picture(_ name: String, _ place: Place, _ look: Look, assistant: String = "sample", _ act: (OKGBrowser) throws -> Void = { _ in }) async throws {
+    private func picture(_ name: String, _ place: Place, _ look: Look, assistant: String = "sample", atEnd: Bool = false, _ act: (OKGBrowser) throws -> Void = { _ in }) async throws {
         SettingsMac.reset()
         let browser = OKGBrowser(api: PhoneOKGTests.api(), assistant: assistant)
         let store = SettingsMac.store()
@@ -15,7 +15,15 @@ import XCTest
                                          systemSize: look.size, offset: .constant(0), exploring: browser, lock: {}, close: {}), place, look)
         try act(browser)
         try await Task.sleep(for: .milliseconds(1200))
+        if atEnd {
+            for list in lists(in: try XCTUnwrap(window)) { list.setContentOffset(CGPoint(x: 0, y: max(0, list.contentSize.height - list.bounds.height)), animated: false) }
+            try await Task.sleep(for: .milliseconds(600))
+        }
         try save("okg-\(name)-\(place.name)-\(look.name)")
+    }
+
+    private func lists(in view: UIView) -> [UICollectionView] {
+        view.subviews.flatMap { ($0 as? UICollectionView).map { [$0] } ?? lists(in: $0) }
     }
 
     private func river() throws -> OKGEntry { try JSONDecoder().decode(OKGEntry.self, from: Data(OKGMac.river.utf8)) }
@@ -41,7 +49,7 @@ import XCTest
         for look in Self.looks {
             let place = Place(name: "whole", size: CGSize(width: Self.isPad ? 700 : 402, height: 1200), narrow: true)
             try await picture("entry", place, look) { $0.open(try river()) }
-            try await picture("end", place, look) { browser in browser.open(try river()) }
+            try await picture("end", place, look, atEnd: true) { $0.open(try river()) }
         }
     }
 

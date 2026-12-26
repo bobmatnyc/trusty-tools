@@ -1,5 +1,8 @@
 import Foundation
 
+/// What a list says after its items. A problem is never an empty list, and neither is a page without items before the last one.
+enum OKGListState: Equatable { case waiting, problem(OKGProblem), loading, empty, more, complete }
+
 /// The pages of one read. Only the newest question counts: an answer to an older one is dropped.
 /// Test: `PhoneOKGTests`.
 @MainActor @Observable final class OKGList<Item: Decodable & Sendable> {
@@ -19,6 +22,14 @@ import Foundation
 
     var asked: Bool { read != nil }
     var hasMore: Bool { next != nil }
+
+    var state: OKGListState {
+        if let problem { .problem(problem) }
+        else if loading { .loading }
+        else if !asked { .waiting }
+        else if hasMore { .more }
+        else { items.isEmpty ? .empty : .complete }
+    }
 
     /// A new question. The older items stay until its answer, so that typing does not flicker.
     func ask(after pause: Duration = .zero, _ read: @escaping Read) {
@@ -200,7 +211,7 @@ enum OKGStep: Hashable {
 
     func start() {
         guard !types.asked, ChatAPI.offersOKG(assistant) else { return }
-        ask(types, .types)
+        ask(types, .types, .init(limit: 200)) // The most: People must be on the first page.
     }
 
     func open(type: String?) {
@@ -225,6 +236,14 @@ enum OKGStep: Hashable {
         guard let words else { return }
         suggestions.clear()
         ask(results, .search, .init(query: words))
+    }
+
+    /// Nothing of the assistant before stays.
+    func change(to assistant: String) -> OKGBrowser {
+        clear()
+        let other = OKGBrowser(api: api, assistant: assistant)
+        other.start()
+        return other
     }
 
     func clear() {
