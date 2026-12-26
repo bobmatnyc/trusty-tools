@@ -20,9 +20,9 @@ use crate::ask::{AskKind, AskOrigin, ThreadRef};
 use crate::assistants::AssistantHome;
 
 use super::{
-    AskDaemonError, AskReply, AskRequest, BUSY_LINE, DAEMON_VERB, MAX_LINE_BYTES, READY_LINE,
-    ReplyErrorKind, ReplyOutcome, THREAD_PROTOCOL_VERSION, data_dir, instance_log_in,
-    instance_socket_in, request_protocol, resolve_home,
+    AskDaemonError, AskReply, AskRequest, BUSY_LINE, CHECK_PROTOCOL_VERSION, DAEMON_VERB,
+    MAX_LINE_BYTES, READY_LINE, ReplyErrorKind, ReplyOutcome, THREAD_PROTOCOL_VERSION, data_dir,
+    instance_log_in, instance_socket_in, request_protocol, resolve_home,
 };
 
 /// How long a client waits for a spawned daemon's readiness line.
@@ -107,11 +107,28 @@ enum Started {
     Busy,
 }
 
+/// The home of `raw_id`, or why no ask may reach it: unknown, relay-only
+/// ([`AskDaemonError::RelayOnly`], #14124) or stopped.
+/// Test: `ta_ask_refuses_the_relay_only_instance_before_a_daemon_starts`,
+/// `stopped_stays_stopped` (`tests/ask_daemon.rs`).
+fn askable_home(root: Option<&Path>, raw_id: &str) -> Result<AssistantHome, AskDaemonError> {
+    let home = resolve_home(root, raw_id)?;
+    // #14124: refused here, before a daemon starts or a file is written.
+    if home.id().is_relay_only() {
+        return Err(AskDaemonError::RelayOnly);
+    }
+    match crate::lifecycle::refusal(&home) {
+        Some(reason) => Err(AskDaemonError::Stopped(reason)),
+        None => Ok(home),
+    }
+}
+
 /// Ask instance `raw_id` a question, starting its daemon if none is running.
 ///
 /// Why: requirement 1, the `ta ask` path.
-/// What: refuses an unknown id, then a stopped instance
-/// ([`AskDaemonError::Stopped`], #12453), before anything connects or starts. Then, up to
+/// What: refuses an unknown id, the relay-only `architect` (#14124) and a
+/// stopped instance ([`AskDaemonError::Stopped`], #12453), before anything
+/// connects or starts ([`askable_home`]). Then, up to
 /// [`MAX_STARTS`] times: connect (socket checked for owner, 0600 and a 0700
 /// directory); on "nobody serving" start a daemon and wait for its readiness
 /// line; on `ready` connect and release the daemon; on `busy` connect to the
@@ -132,10 +149,7 @@ pub async fn ask_instance(
     origin: AskOrigin,
     launcher: &DaemonLauncher,
 ) -> Result<String, AskDaemonError> {
-    let home = resolve_home(root, raw_id)?;
-    if let Some(reason) = crate::lifecycle::refusal(&home) {
-        return Err(AskDaemonError::Stopped(reason));
-    }
+    let home = askable_home(root, raw_id)?;
     ask_home_in(&home, &data_dir()?, question, kind, None, origin, launcher).await
 }
 
@@ -144,12 +158,14 @@ pub async fn ask_instance(
 ///
 /// Why: the `post_decision` MCP tool. The daemon owns the thread file, so a
 /// thread turn has the same single writer as every other ask.
-/// What: refuses an unknown id through [`resolve_home`] before anything is
+/// What: refuses through [`askable_home`] before anything is
 /// written or started, then asks as [`ask_instance`] does with the thread in
 /// the request (protocol 3) and `origin` naming the caller (#12453). The
 /// reply is the turn's answer, or its stored answer when the key's turn is
 /// already done.
 /// Test: `mcp_post_decision_makes_one_thread_per_key` (`tests/ask_daemon.rs`),
+/// `a_due_plan_of_the_relay_only_instance_fails_with_the_refusal` (`tests/ask_daemon.rs`),
+/// `crate::mcp_serve::mcp_serve_tests::post_decision_refuses_the_relay_only_instance_and_writes_nothing`,
 /// `crate::mcp_serve::mcp_serve_tests::post_decision_refuses_an_unknown_instance_and_writes_nothing`.
 pub async fn post_to_thread(
     root: Option<&Path>,
@@ -159,10 +175,7 @@ pub async fn post_to_thread(
     origin: AskOrigin,
     launcher: &DaemonLauncher,
 ) -> Result<String, AskDaemonError> {
-    let home = resolve_home(root, raw_id)?;
-    if let Some(reason) = crate::lifecycle::refusal(&home) {
-        return Err(AskDaemonError::Stopped(reason));
-    }
+    let home = askable_home(root, raw_id)?;
     ask_home_in(
         &home,
         &data_dir()?,
@@ -347,7 +360,8 @@ pub(super) fn parse_reply(line: &str, sent: u32) -> Result<String, AskDaemonErro
     match reply.outcome {
         ReplyOutcome::Answer { answer } => Ok(answer),
         ReplyOutcome::Error { kind, message } => Err(match kind {
-            ReplyErrorKind::Ask => AskDaemonError::Ask(message),
+            // #14330: `ta ask` sends no files, so it never gets `Attachment`.
+            ReplyErrorKind::Ask | ReplyErrorKind::Attachment => AskDaemonError::Ask(message),
             // A daemon refusing our version replies in its own, caught above;
             // with equal versions this arm is a malformed refusal.
             ReplyErrorKind::BadRequest | ReplyErrorKind::ProtocolMismatch => {
@@ -374,7 +388,8 @@ pub(super) fn request_line(
 
 /// The request line with an optional thread (#12453 M23) and the caller's
 /// origin (#12453; `None` sends none). A request with a thread goes at
-/// [`THREAD_PROTOCOL_VERSION`]; without one, with [`AskOrigin::Cli`], its
+/// [`THREAD_PROTOCOL_VERSION`], a routine check (#12800) at
+/// [`CHECK_PROTOCOL_VERSION`]; without one, with [`AskOrigin::Cli`], its
 /// bytes are exactly the test-only `request_line`'s.
 /// Test: `super::tests::a_thread_request_goes_at_version_3_and_writes_only_its_thread`,
 /// `super::tests::origin_tests::the_origin_travels_on_the_wire_and_an_unknown_one_still_parses`.
@@ -387,6 +402,8 @@ pub(super) fn thread_request_line(
 ) -> Result<(String, u32), AskDaemonError> {
     let kind = (kind != AskKind::Ask).then_some(kind);
     let protocol = match thread {
+        // #12800: an older daemon must refuse a check, not run it with tools.
+        Some(_) if origin == Some(AskOrigin::Check) => CHECK_PROTOCOL_VERSION,
         Some(_) => THREAD_PROTOCOL_VERSION,
         None => request_protocol(kind),
     };
@@ -406,6 +423,8 @@ pub(super) fn thread_request_line(
         // #14098: `ta ask` reads one reply line, so it asks for no step lines.
         progress: None,
         reply_feedback: Vec::new(),
+        // #14330: `ta ask` sends no files.
+        attachments: Vec::new(),
     };
     let mut line =
         serde_json::to_string(&request).map_err(|e| AskDaemonError::BadReply(e.to_string()))?;

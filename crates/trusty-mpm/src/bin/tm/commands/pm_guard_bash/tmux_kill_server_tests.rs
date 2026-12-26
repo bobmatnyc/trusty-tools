@@ -670,6 +670,55 @@ fn sandbox_daemon_script_allowed_by_repo_and_content() {
     );
 }
 
+/// #14108: a folder that is a repository itself, and has no `.git` entry, does
+/// not vouch for the scripts in it: git gives no answer for it, and the script
+/// is judged. Plain git reads this folder, which the first check shows.
+///
+/// Needs git 2.38 or later; an older git ignores the option that makes it
+/// refuse the folder, and the test says so.
+#[test]
+fn a_sandbox_script_beside_a_repository_not_named_git_is_judged() {
+    use crate::commands::pm_guard_secret_script::tmux_kill::evaluate_script_body_tmux_kill;
+    let body = "#!/bin/bash\nSOCK=\"$D/tmux-$(id -u)/default\"\n\
+                env -i PATH=\"$PATH\" tmux -S \"$SOCK\" kill-server\n";
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let dir = std::fs::canonicalize(tmp.path()).expect("canonical tempdir");
+    let top = dir.to_str().expect("utf-8 tempdir");
+    git(&dir, &["init", "-q", "--bare"]);
+    // A user's own `safe.bareRepository` must not decide what the fixture is.
+    let own = |args: &[&str]| {
+        let mut all = vec!["-c", "safe.bareRepository=all"];
+        all.extend_from_slice(args);
+        git(&dir, &all);
+    };
+    own(&["config", "core.bare", "false"]);
+    own(&["config", "core.worktree", top]);
+    let origin = "git@github.com:bobmatnyc/trusty-tools.git";
+    own(&["remote", "add", "origin", origin]);
+    std::fs::create_dir(dir.join("scripts")).expect("mkdir");
+    std::fs::write(dir.join("scripts/sandbox_fixture.sh"), body).expect("write");
+    own(&["add", "scripts"]);
+    own(&["commit", "-q", "-m", "fixture"]);
+    let asked = |setting: &str| {
+        let out = std::process::Command::new("git")
+            .args(["-C", top, "-c", setting, "rev-parse", "--show-toplevel"])
+            .arg("HEAD:scripts/sandbox_fixture.sh")
+            .output()
+            .expect("run git");
+        out.status.success()
+    };
+    assert!(asked("safe.bareRepository=all"), "git reads the fixture");
+    assert!(
+        !asked("safe.bareRepository=explicit"),
+        "HOST: this git is older than 2.38 and cannot be told to refuse the folder"
+    );
+    let command = "bash scripts/sandbox_fixture.sh";
+    assert!(
+        evaluate_script_body_tmux_kill(command, &dir, &fleet_env()).is_some(),
+        "the script is judged"
+    );
+}
+
 /// #10706 H1: `rg --pre` runs a program on every file it searches.
 #[test]
 fn deny_rg_pre_execution() {

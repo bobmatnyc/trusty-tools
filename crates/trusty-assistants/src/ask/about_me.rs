@@ -566,6 +566,8 @@ pub(super) fn origin_name(origin: Option<AskOrigin>) -> &'static str {
         Some(AskOrigin::ChatOwner) => "chat_owner",
         // #12797: the plan runner's finished-handoff turn.
         Some(AskOrigin::HandoffFinished) => "handoff_finished",
+        // #12800: a routine check.
+        Some(AskOrigin::Check) => "check",
         Some(AskOrigin::Unknown) => "unknown",
     }
 }
@@ -602,7 +604,7 @@ impl super::AskEngine {
         // #12832: `save_markdown` writes into this ask's own file store.
         // #13633: trusty-search held to the pin the set was spawned with.
         let pin = mcp.search_pin().map(str::to_string);
-        build_registry_with(
+        let mut tools = build_registry_with(
             &self.home,
             mcp,
             binding,
@@ -610,6 +612,9 @@ impl super::AskEngine {
             &self.file_session(),
             true,
             pin,
-        )
+        );
+        // #14169: an offline replay refuses every tool; outside one, no change.
+        super::replay::stub_if_replaying(&mut tools);
+        tools
     }
 }

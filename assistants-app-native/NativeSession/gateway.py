@@ -40,9 +40,11 @@ def owner_token(path):
     checks the open descriptor with ``fstat``: a regular file owned by
     ``os.geteuid()`` with no group or other permission bit, holding 32 to 4096
     visible ASCII bytes after trailing whitespace (trusty-console's rules).
-    Any refusal or ``OSError`` is None, so the request is forwarded with no
-    owner header. No fallback source; the value is never logged.
-    Test: ``test_gateway.SessionRequests.test_refused_owner_token_file_forwards_without_header``.
+    Any refusal or ``OSError`` is None: the Mac verifier then forwards with no
+    owner header, the phone server refuses the request (#14306). No fallback
+    source; the value is never logged.
+    Test: ``test_gateway.SessionRequests.test_refused_owner_token_file_forwards_without_header``,
+    ``test_phone_owner.TokenFileTests.test_unusable_token_file_refuses_the_write``.
     """
     if path is None:
         return None
@@ -136,11 +138,11 @@ def hold(stream, start, limit, clocks=sign_in_clocks, tick=30.0):
 BEDROCK_RESULT_HEADERS = ("X-TA-Bedrock-Round", "X-TA-Bedrock-Status")
 segment = r"[A-Za-z0-9_.-]+"
 upload_route = re.compile(r"/api/assistants/([A-Za-z0-9_-]{1,64})/chat/attach/([A-Za-z0-9_-]{1,340})")
+# #14331: the owner may answer or dismiss an assistant's question from the Mac and from a paired phone.
 routes = {
     "GET": re.compile(rf"/api/(assistants|threads|assistants/{segment}/(projects|threads/{segment}|chat/stream/{segment}))"),
-    "POST": re.compile(rf"/api/assistants/{segment}/(threads|threads/thr_[0-9a-f]{{16}}/(name|project|delete|feedback)|chat/turn|chat/cancel/turn_[0-9a-f]{{16}}|chat/turn/turn_[0-9a-f]{{16}}/bedrock-result)"),
+    "POST": re.compile(rf"/api/assistants/{segment}/(threads|threads/thr_[0-9a-f]{{16}}/(name|project|delete|feedback|turns/turn_[0-9a-f]{{16}}/request/(answer|dismiss))|chat/turn|chat/cancel/turn_[0-9a-f]{{16}}|chat/turn/turn_[0-9a-f]{{16}}/bedrock-result)"),
 }
-
 
 config_instance = r"(?!settings/)[A-Za-z0-9_-]{1,64}"
 config_prefix = "/api/console/assistants/"
@@ -208,14 +210,14 @@ def workspace_target(operation, body):
     return "GET", prefix + "/threads/" + thread + "/files/" + quote(name, safe=""), None
 
 
-device_route = re.compile(r"/api/paired-devices/(status|invite|approve|revoke|workspace)")
+device_route = re.compile(r"/api/paired-devices/(status|invite|approve|revoke|workspace|okg)")
 
 
 def administer_device(operation, body):
     """Use the installed pairing service's local control interface."""
     fields = json.loads(body)
     required = {"status": set(), "invite": set(), "approve": {"id"}, "revoke": {"id"},
-                "workspace": {"id", "enabled"}}[operation]
+                "workspace": {"id", "enabled"}, "okg": {"id", "enabled"}}[operation]
     if not isinstance(fields, dict) or fields.keys() != required:
         raise ValueError("Invalid pairing request")
     args = [operation]
@@ -223,7 +225,7 @@ def administer_device(operation, body):
         if not isinstance(fields["id"], str) or not re.fullmatch(r"[a-f0-9]{64}", fields["id"]):
             raise ValueError("Invalid device ID")
         args.append(fields["id"])
-    if operation == "workspace":
+    if operation in ("workspace", "okg"):  # #14392: okg is the switch for the knowledge trees
         if not isinstance(fields["enabled"], bool):
             raise ValueError("Expected a boolean")
         args.append("on" if fields["enabled"] else "off")
@@ -239,7 +241,7 @@ def administer_device(operation, body):
     response = json.loads(result.stdout)
     if operation == "status":
         # The control interface also returns public keys; the UI needs fingerprints only.
-        return {group: [{key: item[key] for key in ("id", "fingerprint", "workspace") if key in item}
+        return {group: [{key: item[key] for key in ("id", "fingerprint", "workspace", "okg") if key in item}
                         for item in response[group]] for group in ("devices", "pending")}
     if operation == "invite":
         return {"url": response["url"], "expires": response["expires"]}
@@ -399,6 +401,8 @@ class Gateway(BaseHTTPRequestHandler):
             if self.command != "GET" or config_origin is not None:
                 if config_origin != f"http://127.0.0.1:{port}":
                     return self.send_error(403, "Matching console origin required")
+            # #14320: the console's reads need its Origin too; the app sends none on a GET.
+            config_origin = f"http://127.0.0.1:{port}"
         upstream = http.client.HTTPConnection("127.0.0.1", port, timeout=300)
         started = False
         try:
@@ -411,14 +415,23 @@ class Gateway(BaseHTTPRequestHandler):
                         headers[name] = self.headers[name]
             if config_origin is not None:
                 headers["Origin"] = config_origin
-            # Only a verified Mac session may authenticate writes to local TA.
+            # Only a verified Mac or phone session may authenticate writes to local TA.
             # Never relay caller credentials or attach these to console/config routes.
             # The ask runs on the signed stream GET, after the turn POST.
             stream = method == "GET" and re.fullmatch(
                 r"/api/assistants/[A-Za-z0-9_-]{1,64}/chat/stream/turn_[0-9a-f]{16}", path)
-            if ((method == "POST" or stream) and not config and port == 47617
-                    and getattr(self.server, "owner_admin", False)
-                    and self.client_address[0] == self.server.server_address[0] == "127.0.0.1"):
+            loopback = self.client_address[0] == self.server.server_address[0] == "127.0.0.1"
+            phone_file = getattr(self.server, "phone_owner_file", None)
+            if phone_file is not None and (method == "POST" or stream):
+                # #14306: the phone server sets this and never owner_admin, so admin routes stay
+                # refused. Without a usable token the request stops here, not at ta-chat.
+                token = owner_token(phone_file) if loopback and not config and port == self.upstream_port else None
+                if token is None:
+                    self.log_fail = "owner_token"
+                    return self.send_error(503, "Owner token unavailable")
+                headers[OWNER_TOKEN_HEADER] = token
+            elif ((method == "POST" or stream) and not config and port == 47617
+                    and getattr(self.server, "owner_admin", False) and loopback):
                 token = owner_token(getattr(self.server, "mac_owner_file", None))
                 if token is not None:
                     headers[OWNER_TOKEN_HEADER] = token

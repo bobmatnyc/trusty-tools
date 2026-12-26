@@ -264,6 +264,43 @@ async fn an_empty_listing_settles_only_with_a_dead_server_process_13708() {
     assert_eq!(code, 200, "{body}");
 }
 
+/// #13833: a settle after a server loss keeps the `Completed` of a run that
+/// finished first, in its answer and in the store; a run that never reported
+/// a finish is `Unexpected` and auto-resumable.
+#[tokio::test]
+async fn settling_a_finished_run_after_a_server_loss_keeps_completed() {
+    for (before, expected) in [
+        (Some(StopCause::Completed), StopCause::Completed),
+        (None, StopCause::Unexpected),
+    ] {
+        let rig = rig(SessionKind::Ordinary, ManagedSessionState::Active).await;
+        rig.empty_listing(Some(dead_tmux_server())).await;
+        let mut record = rig.mgr.get(&rig.id).await.expect("record");
+        record.runtime = crate::runtime::RuntimeKind::Tcode;
+        record.stop_cause = before;
+        rig.mgr
+            .store
+            .write()
+            .await
+            .upsert(record)
+            .await
+            .expect("seed cause");
+
+        let settled = rig.mgr.settle_tmux_gone(&rig.id).await.expect("settled");
+
+        let after = rig.mgr.get(&rig.id).await.expect("record");
+        for record in [&settled, &after] {
+            assert_eq!(record.state, ManagedSessionState::Stopped, "{before:?}");
+            assert_eq!(record.stop_cause, Some(expected), "{before:?}");
+        }
+        assert_ne!(
+            after.stop_cause == Some(StopCause::Completed),
+            after.is_auto_resumable(),
+            "{before:?}"
+        );
+    }
+}
+
 /// The daemon's own guards, without the client's filter in front: a record
 /// still starting is never settled, even with its tmux session absent.
 #[tokio::test]

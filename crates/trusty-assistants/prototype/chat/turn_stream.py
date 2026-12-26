@@ -41,7 +41,7 @@ step stream and sends each model step as one ``inference`` event and each
 tool step as one ``tool`` event (``live_steps``), as they happen; a quiet
 period still sends a ``keepalive``. Every step still open is settled before
 the reply's events (``done``) or the failure or stop (``failed``). A stream
-without the header asks the console exactly as before.
+without the header, whatever its ``Accept``, asks the console exactly as before.
 Test: ``test_live_steps.StreamTests``, ``test_keepalive.KeepaliveTests``, ``test_keepalive.DisconnectTests``, ``test_requests.RecordTests``, ``test_requests.LiveAnswerTests``, ``test_cancel.LiveCancelTests``, ``test_threads.StreamNameTests``, ``test_threads.LiveNameTests``, ``test_name_hidden.MockTableTests``, ``test_transcript.WorkRecordTests``,
 ``test_threads.SaveFailureTests.test_a_reply_that_cannot_be_saved_ends_in_a_failure_event``,
 ``test_write_tools.StreamOwnerTests``.
@@ -57,6 +57,7 @@ import threading
 import time
 from typing import Any, Callable, Optional
 
+import ask_attachments
 import live_steps
 import mock_stream
 import owner_requests
@@ -242,16 +243,20 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
             extra["reply_feedback"] = ratings
         if progress:
             out._send_event("progress", {"state": "dispatched"})
-        reply = _ask_with_keepalive(out, period, lambda: backend.ask(
-            thread_names.ask_text(assistant.text_of(turn_id)), instance=assistant.id, key=turn_id,
-            thread_key=assistant.thread_of(turn_id), thread=assistant.thread_of(turn_id), **extra, **step_args),
-            steps, show)
+        # #14330: the turn's files, where the ask daemon reads them, until the ask ends.
+        with ask_attachments.staged(handler.server, assistant, tid, assistant.attachments_of(turn_id)) as names:
+            if names:
+                extra["attachments"] = names
+            reply = _ask_with_keepalive(out, period, lambda: backend.ask(
+                thread_names.ask_text(assistant.text_of(turn_id)), instance=assistant.id, key=turn_id,
+                thread_key=assistant.thread_of(turn_id), thread=assistant.thread_of(turn_id), **extra, **step_args),
+                steps, show)
     except Cancelled:  # #12453 I7: the console connection was closed by the turn's cancel
-        settle("failed")  # #14098: a stopped turn leaves no step running
+        settle("ended")  # #14098: a stopped turn leaves no step running; the step itself did not report a failure
         # #12453 I7: a failed `interrupted` save is sent as a failure event, never dropped.
         _settle(out, *_try_store(assistant, turn_id, "", None, state="interrupted", **work.record()))
     except BackendError as e:
-        settle("failed")  # #14098: a failed or lost console ask leaves no step running
+        settle("ended")  # #14098: a failed or lost console ask leaves no step running
         _, lost = _try_store(assistant, turn_id, "", None, state="failed", error=str(e), **work.record())
         # #12453 Part F: a failed `failed` save rides on the one failure event; stderr alone hides it.
         out._send_event("failure", {"error": f"{e}; {lost}" if lost else str(e)})

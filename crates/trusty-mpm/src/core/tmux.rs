@@ -456,8 +456,10 @@ pub fn run_tmux_argv_bounded(
 /// [`trusty_common::tmux::managed_session_commands`] with no initial command.
 /// `idempotent` renders `-A` (trusty-mpm's attach-if-present creation
 /// semantics); `false` is the #3707 exclusive create, where a name already in
-/// use is a refusal the caller retries under a fresh name.
+/// use is a refusal the caller retries under a fresh name. `workdir` goes
+/// through `literal_start_dir`, because tmux expands formats in it.
 /// Test: `managed_session_command_sequence_matches_shared_layer`,
+/// `bare_shape_checked_start_directory_is_literal_for_tmux`,
 /// `exclusive_command_sequence_omits_the_attach_flag`.
 fn managed_session_command_sequence(
     name: &str,
@@ -469,7 +471,9 @@ fn managed_session_command_sequence(
 ) -> Vec<TmuxCommand> {
     managed_session_commands(
         name,
-        workdir,
+        workdir
+            .map(super::tmux_start_dir::literal_start_dir)
+            .as_deref(),
         history_limit,
         mouse,
         alternate_screen,

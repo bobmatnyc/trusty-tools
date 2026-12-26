@@ -27,6 +27,7 @@
 //! | `open` | PR created (or `--dry-run` printed the argv) | — | a pre-flight check failed; `gh` was never called | the PR EXISTS; some metadata could not be applied (#7869) |
 //! | `merge` | squash-merged, or auto-merge armed | a hold signal, a failing check, a check `--auto` would not wait for (#8614), or a missing attribution footer refused it; `gh pr merge` was never called | usage or `gh` error | — |
 //! | `queue-check` | every listed PR is mergeable | at least one is blocked | usage or `gh` error | — |
+//! | `queue-check --batch` | the selection is complete and printed | — | a failed or incomplete read; no list printed | — |
 //!
 //! Test: the sibling `tests.rs`; `cli_parses_pr_*` in `tests.rs`.
 
@@ -44,6 +45,8 @@ pub(crate) mod open;
 // #9571: the `[EPIC_N PHASE_M]` tag on a phase PR's title.
 pub(crate) mod phase_title;
 pub(crate) mod queue_check;
+// #14240: `tm pr queue-check --batch`, the read-only batch selector.
+pub(crate) mod queue_batch;
 // #8638: one latest-run rule for every rollup reader (queue-check, wait).
 pub(crate) mod rollup;
 // #12404: `tm pr merge` refuses a single merge while reviewed PRs wait.
@@ -134,6 +137,8 @@ pub(crate) struct RealGhRunner {
     env: Vec<(String, String)>,
     /// #6668: inherited identity vars removed before `env` is applied.
     unset: Vec<String>,
+    /// #14240: the time one call may take; `None` waits for `gh`.
+    limit: Option<std::time::Duration>,
 }
 
 impl RealGhRunner {
@@ -144,7 +149,14 @@ impl RealGhRunner {
             env: gh_env.vars().to_vec(),
             // #6668: an inherited GH_TOKEN outranks a resolved GH_CONFIG_DIR.
             unset: gh_env.unset_vars().to_vec(),
+            limit: None,
         })
+    }
+
+    /// End every call after `limit`, as an error (#14240).
+    fn with_limit(mut self, limit: std::time::Duration) -> Self {
+        self.limit = Some(limit);
+        self
     }
 }
 
@@ -159,7 +171,11 @@ impl GhRunner for RealGhRunner {
             cmd = cmd.env(k, v);
         }
         // #9750: a binding runs the real gh, not the calling session's shim.
-        let out = trusty_mpm::core::gh_shim_path::bind_gh_path(cmd, &self.env, &self.unset)
+        let cmd = trusty_mpm::core::gh_shim_path::bind_gh_path(cmd, &self.env, &self.unset);
+        if let Some(limit) = self.limit {
+            return run_limited(&cmd, limit);
+        }
+        let out = cmd
             .output_blocking()
             .with_context(|| format!("`gh {}` could not be run", args.join(" ")))?;
         Ok(GhRun {
@@ -168,6 +184,24 @@ impl GhRunner for RealGhRunner {
             stderr: out.stderr,
         })
     }
+}
+
+/// Run `cmd`, killing `gh` and its children after `limit` (#14240).
+///
+/// Test: `gh_a_stalled_call_ends_in_an_error`.
+fn run_limited(
+    cmd: &trusty_common::gh::GhCommand,
+    limit: std::time::Duration,
+) -> anyhow::Result<GhRun> {
+    let mut child = cmd.to_std_command();
+    child.stdin(std::process::Stdio::null());
+    let out = trusty_mpm::core::bounded_proc::run_bounded(child, limit)
+        .map_err(|e| anyhow::anyhow!("`gh {}` {e}", cmd.argv_display()))?;
+    Ok(GhRun {
+        success: out.status.success(),
+        stdout: out.stdout,
+        stderr: out.stderr,
+    })
 }
 
 /// Let the shared cleanup engine spawn `gh` through this module's runner
@@ -293,6 +327,9 @@ async fn run_inner(cmd: PrCmd, daemon: &trusty_mpm::client::DaemonClient) -> any
     // #8934: a local-only repo has no remote to push to or open a PR on.
     let mpm = trusty_mpm::core::config::MpmConfig::load_default();
     if let Some(notice) = local_only_skip(&std::env::current_dir()?, repo_arg(&cmd), &mpm) {
+        // #14240: a skipped batch read is a failed read, never an exit 0.
+        let batch = matches!(&cmd, PrCmd::QueueCheck(args) if args.batch.is_some());
+        anyhow::ensure!(!batch, "--batch needs GitHub: {notice}");
         println!("{notice}");
         return Ok(EXIT_OK);
     }
@@ -324,7 +361,13 @@ async fn run_inner(cmd: PrCmd, daemon: &trusty_mpm::client::DaemonClient) -> any
                 }
             }
         }
-        PrCmd::QueueCheck(args) => queue_check::run(&gh, &args),
+        PrCmd::QueueCheck(args) => match &args.batch {
+            Some(file) => {
+                let gh = gh.with_limit(queue_batch::CALL_LIMIT);
+                queue_batch::run(&gh, &args, file)
+            }
+            None => queue_check::run(&gh, &args),
+        },
         // #7275: the executor every cleanup trigger shares.
         PrCmd::Cleanup(args) => cleanup::run(&args, daemon).await,
         PrCmd::Watch(args) => watch::run(&gh, &args),

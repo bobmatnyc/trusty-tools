@@ -2903,3 +2903,50 @@ async fn sse_stream_outlives_the_request_deadline() {
     .expect("frame read ok");
     assert!(text.contains("PostToolUse"), "unexpected frame: {text:?}");
 }
+
+/// Registration with a `workdir` refuses a bare-shaped folder inside a checkout
+/// before the launch and registers nothing; a managed worktree inside the same
+/// folder reaches the launch, which stops here at the missing `claude`.
+#[tokio::test]
+async fn register_session_bare_shape_in_a_checkout_is_refused() {
+    let _claude = crate::daemon::services::tmux_service::set_claude_lookup_override(Some(None));
+    let repo = tempfile::tempdir().expect("temp dir");
+    std::fs::create_dir(repo.path().join(".git")).unwrap();
+    let folder = repo.path().join(".base");
+    for sub in ["objects", "refs"] {
+        std::fs::create_dir_all(folder.join(sub)).unwrap();
+    }
+    std::fs::write(folder.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    let worktree = folder.join(".worktrees").join("s1");
+    std::fs::create_dir_all(&worktree).unwrap();
+    std::fs::write(worktree.join(".git"), "gitdir: ../../worktrees/s1\n").unwrap();
+
+    for (dir, expected) in [
+        (folder.clone(), "Start in the project folder"),
+        (folder.join("refs"), "Start in the project folder"),
+        (
+            repo.path().join("absent").join("..").join(".base"),
+            "Start in the project folder",
+        ),
+        (worktree, "claude binary"),
+        (repo.path().to_path_buf(), "claude binary"),
+    ] {
+        let state = DaemonState::shared();
+        let err = register_session(
+            State(Arc::clone(&state)),
+            Json(RegisterSession {
+                project: "p".into(),
+                project_path: None,
+                name: None,
+                workdir: Some(dir.clone()),
+                tmux_socket: None,
+            }),
+        )
+        .await
+        .expect_err("no session can start in this test");
+        assert_eq!(err.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let msg = err.to_string();
+        assert!(msg.contains(expected), "{}: {msg}", dir.display());
+        assert!(state.list_sessions().is_empty(), "a session was registered");
+    }
+}
