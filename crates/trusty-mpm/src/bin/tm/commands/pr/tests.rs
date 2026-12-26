@@ -2488,6 +2488,7 @@ fn queue_args() -> PrQueueCheckArgs {
         repo: Some("o/r".to_string()),
         json: false,
         batch: None,
+        replay: None,
     }
 }
 
