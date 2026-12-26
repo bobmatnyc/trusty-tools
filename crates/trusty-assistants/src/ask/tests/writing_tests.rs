@@ -926,6 +926,25 @@ async fn a_title_tie_asks_which_document_and_opens_none() {
     assert_eq!(bytes(), before);
 }
 
+/// #13309: a tie, a missing title and a found title come from the engine's
+/// own search, so no answer says that no document lookup ran.
+#[tokio::test]
+async fn an_engine_title_answer_gets_no_lookup_line() {
+    for (drafts, expected) in [
+        (&TIED[..], "Which one do you mean?"),
+        (&TIED[1..], "/docs?file="),
+        (&TIED[2..], NOT_FOUND),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (home, _) = titled_home(&tmp, drafts).await;
+        let llm = Arc::new(Scripted::new(vec![text(NO_ACCESS)]));
+        let question = "Open my document titled \"Noon Lantern\".";
+        let answer = ask(&home, &tmp, llm, question).await;
+        assert!(answer.contains(expected), "{answer}");
+        assert!(!answer.contains("lookup"), "{answer}");
+    }
+}
+
 /// #14319: the path of one tied document, given with the title, picks it.
 #[tokio::test]
 async fn a_path_settles_a_title_tie() {

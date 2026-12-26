@@ -47,7 +47,7 @@ pub(super) enum Verdict {
 
 /// Whether the tool `name` reads or changes the live `source`, a word of
 /// [`live_sources`].
-pub(super) fn is_tool_of(source: &str, name: &str) -> bool {
+fn is_tool_of(source: &str, name: &str) -> bool {
     let parts: &[&str] = match source {
         "calendar" => &["calendar", "event", "agenda", "meeting"],
         "gmail" | "mail" | "email" | "inbox" => &["mail"],

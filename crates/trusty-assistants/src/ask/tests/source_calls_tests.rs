@@ -8,14 +8,21 @@
 
 use std::sync::Arc;
 
+use regex::Regex;
 use serde_json::json;
 use trusty_code::llm::ChatResponse;
+use trusty_code::mcp::McpToolSet;
 
-use super::{Scripted, empty_servers, instance, text, tool_call};
+use super::{Scripted, empty_servers, instance, text, tool_call, tool_names};
 use crate::ask::count_claims::NO_TOOL_RESULT;
 use crate::ask::live_state::ToolCallRecord;
+use crate::ask::skills::catalog::NATIVE_TOOLS;
 use crate::ask::source_calls::noted;
+use crate::ask::source_lookup::{not_found_note, not_found_reply};
+use crate::ask::source_tools::{Source, sources_of};
 use crate::ask::store_claims::NO_SLACK_CALL;
+use crate::ask::tools::{READ_ONLY_MCP_TOOLS, build_registry};
+use crate::ask::writing::{NOT_SEARCHED_NOTE, no_match_reply};
 use crate::ask::{
     AskEngine, AskOrigin, OKG_SEARCH_TOOL_NAME, Origin, ThreadRef, ThreadStore, TurnLog,
 };
@@ -160,9 +167,13 @@ fn a_source_request_with_no_call_gets_the_line() {
             "mail",
         ),
         ("Can you check my inbox?", "mail"),
-        ("Add lunch with Ana to my calendar.", "calendar"),
         ("Use the Slack tool to find the standup message.", "Slack"),
-        ("I need you to look at my calendar.", "calendar"),
+        ("I need you to check my calendar.", "calendar"),
+        ("Hey Izzie, please check my calendar for today.", "calendar"),
+        ("In Google Drive, find the plan.", "Drive"),
+        ("Go to Drive and open the plan.", "Drive"),
+        ("Look up the invoice in my inbox.", "mail"),
+        ("List my Slack channels.", "Slack"),
     ];
     for (question, source) in cases {
         let expected = format!("yes\n\nNo {source} lookup ran in this turn.");
@@ -201,30 +212,180 @@ fn the_line_goes_before_an_owner_request_form() {
     );
 }
 
-/// The two false alarms without a call, and other requests that ask for none.
+/// Requests that ask for no lookup in a source, and text that is not the
+/// owner's request.
 #[test]
-fn a_request_that_asks_for_no_act_gets_no_line() {
+fn a_request_that_asks_for_no_lookup_gets_no_line() {
     for question in [
         "Is 7 prime?",
-        "Can you open Drive files?",
         "Did you check my calendar yesterday?",
         "How do I share a document in Drive?",
         "I moved the invoice to Drive.",
         "Check the email address format in this list.",
-        "Read the following email: the train leaves at nine.",
         "What is a Slack huddle?",
+        // Not a lookup, so "lookup" would be the wrong word.
+        "Send an email to Ana.",
+        "Add lunch with Ana to my calendar.",
+        "Draft a reply to the last email.",
+        "Create a document in Drive.",
+        "Open a new document in Drive.",
+        "Schedule a daily check of my mail at 8am.",
+        "Check my mail every day at 8am.",
+        "Draft a doc comparing Slack and Teams",
+        "Draft a doc and list Slack and Teams features.",
+        // The source is the subject, not the place to look.
+        "Search the web for the Stripe API docs.",
+        "Find the Stripe API docs online.",
+        "List the documents I need for a visa.",
+        "List three Slack alternatives.",
+        "List companies using Slack.",
+        "Find out how to share a document in Drive.",
+        "Check my email to Bob for typos.",
+        "When you open Drive files, what do you see?",
+        "The tool can search and read documents.",
+        // Text the request carries.
+        "Read the following email: the train leaves at nine.",
+        "Read this email\nHi Ana,\nplease check my calendar.\nOpen the document in Drive.",
+        "Read this email.\n\nCheck my inbox and open the document in Drive.",
+        "What do you make of it?\n\nCheck my inbox.",
+        // The document editor puts the reply into the file.
+        "You are helping write the Markdown document \"a.md\".\n\nBlock to rewrite:\n<<<\n\
+         - Check my inbox\n>>>\n\nInstruction: open the document.",
     ] {
         assert_eq!(noted("Yes", question, &[], false), "Yes", "{question}");
     }
-    // The document editor puts the reply into the file.
-    let edit = "Block to rewrite:\n<<<\n- Check my inbox\n>>>\n\nInstruction: add a line to the \
-                document.";
-    assert_eq!(noted("- Done", edit, &[], false), "- Done");
     // #14330: with a file sent, "the document" may be that file; Drive is not.
     let document = "Open the attached document.";
     assert_eq!(noted("yes", document, &[], true), "yes");
     assert_ne!(noted("yes", document, &[], false), "yes");
     assert_eq!(noted("yes", DRIVE_Q, &[], true), DRIVE_NOTED);
+}
+
+/// Why: #13309 — "Yes" to a question of ability is a correct answer.
+#[test]
+fn a_can_you_question_needs_a_definite_thing() {
+    for question in [
+        "Can you open Drive files?",
+        "Can you send emails for me?",
+        "Can you add events to my calendar?",
+        "Can you search Slack from here?",
+        "Can you open Drive files from my phone?",
+        "Can you check my inbox from my phone?",
+        "Can you read my mail?",
+        "Can you open my Drive files?",
+        "Could you search Slack for messages?",
+        "Will you read documents?",
+    ] {
+        assert_eq!(noted("Yes", question, &[], false), "Yes", "{question}");
+    }
+    for question in [
+        "Can you find the contract PDF in my Drive?",
+        "Can you check my inbox?",
+        "Can you open the last email from Ana?",
+        "Can you please search Slack for the standup message?",
+        "Could you find \"Q3 plan\" in Drive?",
+    ] {
+        assert_ne!(noted("Yes", question, &[], false), "Yes", "{question}");
+    }
+}
+
+/// Why: #13309 — a tool that can read a source but is assigned to none gives
+/// a false line after it succeeded.
+/// What: every name of a turn's registry, of `READ_ONLY_MCP_TOOLS`, of the
+/// skill catalog, and of each tool-name constant under `src/ask` and
+/// `src/tasks` (a granted tool is not in a plain registry) is in the table.
+#[tokio::test]
+async fn every_registered_tool_is_assigned_on_purpose() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    let set = McpToolSet::load_at(&empty_servers(&tmp), home.path()).await;
+    let mut names =
+        tool_names(&build_registry(&home, &set, AskOrigin::Cli, "ta-ask:izzie").registry);
+    names.extend(NATIVE_TOOLS.iter().map(|name| name.to_string()));
+    for (server, tools) in READ_ONLY_MCP_TOOLS {
+        names.extend(tools.iter().map(|tool| format!("mcp__{server}__{tool}")));
+    }
+    let constant =
+        Regex::new(r#"const (?:\w+_TOOL_NAME|NAME): &str =\s*"([a-z_]+)""#).expect("pattern");
+    let mut constants = 0;
+    for dir in ["src/ask", "src/tasks"] {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(dir);
+        for entry in walkdir::WalkDir::new(root) {
+            let entry = entry.expect("source entry");
+            let path = entry.path();
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let source = std::fs::read_to_string(path).expect("source file");
+            for found in constant.captures_iter(&source) {
+                constants += 1;
+                names.push(found[1].to_string());
+            }
+        }
+    }
+    assert!(
+        constants >= 20,
+        "only {constants} tool-name constants found"
+    );
+    let missing: Vec<&String> = names.iter().filter(|n| sources_of(n).is_none()).collect();
+    assert!(
+        missing.is_empty(),
+        "assign these in source_tools::TOOLS: {missing:?}"
+    );
+
+    for (tool, source) in [
+        ("web_search", Source::Document),
+        ("mcp__trusty-search__grep", Source::Document),
+        ("meeting_invite_find", Source::Mail),
+        ("mcp__gworkspace__list_accounts", Source::Mail),
+    ] {
+        let sources = sources_of(tool).expect("listed");
+        assert!(sources.contains(&source), "{tool}: {sources:?}");
+    }
+}
+
+/// Why: #13309 — the engine's title search is no call of the turn, so its
+/// own replies must not gain "No document lookup ran".
+#[test]
+fn a_reply_of_the_engines_title_search_gets_no_line() {
+    for reply in [
+        no_match_reply(None),
+        not_found_reply("Q3 plan", None),
+        not_found_note("Q3 plan", Some("timeout")),
+        NOT_SEARCHED_NOTE.to_string(),
+    ] {
+        assert_eq!(noted(&reply, DOCUMENT_Q, &[], false), reply);
+    }
+}
+
+/// Why: #13309 — the model copies a line from an earlier turn; it must stand
+/// only where it is true.
+#[test]
+fn a_copied_line_is_removed_before_the_decision() {
+    let drive = "mcp__gworkspace__search_drive_files";
+    let ok = [call(drive, true)];
+    let failed = [call(drive, false)];
+    let noted_failed = "yes\n\nNo Drive lookup succeeded in this turn.";
+    assert_eq!(noted(DRIVE_NOTED, DRIVE_Q, &ok, false), "yes");
+    assert_eq!(noted(DRIVE_NOTED, "Is 7 prime?", &[], false), "yes");
+    assert_eq!(noted(DRIVE_NOTED, DRIVE_Q, &failed, false), noted_failed);
+    assert_eq!(noted(noted_failed, DRIVE_Q, &[], false), DRIVE_NOTED);
+    assert_eq!(noted(DRIVE_NOTED, DRIVE_Q, &[], false), DRIVE_NOTED);
+    assert_eq!(
+        noted(
+            "One.\n\nNo mail lookup ran in this turn. No Slack lookup ran in this turn.\n\n\
+             Two.\n\nthread-name: Plan",
+            DRIVE_Q,
+            &ok,
+            false
+        ),
+        "One.\n\nTwo.\n\nthread-name: Plan"
+    );
+    // Nothing but the copy: true, it is the answer; false, it never stands.
+    let line = "No Drive lookup ran in this turn.";
+    assert_eq!(noted(line, DRIVE_Q, &[], false), line);
+    let left = noted(line, DRIVE_Q, &ok, false).into_owned();
+    assert!(!left.is_empty() && !left.contains("lookup"), "{left}");
 }
 
 #[test]
@@ -235,7 +396,16 @@ fn only_a_successful_call_to_the_named_source_counts() {
         (DOCUMENT_Q, "read_saved_markdown"),
         ("Check my mail.", "mcp__gworkspace__search_gmail_messages"),
         ("Check my calendar.", "mcp__gworkspace__query_free_busy"),
-        ("Search Slack for it.", "mcp__slack__slack_search_messages"),
+        ("Check my mail.", "meeting_invite_find"),
+        ("Check my mail.", "mcp__gworkspace__list_accounts"),
+        (DOCUMENT_Q, "web_search"),
+        (DOCUMENT_Q, "mcp__trusty-search__list_chunks"),
+        (
+            "Search Slack for it.",
+            "mcp__slack-mcp__slack_search_messages",
+        ),
+        // A tool the table does not list may have read anything.
+        (DRIVE_Q, "mcp__other__fetch"),
     ];
     for (question, tool) in served {
         let ok = [call(tool, false), call(tool, true)];
@@ -246,13 +416,12 @@ fn only_a_successful_call_to_the_named_source_counts() {
             "{tool}: {failed}"
         );
     }
-    let other = [call("mcp__slack__slack_search_messages", true)];
+    let other = [call("mcp__slack-mcp__slack_search_messages", true)];
     assert_eq!(noted("yes", DRIVE_Q, &other, false), DRIVE_NOTED);
 }
 
 #[test]
 fn an_answer_that_says_so_gets_no_second_line() {
-    assert_eq!(noted(DRIVE_NOTED, DRIVE_Q, &[], false), DRIVE_NOTED);
     assert_eq!(noted(NO_TOOL_RESULT, DRIVE_Q, &[], false), NO_TOOL_RESULT);
     let slack = "Search Slack for the standup.";
     assert_eq!(noted(NO_SLACK_CALL, slack, &[], false), NO_SLACK_CALL);
