@@ -44,23 +44,11 @@ jobs:
           unset HOMEBREW_NO_REQUIRE_TAP_TRUST
           brew trust
 
-          # README "With Homebrew", word for word.
-          brew tap bobmatnyc/trusty
-          log="$RUNNER_TEMP/install.log"
-          if brew install "$FORMULA" 2>&1 | tee "$log"; then
-            say "Path: the README steps alone worked."
-          else
-            grep -qE 'from untrusted tap|because it is not trusted' "$log" ||
-              fail "brew install failed, and not because of tap trust (see the log)"
-            say "brew refused the README steps:"
-            { echo '```'; grep -E -A2 'untrusted tap|not trusted' "$log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-            # https://docs.brew.sh/Tap-Trust ("To install by short name")
-            brew trust --formula "bobmatnyc/trusty/$FORMULA"
-            brew install "$FORMULA" || fail "brew install failed after the trust step"
-            say "Path: worked only after 'brew trust --formula bobmatnyc/trusty/$FORMULA'."
-            # Warning, not red: the README has no trust step yet. Make this `fail` in the PR that adds it.
-            echo "::warning::README steps alone do not work: brew requires tap trust"
-          fi
+          # README "With Homebrew", with the chosen formula. A refusal fails the check.
+          brew tap bobmatnyc/trusty || fail "brew tap failed"
+          brew trust --formula "bobmatnyc/trusty/$FORMULA" || fail "brew trust failed"
+          brew install "$FORMULA" || fail "brew install failed after the README steps (see the log)"
+          say "The README steps worked."
 
           rb="$(brew --repository bobmatnyc/trusty)/Formula/$FORMULA.rb"
           expected="${VERSION:-$(sed -n 's/^ *version "\([^"]*\)".*/\1/p' "$rb")}"

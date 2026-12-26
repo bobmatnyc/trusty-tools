@@ -42,8 +42,11 @@ This builds and installs the `trusty-review` binary from the latest `main` branc
 
 ### With Homebrew (recommended)
 
+Homebrew refuses to load a formula from a third-party tap until you trust it.
+
 ```bash
 brew tap bobmatnyc/trusty
+brew trust --formula bobmatnyc/trusty/trusty-review
 brew install trusty-review
 ```
 
