@@ -9,7 +9,7 @@
 //! carries its own fence. Every other tool, including any tool added later,
 //! is fenced ([`is_fenced`]). [`fenced`] wraps a registry so each fenced
 //! tool's result, success or error, reaches the model inside
-//! [`TOOL_RESULT_FENCE`] via [`UntrustedFence::wrap_exact`]: the bytes are
+//! [`TOOL_RESULT_FENCE`] via `UntrustedFence::wrap_exact`: the bytes are
 //! kept, and a line naming the tag has `<` escaped, so content cannot close
 //! the fence early. The engine applies it outside the call log, so the
 //! recorded call text stays raw for the answer checks; [`fenced_body`] gives
