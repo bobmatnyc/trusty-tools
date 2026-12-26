@@ -549,6 +549,7 @@ impl CodeIndexer {
         // place; before the commit, since freed ids count against the cap. A
         // failed redb delete fails the write here, before the commit, with
         // the old ids still in memory and redb for a retry to find.
+        let replacing = self.mark_replacing(&superseded); // #5264: to the commit
         self.remove_superseded_chunks(&superseded).await?;
 
         // #100: how many of this file's chunks the `TRUSTY_MAX_CHUNKS` cap
@@ -572,6 +573,7 @@ impl CodeIndexer {
             // #9230: a redb write logged at warn is not a commit; never stamp it.
             durable = !timings.corpus_write_failed && (durable || timings.chunks > 0);
         }
+        drop(replacing);
 
         let all_entities = self
             .enrich_with_nlp_entities(file_path, content, &chunk_contents, entities)

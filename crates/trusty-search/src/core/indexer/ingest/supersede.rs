@@ -20,6 +20,8 @@
 //! `concurrent_writes_to_one_path_keep_only_the_last_version` in
 //! `indexer::tests::file_lifecycle_8959`.
 
+use std::sync::atomic::Ordering::SeqCst;
+
 use anyhow::Result;
 
 use crate::core::chunker::RawChunk;
@@ -61,6 +63,9 @@ pub(crate) struct PathWriteLocks {
     stripes: Vec<tokio::sync::Mutex<()>>,
     /// #10738: path writes finished, counted as each guard drops.
     released: std::sync::atomic::AtomicU64,
+    /// #5264: replacements begun and ended; none runs while they are equal.
+    replace_started: std::sync::atomic::AtomicU64,
+    replace_finished: std::sync::atomic::AtomicU64,
 }
 
 impl Default for PathWriteLocks {
@@ -70,6 +75,8 @@ impl Default for PathWriteLocks {
                 .map(|_| tokio::sync::Mutex::new(()))
                 .collect(),
             released: std::sync::atomic::AtomicU64::new(0),
+            replace_started: Default::default(),
+            replace_finished: Default::default(),
         }
     }
 }
@@ -206,6 +213,24 @@ impl CodeIndexer {
         Ok(self.count_live_write())
     }
 
+    /// Mark a replacement as running, from the delete to the commit, until the
+    /// guard drops (#5264). `None` when `removed` is empty: nothing can be missed.
+    /// Test: `a_search_during_a_save_still_finds_the_file`.
+    pub(crate) fn mark_replacing(&self, removed: &[String]) -> Option<LiveWriteGuard<'_>> {
+        let locks = &self.path_write_locks;
+        (!removed.is_empty()).then(|| {
+            locks.replace_started.fetch_add(1, SeqCst);
+            LiveWriteGuard(&locks.replace_finished)
+        })
+    }
+
+    /// How many replacements have begun, or `None` while one runs (#5264).
+    pub(crate) fn replacements_settled(&self) -> Option<u64> {
+        // `finished` first: it never passes `started`, so equal means idle.
+        let finished = self.path_write_locks.replace_finished.load(SeqCst);
+        Some(self.path_write_locks.replace_started.load(SeqCst)).filter(|s| *s == finished)
+    }
+
     /// Chunk ids the corpus holds for `file_path` that `fresh` does not reuse.
     ///
     /// What: the file's current ids minus `fresh`'s ids. `file_chunk_ids`
@@ -269,6 +294,7 @@ impl CodeIndexer {
         // #10209: a rehydrate that read these rows must not publish them
         // back after they leave, so the delete waits for it to finish.
         let _fence = self.rehydrate_write_fence().await;
+        let _replacing = self.mark_replacing(ids); // #5264
         self.try_delete_chunks_from_redb(ids).await?;
         self.drop_chunk_ids_from_memory(ids).await;
         Ok(())
@@ -295,6 +321,7 @@ impl CodeIndexer {
         ids: &[String],
     ) -> Result<()> {
         let _fence = self.rehydrate_write_fence().await; // #10209
+        let _replacing = self.mark_replacing(ids); // #5264
         #[cfg(test)]
         if TEST_FAIL_CHUNK_DELETE
             .lock()

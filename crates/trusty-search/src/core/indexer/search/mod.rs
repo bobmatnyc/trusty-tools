@@ -233,11 +233,8 @@ impl CodeIndexer {
         &self,
         query: &SearchQuery,
         query_vector: Option<PrecomputedQueryVector<'_>>,
-    ) -> Result<Vec<CodeChunk>> {
-        Ok(self
-            .search_with_outcome_vec(query, query_vector)
-            .await?
-            .results)
+    ) -> Result<SearchOutcome> {
+        self.search_with_outcome_vec(query, query_vector).await
     }
 
     async fn search_with_outcome_vec(
@@ -245,9 +242,12 @@ impl CodeIndexer {
         query: &SearchQuery,
         query_vector: Option<PrecomputedQueryVector<'_>>,
     ) -> Result<SearchOutcome> {
-        // #10193: one short rehydrate wait per query, shared by every lane.
-        let search = fetch_scoped(self.run_search(query, query_vector)); // #11964
-        self.with_query_rehydrate_deadline(search).await
+        self.search_settled(|| {
+            // #10193: one short rehydrate wait per query, shared by every lane.
+            let search = fetch_scoped(self.run_search(query, query_vector)); // #11964
+            self.with_query_rehydrate_deadline(search)
+        })
+        .await
     }
 
     /// The search pipeline behind [`Self::search_with_outcome_vec`].

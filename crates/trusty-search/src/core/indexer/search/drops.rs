@@ -15,6 +15,16 @@
 //! and `search_handler_meta_reports_rows_dropped_by_the_mode_and_docstring_filters`
 //! in `service::server::tests_search`.
 
+use std::future::Future;
+use std::time::{Duration, Instant};
+
+use super::SearchOutcome;
+use crate::core::indexer::CodeIndexer;
+
+/// #5264: how long, and how often, a search waits for replacements to end.
+const SETTLE_WAIT: Duration = Duration::from_secs(1);
+const SETTLE_REPEATS: usize = 3;
+
 /// How many candidates a single search discarded after fusion, and where.
 ///
 /// Why: see the module docs — a caller must be able to distinguish "3 results
@@ -45,6 +55,9 @@ pub struct SearchDrops {
     /// filter; always `0` on the indexer's own return. Non-zero also sets the
     /// existing `meta.stale_index_root` boolean, which this counts.
     pub out_of_root: usize,
+    /// #5264: files were still being replaced when the search stopped waiting,
+    /// so this answer can miss them. Not a count; `total` leaves it out.
+    pub index_changing: bool,
 }
 
 impl SearchDrops {
@@ -55,5 +68,137 @@ impl SearchDrops {
             + self.docstring_filtered
             + self.archived
             + self.out_of_root
+    }
+}
+
+impl CodeIndexer {
+    /// Run `pass`, again if a replacement of stored entries overlapped it.
+    ///
+    /// Why: between a file's delete and its commit no search finds it (#5264).
+    /// What: waits until none runs, runs `pass`, and returns its answer if none
+    /// has begun since. Past [`SETTLE_REPEATS`] or [`SETTLE_WAIT`] the answer
+    /// carries `index_changing` instead.
+    /// Test: `a_search_during_a_save_still_finds_the_file`,
+    /// `a_save_that_begins_and_ends_within_a_search_is_noticed`,
+    /// `the_limit_marks_the_answer_and_no_ended_save_leaves_a_mark`.
+    pub(super) async fn search_settled<F>(
+        &self,
+        pass: impl Fn() -> F,
+    ) -> anyhow::Result<SearchOutcome>
+    where
+        F: Future<Output = anyhow::Result<SearchOutcome>>,
+    {
+        let deadline = Instant::now() + SETTLE_WAIT;
+        let mut repeats = 0;
+        loop {
+            while self.replacements_settled().is_none() && Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let before = self.replacements_settled();
+            let mut outcome = pass().await?;
+            if before.is_some() && self.replacements_settled() == before {
+                return Ok(outcome);
+            }
+            if repeats == SETTLE_REPEATS || Instant::now() >= deadline {
+                outcome.dropped.index_changing = true;
+                return Ok(outcome);
+            }
+            repeats += 1;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::indexer::{SearchQuery, SearchStage, TEST_FAIL_CHUNK_DELETE};
+    use crate::core::{corpus::CorpusStore, embed::MockEmbedder, store::UsearchStore};
+    use std::{future::poll_fn, pin::Pin, sync::Arc, task::Poll};
+
+    const NEW: &str = "\n\n\nfn zebra() {}\n";
+
+    async fn indexed(id: &str) -> (CodeIndexer, tempfile::TempDir) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let corpus = CorpusStore::open(&dir.path().join("index.redb")).expect("corpus");
+        let store = Arc::new(UsearchStore::new(32).expect("store"));
+        let mut idx = CodeIndexer::new(id, "/tmp/settle-5264")
+            .with_components(Arc::new(MockEmbedder::new(32)), store);
+        idx.set_corpus_store(Arc::new(corpus));
+        let saved = idx.index_file("src/a.rs", "fn zebra() {}\n").await;
+        saved.expect("first save");
+        (idx, dir)
+    }
+
+    fn query() -> SearchQuery {
+        SearchQuery {
+            text: "zebra".into(),
+            stage: Some(SearchStage::Lexical),
+            ..Default::default()
+        }
+    }
+
+    async fn pending<F: Future>(mut fut: Pin<&mut F>) -> bool {
+        poll_fn(|cx| Poll::Ready(fut.as_mut().poll(cx).is_pending())).await
+    }
+
+    /// Drive `save` until the old chunk is gone and the new one not committed.
+    async fn run_into_gap<F: Future>(idx: &CodeIndexer, mut save: Pin<&mut F>) {
+        while idx.chunk_count() > 0 {
+            assert!(pending(save.as_mut()).await, "the save has no gap");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+
+    #[tokio::test]
+    // #11445: reaches the index-identity file; see IDENTITY_REACHING.
+    #[serial_test::parallel]
+    async fn a_search_during_a_save_still_finds_the_file() {
+        let (idx, _dir) = indexed("settle-pause").await;
+        let mut save = Box::pin(idx.index_file("src/a.rs", NEW));
+        run_into_gap(&idx, save.as_mut()).await;
+        let q = query();
+        let mut search = Box::pin(idx.search(&q));
+        let early = tokio::time::timeout(Duration::from_millis(200), &mut search).await;
+        let hits = match early {
+            Ok(answered_in_the_gap) => answered_in_the_gap,
+            Err(_) => tokio::join!(search, save).0,
+        };
+        assert_eq!(hits.expect("search").len(), 1, "the file was lost");
+    }
+
+    #[tokio::test]
+    #[serial_test::parallel]
+    async fn a_save_that_begins_and_ends_within_a_search_is_noticed() {
+        let (idx, _dir) = indexed("settle-within").await;
+        let q = query();
+        let mut search = Box::pin(idx.search(&q));
+        // The lanes have ranked the old chunk; its redb read is under way.
+        assert!(pending(search.as_mut()).await, "the search did not pause");
+        idx.index_file("src/a.rs", NEW).await.expect("second save");
+        let hits = search.await.expect("search");
+        let lines: Vec<usize> = hits.iter().map(|c| c.start_line).collect();
+        assert_eq!(lines, [4], "answered from the old state");
+    }
+
+    #[tokio::test]
+    #[serial_test::parallel]
+    async fn the_limit_marks_the_answer_and_no_ended_save_leaves_a_mark() {
+        let (idx, _dir) = indexed("settle-limit").await;
+        let faults = || TEST_FAIL_CHUNK_DELETE.lock().expect("faults");
+        faults().push("settle-limit".into());
+        let failed = idx.index_file("src/a.rs", NEW).await;
+        faults().retain(|id| id != "settle-limit");
+        assert!(failed.is_err() && idx.replacements_settled().is_some());
+
+        let mut save = Box::pin(idx.index_file("src/a.rs", NEW));
+        run_into_gap(&idx, save.as_mut()).await;
+        let (_, dropped) = idx.search_with_drops(&query()).await.expect("search");
+        assert!(dropped.index_changing, "a short answer without a mark");
+        let second = idx.mark_replacing(&["x".to_string()]);
+        drop(save);
+        assert_eq!(idx.replacements_settled(), None, "the second still runs");
+        drop(second);
+        let (_, dropped) = idx.search_with_drops(&query()).await.expect("search");
+        assert!(!dropped.index_changing, "a cancelled save left a mark");
     }
 }

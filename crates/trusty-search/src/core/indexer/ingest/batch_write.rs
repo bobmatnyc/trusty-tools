@@ -101,6 +101,7 @@ impl CodeIndexer {
         } else {
             Some(self.begin_graph_write().await?)
         };
+        let replacing = self.mark_replacing(&superseded); // #5264: to the commit
         self.remove_superseded_chunks(&superseded).await?;
         #[cfg(test)]
         if TEST_FAIL_BATCH_COMMIT
@@ -112,6 +113,7 @@ impl CodeIndexer {
         let timings = self
             .commit_parsed_batch(parsed, defer_graph_rebuild)
             .await?;
+        drop(replacing);
         // #9230: the watcher rescan commits here; stamp what reached redb.
         // #12315: a delete of superseded rows is a durable commit too.
         if (timings.chunks > 0 || !superseded.is_empty()) && !timings.corpus_write_failed {
