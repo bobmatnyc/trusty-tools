@@ -12,7 +12,8 @@
 //! proposed actions are stored through a [`ProposalStore`], and only then is
 //! the recorded answer revealed and scored. A case that needs external state
 //! from its own time ([`ExternalState`]) is reported as
-//! [`ReplayVerdict::ContextUnavailable`] with no score and no model call.
+//! [`ReplayVerdict::ContextUnavailable`] with no score and no model call; the
+//! harness itself finds a request that had files.
 //! Test: `super::tests::replay_tests` — the whole module.
 
 mod local;
@@ -35,6 +36,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
+use super::attachments_notes;
 use super::error::AskError;
 use super::owner_turns::AskOrigin;
 use super::tools::AskTools;
@@ -62,6 +64,9 @@ pub enum ExternalState {
     Calendar,
     /// The memory palace as it was.
     Memory,
+    /// The files attached to the request; [`ReplayHarness::replay`] finds this
+    /// need itself, from the turn's file notes.
+    Files,
 }
 
 /// One recorded request to replay.
@@ -69,7 +74,8 @@ pub enum ExternalState {
 pub struct ReplayCase {
     /// 0-based position of the request in the home's turn log.
     pub index: usize,
-    /// The external state the request needed; non-empty means no replay.
+    /// The external state the request needed, as far as the caller knows;
+    /// non-empty means no replay.
     pub needs: Vec<ExternalState>,
 }
 
@@ -147,6 +153,10 @@ pub enum ReplayError {
         /// The log's length.
         len: usize,
     },
+    /// The turns' file notes could not be read, so nobody knows whether the
+    /// request had files; nothing was run, stored or scored.
+    #[error("replay: the file notes of the turn log could not be read: {0}")]
+    FileNotes(#[source] std::io::Error),
     /// The sandbox could not be made or removed.
     #[error("replay: sandbox {}: {source}", path.display())]
     Sandbox {
@@ -229,7 +239,9 @@ impl ReplayHarness {
     /// ([`local::Guard::admit`]) or the replay is refused
     /// ([`ReplayError::NotLocal`]) before any record is read. Then the turn log is read with
     /// [`TurnLog::read`], which never changes the file; the turns after the
-    /// case are dropped and the recorded answer is withheld. A sandbox holding
+    /// case are dropped and the recorded answer is withheld. A request that had
+    /// files returns [`ReplayVerdict::ContextUnavailable`] here, and file notes
+    /// that cannot be read are [`ReplayError::FileNotes`]. A sandbox holding
     /// the home's allow list is made inside the home with the turns before
     /// the case; the engine runs there with the recorded origin and window
     /// key, an MCP set preloaded empty ([`SharedMcp::loaded_empty`], so no
@@ -243,6 +255,8 @@ impl ReplayHarness {
     /// `super::tests::replay_tests::the_adapter_sees_no_recorded_answer_and_no_later_turn`,
     /// `super::tests::replay_tests::a_replayed_tool_call_is_refused_and_opens_no_connection`,
     /// `super::tests::replay_tests::a_case_needing_external_state_is_context_unavailable_and_unscored`,
+    /// `super::tests::replay_tests::a_request_that_had_files_is_context_unavailable_and_unscored`,
+    /// `super::tests::replay_tests::unreadable_file_notes_never_lead_to_a_score`,
     /// `super::tests::replay_tests::a_replay_spawns_no_mcp_server_from_the_home_config`.
     pub async fn replay(
         &self,
@@ -265,6 +279,12 @@ impl ReplayHarness {
         .map_err(ReplayError::NotLocal)?;
         let guard = Arc::new(guard);
         let request = Request::split(&self.home, case.index)?;
+        // #14169: the sandbox holds no file, so the answer cannot be compared.
+        if request.had_files {
+            return Ok(ReplayVerdict::ContextUnavailable {
+                needs: vec![ExternalState::Files],
+            });
+        }
         let sandbox = sandbox::Sandbox::create(&self.home, &request.prior, &self.endpoint.slug())?;
         let engine = AskEngine::new(sandbox.home().clone(), guard.clone())
             .with_mcp_config(sandbox.servers_toml())
@@ -324,15 +344,16 @@ struct Request {
     thread_key: Option<String>,
     /// The turns before the request, oldest first; nothing after it.
     prior: Vec<TurnRecord>,
+    /// Files were attached to the request (#14330).
+    had_files: bool,
     recorded: Withheld,
 }
 
 impl Request {
     /// Read `home`'s log (never changing it) and split it at `index`.
     fn split(home: &AssistantHome, index: usize) -> Result<Self, ReplayError> {
-        let mut turns = TurnLog::for_home(home)
-            .read()
-            .map_err(ReplayError::TurnLog)?;
+        let log = TurnLog::for_home(home);
+        let mut turns = log.read().map_err(ReplayError::TurnLog)?;
         let len = turns.len();
         if index >= len {
             return Err(ReplayError::NoSuchTurn { index, len });
@@ -342,7 +363,10 @@ impl Request {
         let Some(turn) = turns.pop() else {
             return Err(ReplayError::NoSuchTurn { index, len });
         };
+        let had_files = attachments_notes::had_files(&log, turn.turn_id.as_deref())
+            .map_err(ReplayError::FileNotes)?;
         Ok(Self {
+            had_files,
             question: turn.question,
             origin: turn.origin,
             thread_key: turn.thread_key,

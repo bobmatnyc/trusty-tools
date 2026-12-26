@@ -17,9 +17,11 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 use super::mcp_startup_tests::{counting_server, servers_toml, spawn_count};
 use super::replay_local_tests::harness;
 use super::{Scripted, instance, text, tool_call};
+use crate::ask::attachments_input::AttachmentNote;
+use crate::ask::attachments_notes::{self, TURN_FILES_LOG};
 use crate::ask::replay::{
     ExternalState, ProposalStore, ProposedActions, ProposedCall, REFUSED_IN_REPLAY, ReplayCase,
-    ReplayVerdict, SANDBOX_MARKER, answer_overlap, stubbed_for_test,
+    ReplayError, ReplayVerdict, SANDBOX_MARKER, answer_overlap, stubbed_for_test,
 };
 use crate::ask::{AskEngine, AskOrigin, SharedMcp, TurnLog, TurnRecord, WEB_SEARCH_TOOL_NAME};
 use crate::assistants::AssistantHome;
@@ -343,6 +345,95 @@ async fn a_case_needing_external_state_is_context_unavailable_and_unscored() {
             ReplayVerdict::ContextUnavailable { needs: vec![need] }
         );
         assert_eq!(verdict.score(), None);
+    }
+    assert!(llm.requests().is_empty(), "the model was asked");
+    assert!(store.kept.lock().expect("lock").is_empty());
+    assert!(sandboxes(home.path()).is_empty());
+}
+
+/// #14169 with #14330: a request that had files is context-unavailable though
+/// the caller marked no need: no score, no model request, no stored proposal
+/// and no sandbox, and the verdict names no file. The turn after it still runs.
+#[tokio::test]
+async fn a_request_that_had_files_is_context_unavailable_and_unscored() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    seed(
+        &home,
+        &[
+            ("What does it say?", "It says three."),
+            ("Is it raining?", "No."),
+        ],
+    );
+    let log = TurnLog::for_home(&home);
+    let id = log.read().expect("read")[0].turn_id.clone();
+    let note = AttachmentNote {
+        name: "PRIVATE-NAME.txt".into(),
+        media_type: "text/plain".into(),
+        bytes: 5,
+    };
+    attachments_notes::append(&log, id.as_deref(), &[note]);
+    // More later notes than an ask reads: the whole file counts here.
+    let notes = home.stores_dir().join(TURN_FILES_LOG);
+    let mut raw = std::fs::read_to_string(&notes).expect("read notes");
+    raw.push_str(&"{\"turn_id\":\"another-turn\",\"files\":[]}\n".repeat(30_000));
+    std::fs::write(&notes, raw).expect("write notes");
+
+    let llm = Arc::new(Scripted::new(vec![text("It says four."), text("No.")]));
+    let store = Kept::default();
+    let harness = harness(&home, &llm);
+    let verdict = harness.replay(&case(0), &store).await.expect("replay");
+    assert_eq!(
+        verdict.score(),
+        None,
+        "a request that had files got a score"
+    );
+    assert_eq!(
+        verdict,
+        ReplayVerdict::ContextUnavailable {
+            needs: vec![ExternalState::Files]
+        }
+    );
+    assert!(!format!("{verdict:?}").contains("PRIVATE-NAME"));
+    // No sandbox can be made in a read-only home, so none was tried.
+    let set = |mode| std::fs::set_permissions(home.path(), std::fs::Permissions::from_mode(mode));
+    set(0o500).expect("chmod");
+    let again = harness.replay(&case(0), &store).await;
+    set(0o700).expect("chmod back");
+    assert_eq!(again.expect("no sandbox"), verdict);
+    assert!(llm.requests().is_empty(), "the model was asked");
+    assert!(store.kept.lock().expect("lock").is_empty());
+
+    let next = harness.replay(&case(1), &store).await.expect("replay");
+    assert!(next.score().is_some(), "{next:?}");
+    assert_eq!(llm.requests().len(), 1);
+}
+
+/// #14169 with #14330: file notes that cannot be read are an error, never a
+/// score, and its text carries no path and nothing from the notes.
+#[tokio::test]
+async fn unreadable_file_notes_never_lead_to_a_score() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = instance(&tmp);
+    seed(&home, &[("What does it say?", "It says three.")]);
+    let notes = home.stores_dir().join(TURN_FILES_LOG);
+    let llm = Arc::new(Scripted::new(vec![text("x"), text("x")]));
+    let store = Kept::default();
+    let harness = harness(&home, &llm);
+    for broken in ["a cut line", "a directory"] {
+        if broken == "a directory" {
+            std::fs::remove_file(&notes).expect("remove");
+            std::fs::create_dir(&notes).expect("mkdir");
+        } else {
+            std::fs::write(&notes, "{\"files\":[{\"name\":\"PRIVATE-NAME").expect("write");
+        }
+        let result = harness.replay(&case(0), &store).await;
+        let Err(error @ ReplayError::FileNotes(_)) = result else {
+            panic!("{broken}: not refused: {result:?}");
+        };
+        let shown = format!("{error} {error:?}");
+        assert!(!shown.contains("PRIVATE-NAME"), "{broken}: {shown}");
+        assert!(!shown.contains(TURN_FILES_LOG), "{broken}: {shown}");
     }
     assert!(llm.requests().is_empty(), "the model was asked");
     assert!(store.kept.lock().expect("lock").is_empty());

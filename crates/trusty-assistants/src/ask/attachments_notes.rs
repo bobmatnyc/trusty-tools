@@ -100,6 +100,45 @@ pub(super) fn fill(log: &TurnLog, turns: &mut [TurnRecord]) {
     }
 }
 
+/// Whether the notes beside `log` hold a line for turn `turn_id`.
+///
+/// Why: #14169 — a replay cannot show the model a file, so it must know that
+/// the request had one; [`fill`] hides lost notes and reads only the end.
+/// What: strict, over the whole file. Only each line's turn id is read. An
+/// absent file is `false`, and so are notes [`append`] could not keep. An unreadable file is an error, and so is a line
+/// without a turn id when no other line names the turn. No error and no log
+/// line carries a path, a file name or a line's text.
+/// Test: `super::tests::replay_tests::a_request_that_had_files_is_context_unavailable_and_unscored`,
+/// `super::tests::replay_tests::unreadable_file_notes_never_lead_to_a_score`.
+pub(super) fn had_files(log: &TurnLog, turn_id: Option<&str>) -> std::io::Result<bool> {
+    #[derive(Deserialize)]
+    struct OfTurn {
+        turn_id: String,
+    }
+    // A record without an id is older than the notes.
+    let Some(turn_id) = turn_id else {
+        return Ok(false);
+    };
+    let mut raw = Vec::new();
+    match open(&path_beside(log), std::fs::OpenOptions::new().read(true)) {
+        Ok(mut file) => file.read_to_end(&mut raw)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    let mut unreadable = false;
+    for line in raw.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+        match serde_json::from_slice::<OfTurn>(line) {
+            Ok(note) if note.turn_id == turn_id => return Ok(true),
+            Ok(_) => {}
+            Err(_) => unreadable = true,
+        }
+    }
+    if unreadable {
+        return Err(std::io::Error::other("a line names no turn"));
+    }
+    Ok(false)
+}
+
 /// The last [`MAX_READ`] bytes of `path`.
 fn read_tail(path: &Path) -> std::io::Result<Vec<u8>> {
     let mut file = open(path, std::fs::OpenOptions::new().read(true))?;
