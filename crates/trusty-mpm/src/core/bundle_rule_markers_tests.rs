@@ -51,6 +51,7 @@ pub(super) const PINNED_RULES: &[(&str, &[&str])] = &[
             "base-agent/summarizer-missing-fallback",
             "base-agent/kill-by-recorded-pid",
             "base-agent/no-credential-file-read",
+            "base-agent/scratch-git-guards",
         ],
     ),
     (
