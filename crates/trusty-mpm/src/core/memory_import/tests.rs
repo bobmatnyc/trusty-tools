@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use crate::uds_mock::RpcError;
 
 use super::parse::{describe, parse_memory_file, split_frontmatter, wikilink_targets};
-use super::refresh::WarmupWait;
+use super::refresh::{WarmupWait, never_ran};
 use super::{
     DEDUP_CANDIDATE_LIMIT, ImportOptions, ImportStatus, has_headline_of, run_import,
     run_import_with_wait,
@@ -985,6 +985,55 @@ async fn refresh_reports_a_lost_forget_reply_as_unknown() {
         assert_eq!(third.failed, 0, "{broken:?}: {:#?}", third.files);
         assert_one_current_drawer(&state);
     }
+}
+
+/// Why (#14315): only a failure that proves the forget never ran may say that
+/// nothing changed; the timeout and unreadable-answer arms need no real wait.
+/// What: every listed refusal is true, every lost or untyped answer is false,
+/// also under the context the shared client adds.
+/// Test: itself.
+#[test]
+fn never_ran_is_true_only_for_a_proven_refusal() {
+    use trusty_common::memory_rpc::MemoryProtocolError;
+    use trusty_common::uds::{UdsRpcError, UdsSecurityError};
+
+    let path = std::path::PathBuf::from("/nonexistent/stub.sock");
+    let io = || std::io::Error::other("stub");
+    let dial = UdsRpcError::Dial {
+        path: path.clone(),
+        source: UdsSecurityError::NoParent { path: path.clone() },
+    };
+    let protocol = MemoryProtocolError::HandshakeFailed {
+        socket: path.clone(),
+        cause: "stub".to_string(),
+    };
+    for refused in [anyhow::Error::new(dial), anyhow::Error::new(protocol)] {
+        let refused = refused.context("call memory_forget");
+        assert!(never_ran(&refused), "{refused:#}");
+    }
+
+    let unreadable = serde_json::from_str::<Value>("{").unwrap_err();
+    let lost = [
+        UdsRpcError::Timeout {
+            path: path.clone(),
+            timeout: std::time::Duration::from_secs(5),
+        },
+        UdsRpcError::NoResponse { path: path.clone() },
+        UdsRpcError::Read {
+            path: path.clone(),
+            source: io(),
+        },
+        UdsRpcError::Decode {
+            path: path.clone(),
+            source: unreadable,
+        },
+        UdsRpcError::HalfClose { path, source: io() },
+    ];
+    for e in lost {
+        let e = anyhow::Error::new(e).context("call memory_forget");
+        assert!(!never_ran(&e), "{e:#}");
+    }
+    assert!(!never_ran(&anyhow::anyhow!("no typed cause")));
 }
 
 /// Why (#14315): a `memory_remember` whose reply is lost may have stored the
