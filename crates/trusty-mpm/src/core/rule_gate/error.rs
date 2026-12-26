@@ -2,6 +2,25 @@
 
 use std::fmt;
 
+/// `text` without a character that could move the cursor, start a line or
+/// reverse the text.
+///
+/// Why: a file name or an adapter message could otherwise print a line that
+/// looks like a pass.
+/// Test: `a_finding_cannot_print_a_line_of_its_own`.
+fn shown(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let hidden = matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
+        if c.is_control() || hidden {
+            out.extend(c.escape_default());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Exit code of a refusal.
 pub const EXIT_REFUSED: i32 = 1;
 /// Exit code when the check could not be carried out.
@@ -22,7 +41,7 @@ impl fmt::Display for Refusal {
             if n > 0 {
                 writeln!(f)?;
             }
-            write!(f, "REFUSE check {}: {finding}", self.check)?;
+            write!(f, "REFUSE check {}: {}", self.check, shown(finding))?;
         }
         Ok(())
     }
@@ -36,7 +55,7 @@ pub enum GateError {
     #[error("{0}")]
     Refused(Refusal),
     /// The check could not be carried out; this is never a pass.
-    #[error("ERROR: {0}")]
+    #[error("ERROR: {}", shown(.0))]
     Tool(String),
 }
 
@@ -63,4 +82,20 @@ pub(super) fn refuse_all(check: u8, findings: Vec<String>) -> GateError {
 /// A check that could not be carried out.
 pub(super) fn tool(message: impl Into<String>) -> GateError {
     GateError::Tool(message.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_finding_cannot_print_a_line_of_its_own() {
+        let text = "a\nPASS signer=x\r\u{1b}[2K\u{202e}b";
+        let safe = r"a\nPASS signer=x\r\u{1b}[2K\u{202e}b";
+        assert_eq!(
+            refuse(3, text).to_string(),
+            format!("REFUSE check 3: {safe}")
+        );
+        assert_eq!(tool(text).to_string(), format!("ERROR: {safe}"));
+    }
 }

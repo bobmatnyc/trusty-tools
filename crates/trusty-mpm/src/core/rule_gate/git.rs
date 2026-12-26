@@ -1,78 +1,80 @@
 //! Read-only git access to the candidate's repository.
 //!
-//! Why: the gate must judge the bytes a commit names. A replace ref, a graft,
-//! a user's git config, an attribute filter or an inherited `GIT_DIR` could
-//! each show it something else.
-//! What: [`Repo`] runs plumbing commands with a cleared environment, no
-//! config beyond the repository's own, no replace refs and no transport. Blob
-//! bytes come from `git cat-file`, which applies no filter.
+//! Why: a replace ref, a graft, a commit-graph, a user's git config, an
+//! attribute filter, an inherited `GIT_DIR` or a `git` in the candidate's own
+//! folder could each show the gate something else than the commit holds.
+//! What: [`Repo`] runs plumbing commands of a `git` from a fixed folder, with
+//! a cleared environment and no config beyond the repository's own. Replace
+//! refs, grafts, the commit-graph, `core.worktree` and every transport are
+//! off. Blob bytes come from `git cat-file`, which applies no filter.
+//!
+//! The gate trusts the object store: git does not compare a loose object with
+//! its id when it reads it, and neither does the gate. `git fsck` does.
 //! Test: `changes.rs` unit tests and `tests/rule_gate_check.rs`.
 
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
 use super::error::{GateError, tool};
-use crate::core::bounded_proc::{RawOutput, run_bounded_raw};
+use super::host::{self, Ended};
 
 const TIMEOUT: Duration = Duration::from_secs(60);
+/// The most one git command may print: every file of one commit.
+const MAX_OUTPUT: u64 = 512 * 1024 * 1024;
 
 /// The candidate's repository.
 #[derive(Debug)]
 pub struct Repo {
+    program: PathBuf,
     top: PathBuf,
 }
 
-/// The first line of `bytes`, trimmed, for a message or an id.
-fn line(bytes: &[u8]) -> String {
-    let text = String::from_utf8_lossy(bytes);
-    text.lines().next().unwrap_or_default().trim().to_owned()
-}
-
-fn git(dir: &Path, args: &[&str], input: Option<Vec<u8>>) -> Result<RawOutput, GateError> {
-    let mut cmd = Command::new("git");
-    cmd.env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("LC_ALL", "C")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_NO_REPLACE_OBJECTS", "1")
-        .env("GIT_GRAFT_FILE", "/dev/null")
-        // A partial clone would fetch a missing object: the gate uses no network.
-        .env("GIT_ALLOW_PROTOCOL", "none")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .stdin(std::process::Stdio::null());
-    let verb = args.first().copied().unwrap_or_default();
-    run_bounded_raw(cmd, input, TIMEOUT).map_err(|e| tool(format!("git {verb} {e}")))
-}
-
-fn failed(what: &str, out: &RawOutput) -> GateError {
-    tool(format!("{what}: {}: {}", out.status, line(&out.stderr)))
+fn failed(what: &str, out: &Ended) -> GateError {
+    tool(format!("{what}: {}: {}", out.status, out.stderr))
 }
 
 impl Repo {
     /// The repository that holds `dir`.
+    ///
+    /// What: the nearest folder at or above `dir` with a `.git` entry. Git is
+    /// not asked, because `core.worktree` would change its answer.
+    /// Test: `a_moved_work_tree_setting_is_ignored`.
     pub fn open(dir: &Path) -> Result<Self, GateError> {
-        let out = git(dir, &["rev-parse", "--show-toplevel"], None)?;
-        if !out.status.success() {
-            return Err(failed("not inside a git work tree", &out));
-        }
-        let mut path = out.stdout;
-        if path.last() == Some(&b'\n') {
-            path.pop();
-        }
-        #[cfg(unix)]
-        let top = {
-            use std::os::unix::ffi::OsStrExt as _;
-            PathBuf::from(OsStr::from_bytes(&path))
-        };
-        #[cfg(not(unix))]
-        let top = PathBuf::from(OsStr::new(&String::from_utf8_lossy(&path).into_owned()));
-        Ok(Self { top })
+        let dir = dir
+            .canonicalize()
+            .map_err(|e| tool(format!("cannot resolve {}: {e}", dir.display())))?;
+        let top = dir
+            .ancestors()
+            .find(|folder| folder.join(".git").exists())
+            .ok_or_else(|| tool("not inside a git work tree"))?;
+        Ok(Self {
+            program: host::program("git")?,
+            top: top.to_owned(),
+        })
+    }
+
+    fn git(&self, args: &[&str], input: Option<Vec<u8>>) -> Result<Ended, GateError> {
+        let mut cmd = Command::new(&self.program);
+        cmd.env_clear()
+            .env("PATH", host::TOOL_FOLDERS.join(":"))
+            .env("LC_ALL", "C")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
+            .env("GIT_GRAFT_FILE", "/dev/null")
+            // A partial clone would fetch a missing object: no network here.
+            .env("GIT_ALLOW_PROTOCOL", "none")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_DIR", self.top.join(".git"))
+            .env("GIT_WORK_TREE", &self.top)
+            .current_dir(&self.top)
+            // A commit-graph file can claim other parents than the commit has.
+            .args(["-c", "core.commitGraph=false"])
+            .args(args)
+            .stdin(std::process::Stdio::null());
+        let verb = args.first().copied().unwrap_or_default();
+        host::run(&format!("git {verb}"), cmd, input, TIMEOUT, MAX_OUTPUT)
     }
 
     /// The root of the work tree.
@@ -82,7 +84,7 @@ impl Repo {
 
     /// Run git and return its stdout; a non-zero exit is a tool error.
     pub fn read(&self, args: &[&str], input: Option<Vec<u8>>) -> Result<Vec<u8>, GateError> {
-        let out = git(&self.top, args, input)?;
+        let out = self.git(args, input)?;
         if !out.status.success() {
             let verb = args.first().copied().unwrap_or_default();
             return Err(failed(&format!("git {verb} failed"), &out));
@@ -107,13 +109,13 @@ impl Repo {
                 self.top.display()
             )));
         }
-        Ok(line(&out.stdout))
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
     }
 
     /// Whether `ancestor` is `commit` or one of its ancestors.
     pub fn is_ancestor(&self, ancestor: &str, commit: &str) -> Result<bool, GateError> {
         let args = ["merge-base", "--is-ancestor", ancestor, commit];
-        let out = git(&self.top, &args, None)?;
+        let out = self.git(&args, None)?;
         match out.status.code() {
             Some(0) => Ok(true),
             Some(1) => Ok(false),
@@ -173,6 +175,7 @@ mod tests {
     #[test]
     fn an_option_is_not_a_commit_name() {
         let repo = Repo {
+            program: PathBuf::from("/nonexistent/git"),
             top: PathBuf::from("/"),
         };
         for name in ["", "--all", "-h"] {

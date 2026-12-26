@@ -6,8 +6,9 @@
 //! fresh temporary folder and starts `adapter_command` there, with the tree's
 //! path as last argument. The adapter reads one JSON line per input on stdin
 //! and prints one JSON line per result. It gets a cleared environment and no
-//! inherited handle; at the time limit its process group is killed. This is
-//! not a sandbox: the code runs with the caller's rights.
+//! inherited handle. When it ends, or at the time limit, its process group is
+//! killed. This is not a sandbox: the code runs with the caller's rights, and
+//! a child that starts its own process group stays.
 //! Test: this file's unit tests; `an_adapter_that_hangs_is_killed_with_its_children`.
 
 use std::collections::BTreeMap;
@@ -21,12 +22,12 @@ use serde::{Deserialize, Serialize};
 
 use super::changes::TreeFile;
 use super::error::{GateError, tool};
+use super::host;
 use super::policy::{Input, Ruleset};
 use super::policy_files::PolicyFiles;
-use crate::core::bounded_proc::run_bounded_with_input;
 
-/// The search path of the adapter; the caller's own is not passed on.
-const ADAPTER_PATH: &str = "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin";
+/// The most one adapter run may print.
+const MAX_OUTPUT: u64 = 16 * 1024 * 1024;
 
 #[derive(Serialize)]
 struct RequestLine<'a> {
@@ -43,6 +44,8 @@ struct ResultLine {
 
 /// The adapter's result for each input, in the order of `inputs`.
 ///
+/// What: `with_exempt` also writes the exempt files of `tree`.
+///
 /// # Errors
 ///
 /// [`GateError::Tool`] when the adapter fails, runs too long, or prints
@@ -51,18 +54,19 @@ pub fn run(
     rules: &Ruleset,
     files: &PolicyFiles,
     tree: &[TreeFile],
+    with_exempt: bool,
     inputs: &[Input],
     limit: Duration,
 ) -> Result<Vec<i64>, GateError> {
     let io = |e: std::io::Error| tool(format!("cannot prepare the adapter run: {e}"));
-    let scratch = tempfile::tempdir().map_err(io)?;
+    let scratch = host::private_dir()?;
     // canonicalize: macOS's temporary folder sits behind a symlink.
     let root = scratch.path().canonicalize().map_err(io)?;
     let (tree_dir, policy_dir, home) = (root.join("tree"), root.join("policy"), root.join("home"));
     for dir in [&tree_dir, &policy_dir, &home] {
         fs::create_dir(dir).map_err(io)?;
     }
-    for file in tree {
+    for file in tree.iter().filter(|file| with_exempt || !file.exempt) {
         write_file(&tree_dir, &file.path, &file.bytes, file.executable)?;
     }
     for (path, bytes) in &files.adapter {
@@ -77,21 +81,25 @@ pub fn run(
         .arg(&tree_dir)
         .current_dir(&policy_dir)
         .env_clear()
-        .env("PATH", ADAPTER_PATH)
+        .env("PATH", host::TOOL_FOLDERS.join(":"))
         .env("HOME", &home)
         .env("TMPDIR", &home)
         .env("LC_ALL", "C")
         .env("TZ", "UTC");
-    let out = run_bounded_with_input(cmd, Some(request(inputs)?), limit)
-        .map_err(|e| tool(format!("the adapter {e}")))?;
+    let out = host::run(
+        "the adapter",
+        cmd,
+        Some(request(inputs)?),
+        limit,
+        MAX_OUTPUT,
+    )?;
     if !out.status.success() {
         return Err(tool(format!(
             "the adapter failed, {}: {}",
-            out.status,
-            out.stderr.trim()
+            out.status, out.stderr
         )));
     }
-    results(&out.stdout, inputs.len())
+    results(&String::from_utf8_lossy(&out.stdout), inputs.len())
 }
 
 fn request(inputs: &[Input]) -> Result<Vec<u8>, GateError> {

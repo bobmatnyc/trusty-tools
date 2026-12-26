@@ -17,13 +17,14 @@ use std::time::Duration;
 
 use super::CheckRequest;
 use super::error::{GateError, refuse, tool};
-use crate::core::bounded_proc::{BoundedOutput, run_bounded_with_input};
+use super::host::{self, Ended};
 
 /// The signature namespace of a ruleset.
 const NAMESPACE: &str = "trusty-rules";
 /// An absolute path, so no `PATH` entry can stand in for it.
 const SSH_KEYGEN: &str = "/usr/bin/ssh-keygen";
 const TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_OUTPUT: u64 = 1024 * 1024;
 
 /// Ruleset bytes whose signature is verified.
 #[derive(Debug)]
@@ -52,7 +53,7 @@ pub fn verify_policy(request: &CheckRequest, repo_top: &Path) -> Result<Verified
             )));
         }
     }
-    let signature = match std::fs::read(policy.join("rules.toml.sig")) {
+    let signature = match host::read_regular(&policy.join("rules.toml.sig")) {
         Ok(signature) => signature,
         Err(e) if e.kind() == ErrorKind::NotFound => {
             return Err(refuse(
@@ -71,7 +72,7 @@ fn real(path: &Path) -> Result<std::path::PathBuf, GateError> {
 }
 
 fn read(path: &Path) -> Result<Vec<u8>, GateError> {
-    std::fs::read(path).map_err(|e| tool(format!("cannot read {}: {e}", path.display())))
+    host::read_regular(path).map_err(|e| tool(format!("cannot read {}: {e}", path.display())))
 }
 
 /// Verify `signature` over `bytes` with the keys in `signers`.
@@ -85,7 +86,7 @@ fn verify(
     signature: &[u8],
     signers: &[u8],
 ) -> Result<Verified, GateError> {
-    let dir = tempfile::tempdir().map_err(|e| tool(format!("no temporary folder: {e}")))?;
+    let dir = host::private_dir()?;
     let (sig, list) = (dir.path().join("sig"), dir.path().join("signers"));
     for (path, content) in [(&sig, signature), (&list, signers)] {
         std::fs::write(path, content)
@@ -98,7 +99,8 @@ fn verify(
     if !found.status.success() {
         return Err(refuse(1, "the signing key is not in the signer list"));
     }
-    let principal = found.stdout.trim_end_matches('\n').to_owned();
+    let principal = String::from_utf8_lossy(&found.stdout);
+    let principal = principal.trim_end_matches('\n').to_owned();
     let plain = |c: char| c.is_ascii_alphanumeric() || "._@+-".contains(c);
     if principal.is_empty() || principal.starts_with('-') || !principal.chars().all(plain) {
         return Err(refuse(
@@ -113,8 +115,7 @@ fn verify(
     if !checked.status.success() {
         return Err(refuse(1, "signature does not verify"));
     }
-    let fingerprint = checked
-        .stdout
+    let fingerprint = String::from_utf8_lossy(&checked.stdout)
         .split_whitespace()
         .find(|word| word.starts_with("SHA256:"))
         .ok_or_else(|| tool("ssh-keygen printed no key fingerprint"))?
@@ -137,8 +138,8 @@ fn keygen(program: &Path, action: &str, sig: &Path, list: &Path) -> Command {
     cmd
 }
 
-fn run(cmd: Command, input: Option<Vec<u8>>) -> Result<BoundedOutput, GateError> {
-    run_bounded_with_input(cmd, input, TIMEOUT).map_err(|e| tool(format!("ssh-keygen {e}")))
+fn run(cmd: Command, input: Option<Vec<u8>>) -> Result<Ended, GateError> {
+    host::run("ssh-keygen", cmd, input, TIMEOUT, MAX_OUTPUT)
 }
 
 #[cfg(test)]

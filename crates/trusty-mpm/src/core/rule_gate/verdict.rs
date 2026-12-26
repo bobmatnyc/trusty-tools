@@ -118,6 +118,31 @@ impl Plan {
         Ok(())
     }
 
+    /// The second half of check 6: the exempt files must change no result.
+    ///
+    /// Why: rule code that loads an exempt file when it is there gives one
+    /// result to the gate and another one in the real checkout.
+    /// Test: `a_rule_loaded_from_an_exempt_path_is_refused`.
+    pub fn judge_exempt(&self, without: &[i64], with: &[i64]) -> Result<(), GateError> {
+        let findings: Vec<String> = self
+            .inputs
+            .iter()
+            .zip(without.iter().zip(with))
+            .filter(|(_, (without, with))| without != with)
+            .map(|(input, (without, with))| {
+                format!(
+                    "input {input} candidate {without}, but {with} with the exempt paths: \
+                     an exempt path changes a rule"
+                )
+            })
+            .collect();
+        if findings.is_empty() {
+            Ok(())
+        } else {
+            Err(refuse_all(6, findings))
+        }
+    }
+
     /// The results as record rows.
     pub fn rows(&self, before: &[i64], after: &[i64]) -> Vec<ResultRow> {
         self.inputs

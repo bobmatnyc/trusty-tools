@@ -1,9 +1,9 @@
 //! What changed between baseline and candidate, and the trees themselves.
 //!
 //! What: [`judge_paths`] refuses a candidate that does not descend from the
-//! baseline, a changed path no surface names (check 3) and a changed locked
-//! path (check 4). [`tree_files`] returns the raw files of one commit without
-//! the exempt paths. Renames are not followed: both paths are judged.
+//! baseline, a changed path no surface names, a changed `.gitattributes`
+//! (check 3) and a changed locked path (check 4), and returns the changed
+//! exempt paths. [`tree_files`] returns the raw files of one commit. Renames are not followed: both paths are judged.
 //! Test: this file's unit tests and `tests/rule_gate_check.rs`.
 
 use globset::{GlobBuilder, GlobMatcher};
@@ -14,7 +14,14 @@ use super::policy::{Mode, Surface};
 
 /// The compiled surfaces of a ruleset.
 #[derive(Debug)]
-pub struct Surfaces(Vec<(GlobMatcher, Mode)>);
+pub struct Surfaces(Vec<Compiled>);
+
+#[derive(Debug)]
+struct Compiled {
+    text: String,
+    glob: GlobMatcher,
+    mode: Mode,
+}
 
 impl Surfaces {
     /// Compile the globs; `*` does not cross a `/`, `**` does.
@@ -26,7 +33,11 @@ impl Surfaces {
                     .literal_separator(true)
                     .build()
                     .map_err(|e| refuse(1, format!("surface {:?}: {e}", s.glob)))?;
-                Ok((glob.compile_matcher(), s.mode))
+                Ok(Compiled {
+                    text: s.glob.clone(),
+                    glob: glob.compile_matcher(),
+                    mode: s.mode,
+                })
             })
             .collect::<Result<_, _>>()
             .map(Self)
@@ -38,9 +49,14 @@ impl Surfaces {
     fn mode(&self, path: &str) -> Option<Mode> {
         self.0
             .iter()
-            .filter(|(glob, _)| glob.is_match(path))
-            .map(|(_, mode)| *mode)
+            .filter(|s| s.glob.is_match(path))
+            .map(|s| s.mode)
             .max()
+    }
+
+    /// Whether a surface is exactly `path`, not a pattern that covers it.
+    fn names(&self, path: &str) -> bool {
+        self.0.iter().any(|s| s.text == path)
     }
 }
 
@@ -49,7 +65,16 @@ impl Surfaces {
 pub struct TreeFile {
     pub path: String,
     pub executable: bool,
+    pub exempt: bool,
     pub bytes: Vec<u8>,
+}
+
+/// Whether `path` is a git attributes file, in any spelling a file system
+/// that ignores case would read.
+fn is_attributes(path: &str) -> bool {
+    path.rsplit('/')
+        .next()
+        .is_some_and(|name| name.eq_ignore_ascii_case(".gitattributes"))
 }
 
 /// Whether a git file mode is a plain file; symlinks and submodules are not.
@@ -101,13 +126,18 @@ fn parse_changes(out: &[u8]) -> Result<Vec<Change<'_>>, GateError> {
     Ok(changes)
 }
 
-/// Checks 3 and 4 over every path that differs between the two commits.
+/// Checks 3 and 4 over every path that differs between the two commits;
+/// returns the changed exempt paths.
+///
+/// What: a `.gitattributes` file changes what a checkout or an archive holds,
+/// which the gate does not see, so it needs a surface of its own.
+/// Test: `a_changed_attributes_file_needs_its_own_surface`.
 pub fn judge_paths(
     repo: &Repo,
     surfaces: &Surfaces,
     baseline: &str,
     candidate: &str,
-) -> Result<(), GateError> {
+) -> Result<Vec<String>, GateError> {
     if !repo.is_ancestor(baseline, candidate)? {
         return Err(refuse(
             3,
@@ -125,7 +155,7 @@ pub fn judge_paths(
         candidate,
     ];
     let out = repo.read(&args, None)?;
-    let (mut unknown, mut locked) = (Vec::new(), Vec::new());
+    let (mut unknown, mut locked, mut exempt) = (Vec::new(), Vec::new(), Vec::new());
     for change in parse_changes(&out)? {
         let path = plain_path(change.path)?;
         // 000000 is the absent side of an added or deleted file.
@@ -136,10 +166,17 @@ pub fn judge_paths(
             unknown.push(format!("{path} is a symlink or a submodule"));
             continue;
         }
+        if is_attributes(path) && !surfaces.names(path) {
+            unknown.push(format!(
+                "changed path {path} needs a surface with exactly this path"
+            ));
+            continue;
+        }
         match surfaces.mode(path) {
             None => unknown.push(format!("changed path {path} is in no surface")),
             Some(Mode::Locked) => locked.push(format!("locked path {path} changed")),
-            Some(Mode::Driven | Mode::Exempt) => {}
+            Some(Mode::Exempt) => exempt.push(path.to_owned()),
+            Some(Mode::Driven) => {}
         }
     }
     if !unknown.is_empty() {
@@ -148,17 +185,19 @@ pub fn judge_paths(
     if !locked.is_empty() {
         return Err(refuse_all(4, locked));
     }
-    Ok(())
+    Ok(exempt)
 }
 
-/// The raw files of `commit`, exempt paths left out.
+/// The raw files of `commit`; exempt paths only with `with_exempt`.
 ///
-/// What: a symlink or submodule outside the exempt paths is refused, because
-/// the adapter would not see it.
+/// What: a symlink or submodule among them is refused, because the gate does
+/// not write it and the adapter would not see it.
+/// Test: `a_link_or_submodule_in_the_tree_is_refused`.
 pub fn tree_files(
     repo: &Repo,
     surfaces: &Surfaces,
     commit: &str,
+    with_exempt: bool,
 ) -> Result<Vec<TreeFile>, GateError> {
     let bad = || tool("git ls-tree printed an unknown format");
     let out = repo.read(&["ls-tree", "-r", "-z", "--full-tree", commit], None)?;
@@ -167,7 +206,8 @@ pub fn tree_files(
         let tab = entry.iter().position(|b| *b == b'\t').ok_or_else(bad)?;
         let head = std::str::from_utf8(&entry[..tab]).map_err(|_| bad())?;
         let path = plain_path(&entry[tab + 1..])?;
-        if surfaces.mode(path) == Some(Mode::Exempt) {
+        let exempt = surfaces.mode(path) == Some(Mode::Exempt);
+        if exempt && !with_exempt {
             continue;
         }
         let words: Vec<&str> = head.split(' ').collect();
@@ -175,18 +215,23 @@ pub fn tree_files(
             return Err(bad());
         };
         if !is_plain(mode) {
-            return Err(refuse(3, format!("{path} is a symlink or a submodule")));
+            let kind = if exempt { "exempt path " } else { "" };
+            return Err(refuse(
+                3,
+                format!("{kind}{path} is a symlink or a submodule"),
+            ));
         }
         ids.push(id.to_owned());
-        files.push((path.to_owned(), mode == "100755"));
+        files.push((path.to_owned(), mode == "100755", exempt));
     }
     let blobs = repo.blobs(&ids)?;
     Ok(files
         .into_iter()
         .zip(blobs)
-        .map(|((path, executable), bytes)| TreeFile {
+        .map(|((path, executable, exempt), bytes)| TreeFile {
             path,
             executable,
+            exempt,
             bytes,
         })
         .collect())

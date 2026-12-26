@@ -38,6 +38,8 @@ pub struct Admission {
     pub baseline: String,
     pub head: Option<String>,
     pub artifact_sha256: Option<String>,
+    /// Exempt paths that differ from the baseline.
+    pub changed_exempt: Vec<String>,
     pub ruleset_sha256: String,
     pub adapter: BTreeMap<String, String>,
     pub scenarios: BTreeMap<String, String>,
@@ -54,6 +56,7 @@ impl Admission {
         verified: &Verified,
         candidate: String,
         artifact_sha256: Option<String>,
+        changed_exempt: Vec<String>,
         results: Vec<ResultRow>,
     ) -> Self {
         Self {
@@ -64,6 +67,7 @@ impl Admission {
             baseline: rules.baseline.clone(),
             head: rules.head.clone(),
             artifact_sha256,
+            changed_exempt,
             ruleset_sha256: sha256_hex(&verified.bytes),
             adapter: rules.adapter.clone(),
             scenarios: rules.scenarios.clone(),
@@ -86,7 +90,9 @@ impl Admission {
 }
 
 /// Remove the record of `policy`; no record is fine, any other failure is not.
-pub(super) fn remove(policy: &Path) -> Result<(), GateError> {
+///
+/// Test: `a_record_that_cannot_be_removed_is_a_tool_error`.
+pub fn remove(policy: &Path) -> Result<(), GateError> {
     let path = policy.join(RECORD_FILE);
     match std::fs::remove_file(&path) {
         Err(e) if e.kind() != ErrorKind::NotFound => Err(tool(format!(

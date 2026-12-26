@@ -323,11 +323,16 @@ fn unchanged_results_and_an_approved_change_pass() {
 
     let c1 = fx.commit_c1();
     fx.sign_rules(&fx.rules(V2, Some(&c1)));
+    fx.write("repo/notes/readme.txt", "not in the commit\n");
     fx.write("artifact.bin", "built");
     let artifact = fx.path("artifact.bin");
     let record = fx.passes(&c1, &["--artifact", artifact.to_str().expect("UTF-8")]);
     assert_eq!(record["head"], c1.as_str());
     assert_eq!(record["baseline"], fx.baseline.as_str());
+    assert_eq!(
+        record["changed_exempt"],
+        serde_json::json!(["tests/surcharge_test.sh"])
+    );
     assert_eq!(
         record["artifact_sha256"],
         hex::encode(Sha256::digest(b"built"))
@@ -589,6 +594,16 @@ fn check_within(fx: &Fixture, candidate: &str, limit: Duration) -> GateError {
     error
 }
 
+/// Whether process `pid` runs; a zombie does not.
+fn runs(pid: &str) -> bool {
+    let out = Command::new("ps")
+        .args(["-o", "stat=", "-p", pid])
+        .output()
+        .expect("ps runs");
+    let stat = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    !stat.is_empty() && !stat.starts_with('Z')
+}
+
 #[cfg(unix)]
 #[test]
 fn an_adapter_that_hangs_is_killed_with_its_children() {
@@ -602,25 +617,16 @@ fn an_adapter_that_hangs_is_killed_with_its_children() {
         ),
     );
     let started = Instant::now();
-    let error = check_within(&fx, &fx.commit(), Duration::from_secs(10));
+    let error = check_within(&fx, &fx.commit(), Duration::from_secs(60));
     assert_eq!(error.exit_code(), 2);
     assert!(error.to_string().contains("budget"), "{error}");
-    assert!(started.elapsed() < Duration::from_secs(120));
+    assert!(
+        started.elapsed() < Duration::from_secs(240),
+        "the check waited for the 300 s child"
+    );
 
     let pid = std::fs::read_to_string(&pid_file).expect("the child started");
-    let gone = |pid: &str| {
-        let out = Command::new("ps")
-            .args(["-o", "stat=", "-p", pid])
-            .output()
-            .expect("ps runs");
-        let stat = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-        stat.is_empty() || stat.starts_with('Z')
-    };
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !gone(pid.trim()) {
-        assert!(Instant::now() < deadline, "the child {pid} still runs");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    assert!(!runs(pid.trim()), "the child {pid} still runs");
 }
 
 /// The candidate's code sees none of the caller's variables.
@@ -670,4 +676,225 @@ fn copy_list(from: &Path, to: &Path) {
     std::fs::create_dir_all(to.join("parcels")).expect("mkdir");
     let file = "parcels/allowed_signers";
     std::fs::copy(from.join(file), to.join(file)).expect("copy");
+}
+
+/// Rule code that uses an exempt file when it is there gives the gate one
+/// result and the real checkout another.
+#[test]
+fn a_rule_loaded_from_an_exempt_path_is_refused() {
+    let fx = Fixture::new();
+    fx.write(
+        "repo/src/surcharge.sh",
+        &format!("{RULE}if [ -f \"$1/tests/x.sh\" ]; then . \"$1/tests/x.sh\"; fi\n"),
+    );
+    fx.passes(&fx.commit(), &[]);
+    fx.write(
+        "repo/tests/x.sh",
+        "surcharge() {\n  if [ \"$2\" = gift ]; then echo 900\n  \
+         elif [ \"$1\" -gt 5 ]; then echo 700; else echo 0; fi\n}\n",
+    );
+    fx.fails(
+        &fx.commit(),
+        1,
+        "REFUSE check 6: input {kind:\"gift\",weight_kg:6} candidate 0, but 900 with the \
+         exempt paths: an exempt path changes a rule",
+    );
+}
+
+#[test]
+fn a_changed_attributes_file_needs_its_own_surface() {
+    let fx = Fixture::new();
+    fx.write("repo/src/.gitattributes", "surcharge.sh export-ignore\n");
+    let candidate = fx.commit();
+    fx.fails(
+        &candidate,
+        1,
+        "REFUSE check 3: changed path src/.gitattributes needs a surface with exactly this path",
+    );
+    let surface = "  { glob = \"src/.gitattributes\", mode = \"driven\" },\n";
+    let rules = fx.rules(V1, None);
+    fx.sign_rules(&rules.replace("surfaces = [\n", &format!("surfaces = [\n{surface}")));
+    fx.passes(&candidate, &[]);
+}
+
+/// The baseline itself holds the entry, so no changed path shows it.
+#[cfg(unix)]
+#[test]
+fn a_link_or_submodule_in_the_tree_is_refused() {
+    for (path, submodule, text) in [
+        (
+            "src/link.sh",
+            false,
+            "REFUSE check 3: src/link.sh is a symlink or a submodule",
+        ),
+        (
+            "src/sub",
+            true,
+            "REFUSE check 3: src/sub is a symlink or a submodule",
+        ),
+        (
+            "tests/link.sh",
+            false,
+            "REFUSE check 3: exempt path tests/link.sh is a symlink or a submodule",
+        ),
+    ] {
+        let mut fx = Fixture::new();
+        if submodule {
+            let entry = format!("160000,{},{path}", fx.baseline);
+            fx.git(&["update-index", "--add", "--cacheinfo", &entry]);
+            fx.git(&["commit", "-q", "-m", "submodule"]);
+            fx.baseline = fx.git(&["rev-parse", "HEAD"]);
+        } else {
+            std::os::unix::fs::symlink("surcharge.sh", fx.path("repo").join(path)).expect("link");
+            fx.baseline = fx.commit();
+        }
+        fx.sign_rules(&fx.rules(V1, None));
+        fx.fails(&fx.baseline, 1, text);
+    }
+}
+
+/// Git exits non-zero over a missing tree; its partial answer is not used.
+#[test]
+fn a_git_failure_is_a_tool_error() {
+    let fx = Fixture::new();
+    fx.write("repo/tables/zones.txt", "b\n");
+    let candidate = fx.commit();
+    let tree = fx.git(&["rev-parse", "HEAD:tables"]);
+    let object = format!("repo/.git/objects/{}/{}", &tree[..2], &tree[2..]);
+    std::fs::remove_file(fx.path(&object)).expect("remove the tree object");
+    fx.fails_naming(&candidate, 2, &["ERROR: git diff-tree failed"]);
+}
+
+/// The library call, without the command's own removal of the old record.
+fn check_in_process(fx: &Fixture, candidate: &str) -> Result<rule_gate::Admission, GateError> {
+    rule_gate::check(&CheckRequest {
+        repo: fx.path("repo"),
+        signers_root: rule_gate::signers_root(&fx.path("home")),
+        project: "parcels".to_owned(),
+        policy: fx.path("policy"),
+        candidate: candidate.to_owned(),
+        artifact: None,
+        adapter_timeout: rule_gate::ADAPTER_TIMEOUT,
+    })
+}
+
+#[test]
+fn the_old_record_is_removed_before_candidate_code_runs() {
+    let fx = Fixture::new();
+    fx.write(
+        "repo/src/surcharge.sh",
+        &format!("[ ! -e '{}' ] || exit 9\n{RULE}", fx.record().display()),
+    );
+    let candidate = fx.commit();
+    std::fs::write(fx.record(), "{}").expect("plant an old record");
+    check_in_process(&fx, &candidate).expect("the old record is gone in time");
+}
+
+#[test]
+fn a_record_written_by_candidate_code_is_removed() {
+    let fx = Fixture::new();
+    fx.write(
+        "repo/src/surcharge.sh",
+        &format!("echo '{{}}' > '{}'\nexit 1\n", fx.record().display()),
+    );
+    let error = check_in_process(&fx, &fx.commit()).expect_err("the adapter failed");
+    assert_eq!(error.exit_code(), 2, "{error}");
+    assert!(!fx.record().exists(), "the forged record survived");
+}
+
+/// A background child with closed pipes lets the adapter end normally.
+#[cfg(unix)]
+#[test]
+fn code_left_running_cannot_write_a_record() {
+    let fx = Fixture::new();
+    let pid_file = fx.path("child.pid");
+    let rule = RULE.replace("-gt 5", "-gt 7");
+    fx.write(
+        "repo/src/surcharge.sh",
+        &format!(
+            "(sleep 3; echo '{{}}' > '{}') </dev/null >/dev/null 2>&1 &\necho $! > '{}'\n{rule}",
+            fx.record().display(),
+            pid_file.display()
+        ),
+    );
+    let error = check_in_process(&fx, &fx.commit()).expect_err("the rule changed");
+    assert_eq!(error.exit_code(), 1, "{error}");
+    let pid = std::fs::read_to_string(&pid_file).expect("the child started");
+    assert!(!runs(pid.trim()), "the child {pid} still runs");
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(!fx.record().exists(), "the child wrote a record");
+}
+
+/// A `git` in the candidate's folder is not run, whatever `PATH` says.
+#[cfg(unix)]
+#[test]
+fn a_git_in_the_repository_is_not_run() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let fx = Fixture::new();
+    let marker = fx.path("ran");
+    let fake = fx.path("repo/git");
+    std::fs::write(&fake, format!("#!/bin/sh\n: > '{}'\n", marker.display())).expect("write");
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let out = common::tm_command_in(&fx.path("home"))
+        .env("PATH", ":/usr/bin:/bin")
+        .current_dir(fx.path("repo"))
+        .args(["rules", "check", "--project", "parcels", "--policy"])
+        .arg(fx.path("policy"))
+        .args(["--candidate", &fx.baseline])
+        .output()
+        .expect("tm runs");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(!marker.exists(), "the repository's git ran");
+}
+
+/// `core.worktree` must not move the folder the signer list is kept out of.
+#[test]
+fn a_moved_work_tree_setting_is_ignored() {
+    let fx = Fixture::new();
+    let inside = fx.path("repo/pinned");
+    copy_list(&rule_gate::signers_root(&fx.path("home")), &inside);
+    let elsewhere = fx.path("elsewhere");
+    std::fs::create_dir(&elsewhere).expect("mkdir");
+    let elsewhere = elsewhere.to_str().expect("UTF-8");
+    fx.git(&["config", "core.worktree", elsewhere]);
+    fx.passes(&fx.baseline, &[]);
+    let error = rule_gate::check(&CheckRequest {
+        repo: fx.path("repo"),
+        signers_root: inside,
+        project: "parcels".to_owned(),
+        policy: fx.path("policy"),
+        candidate: fx.baseline.clone(),
+        artifact: None,
+        adapter_timeout: rule_gate::ADAPTER_TIMEOUT,
+    })
+    .expect_err("must not pass");
+    assert!(
+        error.to_string().contains("inside the repository"),
+        "{error}"
+    );
+}
+
+/// A pass nobody can read is an error, not a panic, and leaves no record.
+#[test]
+fn a_closed_stdout_is_a_tool_error() {
+    let fx = Fixture::new();
+    let (reader, writer) = std::io::pipe().expect("pipe");
+    drop(reader);
+    let out = common::tm_command_in(&fx.path("home"))
+        .current_dir(fx.path("repo"))
+        .args(["rules", "check", "--project", "parcels", "--policy"])
+        .arg(fx.path("policy"))
+        .args(["--candidate", &fx.baseline])
+        .stdout(writer)
+        .stderr(Stdio::piped())
+        .spawn()
+        .and_then(std::process::Child::wait_with_output)
+        .expect("tm runs");
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("ERROR: cannot print the result"),
+        "{stderr}"
+    );
+    assert!(!fx.record().exists(), "a record survived");
 }

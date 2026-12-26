@@ -12,6 +12,7 @@ use std::path::Path;
 use sha2::{Digest as _, Sha256};
 
 use super::error::{GateError, refuse, refuse_all, tool};
+use super::host::{open_regular, read_regular};
 use super::policy::{Input, Ruleset};
 
 /// The verified policy files.
@@ -31,7 +32,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 /// SHA-256 of the file at `path`; an unreadable file is a tool error.
 pub fn sha256_of_file(path: &Path) -> Result<String, GateError> {
     let fail = |e: std::io::Error| tool(format!("cannot read {}: {e}", path.display()));
-    let mut file = std::fs::File::open(path).map_err(fail)?;
+    let mut file = open_regular(path).map_err(fail)?;
     let mut hasher = Sha256::new();
     let mut chunk = vec![0u8; 64 * 1024];
     loop {
@@ -73,7 +74,7 @@ fn read_folder(
 ) -> Result<BTreeMap<String, Vec<u8>>, GateError> {
     let mut files = BTreeMap::new();
     for (path, digest) in listed {
-        match std::fs::read(policy.join(path)) {
+        match read_regular(&policy.join(path)) {
             Ok(bytes) if sha256_hex(&bytes) == *digest => {
                 files.insert(path.clone(), bytes);
             }

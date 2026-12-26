@@ -7,7 +7,7 @@
 //! something: 1 the signature, expiry and digests of the policy; 2 rules that
 //! contradict each other; 3 changed paths no surface names; 4 changes to
 //! locked paths; 5 every signed example; 6 every result that differs from the
-//! baseline. No model, no daemon and no network is used. The adapter runs
+//! baseline, or that an exempt file changes. No model, no daemon and no network is used. The adapter runs
 //! candidate code with the caller's rights: this is not a sandbox. See
 //! `docs/reference/rule-gate.md`.
 //! Test: `tests/rule_gate_check.rs` end to end; each submodule has unit tests.
@@ -16,6 +16,7 @@ mod adapter;
 mod changes;
 mod error;
 mod git;
+mod host;
 mod policy;
 mod policy_files;
 mod record;
@@ -26,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub use error::{EXIT_REFUSED, EXIT_TOOL_ERROR, GateError, Refusal};
-pub use record::{Admission, RECORD_FILE, ResultRow};
+pub use record::{Admission, RECORD_FILE, ResultRow, remove as remove_record};
 
 use error::{refuse, tool};
 
@@ -61,15 +62,17 @@ pub fn signers_root(home: &Path) -> PathBuf {
 /// Judge one candidate; write the admission record only on a pass.
 ///
 /// What: removes the old record before any other step, so no refusal or error
-/// leaves one behind, and removes it again after a failure, because the
-/// adapter runs in between.
+/// leaves one behind, and removes it again after a failure, because candidate
+/// code ran in between and may have written one. No process of an adapter's
+/// group runs any more at that point; one that left the group may.
 ///
 /// # Errors
 ///
 /// [`GateError::Refused`] when a check fails, [`GateError::Tool`] when the
 /// check could not be carried out.
 ///
-/// Test: `an_old_record_does_not_survive_a_refusal`.
+/// Test: `the_old_record_is_removed_before_candidate_code_runs`,
+/// `a_record_written_by_candidate_code_is_removed`.
 pub fn check(request: &CheckRequest) -> Result<Admission, GateError> {
     record::remove(&request.policy)?;
     let judged = judge(request).and_then(|admission| {
@@ -108,7 +111,7 @@ fn judge(request: &CheckRequest) -> Result<Admission, GateError> {
     }
     let candidate = repo.commit(&request.candidate)?;
     let surfaces = changes::Surfaces::compile(&rules.surfaces)?;
-    changes::judge_paths(&repo, &surfaces, &baseline, &candidate)?;
+    let changed_exempt = changes::judge_paths(&repo, &surfaces, &baseline, &candidate)?;
 
     // Hashed before any candidate code runs.
     let artifact_sha256 = request
@@ -117,25 +120,27 @@ fn judge(request: &CheckRequest) -> Result<Admission, GateError> {
         .map(policy_files::sha256_of_file)
         .transpose()?;
 
-    let run = |commit: &str| {
-        let tree = changes::tree_files(&repo, &surfaces, commit)?;
-        adapter::run(
-            &rules,
-            &files,
-            &tree,
-            plan.inputs(),
-            request.adapter_timeout,
-        )
+    let run = |tree: &[changes::TreeFile], with_exempt: bool| {
+        let limit = request.adapter_timeout;
+        adapter::run(&rules, &files, tree, with_exempt, plan.inputs(), limit)
     };
-    let before = run(&baseline)?;
-    let after = run(&candidate)?;
+    let before = run(
+        &changes::tree_files(&repo, &surfaces, &baseline, false)?,
+        false,
+    )?;
+    let tree = changes::tree_files(&repo, &surfaces, &candidate, true)?;
+    let after = run(&tree, false)?;
     plan.judge(&before, &after, &candidate, rules.head.as_deref())?;
+    if tree.iter().any(|file| file.exempt) {
+        plan.judge_exempt(&after, &run(&tree, true)?)?;
+    }
 
     Ok(Admission::new(
         &rules,
         &verified,
         candidate,
         artifact_sha256,
+        changed_exempt,
         plan.rows(&before, &after),
     ))
 }
