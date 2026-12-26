@@ -37,6 +37,7 @@ import XCTest
     }
 
     private func save(_ image: CGImage, _ name: String) throws {
+        XCTAssertGreaterThan(try image.fewestShades(), 8, name + " is blank in some part")
         #if os(iOS)
         let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
         let png = try XCTUnwrap(UIImage(cgImage: image).pngData())
@@ -67,8 +68,8 @@ import XCTest
             try save(large, name + "-large")
             // Here every table fits; in the others the widest one scrolls.
             try save(try image(streaming: false, scheme: scheme, wide: true), name + "-wide")
-            // Both pages are equally wide in points; a very tall picture has fewer pixels for each point.
-            XCTAssertGreaterThan(Double(large.height) / Double(large.width), Double(saved.height) / Double(saved.width))
+            XCTAssertEqual(large.width, saved.width)
+            XCTAssertGreaterThan(large.height, saved.height)
         }
     }
 }

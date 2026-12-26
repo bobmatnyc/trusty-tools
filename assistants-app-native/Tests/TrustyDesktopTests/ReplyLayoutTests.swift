@@ -10,16 +10,25 @@ import XCTest
 @MainActor final class ReplyWindow {
     #if os(iOS)
     private let window: UIWindow
+    private let page: UIView
+    /// iOS draws no window of about 12000 pixels, so a taller page moves past a lower window.
+    private static let highest: CGFloat = 1200
 
     init(_ view: some View, width: CGFloat, dark: Bool = false) throws {
         let host = UIHostingController(rootView: view.ignoresSafeArea())
         host.safeAreaRegions = []
+        page = host.view
         let height = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height.rounded(.up)
         window = UIWindow(windowScene: try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene))
         window.overrideUserInterfaceStyle = dark ? .dark : .light
-        window.rootViewController = host
+        let root = UIViewController()
+        root.addChild(host)
+        root.view.addSubview(page)
+        host.didMove(toParent: root)
+        window.rootViewController = root
         window.makeKeyAndVisible()
-        window.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        window.frame = CGRect(x: 0, y: 0, width: width, height: min(height, Self.highest))
+        page.frame = CGRect(x: 0, y: 0, width: width, height: height)
         window.layoutIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.4))
     }
@@ -28,10 +37,15 @@ import XCTest
 
     func image() throws -> CGImage {
         let format = UIGraphicsImageRendererFormat()
-        format.scale = window.bounds.height > 4000 ? 1 : 2 // A taller picture is over the graphics limit.
-        let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
-            XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
+        format.scale = 2
+        let image = UIGraphicsImageRenderer(size: page.bounds.size, format: format).image { _ in
+            for top in stride(from: 0, to: page.bounds.height, by: Self.highest) {
+                page.frame.origin.y = -top
+                RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+                XCTAssertTrue(window.drawHierarchy(in: window.bounds.offsetBy(dx: 0, dy: top), afterScreenUpdates: true))
+            }
         }
+        page.frame.origin.y = 0
         return try XCTUnwrap(image.cgImage)
     }
     #else
@@ -60,6 +74,22 @@ import XCTest
         return try XCTUnwrap(bitmap.cgImage)
     }
     #endif
+}
+
+extension CGImage {
+    /// The fewest different grey values in any part of 800 pixel rows. A part that was not drawn has one.
+    @MainActor func fewestShades() throws -> Int {
+        let parts = max(1, height / 800), side = 200
+        return try (0..<parts).map { part in
+            let shown = try XCTUnwrap(cropping(to: CGRect(x: 0, y: part * height / parts, width: width, height: height / parts)))
+            let context = try XCTUnwrap(CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side,
+                                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            context.interpolationQuality = .none
+            context.draw(shown, in: CGRect(x: 0, y: 0, width: side, height: side))
+            let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+            return Set(UnsafeBufferPointer(start: bytes, count: side * side)).count
+        }.min() ?? 0
+    }
 }
 
 /// Why: a nested item ended in "…" and a second paragraph was missing (#14390), while the measured height was right.
