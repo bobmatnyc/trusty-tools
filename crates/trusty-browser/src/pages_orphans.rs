@@ -11,6 +11,7 @@
 //! memory only: a broker restart loses it, as a browser restart loses the tab ids.
 //! [`close`] (`close_orphans`, #12977) closes the caller's orphans that no
 //! session leases, and drops an entry only when the worker confirms the close.
+//! Headers another session set on such a tab are cleared before its close (#14102).
 //! Test: `a_detached_sessions_opened_tab_is_listed_orphaned`,
 //! `an_orphan_the_worker_no_longer_lists_is_pruned`,
 //! `close_orphans_closes_every_orphan_and_reports_them` in `tests/parity_pages.rs`;
@@ -34,6 +35,11 @@ pub const MAX_TABS: usize = 100;
 const NOT_ORPHANED: &str = "NotOrphaned";
 /// Skip reason of an orphan some session leases.
 const LEASED: &str = "TabClaimed";
+/// Skip reason of an orphan the call had no time left for.
+const TIME_LIMIT: &str = "TimeLimit";
+/// Seconds after which [`close`] starts no further close, so it answers within
+/// the agent's own wait (`mcp_session::TAKEOVER_TIMEOUT`, #14102).
+pub(crate) const CLOSE_BUDGET: f64 = 60.0;
 
 /// A tab an ended session opened: worker generation and Chrome tab id.
 pub(crate) type Orphan = (String, i64);
@@ -120,15 +126,33 @@ pub(crate) fn validate(request: &Json) -> Result<(), Refusal> {
     }
 }
 
-/// The busy claim [`close`] holds on one orphan while its close is in flight.
+/// A busy claim on a tab without a lease while its close is in flight:
+/// [`close`] on an orphan, `close_tab` on a tab whose lease ended.
 ///
 /// Why: the claim must end on every path, a cancelled call included, or the
 /// tab stays claimed for good: a busy claim never expires (#12977).
 /// What: dropping it drops the claim with its token. Never dropped under `core.lock()`.
 /// Test: `close_orphans_leaves_no_claim_behind`.
-struct Held<'a> {
+pub(crate) struct Held<'a> {
     core: &'a Core,
     token: String,
+}
+
+impl<'a> Held<'a> {
+    /// Claim `tab`, which `inner` shows without a live lease, for `session`.
+    pub(crate) fn new(
+        core: &'a Core,
+        inner: &mut Inner,
+        session: &Session,
+        (generation, tab): (&str, i64),
+        now: f64,
+    ) -> Held<'a> {
+        let token = token_urlsafe(&*core.entropy, 24);
+        let mut claim = claim_for(session, generation, tab, token.clone(), now);
+        claim.busy = true;
+        inner.claims.push(claim);
+        Held { core, token }
+    }
 }
 
 impl Drop for Held<'_> {
@@ -167,11 +191,7 @@ fn hold<'a>(
     if inner.active(generation, tab, now).is_some() {
         return Err(LEASED);
     }
-    let token = token_urlsafe(&*core.entropy, 24);
-    let mut claim = claim_for(session, generation, tab, token.clone(), now);
-    claim.busy = true;
-    inner.claims.push(claim);
-    Ok(Held { core, token })
+    Ok(Held::new(core, &mut inner, session, (generation, tab), now))
 }
 
 /// `Ok` only for a worker reply that confirms the close; else the skip reason.
@@ -215,13 +235,13 @@ fn wanted(core: &Core, generation: &str, request: &Json) -> Vec<i64> {
 /// its reason, then closed with `page_close_tab`. Only a `closed: true` reply
 /// drops the orphan and lists it in `closed`; any other answer leaves it listed
 /// and adds `{tab, reason}` to `skipped`. A worker that leaves mid-call ends the
-/// call `BrowserDisconnected`. The reply, and a refusal once a close was sent,
-/// is journaled under `request_id`, so a retry closes nothing twice.
+/// call `BrowserDisconnected`, and headers that would not clear end it
+/// `HeadersFailed`. After [`CLOSE_BUDGET`] the rest is skipped. The reply, and a refusal once a close was sent, is journaled under `request_id`, so a retry closes nothing twice.
 /// Test: `close_orphans_closes_every_orphan_and_reports_them`,
 /// `close_orphans_never_closes_a_tab_another_session_leases`,
 /// `close_orphans_keeps_an_orphan_the_worker_refused`,
-/// `close_orphans_closes_only_listed_orphans`, `close_orphans_leaves_no_claim_behind`
-/// in `tests/parity_pages.rs`; `close_orphans_refuses_a_tab_scope_grant` below.
+/// `close_orphans_closes_only_listed_orphans`, `close_orphans_leaves_no_claim_behind`,
+/// `close_orphans_skips_what_it_has_no_time_for` in `tests/parity_pages.rs`; `close_orphans_refuses_a_tab_scope_grant` below.
 pub(crate) async fn close(
     core: &Arc<Core>,
     session: &mut Session,
@@ -235,9 +255,14 @@ pub(crate) async fn close(
     let peer = peer_of(core, grant)?;
     let generation = peer.generation.clone();
     let (mut closed, mut skipped, mut sent) = (Vec::new(), Vec::new(), false);
+    let started = core.lease_clock.now();
     for tab in wanted(core, &generation, request) {
         let skip =
             |reason: &str| Json::object([("tab", Json::Int(tab)), ("reason", Json::from(reason))]);
+        if core.lease_clock.now() - started >= CLOSE_BUDGET {
+            skipped.push(skip(TIME_LIMIT));
+            continue;
+        }
         if !peer_of(core, grant).is_ok_and(|p| Arc::ptr_eq(&p, &peer)) {
             // #12977: a worker gone mid-call ends the call; every unclosed orphan stays listed.
             let gone = Refusal::new("BrowserDisconnected");
@@ -253,6 +278,14 @@ pub(crate) async fn close(
                 continue;
             }
         };
+        // #14102: a tab another session set headers on closes only without them.
+        let taken = crate::headers_op::take_over(core, session, &generation, tab).await;
+        if let Err(uncleared) = taken {
+            if sent {
+                journal(session, request, &uncleared.response())?;
+            }
+            return Err(uncleared.into());
+        }
         sent = true;
         let args = vec![("tab", Json::Int(tab))];
         match confirmed(send(core, grant, None, &peer, "page_close_tab", args).await) {

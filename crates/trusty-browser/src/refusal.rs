@@ -140,12 +140,15 @@ pub fn with_url_policy(refusal: Refusal) -> Refusal {
 /// The `next` step when the extension predates an op the broker sends.
 pub const RELOAD_NEXT: &str = "The loaded Trusty Browser extension is older than this operation and changed nothing. Reload the extension in chrome://extensions, then browser_select the tab and try again";
 
-/// Add `next` = [`RELOAD_NEXT`] to an `InvalidOperation` answer to `page_replace_text`.
+/// Add `next` = [`RELOAD_NEXT`] to an `InvalidOperation` answer to
+/// `page_replace_text` or `page_headers`, which an older extension lacks.
 ///
 /// Why: an extension without the op answers a bare `InvalidOperation`, which names no remedy (#14053).
-/// Test: `page_replace_text_on_an_older_extension_names_the_reload` in `tests/parity_pages.rs`.
+/// Test: `page_replace_text_on_an_older_extension_names_the_reload`,
+/// `a_worker_refusal_of_a_set_reaches_the_agent` in `tests/parity_pages.rs`.
 pub fn with_reload_next(op: &str, refusal: Refusal) -> Refusal {
-    if op == "page_replace_text" && refusal.code == "InvalidOperation" {
+    let newer = matches!(op, "page_replace_text" | crate::headers::OP);
+    if newer && refusal.code == "InvalidOperation" {
         refusal.with("next", RELOAD_NEXT)
     } else {
         refusal
@@ -324,6 +327,9 @@ pub const PAGE_ERRORS: &[&str] = &[
     "LinkInRange",
     "EmbeddedContent",
     "TextDamaged",
+    // #14102: page_headers: Chrome lacks the feature, or refused the change.
+    "HeadersUnsupported",
+    "HeadersFailed",
     // #14340: page_type refused a value for a date, time, color or range field; `cause` says why.
     "InvalidValue",
     // #13486: a document page_timing's observer cannot read.

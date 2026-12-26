@@ -8,6 +8,10 @@
 //! clock and the page clocks are the same fixed seams the capture installed.
 
 mod common;
+#[path = "parity_pages/headers.rs"]
+mod headers;
+#[path = "common/secrets.rs"]
+mod secrets;
 
 use std::collections::HashMap;
 use std::fs;

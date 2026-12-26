@@ -1,21 +1,19 @@
-//! Running a validated page op (`Pages.run`, `send`, `leased`, `select`, `switch`).
+//! Running a validated page op (`Pages.run`, `send`, `leased`, `switch`).
 //!
 //! Why: every op must stay inside its grant and lease whatever the worker
 //! does, and no mutating op may run twice: a journaled `request_id` answers
 //! before the lease is checked (#11239), so an `OutcomeUnknown` that dropped
 //! the lease still never repeats.
 //! What: [`run`] dispatches one op; [`send`] is one worker command with the
-//! contract's lease and grant fate on refusal; [`select`] takes or renews a
-//! lease (one controller per tab, `TabClaimed` otherwise); [`switch`]
-//! focuses the leased tab on a profile grant. Claim state lives in
-//! `Inner.claims` and is changed only between awaits.
+//! contract's lease and grant fate on refusal; `pages_select.rs` takes or
+//! renews a lease; [`switch`] focuses the leased tab on a profile grant.
+//! Claim state lives in `Inner.claims` and is changed only between awaits.
 //! Test: `page_ops_replay_byte_identically` in `tests/parity_pages.rs`;
 //! `an_idle_lease_expires_and_a_busy_one_does_not` in `src/leases.rs`.
 
 use std::sync::Arc;
 
 use crate::broker::{Claim, Core};
-use crate::entropy::token_urlsafe;
 use crate::grants::Grant;
 use crate::leases::{JOURNAL_LIMIT, Journal, TTL};
 use crate::pages::{self, HISTORY, Shape, Stop};
@@ -150,6 +148,7 @@ pub(crate) async fn send(
     if KEEP_LEASE.contains(&exc.code.as_str()) {
         return Err(exc);
     }
+    crate::headers_op::tab_gone(core, claim.as_ref(), &exc); // #14102
     let mut inner = core.lock();
     // #12660: a click the worker answered OutcomeUnknown itself (it names a `reason`) ended
     // before the reply, and a read the broker stopped waiting for changed nothing, so the
@@ -222,11 +221,11 @@ pub(crate) fn leased(
     })
 }
 
-fn opt_str(v: Option<&Json>) -> Option<String> {
+pub(crate) fn opt_str(v: Option<&Json>) -> Option<String> {
     v.and_then(Json::as_str).map(str::to_owned)
 }
 
-fn reply_with(head: Vec<(&str, Json)>, result: Json) -> Json {
+pub(crate) fn reply_with(head: Vec<(&str, Json)>, result: Json) -> Json {
     let mut reply = Json::object(head);
     if let Json::Object(pairs) = result {
         for (k, v) in pairs {
@@ -255,7 +254,7 @@ pub async fn run(
         let Some(Json::Int(tab)) = request.get("tab").cloned() else {
             return Err(Refusal::new("InvalidRequest").into());
         };
-        return select(core, session, grant, tab).await;
+        return crate::pages_select::select(core, session, grant, tab).await;
     }
     if MUTATING.contains(&op) {
         let rid = request_string(request, "request_id")?;
@@ -284,6 +283,9 @@ pub async fn run(
         "switch" => return switch(core, grant, &claim).await,
         "page_read" | "page_find" => return query(core, grant, &claim, op, request).await,
         "page_downloads" => return downloads(core, grant, &claim).await,
+        crate::headers::OP => {
+            return crate::headers_op::run(core, session, grant, &claim, request).await;
+        }
         "page_emulate" => {
             let (token, peer, origin) = (&claim.token, &claim.peer, claim.origin.as_deref());
             return crate::emulation::run(core, grant, token, tab, peer, origin, request).await;
@@ -460,100 +462,6 @@ async fn switch(core: &Core, grant: &Grant, claim: &Leased) -> Result<Ran, Stop>
     renew(core, &claim.token);
     let reply = reply_with(ok_tab(claim.tab), result);
     Ok((reply, Some(claim.tab), hosted(claim.origin.as_deref())?))
-}
-
-/// Take or return this session's lease on a tab; one controller per tab (`Pages.select`).
-///
-/// Why: two agents driving one tab would race each other's clicks. What: a
-/// tab another session holds answers `TabClaimed` with its holder and expiry;
-/// a new lease is taken before the `page_tab` probe and dropped if the probe
-/// fails; an existing one keeps its token. A tab whose emulation reset failed
-/// answers `EmulationResetPending` before any probe (#11371).
-/// Test: `page_ops_replay_byte_identically` (`b-select-claimed`, `b-select-repeat`,
-/// `select-malformed-probe`), `select_refuses_a_tab_whose_emulation_reset_failed`.
-async fn select(core: &Arc<Core>, session: &Session, grant: &Grant, tab: i64) -> Result<Ran, Stop> {
-    if grant.scope == "tab" && Some(tab) != grant.tab {
-        return Err(Refusal::new("OutOfScope").with("tab", tab).into());
-    }
-    let peer = peer_of(core, grant)?;
-    let now = core.lease_clock.now();
-    let (token, created) = {
-        let mut inner = core.lock();
-        match inner.active(&peer.generation, tab, now) {
-            Some(c) if c.owner != session.owner => {
-                let expires = core.wall_clock.now() + (c.deadline - now).max(0.0);
-                return Err(Refusal::new("TabClaimed")
-                    .with("holder", c.owner.as_str())
-                    .with("expires_at", Json::Float(expires))
-                    .into());
-            }
-            Some(c) => (c.token.clone(), false),
-            None => {
-                let token = token_urlsafe(&*core.entropy, 24);
-                let claim = claim_for(session, &peer.generation, tab, token.clone(), now);
-                inner.claims.push(claim);
-                (token, true)
-            }
-        }
-    };
-    // #11371: a tab left emulated by an ended lease resets before the new holder sees it.
-    crate::emulation::reconcile(core).await;
-    if core.emulation.pending(&peer.generation, tab, &token) {
-        if created {
-            core.lock().drop_claim(&token);
-        }
-        return Err(Refusal::new(crate::refusal::EMULATION_RESET_PENDING)
-            .with("tab", tab)
-            .with("retryable", Json::Bool(true))
-            .into());
-    }
-    let key = Some((peer.generation.clone(), tab));
-    let args = vec![("tab", Json::Int(tab))];
-    let probed = send(core, grant, key, &peer, "page_tab", args)
-        .await
-        .and_then(|seen| pages::shaped(&seen, pages::PROBE));
-    let mut inner = core.lock();
-    let still = inner
-        .claims
-        .iter()
-        .any(|c| c.generation == peer.generation && c.tab == tab && c.token == token);
-    let seen = match probed.and_then(|p| {
-        if still {
-            Ok(p)
-        } else {
-            Err(Refusal::new("StaleLease"))
-        }
-    }) {
-        Ok(p) => p,
-        Err(r) => {
-            if created {
-                inner.drop_claim(&token);
-            }
-            return Err(r.into());
-        }
-    };
-    let access = seen.get("access") == Some(&Json::Bool(true));
-    let origin = opt_str(seen.get("origin"));
-    let deadline = core.lease_clock.now() + TTL;
-    inner.with_claim(&token, |c| {
-        c.document = opt_str(seen.get("document"));
-        c.deadline = deadline;
-        c.origin = origin.clone().filter(|_| access);
-    });
-    drop(inner);
-    let head = vec![
-        ("ok", Json::Bool(true)),
-        ("lease", Json::from(token)),
-        ("tab", Json::Int(tab)),
-    ];
-    let where_ = if access {
-        hosted(origin.as_deref())?
-    } else {
-        None
-    };
-    let mut reply = reply_with(head, seen);
-    crate::refusal::name_access_next(&mut reply); // #12639: never a bare `access: false`.
-    Ok((reply, Some(tab), where_))
 }
 
 /// A fresh code-session lease on `tab`, expiring [`TTL`] after `now`.
