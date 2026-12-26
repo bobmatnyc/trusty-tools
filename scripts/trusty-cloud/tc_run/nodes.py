@@ -149,6 +149,17 @@ def host_key_opts() -> list[str]:
             "-o", "KnownHostsCommand=none"]
 
 
+def check_evo_start(test_image: str | None) -> None:
+    """#14140: what `start --node evo` needs before anything starts, else `NodeError`: a test image (over plain ssh a
+    stop left the test running on the node), the pinned node host key, and `$TC_NODE_HOST`.
+    Test: `tests.test_evo_test_image.EvoTestImageTest`, `tests.test_live_fixes.HostKeyTests`.
+    """
+    if not (test_image or "").strip():
+        raise NodeError("--node evo needs --test-image, e.g. trusty-cloud-test:<short>; see README.md, 'Test image'")
+    host_key_opts()
+    node_host()
+
+
 def container_deadline_s(state: dict[str, Any]) -> int:
     """#14140: the container's own hard limit, in seconds from now: the run deadline, never later."""
     return remaining_s(state)

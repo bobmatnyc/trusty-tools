@@ -74,7 +74,7 @@ class EvoTestImageTest(unittest.TestCase):
                     code, out, err, seen = self.verb(self.start_argv("evo", *model, *image), lambda args: True)
                     self.assertEqual(seen, [], "no ssh, agent or other process was started")
                     self.assertEqual((code, out), (1, ""), err)
-                    self.assertRegex(err, r"^tc-run: --node evo needs --test-image")
+                    self.assertRegex(err, r"(?m)^tc-run: --node evo needs --test-image")
                     self.assertEqual(list(self.runs.glob("*")), [], "no run is left behind")
 
     def test_start_on_the_local_node_needs_no_test_image(self):
@@ -103,7 +103,7 @@ class EvoTestImageTest(unittest.TestCase):
                     code, out, err, seen = self.verb(["finalize", RUN_ID], lambda args: args[0] == "ssh")
                     self.assertEqual(seen, [], "no ssh was started")
                     self.assertEqual((code, out), (1, ""), err)
-                    self.assertRegex(err, r"^tc-run: .*--test-image")
+                    self.assertRegex(err, r"(?m)^tc-run: .*--test-image")
                     state = rd.load()
                     self.assertEqual((state["test_run"], state["finalized_at"], state.get("cleanup")),
                                      (None, None, None), "neither a test result nor a clean node is recorded")
