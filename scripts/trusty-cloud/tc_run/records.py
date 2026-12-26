@@ -13,6 +13,7 @@ Test: `tests.test_record_seal`, `tests.test_dead_agent`.
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import sys
 import time
@@ -157,6 +158,11 @@ def report(rd: RunDir, verb: str) -> int:
         if signer != "ended" and state.get("cleanup"):
             print("fully_decommissioned=no: the signer is not proven ended "
                   "(a spent budget signs nothing, but lives until its deadline)")
+    if signer == "ended" and saved and rd.metrics.exists() and not agent_lives(rd):
+        # #14193: a call that the stop cut is logged after the run's last write; now the signer's account is final.
+        new = metrics.build(state, rd.read_events(), ops.load_transcript(rd))["cost"]
+        if new != json.loads(rd.metrics.read_text()).get("cost"):
+            saved = _save(rd, state)
     if why and saved and not (rd.path / "metrics.json").exists() and agent_gone(rd, state):
         saved = _save(rd, state)                # the verb's own mark could not replace the figures
     return 0 if saved else 1

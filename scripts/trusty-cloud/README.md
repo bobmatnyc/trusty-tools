@@ -99,7 +99,7 @@ A run's records count as incomplete until the agent has proven them complete (#1
 event is on disk with no gap in `seq`, and each task's own end came. Otherwise it writes `incomplete` and `why`. When the
 agent ended without that save (a full disk, a kill), the next verb on the run, whichever it is, marks it incomplete
 (`tc_run/records.py`) and ends its tunnel; a running task becomes `failed`. Calls, latency, tokens and cost of an
-incomplete run are `unknown`. Every verb prints `records incomplete: <why>` on stderr for it. `status` prints
+incomplete run are `unknown`; only the cost total can still come from a signer that has ended. Every verb prints `records incomplete: <why>` on stderr for it. `status` prints
 `records=open|complete|incomplete: <why>`, or `unproven` for a run of an older tc-run. An incomplete run is no failure of
 the verb: exit 1 means that the verb failed or that the mark could not be saved. The agent is taken for dead only when its
 pid is gone or the lock it holds on the run directory is free, so a busy or hung agent is left alone.
@@ -241,8 +241,15 @@ answers on the network, so its output is only a candidate, written when its fing
 it unchanged. It is validated before every write (`tc_run.metrics.validate`).
 The node's `compute_usd` is `0.0` (an owned host). `pm_usd` and `coder_usd` come
 from the transcript's per-turn `cost_usd`, and are `"unknown"` when tcode
-does not price a turn. There is no signer log yet, so `cost_basis` is
-`price-table`.
+does not price a turn; `cost_basis` is then `price-table`.
+
+A run with a signer takes its cost from the signer's log instead (#14193, `tc_run/signer_cost.py`, `cost_basis: signer`).
+`model_usd` is the sum of the `cost_usd` of its `call` lines, to 6 decimals. It is `"unknown"` while a call can still be
+missing: while a task runs, and until each call that tcode reported has its line or the signer has stopped with no call in
+flight. `known_usd` holds the sum so far, without the calls booked at their worst case. The log names no role, so
+`pm_usd` and `coder_usd` come from matching each call's four token counts to tcode's `llm_responded` events; they are
+`"unknown"`, never 0, when a call cannot be matched. A call that a stop cut is logged after the run's last write, so the
+`status` that prints `signer=ended` writes the final total to `metrics.json`.
 
 `measurements.json` (its own `schema_version: 1`) holds what schema 1 has
 no field for: `upstream` (bedrock, fake, none), `cleanup` (result, by,
