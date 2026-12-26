@@ -187,8 +187,10 @@ const LAUNCHD_KEEP_ALIVE: trusty_common::launchd::KeepAlive =
 /// What: resolves the current executable and log dir and returns a
 /// `LaunchdConfig` that runs `trusty-console serve`, relaunched on a non-zero
 /// exit only ([`LAUNCHD_KEEP_ALIVE`]) with a 10-second restart throttle and a
-/// seeded daemon `PATH`.
-/// Test: side-effecting resolution; exercised transitively by every macOS
+/// seeded daemon `PATH`. #14449: [`LAUNCHD_LABEL`] also makes the rendered
+/// plist declare `ProcessType` `Interactive`
+/// (`trusty_common::launchd_labels::process_type_for_label`).
+/// Test: `launchd_plist_is_interactive_14449`; side-effecting resolution; exercised transitively by every macOS
 /// `service` subcommand.
 #[cfg(target_os = "macos")]
 fn launchd_config() -> Result<trusty_common::launchd::LaunchdConfig> {
@@ -435,6 +437,30 @@ mod tests {
         assert!(
             keep_alive.trim_start().starts_with("<dict>")
                 && keep_alive.contains("<key>SuccessfulExit</key>"),
+            "{xml}"
+        );
+    }
+
+    /// Why: #14449 — without `ProcessType` macOS throttles the disk reads of
+    /// the console and of each `ta` child it starts.
+    /// What: renders a plist with the agent's label and asserts `Interactive`.
+    /// Test: this is the test.
+    #[test]
+    fn launchd_plist_is_interactive_14449() {
+        let cfg = trusty_common::launchd::LaunchdConfig {
+            label: LAUNCHD_LABEL.to_string(),
+            exe_path: std::path::PathBuf::from("/usr/local/bin/trusty-console"),
+            args: serve_args(),
+            log_dir: std::path::PathBuf::from("/tmp/trusty-console-logs"),
+            keep_alive: LAUNCHD_KEEP_ALIVE,
+            throttle_interval: 10,
+            env_vars: Vec::new(),
+            fd_limit: None,
+            working_directory: None,
+        };
+        let xml = cfg.render_plist().expect("render");
+        assert!(
+            xml.contains("<key>ProcessType</key>\n  <string>Interactive</string>"),
             "{xml}"
         );
     }
