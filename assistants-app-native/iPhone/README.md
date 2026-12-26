@@ -15,7 +15,7 @@ Tap the message box to open a larger editor in the centre of the screen. Tap the
 
 Tap the microphone to dictate. While it starts you see “Starting microphone…”; speak when the microphone icon is filled and the border is green. The words appear in the message box after any typed text. You can pause as long as you like; tap the microphone again to finish. Nothing is sent until you tap Send; only the voice conversation sends by itself.
 
-Tap the waveform button to enable two-way voice while Trusty is open. Say “Hey Trusty” or tap the microphone to start a conversation. Replies appear in the transcript and play in Marin’s voice. Tap the stop square to interrupt playback. The pause control mutes listening, the active microphone returns to wake-word standby, and the waveform button turns voice conversation off. Hands-free mode uses on-device English speech recognition.
+Tap the waveform button to enable two-way voice while Trusty is open. Say “Hey Trusty” or tap the microphone to start a conversation. Replies appear in the transcript and play in Marin’s voice. Tap the stop square to interrupt playback. When you answer at the very moment a reply ends, or very quietly, the words wait in the message box with a note, because they could be the reply itself; tap Send. The pause control mutes listening, the active microphone returns to wake-word standby, and the waveform button turns voice conversation off. Hands-free mode uses on-device English speech recognition.
 
 ### Mac service
 

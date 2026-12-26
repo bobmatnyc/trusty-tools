@@ -12,6 +12,8 @@ final class PhoneVoice {
     private(set) var detectsVoice = false
     private(set) var level = 0.0
     private(set) var issue: String?
+    /// Why the last spoken words wait in the message box (#13447).
+    private(set) var note: String?
     private(set) var requesting = false
     private(set) var lastUtteranceEnd: ContinuousClock.Instant?
     /// #13703: live dictated words for the composer; empty outside dictation.
@@ -32,7 +34,9 @@ final class PhoneVoice {
     /// Makes each recognition request; tests note what is appended to it.
     @ObservationIgnored private let makeRequest: () -> SFSpeechAudioBufferRecognitionRequest
     @ObservationIgnored private var limitTask: Task<Void, Never>?
-    @ObservationIgnored private var echo: PhoneEcho?
+    /// When the last reply ended, until the first turn after it.
+    @ObservationIgnored private var replyEnded: ContinuousClock.Instant?
+    @ObservationIgnored private var firstText: ContinuousClock.Instant?
     @ObservationIgnored private var inputClosed = false
     @ObservationIgnored private var recognizer: SFSpeechRecognizer?
     @ObservationIgnored private var speechTask: SFSpeechRecognitionTask?
@@ -115,6 +119,9 @@ final class PhoneVoice {
         } else { start(.awake) }
     }
 
+    /// The user sends the box, so the note about it has done its work.
+    func clearNote() { note = nil }
+
     func standby() { start(.standby) }
 
     func toggleMute() {
@@ -150,6 +157,7 @@ final class PhoneVoice {
             stopRecognition()
             microphone.mute(true)
             input.monitor(true)
+            replyEnded = nil
             paused = false
             probing = false
         } else {
@@ -161,6 +169,7 @@ final class PhoneVoice {
 
     private func stopPlayback() {
         let shouldStop = playback
+        if shouldStop { replyEnded = .now } // Also for a start that follows at once.
         playback = false
         probing = false
         paused = false
@@ -170,14 +179,15 @@ final class PhoneVoice {
     }
 
     /// Listens again at the end of a reply. The microphone is open at once (#13447): it used to stay shut for
-    /// 320 ms, against the last sound of the reply in the room. `PhoneEcho` now takes those words out instead.
+    /// 320 ms, against the last sound of the reply in the room. Now a turn that may be that sound waits for a tap on Send
+    /// (`PhoneReplyEcho`).
     private func resumeAfterReply() {
         stopRecognition()
         input.monitor(false)
         guardTask?.cancel()
         guardTask = nil
         microphone.mute(false)
-        echo = PhoneEcho(reference: playbackText)
+        replyEnded = .now
         if !waiting { listen() }
     }
 
@@ -307,8 +317,6 @@ final class PhoneVoice {
             fail(problem)
             return
         }
-        let text = text.map { echo?.removed(from: $0, voiced: input.reading.voiced) ?? $0 }
-        if final { echo = nil }
         if let text, !text.isEmpty {
             if probing {
                 guard !PhoneVoiceTurn.matchesPlayback(text, reference: playbackText) else { return }
@@ -320,6 +328,7 @@ final class PhoneVoice {
                 guardTask = nil
                 onPlaybackStop?()
             }
+            if firstText == nil { firstText = .now }
             let old = turn.words
             // #14218: only a pause lets a result start again instead of replacing the text.
             let paused = heardAt.map { $0.duration(to: .now) >= PhoneVoiceTurn.pause } ?? false
@@ -333,7 +342,11 @@ final class PhoneVoice {
         }
         if final {
             turn.closeRequest() // #14218: a last result without text keeps the words before it.
-            if finishingAt != nil { finishTurn(); return }
+            if finishingAt != nil {
+                // The request ended by itself at the tap: a new one hears the last sound that is on its way.
+                if mode == .dictation, !inputClosed, microphone.isRunning { startRecognition() } else { finishTurn() }
+                return
+            }
             if probing { resumePlayback(); return }
             speechTask = nil
             startRecognition() // `input` kept what came since the request ended.
@@ -389,11 +402,20 @@ final class PhoneVoice {
         let words = turn.words
         lastUtteranceEnd = input.reading.voiced
         guard mode == .awake || mode == .standby else { stop(); return }
+        let reading = input.reading, session = AVAudioSession.sharedInstance()
+        let echo = PhoneReplyEcho.possible(ended: replyEnded, sounded: reading.sounded, loud: reading.loud, text: firstText,
+                                           latency: session.inputLatency + session.ioBufferDuration)
         stopRecognition()
-        if !words.isEmpty {
+        guard !words.isEmpty else { listen(); return }
+        replyEnded = nil
+        note = echo ? PhoneReplyEcho.note : nil
+        if echo {
+            onKeep?(words)
+            listen()
+        } else {
             waiting = true
             onUtterance?(words)
-        } else { listen() }
+        }
     }
 
     private func keepWords() {
@@ -452,7 +474,7 @@ final class PhoneVoice {
         preparedAt = nil
         finishingAt = nil
         inputClosed = false
-        echo = nil
+        firstText = nil
         listening = false
         level = 0
         detectsVoice = false
@@ -475,6 +497,7 @@ final class PhoneVoice {
         pollTask = nil
         stopPlayback()
         stopRecognition()
+        note = nil
         input.monitor(false)
         microphone.close(oldID)
         recognizer = nil

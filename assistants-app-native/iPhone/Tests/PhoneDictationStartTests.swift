@@ -111,15 +111,77 @@ import XCTest
         voice.stop()
     }
 
-    func testOnlyTheEndOfTheReplyInTheRoomIsTakenOut() {
-        let end = ContinuousClock.now
-        let inTail = end + .milliseconds(200), later = end + .milliseconds(900)
-        var echo = PhoneEcho(reference: "The table is booked for tomorrow.", ended: end)
-        XCTAssertEqual(echo.removed(from: "Tomorrow", voiced: inTail), "")
-        XCTAssertEqual(echo.removed(from: "tomorrow. call the garage", voiced: later), "call the garage")
-        var user = PhoneEcho(reference: "The table is booked for tomorrow.", ended: end)
-        XCTAssertEqual(user.removed(from: "tomorrow", voiced: later), "tomorrow", "the user says it")
-        XCTAssertEqual(user.removed(from: "yes", voiced: inTail), "yes", "not in the reply")
+    // MARK: The turn after a reply
+
+    /// One turn after a spoken reply. `sounds`: what the microphone hears, each after a wait in seconds.
+    /// The words come after the sound with the number `wordsAfter`. Returns what was sent, kept and noted.
+    private func turn(after reply: String, _ words: String, sounds: [(wait: Double, level: Float)],
+                      wordsAfter: Int) async throws -> (sent: [String], kept: [String], note: String?) {
+        let voice = makeVoice()
+        var sent: [String] = [], kept: [String] = []
+        voice.onUtterance = { sent.append($0) }
+        voice.onKeep = { kept.append($0) }
+        try await start(voice, dialogue: true)
+        voice.setPlayback(active: true, text: reply)
+        voice.setPlayback(active: false)
+        for (index, sound) in sounds.enumerated() {
+            if sound.wait > 0 { try await Task.sleep(for: .seconds(sound.wait)) }
+            microphone.hear(level: sound.level)
+            if index + 1 == wordsAfter { voice.simulateRecognition([words], mode: .awake) }
+        }
+        voice.simulateTurnEnd()
+        let result = (sent, kept, voice.note)
+        XCTAssertEqual(voice.listening, sent.isEmpty, "the conversation goes on")
+        voice.stop()
+        XCTAssertNil(voice.note)
+        return result
+    }
+
+    func testATurnThatMayBeTheReplyWaitsForSend() async throws {
+        let reply = "The table is booked for tomorrow."
+        let cases: [(String, String, String, [(wait: Double, level: Float)], Int)] = [
+            ("echo, then noise", reply, "tomorrow", [(0, 0.02), (0.6, 0.05)], 1),
+            ("half a word, then noise", reply, "row", [(0, 0.004), (0.6, 0.05)], 2),
+            ("words before anything loud", reply, "row", [(0.6, 0.004), (0.1, 0.05)], 1),
+            ("a soft real answer", reply, "the second one", [(0.6, 0.005)], 1),
+            ("a reply that ends in yes", "Shall I send it? Say yes.", "yes", [(0, 0.02), (0.6, 0.05)], 1),
+            ("a quick real answer", reply, "tell me more", [(0.1, 0.05)], 1)
+        ]
+        for (name, reply, words, sounds, after) in cases {
+            let result = try await turn(after: reply, words, sounds: sounds, wordsAfter: after)
+            XCTAssertEqual(result.sent, [], name)
+            XCTAssertEqual(result.kept, [words], name + ": every word is in the box")
+            XCTAssertEqual(result.note, PhoneReplyEcho.note, name)
+        }
+    }
+
+    func testANormalAnswerAfterOneSecondIsSent() async throws {
+        for words in ["yes", "tomorrow", "call the garage"] {
+            let result = try await turn(after: "Tomorrow? Say yes.", words, sounds: [(1, 0.05)], wordsAfter: 1)
+            XCTAssertEqual(result.sent, [words])
+            XCTAssertEqual(result.kept, [])
+            XCTAssertNil(result.note)
+        }
+    }
+
+    /// The kept "yes" stays in the box: the next turn sends its own words only.
+    func testAKeptYesIsNotSentWithTheNextTurn() async throws {
+        let voice = makeVoice()
+        var sent: [String] = [], kept: [String] = []
+        voice.onUtterance = { sent.append($0) }
+        voice.onKeep = { kept.append($0) }
+        try await start(voice, dialogue: true)
+        voice.setPlayback(active: true, text: "Say yes.")
+        voice.setPlayback(active: false)
+        microphone.hear(2)
+        voice.simulateRecognition(["yes"], mode: .awake)
+        voice.simulateTurnEnd()
+        microphone.hear(3)
+        voice.simulateRecognition(["what is next"], mode: .awake)
+        voice.simulateTurnEnd()
+        XCTAssertEqual(kept, ["yes"])
+        XCTAssertEqual(sent, ["what is next"])
+        voice.stop()
     }
 
     // MARK: The sign
@@ -228,6 +290,18 @@ import XCTest
         voice.stop()
     }
 
+    func testATapBetweenTwoRequestsKeepsTheLastSound() async throws {
+        let voice = makeVoice()
+        try await start(voice)
+        voice.finishDictation()
+        voice.simulateLastResult("call the")
+        microphone.hear(2)
+        XCTAssertEqual(voice.sign, .finishing)
+        XCTAssertEqual(requests.last?.heard, [2])
+        try await wait("closed") { self.requests.last?.ended == true }
+        voice.stop()
+    }
+
     func testSoundStillOnItsWayAtTheLastTapIsHeard() async throws {
         let voice = makeVoice()
         try await start(voice)
@@ -240,11 +314,13 @@ import XCTest
 }
 
 /// 0.1 s of sound with the value `number` / 100; zero is digital silence.
-private func sound(_ number: Int) -> AVAudioPCMBuffer {
+private func sound(_ number: Int) -> AVAudioPCMBuffer { sound(level: Float(number) / 100) }
+
+private func sound(level: Float) -> AVAudioPCMBuffer {
     let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
     let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1600)!
     buffer.frameLength = 1600
-    for index in 0..<1600 { buffer.floatChannelData![0][index] = Float(number) / 100 }
+    for index in 0..<1600 { buffer.floatChannelData![0][index] = level }
     return buffer
 }
 
@@ -268,6 +344,7 @@ private final class NotedRequest: SFSpeechAudioBufferRecognitionRequest {
     private var held: CheckedContinuation<Void, Never>?
 
     func hear(_ number: Int) { input?.receive(sound(number)) }
+    func hear(level: Float) { input?.receive(sound(level: level)) }
     func release() { held?.resume(); held = nil }
 
     func prepare() {}

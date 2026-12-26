@@ -142,9 +142,21 @@ struct PhoneHeard {
         return !paused || extends
     }
 
+    private static let numbers = Set("""
+        zero oh one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen \
+        seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million \
+        billion half quarter first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth \
+        thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth thirtieth
+        """.split(whereSeparator: \.isWhitespace).map(String.init))
+
+    /// True for a word that digits can replace; "a" only in "a hundred" and the like.
+    private static func isNumber(_ word: String, before next: String?) -> Bool {
+        numbers.contains(word) || (word == "a" && ["hundred", "thousand", "million", "billion"].contains(next))
+    }
+
     /// True when this text begins with all words of `old`. In an `old` of three words or more,
     /// one of them may have a new spelling, such as "to" and "two". After two equal words,
-    /// digits in place of a word also count, whatever follows them.
+    /// digits in place of a number word also count, whatever follows them.
     func extends(_ old: PhoneHeard) -> Bool {
         let before = old.words, after = words
         guard after.count >= before.count else { return false }
@@ -152,37 +164,29 @@ struct PhoneHeard {
         guard let index = before.indices.first(where: { before[$0] != after[$0] }) else { return true }
         let was = before[index], now = after[index]
         // Words such as "twenty" may turn into digits once more words follow.
-        if index >= 2, now.contains(where: \.isNumber), !was.contains(where: \.isNumber) { return true }
+        if index >= 2, now.contains(where: \.isNumber), Self.isNumber(was, before: before.dropFirst(index + 1).first) { return true }
         // `difference` counts the letters that must go or come.
         return changed.count == 1 && before.count >= 3
             && Double(Array(now).difference(from: Array(was)).count) <= 0.4 * Double(was.count + now.count)
     }
 }
 
-/// Why: #13447: the microphone opens as soon as a reply ends, and may still hear the end of it in the room.
-/// What: takes out words of the reply that were heard only in the first `tail` after it. Any voice after
-/// that is the user's, so the same words then count.
+/// Why: #13447: the microphone opens as soon as a reply ends and may still hear the end of it in the room.
+/// A turn made of that must never send itself: an echoed "yes" could approve a write.
+/// What: the turn after a reply may be an echo when it has sound from the reply's last moments, when it was
+/// never loud, or when words came before anything loud. No word is removed; the turn waits for a tap on Send.
 /// Test: `PhoneDictationStartTests`.
-struct PhoneEcho {
-    static let tail = Duration.milliseconds(320)
-    let reference: String
-    let ended: ContinuousClock.Instant
-    /// The echo as the recognizer wrote it.
-    private var heard: [String] = []
+enum PhoneReplyEcho {
+    static let tail = 0.32
+    static let note = "This may be the end of the spoken reply, so it was not sent. Check it, then tap Send."
 
-    init(reference: String, ended: ContinuousClock.Instant = .now) {
-        self.reference = reference
-        self.ended = ended
-    }
-
-    mutating func removed(from text: String, voiced: ContinuousClock.Instant?) -> String {
-        let words = text.split(whereSeparator: \.isWhitespace)
-        if voiced.map({ ended.duration(to: $0) <= Self.tail }) ?? true, PhoneVoiceTurn.matchesPlayback(text, reference: reference) {
-            heard = PhoneHeard(text: text).words
-            return ""
-        }
-        guard !heard.isEmpty, PhoneHeard(text: words.prefix(heard.count).joined(separator: " ")).words == heard else { return text }
-        return words.dropFirst(heard.count).joined(separator: " ")
+    /// `ended`: when the reply ended, nil when no reply came before this turn. `sounded` and `loud`: its first
+    /// faint and its first loud sound. `text`: its first words. `latency`: seconds from the air to the app.
+    static func possible(ended: ContinuousClock.Instant?, sounded: ContinuousClock.Instant?, loud: ContinuousClock.Instant?,
+                         text: ContinuousClock.Instant?, latency: Double = 0) -> Bool {
+        guard let ended else { return false }
+        guard let sounded, let loud else { return true }
+        return ended.duration(to: sounded) <= .seconds(tail + latency) || text.map { $0 < loud } == true
     }
 }
 

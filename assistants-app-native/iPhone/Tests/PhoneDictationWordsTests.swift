@@ -237,8 +237,7 @@ import XCTest
         for (old, new) in [("set a timer for twenty", "set a timer for 20 minutes"),
                            ("remind me at five", "remind me at 5 PM to call"),
                            ("meet at five thirty", "meet at 5:30 tomorrow"),
-                           // The price: a new phrase with the same two first words and then digits.
-                           ("call the bank", "call the 24 hour line")] {
+                           ("send it to a hundred", "send it to 100 people")] {
             XCTAssertEqual(shown(old, pause: 1, new), new)
             let voice = PhoneVoice()
             var sent: [String] = []
@@ -250,6 +249,14 @@ import XCTest
             voice.simulateLastResult(new)
             XCTAssertEqual(sent, [new], "conversation")
             voice.stop()
+        }
+    }
+
+    func testDigitsInPlaceOfAnotherWordAreNewWords() {
+        for (old, new) in [("Add a meeting", "Add a 3 pm call with Sam"), ("call the bank", "call the 24 hour line"),
+                           ("I need a cake", "I need 3 eggs")] {
+            XCTAssertEqual(shown(old, pause: 1, new), "\(old) \(new)")
+            XCTAssertEqual(shown(old, pause: 1, new, mode: .awake), "\(old) \(new)", "conversation")
         }
     }
 

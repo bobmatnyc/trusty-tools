@@ -202,7 +202,7 @@ struct PhoneChat: View {
             !store.busy.contains(key) && !importing.contains(key) && store.messages[key] != nil
         return VStack(alignment: .leading, spacing: 4) {
             if editorOpen { ComposerHeader(title: "Message \(thread.assistant)") { setEditor(false) }.padding(.leading, 8) }
-            if let issue = voice.issue {
+            if let issue = voice.issue ?? voice.note {
                 Text(issue).font(.caption).foregroundStyle(Foundry.secondary).accessibilityLabel(issue)
             }
             // #14218: also with text in the box, where the placeholder does not show.

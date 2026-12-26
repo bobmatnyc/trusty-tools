@@ -9,7 +9,13 @@ import Speech
 /// #14218: from the first buffer to `finish`, every buffer goes to a request: to the active one, or, while
 /// there is none, into `recent`, which the next request gets first.
 final class PhoneVoiceInput: @unchecked Sendable {
-    struct Reading { var level: Double = 0; var voiced: ContinuousClock.Instant? }
+    struct Reading {
+        var level: Double = 0
+        /// The last loud sound.
+        var voiced: ContinuousClock.Instant?
+        /// The start of the first faint and of the first loud sound since listening began.
+        var sounded: ContinuousClock.Instant?, loud: ContinuousClock.Instant?
+    }
     /// What has arrived since `open`. `signal` is sound that is not digital silence, as a Bluetooth input may send at first.
     enum Arrival { case nothing, silence, signal }
 
@@ -43,7 +49,12 @@ final class PhoneVoiceInput: @unchecked Sendable {
             entry.request?.append(buffer)
             let value = min(1, max(0, (20 * log10(max(0.00001, Double(rms))) + 58) / 42))
             entry.reading.level += (value - entry.reading.level) * (value > entry.reading.level ? 0.5 : 0.18)
-            if rms > 0.008 { entry.reading.voiced = .now }
+            let now = ContinuousClock.now, start = now - .seconds(Double(buffer.frameLength) / buffer.format.sampleRate)
+            if rms > 0.003, entry.reading.sounded == nil { entry.reading.sounded = start }
+            if rms > 0.008 {
+                if entry.reading.loud == nil { entry.reading.loud = start }
+                entry.reading.voiced = now
+            }
         }
     }
 
