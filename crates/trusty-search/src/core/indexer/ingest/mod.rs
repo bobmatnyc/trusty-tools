@@ -607,7 +607,7 @@ impl CodeIndexer {
         // is committed as completely as the cap allows, and the error says it
         // was not the write the caller asked for.
         if dropped_by_cap > 0 {
-            anyhow::bail!(
+            let refusal = format!(
                 "index '{}' is at its chunk cap ({}): {} of '{file_path}'s chunks were \
                  dropped, so the file is NOT fully indexed. Raise TRUSTY_MAX_CHUNKS and \
                  restart the daemon, or split this root across indexes, then re-send the \
@@ -616,6 +616,7 @@ impl CodeIndexer {
                 self.chunk_cap(), // #6369: report the cap this index enforced
                 dropped_by_cap
             );
+            return Err(outcome::ChunkCapRefusal(refusal).into());
         }
         // #10738: the hash of the bytes these chunks came from, for every writer.
         if matches!(outcome, IndexFileOutcome::Indexed { chunks } if chunks > 0) {

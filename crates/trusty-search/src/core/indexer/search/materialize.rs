@@ -49,8 +49,9 @@ impl CodeIndexer {
     /// sat deeper in `all`. The `exclude_archived` filter runs here for the
     /// same reason.
     /// What: walks `all` in rank order, fetching rows one deficit-sized batch
-    /// at a time, until `top_k` slots are used. An emitted chunk or an id with
-    /// no row (counted in `unresolved_corpus`) uses a slot. A row whose
+    /// at a time, until `top_k` slots are used. Only an emitted chunk uses one. An
+    /// id with no row is counted in `unresolved_corpus` and skipped: the graph
+    /// names a saved file's old ids until its next rebuild (#5264). A row whose
     /// resolved file `filters.file_mode` rejects is skipped, counted in
     /// `mode_filtered`, and frees its slot; it is never returned, because the
     /// mode names the file types the caller asked for. With
@@ -74,7 +75,8 @@ impl CodeIndexer {
     /// `bugdebt_query_backfills_code_past_doc_files_filling_top_k`,
     /// `doc_file_only_matches_return_an_empty_page_with_every_row_counted`,
     /// `exclude_archived_backfills_code_past_archived_chunks_filling_top_k`,
-    /// `archived_only_matches_return_an_empty_page_with_every_row_counted`;
+    /// `archived_only_matches_return_an_empty_page_with_every_row_counted`,
+    /// `a_dead_graph_id_does_not_take_the_place_of_a_live_result`;
     /// `search_handler_meta_reports_rows_dropped_when_the_corpus_has_no_matching_row`
     /// in `service::server::tests_search` pins the unresolved count.
     // #9404: the page filters are the eighth argument; #10498 adds `bm25_raw`.
@@ -114,14 +116,14 @@ impl CodeIndexer {
             for (id, score) in batch {
                 let Some(raw) = chunks.get(&id) else {
                     // The id ranked into the top-k but the corpus held no row
-                    // for it — the chunk was removed while the query ran. Since
+                    // for it — the chunk was removed while the query ran, or
+                    // the graph still names an id a save replaced. Since
                     // #5917 a FAILED durable read no longer reaches here: it
                     // errors one frame up instead of falling back to an
                     // in-memory map that is empty after idle eviction, which
                     // used to land every id in this arm and answer with an
                     // empty result set.
                     dropped.unresolved_corpus += 1;
-                    slots_used += 1;
                     tracing::debug!(
                         index_id = %self.index_id,
                         chunk_id = %id,
@@ -210,8 +212,8 @@ impl CodeIndexer {
                 returned = out.len(),
                 "search: dropped {unresolved} of {} ranked result(s) — the corpus \
                  returned no row for them, so they were removed while the query \
-                 ran. It is never normal (a failed read errors instead since \
-                 #5917).",
+                 ran, or the symbol graph has not followed a save yet (a failed \
+                 read errors instead since #5917).",
                 unresolved + out.len(),
             );
         }

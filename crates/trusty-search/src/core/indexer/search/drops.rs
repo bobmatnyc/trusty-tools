@@ -41,8 +41,8 @@ const SETTLE_REPEATS: usize = 3;
 #[non_exhaustive]
 pub struct SearchDrops {
     /// Fused ids with no row in the corpus, dropped at materialisation.
-    /// Non-zero means the durable read failed or the chunk was removed while
-    /// the query ran — never a normal outcome of a healthy index.
+    /// Non-zero means the chunk was removed while the query ran, or the symbol
+    /// graph has not followed a save yet (#5264).
     pub unresolved_corpus: usize,
     /// Chunks deleted because their file type is outside the requested
     /// [`crate::core::indexer::SearchMode`].

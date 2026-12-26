@@ -9,5 +9,10 @@ Fixed
   the file missing until the retry (Refs #5264).
 - A save seen by the watcher no longer removes the file's entries before the
   new ones are embedded, so a search finds the old ones until then, and a failed
-  embedding keeps them. The symbol graph follows a save 2 to 3 seconds after
-  the last write, or within about 60 seconds while writes go on (Refs #5264).
+  embedding keeps them. A save that could not be written to the index is retried
+  by a rescan, except when the chunk cap refused it. A file that can never be
+  embedded is retried without end, at most every 5 minutes, and each retry walks
+  the whole tree. An entry that the symbol graph still names but a save has
+  replaced no longer takes the place of a search result. The symbol graph
+  follows a save 2 to 3 seconds after the last write, or within about 60 seconds
+  while writes go on (Refs #5264).

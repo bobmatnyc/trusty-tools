@@ -513,11 +513,13 @@ pub async fn handle_modified(
 /// chunks are replaced.
 /// What: the pre-#7434 body keyed by `watched.corpus_path(path)`; for the
 /// primary root that is byte-identical to `watcher_relative_path`. #13137:
-/// returns the typed read failure when the file could not be read, so the
-/// caller settles it with `index_admission::settle_read_failure` (a
-/// transient one is deferred to a rescan); `None` otherwise.
+/// returns the typed failure when the file could not be read, so the caller
+/// settles it with `index_admission::settle_read_failure` (a transient one is
+/// deferred to a rescan). #5264: a write that failed is transient too, unless
+/// the chunk cap refused it; `None` otherwise.
 /// Test: `modified_file_under_additional_root_updates_its_root_relative_chunks`,
-/// `edit_whose_read_times_out_is_deferred_to_rescan_not_dropped`.
+/// `edit_whose_read_times_out_is_deferred_to_rescan_not_dropped`,
+/// `a_watcher_save_whose_embedding_fails_arms_a_rescan`.
 #[doc(hidden)]
 pub async fn handle_modified_in_root(
     path: &Path,
@@ -675,7 +677,9 @@ pub async fn handle_modified_in_root(
                 .record(std::path::PathBuf::from(&path_str), landed)
                 .await;
         }
-        return None;
+        // #5264: without a retry the old rows answer until the next save.
+        return (!err.is::<crate::core::indexer::ChunkCapRefusal>())
+            .then(|| crate::core::extract::ReadFailure::Transient(format!("{err:#}")));
     }
     drop(idx);
 
