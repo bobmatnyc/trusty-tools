@@ -24,6 +24,8 @@ mod schema;
 mod snapshot;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_lane;
 
 pub use filter::WordFilter;
 pub use lane::{LaneState, LaneStatus, LexicalLane};

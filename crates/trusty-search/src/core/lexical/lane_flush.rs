@@ -6,7 +6,7 @@
 //! at [`FLUSH_CHUNKS`] changes, [`FLUSH_AGE`] after the oldest, or on request.
 //! At most [`DISK_WRITERS`] flushes run in the daemon. A failed flush keeps
 //! the changes searchable, is shown in status and is tried again.
-//! Test: `core::lexical::tests`.
+//! Test: `core::lexical::tests_lane`.
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex, PoisonError, TryLockError, Weak};
