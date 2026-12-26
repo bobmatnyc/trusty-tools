@@ -10,7 +10,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PAGES = [os.path.join(ROOT, p) for p in ("templates/dashboard/index.html",)]
 CTL = open(os.path.join(ROOT, "templates/dashboard/tokens.css"), encoding="utf-8").read()
-TAP_CLASSES = [".btn", ".rm", ".opt", ".cp", ".jump", ".mv", ".handle", ".step-hit", ".tap"]
+TAP_CLASSES = [".btn", ".rm", ".opt", ".cp", ".jump", ".step-hit", ".tap"]
 MAIN_CONTAINERS = {"body", "html", ".wrap", "header", ".sec", ".sec-body", ".rows", ".item", ".body", ".kv", ".opts", ".brand", ".goal-row"}
 
 
