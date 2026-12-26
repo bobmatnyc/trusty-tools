@@ -80,7 +80,7 @@ fn quoted(text: &str) -> String {
     for c in text.chars() {
         match c {
             '"' | '\\' => out.extend(['\\', c]),
-            c if is_hidden(c) => out.push_str(&format!("\\U{:08X}", u32::from(c))),
+            c if is_hidden(c) => out.push_str(&format!("\\U{:08x}", u32::from(c))),
             c => out.push(c),
         }
     }
@@ -308,7 +308,7 @@ mod tests {
         odd.changes[0].path = "a\u{ad}\n\\\"\u{e0041}é".into();
         let shown = odd.text();
         assert!(
-            shown.contains(r#"path = "a\U000000AD\U0000000A\\\"\U000E0041é""#),
+            shown.contains(r#"path = "a\U000000ad\U0000000a\\\"\U000e0041é""#),
             "{shown}"
         );
         assert_eq!(Approval::parse(shown.as_bytes()).expect("parses"), odd);
