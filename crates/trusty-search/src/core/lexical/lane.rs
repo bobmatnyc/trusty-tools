@@ -86,6 +86,15 @@ pub(super) struct Inner {
     retry_at: Option<Instant>,
 }
 
+/// Chunks whose newest text redb refused, so the index may hold older words.
+#[derive(Default)]
+struct Unsaved {
+    now: BTreeSet<String>,
+    /// Marked before the running forced reindex, which writes every chunk that
+    /// still exists: over when it finishes.
+    before: BTreeSet<String>,
+}
+
 /// One index's word index and its life cycle.
 pub struct LexicalLane {
     pub(super) index_id: String,
@@ -94,12 +103,11 @@ pub struct LexicalLane {
     /// The open index; written only while `inner` is held.
     pub(super) engine: RwLock<Option<Arc<TantivyIndex>>>,
     pub(super) state: watch::Sender<LaneState>,
-    /// Held by whoever writes files: a flush, an open or a rebuild.
-    /// One lock per directory in this process, whichever lane uses it.
+    /// Held by whoever writes files: a flush, an open or a rebuild. There is
+    /// one lock per directory in this process, whichever lane uses it.
     pub(super) dir_lock: Arc<Mutex<()>>,
     pub(super) flush_now: AtomicBool,
-    /// Chunks whose newest text redb refused, so the index has older words.
-    unsaved: Mutex<BTreeSet<String>>,
+    unsaved: Mutex<Unsaved>,
     /// Held while a worker of this lane has the corpus store open.
     pub(super) reading: Mutex<()>,
     #[cfg(test)]
@@ -213,6 +221,10 @@ impl LexicalLane {
             }
             if now.stamp.is_first() && now.rows == 0 {
                 engine.follow(now.stamp, false);
+                let mut unsaved = self.unsaved();
+                let marked = std::mem::take(&mut unsaved.now);
+                unsaved.before.extend(marked);
+                drop(unsaved);
                 self.start_flusher(inner);
                 return;
             }
@@ -223,6 +235,10 @@ impl LexicalLane {
     /// Stop what runs, then open the files again, or rebuild when `rebuild`.
     pub(super) fn reopen(self: &Arc<Self>, inner: &mut Inner, rebuild: bool) {
         self.close(inner);
+        // #14194: never beside another lane that has the directory now.
+        if !super::owner::claim(self, false) {
+            return;
+        }
         self.state.send_replace(LaneState::Opening);
         self.spawn(inner, "lexical-open", move |lane, epoch| {
             lane.open_or_rebuild(epoch, rebuild)
@@ -286,8 +302,7 @@ impl LexicalLane {
         let waiting = inner.retry_at.is_some_and(|t| Instant::now() < t);
         let state = *self.state.borrow();
         let idle = matches!(state, LaneState::Closed | LaneState::Failed);
-        let wanted = idle && !waiting && inner.corpus.strong_count() > 0;
-        if wanted && super::owner::claim(self, false) {
+        if idle && !waiting && inner.corpus.strong_count() > 0 {
             self.reopen(inner, false);
         }
     }
@@ -491,21 +506,33 @@ impl LexicalLane {
 
     /// redb refused the newest text of `ids`; answers may hold older words.
     pub(crate) fn mark_unsaved<'i>(&self, ids: impl Iterator<Item = &'i str>) {
-        let mut unsaved = self.unsaved.lock().unwrap_or_else(PoisonError::into_inner);
-        unsaved.extend(ids.map(str::to_string));
+        self.unsaved().now.extend(ids.map(str::to_string));
+    }
+
+    fn unsaved(&self) -> MutexGuard<'_, Unsaved> {
+        self.unsaved.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A forced reindex finished: what was refused before it no longer counts.
+    pub(super) fn reindexed(&self) {
+        self.unsaved().before.clear();
     }
 
     /// redb holds the newest text of `ids`, or they are deleted.
     pub(crate) fn saved<'i>(&self, ids: impl Iterator<Item = &'i str>) {
-        let mut unsaved = self.unsaved.lock().unwrap_or_else(PoisonError::into_inner);
-        if !unsaved.is_empty() {
-            ids.for_each(|id| drop(unsaved.remove(id)));
+        let mut unsaved = self.unsaved();
+        if unsaved.now.is_empty() && unsaved.before.is_empty() {
+            return;
+        }
+        for id in ids {
+            unsaved.now.remove(id);
+            unsaved.before.remove(id);
         }
     }
 
-    fn may_be_stale(&self) -> bool {
-        let unsaved = self.unsaved.lock().unwrap_or_else(PoisonError::into_inner);
-        !unsaved.is_empty()
+    pub(super) fn may_be_stale(&self) -> bool {
+        let unsaved = self.unsaved();
+        !unsaved.now.is_empty() || !unsaved.before.is_empty()
     }
 
     /// Wait until no thread of a discarded lane writes files any more.

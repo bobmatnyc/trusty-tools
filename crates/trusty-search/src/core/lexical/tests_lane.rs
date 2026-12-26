@@ -358,8 +358,11 @@ fn a_forced_reindex_drops_the_old_chunks_at_the_end() {
     let (corpus, lane) = home.start();
     let staged_path = home.dir.path().join("index.redb.tmp");
     let staged = Arc::new(CorpusStore::open_fresh(&staged_path).unwrap());
+    // A chunk redb once refused and that no file has any more.
+    lane.mark_unsaved(["gone.rs:1:2"].into_iter());
     lane.attach(&staged);
     staged.upsert_chunks(&[chunk(IDS[0], "edited")]).unwrap();
+    assert!(lane.may_be_stale(), "the old words still answer");
     staged
         .upsert_chunks(&[chunk("new.rs:1:2", "alpha")])
         .unwrap();
@@ -369,6 +372,7 @@ fn a_forced_reindex_drops_the_old_chunks_at_the_end() {
     lane.attach(&staged);
     wait_until("the reindex is finished", || engine.complete());
     check(&staged, &lane, "finished");
+    assert!(!lane.may_be_stale(), "the reindex wrote every chunk");
     assert_eq!(rebuilt(&lane).as_deref(), Some("no index files"));
     drop(corpus);
 }

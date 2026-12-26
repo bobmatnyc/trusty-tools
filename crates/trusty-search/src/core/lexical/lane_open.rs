@@ -232,6 +232,7 @@ impl LexicalLane {
                 return Ok(());
             }
             engine.save(extra, now.stamp)?;
+            self.reindexed();
             engine.follow(now.stamp, true);
             self.start_flusher(&mut inner);
             Ok(())
