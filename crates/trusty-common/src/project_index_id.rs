@@ -65,7 +65,6 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 use crate::repo_identity::RepoIdentity;
@@ -392,7 +391,7 @@ fn resolve_operator_identity_with(
     git_bin: &OsStr,
     timeout: Duration,
 ) -> Option<String> {
-    let mut cmd = Command::new(git_bin);
+    let mut cmd = crate::git::command_with(git_bin);
     cmd.arg("-C")
         .arg(root)
         .args(["config", "--get", "user.email"]);

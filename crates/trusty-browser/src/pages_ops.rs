@@ -85,6 +85,10 @@ const KEEP_LEASE: &[&str] = &[
     "LinkInRange",
     "EmbeddedContent",
     "TextDamaged",
+    // #12440: a hidden tab's read that forced no frame changed nothing.
+    crate::pages_frames::NOT_PAINTED,
+    // #14340: a refused value changed nothing.
+    "InvalidValue",
 ];
 
 pub(crate) fn hosted(origin: Option<&str>) -> Result<Option<String>, Stop> {
@@ -331,6 +335,7 @@ pub async fn run(
             "page_scroll" => pages::SCROLLED,
             "page_select" => pages::SELECTED,
             "page_drag" => pages::DRAGGED,
+            "page_type" if raw.get("value").is_some() => pages::TYPED, // #14340
             _ if cut => pages::CUT,
             _ => pages::DONE,
         };
@@ -393,8 +398,8 @@ async fn query(
     } else {
         pages::FOUND
     };
-    // #12440: a read of a hidden tab may say why it forced no frame first.
-    let (raw, unpainted) = crate::pages_frames::unpainted(&raw, op == "page_read")?;
+    // #12440: an older extension's read of a hidden tab that forced no frame is refused, never answered ok.
+    let raw = crate::pages_frames::painted(&raw, op == "page_read")?;
     // #11301: the optional `frames` and `denied_frames` of a cross-origin child-frame read.
     let result = crate::pages_frames::framed(&raw, shape)?;
     let document = opt_str(result.get("document"));
@@ -408,9 +413,6 @@ async fn query(
     });
     let mut reply = reply_with(ok_tab(claim.tab), result);
     reply.insert("document_changed", Json::Bool(changed));
-    if let Some(note) = unpainted {
-        reply.insert("unpainted", note);
-    }
     Ok((reply, Some(claim.tab), hosted(origin.as_deref())?))
 }
 

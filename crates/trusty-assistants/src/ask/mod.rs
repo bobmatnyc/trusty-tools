@@ -100,6 +100,8 @@ pub mod bound_account;
 pub mod calendar;
 // #12831: a cited file that does not exist is not presented as a source.
 pub mod cited_sources;
+// #12800: the turn of a routine check; no tool, no engine read.
+mod check_turn;
 mod code_command;
 pub mod config;
 pub mod conflicts;
@@ -815,8 +817,14 @@ impl AskEngine {
             .await;
         }
         // #12832: a question naming a document title gets the engine's search.
-        let titled =
-            writing::read_titled(question, &self.home, &registry, &mut transcript, bound).await;
+        // #14319: a tie ends the ask with a question, if `reader` can answer it.
+        let (home, reader) = (&self.home, self.reader());
+        let read = writing::read_titled(question, home, &registry, &mut transcript, bound, reader);
+        let titled = match read.await {
+            writing::TitleRead::Tied(which) => return Ok((which, live_state::Turn::default())),
+            writing::TitleRead::Searched(title) => Some(title),
+            writing::TitleRead::None => None,
+        };
         // #12841: a request built on a named document searches the OKG first.
         let lookup = source_lookup::read(
             question,

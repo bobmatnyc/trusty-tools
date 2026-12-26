@@ -254,6 +254,8 @@ pub(crate) mod prompt_feedback_hook;
 pub(crate) mod program_word;
 
 pub(crate) mod pm_guard;
+// #14108: the rules that bind every caller, run once per reading of a command.
+pub(crate) mod pm_guard_absolute;
 // #8939: the Architect's `tm env set|keys` exemption from the #7266 rule.
 pub(crate) mod pm_guard_architect_envfile;
 pub(crate) mod pm_guard_architect_reason;
@@ -400,6 +402,8 @@ pub(crate) mod savings_record;
 // #5007: `tm repair session-store` — back up and truncate a corrupt
 // `sessions.json` so a wedged store no longer needs a human editing JSON.
 pub(crate) mod repair_session_store;
+// #13833: `tm __run-finished`, typed after `tcode` in a managed pane.
+pub(crate) mod run_finished;
 pub(crate) mod run_target;
 // #7521: `tm secrets` — a client of the trusty-secrets on-demand socket.
 pub(crate) mod secrets;
@@ -450,6 +454,7 @@ pub(crate) mod prompt_capture_hook;
 pub(crate) mod pm_guard_min;
 // #8025: `tm status`'s daemon line, derived from the SAME `/health` probe
 // `tm doctor` uses — see its module doc for why the two disagreed.
+pub(crate) mod start_notice;
 pub(crate) mod status_daemon;
 pub(crate) mod statusline;
 pub(crate) mod supervisor;

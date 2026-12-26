@@ -25,6 +25,7 @@ use crate::ask::okg_index::seam::{self, Backend};
 use crate::ask::okg_index::{NOT_SEARCHED, OkgIndex, TOP_K};
 use crate::ask::okg_search::{OKG_SEARCH_TOOL_NAME, OkgSearchTool};
 use crate::ask::read_saved::{READ_SAVED_MARKDOWN_TOOL_NAME, ReadSavedMarkdownTool};
+use crate::ask::turn_scope::Reader;
 use crate::ask::writing::{self, NOT_SEARCHED_NOTE};
 use crate::assistants::{AssistantHome, AssistantInstanceId};
 use crate::attachments::AttachmentStore;
@@ -95,14 +96,23 @@ async fn before_model(home: &AssistantHome, question: &str) -> (Option<String>, 
     let okg = home.okg_dir();
     seam::reset(&okg);
     let mut transcript = Transcript::default();
-    let titled = writing::read_titled(
+    let read = writing::read_titled(
         question,
         home,
         &registry(home),
         &mut transcript,
         Duration::from_secs(5),
+        Reader {
+            can_answer: true,
+            owner: true,
+        },
     )
     .await;
+    let titled = match read {
+        writing::TitleRead::Searched(title) => Some(title),
+        writing::TitleRead::None => None,
+        writing::TitleRead::Tied(which) => panic!("a tie: {which}"),
+    };
     (titled, seam::counts(&okg))
 }
 
@@ -115,7 +125,7 @@ async fn after_model(
 ) -> (String, seam::Counts) {
     let okg = home.okg_dir();
     seam::reset(&okg);
-    let out = writing::settle(answer, question, calls, home).await;
+    let out = writing::settle(answer, question, calls, home, true).await;
     (out, seam::counts(&okg))
 }
 
@@ -392,6 +402,33 @@ async fn an_answer_from_a_saved_file_read_this_turn_is_kept() {
         let (out, _) = after_model(&home, question, reply, std::slice::from_ref(&read)).await;
         assert_eq!(out, reply, "{question}");
     }
+}
+
+/// #14319: the words after a `by title:` title can be read as part of it; an
+/// answer from the saved file the title alone names is kept all the same.
+#[tokio::test]
+async fn a_saved_file_read_for_a_cut_title_keeps_the_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = home_with_saved_files(&tmp);
+    let read = saved_read(&home, json!({ "name": "dusk-orchard.md" })).await;
+    assert!(read.ok, "{}", read.text);
+    let reply = "It says that the lamp is lit.";
+    let question = "Open my draft by title: Orchard. Thanks";
+    let (out, _) = after_model(&home, question, reply, std::slice::from_ref(&read)).await;
+    assert_eq!(out, reply);
+}
+
+/// #14319: the same with the words in quotes.
+#[tokio::test]
+async fn a_saved_file_read_for_a_quoted_cut_title_keeps_the_answer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = home_with_saved_files(&tmp);
+    let read = saved_read(&home, json!({ "name": "dusk-orchard.md" })).await;
+    assert!(read.ok, "{}", read.text);
+    let reply = "It says that the lamp is lit.";
+    let question = "Open my draft by title: \"Orchard. Thanks\"";
+    let (out, _) = after_model(&home, question, reply, std::slice::from_ref(&read)).await;
+    assert_eq!(out, reply);
 }
 
 /// #13415: with no read of the asked file this turn, the not-found reply

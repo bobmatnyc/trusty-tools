@@ -147,7 +147,11 @@ pub(crate) fn record_to_summary(r: &SessionRecord) -> SessionSummary {
         deleted: false,
         // #6568: read straight off the record's `stop_cause`, so every listing
         // surface says the same thing about a parked session.
-        auto_resume_parked: r.auto_resume_park_reason().map(str::to_string),
+        // #13833: nor does a run that ended in error read as a clean stop.
+        auto_resume_parked: r
+            .auto_resume_park_reason()
+            .or_else(|| r.ended_in_error_reason())
+            .map(str::to_string),
         kind: r.kind,                                                  // #8942
         parent_session_id: r.parent_session_id.map(|p| p.to_string()), // #10476
     }

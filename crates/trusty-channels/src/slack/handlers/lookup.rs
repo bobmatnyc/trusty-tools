@@ -46,7 +46,7 @@ const MISSING_SCOPE: &str = "missing_scope";
 /// answers `missing_scope`, repeats the request once with
 /// [`PUBLIC_LIST_CHANNEL_TYPES`]. A caller's `types` is forwarded unchanged
 /// and its errors reach the caller as is. Returns
-/// `{count, channels:[{id, name, is_private}], types, next_cursor}` with
+/// `{count, channels:[{id, name, is_private, is_member}], types, next_cursor}` with
 /// escaped names; `types` is the set actually listed, which the caller sends
 /// back with `cursor` to continue the same listing. `next_cursor` is `null`
 /// on the last page.

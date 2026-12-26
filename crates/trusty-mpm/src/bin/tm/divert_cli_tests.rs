@@ -185,6 +185,40 @@ fn cli_parses_savings_record_read_and_build() {
     assert!(help.contains("unique across sessions"), "{help}");
 }
 
+/// #13629: the read price is optional, its label needs it, and help names the
+/// default.
+#[test]
+fn cli_savings_record_read_price_is_optional() {
+    let parse = |extra: &[&str]| {
+        let mut argv = vec!["trusty-mpm", "savings", "record", "read"];
+        argv.extend(["--session-id", "s1", "--read-id", "r1"]);
+        argv.extend(["--doc-version", "sha256-a", "--form", "summary"]);
+        argv.extend(["--full-tokens", "1000", "--returned-tokens", "200"]);
+        argv.extend(extra);
+        Cli::try_parse_from(argv)
+    };
+    let cli = parse(&[]).expect("a read without a price parses");
+    assert!(matches!(
+        cli.command,
+        Some(Command::Savings {
+            action: crate::cli::SavingsAction::Record {
+                kind: crate::cli::SavingsRecordKind::Read {
+                    input_per_million: None,
+                    ..
+                }
+            }
+        })
+    ));
+    let err = parse(&["--model-source", "statusline"])
+        .expect_err("a label without the price it labels is refused");
+    assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+    assert!(err.to_string().contains("--input-per-million"), "{err}");
+    parse(&["--model-source", "x", "--input-per-million", "3"]).expect("both parse");
+    let help = parse(&["--help"]).expect_err("help exits").to_string();
+    let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(help.contains("no known price"), "{help}");
+}
+
 /// #12897: `tm turns` parses its three flags and defaults.
 #[test]
 fn cli_parses_turns() {

@@ -566,6 +566,8 @@ pub(super) fn origin_name(origin: Option<AskOrigin>) -> &'static str {
         Some(AskOrigin::ChatOwner) => "chat_owner",
         // #12797: the plan runner's finished-handoff turn.
         Some(AskOrigin::HandoffFinished) => "handoff_finished",
+        // #12800: a routine check.
+        Some(AskOrigin::Check) => "check",
         Some(AskOrigin::Unknown) => "unknown",
     }
 }

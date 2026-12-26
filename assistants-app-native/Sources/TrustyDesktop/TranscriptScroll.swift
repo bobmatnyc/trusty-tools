@@ -18,6 +18,13 @@ struct TranscriptLayout: Equatable {
     }
 
     var atBottom: Bool { top + height <= viewport + 4 }
+
+    func resized(from old: Self) -> Bool { height != old.height || viewport != old.viewport }
+
+    /// A move toward older rows while nothing changed its size: a scroll, by whatever means. A taller reply moves its
+    /// bottom instead, and a keyboard changes the viewport.
+    /// Test: `TranscriptScrollTests.testOnlyAMoveUpWithoutAResizeIsAScrollBack`.
+    func scrolledBack(from old: Self) -> Bool { top > old.top + 0.25 && !resized(from: old) }
 }
 
 private struct TranscriptTicks: View {
@@ -54,11 +61,10 @@ struct TranscriptFollow {
         guard layout.viewport > 0, layout.height > 0 else { return false }
         defer { previous = layout }
         guard let previous else { return following && !layout.atBottom }
-        let resized = previous.height != layout.height || previous.viewport != layout.viewport
-        // A taller reply moves its bottom, but scrolling toward older rows moves its top down.
+        let resized = layout.resized(from: previous)
         if layout.atBottom {
             following = true
-        } else if layout.top > previous.top + 0.25 && !resized {
+        } else if layout.scrolledBack(from: previous) {
             following = false
         }
         return resized && following && !layout.atBottom
@@ -133,8 +139,10 @@ struct TranscriptScroll<Content: View>: View {
 }
 
 #if os(iOS)
-/// Only a user scroll can pause following. Keyboard and reply layout changes
+/// Only a scroll can pause following. Keyboard and reply layout changes
 /// also move the viewport, but should keep the latest message in view.
+/// #14212: a scroll without a finger (a tap on the status bar, VoiceOver, a keyboard) has no user phase; while it left
+/// following on, the next change of size, as behind the settings, threw the reader back to the end.
 struct PhoneTranscriptScroll<Content: View>: View {
     let composerActivity: Int
     @ViewBuilder let content: () -> Content
@@ -163,9 +171,9 @@ struct PhoneTranscriptScroll<Content: View>: View {
             atBottom = new.atBottom
             if new.atBottom {
                 following = true
-            } else if userScrolling {
+            } else if userScrolling || new.scrolledBack(from: old) {
                 following = false
-            } else if following && (old.height != new.height || old.viewport != new.viewport) {
+            } else if following && new.resized(from: old) {
                 position.scrollTo(edge: .bottom)
             }
         }
