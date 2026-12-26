@@ -61,14 +61,31 @@ impl WordEngine {
     }
 }
 
-/// The engine [`WORD_ENGINE_ENV`] names; an unknown value is logged and means
-/// `memory`, so a typing error never leaves an index without word search.
-pub fn word_engine() -> WordEngine {
-    match std::env::var(WORD_ENGINE_ENV) {
-        Ok(v) if !v.trim().is_empty() => WordEngine::parse(&v).unwrap_or_else(|| {
-            tracing::warn!("{WORD_ENGINE_ENV}={v:?} is not `memory` or `tantivy`; using memory");
-            WordEngine::Memory
+/// The engine `value` names; unset or blank means `memory`.
+fn engine_named(value: Option<&str>) -> Result<WordEngine, String> {
+    match value.map(str::trim).filter(|v| !v.is_empty()) {
+        None => Ok(WordEngine::Memory),
+        Some(v) => WordEngine::parse(v).ok_or_else(|| {
+            format!("{WORD_ENGINE_ENV}={v:?} is not a word engine; use `memory` or `tantivy`")
         }),
-        _ => WordEngine::Memory,
     }
+}
+
+/// The engine [`WORD_ENGINE_ENV`] asks for, or why it cannot be read. The
+/// daemon calls this at start and refuses to run on an error.
+pub fn configured_word_engine() -> Result<WordEngine, String> {
+    match std::env::var(WORD_ENGINE_ENV) {
+        Ok(v) => engine_named(Some(&v)),
+        Err(std::env::VarError::NotPresent) => engine_named(None),
+        Err(e) => Err(format!("{WORD_ENGINE_ENV}: {e}")),
+    }
+}
+
+/// [`configured_word_engine`] for a process that is past its start check: an
+/// unknown value is logged and means `memory`.
+pub fn word_engine() -> WordEngine {
+    configured_word_engine().unwrap_or_else(|e| {
+        tracing::warn!("{e}; using memory");
+        WordEngine::Memory
+    })
 }

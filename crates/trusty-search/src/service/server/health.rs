@@ -377,6 +377,12 @@ pub(super) struct HealthResponse {
     /// Test: `health_reports_chat_available_only_with_a_provider`,
     /// `chat_availability_fails_closed_when_resolution_does_not_finish`.
     pub(super) chat_available: bool,
+    /// #14194: the word index this daemon uses, `memory` or `tantivy`.
+    pub(super) lexical_engine: &'static str,
+    /// #14194: the worst Tantivy word-index state over the loaded indexes;
+    /// absent with `memory` and while no index is loaded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) lexical_state: Option<&'static str>,
 }
 
 /// How long `/health` waits for chat-provider resolution before it reports
@@ -767,6 +773,7 @@ async fn health_response(state: Arc<SearchAppState>) -> HealthResponse {
     // persistently-poolless index self-corrects to 0 the moment it makes its
     // first embed call, so an undercount here is never permanently lost).
     let mut indexes_embed_pool_missing = 0usize;
+    let mut lexical_state = None;
     // #4680: count indexes whose lexical stage still owes work but that no walk
     // has ever touched — the state every other health signal was blind to.
     let mut indexes_stuck_empty = 0usize;
@@ -799,6 +806,8 @@ async fn health_response(state: Arc<SearchAppState>) -> HealthResponse {
                 indexes_vector_disabled += 1;
             }
             if let Ok(indexer) = handle.indexer.try_read() {
+                // #14194: `None` sorts below every state.
+                lexical_state = lexical_state.max(indexer.lexical_lane().map(|l| l.state()));
                 if !indexer.has_embed_pool() {
                     indexes_embed_pool_missing += 1;
                 }
@@ -1066,6 +1075,8 @@ async fn health_response(state: Arc<SearchAppState>) -> HealthResponse {
         // #9030: the same provider resolution `search.chat` decides on.
         chat_available: resolve_chat_available(state.chat_provider_available(), CHAT_PROBE_BUDGET)
             .await,
+        lexical_engine: crate::core::lexical::word_engine().as_str(),
+        lexical_state: lexical_state.map(|s| s.as_str()),
     }
 }
 

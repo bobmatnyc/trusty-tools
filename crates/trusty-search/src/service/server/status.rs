@@ -438,7 +438,6 @@ pub(crate) async fn index_status_report(
     // #9235: BM25 corpus-cap truncation, distinct from `chunks_dropped_by_cap`
     // (the chunk cap) and from the search meta's `bm25_lane_degraded`.
     let bm25 = indexer.bm25_truncation().await;
-    let lexical = indexer.lexical_status();
     // #10692: why `status` reads degraded after a refused walk, or null.
     let walk_refused = walk_diag.walk_refused;
     let degraded_reason = walk_refused.then(|| {
@@ -491,13 +490,6 @@ pub(crate) async fn index_status_report(
         "bm25_corpus_cap": bm25.map(|b| b.corpus_cap),
         "bm25_truncation_unavailable_reason":
             bm25.is_none().then_some(crate::core::bm25::Bm25Truncation::UNAVAILABLE_REASON),
-        // #14194: which word index is in use, and its state with `tantivy`.
-        "lexical_engine": indexer.word_engine().as_str(),
-        "lexical_state": lexical.as_ref().map(|l| l.state.as_str()),
-        "lexical_chunks": lexical.as_ref().and_then(|l| l.chunks),
-        "lexical_pending": lexical.as_ref().map(|l| l.pending),
-        "lexical_rebuild_reason": lexical.as_ref().and_then(|l| l.rebuild_reason.clone()),
-        "lexical_last_error": lexical.as_ref().and_then(|l| l.last_error.clone()),
         // Issue #280: walk diagnostic fields.
         "last_walk_started_at": walk_diag.last_walk_started_at,
         "last_walk_files_seen": walk_diag.last_walk_files_seen,
@@ -545,6 +537,16 @@ pub(crate) async fn index_status_report(
         super::profile_apply::stored_label(state.registry_path_override.as_deref(), &index_id.0)
             .into();
     // #10664: the corpus embedder stamp against the running embedder, report-only.
+    // #14194: which word index is in use, and its state with `tantivy`. The
+    // `json!` above is at the macro recursion limit.
+    body["lexical_engine"] = indexer.word_engine().as_str().into();
+    if let Some(l) = indexer.lexical_status() {
+        body["lexical_state"] = l.state.as_str().into();
+        body["lexical_chunks"] = l.chunks.into();
+        body["lexical_pending"] = l.pending.into();
+        body["lexical_rebuild_reason"] = l.rebuild_reason.into();
+        body["lexical_last_error"] = l.last_error.into();
+    }
     body["embedder_identity"] = indexer
         .embedder_identity_check()
         .await

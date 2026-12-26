@@ -26,13 +26,15 @@ use crate::core::corpus::{ChangeStamp, ChangeState, ChangeStep, CorpusStore};
 const RETRY_AFTER: Duration = Duration::from_secs(30);
 
 /// Where the lane is; `as_str` is what status shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// Ordered from best to worst, so `max` over indexes gives the daemon's state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LaneState {
+    Ready,
     /// No corpus attached, or nothing has asked for the index yet.
     Closed,
     Opening,
     Rebuilding,
-    Ready,
     Failed,
 }
 
@@ -316,7 +318,9 @@ impl LexicalLane {
             return Some(engine);
         }
         let mut state = self.state.subscribe();
-        self.open_if_due(&mut self.lock());
+        if matches!(self.state(), LaneState::Closed | LaneState::Failed) {
+            self.open_if_due(&mut self.lock());
+        }
         let opened = state.wait_for(|s| *s != LaneState::Opening);
         // Both outcomes end in the same question: is it open now?
         drop(tokio::time::timeout(budget, opened).await);
@@ -397,6 +401,10 @@ impl LexicalLane {
             || (state != LaneState::Ready && self.missed.load(Ordering::Relaxed))
     }
 
+    pub fn state(&self) -> LaneState {
+        *self.state.borrow()
+    }
+
     pub fn status(&self) -> LaneStatus {
         let engine = self.open_engine();
         let (rebuild_reason, last_error) = {
@@ -412,7 +420,7 @@ impl LexicalLane {
         }
     }
 
-    /// The index was deleted: drop everything, keep nothing running.
+    /// The index was deleted or parked: drop everything, keep nothing running.
     pub(crate) fn discard(&self) {
         let mut inner = self.lock();
         inner.corpus = Weak::new();

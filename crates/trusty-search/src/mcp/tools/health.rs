@@ -101,6 +101,9 @@ const DAEMON_IDENTITY_FIELDS: &[&str] = &[
     "embedder",
     // #9828: embed-sidecar recycle counters and last trigger.
     "embedder_recycle",
+    // #14194: which word index answers, and its state with `tantivy`.
+    "lexical_engine",
+    "lexical_state",
 ];
 
 /// Answer the `search_health` tool call.

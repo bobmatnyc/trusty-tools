@@ -111,7 +111,13 @@ async fn drop_store(id: &IndexId, owned: CorpusStore) -> bool {
 /// would mean a rebuild at the next load.
 async fn flush_lane(id: &IndexId, lane: Option<Arc<crate::core::lexical::LexicalLane>>) {
     let Some(lane) = lane else { return };
-    match tokio::task::spawn_blocking(move || lane.flush_blocking()).await {
+    let close = move || {
+        // Waits for a running open or rebuild, so none outlives this lane.
+        let flushed = lane.flush_blocking();
+        lane.discard();
+        flushed
+    };
+    match tokio::task::spawn_blocking(close).await {
         Ok(true) => {}
         Ok(false) => tracing::info!(
             "residency-park: '{}' keeps unflushed word-index changes; the next load \
