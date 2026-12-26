@@ -414,19 +414,39 @@ fn read_answer(id: &InstanceId, output: TaOutput) -> Result<Result<Value, Refusa
     }
 }
 
-/// The status of a JSON refusal's kind, with `ta`'s message.
+/// The status and the fixed text of a JSON refusal's kind.
 ///
-/// Why: `unreadable` is `500`, not `503`: the tree itself cannot be read, a
+/// Why: `ta`'s own message can repeat an entry id, so it is not passed on.
+/// `unreadable` is `500`, not `503`: the tree or the entry cannot be read, a
 /// retry does not help, and `503` says that `ta` is missing or too old.
 /// Test: `each_refusal_kind_has_its_status`.
 fn kind_refusal(error: &Value) -> Refusal {
-    let message = error["message"].as_str().unwrap_or("ta refused the read");
-    let (status, kind) = match error["kind"].as_str() {
-        Some("not_found") => (StatusCode::NOT_FOUND, "not_found"),
-        Some("ambiguous") => (StatusCode::CONFLICT, "ambiguous"),
-        Some("changed") => (StatusCode::CONFLICT, "changed"),
-        Some("invalid_input") => (StatusCode::BAD_REQUEST, "invalid_input"),
-        Some("unreadable") => (StatusCode::INTERNAL_SERVER_ERROR, "unreadable"),
+    let (status, kind, message) = match error["kind"].as_str() {
+        Some("not_found") => (
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "this assistant has no such entry",
+        ),
+        Some("ambiguous") => (
+            StatusCode::CONFLICT,
+            "ambiguous",
+            "several entries have this name; send an id",
+        ),
+        Some("changed") => (
+            StatusCode::CONFLICT,
+            "changed",
+            "the cursor does not fit any more; start at the first page",
+        ),
+        Some("invalid_input") => (
+            StatusCode::BAD_REQUEST,
+            "invalid_input",
+            "ta refused a field of this read",
+        ),
+        Some("unreadable") => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "unreadable",
+            "the knowledge tree or this entry cannot be read",
+        ),
         _ => return Refusal::failed("ta refused the read for an unknown reason"),
     };
     Refusal::new(status, kind, message)

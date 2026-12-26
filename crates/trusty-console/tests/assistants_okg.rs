@@ -30,8 +30,8 @@ fn page() -> Value {
 
 /// A responder printing the JSON refusal of `kind` and exiting `code`.
 fn json_refusal(kind: &str, code: i32) -> String {
-    let line = json!({"version": 1, "error": {"kind": kind, "message": "a reason"}});
-    format!("printf '%s' '{line}'\necho 'Error: a reason' >&2\nexit {code}\n")
+    let line = json!({"version": 1, "error": {"kind": kind, "message": "no entry people/one"}});
+    format!("printf '%s' '{line}'\necho 'Error: no entry people/one' >&2\nexit {code}\n")
 }
 
 /// A smallest body `verb` accepts.
@@ -213,8 +213,11 @@ async fn each_refusal_kind_has_its_status() {
         for verb in VERBS {
             let (status, reply) = read(case.state(), verb, &body_of(verb)).await;
             assert_eq!(status.as_u16(), expected, "{verb} {kind}: {reply}");
-            let expected = json!({"error": "a reason", "kind": kind, "instance": "izzie"});
-            assert_eq!(reply, expected, "{verb}");
+            assert_eq!(reply["kind"], kind, "{verb}");
+            assert_eq!(reply["instance"], "izzie", "{verb}");
+            // The text is the console's own: `ta`'s can hold an entry id.
+            assert!(reply["error"].as_str().is_some_and(|t| !t.is_empty()));
+            assert!(!reply.to_string().contains("people/one"), "{reply}");
         }
     }
 }

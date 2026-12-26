@@ -265,10 +265,10 @@ A refusal is `{"error": <text>, "kind": <kind>, "instance": <id>}`:
 | 404 | `not_found` | no such entry |
 | 409 | `ambiguous` | several entries have this name; send an id |
 | 409 | `changed` | the cursor does not fit any more; start at the first page |
-| 409 | `superseded` | a newer `suggest` took over; drop this one |
+| 409 | `superseded` | a newer `suggest` took over; if this is still your newest request, send it again after a short pause |
 | 413 | `too_large` | the body is over 8 KiB |
 | 429 | `busy` | two other reads are running; try again |
-| 500 | `unreadable` | the tree cannot be read; a retry does not help |
+| 500 | `unreadable` | the tree, or the one entry asked for, is damaged or cannot be read; a retry does not help |
 | 502 | `ta_failed` | `ta` crashed or its answer is not usable |
 | 503 | `ta_missing`, `ta_outdated` | no `ta`, or one without these reads: update it |
 | 504 | `timeout` | `ta` ran for 20 s and was stopped |
