@@ -229,7 +229,12 @@ globalThis.TrustyHeaders = (() => {
     let tried = false;
     const older = marks.get(tab), mark = {ids:[], live:false, open:false};
     try {
-      await TrustyEmulation.holdForHeaders(tab);
+      // #12983: a job that ended does not wait for a stalled attach; one that lands later is given back.
+      const held = TrustyEmulation.holdForHeaders(tab);
+      void held.then(() => job.dead && queued(tab, async () => {
+        if (!active.has(tab)) await TrustyEmulation.releaseHeaders(tab);
+      })).catch(() => {});
+      await job.wait(held);
       const change = {removeRuleIds:await job.wait(ruleIds(tab)), addRules:rulesFor(tab, req.origin, req.headers)};
       TrustyHeaderMasks.add(tab, req.headers.map(h => h.value)); // Before any response can echo one.
       mark.ids = change.addRules.map(rule => rule.id);

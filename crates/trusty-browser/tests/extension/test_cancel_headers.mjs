@@ -10,6 +10,8 @@ const never = () => new Promise(() => {});
 const press = (w, tab = 7) => w.chrome.runtime.onMessage.fire({type:"trusty-cancel", x:1, y:1},
   {id:"jabfhcolknbbdajilgpficniedhcfahc", frameId:0, tab:{id:tab}}, () => {});
 const select = (w, tab = 7) => w.send("page_tab", {tab});
+// The first browser_select after a Cancel is refused by name, whatever Chrome did.
+const told = async w => assert.equal((await select(w)).error, "UserCancelled");
 const marks = w => Object.keys(w.disk.header_tabs ?? {}).map(Number);
 // The headers a request of `tab` to `url` would carry, by the rules in force.
 const carried = (w, tab, url = ORIGIN + "/api") => w.rules
@@ -34,6 +36,7 @@ test("after Cancel the rules are gone and a later request of the tab carries no 
   assert.deepEqual(carried(w, 7), []);
   // The other tab keeps its own, and the agent gets this one back without them.
   assert.deepEqual([carried(w, 8).length, marks(w), w.port().closed], [2, [8], undefined]);
+  await told(w);
   assert.equal((await select(w)).ok, true);
   assert.deepEqual(carried(w, 7), []);
 }, "cancel.js", "globalThis.TrustyHeaders?.cancelled(tab)"));
@@ -47,6 +50,7 @@ test("a removal Chrome does not confirm holds the tab until it is confirmed", ()
     await w.set(7);
     break_(w);
     await press(w);
+    await told(w);
     // The user pressed Cancel: the tab is refused, and browser_select is not enough while a value can be sent.
     const refused = await select(w);
     assert.deepEqual([refused.ok, refused.error, refused.tab], [false, "HeadersFailed", 7]);
@@ -94,6 +98,29 @@ test("a set under way at the Cancel is refused and leaves nothing", async () => 
     assert.equal(JSON.stringify(w.sent).includes(VALUE), false);
   }
 });
+
+test("a set whose debugger never attaches is refused at the Cancel, and a late attachment is given back", () =>
+  guarded(async options => {
+    const w = await connected(options), step = gate();
+    w.stall.attach = step.wait;
+    // Sent by hand: no time passes, so no bound can be what ends the set.
+    void w.port().onMessage.fire({id:"stuck", op:"page_headers", email:"qa@example.org", grant:"g-1", tab:7, origin:ORIGIN,
+      headers:[{name:"X-B", value:VALUE}]});
+    await settle();
+    await press(w);
+    await settle();
+    assert.equal(w.sent.find(m => m.id === "stuck")?.error, "UserCancelled", "the set waits for the attach");
+    const cleared = await w.clear(7);
+    assert.equal(cleared.result?.active, 0, JSON.stringify(cleared));
+    delete w.stall.attach;
+    step.open();
+    assert.ok(await w.until(() => !w.attached.has(7) && !w.ctx.TrustyEmulation.held(7)), "the attachment stays");
+    assert.deepEqual([w.rules, marks(w)], [[], []]);
+    await told(w);
+    assert.equal((await select(w)).ok, true);
+    assert.equal((await w.set(7)).result?.active, 1);
+    assert.equal(w.attached.has(7), true);
+  }, "headers.js", "await job.wait(held);", "await held;"));
 
 test("a set waiting for the tab to be free is stopped by a Cancel, and a set after it is refused", async () => {
   const w = await connected({local:{header_tabs:{7:[4, 5]}}}), step = gate();

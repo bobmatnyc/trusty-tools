@@ -6,6 +6,7 @@ import test from "node:test";
 import vm from "node:vm";
 
 import {READ, codeFixture, connectGrant, plain, settle} from "./fixture.mjs";
+import {underOverlay} from "./overlay_page.mjs";
 
 const contentSource = await readFile(new URL("../../extension/indicator_content.js", import.meta.url), "utf8");
 
@@ -215,26 +216,39 @@ test("a page the extension cannot draw on is skipped and the op succeeds", async
   assert.deepEqual([f.injected, f.marks], [[], []]);
 });
 
-// A minimal DOM for indicator_content.js: elements with style, attributes, children and a shadow root.
+// A minimal DOM for indicator_content.js: elements with style, attributes, children and a shadow root, and Chrome's
+//   top layer: `page.open(node, modal)` puts a node on top as a modal dialog (everything outside the last one is then
+//   inert), a popover or full screen; the hit test answers the topmost node that is not inert.
 function contentPage() {
+  const layer = [], modal = [];
+  const inside = (n, top) => { for (let x = n; x; x = x.parent || x.host) if (x === top) return true; return false; };
+  const shut = n => n && (n.closed || shut(n.parent || n.host));
+  const drop = (list, gone) => { for (const n of [...list]) if (inside(n, gone)) list.splice(list.indexOf(n), 1); };
+  const under = n => n.children.flatMap(c => [c, ...under(c)]);
+  const hit = () => layer.findLast(n => n.isConnected && !shut(n) && (!modal.length || inside(n, modal.at(-1)))) ?? document.body;
   const node = tag => ({tagName:tag, children:[], attrs:{}, parent:null, textContent:"", className:"",
     style:{cssText:"", props:{}, setProperty(k, v, p) { this.props[k] = [v, p]; }},
     setAttribute(k, v) { this.attrs[k] = String(v); },
-    append(...kids) { for (const k of kids) { k.parent = this; this.children.push(k); } },
+    append(...kids) { for (const k of kids) { k.remove(); k.parent = this; this.children.push(k); } },
+    matches(css) { assert.equal(css, "dialog:modal"); return modal.includes(this); },
+    getRootNode() { let n = this; while (n.parent) n = n.parent; return n.host ? n : document; },
+    showPopover() { assert.equal(layer.includes(this), false, "already open"); layer.push(this); },
+    // An overlay in a shadow root is that root's hit; the document sees the root's host.
+    elementFromPoint() { return hit(); }, querySelectorAll() { return under(this); },
     on:{}, addEventListener(name, fn) { this.on[name] = fn; },
     getBoundingClientRect:() => ({left:300, right:500, top:6, bottom:30}),
-    remove() { if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); this.parent = null; },
+    remove() { drop(layer, this); drop(modal, this); if (this.parent) this.parent.children = this.parent.children.filter(c => c !== this); this.parent = null; },
     get isConnected() { let n = this; while (n.parent || n.host) n = n.parent || n.host; return n === document.documentElement; },
-    attachShadow({mode}) { this.shadow = {...node("#shadow-root"), mode, host:this}; return this.shadow; }});
-  const document = {documentElement:node("html"), createElement:node};
-  const timers = new Map(), sent = [], watchers = new Set();
-  class MutationObserver {
-    constructor(fn) { this.fn = fn; }
-    observe() { watchers.add(this); }
-    disconnect() { watchers.delete(this); }
-  }
+    attachShadow({mode}) { this.shadow = Object.assign(node("#shadow-root"), {mode, host:this}); return this.shadow; }});
+  const document = {documentElement:node("html"), createElement:node, hidden:false,
+    querySelectorAll:() => under(document.documentElement),
+    elementFromPoint() { let n = hit(); while (n?.getRootNode() !== document) n = n.getRootNode().host; return n; }};
+  document.body = node("body");
+  document.documentElement.append(document.body);
+  const timers = new Map(), sent = [], looks = new Set();
   let serial = 0, listener;
-  const ctx = vm.createContext({document, MutationObserver, chrome:{runtime:{id:"ext", sendMessage:async m => { sent.push(m); }, onMessage:{addListener(fn) { listener = fn; }}}},
+  const ctx = vm.createContext({document, setInterval:(fn, ms) => { const look = {fn, ms}; looks.add(look); return look; },
+    clearInterval:look => looks.delete(look), chrome:{dom:{openOrClosedShadowRoot:n => n.shadow ?? null}, runtime:{id:"ext", sendMessage:async m => { sent.push(m); }, onMessage:{addListener(fn) { listener = fn; }}}},
     setTimeout:(fn, ms) => { timers.set(++serial, {fn, ms}); return serial; }, clearTimeout:t => timers.delete(t)});
   ctx.window = ctx.top = ctx;
   vm.runInContext(contentSource, ctx);
@@ -243,8 +257,13 @@ function contentPage() {
     listener({type:"trusty-control-indicator", ...message}, {id:"ext"}, r => { out = r; });
     return out;
   };
-  const mutated = () => { for (const w of [...watchers]) w.fn(); };
-  return {ctx, document, timers, send, sent, watchers, mutated, hosts:() => document.documentElement.children};
+  // The next look of the content script, `n` times.
+  const look = (n = 1) => { for (; n > 0; n--) for (const {fn} of [...looks]) fn(); };
+  const open = (n, isModal) => { drop(layer, n); n.closed = false; layer.push(n); if (isModal) modal.push(n); };
+  const close = n => { for (const list of [layer, modal]) if (list.includes(n)) list.splice(list.indexOf(n), 1); n.closed = isDialog(n); };
+  const isDialog = n => n.tagName === "dialog";
+  return {ctx, document, timers, send, sent, looks, look, open, close, node, layer, hit:() => document.elementFromPoint(),
+    hosts:() => document.documentElement.children.filter(n => n !== document.body)};
 }
 
 test("the content banner sits in a closed shadow root and only its button takes pointer events", () => {
@@ -358,44 +377,103 @@ test("the banner moves away from the agent's next click point and only from ther
   assert.equal(banner.className, "banner");
 });
 
-test("marks the page removed come back a bounded number of times", () => {
-  const page = contentPage();
+// #12983: where a real press goes. Both dialogs of the page are children of its body.
+const dialogPage = () => {
+  const page = contentPage(), [outer, other] = ["dialog", "dialog"].map(page.node), inner = page.node("dialog");
+  outer.append(inner);
+  page.document.body.append(outer, other);
+  const host = () => page.ctx.trustyOverlay.host;
+  return {page, outer, inner, other, host, reached:() => host().getRootNode().elementFromPoint() === host()};
+};
+
+test("the marks go into the open dialog where the button can be pressed and come back", () => {
+  const {page, outer, inner, other, host, reached} = dialogPage();
   page.send(SHOW);
-  const [host] = page.hosts();
-  for (let i = 0; i < 9; i++) {
-    host.remove();
-    page.mutated();
-    assert.equal(page.hosts().length, i < 5 ? 1 : 0, String(i));
-  }
-  page.send(SHOW);
-  assert.equal(page.hosts().length, 1, "the next op draws no banner");
-  page.send({action:"clear", claim:"g-1"});
-  assert.deepEqual([page.hosts().length, page.watchers.size, page.ctx.trustyOverlay], [0, 0, null]);
+  assert.deepEqual([host().parent, reached()], [page.document.documentElement, true]);
+  // Opened after the banner: a popover above the dialog is as inert as the rest of the page.
+  page.open(outer, true);
+  assert.equal(reached(), false);
+  page.look();
+  assert.deepEqual([host().parent, reached()], [outer, true]);
+  // A dialog in the dialog, then one that stands earlier in the document but opened later.
+  page.open(inner, true);
+  page.look();
+  assert.deepEqual([host().parent, reached()], [inner, true]);
+  page.close(inner);
+  page.look();
+  assert.deepEqual([host().parent, reached()], [outer, true]);
+  page.close(outer);
+  page.open(other, true);
+  page.open(outer, true);
+  page.look();
+  assert.deepEqual([host().parent, reached()], [outer, true]);
+  // Closed: the marks in it are not drawn. Removed: they go with it. Both times they come back in the page.
+  page.close(outer);
+  page.look();
+  assert.deepEqual([host().parent, reached()], [other, true]);
+  other.remove();
+  assert.equal(host().isConnected, false);
+  page.look();
+  assert.deepEqual([host().parent, reached()], [page.document.documentElement, true]);
+  assert.equal(page.look(3), undefined);
+  assert.equal(page.layer.filter(n => n === host()).length, 1);
 });
 
-// #12983: one button under the overlay, which every hit test meets first. The checks run as Chrome injects them.
-function underOverlay(shown) {
-  const host = {id:"host", contains:n => n === host};
-  const clicks = [];
-  const document = {activeElement:null, elementsFromPoint:() => shown ? [host, el, body] : [el, body],
-    elementFromPoint:() => document.elementsFromPoint()[0]};
-  const view = {origin:"https://a.test", innerWidth:800, innerHeight:600, frameElement:null, document,
-    getComputedStyle:() => ({paddingLeft:"0px", paddingTop:"0px"})};
-  document.defaultView = view;
-  const make = (localName, parent) => {
-    const n = {nodeType:1, localName, type:"text", ownerDocument:document, parentNode:parent, parentElement:parent,
-      isConnected:true, isContentEditable:false, getAttribute:() => null, getRootNode:() => document,
-      contains:x => x === n, scrollIntoView(){}, click:() => clicks.push(localName), closest:() => null,
-      getBoundingClientRect:() => ({left:300, top:6, right:500, bottom:30, width:200, height:24})};
-    return n;
-  };
-  const body = make("body", null), el = make("input", body);
-  document.activeElement = el;
-  const world = {document, location:{href:"https://a.test/"}, innerWidth:800, innerHeight:600, trustyOverlay:shown ? host : null,
-    TrustyPageRead:{nodeOf:() => el}, Number, trustyPageRefs:undefined};
-  world.globalThis = world;
-  return {world, clicks, el, run:(func, args) => vm.runInNewContext(`(${func})(...args)`, {...world, args})};
-}
+test("the marks are drawn into a dialog that was open before, also one in a closed shadow root", () => {
+  for (const show of [p => p.send(SHOW), p => { p.send(SHOW); p.send(SHOW); }]) {
+    const {page, host, reached} = dialogPage(), widget = page.node("x-widget"), dialog = page.node("dialog");
+    page.document.body.append(widget);
+    widget.attachShadow({mode:"closed"}).append(dialog);
+    page.open(dialog, true);
+    show(page);
+    assert.deepEqual([host().parent, reached()], [dialog, true], "not at the show itself");
+  }
+});
+
+test("the marks go above what the page opened later, and come back after the page removed them", () => {
+  const {page, host, reached} = dialogPage();
+  page.send(SHOW);
+  // Full screen, or a popover of the page over the button.
+  const video = page.node("video");
+  page.document.body.append(video);
+  page.open(video, false);
+  assert.equal(page.hit(), video);
+  page.look();
+  assert.deepEqual([page.hit(), reached()], [host(), true]);
+  for (let i = 0; i < 20; i++) {
+    host().remove();
+    page.look();
+    assert.equal(reached(), true, String(i));
+  }
+  // Hidden for a screenshot: a look moves and shows nothing. Afterwards it does.
+  page.send({action:"conceal", on:true});
+  page.open(video, false);
+  page.look();
+  assert.equal(page.hit(), video);
+  page.send({action:"conceal", on:false});
+  page.look();
+  assert.equal(reached(), true);
+  page.send({action:"clear", claim:"g-1"});
+  assert.deepEqual([page.hosts().length, page.looks.size, page.ctx.trustyOverlay], [0, 0, null]);
+});
+
+test("a page where no place works is tried less and less often", () => {
+  const {page, host} = dialogPage(), append = page.document.documentElement.append;
+  page.send(SHOW);
+  let tries = 0;
+  page.document.documentElement.append = function (...kids) { tries++; append.apply(this, kids); };
+  // A dialog the marks cannot be put into, as when the page makes it inert itself.
+  const wall = page.node("div");
+  page.document.body.append(wall);
+  page.open(wall, true);
+  wall.matches = () => false;
+  page.look(100);
+  assert.ok(tries >= 8 && tries <= 12, `${tries} tries in 100 looks`);
+  assert.equal(host().parent, page.document.documentElement);
+  page.close(wall);
+  page.look(16);
+  assert.equal(page.hit(), host());
+});
 
 test("the page checks look past the marks: the same answers with and without the overlay", async () => {
   const readSource = await readFile(new URL("../../extension/pages_read.js", import.meta.url), "utf8");

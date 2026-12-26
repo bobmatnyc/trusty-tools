@@ -187,7 +187,7 @@ globalThis.TrustyPageRead = (() => {
         const root = node.getRootNode(), view = node.ownerDocument.defaultView;
         if (x < 0 || y < 0 || x >= view.innerWidth || y >= view.innerHeight) return false;
         let hit = root.elementFromPoint?.(x, y);
-        const own = globalThis.trustyOverlay; // #12983: our own marks cover nothing (indicator_content.js).
+        const own = globalThis.trustyOverlay?.host; // #12983: our own marks cover nothing (indicator_content.js).
         if (hit && hit === own) hit = root.elementsFromPoint(x, y).find(e => e !== own);
         if (!hit) return false;
         if (hit !== node && !node.contains(hit)) return true;

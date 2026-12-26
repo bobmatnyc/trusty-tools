@@ -158,7 +158,7 @@ No field carries code, a selector or a URL. `page_timing` is not in `MUTATING`: 
 
 There is no mid-call cancel by lease release. An agent session and the MCP server each run one request at a time, so a caller cannot send a release while `page_timing` runs. Three events stop a running observation early: the user presses Cancel in the tab's banner (#12983), the grant ends, or the native link to the extension drops. Each of them ends the observer and restores focus emulation. The caller does not receive a partial result:
 
-- When the user cancelled, the caller receives `OutcomeUnknown` with reason `user_cancelled` and a `next` step, and every later op on the tab `UserCancelled` until the tab is selected again. `page_timing` draws no banner itself, so the button is there only when an earlier op left it.
+- When the user cancelled, the caller receives `OutcomeUnknown` with reason `user_cancelled` and a `next` step, and every later op on the tab `UserCancelled`, the first `browser_select` included; the next `browser_select` gives the tab back. `page_timing` draws no banner itself, so the button is there only when an earlier op left it.
 - When the grant ended, the broker answers `GrantEnded`, as it does for any non-mutating op whose grant ended.
 - When the native link dropped, no reply reaches the broker, and the caller receives `BrowserDisconnected`.
 

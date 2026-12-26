@@ -8,18 +8,22 @@
 //   native link is gone). No other tab, grant or connection is touched. Top-level code touches no `chrome` API.
 // Test: tests/js/cancel.test.mjs; the headers: tests/extension/test_cancel_headers.mjs.
 globalThis.TrustyCancel = (() => {
-  // #12983: THE rule that ends a cancelled tab. true: browser_select by an agent ends it. false: it stays until the
-  //   user releases the tab, for which no control exists yet; closing the tab or a lost link still ends it. `next`
-  //   follows the rule. Test: `the rule that ends a cancelled tab is one switch and its text follows it`.
+  // #12983: THE rule that ends a cancelled tab. true: the first browser_select after a Cancel is refused, so its agent
+  //   hears of the Cancel whatever became of the lease, and a later one ends the state. false: every browser_select is
+  //   refused until the user releases the tab, for which no control exists yet. Closing the tab or a lost link ends the
+  //   state either way. `next` follows the rule.
+  // Test: `the rule that ends a cancelled tab is one switch and its text follows it`.
   const SELECT_ENDS_CANCEL = true;
   const NEXT = "The user cancelled work on this tab, which also ends its extra request headers and its emulation. " +
-    (SELECT_ENDS_CANCEL ? "Ask the user before you call browser_select for it again"
+    (SELECT_ENDS_CANCEL ? "Ask the user before you call browser_select for it again; " +
+      "the first browser_select after a Cancel is refused with this text, a later one is not"
       : "Only the user can release the tab: ask the user; browser_select does not end this");
   // How long the next browser_select waits for what a Cancel still has to undo; the broker waits 8 s for it.
   const SETTLE_MS = 3000;
   // A click this close to the agent's own input, or this soon after it, is the agent's.
   const AIM_PX = 2, AIM_MS = 1000;
-  const cancelled = new Set(), running = new Map(), dues = new Map(), aims = new Map();
+  // cancelled: tab -> whether a browser_select has been refused since the last Cancel.
+  const cancelled = new Map(), running = new Map(), dues = new Map(), aims = new Map();
   const refuse = (error, fields) => Object.assign(new Error(error), {fields});
   const refusal = tab => refuse("UserCancelled", {tab, next:NEXT});
   const stoppedError = () => refuse("OutcomeUnknown", {reason:"user_cancelled", site:"cancel", next:NEXT});
@@ -84,7 +88,7 @@ globalThis.TrustyCancel = (() => {
   // The user pressed Cancel in `tab`, at `at` (viewport CSS pixels). The commands' answers leave at once.
   function cancel(tab, at) {
     if (own(tab, at)) return false;
-    cancelled.add(tab);
+    cancelled.set(tab, false);
     // The commands first: each ends its debugger turn, which the header removal waits for.
     for (const run of [...(running.get(tab) ?? [])]) run.stop();
     // #13580: a running capture, and what a finished one still holds for the broker.
@@ -97,16 +101,22 @@ globalThis.TrustyCancel = (() => {
   }
 
   // Why: the broker must still be able to undo state on a cancelled tab: it sends a header clear and an emulation
-  //   reset itself, and a refusal would end the connection or keep the tab from every later browser_select.
+  //   reset itself, and a refusal would end the connection or keep the tab from every later browser_select. The first
+  //   browser_select is refused because an idle Cancel is otherwise told to nobody: with an expired lease the next op
+  //   ends in the broker as StaleLease, and the select that follows would end the state unseen.
   // What: throws unless `req` may run. Those two run, and `noted` puts `user_cancelled`, the next step, in their
-  //   result, so a broker that knows the field still refuses the agent's own call (an older one answers it). A capture's fetch belongs to the stopped capture, so it is OutcomeUnknown too.
+  //   result, so a broker that knows the field still refuses the agent's own call. An older broker answers an agent's
+  //   clear as done and its emulation reset as BrowserRefused. A capture's fetch belongs to the stopped capture, so
+  //   it is OutcomeUnknown too.
   // Test: `after a Cancel every op on the tab is refused and the user is named`,
-  //   `the broker's own reset and clear still run on a cancelled tab`.
+  //   `the broker's own reset and clear still run on a cancelled tab`,
+  //   `the first browser_select after each Cancel is refused and the next one ends the state`.
   function admit(req) {
     if (!cancelled.has(req.tab)) return;
-    if (req.op === "page_tab" && SELECT_ENDS_CANCEL) return;
+    if (req.op === "page_tab" && SELECT_ENDS_CANCEL && cancelled.get(req.tab)) return;
     if (req.op === "page_headers" && req.origin === null) return;
     if (req.op === "page_emulate" && globalThis.TrustyEmulation.resets(req)) return;
+    if (req.op === "page_tab") cancelled.set(req.tab, true);
     throw req.op === "page_capture_fetch" ? stoppedError() : refusal(req.tab);
   }
   const noted = (tab, result) => cancelled.has(tab) ? {...result, user_cancelled:NEXT} : result;

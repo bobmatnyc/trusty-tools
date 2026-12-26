@@ -10,12 +10,12 @@
   globalThis.trustyIndicatorInstalled = true;
   let active = null;
   const BANNER = "trusty-browser · An agent is working in this tab";
-  const REVIVE = 5; // #12983: how often the marks come back after the page removed them.
+  const LOOK_MS = 250, LOOK_REST = 16; // #12983: see `guard`.
   const POINT_MS = 1000; // #12983: how long the pointer stays at a click or type point.
   function clear() {
     if (!active) return;
     clearTimeout(active.timer);
-    active.watch?.disconnect();
+    clearInterval(active.look);
     active.element.remove();
     globalThis.trustyOverlay = null;
     active = null;
@@ -27,21 +27,50 @@
       element.showPopover?.();
     } catch { /* Drawn in the document all the same. */ }
   }
-  // Why: a page that rebuilds its document must not take the user's Cancel away (#12983).
-  // What: puts removed marks back, REVIVE times at most, so a page that fights them gets no endless loop. A
-  //   hostile page still wins; the README names the user's other ways to stop.
-  // Test: tests/js/agent_marks.test.mjs `marks the page removed come back a bounded number of times`.
-  function guard(element) {
-    if (typeof MutationObserver !== "function") return null;
-    let left = REVIVE;
-    const watch = new MutationObserver(() => {
-      if (element.isConnected || !document.documentElement || left-- <= 0) return;
-      document.documentElement.append(element);
-      raise(element);
-    });
-    watch.observe(document, {childList:true});
-    watch.observe(document.documentElement, {childList:true});
-    return watch;
+  // Does a press at the middle of the button reach it? Chrome's hit test leaves out what a modal dialog makes inert.
+  function pressable({element, cancel}) {
+    if (!element.isConnected) return false;
+    const box = cancel.getBoundingClientRect(), root = element.getRootNode();
+    return root.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === element;
+  }
+  // The open modal dialogs under `root`, the last in the document first; a content script sees closed roots too.
+  function modals(root, found = []) {
+    for (const node of root.querySelectorAll("*")) {
+      if (node.matches("dialog:modal")) found.unshift(node);
+      let inner = null;
+      try { inner = chrome.dom.openOrClosedShadowRoot(node); } catch { /* An element that cannot have one. */ }
+      if (inner) modals(inner, found);
+    }
+    return found;
+  }
+  // Why: Chrome makes everything outside the top modal dialog inert, a popover above it too, so a press on Cancel would
+  //   fall through to the page; and a page that opens a dialog or full screen, or rebuilds its document, would
+  //   cover the marks or take them away (#12983).
+  // What: when the button cannot be pressed, puts the marks into the open modal dialog in which it can, else into the
+  //   document, each time as the newest of the top layer. False when no place works; the marks are then in the document.
+  // Test: tests/js/agent_marks.test.mjs `the marks go into the open dialog where the button can be pressed and come back`,
+  //   `the marks go above what the page opened later, and come back after the page removed them`; real Chromium:
+  //   tests/extension/test_cancel_live.mjs.
+  function place(drawn) {
+    if (pressable(drawn)) return true;
+    let dialogs = [];
+    try { dialogs = modals(document); } catch { /* A Chrome without :modal. */ }
+    for (const home of [...dialogs, document.documentElement]) {
+      home.append(drawn.element);
+      raise(drawn.element);
+      if (pressable(drawn)) return true;
+    }
+    return false;
+  }
+  // #12983: looks each LOOK_MS whether the button can still be pressed. No event tells of a dialog in a shadow root or
+  //   of a removed parent. A page where no place works is tried less often, down to once in LOOK_REST looks.
+  function guard(drawn) {
+    let rest = 0, next = 1;
+    return setInterval(() => {
+      if (drawn.concealed || document.hidden || rest-- > 0) return;
+      next = place(drawn) ? 1 : Math.min(next * 2, LOOK_REST);
+      rest = next - 1;
+    }, LOOK_MS);
   }
   // Why: only the user may cancel. The root is closed and a script's click is not trusted, so the page cannot; the
   //   agent's own click is trusted, so `point` moves the banner away first and cancel.js drops a click there.
@@ -73,6 +102,10 @@
     const box = banner.getBoundingClientRect();
     if (at[0] < box.left - 2 || at[0] > box.right + 2 || at[1] < box.top - 2 || at[1] > box.bottom + 2) return;
     banner.className = banner.className === "banner" ? "banner low" : "banner";
+  }
+  function conceal(on) {
+    active.concealed = on;
+    active.element.style.setProperty("display", on ? "none" : "block", "important");
   }
   // #12983: the host keeps the 3px border; the banner is a small pill at the top centre.
   function draw(workflow) {
@@ -106,13 +139,16 @@
     banner.setAttribute("role", "status");
     banner.setAttribute("aria-label", "Trusty Browser is controlling this tab · " + workflow);
     banner.textContent = BANNER;
-    banner.append(button());
+    const cancel = button(), drawn = {element, root, banner, cancel, concealed:false};
+    banner.append(cancel);
     root.append(style, banner);
+    // The page checks of pages.js and pages_read.js look past the marks; the page's own world cannot read this. The
+    //   field keeps a page element with the id `trustyOverlay` from being taken for them.
+    globalThis.trustyOverlay = {host:element};
     document.documentElement.append(element);
     raise(element);
-    // The page checks of pages.js and pages_read.js look past the marks; the page's own world cannot read this.
-    globalThis.trustyOverlay = element;
-    return {element, root, banner, watch:guard(element)};
+    drawn.look = guard(drawn);
+    return drawn;
   }
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (sender.id !== chrome.runtime.id || window !== top || message.type !== "trusty-control-indicator") return;
@@ -140,21 +176,22 @@
     // #12983: page_screenshot hides the marks for its capture, then shows them again. `display`, not
     //   `visibility`: the shadow stylesheet's `all: initial` would make each child visible again.
     if (message.action === "conceal") {
-      active?.element.style.setProperty("display", message.on ? "none" : "block", "important");
+      if (active) conceal(message.on === true);
       reply({shown:Boolean(active)});
       return;
     }
     if (message.action !== "show" || !message.claim || !message.workflow ||
         !Number.isFinite(message.ttl_ms) || message.ttl_ms <= 0) return;
     // #12983: each op shows again under the same claim; the drawn marks stay and only the timer restarts.
-    if (active?.claim === message.claim && active.element.isConnected) clearTimeout(active.timer);
+    if (active?.claim === message.claim) clearTimeout(active.timer);
     else {
       clear();
-      active = {claim:message.claim, ...draw(message.workflow)};
+      active = Object.assign(draw(message.workflow), {claim:message.claim}); // `guard` reads the same object.
     }
     active.timer = setTimeout(clear, message.ttl_ms);
     // #12983: a show that lands while page_screenshot has the tab concealed draws hidden.
-    if (message.concealed === true) active.element.style.setProperty("display", "none", "important");
+    if (message.concealed === true) conceal(true);
+    if (!active.concealed) place(active);
     reply({shown:active.element.isConnected});
   });
 })();

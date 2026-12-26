@@ -199,6 +199,13 @@ pub const USER_CANCELLED: &str = "user_cancelled";
 /// Its `next` comes from the extension, which owns the rule that ends the state.
 pub const TAB_CANCELLED: &str = "UserCancelled";
 
+/// The `next` of a cancelled `page_headers` set whose clear did not bring the
+/// extension's own text (#12983).
+///
+/// Test: `a_cancelled_header_set_names_the_user` in `tests/parity_pages/headers.rs`.
+pub(crate) const CANCEL_NEXT: &str =
+    "The user cancelled work on this tab. Ask the user before you act on it again";
+
 /// Whether an unfinished refusal is the user's Cancel.
 fn user_cancelled(refusal: &Refusal) -> bool {
     let found = refusal.details.iter().find(|(k, _)| k == "reason");

@@ -11,17 +11,22 @@ struct Rig {
     /// The session that holds [`A_LEASE`] on tab 7.
     a: UnixStream,
     worker: UnixStream,
+    clock: Arc<Settable>,
 }
 
 async fn rig() -> Rig {
     let dir = state_dir();
-    let broker = Broker::start(options(dir.path(), Arc::new(At(5000.0)))).expect("start");
+    let clock = Arc::new(Settable::default());
+    clock.set(5000.0);
+    let options = options(dir.path(), Arc::clone(&clock) as Arc<dyn Monotonic>);
+    let broker = Broker::start(options).expect("start");
     let mut conns = replay(dir.path(), Some("select-reply")).await;
     Rig {
         a: conns.remove("a").expect("a"),
         worker: conns.remove("worker").expect("worker"),
         dir,
         broker,
+        clock,
     }
 }
 
@@ -117,7 +122,8 @@ async fn an_agents_reset_and_clear_on_a_cancelled_tab_are_refused() {
     .await;
     let done = format!(r#"{{"active":0,"user_cancelled":"{NEXT}"}}"#);
     answer(&mut rig.worker, &done).await;
-    assert_eq!(rig.reply().await, refused());
+    let named = refused().replace('}', r#","reason":"user_cancelled"}"#);
+    assert_eq!(rig.reply().await, named);
     // The link stands: the next select reaches the worker.
     send_json(&mut rig.a, r#"{"op":"select","tab":7}"#).await;
     let probe = recv_json(&mut rig.worker).await;
@@ -142,4 +148,43 @@ async fn the_brokers_own_reset_of_a_cancelled_tab_is_done() {
     let probe = recv_json(&mut rig.worker).await;
     assert_eq!(probe.get("op"), Some(&Json::from("page_tab")));
     rig.broker.close().await;
+}
+
+/// Whatever became of the lease since the Cancel, the worker's refusal of the
+/// first select reaches the agent, no lease is given, and the next select is
+/// sent again. The rule itself is the extension's, tested in `cancel.test.mjs`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancel_is_told_at_the_first_select_whatever_became_of_the_lease() {
+    let select = r#"{"op":"select","tab":7}"#;
+    for lost in ["expired", "released", "another session", "kept"] {
+        let mut rig = rig().await;
+        let mut other = None;
+        match lost {
+            "expired" => rig.clock.set(5000.0 + 60.0),
+            "kept" => {}
+            _ => {
+                send_json(&mut rig.a, &frame("release", "")).await;
+                assert_eq!(rig.reply().await, r#"{"ok":true}"#);
+            }
+        }
+        if lost != "kept" {
+            // The broker ends the op itself, so the worker cannot name the user here.
+            send_json(&mut rig.a, &frame("page_read", "")).await;
+            assert_eq!(rig.reply().await, r#"{"ok":false,"error":"StaleLease"}"#);
+        }
+        if lost == "another session" {
+            other = Some(attach(rig.dir.path()).await);
+        }
+        let agent = other.as_mut().unwrap_or(&mut rig.a);
+        send_json(agent, select).await;
+        let tail = format!(r#","tab":7,"next":"{NEXT}""#);
+        refuse_next(&mut rig.worker, "UserCancelled", &tail).await;
+        assert_eq!(wire(&recv_json(agent).await), refused(), "{lost}");
+        send_json(agent, select).await;
+        let probe = answer(&mut rig.worker, PROBED).await;
+        assert_eq!(probe.get("op"), Some(&Json::from("page_tab")), "{lost}");
+        let taken = recv_json(agent).await;
+        assert_eq!(taken.get("ok"), Some(&Json::Bool(true)), "{}", wire(&taken));
+        rig.broker.close().await;
+    }
 }

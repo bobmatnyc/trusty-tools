@@ -635,6 +635,7 @@ impl ActiveHeaders {
     /// `{ok, tab, origin, headers:[names]}`.
     /// Test: `a_set_is_sent_once_and_replies_without_the_value`,
     /// `a_failed_command_clears_the_tab`,
+    /// `a_cancelled_header_set_names_the_user` in `tests/parity_pages/headers.rs`,
     /// `a_set_with_no_answer_drops_the_connection`, `one_command_is_in_flight_at_a_time`,
     /// `a_session_that_ends_at_the_owner_check_leaves_no_headers`,
     /// `a_grant_that_ends_during_the_read_sends_nothing`.
@@ -699,7 +700,16 @@ impl ActiveHeaders {
         };
         self.end(|o| same_tab(o, owner));
         // A clear that fails has already dropped the connection.
-        let _ = self.send_clear(owner, worker).await;
+        let cleared = self.send_clear(owner, worker).await;
+        if refused.code == crate::refusal::TAB_CANCELLED {
+            let named = cleared.ok().flatten();
+            return Err(named.unwrap_or_else(|| {
+                refused
+                    .with("tab", owner.tab)
+                    .with("reason", crate::refusal::USER_CANCELLED)
+                    .with("next", crate::refusal::CANCEL_NEXT)
+            }));
+        }
         Err(refused)
     }
 
@@ -726,7 +736,8 @@ impl ActiveHeaders {
         let mut cancelled = None;
         let refused = match worker.send(command).await {
             Ok(result) if confirms(&result, 0) => {
-                cancelled = crate::refusal::cancelled_result(&result, to.tab);
+                cancelled = crate::refusal::cancelled_result(&result, to.tab)
+                    .map(|r| r.with("reason", crate::refusal::USER_CANCELLED));
                 None
             }
             Ok(_) => Some(Refusal::new("BrowserRefused")),

@@ -41,7 +41,7 @@ globalThis.TrustyPages = (() => {
     const el = globalThis.__trustyBrowserRefs?.resolve?.(ref);
     if (!el) return {error:"StaleElement"};
     const atPoint = (root, x, y) => { // #12983: the element there without our own marks (indicator_content.js).
-      const hit = root?.elementFromPoint?.(x, y), own = globalThis.trustyOverlay;
+      const hit = root?.elementFromPoint?.(x, y), own = globalThis.trustyOverlay?.host;
       return hit && hit === own ? root.elementsFromPoint(x, y).find(e => e !== own) ?? null : hit;
     };
     el.scrollIntoView({block:"center", inline:"center", behavior:"instant"});
@@ -72,7 +72,7 @@ globalThis.TrustyPages = (() => {
   // Test: tests/extension/test_debugger_uat.py `test_another_extensions_frame_refuses_then_the_script_click_lands`.
   function pageScriptClick({x, y}) {
     const atPoint = (root, x, y) => { // #12983: the element there without our own marks (indicator_content.js).
-      const hit = root?.elementFromPoint?.(x, y), own = globalThis.trustyOverlay;
+      const hit = root?.elementFromPoint?.(x, y), own = globalThis.trustyOverlay?.host;
       return hit && hit === own ? root.elementsFromPoint(x, y).find(e => e !== own) ?? null : hit;
     };
     let hit = atPoint(document, x, y);
@@ -145,7 +145,7 @@ globalThis.TrustyPages = (() => {
       // #12246: the click point's element, followed down the same chain; a focus that lags the click (into an
       //   out-of-process child) or moved after it does not contain that element, and refuses.
       const atPoint = (root, x, y) => { // #12983: the element there without our own marks (indicator_content.js).
-        const hit = root?.elementFromPoint?.(x, y), own = globalThis.trustyOverlay;
+        const hit = root?.elementFromPoint?.(x, y), own = globalThis.trustyOverlay?.host;
         return hit && hit === own ? root.elementsFromPoint(x, y).find(e => e !== own) ?? null : hit;
       };
       let x = point?.x, y = point?.y;
@@ -619,7 +619,7 @@ globalThis.TrustyPages = (() => {
     let added = false, quiet = null, finish;
     const done = new Promise(resolve => { finish = resolve; });
     const observer = new MutationObserver(records => {
-      if (!records.some(r => r.addedNodes.length)) return;
+      if (!records.some(r => [...r.addedNodes].some(n => n !== globalThis.trustyOverlay?.host))) return; // #12983: not our marks.
       added = true;
       clearTimeout(quiet);
       quiet = setTimeout(finish, 150);

@@ -9,12 +9,14 @@ import {READ, codeFixture, connectGrant, seedRow, settle} from "./fixture.mjs";
 
 const ID = "jabfhcolknbbdajilgpficniedhcfahc";
 const NEXT = "The user cancelled work on this tab, which also ends its extra request headers and its emulation. " +
-  "Ask the user before you call browser_select for it again";
+  "Ask the user before you call browser_select for it again; " +
+  "the first browser_select after a Cancel is refused with this text, a later one is not";
 const STOPPED = {ok:false, error:"OutcomeUnknown", reason:"user_cancelled", site:"cancel", next:NEXT};
 const METRICS = {css_width:800, css_height:600, device_pixel_ratio:2, scroll_x:0, scroll_y:40};
 const forever = () => new Promise(() => {});
 const EMULATE = {javascript:false, color_scheme:"dark", width:0, height:0};
 const DEFAULTS = {javascript:true, color_scheme:null, width:0, height:0};
+const KEEP_MS = 120000; // netcapture.js
 const CAPTURE = {window_ms:60000, until:"window", include_bodies:false, url_filter:null, max_body_bytes:1000, reload:false};
 
 // The user's click on the Cancel button of the banner in `tab`; `sender` changes who sends it.
@@ -40,6 +42,11 @@ async function ready(options) {
   const ask = (op, fields = {}, tab = 7) => f.command(op, {grant, tab, ...fields});
   return {f, grant, ask};
 }
+// The first browser_select after a Cancel: refused, and the tab stays cancelled.
+const told = async (ask, tab = 7) => {
+  const {id, ...r} = await ask("page_tab", {}, tab);
+  assert.deepEqual(r, {ok:false, error:"UserCancelled", tab, next:NEXT});
+};
 const doc = {document:"doc-7"}, clicked = {...doc, ref:"1.0", dialog:"dismiss"};
 const at = {...doc, x:150, y:80, metrics:{...METRICS, zoom:1}, dialog:"dismiss"};
 // Kind -> [op, fields, the hung stub].
@@ -107,12 +114,13 @@ for (const [kind, [op, fields, hang]] of Object.entries(KINDS)) {
     assert.deepEqual(f.ran.slice(ran).filter(r => !HELPERS.includes(r.func)), []);
     const held = f.cdp.filter(c => c.tab === 7 && ["attach", "detach"].includes(c.method));
     assert.ok(held.filter(c => c.method === "attach").length <= held.filter(c => c.method === "detach").length, "still attached");
-    // The next op is refused, another tab and the port go on, and browser_select frees the tab.
+    // The next op is refused, another tab and the port go on, and a second browser_select frees the tab.
     const next = await ask("page_reload");
     assert.deepEqual([next.error, next.tab, next.next], ["UserCancelled", 7, NEXT]);
     assert.equal((await f.command("page_tab", {grant, tab:8})).ok, true);
     assert.equal(f.native.closed, false);
     f.tabs.get(7).slow = false;
+    await told(ask);
     assert.equal((await ask("page_tab")).ok, true);
     assert.equal((await ask("page_reload")).ok, true);
   });
@@ -150,7 +158,7 @@ test("the broker's own reset and clear still run on a cancelled tab", async () =
 
 test("select, a closed tab and a lost link each end the cancelled state", async () => {
   const ends = {
-    select:({ask}) => ask("page_tab"),
+    select:async ({ask}) => { await told(ask); await ask("page_tab"); },
     link:async ({f}) => { await f.native.onDisconnect.fire(); f.ctx.setTimeout = () => 0; },
     closed:({f}) => f.chrome.tabs.onRemoved?.fire(7) ?? f.ctx.TrustyCancel.closed(7),
   };
@@ -174,10 +182,12 @@ test("the rule that ends a cancelled tab is one switch and its text follows it",
   }});
   assert.equal(hits, 1);
   await press(f, 7);
-  const select = await ask("page_tab");
-  assert.equal(select.error, "UserCancelled");
-  assert.match(select.next, /Only the user can release the tab/);
-  assert.doesNotMatch(select.next, /before you call browser_select/);
+  for (let i = 0; i < 4; i++) {
+    const select = await ask("page_tab");
+    assert.equal(select.error, "UserCancelled", String(i));
+    assert.match(select.next, /Only the user can release the tab/);
+    assert.doesNotMatch(select.next, /before you call browser_select/);
+  }
   assert.equal((await ask("page_reload")).error, "UserCancelled");
   assert.equal((await f.command("page_tab", {grant, tab:8})).ok, true);
   // Closing the tab still ends it. The shipped setting is every kind's test above.
@@ -188,6 +198,7 @@ test("the rule that ends a cancelled tab is one switch and its text follows it",
 test("a Cancel while browser_select runs is not lost", async () => {
   const {f, ask} = await ready();
   await press(f, 7);
+  await told(ask);
   const run = f.chrome.scripting.executeScript;
   let hold = true;
   f.chrome.scripting.executeScript = props => hold ? forever() : run(props);
@@ -197,6 +208,34 @@ test("a Cancel while browser_select runs is not lost", async () => {
   assert.equal((await pending).reason, "user_cancelled");
   hold = false;
   assert.equal((await ask("page_reload")).error, "UserCancelled");
+  await told(ask);
+  assert.equal((await ask("page_tab")).ok, true);
+});
+
+// #12983: the broker ends an op on an expired or released lease itself, so the select is all the worker sees of it.
+test("the first browser_select after each Cancel is refused and the next one ends the state", async () => {
+  const {f, grant, ask} = await ready();
+  const other = seedRow(f, "g-other");
+  const select = by => f.command("page_tab", {grant:by, tab:7});
+  // Cancelled while idle; whichever session asks next hears it, once for the tab.
+  for (const [first, second] of [[grant, grant], [other, other], [other, grant]]) {
+    await press(f, 7);
+    const {id, ...refused} = await select(first);
+    assert.deepEqual(refused, {ok:false, error:"UserCancelled", tab:7, next:NEXT});
+    assert.equal(f.ctx.TrustyCancel.blocked(7), true);
+    assert.equal((await select(second)).ok, true);
+    assert.equal(f.ctx.TrustyCancel.blocked(7), false);
+  }
+  // Neither another op's refusal nor the broker's own reset and clear count as told; a second Cancel starts again.
+  await press(f, 7);
+  assert.equal((await ask("page_reload")).error, "UserCancelled");
+  await ask("page_emulate", DEFAULTS);
+  await ask("page_headers", {origin:null, headers:[]});
+  await told(ask);
+  await press(f, 7);
+  await told(ask);
+  assert.equal((await ask("page_tab")).ok, true);
+  assert.equal((await ask("page_reload")).ok, true);
 });
 
 test("only the banner of the tab itself cancels it", async () => {
@@ -285,10 +324,24 @@ test("a cancelled navigation stops loading", async () => {
 
 test("a finished capture's entries go with the Cancel", async () => {
   const {f} = await ready();
-  let asked = [];
-  f.ctx.TrustyNetCapture.cancelTab = async tab => { asked.push(tab); };
+  const send = f.chrome.debugger.sendCommand;
+  f.chrome.debugger.sendCommand = async (target, method, params) => {
+    if (method === "Target.setAutoAttach" && params.autoAttach) f.chrome.debugger.onEvent.fire(target, "Network.requestWillBeSent",
+      {requestId:"r1", timestamp:10, type:"XHR", request:{url:"https://a.test/x", method:"GET", headers:{}}});
+    return send(target, method, params);
+  };
+  // The worker keeps what a capture holds under one timer, which it clears when it drops the entries.
+  const kept = async tab => {
+    const before = new Set(f.timers.keys());
+    const r = await f.command("page_capture_network", {grant:seedRow(f, "g-" + tab), tab, document:"doc-" + tab, ...CAPTURE,
+      window_ms:0});
+    assert.equal(r.ok, true, JSON.stringify(r));
+    const [key] = [...f.timers].find(([k, t]) => !before.has(k) && t.ms === KEEP_MS);
+    return key;
+  };
+  const [mine, other] = [await kept(7), await kept(8)];
   await press(f, 7);
-  assert.deepEqual(asked, [7]);
+  assert.deepEqual([f.timers.has(mine), f.timers.has(other)], [false, true]);
 });
 
 test("Cancel in one tab leaves the command of another tab and session running", async () => {

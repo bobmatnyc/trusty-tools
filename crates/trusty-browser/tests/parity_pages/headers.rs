@@ -564,6 +564,30 @@ async fn a_worker_refusal_of_a_set_reaches_the_agent() {
     rig.broker.close().await;
 }
 
+/// #12983: a set the user cancelled is refused with the reason and the step,
+/// from the clear that follows it, and nothing of the worker's refusal itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancelled_header_set_names_the_user() {
+    let ours = "The user cancelled work on this tab. Ask the user before you act on it again";
+    let named = r#"{"active":0,"user_cancelled":"ask first"}"#;
+    for (cleared, next) in [(named, "ask first"), (r#"{"active":0}"#, ours)] {
+        let mut rig = rig().await;
+        let grant = rig.secrets.grant("OPEN_KEY", SITE).await;
+        send_json(&mut rig.a, &set_frame("secret://OPEN_KEY", &grant)).await;
+        let fields = format!(r#","tab":7,"next":"{CANARY}""#);
+        refuse_next(&mut rig.worker, "UserCancelled", &fields).await;
+        answer(&mut rig.worker, cleared).await;
+        let reply = recv_json(&mut rig.a).await;
+        let detail = |k: &str| reply.get(k).and_then(Json::as_str).map(str::to_owned);
+        assert_eq!(detail("error").as_deref(), Some("UserCancelled"));
+        assert_eq!(detail("reason").as_deref(), Some("user_cancelled"));
+        assert_eq!(detail("next").as_deref(), Some(next), "{}", wire(&reply));
+        assert_eq!(reply.get("tab"), Some(&Json::Int(7)));
+        assert!(!rig.audit().contains(CANARY) && !wire(&reply).contains(CANARY));
+        rig.broker.close().await;
+    }
+}
+
 /// Point 6 (F6 guard 4): a header set before a capture is masked in its file,
 /// although the worker sent it unmasked. Fails with an empty mask in place of
 /// `core.headers.watch()` in `pages_netcap.rs`.
