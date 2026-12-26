@@ -136,7 +136,8 @@ fn ties_with_duplicate(
 
 /// The top [`SWEEP_K`] keys for `vector`, as `UsearchStore::search` finds them.
 /// #14095: a graph from `UsearchStore::new` has a beam of 64 at any size, and
-/// a sweep at that beam flagged 6,917 keys of which production missed 1,106.
+/// a sweep at that beam flagged 6,917 keys of which production missed 1,106
+/// (150K keys, dim 384, connectivity 16).
 /// What: the graph's own beam first; if `key` is absent, the wider beam
 /// production asks for at this size.
 fn self_hits(index: &Index, key: u64, vector: &[f32]) -> Result<Vec<u64>> {

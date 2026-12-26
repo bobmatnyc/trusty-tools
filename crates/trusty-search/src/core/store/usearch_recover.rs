@@ -58,6 +58,44 @@ pub(super) enum SaveVerdict {
 }
 
 impl UsearchStore {
+    /// Settle a failed `view` or `load`: usearch may have emptied the graph.
+    ///
+    /// What: puts the search slots back. If the graph is empty, records which
+    /// keys it lost, for [`Self::refuse_if_graph_lost`]. Writes are unaffected.
+    /// Precondition: `index` is this store's graph under its write lock.
+    /// Test: `super::lost_graph_14338_tests`.
+    pub(super) fn note_failed_open(&self, index: &Index) {
+        super::search_slots::restore(index);
+        if index.size() == 0 {
+            let next_key = self.next_key.load(Ordering::Relaxed);
+            self.lost_below.store(next_key, Ordering::Release);
+        }
+    }
+
+    /// `Err` while a failed open has left the graph empty and an id it lost is
+    /// still mapped (#14338).
+    ///
+    /// Why: a search of that graph answers "no matches" for a populated index.
+    /// What: any vector in the graph ends the refusal. An id mapped after the
+    /// failure is a write that has not added its vector yet, so it never
+    /// refuses. Call it under the graph read lock, before the search.
+    /// Test: `super::lost_graph_14338_tests::a_query_after_a_failed_demotion_is_refused_until_the_reload`,
+    /// `super::lost_graph_14338_tests::a_first_write_never_refuses_a_query`.
+    pub(super) async fn refuse_if_graph_lost(&self, index: &Index) -> Result<()> {
+        let below = self.lost_below.load(Ordering::Acquire);
+        if below == 0 || index.size() > 0 {
+            return Ok(());
+        }
+        if !self.id_to_key.read().await.values().any(|&k| k < below) {
+            return Ok(());
+        }
+        Err(anyhow!(
+            "vector search refused: the HNSW snapshot could not be opened and the in-memory \
+             graph is empty. Run a forced reindex, `trusty-search index <path> --force`, to \
+             rebuild it (#14338)"
+        ))
+    }
+
     /// Replace this store's in-memory HNSW state with the snapshot on disk at
     /// `hnsw_path`, when that snapshot passes every ordinary load guard.
     ///
@@ -139,7 +177,7 @@ impl UsearchStore {
         {
             let index = self.index.write().await;
             if let Err(e) = index.view(&path_str) {
-                super::search_slots::restore(&index); // #14095
+                self.note_failed_open(&index); // #14095, #14338
                 tracing::warn!(
                     "usearch: cannot adopt snapshot {} — view() failed ({e}); leaving the \
                      store as it was (issue #4707)",
@@ -153,6 +191,7 @@ impl UsearchStore {
             *key_map = new_key_to_id;
         }
         self.next_key.store(new_next_key.max(1), Ordering::Relaxed);
+        self.lost_below.store(0, Ordering::Release); // #14338
         self.compact.restore(churn, heal_epoch);
         self.compact.set_build_open(build_open);
         *self.tombstones.lock().await = tombstones;
@@ -306,7 +345,7 @@ impl UsearchStore {
         let vectors = index.size();
         let mut buffer = vec![0u8; index.serialized_length()];
         index.save_to_buffer(&mut buffer).map_err(|e| {
-            super::search_slots::restore(index); // #14095
+            self.note_failed_open(index); // #14095, #14338
             anyhow!(
                 "usearch failed to promote view → mutable load: {load_err}; and the mapped \
                  snapshot {} could not be serialized for an in-memory rebuild either: {e} \
@@ -315,13 +354,14 @@ impl UsearchStore {
             )
         })?;
         index.load_from_buffer(&buffer).map_err(|e| {
-            super::search_slots::restore(index); // #14095
+            self.note_failed_open(index); // #14095, #14338
             anyhow!(
                 "usearch failed to promote view → mutable load: {load_err}; and the in-memory \
                  rebuild of {} could not be deserialized: {e} (issue #6299)",
                 source.display(),
             )
         })?;
+        self.note_failed_open(index); // #14338: the mapping may be empty by now
         let size = index.size();
         if index.capacity() < size {
             super::search_slots::reserve(index, size.max(1))?;

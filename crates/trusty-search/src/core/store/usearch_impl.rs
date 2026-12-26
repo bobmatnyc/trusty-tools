@@ -104,6 +104,7 @@ impl VectorStore for UsearchStore {
             let index = self.index.read().await;
             // #8232: checked under the read lock the close's reset waits on.
             self.refuse_if_closed("search")?;
+            self.refuse_if_graph_lost(&index).await?; // #14338
             split.on_view = self.is_view.load(Ordering::Acquire);
             let traverse_at = Instant::now();
             split.lock_wait = traverse_at - started;
@@ -193,6 +194,7 @@ impl VectorStore for UsearchStore {
         let _slot = self.slots.query().await?; // #14095
         let index = self.index.read().await;
         self.refuse_if_closed("search")?;
+        self.refuse_if_graph_lost(&index).await?; // #14338
         let key_to_id = self.key_to_id.read().await;
         let on_view = self.is_view.load(Ordering::Acquire);
         let traverse_at = Instant::now();

@@ -126,7 +126,8 @@ pub(crate) async fn typeahead_report(
         tracing::warn!(index_id = %id, err = %e, "typeahead search error");
         (
             StatusCode::INTERNAL_SERVER_ERROR,
-            serde_json::json!({ "error": "internal search error" }),
+            // #14338: the cause names what the caller can do.
+            serde_json::json!({ "error": "internal search error", "message": format!("{e:#}") }),
         )
     })?;
     drop(indexer);

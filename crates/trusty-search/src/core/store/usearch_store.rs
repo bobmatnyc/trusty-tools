@@ -420,6 +420,9 @@ pub struct UsearchStore {
     pub(super) tombstones: tokio::sync::Mutex<super::usearch_tombstones::TombstoneState>,
     /// #14095: keeps searches of `index` within usearch's search slots.
     pub(super) slots: super::search_slots::SearchSlots,
+    /// #14338: ids with a smaller key were mapped when a failed open left the
+    /// graph empty; 0 = none. See [`Self::refuse_if_graph_lost`].
+    pub(super) lost_below: AtomicU64,
 }
 
 impl UsearchStore {
@@ -488,6 +491,7 @@ impl UsearchStore {
             promotions: AtomicU64::new(0),
             tombstones: tokio::sync::Mutex::new(Default::default()),
             slots: super::search_slots::SearchSlots::new(),
+            lost_below: AtomicU64::new(0),
         })
     }
 
