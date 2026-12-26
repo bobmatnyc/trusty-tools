@@ -11,7 +11,7 @@ and where this skill specifies it in full.
 | Component label | one or more, read off the file paths the finding cites, naming the project's own stack unit; none when no unit owns the path, plus a `no-component-label: <reason>` comment | "Labels" |
 | Priority label | `P0`–`P3`, applied **only** when the issue text itself asserts severity | "Labels" |
 | Workstream label | `ws/<session>`, the filing session's | "The Labels, Project, Milestone Standard" |
-| Milestone | parent's milestone → owning crate's `Backlog · <crate>` → the one `tm issue standard` names; else a `no-milestone: <reason>` comment | "Choosing the Milestone and the Project" |
+| Milestone | parent's milestone → owning crate's `Backlog · <crate>` (a bug never inherits a feature milestone); else a `no-milestone: <reason>` comment | "Choosing the Milestone and the Project" |
 | Project | by crate/topic fit from the live list, or `default_project`; attached with `gh project item-add <number> --owner <owner>` | "Projects" |
 | Relationships | native sub-issue and blocked-by only; `Refs #N` is fix linkage, never an issue-to-issue link | "Relationships (native, never prose)" |
 | Lifecycle states | `open → status:in-progress → status:coded → status:merged → status:tested → closed`, mutually exclusive, moved in step with the project's `Status` field | "Lifecycle", "Every issue: milestone, relationships, state" |
