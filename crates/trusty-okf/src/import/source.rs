@@ -184,7 +184,7 @@ impl ImportSource for DocTreeSource {
     }
 }
 
-type OpenFail = (&'static str, std::io::Error);
+pub(crate) type OpenFail = (&'static str, std::io::Error);
 
 /// Open `root/<parts>` for reading without following any symbolic link:
 /// each directory is opened relative to the previous one with
@@ -194,7 +194,7 @@ type OpenFail = (&'static str, std::io::Error);
 /// Errors carry the report code: a link is `symlink`; a socket or FIFO the
 /// platform refuses to open is `unsupported_format`; else `fetch_error`.
 #[cfg(unix)]
-fn open_beneath(root: &Path, parts: &[&std::ffi::OsStr]) -> Result<File, OpenFail> {
+pub(crate) fn open_beneath(root: &Path, parts: &[&std::ffi::OsStr]) -> Result<File, OpenFail> {
     use rustix::fs::{Mode, OFlags, open, openat};
     use rustix::io::Errno;
     let io = |code: &'static str, e: Errno| (code, std::io::Error::from(e));
@@ -227,7 +227,7 @@ fn open_beneath(root: &Path, parts: &[&std::ffi::OsStr]) -> Result<File, OpenFai
 
 /// The portable fallback: refuse a link on any component, then open.
 #[cfg(not(unix))]
-fn open_beneath(root: &Path, parts: &[&std::ffi::OsStr]) -> Result<File, OpenFail> {
+pub(crate) fn open_beneath(root: &Path, parts: &[&std::ffi::OsStr]) -> Result<File, OpenFail> {
     let mut probe = root.to_path_buf();
     for part in parts {
         probe.push(part);
@@ -242,7 +242,7 @@ fn open_beneath(root: &Path, parts: &[&std::ffi::OsStr]) -> Result<File, OpenFai
 /// Check the type and size of the open file (`fstat`) and read it, both on
 /// the one handle; the read is bounded so a file that grows after the check
 /// is still refused as `too_large`.
-fn read_checked(file: File) -> Result<Vec<u8>, (&'static str, String)> {
+pub(crate) fn read_checked(file: File) -> Result<Vec<u8>, (&'static str, String)> {
     let meta = file
         .metadata()
         .map_err(|e| ("fetch_error", e.to_string()))?;

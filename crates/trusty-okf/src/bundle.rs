@@ -11,7 +11,8 @@
 //! reads one concept. The writes live in submodules: [`put`] (`put`,
 //! `verify`, §2.10), [`moves`] (`move_concept`), [`index_md`]
 //! (`regenerate_indexes`), [`log_md`], [`record`] (the verification record
-//! and axis), [`paths`] (§2.11), [`graph`] (graph read). Slice S3 of #10746.
+//! and axis), [`paths`] (§2.11), [`graph`] (graph read), [`tree`] (the
+//! read-only walk that counts its skips, #14392). Slice S3 of #10746.
 //! S5: [`ops`] (the §4.11 operation journal) and [`recover`]
 //! (`recover_interrupted`, `Bundle::recover`); `open` and the build layer
 //! report and refuse interrupted operations without recovering them.
@@ -47,6 +48,7 @@ pub mod paths;
 pub mod put;
 pub mod record;
 pub mod recover;
+pub mod tree;
 pub(crate) mod walk;
 
 pub use adopt::AdoptReport;
