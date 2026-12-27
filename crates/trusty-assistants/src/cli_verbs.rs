@@ -295,6 +295,12 @@ pub(crate) fn refusal_exit(e: &anyhow::Error) -> Option<(String, u8)> {
             .is_refusal()
             .then(|| (r.to_string(), crate::okg_import::EXIT_REFUSED));
     }
+    // #14482
+    if let Some(r) = e.downcast_ref::<crate::okg_import::drive::DriveError>() {
+        return r
+            .is_refusal()
+            .then(|| (r.to_string(), crate::okg_import::EXIT_REFUSED));
+    }
     let r = e.downcast_ref::<crate::settings::SettingsError>()?;
     r.is_refusal()
         .then(|| (r.to_string(), crate::settings::EXIT_REFUSED))
