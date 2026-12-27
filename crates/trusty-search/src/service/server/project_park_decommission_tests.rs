@@ -53,6 +53,17 @@ impl Fixture {
         self.router.dispatch(&frame).await
     }
 
+    /// The result of a decommission park; a refusal panics with its RPC error.
+    async fn decommissioned(&self) -> serde_json::Value {
+        let answer = self
+            .call(serde_json::json!({ "index_id": self.id, "decommission": true }))
+            .await;
+        match answer.result {
+            Some(result) => result,
+            None => panic!("the decommission park was refused: {:?}", answer.error),
+        }
+    }
+
     async fn watching(&self) -> bool {
         self.state
             .watcher_manager
@@ -64,6 +75,13 @@ impl Fixture {
 /// Register, load and watch a main checkout under `id` (ids are per test:
 /// the reindex claim slot is process-global, #10307).
 async fn fixture(id: &'static str) -> Fixture {
+    // #14094: with RUST_LOG set, a run shows the residency-park refusal line.
+    if std::env::var_os("RUST_LOG").is_some() {
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+            .with_test_writer()
+            .try_init();
+    }
     let tmp = tempfile::tempdir().expect("tempdir");
     let (root_guard, root) = super::test_support::allowlisted_index_root("ts-10989-decom-");
     std::fs::create_dir_all(root.join(".git")).expect("a main checkout's .git directory");
@@ -121,11 +139,7 @@ async fn a_decommission_park_unloads_a_main_checkout_stops_its_watcher_and_keeps
     assert_eq!(err.code, CODE_CONFLICT);
     assert_eq!(err.data.expect("data")["error"], "park_refused");
 
-    let parked = fx
-        .call(serde_json::json!({ "index_id": fx.id, "decommission": true }))
-        .await
-        .result
-        .expect("a decommission park of a main checkout succeeds");
+    let parked = fx.decommissioned().await;
     assert_eq!(parked["parked"], true, "{parked}");
     assert_eq!(parked["reason"], "decommissioned", "{parked}");
     assert_eq!(parked["unloaded"], true, "{parked}");
@@ -159,11 +173,7 @@ async fn a_decommission_park_stops_a_watch_left_on_a_non_resident_index() {
         "premise: the watch outlived the handle"
     );
 
-    let parked = fx
-        .call(serde_json::json!({ "index_id": fx.id, "decommission": true }))
-        .await
-        .result
-        .expect("parked");
+    let parked = fx.decommissioned().await;
     assert_eq!(parked["unloaded"], true, "{parked}");
     assert!(!fx.watching().await, "the stale watch stopped");
     assert!(fx.corpus().exists(), "the corpus is kept");
@@ -216,11 +226,7 @@ async fn a_decommission_park_whose_unload_is_refused_leaves_the_index_unparked()
 async fn a_decommission_park_then_unpark_reloads_the_index_and_restarts_its_watcher() {
     let fx = fixture("decom-unpark-10989").await;
     let id = IndexId::new(fx.id);
-    let parked = fx
-        .call(serde_json::json!({ "index_id": fx.id, "decommission": true }))
-        .await
-        .result
-        .expect("parked");
+    let parked = fx.decommissioned().await;
     assert_eq!(parked["unloaded"], true, "{parked}");
     assert!(
         !fx.watching().await,
