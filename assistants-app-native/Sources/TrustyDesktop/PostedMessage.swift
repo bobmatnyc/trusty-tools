@@ -29,7 +29,7 @@ struct SavedPost: Decodable, Equatable {
         at = time.flatMap(Self.date)
         text = answer.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 } ?? Self.unreadable
         label = if architect == true { "Answer from the Architect" }
-            else if let check { "Scheduled check" + (check.failed == true ? " failed" : "") + (check.title.map { " · " + $0 } ?? "") }
+            else if let check { "Routine check" + (check.failed == true ? " failed" : "") + (check.title.map { " · " + $0 } ?? "") }
             else if plan != nil { "Scheduled task" }
             else { "Automatic message" }
     }

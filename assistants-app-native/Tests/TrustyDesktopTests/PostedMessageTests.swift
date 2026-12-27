@@ -34,8 +34,8 @@ private final class PostServer: URLProtocol, @unchecked Sendable {
     private func posts(_ scheduled: String) throws -> [Message] { try history(Self.body(scheduled)).messages.filter { $0.posted != nil } }
 
     func testEachKindSaysWhoseTextItIs() throws {
-        for (entry, label) in [(Self.architect, "Answer from the Architect"), (Self.check, "Scheduled check · New post"),
-                               (#"{"at":"2026-12-27T14:10:00Z","answer":"x","plan":"p1","check":{"title":"New post","failed":true}}"#, "Scheduled check failed · New post"),
+        for (entry, label) in [(Self.architect, "Answer from the Architect"), (Self.check, "Routine check · New post"),
+                               (#"{"at":"2026-12-27T14:10:00Z","answer":"x","plan":"p1","check":{"title":"New post","failed":true}}"#, "Routine check failed · New post"),
                                (#"{"at":"2026-12-27T14:10:00Z","answer":"x","plan":"p1"}"#, "Scheduled task"),
                                (#"{"at":"2026-12-27T14:10:00Z","answer":"x","new_kind":{"a":1}}"#, "Automatic message")] {
             let shown = try posts("[\(entry)]")
@@ -134,7 +134,8 @@ private final class PostServer: URLProtocol, @unchecked Sendable {
 
     private static let key = ThreadKey(assistant: "sample", thread: "t")
     private func loaded(_ scheduled: String, turns: String) async throws -> ChatStore {
-        PostServer.thread.withLock { $0 = Self.body(scheduled, turns: turns) }
+        let thread = Self.body(scheduled, turns: turns)
+        PostServer.thread.withLock { $0 = thread }
         PostServer.paths.withLock { $0 = [] }
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [PostServer.self]
@@ -144,7 +145,13 @@ private final class PostServer: URLProtocol, @unchecked Sendable {
         let session = NativeSession(port: 1, signer: .init(), challenge: "posts", process: Process(),
                                     input: Pipe().fileHandleForWriting, configuration: config)
         #endif
-        addTeardownBlock { @MainActor in session.close() }
+        addTeardownBlock { @MainActor in
+            #if os(iOS)
+            session.transport.invalidateAndCancel()
+            #else
+            session.close()
+            #endif
+        }
         let store = ChatStore(api: .init(session: session))
         store.selection = Self.key
         await store.load(Self.key)
