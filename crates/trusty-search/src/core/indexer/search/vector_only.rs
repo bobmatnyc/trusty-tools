@@ -185,6 +185,7 @@ impl CodeIndexer {
             results,
             dropped,
             exact_match: ExactMatchReport::default(),
+            word_lane_degraded: false,
             vector_lane_error: None,
             timings: clock.finish(self.hnsw_promotions(), query_rehydrate_waited_ms()),
         })

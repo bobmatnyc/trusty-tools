@@ -66,6 +66,7 @@ async fn contended_index(id: &str, root: &Path) -> (Arc<SearchAppState>, PathBuf
             .expect("seed chunk");
     }
     indexer.quarantine_detached_corpus(CorpusOpenFailure::Contention, "test holder");
+    crate::core::indexer::test_engines::corpus_let_go(indexer.lexical_lane().cloned()).await;
     let holder = CorpusStore::open(&redb).expect("holder takes the lock");
     let registry = IndexRegistry::new();
     registry.register(IndexHandle::bare(
@@ -669,4 +670,42 @@ async fn a_corpus_that_cannot_be_read_back_stays_quarantined() {
         ReopenOutcome::NotTransient,
         "an unreadable corpus is not retried"
     );
+}
+
+/// #14194: an index whose corpus was locked at boot has no word index; the
+/// sweep that re-opens the corpus opens it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn a_boot_quarantine_recovery_opens_the_word_index() {
+    use crate::core::lexical::{LaneState, WordFilter, TANTIVY_IDS};
+    let _data = crate::service::server::tests_components::IsolatedDataDir::new();
+    let id = "word-index-boot-14194";
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (state, _redb, holder) = contended_index(id, dir.path()).await;
+    // The boot itself: the production loader against the held corpus.
+    TANTIVY_IDS.lock().unwrap().push(id.to_string());
+    let mut entry = PersistedIndex::new(id.to_string(), dir.path().to_path_buf());
+    entry.colocated = true;
+    let embedder: Arc<dyn Embedder> = Arc::new(MockEmbedder::new(8));
+    let booted = build_indexer_from_entry(&entry, &embedder).await;
+    let h = handle(&state, id);
+    *h.indexer.write().await = booted.expect("boot without a corpus");
+    let lane = h.indexer.read().await.lexical_lane().cloned().unwrap();
+    assert!(h.indexer.read().await.is_write_quarantined());
+    assert_eq!(lane.state(), LaneState::Closed);
+
+    drop(holder);
+    assert_eq!(reopen_sweep_once(&state).await, 1);
+    let mut answer = None;
+    for _ in 0..200 {
+        let wait = Duration::from_millis(500);
+        let filter = WordFilter::default();
+        answer = lane.search("reopen_marker", filter, 5, wait).await;
+        if answer.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let answer = answer.unwrap_or_else(|| panic!("no word index: {:?}", lane.status()));
+    assert_eq!((answer.hits.len(), answer.stale), (1, false));
 }

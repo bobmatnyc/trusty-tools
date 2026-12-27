@@ -84,11 +84,14 @@ pub struct ChatMessage {
 /// provider is configured at all; `502` when the provider failed or the stream
 /// reported an error; `500` when the collector task could not be joined. The
 /// status becomes the JSON-RPC code. A search that fails is NOT an error — the
-/// question is answered without grounding context.
+/// question is answered without grounding context, and `context_error` in the
+/// envelope says why. `word_lane_degraded` is another case: the search ran, and
+/// the word index gave it no current answer. Each key is absent otherwise.
 ///
 /// Test: `an_empty_message_is_refused_identically_on_both_transports`,
 /// `chat_without_a_provider_is_refused_identically_on_both_transports`,
-/// `the_question_alias_decodes_on_both_transports`.
+/// `the_question_alias_decodes_on_both_transports`,
+/// `a_chat_whose_context_search_fails_says_so`.
 pub(crate) async fn chat_report(
     state: &Arc<SearchAppState>,
     req: ChatRequest,
@@ -135,14 +138,13 @@ pub(crate) async fn chat_report(
     };
 
     // 1. Search the index for context (best-effort — empty context is fine).
-    let (context_snippet, sources) =
-        match search_for_context(state.as_ref(), &req.index_id, &req.message, top_k).await {
-            Ok(pair) => pair,
-            Err(e) => {
-                tracing::warn!("chat: search for context failed: {e}");
-                (String::new(), Vec::new())
-            }
-        };
+    let found = search_for_context(state.as_ref(), &req.index_id, &req.message, top_k).await;
+    // #14194: a failed search is not an empty one; the reply says which it was.
+    let context_error = found.as_ref().err().cloned();
+    if let Some(e) = &context_error {
+        tracing::warn!("chat: search for context failed: {e}");
+    }
+    let (context_snippet, sources, word_lane_degraded) = found.unwrap_or_default();
 
     // 2. Build messages: system prompt with context, then history, then new user message.
     let system = format!(
@@ -224,13 +226,21 @@ pub(crate) async fn chat_report(
     }
 
     let model = provider.model().to_string();
-    Ok(serde_json::json!({
+    let mut body = serde_json::json!({
         "reply": reply,
         "answer": reply,
         "sources": sources,
         "model": model,
         "provider": provider.name(),
-    }))
+    });
+    // #14194: present only when true, so the in-memory reply is unchanged.
+    if word_lane_degraded {
+        body["word_lane_degraded"] = true.into();
+    }
+    if let Some(e) = context_error {
+        body["context_error"] = e.into();
+    }
+    Ok(body)
 }
 
 /// Run a hybrid search and format the results as both an LLM-ready context
@@ -239,7 +249,8 @@ pub(crate) async fn chat_report(
 /// Why: The chat endpoint needs the formatted context for the system prompt
 /// *and* the structured chunks so callers (MCP, CLI) can cite sources.
 /// What: Performs a `top_k` search on `index_id` with `query`, returns
-/// `(context_string, sources_json_array)`.
+/// `(context_string, sources_json_array, word_lane_degraded)`; the flag says
+/// the word lane gave no answer, or one with older words (#14194).
 /// Test: With an unknown index_id, returns Err. With a valid index, the
 /// returned context contains `[File: ...]` markers and `sources.len() <= top_k`.
 async fn search_for_context(
@@ -247,7 +258,7 @@ async fn search_for_context(
     index_id: &str,
     query: &str,
     top_k: usize,
-) -> Result<(String, Vec<serde_json::Value>), String> {
+) -> Result<(String, Vec<serde_json::Value>, bool), String> {
     use crate::core::{indexer::SearchQuery, registry::IndexId};
     let id = IndexId::new(index_id.to_string());
     let handle = state
@@ -273,7 +284,9 @@ async fn search_for_context(
         lexical_limit: None,
     };
     let indexer = handle.indexer.read().await;
-    let results = indexer.search(&q).await.map_err(|e| e.to_string())?;
+    let found = indexer.search_once(&q, None).await;
+    let found = found.map_err(|e| e.to_string())?;
+    let results = found.results;
     let mut out = String::new();
     let mut sources: Vec<serde_json::Value> = Vec::with_capacity(results.len());
     for (i, r) in results.iter().enumerate() {
@@ -298,5 +311,5 @@ async fn search_for_context(
             "match_reason": r.match_reason,
         }));
     }
-    Ok((out, sources))
+    Ok((out, sources, found.word_lane_degraded))
 }

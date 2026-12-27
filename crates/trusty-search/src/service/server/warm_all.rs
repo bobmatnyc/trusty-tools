@@ -20,6 +20,7 @@ use axum::{http::StatusCode, Json};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::session_warm::{session_start_report, SessionWarm};
 use super::state::SearchAppState;
 use crate::core::registry::IndexId;
 
@@ -69,6 +70,10 @@ pub struct WarmStartRequest {
     /// Warm concurrency override (clamped to `1..=`[`MAX_WARM_CONCURRENCY`]).
     #[serde(default)]
     pub concurrency: Option<usize>,
+    /// #14194: warm only these ids, for one session. Absent warms every index.
+    /// Refused together with the two fields above, which do not apply to it.
+    #[serde(default)]
+    pub index_ids: Option<Vec<String>>,
 }
 
 /// One run's resolved configuration.
@@ -187,6 +192,8 @@ struct Inner {
 pub struct WarmTracker {
     inner: Mutex<Inner>,
     rss_probe: Mutex<fn() -> Option<u64>>,
+    /// #14194: the per-session warms, beside the one warm-all job.
+    pub(crate) session: SessionWarm,
 }
 
 impl Default for WarmTracker {
@@ -194,6 +201,7 @@ impl Default for WarmTracker {
         Self {
             inner: Mutex::new(Inner::default()),
             rss_probe: Mutex::new(crate::core::memguard::current_rss_mb),
+            session: SessionWarm::default(),
         }
     }
 }
@@ -203,7 +211,7 @@ impl WarmTracker {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn rss_mb(&self) -> Option<u64> {
+    pub(super) fn rss_mb(&self) -> Option<u64> {
         (self.rss_probe.lock().unwrap_or_else(|e| e.into_inner()))()
     }
 
@@ -228,7 +236,11 @@ impl WarmTracker {
     /// What: an expired pin is removed on the read that finds it (#9027).
     /// Test: `a_warmed_index_is_pinned_for_the_window_then_released`,
     /// `expired_pins_are_pruned`.
+    /// #14194: also `true` while a session warm is loading `id`, and only then.
     pub fn is_pinned(&self, id: &str) -> bool {
+        if self.session.is_loading(id) {
+            return true;
+        }
         let mut inner = self.lock();
         let Some(until) = inner.pins.get(id).copied() else {
             return false;
@@ -366,7 +378,12 @@ pub(crate) fn warm_start_report(
     state: &Arc<SearchAppState>,
     req: Option<WarmStartRequest>,
 ) -> Result<Value, (StatusCode, Value)> {
-    let config = WarmConfig::resolve(&req.unwrap_or_default()).map_err(|message| {
+    let mut req = req.unwrap_or_default();
+    if let Some(ids) = req.index_ids.take() {
+        let extras = req.window_secs.is_some() || req.concurrency.is_some();
+        return session_start_report(state, ids, extras);
+    }
+    let config = WarmConfig::resolve(&req).map_err(|message| {
         (
             StatusCode::BAD_REQUEST,
             json!({
@@ -636,6 +653,7 @@ pub(crate) fn warm_status_report(state: &Arc<SearchAppState>) -> Value {
             "ceiling_unenforced": inner.run.as_ref().is_some_and(|r| r.ceiling_unenforced),
         },
         "indexes": rows,
+        "session": state.warm.session.status(),
     })
 }
 

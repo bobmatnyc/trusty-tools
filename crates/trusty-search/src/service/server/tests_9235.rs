@@ -39,7 +39,7 @@ fn chunk(i: usize) -> RawChunk {
 
 async fn state_with_chunks(id: &str, n: usize) -> (Arc<SearchAppState>, tempfile::TempDir) {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let indexer = CodeIndexer::new(id, tmp.path());
+    let indexer = CodeIndexer::new(id, tmp.path()).with_memory_words();
     commit_chunks(&indexer, n).await;
     (register(id, indexer, tmp.path()).await, tmp)
 }
@@ -142,7 +142,7 @@ async fn status_and_search_meta_report_no_bm25_truncation_under_the_cap() {
 async fn status_reports_bm25_truncation_unavailable_when_the_durable_count_errors() {
     let id = "bm25-unreadable-9235";
     let tmp = tempfile::tempdir().expect("tempdir");
-    let mut indexer = CodeIndexer::new(id, tmp.path());
+    let mut indexer = CodeIndexer::new(id, tmp.path()).with_memory_words();
     let corpus = Arc::new(
         crate::core::corpus::CorpusStore::open(&tmp.path().join("index.redb"))
             .expect("open corpus"),

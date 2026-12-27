@@ -20,7 +20,8 @@ use crate::core::corpus::CorpusStore;
 const FILES: usize = 10;
 
 fn make_indexer_with_corpus(redb_path: &std::path::Path) -> CodeIndexer {
-    let mut idx = CodeIndexer::new("bm25-truncation-test", "/tmp/bm25-truncation-test");
+    let mut idx =
+        CodeIndexer::new("bm25-truncation-test", "/tmp/bm25-truncation-test").with_memory_words();
     let store = CorpusStore::open(redb_path).expect("open corpus store");
     idx.set_corpus_store(Arc::new(store));
     idx

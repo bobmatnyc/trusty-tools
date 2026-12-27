@@ -20,6 +20,8 @@
 //!   again; a person changes when a new mail names them.
 //! - A dry run takes the same path, keeps each entry in memory and writes
 //!   nothing.
+//! - A role mailbox has the type `Mailbox`, and an entry without a name the
+//!   mark `name_status: unknown`, by the rules of [`names`]. #14461
 //!
 //! [`Counts`] hold numbers only.
 //! Test: `sent_mail_tests.rs` beside this file.
@@ -31,26 +33,26 @@ use chrono::{DateTime, FixedOffset, Utc};
 
 use self::entry::{Named, Sent, day_of, hex, mail_of, person_item, slug, stamp, strings_of, text};
 use super::apply::IMPORT_ACTOR;
+use super::open::{Out, open_tree};
 use crate::OkfError;
 use crate::build::ledger::{ItemStatus, Ledger, LedgerRecord};
 use crate::build::registry::{SourceRegistry, SourceSpec};
 use crate::build::trust::{TRUST_KEY, TrustLabel};
-use crate::bundle::Bundle;
 use crate::bundle::commit::LogMode;
-use crate::bundle::log_md::LogBatch;
 use crate::bundle::ops::failpoint;
-use crate::bundle::paths::{io_err, read_rel};
+use crate::bundle::paths::read_rel;
 use crate::bundle::put::WriteKind;
 use crate::bundle::record::instant_string;
-use crate::bundle::tree::{SkipReason, Tree, read_tree};
+use crate::bundle::tree::Tree;
 use crate::format::concept::{Concept, link_values, parse_concept};
 use crate::format::fields::Actor;
 use crate::format::hash::bytes_hash;
 use crate::format::id::ConceptId;
 use crate::format::write::WriteMode;
-use crate::state::revisions::{self, run_id};
+use crate::state::revisions;
 
-mod entry;
+pub(super) mod entry;
+pub mod names;
 mod takeover;
 
 pub use takeover::Takeover;
@@ -58,11 +60,11 @@ pub use takeover::Takeover;
 /// The ledger fingerprint of a person: their content is not of the source.
 const PERSON: &str = "person";
 /// The bytes on disk are not the ones an import wrote.
-const BY_HAND: &str = "changed by hand";
+pub(super) const BY_HAND: &str = "changed by hand";
 /// No record says who wrote the file.
-const NOT_PROVEN: &str = "not proven to be from an import";
+pub(super) const NOT_PROVEN: &str = "not proven to be from an import";
 /// The ledger names the entry and its file is gone.
-const REMOVED: &str = "removed by hand";
+pub(super) const REMOVED: &str = "removed by hand";
 
 /// One sent mail, ready to write.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,12 +112,6 @@ enum Change {
     Changed,
     Same,
     Left(&'static str),
-}
-
-/// The open bundle of a run that writes.
-struct Out {
-    bundle: Bundle,
-    batch: LogBatch,
 }
 
 /// One import of sent mails into one bundle. See the module doc.
@@ -173,28 +169,8 @@ impl SentMailImport {
         dry: bool,
         now: DateTime<FixedOffset>,
     ) -> Result<SentMailImport, OkfError> {
-        let read = || -> Result<Tree, OkfError> {
-            let tree = read_tree(parent, folder)?;
-            if tree.skipped.contains_key(&SkipReason::Link) {
-                return Err(OkfError::PathEscape(parent.join(folder)));
-            }
-            Ok(tree)
-        };
-        let mut root = parent.join(folder);
-        let mut tree = read()?;
-        // A linked `_sources` is refused here, before the lock file is made.
-        SourceRegistry::load(&root)?;
-        let mut out = None;
-        if !dry {
-            make_folder(&root)?;
-            let bundle = Bundle::at(&root)?;
-            bundle.check_recovery(&[])?;
-            root = bundle.root().to_path_buf();
-            tree = read()?;
-            let run = run_id("sent-mail", &[&store.id, &instant_string(&now)]);
-            let batch = LogBatch::begin(&bundle, &run)?;
-            out = Some(Out { bundle, batch });
-        }
+        let opened = open_tree(parent, folder, "sent-mail", &store.id, dry, &now)?;
+        let (root, tree, out) = (opened.root, opened.tree, opened.out);
         let mut proofs: HashMap<String, HashMap<String, bool>> = HashMap::new();
         let mut adopted: HashMap<String, HashSet<String>> = HashMap::new();
         if root.exists() {
@@ -239,6 +215,7 @@ impl SentMailImport {
         for id in &tree.unread {
             self.index_id(id, None);
         }
+        let mut quoted = Vec::new();
         for e in &tree.entries {
             let item = e.entity.get_str("source_item_id");
             self.index_id(e.id.as_str(), item);
@@ -247,6 +224,7 @@ impl SentMailImport {
                 for address in strings_of(e.entity.frontmatter.get("addresses")) {
                     if e.id.as_str().starts_with("people/") {
                         let id = e.id.as_str().to_string();
+                        quoted.push((names::unquote(&address).to_lowercase(), id.clone()));
                         self.people.entry(address.to_lowercase()).or_insert(id);
                     }
                 }
@@ -257,6 +235,11 @@ impl SentMailImport {
             let to = to.filter(|t| t.starts_with("people/")).collect();
             let day = e.entity.get_str("source_timestamp").unwrap_or_default();
             self.links.insert(mail.to_string(), (day_of(day), to));
+        }
+        // #14461: an earlier import kept a quote as part of an address. An
+        // entry with the address itself goes before such a one.
+        for (address, id) in quoted {
+            self.people.entry(address).or_insert(id);
         }
     }
 
@@ -620,15 +603,6 @@ impl SentMailImport {
             Some(_) => Change::Changed,
             None => Change::New,
         })
-    }
-}
-
-/// Create the bundle folder, readable by its owner only.
-fn make_folder(root: &Path) -> Result<(), OkfError> {
-    use std::os::unix::fs::DirBuilderExt;
-    match std::fs::DirBuilder::new().mode(0o700).create(root) {
-        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => Err(io_err(root, e)),
-        _ => Ok(()),
     }
 }
 

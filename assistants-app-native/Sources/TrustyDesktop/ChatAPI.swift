@@ -102,8 +102,10 @@ struct Message: Codable, Identifiable {
     var unfinished: Bool? = nil
     /// #14331: the question the server stored on this reply.
     var request: OwnerRequest? = nil
+    /// #14492: whose text this is, when it belongs to no turn; see `SavedPost`.
+    var posted: String? = nil
     var submissionLabel: String? {
-        submittedAt.map { "Submitted " + $0.formatted(date: .abbreviated, time: .standard) }
+        posted != nil ? nil : submittedAt.map { "Submitted " + $0.formatted(date: .abbreviated, time: .standard) }
     }
 }
 
@@ -152,7 +154,6 @@ struct ChatAPI {
         let assistants: [String]
         let projects: [WorkspaceProject]?
     }
-    struct History: Decodable { let turns: [SavedTurn] }
     struct Receipt: Decodable {
         let turn_id: String
         let thread: ThreadItem
@@ -201,6 +202,11 @@ struct ChatAPI {
         try await json(["usage"], body: ["zone": TimeZone.current.identifier])
     }
     #endif
+
+    /// Only these assistants have the knowledge routes; the gateway refuses any other name (#14391).
+    static func offersOKG(_ assistant: String) -> Bool {
+        assistant != "settings" && assistant.wholeMatch(of: /[A-Za-z0-9_-]{1,64}/) != nil
+    }
 
     func agents() async throws -> Agents { try await json(["assistants"]) }
     func directory() async throws -> Directory { try await json(["threads"]) }

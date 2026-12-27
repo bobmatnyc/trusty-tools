@@ -16,11 +16,17 @@ use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
 use super::SentMail;
+use super::names::{is_named, is_role, unquote};
 use crate::format::concept::Concept;
 use crate::format::id::ConceptId;
 
 /// How the first line of a person's text starts.
 const SENT_LINE: &str = "Mails sent to this address:";
+/// The type of an entry for a person, and for a mailbox of a role.
+const PERSON: &str = "Person";
+const MAILBOX: &str = "Mailbox";
+/// The key that says `unknown` while the title is only an address.
+const NAME_STATUS: &str = "name_status";
 /// The longest slug, in characters.
 const SLUG: usize = 60;
 
@@ -62,23 +68,38 @@ pub(super) fn start(old: Option<&Concept>, id: &ConceptId, kind: &str) -> Concep
 ///
 /// What: an existing person keeps the title, the text below the first line
 /// and every key not named here (organizations, mentions, sources). Aliases
-/// only grow. A title that is still the bare address gives way to the first
-/// name seen.
+/// only grow. A title that is still only an address gives way to the first
+/// name seen, and the mark for "no name" goes. #14461: whether the entry is a
+/// person or a role mailbox follows from its title and addresses each time,
+/// so it does not depend on the order of the mails.
 /// Test: `july_entries_are_taken_over_in_place`,
+/// `a_role_mailbox_and_an_unknown_name_are_marked`,
+/// `an_entry_with_a_quoted_address_gets_no_second_one`,
 /// `people_carry_names_aliases_and_counts`.
 pub(super) fn person(c: &mut Concept, address: &str, who: &Named, sent: &Sent) {
     let title = match c.get("title").and_then(Value::as_str) {
-        Some(t) if !t.is_empty() && t != address => t.to_string(),
+        Some(t) if !t.is_empty() && (is_named(t) || who.names.is_empty()) => t.to_string(),
         _ => who.title(address).to_string(),
     };
     let mut aliases = strings(c, "aliases");
     aliases.extend(who.names.keys().cloned());
     aliases.remove(&title);
     let mut addresses = strings(c, "addresses");
-    if !addresses.iter().any(|a| a.eq_ignore_ascii_case(address)) {
+    let known = |a: &String| unquote(a).eq_ignore_ascii_case(address);
+    if !addresses.iter().any(known) {
         addresses.insert(address.to_string());
     }
     c.set("title", text(&title));
+    let kind = c.get("type").and_then(Value::as_str);
+    if matches!(kind, Some(PERSON | MAILBOX)) {
+        let role = is_role(&title, addresses.iter().map(String::as_str));
+        c.set("type", text(if role { MAILBOX } else { PERSON }));
+    }
+    if is_named(&title) {
+        c.remove(NAME_STATUS);
+    } else {
+        c.set(NAME_STATUS, text("unknown"));
+    }
     set_list(c, "aliases", aliases);
     set_list(c, "addresses", addresses);
     let Sent { count, first, last } = sent;
@@ -109,7 +130,7 @@ pub(super) fn person_item(address: &str) -> String {
 }
 
 /// `at` to the second, as an entry writes it.
-pub(super) fn stamp(at: DateTime<Utc>) -> String {
+pub(in crate::import) fn stamp(at: DateTime<Utc>) -> String {
     at.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
@@ -118,7 +139,7 @@ pub(super) fn day_of(at: &str) -> String {
     at.chars().take(10).collect()
 }
 
-pub(super) fn text(s: &str) -> Value {
+pub(in crate::import) fn text(s: &str) -> Value {
     Value::String(s.to_string())
 }
 
@@ -163,7 +184,7 @@ fn with_head(body: &str, head: &str) -> String {
 }
 
 /// The SHA-256 of `s` in hex.
-pub(super) fn hex(s: &str) -> String {
+pub(in crate::import) fn hex(s: &str) -> String {
     let digest = Sha256::digest(s.as_bytes());
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -172,7 +193,7 @@ pub(super) fn hex(s: &str) -> String {
 /// [`SLUG`] characters, `x` when nothing is left.
 ///
 /// Test: `ids_are_the_ones_of_the_first_import`.
-pub(super) fn slug(name: &str) -> String {
+pub(in crate::import) fn slug(name: &str) -> String {
     let mut out = String::new();
     for c in name.nfkd().filter(char::is_ascii) {
         if c.is_ascii_alphanumeric() {

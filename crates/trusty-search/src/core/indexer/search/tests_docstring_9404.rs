@@ -12,6 +12,7 @@
 
 use crate::core::chunker::{ChunkType, RawChunk};
 use crate::core::classifier::{QueryClassifier, QueryIntent};
+use crate::core::indexer::test_engines::{on_both, TestEngine};
 use crate::core::indexer::{CodeIndexer, SearchMode, SearchQuery, SearchStage};
 
 /// `BugDebt` via "error" — the intent `effective_mode` leaves on `Code`.
@@ -68,11 +69,13 @@ fn query(top_k: usize, mode: SearchMode) -> SearchQuery {
     }
 }
 
-async fn indexer(chunks: Vec<RawChunk>) -> CodeIndexer {
+async fn indexer(on: &TestEngine, chunks: Vec<RawChunk>) -> CodeIndexer {
     assert_eq!(QueryClassifier::classify(QUERY), QueryIntent::BugDebt);
-    let idx = CodeIndexer::new("ds-9404", "/tmp/ds-9404");
+    let idx = on
+        .indexer(CodeIndexer::new("ds-9404", "/tmp/ds-9404"))
+        .await;
     for c in chunks {
-        idx.add_chunk(c).await.expect("add chunk");
+        on.add(&idx, c).await.expect("add chunk");
     }
     idx
 }
@@ -81,10 +84,15 @@ async fn indexer(chunks: Vec<RawChunk>) -> CodeIndexer {
 /// the cut kept was a docstring, so the page came back empty. The code chunks
 /// deeper in the candidate set must fill it, capped at `top_k`, in rank order.
 #[tokio::test]
+#[serial_test::parallel]
 async fn bugdebt_query_backfills_code_past_a_docstring_filled_top_k() {
+    on_both(bugdebt_query_backfills_code_past_a_docstring_filled_top_k_on).await;
+}
+
+async fn bugdebt_query_backfills_code_past_a_docstring_filled_top_k_on(on: TestEngine) {
     let mut chunks: Vec<RawChunk> = (0..5).map(docstring).collect();
     chunks.extend((0..4).map(code));
-    let idx = indexer(chunks).await;
+    let idx = indexer(&on, chunks).await;
 
     // Fixture shape: unfiltered, the top 3 are all docstrings.
     let unfiltered = idx
@@ -120,13 +128,18 @@ async fn bugdebt_query_backfills_code_past_a_docstring_filled_top_k() {
 /// index into an empty success. The docstrings come back instead, in rank
 /// order, and nothing is reported as withheld.
 #[tokio::test]
+#[serial_test::parallel]
 async fn docstring_only_matches_return_the_docstrings_not_an_empty_page() {
+    on_both(docstring_only_matches_return_the_docstrings_not_an_empty_page_on).await;
+}
+
+async fn docstring_only_matches_return_the_docstrings_not_an_empty_page_on(on: TestEngine) {
     let unrelated = raw(
         "src/other.rs",
         "fn unrelated() -> bool { true }".to_string(),
         ChunkType::Code,
     );
-    let idx = indexer(vec![docstring(0), docstring(1), unrelated]).await;
+    let idx = indexer(&on, vec![docstring(0), docstring(1), unrelated]).await;
 
     let (results, dropped) = idx
         .search_with_drops(&query(3, SearchMode::Code))
@@ -160,10 +173,15 @@ fn markdown_doc(i: usize) -> RawChunk {
 /// a doc file and the page came back empty. The code deeper in the candidate
 /// set must fill it, capped at `top_k`, in rank order.
 #[tokio::test]
+#[serial_test::parallel]
 async fn bugdebt_query_backfills_code_past_doc_files_filling_top_k() {
+    on_both(bugdebt_query_backfills_code_past_doc_files_filling_top_k_on).await;
+}
+
+async fn bugdebt_query_backfills_code_past_doc_files_filling_top_k_on(on: TestEngine) {
     let mut chunks: Vec<RawChunk> = (0..5).map(markdown_doc).collect();
     chunks.extend((0..4).map(code));
-    let idx = indexer(chunks).await;
+    let idx = indexer(&on, chunks).await;
 
     // Fixture shape: unfiltered, the top 3 are all doc files.
     let unfiltered = idx
@@ -200,7 +218,12 @@ async fn bugdebt_query_backfills_code_past_doc_files_filling_top_k() {
 /// so a doc file never stands in for code; `mode_filtered` counts every doc
 /// file withheld, so the empty page is not an unexplained miss.
 #[tokio::test]
+#[serial_test::parallel]
 async fn doc_file_only_matches_return_an_empty_page_with_every_row_counted() {
+    on_both(doc_file_only_matches_return_an_empty_page_with_every_row_counted_on).await;
+}
+
+async fn doc_file_only_matches_return_an_empty_page_with_every_row_counted_on(on: TestEngine) {
     let unrelated = raw(
         "src/other.rs",
         "fn unrelated() -> bool { true }".to_string(),
@@ -208,7 +231,7 @@ async fn doc_file_only_matches_return_an_empty_page_with_every_row_counted() {
     );
     let mut chunks: Vec<RawChunk> = (0..5).map(markdown_doc).collect();
     chunks.push(unrelated);
-    let idx = indexer(chunks).await;
+    let idx = indexer(&on, chunks).await;
 
     let (results, dropped) = idx
         .search_with_drops(&query(3, SearchMode::Code))
@@ -243,10 +266,15 @@ fn excluding_archived(top_k: usize) -> SearchQuery {
 /// every kept slot held an archived chunk and the page came back empty. The
 /// code deeper in the candidate set must fill it, capped at `top_k`.
 #[tokio::test]
+#[serial_test::parallel]
 async fn exclude_archived_backfills_code_past_archived_chunks_filling_top_k() {
+    on_both(exclude_archived_backfills_code_past_archived_chunks_filling_top_k_on).await;
+}
+
+async fn exclude_archived_backfills_code_past_archived_chunks_filling_top_k_on(on: TestEngine) {
     let mut chunks: Vec<RawChunk> = (0..5).map(archived).collect();
     chunks.extend((0..4).map(code));
-    let idx = indexer(chunks).await;
+    let idx = indexer(&on, chunks).await;
 
     // Fixture shape: without the flag, the top 3 are all archived chunks.
     let unfiltered = idx
@@ -283,7 +311,12 @@ async fn exclude_archived_backfills_code_past_archived_chunks_filling_top_k() {
 /// stands in; `archived` counts every chunk withheld, not only the `top_k`
 /// the cut used to keep.
 #[tokio::test]
+#[serial_test::parallel]
 async fn archived_only_matches_return_an_empty_page_with_every_row_counted() {
+    on_both(archived_only_matches_return_an_empty_page_with_every_row_counted_on).await;
+}
+
+async fn archived_only_matches_return_an_empty_page_with_every_row_counted_on(on: TestEngine) {
     let unrelated = raw(
         "src/other.rs",
         "fn unrelated() -> bool { true }".to_string(),
@@ -291,7 +324,7 @@ async fn archived_only_matches_return_an_empty_page_with_every_row_counted() {
     );
     let mut chunks: Vec<RawChunk> = (0..5).map(archived).collect();
     chunks.push(unrelated);
-    let idx = indexer(chunks).await;
+    let idx = indexer(&on, chunks).await;
 
     let (results, dropped) = idx
         .search_with_drops(&excluding_archived(3))

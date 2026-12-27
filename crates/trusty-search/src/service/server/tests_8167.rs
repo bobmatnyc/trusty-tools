@@ -206,6 +206,11 @@ async fn redb_closes_within(redb: &std::path::Path, bound: Duration) -> bool {
 async fn a_writer_outliving_the_quiesce_wait_closes_the_files_when_it_finishes() {
     let _isolated = IsolatedDataDir::new();
     let fx = fixture().await;
+    // #14194: the deferred close waits for the word-index writer between the
+    // corpus and the vector store, which the last two checks take as one step.
+    crate::core::indexer::warm_words(&fx.handle.indexer)
+        .await
+        .expect("the word index is built");
     let writer = index_teardown_lock(&IndexId::new(INDEX_ID))
         .read_owned()
         .await;

@@ -44,7 +44,7 @@ impl Drop for ShortRehydrateWait {
 
 /// An indexed, then fully evicted, corpus-backed indexer.
 async fn evicted_indexer(dir: &std::path::Path, files: &[(&str, &str)]) -> Arc<CodeIndexer> {
-    let mut idx = CodeIndexer::new("rehydrate-writes-10209", dir);
+    let mut idx = CodeIndexer::new("rehydrate-writes-10209", dir).with_memory_words();
     idx.set_corpus_store(Arc::new(
         CorpusStore::open(&dir.join("index.redb")).expect("open corpus"),
     ));

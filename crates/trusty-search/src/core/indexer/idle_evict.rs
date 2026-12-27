@@ -303,10 +303,17 @@ impl CodeIndexer {
             return 0;
         }
         let mut bm25 = self.bm25.write().await;
-        if bm25.is_empty() {
+        // #14194: Tantivy holds only its recent changes in memory; write them out.
+        let evicted = match &self.lexical {
+            Some(lane) => {
+                lane.flush_soon();
+                self.entities.read().await.len()
+            }
+            None => bm25.len(),
+        };
+        if evicted == 0 {
             return 0;
         }
-        let evicted = bm25.len();
         // #5828: reconstruct the trusty-search wrapper, not the shared scorer.
         *bm25 = CodeBm25Index::new();
         drop(bm25);

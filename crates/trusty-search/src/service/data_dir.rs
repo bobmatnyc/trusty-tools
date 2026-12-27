@@ -215,6 +215,34 @@ pub(super) fn production_data_dir_candidates() -> Vec<PathBuf> {
     out
 }
 
+/// The path `persistence::data_dir` answers, without creating it.
+///
+/// Why (#14194): an indexer names the directory of its word files when it is
+/// made, and making one must leave no trace on disk.
+/// What: `TRUSTY_DATA_DIR`, else the first production candidate. In a test
+/// process the isolated directory takes the place of the production one.
+/// Test: `the_path_alone_is_the_created_directory_and_creates_nothing`.
+pub(super) fn data_dir_path() -> Result<PathBuf> {
+    let testing = trusty_common::running_under_test_harness();
+    if let Ok(named) = std::env::var("TRUSTY_DATA_DIR") {
+        let dir = PathBuf::from(&named);
+        anyhow::ensure!(
+            dir.is_absolute(),
+            "TRUSTY_DATA_DIR must be an absolute path (got: {named})"
+        );
+        if !(testing && names_production_data_dir(&dir)) {
+            return Ok(dir);
+        }
+    }
+    if testing {
+        return test_harness_data_dir();
+    }
+    let mut candidates = production_data_dir_candidates().into_iter();
+    candidates
+        .next()
+        .context("cannot resolve trusty-search data directory: no local data dir and no $HOME")
+}
+
 /// The canonical form of `p` when it exists, `p` itself otherwise.
 fn normalized(p: &Path) -> PathBuf {
     std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())

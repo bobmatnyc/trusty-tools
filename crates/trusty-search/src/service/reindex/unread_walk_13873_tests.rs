@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use super::zero_walk_13768_tests::Index;
+use super::zero_walk_13768_tests::{rules_hold_on_tantivy, Index};
 use crate::service::reindex::auto_launch::{run_force_rebuild, LaunchMaps, LaunchOutcome};
 use crate::service::reindex::{spawn_reindex_awaitable, ReindexProgress, ReindexStatus};
 
@@ -143,6 +143,7 @@ async fn an_incremental_reindex_with_an_unreadable_subdirectory_keeps_its_files(
     write(&index.root, "deleted.rs", "deletedgamma");
     assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
     assert!(holds(&index, "deleted.rs").await, "setup");
+    index.assert_words(&["deletedgamma"], &[]).await;
     std::fs::remove_file(index.root.join("deleted.rs")).expect("delete");
 
     mode(&nested, 0o000);
@@ -153,12 +154,16 @@ async fn an_incremental_reindex_with_an_unreadable_subdirectory_keeps_its_files(
         "#13873: a file under the locked folder was pruned"
     );
     assert!(!holds(&index, "deleted.rs").await, "a real deletion goes");
+    let (kept, deleted) = (["alphazero", "betazulu"], ["deletedgamma"]);
+    index.assert_words(&kept, &deleted).await;
     reindex_withholding(&index, "nested").await;
+    index.assert_words(&kept, &deleted).await;
     mode(&nested, 0o755);
 
     std::fs::remove_file(nested.join("betazulu.rs")).expect("delete");
     assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
     assert_eq!(files(&index).await, vec!["alphazero.rs"]);
+    index.assert_words(&["alphazero"], &["betazulu"]).await;
     let stamp = index.handle.last_indexed_at.read().await.clone();
     assert_ne!(stamp.as_deref(), Some(SENTINEL), "a proven run stamps");
 }
@@ -177,8 +182,14 @@ async fn an_incremental_reindex_with_an_absent_primary_root_keeps_its_files() {
 
     let status = index.reindex(false).await;
     assert_eq!(rows(&index).await, before, "#13873: pruned ({status:?})");
+    index
+        .assert_words(&["primaryalpha", "extrabeta"], &[])
+        .await;
     let root = index.root.display().to_string();
     reindex_withholding(&index, &root).await;
+    index
+        .assert_words(&["primaryalpha", "extrabeta"], &[])
+        .await;
     std::fs::rename(&aside, &index.root).expect("remount");
 }
 
@@ -195,6 +206,9 @@ async fn an_incremental_reindex_with_an_absent_additional_root_withholds_its_sta
     std::fs::rename(&extra, &aside).expect("unmount");
 
     reindex_withholding(&index, &extra.display().to_string()).await;
+    index
+        .assert_words(&["primaryalpha", "extrabeta"], &[])
+        .await;
     std::fs::rename(&aside, &extra).expect("remount");
     assert_eq!(rows(&index).await, before);
 }
@@ -214,10 +228,16 @@ async fn an_empty_primary_root_beside_a_live_root_keeps_its_files() {
     let status = index.reindex(false).await;
     assert_eq!(rows(&index).await, before, "#13873: pruned ({status:?})");
     reindex_withholding(&index, "is empty").await;
+    index
+        .assert_words(&["primaryalpha", "extrabeta"], &[])
+        .await;
 
     let status = index.reindex(true).await;
     assert_eq!(rows(&index).await, before, "#13873: replaced");
     index.assert_refused(id, status).await;
+    index
+        .assert_words(&["primaryalpha", "extrabeta"], &[])
+        .await;
 }
 
 /// Why: a forced run promoted a corpus without the locked folder's chunks. The
@@ -336,9 +356,11 @@ async fn a_folder_that_cannot_be_listed_withholds_the_stamps() {
 
     reindex_withholding(&index, "nested").await;
     assert_eq!(rows(&index).await, before, "#13873: stored rows changed");
+    index.assert_words(&["alphazero", "betazulu"], &[]).await;
     let forced = index.reindex(true).await;
     mode(&nested, 0o755);
     assert_eq!(forced, ReindexStatus::Failed);
+    index.assert_words(&["alphazero", "betazulu"], &[]).await;
     assert_eq!(rows(&index).await, before, "#13873: stored rows changed");
 }
 
@@ -362,11 +384,14 @@ async fn an_excluded_unreadable_folder_blocks_nothing_and_its_files_go() {
     for force in [false, true] {
         push(&index, "nested/locked.rs").await;
         assert_eq!(files(&index).await.len(), 2, "setup");
+        index.assert_words(&["alphazero", "pushedgamma"], &[]).await;
         mode(&nested, 0o000);
         let status = index.reindex(force).await;
         mode(&nested, 0o755);
         assert_eq!(status, ReindexStatus::Complete, "{}", report(&index).await);
         assert_eq!(files(&index).await, vec!["alphazero.rs"], "force={force}");
+        let gone = ["pushedgamma", "lockedbeta"];
+        index.assert_words(&["alphazero"], &gone).await;
     }
 }
 
@@ -397,18 +422,17 @@ async fn a_forced_reindex_over_an_unlisted_corpus_is_refused_beside_an_unreadabl
     if is_root() {
         return;
     }
-    let (index, nested) = seeded_with_subfolder("ts-13873-unknown").await;
-    {
-        let mut indexer = index.handle.indexer.write().await;
-        drop(indexer.take_corpus_store());
-        indexer.corpus_open_failed = true;
-    }
+    let id = "ts-13873-unknown";
+    let (index, nested) = seeded_with_subfolder(id).await;
+    index.fail_corpus().await;
     mode(&nested, 0o000);
     let status = index.reindex(true).await;
     mode(&nested, 0o755);
     assert_eq!(status, ReindexStatus::Failed);
     let reason = report(&index).await;
     assert!(reason.contains("nothing was replaced"), "{reason}");
+    index.reopen_corpus(id).await;
+    index.assert_words(&["alphazero", "betazulu"], &[]).await;
 }
 
 /// Run the prune alone, as if the walk had delivered `walked`; answers how
@@ -516,6 +540,9 @@ async fn a_forced_check_refuses_files_missed_while_the_primary_root_was_absent()
     let verdict = super::zero_walk::check_forced_walk(&index.handle, &walk).await;
     let reason = verdict.expect_err("#13873: primary.rs would be lost");
     assert!(reason.contains("primary.rs"), "{reason}");
+    index
+        .assert_words(&["primaryalpha", "extrabeta"], &[])
+        .await;
 }
 
 /// Why: a file on disk that the settings admit and the walk did not deliver
@@ -560,14 +587,17 @@ async fn a_second_name_of_a_walked_file_blocks_nothing() {
         .expect("symlink");
     assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
     push(&index, "alias.rs").await;
+    index.assert_words(&["alphazero", "pushedgamma"], &[]).await;
     *index.handle.last_indexed_at.write().await = None;
 
     assert_eq!(index.reindex(false).await, ReindexStatus::Complete);
     let stamp = index.handle.last_indexed_at.read().await.clone();
     assert!(stamp.is_some(), "{}", report(&index).await);
+    index.assert_words(&["alphazero"], &[]).await;
     let status = index.reindex(true).await;
     assert_eq!(status, ReindexStatus::Complete, "{}", report(&index).await);
     assert_eq!(files(&index).await, vec!["alphazero.rs"]);
+    index.assert_words(&["alphazero"], &["pushedgamma"]).await;
 }
 
 /// Why: opening a file the walk did not deliver can block for ever, here on a
@@ -599,4 +629,38 @@ async fn an_incremental_reindex_never_opens_an_unwalked_file() {
         ReindexStatus::Complete
     );
     assert_eq!(files(&index).await, vec!["alphazero.rs", "betazulu.rs"]);
+}
+
+/// Why (#14194): see `the_zero_walk_rules_hold_on_tantivy`. The list holds
+/// every rule of this file.
+/// Test: this test.
+#[cfg(unix)]
+#[test]
+#[serial_test::parallel]
+fn the_unread_walk_rules_hold_on_tantivy() {
+    rules_hold_on_tantivy(
+        "unread_walk_13873_tests",
+        &[
+            "a_forced_reindex_with_an_unreadable_subdirectory_keeps_every_store",
+            "a_forced_reindex_with_an_unreadable_stored_file_keeps_every_store",
+            "a_forced_reindex_with_an_absent_additional_root_keeps_every_store",
+            "a_forced_reindex_beside_a_never_indexed_unreadable_folder_completes",
+            "an_incremental_reindex_keeps_the_file_of_an_unresolved_link",
+            "a_forced_reindex_names_the_evicted_cloud_file_it_leaves_out",
+            "a_forced_reindex_with_an_evicted_and_an_unreadable_file_is_refused",
+            "an_incremental_reindex_keeps_an_evicted_cloud_file_and_stamps",
+            "an_incremental_reindex_never_opens_an_unwalked_file",
+            "a_prune_counts_an_admitted_file_the_walk_missed",
+            "a_prune_that_cannot_list_the_stored_files_counts_a_failure",
+            "an_incremental_reindex_with_an_unreadable_subdirectory_keeps_its_files",
+            "an_incremental_reindex_with_an_absent_primary_root_keeps_its_files",
+            "an_incremental_reindex_with_an_absent_additional_root_withholds_its_stamps",
+            "an_empty_primary_root_beside_a_live_root_keeps_its_files",
+            "a_folder_that_cannot_be_listed_withholds_the_stamps",
+            "an_excluded_unreadable_folder_blocks_nothing_and_its_files_go",
+            "a_forced_reindex_over_an_unlisted_corpus_is_refused_beside_an_unreadable_folder",
+            "a_forced_check_refuses_files_missed_while_the_primary_root_was_absent",
+            "a_second_name_of_a_walked_file_blocks_nothing",
+        ],
+    );
 }

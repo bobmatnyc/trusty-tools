@@ -165,6 +165,12 @@ async fn close_attached(handle: Arc<IndexHandle>, deadline: Instant) -> Result<b
     let Some(mut corpus) = indexer.take_corpus_for_shutdown() else {
         return Ok(false);
     };
+    // #14194: written beside the corpus close; past the deadline the next start
+    // rebuilds the word index from redb.
+    let lane_flush = indexer
+        .lexical_lane()
+        .cloned()
+        .map(|lane| tokio::task::spawn_blocking(move || lane.flush_blocking()));
     drop(indexer);
     let store = loop {
         match Arc::try_unwrap(corpus) {
@@ -184,7 +190,14 @@ async fn close_attached(handle: Arc<IndexHandle>, deadline: Instant) -> Result<b
     };
     let wait = deadline.saturating_duration_since(Instant::now());
     let close = tokio::task::spawn_blocking(move || drop_and_probe(store));
-    match tokio::time::timeout(wait, close).await {
+    let closed = tokio::time::timeout(wait, close).await;
+    if let Some(flush) = lane_flush {
+        let wait = deadline.saturating_duration_since(Instant::now());
+        if !matches!(tokio::time::timeout(wait, flush).await, Ok(Ok(true))) {
+            tracing::info!("{id}: word index not flushed; it is rebuilt at the next start");
+        }
+    }
+    match closed {
         Ok(Ok(Ok(()))) => Ok(true),
         Ok(Ok(Err(e))) => Err(format!("{id}: {e}")),
         Ok(Err(join)) => Err(format!("{id}: the close panicked: {join}")),

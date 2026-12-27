@@ -18,7 +18,8 @@ const DIM: usize = 32;
 async fn unmapped_row_indexer(dir: &std::path::Path) -> (CodeIndexer, Arc<CorpusStore>) {
     let corpus = Arc::new(CorpusStore::open(&dir.join("index.redb")).expect("open corpus"));
     let store: Arc<dyn VectorStore> = Arc::new(UsearchStore::new(DIM).expect("usearch new"));
-    let mut idx = CodeIndexer::new("test", TEST_ROOT)
+    // #14194: the id names the word files, so each test has its own.
+    let mut idx = CodeIndexer::new(id_in("deferred-12064", dir), TEST_ROOT)
         .with_components(Arc::new(MockEmbedder::new(DIM)), store);
     idx.set_corpus_store(Arc::clone(&corpus));
     let parsed = ParsedBatch {

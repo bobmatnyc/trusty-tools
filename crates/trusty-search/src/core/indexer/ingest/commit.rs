@@ -149,6 +149,9 @@ impl CodeIndexer {
 
         self.commit_embeddings_cache(&all_chunks, embeddings).await;
         // #9230: an incremental write stamps the corpus only when this landed.
+        if self.corpus.is_none() {
+            self.mark_words_unsaved(&all_chunks); // #14194
+        }
         let corpus_write_failed = self.corpus.is_some()
             && !self
                 .commit_corpus_to_redb(&all_chunks, &entities_by_file)
@@ -327,6 +330,9 @@ impl CodeIndexer {
     /// `body + virtual_terms` for each.
     /// Test: BM25 search correctness is covered by every search test.
     pub(crate) async fn commit_bm25_batch(&self, chunks: &[RawChunk]) {
+        if self.lexical.is_some() {
+            return; // #14194: the redb write tells Tantivy.
+        }
         let mut bm25 = self.bm25.write().await;
         for chunk in chunks {
             let text = Self::bm25_doc_text(chunk);
@@ -431,6 +437,7 @@ impl CodeIndexer {
              #4122).",
             self.index_id
         );
+        let written = chunks;
         let chunks = chunks.to_vec();
         let entities = entities_by_file.to_vec();
         let index_id = self.index_id.clone();
@@ -447,6 +454,7 @@ impl CodeIndexer {
             ),
             Err(e) => tracing::warn!("index '{index_id}': redb corpus write task panicked ({e})"),
         }
+        self.mark_words_unsaved(written); // #14194
         false
     }
 
@@ -491,6 +499,9 @@ impl CodeIndexer {
     /// `status_reports_bm25_truncation_unavailable_when_the_durable_count_errors`.
     pub async fn bm25_truncation(&self) -> Option<crate::core::bm25::Bm25Truncation> {
         use crate::core::bm25::{Bm25Truncation, CodeBm25Index};
+        if let Some(none_dropped) = self.lexical_truncation() {
+            return Some(none_dropped); // #14194
+        }
         let cap = CodeBm25Index::corpus_cap();
         let Some(corpus) = self.corpus.as_ref() else {
             // Nothing evicts without a durable corpus: the maps are the index.

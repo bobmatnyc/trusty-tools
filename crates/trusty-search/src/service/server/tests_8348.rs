@@ -10,6 +10,7 @@
 use super::*;
 use crate::core::chunker::{ChunkType, RawChunk};
 use crate::core::embed::Embedder;
+use crate::core::indexer::test_engines::{on_both, TestEngine};
 use crate::core::indexer::{CodeIndexer, ParsedBatch};
 use crate::core::registry::{IndexHandle, IndexId, IndexRegistry, StageStatus};
 use crate::core::store::{UsearchStore, VectorStore};
@@ -35,11 +36,16 @@ impl Embedder for SpawnFailingEmbedder {
 
 /// Build a state holding one index with a lexically-findable chunk, a failing
 /// embedder, and every stage `Ready`.
-async fn state_with_failing_embedder(id: &str) -> (Arc<SearchAppState>, tempfile::TempDir) {
+async fn state_with_failing_embedder(
+    on: &TestEngine,
+    id: &str,
+) -> (Arc<SearchAppState>, tempfile::TempDir) {
     let tmp = tempfile::tempdir().expect("tempdir");
     let store: Arc<dyn VectorStore> = Arc::new(UsearchStore::new(8).expect("usearch"));
     let embedder: Arc<dyn Embedder> = Arc::new(SpawnFailingEmbedder);
-    let indexer = CodeIndexer::new(id, tmp.path()).with_components(Arc::clone(&embedder), store);
+    let indexer = on
+        .indexer(CodeIndexer::new(id, tmp.path()).with_components(Arc::clone(&embedder), store))
+        .await;
     let chunk = RawChunk {
         id: "auth.rs:1:3".into(),
         file: "auth.rs".into(),
@@ -100,7 +106,13 @@ fn query(body: serde_json::Value) -> crate::core::indexer::SearchQuery {
 // #9684: first query stamps last_queried under the global data dir; must not race #[serial] env writers.
 #[serial_test::parallel]
 async fn a_failed_query_embed_degrades_to_lexical_hits_flagged_vector_unavailable() {
-    let (state, _tmp) = state_with_failing_embedder("fail-embed-8348").await;
+    on_both(a_failed_query_embed_degrades_to_lexical_hits_flagged_vector_unavailable_on).await;
+}
+
+async fn a_failed_query_embed_degrades_to_lexical_hits_flagged_vector_unavailable_on(
+    on: TestEngine,
+) {
+    let (state, _tmp) = state_with_failing_embedder(&on, "fail-embed-8348").await;
     let body = super::search_report(
         &state,
         "fail-embed-8348",
@@ -137,7 +149,11 @@ async fn a_failed_query_embed_degrades_to_lexical_hits_flagged_vector_unavailabl
 // #9684: first query stamps last_queried under the global data dir; must not race #[serial] env writers.
 #[serial_test::parallel]
 async fn a_pinned_semantic_query_with_a_failed_embed_is_503_not_500() {
-    let (state, _tmp) = state_with_failing_embedder("fail-embed-pinned-8348").await;
+    on_both(a_pinned_semantic_query_with_a_failed_embed_is_503_not_500_on).await;
+}
+
+async fn a_pinned_semantic_query_with_a_failed_embed_is_503_not_500_on(on: TestEngine) {
+    let (state, _tmp) = state_with_failing_embedder(&on, "fail-embed-pinned-8348").await;
     let (status, body) = super::search_report(
         &state,
         "fail-embed-pinned-8348",
@@ -163,8 +179,12 @@ async fn a_pinned_semantic_query_with_a_failed_embed_is_503_not_500() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn one_failed_query_embed_counts_once_against_the_embedder() {
+    on_both(one_failed_query_embed_counts_once_against_the_embedder_on).await;
+}
+
+async fn one_failed_query_embed_counts_once_against_the_embedder_on(on: TestEngine) {
     let id = "fail-embed-count-8348";
-    let (state, _tmp) = state_with_failing_embedder(id).await;
+    let (state, _tmp) = state_with_failing_embedder(&on, id).await;
     let pool = Arc::new(
         crate::service::embed_pool::EmbedPool::new(1, Arc::new(SpawnFailingEmbedder))
             .with_stall_tracker(Arc::clone(&state.embedder_stall_tracker)),

@@ -481,7 +481,10 @@ async fn reactivate_managed_session(
     eprintln!("{}", reactivate_wait_notice(id)); // #12019: a long wait is not a hang
     let result = req.send().await;
     match result {
-        Ok(resp) if resp.status().is_success() => true,
+        Ok(resp) if resp.status().is_success() => {
+            resp.index_warning(crate::commands::managed_route::print_index_warning);
+            true
+        }
         Ok(resp) => {
             let status = resp.status();
             eprintln!(

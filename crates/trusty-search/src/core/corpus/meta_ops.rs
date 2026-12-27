@@ -493,6 +493,17 @@ impl CorpusStore {
                 }
             }
 
+            // #14194: the copy gets its own word-index stamp; see `stamp_copy`.
+            let origin = match src_txn.open_table(META_TABLE) {
+                Ok(t) => t
+                    .get(super::change_stamp::SOURCE_KEY)
+                    .context("read source change stamp")?
+                    .map(|v| v.value().to_vec()),
+                Err(redb::TableError::TableDoesNotExist(_)) => None,
+                Err(e) => return Err(anyhow::anyhow!("open source _meta: {e}")),
+            };
+            super::change_stamp::stamp_copy(&dst_txn, origin.as_deref())?;
+
             // --- _meta (indexed_root + schema_version) ---
             let src_meta = match src_txn.open_table(META_TABLE) {
                 Ok(t) => Some(t),

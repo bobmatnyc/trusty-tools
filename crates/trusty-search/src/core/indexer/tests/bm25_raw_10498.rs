@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::core::classifier::{QueryClassifier, QueryIntent};
+use crate::core::lexical::WordEngine;
 
 /// Collects every log line at DEBUG and above written on this thread.
 #[derive(Clone, Default)]
@@ -30,8 +31,8 @@ fn capture() -> (Capture, tracing::subscriber::DefaultGuard) {
     (cap, tracing::subscriber::set_default(subscriber))
 }
 
-async fn corpus() -> CodeIndexer {
-    let idx = make_indexer();
+async fn corpus(on: &TestEngine) -> CodeIndexer {
+    let idx = on.indexer(make_indexer()).await;
     for (id, file, body) in [
         (
             "src/auth.rs:1:5",
@@ -64,7 +65,7 @@ async fn corpus() -> CodeIndexer {
             "struct UserAccount { password_hash: String, salt: String }",
         ),
     ] {
-        idx.add_chunk(raw(id, file, body)).await.expect("add chunk");
+        on.add(&idx, raw(id, file, body)).await.expect("add chunk");
     }
     idx
 }
@@ -78,18 +79,27 @@ fn query(text: &str) -> SearchQuery {
     }
 }
 
-/// A BM25-lane hit carries the BM25 engine's own score for that doc.
+/// A BM25-lane hit carries the word engine's own score for that doc.
 ///
 /// Test: this test.
 #[tokio::test]
 // #11445: reaches the index-identity file; see IDENTITY_REACHING.
 #[serial_test::parallel]
 async fn a_bm25_hit_carries_the_engines_raw_score() {
-    let idx = corpus().await;
-    let engine = idx
-        .bm25_search("authenticate", 40, None)
-        .await
-        .expect("bm25");
+    on_both(a_bm25_hit_carries_the_engines_raw_score_on).await;
+}
+
+async fn a_bm25_hit_carries_the_engines_raw_score_on(on: TestEngine) {
+    let idx = corpus(&on).await;
+    let engine = match on.engine {
+        WordEngine::Memory => idx.bm25_search("authenticate", 40, None).await,
+        // #14194: the score Tantivy itself gives.
+        WordEngine::Tantivy => idx
+            .word_search(&query("authenticate"), 40, None, None)
+            .await
+            .map(|(hits, _)| hits),
+    }
+    .expect("bm25");
     assert!(!engine.is_empty(), "fixture: BM25 matches the query");
     let hits = idx.search(&query("authenticate")).await.expect("search");
     for (id, raw_score) in &engine {
@@ -109,7 +119,11 @@ async fn a_bm25_hit_carries_the_engines_raw_score() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn a_vector_only_hit_has_no_bm25_raw_and_no_json_key() {
-    let idx = corpus().await;
+    on_both(a_vector_only_hit_has_no_bm25_raw_and_no_json_key_on).await;
+}
+
+async fn a_vector_only_hit_has_no_bm25_raw_and_no_json_key_on(on: TestEngine) {
+    let idx = corpus(&on).await;
     let hits = idx.search(&query("authenticate")).await.expect("search");
     let vector_only = hits
         .iter()
@@ -133,11 +147,18 @@ async fn a_vector_only_hit_has_no_bm25_raw_and_no_json_key() {
 /// as raw bits, so any change to RRF, the intent weights, a floor or the grep
 /// merge fails here.
 ///
+/// #14194: the snapshot holds BM25 score bits, so it is the in-memory engine's.
+/// On Tantivy [`assert_ranking_holds`] states what it protects.
+///
 /// Test: this test.
 #[tokio::test]
 #[serial_test::parallel]
 async fn ranking_is_byte_identical_to_the_pre_change_snapshot() {
-    let idx = corpus().await;
+    on_both(ranking_is_byte_identical_to_the_pre_change_snapshot_on).await;
+}
+
+async fn ranking_is_byte_identical_to_the_pre_change_snapshot_on(on: TestEngine) {
+    let idx = corpus(&on).await;
     let queries = [
         ("struct Database", QueryIntent::Definition),
         ("callers of authenticate", QueryIntent::Usage),
@@ -150,10 +171,10 @@ async fn ranking_is_byte_identical_to_the_pre_change_snapshot() {
         ),
     ];
     let mut snapshot = String::new();
-    for (text, want_intent) in queries {
+    for (text, want_intent) in &queries {
         assert_eq!(
             QueryClassifier::classify_with_domain(text, &[]),
-            want_intent,
+            *want_intent,
             "fixture: {text:?} must keep its intent"
         );
         snapshot.push_str(&format!("# {want_intent:?}\n"));
@@ -164,7 +185,95 @@ async fn ranking_is_byte_identical_to_the_pre_change_snapshot() {
     if std::env::var("PRINT_SNAPSHOT_10498").is_ok() {
         println!("SNAPSHOT_BEGIN\n{snapshot}SNAPSHOT_END");
     }
-    assert_eq!(snapshot, SNAPSHOT, "ranking changed:\n{snapshot}");
+    match on.engine {
+        WordEngine::Memory => {
+            assert_eq!(snapshot, SNAPSHOT, "ranking changed:\n{snapshot}");
+        }
+        WordEngine::Tantivy => {
+            assert_ranking_holds(&snapshot);
+            let mut again = String::new();
+            for (text, want_intent) in &queries {
+                again.push_str(&format!("# {want_intent:?}\n"));
+                for hit in idx.search(&query(text)).await.expect("search") {
+                    again.push_str(&format!("{} {:08x}\n", hit.id, hit.score.to_bits()));
+                }
+            }
+            assert_eq!(again, snapshot, "the same query must rank the same");
+        }
+    }
+}
+
+/// #14194: the files whose chunks answer each query of the ranking test, from
+/// what the query and the chunks say. Their order among themselves is open.
+const LEADERS: &[(&str, &[&str])] = &[
+    // The one chunk that declares `Database`.
+    ("Definition", &["src/db.rs"]),
+    // No chunk calls `authenticate`. These two carry the word in their name;
+    // the others do not hold it.
+    ("Usage", &["src/auth.rs", "src/session.rs"]),
+    // `authenticate` takes a password, `authenticate_session` calls `check`,
+    // and `UserAccount` stores the password hash. No other chunk speaks of a
+    // password or a check.
+    (
+        "Conceptual",
+        &["src/auth.rs", "src/session.rs", "src/user.rs"],
+    ),
+    // The one chunk with the TODO and with `retry`.
+    ("BugDebt", &["src/pay.rs"]),
+    // The query is the exact name of one function. `authenticate_session` is
+    // another function that only contains the word.
+    ("Keyword", &["src/auth.rs"]),
+    // The one chunk about payments, retries and five times.
+    ("Unknown", &["src/pay.rs"]),
+];
+
+/// Ids and scores of one answer, in order.
+type Page = Vec<(String, f32)>;
+
+/// #14194: a ranking without BM25's score bits.
+///
+/// What: for every query the page holds the chunks of [`SNAPSHOT`], each once,
+/// by falling score, and the chunks of [`LEADERS`] hold its first places.
+fn assert_ranking_holds(snapshot: &str) {
+    let pages = |text: &str| {
+        let mut pages: Vec<(String, Page)> = Vec::new();
+        for line in text.lines() {
+            if let Some(intent) = line.strip_prefix("# ") {
+                pages.push((intent.to_string(), Vec::new()));
+                continue;
+            }
+            let (id, bits) = line.rsplit_once(' ').expect("id and score");
+            let bits = u32::from_str_radix(bits, 16).expect("score bits");
+            let page = &mut pages.last_mut().expect("an intent first").1;
+            page.push((id.to_string(), f32::from_bits(bits)));
+        }
+        pages
+    };
+    let (got, want) = (pages(snapshot), pages(SNAPSHOT));
+    assert_eq!(got.len(), want.len(), "one page per query:\n{snapshot}");
+    assert_eq!(got.len(), LEADERS.len(), "leaders for every query");
+    for (((intent, got), (want_intent, want)), (led_intent, leaders)) in
+        got.iter().zip(&want).zip(LEADERS)
+    {
+        assert_eq!(intent, want_intent);
+        assert_eq!(intent, led_intent);
+        let ids = |page: &Page| {
+            let mut ids: Vec<String> = page.iter().map(|(id, _)| id.clone()).collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(ids(got), ids(want), "{intent}: other chunks:\n{snapshot}");
+        assert!(
+            got.windows(2).all(|w| w[0].1 >= w[1].1),
+            "{intent}: not in score order:\n{snapshot}"
+        );
+        for (id, _) in &got[..leaders.len()] {
+            assert!(
+                leaders.iter().any(|file| id.starts_with(file)),
+                "{intent}: {id} is above a chunk of {leaders:?}:\n{snapshot}"
+            );
+        }
+    }
 }
 
 /// The per-query debug line carries each top hit's raw BM25 score and ranks,
@@ -174,7 +283,11 @@ async fn ranking_is_byte_identical_to_the_pre_change_snapshot() {
 #[tokio::test]
 #[serial_test::serial]
 async fn the_debug_log_names_raw_bm25_scores_without_the_query_text() {
-    let idx = corpus().await;
+    on_both(the_debug_log_names_raw_bm25_scores_without_the_query_text_on).await;
+}
+
+async fn the_debug_log_names_raw_bm25_scores_without_the_query_text_on(on: TestEngine) {
+    let idx = corpus(&on).await;
     let text = "authenticate";
     // #10633: tracing-core caches one interest per callsite. While one
     // dispatcher exists, a callsite's first hit asks only the hitting thread's

@@ -32,9 +32,10 @@ use crate::core::registry::{IndexHandle, IndexId};
 /// Test: `a_corpus_still_referenced_elsewhere_abandons_the_delete`.
 #[cfg(not(test))]
 pub(super) const CLOSE_BUDGET: Duration = Duration::from_secs(5);
-/// Test build: short, so the abandon path runs in milliseconds.
+/// Test build: shorter, but longer than a read of the word-index worker takes on
+/// a loaded host; at 300 ms such a read made a delete abandon itself (#14194).
 #[cfg(test)]
-pub(super) const CLOSE_BUDGET: Duration = Duration::from_millis(300);
+pub(super) const CLOSE_BUDGET: Duration = Duration::from_secs(3);
 
 /// How long a delete waits for a detached corpus rehydrate to finish.
 ///
@@ -141,7 +142,16 @@ pub(super) async fn close_index_files(
             }
         }
     }
+    let lane = indexer.lexical_lane().cloned();
     drop(indexer);
+    if let Some(lane) = lane {
+        // #14194: no thread may write word-index files while they are removed.
+        // A rebuild stops at its next page; past the budget the delete goes on.
+        let quiet = tokio::task::spawn_blocking(move || lane.wait_for_writers());
+        if tokio::time::timeout(budget, quiet).await.is_err() {
+            tracing::warn!("delete: a word-index writer was still busy after {budget:?}");
+        }
+    }
     let Some(store) = files.store else {
         return Ok(None);
     };

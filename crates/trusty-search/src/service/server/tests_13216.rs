@@ -23,7 +23,7 @@ use crate::service::reindex::{spawn_reindex_awaitable, ReindexProgress, ReindexS
 
 const PROBE: &str = "park_probe_13216";
 
-async fn mock_state() -> Arc<SearchAppState> {
+pub(super) async fn mock_state() -> Arc<SearchAppState> {
     let state = SearchAppState::new(IndexRegistry::new());
     let embedder: Arc<dyn Embedder> = Arc::new(crate::core::embed::MockEmbedder::new(8));
     state.install_embedder(embedder).await;
@@ -34,7 +34,7 @@ async fn mock_state() -> Arc<SearchAppState> {
 ///
 /// The force run with a durable corpus stages a fresh corpus and swaps it in
 /// (`begin_staged_corpus_swap` → `commit_staged_corpus_swap`).
-async fn staged_swap_index(
+pub(super) async fn staged_swap_index(
     state: &Arc<SearchAppState>,
     name: &str,
 ) -> (tempfile::TempDir, PersistedIndex, Arc<IndexHandle>) {
@@ -61,7 +61,7 @@ async fn staged_swap_index(
 }
 
 /// The number of hits a real search returns, or a panic naming the refusal.
-async fn hits(state: &Arc<SearchAppState>, name: &str) -> usize {
+pub(super) async fn hits(state: &Arc<SearchAppState>, name: &str) -> usize {
     let query = serde_json::from_value(serde_json::json!({ "text": PROBE })).expect("query");
     match super::search::search_report(state, name, query).await {
         Ok(body) => body["results"].as_array().map_or(0, Vec::len),
@@ -69,7 +69,7 @@ async fn hits(state: &Arc<SearchAppState>, name: &str) -> usize {
     }
 }
 
-async fn park(state: &Arc<SearchAppState>, entry: PersistedIndex) -> bool {
+pub(super) async fn park(state: &Arc<SearchAppState>, entry: PersistedIndex) -> bool {
     let id = IndexId::new(entry.id.clone());
     cold_park_index(&id, &state.registry, &state.cold_store, entry, || false).await
 }

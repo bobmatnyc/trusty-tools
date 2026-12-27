@@ -491,6 +491,7 @@ pub(crate) async fn global_search_report(
         + skips.errored
         + deadline_skipped
         > 0
+        || !skips.word_lane_degraded_ids.is_empty()
         || embed.status.degraded();
     let n_searched = indexes_searched.len();
     super::search_log::log_fanout(
@@ -502,7 +503,7 @@ pub(crate) async fn global_search_report(
         &req.query,
     );
     cancel_guard.done();
-    Ok(serde_json::json!({
+    let mut body = serde_json::json!({
         "results": results,
         "indexes_searched": indexes_searched,
         "total_indexes": total_indexes,
@@ -551,6 +552,7 @@ pub(crate) async fn global_search_report(
         "query_embed": embed.status.label(),
         "embed_degraded": embed.status.degraded(),
         // #9027: true when any index was skipped or the embed degraded.
+        // #14194: or when an index answered without its word lane.
         "partial": partial,
         // #9970: the active/intended embedder and the agent note.
         "embedder": super::search_meta::embedder_entry(state),
@@ -562,5 +564,11 @@ pub(crate) async fn global_search_report(
         // Issue #2845: the effective concurrency cap applied to this fan-out,
         // so callers/operators can confirm bounding (or serial mode) took hold.
         "fanout_concurrency": fanout_concurrency,
-    }))
+    });
+    // #14194: these indexes answered without their word lane, so words they
+    // hold may be missing. Absent when there is none, as with `memory`.
+    if !skips.word_lane_degraded_ids.is_empty() {
+        body["word_lane_degraded_index_ids"] = serde_json::json!(skips.word_lane_degraded_ids);
+    }
+    Ok(body)
 }

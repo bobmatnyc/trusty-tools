@@ -33,6 +33,8 @@ use trusty_okf::import::sent_mail::{Counts, SentMail, SentMailImport, Takeover, 
 use crate::assistants::home::OKG_DIR;
 use crate::assistants::{AssistantHome, AssistantInstanceId};
 
+// #14482: the documents of the owner's Drive.
+pub(crate) mod drive;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -241,21 +243,7 @@ pub(crate) async fn import(
     source: &dyn SentMailSource,
     now: DateTime<Utc>,
 ) -> Result<Report, ImportMailError> {
-    let home = AssistantInstanceId::new(&args.instance)
-        .map(|id| AssistantHome::under(root, id))
-        .map_err(|_| ImportMailError::UnknownInstance)?;
-    match std::fs::symlink_metadata(home.path()) {
-        Ok(m) if m.is_symlink() => return Err(ImportMailError::Link),
-        Ok(m) if m.is_dir() => {}
-        _ => return Err(ImportMailError::UnknownInstance),
-    }
-    let settings = settings(&home)?;
-    if settings.account != args.account {
-        return Err(ImportMailError::OtherAccount);
-    }
-    let hash = sha256(&settings.mailbox);
-    refuse_a_second_assistant(root, &home, &settings.account, &hash)?;
-    refuse_a_second_mailbox(&home, &hash)?;
+    let (home, settings, hash) = allowed(root, &args.instance, &args.account)?;
     let list = takeover(&args.takeover, home.id().as_str())?;
     let mut params = ConnectorParams::new();
     let value = |s: &str| toml::Value::String(s.to_string());
@@ -284,6 +272,36 @@ pub(crate) async fn import(
         listed: read?,
         counts,
     })
+}
+
+/// The assistant `instance` under `root`, its `[okg.import]` table and the
+/// hash of its mailbox, when it may import from the sign-in `account`.
+///
+/// What: every check that needs no Google; nothing is written. #14482: both
+/// imports use it, so one sign-in serves one assistant for mail and files.
+/// Test: `tests::one_mailbox_serves_one_assistant`,
+/// `drive::tests::another_account_is_refused_before_any_call`.
+fn allowed(
+    root: &Path,
+    instance: &str,
+    account: &str,
+) -> Result<(AssistantHome, Settings, String), ImportMailError> {
+    let home = AssistantInstanceId::new(instance)
+        .map(|id| AssistantHome::under(root, id))
+        .map_err(|_| ImportMailError::UnknownInstance)?;
+    match std::fs::symlink_metadata(home.path()) {
+        Ok(m) if m.is_symlink() => return Err(ImportMailError::Link),
+        Ok(m) if m.is_dir() => {}
+        _ => return Err(ImportMailError::UnknownInstance),
+    }
+    let settings = settings(&home)?;
+    if settings.account != account {
+        return Err(ImportMailError::OtherAccount);
+    }
+    let hash = sha256(&settings.mailbox);
+    refuse_a_second_assistant(root, &home, &settings.account, &hash)?;
+    refuse_a_second_mailbox(&home, &hash)?;
+    Ok((home, settings, hash))
 }
 
 /// Hand every sent mail of the window to `run`, oldest month first; returns
@@ -317,6 +335,9 @@ async fn read_all(
                     continue;
                 }
                 match source.message(&id).await {
+                    // #14482: a mail of another time would make an entry in a
+                    // month that a restart does not ask for again.
+                    Ok(mail) if !in_slice(&mail, after, before) => run.leave_out(OTHER_TIME),
                     Ok(mail) => match ready(mail, &own) {
                         Ok(mail) => mails.push(mail),
                         Err(why) => run.leave_out(why),
@@ -342,6 +363,16 @@ async fn read_all(
 
 /// The reason for a mail whose answer or id has not the expected form.
 const UNREADABLE: &str = "not readable";
+/// The reason for a mail that Google listed for a time it is not of.
+const OTHER_TIME: &str = "its own date is outside the time asked for";
+
+/// Whether the mail's own date lies in the slice it was listed for; both ends
+/// count in whole seconds, as the question does.
+///
+/// Test: `tests::a_mail_dated_outside_the_asked_slice_is_left_out`.
+fn in_slice(mail: &FullMail, after: DateTime<Utc>, before: DateTime<Utc>) -> bool {
+    (after.timestamp()..before.timestamp()).contains(&mail.at_ms.div_euclid(1000))
+}
 
 /// The mail as the tree keeps it, or why it is left out.
 ///

@@ -178,6 +178,7 @@ fn health_response_contains_stall_fields() {
         python_bootstrap: None,
         transport: Default::default(),
         chat_available: false,
+        lexical: crate::service::server::lexical_health::LexicalHealth::of(&IndexRegistry::new()),
     };
 
     let json: Value = serde_json::to_value(&resp).expect("serialize");
@@ -253,6 +254,7 @@ fn health_response_omits_last_ok_when_none() {
         python_bootstrap: None,
         transport: Default::default(),
         chat_available: false,
+        lexical: crate::service::server::lexical_health::LexicalHealth::of(&IndexRegistry::new()),
     };
 
     let json: Value = serde_json::to_value(&resp).expect("serialize");

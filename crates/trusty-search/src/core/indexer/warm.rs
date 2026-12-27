@@ -70,20 +70,44 @@ pub(crate) async fn warm_corpus(indexer: &RwLock<CodeIndexer>) -> Result<(), Str
     ))
 }
 
+/// [`warm_corpus`] whose failure a later query does not feel (#14194).
+///
+/// Why: a query gives up at once on a recorded read fault, even when its own
+/// rehydrate would succeed, so a session warm must not leave one behind.
+/// What: after an `Err`, clears the fault unless one was there before, or
+/// something used the index meanwhile and may still report it.
+/// Test: `a_failed_untraced_warm_leaves_no_read_fault`.
+pub(crate) async fn warm_corpus_untraced(indexer: &RwLock<CodeIndexer>) -> Result<(), String> {
+    let had_fault = indexer.read().await.corpus_read_fault.detail().is_some();
+    let started = std::time::Instant::now();
+    let outcome = warm_corpus(indexer).await;
+    if outcome.is_err() && !had_fault {
+        let guard = indexer.read().await;
+        let since = started.elapsed();
+        // The idle clock's own resolution is 1 ms on each side.
+        if guard.idle_duration() + Duration::from_millis(2) >= since {
+            guard.corpus_read_fault.clear();
+        }
+    }
+    outcome
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
     use tokio::sync::RwLock;
 
-    use super::warm_corpus;
+    use super::{warm_corpus, warm_corpus_untraced};
     use crate::core::corpus::CorpusStore;
     use crate::core::indexer::CodeIndexer;
 
     /// A corpus-backed indexer holding one file, plus its corpus handle.
     async fn indexer_with_corpus(dir: &std::path::Path) -> (RwLock<CodeIndexer>, Arc<CorpusStore>) {
         let corpus = Arc::new(CorpusStore::open(&dir.join("index.redb")).expect("open corpus"));
-        let mut indexer = CodeIndexer::new("warm-corpus", dir);
+        // #14194: the id names the word files, so each test has its own.
+        let id = crate::core::indexer::test_engines::id_in("warm-corpus", dir);
+        let mut indexer = CodeIndexer::new(id, dir);
         indexer.set_corpus_store(Arc::clone(&corpus));
         indexer
             .index_files_batch(&[("src/a.rs".into(), "fn warm_me() {}\n".into())])
@@ -132,5 +156,31 @@ mod tests {
         let err = warm_corpus(&indexer).await.expect_err("warm must fail");
         assert!(err.contains("rehydrate failed"), "{err}");
         assert!(indexer.read().await.corpus_evicted(), "still evicted");
+    }
+
+    /// Why: see [`warm_corpus_untraced`].
+    /// What: the same broken corpus as above; the fault is gone afterwards, and
+    /// a fault that was there before the warm stays.
+    /// Test: this test.
+    #[tokio::test]
+    #[serial_test::parallel]
+    async fn a_failed_untraced_warm_leaves_no_read_fault() {
+        const CHUNKS_TABLE: redb::TableDefinition<'static, &str, &[u8]> =
+            redb::TableDefinition::new("chunks");
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (indexer, corpus) = indexer_with_corpus(tmp.path()).await;
+        let txn = corpus.db().begin_write().expect("begin write");
+        assert!(txn.delete_table(CHUNKS_TABLE).expect("drop chunks table"));
+        txn.commit().expect("commit");
+        assert!(indexer.read().await.reclaim_memory_now().await > 0);
+
+        // Let the idle clock move past the ingest above.
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        assert!(warm_corpus_untraced(&indexer).await.is_err());
+        assert_eq!(indexer.read().await.corpus_read_fault.detail(), None);
+
+        assert!(warm_corpus(&indexer).await.is_err());
+        assert!(warm_corpus_untraced(&indexer).await.is_err());
+        assert!(indexer.read().await.corpus_read_fault.detail().is_some());
     }
 }

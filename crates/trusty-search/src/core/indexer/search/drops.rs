@@ -77,7 +77,8 @@ impl SearchDrops {
 
 impl CodeIndexer {
     /// One pass of the pipeline, with no wait for a running replacement (#14411).
-    pub(super) async fn search_once(
+    /// Typeahead and the UI chat use it: they need the word-lane flag (#14194).
+    pub(crate) async fn search_once(
         &self,
         query: &SearchQuery,
         query_vector: Option<PrecomputedQueryVector<'_>>,

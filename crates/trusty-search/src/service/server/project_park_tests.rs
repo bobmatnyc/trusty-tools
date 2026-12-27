@@ -21,7 +21,6 @@ use crate::service::rpc::{project_map, queries, reads};
 
 const REPO: &str = "bobmatnyc/apex";
 const MAIN: &str = "apex-main";
-const WT: &str = "apex-wt";
 // #10307: the reindex claim slot is process-global and keyed by index id, so a
 // test that asserts a reindex is queued owns an id no sibling test queries.
 const WT_OWN: &str = "apex-wt-10307";
@@ -61,12 +60,10 @@ impl Fixture {
 
 /// A main checkout (unloaded) and a linked worktree of one repo, the worktree
 /// loaded with one indexed file so its colocated corpus exists on disk.
-async fn fixture() -> Fixture {
-    fixture_with_wt_id(WT).await
-}
-
-/// [`fixture`] with the worktree registered under `wt_id`.
-async fn fixture_with_wt_id(wt_id: &str) -> Fixture {
+///
+/// #14194: every test names its own `wt_id`. The id names the word files, the
+/// data directory and the reindex claim, which the whole test process shares.
+async fn fixture(wt_id: &str) -> Fixture {
     let tmp = tempfile::tempdir().expect("tempdir");
     let main = tmp.path().join("apex");
     std::fs::create_dir_all(main.join(".git")).expect("main checkout");
@@ -115,7 +112,8 @@ async fn fixture_with_wt_id(wt_id: &str) -> Fixture {
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::parallel]
 async fn the_map_method_lists_pins_and_parks() {
-    let fx = fixture().await;
+    const WT: &str = "apex-wt-map";
+    let fx = fixture(WT).await;
     let map = fx
         .ok(project_map::METHOD_PROJECT_MAP, serde_json::Value::Null)
         .await;
@@ -156,14 +154,13 @@ async fn the_map_method_lists_pins_and_parks() {
 /// Why: parking keeps the corpus and the registration and unloads the index;
 /// unparking reloads it and queues its reindex.
 /// What: runs under its own index id (`WT_OWN`, #10307): the reindex claim is
-/// process-global per id, and `a_request_by_id_is_served_while_the_map_is_corrupt`
-/// queries `WT`, whose watcher resync starts a reconcile reindex that would
+/// process-global per id, and another test's watcher resync on this id would
 /// make the unpark's own reindex answer `reindex_already_running`.
 /// Test: this test.
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::parallel]
 async fn park_and_unpark_keep_the_corpus_and_queue_a_reindex() {
-    let fx = fixture_with_wt_id(WT_OWN).await;
+    let fx = fixture(WT_OWN).await;
     let id = IndexId::new(WT_OWN);
     assert!(fx.corpus().exists(), "the fixture wrote a corpus");
 
@@ -218,7 +215,8 @@ async fn park_and_unpark_keep_the_corpus_and_queue_a_reindex() {
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::parallel]
 async fn a_search_on_a_parked_id_is_a_conflict_naming_the_canonical_index() {
-    let fx = fixture().await;
+    const WT: &str = "apex-wt-search";
+    let fx = fixture(WT).await;
     fx.ok(
         project_map::METHOD_PROJECT_PARK,
         serde_json::json!({ "index_id": WT }),
@@ -252,7 +250,8 @@ async fn a_search_on_a_parked_id_is_a_conflict_naming_the_canonical_index() {
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::parallel]
 async fn the_fan_out_skips_a_parked_index_that_is_still_resident() {
-    let fx = fixture().await;
+    const WT: &str = "apex-wt-fan-out";
+    let fx = fixture(WT).await;
     let query = serde_json::json!({ "query": "authenticate" });
     let before = fx.ok(queries::METHOD_QUERY_ALL, query.clone()).await;
     assert_eq!(before["total_indexes"], 1, "{before}");
@@ -279,7 +278,7 @@ async fn the_fan_out_skips_a_parked_index_that_is_still_resident() {
 }
 
 const OTHER: &str = "apex-b";
-// Not `WT`: the fixture tests' deletes write the process-wide data dir this
+// No fixture test's id: their deletes write the process-wide data dir this
 // test isolates, by id.
 const RECREATE: &str = "apex-recreate-9169";
 
@@ -295,12 +294,12 @@ fn map_path(fx: &Fixture) -> PathBuf {
     crate::core::project_map_io::map_path_beside(&fx.registry())
 }
 
-/// Park `WT` in the map only, so it stays resident.
-fn park_in_map_only(fx: &Fixture) {
+/// Park `wt_id` in the map only, so it stays resident.
+fn park_in_map_only(fx: &Fixture, wt_id: &str) {
     crate::core::project_map_io::update(&map_path(fx), |map| {
         let mut map = map.unwrap_or_default();
         map.park(crate::core::project_map::ParkedIndex {
-            index_id: WT.to_string(),
+            index_id: wt_id.to_string(),
             key: REPO.to_string(),
             root_path: fx.wt.clone(),
             reason: crate::core::project_map::ParkReason::Operator,
@@ -319,7 +318,8 @@ fn park_in_map_only(fx: &Fixture) {
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::parallel]
 async fn parking_a_pinned_orphan_names_the_live_winner_and_clears_the_pin() {
-    let fx = fixture().await;
+    const WT: &str = "apex-wt-orphan";
+    let fx = fixture(WT).await;
     let other = fx.tmp.path().join(OTHER);
     std::fs::create_dir_all(other.join(".git")).expect("second main checkout");
     let mut rows =
@@ -440,7 +440,8 @@ async fn a_deleted_parked_index_recreated_at_its_root_is_served() {
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::parallel]
 async fn a_delete_with_a_corrupt_map_refuses_and_keeps_the_index() {
-    let fx = fixture().await;
+    const WT: &str = "apex-wt-delete";
+    let fx = fixture(WT).await;
     std::fs::write(map_path(&fx), "garbage [[").expect("corrupt");
     let params = super::DeleteIndexParams {
         delete_data: false,
@@ -466,9 +467,10 @@ async fn a_delete_with_a_corrupt_map_refuses_and_keeps_the_index() {
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::parallel]
 async fn the_reaper_never_reaps_a_parked_index_and_reaps_nothing_without_the_map() {
-    let fx = fixture().await;
+    const WT: &str = "apex-wt-reaper";
+    let fx = fixture(WT).await;
     let id = IndexId::new(WT);
-    park_in_map_only(&fx);
+    park_in_map_only(&fx, WT);
     std::fs::remove_dir_all(&fx.wt).expect("orphan the root");
     assert_eq!(super::tickers::reap_orphans_once(&fx.state).await, 0);
     assert!(
@@ -490,7 +492,8 @@ async fn the_reaper_never_reaps_a_parked_index_and_reaps_nothing_without_the_map
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::parallel]
 async fn a_park_whose_unload_is_refused_reports_unloaded_false() {
-    let fx = fixture().await;
+    const WT: &str = "apex-wt-busy";
+    let fx = fixture(WT).await;
     let id = IndexId::new(WT);
     let running = Arc::new(crate::service::reindex::ReindexProgress::new());
     running
@@ -514,7 +517,8 @@ async fn a_park_whose_unload_is_refused_reports_unloaded_false() {
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::parallel]
 async fn an_unpark_whose_reindex_cannot_queue_reports_the_error() {
-    let fx = fixture().await;
+    const WT: &str = "apex-wt-unpark";
+    let fx = fixture(WT).await;
     fx.ok(
         project_map::METHOD_PROJECT_PARK,
         serde_json::json!({ "index_id": WT }),
@@ -543,8 +547,9 @@ async fn an_unpark_whose_reindex_cannot_queue_reports_the_error() {
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::parallel]
 async fn a_request_by_id_is_served_while_the_map_is_corrupt() {
-    let fx = fixture().await;
-    park_in_map_only(&fx);
+    const WT: &str = "apex-wt-corrupt";
+    let fx = fixture(WT).await;
+    park_in_map_only(&fx, WT);
     std::fs::write(map_path(&fx), "garbage [[").expect("corrupt");
     let response = fx
         .call(
@@ -553,4 +558,53 @@ async fn a_request_by_id_is_served_while_the_map_is_corrupt() {
         )
         .await;
     assert!(response.error.is_none(), "{:?}", response.error);
+}
+
+/// Why: #14185 — an unpark whose load outlasts the wait answers
+/// `reindex_queued: false`, and before the fix nothing ever queued that
+/// reindex, so a file changed while the index was parked stayed out of it.
+/// What: parks the index, writes a file, holds the reload past a 1 s bound,
+/// unparks, releases the load, and waits for the file's chunks with no further
+/// request.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn an_unpark_refused_while_loading_reindexes_after_the_load_14185() {
+    const ID: &str = "apex-wt-14185";
+    let fx = fixture(ID).await;
+    let parked = fx
+        .ok(
+            project_map::METHOD_PROJECT_PARK,
+            serde_json::json!({ "index_id": ID }),
+        )
+        .await;
+    assert_eq!(parked["unloaded"], true, "{parked}");
+    std::fs::create_dir_all(fx.wt.join("src")).expect("src");
+    std::fs::write(
+        fx.wt.join("src/b.rs"),
+        "fn written_while_parked_14185() {}\n",
+    )
+    .expect("b.rs");
+
+    let mut hold = super::deferred_reindex_tests::LoadHold::arm(ID);
+    let unparked = fx
+        .ok(
+            project_map::METHOD_PROJECT_UNPARK,
+            serde_json::json!({ "index_id": ID }),
+        )
+        .await;
+    assert_eq!(unparked["reindex_queued"], false, "{unparked}");
+    assert_eq!(
+        unparked["reindex_error"]["body"]["error"], "index_loading",
+        "{unparked}"
+    );
+    hold.release();
+
+    super::deferred_reindex_tests::wait_for_chunks(
+        &fx.state,
+        ID,
+        "the unpark's reindex never ran",
+        |chunks| chunks.contains("written_while_parked_14185"),
+    )
+    .await;
 }

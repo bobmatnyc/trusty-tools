@@ -10,6 +10,8 @@ fn bin(config: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_trusty-summarizer"));
     c.env_remove("TRUSTY_SUMMARIZER_CONFIG")
         .env_remove("TRUSTY_SUMMARIZER_CACHE_DIR")
+        // #13629: no session, so no row reaches the operator's ledger.
+        .env_remove(trusty_summarizer::savings::SESSION_ENV)
         // Keep the developer's real usage log clean.
         .env(
             "TRUSTY_SUMMARIZER_USAGE_LOG",

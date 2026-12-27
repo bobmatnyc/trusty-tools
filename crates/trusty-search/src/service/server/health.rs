@@ -377,6 +377,9 @@ pub(super) struct HealthResponse {
     /// Test: `health_reports_chat_available_only_with_a_provider`,
     /// `chat_availability_fails_closed_when_resolution_does_not_finish`.
     pub(super) chat_available: bool,
+    /// #14194: `lexical_engine` and, with `tantivy`, `lexical_state`.
+    #[serde(flatten)]
+    pub(super) lexical: super::lexical_health::LexicalHealth,
 }
 
 /// How long `/health` waits for chat-provider resolution before it reports
@@ -1066,6 +1069,7 @@ async fn health_response(state: Arc<SearchAppState>) -> HealthResponse {
         // #9030: the same provider resolution `search.chat` decides on.
         chat_available: resolve_chat_available(state.chat_provider_available(), CHAT_PROBE_BUDGET)
             .await,
+        lexical: super::lexical_health::LexicalHealth::of(&state.registry),
     }
 }
 

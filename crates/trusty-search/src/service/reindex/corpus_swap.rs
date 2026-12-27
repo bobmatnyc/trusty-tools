@@ -22,6 +22,7 @@
 //! the adopt path in `service::reindex::resume_tests`.
 
 use crate::core::corpus::CorpusOpenFailure;
+use crate::core::indexer::CodeIndexer;
 use crate::core::registry::{IndexHandle, IndexId};
 use crate::service::index_identity;
 use anyhow::Context;
@@ -37,6 +38,10 @@ mod adopt;
 #[cfg(test)]
 #[path = "corpus_swap_detach_hook.rs"]
 pub(super) mod detach_hook;
+
+/// #14194: how long a swap waits for the word index to let a corpus go. A page
+/// takes milliseconds; the longest read compares all chunk ids of an index.
+const WORD_READERS_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Resolve this run's staging corpus path for this index, or `None` when it
 /// cannot be resolved.
@@ -432,10 +437,13 @@ async fn release_staging_for_promotion(
     let cleared = clear_checkpoint_before_promote(handle, index_id).await;
     // Drop the staging store's last Arc so redb releases the temp file before
     // the rename.
-    {
+    let lane = {
         let mut indexer = handle.indexer.write().await;
         let _ = indexer.take_corpus_store();
-    }
+        indexer.lexical_lane().cloned()
+    };
+    // #14194: a word-index rebuild may hold the store for one more page.
+    CodeIndexer::word_readers_gone(lane, WORD_READERS_WAIT).await;
     // #4721: the clear could not be confirmed through the installed store —
     // do it on the released file instead, so the invariant does not depend on
     // the store still being installed at this point.
@@ -593,6 +601,10 @@ pub(super) async fn commit_staged_corpus_swap(
     // unlinked. Deliberately before the release below: a refusal here leaves
     // staging attached and the checkpoint intact, so the run defers rather than
     // landing in the no-corpus state the post-release arms quarantine.
+    // #14194: first let a word-index rebuild go that still reads the old live
+    // corpus, or this lock is refused.
+    let lane = handle.indexer.read().await.lexical_lane().cloned();
+    CodeIndexer::word_readers_gone(lane, WORD_READERS_WAIT).await;
     let Some(live_lock) =
         super::live_corpus_lock::acquire_for_promotion(&live_path, index_id).await
     else {
@@ -718,11 +730,12 @@ pub(super) async fn abort_staged_corpus_swap(
 ) {
     // #8438: the layout is read under the same write guard that detaches the
     // staging store, then the live path is resolved from it.
-    let layout = {
+    let (layout, lane) = {
         let mut indexer = handle.indexer.write().await;
         let _ = indexer.take_corpus_store();
-        indexer.storage_layout()
+        (indexer.storage_layout(), indexer.lexical_lane().cloned())
     };
+    CodeIndexer::word_readers_gone(lane, WORD_READERS_WAIT).await; // #14194
     #[cfg(test)]
     detach_hook::at(&index_id.0, detach_hook::Window::Abort).await;
     let live_path = layout.file(

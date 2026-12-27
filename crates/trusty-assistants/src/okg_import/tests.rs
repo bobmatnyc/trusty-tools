@@ -42,6 +42,8 @@ struct Fake {
     limit: usize,
     /// Give the first page for every token.
     stuck: bool,
+    /// Give this mail with another date than the listing went by.
+    dated: Option<(&'static str, i64)>,
 }
 
 impl Fake {
@@ -53,6 +55,7 @@ impl Fake {
             calls: Mutex::new(Vec::new()),
             limit: usize::MAX,
             stuck: false,
+            dated: None,
         }
     }
 
@@ -106,7 +109,12 @@ impl SentMailSource for Fake {
         let mail = self.mails.iter().find(|m| m.id == id).cloned();
         match mail {
             Some(m) if m.subject == "GONE" => Err(ReadError::Missing),
-            Some(m) => Ok(m),
+            Some(mut m) => {
+                if let Some((_, at_ms)) = self.dated.filter(|(d, _)| *d == id) {
+                    m.at_ms = at_ms;
+                }
+                Ok(m)
+            }
             None => Err(ReadError::BadReply),
         }
     }
@@ -375,6 +383,31 @@ async fn mail_that_is_not_the_owners_is_left_out_and_counted() {
     assert_counts_only(&out);
 }
 
+/// #14482: an entry of another month would be out of the reach of a restart.
+#[tokio::test]
+async fn a_mail_dated_outside_the_asked_slice_is_left_out() {
+    let march = Utc.with_ymd_and_hms(2026, 3, 1, 0, 0, 0).unwrap();
+    let first = march.timestamp_millis();
+    let april = Utc.with_ymd_and_hms(2026, 4, 1, 0, 0, 0).unwrap();
+    let end = april.timestamp_millis();
+    for (at_ms, new) in [
+        (first, 4),
+        (end - 1, 4),
+        (first - 1, 3),
+        (end, 3),
+        (day(11, 1), 3),
+        (0, 3),
+    ] {
+        let root = Root::new();
+        let mut fake = Fake::new(mails());
+        fake.dated = Some(("a1", at_ms));
+        let report = root.run(&fake).await.unwrap();
+        assert_eq!((report.listed, report.counts.mails.new), (4, new));
+        let left = "\nleft out: 1 mails, its own date is outside the time asked for";
+        assert_eq!(report.to_string().contains(left), new == 3, "{at_ms}");
+    }
+}
+
 #[tokio::test]
 async fn a_tagged_own_address_is_the_owner() {
     let root = Root::new();
@@ -548,6 +581,70 @@ async fn any_hash_of_any_takeover_list_counts() {
         let people = std::fs::read_dir(root.path().join("one/okg/people")).unwrap();
         assert_eq!(people.count(), 1);
     }
+}
+
+/// The list the repair of #14461 writes: a changed file with its new hash, a
+/// merged one with its last hash and `removed`.
+#[tokio::test]
+async fn a_repaired_entry_is_updated_and_a_merged_one_does_not_come_back() {
+    let root = Root::new();
+    let kept = person("person-example-com", "person@example.com");
+    let gone = person("person-example-com", "'person@example.com");
+    let text = format!(
+        "---\ntype: \"Person\"\ntitle: \"person@example.com\"\naliases:\n  \
+         - \"'person@example.com\"\naddresses:\n  - \"person@example.com\"\n\
+         source_id: \"sent-mail-2026-07\"\nsource_kind: \"gmail\"\n\
+         source_item_id: \"to:person@example.com\"\nsource_timestamp: \"2026-02-01\"\n\
+         trust: \"untrusted-external\"\nmerged_from:\n  - \"{gone}\"\n\
+         name_status: \"unknown\"\n---\n\n\
+         Mails sent to this address: 0, from 2026-02-01 to 2026-02-01.\n\nA fact.\n"
+    );
+    let path = root.path().join(format!("one/okg/{kept}.md"));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, &text).unwrap();
+    let row = |id: &str, text: &str, removed: bool| {
+        let sha = sha256(text);
+        format!(
+            "{{\"assistant\": \"one\", \"id\": \"{id}\", \"sha256\": \"{sha}\", \
+             \"before\": \"{sha}\", \"removed\": {removed}}}\n"
+        )
+    };
+    let list = root.path().join("names.jsonl");
+    std::fs::write(&list, row(&kept, &text, false) + &row(&gone, "old", true)).unwrap();
+    let mut taken = args("one");
+    taken.takeover.push(list);
+    let sent = vec![
+        mail("a1", day(3, 1), "'person@example.com", "One."),
+        mail(
+            "b1",
+            day(4, 1),
+            "=?utf-8?Q?S=C3=A4mple_Person?= <'person@example.com'>",
+            "Two.",
+        ),
+    ];
+    let report = root
+        .run_with(&Fake::new(sent.clone()), &taken)
+        .await
+        .unwrap();
+    let people = &report.counts.people;
+    assert_eq!((people.new, people.changed), (0, 1));
+    assert!(people.left.is_empty(), "{:?}", people.left);
+    let entries = std::fs::read_dir(root.path().join("one/okg/people")).unwrap();
+    assert_eq!(entries.count(), 1);
+    let now = root.okg(&format!("{kept}.md"));
+    assert!(now.contains("title: S\u{e4}mple Person\n"), "{now}");
+    assert!(now.contains("address: 2, from 2026-03-01 to 2026-04-01.\n\nA fact.\n"));
+    assert!(now.contains(&gone) && !now.contains("name_status"), "{now}");
+    for id in ["mail/2026-03/a1.md", "mail/2026-04/b1.md"] {
+        assert!(root.okg(id).contains(&format!("[[{kept}]]")));
+    }
+    // A second run writes nothing, with the list or without it.
+    let before = root.files();
+    let fake = Fake::new(sent);
+    root.run_with(&fake, &taken).await.unwrap();
+    root.run(&fake).await.unwrap();
+    assert_eq!(fake.calls("message"), 0);
+    assert_eq!(root.files(), before);
 }
 
 #[tokio::test]

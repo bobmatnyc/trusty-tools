@@ -364,6 +364,40 @@ async fn health_omits_the_failing_index_ids_when_nothing_is_failing() {
 #[tokio::test]
 #[serial_test::serial]
 async fn health_counter_wire_shape_is_unchanged_by_the_id_field() {
+    // #14194: the engine is fixed, so the pin is the same whatever engine the
+    // test run itself is configured with.
+    if !crate::service::test_isolation::run_isolated(
+        "service::server::stage_failed_5927_tests::health_counter_wire_shape_is_unchanged_by_the_id_field",
+        &[("TRUSTY_LEXICAL_ENGINE", "memory")],
+    ) {
+        return;
+    }
+    assert_health_wire_shape("memory", &[]).await;
+}
+
+/// #14194: with Tantivy `/health` carries exactly one key more.
+///
+/// Why: `lexical_state` is absent with `memory`, so the pin above cannot see
+/// it renamed, retyped or joined by another key.
+/// What: the same pin with the one key added; its value for an index that has
+/// no corpus is `closed`.
+/// Test: this IS the test.
+#[tokio::test]
+#[serial_test::serial]
+async fn health_wire_shape_with_tantivy_adds_only_the_lexical_state() {
+    if !crate::service::test_isolation::run_isolated(
+        "service::server::stage_failed_5927_tests::health_wire_shape_with_tantivy_adds_only_the_lexical_state",
+        &[("TRUSTY_LEXICAL_ENGINE", "tantivy")],
+    ) {
+        return;
+    }
+    let json = assert_health_wire_shape("tantivy", &[("lexical_state", "string")]).await;
+    assert_eq!(json["lexical_state"], "closed", "{json}");
+}
+
+/// The pin itself: `/health` has exactly the keys named here plus `extra`.
+/// Returns the report.
+async fn assert_health_wire_shape(engine: &str, extra: &[(&str, &str)]) -> Value {
     let (registry, _handle) = registry_with_one_index("wire-shape-6688");
 
     let state = Arc::new(SearchAppState::new(registry));
@@ -413,8 +447,12 @@ async fn health_counter_wire_shape_is_unchanged_by_the_id_field() {
         ("chat_available", "bool"),
         // #9828: additive embed-sidecar recycle counters; always present.
         ("embedder_recycle", "object"),
+        // #14194: additive; `lexical_state` is absent with `memory`.
+        ("lexical_engine", "string"),
     ];
-    for (key, kind) in expected {
+    let expected: Vec<(&str, &str)> = expected.iter().chain(extra).copied().collect();
+    assert_eq!(json["lexical_engine"], engine, "{json}");
+    for (key, kind) in &expected {
         let value = obj
             .get(*key)
             .unwrap_or_else(|| panic!("#6688: pre-existing key `{key}` was dropped; json={json}"));
@@ -470,4 +508,5 @@ async fn health_counter_wire_shape_is_unchanged_by_the_id_field() {
         Some(false),
         "#6688: adding a field must not change the degraded verdict; summary={summary}"
     );
+    json
 }

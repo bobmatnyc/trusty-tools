@@ -9,6 +9,7 @@
 //! Test: this file.
 
 use super::*;
+use crate::core::indexer::test_engines::{on_both, TestEngine};
 use crate::service::server::{
     add_index_roots_report, create_index_report, grep_report, index_status_report,
     remove_file_report, search_report,
@@ -298,7 +299,11 @@ async fn remove_file_maps_an_additional_root_path_to_its_stored_key() {
 
 /// Plant a multi-root index whose additional root holds `src/extra.rs`, both
 /// on disk and as `@root1/src/extra.rs` chunks.
-async fn planted_with_extra_file(primary: &Path, extra: &Path) -> (Arc<SearchAppState>, PathBuf) {
+async fn planted_with_extra_file(
+    on: &TestEngine,
+    primary: &Path,
+    extra: &Path,
+) -> (Arc<SearchAppState>, PathBuf) {
     let on_disk = extra.join("src/extra.rs");
     std::fs::create_dir_all(on_disk.parent().expect("parent")).expect("mkdir");
     std::fs::write(&on_disk, "fn zebra_unicorn_marker() {}\n").expect("write");
@@ -306,9 +311,11 @@ async fn planted_with_extra_file(primary: &Path, extra: &Path) -> (Arc<SearchApp
     let (state, _rpc) = served(SearchAppState::new(registry)).await;
     {
         let handle = state.registry.get(&IndexId::new("mrs")).expect("mrs");
-        let indexer = handle.indexer.read().await;
-        indexer
-            .index_file("@root1/src/extra.rs", "fn zebra_unicorn_marker() {}\n")
+        let mut slot = handle.indexer.write().await;
+        // #14194: the planted index, still empty, on the engine under test.
+        let planted = std::mem::replace(&mut *slot, CodeIndexer::new("mrs", primary));
+        *slot = on.indexer(planted).await;
+        slot.index_file("@root1/src/extra.rs", "fn zebra_unicorn_marker() {}\n")
             .await
             .expect("seed");
     }
@@ -322,9 +329,13 @@ async fn planted_with_extra_file(primary: &Path, extra: &Path) -> (Arc<SearchApp
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::parallel]
 async fn search_keeps_a_hit_under_an_additional_root() {
+    on_both(search_keeps_a_hit_under_an_additional_root_on).await;
+}
+
+async fn search_keeps_a_hit_under_an_additional_root_on(on: TestEngine) {
     let primary = tempfile::tempdir().expect("tempdir");
     let extra = tempfile::tempdir().expect("tempdir");
-    let (state, on_disk) = planted_with_extra_file(primary.path(), extra.path()).await;
+    let (state, on_disk) = planted_with_extra_file(&on, primary.path(), extra.path()).await;
 
     let query = params(serde_json::json!({ "text": "zebra_unicorn_marker", "top_k": 5 }));
     let body = http_body(search_report(&state, "mrs", query).await);
@@ -347,9 +358,13 @@ async fn search_keeps_a_hit_under_an_additional_root() {
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::parallel]
 async fn grep_finds_a_match_under_an_additional_root() {
+    on_both(grep_finds_a_match_under_an_additional_root_on).await;
+}
+
+async fn grep_finds_a_match_under_an_additional_root_on(on: TestEngine) {
     let primary = tempfile::tempdir().expect("tempdir");
     let extra = tempfile::tempdir().expect("tempdir");
-    let (state, _on_disk) = planted_with_extra_file(primary.path(), extra.path()).await;
+    let (state, _on_disk) = planted_with_extra_file(&on, primary.path(), extra.path()).await;
 
     let req = params(serde_json::json!({ "pattern": "zebra_unicorn_marker" }));
     let body = http_body(grep_report(&state, "mrs", req).await);

@@ -49,10 +49,12 @@ impl crate::core::embed::Embedder for AxisEmbedder {
 }
 
 /// Three chunks: two the vector lane prefers, one only the lexical lanes find.
-async fn fixture() -> CodeIndexer {
+async fn fixture(on: &TestEngine) -> CodeIndexer {
     let embedder: Arc<dyn Embedder> = Arc::new(AxisEmbedder);
     let store: Arc<dyn VectorStore> = Arc::new(UsearchStore::new(DIM).expect("usearch new"));
-    let idx = CodeIndexer::new("semantic-13406", TEST_ROOT).with_components(embedder, store);
+    let idx = on
+        .indexer(CodeIndexer::new("semantic-13406", TEST_ROOT).with_components(embedder, store))
+        .await;
     for (id, file, content) in [
         (
             "close:1",
@@ -66,7 +68,7 @@ async fn fixture() -> CodeIndexer {
             "fn needle_fn() { needle_fn(); }",
         ),
     ] {
-        idx.add_chunk(raw(id, file, content))
+        on.add(&idx, raw(id, file, content))
             .await
             .expect("add chunk");
     }
@@ -88,7 +90,11 @@ fn query(stage: Option<SearchStage>) -> SearchQuery {
 #[tokio::test]
 #[serial_test::parallel]
 async fn semantic_stage_ranks_by_vector_similarity_only() {
-    let idx = fixture().await;
+    on_both(semantic_stage_ranks_by_vector_similarity_only_on).await;
+}
+
+async fn semantic_stage_ranks_by_vector_similarity_only_on(on: TestEngine) {
+    let idx = fixture(&on).await;
     let q = query(Some(SearchStage::Semantic));
     let outcome = idx.search_with_outcome(&q).await.expect("semantic search");
     let ids: Vec<&str> = outcome.results.iter().map(|c| c.id.as_str()).collect();
@@ -125,7 +131,11 @@ async fn semantic_stage_ranks_by_vector_similarity_only() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn semantic_stage_differs_from_hybrid_search() {
-    let idx = fixture().await;
+    on_both(semantic_stage_differs_from_hybrid_search_on).await;
+}
+
+async fn semantic_stage_differs_from_hybrid_search_on(on: TestEngine) {
+    let idx = fixture(&on).await;
     let hybrid = idx.search_with_outcome(&query(None)).await.expect("hybrid");
     let semantic = idx
         .search_with_outcome(&query(Some(SearchStage::Semantic)))

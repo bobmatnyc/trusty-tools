@@ -12,6 +12,7 @@
 use anyhow::{Context, Result};
 use redb::{Database, ReadableDatabase, ReadableTable, ReadableTableMetadata};
 
+use super::change_stamp::{insert_chunks, stamp_change, stamp_if_changed};
 use super::store_impl::CorpusStore;
 use super::tables::{CHUNKS_TABLE, ENTITIES_TABLE, FILE_HASHES_TABLE};
 use crate::core::chunker::RawChunk;
@@ -77,6 +78,7 @@ impl CorpusStore {
     /// a reader never observes a half-emptied corpus. Idempotent.
     /// Test: `core::migration::m005::tests::m005_rechunks_the_whole_corpus`.
     pub fn clear_chunks_and_entities(&self) -> Result<()> {
+        let order = self.change_order();
         let txn = self.db().begin_write().context("begin corpus clear txn")?;
         {
             let mut chunks = txn.open_table(CHUNKS_TABLE)?;
@@ -84,7 +86,9 @@ impl CorpusStore {
             let mut entities = txn.open_table(ENTITIES_TABLE)?;
             entities.retain(|_, _| false).context("clear entities")?;
         }
+        stamp_change(&txn)?; // #14194
         txn.commit().context("commit corpus clear txn")?;
+        order.cleared(self);
         Ok(())
     }
 
@@ -101,18 +105,16 @@ impl CorpusStore {
         if chunks.is_empty() {
             return Ok(());
         }
+        let order = self.change_order();
         let txn = self.db.begin_write().context("begin chunk upsert txn")?;
+        let changed;
         {
             let mut table = txn.open_table(CHUNKS_TABLE)?;
-            for chunk in chunks {
-                let bytes = serde_json::to_vec(chunk)
-                    .with_context(|| format!("serialize chunk {}", chunk.id))?;
-                table
-                    .insert(chunk.id.as_str(), bytes.as_slice())
-                    .with_context(|| format!("insert chunk {}", chunk.id))?;
-            }
+            changed = insert_chunks(&mut table, chunks)?;
         }
+        let step = stamp_if_changed(&txn, &changed)?; // #14194
         txn.commit().context("commit chunk upsert txn")?;
+        order.upserted(self, step, &changed, chunks);
         Ok(())
     }
 
@@ -170,20 +172,16 @@ impl CorpusStore {
         if chunks.is_empty() && entities.is_empty() {
             return Ok(());
         }
+        let order = self.change_order();
         let txn = self.db.begin_write().context("begin batch upsert txn")?;
+        let changed;
         {
             // Single atomic transaction covering both tables. Table handles
             // live only inside this scope so they are dropped before commit.
             let mut chunks_tbl = txn
                 .open_table(CHUNKS_TABLE)
                 .context("open chunks table for batch upsert")?;
-            for chunk in chunks {
-                let bytes = serde_json::to_vec(chunk)
-                    .with_context(|| format!("serialize chunk {}", chunk.id))?;
-                chunks_tbl
-                    .insert(chunk.id.as_str(), bytes.as_slice())
-                    .with_context(|| format!("insert chunk {}", chunk.id))?;
-            }
+            changed = insert_chunks(&mut chunks_tbl, chunks)?;
             let mut entities_tbl = txn
                 .open_table(ENTITIES_TABLE)
                 .context("open entities table for batch upsert")?;
@@ -195,7 +193,9 @@ impl CorpusStore {
                     .with_context(|| format!("insert entities for {file}"))?;
             }
         }
+        let step = stamp_if_changed(&txn, &changed)?; // #14194
         txn.commit().context("commit batch upsert txn")?;
+        order.upserted(self, step, &changed, chunks);
         Ok(())
     }
 
@@ -241,7 +241,9 @@ impl CorpusStore {
         if rewrites.is_empty() {
             return Ok(outcome);
         }
+        let order = self.change_order();
         let txn = self.db.begin_write().context("begin path rewrite txn")?;
+        let (mut left, mut written) = (Vec::new(), Vec::new());
         {
             let mut table = txn.open_table(CHUNKS_TABLE)?;
             let before = table.len().context("count chunks before rewrite")?;
@@ -270,6 +272,10 @@ impl CorpusStore {
                         .remove(rw.old_id.as_str())
                         .with_context(|| format!("remove chunk {}", rw.old_id))?;
                 }
+                if moves_key {
+                    left.push(rw.old_id.clone());
+                }
+                written.push(&rw.chunk);
                 outcome.rewritten += 1;
             }
             before_verify(&mut table)?;
@@ -282,7 +288,9 @@ impl CorpusStore {
                  aborted without committing (#7923)"
             );
         }
+        let step = stamp_change(&txn)?; // #14194
         txn.commit().context("commit path rewrite txn")?;
+        order.moved(self, step, &left, &written);
         Ok(outcome)
     }
 
@@ -445,6 +453,7 @@ impl CorpusStore {
         if ids.is_empty() {
             return Ok(());
         }
+        let order = self.change_order();
         let txn = self.db.begin_write().context("begin chunk delete txn")?;
         {
             let mut table = txn.open_table(CHUNKS_TABLE)?;
@@ -454,7 +463,9 @@ impl CorpusStore {
                     .with_context(|| format!("delete chunk {id}"))?;
             }
         }
+        let step = stamp_change(&txn)?; // #14194
         txn.commit().context("commit chunk delete txn")?;
+        order.moved(self, step, ids, &[]);
         Ok(())
     }
 
@@ -491,6 +502,7 @@ impl CorpusStore {
         file: &str,
         fail_before_commit: bool,
     ) -> Result<()> {
+        let order = self.change_order();
         let txn = self
             .db
             .begin_write()
@@ -513,7 +525,9 @@ impl CorpusStore {
             txn.abort().context("abort file rows delete txn")?;
             anyhow::bail!("injected file-hash delete failure before commit (#11096 test seam)");
         }
+        let step = stamp_change(&txn)?; // #14194
         txn.commit().context("commit file rows delete txn")?;
+        order.moved(self, step, ids, &[]);
         Ok(())
     }
 

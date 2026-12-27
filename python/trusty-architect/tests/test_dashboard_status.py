@@ -42,9 +42,11 @@ class TestSessionStatus(unittest.TestCase):
         live = {"tm-a": {"state": "working"}, "tm-b": {"state": "idle"}, "tm-c": {"state": "idle"}, "tm-architect": {"state": "working"}}
         f = h.fleet_status(docs, [], tmux, live, now=now)
         got = {n: v["status"] for n, v in f["sessions"].items()}
-        self.assertEqual(got, {"tm-a": "working", "tm-b": "paused", "tm-c": "waiting", "tm-architect": "working", "tm-just-gone": "inactive", "other": "waiting"})
-        self.assertEqual((f["count"], f["inactive"]), (6, 1))                           # poller and long-gone doc excluded
-        self.assertEqual(f["count"], len(tmux - {"tm-architect-poll"}) + 1)     # tmux ls (managed names) + the recently ended doc
+        self.assertEqual(got, {"tm-a": "working", "tm-b": "paused", "tm-c": "waiting", "tm-architect": "working", "tm-just-gone": "inactive", "other": "waiting",
+                               "tm-architect-poll": "waiting"})
+        self.assertEqual((f["count"], f["inactive"]), (7, 1))                           # long-gone doc excluded
+        self.assertEqual(f["count"], len(tmux) + 1)     # #14005: every tmux session, the poller too, + the recently ended doc
+        self.assertEqual(f["sessions"]["tm-architect-poll"], {"status": "waiting", "alive": True, "managed": False, "helper": True})
 
     def test_tmux_unavailable_falls_back_to_live_file(self):
         f = h.fleet_status([{"name": "tm-a", "state": "idle"}], [], None, {"tm-a": {"state": "idle"}, "tm-z": {"state": "exited"}})
@@ -85,6 +87,17 @@ class TestPageStatus(unittest.TestCase):
         self.assertIn("2 in all, 2 live, 0 inactive", r["tip"])
         self.assertEqual(r["fb"], [["tm-a", "inactive"], ["tm-old", "inactive"]])               # no fleet data: poller still excluded
         self.assertEqual(r["all"], ["working", "waiting", "waiting", "waiting", "paused", "paused", "inactive", "waiting"])
+
+    def test_the_poller_is_a_helper_row_without_controls(self):
+        r = self.run_js("""
+        function el(tag, cls, text) { return { tag: tag, cls: cls, textContent: text }; }
+        const docs = [{ id: "S02", name: "tm-architect-poll", state: "idle" }];
+        const fleet = { sessions: { "tm-a": { status: "working", managed: true }, "own-poll": { status: "waiting", managed: false, helper: true },
+                                    "tm-architect-poll": { status: "waiting", managed: false, helper: true } } };
+        const rows = managedRows(docs, fleet);
+        console.log(JSON.stringify(rows.map((r) => [r.name, r.id, !!r.virtual, (helperChip(r) || {}).textContent || null])));""")
+        self.assertEqual(r, [["tm-a", "tm-a", True, None], ["own-poll", "own-poll", True, "helper"],
+                             ["tm-architect-poll", "tm-architect-poll", True, "helper"]])
 
     def test_header_line_uses_the_four_counts_only(self):
         src = open(PAGE, encoding="utf-8").read()

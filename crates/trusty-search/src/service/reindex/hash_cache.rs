@@ -224,6 +224,7 @@ pub(super) async fn clear_persisted(handle: &IndexHandle) {
 mod tests {
     use super::*;
     use crate::core::corpus::CorpusStore;
+    use crate::core::indexer::test_engines::corpus_let_go;
     use crate::core::indexer::CodeIndexer;
     use crate::core::registry::{IndexHandle, IndexId, IndexStages};
     use std::sync::Arc;
@@ -238,11 +239,13 @@ mod tests {
         let root = dir.path().to_path_buf();
         let db_path = root.join("index.redb");
         let corpus = Arc::new(CorpusStore::open(&db_path).expect("open test corpus"));
-        let mut indexer = CodeIndexer::new("hash-cache-test", root.clone());
+        // #14194: the id names the word files, so each test has its own.
+        let id = crate::core::indexer::test_engines::id_in("hash-cache-test", &root);
+        let mut indexer = CodeIndexer::new(id.clone(), root.clone());
         indexer.set_corpus_store(corpus);
         IndexHandle {
             additional_roots: Vec::new(),
-            id: IndexId::new("hash-cache-test"),
+            id: IndexId::new(id),
             indexer: Arc::new(RwLock::new(indexer)),
             root_path: root,
             include_paths: vec![],
@@ -443,7 +446,9 @@ mod tests {
             ];
             // Persist the hashes as if a reindex committed them.
             persist_batch(&handle, &new_hashes, 200_000, 3).await;
-            // handle (and its corpus Arc) is dropped here — redb file lock released.
+            let lane = handle.indexer.read().await.lexical_lane().cloned();
+            drop(handle); // and its corpus Arc
+            corpus_let_go(lane).await; // redb file lock released
         }
 
         // --- Phase 2: simulated restart — reopen corpus (warm-boot path) ---

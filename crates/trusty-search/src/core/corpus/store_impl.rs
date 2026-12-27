@@ -38,6 +38,8 @@ pub struct CorpusStore {
     /// #10738: this open created an empty database — no file was there, or an
     /// old-format one was moved aside — rather than reopening a stored one.
     created_empty: bool,
+    /// #14194: orders chunk changes and tells them to the word index.
+    pub(super) changes: super::change_stamp::ChangeSink,
 }
 
 impl CorpusStore {
@@ -133,6 +135,7 @@ impl CorpusStore {
             db,
             path: path.to_path_buf(),
             created_empty: !existed || recreated,
+            changes: Default::default(),
         })
     }
 

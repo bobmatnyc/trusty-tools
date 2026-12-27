@@ -11,6 +11,7 @@
 use super::*;
 use crate::core::chunker::{ChunkType, RawChunk};
 use crate::core::embed::Embedder;
+use crate::core::indexer::test_engines::{on_both, TestEngine};
 use crate::core::indexer::{CodeIndexer, ParsedBatch};
 use crate::core::registry::{IndexHandle, IndexId, IndexRegistry, StageStatus};
 use crate::core::store::{UsearchStore, VectorStore};
@@ -90,6 +91,7 @@ impl Drop for EnvGuard {
 /// query to), so a vector-only semantic query can find it once the spawn ends.
 /// Committing a precomputed vector calls no embedder, so no spawn starts here.
 async fn state_with_cold_embedder(
+    on: &TestEngine,
     id: &str,
 ) -> (
     Arc<SearchAppState>,
@@ -100,7 +102,9 @@ async fn state_with_cold_embedder(
     let store: Arc<dyn VectorStore> = Arc::new(UsearchStore::new(8).expect("usearch"));
     let cold = Arc::new(ColdStartEmbedder::default());
     let embedder: Arc<dyn Embedder> = Arc::clone(&cold) as Arc<dyn Embedder>;
-    let indexer = CodeIndexer::new(id, tmp.path()).with_components(Arc::clone(&embedder), store);
+    let indexer = on
+        .indexer(CodeIndexer::new(id, tmp.path()).with_components(Arc::clone(&embedder), store))
+        .await;
     let chunk = RawChunk {
         id: "auth.rs:1:3".into(),
         file: "auth.rs".into(),
@@ -164,9 +168,13 @@ async fn search(state: &Arc<SearchAppState>, id: &str, body: serde_json::Value) 
 #[tokio::test]
 #[serial_test::serial]
 async fn a_cold_embedder_answers_lexically_within_the_query_embed_deadline() {
+    on_both(a_cold_embedder_answers_lexically_within_the_query_embed_deadline_on).await;
+}
+
+async fn a_cold_embedder_answers_lexically_within_the_query_embed_deadline_on(on: TestEngine) {
     let _env = EnvGuard::set("TRUSTY_QUERY_EMBED_DEADLINE_MS", DEADLINE_MS);
     let id = "cold-embed-10194";
-    let (state, cold, _tmp) = state_with_cold_embedder(id).await;
+    let (state, cold, _tmp) = state_with_cold_embedder(&on, id).await;
 
     let started = Instant::now();
     let body = search(
@@ -223,9 +231,13 @@ async fn a_cold_embedder_answers_lexically_within_the_query_embed_deadline() {
 #[tokio::test]
 #[serial_test::serial]
 async fn concurrent_cold_queries_share_one_spawn_and_all_answer_in_time() {
+    on_both(concurrent_cold_queries_share_one_spawn_and_all_answer_in_time_on).await;
+}
+
+async fn concurrent_cold_queries_share_one_spawn_and_all_answer_in_time_on(on: TestEngine) {
     let _env = EnvGuard::set("TRUSTY_QUERY_EMBED_DEADLINE_MS", DEADLINE_MS);
     let id = "cold-embed-many-10194";
-    let (state, cold, _tmp) = state_with_cold_embedder(id).await;
+    let (state, cold, _tmp) = state_with_cold_embedder(&on, id).await;
 
     let started = Instant::now();
     let mut tasks = Vec::new();
@@ -265,9 +277,13 @@ async fn concurrent_cold_queries_share_one_spawn_and_all_answer_in_time() {
 #[tokio::test]
 #[serial_test::serial]
 async fn a_pinned_semantic_query_waits_out_a_cold_spawn_instead_of_503() {
+    on_both(a_pinned_semantic_query_waits_out_a_cold_spawn_instead_of_503_on).await;
+}
+
+async fn a_pinned_semantic_query_waits_out_a_cold_spawn_instead_of_503_on(on: TestEngine) {
     let _env = EnvGuard::set("TRUSTY_QUERY_EMBED_DEADLINE_MS", DEADLINE_MS);
     let id = "cold-embed-pinned-wait-10194";
-    let (state, cold, _tmp) = state_with_cold_embedder(id).await;
+    let (state, cold, _tmp) = state_with_cold_embedder(&on, id).await;
 
     let started = Instant::now();
     let body = search(

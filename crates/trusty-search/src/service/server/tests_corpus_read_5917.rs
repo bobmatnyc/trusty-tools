@@ -64,11 +64,14 @@ impl Fixture {
 
         let registry = IndexRegistry::new();
         let index_id = IndexId::new(id);
-        let handle = IndexHandle::bare(
+        let mut handle = IndexHandle::bare(
             index_id.clone(),
             Arc::new(tokio::sync::RwLock::new(indexer)),
             tmp.path().to_path_buf(),
         );
+        // #14488: no watcher. Its start rescan writes to the corpus and could
+        // recreate, empty, the table `break_corpus_reads` drops.
+        handle.serve_only = true;
         let stages = Arc::clone(&handle.stages);
         registry.register(handle);
         {
@@ -190,6 +193,44 @@ async fn search_over_an_unreadable_corpus_returns_503_naming_the_index() {
         .await
         .expect_err("an unreadable corpus must be refused");
     assert_corpus_unavailable(status, &body, "corpus-read-5917", "search");
+}
+
+/// #14194: a chat whose context search fails answers, and says why it has no
+/// sources.
+///
+/// Why: the reply was that of a search that found nothing.
+/// What: `context_error` is absent while the search works, and present for an
+/// unreadable corpus and for an unknown index. `word_lane_degraded` speaks of a
+/// search that ran, so it is absent from both.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_chat_whose_context_search_fails_says_so() {
+    let id = "corpus-read-chat-14194";
+    let fx = Fixture::build(id).await;
+    let provider: Arc<dyn trusty_common::ChatProvider> = Arc::new(super::tests_14194::Echo);
+    assert!(fx.state.chat_provider.set(Some(provider)).is_ok(), "setup");
+    let chat = async |index: &str| {
+        let req = serde_json::json!({ "index_id": index, "message": "authenticate_user" });
+        let req = serde_json::from_value(req).expect("chat request");
+        let reply = crate::service::ui::chat_report(&fx.state, req).await;
+        let reply = reply.unwrap_or_else(|(s, b)| panic!("chat refused with {s}: {b}"));
+        assert_eq!(reply["reply"], "yes", "{reply}");
+        reply
+    };
+
+    let works = chat(id).await;
+    assert!(works.get("context_error").is_none(), "{works}");
+    assert_ne!(works["sources"], serde_json::json!([]), "{works}");
+
+    fx.break_corpus_reads().await;
+    for index in [id, "no-such-index-14194"] {
+        let failed = chat(index).await;
+        assert_eq!(failed["sources"], serde_json::json!([]), "{failed}");
+        let why = failed["context_error"].as_str();
+        assert!(why.is_some_and(|w| !w.is_empty()), "{failed}");
+        assert!(failed.get("word_lane_degraded").is_none(), "{failed}");
+    }
 }
 
 /// #5917: `POST /indexes/:id/grep` over an unreadable corpus is a refusal, not

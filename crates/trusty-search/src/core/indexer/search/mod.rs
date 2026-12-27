@@ -21,6 +21,7 @@ pub(crate) mod kg;
 pub(crate) mod lanes;
 pub(crate) mod lexical_lane;
 pub(crate) mod materialize;
+mod outcome;
 pub(crate) mod path_filter;
 pub(crate) mod timings;
 pub(crate) mod vector_only;
@@ -56,7 +57,8 @@ use drops::SearchDrops;
 use embed_degrade::PrecomputedQueryVector;
 use exact::ExactMatchReport;
 use materialize::PageFilters;
-use timings::{QueryPhase, SearchTimings, StageClock};
+pub use outcome::SearchOutcome;
+use timings::{QueryPhase, StageClock};
 
 /// #2203: a balanced intent (`Unknown`; `Keyword` since #9027) in `Code` mode
 /// down-ranks non-code files instead of dropping them, so a short NL query can
@@ -78,32 +80,6 @@ fn soft_doc_downrank(intent: &QueryIntent, mode: super::SearchMode) -> bool {
 fn hard_file_filter(intent: &QueryIntent, mode: super::SearchMode) -> Option<super::SearchMode> {
     let keeps_all = matches!(mode, super::SearchMode::All) || soft_doc_downrank(intent, mode);
     (!keeps_all).then_some(mode)
-}
-
-/// Everything one search produced: the page, the drop tally, and the
-/// exact-match verdict.
-///
-/// Why: `search_with_drops` returned a 2-tuple, and #7675 adds a third piece of
-/// per-query accounting the response `meta` block has to carry. A named struct
-/// keeps the next addition from widening the tuple again.
-/// What: the materialised results, the [`SearchDrops`] tally, and the
-/// [`ExactMatchReport`] saying whether a literal floor decided the top hit.
-/// Test: `search_meta_reports_the_exact_match_floor` in
-/// `service::server::tests_search`.
-#[derive(Debug)]
-#[non_exhaustive]
-pub struct SearchOutcome {
-    /// The ranked page, already filtered and truncated to `top_k`.
-    pub results: Vec<CodeChunk>,
-    /// How many candidates were retrieved and then discarded, per site.
-    pub dropped: SearchDrops,
-    /// Whether an exact-match floor applied, and to which literal (#7675).
-    pub exact_match: ExactMatchReport,
-    /// #8348: the query embed failed and the vector lane was skipped; the
-    /// embedder's error text. `None` when the lane ran or was never asked for.
-    pub vector_lane_error: Option<String>,
-    /// #10195: milliseconds per stage, for the search log line and `meta`.
-    pub timings: SearchTimings,
 }
 
 /// Score assigned to grep-fallback hits (issue #75). Intentionally tiny so
@@ -386,14 +362,14 @@ impl CodeIndexer {
         // itself runs after fusion (#7775) — see below for why.
         let exact_literal = exact::extract_exact_literal(&query.text);
         let exact_re = exact_literal.as_ref().and_then(exact::literal_regex);
-        let bm25_fut = self.bm25_search(&query.text, lex_want, filter);
+        let bm25_fut = self.word_search(query, lex_want, filter, normalized_prefix.as_deref());
         clock.enter(QueryPhase::Vector);
         let hnsw_results = match &embedding {
             Some(v) => self.vector_search_timed(v, want, query, &mut clock).await?, // #12108
             None => Vec::new(),
         };
         clock.enter(QueryPhase::Lexical);
-        let mut bm25_results = bm25_fut.await?;
+        let (mut bm25_results, word_lane_degraded) = bm25_fut.await?;
         // #10498: the engine's scores, before the injection below.
         let bm25_raw = bm25_raw::snapshot(&bm25_results);
         self.inject_entity_exact_match(&intent, &query.text, beta, &mut bm25_results)
@@ -579,6 +555,7 @@ impl CodeIndexer {
             results: result,
             dropped,
             exact_match,
+            word_lane_degraded,
             vector_lane_error,
             timings: clock.finish(self.hnsw_promotions(), query_rehydrate_waited_ms()),
         })

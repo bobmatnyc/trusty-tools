@@ -73,6 +73,7 @@ async fn a_sidecar_ahead_of_the_graph_owes_and_reembeds_the_missing_ids() {
         idx.commit_parsed_batch(parsed, false)
             .await
             .expect("commit corpus");
+        idx.close().await;
     }
     let ids: Vec<String> = ["a", "b", "c", "d"]
         .iter()
@@ -94,7 +95,8 @@ async fn a_sidecar_ahead_of_the_graph_owes_and_reembeds_the_missing_ids() {
 
     let embedder: Arc<dyn Embedder> = Arc::new(MockEmbedder::new(DIM));
     let store: Arc<dyn VectorStore> = Arc::new(store);
-    let mut idx = CodeIndexer::new("corpus-test", "/tmp/corpus-test")
+    // #14194: the id the first open gave this corpus.
+    let mut idx = CodeIndexer::new(id_in("corpus-test", dir.path()), "/tmp/corpus-test")
         .with_components(embedder, Arc::clone(&store));
     idx.set_corpus_store(Arc::new(CorpusStore::open(&redb).expect("reopen corpus")));
     assert_eq!(idx.load_chunks_from_redb().await.expect("rehydrate"), 4);

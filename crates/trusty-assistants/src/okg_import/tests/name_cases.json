@@ -1,0 +1,62 @@
+{
+  "about": "The name rules of #14461, invented cases. The import's test and the repair script's test read this table. A null name means: cannot be decoded.",
+  "names": [
+    ["Sample Person", "Sample Person"],
+    ["\"Sample Person\"", "Sample Person"],
+    ["'Sample Person'", "Sample Person"],
+    ["\"'Sample Person'\"", "Sample Person"],
+    ["\"Sample Person", "Sample Person"],
+    ["Sample Person\"", "Sample Person"],
+    ["'O'Neil, Sample'", "O'Neil, Sample"],
+    ["Sample O'Neil", "Sample O'Neil"],
+    ["Sample Smith-Jones", "Sample Smith-Jones"],
+    ["\"Sam\" Person", "\"Sam\" Person"],
+    ["Sample \"Sam\" Person", "Sample \"Sam\" Person"],
+    ["\"Sample\" and \"Person\"", "\"Sample\" and \"Person\""],
+    ["'t Sample", "'t Sample"],
+    ["The Sample Parents'", "The Sample Parents'"],
+    ["'person@example.com", "person@example.com"],
+    ["=?utf-8?B?U8OkbXBsZQ==?= Person", "S\u00e4mple Person"],
+    ["=?UTF-8?Q?S=C3=A4mple_Person?=", "S\u00e4mple Person"],
+    ["=?iso-8859-1?q?S=E4mple?= =?iso-8859-1?q?_Person?=", "S\u00e4mple Person"],
+    ["=?utf-8?Q?S=C3?= =?utf-8?Q?=A4mple?=", "S\u00e4mple"],
+    ["=?utf-8?Q?S=C3=A4mple_?= =?windows-1251?Q?=CF=E5=F0?=", "S\u00e4mple \u041f\u0435\u0440"],
+    ["=?iso-2022-jp?B?GyRCTD5BMBsoQg==?=", "\u540d\u524d"],
+    ["=?utf-8?Q?=22Person=2C_Sample=22?=", "Person, Sample"],
+    ["=?none-such?Q?Sample?=", null],
+    ["=?utf-8?B?U8Pk?=", null],
+    ["=?utf-8?Q?S=E4mple?=", null]
+  ],
+  "addresses": [
+    ["'person@example.com", "person@example.com"],
+    ["'person@example.com'", "person@example.com"],
+    ["\"person@example.com\"", "person@example.com"],
+    ["o'neil@example.com", "o'neil@example.com"],
+    ["'o'neil@example.com'", "o'neil@example.com"],
+    ["person'@example.com", "person'@example.com"],
+    ["'person'@example.com", "'person'@example.com"]
+  ],
+  "named": [
+    ["Sample Person", true],
+    ["person@example.com", false],
+    ["'person@example.com", false],
+    ["Person person@example.com", true],
+    ["person@example", true]
+  ],
+  "roles": [
+    ["info@example.com", ["info@example.com"], true],
+    ["'info@example.com", ["'info@example.com"], true],
+    ["Sample Support", ["support@example.com"], true],
+    ["Boats", ["sales@boats.example.org"], true],
+    ["Example", ["info@example.com"], true],
+    ["Sample Boats", ["info@boats.example.org"], false],
+    ["Sample Person", ["info@person.example.org"], false],
+    ["Com", ["info@example.com"], false],
+    ["Sample", ["info@example.com"], false],
+    ["Sample O'Neil", ["info@example.com"], false],
+    ["sales.person@example.com", ["sales.person@example.com"], false],
+    ["hello@example.com", ["hello@example.com"], false],
+    ["info@example.com", ["info@example.com", "person@example.com"], false],
+    ["info@example.com", [], false]
+  ]
+}

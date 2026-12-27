@@ -13,6 +13,7 @@ use super::run_embed_catch_up;
 use crate::core::chunker::{ChunkType, RawChunk};
 use crate::core::corpus::CorpusStore;
 use crate::core::embed::Embedder;
+use crate::core::indexer::test_engines::corpus_let_go;
 use crate::core::indexer::{CodeIndexer, ParsedBatch};
 use crate::core::registry::{IndexHandle, IndexId, StageStatus};
 use crate::core::store::{UsearchStore, VectorStore};
@@ -185,7 +186,9 @@ async fn a_drain_abandons_an_in_flight_embed_wave_and_releases_the_corpus() {
         StageStatus::Ready,
         "an abandoned pass must never be reported complete"
     );
+    let lane = handle.indexer.read().await.lexical_lane().cloned();
     drop(handle);
+    corpus_let_go(lane).await;
 
     let reopened = CorpusStore::open(&redb_path)
         .expect("with the pass gone the corpus must open, not report DatabaseAlreadyOpen");

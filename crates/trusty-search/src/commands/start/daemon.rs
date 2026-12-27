@@ -240,6 +240,9 @@ pub async fn handle_start(args: super::StartArgs, verbose: bool) -> Result<()> {
         }
         tracing::info!("data-dir override: {}", dir.display());
     }
+    // #14194: refused here so that the parent of a background start says why.
+    crate::core::lexical::configured_word_engine().map_err(|e| anyhow::anyhow!(e))?;
+    crate::service::server::session_warm_switch().map_err(anyhow::Error::msg)?;
     // #12840: a non-production socket on the production data dir is refused
     // here, in the parent and the foreground path alike, before any lock is
     // taken or socket directory created.
@@ -434,6 +437,10 @@ pub async fn handle_start(args: super::StartArgs, verbose: bool) -> Result<()> {
 
     // Source daemon.env into the current environment (env var > file > default).
     crate::service::load_daemon_env();
+
+    // #14194: again, for a value that came from a `--data-dir`'s daemon.env.
+    crate::core::lexical::configured_word_engine().map_err(|e| anyhow::anyhow!(e))?;
+    crate::service::server::session_warm_switch().map_err(anyhow::Error::msg)?;
 
     // Issue #747 Fix D: warn on stale TRUSTY_DEVICE=cpu (Apple Silicon).
     crate::commands::startup_checks::warn_if_stale_cpu_device_on_apple_silicon();

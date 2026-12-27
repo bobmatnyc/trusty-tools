@@ -82,8 +82,17 @@ fn fixture(version: u32) -> (tempfile::TempDir, Arc<IndexHandle>) {
     (root, handle)
 }
 
+/// Take the corpus out and open its file again.
+///
+/// #14194: the promotion starts a word-index worker, which may hold the store
+/// after the indexer dropped it. Wait for it, as the abort and the promotion do.
 async fn reopen(handle: &IndexHandle) -> CorpusStore {
-    drop(handle.indexer.write().await.take_corpus_store());
+    let lane = {
+        let mut indexer = handle.indexer.write().await;
+        drop(indexer.take_corpus_store());
+        indexer.lexical_lane().cloned()
+    };
+    CodeIndexer::word_readers_gone(lane, super::WORD_READERS_WAIT).await;
     CorpusStore::open(&handle.root_path.join(".trusty-search/index.redb")).unwrap()
 }
 

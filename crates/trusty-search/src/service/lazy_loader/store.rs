@@ -7,6 +7,7 @@
 //! Test: `cold_store_*` tests in the parent module's `tests` block.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use dashmap::DashMap;
@@ -211,9 +212,33 @@ pub struct ColdIndexStore {
     /// #12810: ids whose restore is running, possibly detached after its
     /// deadline. Held by a [`RestoreInFlight`] guard until the restore ends.
     restores_in_flight: Arc<DashMap<IndexId, ()>>,
+    /// #14185: ids owed a reindex once their load ends; one task per id.
+    deferred_reindexes: Arc<DashMap<IndexId, ()>>,
+    /// #14194: ids whose running restore is a session warm's, with the flag
+    /// `mark_failed` raises instead of latching. Held by [`WarmRestoreMark`].
+    warm_restores: Arc<DashMap<IndexId, Arc<AtomicBool>>>,
+}
+
+/// Marks one id's running restore as a session warm's guess (#14194).
+///
+/// Why: a permanent failed mark is the answer to a search. A warm that meets
+/// a volume not mounted yet must leave the later search its own try.
+/// What: while it lives, [`ColdIndexStore::mark_failed`] on the id raises the
+/// flag and keeps the cold entry. Dropping it restores the normal policy.
+/// Test: `a_mark_during_a_warm_restore_keeps_the_cold_entry`.
+pub struct WarmRestoreMark {
+    set: Arc<DashMap<IndexId, Arc<AtomicBool>>>,
+    id: IndexId,
+}
+
+impl Drop for WarmRestoreMark {
+    fn drop(&mut self) {
+        self.set.remove(&self.id);
+    }
 }
 
 /// Marks one id's restore as running; dropping it clears the mark (#12810).
+/// The same guard marks a deferred reindex (#14185), in a set of its own.
 ///
 /// Why: a bounded restore keeps running on the blocking pool after its
 /// deadline. A second restore started meanwhile opens the same redb file.
@@ -737,7 +762,12 @@ impl ColdIndexStore {
     /// `failed_entries` untouched rather than inserting a rootless placeholder.
     /// Test: `cold_store_mark_failed_*` and
     ///       `get_or_load_index_restore_false_marks_failed` unit tests.
+    /// #14194: during a [`WarmRestoreMark`] it only raises that mark's flag.
     pub fn mark_failed(&self, id: &IndexId) {
+        if let Some(failed) = self.warm_restores.get(id) {
+            failed.store(true, Ordering::Relaxed);
+            return;
+        }
         let removed = self.entries.remove(id);
         self.loading_gates.remove(id);
         if let Some((_, parked)) = removed {
@@ -774,15 +804,39 @@ impl ColdIndexStore {
     /// already running; otherwise the guard that holds the mark.
     /// Test: `cold_store_restore_in_flight_guard_clears_on_drop`.
     pub fn begin_restore(&self, id: &IndexId) -> Option<RestoreInFlight> {
-        match self.restores_in_flight.entry(id.clone()) {
+        Self::claim(&self.restores_in_flight, id)
+    }
+
+    /// Claim the one deferred reindex `id` may have (#14185); `None` while a
+    /// task already owes it.
+    /// Test: `a_second_refusal_starts_no_second_task_14185`.
+    pub(crate) fn begin_deferred_reindex(&self, id: &IndexId) -> Option<RestoreInFlight> {
+        Self::claim(&self.deferred_reindexes, id)
+    }
+
+    /// Insert `id` into `set`, or `None` when it is already there.
+    fn claim(set: &Arc<DashMap<IndexId, ()>>, id: &IndexId) -> Option<RestoreInFlight> {
+        match set.entry(id.clone()) {
             dashmap::mapref::entry::Entry::Occupied(_) => None,
             dashmap::mapref::entry::Entry::Vacant(v) => {
                 v.insert(());
                 Some(RestoreInFlight {
-                    set: Arc::clone(&self.restores_in_flight),
+                    set: Arc::clone(set),
                     id: id.clone(),
                 })
             }
+        }
+    }
+
+    /// Mark `id`'s restore as a session warm's; the caller holds the
+    /// [`RestoreInFlight`] guard and drops this one first. See
+    /// [`WarmRestoreMark`].
+    /// Test: `a_mark_during_a_warm_restore_keeps_the_cold_entry`.
+    pub fn begin_warm_restore(&self, id: &IndexId, failed: Arc<AtomicBool>) -> WarmRestoreMark {
+        self.warm_restores.insert(id.clone(), failed);
+        WarmRestoreMark {
+            set: Arc::clone(&self.warm_restores),
+            id: id.clone(),
         }
     }
 

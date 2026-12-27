@@ -95,7 +95,7 @@ def live_sessions(now, run=None):
     kw = {"run": run} if run else {}
     tmux = dashboard_fleet.tmux_sessions(**kw)
     fleet = dashboard_fleet.fleet_status((), (), tmux, None, now)["sessions"]
-    names = sorted(n for n, s in fleet.items() if s["alive"])
+    names = sorted(n for n, s in fleet.items() if s["alive"] and not s.get("helper"))
     servers, placed = dashboard_fleet.server_cwds(**kw) if names else ([], True)
     live = {n: {"young": now - tmux.created.get(n, 0) < GRACE_S, "cwds": [c[n] for c in servers if n in c]} for n in names}
     return live, tmux is not None and not tmux.partial and placed and all(i["cwds"] for i in live.values())

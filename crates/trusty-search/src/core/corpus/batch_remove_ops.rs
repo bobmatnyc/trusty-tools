@@ -138,6 +138,7 @@ impl CorpusStore {
             return Ok(Vec::new());
         }
         let mut removed = Vec::with_capacity(ids.len());
+        let order = self.change_order();
         let txn = self.db.begin_write().context("begin batch-remove txn")?;
         {
             // #11087: a file with no chunks opens no chunk table, as
@@ -175,7 +176,16 @@ impl CorpusStore {
             txn.abort().context("abort batch-remove txn")?;
             anyhow::bail!("injected file-row delete failure before commit (#11087 test seam)");
         }
+        // #14194: a removal without chunk rows changes no word.
+        let step = match removed.as_slice() {
+            [] => None,
+            _ => Some(super::change_stamp::stamp_change(&txn)?),
+        };
         txn.commit().context("commit batch-remove txn")?;
+        if let Some(step) = step {
+            order.moved(self, step, &removed, &[]);
+        }
+        order.saved(ids.iter().map(String::as_str));
         Ok(removed)
     }
 

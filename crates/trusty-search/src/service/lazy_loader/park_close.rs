@@ -17,7 +17,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::task::JoinHandle;
+
 use crate::core::corpus::CorpusStore;
+use crate::core::lexical::{LaneState, LexicalLane};
 use crate::core::registry::{IndexHandle, IndexId};
 
 /// How long a park waits for the last `Arc<CorpusStore>` clone to drop.
@@ -69,11 +72,18 @@ pub(crate) async fn close_corpus_for_park(
     let Some(mut store) = indexer.take_corpus_store() else {
         return true;
     };
+    let lane = indexer.lexical_lane().cloned();
     // Release the lock so in-flight readers holding a clone can finish.
     drop(indexer);
     loop {
         match Arc::try_unwrap(store) {
-            Ok(owned) => return drop_store(id, owned).await,
+            Ok(owned) => {
+                // redb closes first; nothing waits with the file open.
+                let closing = lane.and_then(close_lane);
+                let closed = drop_store(id, owned).await;
+                lane_closed(id, closing, bound).await;
+                return closed;
+            }
             Err(shared) => {
                 if tokio::time::Instant::now() >= deadline {
                     restore_store(id, handle, shared, bound).await;
@@ -99,6 +109,43 @@ async fn drop_store(id: &IndexId, owned: CorpusStore) -> bool {
         );
     }
     true
+}
+
+/// Close the word index of a parked index, writing its changes when it is open.
+///
+/// Why (#14194): a parked index holds no Tantivy writer, and changes that are
+/// not on disk mean a rebuild at the next load. An index that is being opened
+/// or rebuilt has nothing to write and is closed at once.
+/// What: starts the write on a blocking worker. A load that comes before it is
+/// done waits for it in its own word-index thread, not here.
+fn close_lane(lane: Arc<LexicalLane>) -> Option<JoinHandle<bool>> {
+    if lane.state() != LaneState::Ready {
+        lane.discard();
+        return None;
+    }
+    Some(tokio::task::spawn_blocking(move || {
+        let flushed = lane.flush_blocking();
+        lane.discard();
+        flushed
+    }))
+}
+
+/// Wait for [`close_lane`], at most `bound`; the write goes on after it.
+async fn lane_closed(id: &IndexId, closing: Option<JoinHandle<bool>>, bound: Duration) {
+    let Some(closing) = closing else { return };
+    match tokio::time::timeout(bound, closing).await {
+        Ok(Ok(true)) => {}
+        Ok(Ok(false)) => tracing::info!(
+            "residency-park: '{}' keeps unflushed word-index changes; the next load \
+             rebuilds that index from redb",
+            id.0
+        ),
+        Ok(Err(e)) => tracing::warn!("residency-park: '{}' word-index flush panicked: {e}", id.0),
+        Err(_) => tracing::info!(
+            "residency-park: the word index of '{}' is still being written after {bound:?}",
+            id.0
+        ),
+    }
 }
 
 /// Put a still-shared store back into the indexer and log the stuck holder.

@@ -51,6 +51,13 @@ pub(crate) mod helpers;
 mod index_config;
 // #12819: `index_resolve`'s check for a corpus open that is still running.
 mod corpus_refusal;
+// #14185: a change refused with `index_loading` may be owed a reindex.
+mod deferred_reindex;
+// #14185: a change refused with `index_loading` lands after the load.
+#[cfg(test)]
+mod deferred_reindex_task_tests;
+#[cfg(test)]
+mod deferred_reindex_tests;
 // #5349: the single resolve-or-lazy-load path every index-scoped endpoint that
 // can restore a cold-parked index routes through.
 mod index_resolve;
@@ -119,8 +126,15 @@ mod typeahead;
 mod typeahead_tests;
 // #6699: the vector-lane health both `/indexes/:id/status` and `/indexes` report.
 mod vector_health;
+// #14194: the `lexical_*` keys of status and health.
+mod lexical_health;
 // #9027: warm every registered index ahead of an all-index search.
 mod warm_all;
+// #14194: warm one session's indexes at its start.
+mod session_warm;
+pub use session_warm::session_warm_switch;
+mod session_warm_room;
+mod session_warm_run;
 
 // cfg(test) sub-modules — each < 500 lines
 #[cfg(test)]
@@ -249,6 +263,12 @@ mod tests_13392;
 // #13216: a park closes the corpus or rolls back.
 #[cfg(test)]
 mod tests_13216;
+// #14194: the Tantivy word index through reindex, park, delete and shutdown.
+#[cfg(test)]
+mod tests_14194;
+// #14194: session warming on the Tantivy word index.
+#[cfg(test)]
+mod tests_14194_joint;
 // #12819: a corpus open past its timeout gives the index back when it returns.
 #[cfg(test)]
 mod tests_12819;

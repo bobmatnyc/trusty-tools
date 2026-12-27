@@ -232,6 +232,10 @@ path = "tests/vector_quant_default_6822.rs"
 
 [dependencies]
 csv = { workspace = true }
+# #14194 (trial): the word index as mapped files. Default features (stemmer, stop
+# words, compression) stay off; only `core::lexical` uses it, and only when
+# TRUSTY_LEXICAL_ENGINE=tantivy.
+tantivy = { version = "0.27", default-features = false, features = ["mmap"] }
 scraper = { workspace = true }
 # ── Shared trusty-common crates ────────────────────────────────────────────
 # #4918: `workspace = true` (not a bare `version`) so this resolves to the

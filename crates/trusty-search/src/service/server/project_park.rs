@@ -51,6 +51,19 @@ fn readable_map(state: &SearchAppState) -> Option<ProjectMap> {
     }
 }
 
+/// Is `index_id` parked on purpose? `Err` when the map cannot be read.
+///
+/// Why (#14194): a request by id is served while the map is unreadable, since
+/// someone asked for it. A session warm is a guess and must not load an index
+/// that may be parked.
+/// Test: `an_unreadable_project_map_skips_the_warm`.
+pub(super) fn is_parked_strict(state: &SearchAppState, index_id: &str) -> Result<bool, String> {
+    match load_map(state) {
+        Ok(map) => Ok(map.is_some_and(|m| m.is_parked(index_id))),
+        Err(e) => Err(format!("the project map could not be read: {e}")),
+    }
+}
+
 /// The id each group `key` answers with under `map` (#9169).
 ///
 /// Why: a pin can name an orphaned, parked or deleted id; the canonical id a
@@ -273,9 +286,11 @@ pub(crate) async fn reindex_after_unpark(
 ///
 /// Why: #11417 — `search.project.ensure` re-activates a parked index through
 /// this same path rather than a second one.
-/// What: `Err` is the load path's own refusal; the index is then not live.
+/// What: `Err` is the load path's own refusal; the index is then not live. On
+/// `index_loading` the daemon owes the reindex and the watcher (#14185).
 /// Test: `park_and_unpark_keep_the_corpus_and_queue_a_reindex`,
-/// `ensure_reports_an_unpark_that_cannot_load_as_an_error`.
+/// `ensure_reports_an_unpark_that_cannot_load_as_an_error`,
+/// `an_unpark_refused_while_loading_reindexes_after_the_load_14185`.
 pub(crate) async fn reload_after_unpark(
     state: &Arc<SearchAppState>,
     index_id: &str,
@@ -290,9 +305,9 @@ pub(crate) async fn reload_after_unpark(
             ));
         };
         state.cold_store.register_cold_entries(vec![entry]);
-        super::index_resolve::resolve_or_load_index(state, &id)
-            .await
-            .map_err(|(status, Json(body))| (status, body))?;
+        // #14185: refused while loading, the reindex runs after the load.
+        let change = super::deferred_reindex::Change::Reindex;
+        super::deferred_reindex::loaded_or_deferred(state, &id, change).await?;
     }
     // #10989: a park stops the watcher; the unpark starts it (a no-op when watched).
     if let Some(handle) = state.registry.get(&id) {

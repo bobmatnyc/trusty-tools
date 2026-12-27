@@ -11,7 +11,7 @@
 //! Test: `typeahead_tests.rs`.
 
 use axum::http::StatusCode;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 use crate::core::indexer::{
@@ -50,6 +50,29 @@ pub struct TypeaheadParams {
     pub mode: Option<TypeaheadMode>,
 }
 
+/// [`TypeaheadResponse`] plus what the word lane could not give (#14194).
+///
+/// Why: suggestions without the word lane look like a prefix nothing matches.
+/// The flag is not a field of the public struct, which callers can build.
+/// What: `word_lane_degraded` is in the reply only when it is `true`, so the
+/// in-memory engine's reply is unchanged.
+/// Test: `every_reply_without_the_word_lane_says_so`.
+#[derive(Debug, Serialize)]
+pub(crate) struct TypeaheadReply {
+    #[serde(flatten)]
+    response: TypeaheadResponse,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    word_lane_degraded: bool,
+}
+
+impl std::ops::Deref for TypeaheadReply {
+    type Target = TypeaheadResponse;
+
+    fn deref(&self) -> &TypeaheadResponse {
+        &self.response
+    }
+}
+
 /// The body `search.typeahead` serves (#6285 slice 3).
 ///
 /// Why: per-keystroke autocomplete needs a sub-30 ms answer in lexical mode
@@ -69,13 +92,16 @@ pub(crate) async fn typeahead_report(
     state: &Arc<SearchAppState>,
     id: &str,
     params: TypeaheadParams,
-) -> Result<TypeaheadResponse, (StatusCode, serde_json::Value)> {
+) -> Result<TypeaheadReply, (StatusCode, serde_json::Value)> {
     let q = params.q.trim();
     if q.is_empty() {
-        return Ok(TypeaheadResponse {
-            hits: vec![],
-            mode: "lexical".to_string(),
-            latency_ms: 0,
+        return Ok(TypeaheadReply {
+            response: TypeaheadResponse {
+                hits: vec![],
+                mode: "lexical".to_string(),
+                latency_ms: 0,
+            },
+            word_lane_degraded: false,
         });
     }
 
@@ -122,7 +148,7 @@ pub(crate) async fn typeahead_report(
     // mislead callers who use `latency_ms` to budget ONNX / BM25 time.
     let indexer = handle.indexer.read().await;
     let started = std::time::Instant::now();
-    let chunks = indexer.search(&query).await.map_err(|e| {
+    let found = indexer.search_once(&query, None).await.map_err(|e| {
         tracing::warn!(index_id = %id, err = %e, "typeahead search error");
         (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -137,7 +163,8 @@ pub(crate) async fn typeahead_report(
         TypeaheadMode::Blended => "blended",
     };
 
-    let hits: Vec<TypeaheadHit> = chunks
+    let hits: Vec<TypeaheadHit> = found
+        .results
         .iter()
         .take(limit)
         .map(|chunk| {
@@ -155,9 +182,12 @@ pub(crate) async fn typeahead_report(
         "typeahead"
     );
 
-    Ok(TypeaheadResponse {
-        hits,
-        mode: mode_str.to_owned(),
-        latency_ms,
+    Ok(TypeaheadReply {
+        response: TypeaheadResponse {
+            hits,
+            mode: mode_str.to_owned(),
+            latency_ms,
+        },
+        word_lane_degraded: found.word_lane_degraded,
     })
 }

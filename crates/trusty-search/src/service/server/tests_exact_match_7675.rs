@@ -11,9 +11,11 @@
 //! Test: this module.
 
 use super::*;
+use crate::core::indexer::test_engines::{on_both, TestEngine};
 
 /// Build a single-index daemon state holding `chunks`, ready for the handler.
 async fn state_with(
+    on: &TestEngine,
     chunks: &[(&str, &str, &str)],
 ) -> (
     Arc<SearchAppState>,
@@ -31,16 +33,15 @@ async fn state_with(
     let store: Arc<dyn VectorStore> = Arc::new(UsearchStore::new(dim).expect("usearch"));
     let indexer = CodeIndexer::new("exact-7675", tmp.path())
         .with_components(Arc::clone(&embedder), Arc::clone(&store));
+    let indexer = on.indexer(indexer).await;
     for (id, file, content) in chunks {
-        indexer
-            .add_chunk(super::tests_dropped_results::drop_test_chunk(
-                id,
-                file,
-                content,
-                crate::core::chunker::ChunkType::Code,
-            ))
-            .await
-            .expect("add chunk");
+        let chunk = super::tests_dropped_results::drop_test_chunk(
+            id,
+            file,
+            content,
+            crate::core::chunker::ChunkType::Code,
+        );
+        on.add(&indexer, chunk).await.expect("add chunk");
     }
     let registry = IndexRegistry::new();
     let handle = IndexHandle::bare(
@@ -78,23 +79,30 @@ async fn meta_for(state: &Arc<SearchAppState>, text: &str) -> serde_json::Value 
 #[tokio::test]
 #[serial_test::parallel]
 async fn search_meta_reports_the_exact_match_floor() {
+    on_both(search_meta_reports_the_exact_match_floor_on).await;
+}
+
+async fn search_meta_reports_the_exact_match_floor_on(on: TestEngine) {
     // Why: #7675 requirement 3 — the response must say which floor applied and
     // which literal it matched, so a caller can explain the top hit.
     // What: an identifier query reports `true` plus the literal; a conceptual
     // query reports `false` and a null literal.
     // Test: this test.
-    let (state, _tmp, _emb) = state_with(&[
-        (
-            "src/render.rs:1:3",
-            "src/render.rs",
-            "fn render_savings_segment(total: u64) -> String { format!(\"{total}\") }",
-        ),
-        (
-            "src/other.rs:1:3",
-            "src/other.rs",
-            "fn percent_saved(&self) -> f64 { 0.0 }",
-        ),
-    ])
+    let (state, _tmp, _emb) = state_with(
+        &on,
+        &[
+            (
+                "src/render.rs:1:3",
+                "src/render.rs",
+                "fn render_savings_segment(total: u64) -> String { format!(\"{total}\") }",
+            ),
+            (
+                "src/other.rs:1:3",
+                "src/other.rs",
+                "fn percent_saved(&self) -> f64 { 0.0 }",
+            ),
+        ],
+    )
     .await;
 
     let meta = meta_for(&state, "render_savings_segment").await;

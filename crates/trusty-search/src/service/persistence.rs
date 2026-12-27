@@ -645,6 +645,14 @@ pub fn index_data_dir(index_id: &str) -> Result<PathBuf> {
     Ok(dir)
 }
 
+/// The path [`index_data_dir`] answers, without creating anything (#14194).
+///
+/// Test: `the_path_alone_is_the_created_directory_and_creates_nothing`.
+pub(crate) fn index_data_dir_path(index_id: &str) -> Result<PathBuf> {
+    let base = super::data_dir::data_dir_path()?;
+    Ok(base.join("indexes").join(sanitize_id(index_id)))
+}
+
 /// Public wrapper exposing [`sanitize_id`] for callers — including the binary's
 /// command handlers — that need to derive the same on-disk path as
 /// [`index_data_dir`] without triggering its `create_dir_all` side effect.
