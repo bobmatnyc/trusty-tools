@@ -3193,6 +3193,11 @@ async fn clear_claude_session_id_if_clears_on_exact_match() {
         .await
         .expect("set_claude_session_id");
 
+    // #14511: only an ended conversation is cleared.
+    mgr.mark_conversation_ended_if(&record.id, "uuid-abc-123")
+        .await
+        .expect("mark_conversation_ended_if");
+
     mgr.clear_claude_session_id_if(&record.id, "uuid-abc-123")
         .await
         .expect("clear_claude_session_id_if");
@@ -3202,6 +3207,37 @@ async fn clear_claude_session_id_if_clears_on_exact_match() {
         reloaded.claude_session_id, None,
         "an exact-match clear must remove claude_session_id (#4337)"
     );
+}
+
+#[tokio::test]
+async fn clear_claude_session_id_if_leaves_a_running_conversation_14511() {
+    // Why (#14511): the caller decides from a snapshot. A relaunch or a
+    // SessionStart may take the same conversation up again before the clear
+    // runs, and that must win.
+    let dir = crate::test_support::hermetic_temp_dir();
+    let (mgr, _fake) = make_manager(&dir).await;
+    let cwd = Some(PathBuf::from("/tmp/wt"));
+    let record = mgr
+        .create("task".into(), cwd, None, None, None, None)
+        .await
+        .expect("create");
+    let id = "uuid-abc-123";
+    mgr.set_claude_session_id(&record.id, id)
+        .await
+        .expect("set");
+    mgr.mark_conversation_ended_if(&record.id, id)
+        .await
+        .expect("mark");
+    mgr.set_claude_session_id(&record.id, id)
+        .await
+        .expect("taken up again");
+
+    mgr.clear_claude_session_id_if(&record.id, id)
+        .await
+        .expect("clear");
+
+    let reloaded = mgr.get(&record.id).await.expect("get");
+    assert_eq!(reloaded.claude_session_id.as_deref(), Some(id));
 }
 
 #[tokio::test]
