@@ -25,7 +25,10 @@ name = "trusty-mcp"
 # `daemon-bridge` feature (#13964), so a `default-features = false` consumer
 # (trusty-markdown, #13968) links no HTTP client. The 0.2.5 on crates.io still
 # requires reqwest, so the dependent must name 0.2.6. No public item removed.
-version = "0.2.6"
+# 0.2.6 -> 0.2.7: patch — the binary refuses `search` and `analyze`, which never
+# completed an MCP handshake, and names the working command (#14428). The
+# library is unchanged.
+version = "0.2.7"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
@@ -40,7 +43,7 @@ homepage = "https://trustytools.dev"
 [lib]
 crate-type = ["rlib"]
 
-# #6316: the one MCP stdio bridge, per the 2026-07-24 "no per-crate MCP
+# #6316: the MCP stdio bridge, per the 2026-07-24 "no per-crate MCP
 # binaries" directive. `required-features` keeps `cargo check -p trusty-mcp` and
 # `cargo check --workspace` (both default-featured) free of `trusty-common` —
 # the bin is simply not a target then.
