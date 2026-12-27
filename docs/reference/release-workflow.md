@@ -15,6 +15,46 @@ e.g. `trusty-mcp-core-v0.2.0`. The version comes from the crate's `Cargo.toml`.
 > the canonical release's URLs and digests, because whichever CI run finished
 > last wrote the formula. Release tags are immutable (#6178).
 
+## A crate outside `crates/`: `trusty-summarizer-convert`
+
+`trusty-summarizer-convert` is in `workers/summarizer-convert`, a Cargo
+workspace of its own (#14506). It gets a release tag like every other published
+crate: `trusty-summarizer-convert-v<version>`.
+
+**How the checks find it.** `scripts/lib/crate_lookup.sh` holds the one rule. A
+release crate is directly under `crates/`, or it is listed in the root
+`Cargo.toml` `[workspace] exclude` and its manifest has its own `[workspace]`
+table. The second kind answers to its package name only, and that name is the
+tag prefix. A name that matches two crates, a manifest that cannot be read, or
+an exclude list that cannot be parsed stops the check.
+
+**What differs in the checks:**
+
+- SemVer (CHECK 5): a recorded skip, because the crate has no library target.
+- Changelog (CHECK 9): the crate keeps no `CHANGELOG.md` and no `changelog.d/`,
+  so there is nothing to assemble. If it gets either one, CHECK 9 applies in
+  full.
+- Package size (CHECK 10): packaged from the crate's own directory.
+
+**What a tag starts.** `release.yml` treats the crate as library-only and builds
+no binary, because the worker ships in the `trusty-summarizer` release. Its
+publish dry-run covers the crate's workspace dependencies, then the crate. The
+contract and SemVer steps record a skip.
+
+**Steps that stay manual.** `scripts/bump-version.sh` serves `crates/` only. Edit
+the version in `workers/summarizer-convert/Cargo.toml` and in the crate's own
+`Cargo.lock`. Publish `trusty-summarizer` first when its version changes, then:
+
+```bash
+cargo publish --manifest-path workers/summarizer-convert/Cargo.toml
+```
+
+**0.3.0 has no tag.** It was published before the checks could run for this
+crate. Do not add a tag later. `check-publish-ready.sh`,
+`check-tag-publish-parity.sh` and a full preflight fail for 0.3.0 with a missing
+tag, and preflight CHECK 4 also fails because 0.3.0 is live. That is correct:
+0.3.0 cannot be published again. The next version is the first with a tag.
+
 ## Dev lane and release lane
 
 Work runs in one of two lanes. The lane decides what counts as evidence.
@@ -290,7 +330,7 @@ a branch qualifies only when it matches
 `^release/[a-z0-9]+(-[a-z0-9]+)*-MAJOR.MINOR.PATCH(-pre)?$`, so `release/d66`
 and `release/2026-07-07-workspace` do not. A commit on `main` passes by
 reachability. A release `<crate>-vX.Y.Z` from a release branch passes only when
-the commit is that branch's TIP and `crates/<crate>/Cargo.toml` at that commit
+the commit is that branch's TIP and the crate's `Cargo.toml` at that commit
 says `version = "X.Y.Z"`; the callers pass the tag or crate and version. `scripts/check-publish-ready.sh <crate-name-or-dir>` (also
 exposed as `make publish-check CRATE=<crate-name-or-dir>`) is a mandatory
 preflight gate that must pass before running `cargo publish -p <crate-name>`.

@@ -285,9 +285,7 @@
 #   still accepted for diagnostics/dry-run against a hypothetical version
 #   (e.g. checking availability before bumping). <crate-name-or-dir> accepts
 #   either the crates.io package name or the crates/ directory name, resolved
-#   the same way
-#   check-publish-ready.sh does, to avoid a second, divergent lookup
-#   convention in this workspace.
+#   by scripts/lib/crate_lookup.sh, the lookup every release check shares.
 #
 #   --release-sha <sha>  CHECK 1 accepts HEAD == <sha> when <sha> is an
 #                     ancestor of origin/main, instead of HEAD == the tip
@@ -430,37 +428,19 @@ fi
 CRATE_INPUT="${POSITIONAL[0]}"
 VERSION_ARG="${POSITIONAL[1]:-}"
 
-# ---------------------------------------------------------------------------
-# resolve_crate_dir: accept either the crates.io package name (e.g. `tga`) or
-# the crates/ directory name (e.g. `trusty-git-analytics`). Mirrors
-# check-publish-ready.sh's resolver so this workspace has one lookup
-# convention, not two.
-# ---------------------------------------------------------------------------
-resolve_crate_dir() {
-  local input="$1"
-  if [ -f "${REPO_ROOT}/crates/${input}/Cargo.toml" ]; then
-    echo "$input"
-    return 0
-  fi
-  local manifest dir
-  for manifest in "${REPO_ROOT}"/crates/*/Cargo.toml; do
-    [ -f "$manifest" ] || continue
-    if grep -qE "^name[[:space:]]*=[[:space:]]*\"${input}\"" "$manifest"; then
-      dir="$(basename "$(dirname "$manifest")")"
-      echo "$dir"
-      return 0
-    fi
-  done
-  return 1
-}
+# #14506: name or directory -> crate directory, shared by every release check.
+# shellcheck source=lib/crate_lookup.sh
+. "${REPO_ROOT}/scripts/lib/crate_lookup.sh"
 
-CRATE_DIR=""
-if ! CRATE_DIR="$(resolve_crate_dir "$CRATE_INPUT")"; then
+LOOKUP_RC=0
+FOUND="$(crate_lookup "$REPO_ROOT" "$CRATE_INPUT")" || LOOKUP_RC=$?
+if [ "$LOOKUP_RC" -eq 1 ]; then
   echo "preflight-publish: ERROR: no crate found matching '${CRATE_INPUT}' (checked" >&2
   echo "  crates/${CRATE_INPUT}/ and every crate's 'name = ' field)" >&2
-  exit 2
 fi
-MANIFEST="${REPO_ROOT}/crates/${CRATE_DIR}/Cargo.toml"
+[ "$LOOKUP_RC" -eq 0 ] || exit 2
+CRATE_DIR="${FOUND#* }"
+MANIFEST="${REPO_ROOT}/${FOUND%% *}/Cargo.toml"
 
 # Resolve the crates.io package name (may differ from the directory, e.g.
 # trusty-git-analytics -> tga) so check 4 queries the correct API path.

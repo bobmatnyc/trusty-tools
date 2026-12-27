@@ -275,5 +275,10 @@ expect "tag ancestry: a version mismatch on the branch fails" 1 "says version 0.
 expect "tag ancestry: an unknown crate on the branch fails" 1 "cannot read crates/no-such-crate/Cargo.toml" ancestry no-such-crate-v0.3.1
 expect "tag ancestry: a package name is not a tag prefix" 1 "cannot read crates/tga/Cargo.toml" ancestry tga-v1.4.2
 
+echo "this checkout"
+# shellcheck disable=SC2016  # the inner bash expands these
+expect "the real worker resolves to its directory" 0 "workers/summarizer-convert ${CONVERT}" \
+  bash -c '. "$1/lib/crate_lookup.sh" && crate_lookup "$2" "$3"' _ "$SCRIPTS" "${HERE}/.." "$CONVERT"
+
 echo "release_crate_lookup_selftest: ${PASSED} passed, ${FAILED} failed"
 [ "$FAILED" -eq 0 ]
