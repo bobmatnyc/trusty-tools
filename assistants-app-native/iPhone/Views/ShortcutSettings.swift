@@ -10,6 +10,7 @@ struct ShortcutSettings: View {
     @State private var typed = ""
     @State private var problem: String?
     @State private var confirming = false
+    @State private var stopping = false
 
     var body: some View {
         Form {
@@ -33,7 +34,7 @@ struct ShortcutSettings: View {
             if let run = runner.run {
                 Section("Open run") {
                     Text(verbatim: run.name)
-                    Button("Stop this run", role: .destructive) { runner.forget() }
+                    Button("Stop this run", role: .destructive) { stopping = !runner.stopRun() }
                 }
             }
             Section {
@@ -51,6 +52,9 @@ struct ShortcutSettings: View {
             }
         }
         .navigationTitle("Shortcuts")
+        .confirmationDialog("The result of this run was not sent yet", isPresented: $stopping, titleVisibility: .visible) {
+            Button("Stop and lose the result", role: .destructive) { _ = runner.stopRun(confirmed: true) }
+        }
         .confirmationDialog("Delete the list of runs?", isPresented: $confirming) {
             Button("Delete", role: .destructive) { problem = runner.deleteEntries() }
         }

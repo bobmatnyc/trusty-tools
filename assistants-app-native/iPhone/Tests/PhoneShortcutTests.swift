@@ -224,10 +224,7 @@ import XCTest
             await store.load(key)
             try await tap()
             if way.isEmpty {
-                await runner.awaitAnswer()
-                XCTAssertNil(runner.run?.result, "the app never left, as in a split window")
-                runner.enteredBackground()
-                await runner.awaitAnswer()
+                runner.sendUnknown()
             } else { runner.receive(try back(way, query)) }
             await runner.deliver(in: store)
             XCTAssertEqual(sent(), ["result": want, "output": output])
@@ -235,7 +232,65 @@ import XCTest
         }
     }
 
-    func testAnAnswerWithinTheShortTimeWinsAndALaterOneDoesNot() async throws {
+    /// A look into the app must not end a shortcut that runs long.
+    func testALongRunIsNeverSentAsUnknownByItself() async throws {
+        try await tap()
+        await runner.awaitAnswer()
+        XCTAssertFalse(runner.overdue, "the app never left, as in a split window")
+        runner.enteredBackground()
+        await runner.awaitAnswer()
+        await runner.deliver(in: store)
+        XCTAssertNil(runner.run?.result, "nothing by itself")
+        XCTAssertTrue(ShortcutMac.posts("answer").isEmpty)
+        XCTAssertTrue(runner.overdue)
+        runner.keepWaiting()
+        XCTAssertFalse(runner.overdue)
+        XCTAssertNil(runner.run?.result)
+        runner.receive(try back("success", "?result=late"))
+        await runner.deliver(in: store)
+        XCTAssertEqual(sent(), ["result": "success", "output": "late"])
+    }
+
+    /// The owner chose "unknown", the Mac was busy, and then Shortcuts answered.
+    func testARealAnswerCountsUntilUnknownIsSent() async throws {
+        try await tap()
+        let link = try back("success", "?result=late")
+        runner.sendUnknown()
+        ShortcutMac.set { $0.mode = .busy }
+        await runner.deliver(in: store)
+        XCTAssertNotNil(runner.problem)
+        runner = made()
+        XCTAssertEqual(runner.output, "", "nothing was lost with the app")
+        runner.receive(link)
+        XCTAssertEqual(runner.run?.result, .success)
+        XCTAssertEqual(runner.entries.first?.result, .success)
+        ShortcutMac.set { $0.mode = .normal }
+        await runner.deliver(in: store)
+        XCTAssertEqual(sent(), ["result": "success", "output": "late"])
+        let count = ShortcutMac.posts("answer").count
+        runner.receive(link)
+        await runner.deliver(in: store)
+        XCTAssertEqual(ShortcutMac.posts("answer").count, count)
+    }
+
+    func testStoppingARunThatHasAResultAsksFirst() async throws {
+        try await tap()
+        runner.receive(try back("success", "?result=ok"))
+        XCTAssertFalse(runner.stopRun())
+        XCTAssertEqual(runner.output, "ok", "still there")
+        XCTAssertTrue(runner.stopRun(confirmed: true))
+        XCTAssertNil(runner.run)
+        ShortcutMac.set { $0 = .init() }
+        runner = ShortcutRunner(file: file.appendingPathExtension("2")) { _ in true }
+        defer { try? FileManager.default.removeItem(at: file.appendingPathExtension("2")) }
+        XCTAssertNil(runner.add("Tea timer"))
+        await store.load(key)
+        try await tap()
+        XCTAssertNotNil(runner.run)
+        XCTAssertTrue(runner.stopRun(), "no result, no question")
+    }
+
+    func testAnAnswerWithinTheShortTimeWins() async throws {
         try await tap()
         runner.enteredBackground()
         let waiting = Task { await runner.awaitAnswer() }
@@ -244,14 +299,7 @@ import XCTest
         runner.receive(link)
         await waiting.value
         XCTAssertEqual(runner.run?.result, .success)
-        await runner.deliver(in: store)
-        ShortcutMac.set { $0 = .init() }
-        await store.load(key)
-        try await tap()
-        runner.stopWaiting()
-        runner.receive(try back("success", "?result=late"))
-        XCTAssertEqual(runner.run?.result, .unknown)
-        XCTAssertEqual(runner.output, "")
+        XCTAssertFalse(runner.overdue)
     }
 
     // MARK: 4. The record
@@ -347,11 +395,12 @@ import XCTest
         XCTAssertEqual(early.names, ["Tea timer"])
     }
 
-    func testNoAnswerAfterAnEndOfTheAppIsUnknown() async throws {
+    func testNoAnswerAfterAnEndOfTheAppAsks() async throws {
         try await tap()
         runner = made()
         await runner.awaitAnswer()
-        XCTAssertEqual(runner.run?.result, .unknown)
+        XCTAssertNil(runner.run?.result)
+        XCTAssertTrue(runner.overdue)
     }
 
     // MARK: 6. Plain messages, and the claim

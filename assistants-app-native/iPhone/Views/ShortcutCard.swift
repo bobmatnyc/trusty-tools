@@ -83,9 +83,22 @@ struct ShortcutProgress<Dismiss: View>: View {
                 .onChange(of: result, initial: true) { AccessibilityNotification.Announcement("Shortcut: " + result.label).post() }
             if runner.sending { RequestNote(text: "Sending the result to the assistant…") } else { choice }
         } else {
-            RequestNote(text: "Waiting for the answer from Shortcuts. If it already ended and nothing comes, stop waiting; the result is then unknown.")
-            Button("Stop waiting") { runner.stopWaiting() }.buttonStyle(.bordered).controlSize(.large)
+            if runner.overdue {
+                CardProblem(text: "No answer from Shortcuts yet")
+                RequestNote(text: "The shortcut may still run. Its answer counts until something is sent.")
+                CardButtons {
+                    Button("Keep waiting") { runner.keepWaiting() }.buttonStyle(.borderedProminent)
+                } second: { unknownButton }
+            } else {
+                RequestNote(text: "Waiting for the answer from Shortcuts.")
+                unknownButton.controlSize(.large)
+            }
         }
+    }
+
+    private var unknownButton: some View {
+        Button("Send as unknown") { runner.sendUnknown() }.buttonStyle(.bordered)
+            .accessibilityHint("Tells the assistant that no answer came.")
     }
 
     @ViewBuilder private var choice: some View {

@@ -9,7 +9,7 @@ import XCTest
 /// What: each state of the card, and the settings page, with invented names. See `PictureCase`.
 /// Test: this file fails when a picture is one flat colour. It does not judge the look.
 @MainActor final class PhoneShortcutPictureTests: PictureCase {
-    static let states = ["offer", "hidden", "unlisted", "elsewhere", "waiting", "toolong", "update", "unread"]
+    static let states = ["offer", "hidden", "unlisted", "elsewhere", "waiting", "overdue", "toolong", "update", "unread"]
     private var file = URL.temporaryDirectory
 
     override func setUp() async throws { file = .temporaryDirectory.appending(path: "shortcut-pictures-" + UUID().uuidString) }
@@ -28,13 +28,17 @@ import XCTest
         let store = await ShortcutMac.store()
         try? FileManager.default.removeItem(at: file)
         let jump = Jump()
-        let runner = ShortcutRunner(file: file) { jump.url = $0; return true }
+        let runner = ShortcutRunner(file: file, grace: .zero) { jump.url = $0; return true }
         if state != "unlisted" { _ = runner.add("Tea timer") }
-        if ["waiting", "toolong", "update"].contains(state) {
+        if ["waiting", "overdue", "toolong", "update"].contains(state) {
             _ = await runner.start(try XCTUnwrap(store.request("r1", in: ShortcutMac.key)), of: "r1", in: ShortcutMac.key, store: store)
             let back = try XCTUnwrap(URLComponents(url: XCTUnwrap(jump.url), resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "x-success" }?.value)
             let output = state == "toolong" ? String(repeating: "Timer%20set%20", count: 420) : "Timer%20set"
-            if state != "waiting" { runner.receive(try XCTUnwrap(URL(string: back + "?result=" + output))) }
+            if state == "overdue" {
+                runner.enteredBackground()
+                await runner.awaitAnswer()
+            }
+            if ["toolong", "update"].contains(state) { runner.receive(try XCTUnwrap(URL(string: back + "?result=" + output))) }
             if state == "update" {
                 ShortcutMac.set { $0.mode = .oldAnswer }
                 await runner.deliver(in: store)

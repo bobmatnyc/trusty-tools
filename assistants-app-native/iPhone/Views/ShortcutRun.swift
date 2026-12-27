@@ -6,7 +6,7 @@ import SwiftUI
 /// Why: Apple runs a shortcut from another app only by a jump into Shortcuts. Any app can open the way back, and iOS may
 /// end this app meanwhile.
 /// What: one run at a time. `start` claims the request on the Mac, notes the run on the device and then jumps. The way back
-/// carries a random code that counts once; only its hash is kept. With no answer the result is unknown, never done. The
+/// carries a random code that counts once; only its hash is kept. With no answer the owner may send the result as unknown, never as done. The
 /// file holds the owner's list, the last runs (time, name, result) and the open run, never the text or the output. It is
 /// readable only while the device is unlocked and is in no backup.
 /// Test: `PhoneShortcutTests`.
@@ -19,7 +19,7 @@ import SwiftUI
         let request: String
         let name: String
         let token: String
-        /// The hash of the code in the way back; nil once a result is known.
+        /// The hash of the code in the way back; nil once Shortcuts answered.
         var code: Data?
         var result: OwnerShortcut.Result?
     }
@@ -52,6 +52,8 @@ import SwiftUI
     private(set) var sending = false
     /// Why the result was not sent.
     private(set) var problem: String?
+    /// The app is back for a while and Shortcuts has not answered. That says nothing about the shortcut, so nothing is sent.
+    private(set) var overdue = false
     /// The output, only in memory; nil after iOS ended the app.
     private(set) var output: String?
     /// The app was in the background since the jump, so a missing answer can be judged.
@@ -85,6 +87,7 @@ import SwiftUI
         } catch CocoaError.fileReadNoSuchFile {} catch { return }
         known = true
         left = saved.run != nil
+        if saved.run?.result == .unknown { output = "" } // There was none to lose.
     }
 
     private func save() throws {
@@ -271,25 +274,40 @@ import SwiftUI
     }
 
     private func settle(_ result: OwnerShortcut.Result, _ text: String) {
-        guard let run = saved.run, run.result == nil else { return }
-        saved.run?.code = nil
+        // An answer counts also after the owner chose "unknown", until that is on its way to the Mac.
+        guard let run = saved.run, run.result == nil || (run.result == .unknown && result != .unknown && !sending) else { return }
+        if result != .unknown { saved.run?.code = nil }
+        overdue = false
+        problem = nil
         saved.run?.result = result
         if let i = saved.entries.firstIndex(where: { $0.id == run.id }) { saved.entries[i].result = result }
         output = text
         try? save()
     }
 
-    func enteredBackground() { left = true }
+    func enteredBackground() {
+        left = true
+        overdue = false
+    }
 
-    /// The app is back and unlocked: an answer that is on its way gets a short time.
+    /// The app is back and unlocked: an answer that is on its way gets a short time. After that the card only asks.
     func awaitAnswer() async {
         guard left, let run = saved.run, run.result == nil else { return }
         do { try await Task.sleep(for: grace) } catch { return }
-        if saved.run?.id == run.id { settle(.unknown, "") }
+        if saved.run?.id == run.id, saved.run?.result == nil { overdue = true }
     }
 
-    /// The owner says that no answer comes, as in a split window, where the app never left.
-    func stopWaiting() { settle(.unknown, "") }
+    func keepWaiting() { overdue = false }
+
+    /// The owner's tap: no answer comes. The only way to "unknown".
+    func sendUnknown() { settle(.unknown, "") }
+
+    /// Lets the open run go. A result that would be lost needs the owner's word first; false asks for it.
+    func stopRun(confirmed: Bool = false) -> Bool {
+        guard confirmed || saved.run?.result == nil else { return false }
+        forget()
+        return true
+    }
 
     // MARK: The result to the assistant
 
@@ -351,6 +369,7 @@ import SwiftUI
         saved.asked = nil
         output = nil
         problem = nil
+        overdue = false
         try? save()
     }
 }
