@@ -9,7 +9,7 @@
 //! [`resolve_mode`] / [`mode_default`] to read it, [`relay_warning`] for the
 //! relay answer, and the two grammar checks [`relay_has_task`] and
 //! [`dispatch_has_task`]. The mode and the id grammar both come from
-//! `trusty_architect`'s one reader and one matcher, so the relay path
+//! `trusty_architect`'s one reader and one id matcher, so the relay path
 //! (relay.sh) and this crate cannot disagree. Grammar only: no ledger lookup.
 //! Test: the `tests` module below.
 
@@ -18,6 +18,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use trusty_architect::tasks::track::tag::{TaskAnchor, task_ref};
 use trusty_architect::tasks::track::tag_mode::{self, ModeFault};
+
+use crate::core::subagent_task_roundtrip::dispatch_task;
 
 /// The config key, as warnings and refusals name it.
 pub const CONFIG_KEY: &str = "[pm] task_ref_mode";
@@ -68,11 +70,14 @@ pub fn relay_has_task(text: &str) -> bool {
     task_ref(text, TaskAnchor::Token).is_some()
 }
 
-/// Whether a dispatch prompt has a line starting `Task: <ledger id>`.
+/// Whether a dispatch prompt has a line that binds a ledger task.
 ///
-/// Test: `relay_and_dispatch_checks_take_ledger_ids_only`.
+/// What: asks the binder's [`dispatch_task`], so the guard never passes a line
+/// the daemon would not bind (#14486).
+/// Test: `relay_and_dispatch_checks_take_ledger_ids_only`,
+/// `subagent_task_roundtrip_guard_and_binder_agree`.
 pub fn dispatch_has_task(prompt: &str) -> bool {
-    task_ref(prompt, TaskAnchor::Line).is_some()
+    dispatch_task(prompt).is_some()
 }
 
 /// The mode under `<root>/config.toml`, plus the fault to name to the caller
