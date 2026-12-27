@@ -10,6 +10,7 @@ on:
       - "scripts/sandbox_browser_daemon*.sh"
       # What the live harness's offline checks also read.
       - "scripts/lib/sandbox_sweep.sh"
+      - "scripts/lib/install_paths.py"
       - "scripts/sandbox_secrets_console.sh"
       - "crates/trusty-secrets/src/server/client.rs"
       - ".github/workflows/trusty-browser.yml"
@@ -24,6 +25,7 @@ on:
       - "scripts/sandbox_browser_daemon*.sh"
       # What the live harness's offline checks also read.
       - "scripts/lib/sandbox_sweep.sh"
+      - "scripts/lib/install_paths.py"
       - "scripts/sandbox_secrets_console.sh"
       - "crates/trusty-secrets/src/server/client.rs"
       - ".github/workflows/trusty-browser.yml"

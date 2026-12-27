@@ -8,7 +8,7 @@
 #   stay in memory: only a build with the `test-seams` feature is accepted.
 #   Refusals: a <dir> that is, holds or lies in the real home; a path that leaves <dir>; an existing broker socket or
 #   pidfile; a dot-env-local file at or above <home> (#9161); an install.toml in <home>, which could name other folders.
-#   Stop: TERM, 10 s, KILL, 5 s, by the pid in <dir>/broker.pid, never by name; the file goes only once the pid is
+#   Stop: TERM, 10 s, KILL, 5 s, each by the clock, by the pid in <dir>/broker.pid, never by name; the file goes only once the pid is
 #   gone. It stops on INT, TERM, HUP, any error, and when its caller dies. After a KILL of this script use --stop,
 #   which signals nothing and only removes the file when the recorded pid is already gone.
 #   --home is an existing folder in --dir (default <dir>/home). --dry-run prints ENV and argv and starts nothing.
@@ -39,13 +39,14 @@ ours() {
 }
 # stop_broker PID: 0 only when PID is gone.
 stop_broker() {
-  local step i
-  for step in TERM:100 KILL:50; do
+  local step end
+  # By the clock, not by a count of rounds: on a slow host each round's ps and sleep can cost more than its 0.1 s.
+  for step in TERM:10 KILL:5; do
     alive "$1" || break
     ours "$1" || { echo "$ME: pid $1 is not the broker of $DIR; nothing signalled" >&2; return 1; }
     kill "-${step%:*}" "$1" 2>/dev/null || true
-    i=0
-    while [ "$i" -lt "${step#*:}" ] && alive "$1"; do sleep 0.1; i=$((i + 1)); done
+    end=$((SECONDS + ${step#*:}))  # whole seconds, so with -le a step has its time and at most 1 s more
+    while [ "$SECONDS" -le "$end" ] && alive "$1"; do sleep 0.1; done
   done
   if alive "$1"; then echo "$ME: pid $1 is alive after TERM and KILL" >&2; return 1; fi
   rm -f "$DIR/broker.pid" || return 1

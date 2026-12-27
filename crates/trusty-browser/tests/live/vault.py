@@ -33,6 +33,7 @@ from urllib.parse import quote
 
 from sandbox import SOCKET_PATH_MAX, Refused, Sandbox, bounded, until
 from stack import LOOPBACK, ORIGIN, RESOLVER, Stack
+from install_paths import tools_dir  # after stack.py, which adds scripts/lib to the path
 
 LAUNCHER = Path(__file__).resolve().parents[4] / "scripts" / "sandbox_secrets_console.sh"
 EXTERNAL = "TRUSTY_SECRETS_EXTERNAL"  # crates/trusty-secrets/src/server/client.rs SECRETS_EXTERNAL_ENV
@@ -73,9 +74,10 @@ class VaultSandbox(Sandbox):
         for made in (self.vault, self.home):
             made.mkdir(mode=0o700)
         self.secrets_bin = self.bin / "trusty-secrets"
-        self.service = self.home / ".trusty-tools" / "trusty-secrets"
+        tools = Path(tools_dir({"HOME": str(self.home)}))  # of this throwaway home, never of the real one
+        self.service = tools / "trusty-secrets"
         self.secrets_socket = self.service / "secrets.sock"
-        self.settings = self.home / ".trusty-tools" / "trusty-common" / "config.yaml"
+        self.settings = tools / "trusty-common" / "config.yaml"
 
     def binaries(self):
         return [*super().binaries(), self.secrets_bin]
@@ -93,7 +95,7 @@ def check_vault(box):
         raise Refused(f"the MCP server could start the installed secrets service: {EXTERNAL} must be 1")
     # Both binaries dial $HOME/.trusty-tools/trusty-secrets/secrets.sock. The launcher gives the broker `box.home`.
     for home in (box.mcp_environment()["HOME"], str(box.home)):
-        if Path(home) / ".trusty-tools/trusty-secrets/secrets.sock" != box.secrets_socket:
+        if Path(tools_dir({"HOME": home})) / "trusty-secrets" / "secrets.sock" != box.secrets_socket:
             raise Refused(f"HOME is {home}, so a process would dial another secrets service")
     if os.path.lexists(box.secrets_socket):
         raise Refused(f"{box.secrets_socket} already exists: it may belong to a running service")

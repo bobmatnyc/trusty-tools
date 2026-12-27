@@ -53,6 +53,8 @@ from sandbox import BANNER, BIN_DIR, Processes, Refused, Sandbox, bounded, check
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "extension"))
 from chromium_args import with_keychain  # noqa: E402  (#12446: every launch carries the keychain flags)
 
+sys.path.append(str(Path(__file__).resolve().parents[4] / "scripts" / "lib"))  # install_paths.py, for this folder
+
 BROKER_LAUNCHER = Path(__file__).resolve().parents[4] / "scripts" / "sandbox_browser_daemon.sh"
 EXTENSION = Path(__file__).resolve().parents[2] / "extension"
 ORIGIN = "chrome-extension://jabfhcolknbbdajilgpficniedhcfahc"  # src/peer_darwin.rs ORIGIN

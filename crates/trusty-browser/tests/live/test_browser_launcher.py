@@ -7,6 +7,7 @@ Test: `TestRefusals`, `test_the_environment_is_built_new`, `TestStandIn`.
 """
 
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -17,6 +18,14 @@ import pytest
 
 from sandbox import BANNER, Sandbox, table, until
 from stack import BROKER_LAUNCHER
+from install_paths import install_file_path  # after stack.py, which adds scripts/lib to the path
+
+# The longest stop by the limits the script's header states: TERM 10 s and KILL 5 s, each up to 1 s more for whole
+# seconds, so 17 s. On top, 10 s for what has no limit there: the 0.5 s round a signal waits for and some twenty short
+# programs.
+STEPS = re.search(r"Stop: TERM, (\d+) s, KILL, (\d+) s", BROKER_LAUNCHER.read_text())
+STOP_LONGEST = sum(int(seconds) + 1 for seconds in STEPS.groups())
+STOP_WAIT = STOP_LONGEST + 10
 
 STAND_IN = f"""#!{sys.executable}
 # {BANNER}
@@ -92,7 +101,7 @@ class TestRefusals:
         (lambda box: move(box.home, Path.home()), "home is no folder inside"),
         (lambda box: write(box.home / ".env.local"), ".env.local would be loaded"),
         (lambda box: write(box.root / ".env.local"), ".env.local would be loaded"),
-        (lambda box: write(box.home / ".trusty-tools/install.toml"), "install.toml already exists"),
+        (lambda box: write(Path(install_file_path(str(box.home)))), "install.toml already exists"),
         (lambda box: box.browser_bin.write_text("a release build"), "would open the login Keychain"),
         (lambda box: box.browser_bin.unlink(), "not an executable file"),
     ])
@@ -137,11 +146,11 @@ class TestStandIn:
     def start(self, box):
         started = []
 
-        def run(mode, through=()):
+        def run(mode, through=(), **env):
             box.browser_bin.write_text(STAND_IN.format(mode=mode))
             with open(box.logs / "broker.log", "wb") as log:
                 started.append(subprocess.Popen([*through, *command(box)], stdout=log, stderr=log, stdin=subprocess.DEVNULL,
-                                                env=box.environment(OPENROUTER_API_KEY="invented")))
+                                                env=box.environment(OPENROUTER_API_KEY="invented", **env)))
             return started[-1]
         yield run
         ask(["/bin/bash", str(BROKER_LAUNCHER), "--stop", str(box.root)])
@@ -165,7 +174,18 @@ class TestStandIn:
         given = (box.state / "environment").read_text().split("\n")
         assert "TRUSTY_SANDBOX=1" in given and f"HOME={box.home}" in given and "invented" not in str(given)
         launcher.send_signal(sign)
-        assert launcher.wait(timeout=20) == 0 and self.gone(box, pid)
+        assert launcher.wait(timeout=STOP_WAIT) == 0 and self.gone(box, pid)
+
+    def test_a_slow_host_does_not_stretch_the_stop(self, box, start):
+        """The limits are clock time. 100 rounds with this `ps`, instead of 10 s, would take more than 40 s."""
+        slow = box.root / "slow"
+        slow.mkdir()
+        write(slow / "ps", '#!/bin/sh\n/bin/sleep 0.3\nexec /bin/ps "$@"\n')
+        (slow / "ps").chmod(0o700)
+        launcher = start("stubborn", PATH=f"{slow}:/usr/bin:/bin")
+        pid = self.served(box)
+        launcher.terminate()
+        assert launcher.wait(timeout=STOP_WAIT) == 0 and self.gone(box, pid)
 
     def test_a_broker_that_never_serves_is_a_failure(self, box, start):
         assert start("ends").wait(timeout=30) == 1
@@ -175,7 +195,7 @@ class TestStandIn:
         launcher = start("polite")
         pid = self.served(box)
         os.kill(pid, signal.SIGKILL)
-        assert launcher.wait(timeout=20) == 1 and self.gone(box, pid)
+        assert launcher.wait(timeout=STOP_WAIT) == 1 and self.gone(box, pid)
 
     def test_a_killed_caller_ends_the_broker(self, box, start):
         # The shell is the caller; the second command keeps it from becoming the launcher itself.
@@ -183,7 +203,7 @@ class TestStandIn:
         pid = self.served(box)
         caller.kill()
         caller.wait()
-        until("the broker to end with its caller", 20, lambda: self.gone(box, pid))
+        until("the broker to end with its caller", STOP_WAIT, lambda: self.gone(box, pid))
 
     def test_a_killed_launcher_leaves_a_broker_that_stop_ends(self, box, start):
         launcher = start("polite")
