@@ -762,7 +762,9 @@ async fn a_lost_vector_graph_names_the_forced_reindex_on_every_vector_method() {
     let dir = tempfile::tempdir().expect("tempdir");
     let snapshot = dir.path().join("hnsw.usearch");
     store.save_to(&snapshot).await.expect("save");
+    // It opens but holds no index; a missing one never reaches usearch (#14484).
     std::fs::remove_file(&snapshot).expect("remove the snapshot");
+    std::fs::write(&snapshot, [0u8; 128]).expect("write the broken file");
     assert!(!store.demote_to_view().await.expect("demote"));
 
     let hybrid = serde_json::json!({ "text": TERM });

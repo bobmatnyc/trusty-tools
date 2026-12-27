@@ -614,7 +614,10 @@ async fn a_forced_reindex_ends_the_refusal_of_a_lost_graph() {
         assert!(!hits.is_empty(), "force={force}");
         if !force {
             vectors.save(&live).await.unwrap();
+            // It opens but holds no index; a missing one never reaches
+            // usearch (#14484).
             std::fs::remove_file(&live).unwrap();
+            std::fs::write(&live, [0u8; 128]).unwrap();
             assert!(!vectors.demote_to_view().await.unwrap());
             assert!(vectors.search(&[1.0; 8], 5).await.is_err());
         }

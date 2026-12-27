@@ -7,6 +7,6 @@ Fixed
   a second full graph in memory. A repair a restart interrupts runs at the
   next load. Vectors the repair cannot reach are logged with their count and
   the index path (Refs #14095).
-- When a vector snapshot cannot be opened and the attempt empties the graph in
-  memory, vector queries now fail with an error that names the forced reindex.
-  They no longer answer with no results or hang (Refs #14338).
+- When a corrupt vector snapshot fails to open and the attempt empties the graph
+  in memory, vector queries now fail with an error that names the forced
+  reindex. They no longer answer with no results or hang (Refs #14338).

@@ -359,10 +359,13 @@ async fn the_search_slots_survive_every_graph_change() {
     store.ensure_mutable().await.expect("rebuild from the view");
     check_slots(&store, "a rebuild from the view").await;
 
-    // A demotion that cannot open the snapshot empties the graph.
+    // A demotion that fails inside usearch empties the graph. The file opens
+    // but holds no index; a missing one never reaches usearch (#14484).
     store.save(&path).await.expect("save");
     std::fs::remove_file(&path).expect("remove the snapshot");
+    std::fs::write(&path, [0u8; 128]).expect("write the broken file");
     assert!(!store.try_demote_to_view().await.expect("demote"));
+    assert_eq!(store.index.read().await.size(), 0, "usearch emptied it");
     store.upsert("late", points[0].clone()).await.expect("add");
     check_slots(&store, "a failed demotion").await;
 }

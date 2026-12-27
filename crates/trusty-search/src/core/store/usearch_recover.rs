@@ -59,6 +59,7 @@ pub(super) enum SaveVerdict {
 
 impl UsearchStore {
     /// Settle a failed `view` or `load`: usearch may have emptied the graph.
+    /// Not for a file `view_snapshot` refused: that graph is untouched.
     ///
     /// What: puts the search slots back. If the graph is empty, records which
     /// keys it lost, for [`Self::refuse_if_graph_lost`]. Writes are unaffected.
@@ -177,8 +178,10 @@ impl UsearchStore {
         {
             let index = self.index.write().await;
             // #14484: a failed `Index::view` would close descriptor 0.
-            if let Err(e) = super::snapshot_view::view_snapshot(&index, &path_str) {
-                self.note_failed_open(&index); // #14095, #14338
+            let opened = super::snapshot_view::view_snapshot(&index, &path_str, || {
+                self.note_failed_open(&index) // #14095, #14338
+            });
+            if let Err(e) = opened {
                 tracing::warn!(
                     "usearch: cannot adopt snapshot {} — view() failed ({e}); leaving the \
                      store as it was (issue #4707)",

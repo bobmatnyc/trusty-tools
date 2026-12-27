@@ -925,7 +925,8 @@ impl UsearchStore {
             // page cache services read-only search and the first write promotes
             // back to a mutable copy via `ensure_mutable` (#709 QW#1).
             // #14484: a failed `Index::view` would close descriptor 0.
-            if let Err(e) = super::snapshot_view::view_snapshot(&index, hnsw_str) {
+            // Nothing to settle for an emptied graph: this new store is dropped.
+            if let Err(e) = super::snapshot_view::view_snapshot(&index, hnsw_str, || {}) {
                 tracing::warn!(
                     "usearch failed to view {} ({e}) — discarding snapshot",
                     hnsw_path.display()
