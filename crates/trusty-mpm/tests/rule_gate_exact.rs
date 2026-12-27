@@ -18,7 +18,7 @@ use crate::common;
 use crate::rule_gate_check::{
     Checking, full_pipe, hanging_rule, runs, stops_a_hanging_rule, until,
 };
-use crate::rule_gate_check::{Fixture, RULE, V1, V2};
+use crate::rule_gate_check::{Fixture, KEYGEN, RULE, V1, V2};
 
 const NAMESPACE: &str = "trusty-rules";
 const REGISTER: &str = r#"format = "trusty-rules-register/1"
@@ -102,10 +102,12 @@ repository = {{ name = "parcels-engine", first_commit = "{first}" }}
 baseline = "{}"
 ruleset = "{}"
 approver = "rules-signer"
+approver_fingerprint = "{}"
 register = "rules/register.toml"
 {SURFACES}"#,
             self.0.baseline,
-            sha(&self.0.read("policy/rules.toml"))
+            sha(&self.0.read("policy/rules.toml")),
+            self.fingerprint("key")
         );
         std::fs::write(self.pin_path(), pin).expect("write");
     }
@@ -199,12 +201,51 @@ register = "rules/register.toml"
         String::from_utf8_lossy(&out.stdout).trim().to_owned()
     }
 
+    /// `SHA256:...` of the throwaway key `name`.
+    fn fingerprint(&self, name: &str) -> String {
+        let out = Command::new(KEYGEN)
+            .arg("-lf")
+            .arg(self.0.path(&format!("keys/{name}.pub")))
+            .output()
+            .expect("ssh-keygen runs");
+        assert!(out.status.success(), "{out:?}");
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        text.split(' ').nth(1).expect("a fingerprint").to_owned()
+    }
+
+    /// Edit the pin; `from` must be in it.
+    fn edit_pin(&self, from: &str, to: &str) {
+        let pin = std::fs::read_to_string(self.pin_path()).expect("pin");
+        assert!(pin.contains(from), "{from}");
+        std::fs::write(self.pin_path(), pin.replace(from, to)).expect("write");
+    }
+
+    /// Commit `files`, then pin that commit with a ruleset of `examples`, as a
+    /// person does after a promotion. The pin names no previous version.
+    fn promote(&mut self, files: &[(&str, &str)], examples: &[(i64, i64)]) -> String {
+        self.0.baseline = self.commit(files);
+        self.sign_and_pin_rules(&self.rules(examples, None));
+        self.0.baseline.clone()
+    }
+
+    /// Name the one previous version in the pin.
+    fn name_previous(&self, commit: &str, ruleset: &str) {
+        let digest = sha(ruleset);
+        let entry = format!("previous = {{ commit = \"{commit}\", ruleset = \"{digest}\" }}\n");
+        self.edit_pin("register = ", &format!("{entry}register = "));
+    }
+
     /// Give `name` a new key with its own line in the signer list.
     fn list_key(&self, name: &str) {
-        self.0.make_key(name);
+        self.list_key_as(name, name);
+    }
+
+    /// Make the key `key` and list it under `name`.
+    fn list_key_as(&self, key: &str, name: &str) {
+        self.0.make_key(key);
         let list = self.pin_path().with_file_name("allowed_signers");
         let mut lines = std::fs::read_to_string(&list).expect("list");
-        let public = self.0.read(&format!("keys/{name}.pub"));
+        let public = self.0.read(&format!("keys/{key}.pub"));
         lines.push_str(&format!("{name} namespaces=\"trusty-rules\" {public}"));
         std::fs::write(list, lines).expect("write");
     }
@@ -372,12 +413,20 @@ fn the_exact_approved_change_passes() {
     let record = fx.0.passes(&candidate, &[]);
     assert_eq!(record["format"], "trusty-rules-record/2");
     assert_eq!(record["approval"]["sha256"], sha(&text));
+    assert_eq!(
+        record["approval"]["signer_fingerprint"],
+        fx.fingerprint("key")
+    );
     assert_eq!(record["approval"]["changes"][1]["rule"], "R-1");
     let out = fx.0.tm(&candidate, &[]);
     let line = String::from_utf8_lossy(&out.stdout).into_owned();
     assert_eq!(record["mode"], "exact");
     assert!(
-        line.ends_with(&format!(" mode=exact approval={}\n", sha(&text))),
+        line.ends_with(&format!(
+            " mode=exact approval={} approval_signer={}\n",
+            sha(&text),
+            fx.fingerprint("key")
+        )),
         "{line}"
     );
 
@@ -403,7 +452,10 @@ fn a_change_outside_the_rules_passes_without_an_approval() {
     fx.0.passes(&notes, &[]);
     let out = fx.0.tm(&notes, &[]);
     let line = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert!(line.ends_with(" mode=exact approval=none\n"), "{line}");
+    assert!(
+        line.ends_with(" mode=exact approval=none approval_signer=none\n"),
+        "{line}"
+    );
 }
 
 /// The printed text is complete, and printing changes nothing.
@@ -893,4 +945,434 @@ fn a_stop_during_the_approval_text_is_an_error() {
     let mut printed = Vec::new();
     reader.read_to_end(&mut printed).expect("read");
     running.is_stopped_after(&changes, &fx.0, libc::SIGTERM);
+}
+
+/// Two keys under one name: the name says nothing about who signed.
+#[test]
+fn another_key_under_the_approvers_name_is_refused() {
+    let fx = Exact::new();
+    let candidate = fx.commit_untested();
+    let text = fx.approve(&candidate);
+    fx.list_key_as("twin", "rules-signer");
+    fx.0.passes(&candidate, &[]);
+    let (key, twin) = (fx.fingerprint("key"), fx.fingerprint("twin"));
+
+    fx.sign_approval(&text, "twin");
+    fx.0.fails(
+        &candidate,
+        1,
+        &format!("REFUSE check 8: key {twin} signed the approval, but the pin names key {key}"),
+    );
+    fx.approve(&candidate);
+    fx.0.sign_as("twin", NAMESPACE);
+    let refused = |by: &str, pinned: &str| {
+        fx.0.fails(
+            &candidate,
+            1,
+            &format!("REFUSE check 1: key {by} signed the ruleset, but the pin names key {pinned}"),
+        );
+    };
+    refused(&twin, &key);
+    fx.0.sign_as("key", NAMESPACE);
+    fx.0.passes(&candidate, &[]);
+    fx.edit_pin(&key, &twin);
+    refused(&key, &twin);
+}
+
+#[test]
+fn a_pin_without_a_valid_fingerprint_is_an_error() {
+    let fx = Exact::new();
+    let entry = format!("approver_fingerprint = \"{}\"\n", fx.fingerprint("key"));
+    fx.edit_pin(&entry, "");
+    fx.0.fails_naming(
+        &fx.0.baseline,
+        2,
+        &["ERROR: pin ", "missing field `approver_fingerprint`"],
+    );
+    fx.write_pin(&fx.first_commit());
+    fx.edit_pin("\"SHA256:", "\"MD5:");
+    fx.0.fails_naming(
+        &fx.0.baseline,
+        2,
+        &["ERROR: pin ", "approver_fingerprint is not SHA256:"],
+    );
+}
+
+const V3: &[(i64, i64)] = &[(8, 0), (9, 0), (10, 700)];
+
+/// Three promoted versions of R-1 and S-1; the pin is at the newest one and
+/// names the one before it.
+struct Versions {
+    fx: Exact,
+    /// The commit the pin names as the previous version.
+    previous: String,
+    /// The ruleset that was pinned with it.
+    rules: String,
+    /// The approval that brought the newest version.
+    approval: String,
+}
+
+/// Every protected file of version 1, 2 or 3.
+fn version(number: usize) -> [(&'static str, String); 3] {
+    let limit = [5, 7, 9][number - 1];
+    let zones = ["a\n", "b\n", "c\n"][number - 1];
+    [
+        (
+            "src/surcharge.sh",
+            RULE.replace("-gt 5", &format!("-gt {limit}")),
+        ),
+        (
+            "rules/register.toml",
+            REGISTER.replace("version = 1", &format!("version = {number}")),
+        ),
+        ("tables/zones.txt", zones.to_owned()),
+    ]
+}
+
+fn borrowed<'a>(files: &'a [(&'a str, String)]) -> Vec<(&'a str, &'a str)> {
+    files.iter().map(|(p, t)| (*p, t.as_str())).collect()
+}
+
+impl Versions {
+    fn new() -> Self {
+        let mut fx = Exact::new();
+        let previous = fx.promote(&borrowed(&version(2)), V2);
+        let rules = fx.0.read("policy/rules.toml");
+        let newest = fx.commit(&borrowed(&version(3)));
+        let approval = fx.printed(&newest);
+        fx.0.baseline = newest;
+        fx.sign_and_pin_rules(&fx.rules(V3, None));
+        fx.name_previous(&previous, &rules);
+        Self {
+            fx,
+            previous,
+            rules,
+            approval,
+        }
+    }
+
+    /// Commit the protected files of version 2 on top of the newest version.
+    fn roll_back(&self) -> String {
+        self.fx.commit(&borrowed(&version(2)))
+    }
+
+    /// The line of every candidate that is not the previous version.
+    fn not_exact(&self, what: &str) -> String {
+        format!(
+            "not an exact rollback to the previous version {}: {what}; \
+             any other change needs the present ruleset and an approval",
+            self.previous
+        )
+    }
+}
+
+#[test]
+fn an_exact_rollback_passes_and_says_so() {
+    let v = Versions::new();
+    v.fx.0.passes(&v.fx.0.baseline, &[]);
+    v.fx.0.write("repo/notes/readme.txt", "why we went back\n");
+    let candidate = v.roll_back();
+    v.fx.0.sign_rules(&v.rules);
+    let record = v.fx.0.passes(&candidate, &[]);
+    assert_eq!(record["format"], "trusty-rules-record/2");
+    assert_eq!(record["mode"], "rollback");
+    assert_eq!(record["baseline"], v.fx.0.baseline.as_str());
+    assert_eq!(record["ruleset_sha256"], sha(&v.rules));
+    assert_eq!(
+        record["changed_exempt"],
+        serde_json::json!(["notes/readme.txt"])
+    );
+    assert_eq!(record["rollback"]["previous"], v.previous.as_str());
+    assert_eq!(record["rollback"]["tell_approver"], "rules-signer");
+    let undone = &record["rollback"]["changes"][1];
+    assert_eq!(undone["rule"], "R-1");
+    assert_eq!(undone["old"]["version"], 3);
+    assert_eq!(undone["new"]["version"], 2);
+    assert_eq!(record.get("approval"), None);
+
+    let out = v.fx.0.tm(&candidate, &[]);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!(
+            "PASS signer={} candidate={candidate} artifact=none mode=rollback previous={}\n",
+            v.fx.fingerprint("key"),
+            v.previous
+        )
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        format!(
+            "NOTE: rollback to {} without a new approval. Tell the approver rules-signer: \
+             this command tells nobody.\n",
+            v.previous
+        )
+    );
+}
+
+/// The policy folder of the newest version, or no entry in the pin.
+#[test]
+fn a_rollback_needs_the_previous_ruleset_and_the_entry_in_the_pin() {
+    let v = Versions::new();
+    let candidate = v.roll_back();
+    let needs = format!(
+        "REFUSE check 7: this is an exact rollback to the previous version {}: \
+         check it with the rules.toml of that version (sha256 {})",
+        v.previous,
+        sha(&v.rules)
+    );
+    v.fx.0.fails_naming(
+        &candidate,
+        1,
+        &["REFUSE check 7: rule R-1: the version goes back", &needs],
+    );
+    let newest = v.fx.0.read("policy/rules.toml");
+    v.fx.0.sign_rules(&v.rules);
+    v.fx.edit_pin("previous = {", "# previous = {");
+    v.fx.0.fails(
+        &candidate,
+        1,
+        &format!(
+            "REFUSE check 1: the ruleset has baseline {}, but the pin is {}\n\
+             REFUSE check 1: rules.toml has sha256 {}, but the pin names {}",
+            v.previous,
+            v.fx.0.baseline,
+            sha(&v.rules),
+            sha(&newest)
+        ),
+    );
+}
+
+#[test]
+fn anything_but_the_exact_previous_version_is_refused() {
+    let v = Versions::new();
+    v.fx.0.sign_rules(&v.rules);
+    let refused = |candidate: &str, what: &str| {
+        let line = format!("REFUSE check 8: {}", v.not_exact(what));
+        v.fx.0.fails(candidate, 1, &line);
+        v.fx.reset();
+    };
+    let edited = |path: &str, text: &str| {
+        v.roll_back();
+        v.fx.commit(&[(path, text)])
+    };
+    // Nothing went back.
+    refused(
+        &v.fx.0.baseline,
+        "protected path rules/register.toml has other content, and 2 more",
+    );
+    // Partial: one file and its register entry stay at the newest version.
+    let [(rule, text), (register, _), _] = version(2);
+    let half = REGISTER.replacen("version = 1", "version = 2", 1).replacen(
+        "version = 1",
+        "version = 3",
+        1,
+    );
+    refused(
+        &v.fx.commit(&[(rule, &text), (register, &half)]),
+        "protected path rules/register.toml has other content, and 1 more",
+    );
+    // One byte.
+    refused(
+        &edited(rule, &format!("{text}\n")),
+        "protected path src/surcharge.sh has other content",
+    );
+    // A second change on top of the rollback.
+    refused(
+        &edited("tables/zones.txt", "d\n"),
+        "protected path tables/zones.txt has other content",
+    );
+    refused(
+        &edited("src/extra.sh", "x=1\n"),
+        "protected path src/extra.sh is not in it",
+    );
+    v.roll_back();
+    std::fs::remove_file(v.fx.0.path("repo/tables/zones.txt")).expect("remove");
+    refused(
+        &v.fx.commit(&[]),
+        "protected path tables/zones.txt is missing",
+    );
+    v.roll_back();
+    v.fx.0
+        .git(&["update-index", "--chmod=+x", "src/surcharge.sh"]);
+    v.fx.0.git(&["commit", "-q", "-m", "mode"]);
+    refused(
+        &v.fx.0.git(&["rev-parse", "HEAD"]),
+        "protected path src/surcharge.sh has mode 100755, not 100644",
+    );
+    // The version before the previous one.
+    refused(
+        &v.fx.commit(&borrowed(&version(1))),
+        "protected path rules/register.toml has other content, and 2 more",
+    );
+}
+
+/// Under the newest ruleset today's rule holds, and one line says why.
+#[test]
+fn a_partial_rollback_needs_an_approval() {
+    let v = Versions::new();
+    let [(rule, text), (register, _), _] = version(2);
+    let up = REGISTER.replacen("version = 1", "version = 4", 1).replacen(
+        "version = 1",
+        "version = 3",
+        1,
+    );
+    let candidate = v.fx.commit(&[(rule, &text), (register, &up)]);
+    let line = v.not_exact("protected path rules/register.toml has other content, and 1 more");
+    v.fx.0.fails_naming(
+        &candidate,
+        1,
+        &[
+            "REFUSE check 8: no approval for rule R-1 path src/surcharge.sh",
+            &format!("REFUSE check 8: {line}"),
+        ],
+    );
+    let examples: &[(i64, i64)] = &[(8, 700)];
+    v.fx.sign_and_pin_rules(&v.fx.rules(examples, Some(&candidate)));
+    v.fx.name_previous(&v.previous, &v.rules);
+    v.fx.approve(&candidate);
+    assert_eq!(v.fx.0.passes(&candidate, &[])["mode"], "exact");
+}
+
+/// The previous version's examples are run, not skipped.
+#[test]
+fn a_rollback_must_fit_the_examples_of_its_ruleset() {
+    let v = Versions::new();
+    let candidate = v.roll_back();
+    // As it was pinned for the change to the newest version: baseline is the
+    // previous version, but the examples are already the new ones.
+    let newest = v.fx.0.read("policy/rules.toml");
+    let changing = newest.replace(&v.fx.0.baseline, &v.previous);
+    v.fx.edit_pin(&sha(&v.rules), &sha(&changing));
+    v.fx.0.sign_rules(&changing);
+    let line = |weight: i64| {
+        format!(
+            "REFUSE check 5: rule R-1 input {{kind:\"standard\",weight_kg:{weight}}} \
+             expected 0 got 700"
+        )
+    };
+    v.fx.0
+        .fails(&candidate, 1, &format!("{}\n{}", line(8), line(9)));
+}
+
+#[test]
+fn a_previous_version_outside_the_baseline_history_is_an_error() {
+    let v = Versions::new();
+    let candidate = v.roll_back();
+    v.fx.0.sign_rules(&v.rules);
+    // The same files, but on a side branch.
+    let tree = format!("{}^{{tree}}", v.previous);
+    let first = v.fx.first_commit();
+    let aside =
+        v.fx.0
+            .git(&["commit-tree", "-p", &first, "-m", "aside", &tree]);
+    let mut named = v.previous.clone();
+    for other in [aside, candidate.clone()] {
+        v.fx.edit_pin(&named, &other);
+        let error = format!(
+            "ERROR: the pin names the previous version {other}, which is not an ancestor of \
+             the baseline {}",
+            v.fx.0.baseline
+        );
+        let rules = v.rules.replace(&v.previous, &other);
+        v.fx.0.sign_rules(&rules);
+        let pin = std::fs::read_to_string(v.fx.pin_path()).expect("pin");
+        let old = pin.split("ruleset = \"").nth(2).expect("two rulesets");
+        v.fx.edit_pin(&old[..64], &sha(&rules));
+        v.fx.0.fails(&candidate, 2, &error);
+        named = other;
+    }
+    let unknown = "b".repeat(40);
+    v.fx.edit_pin(&named, &unknown);
+    let rules = v.rules.replace(&v.previous, &unknown);
+    v.fx.0.sign_rules(&rules);
+    let last = sha(&v.rules.replace(&v.previous, &named));
+    v.fx.edit_pin(&last, &sha(&rules));
+    v.fx.0
+        .fails_naming(&candidate, 2, &["ERROR: commit ", &unknown, "not found"]);
+}
+
+/// The present pin has no surface for a path the previous version had.
+#[test]
+fn a_previous_version_with_an_unnamed_path_is_refused() {
+    let mut fx = Exact::new();
+    let previous = fx.promote(&[("lib/old.sh", "x=1\n")], V1);
+    let rules = fx.0.read("policy/rules.toml");
+    std::fs::remove_file(fx.0.path("repo/lib/old.sh")).expect("remove");
+    fx.promote(&[], V1);
+    fx.name_previous(&previous, &rules);
+    fx.0.sign_rules(&rules);
+    fx.0.fails(
+        &fx.commit(&[("notes/readme.txt", "other\n")]),
+        1,
+        "REFUSE check 3: previous version: path lib/old.sh is in no surface",
+    );
+}
+
+#[test]
+fn an_approval_beside_a_rollback_is_not_ignored() {
+    let v = Versions::new();
+    let candidate = v.roll_back();
+    v.fx.0.sign_rules(&v.rules);
+    v.fx.sign_approval(&v.approval, "key");
+    v.fx.0.fails(
+        &candidate,
+        1,
+        "REFUSE check 8: approval.toml is present, but a rollback takes no approval: remove it",
+    );
+    let file = v.fx.0.path("policy/approval.toml");
+    std::fs::remove_file(&file).expect("remove");
+    std::os::unix::fs::symlink("nowhere", &file).expect("link");
+    v.fx.0
+        .fails_naming(&candidate, 2, &["ERROR: cannot read ", "approval.toml"]);
+    std::fs::remove_file(&file).expect("remove");
+    v.fx.0.passes(&candidate, &[]);
+}
+
+/// The approval that brought the newest version does not bring it again.
+#[test]
+fn a_used_approval_stays_refused_after_a_rollback() {
+    let mut v = Versions::new();
+    let newest = v.fx.0.baseline.clone();
+    let back = v.fx.promote(&borrowed(&version(2)), V2);
+    let again = v.fx.commit(&borrowed(&version(3)));
+    v.fx.sign_approval(&v.approval, "key");
+    for candidate in [&back, &again] {
+        v.fx.0.fails_naming(
+            candidate,
+            1,
+            &[&format!(
+                "REFUSE check 8: the approval has baseline {}, not {back}",
+                v.previous
+            )],
+        );
+    }
+    v.fx.0.fails(
+        &newest,
+        1,
+        "REFUSE check 3: the candidate does not descend from the baseline",
+    );
+}
+
+/// A rollback that hangs: nothing it started or wrote stays.
+#[cfg(unix)]
+#[test]
+fn a_stopped_rollback_leaves_nothing_behind() {
+    let mut fx = Exact::new();
+    let hanging = hanging_rule(&fx.0);
+    let old = [
+        ("src/surcharge.sh", hanging.as_str()),
+        ("rules/register.toml", REGISTER),
+    ];
+    let previous = fx.promote(&old, V1);
+    let rules = fx.0.read("policy/rules.toml");
+    fx.promote(
+        &[
+            ("src/surcharge.sh", RULE),
+            ("rules/register.toml", &r1_version_2()),
+        ],
+        V1,
+    );
+    fx.name_previous(&previous, &rules);
+    fx.0.sign_rules(&rules);
+    stops_a_hanging_rule(&fx.0, &fx.commit(&old));
 }

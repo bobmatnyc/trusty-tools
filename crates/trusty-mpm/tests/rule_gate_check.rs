@@ -17,7 +17,7 @@ use trusty_mpm::core::rule_gate::{self, CheckRequest, GateError, RECORD_FILE};
 
 use crate::common;
 
-const KEYGEN: &str = "/usr/bin/ssh-keygen";
+pub(crate) const KEYGEN: &str = "/usr/bin/ssh-keygen";
 
 /// The toy rule: a heavy standard parcel costs 700.
 pub(crate) const RULE: &str = r#"surcharge() {
