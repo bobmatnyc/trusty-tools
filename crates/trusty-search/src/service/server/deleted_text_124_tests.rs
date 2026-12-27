@@ -320,7 +320,8 @@ impl Fx {
         }
         settle(&self.handle).await;
         // Text that is still a row here was never removed: another fault.
-        let stored = stored_text(&self.corpus().await, TARGET);
+        let corpus = self.corpus().await;
+        let stored = stored_text(&corpus, TARGET);
         assert_eq!(stored, "", "other: rows stayed before the stop");
     }
 
