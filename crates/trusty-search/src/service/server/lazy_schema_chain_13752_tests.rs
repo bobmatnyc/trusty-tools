@@ -14,7 +14,8 @@
 //! `a_cancelled_chain_registers_nothing_and_the_next_load_finishes_it`,
 //! `a_failed_chain_reports_migration_error_and_the_next_load_finishes_it`,
 //! `an_index_deleted_while_its_lazy_chain_runs_stays_deleted`,
-//! `a_chain_reached_after_a_delete_writes_no_file_back`.
+//! `a_chain_reached_after_a_delete_writes_no_file_back`,
+//! `a_load_whose_cold_entry_a_delete_removed_registers_nothing`.
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -29,7 +30,9 @@ use crate::core::chunker::{ChunkType, RawChunk};
 use crate::core::migration::CURRENT_SCHEMA_VERSION;
 use crate::core::registry::{IndexHandle, IndexId, IndexRegistry};
 use crate::core::Embedder;
-use crate::service::lazy_loader::cold_park_index;
+use crate::service::lazy_loader::{
+    cold_park_index, get_or_load_index, LazyLoadError, LazyRestoreOutcome,
+};
 use crate::service::persistence::PersistedIndex;
 use crate::service::persistence_loader::build_indexer_from_entry;
 
@@ -457,6 +460,58 @@ async fn a_chain_reached_after_a_delete_writes_no_file_back() {
         !storage.exists(),
         "#13752: the chain wrote the deleted index's files back"
     );
+}
+
+/// A load that waited while its index was deleted restores nothing.
+///
+/// Why (#13752): a caller copies the cold entry and then waits for the loading
+/// gate. A delete that finished in that wait had removed the entry and the
+/// cancel flag, so the restore saw no delete and registered the index again.
+/// What: loads a cold index through the real loader, which hands the restore
+/// its copy of the entry; deletes the index to the end before the restore
+/// starts; asserts that no store holds the id, that the caller is told the
+/// index is unknown, and that the kept corpus file is unchanged.
+/// Test: this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn a_load_whose_cold_entry_a_delete_removed_registers_nothing() {
+    let state = mock_state().await;
+    let (_dir, root) = super::test_support::allowlisted_index_root("ts-13752-stale-");
+    let name = "lazy-chain-13752-stale";
+    let id = IndexId::new(name.to_string());
+    let entry = seeded_entry(name, root);
+    let redb =
+        crate::service::persistence::corpus_redb_path_for_entry(&entry).expect("corpus path");
+    park_at_schema_5(&state, &entry).await;
+    let embedder = state.current_embedder().await.expect("mock embedder");
+
+    let mut kept = Vec::new();
+    let answer = get_or_load_index(
+        &id,
+        &state.registry,
+        &state.cold_store,
+        BOUND,
+        |copied| async {
+            delete(&state, name, false).await;
+            kept = std::fs::read(&redb).expect("setup: the delete kept the corpus");
+            crate::service::lazy_restore::restore_index_on_demand(&state, &embedder, copied).await;
+            LazyRestoreOutcome::Finished
+        },
+    )
+    .await;
+
+    assert!(
+        state.registry.get(&id).is_none(),
+        "#13752: a restore from a stale copy registered the deleted index again"
+    );
+    assert!(!state.cold_store.contains(&id), "nor is it parked cold");
+    assert!(
+        matches!(answer, Err(LazyLoadError::NotFound)),
+        "a deleted index is unknown, not loading: {:?}",
+        answer.err()
+    );
+    let after = std::fs::read(&redb).expect("read the corpus");
+    assert!(after == kept, "the restore wrote to the deleted index");
 }
 
 /// Write [`SEEDED_FILE`] so that row 1..=5 is current and 1..=10 is stale, and
