@@ -151,7 +151,12 @@ pm-guard rule stay off with the setting.
   - It follows scripts that run scripts, up to 4 deep, 32 per call and 256 KiB
     each. A script past a limit, missing, unreadable, or at a path computed at
     run time is only logged.
-  - A script written and run in the same call is only logged.
+  - A script written from a here-document and run in the same call is refused
+    when the call runs the file it wrote, by path or through a shell. It is
+    only logged when the call runs it under another name (`mv`), through a
+    pipe (`cat k.sh | sh`) or from another script.
+  - A typed `trap` string with a signal kill (`pkill`, `killall`, `kill`) is
+    not judged.
   - A script that names the shared socket through a command substitution
     (`-S "/tmp/tmux-$(id -u)/default"`), or a variable it does not set to a
     plain path, is only logged.

@@ -22,7 +22,10 @@
 
 use std::path::{Component, Path};
 
-use super::signal::{STOPS, collect_units, compound_segments, runs_kill, shell_words};
+use super::super::super::heredoc::{blank_spans, data_bodies};
+use super::signal::{
+    STOPS, collect_units, compound_segments, runs_kill, shell_words, substitutions,
+};
 
 /// The rule name recorded with a by-name kill deny (#12199).
 pub(crate) const PROCESS_NAME_KILL_RULE: &str = "process-name-kill";
@@ -52,8 +55,16 @@ const VALUE_LONG: &[&str] = &["signal", "euid", "uid", "group", "terminal", "ns"
 /// `bare_name_kills_are_refused`, `own_pid_group_and_temp_path_kills_are_allowed`,
 /// `a_kill_quoted_in_a_heredoc_body_is_data_12199`.
 pub(crate) fn evaluate_name_kill(command: &str, session_id: Option<&str>) -> Option<String> {
+    let bodies = data_bodies(command);
+    let spans: Vec<(usize, usize)> = bodies.iter().map(|b| b.span).collect();
     let mut units = Vec::new();
-    collect_units(command, &mut units);
+    collect_units(&blank_spans(command, &spans), 0, &mut units);
+    // #12199: an unquoted delimiter still runs the body's substitutions.
+    for body in bodies.iter().filter(|b| b.expands) {
+        for inner in substitutions(&command[body.span.0..body.span.1]) {
+            collect_units(&inner, 1, &mut units);
+        }
+    }
     units.iter().find_map(|unit| {
         compound_segments(unit).iter().find_map(|segment| {
             let words = shell_words(segment);

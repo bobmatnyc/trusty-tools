@@ -21,7 +21,8 @@
 use super::super::super::floor_d4::{grammar_prefix, program_positions};
 use super::super::super::heredoc::{HeredocBodies, blank_spans};
 use super::signal::{
-    compound_segments, operand_groups, refusal, runs_kill, server_words, shell_words, substitutions,
+    compound_segments, operand_groups, plain_assignment, refusal, runs_kill, server_words,
+    shell_words, substitutions,
 };
 use super::walk::Walk;
 use super::{Kills, ServerEnv, names_whole_server_kill, scratch_server};
@@ -262,7 +263,7 @@ fn signal_kill(text: &str, script: &str, shell: TmuxEnv, env: &ServerEnv) -> Opt
     }
     let words = shell_words(text);
     (0..words.len()).find_map(|i| {
-        let program = runs_kill(&words, i)?;
+        let program = runs_kill(&words, i).filter(|_| !plain_assignment(&words[i]))?;
         let rest = &words[i + 1..];
         // `kill -0` asks, `kill -l` lists.
         if rest.first().is_some_and(|w| w == "-0" || w == "-l") {

@@ -53,6 +53,9 @@ mod signal;
 // #14510: which commands of a script body end the shared server.
 #[path = "tmux_kill_server_script.rs"]
 pub(crate) mod script;
+// #14510: stored text is data; a script the call writes and runs is not.
+#[path = "tmux_kill_server_stored.rs"]
+mod stored;
 // #12199: a by-name `pkill`/`killall` from an agent, read with `signal`'s readers.
 #[path = "process_name_kill.rs"]
 pub(crate) mod name_kill;
@@ -199,8 +202,12 @@ pub(crate) fn evaluate_kills(command: &str, env: &ServerEnv, kills: Kills) -> Op
     // #10665 (ruling Dac): a command the guard cannot classify is log-only.
     let mut soft = (mentions_kill && unclassifiable_command(command).is_some())
         .then(|| "the guard cannot read the command".to_string());
-    // #14510: a script the call writes and may run is not on disk to be read.
-    soft = soft.or_else(|| signal::stored_signal_kill(command, env));
+    // #14510: a script the call writes and runs is not on disk to be read.
+    match stored::stored_kill(command, env) {
+        Some(miss) if miss.fleet => return Some(KillVerdict::Refuse(refusal(&miss.why))),
+        Some(miss) => soft = soft.or(Some(miss.why)),
+        None => {}
+    }
     // #10665 r3: a kill word no judged tmux command accounts for; ruling Dac
     // keeps it log-only, while a fleet kill the walk reads refuses.
     if mentions_kill {
