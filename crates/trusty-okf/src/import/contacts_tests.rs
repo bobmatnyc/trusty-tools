@@ -218,7 +218,7 @@ fn the_same_list_again_changes_nothing() {
 fn the_same_cards_from_another_mac_change_nothing() {
     let place = Place::new();
     // The two share a number, so the numbers alone cannot tell them apart.
-    let mut book = vec![
+    let mut book = [
         contact("c1", "Sample One", &["one@example.org"], &["555 0100"]),
         contact("c2", "Sample Two", &[], &["555 0100"]),
     ];
@@ -382,7 +382,7 @@ fn a_name_fills_an_unknown_one_and_replaces_no_other() {
 #[test]
 fn a_card_stands_with_its_source() {
     let place = Place::mailed(&[("Sample One", "one@example.org")]);
-    let mut book = vec![
+    let mut book = [
         contact("c1", "Card One", &["one@example.org"], &["555 0100", "odd"]),
         contact("c2", "Sample Two", &["two@example.org", "odd"], &[]),
     ];
