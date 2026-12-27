@@ -59,6 +59,10 @@
 #     backport-tagged-fails      crate-a-v0.1.2 already exists.
 #     backport-shallow-refused   a shallow repository: history unreadable.
 #
+#   #14531: a large diff must yield the same verdict 50 times. A fresh cut
+#   can include main's pending notes alongside a recorded branch fix. Main's
+#   notes alone cannot cover a source edit, and every line still needs proof.
+#
 # Test: this IS the test. Run directly:
 #   bash scripts/check_changelog_release_window_selftest.sh
 #
@@ -403,6 +407,69 @@ replace_in "$CRATE/CHANGELOG.md" "## [0.1.0]" "## [0.1.2] — 2026-12-16
 g add -A
 g commit -qm "BP: src fix + hand-written new section, no fragment"
 assert_gate backport-no-fragment-fails 1 'no crates/crate-a/changelog.d/\*\.md fragment was committed'
+
+# #14531: put the match early, with more than a pipe buffer left for git
+# diff to write. A grep that exits on the match can make git die of SIGPIPE.
+reset_branch
+printf 'pub fn v() -> u32 { 14 }\n' >"$CRATE/src/lib.rs"
+{
+  printf 'Fixed\n\n- a fix with a long explanation\n'
+  awk 'BEGIN { for (i = 1; i <= 10000; i++) print "  More detail about the release window fix", i }'
+} >"$CRATE/changelog.d/14531-large.md"
+(cd "$REPO" && bash scripts/assemble-changelog.sh crate-a 0.1.1 --merge >/dev/null)
+g add -A
+g commit -qm "PR: fold a long entry into the open release"
+hits=0
+for ((i = 0; i < 50; i++)); do
+  if out="$(cd "$REPO" && CHANGELOG_GATE_BASE=main bash "$GATE" 2>&1)" &&
+    [[ "$out" == *"OK   crate-a: bullet folded into the cut"* ]]; then
+    hits=$((hits + 1))
+  fi
+done
+if [[ "$hits" -eq 50 ]]; then
+  echo "PASS: large-diff-entry -> $hits/50"
+else
+  echo "FAIL: large-diff-entry -> $hits/50 (expected 50/50)" >&2
+  fail=1
+fi
+
+# #14531: the release branch consumes both main's pending notes and its own.
+g checkout -q main
+printf 'Added\n\n- a feature from main\n  with a continuation\n' >"$CRATE/changelog.d/100-feature.md"
+printf 'Fixed\n\n- a fix from main\n' >"$CRATE/changelog.d/101-fix.md"
+g add -A
+g commit -qm "main: two pending notes"
+
+cut_release() {
+  replace_in "$CRATE/Cargo.toml" '0.1.1' '0.1.2'
+  (cd "$REPO" && bash scripts/assemble-changelog.sh crate-a 0.1.2 >/dev/null)
+  g add -A
+  g commit -qm "Release 0.1.2"
+}
+
+reset_branch
+printf 'pub fn v() -> u32 { 15 }\n' >"$CRATE/src/lib.rs"
+printf 'Fixed\n\n- a fix on the release branch\n' >"$CRATE/changelog.d/14531-fix.md"
+g add -A
+g commit -qm "PR: source fix with its own note"
+cut_release
+assert_gate release-main-and-branch-notes-pass 0 "bullet folded into the cut '## \[0\.1\.2\]' section"
+
+replace_in "$CRATE/CHANGELOG.md" "- a feature from main" "- an invented entry
+- a feature from main"
+g commit -qam "PR: insert a line no note held"
+assert_gate release-unproven-line-fails 1 'held: - an invented entry'
+
+# Deleting a branch note is insufficient if its bullet never reaches the cut.
+g checkout -q HEAD^ -- crates/crate-a/CHANGELOG.md
+replace_in "$CRATE/CHANGELOG.md" "- a fix on the release branch" ""
+g commit -qam "PR: leave only main's bullets in the release"
+assert_gate release-branch-bullet-missing-fails 1 'FAIL crate-a: .* changed with no changelog record'
+
+reset_branch
+printf 'pub fn v() -> u32 { 16 }\n' >"$CRATE/src/lib.rs"
+cut_release
+assert_gate release-main-notes-only-fails 1 'FAIL crate-a: .* changed with no changelog record'
 
 echo
 if [ "$fail" -ne 0 ]; then
