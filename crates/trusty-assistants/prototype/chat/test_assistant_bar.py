@@ -538,7 +538,8 @@ class BarBrowserTests(MockCase):
             probe.write_text(f"<!doctype html><html><body>{frames}<pre id=out></pre><script>const WIDTH_IDS = {json.dumps(list(WIDTHS))};{PROBE}</script></body></html>")
             run = subprocess.run(
                 [chrome(), "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--hide-scrollbars",
-                 "--use-mock-keychain", "--force-prefers-reduced-motion", "--password-store=basic", "--disable-extensions",
+                 "--use-mock-keychain", "--force-prefers-reduced-motion", "--blink-settings=preferredColorScheme=1",  # 1: light, whatever the Mac uses
+                 "--password-store=basic", "--disable-extensions",
                  f"--user-data-dir={d}/profile", "--window-size=2700,1000", "--virtual-time-budget=8000", "--dump-dom", probe.as_uri()],
                 capture_output=True, text=True, timeout=90, check=False)
         m = re.search(r'<pre id="out">([^<]*)</pre>', run.stdout)

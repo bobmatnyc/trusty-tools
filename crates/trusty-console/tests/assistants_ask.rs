@@ -330,6 +330,24 @@ async fn ask_forwards_kind_digest_and_refuses_any_other_kind() {
     );
 }
 
+/// #14459: the chat server's `shortcut_result` kind is forwarded as is, at
+/// protocol 2, so a daemon that does not know it refuses the ask.
+#[tokio::test]
+async fn ask_forwards_kind_shortcut_result() {
+    let fx = Fixture::new(&["izzie"]);
+    let reply = reply_line(&json!({
+        "protocol": 2, "daemon_pid": 4242, "outcome": "answer", "answer": "noted"
+    }));
+    let daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, reply);
+    let body = json!({ "question": "result", "kind": "shortcut_result" }).to_string();
+    let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(
+        daemon.await.expect("daemon task").request,
+        json!({ "protocol": 2, "question": "result", "kind": "shortcut_result", "origin": "chat" })
+    );
+}
+
 /// #12832 Dc4: a `thread_id` that is not a thread id is `400` and never dialled.
 #[tokio::test]
 async fn ask_with_a_bad_thread_id_is_400_before_the_daemon() {
@@ -556,6 +574,37 @@ async fn ask_to_a_stopped_instance_is_409_and_never_dials() {
 
     let running = fake_daemon(&fx.socket("other"), Duration::ZERO, answer("still here"));
     let (status, body) = post_ask(fx.state(), "other", &question("q"), Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["answer"], "still here");
+    running.await.expect("daemon task");
+}
+
+/// #14124: `architect` is `409` `relay_only`, refused before its socket is
+/// dialed even though a daemon serves it; another instance answers.
+#[tokio::test]
+async fn ask_to_the_relay_only_instance_is_409_and_never_dials() {
+    let fx = Fixture::new(&["architect", "izzie"]);
+    let served = fake_daemon(
+        &fx.socket("architect"),
+        Duration::ZERO,
+        answer("must not answer"),
+    );
+    for text in ["marker question", "/code marker question"] {
+        let (status, body) = post_ask(fx.state(), "architect", &question(text), Some(ORIGIN)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["kind"], "relay_only", "{body}");
+        assert_eq!(body["instance"], "architect");
+        let error = body["error"].as_str().unwrap_or("");
+        assert!(error.contains("Architect relay"), "{body}");
+        assert!(error.contains("Architect chat"), "{body}");
+        assert!(!body.to_string().contains("marker question"), "{body}");
+        assert!(!error.contains('/'), "a path leaked: {body}");
+    }
+    assert!(!served.is_finished(), "the architect socket was dialed");
+    served.abort();
+
+    let running = fake_daemon(&fx.socket("izzie"), Duration::ZERO, answer("still here"));
+    let (status, body) = post_ask(fx.state(), "izzie", &question("q"), Some(ORIGIN)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["answer"], "still here");
     running.await.expect("daemon task");

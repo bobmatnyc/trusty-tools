@@ -308,3 +308,82 @@ describe('plan actions', () => {
     expect(lines('plan-action-error')).toEqual([message]);
   });
 });
+
+// #12800: a plan with a check in the shape `ta plan list --json` prints.
+describe('routine check', () => {
+  const checkPlan = (extra = {}, state = {}) => ({
+    id: 'c1',
+    title: 'New post',
+    instruction: 'Tell me what needs me',
+    rule: { kind: 'every', secs: 900 },
+    cadence: 'every 15m',
+    tz: 'UTC',
+    state: 'active',
+    next_run_local: '2027-01-05T08:15:00+00:00',
+    check: { source: 'email', account: 'work', selection: ['INBOX'] },
+    check_state: { last_checked_at: '2027-01-05T08:00:00Z', last_result: 'nothing_new', new_items: 0, left_out: 0, last_error: null, ...state },
+    ...extra,
+  });
+  const edits = (fake) => fake.calls.filter((c) => c.route === 'plan-edit');
+
+  test('shows where it looks and how the last look ended', async () => {
+    const old = { last_error: 'no answer in 30 s' };
+    const plans = [
+      checkPlan({ id: 'c1' }, { ...old, left_out: 2 }),
+      checkPlan({ id: 'c2' }, { ...old, last_result: 'reported', new_items: 3 }),
+      checkPlan({ id: 'c3' }, { ...old, last_result: 'failed' }),
+      checkPlan({ id: 'c4' }, { last_result: 'failed', last_error: 'plan deleted or paused after its claim; not posted' }),
+      checkPlan({ id: 'c5' }, { last_checked_at: null, last_result: null }),
+    ];
+    await openPlans({ plans: () => [200, { plans }] });
+    expect(texts('plan-check')[0]).toBe('Looks for new email in account work, label INBOX');
+    expect(texts('plan-check-last')).toEqual([
+      'Last check 2027-01-05 08:00: nothing new; 2 from lists or promotions left out',
+      'Last check 2027-01-05 08:00: 3 new',
+      'Last check 2027-01-05 08:00 failed: no answer in 30 s',
+      'Last check 2027-01-05 08:00: stopped',
+      'Not checked yet',
+    ]);
+    expect(all('plan-check-last').map((el) => el.classList.contains('failed'))).toEqual([false, false, true, false, false]);
+    expect(inRow('c1', 'plan-pause')).not.toBeNull();
+    expect(inRow('c1', 'plan-delete')).not.toBeNull();
+  });
+
+  test('Edit sends only what changed, never the account, and an ordinary plan has no Edit', async () => {
+    const fake = fakeConsole();
+    fake.plans.cto.push(checkPlan());
+    app = mount(App, { target, props: { api: createApi(fake.fetchImpl) } });
+    await settle();
+    q('view-plans').click();
+    await settle();
+    expect(all('plan-edit')).toHaveLength(1);
+    inRow('c1', 'plan-edit').click();
+    flushSync();
+    expect(q('plan-edit-form').textContent).toContain('Account work. It cannot be changed');
+    expect(q('plan-edit-save').disabled).toBe(true);
+    set('plan-edit-every', 30);
+    q('plan-edit-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await settle();
+    expect(edits(fake).map((c) => [c.pid, c.body])).toEqual([['c1', { rule: { kind: 'every', secs: 1800 } }]]);
+    expect(inRow('c1', 'plan-cadence').textContent).toBe('every 30m');
+    inRow('c1', 'plan-edit').click();
+    flushSync();
+    set('plan-edit-labels', 'News, INBOX');
+    q('plan-edit-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await settle();
+    expect(edits(fake)[1].body).toEqual({ selection: ['News', 'INBOX'] });
+  });
+
+  test('a refused edit shows the reason and keeps the plan', async () => {
+    const reason = 'a check runs every 5 minutes at most; give a longer interval';
+    await openPlans({ plans: () => [200, { plans: [checkPlan()] }], 'plan-edit': () => [400, { error: reason, kind: 'refused' }] });
+    q('plan-edit').click();
+    flushSync();
+    set('plan-edit-every', 1);
+    q('plan-edit-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await settle();
+    expect(lines('plan-action-error')[0]).toContain(reason);
+    expect(inRow('c1', 'plan-cadence').textContent).toBe('every 15m');
+    expect(q('plan-edit-every').value).toBe('1');
+  });
+});

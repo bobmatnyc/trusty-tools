@@ -53,9 +53,18 @@ def _read_schedule(path):
     return out
 
 
+def _only_lock(path):
+    """True when a ledger folder holds `.lock` and nothing else: no ledger was ever written there (#14005)."""
+    try:
+        return os.listdir(path) == [".lock"]
+    except OSError:
+        return False
+
+
 def _dbatg_files(project):
     """[(session, state.json path, "dbatg")] for a project's `tm dbatg` ledgers, one per <session> directory (#14005).
-    There is no legacy single file. A directory without state.json is listed, so it reads as a missing ledger; a store root
+    There is no legacy single file. A directory without state.json is listed, so it reads as a missing ledger, unless it holds
+    only `.lock`; a store root
     that cannot be listed is one entry with no session name, so it reads as unreadable."""
     base = os.path.join(project, ".trusty-mpm", "dbatg")
     try:
@@ -65,7 +74,7 @@ def _dbatg_files(project):
     except OSError:
         return [(None, os.path.join(base, "state.json"), "dbatg")]
     return [(s, os.path.join(base, s, "state.json"), "dbatg") for s in subs
-            if SESSION_RE.match(s) and os.path.isdir(os.path.join(base, s))]
+            if SESSION_RE.match(s) and os.path.isdir(os.path.join(base, s)) and not _only_lock(os.path.join(base, s))]
 
 
 def _state_files(project, stores=("datg",)):

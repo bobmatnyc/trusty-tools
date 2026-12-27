@@ -21,7 +21,7 @@ A question in a reply shows as a form in that reply: fill it in and tap **Send a
 
 ### Voice in the chat composer
 
-Tap the message box to open a larger editor in the centre of the screen. Tap the close button or outside it to return; the text and files stay.
+Tap the message box to open an editor in the centre of the screen. It starts with three lines and grows with the text; a long text scrolls in it. Tap the close button or outside it to return; the text and files stay.
 
 Tap the microphone to dictate. While it starts you see “Starting microphone…”; speak when the microphone icon is filled and the border is green. The words appear in the message box after any typed text. You can pause as long as you like; tap the microphone again to finish. Nothing is sent until you tap Send; only the voice conversation sends by itself.
 
@@ -51,13 +51,13 @@ These paths are exact, and every other method and configuration path is refused.
 
 #### Knowledge trees
 
-A paired device can browse, search and open the entries of an assistant's knowledge tree when its switch is on. The switch is separate for each device and off at first. It is turned on at the Mac; the id comes from `mobile_gateway.py devices`:
+A paired device can browse, search and open the entries of an assistant's knowledge tree when the switch for this device and this assistant is on. Each device has one switch per assistant, and all are off at first. It is turned on at the Mac, in **Paired Devices** or with this command; the id comes from `mobile_gateway.py devices`:
 
 ```sh
-/opt/homebrew/bin/python3 NativeSession/mobile_gateway.py okg <device id> on
+/opt/homebrew/bin/python3 NativeSession/mobile_gateway.py okg <device id> <assistant> on
 ```
 
-`off` closes the trees again, also for a read that is running. A device that is approved anew starts with the switch off.
+`off` closes the tree again, also for a read that is running. A device that is approved anew starts with all switches off. The one switch for all assistants of earlier versions counts for nothing, and the first look at the switches deletes it. An older gateway neither reads nor changes the switches per assistant: after a downgrade, a change there and a second update, they are as they were before the downgrade. While the Mac app is newer than the gateway, **Paired Devices** shows no knowledge switch and says that the gateway needs an update, because the device may be able to read every assistant until then. A switch belongs to the name of an assistant: if an assistant is deleted while its switch is on, the device can read a new assistant with the same name. **Paired Devices** still shows such a name and says so; turn it off there. A request without an assistant, as an earlier Mac app sends it, changes nothing: the new Mac app's gateway answers 400, the command ends with status 2, and an earlier Mac app shows that the request failed. No read tells the app the state of a switch: it sends `show` with `{}` for each assistant, and 403 `okg_off` means off, 400 `invalid_input` means on.
 
 Each read is `POST /api/console/assistants/{id}/okg/<read>` with a JSON object of at most 8 KiB. All take `limit` (1 to 200) and `cursor`, the `next_cursor` of the answer before.
 
@@ -76,7 +76,7 @@ A refusal is `{"error", "kind"}` with fixed text:
 
 | Status | `kind` | What the app does |
 | --- | --- | --- |
-| 403 | `okg_off` | say that the switch is turned on at the Mac |
+| 403 | `okg_off` | say that the switch for this assistant is turned on at the Mac |
 | 400 | `invalid_input` | correct the request |
 | 404 | `not_found` | no such entry |
 | 409 | `ambiguous`, `changed` | send an id; start at the first page |
@@ -112,7 +112,7 @@ To regenerate the Xcode project after changing its structure, run `xcodegen gene
 
 ## How TA features appear on iPhone
 
-The gear at the upper right opens the settings over the chat, in three groups: this device, all assistants, and the assistant of the current conversation. The paired phone can read the profile and the sign-ins; other settings are changed on the Mac. The avatar beside the gear shows your initials, or the picture of a contact you choose. The app keeps only a small copy of it, on the device and not in backups; "Remove picture" and "Forget Mac" delete it. OKG Explorer browses and searches what the assistant knows, read only (#14391). The Mac allows it for each device: Paired Devices, "Read knowledge (OKG)", off at first. What it shows is only in memory and is gone at the lock. The grid menu opens the conversations, and the threads and files.
+The gear at the upper right opens the settings over the chat, in three groups: this device, all assistants, and the assistant of the current conversation. The paired phone can read the profile and the sign-ins; other settings are changed on the Mac. The avatar beside the gear shows your initials, or the picture of a contact you choose. The app keeps only a small copy of it, on the device and not in backups; "Remove picture" and "Forget Mac" delete it. OKG Explorer browses and searches what the assistant knows, read only (#14391). The Mac allows it for each device and assistant: Paired Devices, "Read knowledge (OKG)", off at first. The app offers only the allowed assistants. An entry page can show its relations as a graph (#14439): the entry in the centre, arrows for the direction, a tap to go on; it draws at most 24 and says how many it leaves to the list. What it shows is only in memory and is gone at the lock. The grid menu opens the conversations, and the threads and files.
 
 The TA API owns assistant selection defaults, thread identity and history, project assignments, branch ancestry, and turn outcomes. The iPhone owns presentation, navigation, input focus, and unsent drafts.
 

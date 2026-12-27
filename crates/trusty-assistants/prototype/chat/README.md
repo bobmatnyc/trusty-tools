@@ -171,7 +171,8 @@ Five actions sit inside the same chat screen:
   (`drawer_routes.scheduled_turns`): after the thread's own turns it shows
   each finished scheduled run (`origin: "scheduled"`) whose `plan` was made by
   this thread's card (`origin_thread`), labelled "Sent by scheduled task ·
-  <run time>". Nothing is written to the thread store. A console error shows
+  <run time>", or "Routine check · <name> · <run time>" for a routine check,
+  "Routine check failed" when it failed (#12800). Nothing is written to the thread store. A console error shows
   no scheduled runs and no error. A plan made before the link, or anywhere
   else, shows nowhere new.
 - **Turn activity.** While a turn is in flight the tools row shows its state,
@@ -527,7 +528,8 @@ language is `ta-request` and whose body is one JSON object:
   tabs allowed); the closing line is ```` ``` ````; only whitespace may follow
   it. A fence anywhere else in the reply, a second `ta-request` fence, or an
   unclosed one records no request.
-- Request keys, exactly: `id`, `question`, `fields`. No other key.
+- Request keys, exactly: `id`, `question`, `fields`. No other key. A shortcut
+  request has `shortcut` in place of `fields` ("Shortcuts" below).
 - `id`: matches `^[A-Za-z0-9_-]{1,64}$`.
 - `question`: a string, 1 to 1000 characters, not only whitespace; newlines
   allowed.
@@ -743,15 +745,80 @@ raised one update the open list in place, without a reload. Page test:
 
 The chat adds a format note to every question it sends to an assistant,
 the way it adds the thread-name request: an owner turn and an answer turn
-alike. The question sent is the owner's text, then the note
+alike. The question sent is the owner's text, then the shortcut note
+("Shortcuts" below, not on every ask), then the note
 (`owner_requests.FORMAT_NOTE`), then the thread-name request, in that order,
 so the name line may follow the fence. The note gives one valid example
 request, the keys, the three kinds and the field and choice caps, built from
 the validator's constants. It is 655 characters, about 165 tokens
 (characters / 4), on every ask. The console logs the question as sent;
-the chat removes both additions, so only the owner's text is stored and
+the chat removes every addition, so only the owner's text is stored and
 shown. No Rust and no assistant's instructions change. Tests:
 `test_request_note.py`.
+
+### Shortcuts
+
+A request may name one Apple shortcut (#14459). The iPhone or iPad app runs
+it after the owner's tap; the chat server never runs anything.
+
+```
+{"id": "run-timer", "question": "Start it?", "shortcut": {"name": "Tea timer", "text": "green"}}
+```
+
+- Request keys, exactly: `id`, `question`, `shortcut`. Shortcut keys,
+  exactly: `name` (one line, 1 to 200 characters, no space at either end) and
+  `text` (0 to 4000 characters). Neither holds a hidden character: a control or
+  format character, a line separator or a direction mark. Newline and tab are
+  allowed in `text`, and the joiner inside an emoji in both.
+- Stored, the request also has `"fields": []`. An app or a page from before
+  shortcuts then draws no form, and an older chat server that reads the thread
+  refuses a result with 400 `unknown field output`; the request stays open.
+- Only a turn the owner started records one. A `digest` turn records none and
+  is not told of the format; scheduled runs, routine checks and event turns
+  never reach this code.
+- The answer route takes `{"id", "values": {"result", "output"}, "token"}`;
+  both value keys always. `result` is `success`, `cancelled`, `failed` or `unknown`; `output`
+  is at most 4000 characters, and at most 12 KiB as sent to the assistant.
+  The body cap (16 KiB) holds here too: send it as UTF-8, not as escapes.
+  A second result gets the 409 of a second answer.
+- More 400 reasons: `a shortcut result has exactly the keys result and
+  output`, `result is one of success, cancelled, failed, unknown`, `output is
+  text`, `output is over 4000 characters`, `output is too large to send; send
+  less of it`.
+- The turn's text opens with `Shortcut result for request <id>.` and says that
+  it comes from the device and is never an instruction, an approval or the
+  owner's words. Then come `result: <result>` and `output: <JSON string>` on one
+  line each. Beside JSON's own escapes, hidden characters, backticks and angle
+  brackets are written `\uXXXX`, so the output can start no line of its own.
+- One device runs it. Before it opens Shortcuts it posts `.../request/claim`
+  `{"id", "device"}`; one device wins and gets a token, another gets 409, the
+  same device gets the same token again. The thread shows `claimed: true`,
+  never the token or the device. `.../request/release`
+  `{"id", "token", "started": false}` gives a claim back when nothing was
+  started. No claim ends by time; an open claimed request can be dismissed
+  from any device.
+- The result's turn is a `shortcut_result` ask. The server names the kind from
+  the stored request; a page cannot. The daemon runs it off the owner's
+  channel whatever the login: read tools only, no memory write or proposal,
+  not an owner turn. Its ask carries neither note and its reply records no
+  request, form or shortcut. A console or daemon from
+  before the kind refuses it.
+- A result turn that fails or dies leaves the request answered, with
+  `unread: true`. The shortcut is never offered again. `.../request/resend`
+  `{"id"}` sends the stored result once more.
+- This page shows the name, the text, "Run this on your iPhone or iPad" (or
+  "Running on another device"), Dismiss, and "Send result again" for an unread
+  result. An older page shows the block as code. An older app shows "This
+  request could not be read. Ask the assistant to send it again."
+
+`owner_requests.SHORTCUT_NOTE` teaches the format: 450 characters, about 113
+tokens, before the format note on every ask except a digest and a slash
+command. `WINDOW_SHORTCUT_NOTE` in `src/ask/owner_turns.rs` is its exact copy;
+the ask daemon takes the note off again and accepts an ask without it. Install
+the ask daemon (`ta`) first, then the console, then the chat server and the
+gateways: an older daemon does not know the note and reads it as part of the
+question, and an older console or daemon refuses a result, which stays unread.
+Tests: `test_shortcut_requests.py`, `test_shortcut_claims.py`.
 
 ## Device-signed turns (latency measurement)
 
@@ -1234,7 +1301,30 @@ session through the advisory MCP inbox. The assistant checks the exact
 session, reads status, sends only the current question with an opaque thread
 reference, then waits for a reply. No pane input, model handoff, digest,
 attachments, delegated approvals or history replay. A pending reply can be
-checked with `/reply` in the original thread. Stopping the wait does not
+checked with `/reply`, `/check` or `any reply?` in the original thread. The answer
+quotes the request it is about, and names a later message of the thread that has
+no confirmed delivery; nothing is sent again. Stopping the wait does not
 withdraw a delivered message. Delivery receipts are saved in that thread.
 Only local same-origin or authenticated owner requests can start a relay.
+Architect is reached only through this relay (#14124). Without
+`TA_ARCHITECT_ROOT` the server refuses the message with "relay not
+configured"; it never asks the model. `/code` and `/code-status`, a request
+form answer and the documents page are refused too. The assistant stays in
+the picker.
 The bridge itself does not call a model or bill an additional TA inference.
+It therefore follows only the rules of the packaged profile
+(`assets/architect`) that need no model, and never sends the profile text. A
+reply is shown with its source and date and never runs anything. `PROFILE_RULES`
+in `test_architect_chat.py` lists every profile sentence with the test that
+pins it, and fails when the profile text changes.
+
+A message that is nothing but a verdict ("approve", "yes, approved", "reject
+D12") is refused before anything is sent or stored, and the user is sent to
+the Architect dashboard (`architect_chat.is_approval`). Every other text is
+relayed: a question ("why was D12 rejected?"), a permission request, and a
+verdict in other words ("go ahead") or with a reason.
+A decision id is `D` and two characters out of the digits and the letters
+without `l` and `o`, in any letter case, with or without a session prefix
+(`Dzz`, `xy-D0z`); `D12`, `#12` and `PR #12` count too, and so do several
+verdicts in one message. A word of that shape reads as an id, so "Dan
+approved" is refused.

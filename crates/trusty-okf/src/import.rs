@@ -17,7 +17,8 @@
 //! Slice S8 of #10746. #10746 S9: [`adapter`] spawns an authenticated
 //! source's adapter process with exactly its caller's environment list and
 //! speaks the `acquire` role to it; [`record`] normalises its mail and docs
-//! items under the Appendix C IDs, provenance and body rules.
+//! items under the Appendix C IDs, provenance and body rules. #14391:
+//! [`sent_mail`] writes sent mails and the people they went to.
 //! Test: `crates/trusty-okf/tests/import_criteria.rs` (criteria 71-85, 136,
 //! 137, 144), `import_fault_tests` (crash recovery), the feed criteria
 //! 85, 129, 135 and 141 in `import_feed_criteria.rs`, and criteria 86-98
@@ -37,6 +38,9 @@ pub(crate) use plan::glob_set;
 pub mod record;
 mod report;
 mod runlog;
+// #14391: sent mails and the people they went to.
+#[cfg(unix)]
+pub mod sent_mail;
 mod source;
 mod status;
 

@@ -202,6 +202,11 @@ struct ChatAPI {
     }
     #endif
 
+    /// Only these assistants have the knowledge routes; the gateway refuses any other name (#14391).
+    static func offersOKG(_ assistant: String) -> Bool {
+        assistant != "settings" && assistant.wholeMatch(of: /[A-Za-z0-9_-]{1,64}/) != nil
+    }
+
     func agents() async throws -> Agents { try await json(["assistants"]) }
     func directory() async throws -> Directory { try await json(["threads"]) }
     func history(_ key: ThreadKey) async throws -> History {

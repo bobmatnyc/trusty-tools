@@ -66,7 +66,8 @@ pub async fn handle_tool_call(state: &AppState, name: &str, args: Value) -> Valu
             services::gmail::messages::search_gmail_messages(&state.client, args).await
         }
         "get_gmail_message_content" => {
-            services::gmail::messages::get_gmail_message_content(&state.client, args).await
+            // #14446: decoded text; the library call keeps Gmail's own JSON.
+            services::gmail::readable::read_message(&state.client, args).await
         }
         "download_gmail_attachment" => {
             services::gmail::messages::download_gmail_attachment(&state.client, args).await

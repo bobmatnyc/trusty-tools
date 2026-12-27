@@ -1,0 +1,2 @@
+Added
+- `tm pr queue-check --batch <FILE>` chooses the PRs of one merge batch: it prints the members in order and one reason per excluded PR, as text or `--json`. Every fact is bound to the scanned sha in the file. The command only reads, runs its trial merges in a scratch directory, and exits 2 with no list when the file, GitHub or git cannot be read in full ([#14240](https://github.com/bobmatnyc/trusty-tools/issues/14240))

@@ -79,6 +79,11 @@ daemon (`ta ask-daemon <instance>`), which takes about 10 s; during that start
 asks reuse the running daemon and print no progress line. The daemon exits
 when idle. Each turn is appended to `~/trusty-agents/<id>/stores/ask-turns.jsonl`.
 
+The instance `architect` is reached only through the Architect chat's relay
+(#14124). `ta ask`, `/code`, the console ask route (409 `relay_only`), MCP
+`chat` and `post_decision`, and scheduled plan posts refuse it before a daemon
+starts. `ta list` still names it.
+
 Exit codes of `ta ask-daemon <instance>` (#13116): 0 when idle, when another
 daemon already serves the instance, or when the instance has a recorded stop
 (the refusal is on stderr, nothing is bound); 1 when the stop marker is
@@ -239,6 +244,36 @@ A pending write action (`pa-` id) is declined the same way: `ta decline
 recorded in the instance's `pending_actions.jsonl`; the write never runs,
 and a later `ta approve` of the id is refused. An action that was already
 approved cannot be declined.
+
+## Import sent mail into an assistant's OKG
+
+`ta okg import-mail <instance> --account <sign-in>` reads the sent mail of one
+Google account and writes the mails, the people they went to (`To` and `Cc`)
+and the relation `sent_to` into `<home>/okg`. It needs this table in the
+assistant's own `config.toml`:
+
+```toml
+[okg.import]
+account = "work"               # the sign-in's name; must equal --account
+mailbox = "ada@example.com"    # the address that sign-in must open
+own = ["ada@example.net"]      # the owner's other addresses; optional
+months = 12                    # the window, 1 to 600; optional
+```
+
+- Every call to Google is a read. The output is counts only.
+- The command stops before the first listing when the sign-in opens another
+  mailbox, and when another assistant already has this account or mailbox.
+- A mail from an address the table does not name is left out and counted.
+- A second run reads only new mails. A wider window adds; a narrower one
+  deletes nothing. An entry changed or removed by hand is left alone.
+- Rate limits are waited out for up to ten minutes per call. After any stop,
+  the same command goes on.
+- `--dry-run` gives the same counts and writes nothing.
+- `--takeover <file>` names a list an earlier import wrote (JSON lines with
+  `assistant`, `id`, `sha256`). Give it once per list; for an entry in more
+  than one, any listed hash counts. The entries stay as they are, and a person
+  among them changes only when a new mail names them.
+- An own address also stands for its `+tag` forms.
 
 ## Read an assistant's OKG
 

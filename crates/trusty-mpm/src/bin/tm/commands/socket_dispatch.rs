@@ -85,6 +85,7 @@ pub(crate) fn ignores_url(command: &Option<Command>) -> bool {
                 | Command::Archive { .. }
                 | Command::Il { .. }
                 | Command::Paths { .. }
+                | Command::Rules { .. }
                 | Command::Worktrees(_)
                 | Command::Services { .. }
                 | Command::Auth { .. }

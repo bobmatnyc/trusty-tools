@@ -254,10 +254,16 @@ impl AskRequest {
     /// `owner_channel` is `Some(true)` and `protocol` is at least
     /// [`OWNER_PROTOCOL_VERSION`]; otherwise `origin` unchanged, so the flag
     /// on any other origin, below protocol 5, or `false` does nothing.
+    /// #14459: a [`AskKind::ShortcutResult`] ask is [`AskOrigin::Chat`] for
+    /// every origin and flag, so it reads only and is no owner turn.
     /// Test: `tests::origin_tests::chat_owner_request_at_protocol_5_is_accepted`,
     /// `tests::origin_tests::the_owner_flag_on_any_other_origin_is_ignored`,
     /// `tests::origin_tests::the_owner_flag_below_protocol_5_stays_chat_and_read_only`.
     pub fn channel_origin(&self) -> Option<AskOrigin> {
+        // #14459: the question carries a shortcut's output.
+        if self.kind == Some(AskKind::ShortcutResult) {
+            return Some(AskOrigin::Chat);
+        }
         let owner = self.owner_channel == Some(true) && self.protocol >= OWNER_PROTOCOL_VERSION;
         match self.origin {
             Some(AskOrigin::Chat) if owner => Some(AskOrigin::ChatOwner),
@@ -372,6 +378,11 @@ pub enum AskDaemonError {
     /// #12453: the instance is stopped; no daemon is started or asked.
     #[error("{0}")]
     Stopped(String),
+
+    /// #14124: the instance is reached only through the Architect relay; no
+    /// daemon is started or asked.
+    #[error("{}", crate::assistants::instance::RELAY_ONLY_REFUSAL)]
+    RelayOnly,
 
     /// The trusty-agents data directory could not be resolved.
     #[error("cannot resolve the trusty-agents data directory: {0}")]

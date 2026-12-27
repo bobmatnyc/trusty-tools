@@ -38,6 +38,9 @@ pub const FIELDS: &[&str] = &[
     "stage",
     // #12446: the click that ran, `trusted` or `script`.
     "path",
+    // #14102: the header names of a `page_headers` call, never a value. Its
+    // `origin` is the exact origin, scheme and port included, not a host.
+    "headers",
 ];
 
 /// Refusal reason codes (`docs/activation-codes.md`, "Refusal log").

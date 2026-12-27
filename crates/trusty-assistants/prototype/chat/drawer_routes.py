@@ -48,7 +48,7 @@ MAX_TITLE = 60
 MAX_REASON = 200
 PLAN_FIELDS = ("id", "title", "cadence", "tz", "state")  # #12865: next_run_local is a string or null
 MAX_PLANS = 200
-PLAN_BODY_KEYS = ("instruction", "rule", "title", "tz", "origin_thread")  # #13112: the card's create body, never `monitor`
+PLAN_BODY_KEYS = ("instruction", "rule", "title", "tz", "check", "origin_thread")  # #13112: the card's create body, never `monitor`
 ORIGIN_THREAD_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")  # #13112: as `ta plan add --origin-thread` checks it
 SCHEDULED_TURNS = 200  # #13112: the console's own cap on one turns read (`MAX_TURN_LIMIT`)
 OUTCOMES = ("pending", "dispatched", "failed", "outcome_unknown")  # the page shows any other as "status unavailable"
@@ -162,7 +162,7 @@ def plans_state(backend: Optional[ConsoleBackend], aid: str) -> dict[str, Any]:
     most ``MAX_PLANS`` plans, each with the ``PLAN_FIELDS`` strings and a string or
     null ``next_run_local``, is ``{"state": "ok", "source": "console", "plans"}``
     with those six fields and the title cut to 60, plus ``instruction``,
-    ``last_slot`` and ``origin_thread`` (strings) and ``rule`` (an object) when
+    ``last_slot`` and ``origin_thread`` (strings) and ``rule`` and a routine check's ``check`` (#12800; objects) when
     the plan has them, for the schedule card's duplicate check and the thread
     view's scheduled turns (#13112). An error status (the console's
     503 when it finds no ``ta``), a refused connection or any other shape is
@@ -188,7 +188,7 @@ def plans_state(backend: Optional[ConsoleBackend], aid: str) -> dict[str, Any]:
         row = {k: p[k][:MAX_TITLE] if k == "title" else p[k] for k in PLAN_FIELDS}
         # See #13112: the schedule card matches a plan by instruction and rule and names its last run;
         # the thread view links a plan to its thread. Uncut, when well-formed.
-        match = {k: p[k] for k, kind in (("instruction", str), ("rule", dict), ("last_slot", str), ("origin_thread", str))
+        match = {k: p[k] for k, kind in (("instruction", str), ("rule", dict), ("check", dict), ("last_slot", str), ("origin_thread", str))
                  if isinstance(p.get(k), kind)}
         out.append({**row, "next_run_local": local, **match})
     return {"state": "ok", "source": "console", "plans": out}
@@ -201,7 +201,8 @@ def plan_body(body: Any) -> dict[str, Any]:
     it shows (#14325); the proxy passes nothing else to the console.
     What: a JSON object with only ``PLAN_BODY_KEYS``: a non-blank ``instruction``,
     a ``rule`` object (the console and ``ta`` validate its fields), a non-blank
-    ``tz``, an optional string ``title`` and an optional ``origin_thread``, the
+    ``tz``, an optional string ``title``, an optional ``check`` object (#12800; the
+    console and ``ta`` validate it) and an optional ``origin_thread``, the
     card's thread id (1 to 64 of ``[A-Za-z0-9_-]``). Returns those keys, nothing added.
     Test: ``test_plan_create.PlanCreateTests``.
     """
@@ -209,7 +210,7 @@ def plan_body(body: Any) -> dict[str, Any]:
         raise ValueError("expected a JSON object")
     extra = sorted(set(body) - set(PLAN_BODY_KEYS))
     if extra:
-        raise ValueError(f"unexpected field {extra[0]!r}: expected instruction, rule, title, tz")
+        raise ValueError(f"unexpected field {extra[0]!r}: expected instruction, rule, title, tz, check")
     if not isinstance(body.get("instruction"), str) or not body["instruction"].strip():
         raise ValueError("instruction must be non-blank text")
     if not isinstance(body.get("rule"), dict):
@@ -218,6 +219,8 @@ def plan_body(body: Any) -> dict[str, Any]:
         raise ValueError("tz must name a time zone")
     if "title" in body and not isinstance(body["title"], str):
         raise ValueError("title must be text")
+    if "check" in body and not isinstance(body["check"], dict):  # #12800: null would be a plan with tools
+        raise ValueError("check must be an object")
     if "origin_thread" in body and not (isinstance(body["origin_thread"], str) and ORIGIN_THREAD_RE.match(body["origin_thread"])):
         raise ValueError("origin_thread must be a thread id: 1 to 64 of A-Z a-z 0-9 _ -")
     return {k: body[k] for k in PLAN_BODY_KEYS if k in body}
@@ -232,7 +235,7 @@ def scheduled_turns(backend: Optional[ConsoleBackend], aid: str, tid: str) -> li
     What: mock mode is empty. One plan read (``plans_state``) gives the ids of the
     plans whose ``origin_thread`` is ``tid``; with any, one console turns read keeps
     the turns with ``origin`` ``scheduled`` whose ``plan`` is one of them, as
-    ``{at, answer, plan}``. Any console failure is an empty list (fail closed, no
+    ``{at, answer, plan}``, plus ``check`` for a routine check (#12800). Any console failure is an empty list (fail closed, no
     error). Nothing is written to the thread store.
     Test: ``test_scheduled_thread.ScheduledTurnsTests``.
     """
@@ -244,7 +247,7 @@ def scheduled_turns(backend: Optional[ConsoleBackend], aid: str, tid: str) -> li
         turns = backend.turns(limit=SCHEDULED_TURNS, instance=aid) if mine else []
     except (BackendError, OSError, ValueError):
         return []
-    return [{"at": t["at"], "answer": t["answer"], "plan": t["plan"]} for t in turns
+    return [{"at": t["at"], "answer": t["answer"], "plan": t["plan"], **({"check": t["check"]} if "check" in t else {})} for t in turns
             if t.get("origin") == "scheduled" and t.get("plan") in mine]
 
 

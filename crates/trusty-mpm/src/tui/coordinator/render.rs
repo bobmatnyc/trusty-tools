@@ -72,6 +72,7 @@ pub fn render_result(result: &CommandResult) -> Vec<Line<'static>> {
             state,
             runtime,
             attach_cmd,
+            ..
         } => vec![
             heading_line(format!("spawned {name} [{state}]")),
             detail_line(format!("id {id} · runtime {runtime}")),

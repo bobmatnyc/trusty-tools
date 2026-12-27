@@ -14,8 +14,9 @@ struct PhoneDraftEditor: UIViewRepresentable {
     /// #13703: read-only while live dictation words show, so typed keys are never dropped.
     var readOnly = false
     var selection: Binding<NSRange?> = .constant(nil)
-    /// The opened editor fills the height it is given; at rest the field grows to six lines.
+    /// The opened editor fills the height it is given and asks for its text, `openLines` at least; at rest it grows to six lines.
     var fills = false
+    static let openLines: CGFloat = 3
     /// A tap in the text. Focus set by the app does not call it.
     var tapped: () -> Void = {}
     /// Escape on a hardware keyboard.
@@ -29,6 +30,32 @@ struct PhoneDraftEditor: UIViewRepresentable {
         override var keyCommands: [UIKeyCommand]? {
             guard escape != nil else { return super.keyCommands }
             return [UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escapePressed))]
+        }
+        private var shownHeight: CGFloat = 0
+        /// The opened editor changes its height while the text grows and when the keyboard comes; the caret stays in sight.
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard bounds.height != shownHeight else { return }
+            shownHeight = bounds.height
+            showCaret()
+        }
+        /// Now, and once more when the size of a long text is known.
+        func showCaret() {
+            scrollToCaret()
+            Task { [weak self] in self?.scrollToCaret() }
+        }
+        private func scrollToCaret() {
+            guard escape != nil else { return } // At rest the text view scrolls by itself, as before.
+            var top = contentOffset.y, end = contentSize.height
+            if isFirstResponder, let place = selectedTextRange?.end {
+                let caret = caretRect(for: place)
+                guard caret.maxY.isFinite else { return }
+                // The size of the text may still be the one before the last lines.
+                if caret.maxY > end + caret.height / 2 { end = caret.maxY }
+                top = max(min(top, caret.minY), caret.maxY - bounds.height)
+            }
+            top = max(0, min(top, end - bounds.height))
+            if top != contentOffset.y { setContentOffset(CGPoint(x: contentOffset.x, y: top), animated: false) }
         }
         @objc private func escapePressed() { escape?() }
         override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
@@ -53,14 +80,26 @@ struct PhoneDraftEditor: UIViewRepresentable {
         var restore: NSRange?
         init(_ owner: PhoneDraftEditor) { self.owner = owner }
         @objc func tapped(_ tap: UITapGestureRecognizer) {
-            owner.tapped()
+            // #14464: the focus first, so that the opening is not one of the updates that wait; see `leaveIfClosed`.
             if let view = tap.view as? UITextView, view.isEditable { view.becomeFirstResponder() }
+            owner.tapped()
+        }
+        /// #14464: an update that waited while the focus was taken still shows `editing` as it was before, so it decides nothing.
+        /// After the updates the binding has its present value, which is false only when the app closed the box.
+        func leaveIfClosed(_ view: UITextView) {
+            Task { [weak self, weak view] in
+                if let self, let view, !owner.editing, view.isFirstResponder { view.resignFirstResponder() }
+            }
         }
         func gestureRecognizer(_ one: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
         func textViewDidChangeSelection(_ view: UITextView) {
             if restore == nil { owner.selection.wrappedValue = view.selectedRange }
         }
-        func textViewDidChange(_ view: UITextView) { owner.text = view.text }
+        func textViewDidChange(_ view: UITextView) {
+            owner.text = view.text
+            // At its full height the editor does not change its size for a pasted text.
+            if owner.fills { (view as? Editor)?.showCaret() }
+        }
         func textViewDidBeginEditing(_ view: UITextView) { owner.editing = true }
         func textViewDidEndEditing(_ view: UITextView) { owner.editing = false }
     }
@@ -95,13 +134,16 @@ struct PhoneDraftEditor: UIViewRepresentable {
             if NSMaxRange(range) <= (text as NSString).length { view.selectedRange = range }
         }
         if view.isEditable == readOnly { view.isEditable = !readOnly }
-        if (!editing || readOnly) && view.isFirstResponder { view.resignFirstResponder() }
+        if view.isFirstResponder {
+            if readOnly { view.resignFirstResponder() } else if !editing { context.coordinator.leaveIfClosed(view) }
+        }
     }
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: Editor, context: Context) -> CGSize? {
         guard let width = proposal.width else { return nil }
-        if fills, let height = proposal.height, height.isFinite { return CGSize(width: width, height: height) }
         let line = uiView.font?.lineHeight ?? 20
+        if fills, let height = proposal.height, height.isFinite { return CGSize(width: width, height: max(ceil(line), height)) }
         let height = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        if fills { return CGSize(width: width, height: ceil(max(line * Self.openLines, height))) }
         return CGSize(width: width, height: ceil(min(line * 6, max(line, height))))
     }
 }
