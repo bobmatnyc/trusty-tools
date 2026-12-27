@@ -15,6 +15,11 @@ struct OKGEntryPage: View {
     let state: OKGEntryState
 
     var body: some View {
+        // #14439: a second view of the same relations.
+        if browser.graph { OKGGraphPage(browser: browser, state: state) } else { list }
+    }
+
+    private var list: some View {
         List {
             if let shown = state.shown {
                 Section {
@@ -22,6 +27,9 @@ struct OKGEntryPage: View {
                         Text(shown.entry.title).font(.title2.bold()).textSelection(.enabled).accessibilityAddTraits(.isHeader)
                         Text(OKGWords.type(shown.entry.type)).foregroundStyle(Foundry.secondary)
                     }.fixedSize(horizontal: false, vertical: true)
+                    if shown.links.total > 0 {
+                        Button("Show its relations as a graph", systemImage: "point.3.connected.trianglepath.dotted") { browser.graph = true }
+                    }
                 }
                 properties(shown)
                 Section("Relations") {
@@ -102,8 +110,6 @@ private struct OKGLinkRow: View {
     let browser: OKGBrowser
     let link: OKGLink
 
-    private var name: String { OKGWords.name(link.label) }
-
     var body: some View {
         if let entry = link.entry {
             Button { browser.follow(entry) } label: {
@@ -116,7 +122,7 @@ private struct OKGLinkRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 kind
                 Text(link.link)
-                Text(link.candidates_total > 0 ? "\(link.candidates_total) entries have this name:" : "There is no entry with this name.")
+                Text((link.missing ?? "") + (link.candidates_total > 0 ? ":" : ""))
                     .font(.callout).foregroundStyle(Foundry.secondary)
             }.fixedSize(horizontal: false, vertical: true).accessibilityElement(children: .combine)
             ForEach(link.candidates.indices, id: \.self) { index in
@@ -131,7 +137,7 @@ private struct OKGLinkRow: View {
     }
 
     private var kind: some View {
-        Label(link.direction == "in" ? name + ", from the other entry" : name, systemImage: link.direction == "in" ? "arrow.left" : "arrow.right")
+        Label(link.incoming ? link.name + ", from the other entry" : link.name, systemImage: link.incoming ? "arrow.left" : "arrow.right")
             .font(.callout).foregroundStyle(Foundry.secondary)
     }
 }
