@@ -12,6 +12,9 @@
 //! When text came back, [`Fx::start_again`] then runs the daemon's start check
 //! and prints `START124`, and `REINDEX124` for a normal reindex after it.
 //! Those lines never change the verdict.
+//! #14194: every scenario runs on both word engines. Each edit has a third
+//! run, where redb also refuses the first delete and a retry then takes the
+//! file. After the removal, before the stop, the live index is asked too.
 //! Test: `cargo test -p trusty-search --lib -- deleted_text_124_tests`.
 
 use std::path::{Path, PathBuf};
@@ -28,7 +31,10 @@ use super::{
 };
 use crate::core::corpus::CorpusStore;
 use crate::core::embed::MockEmbedder;
-use crate::core::indexer::{CodeIndexer, SearchQuery, SearchStage};
+use crate::core::indexer::{
+    CodeIndexer, SearchQuery, SearchStage, TEST_FAIL_CHUNK_DELETE, TEST_FAIL_SLICE_FROM,
+};
+use crate::core::lexical::{word_engine, LexicalLane, WordEngine, WordFilter, TANTIVY_IDS};
 use crate::core::registry::{IndexHandle, IndexId, StageStatus};
 use crate::core::store::{UsearchStore, VectorStore};
 use crate::service::indexed_files::IndexedFiles;
@@ -74,6 +80,76 @@ enum Edit {
     Moved,
     /// Same name and span, so the chunk id stays.
     InPlace,
+}
+
+/// What redb refuses in one scenario.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Refused {
+    Nothing,
+    /// The write of the changed file.
+    Write,
+    /// That write, and then the first delete of the file.
+    WriteAndDelete,
+}
+
+/// Uses Tantivy for one index id while it lives (#14194).
+struct OnTantivy(String);
+
+impl OnTantivy {
+    fn new(id: &str) -> Self {
+        TANTIVY_IDS.lock().expect("ids").push(id.to_string());
+        Self(id.to_string())
+    }
+}
+
+impl Drop for OnTantivy {
+    fn drop(&mut self) {
+        if let Ok(mut ids) = TANTIVY_IDS.lock() {
+            ids.retain(|id| *id != self.0);
+        }
+    }
+}
+
+/// Makes redb refuse every chunk delete of one index while it lives.
+struct DeletesRefused(String);
+
+impl DeletesRefused {
+    fn new(id: &str) -> Self {
+        let id = id.to_string();
+        TEST_FAIL_CHUNK_DELETE
+            .lock()
+            .expect("seam")
+            .push(id.clone());
+        TEST_FAIL_SLICE_FROM
+            .lock()
+            .expect("seam")
+            .push((id.clone(), 0));
+        Self(id)
+    }
+}
+
+impl Drop for DeletesRefused {
+    fn drop(&mut self) {
+        if let Ok(mut ids) = TEST_FAIL_CHUNK_DELETE.lock() {
+            ids.retain(|id| *id != self.0);
+        }
+        if let Ok(mut ids) = TEST_FAIL_SLICE_FROM.lock() {
+            ids.retain(|(id, _)| *id != self.0);
+        }
+    }
+}
+
+/// The ids the Tantivy index itself gives for `word`, and its stale mark.
+///
+/// Why: a search drops an id that has no row, so only the lane's own answer
+/// shows a word the index kept (#14194).
+async fn lane_ids(lane: &Arc<LexicalLane>, word: &str) -> (Vec<String>, bool) {
+    lane.settled().await.expect("setup: word index");
+    let wait = Duration::from_secs(5);
+    let answer = lane.search(word, WordFilter::default(), 20, wait).await;
+    let answer = answer.unwrap_or_else(|| panic!("setup: {:?}", lane.status()));
+    let ids = answer.hits.into_iter().map(|(id, _)| id).collect();
+    (ids, answer.stale)
 }
 
 fn source(name: &str, word: &str) -> String {
@@ -149,16 +225,25 @@ async fn settle(handle: &IndexHandle) {
 }
 
 async fn reindex(handle: &Arc<IndexHandle>, force: bool) {
+    try_reindex(handle, force).await.expect("setup: reindex");
+}
+
+async fn try_reindex(handle: &Arc<IndexHandle>, force: bool) -> Result<(), String> {
     let run = Arc::new(ReindexProgress::new());
     spawn_reindex_awaitable(Arc::clone(handle), Arc::clone(&run), force)
         .await
         .expect("reindex task");
-    assert_eq!(run.status.load(), ReindexStatus::Complete, "setup: reindex");
     settle(handle).await;
+    match run.status.load() {
+        ReindexStatus::Complete => Ok(()),
+        other => Err(format!("reindex ended as {other:?}")),
+    }
 }
 
 /// One live index over a small repo.
 struct Fx {
+    engine: WordEngine,
+    _tantivy: Option<OnTantivy>,
     _data: IsolatedDataDir,
     _dir: tempfile::TempDir,
     root: PathBuf,
@@ -169,8 +254,9 @@ struct Fx {
 }
 
 impl Fx {
-    async fn new(id: &str) -> Self {
+    async fn new(id: &str, engine: WordEngine) -> Self {
         let data = IsolatedDataDir::new();
+        let tantivy = (engine == WordEngine::Tantivy).then(|| OnTantivy::new(id));
         let state = mock_state().await;
         let (dir, root) = clean_repo("deleted-124-", None);
         std::fs::write(root.join(TARGET), source("target_body", OLD_WORD)).expect("target");
@@ -182,9 +268,13 @@ impl Fx {
         // The tests deliver the events; a real watcher would race them.
         state.watcher_manager.stop_all().await;
         let handle = state.registry.get(&IndexId::new(id)).expect("handle");
+        let used = handle.indexer.read().await.word_engine();
+        assert_eq!(used, engine, "setup: word engine");
         reindex(&handle, false).await;
         let watched = WatchedRoot::from_pair(&root, &root);
         Self {
+            engine,
+            _tantivy: tantivy,
             _data: data,
             _dir: dir,
             root,
@@ -261,8 +351,78 @@ impl Fx {
         assert_eq!(tracked, route == Route::LiveTracked, "setup: tracker");
     }
 
-    /// Remove [`TARGET`] by `route`; every route must report success.
+    /// Remove [`TARGET`] by `route`, which must report success, and require
+    /// that the live index holds nothing of it.
     async fn remove(&self, route: Route) {
+        self.run_route(route).await.expect("setup: removal");
+        let path = self.root.join(TARGET);
+        if path.exists() {
+            std::fs::remove_file(&path).expect("delete target");
+        }
+        settle(&self.handle).await;
+        // Text that is still a row here was never removed: another fault.
+        let corpus = self.corpus().await;
+        let stored = stored_text(&corpus, TARGET);
+        assert_eq!(stored, "", "other: rows stayed before the stop");
+        self.assert_live_is_clean(route).await;
+    }
+
+    /// Run `route` while redb refuses every chunk delete, and require that the
+    /// Tantivy index still agrees with the rows redb kept.
+    async fn remove_refused(&self, route: Route) {
+        let done = {
+            let _seam = DeletesRefused::new(&self.handle.id.0);
+            self.run_route(route).await
+        };
+        settle(&self.handle).await;
+        println!("REFUSED124 {:?} {route:?}: {done:?}", self.engine);
+        // A forced reindex fills a new corpus, so it has nothing to delete.
+        if route != Route::ForcedReindex {
+            let unsaved = self.handle.indexer.read().await.unsaved_files();
+            let kept = unsaved.iter().any(|f| f == TARGET);
+            assert!(kept, "setup: {route:?}: no delete was refused");
+        }
+        let corpus = self.corpus().await;
+        let rows = corpus.load_all_chunks().expect("chunk rows");
+        let lane = self.handle.indexer.read().await.lexical_lane().cloned();
+        let Some(lane) = lane else { return };
+        for word in [OLD_WORD, NEW_WORD] {
+            let mut ids = lane_ids(&lane, word).await.0;
+            ids.sort();
+            let holding = rows.iter().filter(|c| c.content.contains(word));
+            let mut stored: Vec<String> = holding.map(|c| c.id.clone()).collect();
+            stored.sort();
+            assert_eq!(ids, stored, "FAULT124 {route:?}: {word} after a refusal");
+        }
+    }
+
+    /// No removed word is found before the stop, and no mark is left over.
+    async fn assert_live_is_clean(&self, route: Route) {
+        let left = look(&self.handle).await.expect("setup: live look");
+        assert!(left.is_empty(), "FAULT124 {route:?} live: {left:?}");
+        let idx = self.handle.indexer.read().await;
+        for file in idx.unsaved_files() {
+            assert_eq!(file, WITNESS, "FAULT124 {route:?} live: a mark is left");
+        }
+        let Some(lane) = idx.lexical_lane().cloned() else {
+            return;
+        };
+        drop(idx);
+        for word in [OLD_WORD, NEW_WORD] {
+            let (ids, _) = lane_ids(&lane, word).await;
+            assert!(ids.is_empty(), "FAULT124 {route:?} live: {word}: {ids:?}");
+        }
+        // The witness is refused as well and stays unsaved until the stop or a
+        // reindex, so only its own row says which mark is right.
+        let corpus = self.corpus().await;
+        let saved = !stored_text(&corpus, WITNESS).is_empty();
+        let (ids, stale) = lane_ids(&lane, WITNESS_WORD).await;
+        assert_eq!(!ids.is_empty(), saved, "setup: the witness word");
+        assert_eq!(stale, !saved, "FAULT124 {route:?} live: the stale mark");
+    }
+
+    /// One pass of `route` over [`TARGET`], and what it reported.
+    async fn run_route(&self, route: Route) -> Result<(), String> {
         let path = self.root.join(TARGET);
         let id = self.handle.id.0.as_str();
         // These three act on the index while the file is still on disk.
@@ -270,7 +430,7 @@ impl Fx {
             route,
             Route::RemoveFiles | Route::RemoveFile | Route::ExcludePurge
         );
-        if !on_disk {
+        if !on_disk && path.exists() {
             std::fs::remove_file(&path).expect("delete target");
         }
         match route {
@@ -281,14 +441,14 @@ impl Fx {
                     dry_run: false,
                 };
                 let done = remove_files_report(&self.state, id, req).await;
-                done.expect("setup: remove_files");
+                done.map(drop).map_err(|e| format!("remove_files: {e:?}"))
             }
             Route::RemoveFile => {
                 let req = RemoveFileRequest {
                     path: TARGET.into(),
                 };
                 let done = remove_file_report(&self.state, id, req).await;
-                done.expect("setup: remove-file");
+                done.map(drop).map_err(|e| format!("remove-file: {e:?}"))
             }
             Route::ExcludePurge => {
                 let req = PatchIndexConfigRequest {
@@ -296,18 +456,18 @@ impl Fx {
                     ..Default::default()
                 };
                 let done = patch_index_config_report(&self.state, id, req).await;
-                let body = done.expect("setup: PATCH");
-                let purge = &body["profile_purge"];
-                assert!(purge["files_removed"].is_u64(), "setup: {body}");
+                let body = done.map_err(|e| format!("PATCH: {e:?}"))?;
+                let purged = body["profile_purge"]["files_removed"].is_u64();
+                purged.then_some(()).ok_or(format!("PATCH: {body}"))
             }
             Route::LiveUntracked | Route::LiveTracked => {
                 let (id, idx) = (&self.handle.id, &self.handle.indexer);
                 let failed =
                     handle_removed_in_root(&path, id, &self.watched, idx, &self.tracker).await;
-                assert!(failed.is_none(), "setup: live delete: {failed:?}");
+                failed.map_or(Ok(()), |e| Err(format!("live delete: {e:#}")))
             }
-            Route::ReindexPrune => reindex(&self.handle, false).await,
-            Route::ForcedReindex => reindex(&self.handle, true).await,
+            Route::ReindexPrune => try_reindex(&self.handle, false).await,
+            Route::ForcedReindex => try_reindex(&self.handle, true).await,
             Route::RescanSweep => {
                 let pass = crate::service::watch_rescan::reconcile_with_policy(
                     &self.handle.id,
@@ -317,18 +477,11 @@ impl Fx {
                     Some(&*self.handle),
                 )
                 .await
-                .expect("setup: rescan");
-                assert!(pass.is_complete(), "setup: rescan: {pass:?}");
+                .map_err(|e| format!("rescan: {e:?}"))?;
+                let whole = pass.is_complete();
+                whole.then_some(()).ok_or(format!("rescan: {pass:?}"))
             }
         }
-        if on_disk {
-            std::fs::remove_file(&path).expect("delete target");
-        }
-        settle(&self.handle).await;
-        // Text that is still a row here was never removed: another fault.
-        let corpus = self.corpus().await;
-        let stored = stored_text(&corpus, TARGET);
-        assert_eq!(stored, "", "other: rows stayed before the stop");
     }
 
     /// Stop as the daemon does, reopen from disk, and list where removed words
@@ -344,7 +497,7 @@ impl Fx {
         let closed = close_corpora_on_shutdown(&self.state, Duration::from_secs(20)).await;
         assert!(closed.unclean.is_empty(), "setup: {:?}", closed.unclean);
         assert_eq!(closed.closed, 1, "setup: corpora closed");
-        let found = find_after_reopen(&id, &self.root, &redb, &hnsw).await;
+        let found = find_after_reopen(&id, &self.root, &redb, &hnsw, self.engine).await;
         // The verdict is `found`; nothing below can change it.
         if !found.is_empty() {
             // The report holds the index permits, which the next start needs.
@@ -532,6 +685,7 @@ async fn rescan_end(state: &SearchAppState, handle: &IndexHandle) -> Result<(), 
 /// Look for the removed words in the loaded index, in the three places of
 /// [`find_after_reopen`]; the kept word must be in all three.
 async fn look(handle: &IndexHandle) -> Looked {
+    crate::core::indexer::warm_words(&handle.indexer).await?;
     let idx = handle.indexer.read().await;
     let corpus = idx.corpus_store().ok_or("no corpus to look in")?;
     let rows = corpus.load_all_chunks();
@@ -574,7 +728,15 @@ async fn look(handle: &IndexHandle) -> Looked {
 /// What: a vector hit counts when its id has a row with the word, because a
 /// search shows the row's text. The kept word must be in all three places and
 /// the witness in redb, or the probes or the flush did not work.
-async fn find_after_reopen(id: &str, root: &Path, redb: &Path, hnsw: &Path) -> Vec<String> {
+/// #14194: the Tantivy files must open as they were written; a rebuild from redb
+/// would hide a word they kept.
+async fn find_after_reopen(
+    id: &str,
+    root: &Path,
+    redb: &Path,
+    hnsw: &Path,
+    engine: WordEngine,
+) -> Vec<String> {
     let corpus = Arc::new(CorpusStore::open(redb).expect("reopen redb"));
     let loaded = UsearchStore::load_from(hnsw).await.expect("reopen hnsw");
     let vectors: Arc<dyn VectorStore> = Arc::new(loaded.expect("setup: no vector snapshot"));
@@ -582,10 +744,26 @@ async fn find_after_reopen(id: &str, root: &Path, redb: &Path, hnsw: &Path) -> V
         .with_components(Arc::new(MockEmbedder::new(8)), Arc::clone(&vectors));
     fresh.set_corpus_store(Arc::clone(&corpus));
     fresh.load_chunks_from_redb().await.expect("load chunks");
+    assert_eq!(fresh.word_engine(), engine, "setup: word engine");
 
     let rows = corpus.load_all_chunks().expect("rows");
     let near = vectors.search(&[0.5; 8], 100).await.expect("vector search");
     let mut found: Vec<(&str, &str)> = Vec::new();
+    if let Some(lane) = fresh.lexical_lane() {
+        for word in [OLD_WORD, NEW_WORD, KEPT_WORD, WITNESS_WORD] {
+            let (ids, stale) = lane_ids(lane, word).await;
+            assert!(!stale, "setup: a new start has no refused write");
+            if !ids.is_empty() {
+                found.push((word, "Tantivy files"));
+            }
+        }
+        let rebuilt = lane.status().rebuild_reason;
+        assert_eq!(rebuilt, None, "setup: the files were not opened");
+        for word in [KEPT_WORD, WITNESS_WORD] {
+            let probe = (word, "Tantivy files");
+            assert!(found.contains(&probe), "setup: probe {word}");
+        }
+    }
     for word in [OLD_WORD, NEW_WORD, KEPT_WORD, WITNESS_WORD] {
         let holding: Vec<_> = rows.iter().filter(|c| c.content.contains(word)).collect();
         if !holding.is_empty() {
@@ -624,25 +802,41 @@ async fn find_after_reopen(id: &str, root: &Path, redb: &Path, hnsw: &Path) -> V
         .collect()
 }
 
-async fn scenario(route: Route, edit: Edit, refused: bool) -> Vec<String> {
-    let id = format!("deleted-124-{route:?}-{edit:?}-{refused}").to_lowercase();
-    let fx = Fx::new(&id).await;
-    fx.change(route, edit, refused).await;
+async fn scenario(route: Route, edit: Edit, refused: Refused, engine: WordEngine) -> Vec<String> {
+    let id = format!("deleted-124-{route:?}-{edit:?}-{refused:?}-{engine:?}").to_lowercase();
+    let fx = Fx::new(&id, engine).await;
+    fx.change(route, edit, refused != Refused::Nothing).await;
+    if refused == Refused::WriteAndDelete {
+        fx.remove_refused(route).await;
+    }
     fx.remove(route).await;
     fx.stop_and_find(route, edit).await
 }
 
-/// Run `route`'s controls and refused scenarios; panic with `FAULT124` when
-/// removed text is found after the reopen.
+/// Run `route`'s controls and refused scenarios on both word engines; panic
+/// with `FAULT124` when removed text is found after the reopen.
+///
+/// What: with `TRUSTY_LEXICAL_ENGINE=tantivy` set for the whole process, only
+/// Tantivy can run, and the output says so.
 async fn check(route: Route) {
+    let mut engines = vec![WordEngine::Memory, WordEngine::Tantivy];
+    if word_engine() == WordEngine::Tantivy {
+        println!("ENGINE124 {route:?}: the setting leaves out the memory engine");
+        engines.remove(0);
+    }
     let mut back = Vec::new();
-    for edit in [Edit::Moved, Edit::InPlace] {
-        let control = scenario(route, edit, false).await;
-        assert!(control.is_empty(), "control: {edit:?}: {control:?}");
-        let found = scenario(route, edit, true).await;
-        println!("SEEN124 {route:?} {edit:?}: {found:?}");
-        if !found.is_empty() {
-            back.push(format!("{edit:?}: {}", found.join(", ")));
+    for engine in engines {
+        for edit in [Edit::Moved, Edit::InPlace] {
+            let control = scenario(route, edit, Refused::Nothing, engine).await;
+            assert!(control.is_empty(), "control: {edit:?}: {control:?}");
+            for refused in [Refused::Write, Refused::WriteAndDelete] {
+                let found = scenario(route, edit, refused, engine).await;
+                println!("SEEN124 {engine:?} {route:?} {edit:?} {refused:?}: {found:?}");
+                if !found.is_empty() {
+                    let found = found.join(", ");
+                    back.push(format!("{engine:?} {edit:?} {refused:?}: {found}"));
+                }
+            }
         }
     }
     assert!(

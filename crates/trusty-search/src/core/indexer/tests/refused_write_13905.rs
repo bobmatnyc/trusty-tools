@@ -8,10 +8,12 @@
 //! failed vector upsert, each over a real redb corpus and vector store. The
 //! other removal routes are tested beside their code, in
 //! `watch_rescan_13896_tests`, `profile_10532_tests` and `prune_tests`.
+//! #14194: each test runs on both word engines.
 //! Test: `cargo test -p trusty-search --lib -- refused_write_13905`.
 
 use super::batch_remove_10110::{indexer, map_ids_under, prefix, row_ids_under, FlakyStore};
 use super::*;
+use crate::core::lexical::{LexicalLane, WordEngine, WordFilter};
 
 const DIR: &str = "vendor/acme";
 const FILE: &str = "vendor/acme/a.rs";
@@ -19,6 +21,38 @@ const KEPT: &str = "src/keep.rs";
 const TEXT: &str = "fn refused_q13905() -> u8 { 1 }\n";
 /// The function moved, so its chunk id changes and the old row is deleted.
 const MOVED: &str = "\n\n\nfn refused_q13905() -> u8 { 2 }\n";
+
+/// [`indexer`] on `engine`, with the word files beside `redb` (#14194).
+async fn on_engine(
+    engine: WordEngine,
+    id: &str,
+    redb: &std::path::Path,
+) -> (CodeIndexer, Arc<FlakyStore>) {
+    let (mut idx, vectors) = indexer(id, redb);
+    if engine == WordEngine::Tantivy {
+        let lane = LexicalLane::new(id, redb.with_file_name("lexical"));
+        idx = idx.with_lexical_lane(lane);
+        let lane = idx.lexical_lane().expect("just set");
+        lane.settled().await.expect("the word index is built");
+    }
+    (idx, vectors)
+}
+
+/// The ids the word index itself gives for the test's word.
+async fn word_ids(idx: &CodeIndexer) -> Vec<String> {
+    let hits = match idx.lexical_lane() {
+        Some(lane) => {
+            let wait = std::time::Duration::from_secs(5);
+            let filter = WordFilter::default();
+            let answer = lane.search("refused_q13905", filter, 10, wait).await;
+            let answer = answer.expect("the word index answers");
+            assert!(!answer.stale, "the word index kept the stale mark");
+            answer.hits
+        }
+        None => idx.bm25.read().await.score_query_all("refused_q13905", 10),
+    };
+    hits.into_iter().map(|(id, _)| id).collect()
+}
 
 /// Write [`FILE`] while redb refuses it, and return the ids memory holds.
 async fn refuse(idx: &CodeIndexer, vectors: &FlakyStore) -> Vec<String> {
@@ -42,7 +76,7 @@ async fn refuse(idx: &CodeIndexer, vectors: &FlakyStore) -> Vec<String> {
 async fn assert_gone(idx: &CodeIndexer, vectors: &FlakyStore, ids: &[String]) {
     let left = map_ids_under(idx, DIR).await;
     assert!(left.is_empty(), "the chunk map keeps {left:?}");
-    let words = idx.bm25.read().await.score_query_all("refused_q13905", 10);
+    let words = word_ids(idx).await;
     assert!(words.is_empty(), "the word lane keeps {words:?}");
     for id in ids {
         assert!(!vectors.contains(id).await, "the vector {id} stays");
@@ -53,7 +87,8 @@ async fn assert_gone(idx: &CodeIndexer, vectors: &FlakyStore, ids: &[String]) {
     let flush = std::path::Path::new("/nonexistent/unused-with-a-corpus");
     idx.flush_corpus_to_disk(flush).await.expect("flush");
     let corpus = idx.corpus_store().expect("corpus");
-    let mut fresh = CodeIndexer::new("refused-13905-restarted", TEST_ROOT);
+    // In memory: a second Tantivy index would take the corpus from the first.
+    let mut fresh = CodeIndexer::new("refused-13905-restarted", TEST_ROOT).with_memory_words();
     fresh.set_corpus_store(corpus);
     fresh.load_chunks_from_redb().await.expect("load chunks");
     assert_eq!(fresh.chunk_ids_for_file(FILE).await, Vec::<String>::new());
@@ -70,9 +105,16 @@ async fn assert_gone(idx: &CodeIndexer, vectors: &FlakyStore, ids: &[String]) {
 // #11445: reaches the index-identity file; see IDENTITY_REACHING.
 #[serial_test::parallel]
 async fn remove_files_takes_a_file_whose_write_was_refused() {
+    for engine in [WordEngine::Memory, WordEngine::Tantivy] {
+        println!("word engine: {engine:?}");
+        remove_files_on(engine).await;
+    }
+}
+
+async fn remove_files_on(engine: WordEngine) {
     let dir = tempfile::tempdir().expect("tempdir");
     let id = "refused-remove-files-13905";
-    let (idx, vectors) = indexer(id, &dir.path().join("index.redb"));
+    let (idx, vectors) = on_engine(engine, id, &dir.path().join("index.redb")).await;
     idx.index_file(KEPT, "fn kept() {}\n").await.expect("seed");
     let ids = refuse(&idx, &vectors).await;
     let counts = idx.remove_files_matching(&prefix(DIR)).await;
@@ -103,9 +145,16 @@ async fn remove_files_takes_a_file_whose_write_was_refused() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn removing_an_evicted_refused_file_takes_its_vectors() {
+    for engine in [WordEngine::Memory, WordEngine::Tantivy] {
+        println!("word engine: {engine:?}");
+        remove_evicted_on(engine).await;
+    }
+}
+
+async fn remove_evicted_on(engine: WordEngine) {
     let dir = tempfile::tempdir().expect("tempdir");
     let redb = dir.path().join("index.redb");
-    let (idx, vectors) = indexer("refused-evicted-13905", &redb);
+    let (idx, vectors) = on_engine(engine, "refused-evicted-13905", &redb).await;
     idx.index_file(KEPT, "fn kept() {}\n").await.expect("seed");
     let ids = refuse(&idx, &vectors).await;
     assert!(idx.reclaim_memory_now().await > 0, "precondition");
@@ -123,9 +172,16 @@ async fn removing_an_evicted_refused_file_takes_its_vectors() {
 #[tokio::test]
 #[serial_test::parallel]
 async fn a_failed_vector_write_after_the_delete_marks_searches_until_a_write_lands() {
+    for engine in [WordEngine::Memory, WordEngine::Tantivy] {
+        println!("word engine: {engine:?}");
+        failed_vector_write_on(engine).await;
+    }
+}
+
+async fn failed_vector_write_on(engine: WordEngine) {
     let dir = tempfile::tempdir().expect("tempdir");
     let redb = dir.path().join("index.redb");
-    let (idx, vectors) = indexer("refused-vectors-13905", &redb);
+    let (idx, vectors) = on_engine(engine, "refused-vectors-13905", &redb).await;
     idx.index_file(KEPT, "fn kept() {}\n").await.expect("seed");
     idx.index_file(FILE, TEXT).await.expect("first version");
     let search = || async {
