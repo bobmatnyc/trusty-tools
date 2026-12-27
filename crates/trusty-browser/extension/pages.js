@@ -229,8 +229,8 @@ globalThis.TrustyPages = (() => {
   //   `test_press_tab_and_shift_tab_follow_the_focus_order`,
   //   `test_press_edits_fields_and_honours_chords_and_prevent_default`,
   //   `test_type_sets_values_and_refuses_non_editable`.
-  //   #12437: a secret field (computed type password, or an autocomplete token current-password,
-  //   new-password or one-time-code on the field or its editing host) types like any other field, with no
+  //   #12437: a secret field (computed type password, or an autocomplete token of SECRET below, #14496,
+  //   on the field or its editing host) types like any other field, with no
   //   grant. The check runs before focus, after focus and before every key into the node the key would
   //   reach: a TextDropped reply that touched a secret field carries an empty `entered`, and focus on a frame
   //   owner whose document is unreadable answers NotTypable, for a press and for a typed key that would reach it.
@@ -250,8 +250,9 @@ globalThis.TrustyPages = (() => {
     // #14340: one check for every field; `:disabled` also matches a field inside a disabled fieldset.
     const editable = node => !node.matches(":disabled") && !node.readOnly;
     const writable = node => (isField(node) || node?.isContentEditable === true) && editable(node);
-    // #12246: the secret-field classifier; keep it identical to pageInspect's copy.
-    const SECRET = ["current-password","new-password","one-time-code"];
+    // #12246: the secret-field classifier; keep it identical to pageInspect's copy, and SECRET to pages_text.js's too.
+    const SECRET = ["current-password","new-password","one-time-code",
+      "cc-number","cc-csc","cc-exp","cc-exp-month","cc-exp-year"];
     const secret = node => {
       if (!node || node.nodeType !== 1) return false;
       if (node.localName === "input" && node.type === "password") return true;
@@ -679,9 +680,11 @@ globalThis.TrustyPages = (() => {
   //   the first enabled option whose value equals `value`, else whose label does; none answers NoSuchOption.
   //   An option already selected dispatches nothing. Otherwise sets selectedIndex and dispatches bubbling
   //   input and change. `changed` compares the value before and after, so a handler that reverts the choice
-  //   reports changed:false; `value` is the select's value afterwards.
+  //   reports changed:false; `value` is the select's value afterwards. #14496: a secret select (pageInspect's
+  //   `secret`, kept beside `resolve`) answers `secret` instead of both, as pageKeys's native does.
   // Test: tests/test_pages_dom.py `test_select_sets_value_and_reports_no_effect`,
-  //   `test_select_refuses_non_select_and_unknown_options`, `test_select_fixture_logs_the_change`.
+  //   `test_select_refuses_non_select_and_unknown_options`, `test_select_fixture_logs_the_change`;
+  //   tests/js/protected_fields.test.mjs `page_select answers a protected select like a protected value field`.
   function pageSelect(ref, value) {
     const el = globalThis.__trustyBrowserRefs?.resolve?.(ref);
     if (!el) return {error:"StaleElement"};
@@ -690,12 +693,14 @@ globalThis.TrustyPages = (() => {
     const option = options.find(o => o.value === value) || options.find(o => o.label.trim() === value.trim());
     if (!option) return {error:"NoSuchOption"};
     const before = el.value;
-    if (option.selected) return {ok:true, changed:false, value:before};
+    const report = changed => globalThis.__trustyBrowserRefs.secret?.(el) !== false ? {ok:true, secret:true}
+      : {ok:true, changed, value:el.value};
+    if (option.selected) return report(false);
     el.focus();
     el.selectedIndex = option.index;
     el.dispatchEvent(new Event("input", {bubbles:true, composed:true}));
     el.dispatchEvent(new Event("change", {bubbles:true}));
-    return {ok:true, changed:el.value !== before, value:el.value};
+    return report(el.value !== before);
   }
 
   // Why: menus and tooltips open on pointer entry, and an agent had no way to move the pointer (#11287).
@@ -1171,6 +1176,7 @@ TrustyPages.commands = deps => {
       return {document:req.document, dropped:result.dropped};
     }
     if (func !== pageSelect) return {document:req.document, ...(result.view || {}), ...where};
+    if (result.secret === true) return {document:req.document, value:null, ...where}; // #14496
     // #11285: a select reply must say whether the value moved; anything else cannot show what ran.
     if (typeof result.changed !== "boolean" || typeof result.value !== "string") {
       throw unknown("select_unreported", "inject.select");

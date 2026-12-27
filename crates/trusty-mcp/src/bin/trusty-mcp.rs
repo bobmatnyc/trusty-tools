@@ -1,4 +1,4 @@
-//! `trusty-mcp <service>` — one stdio MCP bridge for every trusty daemon (#6316).
+//! `trusty-mcp <service>` — a stdio MCP bridge to a trusty daemon (#6316).
 //!
 //! Why: the 2026-07-24 owner directive is "no per-crate MCP binaries". Each
 //! daemon crate was growing its own `serve --stdio` verb, and every one of them
@@ -9,12 +9,14 @@
 //! that drives it, so an MCP client's config names `trusty-mcp <service>`
 //! rather than a different binary and a different verb per daemon.
 //!
-//! What: a table of the three UDS-backed daemons and the two facts that differ
-//! between them — which methods answer as a stream, and how large a response
-//! frame may be. Everything else comes from the shared crate: the socket path
-//! from `trusty_common::daemon_socket_path`, which is the same call the daemon
+//! What: a table of the UDS-backed daemons that answer MCP on their own socket
+//! — today trusty-memory alone — and the two facts the bridge needs about each:
+//! which methods answer as a stream, and how large a response frame may be.
+//! Everything else comes from the shared crate: the socket path from
+//! `trusty_common::daemon_socket_path`, which is the same call the daemon
 //! itself makes to decide where to bind, and the transport from
-//! `trusty_mcp::run_stdio_bridge`.
+//! `trusty_mcp::run_stdio_bridge`. A daemon whose socket does not answer
+//! `initialize` cannot be a row here; `REMOVED` names the two that were (#14428).
 //!
 //! ## It does not start anything
 //!
@@ -55,7 +57,7 @@ const MIB: u64 = 1024 * 1024;
 /// Why: `app` is the only identifier that matters — it is what
 /// `trusty_common::daemon_socket_path` resolves under, what the daemon binds
 /// under, and what names the daemon in error text. The other two fields are the
-/// only things that genuinely differ between the three daemons.
+/// only daemon-specific facts the bridge needs.
 /// What: `streaming_methods` is the refusal list the bridge applies before it
 /// dials; `max_frame_bytes` is the response budget, which must be at least the
 /// daemon's own or a frame the daemon served becomes a `FrameTooLarge` on the
@@ -72,16 +74,11 @@ struct Service {
 
 /// Every daemon `trusty-mcp <service>` can bridge to.
 ///
-/// Why these values are here and not imported: each list belongs to a crate
-/// that already depends on `trusty-mcp`, so importing them would put the whole
-/// of trusty-memory, trusty-search and trusty-analyze into this crate's build
-/// — for three string arrays and three integers. `the_table_matches_each_
-/// daemons_own_constants` reads those crates' sources instead and fails on
-/// drift, which is what the import would have bought.
-///
-/// trusty-analyze streams nothing: its socket router registers no streaming
-/// method, and its MCP surface is a tool translator that answers each call in
-/// one frame.
+/// Why these values are here and not imported: trusty-memory already depends on
+/// `trusty-mcp`, so importing them would put the whole of it into this crate's
+/// build for one string array and one integer.
+/// `the_table_matches_each_daemons_own_constants` reads that crate's source
+/// instead and fails on drift, which is what the import would have bought.
 ///
 /// Test: `the_table_matches_each_daemons_own_constants`,
 /// `every_service_is_reachable_by_both_of_its_names`.
@@ -93,23 +90,18 @@ const SERVICES: &[Service] = &[
         streaming_methods: &["memory.chat", "memory.activity_stream"],
         max_frame_bytes: 32 * MIB,
     },
-    // #6316: mirrors `trusty_search::service::rpc::streams::METHODS` and
-    // `trusty_search::service::socket::MAX_FRAME_BYTES`.
-    Service {
-        app: "trusty-search",
-        streaming_methods: &[
-            "search.status.stream",
-            "search.index.reindex.stream",
-            "search.index.file_events",
-        ],
-        max_frame_bytes: 64 * MIB,
-    },
-    // #6316: mirrors `trusty_analyze::service::rpc::MAX_FRAME_BYTES`.
-    Service {
-        app: "trusty-analyze",
-        streaming_methods: &[],
-        max_frame_bytes: 32 * MIB,
-    },
+];
+
+/// Services this binary no longer bridges, as `(app name, working command)`.
+///
+/// Why: a client configured with one of these must learn what to run instead
+/// of reading "unknown service".
+/// Test: `a_removed_service_is_neither_served_nor_unknown`.
+// #14428: these daemons' sockets answer only their own `search.*` / `analyze.*`
+// methods, so a bridged `initialize` always failed with -32601.
+const REMOVED: &[(&str, &str)] = &[
+    ("trusty-search", "trusty-search serve"),
+    ("trusty-analyze", "trusty-analyze mcp"),
 ];
 
 /// The short name a caller may type instead of the full app name.
@@ -139,6 +131,8 @@ enum Parsed {
     Help,
     /// Bridge stdio to this daemon.
     Serve(&'static Service),
+    /// The service was removed; run this command instead (#14428).
+    Removed(&'static str),
     /// The command line is wrong; this says how.
     Usage(String),
 }
@@ -149,9 +143,11 @@ enum Parsed {
 /// silently-dropped flag is a config that looks applied and is not. The only
 /// shape this binary accepts is exactly one positional.
 /// What: no arguments, an unknown service, or a second argument each become
-/// [`Parsed::Usage`]; `-h` / `--help` becomes [`Parsed::Help`].
+/// [`Parsed::Usage`]; `-h` / `--help` becomes [`Parsed::Help`]; a removed
+/// service becomes [`Parsed::Removed`], whatever follows it.
 /// Test: `no_arguments_is_a_usage_error`, `an_unknown_service_is_a_usage_error`,
-/// `a_second_argument_is_a_usage_error`, `help_is_recognised`.
+/// `a_second_argument_is_a_usage_error`, `help_is_recognised`,
+/// `a_removed_service_is_neither_served_nor_unknown`.
 fn parse<'a>(args: impl IntoIterator<Item = &'a str>) -> Parsed {
     let mut args = args.into_iter();
 
@@ -161,6 +157,14 @@ fn parse<'a>(args: impl IntoIterator<Item = &'a str>) -> Parsed {
 
     if first == "-h" || first == "--help" {
         return Parsed::Help;
+    }
+
+    // #14428: name the working command instead of "unknown service".
+    if let Some((_, command)) = REMOVED
+        .iter()
+        .find(|(app, _)| *app == first || short_name(app) == first)
+    {
+        return Parsed::Removed(command);
     }
 
     let Some(service) = lookup(first) else {
@@ -266,6 +270,14 @@ async fn run() -> anyhow::Result<ExitCode> {
             eprint!("{}", usage());
             Ok(ExitCode::from(EXIT_USAGE))
         }
+        Parsed::Removed(command) => {
+            // One line and no usage text: the fix is a different command.
+            eprintln!(
+                "trusty-mcp: this service was removed because its daemon does not answer MCP \
+                 on its socket — run `{command}` instead"
+            );
+            Ok(ExitCode::from(EXIT_USAGE))
+        }
         Parsed::Serve(service) => {
             serve(service).await?;
             Ok(ExitCode::SUCCESS)
@@ -316,17 +328,6 @@ mod tests {
             .collect()
     }
 
-    /// Every `pub const NAME: &str = "…";` literal in a file, in source order.
-    fn str_const_literals(src: &str) -> Vec<String> {
-        src.lines()
-            .filter_map(|line| line.trim().strip_prefix("pub const "))
-            .filter_map(|rest| rest.split_once(": &str = "))
-            .filter_map(|(_, value)| value.trim().strip_prefix('"'))
-            .filter_map(|value| value.split('"').next())
-            .map(str::to_string)
-            .collect()
-    }
-
     /// The value of a `pub const NAME: u64 = a * b * c;` declaration.
     fn u64_const(src: &str, name: &str) -> u64 {
         let decl = format!("pub const {name}: u64 = ");
@@ -350,16 +351,16 @@ mod tests {
         lookup(app).expect("the service is in the table")
     }
 
-    /// Why: the table is a second copy of three daemons' constants, and the
+    /// Why: the table is a second copy of the daemon's constants, and the
     /// silent failure mode of a second copy is exactly #6286 — a method the
     /// daemon streams and the bridge's list omits leaves an MCP client waiting
-    /// for a frame that is never coming. Importing the crates would cost this
-    /// lean rlib the whole of trusty-memory, trusty-search and trusty-analyze,
-    /// so the equality is asserted against their sources instead.
-    /// What: reads each daemon's own declaration and compares it with the row
-    /// here — the streaming list for memory and search, the frame budget for
-    /// all three. A frame budget below the daemon's would turn a response the
-    /// daemon served into a `FrameTooLarge` on the way back.
+    /// for a frame that is never coming. Importing the crate would cost this
+    /// lean rlib the whole of trusty-memory, so the equality is asserted
+    /// against its source instead.
+    /// What: reads the daemon's own declarations and compares the streaming
+    /// list and the frame budget with the row here. A frame budget below the
+    /// daemon's would turn a response the daemon served into a `FrameTooLarge`
+    /// on the way back.
     /// Test: this test.
     #[test]
     fn the_table_matches_each_daemons_own_constants() {
@@ -373,29 +374,6 @@ mod tests {
                 u64_const(&src, "MAX_FRAME_BYTES"),
                 service("memory").max_frame_bytes,
                 "trusty-memory's frame budget drifted from this table"
-            );
-        }
-
-        if let Some(src) = sibling_source("trusty-search/src/service/rpc/streams.rs") {
-            assert_eq!(
-                str_const_literals(&src),
-                service("search").streaming_methods,
-                "trusty-search's streaming methods drifted from this table"
-            );
-        }
-        if let Some(src) = sibling_source("trusty-search/src/service/socket.rs") {
-            assert_eq!(
-                u64_const(&src, "MAX_FRAME_BYTES"),
-                service("search").max_frame_bytes,
-                "trusty-search's frame budget drifted from this table"
-            );
-        }
-
-        if let Some(src) = sibling_source("trusty-analyze/src/service/rpc.rs") {
-            assert_eq!(
-                u64_const(&src, "MAX_FRAME_BYTES"),
-                service("analyze").max_frame_bytes,
-                "trusty-analyze's frame budget drifted from this table"
             );
         }
     }
@@ -429,6 +407,28 @@ mod tests {
             "MEMORY",
         ] {
             assert!(lookup(arg).is_none(), "{arg:?} must not resolve");
+        }
+    }
+
+    /// Why: #14428 — a removed service must not bridge, and must not read as a
+    /// name that never existed.
+    /// What: each spelling parses as removed and carries the working command,
+    /// with or without a trailing argument.
+    /// Test: this test.
+    #[test]
+    fn a_removed_service_is_neither_served_nor_unknown() {
+        for (arg, expected) in [
+            ("search", "trusty-search serve"),
+            ("trusty-search", "trusty-search serve"),
+            ("analyze", "trusty-analyze mcp"),
+            ("trusty-analyze", "trusty-analyze mcp"),
+        ] {
+            for args in [vec![arg], vec![arg, "--extra"]] {
+                let Parsed::Removed(command) = parse(args) else {
+                    panic!("{arg:?} must parse as removed");
+                };
+                assert_eq!(command, expected);
+            }
         }
     }
 

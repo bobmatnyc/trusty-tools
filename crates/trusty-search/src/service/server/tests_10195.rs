@@ -279,7 +279,9 @@ async fn search_log_splits_the_vector_lane() {
         .index_files_batch(&[("src/a.rs".into(), "fn shared_symbol() {}\n".into())])
         .await
         .expect("index batch");
-    let snapshot = tmp.path().join("hnsw.usearch");
+    // #14488: outside the indexed root, so nothing can index the snapshot.
+    let snapshot_dir = tempfile::tempdir().expect("snapshot dir");
+    let snapshot = snapshot_dir.path().join("hnsw.usearch");
     heap.save(&snapshot).await.expect("save");
     let view = UsearchStore::load_from(&snapshot)
         .await
@@ -288,11 +290,13 @@ async fn search_log_splits_the_vector_lane() {
     let mut indexer = indexer;
     indexer.set_store(Arc::new(view));
 
-    let handle = IndexHandle::bare(
+    let mut handle = IndexHandle::bare(
         IndexId::new("split-12108".to_string()),
         Arc::new(tokio::sync::RwLock::new(indexer)),
         tmp.path().to_path_buf(),
     );
+    // #14488: no watcher; a write by its start rescan promotes the view.
+    handle.serve_only = true;
     // The vector lane runs only once the semantic stage reads ready.
     handle.stages.write().await.semantic.status = crate::core::registry::StageStatus::Ready;
     let registry = IndexRegistry::new();

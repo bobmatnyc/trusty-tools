@@ -13,6 +13,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::commands::stable_set::StableMember;
+use crate::download::installer_cargo;
+use crate::download::installer_floor::{InstallPlace, InstallerFloor, INSTALLER};
 
 /// A just-installed binary's resolved location + health-gated version
 /// (#3554) — [`install_one`]'s return value.
@@ -64,8 +66,8 @@ impl InstalledBinary {
 ///
 /// What: Walks the error's source chain for a `download::ChecksumMismatch` or
 /// a `version_guard::DowngradeRefusal` (#10584) other than `NotPublished`
-/// (#12341). The chain, not just the head, because a caller may add context
-/// above it.
+/// (#12341) and `RunningNewer` (#14085). The chain, not just the head, because
+/// a caller may add context above it.
 ///
 /// Test: `tests::is_integrity_failure_spots_a_checksum_mismatch_through_context`,
 /// `tests::is_integrity_failure_ignores_a_routine_failure`,
@@ -78,8 +80,13 @@ pub(super) fn is_integrity_failure(e: &anyhow::Error) -> bool {
         c.is::<crate::download::ChecksumMismatch>()
             // #12341: no archive and no crate means nothing could replace the
             // installed build — a routine failure, so an optional member skips.
-            || c.downcast_ref::<DowngradeRefusal>()
-                .is_some_and(|r| !matches!(r, DowngradeRefusal::NotPublished { .. }))
+            // #14085: so is a running installer newer than every release.
+            || c.downcast_ref::<DowngradeRefusal>().is_some_and(|r| {
+                !matches!(
+                    r,
+                    DowngradeRefusal::NotPublished { .. } | DowngradeRefusal::RunningNewer { .. }
+                )
+            })
     })
 }
 
@@ -236,17 +243,67 @@ pub(super) struct MemberPlace<'a> {
 
 /// [`install_one`] with its destinations, endpoints and installer pin injected.
 ///
-/// Why (#14016): the self-member decision sits between the probe of the
-/// installed build and the guard's refusal; a test drives both through here.
-/// What: see [`install_one`]; `self_pin` keeps the running installer before
-/// any fetch when pinned, and settles a refusal to replace it.
-/// Test: `install_self_tests::an_rc_installer_keeps_itself_over_an_older_stable_release`,
-/// `install_self_tests::a_pinned_install_keeps_the_running_installer_over_a_newer_stable_release`.
+/// What: [`install_one_with`] over crates.io and the real `cargo install`.
+/// Test: `install_self_tests::an_rc_only_at_tctl_is_kept_over_an_older_stable_release`.
 pub(super) async fn install_one_in(
     m: &StableMember,
     place: &MemberPlace<'_>,
     self_pin: &super::install_self::SelfPin,
 ) -> anyhow::Result<InstalledBinary> {
+    let place = InstallPlace {
+        install_dir: place.install_dir,
+        cargo_bin_dir: place.cargo_bin_path.parent().unwrap_or(place.install_dir),
+        endpoints: place.endpoints,
+        crates_io_api: crate::download::version_guard::CRATES_IO_API,
+        running: self_pin.running(),
+    };
+    let bin_dir = place.cargo_bin_dir;
+    let cargo_step = |approved: Option<String>| async move {
+        // Verify cargo is available before attempting the fallback.
+        which::which("cargo").map_err(|_| {
+            anyhow::anyhow!(
+                "no Rust toolchain found on PATH (cargo not available); \
+                 cannot fall back to `cargo install {}`",
+                m.crate_name
+            )
+        })?;
+        // #3830: `_captured` (never `perform_upgrade`) — this call runs
+        // inside `install_all`'s per-component loop, which may still have
+        // an interactive `LiveChecklist` actively animating other rows;
+        // `Outcome::Fallback` fires on ANY prebuilt-download failure, not
+        // just an unsupported platform, so this is reachable on a Tier-1
+        // machine too (traced by code-critic on PR #3834).
+        // #9974: --force over a standalone trusty-embedderd-py launcher record.
+        crate::commands::standalone_launcher::cargo_install(
+            &m.crate_name,
+            true,
+            approved.as_deref(),
+            bin_dir,
+        )
+        .await
+    };
+    install_one_with(m, &place, self_pin, cargo_step).await
+}
+
+/// [`install_one_in`] with crates.io and the cargo step injected too (#14085).
+///
+/// Why (#14016): the self-member decision sits between the probe of the
+/// installed build and the guard's refusal; a test drives both through here.
+/// What: see [`install_one`]; `self_pin` keeps the running installer before
+/// any fetch when pinned, and settles a refusal to replace it. #14085: for the
+/// installer, both branches are guarded by [`InstallerFloor`], and a kept
+/// installer logs the refused release at `warn`.
+/// Test: `install_self_tests::an_rc_installer_keeps_itself_over_an_older_stable_release`,
+/// `install_self_tests::a_pinned_install_keeps_the_running_installer_over_a_newer_stable_release`.
+pub(super) async fn install_one_with<F>(
+    m: &StableMember,
+    place: &InstallPlace<'_>,
+    self_pin: &super::install_self::SelfPin,
+    cargo_step: impl FnOnce(Option<String>) -> F,
+) -> anyhow::Result<InstalledBinary>
+where
+    F: std::future::Future<Output = anyhow::Result<()>>,
+{
     use crate::download::{self, version_guard as vg, Outcome};
     let install_dir = place.install_dir.to_owned();
 
@@ -255,27 +312,34 @@ pub(super) async fn install_one_in(
     // see `existed_before_at_both`'s doc for why a single fixed directory
     // guessed wrong whenever the cargo-install fallback fired.
     let preferred_bin_path = install_dir.join(&m.binary);
-    let cargo_bin_path = place.cargo_bin_path.to_owned();
+    let cargo_bin_path = place.cargo_bin_dir.join(&m.binary);
     let (existed_at_preferred, existed_at_cargo_bin) =
         existed_before_at_both(&preferred_bin_path, &cargo_bin_path);
 
     // #10584: read the build already installed before anything is fetched; a
     // newer one is never replaced, and an unreadable one is refused.
     let dests = [preferred_bin_path.as_path(), cargo_bin_path.as_path()];
-    let have = vg::probe_installed_build(&m.crate_name, &dests).await?;
+    // #14085: the installer reads both of its names and the running version.
+    let floor = if m.crate_name == INSTALLER {
+        Some(InstallerFloor::read(place).await?)
+    } else {
+        None
+    };
+    let have = match &floor {
+        Some(floor) => floor.installed.clone(),
+        None => vg::probe_installed_build(&m.crate_name, &dests).await?,
+    };
     // #14016: a pinned install keeps the running installer; nothing is fetched.
     if let Some(kept) = self_pin.keep_pinned(&m.crate_name, have.as_ref()) {
         return Ok(kept);
     }
     let seen = have.clone();
+    // #14085: what no placement may go below.
+    let least = floor.as_ref().map(|f| &f.build).or(have.as_ref());
     let endpoints = place.endpoints.for_crate(&m.crate_name);
-    let outcome = download::try_install_prebuilt_no_downgrade(
-        &endpoints,
-        &m.crate_name,
-        &install_dir,
-        have.as_ref(),
-    )
-    .await;
+    let outcome =
+        download::try_install_prebuilt_no_downgrade(&endpoints, &m.crate_name, &install_dir, least)
+            .await;
     let result: anyhow::Result<InstalledBinary> = async { match outcome {
         Outcome::Installed { paths, version } => {
             tracing::info!(crate_name = %m.crate_name, %version, "installed from prebuilt");
@@ -325,35 +389,26 @@ pub(super) async fn install_one_in(
         Outcome::ChecksumMismatch(mismatch) => Err(anyhow::Error::new(mismatch)),
         // #9974: binaries placed, cargo's launcher record not taken over.
         Outcome::CargoRecord(e) => Err(anyhow::Error::new(e)),
-        Outcome::Refused(e) => Err(anyhow::Error::new(e)),
+        Outcome::Refused(e) => Err(anyhow::Error::new(match &floor {
+            Some(floor) => floor.explain(e),
+            None => e,
+        })),
         Outcome::Fallback { ref reason, .. } => {
             tracing::info!(crate_name = %m.crate_name, %reason, "prebuilt unavailable; using cargo install");
-            let cargo_step = async {
+            let guarded_step = async {
+                // #14085: the installer's step gets the version its floor approved.
+                if floor.is_some() {
+                    return installer_cargo::run_approved(place, cargo_step).await;
+                }
                 // #10584: `cargo install` places crates.io's newest — same guard.
-                vg::guard_cargo_fallback(&m.crate_name, have.as_ref()).await?;
-                // Verify cargo is available before attempting the fallback.
-                which::which("cargo").map_err(|_| {
-                    anyhow::anyhow!(
-                        "no Rust toolchain found on PATH (cargo not available); \
-                         cannot fall back to `cargo install {}`",
-                        m.crate_name
-                    )
-                })?;
-                // #3830: `_captured` (never `perform_upgrade`) — this call runs
-                // inside `install_all`'s per-component loop, which may still have
-                // an interactive `LiveChecklist` actively animating other rows;
-                // `Outcome::Fallback` fires on ANY prebuilt-download failure, not
-                // just an unsupported platform, so this is reachable on a Tier-1
-                // machine too (traced by code-critic on PR #3834).
-                // #9974: --force over a standalone trusty-embedderd-py launcher record.
-                crate::commands::standalone_launcher::cargo_install(&m.crate_name, true).await?;
-                Ok::<_, anyhow::Error>(())
+                vg::guard_cargo_fallback(place.crates_io_api, &m.crate_name, seen.as_ref())
+                    .await?;
+                cargo_step(None).await
             };
             // #3554: `cargo install` always lands in the cargo bin dir
             // (`$CARGO_HOME/bin`, falling back to `~/.cargo/bin`) — resolve
             // that CONCRETE destination directly rather than a name lookup.
-            let bin_path = cargo_fallback_bin_path(&m.binary, &install_dir);
-            install_via_cargo(&m.crate_name, bin_path, existed_at_cargo_bin, cargo_step)
+            install_via_cargo(&m.crate_name, cargo_bin_path, existed_at_cargo_bin, guarded_step)
                 .await
                 // #13675: the build installed before, for `placed_new`.
                 .map(|b| InstalledBinary {
@@ -364,8 +419,20 @@ pub(super) async fn install_one_in(
         }
     } }
     .await;
+    // #14085: a kept installer reports success, so say what was refused.
+    let refused = floor.as_ref().zip(result.as_ref().err());
+    let notice = refused.and_then(|(floor, e)| {
+        e.chain()
+            .find_map(|c| floor.kept_message(c.downcast_ref::<vg::DowngradeRefusal>()?))
+    });
     // #14016: a refusal to replace the running installer keeps it.
-    self_pin.settle(&m.crate_name, seen.as_ref(), result)
+    let settled = self_pin.settle(&m.crate_name, seen.as_ref(), result);
+    if let (Ok(_), Some(floor), Some(notice)) = (&settled, &floor, notice) {
+        let older_left = floor.older_left(place).await;
+        // `warn` is the default level in `main`; stdout stays JSON.
+        tracing::warn!("{notice}{older_left}");
+    }
+    settled
 }
 
 /// The cargo-fallback branch of [`install_one`]: run `cargo_step`, then gate

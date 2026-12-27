@@ -18,6 +18,8 @@
 #![cfg(all(unix, feature = "daemon-bridge-json-rpc"))]
 
 use std::io::Write;
+use std::os::unix::net::UnixListener;
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
@@ -31,9 +33,14 @@ use serde_json::Value;
 /// be running.
 fn run(args: &[&str], stdin: &str) -> Output {
     let dir = tempfile::tempdir().expect("tempdir");
+    run_in(dir.path(), args, stdin)
+}
+
+/// [`run`] against a data directory the caller prepared.
+fn run_in(data_dir: &Path, args: &[&str], stdin: &str) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_trusty-mcp"))
         .args(args)
-        .env("TRUSTY_DATA_DIR_OVERRIDE", dir.path())
+        .env("TRUSTY_DATA_DIR_OVERRIDE", data_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -54,7 +61,7 @@ fn run(args: &[&str], stdin: &str) -> Output {
 /// can act on, and must not corrupt a stdio channel a client may already be
 /// reading.
 /// What: exit 2, empty stdout, and a stderr that names both the rejected
-/// service and the ones that exist.
+/// service and the one that exists.
 /// Test: this test.
 #[test]
 fn an_unknown_service_exits_two_with_nothing_on_stdout() {
@@ -68,10 +75,70 @@ fn an_unknown_service_exits_two_with_nothing_on_stdout() {
     );
 
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("review"), "{stderr}");
-    assert!(stderr.contains("memory"), "{stderr}");
-    assert!(stderr.contains("search"), "{stderr}");
-    assert!(stderr.contains("analyze"), "{stderr}");
+    assert!(
+        stderr.starts_with("trusty-mcp: unknown service \"review\" — expected one of memory\n"),
+        "{stderr}"
+    );
+}
+
+/// Every spelling of a removed service, its app name, and what replaces it.
+const REMOVED: [(&str, &str, &str); 4] = [
+    ("search", "trusty-search", "trusty-search serve"),
+    ("trusty-search", "trusty-search", "trusty-search serve"),
+    ("analyze", "trusty-analyze", "trusty-analyze mcp"),
+    ("trusty-analyze", "trusty-analyze", "trusty-analyze mcp"),
+];
+
+/// Assert the removed-service contract: exit 2, silent stdout, one stderr line
+/// that names the replacement.
+fn assert_removed(out: &Output, arg: &str, replacement: &str) {
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{arg} must exit 2: {stderr}");
+    assert!(
+        out.stdout.is_empty(),
+        "{arg}: stdout must stay clean: {:?}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert_eq!(stderr.lines().count(), 1, "{arg}: one message: {stderr}");
+    assert!(
+        stderr.contains(&format!("`{replacement}`")),
+        "{arg} must name `{replacement}`: {stderr}"
+    );
+}
+
+/// Why: #14428 — the search and analyze sockets do not answer `initialize`, so
+/// a client configured with either service must be told what to run instead.
+/// What: with no daemon, both spellings of each meet [`assert_removed`].
+/// Test: this test.
+#[test]
+fn a_removed_service_names_its_replacement() {
+    for (arg, _, replacement) in REMOVED {
+        assert_removed(&run(&[arg], ""), arg, replacement);
+    }
+}
+
+/// Why: #14428 — a daemon that is up must not change the answer.
+/// What: with a listener bound where the daemon would bind, the answer is the
+/// same and nothing dials the socket.
+/// Test: this test.
+#[test]
+fn a_removed_service_is_refused_while_its_daemon_listens() {
+    for (arg, app, replacement) in REMOVED {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(dir.path().join(app)).expect("the daemon's data directory");
+        let listener = UnixListener::bind(dir.path().join(app).join(format!("{app}.sock")))
+            .expect("bind the daemon's socket");
+        listener.set_nonblocking(true).expect("nonblocking");
+
+        assert_removed(&run_in(dir.path(), &[arg], ""), arg, replacement);
+
+        let dialled = listener.accept().map(|_| ()).map_err(|e| e.kind());
+        assert_eq!(
+            dialled,
+            Err(std::io::ErrorKind::WouldBlock),
+            "{arg} dialled"
+        );
+    }
 }
 
 /// Why: a bare invocation is the most likely mistake, and the least useful
@@ -100,7 +167,11 @@ fn help_exits_zero_and_still_writes_nothing_to_stdout() {
 
     assert_eq!(out.status.code(), Some(0));
     assert!(out.stdout.is_empty(), "stdout is the JSON-RPC channel");
-    assert!(String::from_utf8_lossy(&out.stderr).contains("trusty-mcp <service>"));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("trusty-mcp <service>"), "{stderr}");
+    // #14428: the removed services are not advertised.
+    assert!(!stderr.contains("search"), "{stderr}");
+    assert!(!stderr.contains("analyze"), "{stderr}");
 }
 
 /// Why: the arm this binary exists to get right (#6309). Nothing is listening
