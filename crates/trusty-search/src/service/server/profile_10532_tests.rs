@@ -540,7 +540,8 @@ async fn an_exclude_change_removes_a_file_whose_write_was_refused() {
         .await
         .expect("PATCH");
     assert!(patched["profile_purge"]["error"].is_null(), "{patched}");
-    assert_eq!(chunks_of(&state, id, REFUSED).await, 0, "{patched}");
+    let left = chunks_of(&state, id, REFUSED).await;
+    assert_eq!(left, 0, "the purge kept a chunk: {patched}");
     let idx = indexer.read().await;
     assert!(!idx.has_unsaved_files(), "a purged file kept the mark");
     idx.flush_corpus_to_disk(&root).await.expect("flush");

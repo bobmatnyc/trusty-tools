@@ -40,7 +40,8 @@ async fn refuse(idx: &CodeIndexer, vectors: &FlakyStore) -> Vec<String> {
 /// Require that no store holds [`FILE`], also after a flush and a restart, and
 /// that [`KEPT`] is still there.
 async fn assert_gone(idx: &CodeIndexer, vectors: &FlakyStore, ids: &[String]) {
-    assert_eq!(map_ids_under(idx, DIR).await, Vec::<String>::new());
+    let left = map_ids_under(idx, DIR).await;
+    assert!(left.is_empty(), "the chunk map keeps {left:?}");
     let words = idx.bm25.read().await.score_query_all("refused_q13905", 10);
     assert!(words.is_empty(), "the word lane keeps {words:?}");
     for id in ids {
@@ -61,8 +62,9 @@ async fn assert_gone(idx: &CodeIndexer, vectors: &FlakyStore, ids: &[String]) {
 
 /// Why: `remove_files` planned from redb rows alone and answered success over
 /// chunks the next shutdown wrote back. Red before the fix: the chunk stays.
-/// What: a removal whose redb delete fails is an error that keeps the mark and
-/// the chunk. The retry then empties every store and ends the mark.
+/// What: the removal empties every store and ends the mark. For a second
+/// refused write, a removal whose redb delete fails is an error that keeps the
+/// mark and the chunk, and its retry finishes.
 /// Test: this test.
 #[tokio::test]
 // #11445: reaches the index-identity file; see IDENTITY_REACHING.
@@ -73,7 +75,15 @@ async fn remove_files_takes_a_file_whose_write_was_refused() {
     let (idx, vectors) = indexer(id, &dir.path().join("index.redb"));
     idx.index_file(KEPT, "fn kept() {}\n").await.expect("seed");
     let ids = refuse(&idx, &vectors).await;
+    let counts = idx.remove_files_matching(&prefix(DIR)).await;
+    assert_eq!(
+        counts.expect("remove").removed_chunks,
+        0,
+        "no row left redb"
+    );
+    assert_gone(&idx, &vectors, &ids).await;
 
+    let ids = refuse(&idx, &vectors).await;
     let seam = &super::super::TEST_FAIL_SLICE_FROM;
     seam.lock().expect("seam").push((id.to_string(), 0));
     let refused = idx.remove_files_matching(&prefix(DIR)).await;
@@ -82,12 +92,8 @@ async fn remove_files_takes_a_file_whose_write_was_refused() {
     assert!(idx.has_unsaved_files(), "an unfinished delete ended it");
     assert_eq!(map_ids_under(&idx, DIR).await, ids, "a retry needs them");
 
-    let counts = idx.remove_files_matching(&prefix(DIR)).await;
-    assert_eq!(
-        counts.expect("remove").removed_chunks,
-        0,
-        "no row left redb"
-    );
+    let retry = idx.remove_files_matching(&prefix(DIR)).await;
+    assert!(retry.is_ok(), "{retry:?}");
     assert_gone(&idx, &vectors, &ids).await;
 }
 
