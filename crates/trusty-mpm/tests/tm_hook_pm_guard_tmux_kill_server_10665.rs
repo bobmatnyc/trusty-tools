@@ -158,7 +158,7 @@ fn every_other_finding_is_logged_and_allowed() {
     for command in [
         format!("bash {}", script.display()),
         format!(
-            "cat > {s} <<'EOF'\ntmux kill-server\nEOF\nbash {s}",
+            "cat > {s} <<'EOF'\ntmux -S \"$SOCK\" kill-server\nEOF\nbash {s}",
             s = script.display()
         ),
         "awk 'BEGIN{system(\"tmux kill-server\")}'".to_string(),

@@ -472,17 +472,91 @@ fn prose_about_the_kill_is_data() {
     }
 }
 
-/// A script that one call writes and runs does not exist when the hook reads
-/// the call, so it is logged.
+/// The kill of the server, and the signal to its process.
+const KILLS: [&str; 2] = ["tmux kill-server", "pkill -x tmux"];
+
+/// A script that one call writes and runs is judged by its text in the call.
 #[test]
-fn a_script_written_and_run_in_one_call_is_logged() {
+fn a_script_the_call_writes_and_runs_is_refused() {
     for on in [false, true] {
         let host = Host::new(on);
-        for kill in ["pkill -x tmux", "tmux kill-server"] {
+        for kill in KILLS {
+            let body = format!("<<'EOF'\n{kill}\nEOF\n");
+            for command in [
+                format!("cat > k.sh {body}bash k.sh"),
+                format!("cat >> k.sh {body}bash -x ./k.sh now"),
+                format!("tee k.sh {body}sh k.sh"),
+                format!("cat > k.sh {body}chmod +x k.sh && ./k.sh"),
+                format!("cat > /tmp/d/k.sh {body}cd /tmp/d && . ./k.sh"),
+                format!("cat > \"$F\" {body}source \"${{F}}\""),
+                format!("cat > notes.md {body}bash notes.md"),
+            ] {
+                host.assert_refused(&command);
+            }
+        }
+        // The signal forms #10702 refused before.
+        for command in [
+            "x=$(cat <<'EOF'\npkill -x tmux\nEOF\n)\neval \"$x\"",
+            "{ cat <<'EOF'\npkill -x tmux\nEOF\n} > k.sh; sh k.sh",
+            "ssh localhost <<'EOF'\npkill -x tmux\nEOF",
+        ] {
+            host.assert_refused(command);
+        }
+    }
+}
+
+/// Text the call stores and does not run is data.
+#[test]
+fn a_document_the_call_does_not_run_is_allowed() {
+    for on in [false, true] {
+        let host = Host::new(on);
+        for kill in KILLS {
+            let body = format!("<<'EOF'\n{kill}\nEOF\n");
+            for command in [
+                format!("cat > k.sh {body}git add k.sh"),
+                format!("cat > notes.md {body}bash scripts/none.sh notes.md"),
+                format!("cat > notes.md {body}gh pr create --title t --body-file notes.md"),
+                format!("F=$(mktemp)\ncat > \"$F\" {body}gh issue comment 1 --body-file \"$F\""),
+                format!("BODY=$(cat {body})\ngh pr create --title t --body \"$BODY\""),
+                format!("cd /tmp && git commit -F - {body}bash scripts/none.sh"),
+            ] {
+                host.assert_runs(&command);
+            }
+        }
+        host.assert_runs("cat > k.sh <<'EOF'\ntmux -S /var/x/s kill-server\nEOF\nbash k.sh");
+    }
+}
+
+/// A stored script that cannot be matched to what the call runs is logged.
+#[test]
+fn a_stored_script_run_under_another_name_is_logged() {
+    for on in [false, true] {
+        let host = Host::new(on);
+        for kill in KILLS {
             let before = host.logged().len();
-            host.assert_runs(&format!("cat > k.sh <<'EOF'\n{kill}\nEOF\nbash k.sh"));
+            host.assert_runs(&format!(
+                "cat > k.sh <<'EOF'\n{kill}\nEOF\nmv k.sh j.sh && chmod +x j.sh && ./j.sh"
+            ));
             assert!(host.logged().len() > before, "on={on} {kill}");
         }
+    }
+}
+
+/// A substitution is read whole, its pipes and newlines included.
+#[test]
+fn a_kill_fed_by_an_unquoted_substitution_is_refused() {
+    for on in [false, true] {
+        let host = Host::new(on);
+        for command in [
+            "for p in $(ps ax | grep tmux | awk '{print $1}'); do kill $p; done",
+            "p=$(ps ax | grep tmux | awk '{print $1}')\nkill $p",
+            "p=$(ps ax | grep tmux | awk '{print $1}'); kill -9 \"$p\"",
+        ] {
+            host.assert_refused(command);
+        }
+        // #12199, a rule of pm-guard only.
+        let found = host.hook("--pm-guard", "echo $(true\npkill -x make)", true);
+        assert!(found.contains("#12199"), "on={on}: {found}");
     }
 }
 

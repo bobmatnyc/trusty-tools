@@ -403,12 +403,14 @@ fn a_socket_variable_is_read_from_its_one_assignment() {
 }
 
 /// #10665 r3 (df-D77): a kill word that no judged tmux command accounts for
-/// — a script written and run in the same command, an interpreter, a remote
-/// shell, an alias. Ruling Dac: log-only (#10706).
+/// — an interpreter, a remote shell, an alias. Ruling Dac: log-only (#10706).
+/// #14510: a script written and run in the same command is refused.
 #[test]
 fn a_kill_word_no_tmux_hit_accounts_for_is_log_only() {
+    assert!(refused(
+        "cat > /tmp/k.sh <<'EOF'\nexport TMUX_TMPDIR=/tmp/s\ntmux kill-server\nEOF\nbash /tmp/k.sh"
+    ));
     for command in [
-        "cat > /tmp/k.sh <<'EOF'\nexport TMUX_TMPDIR=/tmp/s\ntmux kill-server\nEOF\nbash /tmp/k.sh",
         "tee /tmp/x.sh <<< 'tmux kill-server' && sh /tmp/x.sh",
         "awk 'BEGIN{system(\"tmux kill-server\")}'",
         "tclsh <<< 'exec tmux kill-server'",
