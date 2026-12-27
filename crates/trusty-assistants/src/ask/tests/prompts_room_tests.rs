@@ -3,8 +3,9 @@
 //! Why: tm's prompt capture writes palace `owner-profile`, room `prompts`, and
 //! an own palace bound to it got tm's prompts from the MCP `memory_list`.
 //! What: [`crate::ask::memory_read::wrap`] over a fake `memory_list` that
-//! honours `room`, `tag` and `limit` as the daemon does, and a `palace_list`
-//! that lists the own palace.
+//! honours `room`, `tag` and `limit` as the daemon does and cuts its reply at
+//! the daemon's byte ceiling ([`crate::uds_mock::byte_capped`]), and a
+//! `palace_list` that lists the own palace.
 //! Test: this module IS the test surface.
 
 use std::sync::{Arc, Mutex};
@@ -15,6 +16,7 @@ use trusty_code::tools::{ToolExecutor, ToolRegistry, ToolResult};
 
 use crate::ask::memory_read::{OwnPalace, READ_FAILED, wrap};
 use crate::tools::assistant_memory::daemon::PROMPTS_NOT_LISTED;
+use crate::uds_mock::byte_capped;
 
 const MEMORY: &str = "trusty-memory";
 /// The own palace: the one tm's prompt capture writes to.
@@ -22,11 +24,12 @@ const PALACE: &str = "owner-profile";
 /// The own fact, in the default room.
 const FACT: &str = "Prefers short replies";
 
-/// A fake `memory_list` over one fact and two prompts (prompts first); it
-/// records every call's arguments. `lookup` replaces its answer to a list
+/// A fake `memory_list` over `bulk` + 2 prompts, then one fact; it records
+/// every call's arguments. `lookup` replaces its answer to a list
 /// naming the `prompts` room when set.
 struct Listing {
     calls: Arc<Mutex<Vec<Value>>>,
+    bulk: usize,
     lookup: Option<Value>,
 }
 
@@ -44,23 +47,23 @@ impl ToolExecutor for Listing {
         self.calls.lock().expect("calls").push(args.clone());
         let room = args["room"].as_str().map(|r| r.trim().to_lowercase());
         if let (Some("prompts"), Some(lookup)) = (room.as_deref(), &self.lookup) {
-            return ToolResult::ok(lookup.to_string());
+            return ToolResult::ok(byte_capped(&args, lookup.clone()).to_string());
         }
-        let rows = [
-            ("p-1", "prompts", "tm prompt 1"),
-            ("p-2", "prompts", "tm prompt 2"),
-            ("f-1", "general", FACT),
-        ];
+        let bulk = (0..self.bulk).map(|n| (format!("bulk-{n}"), "prompts", "tm prompt"));
+        let rows = bulk.chain([
+            ("p-1".to_string(), "prompts", "tm prompt 1"),
+            ("p-2".to_string(), "prompts", "tm prompt 2"),
+            ("f-1".to_string(), "general", FACT),
+        ]);
         let limit = args["limit"].as_u64().unwrap_or(50) as usize;
         let drawers: Vec<Value> = rows
-            .iter()
             .filter(|r| room.as_deref().is_none_or(|room| r.1 == room))
             .take(limit)
             .map(|r| json!({"drawer_id": r.0, "content": r.2, "tags": ["prompt-capture"]}))
             .collect();
-        ToolResult::ok(
-            json!({"palace": args["palace"], "drawers": drawers, "hide_retired": true}).to_string(),
-        )
+        let page = json!({"palace": args["palace"], "drawers": drawers, "hide_retired": true});
+        // #14051: the real daemon cuts the reply here.
+        ToolResult::ok(byte_capped(&args, page).to_string())
     }
 }
 
@@ -84,11 +87,17 @@ impl ToolExecutor for Palaces {
 
 /// One wrapped `memory_list` of `args`: the result and every call's arguments.
 async fn list(args: Value, lookup: Option<Value>) -> (ToolResult, Vec<Value>) {
+    list_over(0, args, lookup).await
+}
+
+/// [`list`] with `bulk` more prompts, which sort first.
+async fn list_over(bulk: usize, args: Value, lookup: Option<Value>) -> (ToolResult, Vec<Value>) {
     let name = composed_name(MEMORY, "memory_list");
     let calls = Arc::new(Mutex::new(Vec::new()));
     let mut scratch = ToolRegistry::new();
     scratch.register(Arc::new(Listing {
         calls: Arc::clone(&calls),
+        bulk,
         lookup,
     }));
     scratch.register(Arc::new(Palaces));
@@ -172,4 +181,30 @@ async fn a_wrapped_list_of_a_prompts_room_past_ten_thousand_still_lists() {
     assert!(!result.is_error(), "{}", result.content());
     assert_eq!(listed(result.content()), [FACT]);
     assert_eq!(calls.len(), 2, "{} calls", calls.len());
+}
+
+/// Why: #14051 — with 7,000 prompts the lookup and the list both pass the
+/// daemon's byte ceiling; the wrapped list still shows the own fact and no
+/// prompt, also when the model asks for the ceiling (`full: false`).
+#[tokio::test]
+async fn a_wrapped_list_past_the_reply_ceiling_shows_the_own_fact_only() {
+    for args in [json!({}), json!({ "full": false, "max_bytes": 2_000 })] {
+        let (result, _) = list_over(7_000, args.clone(), None).await;
+        assert!(!result.is_error(), "{args}: {}", result.content());
+        assert_eq!(listed(result.content()), [FACT], "{args}");
+    }
+}
+
+/// Why: #14051 — a prompts lookup the server says it cut is a failed read: the
+/// model gets the plain read-failed lead and the list is never sent.
+#[tokio::test]
+async fn a_wrapped_list_on_a_cut_lookup_lists_nothing() {
+    let cut = json!({
+        "drawers": [{ "drawer_id": "p-1" }],
+        "truncated": true, "returned": 1, "withheld": 1,
+    });
+    let (result, calls) = list(json!({}), Some(cut)).await;
+    assert!(result.is_error(), "{}", result.content());
+    assert_eq!(result.content(), READ_FAILED);
+    assert_eq!(calls.len(), 1, "the list was sent: {calls:?}");
 }

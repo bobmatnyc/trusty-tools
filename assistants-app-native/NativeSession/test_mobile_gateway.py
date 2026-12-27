@@ -289,7 +289,7 @@ class MobilePairing(GatewayHarness):
     def test_pairing_admin_absent_for_approved_remote_phone(self):
         self.enroll()
         session = self.unlock()
-        for operation in ("status", "invite", "approve", "revoke", "workspace"):
+        for operation in ("status", "invite", "approve", "revoke", "workspace", "okg"):
             path = "/api/paired-devices/" + operation
             self.assertEqual(self.request("POST", path, {}, self.headers(session, path, "POST", b"{}"))[0], 404)
 
@@ -300,7 +300,6 @@ class MobilePairing(GatewayHarness):
         for method, path in (("GET", "/api/console/assistants/settings/projects"),
                              ("POST", "/api/console/assistants/settings/projects"),
                              ("PATCH", "/api/console/assistants/settings/projects"),
-                             ("GET", "/api/console/assistants/settings/profile"),
                              ("PATCH", "/api/console/assistants/settings/profile"),
                              ("PUT", "/api/console/assistants/writer/project")):
             with self.subTest(method=method, path=path):

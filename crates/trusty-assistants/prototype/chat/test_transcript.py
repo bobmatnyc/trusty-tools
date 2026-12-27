@@ -24,6 +24,7 @@ from pathlib import Path
 
 import mock_stream
 from test_threads import ChatCase
+from test_composer_client import PHOTO_STUB
 from test_threads_client import HARNESS as BASE_HARNESS
 from test_threads_client import PAGE
 
@@ -121,7 +122,7 @@ TRANSCRIPT_STEPS = r"""
   // #12615: one live turn with a narration, a tool step, a produced file and a result.
   pendingFor = true;
   byId["attach-btn"].disabled = false;
-  await (async () => { const f = new File(["png"], "shot.png"); byId.file.files = [f]; byId.file.onchange(); })(); await tick();
+  await (async () => { const f = new File([png(40, 30)], "shot.png"); byId.file.files = [f]; byId.file.onchange(); })(); await tick(); await tick();
   byId.text.value = "make the plan"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
   const es2 = sources[sources.length - 1];
   await fire(es2, "chunk", { text: "Let me look." });
@@ -165,7 +166,9 @@ TRANSCRIPT_STEPS = r"""
 
 
 def transcript_harness() -> str:
-    h = BASE_HARNESS.replace("const calls = [];", "const calls = []; let listBody = null, threadBody = null, pendingFor = false;")
+    # #14350: the page converts an attached picture, so the sample is a PNG and the canvas is a stand-in.
+    canvas = "const plain = document.createElement; document.createElement = (tag) => tag === 'canvas' ? canvasNode(plain(tag)) : plain(tag);\n"
+    h = BASE_HARNESS.replace("const calls = [];", PHOTO_STUB + canvas + "const calls = []; let listBody = null, threadBody = null, pendingFor = false;")
     h = h.replace("""  if (url.startsWith("/api/threads")) body = { threads: [], assistants: ["uat"] };""",
                   """  if (url.startsWith("/api/threads")) body = listBody || { threads: [], assistants: ["uat"] };
   if (/\\/threads\\/thr_s$/.test(url)) body = threadBody;

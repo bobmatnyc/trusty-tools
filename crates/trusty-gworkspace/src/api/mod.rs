@@ -10,4 +10,5 @@ pub mod auth;
 pub mod bulk;
 pub mod client;
 pub mod constants;
+pub mod sent_mail;
 pub mod services;

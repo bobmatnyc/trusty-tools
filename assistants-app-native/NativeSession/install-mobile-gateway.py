@@ -24,7 +24,8 @@ PORT = 47620
 PROXY = f"http://127.0.0.1:{PORT}"
 PYTHON = "/opt/homebrew/bin/python3"
 # Every module mobile_gateway.py imports from this folder; test_install_modules.py checks the list.
-MODULES = ("access_log.py", "gateway.py", "marin_speech.py", "mobile_gateway.py", "mobile_sessions.py")
+MODULES = ("access_log.py", "gateway.py", "marin_speech.py", "mobile_gateway.py", "mobile_sessions.py",
+           "okg_reads.py", "okg_switch.py", "phone_reads.py", "spoken_numbers.py")
 
 
 def run(*args):

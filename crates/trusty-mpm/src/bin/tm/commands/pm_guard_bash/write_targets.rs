@@ -37,10 +37,13 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 
 use super::bash_tokens::{RedirectRole, redirect_role, tokenize};
+use super::body_reading::{self, keep};
+use super::brace_bodies;
 use super::continuation;
 use super::credential_print::heredoc_operators;
 use super::heredoc::scan_work::{Site, charge};
-use super::heredoc::{DataBody, HeredocBodies, blank_spans, split_heredoc_bodies};
+use super::heredoc::{DataBody, HeredocBodies, split_heredoc_bodies};
+use super::heredoc_cut::{cut_heredocs, past_lifted_body};
 use super::heredoc_line::line_runs_a_shell;
 use super::substitutions::{Substitution, expanding_heredoc_substitutions};
 use super::write_verbs;
@@ -105,7 +108,7 @@ pub(crate) fn shell_segments_map<T>(
     command: &str,
     per_segment: &dyn Fn(&str) -> Result<Vec<T>, UnplaceableWrite>,
 ) -> Result<Vec<T>, UnplaceableWrite> {
-    targets_at(command, 0, per_segment, false, &mut HashSet::new())
+    targets_at(command, 0, per_segment, false, &mut Walk::default())
 }
 
 /// [`shell_segments_map`] for a reader of WRITES (#12419): each
@@ -122,25 +125,43 @@ pub(crate) fn write_segments_map<T>(
     command: &str,
     per_segment: &dyn Fn(&str) -> Result<Vec<T>, UnplaceableWrite>,
 ) -> Result<Vec<T>, UnplaceableWrite> {
-    targets_at(command, 0, per_segment, true, &mut HashSet::new())
+    targets_at(command, 0, per_segment, true, &mut Walk::default())
+}
+
+/// Every text [`write_segments_map`] reads as a command: `command`, each
+/// wrapper's string and each lifted body (#13972). `None` when it refuses.
+/// Test: `a_qualifier_in_text_a_shell_runs_is_unseen_code_13972`.
+pub(super) fn write_texts(command: &str) -> Option<Vec<String>> {
+    let mut walk = Walk::default();
+    let read = targets_at::<()>(command, 0, &|_| Ok(Vec::new()), true, &mut walk);
+    read.ok().map(|_| walk.texts)
+}
+
+/// What one top-level [`targets_at`] call has read.
+#[derive(Default)]
+struct Walk {
+    /// Every body text walked; a repeat is skipped, as a text yields the same
+    /// results at any depth.
+    judged: HashSet<String>,
+    /// #13972: every text read, in order.
+    texts: Vec<String>,
 }
 
 /// [`shell_segments_map`] at one nesting depth: the outer text's segments,
 /// each wrapper's inner command, then each lifted body. `writes` selects
-/// [`write_segments_map`]'s reading. `judged` holds every body text already
-/// walked in this top-level call; a repeat is skipped, as a text yields the
-/// same results at any depth.
+/// [`write_segments_map`]'s reading; `walk` is shared by the whole call.
 fn targets_at<T>(
     command: &str,
     depth: usize,
     per_segment: &dyn Fn(&str) -> Result<Vec<T>, UnplaceableWrite>,
     writes: bool,
-    judged: &mut HashSet<String>,
+    walk: &mut Walk,
 ) -> Result<Vec<T>, UnplaceableWrite> {
     charge(Site::JudgedBody, 1);
     if depth > MAX_SUBSTITUTION_DEPTH {
         return Err(TOO_DEEP);
     }
+    walk.texts.push(command.to_owned());
     let heredocs = HeredocBodies::scan(command);
     // #12419: here-document prose is blanked before quotes are read;
     // offsets are kept, so the original's scan still frames the shell bodies.
@@ -172,6 +193,8 @@ fn targets_at<T>(
     } else {
         split_shell_segments_raw(&outer)
     };
+    // #14108: a body behind `repeat 2 {`, `f() {` and the like is judged too.
+    let segments = brace_bodies::with_bodies(&outer, segments);
     for raw in segments {
         // #12419: bash removes a `\`-newline before it splits words.
         // #13057: join before trimming, so a segment that ends in `\`-newline
@@ -180,26 +203,33 @@ fn targets_at<T>(
         let joined = writes.then(|| continuation::joined(raw)).flatten();
         let joined = joined.as_deref().map(str::trim);
         let segment = joined.unwrap_or(raw.trim());
-        out.extend(per_segment(segment)?);
+        // #13972: a shell's body is lifted, so its operator opens nothing.
+        let past = writes.then(|| past_lifted_body(segment, &heredocs));
+        let segment = past.as_deref().unwrap_or(segment);
+        out.extend(keep(per_segment(segment))?);
         match shell_lex::wrapped_command(segment) {
             shell_lex::WrappedCommand::Inner(mut inner) => {
                 // An `env -S` string opens with more of `env`'s own options.
                 if writes && inner.trim_start().starts_with('-') {
                     inner.insert_str(0, "env ");
                 }
-                out.extend(targets_at(&inner, depth + 1, per_segment, writes, judged)?);
+                let found = targets_at(&inner, depth + 1, per_segment, writes, walk);
+                out.extend(keep(found)?);
             }
-            shell_lex::WrappedCommand::Unlexable => return Err(UNLEXABLE_WRAPPER),
-            shell_lex::WrappedCommand::None => {}
+            shell_lex::WrappedCommand::Unlexable if !body_reading::reads_bodies() => {
+                return Err(UNLEXABLE_WRAPPER);
+            }
+            shell_lex::WrappedCommand::Unlexable | shell_lex::WrappedCommand::None => {}
         }
     }
     for body in bodies {
         // #12431: a shell-run body's `$( )` is reached both by lifting the
         // body and by the expanded route; judge each text once per call.
-        if !judged.insert(body.clone()) {
+        if !walk.judged.insert(body.clone()) {
             continue;
         }
-        out.extend(targets_at(&body, depth + 1, per_segment, writes, judged)?);
+        let found = targets_at(&body, depth + 1, per_segment, writes, walk);
+        out.extend(keep(found)?);
     }
     Ok(out)
 }
@@ -252,10 +282,10 @@ fn segments_past_escapes(command: &str) -> Vec<&str> {
 /// a pipe (`cmd <<'EOF' | sed -n 1p`) sat in the `sed` segment, which then
 /// failed to tokenize and was refused as an unlexable verb.
 /// What: every body [`HeredocBodies::data`] lists, and its terminator line,
-/// is replaced by spaces, newlines and offsets kept
-/// ([`blank_spans`]). The terminator goes too: left in place it reads as one
-/// more operand of a later pipe stage (`cmd <<'EOF' | cp a X` read `EOF` as
-/// the destination). A shell-run body is shell source and stays. #13057: an
+/// is replaced by spaces, newlines and offsets kept, and its operator marked
+/// as read so no later scan finds it open (#13972, [`cut_heredocs`]). The
+/// terminator goes too: left in place it reads as one more operand of a later
+/// pipe stage (`cmd <<'EOF' | cp a X` read `EOF` as the destination). A shell-run body is shell source and stays. #13057: an
 /// unquoted-delimiter body goes too: [`targets_at`] reads its `$( … )` and
 /// backticks from the original text, and the rest of it is data, so `Bob's`
 /// there no longer opens a quote. #13057: so does a claimed body the scan
@@ -266,7 +296,7 @@ fn segments_past_escapes(command: &str) -> Vec<&str> {
 /// `a_heredoc_beside_an_anchor_write_is_still_denied_12419`,
 /// `write_targets_read_past_a_quoted_heredoc_body_12419`,
 /// `an_unquoted_heredoc_body_with_an_apostrophe_is_allowed_13057`.
-fn blank_data_bodies<'a>(command: &'a str, heredocs: &HeredocBodies) -> Cow<'a, str> {
+pub(super) fn blank_data_bodies<'a>(command: &'a str, heredocs: &HeredocBodies) -> Cow<'a, str> {
     let data = heredocs.data();
     let ops = (heredocs.bodies().len() > data.len()).then(|| heredoc_operators(command));
     let misread = |body: &&DataBody| {
@@ -280,20 +310,14 @@ fn blank_data_bodies<'a>(command: &'a str, heredocs: &HeredocBodies) -> Cow<'a, 
                 .find(|(at, _)| (start..end).contains(at))
                 .is_some_and(|&(at, _)| !owner_runs_a_shell(&command[start..end], at - start))
     };
-    let mut spans: Vec<(usize, usize)> = data
+    let cut: Vec<&DataBody> = data
         .iter()
         .chain(heredocs.bodies().iter().filter(misread))
-        .map(|body| {
-            let (start, end) = body.span;
-            let line = command[end..].find('\n').map_or(command.len(), |n| end + n);
-            (start, line)
-        })
         .collect();
-    spans.sort_unstable();
-    if spans.is_empty() {
+    if cut.is_empty() {
         Cow::Borrowed(command)
     } else {
-        Cow::Owned(blank_spans(command, &spans))
+        Cow::Owned(cut_heredocs(command, cut))
     }
 }
 
@@ -375,14 +399,32 @@ fn owner_part(line: &str, op_at: usize) -> &str {
 /// Test: `shell_write_targets_reads_redirects_and_git_output`,
 /// `write_targets_reads_every_redirect_of_a_segment`.
 pub(super) fn segment_write_targets(segment: &str) -> Result<Vec<String>, UnplaceableWrite> {
+    let mut out = segment_redirect_targets(segment);
+    out.extend(segment_program_targets(segment)?);
+    Ok(out)
+}
+
+/// The redirect targets of [`segment_write_targets`]: the shell's own writes.
+/// #13972: a wrapper's directory (`env -C DIR`) does not place them.
+pub(super) fn segment_redirect_targets(segment: &str) -> Vec<String> {
     if segment.is_empty() {
-        return Ok(Vec::new());
+        return Vec::new();
     }
-    let mut out: Vec<String> = scan_file_write_redirects(segment)
+    scan_file_write_redirects(segment)
         .into_iter()
         // #8730: `>(…)` is a process substitution, whose body is lifted.
         .filter(|target| !target.is_empty() && !target.starts_with('('))
-        .collect();
+        .collect()
+}
+
+/// The rest of [`segment_write_targets`]: the files the segment's program
+/// writes (a git write option, `tee` operands). #13972: a wrapper's
+/// directory places these.
+pub(super) fn segment_program_targets(segment: &str) -> Result<Vec<String>, UnplaceableWrite> {
+    let mut out = Vec::new();
+    if segment.is_empty() {
+        return Ok(out);
+    }
     if first_command_token(segment).as_deref() == Some("git")
         && let Some(target) = shell_lex::git_file_write_target(segment)
         && !target.is_empty()

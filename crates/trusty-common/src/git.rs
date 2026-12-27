@@ -27,6 +27,9 @@
 //! `trusty-mpm::core::git_maintenance` for the ambient case — an operator
 //! running git directly in a worktree, outside anything that calls this
 //! module.
+//! Every command also carries [`EXPLICIT_BARE_ARGS`], so git calls ignore a
+//! bare repository that is found only by its directory. A caller that means
+//! such a repository names it: `command_in(dir)` followed by `--git-dir=.`.
 //! Test: `command_disables_maintenance_and_gc`,
 //! `command_in_adds_dash_c_before_the_directory`,
 //! `tokio_command_disables_maintenance_and_gc` (feature `unconditional-only`).
@@ -36,7 +39,9 @@
 //! [`tokio_command`]: crate::git::tokio_command
 //! [`tokio_command_in`]: crate::git::tokio_command_in
 //! [`MAINTENANCE_DISABLE_ARGS`]: crate::git::MAINTENANCE_DISABLE_ARGS
+//! [`EXPLICIT_BARE_ARGS`]: crate::git::EXPLICIT_BARE_ARGS
 
+use std::ffi::OsStr;
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -194,6 +199,18 @@ fn kill_and_reap(mut child: Child) {
 /// Test: `command_disables_maintenance_and_gc`.
 pub const MAINTENANCE_DISABLE_ARGS: &[&str] = &["-c", "maintenance.auto=false", "-c", "gc.auto=0"];
 
+/// `-c` argv pair that makes git ignore a bare repository it finds only by its
+/// directory.
+///
+/// Why: tm runs git in directories that hold project content, and such a
+/// directory must not choose the repository git works in.
+/// What: `safe.bareRepository=explicit`. Git then uses a bare repository only
+/// when `--git-dir` or `GIT_DIR` names it, and otherwise exits 128; a `.git`
+/// directory is unaffected. Git knows the key from version 2.38. An older git
+/// ignores it, and the option has no effect there.
+/// Test: `every_constructor_requires_an_explicit_bare_repository`.
+pub const EXPLICIT_BARE_ARGS: &[&str] = &["-c", "safe.bareRepository=explicit"];
+
 /// Environment variables that point git at a repository other than `-C`'s.
 ///
 /// Why: `git -C <dir>` obeys `GIT_DIR`/`GIT_WORK_TREE`/`GIT_COMMON_DIR` over
@@ -237,11 +254,20 @@ pub fn remove_redirects(cmd: &mut Command) {
 /// What: `git -c maintenance.auto=false -c gc.auto=0`, with no subcommand or
 /// `-C` yet — callers append their own args (and `-C`/`current_dir` where a
 /// target directory applies) exactly as they would on a plain
-/// `Command::new("git")`.
+/// `Command::new("git")`. [`EXPLICIT_BARE_ARGS`] follow the pairs above.
 /// Test: `command_disables_maintenance_and_gc`.
 pub fn command() -> Command {
-    let mut cmd = Command::new("git");
-    cmd.args(MAINTENANCE_DISABLE_ARGS);
+    command_with("git")
+}
+
+/// [`command`] for a caller-named git program.
+///
+/// Why: several probes take the program as a parameter so a test can pass a
+/// stub; they need the same options as every other call.
+/// Test: `every_constructor_requires_an_explicit_bare_repository`.
+pub fn command_with(program: impl AsRef<OsStr>) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.args(MAINTENANCE_DISABLE_ARGS).args(EXPLICIT_BARE_ARGS);
     // #10083: a socket another thread is mid-creating must not reach git.
     crate::child_fds::seal_inherited(&mut cmd);
     cmd
@@ -276,7 +302,7 @@ pub fn command_in(dir: &Path) -> Command {
 /// Test: `tokio_command_disables_maintenance_and_gc`.
 pub fn tokio_command() -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new("git");
-    cmd.args(MAINTENANCE_DISABLE_ARGS);
+    cmd.args(MAINTENANCE_DISABLE_ARGS).args(EXPLICIT_BARE_ARGS);
     // #10083: as in [`command`].
     crate::child_fds::seal_inherited_tokio(&mut cmd);
     cmd
@@ -290,6 +316,10 @@ pub fn tokio_command_in(dir: &Path) -> tokio::process::Command {
     cmd.arg("-C").arg(dir);
     cmd
 }
+
+#[cfg(test)]
+#[path = "git_options_tests.rs"]
+mod options_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -315,7 +345,14 @@ pub(crate) mod tests {
         let args = argv(&cmd);
         assert_eq!(
             args,
-            vec!["-c", "maintenance.auto=false", "-c", "gc.auto=0"]
+            vec![
+                "-c",
+                "maintenance.auto=false",
+                "-c",
+                "gc.auto=0",
+                "-c",
+                "safe.bareRepository=explicit",
+            ]
         );
     }
 
@@ -330,6 +367,8 @@ pub(crate) mod tests {
                 "maintenance.auto=false",
                 "-c",
                 "gc.auto=0",
+                "-c",
+                "safe.bareRepository=explicit",
                 "-C",
                 "/tmp/example-repo",
             ]
@@ -343,7 +382,14 @@ pub(crate) mod tests {
         let args = tokio_argv(&cmd);
         assert_eq!(
             args,
-            vec!["-c", "maintenance.auto=false", "-c", "gc.auto=0"]
+            vec![
+                "-c",
+                "maintenance.auto=false",
+                "-c",
+                "gc.auto=0",
+                "-c",
+                "safe.bareRepository=explicit",
+            ]
         );
     }
 
@@ -358,6 +404,8 @@ pub(crate) mod tests {
                 "maintenance.auto=false",
                 "-c",
                 "gc.auto=0",
+                "-c",
+                "safe.bareRepository=explicit",
                 "-C",
                 "/tmp/example-repo",
             ]
@@ -476,6 +524,8 @@ pub(crate) mod tests {
                 "maintenance.auto=false",
                 "-c",
                 "gc.auto=0",
+                "-c",
+                "safe.bareRepository=explicit",
                 "-C",
                 "/tmp/example-repo",
                 "status",

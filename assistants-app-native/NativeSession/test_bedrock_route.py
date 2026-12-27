@@ -94,6 +94,23 @@ class ForwardTests(harness.GatewayHarness):
         self.assertEqual(self.post(RESULT, session="0" * 64)[0], 401)
         self.assertEqual(Recording.seen, [])
 
+    def test_a_question_is_answered_only_from_a_paired_signed_in_phone(self):
+        # See #14331: a phone's answer or dismissal has the same checks as its other posts.
+        turn = "/api/assistants/izzie/threads/thr_0123456789abcdef/turns/turn_0123456789abcdef/request/"
+        for path in (turn + "answer", turn + "dismiss"):
+            self.assertEqual(self.request("POST", path, {})[0], 401, "no session")
+            self.assertEqual(self.post(path, signed=False)[0], 401)
+            self.assertEqual(self.post(path, session="0" * 64)[0], 401)
+            self.assertEqual(self.request("GET", path, headers=self.headers(self.session, path))[0], 404)
+            self.assertEqual(self.post(path + "/x")[0], 404)
+        self.assertEqual(Recording.seen, [])
+        for path in (turn + "answer", turn + "dismiss"):
+            self.assertEqual(self.post(path)[0], 200)
+        self.assertEqual([seen[0] for seen in Recording.seen], [turn + "answer", turn + "dismiss"])
+        self.assertTrue(self.store.revoke(harness.fingerprint(self.key)))
+        self.assertEqual(self.post(turn + "answer")[0], 401, "no longer paired")
+        self.assertEqual(len(Recording.seen), 2)
+
     def test_a_retired_handle_post_is_refused_before_ta_chat(self):
         _, data = self.request("POST", "/mobile/challenge", {"key": self.key})
         challenge = data["challenge"]

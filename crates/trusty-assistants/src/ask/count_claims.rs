@@ -32,6 +32,7 @@
 //! Test: `super::tests::unbacked_claim_cases_tests` — the whole module.
 
 use std::collections::HashSet;
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -158,21 +159,22 @@ static ARITHMETIC: LazyLock<Regex> =
 /// `super::tests::unbacked_claim_cases_tests::a_hedged_sentence_is_not_a_claim`,
 /// `super::tests::unbacked_claim_cases_tests::a_count_the_state_block_states_passes_with_no_call`,
 /// `super::tests::unbacked_claim_cases_tests::a_window_ask_match_or_count_with_no_call_is_replaced`.
+/// #14330: gives the byte range of each such claim; empty when there is none.
 pub(crate) fn unbacked(
     own: &str,
     kept: &str,
     question: &str,
     state: &str,
     calls: &[ToolCallRecord],
-) -> bool {
+) -> Vec<Range<usize>> {
     // #13309: a successful read backs the reply, as a Slack call backs a Slack claim.
     if calls.iter().any(|c| c.ok && !is_acting_class(&c.name)) {
-        return false;
+        return Vec::new();
     }
     // #13309: the window's format note and naming request are not the owner's data.
     let question = blank_not_counts(owner_turns::owner_question(question));
     if owner_data(&question) {
-        return false;
+        return Vec::new();
     }
     let mut stated: HashSet<u64> = NUMBER
         .find_iter(&question)
@@ -182,11 +184,16 @@ pub(crate) fn unbacked(
     stated.extend(state_numbers(state));
     let text = blank_not_counts(own);
     // #13309: fail closed — a sentence that cannot be read is a claim.
-    let claimed = sentences(&text).any(|range| {
-        text.get(range)
-            .is_none_or(|s| !HEDGE.is_match(s) && (MATCH.is_match(s) || counts(s, &stated)))
-    });
-    claimed || bare_count(&blank_not_counts(kept), &question, &stated)
+    let mut claims: Vec<Range<usize>> = sentences(&text)
+        .filter(|range| {
+            text.get(range.clone())
+                .is_none_or(|s| !HEDGE.is_match(s) && (MATCH.is_match(s) || counts(s, &stated)))
+        })
+        .collect();
+    if bare_count(&blank_not_counts(kept), &question, &stated) {
+        claims.push(0..kept.len());
+    }
+    claims
 }
 
 /// The counts the saved-state block `state` states: each section's item

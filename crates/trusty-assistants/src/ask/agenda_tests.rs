@@ -126,6 +126,34 @@ async fn items_from_all_sources_sort_by_time_then_source() {
     assert_eq!(rows[2]["due"], "2026-12-07T10:00:00+00:00");
 }
 
+/// #12800: a check runs many times a day and is no agenda entry; it neither
+/// fills the plan runs nor makes the source partial.
+#[tokio::test]
+async fn a_check_is_no_agenda_entry() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let created = "2026-12-06T12:00:00Z";
+    plan_fold(dir.path(), &[("Q", daily("09:30"))], created).await;
+    let store = PlanStore::at(dir.path().join("plans.jsonl"));
+    let new = NewPlan {
+        assistant: "alpha".to_string(),
+        title: "check".to_string(),
+        instruction: "synthetic".to_string(),
+        rule: crate::plan::check::DEFAULT_CHECK_RULE,
+        tz: Tz::UTC,
+        monitor: false,
+        origin_thread: None,
+    };
+    let spec = crate::plan::check::CheckSpec::email("work", Vec::new()).expect("spec");
+    store
+        .add_check(new, spec, at(created))
+        .await
+        .expect("check");
+    let fold = store.fold().await.expect("fold");
+    assert_eq!(fold.live().count(), 2);
+    let (runs, partial) = plan_items(&fold, &window());
+    assert_eq!((titles(&runs), partial), (vec!["Q"], None));
+}
+
 /// Ties at one instant: a whole-day item first, then calendar, task, plan.
 #[test]
 fn ties_order_dates_first_then_calendar_task_plan() {

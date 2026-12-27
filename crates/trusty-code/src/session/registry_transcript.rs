@@ -21,17 +21,22 @@ impl SessionRegistry {
     /// Why: [`Self::set_run_outcome`] adds up numbers. A call without usage
     /// counts as zero there, and a model without a price costs what a relative
     /// does.
-    /// What: a run whose last call was `cut_off` leaves both totals open, and so
+    /// What: a run with a call `cut_off` (#14139: the PM's or a coder's) leaves
+    /// both totals open, and so
     /// does one with `uncertain` failed calls that may have been charged, which
     /// are added to the record (#13793). A run without any call used nothing, so
     /// it leaves them known. An open total
     /// stays open for the rest of the session, since the totals cover all its
-    /// runs. An unknown `id` is a no-op. Only a micro run calls this.
+    /// runs. An unknown `id` is a no-op. A normal run (#14139) passes no
+    /// `turns`, since [`Self::set_run_outcome`] already checks them.
     /// Test: `task::micro_tests::context::an_unknown_total_is_not_recorded_as_a_figure`,
     /// `task::micro_tests::context::a_later_run_does_not_make_an_unknown_total_known`,
     /// `task::micro_tests::context::a_run_without_a_reply_has_unknown_totals`,
     /// `task::micro_tests::context::a_call_cut_off_by_the_deadline_leaves_the_totals_unknown`,
-    /// `task::micro_tests::context::failed_calls::a_run_that_sent_nothing_has_known_zero_totals`.
+    /// `task::micro_tests::context::failed_calls::a_run_that_sent_nothing_has_known_zero_totals`,
+    /// `task::executor::tests::spawn_task_run_deadline_exceeded_is_distinct_and_preserves_usage`,
+    /// `task::executor::tests::a_deadline_during_a_delegated_coders_call_leaves_the_totals_unknown`,
+    /// `task::executor::tests::a_failed_then_retried_call_in_normal_mode_leaves_the_totals_unknown`.
     pub(crate) fn note_unknown_totals(
         &self,
         id: &str,

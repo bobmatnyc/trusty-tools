@@ -225,18 +225,17 @@ fn enumerate_finds_worktree_at_an_unwalked_location() {
     );
 }
 
-/// The `.base` bare clone is the SECOND registry a managed project can own,
-/// and worktrees registered to it must be enumerated too.
+/// The old `<repo>/.base` layout is no longer supported: a worktree registered
+/// to that clone is not proposed, and it stays on disk.
 #[test]
-fn enumerate_finds_worktree_registered_to_base_clone() {
+fn enumerate_ignores_a_worktree_registered_to_the_old_clone() {
     let fixture = GitWorktreeFixture::new();
-    let wt = fixture.add_base_clone_worktree("session-in-base");
+    let current = fixture.add_worktree("current");
+    let old = fixture.add_bare_clone_worktree(&fixture.repo.join(".base"), "session-in-base");
     let found = enumerate_all(&fixture.repos_root, &[]);
-    let canonical = std::fs::canonicalize(&wt).unwrap_or_else(|_| wt.clone());
-    assert!(
-        found.contains(&canonical),
-        "a worktree registered to the .base clone must be enumerated; got {found:?}"
-    );
+    let canonical = |p: &std::path::Path| std::fs::canonicalize(p).expect("canonical");
+    assert_eq!(found, vec![canonical(&current)]);
+    assert!(old.join(".git").exists());
 }
 
 /// A plain directory sitting in a worktree-shaped location is NOT a worktree
@@ -558,14 +557,15 @@ fn scan_reports_the_excluded_set_with_reasons() {
 ///
 /// Why: this is the decisive counterexample from #4288 — path shape
 /// misclassifies 29% of worktrees, and the proof is two sibling directories
-/// inside `.base/.worktrees/` whose registries differ. A rule reading `/.base/`
-/// out of the path maps both to the base clone and is wrong about one of them.
+/// inside one `.worktrees/` whose registries differ. A rule that reads the
+/// owner out of the path maps both to one clone and is wrong about one of them.
 #[test]
 fn scan_reports_both_registries_for_the_same_path_prefix() {
     let fixture = GitWorktreeFixture::new();
-    let base_owned = fixture.add_base_clone_worktree("in-base-registry");
-    let base_worktrees_dir = fixture.repo.join(".base").join(".worktrees");
-    let repo_owned = fixture.add_worktree_at(&base_worktrees_dir, "in-repo-registry");
+    let second = fixture.second_clone();
+    let shared = fixture.repo.join(".worktrees");
+    let second_owned = GitWorktreeFixture::add_worktree_of(&second, &shared, "in-second");
+    let repo_owned = fixture.add_worktree_at(&shared, "in-repo-registry");
 
     let scan = scan_registered_worktrees(&fixture.repos_root, &[]);
     let registry_of = |p: &std::path::Path| -> std::path::PathBuf {
@@ -577,12 +577,12 @@ fn scan_reports_both_registries_for_the_same_path_prefix() {
             .clone()
     };
 
-    let base_root = std::fs::canonicalize(fixture.repo.join(".base")).expect("canonical .base");
+    let second_root = std::fs::canonicalize(&second).expect("canonical second clone");
     let repo_root = std::fs::canonicalize(&fixture.repo).expect("canonical repo");
-    assert_eq!(registry_of(&base_owned), base_root);
+    assert_eq!(registry_of(&second_owned), second_root);
     assert_eq!(registry_of(&repo_owned), repo_root);
     assert_ne!(
-        base_root, repo_root,
+        second_root, repo_root,
         "the two registries must genuinely differ, or this test proves nothing"
     );
 }
@@ -932,6 +932,46 @@ fn a_scan_past_its_deadline_answers_none() {
         open.iter().any(|s| s.path == canonical),
         "the unstopped scan must find the worktree; got {open:?}"
     );
+}
+
+/// 🔴 #14380: a project whose git was stopped by a time limit is unread, so the
+/// scan says it is incomplete, whether the project came from the repos root or
+/// from an adopted checkout. The scoped form keeps the flag.
+#[test]
+fn a_timed_out_scan_is_marked_incomplete() {
+    let fixture = GitWorktreeFixture::new();
+    fixture.add_worktree("cut-off");
+    let elsewhere = tempfile::tempdir().expect("tempdir");
+    let adopted = std::slice::from_ref(&fixture.repo);
+    let expired = std::time::Instant::now();
+
+    for (root, adopted) in [
+        (fixture.repos_root.as_path(), &[][..]),
+        (elsewhere.path(), adopted),
+    ] {
+        let read = scan_registry(root, adopted);
+        assert!(read.complete && !read.rows.is_empty(), "control: {read:?}");
+        let (cut, scoped) = crate::core::bounded_proc::with_deadline(expired, || {
+            (
+                scan_registry(root, adopted),
+                scan_registered_worktrees_in(root, adopted, &WorktreeScope::all()),
+            )
+        });
+        assert!(!cut.complete && cut.rows.is_empty(), "{cut:?}");
+        assert!(!scoped.complete, "{scoped:?}");
+    }
+}
+
+/// #14380: git answering with an error is an answer. A directory that is no
+/// repository, a broken checkout and a deleted one leave the scan complete.
+#[test]
+fn a_failed_git_leaves_the_scan_complete() {
+    let root = tempfile::tempdir().expect("tempdir");
+    std::fs::create_dir_all(root.path().join("owner/not-a-repo")).expect("plain directory");
+    std::fs::create_dir_all(root.path().join("owner/broken/.git")).expect("broken checkout");
+    let scan = scan_registry(root.path(), &[root.path().join("deleted")]);
+    assert!(scan.complete, "{scan:?}");
+    assert!(scan.rows.is_empty(), "{scan:?}");
 }
 
 /// The admitted subset reaches `prune` through `enumerate`, so it must widen

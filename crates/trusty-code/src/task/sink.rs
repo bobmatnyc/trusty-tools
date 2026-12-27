@@ -19,7 +19,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::agent_loop::{ContextBudgetSnapshot, ToolEventSink};
+use crate::agent_loop::{ContextBudgetSnapshot, LlmCall, LlmCallOutcome, ToolEventSink};
+use crate::mode::HarnessMode;
 use crate::session::SessionRegistry;
 use crate::tools::telemetry::ToolTelemetry;
 
@@ -43,6 +44,16 @@ impl SessionToolEventSink {
             registry,
             session_id: session_id.into(),
         }
+    }
+
+    /// `pm` for this session's top agent (`pm-<id>` or `micro-<id>`), else
+    /// `coder` (#14139) — the split the run result file groups usage by.
+    /// Test: `tests::forwards_model_call_events_with_role`.
+    fn role_of(&self, agent_id: &str) -> &'static str {
+        let top = [HarnessMode::DailyDriver, HarnessMode::Micro]
+            .into_iter()
+            .any(|mode| super::micro::top_agent_id(mode, &self.session_id) == agent_id);
+        if top { "pm" } else { "coder" }
     }
 }
 
@@ -208,6 +219,31 @@ impl ToolEventSink for SessionToolEventSink {
             .record_agent_failed(&self.session_id, agent, agent_id, error)
         {
             tracing::warn!(session_id = %self.session_id, agent, agent_id, "record_agent_failed failed: {e}");
+        }
+    }
+
+    /// Forward a model call's start (#14139). Same log-and-swallow contract
+    /// as the hooks above: a dropped event never becomes a call failure.
+    /// Test: `tests::forwards_model_call_events_with_role`.
+    fn llm_requested(&self, call: &LlmCall) {
+        let role = self.role_of(&call.agent_id);
+        if let Err(e) = self
+            .registry
+            .record_llm_requested(&self.session_id, role, call)
+        {
+            tracing::warn!(session_id = %self.session_id, agent = %call.agent, call_id = %call.call_id, "record_llm_requested failed: {e}");
+        }
+    }
+
+    /// Forward a model call's end (#14139). See [`Self::llm_requested`].
+    /// Test: `tests::forwards_model_call_events_with_role`.
+    fn llm_responded(&self, call: &LlmCall, outcome: &LlmCallOutcome) {
+        let role = self.role_of(&call.agent_id);
+        if let Err(e) = self
+            .registry
+            .record_llm_responded(&self.session_id, role, call, outcome)
+        {
+            tracing::warn!(session_id = %self.session_id, agent = %call.agent, call_id = %call.call_id, "record_llm_responded failed: {e}");
         }
     }
 }
@@ -473,6 +509,56 @@ mod tests {
             crate::events::Event::ContextBudget { working_context_pct, overhead_tokens, .. }
                 if working_context_pct == 75 && overhead_tokens == 50_000
         ));
+    }
+
+    /// (#14139) Both model-call hooks reach the session's stream, paired by
+    /// `call_id`, with the top agent as `pm` and a delegate as `coder`, and
+    /// an unknown count kept as `"unknown"` on the wire.
+    #[tokio::test]
+    async fn forwards_model_call_events_with_role() {
+        use crate::run_result::{CallResult, Figure};
+        let registry = Arc::new(SessionRegistry::new());
+        let session = registry.create("t".to_string(), None, crate::binding::ProjectBinding::None);
+        let sink = SessionToolEventSink::new(Arc::clone(&registry), session.id.clone());
+        let mut events = crate::events::subscribe();
+        let call = |agent_id: String| LlmCall {
+            agent: "pm".to_string(),
+            agent_id,
+            call_id: "call-1".to_string(),
+            model: "amazon.ergo-1.0".to_string(),
+        };
+        let outcome = LlmCallOutcome {
+            model: "amazon.ergo-1.0".to_string(),
+            prompt_tokens: Figure::Known(40),
+            completion_tokens: Figure::Known(10),
+            cache_read_tokens: Figure::Known(0),
+            cache_write_tokens: Figure::Unknown,
+            latency_ms: 12,
+            result: CallResult::Ok,
+        };
+
+        sink.llm_requested(&call(format!("pm-{}", session.id)));
+        sink.llm_responded(&call("engineer-uuid".to_string()), &outcome);
+
+        let requested = next_event_for(&mut events, &session.id).await;
+        assert_eq!(requested.kind, "llm_requested");
+        assert!(
+            matches!(
+                &requested.event,
+                crate::events::Event::LlmRequested { role, call_id, prompt_tokens: Figure::Unknown, .. }
+                    if role == "pm" && call_id == "call-1"
+            ),
+            "{requested:?}"
+        );
+        let responded = next_event_for(&mut events, &session.id).await;
+        assert_eq!(responded.kind, "llm_responded");
+        let wire = serde_json::to_value(&responded.event).expect("serialize");
+        assert_eq!(wire["role"], "coder", "{wire}");
+        assert_eq!(wire["prompt_tokens"], 40, "{wire}");
+        assert_eq!(wire["cache_read_tokens"], 0, "{wire}");
+        assert_eq!(wire["cache_write_tokens"], "unknown", "{wire}");
+        assert_eq!(wire["latency_ms"], 12, "{wire}");
+        assert_eq!(wire["result"], "ok", "{wire}");
     }
 
     /// The `agent_message` hook must reach the session's event stream as an

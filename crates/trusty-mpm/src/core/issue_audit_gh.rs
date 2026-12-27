@@ -61,6 +61,10 @@ pub const SINCE_LIMIT: usize = 500;
 /// Why: `GhEnv::apply_to` targets a `std::process::Command`, and the removal
 /// must precede the set (#6668). Reproducing that order here — once — is what
 /// keeps this module from becoming a second, subtly different applier.
+/// What: the binding, then no pager: gh otherwise takes one from its own
+/// configuration and may start it before it writes the JSON read here. Last,
+/// so nothing in the binding brings it back (#14108).
+/// Test: `an_audit_read_starts_no_pager`.
 fn bind(mut cmd: GhCommand, gh_env: &GhEnv) -> GhCommand {
     for key in gh_env.unset_vars() {
         cmd = cmd.env_remove(key);
@@ -70,6 +74,7 @@ fn bind(mut cmd: GhCommand, gh_env: &GhEnv) -> GhCommand {
     }
     // #9750: a binding runs the real gh, not the calling session's shim.
     crate::core::gh_shim_path::bind_gh_path(cmd, gh_env.vars(), gh_env.unset_vars())
+        .env("GH_PAGER", "")
 }
 
 /// The argv for `gh issue view <n> --json …`.

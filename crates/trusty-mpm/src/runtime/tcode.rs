@@ -17,7 +17,7 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-use tracing::debug;
+use tracing::{debug, warn};
 
 use crate::core::bounded_proc::run_bounded;
 use crate::session_manager::ManagedTmuxDriver;
@@ -183,7 +183,11 @@ impl TcodeAdapter {
         session_id: &str,
     ) -> Result<(), RuntimeError> {
         let command = match &self.micro {
-            None => build_spawn_command(cwd, task, session_id),
+            // #13833: the line also reports how `tcode` ended to the store.
+            None => with_finish_report(
+                &build_spawn_command(cwd, task, session_id),
+                self.exit_status_word(tmux_name),
+            )?,
             Some(binary) => {
                 // #13775: a verdict from `micro_probed_at` replaces the probe.
                 match &self.probed {
@@ -191,9 +195,11 @@ impl TcodeAdapter {
                     None => require_micro_mode(binary, HELP_BUDGET)?,
                 }
                 let binary = shell_single_quote(&binary.to_string_lossy());
+                let line = launch_line(&binary, cwd, task, session_id) + MICRO_MODE_FLAG;
                 // #13808: the exit marker tells a failed launch from a finished run.
                 let marker = micro_exit_marker(self.exit_status_word(tmux_name));
-                launch_line(&binary, cwd, task, session_id) + MICRO_MODE_FLAG + &marker
+                // #13833: the finish report goes first, bound to `tcode`'s status.
+                micro_finish_tail(&line, &finish_report_bin()?) + &marker
             }
         };
         debug!(
@@ -227,7 +233,10 @@ impl TcodeAdapter {
     /// pane would never start `tcode` at all.
     /// What: `$status` when the pane's foreground command reads `fish`, else
     /// POSIX `"$?"` (sh, bash, zsh; also when the pane cannot be read).
-    /// Test: `only_the_micro_runtime_appends_the_mode_flag` (the POSIX word).
+    /// #13833: an unreadable pane is logged, because if it runs fish the
+    /// launch line is refused there and `tcode` does not start.
+    /// Test: `only_the_micro_runtime_appends_the_mode_flag` (the POSIX word),
+    /// `a_fish_pane_is_sent_no_posix_status_word`.
     fn exit_status_word(&self, tmux_name: &str) -> &'static str {
         let shell = self
             .tmux
@@ -235,7 +244,12 @@ impl TcodeAdapter {
             .and_then(|pane| self.tmux.pane_foreground_command(&pane).ok());
         match shell {
             Some(cmd) if cmd.trim().trim_start_matches('-') == "fish" => "$status",
-            _ => "\"$?\"",
+            Some(_) => "\"$?\"",
+            None => {
+                // #13833: visible, not silent; see the doc above.
+                warn!(session = %tmux_name, "pane shell unreadable; sending a POSIX launch line");
+                "\"$?\""
+            }
         }
     }
 }
@@ -339,6 +353,69 @@ fn shell_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
+/// Append the finish report to a `tcode` launch line (#13833).
+///
+/// Why: an ended one-shot run reads as a stopped session, and only the pane
+/// shell sees how `tcode` exited, so the line itself must tell the store.
+/// What: resolves this `tm` binary's own path, so the verb runs whatever PATH
+/// the pane has, and appends [`finish_tail`]. `status` is the pane shell's
+/// word for the last exit status. A binary path that cannot be read refuses
+/// the launch, as the Claude Code launch does (#8233).
+/// Test: `tcode_adapter_spawn_sends_run_task`,
+/// `the_launch_line_reports_the_finish_within_the_line_limit`.
+fn with_finish_report(line: &str, status: &str) -> Result<String, RuntimeError> {
+    let tm = finish_report_bin()?;
+    Ok(finish_tail(line, &tm, status))
+}
+
+/// `<line>; '<tm>' __run-finished <status>` (#13833).
+///
+/// Why: a run that ended by itself in error must be recorded too, so the verb
+/// gets the status and decides
+/// ([`crate::session_manager::run_finished::run_end_cause`]).
+/// What: `status` comes from `TcodeAdapter::exit_status_word`, because fish
+/// rejects `$?` at parse time and drops the whole line. The tail costs
+/// `20 + len(<status>) + len(<tm>)` bytes of the line's
+/// [`crate::core::tmux::MAX_PANE_COMMAND_BYTES`] budget, plus 3 bytes for
+/// each `'` in the path, which [`shell_single_quote`] writes as `'\''`.
+/// Test: `a_plain_launch_line_reports_every_exit_status_of_tcode`,
+/// `the_launch_line_reports_the_finish_within_the_line_limit`.
+fn finish_tail(line: &str, tm: &str, status: &str) -> String {
+    format!(
+        "{line}; {} {} {status}",
+        shell_single_quote(tm),
+        crate::session_manager::run_finished::RUN_FINISHED_VERB
+    )
+}
+
+/// This `tm` binary's own path, or the refusal of the launch (#13833).
+fn finish_report_bin() -> Result<String, RuntimeError> {
+    crate::core::spawn_disclaim::launch_wrapper_bin().ok_or_else(|| {
+        RuntimeError::Spawn(
+            "could not resolve this `tm` binary's own path, so a finished tcode run could \
+             not be recorded (#13833)"
+                .to_owned(),
+        )
+    })
+}
+
+/// The finish report of a `tcode-micro` line, which [`micro_exit_marker`]
+/// follows (#13833, #13808).
+///
+/// Why: the marker prints the status of what precedes it, so the report must
+/// run only after a clean `tcode` exit and must never change that status: a
+/// store write that failed would else read as a failed micro launch.
+/// What: `<line> && sh -c '"$0" __run-finished 0; exit 0' '<tm>'`. The status
+/// is `tcode`'s own in every case, and sh, bash, zsh and fish 3+ parse it.
+/// Test: `the_micro_marker_reports_the_status_of_tcode_not_of_the_finish_report`.
+fn micro_finish_tail(line: &str, tm: &str) -> String {
+    format!(
+        "{line} && sh -c '\"$0\" {} 0; exit 0' {}",
+        crate::session_manager::run_finished::RUN_FINISHED_VERB,
+        shell_single_quote(tm)
+    )
+}
+
 impl RuntimeAdapter for TcodeAdapter {
     /// Launch `tcode` in the named tmux session.
     ///
@@ -436,10 +513,14 @@ mod tests {
             )
         };
         let sends = fake.sends.lock().expect("send log mutex");
-        assert_eq!(sends[0].1, line("tcode"));
+        // #13833: both lines report how the run ended.
+        let finish = |line: String| with_finish_report(&line, "\"$?\"").expect("tm path");
+        assert_eq!(sends[0].1, finish(line("tcode")));
         // #13808: the micro line ends with its POSIX exit marker.
+        let tm = shell_single_quote(&finish_report_bin().expect("tm path"));
         let micro = line(&format!("'{}'", binary.display()))
-            + " --mode micro; printf 'tm-micro-exit:%s:' \"$?\"; date +%s";
+            + &format!(" --mode micro && sh -c '\"$0\" __run-finished 0; exit 0' {tm}")
+            + "; printf 'tm-micro-exit:%s:' \"$?\"; date +%s";
         assert_eq!(sends[1].1, micro);
         // The managed identity is published the same way for both.
         let env_sets = fake.env_sets.lock().expect("env-set log mutex");
@@ -500,11 +581,9 @@ mod tests {
             started.elapsed() < Duration::from_millis(500),
             "probed again"
         );
-        assert!(
-            fake.sends.lock().expect("send log")[0]
-                .1
-                .contains(" --mode micro; printf 'tm-micro-exit:")
-        );
+        let sent = fake.sends.lock().expect("send log")[0].1.clone();
+        assert!(sent.contains(" --mode micro && sh -c "), "{sent}");
+        assert!(sent.contains("; printf 'tm-micro-exit:"), "{sent}");
 
         let old = fake_tcode(&dir, "echo '`daily-driver` or `parity`'");
         let err = TcodeAdapter::micro_probed_at(fake.clone(), old)
@@ -593,6 +672,150 @@ mod tests {
         let _ = TcodeAdapter::tcode_available();
     }
 
+    /// #13833: the finish report is a fixed 24 bytes in a POSIX shell plus the
+    /// `tm` path, and a task that fits with it is sent while one that does not is
+    /// refused.
+    #[test]
+    fn the_launch_line_reports_the_finish_within_the_line_limit() {
+        let tm = crate::core::spawn_disclaim::launch_wrapper_bin().expect("tm path");
+        let line = with_finish_report("x", "\"$?\"").expect("tm path");
+        assert_eq!(
+            line,
+            format!("x; {} __run-finished \"$?\"", shell_single_quote(&tm))
+        );
+        let quotes = tm.matches('\'').count();
+        let tail = 24 + tm.len() + 3 * quotes;
+        assert_eq!(line.len(), 1 + tail);
+        assert_eq!(finish_tail("x", "/a'b/tm", "$status").len(), 1 + 27 + 7 + 3);
+
+        let limit = crate::core::tmux::MAX_PANE_COMMAND_BYTES;
+        let base = build_spawn_command(Path::new("/tmp"), "", TEST_SESSION_ID).len();
+        let fits = "x".repeat(limit - base - tail);
+        for (task, sent) in [(fits.clone(), true), (fits + "x", false)] {
+            let fake = FakeTmux::new();
+            let result = TcodeAdapter::new(fake.clone()).send_spawn_command(
+                "tmpm-test",
+                Path::new("/tmp"),
+                &task,
+                TEST_SESSION_ID,
+            );
+            assert_eq!(result.is_ok(), sent, "task of {} bytes", task.len());
+            let sends = fake.sends.lock().expect("send log mutex");
+            assert_eq!(sends.len(), usize::from(sent));
+        }
+    }
+
+    /// #13833: a real `sh` runs the whole plain launch line, with stubs for
+    /// `tcode` and `tm`. The verb gets the exit status of `tcode`, whether it
+    /// ended by itself or was killed. The stub `tm` sits in a directory whose
+    /// name holds a `'`, so the quoting runs too.
+    #[cfg(unix)]
+    #[test]
+    fn a_plain_launch_line_reports_every_exit_status_of_tcode() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let bin = dir.path().join("stub's dir");
+        std::fs::create_dir(&bin).expect("stub dir");
+        let calls = dir.path().join("calls");
+        let tm = bin.join("tm");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {}\n",
+            shell_single_quote(&calls.to_string_lossy())
+        );
+        trusty_common::exec_stub::write_executable(&tm, script).expect("stub tm");
+        let fake = FakeTmux::new();
+        TcodeAdapter::new(fake.clone())
+            .send_spawn_command("t", dir.path(), "some task", TEST_SESSION_ID)
+            .expect("launch");
+        let real = shell_single_quote(&finish_report_bin().expect("tm path"));
+        let stub = shell_single_quote(&tm.to_string_lossy());
+        let sent = fake.sends.lock().expect("send log mutex")[0].1.clone();
+        let line = sent.replace(&real, &stub);
+        assert_ne!(line, sent, "the line names this binary");
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let entries = std::iter::once(bin.clone()).chain(std::env::split_paths(&path));
+        let path = std::env::join_paths(entries).expect("join PATH");
+        for (body, status) in [
+            ("exit 0", 0),
+            ("exit 3", 3),
+            ("exit 4", 4),
+            ("exit 5", 5),
+            ("exit 6", 6),
+            ("kill -9 $$", 137),
+        ] {
+            let _ = std::fs::remove_file(&calls);
+            let script = format!("#!/bin/sh\n{body}\n");
+            trusty_common::exec_stub::write_executable(&bin.join("tcode"), script)
+                .expect("stub tcode");
+            let out = Command::new("sh")
+                .args(["-c", &line])
+                .env("PATH", &path)
+                .stdin(Stdio::null())
+                .output()
+                .expect("sh runs");
+            let logged = std::fs::read_to_string(&calls).unwrap_or_default();
+            assert_eq!(logged, format!("__run-finished {status}\n"), "{out:?}");
+        }
+    }
+
+    /// #13833: a fish pane gets `$status`, on both runtimes: fish rejects `$?`
+    /// and would drop the whole line, `tcode` with it.
+    #[test]
+    fn a_fish_pane_is_sent_no_posix_status_word() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let binary = fake_tcode(&dir, "echo micro");
+        let fake = FakeTmux::new();
+        *fake.pane_shell.lock().expect("shell") = Some("-fish".to_owned());
+        for adapter in [
+            TcodeAdapter::new(fake.clone()),
+            micro_adapter(&fake, binary.clone()),
+        ] {
+            adapter
+                .send_spawn_command("t", Path::new("/tmp/ws"), "some task", TEST_SESSION_ID)
+                .expect("launch");
+        }
+        let sends = fake.sends.lock().expect("send log mutex");
+        assert!(sends[0].1.ends_with(" __run-finished $status"), "{sends:?}");
+        for (_, line) in sends.iter() {
+            assert!(!line.contains("$?"), "{line}");
+        }
+    }
+
+    /// #13833, #13808: a real `sh` runs the micro tail and marker behind a
+    /// stand-in for `tcode`. The report runs only after status 0, and the
+    /// marker prints `tcode`'s status even when the report itself fails.
+    #[cfg(unix)]
+    #[test]
+    fn the_micro_marker_reports_the_status_of_tcode_not_of_the_finish_report() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let calls = dir.path().join("calls");
+        let tm = dir.path().join("stub's tm");
+        for (status, report, logged) in [
+            (0, 0, "__run-finished 0\n"),
+            (0, 1, "__run-finished 0\n"),
+            (3, 0, ""),
+        ] {
+            let _ = std::fs::remove_file(&calls);
+            let script = format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {}\nexit {report}\n",
+                shell_single_quote(&calls.to_string_lossy())
+            );
+            trusty_common::exec_stub::write_executable(&tm, script).expect("stub tm");
+            let run = format!("sh -c 'exit {status}'");
+            let line =
+                micro_finish_tail(&run, &tm.to_string_lossy()) + &micro_exit_marker("\"$?\"");
+            let out = Command::new("sh")
+                .args(["-c", &line])
+                .stdin(Stdio::null())
+                .output()
+                .expect("sh runs");
+            let shown = String::from_utf8_lossy(&out.stdout).into_owned();
+            let marker = format!("{MICRO_EXIT_PREFIX}{status}:");
+            assert!(shown.starts_with(&marker), "{line}: {out:?}");
+            let got = std::fs::read_to_string(&calls).unwrap_or_default();
+            assert_eq!(got, logged, "{line}");
+        }
+    }
+
     #[test]
     fn tcode_adapter_spawn_sends_run_task() {
         // The send/command-construction path must be exercised in EVERY CI run,
@@ -608,9 +831,11 @@ mod tests {
         let sends = fake.sends.lock().expect("send log mutex");
         assert_eq!(sends.len(), 1);
         assert_eq!(sends[0].0, "tmpm-test");
+        // #13833: the launch line ends with the finish report.
+        let line = build_spawn_command(Path::new("/tmp"), "some task", TEST_SESSION_ID);
         assert_eq!(
             sends[0].1,
-            build_spawn_command(Path::new("/tmp"), "some task", TEST_SESSION_ID)
+            with_finish_report(&line, "\"$?\"").expect("tm path")
         );
         // #2157 item 1: durable publish alongside the pane-shell export.
         let env_sets = fake.env_sets.lock().expect("env-set log mutex");

@@ -96,6 +96,69 @@ async fn launch_session_writes_nothing_when_daemon_unreachable() {
     }
 }
 
+/// Make `checkout/data` a folder with the layout of a bare repository; with
+/// `in_checkout`, `checkout` gets a `.git` entry.
+fn bare_shape_below(checkout: &std::path::Path, in_checkout: bool) -> std::path::PathBuf {
+    let folder = checkout.join("data");
+    for sub in ["objects", "refs"] {
+        std::fs::create_dir_all(folder.join(sub)).unwrap();
+    }
+    std::fs::write(folder.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    if in_checkout {
+        std::fs::create_dir(checkout.join(".git")).unwrap();
+    }
+    folder
+}
+
+/// The TUI `/launch` refuses a bare-shaped folder inside a checkout and
+/// writes nothing to it or to the home.
+#[tokio::test]
+async fn launch_session_bare_shape_in_a_checkout_is_refused() {
+    let home = crate::test_support::hermetic_temp_dir();
+    let checkout = crate::test_support::hermetic_temp_dir();
+    let folder = bare_shape_below(checkout.path(), true);
+    let client = DaemonClient::new("http://127.0.0.1:0").with_home(home.path());
+    for dir in [folder.clone(), folder.join("refs")] {
+        let err = client.launch_session(&dir.to_string_lossy()).await;
+        let msg = err.expect_err("the folder is refused").to_string();
+        assert!(msg.contains("Start in the project folder"), "{msg}");
+        assert!(!dir.join(".trusty-mpm").exists(), "prep ran");
+    }
+    assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
+}
+
+/// The TUI `/connect` refuses the same folder.
+#[tokio::test]
+async fn connect_session_bare_shape_in_a_checkout_is_refused() {
+    let home = crate::test_support::hermetic_temp_dir();
+    let checkout = crate::test_support::hermetic_temp_dir();
+    let folder = bare_shape_below(checkout.path(), true);
+    let client = DaemonClient::new("http://127.0.0.1:0").with_home(home.path());
+    for dir in [folder.clone(), folder.join("refs")] {
+        let err = client.connect_session(&dir.to_string_lossy()).await;
+        let msg = err.expect_err("the folder is refused").to_string();
+        assert!(msg.contains("Start in the project folder"), "{msg}");
+    }
+    assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
+}
+
+/// Outside a checkout, both get past the folder check to the daemon.
+#[tokio::test]
+async fn client_session_bare_shape_outside_a_checkout_is_accepted() {
+    let home = crate::test_support::hermetic_temp_dir();
+    let parent = crate::test_support::hermetic_temp_dir();
+    let folder = bare_shape_below(parent.path(), false);
+    let workdir = folder.to_string_lossy().into_owned();
+    let client = DaemonClient::new("http://127.0.0.1:0").with_home(home.path());
+    for result in [
+        client.launch_session(&workdir).await,
+        client.connect_session(&workdir).await,
+    ] {
+        let msg = result.expect_err("no daemon answers").to_string();
+        assert!(!msg.contains("project folder"), "{msg}");
+    }
+}
+
 /// #8719: with a reachable daemon, prep runs — under the pinned home — before
 /// the tmux step; a failed tmux create is reported as such.
 ///

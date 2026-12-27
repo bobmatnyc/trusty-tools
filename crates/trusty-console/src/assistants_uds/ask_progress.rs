@@ -157,6 +157,8 @@ pub(crate) struct AskCall {
     pub(crate) client_surface: Option<String>,
     pub(crate) reply_feedback: Vec<(String, bool)>,
     pub(crate) kind: Option<AskKind>,
+    /// #14330: the message's upload names.
+    pub(crate) attachments: Vec<String>,
     pub(crate) identity: AskIdentity,
     pub(crate) limits: AskLimits,
 }
@@ -172,6 +174,7 @@ impl AskCall {
             self.client_surface.as_deref(),
             self.reply_feedback.clone(),
             self.kind,
+            self.attachments.clone(),
             self.identity,
             self.limits,
             activity,

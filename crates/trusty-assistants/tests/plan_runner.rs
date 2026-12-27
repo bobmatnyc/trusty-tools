@@ -346,3 +346,111 @@ fn install_agent_takes_the_live_ask_agents_root() {
     );
     assert!(body.contains(&want), "{body}");
 }
+
+/// #13389: a reinstall names the variables it keeps and never prints a value,
+/// in a dry run or a real one.
+#[test]
+fn kept_names_are_printed_and_values_are_not() {
+    let home = home();
+    let bins = tempfile::tempdir().expect("bins");
+    let path = stub_path(&bins.path().join("bin"));
+    let install = |extra: &[&str]| {
+        common::ta(&home)
+            .args(["plan", "install-agent"])
+            .args(extra)
+            .env("PATH", &path)
+            .output()
+            .expect("install")
+    };
+    assert_eq!(install(&[]).status.code(), Some(0));
+    let plist = home
+        .path()
+        .join("Library/LaunchAgents/com.trusty.assistants.plan.plist");
+    let fresh = std::fs::read_to_string(&plist).expect("plist");
+    let block = "<key>EnvironmentVariables</key>\n  <dict>\n";
+    let added = "<key>EXTRA_ONE</key><string>hunter2</string>\n<key>EXTRA_TWO</key><string>hunter2</string>\n";
+    let edited = fresh.replacen(block, &format!("{block}{added}"), 1);
+    assert_ne!(edited, fresh);
+    std::fs::write(&plist, &edited).expect("edit");
+
+    let named = "kept environment variables from the existing file: EXTRA_ONE, EXTRA_TWO";
+    for extra in [&["--dry-run"][..], &[][..]] {
+        let out = install(extra);
+        let printed = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.status.code(), Some(0), "{printed}");
+        assert!(printed.contains(named), "{printed}");
+        assert!(!printed.contains("hunter2"), "{printed}");
+        let body = std::fs::read_to_string(&plist).expect("plist");
+        assert_eq!(body.matches("hunter2").count(), 2, "{body}");
+    }
+}
+
+/// #13389: an existing plist that cannot be parsed fails before any launchctl
+/// step. `--dry-run` keeps the test from ever reaching launchctl.
+#[test]
+fn a_malformed_plist_stops_before_any_load_step() {
+    let home = home();
+    let bins = tempfile::tempdir().expect("bins");
+    let path = stub_path(&bins.path().join("bin"));
+    let plist = home
+        .path()
+        .join("Library/LaunchAgents/com.trusty.assistants.plan.plist");
+    std::fs::create_dir_all(plist.parent().expect("dir")).expect("mkdir");
+    std::fs::write(&plist, "<plist>hunter2").expect("plist");
+    let out = common::ta(&home)
+        .args(["plan", "install-agent", "--dry-run", "--load"])
+        .env("PATH", &path)
+        .output()
+        .expect("install");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(&plist.display().to_string()) && stderr.contains("cannot be parsed"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("launchctl"), "{stderr}");
+    assert!(!stderr.contains("hunter2"), "{stderr}");
+}
+
+/// #13389, #8236: a kept variable named like a credential stays, with one
+/// warning that shows its name and not its value; other names get none.
+#[test]
+fn a_kept_credential_is_warned_about_by_name() {
+    let home = home();
+    let bins = tempfile::tempdir().expect("bins");
+    let path = stub_path(&bins.path().join("bin"));
+    let plist = home
+        .path()
+        .join("Library/LaunchAgents/com.trusty.assistants.plan.plist");
+    std::fs::create_dir_all(plist.parent().expect("dir")).expect("mkdir");
+    let added = "<key>DEMO_API_KEY</key><string>hunter2</string>";
+    let plain = "<key>TA_ASK_USAGE_LOG</key><string>hunter2</string>";
+    let old = format!(
+        "<plist version=\"1.0\"><dict><key>EnvironmentVariables</key><dict>{added}{plain}</dict></dict></plist>"
+    );
+    std::fs::write(&plist, old).expect("plist");
+    for extra in [&["--dry-run"][..], &[][..]] {
+        let out = common::ta(&home)
+            .args(["plan", "install-agent"])
+            .args(extra)
+            .env("PATH", &path)
+            .output()
+            .expect("install");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{stderr}");
+        let warnings: Vec<&str> = stderr
+            .lines()
+            .filter(|line| line.contains("tm doctor --fix-launchd-secrets"))
+            .collect();
+        assert_eq!(warnings.len(), 1, "{stderr}");
+        assert!(warnings[0].contains("DEMO_API_KEY"), "{stderr}");
+        assert!(!stderr.contains("hunter2"), "{stderr}");
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("hunter2"));
+        let body = std::fs::read_to_string(&plist).expect("read");
+        assert!(body.contains(added), "{body}");
+    }
+}

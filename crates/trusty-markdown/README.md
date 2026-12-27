@@ -7,6 +7,22 @@ subcommand is the MCP stdio server. Issue: #13950.
 Docs: the [tool page](../../docs/trusty-markdown/README.md) and the
 [roadmap](../../docs/roadmap/trusty-markdown.md).
 
+## Install
+
+Install the CLI and the converter worker side by side (Rust 1.94 or later):
+
+```sh
+cargo install --locked trusty-markdown trusty-summarizer-convert
+```
+
+The worker must match the release: after an upgrade, install both again, and
+restart running MCP sessions. A library user adds `trusty-markdown = "0.6"`
+and installs the worker the same way:
+`cargo install --locked trusty-summarizer-convert`.
+
+The crates publish in this order: trusty-mcp 0.2.6, trusty-summarizer 0.3.0,
+`trusty-summarizer-convert`, then trusty-markdown 0.6.0.
+
 ## Formats
 
 | Input | How it is converted |
@@ -16,6 +32,11 @@ Docs: the [tool page](../../docs/trusty-markdown/README.md) and the
 | CSV | A Markdown table, first row as the header |
 | JSON | UTF-8 text, passed through unchanged (a UTF-8 BOM is dropped) |
 | Markdown, plain text | Passed through |
+
+An HTML page converts to its body only: title, meta, canonical and base tags
+add nothing to the output, and a page with no body text fails with
+`no_text_extracted`. Code blocks keep every line, and `<br>` is a Markdown
+hard line break (two spaces).
 
 The format comes from `--format`, else the file extension, else (for stdin
 or a file with no extension) the bytes: `%PDF-`, an Office ZIP (`word/`,
@@ -29,8 +50,8 @@ kanji such as 髙). A Shift_JIS reading that contains half-width katakana is
 refused, because Latin-1 bytes most often decode that way. JSON must be
 UTF-8.
 
-A CSV table has one cell per column in every row, so a small file with one
-wide row can become a very large table. The table's size is computed first,
+A CSV table has one cell per column in every row. The Markdown can be larger
+than the file, and it has its own limit. The table's size is computed first,
 and one over `convert.max_output_bytes` (64 MiB by default, the limit worker
 formats have) fails with `output_too_large` before any of it is built.
 
@@ -47,17 +68,19 @@ whose worker converts XLSX (the `xberg14` build) sends it to the worker.
 
 This crate never links Xberg. Worker formats go to the separate
 `trusty-summarizer-convert` process through `trusty_summarizer::WorkerConverter`
-(its process pool, time limit and output-size limit), so a parser crash or
-hang fails one document. The worker is found the way the summarizer finds it:
-`--worker`, then `$TRUSTY_SUMMARIZER_CONVERT`, then beside the executable,
+(its process pool, time limit, output-size limit and memory limit), so a parser
+crash or hang fails one document. A document that needs more than 512 MB of
+memory in the worker is refused with `worker_memory_limit`, and the message
+names the limit; `--memory-limit-mb N`, for the CLI and for `mcp`, or
+`Options::convert.memory_limit_mb` in the library sets another (at least 1,
+#14382). A worker that holds more than 64 MB after a
+document is replaced before the next one, so a long `trusty-markdown mcp`
+session does not grow with every document (#14377). The worker is found the
+way the summarizer finds it: `--worker`, then `$TRUSTY_SUMMARIZER_CONVERT`, then beside the executable,
 then `PATH`. A missing worker fails worker formats with `worker_missing`,
 and the message names the install command,
 `cargo install --locked trusty-summarizer-convert`; CSV, JSON and text
-still convert. The worker is not on crates.io yet, so that command does not
-work until the release
-([#13970](https://github.com/bobmatnyc/trusty-tools/issues/13970)). Until
-then, run `cargo install --locked --path workers/summarizer-convert` in a
-checkout.
+still convert.
 
 Markdown is an opt-in field of the worker request (`output: markdown`). The
 summarizer never sets it, so its plain output and its request lines are
@@ -69,6 +92,7 @@ unchanged.
 trusty-markdown report.pdf > report.md
 trusty-markdown - --format csv < sales.csv
 cat slides.pptx | trusty-markdown
+trusty-markdown --memory-limit-mb 1024 long-report.pdf
 ```
 
 Markdown goes to stdout. A failure prints
@@ -79,7 +103,7 @@ There is no URL input: a URL argument is read as a file name. A file named
 ## MCP server
 
 ```
-trusty-markdown mcp --root /path/to/docs [--root /other/dir] [--worker PATH]
+trusty-markdown mcp --root /path/to/docs [--root /other/dir] [--worker PATH] [--memory-limit-mb N]
 ```
 
 - Allowed roots: the `--root` directories, or the working directory when none

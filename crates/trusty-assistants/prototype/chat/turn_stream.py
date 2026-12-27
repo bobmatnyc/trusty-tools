@@ -57,6 +57,7 @@ import threading
 import time
 from typing import Any, Callable, Optional
 
+import ask_attachments
 import live_steps
 import mock_stream
 import owner_requests
@@ -242,10 +243,14 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
             extra["reply_feedback"] = ratings
         if progress:
             out._send_event("progress", {"state": "dispatched"})
-        reply = _ask_with_keepalive(out, period, lambda: backend.ask(
-            thread_names.ask_text(assistant.text_of(turn_id)), instance=assistant.id, key=turn_id,
-            thread_key=assistant.thread_of(turn_id), thread=assistant.thread_of(turn_id), **extra, **step_args),
-            steps, show)
+        # #14330: the turn's files, where the ask daemon reads them, until the ask ends.
+        with ask_attachments.staged(handler.server, assistant, tid, assistant.attachments_of(turn_id)) as names:
+            if names:
+                extra["attachments"] = names
+            reply = _ask_with_keepalive(out, period, lambda: backend.ask(
+                thread_names.ask_text(assistant.text_of(turn_id)), instance=assistant.id, key=turn_id,
+                thread_key=assistant.thread_of(turn_id), thread=assistant.thread_of(turn_id), **extra, **step_args),
+                steps, show)
     except Cancelled:  # #12453 I7: the console connection was closed by the turn's cancel
         settle("ended")  # #14098: a stopped turn leaves no step running; the step itself did not report a failure
         # #12453 I7: a failed `interrupted` save is sent as a failure event, never dropped.

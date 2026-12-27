@@ -1,6 +1,7 @@
 //! Tests for the `session_target_dir` doctor row (#10215).
 
 use super::*;
+use std::process::Command;
 
 fn probed(session: SessionTarget, local_targets: Vec<PathBuf>) -> DoctorCheck {
     build_check(&Facts::Probed {
