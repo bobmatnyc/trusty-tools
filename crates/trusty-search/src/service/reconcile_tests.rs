@@ -703,6 +703,53 @@ async fn apply_delta_total_failure_does_not_stamp() {
     );
 }
 
+/// Why (#13905): a write redb refused answered `Ok`, so the delta stamped the
+/// new HEAD over chunks only memory held and the next boot never retried.
+/// What: one added file under `set_batch_writes_fail`; `apply_delta` must
+/// answer `false`, keep the old SHA and leave redb without a row.
+/// Test: this test.
+#[tokio::test]
+#[serial_test::parallel]
+async fn apply_delta_with_a_refused_write_does_not_stamp_head() {
+    use crate::core::corpus::CorpusStore;
+    use crate::core::indexer::set_batch_writes_fail;
+    use crate::core::registry::{IndexHandle, IndexId};
+
+    let tree = tempfile::tempdir().expect("tree");
+    let root = tree.path().canonicalize().expect("canonical root");
+    std::fs::create_dir_all(root.join("src")).expect("src");
+    std::fs::write(root.join("src/a.rs"), "pub fn a_13905() -> u8 { 1 }\n").expect("write");
+    let store = tempfile::tempdir().expect("store");
+    let corpus = Arc::new(CorpusStore::open(&store.path().join("index.redb")).expect("open"));
+    let mut indexer = crate::core::CodeIndexer::new("reconcile-13905", root.as_path());
+    indexer.set_corpus_store(corpus.clone());
+    let handle = Arc::new(IndexHandle::bare(
+        IndexId::new("reconcile-13905"),
+        Arc::new(RwLock::new(indexer)),
+        root.clone(),
+    ));
+    *handle.indexed_head_sha.write().await = Some("old-sha".into());
+    let delta = vec!["src/a.rs".to_string()];
+
+    set_batch_writes_fail(&corpus, true);
+    let stamped = apply_delta(&handle, "reconcile-13905", &delta, "new-sha").await;
+    set_batch_writes_fail(&corpus, false);
+
+    assert!(
+        !stamped,
+        "a refused redb write must count the file as failed"
+    );
+    assert_eq!(
+        handle.indexed_head_sha.read().await.as_deref(),
+        Some("old-sha"),
+        "a refused redb write must not stamp HEAD"
+    );
+    assert!(
+        corpus.load_all_chunks().expect("rows").is_empty(),
+        "redb took no row"
+    );
+}
+
 // ── mtime-path unit tests ─────────────────────────────────────────────────────
 
 /// Why: excluded directories must be PRUNED (not just skipped per-file) so

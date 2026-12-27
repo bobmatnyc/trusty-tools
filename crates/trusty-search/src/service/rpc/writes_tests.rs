@@ -820,6 +820,50 @@ async fn index_file_error_arm_never_reports_indexed() {
     assert_eq!(body["indexed"], serde_json::json!(false), "{body}");
 }
 
+/// Why (#13905): a chunk write redb refused answered `Ok`, so `index-file`
+/// replied `indexed: true` for a file only memory held.
+/// What: an index over a redb corpus with batch writes refused takes one
+/// file; the reply must be the 500 `index_file_failed` with `indexed: false`.
+/// Test: this function IS the test.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::parallel]
+async fn index_file_request_redb_refused_is_not_indexed_true() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let store = tempfile::tempdir().expect("store");
+    let corpus = Arc::new(CorpusStore::open(&store.path().join("index.redb")).expect("open"));
+    let mut indexer = CodeIndexer::new("refused", tmp.path().to_str().expect("utf8"));
+    indexer.set_corpus_store(corpus.clone());
+    let registry = IndexRegistry::new();
+    registry.register(IndexHandle::bare(
+        IndexId::new("refused"),
+        Arc::new(tokio::sync::RwLock::new(indexer)),
+        tmp.path().to_path_buf(),
+    ));
+    let (state, _rpc) = served(SearchAppState::new(registry)).await;
+
+    crate::core::indexer::set_batch_writes_fail(&corpus, true);
+    let reply = put_file(
+        &state,
+        "refused",
+        serde_json::json!({ "path": FILE, "content": CONTENT }),
+    )
+    .await;
+    crate::core::indexer::set_batch_writes_fail(&corpus, false);
+
+    let (status, body) = reply.expect_err("a write redb refused must not answer 200");
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(
+        body["error"],
+        serde_json::json!("index_file_failed"),
+        "{body}"
+    );
+    assert_ne!(body["indexed"], serde_json::json!(true), "{body}");
+    assert!(
+        corpus.load_all_chunks().expect("rows").is_empty(),
+        "redb took no row"
+    );
+}
+
 /// Why (owner ruling item 232, Q2): a tombstone write removes the file's
 /// chunks, and its reply is the one `indexed: true` with zero chunks, marked
 /// `removed: true`. Fails against 889f555fc3, whose reply had no `chunks` and

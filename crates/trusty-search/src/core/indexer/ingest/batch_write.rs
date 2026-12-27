@@ -121,6 +121,8 @@ impl CodeIndexer {
         if timings.corpus_write_failed {
             return Err(self.corpus_write_refused(&format!("{} file(s)", files.len())));
         }
+        // #13905: a file that parsed to no chunk has nothing left to save.
+        self.track_unsaved(files.iter().map(|(file, _)| file.as_str()), false);
         // #9230: the watcher rescan commits here; stamp what reached redb.
         // #12315: a delete of superseded rows is a durable commit too.
         if timings.chunks > 0 || !superseded.is_empty() {

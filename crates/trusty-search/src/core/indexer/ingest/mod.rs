@@ -425,10 +425,12 @@ impl CodeIndexer {
     /// and the stored hash names content whose chunks were replaced.
     /// What: forgets the path's hash before any mutation, and records the
     /// SHA-256 of `content` only when the write left chunks in redb. A failed
-    /// forget or record fails the write; a failed chunk write is only logged.
+    /// forget or record fails the write, and so does a chunk write redb
+    /// refused (#13905).
     /// Test: `concurrent_puts_to_one_path_store_the_hash_of_the_committed_chunks`,
     /// `a_watcher_rewrite_after_a_put_never_reports_the_put_hash`,
-    /// `a_single_file_write_redb_refused_keeps_no_hash_and_the_next_rescan_indexes_it`.
+    /// `a_single_file_write_redb_refused_keeps_no_hash_and_the_next_rescan_indexes_it`,
+    /// `a_single_file_write_redb_refused_is_an_error_to_its_caller`.
     pub(crate) async fn index_file_outcome_path_locked(
         &self,
         file_path: &str,
@@ -596,6 +598,10 @@ impl CodeIndexer {
         // #8959: otherwise `_graph_write` marks the graph stale for the
         // deferred rebuild when this function returns.
 
+        // #13905: before the cap refusal, which the watcher never retries.
+        if redb_refused {
+            return Err(self.corpus_write_refused(&format!("'{file_path}'")));
+        }
         // #100: the cap used to drop chunks, log a `warn!`, and still return
         // `Ok` — so `POST /index-file` answered `"indexed": true` for a write
         // that never landed, and an index sitting AT the cap answered that way
@@ -621,12 +627,13 @@ impl CodeIndexer {
             return Err(outcome::ChunkCapRefusal(refusal).into());
         }
         // #10738: the hash of the bytes these chunks came from, for every writer.
-        // #13896: none when redb refused them, so the next rescan sends the file again.
-        if !redb_refused && matches!(outcome, IndexFileOutcome::Indexed { chunks } if chunks > 0) {
+        if matches!(outcome, IndexFileOutcome::Indexed { chunks } if chunks > 0) {
             let hash = crate::service::reindex::hash::hash_content(content);
             crate::service::reindex::hash::record_file_hash(&hash_id, self, file_path, &hash)
                 .await?;
         }
+        // #13905: a file with no chunks now has nothing left to save.
+        self.track_unsaved([file_path], false);
         // #9230: stamp only a write that is reported as a success and landed.
         if durable {
             self.record_incremental_commit(file_path).await;

@@ -519,7 +519,8 @@ pub async fn handle_modified(
 /// the chunk cap refused it; `None` otherwise.
 /// Test: `modified_file_under_additional_root_updates_its_root_relative_chunks`,
 /// `edit_whose_read_times_out_is_deferred_to_rescan_not_dropped`,
-/// `a_watcher_save_whose_embedding_fails_arms_a_rescan`.
+/// `a_watcher_save_whose_embedding_fails_arms_a_rescan`,
+/// `a_watched_save_redb_refused_is_retried_by_a_rescan`.
 #[doc(hidden)]
 pub async fn handle_modified_in_root(
     path: &Path,
