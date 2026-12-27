@@ -14,9 +14,25 @@ struct OKGEntryPage: View {
     let browser: OKGBrowser
     let state: OKGEntryState
 
+    enum Showing: Equatable { case loading, refused(OKGProblem), graph, list }
+
+    /// #14439: after a refusal neither view shows what was read before, also on the way back. A failed connection is no refusal.
+    /// Test: `PhoneOKGGraphTests.testARefusedReadLeavesNothingOfAnEntry`.
+    static func showing(_ browser: OKGBrowser, _ state: OKGEntryState) -> Showing {
+        if let problem = browser.refusal.problem { return state.loading ? .loading : .refused(problem) }
+        return browser.graph ? .graph : .list
+    }
+
+    /// The title is the name of the entry, so it goes too.
+    static func title(_ browser: OKGBrowser, _ state: OKGEntryState) -> String { browser.refusal.problem == nil ? state.title : "Entry" }
+
     var body: some View {
-        // #14439: a second view of the same relations.
-        if browser.graph { OKGGraphPage(browser: browser, state: state) } else { list }
+        switch Self.showing(browser, state) {
+        case .loading: List { ProgressView("Loading entry…") }
+        case .refused(let problem): List { OKGNotice(problem: problem) { state.load() } }
+        case .graph: OKGGraphPage(browser: browser, state: state)
+        case .list: list
+        }
     }
 
     private var list: some View {

@@ -206,7 +206,7 @@ enum OKGStep: Hashable {
 
 /// Whether the Mac closed the knowledge or the session, as the newest answer says (#14439).
 ///
-/// Why: entries that were read before stay in memory for the way back; the graph must not show them after such a refusal.
+/// Why: entries that were read before stay in memory for the way back; their pages must not show them after such a refusal.
 /// What: a later answer takes the refusal back; an answer to a read that began before the last one heard counts for nothing.
 /// Test: `PhoneOKGGraphTests.testALateAnswerDoesNotTakeARefusalBack`.
 @MainActor @Observable final class OKGRefusal {

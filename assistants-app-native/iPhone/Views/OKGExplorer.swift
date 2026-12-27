@@ -76,7 +76,7 @@ struct OKGExplorer: View {
     @ViewBuilder private func page(_ step: OKGStep, done: (() -> Void)?) -> some View {
         switch step {
         case .type(let state): OKGTypePage(browser: browser, state: state).modifier(OKGSurface(title: OKGTypePage.title(state.type), done: done))
-        case .entry(let state): OKGEntryPage(browser: browser, state: state).modifier(OKGSurface(title: state.title, done: done))
+        case .entry(let state): OKGEntryPage(browser: browser, state: state).modifier(OKGSurface(title: OKGEntryPage.title(browser, state), done: done))
         }
     }
 

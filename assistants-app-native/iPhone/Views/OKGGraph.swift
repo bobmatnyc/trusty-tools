@@ -3,8 +3,8 @@ import SwiftUI
 /// The part of an entry's relations that is drawn (#14439).
 ///
 /// Why: an entry can have several hundred relations; more than a few dozen on one page cannot be read.
-/// What: the loaded relations in groups of one label and direction, `most` of them at most. Each group gets one in turn, so
-/// that a large group does not push a small one out. `hidden` counts all others, also those that are not loaded.
+/// What: the loaded relations in groups of one label and direction, `most` of them at most. Each group gets one in turn, first
+/// of one direction, then of the other, so that neither a large group nor many labels push the others out. `hidden` counts all others, also those that are not loaded.
 /// Test: `PhoneOKGGraphTests`.
 struct OKGGraph: Equatable {
     struct Node: Equatable, Identifiable { let id: Int; let link: OKGLink }
@@ -33,9 +33,12 @@ struct OKGGraph: Equatable {
             place[empty.id] = group
             all[group].nodes.append(Node(id: at, link: link))
         }
+        // The first group of each direction, then the second of each, and so on.
+        let ranks = all.indices.map { at in all[..<at].filter { $0.incoming == all[at].incoming }.count }
+        let order = all.indices.sorted { (ranks[$0], $0) < (ranks[$1], $1) }
         var shares = all.map { _ in 0 }, left = min(Self.most, links.count)
         while left > 0 {
-            for group in all.indices where left > 0 && shares[group] < all[group].nodes.count {
+            for group in order where left > 0 && shares[group] < all[group].nodes.count {
                 shares[group] += 1
                 left -= 1
             }

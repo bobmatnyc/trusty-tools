@@ -4,8 +4,8 @@ import SwiftUI
 ///
 /// Why: a drawing shows at a glance what an entry is related to, and a tap goes on from there.
 /// What: it draws what the entry page has loaded and reads nothing of its own; a tap is one more step of the same way
-/// (`OKGBrowser.follow`), so the way back, the lock and a change of the assistant are those of the pages. After a refused
-/// read it shows only the refusal.
+/// (`OKGBrowser.follow`), so the way back, the lock and a change of the assistant are those of the pages. After a refusal
+/// the entry page stands in its place; after a failed connection the graph stays and says so under it.
 /// Test: `PhoneOKGGraphTests`, `PhoneOKGGraphPictureTests`. VoiceOver needs a hand check.
 struct OKGGraphPage: View {
     let browser: OKGBrowser
@@ -16,12 +16,14 @@ struct OKGGraphPage: View {
 
     static func content(_ browser: OKGBrowser, _ state: OKGEntryState) -> Content {
         if browser.ended { return .nothing }
-        if let problem = browser.refusal.problem ?? state.links.problem { return state.loading || state.links.loading ? .loading : .problem(problem) }
         guard state.shown != nil else {
             if let problem = state.problem { return .problem(problem) }
             return state.loading ? .loading : .nothing
         }
-        if state.links.items.isEmpty, state.links.loading { return .loading }
+        if state.links.items.isEmpty {
+            if let problem = state.links.problem { return .problem(problem) }
+            if state.links.loading { return .loading }
+        }
         return .graph(OKGGraph(state.links.items, total: state.links.total))
     }
 
@@ -37,7 +39,7 @@ struct OKGGraphPage: View {
                     case .nothing: EmptyView()
                     case .loading: ProgressView("Loading relations…")
                     case .problem(let problem):
-                        OKGNotice(problem: problem) { if browser.refusal.problem == nil, state.shown != nil { state.links.again() } else { state.load() } }
+                        OKGNotice(problem: problem) { if state.shown != nil { state.links.again() } else { state.load() } }
                     case .graph(let graph): drawing(graph, area.size.width)
                     }
                 }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
@@ -50,12 +52,13 @@ struct OKGGraphPage: View {
             if let text = graph.hiddenText {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(text)
-                    Text("The list has all of them.").foregroundStyle(Foundry.secondary)
+                    Text("You can reach all of them in the list.").foregroundStyle(Foundry.secondary)
                 }.font(.callout).fixedSize(horizontal: false, vertical: true).accessibilityElement(children: .combine)
             }
             OKGGraphDrawing(graph: graph, entry: entry, wide: Self.wide(width, textSize)) { browser.follow($0) }
             if graph.groups.isEmpty, !state.links.hasMore { Text("This entry has no relations.").foregroundStyle(Foundry.secondary) }
-            if state.links.loading { ProgressView("Loading…") }
+            if let problem = state.links.problem { OKGNotice(problem: problem) { state.links.again() } }
+            else if state.links.loading { ProgressView("Loading…") }
             else if state.links.hasMore {
                 // The Mac sends the outgoing ones first, so the incoming ones can be on a later page.
                 VStack(alignment: .leading, spacing: 2) {

@@ -56,7 +56,7 @@ enum GraphMac {
     }
 
     private func graph(_ browser: OKGBrowser, _ state: OKGEntryState) -> OKGGraph? {
-        if case .graph(let graph) = OKGGraphPage.content(browser, state) { graph } else { nil }
+        if OKGEntryPage.showing(browser, state) == .graph, case .graph(let graph) = OKGGraphPage.content(browser, state) { graph } else { nil }
     }
 
     /// A browser with River Stone open as a graph.
@@ -187,21 +187,41 @@ enum GraphMac {
     }
 
     /// Also the entries before it, which stay in memory for the way back.
-    func testARefusedReadLeavesNoGraph() async throws {
+    func testARefusedReadLeavesNothingOfAnEntry() async throws {
+        for (view, status, kind, problem) in [("the graph", 403, "okg_off", .off), ("the list", 403, "okg_off", .off), ("the list", 401, "session", .session)] as [(String, Int, String, OKGProblem)] {
+            OKGMac.reset(GraphMac.answer(60))
+            let (browser, river) = try await open()
+            browser.graph = view == "the graph"
+            XCTAssertEqual(OKGEntryPage.title(browser, river), "River Stone")
+            OKGMac.reset { _ in OKGMac.refusal(status, kind) }
+            browser.follow(try GraphMac.entry(OKGMac.fern))
+            let fern = try state(browser.steps.last)
+            try await wait("the read ends") { fern.problem == problem }
+            XCTAssertEqual(OKGEntryPage.showing(browser, fern), .refused(problem), view)
+            browser.steps.removeLast()
+            XCTAssertEqual(OKGEntryPage.showing(browser, river), .refused(problem), "back, " + view)
+            browser.graph.toggle()
+            XCTAssertEqual(OKGEntryPage.showing(browser, river), .refused(problem), "the other view")
+            XCTAssertEqual(OKGEntryPage.title(browser, river), "Entry")
+            OKGMac.reset(GraphMac.answer(60))
+            river.load()
+            try await wait("the entry again") { OKGEntryPage.showing(browser, river) == (browser.graph ? .graph : .list) }
+            browser.clear()
+        }
+    }
+
+    func testAFailedConnectionHidesNothingThatWasRead() async throws {
         OKGMac.reset(GraphMac.answer(60))
         let (browser, river) = try await open()
-        OKGMac.reset { _ in OKGMac.refusal(403, "okg_off") }
-        browser.follow(try GraphMac.entry(OKGMac.fern))
-        let fern = try state(browser.steps.last)
-        try await wait("the refusal") { OKGGraphPage.content(browser, fern) == .problem(.off) }
-        browser.steps.removeLast()
-        XCTAssertEqual(OKGGraphPage.content(browser, river), .problem(.off), "the way back")
-        OKGMac.reset(GraphMac.answer(60))
-        river.load()
-        try await wait("the graph again") { graph(browser, river) != nil }
-        OKGMac.reset { _ in OKGMac.refusal(500, "unreadable") }
+        let before = try XCTUnwrap(graph(browser, river))
+        OKGMac.reset { _ in OKGMac.refusal(0, nil) }
         river.links.more()
-        try await wait("a page that failed") { OKGGraphPage.content(browser, river) == .problem(.damaged) }
+        try await wait("the read ends") { river.links.problem == .unreachable }
+        XCTAssertEqual(graph(browser, river), before, "the graph stays")
+        browser.graph = false
+        XCTAssertEqual(OKGEntryPage.showing(browser, river), .list)
+        XCTAssertEqual(river.links.items.count, 50)
+        XCTAssertEqual(river.text, "A garden.")
     }
 
     func testALateAnswerDoesNotTakeARefusalBack() async throws {
@@ -245,6 +265,14 @@ enum GraphMac {
         let graph = OKGGraph(try GraphMac.decoded(many + [OKGMac.link("works_at", OKGMac.shade), OKGMac.link("mentions", OKGMac.fern, direction: "in")]), total: 202)
         XCTAssertEqual(graph.groups.map(\.nodes.count), [22, 1, 1])
         XCTAssertEqual(graph.hidden, 178)
+    }
+
+    func testManyLabelsOfOneDirectionLeaveRoomForTheOther() throws {
+        let away = (0..<30).map { OKGMac.link("label_\($0)", OKGMac.fern) }, here = (0..<30).map { OKGMac.link("label_\($0)", OKGMac.shade, direction: "in") }
+        let one = OKGGraph(try GraphMac.decoded(away + [here[0]]), total: 31)
+        XCTAssertEqual([one.outgoing.count, one.incoming.count], [23, 1], "both directions are seen")
+        let both = OKGGraph(try GraphMac.decoded(away + here), total: 60)
+        XCTAssertEqual([both.outgoing.count, both.incoming.count, both.hidden], [12, 12, 36])
     }
 
     func testAMissingTargetIsSaidAsInTheList() throws {
