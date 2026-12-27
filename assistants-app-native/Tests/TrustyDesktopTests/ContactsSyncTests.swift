@@ -1,6 +1,7 @@
 import AppKit
 import Contacts
 import SwiftUI
+import Vision
 import XCTest
 @testable import TrustyDesktop
 
@@ -254,15 +255,29 @@ private final class ContactsTransport: URLProtocol, @unchecked Sendable {
         XCTAssertEqual(book.log, [])
     }
 
-    func testTheQuestionFitsIntoTheSheetAsItIsOpen() async {
+    /// Reads the words in a picture of a window that begins as large as the sheet, and may grow as a sheet may.
+    func testTheQuestionFitsIntoTheSheetAsItIsOpen() async throws {
         _ = NSApplication.shared
         let sync = make(MadeUpBook(.all))
         await sync.read()
-        let open = CGSize(width: 560, height: 480)
-        for asking in [false, true] {
-            let size = NSHostingController(rootView: ContactsSheet(sync: sync, asking: asking)).sizeThatFits(in: open)
-            XCTAssertEqual(size, open, asking ? "the question is cut off" : "no question")
-        }
+        let host = NSHostingView(rootView: ContactsSheet(sync: sync, asking: true))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 560, height: 480), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .aqua)
+        window.contentView = host
+        window.alphaValue = 0
+        window.orderBack(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+        try await Task.sleep(for: .milliseconds(300))
+        host.layoutSubtreeIfNeeded()
+        let picture = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: picture)
+        let reading = VNRecognizeTextRequest()
+        reading.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: XCTUnwrap(picture.cgImage)).perform([reading])
+        let words = (reading.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+        XCTAssertTrue(words.contains("Sync contacts"), "the picture cannot be read: \(words)")
+        XCTAssertTrue(words.contains("Undo the last sync?") && words.contains("put back."), "the question is cut off at \(host.frame.size): \(words)")
     }
 
     func testContactsAreHeldOnlyWhileTheSheetIsOpen() async throws {
