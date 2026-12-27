@@ -25,6 +25,10 @@ use crate::common;
 #[path = "common/fake_claude.rs"]
 mod fake_claude;
 
+// #14511: the Architect comes back after its tmux server is lost.
+#[path = "tm_fleet_architect_restart_14511.rs"]
+mod architect_restart_14511;
+
 /// A scratch home, a private tmux server directory and a fake `claude`.
 struct FleetEnv {
     // #11631: declared first, so the watchdog is reaped before the dirs go.
@@ -85,6 +89,18 @@ impl Drop for Watchdog {
 
 impl FleetEnv {
     fn new() -> Self {
+        let home = tempfile::tempdir().expect("scratch home");
+        // Short path: tmux refuses a socket path over `sun_path` (104 bytes).
+        let tmux_dir = tempfile::Builder::new()
+            .prefix("tmf")
+            .tempdir_in("/tmp")
+            .expect("tmux dir");
+        Self::with_dirs(home, tmux_dir)
+    }
+
+    /// The environment on a `home` and tmux directory the caller laid out
+    /// (#14511: a sandbox daemon needs the tmux directory in its data dir).
+    fn with_dirs(home: tempfile::TempDir, tmux_dir: tempfile::TempDir) -> Self {
         let bin = tempfile::tempdir().expect("fake bin dir");
         let claude = bin.path().join("claude");
         // #8878 ruling A: `tm fleet init` finds its claude by process name, so
@@ -130,13 +146,7 @@ impl FleetEnv {
         .expect("fake launchctl");
         warm(&claude, &["--version"]);
         warm(&bin.path().join("launchctl"), &["warm"]);
-        let home = tempfile::tempdir().expect("scratch home");
         pin_pane_path(home.path(), bin.path());
-        // Short path: tmux refuses a socket path over `sun_path` (104 bytes).
-        let tmux_dir = tempfile::Builder::new()
-            .prefix("tmf")
-            .tempdir_in("/tmp")
-            .expect("tmux dir");
         // #11631: Drop alone left the server running after a hard kill.
         let watchdog = Watchdog::spawn(tmux_dir.path(), [home.path(), tmux_dir.path(), bin.path()]);
         Self {
