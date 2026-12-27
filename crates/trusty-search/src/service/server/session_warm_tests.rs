@@ -301,15 +301,15 @@ async fn a_vectorless_pin_warms_its_sibling_and_no_third_index() {
 #[serial_test::parallel]
 async fn a_busy_sibling_does_not_hold_up_the_pin() {
     let mut fx = Fixture::new().await;
-    fx.evicted("wt", Some("acme/widget"), false).await;
-    fx.evicted("base", Some("acme/widget"), true).await;
-    let base = fx.handle("base");
+    fx.evicted("wt-busy", Some("acme/widget"), false).await;
+    fx.evicted("base-busy", Some("acme/widget"), true).await;
+    let base = fx.handle("base-busy");
     let held = base.indexer.write().await;
-    fx.ask(&["wt"]);
-    fx.until("wt", "warmed").await;
-    assert_eq!(fx.row("base"), Value::Null, "still being looked up");
+    fx.ask(&["wt-busy"]);
+    fx.until("wt-busy", "warmed").await;
+    assert_eq!(fx.row("base-busy"), Value::Null, "still being looked up");
     drop(held);
-    fx.until("base", "warmed").await;
+    fx.until("base-busy", "warmed").await;
 }
 
 /// Why: a pin that has vectors answers semantic queries itself.
@@ -468,15 +468,15 @@ async fn a_cap_with_an_idle_index_admits_the_warm() {
 async fn a_warmed_index_is_evicted_after_its_idle_window() {
     use crate::service::server::tickers::run_idle_eviction_tick;
     let mut fx = Fixture::new().await;
-    fx.evicted("mine", None, true).await;
-    fx.set_idle("mine").await;
-    fx.ask(&["mine"]);
-    fx.until("mine", "warmed").await;
+    fx.evicted("mine-idle", None, true).await;
+    fx.set_idle("mine-idle").await;
+    fx.ask(&["mine-idle"]);
+    fx.until("mine-idle", "warmed").await;
     run_idle_eviction_tick(&fx.state, 300).await;
-    assert!(!fx.is_evicted("mine").await, "survives the next tick");
-    fx.set_idle("mine").await;
+    assert!(!fx.is_evicted("mine-idle").await, "survives the next tick");
+    fx.set_idle("mine-idle").await;
     run_idle_eviction_tick(&fx.state, 300).await;
-    assert!(fx.is_evicted("mine").await, "evicted once idle");
+    assert!(fx.is_evicted("mine-idle").await, "evicted once idle");
 }
 
 /// Why: one bad id reports itself and does not stop the other.
@@ -932,17 +932,17 @@ async fn the_embedder_starts_once_per_burst() {
         fail: false,
     });
     let mut fx = Fixture::with_embedder(embedder.clone()).await;
-    fx.evicted("a", None, true).await;
-    fx.evicted("b", None, true).await;
-    let a = fx.handle("a");
+    fx.evicted("burst-a", None, true).await;
+    fx.evicted("burst-b", None, true).await;
+    let a = fx.handle("burst-a");
     let held = a.indexer.write().await;
-    fx.ask(&["a", "b"]);
-    fx.until("b", "warmed").await;
+    fx.ask(&["burst-a", "burst-b"]);
+    fx.until("burst-b", "warmed").await;
     drop(held);
-    fx.until("a", "warmed").await;
+    fx.until("burst-a", "warmed").await;
     settle(&fx).await;
     assert_eq!(embedder.calls.load(Ordering::SeqCst), 1);
-    fx.ask(&["a"]);
+    fx.ask(&["burst-a"]);
     for _ in 0..500 {
         if embedder.calls.load(Ordering::SeqCst) == 2 {
             return;
@@ -973,9 +973,9 @@ async fn a_failing_embedder_leaves_the_index_warmed() {
         fail: true,
     }))
     .await;
-    fx.evicted("mine", None, true).await;
-    fx.ask(&["mine"]);
-    fx.until("mine", "warmed").await;
+    fx.evicted("mine-embed", None, true).await;
+    fx.ask(&["mine-embed"]);
+    fx.until("mine-embed", "warmed").await;
     settle(&fx).await;
     let embedder = warm_status_report(&fx.state)["session"]["embedder"].clone();
     assert_eq!(embedder["state"], json!("failed"), "{embedder}");
@@ -1147,13 +1147,13 @@ async fn a_rescan_removes_the_file_of_a_search_only_when_it_left_the_disk() {
 #[serial_test::parallel]
 async fn the_switch_off_queues_nothing() {
     let mut fx = Fixture::new().await;
-    fx.evicted("mine", None, true).await;
+    fx.evicted("mine-off", None, true).await;
     fx.state.warm.session.set_enabled(false);
-    let body = fx.ask(&["mine"]);
+    let body = fx.ask(&["mine-off"]);
     assert_eq!(body["session_warm"], json!("off"), "{body}");
     assert_eq!(body["queued"], json!([]));
     tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(fx.is_evicted("mine").await);
+    assert!(fx.is_evicted("mine-off").await);
     let status = warm_status_report(&fx.state);
     assert_eq!(status["session"]["session_warm"], json!("off"));
     assert_eq!(status["session"]["indexes"], json!([]));

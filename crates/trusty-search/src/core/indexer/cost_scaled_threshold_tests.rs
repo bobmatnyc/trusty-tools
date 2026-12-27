@@ -17,6 +17,7 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use super::test_engines::id_in;
 use super::CodeIndexer;
 use crate::core::corpus::CorpusStore;
 use crate::core::embed::{Embedder, MockEmbedder};
@@ -35,7 +36,9 @@ fn make_indexer() -> CodeIndexer {
 /// Indexer with a durable redb corpus but no embedder/store (BM25-only;
 /// mirrors `tests_idle_evict::make_indexer_with_corpus`).
 fn make_indexer_with_corpus(redb_path: &std::path::Path) -> CodeIndexer {
-    let mut idx = CodeIndexer::new("cost-scaled-test", "/tmp/cost-scaled-test");
+    // #14194: the id names the word files, so each test has its own.
+    let id = id_in("cost-scaled-test", redb_path.parent().expect("scratch dir"));
+    let mut idx = CodeIndexer::new(id, "/tmp/cost-scaled-test");
     let store = CorpusStore::open(redb_path).expect("open corpus store");
     idx.set_corpus_store(std::sync::Arc::new(store));
     idx

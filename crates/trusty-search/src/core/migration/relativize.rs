@@ -269,10 +269,12 @@ mod tests {
     fn handle(dir: &Path) -> (IndexHandle, Arc<CorpusStore>) {
         let corpus = Arc::new(CorpusStore::open(&dir.join("index.redb")).expect("open corpus"));
         corpus.upsert_chunks(&fixture()).expect("seed corpus");
-        let mut indexer = CodeIndexer::new("relativize-7923", ROOT);
+        // #14194: the id names the word files, so each test has its own.
+        let id = crate::core::indexer::test_engines::id_in("relativize-7923", dir);
+        let mut indexer = CodeIndexer::new(id.clone(), ROOT);
         indexer.set_corpus_store(Arc::clone(&corpus));
         let handle = IndexHandle::bare(
-            IndexId::new("relativize-7923"),
+            IndexId::new(id),
             Arc::new(RwLock::new(indexer)),
             ROOT.into(),
         );

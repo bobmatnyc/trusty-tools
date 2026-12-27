@@ -159,12 +159,11 @@ async fn fixture() -> Fixture {
     fixture_with_cap(None).await
 }
 
-/// As [`fixture`], but registered under `id` instead of `m005-test`.
+/// As [`fixture`], but registered under `id` instead of a numbered one.
 ///
 /// Why: the per-index semaphore and the #3049 cancel flag are keyed by
-/// `IndexId` in process-global maps, so a test that SETS either one under the
-/// shared `m005-test` id perturbs every sibling running beside it. A test that
-/// mutates that shared state takes its own id (#6581).
+/// `IndexId` in process-global maps, so a test that SETS either one names
+/// the id it sets it for, and no sibling has that id (#6581).
 /// Test: `m005_stops_before_the_clear_when_a_delete_signals_cancel`.
 async fn fixture_named(id: &str) -> Fixture {
     fixture_inner(id, None, false).await
@@ -176,7 +175,10 @@ async fn fixture_named(id: &str) -> Fixture {
 /// `with_chunk_cap` rather than by writing `TRUSTY_MAX_CHUNKS` — an env write
 /// leaks into every other test sharing the process.
 async fn fixture_with_cap(cap: Option<usize>) -> Fixture {
-    fixture_inner("m005-test", cap, false).await
+    // #14194: the id names the word files, so each fixture has its own.
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let id = format!("m005-test-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    fixture_inner(&id, cap, false).await
 }
 
 /// As [`fixture`], but the tree also carries a real `notes.docx` and a

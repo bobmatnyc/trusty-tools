@@ -7,10 +7,12 @@
 //! of it.
 //! What: [`CodeIndexer::with_memory_words`] for tests of the in-memory BM25
 //! index; [`on_both`] and [`TestEngine`] for tests of what a search must give
-//! on either engine. None of it exists outside `cfg(test)`.
+//! on either engine; [`id_in`] for an index id no parallel test has. None of it
+//! exists outside `cfg(test)`.
 //! Test: `both_engines_run_whatever_the_setting_says`.
 
 use std::future::Future;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -18,6 +20,29 @@ use super::CodeIndexer;
 use crate::core::chunker::RawChunk;
 use crate::core::corpus::CorpusStore;
 use crate::core::lexical::{LexicalLane, WordEngine};
+
+/// An index id of one test's own: `base` and the name of its scratch `dir`.
+///
+/// Why: the word files of an index lie in a directory named by its id. Two
+/// parallel tests with one id share it, and the lane that opens second closes
+/// the first (#14194).
+/// What: one directory gives one id, so a test that reopens its index gets the
+/// same id again.
+/// Test: `one_scratch_directory_gives_one_id`.
+pub(crate) fn id_in(base: &str, dir: &Path) -> String {
+    let name = dir.file_name().expect("a scratch dir has a name");
+    format!("{base}-{}", name.to_string_lossy().trim_start_matches('.'))
+}
+
+/// A reopen keeps its id; another test's directory gives another one.
+#[test]
+#[serial_test::parallel]
+fn one_scratch_directory_gives_one_id() {
+    let (one, two) = (tempfile::tempdir(), tempfile::tempdir());
+    let (one, two) = (one.expect("dir"), two.expect("dir"));
+    assert_eq!(id_in("x", one.path()), id_in("x", one.path()));
+    assert_ne!(id_in("x", one.path()), id_in("x", two.path()));
+}
 
 /// Run `body` on the in-memory engine, then on Tantivy, in this process.
 ///
