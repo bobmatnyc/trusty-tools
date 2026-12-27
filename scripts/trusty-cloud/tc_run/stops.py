@@ -43,6 +43,8 @@ if TYPE_CHECKING:
 
 CANCEL_TIMEOUT_S = 20.0
 SIGNER_POLL_S = 0.5
+# #14472: 10 s of the 60 s lead. Measured on the node: removal 1.6 and 2.5 s, a whole stop with its save 1.7 to 5.1 s.
+REMOVAL_SHARE = 6
 SIGNER_STOP_REFUSALS = {"budget_exhausted", "deadline_passed"}
 
 
@@ -144,13 +146,13 @@ def save_limit_s(agent: "Agent", strict: bool) -> float:
     """How long the next command of `save_patch` may take (#14472).
 
     The automatic end (`strict`) has until the deadline's stop, which comes `driver_lead_s` before the deadline. A stop's
-    try has `NODE_CMD_TIMEOUT_S`; after an automatic end it also leaves half of that lead for the removal.
+    try has `NODE_CMD_TIMEOUT_S`; after an automatic end it also leaves `1 / REMOVAL_SHARE` of that lead for the removal.
     Test: `tests.test_completion.SlowPatchTest`.
     """
     if not strict and not agent.completion.claimed:
         return nodes.NODE_CMD_TIMEOUT_S
     left, lead = remaining_s(agent.state), driver_lead_s(agent.state)
-    return max(1.0, left - lead if strict else min(nodes.NODE_CMD_TIMEOUT_S, left - lead / 2))
+    return max(1.0, left - lead if strict else min(nodes.NODE_CMD_TIMEOUT_S, left - lead / REMOVAL_SHARE))
 
 
 def save_patch(agent: "Agent", strict: bool = False) -> bool:

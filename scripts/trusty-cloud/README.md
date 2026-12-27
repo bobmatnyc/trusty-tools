@@ -63,9 +63,14 @@ the patch is saved, with the `NOT SAVED` text below, so none is accepted and los
   `stop.by` is `deadline`, and `stop.error=` says so. `stop`, `teardown` and `cleanup` also try once more and remove.
 - How long saving the patch may take (#14472, `stops.save_limit_s`). The automatic end: until the deadline's stop, which
   comes min(60 s, deadline/10) before the deadline. Any stop cuts that try at once, and its own last try starts from
-  nothing: at most 60 s for each of its two commands, and never into the second half of that lead, which is for the removal
-  (30 s of a 30 min run). So a patch that a stop cuts and that needs longer than that is lost. A stop while no automatic
-  end has begun, e.g. during a task, has 60 s for each command, also at the deadline.
+  nothing: at most 60 s for each of its two commands, and never into the last sixth of that lead, which is for the removal:
+  10 s when the deadline is 10 min or more. On the real node the removal took 1.6 and 2.5 s (two stops), and a whole stop,
+  with its save, 1.7 to 5.1 s (13 stops), so 10 s is about twice the longest. So a patch that a stop cuts and that needs
+  longer than that is lost: at the deadline, one of more than about 50 s. A stop while no automatic end has begun, e.g.
+  during a task, has 60 s for each command, also at the deadline.
+- A shorter deadline keeps less for the removal (5 s of 5 min, 1 s of 1 min), as saving the patch goes first. Under about
+  5 min, a slow or hung last try can therefore let the removal end after the deadline. The container does not outlive it by
+  much: its own `timeout` sends SIGTERM at the deadline and SIGKILL 10 s later, and `--rm` removes it.
 - Another step that fails (no test result, a full disk) is in `run.json` `stop.errors` and printed as `stop.error=`; the
   run ends in any case. With a saved patch and no test exit code, `tc-run finalize` runs the test. When that gives no exit
   code either, e.g. because the node does not answer, it says why and exits 1, and can be run again.

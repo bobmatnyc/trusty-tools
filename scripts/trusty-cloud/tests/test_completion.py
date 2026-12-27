@@ -482,6 +482,16 @@ class SlowPatchTest(CompletionCase):
         steps = self.evo / "steps"
         self.assertTrue(wait_until(lambda: steps.exists() and "git diff" in steps.read_text(), LIMIT_S))
 
+    def leave(self, seconds):
+        """`seconds` are left of a 120 s deadline, whose stop comes 12 s before it."""
+        begun = (now_utc() - datetime.timedelta(seconds=120 - seconds)).isoformat()
+        with self.agent.lock:
+            self.agent.state["times"]["started"], self.agent.state["deadline_s"] = begun, 120
+
+    def used(self, state):
+        """Seconds from the start to the proof that the node is empty."""
+        return (parse_iso(state["cleanup"]["at"]) - parse_iso(state["times"]["started"])).total_seconds()
+
     def assert_not_saved_yet(self):
         said = self.status()
         self.assertRegex(said.get("patch", ""), r"^NOT SAVED \(the save that began at \S+ has not ended\)")
@@ -520,16 +530,29 @@ class SlowPatchTest(CompletionCase):
         (self.evo / "slow").write_text("600 git diff")
         self.saving()
         self.assert_not_saved_yet()
-        begun = (now_utc() - datetime.timedelta(seconds=106)).isoformat()
-        with self.agent.lock:                           # 14 s are left; the deadline's stop comes 12 s before the end
-            self.agent.state["times"]["started"], self.agent.state["deadline_s"] = begun, 120
+        self.leave(14)
         self.join()
         state = self.rd.load()
         self.assertEqual((state["stop"]["by"], state["stop"]["patch_saved"], state["node_status"],
                           state["cleanup"]["result"]), ("deadline", False, "failed", "clean"))
         self.assertIn("the patch was never saved (", self.status()["stop.error"])
-        used = (parse_iso(state["cleanup"]["at"]) - parse_iso(state["times"]["started"])).total_seconds()
-        self.assertLess(used, state["deadline_s"], "the last try left no time for the removal")
+        self.assertLess(self.used(state), 120, "the last try left no time for the removal")
+        self.assertGreater(self.used(state), 116, "the last try gave up more time than the removal needs")
+        self.assert_nothing_left()
+
+    def test_a_save_that_the_deadlines_stop_cuts_is_made_again_when_it_fits_before_the_removal(self):
+        """A 40 s patch whose save starts 75 s before a 30 min deadline, at a fifth of the time."""
+        self.launch()
+        (self.evo / "slow").write_text("8 git diff")
+        self.saving()
+        self.leave(15)
+        self.join()
+        state = self.rd.load()
+        self.assertEqual((state["stop"]["by"], state["stop"]["patch_saved"], state["stop"]["errors"],
+                          state["cleanup"]["result"]), ("deadline", True, [], "clean"))
+        self.assertEqual((self.evo / "steps").read_text().count("git diff"), 2, "the first try was cut")
+        self.assertTrue(self.rd.patch.read_bytes())
+        self.assertLess(self.used(state), 120)
         self.assert_nothing_left()
 
     def test_every_stop_cuts_a_slow_save_and_tries_once_more(self):
@@ -556,12 +579,15 @@ class SlowPatchTest(CompletionCase):
                 self.assert_nothing_left()
 
     def test_which_limit_a_save_has(self):
-        """The automatic end: until the deadline's stop. A stop: 60 s, and after an automatic end half the lead stays."""
-        for claimed, strict, left, want in ((True, True, 1000, 940), (True, True, 61, 1), (True, False, 1000, 60),
-                                            (True, False, 60, 30), (True, False, 5, 1), (False, False, 60, 60)):
-            with self.subTest(claimed=claimed, strict=strict, left=left), \
+        """The automatic end: until the deadline's stop. A stop: 60 s, less near the deadline after an automatic end."""
+        for deadline, claimed, strict, left, want in (
+                (1800, True, True, 1000, 940), (1800, True, True, 61, 1), (1800, True, False, 1000, 60),
+                (1800, True, False, 70, 60), (1800, True, False, 60, 50), (1800, True, False, 5, 1),
+                (300, True, False, 30, 25), (60, True, False, 6, 5), (1800, False, False, 60, 60)):
+            with self.subTest(deadline=deadline, claimed=claimed, strict=strict, left=left), \
                     mock.patch.object(stops, "remaining_s", lambda _, left=left: left):
-                agent = types.SimpleNamespace(state={"deadline_s": 1800}, completion=types.SimpleNamespace(claimed=claimed))
+                agent = types.SimpleNamespace(state={"deadline_s": deadline},
+                                              completion=types.SimpleNamespace(claimed=claimed))
                 self.assertEqual(stops.save_limit_s(agent, strict), want)
 
 
