@@ -370,6 +370,16 @@ mod tests {
         }
     }
 
+    // #14486: both warnings ask for the stamped form and offer no other.
+    #[test]
+    fn the_warnings_name_the_stamped_form() {
+        for text in [DISPATCH_WARNING.to_string(), warning_for_fault("zz")] {
+            assert!(text.contains("`Task: <id>@MMDD`"), "{text}");
+            assert!(text.contains("`Task: zz-T0x@0101`"), "{text}");
+            assert!(!text.contains("`Task: zz-T0x`"), "{text}");
+        }
+    }
+
     // #12897: a missing, null, numeric or array `prompt` is no task line.
     #[test]
     fn a_missing_or_non_string_prompt_has_no_task_line() {
