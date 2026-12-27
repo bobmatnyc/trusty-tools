@@ -18,7 +18,7 @@
 
 use std::path::{Path, PathBuf};
 
-use trusty_mcp::config::{McpConfigFile, resolve};
+use trusty_mcp::config::{McpConfigFile, McpServerConfig, resolve};
 
 use super::slack_read::SLACK_SERVER;
 use super::tools::{METRO_NORTH_SERVER, THINGS_SERVER, serves_read_only_tools};
@@ -71,12 +71,7 @@ pub fn scoped_servers(global: &Path, overrides: &McpOverrides) -> Result<ScopedS
             _dir: None,
         });
     }
-    // #12453 M39: fail closed; an unparsed global tier leaves the scope unknown.
-    let servers = McpConfigFile::load_or_default(global)
-        .map(|file| file.servers)
-        .map_err(|e| format!("global server file: {}", first_line(&e.to_string())))?;
-    let mut resolved = resolve(&servers, &overrides.as_overrides());
-    resolved.retain(|server| ask_wants(&server.name, overrides));
+    let resolved = resolved_servers(global, overrides)?;
     let dir = tempfile::tempdir().map_err(|e| format!("temporary directory: {e}"))?;
     let path = dir.path().join("servers.toml");
     McpConfigFile::new(resolved)
@@ -86,6 +81,23 @@ pub fn scoped_servers(global: &Path, overrides: &McpOverrides) -> Result<ScopedS
         path,
         _dir: Some(dir),
     })
+}
+
+/// The servers of `global` resolved with `overrides`, kept to those
+/// [`ask_wants`]. Reads `global` only; #14169: a replay lists from it too.
+/// Test: `super::tests::mcp_scope_tests::a_disabled_server_is_not_spawned`,
+/// `super::tests::replay_tools_tests::the_homes_own_mcp_table_shapes_the_list`.
+pub(crate) fn resolved_servers(
+    global: &Path,
+    overrides: &McpOverrides,
+) -> Result<Vec<McpServerConfig>, String> {
+    // #12453 M39: fail closed; an unparsed global tier leaves the scope unknown.
+    let servers = McpConfigFile::load_or_default(global)
+        .map(|file| file.servers)
+        .map_err(|e| format!("global server file: {}", first_line(&e.to_string())))?;
+    let mut resolved = resolve(&servers, &overrides.as_overrides());
+    resolved.retain(|server| ask_wants(&server.name, overrides));
+    Ok(resolved)
 }
 
 /// The first line of a parse error: the file and position, never the source

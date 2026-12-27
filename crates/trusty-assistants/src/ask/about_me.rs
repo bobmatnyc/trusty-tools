@@ -614,7 +614,7 @@ impl super::AskEngine {
             pin,
         );
         // #14169: an offline replay refuses every tool; outside one, no change.
-        super::replay::stub_if_replaying(&mut tools);
+        super::replay::mock_if_replaying(&mut tools);
         tools
     }
 }
