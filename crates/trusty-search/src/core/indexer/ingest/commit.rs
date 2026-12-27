@@ -148,6 +148,9 @@ impl CodeIndexer {
             && !self
                 .commit_corpus_to_redb(&all_chunks, &entities_by_file)
                 .await;
+        // #13905: searches carry a mark until these files are saved.
+        let files = all_chunks.iter().map(|c| c.file.as_str());
+        self.track_unsaved(files, corpus_write_failed);
         // The pre-filter above read the corpus under a READ lock and released
         // it; `commit_corpus` re-checks under the write lock. A concurrent
         // commit that filled the remaining headroom in that window makes the

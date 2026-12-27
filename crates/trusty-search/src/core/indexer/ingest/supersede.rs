@@ -66,6 +66,8 @@ pub(crate) struct PathWriteLocks {
     /// #14411: replacements begun and ended; none runs while they are equal.
     replace_started: std::sync::atomic::AtomicU64,
     replace_finished: std::sync::atomic::AtomicU64,
+    /// #13905: files whose last chunk write redb refused.
+    unsaved: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 impl Default for PathWriteLocks {
@@ -77,6 +79,7 @@ impl Default for PathWriteLocks {
             released: std::sync::atomic::AtomicU64::new(0),
             replace_started: Default::default(),
             replace_finished: Default::default(),
+            unsaved: Default::default(),
         }
     }
 }
@@ -231,6 +234,36 @@ impl CodeIndexer {
         Some(self.path_write_locks.replace_started.load(SeqCst)).filter(|s| *s == finished)
     }
 
+    /// Remember `files` as refused by redb, or forget them once saved or removed.
+    ///
+    /// Why (#13905): a write redb refused comes after the delete of the file's
+    /// old rows, and a search reads chunk text from redb, so it missed the file
+    /// without a word until a later write landed.
+    /// What: in memory only. The file keeps no hash, so a rescan sends it again.
+    /// Test: `a_refused_write_after_the_delete_marks_searches_until_a_rescan_lands_it`,
+    /// `a_refused_file_that_is_deleted_or_emptied_leaves_no_mark`.
+    pub(crate) fn track_unsaved<'a>(
+        &self,
+        files: impl IntoIterator<Item = &'a str>,
+        refused: bool,
+    ) {
+        let unsaved = self.path_write_locks.unsaved.lock();
+        let mut unsaved = unsaved.unwrap_or_else(|e| e.into_inner());
+        for file in files {
+            if !refused {
+                unsaved.remove(file);
+            } else if !unsaved.contains(file) {
+                unsaved.insert(file.to_string());
+            }
+        }
+    }
+
+    /// Whether some file's last write was refused, so a search can miss it (#13905).
+    pub(crate) fn has_unsaved_files(&self) -> bool {
+        let unsaved = self.path_write_locks.unsaved.lock();
+        !unsaved.unwrap_or_else(|e| e.into_inner()).is_empty()
+    }
+
     /// Chunk ids the corpus holds for `file_path` that `fresh` does not reuse.
     ///
     /// What: the file's current ids minus `fresh`'s ids. `file_chunk_ids`
@@ -352,6 +385,7 @@ impl CodeIndexer {
         }
         self.drop_chunk_ids_from_memory(ids).await;
         self.entities.write().await.remove(file_path);
+        self.track_unsaved([file_path], false); // #13905
         crate::service::reindex::hash::hashes_for(index_id).remove(std::path::Path::new(file_path));
         Ok(())
     }
