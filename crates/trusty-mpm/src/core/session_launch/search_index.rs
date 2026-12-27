@@ -72,6 +72,22 @@ pub(super) fn session_index_root(project_root: &Path, registry_dir: &Path) -> Op
     known.then_some(root)
 }
 
+/// The root whose index a session in `dir` is pinned to, or `None` when its
+/// manifest turns trusty-search off or `dir` belongs to no project.
+///
+/// Why: the daemon reports on the same index the launch opens (#14528), so both
+/// must pass the same two gates.
+/// What: the `[mcp] trusty_search` toggle, then [`session_index_root`].
+/// Test: `a_spawn_answers_the_problem_of_its_own_index_14528`.
+pub(crate) fn session_search_root(dir: &Path) -> Option<PathBuf> {
+    let fw = crate::core::paths::FrameworkPaths::for_managed_workspace(dir);
+    let (_, search) = crate::core::mcp_session_env::resolve_conditional_mcp_toggles(&fw, dir);
+    if !search {
+        return None;
+    }
+    session_index_root(dir, &crate::project::registry_data_dir())
+}
+
 /// The launch outcome of one open, logging a problem.
 fn launch_outcome(report: &ProjectIndexReport) -> LaunchIndex {
     let problem = report.problem();

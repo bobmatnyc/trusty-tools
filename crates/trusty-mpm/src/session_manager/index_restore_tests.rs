@@ -291,10 +291,15 @@ async fn an_opened_index_that_is_not_ready_is_a_warning_14185() {
 }
 
 /// A trusty-search holding `widget-idx`'s decommission park, which answers an
-/// open with `reply`.
+/// open with `reply`. An open of any other root, such as a session's own
+/// checkout, is ready (#14528).
 pub(crate) fn open_answering(reply: Result<Value, RpcError>) -> Answer {
-    Arc::new(move |m: &str, _: &Value| match m {
+    Arc::new(move |m: &str, params: &Value| match m {
         METHOD_MAP => Ok(json!({ "parked": [row("widget-idx", "acme/widget", "decommissioned")] })),
+        METHOD_OPEN if params["root"] != WIDGET_ROOT => {
+            let root = params["root"].as_str().unwrap_or_default();
+            Ok(opened_at("own-idx", root, 9))
+        }
         _ => reply.clone(),
     })
 }
