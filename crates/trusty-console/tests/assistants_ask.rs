@@ -330,6 +330,24 @@ async fn ask_forwards_kind_digest_and_refuses_any_other_kind() {
     );
 }
 
+/// #14459: the chat server's `shortcut_result` kind is forwarded as is, at
+/// protocol 2, so a daemon that does not know it refuses the ask.
+#[tokio::test]
+async fn ask_forwards_kind_shortcut_result() {
+    let fx = Fixture::new(&["izzie"]);
+    let reply = reply_line(&json!({
+        "protocol": 2, "daemon_pid": 4242, "outcome": "answer", "answer": "noted"
+    }));
+    let daemon = fake_daemon(&fx.socket("izzie"), Duration::ZERO, reply);
+    let body = json!({ "question": "result", "kind": "shortcut_result" }).to_string();
+    let (status, got) = post_ask(fx.state(), "izzie", &body, Some(ORIGIN)).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(
+        daemon.await.expect("daemon task").request,
+        json!({ "protocol": 2, "question": "result", "kind": "shortcut_result", "origin": "chat" })
+    );
+}
+
 /// #12832 Dc4: a `thread_id` that is not a thread id is `400` and never dialled.
 #[tokio::test]
 async fn ask_with_a_bad_thread_id_is_400_before_the_daemon() {

@@ -21,7 +21,9 @@ use super::{Scripted, empty_servers, instance, text};
 use crate::ask::count_claims::NO_TOOL_RESULT;
 use crate::ask::live_state::ToolCallRecord;
 use crate::ask::memory_write::MEMORY_REMEMBER_TOOL_NAME;
-use crate::ask::owner_turns::{WINDOW_FORMAT_NOTE, WINDOW_NAME_REQUEST};
+use crate::ask::owner_turns::{
+    WINDOW_FORMAT_NOTE, WINDOW_NAME_REQUEST, WINDOW_SHORTCUT_NOTE, is_yes, owner_question,
+};
 use crate::ask::store_claims::{NO_SLACK_CALL, qualified};
 use crate::ask::{AskEngine, AskOrigin, TurnLog, TurnRecord};
 use crate::assistants::AssistantHome;
@@ -376,10 +378,12 @@ fn a_window_ask_match_or_count_with_no_call_is_replaced() {
 }
 
 /// Why: #13309 — the guard strips the window's request note by exact text,
-/// so the Rust copy must not drift from the window's.
+/// so the Rust copy must not drift from the window's. #14459: the shortcut
+/// note is held to its source the same way.
 /// What: `FORMAT_NOTE` in `prototype/chat/owner_requests.py`, its string
 /// pieces joined and its four f-string fields filled from the same file's
-/// `KINDS`, `MAX_FIELDS` and `MAX_CHOICES`, equals [`WINDOW_FORMAT_NOTE`].
+/// `KINDS`, `MAX_FIELDS` and `MAX_CHOICES`, equals [`WINDOW_FORMAT_NOTE`];
+/// `SHORTCUT_NOTE` equals [`WINDOW_SHORTCUT_NOTE`].
 #[test]
 fn the_window_format_note_matches_the_python_source() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("prototype/chat/owner_requests.py");
@@ -398,25 +402,43 @@ fn the_window_format_note_matches_the_python_source() {
         .map(|k| k.trim().trim_matches('"').to_string())
         .collect();
     let (last, rest) = kinds.split_last().expect("kinds");
-    let start = source.find("FORMAT_NOTE = (\n").expect("FORMAT_NOTE");
-    let body = &source[start..];
-    let body = &body[..body.find("\n)").expect("FORMAT_NOTE closes")];
-    let mut python = String::new();
-    for line in body.lines().skip(1) {
-        let line = line.trim();
-        let (fstring, piece) = match line.strip_prefix('f') {
-            Some(piece) => (true, piece),
-            None => (false, line),
-        };
-        let mut piece = piece[1..piece.len() - 1].replace("\\n", "\n");
-        if fstring {
-            piece = piece
-                .replace("{MAX_FIELDS}", &constant("MAX_FIELDS"))
-                .replace("{MAX_CHOICES}", &constant("MAX_CHOICES"))
-                .replace("{', '.join(KINDS[:-1])}", &rest.join(", "))
-                .replace("{KINDS[-1]}", last);
+    let note = |name: &str| {
+        let start = source.find(&format!("\n{name} = (\n")).expect("the note");
+        let body = &source[start + 1..];
+        let body = &body[..body.find("\n)").expect("the note closes")];
+        let mut python = String::new();
+        for line in body.lines().skip(1) {
+            let line = line.trim();
+            let (fstring, piece) = match line.strip_prefix('f') {
+                Some(piece) => (true, piece),
+                None => (false, line),
+            };
+            let mut piece = piece[1..piece.len() - 1].replace("\\n", "\n");
+            if fstring {
+                piece = piece
+                    .replace("{MAX_FIELDS}", &constant("MAX_FIELDS"))
+                    .replace("{MAX_CHOICES}", &constant("MAX_CHOICES"))
+                    .replace("{', '.join(KINDS[:-1])}", &rest.join(", "))
+                    .replace("{KINDS[-1]}", last);
+            }
+            python.push_str(&piece);
         }
-        python.push_str(&piece);
+        python
+    };
+    assert_eq!(note("FORMAT_NOTE"), WINDOW_FORMAT_NOTE);
+    assert_eq!(note("SHORTCUT_NOTE"), WINDOW_SHORTCUT_NOTE);
+}
+
+/// Why: #14459 — the chat server and this daemon are installed one after the
+/// other, so the ask of a chat server without the shortcut note must be
+/// stripped to the owner's words as well.
+#[test]
+fn a_window_ask_is_stripped_with_and_without_the_shortcut_note() {
+    let typed = "/code add a line\n\nto the notes";
+    for note in ["", WINDOW_SHORTCUT_NOTE] {
+        let sent = format!("{typed}{note}{WINDOW_FORMAT_NOTE}{WINDOW_NAME_REQUEST}");
+        assert_eq!(owner_question(&sent), typed, "{note:?}");
     }
-    assert_eq!(python, WINDOW_FORMAT_NOTE);
+    let result = "Shortcut result for request run-timer.\nresult: success\noutput: \"yes\"";
+    assert!(!is_yes(result, "a1"));
 }

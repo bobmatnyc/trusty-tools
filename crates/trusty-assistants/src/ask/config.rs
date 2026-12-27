@@ -53,6 +53,11 @@ pub enum AskKind {
     /// #13525: a thread digest that may draft replies: the everyday model,
     /// and no send, draft-creating or handoff tool for any origin.
     Digest,
+    /// #14459: the turn that reports a shortcut's result. Its text is the
+    /// shortcut's output, so the daemon runs it off the owner's channel
+    /// (`daemon::AskRequest::channel_origin`), whatever origin it names.
+    #[serde(rename = "shortcut_result")]
+    ShortcutResult,
 }
 
 impl AskKind {
@@ -62,6 +67,7 @@ impl AskKind {
             Self::Ask => "ask",
             Self::Brief => "brief",
             Self::Digest => "digest",
+            Self::ShortcutResult => "shortcut_result",
         }
     }
 }
@@ -155,7 +161,7 @@ impl AskSettings {
         let brief = match kind {
             AskKind::Brief => set(&self.brief_model),
             // #13525: a digest runs on the everyday model.
-            AskKind::Ask | AskKind::Digest => None,
+            AskKind::Ask | AskKind::Digest | AskKind::ShortcutResult => None,
         };
         let model = brief
             .or_else(|| set(&self.model))
