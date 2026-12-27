@@ -47,6 +47,9 @@ struct ContactsBody: Encodable, Sendable {
     var run: String?
 }
 
+/// The word that the console gives with a refusal.
+struct ContactsKind: Decodable { let kind: String? }
+
 /// A refusal in plain words. It never holds anything of a contact.
 struct ContactsRefusal: LocalizedError, Equatable {
     let errorDescription: String?
@@ -85,8 +88,7 @@ extension ChatAPI {
         let (answer, response) = try await session.transport.data(for: session.signed(request))
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
-            struct Refusal: Decodable { let kind: String? }
-            throw ContactsRefusal(status: status, kind: try? JSONDecoder().decode(Refusal.self, from: answer).kind)
+            throw ContactsRefusal(status: status, kind: try? JSONDecoder().decode(ContactsKind.self, from: answer).kind)
         }
         return try JSONDecoder().decode(T.self, from: answer)
     }
