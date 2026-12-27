@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use super::super::install_member::{install_one_with, is_integrity_failure};
 use super::*;
 use crate::commands::stable_set::{stable_set, StableMember};
+use crate::download::installer_cargo;
 use crate::download::installer_floor::InstallPlace;
 use crate::download::pinned::{EndpointSource, Endpoints};
 use crate::download::test_fixture::{
@@ -660,10 +661,8 @@ async fn a_second_name_that_cannot_be_replaced_is_an_integrity_failure() {
     let result = install_by_cargo(dir.path(), |_| {
         std::fs::remove_file(&tctl).unwrap();
         std::fs::create_dir_all(tctl.join("in-the-way")).unwrap();
-        std::future::ready(crate::download::installer_cargo::place_both(
-            built.path(),
-            dir.path(),
-        ))
+        let staged = installer_cargo::stage_both(built.path(), dir.path());
+        std::future::ready(staged.and_then(installer_cargo::Staged::rename_all))
     })
     .await;
     let e = result.err().expect("a half-placed installer was a success");

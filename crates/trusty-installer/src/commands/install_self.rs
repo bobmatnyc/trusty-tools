@@ -102,7 +102,8 @@ impl SelfPin {
     /// right end state, not a failure.
     /// What: an `Err` whose chain carries `DowngradeRefusal::NewerInstalled` for
     /// `have`'s path, where `have` is the running installer, becomes `Ok` with
-    /// `have` unchanged. Any other result is returned as it is.
+    /// `have` unchanged. Any other result is returned as it is. The caller tells
+    /// the user what was refused (#14085).
     /// Test: `install_self_tests::an_rc_installer_keeps_itself_over_an_older_stable_release`,
     /// `install_self_tests::settle_keeps_every_other_refusal`.
     pub(super) fn settle(
@@ -127,11 +128,6 @@ impl SelfPin {
         if !refused_over_running {
             return result;
         }
-        tracing::info!(
-            version = %have.version,
-            path = %have.path.display(),
-            "kept the running trusty-installer; the newest release is older"
-        );
         Ok(kept(have))
     }
 }

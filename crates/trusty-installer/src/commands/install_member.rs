@@ -291,7 +291,8 @@ pub(super) async fn install_one_in(
 /// installed build and the guard's refusal; a test drives both through here.
 /// What: see [`install_one`]; `self_pin` keeps the running installer before
 /// any fetch when pinned, and settles a refusal to replace it. #14085: for the
-/// installer, both branches are guarded by [`InstallerFloor`].
+/// installer, both branches are guarded by [`InstallerFloor`], and a kept
+/// installer logs the refused release at `warn`.
 /// Test: `install_self_tests::an_rc_installer_keeps_itself_over_an_older_stable_release`,
 /// `install_self_tests::a_pinned_install_keeps_the_running_installer_over_a_newer_stable_release`.
 pub(super) async fn install_one_with<F>(
@@ -418,8 +419,20 @@ where
         }
     } }
     .await;
+    // #14085: a kept installer reports success, so say what was refused.
+    let refused = floor.as_ref().zip(result.as_ref().err());
+    let notice = refused.and_then(|(floor, e)| {
+        e.chain()
+            .find_map(|c| floor.kept_message(c.downcast_ref::<vg::DowngradeRefusal>()?))
+    });
     // #14016: a refusal to replace the running installer keeps it.
-    self_pin.settle(&m.crate_name, seen.as_ref(), result)
+    let settled = self_pin.settle(&m.crate_name, seen.as_ref(), result);
+    if let (Ok(_), Some(floor), Some(notice)) = (&settled, &floor, notice) {
+        let older_left = floor.older_left(place).await;
+        // `warn` is the default level in `main`; stdout stays JSON.
+        tracing::warn!("{notice}{older_left}");
+    }
+    settled
 }
 
 /// The cargo-fallback branch of [`install_one`]: run `cargo_step`, then gate

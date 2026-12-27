@@ -4,19 +4,19 @@
 //! unpinned `cargo install` resolves again; a lagging mirror, an offline index
 //! or a yank could then place an older build over the running one.
 //! What: [`install_approved`] runs an exact `--version` into a private root,
-//! checks both binaries there, and only then places them. [`run_approved`] is
-//! the whole fallback for `tctl install` and `tctl upgrade`, and
-//! [`verify_landed`] checks what a cargo step left behind. Cargo's own record
-//! is not written, exactly as for a prebuilt archive.
+//! checks both binaries there, reads the destination again, and only then
+//! places them. [`run_approved`] is the whole fallback for `tctl install` and
+//! `tctl upgrade`, and [`verify_landed`] checks what a cargo step left behind.
+//! Cargo's own record is not written, exactly as for a prebuilt archive.
 //! Test: `installer_cargo_tests.rs`; the three commands by
 //! `install_self_tests.rs`, `self_update_floor_tests.rs`, `upgrade_tests.rs`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use anyhow::Context;
 
-use super::installer_floor::{InstallPlace, InstallerFloor, INSTALLER};
+use super::installer_floor::{check_destination, InstallPlace, InstallerFloor, INSTALLER};
 use super::version_guard::DowngradeRefusal;
 
 /// Install exactly `approved` of the installer into `bin_dir`.
@@ -36,11 +36,13 @@ pub(crate) async fn install_approved(
 ///
 /// # Errors
 /// Cargo's failure, including an index without `approved`, or a build that is
-/// not `approved`. Both leave every file in `bin_dir` as it was. A placement
-/// failure is [`place_both`]'s.
+/// not `approved`. Both leave every file in `bin_dir` as it was, and so does
+/// [`check_destination`]'s refusal of a build that landed there meanwhile. A
+/// placement failure is [`stage_both`]'s or [`Staged::rename_all`]'s.
 ///
 /// Test: `installer_cargo_tests::cargo_is_asked_for_exactly_the_approved_version`,
-/// `installer_cargo_tests::a_failed_or_wrong_cargo_build_replaces_nothing`.
+/// `installer_cargo_tests::a_failed_or_wrong_cargo_build_replaces_nothing`,
+/// `installer_cargo_tests::a_newer_build_placed_during_the_cargo_build_stays_and_fails_the_run`.
 async fn install_approved_with(
     cargo: &Path,
     approved: &str,
@@ -69,46 +71,63 @@ async fn install_approved_with(
     }
     let built = root.path().join("bin");
     verify_landed(&built, approved).await?;
-    place_both(&built, bin_dir)
+    let staged = stage_both(&built, bin_dir)?;
+    // #14085: the build took minutes; a second run may have finished meanwhile.
+    check_destination(bin_dir, approved, &[]).await?;
+    staged.rename_all()
 }
 
-/// Move both installer binaries from `built` into `bin_dir`.
+/// Both installer binaries, copied beside their destinations.
+pub(crate) struct Staged {
+    /// Holds the copies; removed on drop.
+    _dir: tempfile::TempDir,
+    /// Each copy and the path it replaces.
+    files: Vec<(PathBuf, PathBuf)>,
+}
+
+/// Copy both installer binaries from `built` next to their names in `bin_dir`.
 ///
-/// What: copies both next to their destination first, so a full disk fails
-/// before either name is replaced, then renames each.
-///
-/// # Errors
-/// `PartlyReplaced` when a rename fails after an earlier name was replaced; any
-/// other failure replaced nothing.
-///
-/// Test: `installer_cargo_tests::cargo_is_asked_for_exactly_the_approved_version`,
-/// `install_self_tests::a_second_name_that_cannot_be_replaced_is_an_integrity_failure`.
-pub(crate) fn place_both(built: &Path, bin_dir: &Path) -> anyhow::Result<()> {
+/// Why: a full disk must fail before either name is replaced.
+/// Test: `installer_cargo_tests::cargo_is_asked_for_exactly_the_approved_version`.
+pub(crate) fn stage_both(built: &Path, bin_dir: &Path) -> anyhow::Result<Staged> {
     std::fs::create_dir_all(bin_dir)
         .with_context(|| format!("creating install dir {}", bin_dir.display()))?;
-    let staging = tempfile::tempdir_in(bin_dir)
+    let dir = tempfile::tempdir_in(bin_dir)
         .with_context(|| format!("staging in {}", bin_dir.display()))?;
-    let mut staged = Vec::new();
+    let mut files = Vec::new();
     for name in trusty_common::bin_resolve::installed_binaries(INSTALLER) {
-        let copy = super::fetch::stage_binary(built, staging.path(), &name)?
+        let copy = super::fetch::stage_binary(built, dir.path(), &name)?
             .with_context(|| format!("cargo built no `{name}`"))?;
-        staged.push((copy, bin_dir.join(&name)));
+        files.push((copy, bin_dir.join(&name)));
     }
-    for (done, (copy, dest)) in staged.into_iter().enumerate() {
-        let Err(e) = std::fs::rename(&copy, &dest) else {
-            continue;
-        };
-        if done == 0 {
-            return Err(e).with_context(|| format!("replacing {}", dest.display()));
+    Ok(Staged { _dir: dir, files })
+}
+
+impl Staged {
+    /// Rename each copy over its destination.
+    ///
+    /// # Errors
+    /// `PartlyReplaced` when a rename fails after an earlier name was replaced;
+    /// any other failure replaced nothing.
+    ///
+    /// Test: `install_self_tests::a_second_name_that_cannot_be_replaced_is_an_integrity_failure`.
+    pub(crate) fn rename_all(self) -> anyhow::Result<()> {
+        for (done, (copy, dest)) in self.files.iter().enumerate() {
+            let Err(e) = std::fs::rename(copy, dest) else {
+                continue;
+            };
+            if done == 0 {
+                return Err(e).with_context(|| format!("replacing {}", dest.display()));
+            }
+            // #14085: typed, so a bulk install cannot report this as a skip.
+            return Err(anyhow::Error::new(DowngradeRefusal::PartlyReplaced {
+                crate_name: INSTALLER.to_owned(),
+                path: dest.clone(),
+                reason: e.to_string(),
+            }));
         }
-        // #14085: typed, so a bulk install cannot report this as a skip.
-        return Err(anyhow::Error::new(DowngradeRefusal::PartlyReplaced {
-            crate_name: INSTALLER.to_owned(),
-            path: dest,
-            reason: e.to_string(),
-        }));
+        Ok(())
     }
-    Ok(())
 }
 
 /// Require both installer names in `bin_dir` to report `approved`.
