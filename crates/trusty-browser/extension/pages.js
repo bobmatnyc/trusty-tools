@@ -9,6 +9,9 @@ if (!globalThis.TrustyEmulation && typeof importScripts === "function") importSc
 if (!globalThis.TrustyFrameActs && typeof importScripts === "function") importScripts("pages_frames.js");
 // #13486: the rendering timing observer (page_timing), under its own guard.
 if (!globalThis.TrustyTiming && typeof importScripts === "function") importScripts("timing.js");
+// #14102: extra request headers (page_headers), and what a capture hides of them; both before netcapture.js.
+if (!globalThis.TrustyHeaderMasks && typeof importScripts === "function") importScripts("header_masks.js");
+if (!globalThis.TrustyHeaders && typeof importScripts === "function") importScripts("headers.js");
 // #13580: the network capture (page_capture_network), under its own guard.
 if (!globalThis.TrustyNetCapture && typeof importScripts === "function") importScripts("netcapture.js");
 // #14053: the rich-text range replacement (page_replace_text), under its own guard.
@@ -828,6 +831,7 @@ TrustyPages.commands = deps => {
     "page_capture_fetch"]; // #13580: a capture draws nothing into the page either.
   // #13580: the capture ops exist where netcapture.js is loaded (the worker always loads it).
   const netcap = globalThis.TrustyNetCapture;
+  const headers = globalThis.TrustyHeaders; // #14102: absent in some unit tests.
   // #14053: one line of text; a control character in the replacement would press a key or split the block.
   const line = v => typeof v === "string" && v.length <= 8192 && !/\p{Cc}/u.test(v);
   const SPECS = {
@@ -867,6 +871,7 @@ TrustyPages.commands = deps => {
     grant_end:{reason:v => REASONS.includes(v), last:v => typeof v === "boolean"},
     ...(netcap ? {page_capture_network:{tab, document:doc, ...netcap.spec}, page_capture_fetch:{tab, ...netcap.fetchSpec}}
       : {}), // #13580: settings as data only.
+    ...(headers ? {page_headers:{tab, ...headers.spec}} : {}), // #14102
   };
   const refuse = (error, fields = {}) => Object.assign(new Error(error), {fields});
   // #12255: an OutcomeUnknown names a distinct `reason` and the `site` that raised it.
@@ -1531,12 +1536,14 @@ TrustyPages.commands = deps => {
   //   whose image it discards: Chrome draws a frame for it without activating the tab or focusing its window,
   //   and the frame runs the page's animation-frame callbacks. A JPEG at quality 1 with no clip is the cheapest
   //   form of the capture page_screenshot already takes (a clip would set a device-metrics override). Bounded at
-  //   PAINT_WAIT, claim included; it never refuses. Returns null after a frame, else why none was forced:
-  //   "debugger_busy" (the attach was refused), "timed_out" or "capture_failed". The turn ends, detaching an
-  //   attachment of its own, before it returns or, after a timeout, once the claim resolves.
+  //   PAINT_WAIT, claim included; it never throws. Returns null after a frame, else why none was forced:
+  //   "debugger_busy" (the attach was refused), "timed_out" or "capture_failed"; page_read then refuses
+  //   NotPainted (#12440). The turn ends, detaching an attachment of its own, before it returns or, after a
+  //   timeout, once the claim resolves.
   // Test: tests/js/pages.test.mjs `a read of a hidden tab forces one frame before it reads`,
   //   `a read of a visible tab never attaches the debugger`,
-  //   `a read of a hidden tab whose debugger is busy still reads and names why`; real Chromium in
+  //   `a read of a hidden tab that forces no frame refuses NotPainted and never reads`,
+  //   `a read whose frame capture hangs refuses NotPainted after the bound and detaches`; real Chromium in
   //   tests/extension/test_streamed_read.mjs.
   const PAINT_WAIT = 2000;
   async function painted(tabId) {
@@ -1578,13 +1585,14 @@ TrustyPages.commands = deps => {
     page_tab:req => probe(req.tab),
     async page_read(req) {
       await landed(req.tab);
-      // #12440: a hidden tab draws one frame first, so a streamed swap waiting on a frame has run; a read that
-      //   could not force one still reads and says why in `unpainted`.
+      // #12440: a hidden tab draws one frame first, so a streamed swap waiting on a frame has run. A read that
+      //   could not force one refuses NotPainted with the `reason`: its DOM may still hold a loading fallback,
+      //   so it is never answered ok.
       const unpainted = await hidden(req.tab) ? await painted(req.tab) : null;
-      const noted = out => unpainted ? {...out, unpainted} : out;
+      if (unpainted) throw refuse("NotPainted", {tab:req.tab, reason:unpainted});
       const options = {scope_ref:req.scope_ref, max_chars:req.max_chars, viewport_only:req.viewport_only,
         include_text:req.include_text};
-      if (FRAME_REF.test(req.scope_ref ?? "")) return noted(await frameScoped(req, "read", "scope_ref", options));
+      if (FRAME_REF.test(req.scope_ref ?? "")) return frameScoped(req, "read", "scope_ref", options);
       // #11301: an unscoped read also reads the granted cross-origin child frames, which share half the budget.
       const plan = req.scope_ref === null ? await framesOf(req.tab) : null;
       const many = plan !== null && (plan.frames.length > 0 || plan.denied.length > 0);
@@ -1601,9 +1609,9 @@ TrustyPages.commands = deps => {
       await deps.remember(req.tab, result.origin);
       const base = {document:hit.documentId, origin:result.origin, url:result.url, title:result.title,
         text:result.text, elements:result.elements, truncated:result.truncated};
-      if (!many || hit.documentId !== plan.top.documentId) return noted(base);
-      return noted(await withFrames(req, base, plan, "read", {scope_ref:null, max_chars:Math.max(1, share),
-        viewport_only:req.viewport_only, include_text:req.include_text}, 500, budget));
+      if (!many || hit.documentId !== plan.top.documentId) return base;
+      return withFrames(req, base, plan, "read", {scope_ref:null, max_chars:Math.max(1, share),
+        viewport_only:req.viewport_only, include_text:req.include_text}, 500, budget);
     },
     // #11357: a read like page_read, of matches only.
     async page_find(req) {
@@ -1715,7 +1723,8 @@ TrustyPages.commands = deps => {
     page_reload:req => step(req.tab, "reload"),
     page_emulate:req => TrustyEmulation.apply(req),
     page_timing:req => TrustyTiming.observe(req, {probe, hidden, claim:TrustyEmulation.claim}), // #13486
-    page_capture_network:req => netcap.capture(req, {probe, claim:TrustyEmulation.claim}), // #13580
+    page_capture_network:req => netcap.capture(req, {probe, claim:TrustyEmulation.claim,
+      headers:TrustyEmulation.headers, bypass:TrustyEmulation.bypass}), // #13580, #14102
     page_capture_fetch:req => netcap.fetch(req), // #13580
     // #11293: focus changes browser-wide state, so a tab grant may not switch even to its own tab.
     async page_switch(req, row) {
@@ -1728,7 +1737,8 @@ TrustyPages.commands = deps => {
     },
   };
 
-  async function command(req) {
+  // #14102: `live` answers whether the port `req` came on still stands.
+  async function command(req, live = () => true) {
     const spec = SPECS[req.op];
     if (!spec) throw refuse("InvalidOperation");
     // #12437: a typing op no longer carries `secret_origins`; the key now refuses like any unknown key.
@@ -1736,13 +1746,20 @@ TrustyPages.commands = deps => {
     if (Object.keys(req).length !== keys.length || !keys.every(k => Object.hasOwn(req, k)) ||
         typeof req.email !== "string" || typeof req.grant !== "string" || !req.grant ||
         !Object.entries(spec).every(([k, ok]) => ok(req[k]))) throw refuse("InvalidRequest");
+    // #14102: takes its tab's queue before any wait, needs no row for a clear, and draws nothing into the page.
+    if (req.op === "page_headers") {
+      const result = await headers.command(req, {identity:deps.identity, grant:deps.grant, live});
+      return {id:req.id, ok:true, email:req.email, result, tab:req.tab};
+    }
     if (await deps.identity() !== req.email) throw refuse("ProfileMismatch");
     if (req.op === "grant_end") {
+      const gone = headers?.ended(req.grant); // #14102: first, so no set of the grant installs from here on.
       // grant_end refuses only a malformed frame or another account; an unknown grant is already ended.
       try { await deps.ended(req.grant, req.last); } catch { /* The next acknowledgement prunes the row. */ }
       // #11371, #13486: the grant's emulation is reset and its observation, if any, ends.
       await TrustyEmulation.resetGrant(req.grant); await TrustyTiming.cancelGrant(req.grant);
       await netcap?.cancelGrant(req.grant); // #13580: its capture and any buffer it left end too.
+      await gone;
       await marks.ended?.(req.grant); // #12983: the grant's work ends, so its banners go.
       return {id:req.id, ok:true, email:req.email, result:"ended"};
     }
@@ -1751,6 +1768,7 @@ TrustyPages.commands = deps => {
     if ("tab" in spec) {
       if (row.scope === "tab" && req.tab !== row.tab) throw refuse("OutOfScope", {tab:req.tab});
       try { await chrome.tabs.get(req.tab); } catch { throw refuse("TabNotFound", {tab:req.tab}); }
+      await headers?.free(req.tab); // #14102 N1: no op on a tab an earlier set may still reach.
       await TrustyEmulation.guard(req); // #11371: another grant never sees this tab emulated.
       // #12983: the tab the agent acts on shows the banner but keeps its own group (AC3); this never fails the op.
       if (!UNMARKED.includes(req.op)) await marks.working?.(req.tab, req.grant);
@@ -1766,6 +1784,7 @@ TrustyPages.commands = deps => {
   //   never a bare BrowserDisconnected`.
   function failure(req, error) {
     if (!error?.fields) {
+      if (req.op === "page_headers") return {id:req.id, ok:false, error:"HeadersFailed"}; // #14102 D2
       const acting = ["page_click","page_hover","page_type","page_replace_text","page_press","page_select","page_scroll","page_navigate",
         "page_upload","page_back","page_forward","page_reload","page_drag","page_emulate","page_open_tab",
         "page_close_tab","page_click_at","page_type_at"].includes(req.op);

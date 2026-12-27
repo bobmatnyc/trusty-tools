@@ -9,7 +9,8 @@
 //! the command through [`crate::core::bounded_proc`] (own process group, SIGKILL
 //! of the whole group at the deadline) and reports a timeout as an
 //! [`std::io::ErrorKind::TimedOut`] error, logged here once. Every caller already
-//! treats an `Err` as "unanswerable", which keeps the worktree.
+//! treats an `Err` as "unanswerable", which keeps the worktree. A call whose
+//! deadline has already passed starts nothing: same error, logged at debug (#14380).
 //! The ceiling is [`GIT_CALL_TIMEOUT`] unless [`with_git_ceiling`] set another
 //! one for the current thread. A sweep captures [`git_ceiling`] once and
 //! re-installs it on every thread it hands work to.
@@ -20,7 +21,7 @@ use std::io;
 use std::process::{Command, Output};
 use std::time::Duration;
 
-use crate::core::bounded_proc::{BoundedError, clamp_to_deadline, run_bounded_with_input};
+use crate::core::bounded_proc::{BoundedError, clamp_to_deadline, run_clamped};
 
 /// The default ceiling on one sweep git call (#8306).
 ///
@@ -79,12 +80,25 @@ pub(crate) fn is_timed_out(error: &str) -> bool {
     error.contains(TIMED_OUT)
 }
 
+/// Test: `a_call_refused_past_its_deadline_logs_at_debug_and_still_times_out`,
+/// `a_started_call_that_exceeds_its_limit_logs_exactly_one_warn`.
 fn run(cmd: Command, input: Option<Vec<u8>>) -> io::Result<Output> {
+    let described = describe(&cmd);
     // #8301: a survey deadline can cut the call shorter than the ceiling; the
     // timeout line then names the budget the call really had.
-    let ceiling = clamp_to_deadline(git_ceiling()).unwrap_or(Duration::ZERO);
-    let described = describe(&cmd);
-    match run_bounded_with_input(cmd, input, ceiling) {
+    let Some(ceiling) = clamp_to_deadline(git_ceiling()) else {
+        // #14380: refused, not killed — no process was started, so no WARN.
+        tracing::debug!(
+            command = %described,
+            "worktree sweep: git call not started, its deadline had already passed; \
+             the answer is unknown, so the worktree is kept (#14380)"
+        );
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("{TIMED_OUT} its deadline had already passed; git was not started (#14380)"),
+        ));
+    };
+    match run_clamped(cmd, input, ceiling) {
         Ok(out) => Ok(Output {
             status: out.status,
             stdout: out.stdout.into_bytes(),

@@ -33,10 +33,14 @@ mod ask_body;
 // #14098: the opt-in live step stream of the ask route.
 pub mod ask_progress;
 pub mod ask_route;
+// #12800: the routine checks and their failures, from the plan store.
+pub(crate) mod check_runs;
 // #14063: the configuration routes the native app calls, run through `ta settings`.
 pub mod config_routes;
 // #12453: `GET /api/console/assistants/{id}/handoffs`.
 pub mod handoffs;
+// #14392: the read routes over one assistant's knowledge tree, run through `ta okg`.
+pub mod okg_routes;
 // #13070: the owner login and owner token file, from config.yaml.
 pub mod owner_config;
 // #12453: which asks the console forwards as the owner's.
@@ -64,6 +68,9 @@ mod ask_tests;
 mod config_access_tests;
 #[cfg(all(test, unix))]
 mod gate_tests;
+// #14392: what the okg read routes leave in the log.
+#[cfg(all(test, unix))]
+mod okg_log_tests;
 #[cfg(all(test, unix))]
 mod owner_origin_tests;
 #[cfg(all(test, unix))]
@@ -282,6 +289,11 @@ pub fn daemon_hint(id: &InstanceId) -> String {
         id.as_str()
     )
 }
+
+/// The instance the console never dials: only the Architect relay reaches it
+/// (`assistants/instance.rs` `RELAY_ONLY_ID`, #14124).
+/// Test: `tests::the_mirrored_constants_match_the_source`.
+pub const RELAY_ONLY_ID: &str = "architect";
 
 /// The file whose existence means an instance is stopped
 /// (`trusty-assistants/src/lifecycle/mod.rs` `STOPPED_FILE`, #12453).

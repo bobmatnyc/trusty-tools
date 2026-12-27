@@ -15,7 +15,6 @@ struct DesktopView: View {
     @State private var editorOpen = false
     @AppStorage("desktop.sidebarVisible") private var sidebarVisible = true
     @AppStorage("desktop.threadOrder") private var order = ThreadOrder.modified
-    @State private var showUsage = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let sidebarWidth: CGFloat = 265
     private let accent = Foundry.accent
@@ -69,23 +68,13 @@ struct DesktopView: View {
                 .help("Switch assistant")
             }
             ToolbarItem {
-                Button { showUsage = true } label: { Image(systemName: "dollarsign.circle") }
-                    .help("Usage costs").accessibilityLabel("Usage costs")
-            }
-            ToolbarItem {
                 Button {
                     if let id = store.activeAssistant { Task { await store.create(id) } }
                 } label: { Label("New thread", systemImage: "square.and.pencil") }
                 .help("New thread").disabled(store.creating || store.activeAssistant == nil)
             }
             ToolbarItem(placement: .primaryAction) {
-                Button(action: openSettings) {
-                    Image(systemName: "gearshape").font(.system(size: 16, weight: .medium))
-                        .frame(width: 28, height: 28).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Settings").accessibilityIdentifier("desktop.settings")
-                .help("Settings (⌘,)")
+                SettingsGear(avatar: store.userAvatar, open: openSettings)
             }
             ToolbarItem(placement: .navigation) {
                 Button {
@@ -100,8 +89,8 @@ struct DesktopView: View {
                 .keyboardShortcut("s", modifiers: [.control, .command])
             }
         }
-        .focusedSceneValue(\.openTrustySettings, showUsage ? nil : openSettings)
-        .sheet(isPresented: $showUsage) { DesktopUsage(api: store.api) }
+        .task(id: store.directoryError == nil) { await store.loadUserName() } // runs again after a reconnect
+        .focusedSceneValue(\.openTrustySettings, openSettings)
         .onChange(of: handsFree) { _, enabled in
             wakeOnly = enabled
             if !enabled { keepQueuedVoice(); speech.stop() }
@@ -322,7 +311,7 @@ private struct Transcript: View {
 
 
     private func speakProgress(_ message: Message, final: Bool) {
-        speech.progress(message.id, text: message.text, final: final) { text, receive in
+        speech.progress(message.id, text: ReplyPart.spoken(message.text, final: final), final: final) { text, receive in
             try await store.api.speak(text, receive: receive)
         }
     }
@@ -339,7 +328,10 @@ private struct Transcript: View {
                             if message.fromUser {
                                 Text(verbatim: message.text)
                             } else {
-                                DesktopReplyText(text: message.text, streaming: store.isStreaming(message, in: key))
+                                let streaming = store.isStreaming(message, in: key)
+                                ReplyBody(message: message, streaming: streaming, store: store, key: key) {
+                                    DesktopReplyText(text: $0, streaming: streaming)
+                                }
                             }
                         }
                         .textSelection(.enabled).font(Font(DesktopText.native(size: pointSize)))
@@ -357,7 +349,7 @@ private struct Transcript: View {
                                 } label: { Label("Copy reply", systemImage: "doc.on.doc") }
                                 .help("Copy reply")
                                 Button {
-                                    speech.toggle(message.id, text: message.text) { text, receive in
+                                    speech.toggle(message.id, text: ReplyPart.spoken(message.text, final: true)) { text, receive in
                                         try await store.api.speak(text, receive: receive)
                                     }
                                 } label: {
@@ -390,7 +382,7 @@ private struct Transcript: View {
                     .id(message.id)
                 }
                 if LiveActivityRow.atEnd(messages, store: store, key: key) { LiveActivityRow(store: store, key: key) }
-            }.modifier(DesktopChatColumn()).padding(.vertical, 32)
+            }.environment(\.replyTextSize, pointSize).modifier(DesktopChatColumn()).padding(.vertical, 32)
         }
         .onChange(of: messages.last?.text) { _, _ in
             guard autoRead, store.selection == key, let reply = messages.last,
@@ -414,28 +406,11 @@ private struct Transcript: View {
 private struct DesktopReplyText: View {
     let text: String
     let streaming: Bool
-    @State private var formatted: AttributedString?
-
-    var body: some View {
-        Group {
-            if let formatted, !streaming { Text(formatted) }
-            else { Text(verbatim: text) }
-        }
-        .task(id: streaming ? nil : text) {
-            formatted = nil
-            guard !streaming else { return }
-            let source = text
-            let rendered = await Task.detached { DesktopReply.formatted(source) }.value
-            if !Task.isCancelled { formatted = rendered }
-        }
-    }
+    var body: some View { ReplyTextView(text: text, streaming: streaming) }
 }
 
 enum DesktopReply {
-    static func formatted(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
-    }
+    static func formatted(_ text: String) -> AttributedString { ReplyInline.formatted(text) }
 }
 
 private struct ConversationTextCommands: Commands {

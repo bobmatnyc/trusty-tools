@@ -32,6 +32,18 @@ import XCTest
         XCTAssertFalse(TranscriptFollow.resumesOnSend(from: t0, to: t0))
     }
 
+    func testOnlyAMoveUpWithoutAResizeIsAScrollBack() {
+        let old = TranscriptLayout(top: -500, height: 1200, viewport: 300)
+        func back(_ top: CGFloat, _ height: CGFloat = 1200, _ viewport: CGFloat = 300) -> Bool {
+            TranscriptLayout(top: top, height: height, viewport: viewport).scrolledBack(from: old)
+        }
+        XCTAssertTrue(back(-400), "toward older rows")
+        XCTAssertFalse(back(-600), "toward the end")
+        XCTAssertFalse(back(-500))
+        XCTAssertFalse(back(-400, 1100), "a reply got shorter")
+        XCTAssertFalse(back(-400, 1200, 400), "the keyboard went away")
+    }
+
     func testGrowthAndResizeOnlyFollowWhilePinned() {
         var state = TranscriptFollow()
         func update(_ top: CGFloat, _ height: CGFloat, _ viewport: CGFloat = 300) -> Bool {

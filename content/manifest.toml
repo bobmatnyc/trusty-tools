@@ -16,7 +16,7 @@ schema_major = 1
 
 [[member]]
 path = "agents/BASE-AGENT.md"
-version = "0.7.0"
+version = "0.8.0"
 
 [[member]]
 path = "agents/BASE-ENGINEER.md"
@@ -168,7 +168,7 @@ version = "0.1.0"
 
 [[member]]
 path = "agents/ticketing.md"
-version = "0.2.0"
+version = "0.3.0"
 
 [[member]]
 path = "agents/trusty-agents/agents/assistant/persona.md"
@@ -240,7 +240,7 @@ version = "0.3.0"
 
 [[member]]
 path = "agents/trusty-code/ticketing.md"
-version = "0.1.0"
+version = "0.2.0"
 
 [[member]]
 path = "agents/trusty-code/version-control.md"
@@ -528,7 +528,7 @@ version = "1.1.0"
 
 [[member]]
 path = "skills/git-workflow.md"
-version = "1.2.0"
+version = "1.2.1"
 
 [[member]]
 path = "skills/internal-comms.md"
@@ -636,7 +636,7 @@ version = "0.1.0"
 
 [[member]]
 path = "skills/tm-epic.md"
-version = "0.1.0"
+version = "0.2.0"
 
 [[member]]
 path = "skills/tm-estimation.md"

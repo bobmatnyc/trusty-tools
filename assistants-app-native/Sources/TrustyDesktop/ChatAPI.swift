@@ -100,6 +100,8 @@ struct Message: Codable, Identifiable {
     var submittedAt: Date? = nil
     var feedback: ReplyRating? = nil
     var unfinished: Bool? = nil
+    /// #14331: the question the server stored on this reply.
+    var request: OwnerRequest? = nil
     var submissionLabel: String? {
         submittedAt.map { "Submitted " + $0.formatted(date: .abbreviated, time: .standard) }
     }
@@ -117,12 +119,13 @@ struct SavedTurn: Decodable {
     var work: [TurnStep]? = nil
     var result: String? = nil
     var feedback: ReplyRating? = nil
+    var request: SavedRequest? = nil
     var messages: [Message] {
         var result = [Message(id: turn_id + ".user", fromUser: true, text: text,
                               attachmentNames: attachments?.map(\.name) ?? [], submittedAt: at.map(Date.init(timeIntervalSince1970:)))]
         if !reply.isEmpty {
             result.append(Message(id: turn_id, fromUser: false, text: self.result ?? reply, replyTurnID: turn_id, workedMS: worked_ms, steps: work ?? [],
-                                  feedback: feedback, unfinished: state != nil && state != "done"))
+                                  feedback: feedback, unfinished: state != nil && state != "done", request: request?.value))
         }
         if state == "failed" || (state == "open" && reply.isEmpty) {
             result.append(Message(id: turn_id + ".status", fromUser: false,
@@ -153,6 +156,7 @@ struct ChatAPI {
     struct Receipt: Decodable {
         let turn_id: String
         let thread: ThreadItem
+        var request: SavedRequest?
         #if os(iOS)
         var bedrock_request: DeviceBedrockRequest?
         var model_id: String?
@@ -197,6 +201,11 @@ struct ChatAPI {
         try await json(["usage"], body: ["zone": TimeZone.current.identifier])
     }
     #endif
+
+    /// Only these assistants have the knowledge routes; the gateway refuses any other name (#14391).
+    static func offersOKG(_ assistant: String) -> Bool {
+        assistant != "settings" && assistant.wholeMatch(of: /[A-Za-z0-9_-]{1,64}/) != nil
+    }
 
     func agents() async throws -> Agents { try await json(["assistants"]) }
     func directory() async throws -> Directory { try await json(["threads"]) }
@@ -284,6 +293,23 @@ struct ChatAPI {
         #endif
         return try await request(["assistants", key.assistant, "chat", "turn"],
                                  data: JSONEncoder().encode(body), type: "application/json")
+    }
+
+    /// #14331: the web page's own routes. The server checks the values, writes the owner turn and marks the request.
+    func answer(_ key: ThreadKey, turn: String, request id: String, values: [String: OwnerRequest.Value]) async throws -> Receipt {
+        struct Answer: Encodable { let id: String; let values: [String: OwnerRequest.Value] }
+        return try await request(requestPath(key, turn) + ["answer"], data: JSONEncoder().encode(Answer(id: id, values: values)),
+                                 type: "application/json")
+    }
+
+    func dismiss(_ key: ThreadKey, turn: String, request id: String) async throws -> OwnerRequest? {
+        struct Dismissal: Decodable { let request: SavedRequest }
+        let result: Dismissal = try await json(requestPath(key, turn) + ["dismiss"], body: ["id": id])
+        return result.request.value
+    }
+
+    private func requestPath(_ key: ThreadKey, _ turn: String) -> [String] {
+        ["assistants", key.assistant, "threads", key.thread, "turns", turn, "request"]
     }
 
     func stop(_ turn: String, in key: ThreadKey) async throws -> StopReceipt {

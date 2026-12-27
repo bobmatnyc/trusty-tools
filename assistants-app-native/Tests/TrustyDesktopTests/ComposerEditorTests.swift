@@ -236,6 +236,24 @@ private final class RefusingTransport: URLProtocol, @unchecked Sendable {
         XCTAssertNil(store.attachments[two])
     }
 
+    /// #14331: two blocks with different JSON look the same in the real conversation, so neither shows it.
+    func testARequestBlockShowsNoJSONInTheConversation() async throws {
+        func picture(_ json: String) async throws -> Data {
+            store.messages[one] = [Message(id: "r", fromUser: false, text: "Before\n\n```ta-request\n" + json + "\n```", replyTurnID: "r")]
+            try await settle()
+            let view = try XCTUnwrap(window.contentView)
+            let image = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: image)
+            return try XCTUnwrap(image.representation(using: .png, properties: [:]))
+        }
+        try await mount()
+        let first = try await picture(#"{"id": "alpha"}"#)
+        let second = try await picture(#"{"fields": [1, 2, 3], "question": 7}"#)
+        XCTAssertEqual(first, second)
+        let question = try await picture(#"{"id":"r","question":"Which slot?","fields":[{"name":"n","label":"Note","kind":"text","required":false}]}"#)
+        XCTAssertNotEqual(first, question, "a good question is told apart from a block that cannot be read")
+    }
+
     /// Writes images only when `TRUSTY_SNAPSHOT_DIR` names a folder.
     func testTheEditorRendersInLightAndDark() async throws {
         store.drafts[one] = "Synthetic draft for the editor.\n\nIt has several lines, so the larger box shows its room.\n- first point\n- second point"

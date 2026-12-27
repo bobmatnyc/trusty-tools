@@ -37,7 +37,7 @@ The plugin runs on the host and talks to the Architect over local MCP (Model Con
 
 ## Install the plugin
 
-You’ll need Python 3.8 or later, a Codex CLI with the `codex plugin` command, and a running Architect. For a standard Trusty MPM installation, run `tm fleet status --json` on the same machine. Look for the expected project directory and a live binding (`binding.ok` is `true`). If you’re setting up your first Architect, start with the [Trusty Tools installation guide](/install).
+You’ll need Python 3.8 or later, a Codex CLI with the `codex plugin` command, and a running Architect. For a standard [Trusty MPM](/tools/trusty-mpm#mpm--multi-agent-project-manager) installation, run `tm fleet status --json` on the same machine. Look for the expected project directory and a live binding (`binding.ok` is `true`). If you’re setting up your first Architect, start with the [Trusty Tools installation guide](/install).
 
 [Download Architect Communication 0.1.0 (ZIP)](/downloads/architect-communication-0.1.0.zip). Unzip it somewhere you intend to keep it. In a terminal, change to the extracted `architect-communication-plugin` directory, the one containing `README.md`, and run:
 

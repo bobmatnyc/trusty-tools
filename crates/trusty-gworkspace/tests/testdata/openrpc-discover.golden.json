@@ -527,7 +527,7 @@
       ]
     },
     {
-      "description": "Fetch the full content of a Gmail message by ID.",
+      "description": "Fetch one Gmail message by ID: headers, labels, decoded text (plain, else HTML) and a list of attachments.",
       "name": "get_gmail_message_content",
       "params": [
         {
@@ -545,6 +545,15 @@
           "required": true,
           "schema": {
             "type": "string"
+          }
+        },
+        {
+          "description": "If true, return Gmail's own JSON with the body parts still base64. For programs that parse it.",
+          "name": "raw",
+          "required": false,
+          "schema": {
+            "description": "If true, return Gmail's own JSON with the body parts still base64. For programs that parse it.",
+            "type": "boolean"
           }
         }
       ],

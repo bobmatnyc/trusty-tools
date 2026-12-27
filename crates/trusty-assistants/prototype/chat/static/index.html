@@ -849,7 +849,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   }
 
   // See #13112 slice 4: one ```schedule JSON block in an owner turn's final answer becomes a confirm card. Create
-  // posts {instruction, rule, title?, tz, origin_thread} to POST <prefix>/plans with the block's zone, else the browser's (#14325); nothing is
+  // posts {instruction, rule, title?, tz, check?, origin_thread} to POST <prefix>/plans with the block's zone, else the browser's (#14325); nothing is
   // made without the click, and never when GET <prefix>/plans already lists a plan in any state but deleted with the
   // same instruction, rule and shown zone (the card names its status). The rules repeat ui-assistants lib/scheduleBlock.js; change both together. Fails closed: a thread
   // whose origin is not owner or branch, a plan_ thread, or a turn naming another origin gets no card.
@@ -865,6 +865,23 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   function schedKnownZone(tz) {
     if (!SCHED_ZONE.test(tz)) return false;
     try { return !!new Intl.DateTimeFormat("en-US", { timeZone: tz }); } catch (e) { return false; }
+  }
+  // #12800: a routine check. Repeats scheduleBlock.js CHECK_ONLY, checkSpec, describeCheck and sameCheck.
+  const SCHED_CHECK_ONLY = "Sees only the sender, subject and first words of new messages. It has no tools: it cannot send, mark or delete anything.";
+  function schedCheck(c) {
+    if (!isObj(c) || Object.keys(c).some((k) => !["source", "account", "selection"].includes(k))) return null;
+    const name = (v) => (typeof v === "string" && !/[\r\n]/.test(v) ? v.trim() : "");
+    const labels = ownValue(c, "selection") !== undefined ? c.selection : ["INBOX"];
+    if (!Array.isArray(labels) || !labels.length) return null;
+    const spec = { source: name(c.source), account: name(c.account), selection: labels.map(name) };
+    return spec.source && spec.account && spec.selection.every(Boolean) ? spec : null;
+  }
+  const describeCheck = (c) => "Looks for " + (c.source === "email" ? "new email" : "new items in " + c.source) + " in account " + c.account
+    + ", " + (c.selection.length === 1 ? "label " : "labels ") + c.selection.join(", ");
+  function sameCheck(a, b) {
+    if (!isObj(a) || !isObj(b)) return !isObj(a) && !isObj(b);
+    const labels = (c) => JSON.stringify([...new Set(Array.isArray(c.selection) ? c.selection : [])].sort());
+    return a.source === b.source && a.account === b.account && labels(a) === labels(b);
   }
   const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
   function scheduleAllowed(info, tid, turn) {
@@ -916,7 +933,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     try { b = JSON.parse(fences[0]); } catch (e) { return bad; }
     if (!isObj(b)) return bad;
     if (schedMultiDay(b)) return { ok: false, reason: SCHED_MULTI_DAY };
-    if (Object.keys(b).some((k) => !["instruction", "rule", "title", "tz"].includes(k))) return bad;
+    if (Object.keys(b).some((k) => !["instruction", "rule", "title", "tz", "check"].includes(k))) return bad;
     const instruction = typeof b.instruction === "string" ? b.instruction.trim() : "", rule = schedRule(b.rule);
     if (!instruction || instruction.length > 2000 || !rule) return bad;
     const plan = { instruction, rule };
@@ -929,6 +946,10 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       if (!tz) return bad;
       if (!schedKnownZone(tz)) return { ok: false, reason: schedZoneRefused(tz) };
       plan.tz = tz;
+    }
+    if (ownValue(b, "check") !== undefined) { // #12800: never dropped, since without it the block is a task with tools
+      plan.check = schedCheck(b.check);
+      if (!plan.check) return bad;
     }
     return { ok: true, plan };
   }
@@ -974,7 +995,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   const schedRank = (s) => (SCHED_RANK.includes(s) ? SCHED_RANK.indexOf(s) : SCHED_RANK.length);
   const heldPlans = (plans, plan) => (Array.isArray(plans) ? plans : []).filter((p) => isObj(p)
     && typeof p.state === "string" && p.state !== "deleted" && typeof p.instruction === "string"
-    && p.instruction.trim() === plan.instruction && sameRule(p.rule, plan.rule))
+    && p.instruction.trim() === plan.instruction && sameRule(p.rule, plan.rule) && sameCheck(p.check, plan.check))
     .sort((a, b) => schedRank(a.state) - schedRank(b.state));
   // #14325: two names of one zone (Etc/UTC and UTC) are the same; a plan with no zone matches none.
   function canonicalZone(tz) {
@@ -1019,13 +1040,14 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     (ev.extra || ev).append(box);
     if (!s.ok) { box.setAttribute("role", "note"); box.textContent = s.reason; return; }
     const plan = s.plan, zone = plan.tz || Intl.DateTimeFormat().resolvedOptions().timeZone; // #14325: shown and posted alike
-    box.setAttribute("role", "group"); box.setAttribute("aria-label", "Proposed scheduled task");
+    box.setAttribute("role", "group"); box.setAttribute("aria-label", plan.check ? "Proposed routine check" : "Proposed scheduled task");
     const line = (cls, t) => { const p = el("p", cls); p.textContent = t; box.append(p); return p; };
-    line("sched-label", "Proposed scheduled task" + (plan.title ? " · " + plan.title : ""));
+    line("sched-label", (plan.check ? "Proposed routine check" : "Proposed scheduled task") + (plan.title ? " · " + plan.title : ""));
     line("sched-instruction", plan.instruction);
     line("sched-when", describeRule(plan.rule));
     line("sched-zone", "Times are in " + zone);
-    if (mentionsMessages(plan.instruction)) line("sched-drafts", "Drafts only, never sends");
+    if (plan.check) { line("sched-check", describeCheck(plan.check)); line("sched-drafts", SCHED_CHECK_ONLY); }
+    else if (mentionsMessages(plan.instruction)) line("sched-drafts", "Drafts only, never sends");
     const elsewhere = line("sched-elsewhere", ""); // #14325: an equal plan in another zone, named beside Create
     elsewhere.hidden = true; elsewhere.setAttribute("role", "status");
     const err = line("sched-error", ""), row = el("div", "sched-actions");
@@ -1056,6 +1078,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
       busy = true;
       const body = { instruction: plan.instruction, rule: plan.rule, tz: zone };
       if (plan.title) body.title = plan.title;
+      if (plan.check) body.check = plan.check;
       if (safeId(tid)) body.origin_thread = tid; // #13112: the plan's results show in this thread
       create.disabled = dismiss.disabled = true; create.textContent = "Creating…"; err.hidden = true;
       try {
@@ -1930,12 +1953,15 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   }
   // See #13112: a finished run of a plan this thread's card made, as the server read it from the console
   // (thread_routes.py). Shown with its label and run time, never stored, never a card, a branch or a clip.
+  // #12800: a routine check says so, by name, and says when it failed; as App.svelte does.
+  const scheduledLabel = (s) => (isObj(s.check)
+    ? (s.check.failed === true ? "Routine check failed · " : "Routine check · ") + String(s.check.title) : "Sent by scheduled task");
   function renderScheduled(aid, s) {
     if (!isObj(s) || typeof s.at !== "string" || typeof s.answer !== "string") return;
     const v = view(aid);
     daySep(v.thread, s.at);
     const { ev, bubble } = addEvent(v.thread, "assistant scheduled", v.info ? v.info.name : aid, "", s.at);
-    const label = el("div", "sched-sent"); label.textContent = "Sent by scheduled task · " + clock(s.at);
+    const label = el("div", "sched-sent"); label.textContent = scheduledLabel(s) + " · " + clock(s.at);
     ev.replaceChildren(label, bubble, ev.extra, ev.actions);
     renderReply(bubble, s.answer);
     addCopyButton(aid, ev, bubble);

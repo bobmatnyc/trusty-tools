@@ -11,4 +11,5 @@ pub mod history;
 pub mod labels;
 pub mod messages;
 pub mod organize;
+pub mod readable;
 pub mod settings;

@@ -30,6 +30,21 @@ final class PhoneVoiceChat {
         }
     }
 
+    /// True from the start of the capture to its end, also while a reply is awaited or spoken (#14212). A muted
+    /// conversation has closed the microphone.
+    var microphoneOn: Bool {
+        switch voice.mode {
+        case .dictation, .standby, .awake: !voice.requesting
+        case .off, .muted: false
+        }
+    }
+
+    /// Ends a dictation or a voice conversation at once. The words heard so far go to the draft and are not sent.
+    func stopListening() {
+        stopReading()
+        voice.stop()
+    }
+
     private(set) var heldTurn: String?
     private var speechEnd: ContinuousClock.Instant?
     private var utteranceSubmitted: ContinuousClock.Instant?
@@ -111,10 +126,10 @@ final class PhoneVoiceChat {
                 self.stopReading()
                 return
             }
-            self.reply.finish(turn: turn, text: text)
+            self.reply.finish(turn: turn, text: ReplyPart.spoken(text, final: true))
             self.syncEcho()
         }
-        reply.progress(turn: turn, text: message.text)
+        reply.progress(turn: turn, text: ReplyPart.spoken(message.text, final: false))
         syncEcho()
     }
 
@@ -124,7 +139,7 @@ final class PhoneVoiceChat {
               let message = store.messages[key]?.last(where: { $0.replyTurnID == turn }),
               !message.text.isEmpty else { return }
         target = (store, key)
-        reply.finish(turn: turn, text: message.text)
+        reply.finish(turn: turn, text: ReplyPart.spoken(message.text, final: true))
         syncEcho()
     }
 

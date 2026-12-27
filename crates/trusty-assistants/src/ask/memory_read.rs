@@ -301,9 +301,11 @@ impl MemoryReadTool {
     /// ([`prompts::lookup_args`]), then the asked list [`prompts::widened`] by
     /// their count, without them ([`prompts::drop_prompts`]). A failed call is
     /// returned as it stands, for [`Self::execute`]'s error handling; a reply
-    /// that cannot be read is an `Err`, never a list with prompts in it.
+    /// that is cut or cannot be read is an `Err`, never a list with prompts in
+    /// it or an empty one.
     /// Test: `super::tests::prompts_room_tests::a_wrapped_list_never_returns_a_prompts_drawer`,
-    /// `super::tests::prompts_room_tests::a_wrapped_list_with_an_unreadable_lookup_lists_nothing`.
+    /// `super::tests::prompts_room_tests::a_wrapped_list_with_an_unreadable_lookup_lists_nothing`,
+    /// `super::tests::prompts_room_tests::a_wrapped_list_on_a_cut_lookup_lists_nothing`.
     async fn list_outside_prompts(&self, args: Value) -> Result<ToolResult, String> {
         let lookup = self
             .inner
@@ -313,13 +315,14 @@ impl MemoryReadTool {
             return Ok(lookup);
         }
         let excluded = prompts::prompt_ids(&parsed(lookup.content())?)?;
-        let (args, limit) = prompts::widened(args, excluded.len());
+        let (args, asked) = prompts::widened(args, excluded.len());
         let result = self.inner.dispatch(&self.name, args).await;
         if result.is_error() || excluded.is_empty() {
             return Ok(result);
         }
         let mut page = parsed(result.content())?;
-        prompts::drop_prompts(&mut page, &excluded, limit);
+        // #14051: a page the daemon cut is an error, not a short list.
+        prompts::drop_prompts(&mut page, &excluded, &asked)?;
         Ok(ToolResult::ok(page.to_string()))
     }
 

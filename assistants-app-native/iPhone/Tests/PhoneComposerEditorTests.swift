@@ -38,7 +38,8 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
 
     private func mount(_ store: ChatStore, style: UIUserInterfaceStyle = .light, textSize: DynamicTypeSize = .large) async throws -> UIHostingController<AnyView> {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
-        let chat = PhoneChat(store: store, systemSize: textSize, offset: .constant(0), assets: {}, settings: {})
+        let chat = PhoneChat(store: store, assets: {}, settings: {}, picture: AvatarPicture(file: .temporaryDirectory.appending(path: "none.jpg")),
+                             voiceChat: PhoneVoiceChat())
             .dynamicTypeSize(textSize).foregroundStyle(Foundry.text).background(Foundry.canvas).tint(Foundry.accent)
         let host = UIHostingController(rootView: AnyView(chat))
         window = UIWindow(windowScene: scene)
@@ -167,6 +168,23 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         for _ in 0..<100 where store.draftBox.importing { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(store.attachments[one]?.map(\.name), ["photo.jpg"])
         XCTAssertNil(store.attachments[two])
+    }
+
+    /// #14331: two blocks with different JSON look the same in the real conversation, so neither shows it.
+    func testARequestBlockShowsNoJSONInTheConversation() async throws {
+        let store = fixture()
+        func picture(_ json: String) async throws -> Data {
+            store.messages[one] = [Message(id: "r", fromUser: false, text: "Before\n\n```ta-request\n" + json + "\n```", replyTurnID: "r")]
+            try await settle()
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+            return try XCTUnwrap(image.pngData())
+        }
+        _ = try await mount(store)
+        let first = try await picture(#"{"id": "alpha"}"#)
+        let second = try await picture(#"{"fields": [1, 2, 3], "question": 7}"#)
+        XCTAssertEqual(first, second)
+        let question = try await picture(#"{"id":"r","question":"Which slot?","fields":[{"name":"n","label":"Note","kind":"text","required":false}]}"#)
+        XCTAssertNotEqual(first, question, "a good question is told apart from a block that cannot be read")
     }
 
     func testTheEditorRendersInLightDarkAndLargeText() async throws {

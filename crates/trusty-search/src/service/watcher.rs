@@ -205,6 +205,18 @@ pub(crate) fn host_watch_mode() -> WatchMode {
     watch_mode_for(RecommendedWatcher::kind())
 }
 
+/// Whether [`FileWatcher::start`] on `root` sends a start `Rescan` itself.
+///
+/// Why (#14284): the watch loop owes one rescan per start and must not run two
+/// full passes.
+/// What: the split sends one when it arms a top-level directory (#13721), so
+/// `false` for every other backend and for a root with no such directory.
+/// Test: `a_watch_start_applies_an_offline_delete_on_every_backend`.
+pub(crate) fn start_sends_rescan(root: &Path) -> bool {
+    host_watch_mode() == WatchMode::Split
+        && crate::service::watch_scope::os_watch_list(root).is_ok_and(|dirs| !dirs.is_empty())
+}
+
 impl WatchMode {
     /// Whether the event consumer drops a watcher event for `path` (#13721).
     ///
