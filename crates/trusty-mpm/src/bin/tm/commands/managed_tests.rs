@@ -1589,6 +1589,28 @@ fn ls_row_colors_num_and_name_in_distinct_hues() {
     );
 }
 
+/// #14511 criterion 3: a row whose session did not resume its conversation
+/// says so with the daemon's reason; a row from an older daemon does not.
+/// What: both rows are parsed from wire JSON, as `tm session ls` gets them.
+/// Test: this test.
+#[test]
+fn ls_row_says_why_a_conversation_was_not_resumed_14511() {
+    let mut json = serde_json::json!({ "id": "a", "name": "tm-x-01", "state": "active" });
+    let row = |json: &serde_json::Value| {
+        let s: trusty_mpm::client::ManagedSessionSummary =
+            serde_json::from_value(json.clone()).expect("summary");
+        format_ls_row(&s, false, 14, None)
+    };
+    assert!(!row(&json).contains("not resumed"), "{}", row(&json));
+
+    json["conversation_lost"] = "no conversation id was stored".into();
+    let row = row(&json);
+    assert!(
+        row.ends_with("[conversation not resumed: no conversation id was stored]"),
+        "{row}"
+    );
+}
+
 /// Why: `NO_COLOR`, a pipe, and every scripted reader must see exactly the
 /// bytes the table produced before color existed.
 /// What: asserts the plain row carries no escape at all, and that stripping the

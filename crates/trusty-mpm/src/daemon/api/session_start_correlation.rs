@@ -474,7 +474,7 @@ pub(super) fn session_end_defers_in(
 /// transition itself (tmux is unavailable/pane-not-found in that harness, so
 /// the gate fails open); the gate's own decision logic is covered by the
 /// `session_end_pane_still_live_*` unit tests above;
-/// `session_end_hook_clears_claude_session_id` covers the #4337 clear;
+/// `session_end_hook_keeps_the_id_until_the_next_start_replaces_it` covers the #4337 clear;
 /// `an_http_session_end_leaves_the_sessions_delegations_live_8980` covers
 /// that this function stales no delegation.
 pub(crate) async fn handle_session_end(state: &Arc<DaemonState>, claude_session_id: &str) {
