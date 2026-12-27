@@ -151,7 +151,8 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
                       "\(what): caret \(caret.minY) to \(caret.maxY), shown \(view.bounds.minY) to \(view.bounds.maxY), text \(view.contentSize.height), focus \(view.isFirstResponder), opened \(view.escape != nil), scrolls \(view.isScrollEnabled)", line: line)
     }
 
-    /// The keyboard runs the updates that wait, before the text view says that the editing began.
+    /// An update can wait from before the focus and run during the call that takes it or after it, with the old `editing`.
+    /// A tap takes the focus before it opens; the other order stands for any animated change of the box that waits then.
     func testAnUpdateThatWaitsDuringTheTapLeavesTheFocus() async throws {
         for waiting in ["the opening", "a reply"] {
             let store = fixture()
@@ -170,6 +171,18 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
             XCTAssertNotNil(view.escape, "the editor is open: " + waiting)
             window.isHidden = true
         }
+    }
+
+    /// The box is closed before any update showed that it was open.
+    func testClosingRightAfterTheTapPutsTheKeyboardAway() async throws {
+        _ = try await mount(fixture())
+        let view = try field()
+        try tapField()
+        XCTAssertTrue(view.isFirstResponder)
+        try XCTUnwrap(view.delegate as? PhoneDraftEditor.Coordinator).owner.escape()
+        try await settle()
+        XCTAssertFalse(view.isFirstResponder, "the app closed the box")
+        XCTAssertNil(view.escape, "the editor is closed")
     }
 
     func testTheEditorGrowsWithTheTextAndThenScrollsWithTheCaretInSight() async throws {

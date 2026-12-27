@@ -31,14 +31,6 @@ struct PhoneDraftEditor: UIViewRepresentable {
             guard escape != nil else { return super.keyCommands }
             return [UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escapePressed))]
         }
-        /// #14464: true while the focus is being taken. The keyboard can run a waiting update then, before `editing` is true;
-        /// that update must not take the focus away. It ends with the call, also when the focus is refused.
-        private(set) var takesFocus = false
-        @discardableResult override func becomeFirstResponder() -> Bool {
-            takesFocus = true
-            defer { takesFocus = false }
-            return super.becomeFirstResponder()
-        }
         private var shownHeight: CGFloat = 0
         /// The opened editor changes its height while the text grows and when the keyboard comes; the caret stays in sight.
         override func layoutSubviews() {
@@ -88,9 +80,16 @@ struct PhoneDraftEditor: UIViewRepresentable {
         var restore: NSRange?
         init(_ owner: PhoneDraftEditor) { self.owner = owner }
         @objc func tapped(_ tap: UITapGestureRecognizer) {
-            // #14464: the focus first, so that the opening is not one of the updates that wait; see `takesFocus`.
+            // #14464: the focus first, so that the opening is not one of the updates that wait; see `leaveIfClosed`.
             if let view = tap.view as? UITextView, view.isEditable { view.becomeFirstResponder() }
             owner.tapped()
+        }
+        /// #14464: an update that waited while the focus was taken still shows `editing` as it was before, so it decides nothing.
+        /// After the updates the binding has its present value, which is false only when the app closed the box.
+        func leaveIfClosed(_ view: UITextView) {
+            Task { [weak self, weak view] in
+                if let self, let view, !owner.editing, view.isFirstResponder { view.resignFirstResponder() }
+            }
         }
         func gestureRecognizer(_ one: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
         func textViewDidChangeSelection(_ view: UITextView) {
@@ -135,7 +134,9 @@ struct PhoneDraftEditor: UIViewRepresentable {
             if NSMaxRange(range) <= (text as NSString).length { view.selectedRange = range }
         }
         if view.isEditable == readOnly { view.isEditable = !readOnly }
-        if (!editing && !view.takesFocus || readOnly) && view.isFirstResponder { view.resignFirstResponder() }
+        if view.isFirstResponder {
+            if readOnly { view.resignFirstResponder() } else if !editing { context.coordinator.leaveIfClosed(view) }
+        }
     }
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: Editor, context: Context) -> CGSize? {
         guard let width = proposal.width else { return nil }
