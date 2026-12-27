@@ -384,7 +384,8 @@ async fn a_live_delete_of_an_untracked_refused_file_leaves_nothing() {
 
     let failed = refuse_then_delete().await;
     assert!(failed.is_none(), "{failed:?}");
-    assert_eq!(fx.chunks_in_memory("a.rs").await, Vec::<String>::new());
+    let left = fx.chunks_in_memory("a.rs").await;
+    assert!(left.is_empty(), "the delete kept {left:?}");
     {
         let idx = fx.indexer.read().await;
         assert!(!idx.has_unsaved_files(), "a removed file kept the mark");
