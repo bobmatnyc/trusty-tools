@@ -424,25 +424,59 @@ pub(super) fn session_end_pane_still_live(
     crate::daemon::runtime_reap::session_has_live_pane(tmux_name, panes, probe)
 }
 
-/// Whether the `SessionEnd` gate defers the Stopped transition (#2454, #11175).
+/// What the `SessionEnd` gate learned about the session's pane (#14511).
+///
+/// Why: "defer the stop" and "the pane is still there" are different answers.
+/// An unreachable server defers but proves nothing, and only a pane that a live
+/// server listed proves that the conversation ended by itself and not with
+/// its tmux server.
+/// Test: `the_session_end_gate_reads_the_workspace_server_11175`,
+/// `an_unroutable_socket_defers_without_running_tmux_11175`,
+/// `a_hung_workspace_server_lets_the_stop_proceed_in_time_11175`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SessionEndPane {
+    /// A live server listed the pane, and it still shows a runtime.
+    Running,
+    /// A live server listed the pane, and it is an idle shell.
+    Idle,
+    /// No pane was listed: it is gone, its server is gone, tmux is absent, or
+    /// the listing failed or outlived its budget.
+    NotSeen,
+    /// The record's server cannot be named from here; no tmux ran.
+    Unreachable,
+}
+
+impl SessionEndPane {
+    /// Whether the Stopped transition waits for the reaper (#2454, #11175).
+    pub(super) fn defers(self) -> bool {
+        matches!(self, Self::Running | Self::Unreachable)
+    }
+
+    /// Whether a live server proved the pane is still there.
+    fn proven_live(self) -> bool {
+        matches!(self, Self::Running | Self::Idle)
+    }
+}
+
+/// What the `SessionEnd` gate reads of the session's pane (#2454, #11175).
 ///
 /// Why: a session on a `tm-ws-*` workspace server has no pane on the default
 /// server, so a default-server listing found nothing and stopped a record
 /// whose pane still ran its runtime (#11175).
-/// What: [`session_end_defers_in`] over this process's tmux socket directory.
+/// What: [`session_end_pane_in`] over this process's tmux socket directory.
 /// Test: `the_session_end_gate_reads_the_workspace_server_11175`.
-pub(super) fn session_end_defers(
+pub(super) fn session_end_pane(
     tmux_name: &str,
     socket: Option<&std::path::Path>,
     probe: &dyn crate::daemon::orphan_gc::ChildLivenessProbe,
-) -> bool {
+) -> SessionEndPane {
     let socket_dir = crate::core::tmux_server::ambient_socket_dir();
     // #12427: the production gate always lists within the fixed probe budget.
     let budget = crate::core::tmux_server::PROBE_BUDGET;
-    session_end_defers_in(tmux_name, socket, &socket_dir, probe, budget)
+    session_end_pane_in(tmux_name, socket, &socket_dir, probe, budget)
 }
 
-/// [`session_end_defers`] with the workspace servers in `socket_dir`.
+/// [`session_end_pane`] with the workspace servers in `socket_dir`.
 ///
 /// Why (#12427): `budget` is a parameter so the test that proves the gate
 /// reads the workspace server does not depend on wall-clock headroom.
@@ -451,29 +485,29 @@ pub(super) fn session_end_defers(
 /// [`session_end_pane_still_live`]. A workspace server is listed through
 /// [`crate::daemon::orphan_gc_servers::list_server_panes_within`], bounded by
 /// `budget` (production: the probe budget), so a hung server cannot hold the
-/// caller. A socket outside
-/// `socket_dir` defers and runs no tmux: the record stays `Active`, and the
-/// managed reaper stops it only once its server is gone. tmux absent, a
-/// failed listing, or one that outlives the budget proceeds, as before.
+/// caller. A socket outside `socket_dir` is [`SessionEndPane::Unreachable`]
+/// and runs no tmux: the record stays `Active`, and the managed reaper stops
+/// it only once its server is gone. tmux absent, a failed listing, or one that
+/// outlives the budget is [`SessionEndPane::NotSeen`], so the stop proceeds.
 /// Test: `the_session_end_gate_reads_the_workspace_server_11175`,
 /// `an_unroutable_socket_defers_without_running_tmux_11175`,
 /// `a_hung_workspace_server_lets_the_stop_proceed_in_time_11175`.
-pub(super) fn session_end_defers_in(
+pub(super) fn session_end_pane_in(
     tmux_name: &str,
     socket: Option<&std::path::Path>,
     socket_dir: &std::path::Path,
     probe: &dyn crate::daemon::orphan_gc::ChildLivenessProbe,
     budget: std::time::Duration,
-) -> bool {
+) -> SessionEndPane {
     let server = match crate::core::tmux_server::server_of_socket(socket, socket_dir) {
         Ok(server) => server,
         Err(e) => {
             tracing::warn!("#11175: SessionEnd gate for {tmux_name} deferred — {e}");
-            return true;
+            return SessionEndPane::Unreachable;
         }
     };
     let Ok(driver) = crate::daemon::tmux::TmuxDriver::discover() else {
-        return false;
+        return SessionEndPane::NotSeen;
     };
     let panes = match server.as_deref() {
         // #12427: bounded by the caller's budget, PROBE_BUDGET in production.
@@ -482,7 +516,13 @@ pub(super) fn session_end_defers_in(
         ),
         None => driver.list_managed_panes().ok(),
     };
-    panes.is_some_and(|panes| session_end_pane_still_live(tmux_name, &panes, probe))
+    match panes {
+        Some(panes) if session_end_pane_still_live(tmux_name, &panes, probe) => {
+            SessionEndPane::Running
+        }
+        Some(panes) if panes.iter().any(|p| p.session_name == tmux_name) => SessionEndPane::Idle,
+        _ => SessionEndPane::NotSeen,
+    }
 }
 
 /// Immediately mark a managed session Stopped on `SessionEnd`, WITHOUT killing
@@ -514,17 +554,20 @@ pub(super) fn session_end_defers_in(
 ///
 /// #4337, #14511: BEFORE that pane-liveness gate, this marks the stored
 /// conversation ended via `SessionManager::mark_conversation_ended_if` (exact
-/// match, so a fresher correlation is never touched). The id itself stays: a
-/// killed tmux server also ends in a `SessionEnd`, and the relaunch that
-/// follows resumes by that id. The mark lets the record's NEXT `SessionStart`
-/// replace the id in [`correlate_session_start`] although the old transcript
-/// still resolves.
+/// match, so a fresher correlation is never touched). A killed tmux server also
+/// ends in a `SessionEnd`, and the relaunch that follows resumes by that id, so
+/// the id stays unless the gate proves the pane live. A pane that outlives its
+/// conversation (`/clear`, a nested `claude`, a normal exit into the shell)
+/// was not lost with its server: the id is cleared then, whether or not a
+/// `SessionStart` for a successor ever arrives. A state the gate could not read
+/// proves nothing and keeps the id; the mark lets the record's NEXT
+/// `SessionStart` replace it in [`correlate_session_start`] although the old
+/// transcript still resolves.
 /// What: searches Active managed sessions for one whose `claude_session_id`
 /// matches the hook's `session_id`. If found, marks it ended (best-effort),
-/// then best-effort discovers the live tmux panes
-/// ([`crate::daemon::tmux::TmuxDriver::discover`] + `list_managed_panes`) and
-/// calls [`session_end_pane_still_live`]; when that reports the pane is
-/// still live, logs and returns WITHOUT transitioning. Otherwise calls
+/// then best-effort reads its pane with [`session_end_pane`]. A pane proven
+/// live clears the ended id. A pane still running a runtime, or one that cannot
+/// be reached, logs and returns WITHOUT transitioning. Otherwise calls
 /// `SessionManager::mark_runtime_exited_stopped`, which marks the record
 /// `Stopped` and persists WITHOUT calling `graceful_terminate_runtime` /
 /// `kill_session`. Best-effort — failures are logged and swallowed so the
@@ -535,6 +578,10 @@ pub(super) fn session_end_defers_in(
 /// the gate fails open); the gate's own decision logic is covered by the
 /// `session_end_pane_still_live_*` unit tests above;
 /// `session_end_hook_keeps_the_id_until_the_next_start_replaces_it` covers the ended mark;
+/// `a_cleared_conversation_whose_successor_is_unknown_is_not_resumed_14511`,
+/// `a_normal_exit_into_a_live_shell_forgets_the_conversation_14511`,
+/// `an_unreadable_pane_never_forgets_the_conversation_14511` and
+/// `a_late_session_end_during_a_relaunch_keeps_the_conversation_14511` cover when it is cleared;
 /// `an_http_session_end_leaves_the_sessions_delegations_live_8980` covers
 /// that this function stales no delegation.
 pub(crate) async fn handle_session_end(state: &Arc<DaemonState>, claude_session_id: &str) {
@@ -571,8 +618,8 @@ pub(crate) async fn handle_session_end(state: &Arc<DaemonState>, claude_session_
         let tmux_name = r.tmux_name.clone();
         let tmux_socket = r.tmux_socket.clone();
 
-        // #14511: keep the id for the relaunch to resume, and mark it ended so
-        // the next SessionStart may replace it (#4337).
+        // #14511: mark the id ended before the slow gate, so a SessionStart
+        // that arrives during it may replace the id (#4337).
         if let Err(e) = mgr.mark_conversation_ended_if(&id, claude_session_id).await {
             tracing::warn!(
                 managed_id = %id,
@@ -586,21 +633,30 @@ pub(crate) async fn handle_session_end(state: &Arc<DaemonState>, claude_session_
         // nature (nothing here ever touches the pane regardless).
         // #11175: tmux subprocesses; off the async worker.
         let gate_name = tmux_name.clone();
-        let defers = tokio::task::spawn_blocking(move || {
-            session_end_defers(
+        let pane = tokio::task::spawn_blocking(move || {
+            session_end_pane(
                 &gate_name,
                 tmux_socket.as_deref(),
                 &crate::daemon::orphan_gc::ProcessTreeProbe,
             )
         })
         .await
-        .unwrap_or(false);
-        if defers {
+        .unwrap_or(SessionEndPane::NotSeen);
+        // #14511: the pane outlived the conversation, so no server loss ended
+        // it. Forget it, or a later loss would resume it. An unknown state
+        // never clears the id, nor does the pane a relaunch just recreated.
+        if pane.proven_live()
+            && !mgr.is_resume_in_flight(&id)
+            && let Err(e) = mgr.clear_claude_session_id_if(&id, claude_session_id).await
+        {
+            tracing::warn!(managed_id = %id, "SessionEnd: ended id not cleared: {e}");
+        }
+        if pane.defers() {
             tracing::info!(
                 managed_id = %id,
                 claude_session_id = %claude_session_id,
                 name = %tmux_name,
-                "SessionEnd: deferring Stopped transition — pane still shows a live runtime (#2454); the 60s reaper will retry once idle"
+                "SessionEnd: deferring Stopped transition — pane still shows a live runtime or cannot be reached (#2454); the 60s reaper will retry once idle"
             );
             return;
         }

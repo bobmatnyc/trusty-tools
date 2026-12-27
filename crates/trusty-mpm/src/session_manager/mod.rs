@@ -70,15 +70,15 @@ pub mod record;
 pub mod relaunch;
 pub mod rename;
 pub mod session_archive;
-// #9238: a record follows its own pane through a `tmux rename-session`.
-/// #8233 item 4: the per-session in-flight resume guard.
 // #14511: the ended and lost marks on a record's conversation.
 pub mod conversation;
+// #9238: a record follows its own pane through a `tmux rename-session`.
 pub mod rename_follow;
 pub mod residency_state;
 pub mod restart_ops;
 /// #6568: the auto-resume circuit breaker's policy and its persisted counters.
 pub mod resume_breaker;
+/// #8233 item 4: the per-session in-flight resume guard.
 pub(crate) mod resume_in_flight;
 pub(crate) mod resume_server;
 pub(crate) mod resume_workdir;
