@@ -31,8 +31,9 @@ use crate::service::lazy_loader::{
     cold_reload_timeout, get_or_load_index_with_gate_wait, ColdReason, GateWait, LazyLoadError,
     LazyRestoreOutcome,
 };
-use crate::service::lazy_restore::restore_index_on_demand;
+use crate::service::lazy_restore::restore_index_on_demand_as;
 use crate::service::persistence::PersistedIndex;
+use crate::service::persistence_loader::LoadMode;
 use crate::service::query_timeout::with_query_deadline;
 use crate::service::warm_boot::reprobe::root_answers;
 use crate::service::warm_boot::{
@@ -80,25 +81,42 @@ pub(super) async fn resolve_or_load_index(
     state: &Arc<SearchAppState>,
     index_id: &IndexId,
 ) -> Result<Arc<IndexHandle>, (StatusCode, Json<serde_json::Value>)> {
-    resolve_or_load(state, index_id, None).await
+    resolve_or_load_index_as(state, index_id, LoadMode::Full).await
+}
+
+/// [`resolve_or_load_index`] with an explicit [`LoadMode`] (#14528).
+///
+/// Why: a session start loads its index through the same gate, so concurrent
+/// starts and a racing query share one load, but starts no repair with it.
+/// Test: `concurrent_opens_load_once_and_queue_nothing`.
+pub(super) async fn resolve_or_load_index_as(
+    state: &Arc<SearchAppState>,
+    index_id: &IndexId,
+    mode: LoadMode,
+) -> Result<Arc<IndexHandle>, (StatusCode, Json<serde_json::Value>)> {
+    resolve_or_load(state, index_id, None, mode).await
 }
 
 /// [`resolve_or_load_index`] for a session warm (#14194).
 ///
 /// Why: same gate, same restore, so a search joins it; but a warm is a guess
-/// and must leave no failed mark behind.
+/// and must leave no failed mark behind. It also runs at a session start, so it
+/// starts no repair (#14528).
 /// What: a restore this call starts raises `failed` instead of marking the id
 /// failed, and answers `index_loading` with the cold entry kept. An index with
 /// no corpus file on disk is not restored: a restore would create an empty one,
 /// for example under the empty mount point of an absent volume.
+/// The load is [`LoadMode::OpenOnly`]: the first real use starts the rest.
 /// Test: `a_warm_that_cannot_restore_leaves_a_later_search_its_try`,
-/// `a_broken_corpus_during_a_warm_is_not_latched`.
+/// `a_broken_corpus_during_a_warm_is_not_latched`,
+/// `a_warm_restore_leaves_the_owed_work_to_the_first_use_14528`.
 pub(super) async fn resolve_or_load_for_warm(
     state: &Arc<SearchAppState>,
     index_id: &IndexId,
     failed: &Arc<AtomicBool>,
 ) -> Result<Arc<IndexHandle>, (StatusCode, Json<serde_json::Value>)> {
-    resolve_or_load(state, index_id, Some(Arc::clone(failed))).await
+    let failed = Some(Arc::clone(failed));
+    resolve_or_load(state, index_id, failed, LoadMode::OpenOnly).await
 }
 
 /// Restore `entry` for a session warm; a failure raises `failed` (#14194).
@@ -115,6 +133,7 @@ async fn restore_for_warm(
     embedder: &Arc<dyn crate::core::embed::Embedder>,
     entry: PersistedIndex,
     failed: Arc<AtomicBool>,
+    mode: LoadMode,
 ) {
     let Some(corpus) = corpus_on_disk(&entry) else {
         failed.store(true, Ordering::Relaxed);
@@ -125,7 +144,7 @@ async fn restore_for_warm(
         let _mark = state
             .cold_store
             .begin_warm_restore(&id, Arc::clone(&failed));
-        restore_index_on_demand(state, embedder, entry).await;
+        restore_index_on_demand_as(state, embedder, entry, mode).await;
     }
     let moved_aside = !corpus.exists() && corpus.parent().is_some_and(|dir| dir.exists());
     if failed.load(Ordering::Relaxed) && moved_aside {
@@ -151,6 +170,7 @@ async fn resolve_or_load(
     state: &Arc<SearchAppState>,
     index_id: &IndexId,
     warm: Option<Arc<AtomicBool>>,
+    mode: LoadMode,
 ) -> Result<Arc<IndexHandle>, (StatusCode, Json<serde_json::Value>)> {
     // #9169: a parked id is refused even while still resident, never redirected.
     if let Some(refusal) = super::project_park::parked_refusal_json(state, &index_id.0).await {
@@ -270,8 +290,8 @@ async fn resolve_or_load(
                     #[cfg(test)]
                     test_detached_restore_delay(&en.id);
                     match warm_flag {
-                        Some(failed) => restore_for_warm(&s, &e, en, failed).await,
-                        None => restore_index_on_demand(&s, &e, en).await,
+                        Some(failed) => restore_for_warm(&s, &e, en, failed, mode).await,
+                        None => restore_index_on_demand_as(&s, &e, en, mode).await,
                     }
                 })
                 .await,

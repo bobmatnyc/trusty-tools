@@ -67,6 +67,7 @@ async fn a_stream_ending_without_complete_is_an_error() {
     assert_eq!(calls[0].1["index_id"], "idx");
     assert_eq!(calls[0].1["body"]["root_path"], "/r");
     assert_eq!(calls[0].1["body"]["force"], false);
+    assert_eq!(calls[0].1["body"]["caller"], "trusty-search-cli");
 }
 
 /// Q5: a stream that ends with an error item fails the run and carries it.

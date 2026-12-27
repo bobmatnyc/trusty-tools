@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use crate::core::registry::{IndexHandle, IndexId};
 use crate::service::persistence::PersistedIndex;
-use crate::service::persistence_loader::build_indexer_from_entry;
+use crate::service::persistence_loader::{build_indexer_from_entry_as, LoadMode};
 use crate::service::warm_boot::{
     canonicalize_best_effort, derive_warm_boot_stages, WarmBootInputs,
 };
@@ -44,7 +44,22 @@ use crate::service::SearchAppState;
 pub(crate) async fn restore_index_on_demand(
     state: &SearchAppState,
     embedder: &Arc<dyn crate::core::Embedder>,
+    entry: PersistedIndex,
+) {
+    restore_index_on_demand_as(state, embedder, entry, LoadMode::Full).await;
+}
+
+/// [`restore_index_on_demand`] with an explicit [`LoadMode`] (#14528).
+///
+/// What: with [`LoadMode::OpenOnly`] no repair starts; what the index is owed is
+/// recorded in `state.opened_idle` before it registers, so no reader can see the
+/// handle without the record.
+/// Test: `opening_an_index_with_a_vector_gap_queues_no_embedding`.
+pub(crate) async fn restore_index_on_demand_as(
+    state: &SearchAppState,
+    embedder: &Arc<dyn crate::core::Embedder>,
     mut entry: PersistedIndex,
+    mode: LoadMode,
 ) {
     let id = IndexId::new(entry.id.clone());
     if state.registry.get(&id).is_some() {
@@ -133,7 +148,7 @@ pub(crate) async fn restore_index_on_demand(
         entry.root_path = canonical_root;
     }
 
-    let mut indexer = match build_indexer_from_entry(&entry, embedder).await {
+    let mut indexer = match build_indexer_from_entry_as(&entry, embedder, mode).await {
         Ok(idx) => idx,
         Err(e) => {
             // #4253 review HIGH-2: same reasoning as the missing-root arm
@@ -324,6 +339,19 @@ pub(crate) async fn restore_index_on_demand(
             entry.office_file_max_bytes,
         ),
     };
+    // #14528: recorded before the handle is visible; a full load owes nothing.
+    match mode {
+        LoadMode::OpenOnly => {
+            let owed = crate::service::server::OwedAfterOpen {
+                deferred_embed_pending,
+                chunk_count,
+            };
+            state.opened_idle.insert(id.clone(), owed);
+        }
+        LoadMode::Full => {
+            state.opened_idle.remove(&id);
+        }
+    }
     let registered = state.registry.register(handle);
     // #12810: registration settles the id. Drop any stale failed mark, and
     // consume the cold entry here: a restore detached past its deadline has no
@@ -336,7 +364,10 @@ pub(crate) async fn restore_index_on_demand(
     // index would wait for an unrelated reindex, indefinitely on a quiet repo.
     // #8726: a snapshot on disk is not a complete one. A store short of the
     // corpus is demoted and backfilled; that pass also settles the #4390 marker.
-    if !crate::service::vector_gap::reconcile_semantic_vector_gap(&registered).await {
+    // #14528: an open-only load embeds nothing; the first real use does.
+    if mode == LoadMode::Full
+        && !crate::service::vector_gap::reconcile_semantic_vector_gap(&registered).await
+    {
         crate::service::boot_markers::rearm_deferred_embed_if_pending(
             &registered,
             deferred_embed_pending,

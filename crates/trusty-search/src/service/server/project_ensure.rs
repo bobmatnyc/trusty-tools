@@ -26,7 +26,7 @@ use serde::Deserialize;
 
 use super::helpers::{find_root_path_collision, validate_root_path};
 use super::indexes::create_index_report;
-use super::reindex_handlers::reindex_report;
+use super::reindex_handlers::reindex_for;
 use super::root_overlap::{
     find_root_overlap, overlap_check_failed_response, root_overlap_response,
 };
@@ -283,7 +283,7 @@ pub(crate) async fn ensure_project_report(
         body["project_map_error"] = e.into();
     }
     if created {
-        match reindex_report(state, &index_id, None).await {
+        match reindex_for(state, &index_id, "project-ensure").await {
             Ok(reindex) => {
                 body["reindex_queued"] = true.into();
                 body["reindex"] = reindex;

@@ -763,6 +763,8 @@ pub(crate) async fn call_chain_report(
     // a migration the entry point would read as `404 entry point not found`,
     // so this refuses it too.
     let handle = super::index_resolve::index_for_read(state, &index_id).await?;
+    // #14528: a real use; an index that was only opened starts watching.
+    super::project_open::settle_opened(state, &handle).await;
 
     // Issue #313: skip_kg indexes have no symbol graph — return a structured
     // 503 so callers can distinguish "KG disabled" from "no symbols found".
