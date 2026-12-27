@@ -437,6 +437,9 @@ struct PhoneMessage: View {
                 .accessibilityHint(message.submissionLabel ?? "")
                 .padding(.leading, 30).frame(maxWidth: .infinity, alignment: .trailing)
                 .accessibilityLabel((["You: " + message.text] + message.attachmentNames.map { AttachmentKind.label(name: $0) }).joined(separator: ", "))
+        } else if let label = message.posted {
+            PostedMessage(label: label, message: message) { ReplyTextView(text: $0, streaming: false) }
+                .font(.body).lineSpacing(4).textSelection(.enabled)
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 if message.replyTurnID != nil, !streaming { ReplyWork(message: message) }
