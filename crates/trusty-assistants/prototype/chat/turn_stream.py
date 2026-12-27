@@ -248,7 +248,7 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
             if names:
                 extra["attachments"] = names
             reply = _ask_with_keepalive(out, period, lambda: backend.ask(
-                thread_names.ask_text(assistant.text_of(turn_id)), instance=assistant.id, key=turn_id,
+                thread_names.ask_text(assistant.text_of(turn_id), shortcuts=kind is None), instance=assistant.id, key=turn_id,
                 thread_key=assistant.thread_of(turn_id), thread=assistant.thread_of(turn_id), **extra, **step_args),
                 steps, show)
     except Cancelled:  # #12453 I7: the console connection was closed by the turn's cancel
@@ -273,7 +273,7 @@ def emit_live(handler: Any, assistant: Any, turn_id: str, backend: ConsoleBacken
         # #12453 Part F: a closing ta-request fence is recorded on the turn; the text is stored as is.
         renamed, lost = _try_store(assistant, turn_id, text, name, viz=found,
                                    reply_key=reply_key(assistant.text_of(turn_id), thread_names.split_name(reply)[0]),
-                                   **owner_requests.finished(text),
+                                   **owner_requests.finished(text, shortcuts=kind is None),  # #14459: never a digest's
                                    **work.record())  # before any reply byte
         if progress and not lost and assistant.thread_of(turn_id) is not None:
             out._send_event("progress", {"state": "saved"})
@@ -360,7 +360,8 @@ def emit_script(handler: Any, assistant: Any, turn_id: str) -> None:
             handler._send_event("viz", shown)
         stored = True
         reply = "".join(sent)  # #12453 Part F: only a turn that finished done can hold a request
-        _settle(handler, *_try_store(assistant, turn_id, reply, name, viz=shown, **owner_requests.finished(reply),
+        _settle(handler, *_try_store(assistant, turn_id, reply, name, viz=shown,
+                                     **owner_requests.finished(reply, shortcuts=assistant.kind_of(turn_id) is None),
                                      **work.record()))
         handler._send_event("done", {})
     finally:

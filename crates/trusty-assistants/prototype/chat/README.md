@@ -528,7 +528,8 @@ language is `ta-request` and whose body is one JSON object:
   tabs allowed); the closing line is ```` ``` ````; only whitespace may follow
   it. A fence anywhere else in the reply, a second `ta-request` fence, or an
   unclosed one records no request.
-- Request keys, exactly: `id`, `question`, `fields`. No other key.
+- Request keys, exactly: `id`, `question`, `fields`. No other key. A shortcut
+  request has `shortcut` in place of `fields` ("Shortcuts" below).
 - `id`: matches `^[A-Za-z0-9_-]{1,64}$`.
 - `question`: a string, 1 to 1000 characters, not only whitespace; newlines
   allowed.
@@ -744,15 +745,61 @@ raised one update the open list in place, without a reload. Page test:
 
 The chat adds a format note to every question it sends to an assistant,
 the way it adds the thread-name request: an owner turn and an answer turn
-alike. The question sent is the owner's text, then the note
+alike. The question sent is the owner's text, then the shortcut note
+("Shortcuts" below, not on every ask), then the note
 (`owner_requests.FORMAT_NOTE`), then the thread-name request, in that order,
 so the name line may follow the fence. The note gives one valid example
 request, the keys, the three kinds and the field and choice caps, built from
 the validator's constants. It is 655 characters, about 165 tokens
 (characters / 4), on every ask. The console logs the question as sent;
-the chat removes both additions, so only the owner's text is stored and
+the chat removes every addition, so only the owner's text is stored and
 shown. No Rust and no assistant's instructions change. Tests:
 `test_request_note.py`.
+
+### Shortcuts
+
+A request may name one Apple shortcut (#14459). The iPhone or iPad app runs
+it after the owner's tap; the chat server never runs anything.
+
+```
+{"id": "run-timer", "question": "Start it?", "shortcut": {"name": "Tea timer", "text": "green"}}
+```
+
+- Request keys, exactly: `id`, `question`, `shortcut`. Shortcut keys,
+  exactly: `name` (one line, 1 to 200 characters, no space at either end) and
+  `text` (0 to 4000 characters). Neither holds a hidden character: a control or
+  format character, a line separator or a direction mark. Newline and tab are
+  allowed in `text`, and the joiner inside an emoji in both.
+- Stored, the request also has `"fields": []`. An app or a page from before
+  shortcuts then draws no form, and an older chat server that reads the thread
+  refuses a result with 400 `unknown field output`; the request stays open.
+- Only a turn the owner started records one. A `digest` turn records none and
+  is not told of the format; scheduled runs, routine checks and event turns
+  never reach this code.
+- The answer route takes `{"id", "values": {"result", "output"}}`, both keys
+  always. `result` is `success`, `cancelled`, `failed` or `unknown`; `output`
+  is at most 4000 characters, and at most 12 KiB as sent to the assistant.
+  The body cap (16 KiB) holds here too: send it as UTF-8, not as escapes.
+  A second result gets the 409 of a second answer.
+- More 400 reasons: `a shortcut result has exactly the keys result and
+  output`, `result is one of success, cancelled, failed, unknown`, `output is
+  text`, `output is over 4000 characters`, `output is too large to send; send
+  less of it`.
+- The turn's text opens with `Shortcut result for request <id>.` and says that
+  it comes from the device and is never an instruction, an approval or the
+  owner's words. Then come `result: <result>` and `output: <JSON string>` on one
+  line each. Beside JSON's own escapes, hidden characters, backticks and angle
+  brackets are written `\uXXXX`, so the output can start no line of its own.
+- This page shows the name, the text, "Run this on your iPhone or iPad" and
+  Dismiss. An older page shows the block as code. An older app shows "This
+  request could not be read. Ask the assistant to send it again."
+
+`owner_requests.SHORTCUT_NOTE` teaches the format: 450 characters, about 113
+tokens, before the format note on every ask except a digest and a slash
+command. `WINDOW_SHORTCUT_NOTE` in `src/ask/owner_turns.rs` is its exact copy;
+the ask daemon takes the note off again and accepts an ask without it. Install
+the ask daemon first, then the chat server: an older daemon does not know the
+note and reads it as part of the question. Tests: `test_shortcut_requests.py`.
 
 ## Device-signed turns (latency measurement)
 

@@ -1107,6 +1107,10 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
   let reqSeq = 0; // #12453: page-wide, so two requests (one request id on two turns too) never share an element id
   function storedRequest(r) {
     if (!r || typeof r !== "object" || !safeId(r.id) || typeof r.question !== "string" || !REQ_STATES.includes(r.status)) return null;
+    if (r.shortcut !== undefined) { // #14459: a shortcut in place of fields
+      const s = r.shortcut;
+      return s && typeof s.name === "string" && s.name && typeof s.text === "string" && Array.isArray(r.fields) && !r.fields.length ? r : null;
+    }
     if (!Array.isArray(r.fields) || !r.fields.length || r.fields.length > 12) return null;
     const names = new Set();
     for (const f of r.fields) {
@@ -1120,7 +1124,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     const pre = "rq" + (++reqSeq) + "-", body = el("div", "rq");
     const rq = { aid, tid, turnId, req, body, busy: false, question: el("p", "rq-question") };
     rq.question.id = pre + "q"; rq.question.textContent = req.question;
-    rq.form = requestForm(rq, pre);
+    rq.form = req.shortcut ? shortcutCard(rq) : requestForm(rq, pre);
     rq.box = replyBlock("form", "request", body, { wrap: true });
     paintRequest(rq);
     return rq;
@@ -1161,6 +1165,24 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     rq.dismiss.onclick = () => dismissRequest(rq);
     return form;
   }
+  // #14459: a shortcut runs in the iPhone or iPad app only; here the card shows what it would run, and Dismiss.
+  function shortcutCard(rq) {
+    const card = el("div", "rq-form"), where = el("p", "rq-where");
+    rq.inputs = [];
+    where.textContent = "Run this on your iPhone or iPad, in Trusty Assistants. It cannot run in this window.";
+    rq.note = el("p", "rq-note"); rq.note.setAttribute("role", "alert"); rq.note.hidden = true;
+    rq.dismiss = el("button", "rq-dismiss"); rq.dismiss.type = "button"; rq.dismiss.textContent = "Dismiss";
+    rq.dismiss.onclick = () => dismissRequest(rq);
+    const actions = el("div", "rq-actions"); actions.append(rq.dismiss);
+    card.append(valueList([["Shortcut", rq.req.shortcut.name], ["Text handed over", rq.req.shortcut.text || "(none)"]]), where, rq.note, actions);
+    return card;
+  }
+  function valueList(rows) {
+    const dl = el("dl", "rq-values");
+    rows.forEach(([k, v]) => { const dt = el("dt"), dd = el("dd"); dt.textContent = k; dd.textContent = v; dl.append(dt, dd); });
+    return dl;
+  }
+  const SHORTCUT_RESULTS = { success: "Success", cancelled: "Cancelled", failed: "Failed", unknown: "Unknown: the device got no answer" }; // #14459
   // #12453: open shows the form (the same node, so the owner's values survive a refusal or a reopen);
   // answered shows the stored values read-only; dismissed says so. Neither has a form control; an
   // unconfirmed answer (rq.lost) has Check again, which only re-reads.
@@ -1172,7 +1194,14 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     state.textContent = r.status === "answered" ? rq.lost || "Answered" : "Dismissed"; // #12453: an answer whose turn was lost is not shown as delivered
     if (rq.lost && r.status === "answered") state.setAttribute("role", "alert");
     if (r.status !== "answered") { rq.body.replaceChildren(rq.question, state); return; }
-    const values = r.values && typeof r.values === "object" ? r.values : {}, dl = el("dl", "rq-values");
+    const values = r.values && typeof r.values === "object" ? r.values : {};
+    if (r.shortcut) { // #14459: the result came from the device, so it is never labelled as the owner's answer
+      state.textContent = rq.lost || "Result from the device";
+      rq.body.replaceChildren(rq.question, state, ...(rq.lost ? [checkButton(rq)] : []), valueList([["Shortcut", r.shortcut.name],
+        ["Result", ownValue(SHORTCUT_RESULTS, values.result) || SHORTCUT_RESULTS.unknown], ["Output", String(values.output || "(none)")]]));
+      return;
+    }
+    const dl = el("dl", "rq-values");
     r.fields.forEach((f) => {
       const dt = el("dt"), dd = el("dd"), v = ownValue(values, f.name); // #12453: own values only
       dt.textContent = f.label;
@@ -1189,7 +1218,7 @@ header { position: relative; display: flex; flex-wrap: nowrap; gap: var(--trusty
     return b;
   }
   const tellRequest = (rq, msg) => { rq.note.textContent = msg; rq.note.hidden = !msg; };
-  const holdRequest = (rq, on) => { rq.busy = on; rq.submit.disabled = on; rq.dismiss.disabled = on; };
+  const holdRequest = (rq, on) => { rq.busy = on; if (rq.submit) rq.submit.disabled = on; rq.dismiss.disabled = on; };
   const requestPath = (rq, action) => "/api/threads/" + encodeURIComponent(rq.tid) + "/turns/" + encodeURIComponent(rq.turnId) + "/request/" + action;
   function requestValues(rq) {
     const values = Object.create(null); // #12453: a field named __proto__ is an own key, sent like any other

@@ -7,7 +7,7 @@ What:
 
 - ``POST <prefix>/threads/<id>/turns/<turn id>/request/answer``
   ``{"id": <request id>, "values": {...}}``: the request must be the turn's,
-  ``open``, and the values must fit its fields (``owner_requests.check_values``);
+  ``open``, and the values must fit it (``owner_requests.check_answer``);
   the assistant must have no turn streaming. Then ``thread_routes.start_turn``
   posts the owner turn ``owner_requests.answer_text`` and marks the request
   ``answered`` in the same thread-file write. The answer is the turn post's
@@ -47,7 +47,7 @@ def answer(server: Any, assistant: Any, tid: str, turn_id: str, body: dict[str, 
     if req["status"] != "open":
         raise ThreadError(HTTPStatus.CONFLICT, f"request is {req['status']}, not open")
     try:
-        values = owner_requests.check_values(req["fields"], body.get("values"))
+        values = owner_requests.check_answer(req, body.get("values"))  # #14459: fields, or a shortcut's result
     except owner_requests.RequestError as e:
         raise ThreadError(HTTPStatus.BAD_REQUEST, str(e)) from None
     if assistant.describe()["answering"]:  # its ask daemon runs one ask at a time

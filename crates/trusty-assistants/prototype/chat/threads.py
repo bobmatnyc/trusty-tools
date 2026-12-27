@@ -161,7 +161,8 @@ def _reopen(item: dict[str, Any], turn_id: str) -> None:
     for t in item["turns"]:
         req = t.get("request") or {}
         if req.get("status") == "answered" and req.get("answer_turn") == turn_id:
-            t["request"] = {k: req[k] for k in ("id", "question", "fields")} | {"status": "open"}
+            # #14459: a shortcut request keeps the shortcut it names
+            t["request"] = {k: req[k] for k in ("id", "question", "fields", "shortcut") if k in req} | {"status": "open"}
 
 
 class ThreadStore:
