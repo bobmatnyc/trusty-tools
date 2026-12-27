@@ -597,7 +597,8 @@ fn an_automatic_unsubscribe_mail_makes_no_person() {
     place.run(&all);
     assert_eq!(place.entries(), before);
     let ledger = place.tree().join("_sources/sent-mail-0a1b2c3d.jsonl");
-    std::fs::rename(ledger, place.home.join("lost.jsonl")).unwrap();
+    let away = tempfile::tempdir().unwrap();
+    std::fs::rename(ledger, away.path().join("lost.jsonl")).unwrap();
     assert_eq!(place.run(&all).people.left, one);
     assert_eq!(place.entries(), before);
 }
