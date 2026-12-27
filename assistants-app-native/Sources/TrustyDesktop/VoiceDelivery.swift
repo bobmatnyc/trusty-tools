@@ -3,7 +3,8 @@ import SwiftUI
 /// Unsent text and files, by thread.
 ///
 /// Why: the phone and the Mac drop their `ChatStore` when they lock; unsent words must outlive that.
-/// What: one in-memory box that a new store can take over. Nothing here is written to disk.
+/// What: one in-memory box that a new store can take over. Nothing here is written to disk. #14459: this is the one place
+/// where that could be added.
 /// Files still being prepared finish here too, in their own thread (#14350).
 /// Test: `testDraftsOutliveTheirStore`, `testLockKeepsUnsentWordsAndFilesForTheSameEnrollmentOnly`.
 @MainActor @Observable

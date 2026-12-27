@@ -19,6 +19,16 @@ A file needs no name. The message box and the sent message show a preview or the
 
 A question in a reply shows as a form in that reply: fill it in and tap **Send answer**, or tap **Dismiss** to close it for good. It works as on the Mac and the web page. The answer goes to the assistant as your next message. A dismissal sends no message. If another device was first, a message says so. An answer never approves a write action. A question that cannot be read shows one line that says so.
 
+### Shortcuts
+
+An assistant can offer one of your Apple shortcuts by name. First add the name in the settings, **Shortcuts**, exactly as it stands in the Shortcuts app; each device has its own list, and the assistant does not see it. The offer shows the name and the whole text that is handed over. Characters that a font does not draw show as their number, such as ⟨U+202E⟩. Nothing runs before you tap **Run shortcut**.
+
+The tap first claims the offer on the Mac, so only one device runs it. With no connection nothing runs. Before Shortcuts opens, the device notes that this offer has started; from then on it never runs again there, and the card can only send a result. Then Shortcuts opens and comes back with the result, which goes to the assistant by itself as data from the device. If you come back and no answer follows within ten seconds, the card says so and sends nothing: **Keep waiting** waits on, **Send as unknown** tells the assistant that no answer came. A late answer still counts until something is sent. An output of more than 4,000 characters is not cut silently: the card offers to send the first part. If the assistant did not read a result, **Send result again** sends the stored one; the shortcut does not run a second time.
+
+Another app that registers the same `trustypair` scheme could catch the answer; a scheme of our own cannot prevent that. The random code in the way back keeps a forged answer out.
+
+The settings show the time, name and result of the last 20 runs, never a text or an output, and can delete them. The list, the runs and an open run are in one protected file that is in no backup. If iOS ends the app during a run, the result still comes back, but an output that was not sent by then is lost, and the card says so. Unsent text in the message box is also only in memory (`DraftBox`).
+
 ### Voice in the chat composer
 
 Tap the message box to open an editor in the centre of the screen. It starts with three lines and grows with the text; a long text scrolls in it. Tap the close button or outside it to return; the text and files stay.
