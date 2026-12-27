@@ -160,6 +160,12 @@ fn offered(llm: &Scripted) -> Vec<Value> {
         .iter()
         .map(|t| serde_json::to_value(&t.function).expect("json"))
         .collect();
+    for tool in &mut tools {
+        // The prompt cache mark follows the model in use; it is no part of the tool.
+        tool.as_object_mut()
+            .expect("an object")
+            .remove("cache_control");
+    }
     tools.sort_by_key(|t| t["name"].as_str().map(str::to_string));
     tools
 }
@@ -495,7 +501,10 @@ async fn every_offered_tool_is_refused_and_an_unknown_name_too() {
         .expect("replay");
     assert!(scored.proposed.calls.is_empty(), "{:?}", scored.proposed);
     let answered = format!("{:?}", llm.requests()[1]);
-    assert!(answered.contains("no tool registered"), "{answered}");
+    assert!(
+        answered.contains("no schema registered for tool 'no_such_tool'"),
+        "{answered}"
+    );
     let choice = scored.choice.expect("a verdict");
     assert_eq!(choice.verdict, ToolVerdict::NeedlessCall);
     assert_eq!(choice.first.as_deref(), Some("no_such_tool"));
