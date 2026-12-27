@@ -393,6 +393,7 @@ impl SessionManager {
             // (via SessionManager::set_source_id); this constructor never
             // knows the source project — it is set by the caller.
             source_id: None,
+            conversation: Default::default(),
             claude_session_id: None,
             scrollback_path: None,
             last_cwd: None,

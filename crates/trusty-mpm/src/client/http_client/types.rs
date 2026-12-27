@@ -602,6 +602,12 @@ pub struct ManagedSessionSummary {
     /// `commands::managed_tests`.
     #[serde(default)]
     pub auto_resume_parked: Option<String>,
+    /// #14511: why the last relaunch started a new conversation, mirroring
+    /// `daemon::managed_routes::SessionSummary::conversation_lost`. `None` when
+    /// it did not, or from an older daemon.
+    /// Test: `ls_row_says_why_a_conversation_was_not_resumed_14511`.
+    #[serde(default)]
+    pub conversation_lost: Option<String>,
     /// The record's fleet role (#8942), mirroring
     /// `daemon::managed_routes::SessionSummary::kind`. `None` from a
     /// pre-#8942 daemon, which never sends it.

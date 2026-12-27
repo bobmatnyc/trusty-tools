@@ -208,6 +208,7 @@ impl SessionManager {
         record.set_lifecycle_state(target, Utc::now());
         // #12012: the next relaunch resumes the same conversation.
         record.claude_session_id = prior.claude_session_id.clone();
+        record.conversation = prior.conversation.clone(); // #14511
         if restores_prior {
             record.terminal_at = prior.terminal_at;
             record.stop_cause = prior.stop_cause;

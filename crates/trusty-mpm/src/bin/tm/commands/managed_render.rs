@@ -290,8 +290,9 @@ pub(crate) fn pinned_first(sessions: &[ManagedSessionSummary]) -> Vec<&ManagedSe
 /// [`format_state_column`] and [`format_tombstone_row`] are.
 /// What: `NUM` (colored [`NUM_COLOR`]), id, state, `NAME` (truncated to 24,
 /// colored [`NAME_COLOR`]), task (truncated to 30, or the `(interactive)`
-/// placeholder when the session has none, #1841), short created-at, and any
-/// pending decision. The STATE column appends `[dead]` (#2595) when the
+/// placeholder when the session has none, #1841), short created-at, any
+/// pending decision, and why a relaunch did not resume the conversation
+/// (#14511). The STATE column appends `[dead]` (#2595) when the
 /// server-computed `unresumable` flag is set — the session's workspace no
 /// longer exists anywhere on disk, so a resume would only ever fail and the
 /// operator's remedy is `tm session rm`. It also appends `[stale-assets]`
@@ -319,7 +320,8 @@ pub(crate) fn pinned_first(sessions: &[ManagedSessionSummary]) -> Vec<&ManagedSe
 /// `ls_row_colors_id_column_dimmed`, `ls_row_plain_when_color_disabled`,
 /// `ls_row_alignment_matches_with_and_without_color`,
 /// `ls_table_columns_align_when_a_row_carries_an_annotation`,
-/// `ls_row_renders_the_startup_context_column`.
+/// `ls_row_renders_the_startup_context_column`,
+/// `ls_row_says_why_a_conversation_was_not_resumed_14511`.
 pub(crate) fn format_ls_row(
     s: &ManagedSessionSummary,
     use_color: bool,
@@ -341,6 +343,12 @@ pub(crate) fn format_ls_row(
         .as_deref()
         .map(|d| format!(" [pending: {d}]"))
         .unwrap_or_default();
+    // #14511: last on the row, so a long reason widens no column.
+    let lost = s
+        .conversation_lost
+        .as_deref()
+        .map(|why| format!(" [conversation not resumed: {why}]"))
+        .unwrap_or_default();
     // #8506: a row whose state maps to a color is painted whole in it, one
     // escape pair around the finished row, so the padding inside stays exact.
     // The column hues apply only to a row with no state color — nested resets
@@ -348,7 +356,7 @@ pub(crate) fn format_ls_row(
     let row_color = session_color(s);
     let column_color = use_color && row_color == StateColor::Plain;
     let row = format!(
-        "{}  {}  {:<state_width$}  {}  {:<TASK_WIDTH$}  {:<STARTUP_WIDTH$}  {}{}",
+        "{}  {}  {:<state_width$}  {}  {:<TASK_WIDTH$}  {:<STARTUP_WIDTH$}  {}{}{}",
         pad_visible(&s.slot.to_string(), NUM_WIDTH, NUM_COLOR, column_color),
         pad_visible(&s.id, ID_WIDTH, ID_COLOR, column_color),
         row_state(s),
@@ -361,7 +369,8 @@ pub(crate) fn format_ls_row(
         task,
         format_startup_cell(startup_tokens),
         created,
-        pending
+        pending,
+        lost
     );
     colorize(&row, row_color, use_color)
 }

@@ -72,6 +72,7 @@ fn record_at(state: ManagedSessionState, workspace: Option<PathBuf>) -> SessionR
         ephemeral: false,
         workspace_owned: false,
         source_id: None,
+        conversation: Default::default(),
         claude_session_id: None,
         scrollback_path: None,
         last_cwd: None,
