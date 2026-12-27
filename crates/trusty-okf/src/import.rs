@@ -19,7 +19,7 @@
 //! speaks the `acquire` role to it; [`record`] normalises its mail and docs
 //! items under the Appendix C IDs, provenance and body rules. #14391:
 //! [`sent_mail`] writes sent mails and the people they went to;
-//! [`documents`] writes the documents of a Drive.
+//! [`documents`] writes the documents of one folder tree.
 //! Test: `crates/trusty-okf/tests/import_criteria.rs` (criteria 71-85, 136,
 //! 137, 144), `import_fault_tests` (crash recovery), the feed criteria
 //! 85, 129, 135 and 141 in `import_feed_criteria.rs`, and criteria 86-98
@@ -32,7 +32,7 @@
 pub mod adapter;
 mod apply;
 mod connector;
-// #14482: the documents of a Drive.
+// #14482: the documents of one folder tree.
 pub mod documents;
 pub mod id;
 mod open;

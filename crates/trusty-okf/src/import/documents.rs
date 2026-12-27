@@ -1,4 +1,5 @@
-//! Documents of an own Drive, written into one bundle, and their undo. #14482
+//! The documents of one folder tree, written into one bundle, and their undo.
+//! #14482
 //!
 //! Why: a document changes and is renamed at its source, a mail does not. So
 //! the entry follows the file ID and not the name, a new text replaces the
@@ -90,6 +91,9 @@ pub enum State {
     Left(&'static str),
 }
 
+/// What is told the name of the undo list.
+type Tell = Box<dyn FnOnce(&str) + Send>;
+
 /// One import of documents into one bundle. See the module doc.
 pub struct DocumentImport {
     root: PathBuf,
@@ -108,7 +112,7 @@ pub struct DocumentImport {
     /// The version of each file whose content broke its reader, and why.
     tried: HashMap<String, (String, String)>,
     /// Told the name of the undo list, once, before the first change.
-    tell: Option<Box<dyn FnOnce(&str) + Send>>,
+    tell: Option<Tell>,
 }
 
 impl DocumentImport {
