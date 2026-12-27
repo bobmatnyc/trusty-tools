@@ -54,9 +54,10 @@ struct ShortcutOffer<Dismiss: View>: View {
         CardProblem(text: note)
         CardButtons {
             if way == .run {
-                Button("Run shortcut") {
+                let unkept = note == ShortcutRunner.unkept
+                Button(unkept ? "Run anyway" : "Run shortcut") {
                     note = nil
-                    Task { note = await runner.start(request, of: turn, in: key, store: store) }
+                    Task { note = await runner.start(request, of: turn, in: key, store: store, unkept: unkept) }
                 }
                 .buttonStyle(.borderedProminent).accessibilityHint("Opens the Shortcuts app.")
             } else if way == .started {
@@ -120,7 +121,7 @@ struct ShortcutProgress<Dismiss: View>: View {
     }
 }
 
-/// Gives a missing answer its short time after an unlock, and sends a known result by itself.
+/// Gives a missing answer its short time after an unlock, puts an unsent message back, and sends a known result by itself.
 struct ShortcutDelivery: ViewModifier {
     let runner: ShortcutRunner
     let store: ChatStore
@@ -129,6 +130,14 @@ struct ShortcutDelivery: ViewModifier {
         content
             .task { await runner.awaitAnswer() }
             // A task of its own: a change of the moment must not cancel a delivery that runs.
-            .onChange(of: runner.moment(in: store), initial: true) { Task { await runner.deliver(in: store) } }
+            .onChange(of: runner.moment(in: store), initial: true) {
+                Task {
+                    await runner.putBack(in: store)
+                    await runner.deliver(in: store)
+                }
+            }
+            .alert(runner.draftNote ?? "", isPresented: Binding(get: { runner.draftNote != nil }, set: { if !$0 { runner.draftNote = nil } })) {
+                Button("OK") {}
+            }
     }
 }

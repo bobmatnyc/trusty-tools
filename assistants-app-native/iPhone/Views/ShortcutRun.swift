@@ -8,8 +8,9 @@ import SwiftUI
 /// What: one run at a time. `start` claims the request on the Mac, notes the run on the device and then jumps. The way back
 /// carries a random code that counts once; only its hash is kept. With no answer the owner may send the result as unknown, never as done. The
 /// file holds the owner's list, the last runs (time, name, result) and the open run, never the text or the output. It is
-/// readable only while the device is unlocked and is in no backup.
-/// Test: `PhoneShortcutTests`.
+/// readable only while the device is unlocked and is in no backup. An unsent message of the conversation waits sealed in a
+/// file of its own, from just before the jump until the return.
+/// Test: `PhoneShortcutTests`, `PhoneShortcutDraftTests`.
 @MainActor @Observable final class ShortcutRunner {
     struct Entry: Codable, Equatable, Identifiable { let id: UUID; let at: Date; let name: String; var result: OwnerShortcut.Result }
     struct Run: Codable, Equatable {
@@ -47,6 +48,12 @@ import SwiftUI
     static let update = "The Mac must be updated for shortcuts. Update Trusty Assistants on the Mac, then try again."
     static let lost = "iOS closed the app before the result was sent. The output is gone; only the result is left."
 
+    static let unkept = "Your unsent message could not be saved on this device, so nothing was run. "
+        + "If iOS closes the app during the run, the message is lost. Send it first, or run anyway."
+    static let unreadable = "Your unsent message could not be read after the shortcut and was removed."
+    static let notBack = "Your unsent message is not back yet, because this device could not read it. It is still saved, and the app tries again."
+    static let copyStays = "The saved copy of your unsent message could not be deleted. The app tries again later."
+
     private var saved: Saved
     private(set) var starting = false
     private(set) var sending = false
@@ -56,6 +63,14 @@ import SwiftUI
     private(set) var overdue = false
     /// The output, only in memory; nil after iOS ended the app.
     private(set) var output: String?
+    /// What went wrong with the unsent message after the return.
+    var draftNote: String?
+    /// Where this process left the copy. The text itself is then still in memory, so the copy is only deleted.
+    @ObservationIgnored private var copy: URL?
+    /// No copy from before this start of the app waits. Until then nothing overwrites or deletes that file.
+    @ObservationIgnored private var looked = false
+    /// `notBack` was said since the app came back.
+    @ObservationIgnored private var told = false
     /// The app was in the background since the jump, so a missing answer can be judged.
     @ObservationIgnored private var left: Bool
     /// The file was read, or there is none.
@@ -152,7 +167,8 @@ import SwiftUI
     func hasStarted(_ turn: String) -> Bool { saved.started.contains(turn) }
 
     /// The reason when nothing was run. Every call comes from a tap on the card that shows `request`.
-    func start(_ request: OwnerRequest, of turn: String, in key: ThreadKey, store: ChatStore) async -> String? {
+    /// `unkept`: the owner was told that the unsent message cannot be saved, and runs all the same.
+    func start(_ request: OwnerRequest, of turn: String, in key: ThreadKey, store: ChatStore, unkept: Bool = false) async -> String? {
         guard !starting else { return nil }
         if let run = saved.run { return "“\(run.name)” has not finished. See its card, or Settings, Shortcuts." }
         if hasStarted(turn) { return Self.before }
@@ -171,6 +187,12 @@ import SwiftUI
         guard !store.closed, let now = claim.request.value, now.id == request.id, now.question == request.question, now.shortcut == offer else {
             return await giveBack(claim.token, request, turn, key, store, because: Self.changed)
         }
+        // After the claim, so that words typed during it are in the copy.
+        let safe = await keep(key, in: store)
+        guard safe || unkept, !store.closed else {
+            dropCopy()
+            return await giveBack(claim.token, request, turn, key, store, because: safe ? Self.changed : Self.unkept)
+        }
         let run = Run(id: UUID(), key: key, turn: turn, request: request.id, name: name, token: claim.token,
                       code: Data(SHA256.hash(data: Data(code.utf8))))
         let before = saved
@@ -181,6 +203,7 @@ import SwiftUI
         saved.entries.insert(Entry(id: run.id, at: .now, name: name, result: .unknown), at: 0)
         saved.entries = Array(saved.entries.prefix(Self.maxEntries))
         guard kept({ $0 = before }) == nil else {
+            dropCopy()
             return await giveBack(claim.token, request, turn, key, store, because: Self.notSaved)
         }
         left = false
@@ -189,6 +212,7 @@ import SwiftUI
         store.setRequest(now, of: turn, in: key)
         guard await open(url) else {
             guard saved.run == run else { return nil } // An answer came all the same.
+            dropCopy()
             saved.run = nil
             saved.entries.removeAll { $0.id == run.id }
             saved.started.removeAll { $0 == turn }
@@ -258,6 +282,75 @@ import SwiftUI
         return link.utf8.count <= maxURL ? URL(string: link) : nil
     }
 
+    // MARK: The unsent message
+
+    /// Whether the unsent text of `key` is on the device, or there is none. Files are not kept.
+    /// The copy goes as soon as the text is sent or changed, so it is never older than the text in memory.
+    private func keep(_ key: ThreadKey, in store: ChatStore) async -> Bool {
+        store.draftBox.kept = nil
+        let free = await restore(in: store)
+        while !store.closed {
+            let text = store.drafts[key, default: ""]
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, store.draftBox.sending[key] != text else {
+                dropCopy()
+                return true
+            }
+            guard free, let cache = store.cache else { return false }
+            copy = cache.unsentFile
+            do { try await cache.keepUnsent(.init(key: key, text: text)) }
+            catch { dropCopy(); return false }
+            guard store.drafts[key, default: ""] == text, store.draftBox.sending[key] != text else { continue } // Typed on or sent during the write.
+            store.draftBox.kept = (key, text, { [weak self] in self?.dropCopy() })
+            return true
+        }
+        return true
+    }
+
+    private func dropCopy() {
+        guard let place = copy else { return }
+        do {
+            try ConversationCache.removeUnsent(at: place)
+            copy = nil
+        } catch { draftNote = Self.copyStays }
+    }
+
+    /// The app is back, with or without a result: the text goes into its own conversation, before a text
+    /// that was typed there in the meantime, and the copy goes.
+    /// Beside an app that never left the screen, the copy waits for the end of the run.
+    func putBack(in store: ChatStore?) async {
+        guard !starting, left || saved.run == nil || saved.run?.result != nil else { return }
+        if copy != nil { return dropCopy() }
+        if let store { _ = await restore(in: store) }
+    }
+
+    /// Whether no copy from before this start of the app waits any more. One that cannot be read for now stays, for the next try.
+    private func restore(in store: ChatStore) async -> Bool {
+        guard !looked else { return true }
+        guard !store.closed, let cache = store.cache else { return false }
+        do {
+            let unsent = try await cache.readUnsent()
+            guard !looked else { return true } // Another look was faster.
+            guard !store.closed else { return false }
+            if let unsent {
+                let typed = store.drafts[unsent.key, default: ""]
+                store.drafts[unsent.key] = typed.isEmpty || typed == unsent.text ? unsent.text : unsent.text + "\n\n" + typed
+            }
+        } catch {
+            guard !looked else { return true }
+            guard !store.closed else { return false }
+            guard error is ConversationCache.BadUnsent else {
+                if !told { draftNote = Self.notBack }
+                told = true
+                return false
+            }
+            draftNote = Self.unreadable
+        }
+        looked = true
+        copy = cache.unsentFile
+        dropCopy()
+        return true
+    }
+
     // MARK: The way back
 
     /// Whether `url` is a way back from Shortcuts at all. A forged, old or repeated one is, and changes nothing.
@@ -288,6 +381,7 @@ import SwiftUI
     func enteredBackground() {
         left = true
         overdue = false
+        told = false
     }
 
     /// The app is back and unlocked: an answer that is on its way gets a short time. After that the card only asks.

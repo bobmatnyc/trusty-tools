@@ -1,3 +1,4 @@
+import CryptoKit
 import os
 import Foundation
 @testable import Trusty
@@ -103,11 +104,14 @@ final class ShortcutMac: URLProtocol, @unchecked Sendable {
     }
 
     static let key = ThreadKey(assistant: "sample", thread: "t")
-    @MainActor static func store(box: DraftBox? = nil) async -> ChatStore {
+    static func cache(_ root: URL) -> ConversationCache {
+        ConversationCache(identity: "sample", root: root, key: SymmetricKey(size: .bits256), draftRoot: root)
+    }
+    @MainActor static func store(box: DraftBox? = nil, cache: ConversationCache? = nil) async -> ChatStore {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [ShortcutMac.self]
         let store = ChatStore(api: ChatAPI(session: NativeSession(key: .simulator(.init()), base: URL(string: "https://fixture.invalid/api")!,
-                                                                  challenge: "fixture", configuration: config)), draftBox: box)
+                                                                  challenge: "fixture", configuration: config)), cache: cache, draftBox: box)
         store.loaded = true
         store.threads = [ThreadItem(id: "t", assistant: "sample", name: "Test", project: "Inbox", needs_user_input: nil, parent: nil)]
         store.selection = key

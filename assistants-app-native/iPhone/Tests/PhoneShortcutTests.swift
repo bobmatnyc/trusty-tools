@@ -326,6 +326,9 @@ import XCTest
     // MARK: 5. The jump and an end of the app
 
     func testTheLockOfTheJumpKeepsTheDraftAndTheNextSessionSends() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        store = await ShortcutMac.store(cache: ShortcutMac.cache(root))
         store.drafts[key] = "Half a sentence"
         try await tap()
         runner.enteredBackground()

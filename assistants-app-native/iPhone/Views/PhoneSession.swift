@@ -166,6 +166,7 @@ final class NativeSession: Sendable {
             if unlockedKey != nil, let paired { record = paired }
             else if let existing = try loadPair() { record = existing }
             else if let invite {
+                try ConversationCache.removeUnsent() // #14459: a new pairing gets no text of an earlier one.
                 record = try PairedMac(invitation: invite, context: auth)
                 try record.save()
                 paired = record
@@ -214,6 +215,7 @@ final class NativeSession: Sendable {
             let api = ChatAPI(session: connected)
             guard generation == attempt else { return }
             if draftOwner != record.publicKey {
+                if draftOwner != nil { try ConversationCache.removeUnsent() }
                 draftBox = DraftBox()
                 draftOwner = record.publicKey
             }
@@ -233,6 +235,7 @@ final class NativeSession: Sendable {
         draftBox = DraftBox()
         do { try PairedMac.forget(); paired = nil }
         catch { issue = error.localizedDescription }
+        do { try ConversationCache.removeUnsent() } catch { issue = error.localizedDescription }
         do { try picture.remove() } catch { issue = error.localizedDescription }
     }
 
