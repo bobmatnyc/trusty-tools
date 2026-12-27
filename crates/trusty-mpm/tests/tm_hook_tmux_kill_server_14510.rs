@@ -527,33 +527,63 @@ fn a_document_the_call_does_not_run_is_allowed() {
     }
 }
 
-/// A script the call writes and runs may end its own private server by
-/// process id or by a pattern on its folder; the shared one it may not.
+/// One call that writes `body` to a script and runs it, in both spellings.
+fn written_and_run(body: &str) -> [String; 2] {
+    let write = format!("cat > k.sh <<'EOF'\n{body}\nEOF\n");
+    [
+        format!("{write}bash k.sh"),
+        format!("{write}chmod +x k.sh && ./k.sh"),
+    ]
+}
+
+/// A script the call writes and runs is refused also when it finds the shared
+/// server's process indirectly.
 #[test]
-fn tmux_kill_server_runs_a_written_script_that_ends_its_private_server() {
+fn tmux_kill_server_refuses_a_written_script_that_finds_the_server_indirectly() {
     for on in [false, true] {
         let host = Host::new(on);
-        let calls = |body: &str| {
-            let write = format!("cat > k.sh <<'EOF'\n{body}\nEOF\n");
-            [
-                format!("{write}bash k.sh"),
-                format!("{write}chmod +x k.sh && ./k.sh"),
-            ]
-        };
+        for body in [
+            "pids=$(pgrep -x tmux)\nfor p in $pids; do kill \"$p\"; done",
+            "pids=($(pgrep -x tmux))\nfor p in \"${pids[@]}\"; do kill \"$p\"; done",
+            "kill $(pgrep -u \"$USER\" -x tmux)",
+            "pkill -f \"tmux new-session\"",
+            "pkill -f /opt/homebrew/bin/tmux",
+            "bash -c 'sleep 1; pkill -x tmux'",
+            "ps ax | grep tmux | grep server | awk '{print $1}' | xargs kill",
+        ] {
+            for call in written_and_run(body) {
+                host.assert_refused(&call);
+            }
+        }
+    }
+}
+
+/// Named limit: a script the call writes and runs may not end even its own
+/// private server by process id or pattern. Written in one call and run in
+/// the next, it runs.
+#[test]
+fn tmux_kill_server_private_kill_by_process_needs_a_script_on_disk() {
+    for on in [false, true] {
+        let host = Host::new(on);
         for body in [
             "S=$(mktemp -d)/s\ntmux -S \"$S\" new-session -d\n\
              kill \"$(tmux -S \"$S\" display-message -p '#{pid}')\"",
             "B=$(mktemp -d)\ntmux -S \"$B/s\" new-session -d\npkill -f \"tmux -S $B/s\"",
         ] {
-            calls(body).iter().for_each(|call| host.assert_runs(call));
+            for call in written_and_run(body) {
+                host.assert_refused(&call); // named limit
+            }
+            // The workaround: the script is on disk before the call.
+            let path = host.script("k.sh", &format!("#!/bin/bash\n{body}\n"));
+            host.assert_runs(&format!("bash {path}"));
         }
         for body in [
             "kill \"$(tmux display-message -p '#{pid}')\"",
             "B=$(mktemp -d)\npkill -f \"tmux -S $B/s\"\npkill -f tmux",
         ] {
-            calls(body)
-                .iter()
-                .for_each(|call| host.assert_refused(call));
+            for call in written_and_run(body) {
+                host.assert_refused(&call);
+            }
         }
     }
 }
