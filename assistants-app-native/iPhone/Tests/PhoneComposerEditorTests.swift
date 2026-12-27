@@ -69,9 +69,18 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
 
     private func frame() throws -> CGRect { let view = try field(); return view.convert(view.bounds, to: window) }
 
+    /// The box keeps the focus, and the simulator's own keyboard would make it smaller; the inset stands in for it.
+    private func withoutKeyboard(_ view: UITextView) {
+        view.inputView = UIView()
+        view.inputAssistantItem.leadingBarButtonGroups = []
+        view.inputAssistantItem.trailingBarButtonGroups = []
+        view.reloadInputViews()
+    }
+
     /// The recognizer's own action: XCTest cannot create touches in a unit test.
     private func tapField() throws {
         let view = try field()
+        defer { withoutKeyboard(view) }
         let coordinator = try XCTUnwrap(view.delegate as? PhoneDraftEditor.Coordinator)
         let tap = try XCTUnwrap(view.gestureRecognizers?.compactMap { $0 as? UITapGestureRecognizer }.first { $0.delegate === coordinator })
         coordinator.tapped(tap)
@@ -140,6 +149,27 @@ private final class SilentMac: URLProtocol, @unchecked Sendable {
         let caret = view.caretRect(for: end)
         XCTAssertTrue(seen(),
                       "\(what): caret \(caret.minY) to \(caret.maxY), shown \(view.bounds.minY) to \(view.bounds.maxY), text \(view.contentSize.height), focus \(view.isFirstResponder), opened \(view.escape != nil), scrolls \(view.isScrollEnabled)", line: line)
+    }
+
+    /// The keyboard runs the updates that wait, before the text view says that the editing began.
+    func testAnUpdateThatWaitsDuringTheTapLeavesTheFocus() async throws {
+        for waiting in ["the opening", "a reply"] {
+            let store = fixture()
+            _ = try await mount(store)
+            let view = try field()
+            if waiting == "the opening" {
+                try XCTUnwrap(view.delegate as? PhoneDraftEditor.Coordinator).owner.tapped()
+                XCTAssertTrue(view.becomeFirstResponder())
+                withoutKeyboard(view)
+            } else {
+                store.messages[one]?.append(Message(id: "b", fromUser: false, text: "The next words of a reply."))
+                try tapField()
+            }
+            try await settle()
+            XCTAssertTrue(view.isFirstResponder, "the focus is lost to an update: " + waiting)
+            XCTAssertNotNil(view.escape, "the editor is open: " + waiting)
+            window.isHidden = true
+        }
     }
 
     func testTheEditorGrowsWithTheTextAndThenScrollsWithTheCaretInSight() async throws {
