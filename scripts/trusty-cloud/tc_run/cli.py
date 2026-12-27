@@ -360,7 +360,7 @@ def cmd_finalize(args: argparse.Namespace) -> int:
     rd = _existing(args.run_id)
     if not rd.load().get("stop") and ctl.reachable(rd.ctl_sock):
         print(_ask(rd, "finalize")["message"])
-        return 0
+        return _no_patch(rd.load())                         # the agent saved it before it answered
     if not _wait_agent_gone(rd):                            # #14192: it still writes run.json
         return 1
     state, _ = records.load(rd)
@@ -371,10 +371,15 @@ def cmd_finalize(args: argparse.Namespace) -> int:
         last = (rd.test_log.read_text(errors="replace").strip().splitlines() or ["test.log is empty"])[-1]
         print(f"tc-run: the test step gave no exit code: {last}", file=sys.stderr)
         return 1
-    if (state.get("patch") or {}).get("bytes") is None:         # #14479
-        print(f"tc-run: no patch was read: {(state.get('patch') or {}).get('error')}", file=sys.stderr)
-        return 1
-    return 0
+    return _no_patch(state)
+
+
+def _no_patch(state: dict[str, Any]) -> int:
+    """#14479: the exit code of a `finalize`: 1, and why, when it could not read the patch."""
+    if (state.get("patch") or {}).get("bytes") is not None:
+        return 0
+    print(f"tc-run: no patch was read: {(state.get('patch') or {}).get('error')}", file=sys.stderr)
+    return 1
 
 
 def _patch_held(rd: RunDir) -> str | None:

@@ -13,6 +13,7 @@ Test: `tests.test_stop_paths`.
 from __future__ import annotations
 
 import os
+import selectors
 import signal
 import subprocess
 import threading
@@ -21,10 +22,15 @@ from typing import Any, Callable
 
 GRACE_S = 10.0
 LINKS = ("forwarder", "tunnel")
+ERR_KEPT = 4096             # of stderr, when the output has a limit
 
 
 class RunEnding(Exception):
     """The run is being stopped. Not a `NodeError`: no step may take it for a node's answer and go on."""
+
+
+class TooLarge(Exception):
+    """A command's output passed its limit; the command was killed and nothing of the output is kept."""
 
 
 def start(argv: list[str], **kw: Any) -> subprocess.Popen[bytes]:
@@ -55,15 +61,15 @@ class Gate:
             return self.procs[kind]
 
     def run(self, argv: list[str], stdin: bytes | None = None, timeout: float = 600,
-            env: dict[str, str] | None = None) -> subprocess.CompletedProcess[bytes]:
-        """Run one command to its end; `RunEnding` when a stop cut it."""
+            env: dict[str, str] | None = None, limit: int | None = None) -> subprocess.CompletedProcess[bytes]:
+        """Run one command to its end; `RunEnding` when a stop cut it, `TooLarge` above `limit` bytes of stdout."""
         with self.lock:
             self._check()
             proc = start(argv, stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
             self._commands[proc] = threading.current_thread()
         try:
-            out, err = proc.communicate(stdin, timeout)
+            out, err = proc.communicate(stdin, timeout) if limit is None else _read(proc, timeout, limit)
         except BaseException:
             _kill_group(proc)
             proc.wait()
@@ -101,6 +107,34 @@ class Gate:
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
+
+
+def _read(proc: subprocess.Popen[bytes], timeout: float, limit: int) -> tuple[bytes, bytes]:
+    """#14479: `communicate` without stdin that never holds more than `limit` bytes of stdout, and only stderr's end."""
+    assert proc.stdin is None and proc.stdout is not None and proc.stderr is not None
+    out, err, end = bytearray(), b"", time.monotonic() + timeout
+    with proc.stdout, proc.stderr, selectors.DefaultSelector() as ready:
+        ready.register(proc.stdout, selectors.EVENT_READ)
+        ready.register(proc.stderr, selectors.EVENT_READ)
+        while ready.get_map():
+            left = end - time.monotonic()
+            if left <= 0:
+                raise subprocess.TimeoutExpired(proc.args, timeout)
+            for key, _ in ready.select(left):
+                data = os.read(key.fd, 65536)
+                if not data:
+                    ready.unregister(key.fileobj)
+                elif key.fileobj is proc.stderr:
+                    err = (err + data)[-ERR_KEPT:]
+                elif len(out) + len(data) > limit:
+                    raise TooLarge(f"more than {limit} bytes of output")
+                else:
+                    out += data
+        try:
+            proc.wait(max(0.0, end - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            raise subprocess.TimeoutExpired(proc.args, timeout) from None
+    return bytes(out), err
 
 
 def _kill_group(proc: subprocess.Popen[bytes]) -> None:

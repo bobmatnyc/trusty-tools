@@ -161,6 +161,7 @@ def finalize(state: dict[str, Any], run_dir: RunDir, node: Node, pipe: RpcPipe |
     Idempotent: a run already finalized (and not continued since) writes
     nothing, so a second call leaves every file byte-identical. A run whose node
     cannot run its test is refused before anything is read or recorded.
+    #14479: a patch that cannot be read leaves the run not finalized, so a later call tries again.
     #14187: a saved patch whose test step gave no exit code is tested again. `patch_kept`: `patch.diff` is this run's.
     """
     if state.get("finalized_at") and run_dir.metrics.exists() and not untested(state):
@@ -180,13 +181,16 @@ def finalize(state: dict[str, Any], run_dir: RunDir, node: Node, pipe: RpcPipe |
             state["patch"] = {"tree": tree, "bytes": len(patch)}
             save_mock_requests(state, run_dir, node)
         except (NodeError, subprocess.TimeoutExpired, OSError) as exc:
-            patch = None
+            patch = state["test_run"] = None        # an earlier result is of another patch
             state["patch"] = {"tree": None, "bytes": None, "error": recovery.reason(exc)}
     if patch is not None:
         run_test_step(state, run_dir, node, patch)
     transcript = fetch_transcript(pipe, state, run_dir)
-    state["times"]["ended"] = state["times"].get("ended") or now_iso()
-    state["finalized_at"] = now_iso()
+    if patch is None:
+        state["finalized_at"] = None
+    else:
+        state["times"]["ended"] = state["times"].get("ended") or now_iso()
+        state["finalized_at"] = now_iso()
     if state.get("work"):
         recovery.settle(state, run_dir)
     metrics.write(run_dir, state, run_dir.read_events(), transcript)

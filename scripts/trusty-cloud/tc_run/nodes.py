@@ -237,18 +237,19 @@ class Node:
                           env=self.serve_env(), cwd=self.serve_cwd())
 
     def run(self, argv: list[str], stdin: bytes | None = None, timeout: float = 600,
-            env: dict[str, str] | None = None, check: bool = True) -> subprocess.CompletedProcess[bytes]:
+            env: dict[str, str] | None = None, check: bool = True,
+            limit: int | None = None) -> subprocess.CompletedProcess[bytes]:
         """Run one node command to completion."""
         full_env = None if env is None else {**os.environ, **env}
-        proc = self.gate.run(argv, stdin, timeout, full_env)
+        proc = self.gate.run(argv, stdin, timeout, full_env, limit)
         if check and proc.returncode != 0:
             tail = proc.stderr.decode(errors="replace")[-400:].strip()
             raise NodeError(f"{argv[0]} exited {proc.returncode}: {tail}")
         return proc
 
-    def shell(self, script: str, stdin: bytes | None = None, timeout: float = 600) -> bytes:
+    def shell(self, script: str, stdin: bytes | None = None, timeout: float = 600, limit: int | None = None) -> bytes:
         """Run `script` in the coding container's work directory; return stdout."""
-        return self.run(self.exec_argv(script.format(w=shlex.quote(self.workdir))), stdin, timeout).stdout
+        return self.run(self.exec_argv(script.format(w=shlex.quote(self.workdir))), stdin, timeout, limit=limit).stdout
 
     def run_test(self, test_input: bytes, command: str, timeout: float) -> subprocess.CompletedProcess[bytes]:
         """Run the separate test step; its stdout is the test log."""

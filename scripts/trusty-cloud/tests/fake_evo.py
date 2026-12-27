@@ -7,7 +7,7 @@ ends or `rm -f` kills it; killing the ssh alone does not end it, as on a real no
 "after <text>") blocks the first command that holds the text there, after making `held`, until `go` exists. With `late`, the coding
 container first shows up after the next listing. With `stuck`, `rm -f` removes nothing and
 exits 1. `patch` holds the coder's change; with `cut`, half of the answer that carries it is lost, though the command
-exits 0. `volume` is a volume with the run's label. A command
+exits 0. With `flood`, that answer goes on for 400 MB, and `flooded` says how many bytes of it were taken. `volume` is a volume with the run's label. A command
 that holds the text in `fail` does nothing and exits 255. Each line of `slow`
 ("<seconds> <text>") delays the commands that hold its text; the first line that fits counts. `gone` gets a line (time, name)
 per container at the moment `rm -f` has killed it: the node's own word for when it ended.
@@ -83,7 +83,18 @@ def run_container(words):
     return code
 
 
+def flood():
+    sent = 0
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    while sent < 400_000_000:
+        sent += os.write(1, b"+a very large change\n" * 3000)
+        (ROOT / "flooded.new").write_text(str(sent))
+        os.replace(ROOT / "flooded.new", ROOT / "flooded")
+
+
 def send_patch():
+    if (ROOT / "flood").exists():
+        return flood()
     patch = (ROOT / "patch").read_bytes() if (ROOT / "patch").exists() else b"diff\n"
     blob = hashlib.sha1(b"blob %d\0" % len(patch) + patch).hexdigest()
     answer = patch + f"\nTC_PATCH {'1' * 40} {blob}\n".encode()

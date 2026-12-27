@@ -189,6 +189,39 @@ class CopyTest(CopyCase):
                 self.assertIn("last copy failed", self.status()["work"])
                 self.assert_failed()
 
+    def test_a_change_over_the_limit_is_a_failed_copy_and_a_failed_save_that_keeps_the_deadline(self):
+        """The driver's own bound, against a node that sends without end: it stops reading, and holds and writes nothing."""
+        with mock.patch.object(recovery, "PATCH_LIMIT", 1_000_000, create=True):
+            self.up(wait_s=600, **RUNNING)
+            (self.evo / "flood").touch()
+            self.assertTrue(wait_until(lambda: self.agent.state.get("copy_error"), LIMIT_S), "a copy over the limit is good")
+            self.assertIn("the change is too large: the limit is 1000000 bytes", self.agent.state["copy_error"])
+            self.assertEqual(self.copied(), CHANGE)
+            self.leave(13)
+            self.join()
+            state = self.assert_failed()
+        self.assertEqual((state["stop"]["by"], state["cleanup"]["result"]), ("deadline", "clean"))
+        self.assertIn("the change is too large", state["work"]["why"])
+        self.assertLess(self.ended(state), 120)
+        self.assertLess(int((self.evo / "flooded").read_text()), 3_000_000, "the driver read on")
+        self.assertEqual([p.name for p in self.rd.path.glob("*patch*")], [])
+        self.assert_nothing_left()
+
+    def test_a_finalize_that_cannot_read_the_patch_exits_1_and_a_later_one_works(self):
+        self.up(wait_s=600)
+        self.assertTrue(wait_until(self.done, LIMIT_S))
+        (self.evo / "fail").write_text("git diff")
+        for _ in range(2):
+            code, out, err = self.verb("finalize", self.rd.path.name)
+            self.assertEqual((code, "no patch was read: " in err), (1, True), out + err)
+            state = self.rd.load()
+            self.assertEqual((state["finalized_at"], state["patch"]["bytes"], state.get("stop")), (None, None, None))
+        (self.evo / "fail").unlink()
+        code, out, err = self.verb("finalize", self.rd.path.name)
+        self.assertEqual((code, out.strip()), (0, f"patch {len(CHANGE)} bytes; test exit 0"), err)
+        self.assertEqual((self.rd.patch.read_bytes(), bool(self.rd.load()["finalized_at"])), (CHANGE, True))
+        self.assertIn("already finalized", self.verb("finalize", self.rd.path.name)[1])
+
     def test_a_cut_answer_at_the_stop_is_no_saved_patch(self):
         self.up(**RUNNING)
         (self.evo / "cut").touch()
@@ -331,6 +364,15 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(self.read(), (b"", self.state["checkout_tree"]))
         shutil.rmtree(self.work / ".git")
         with self.assertRaises(nodes.NodeError):
+            self.read()
+
+    def test_a_change_over_the_limit_is_not_sent(self):
+        (self.work / "big.txt").write_text("a line of the change\n" * 500)
+        size = len(self.read()[0])
+        with mock.patch.object(recovery, "PATCH_LIMIT", size, create=True):
+            self.assertEqual(len(self.read()[0]), size)
+        with mock.patch.object(recovery, "PATCH_LIMIT", size - 1, create=True), \
+                self.assertRaisesRegex(nodes.NodeError, f"the change is too large: {size} bytes, the limit is {size - 1}"):
             self.read()
 
     def test_a_change_the_coder_committed_is_in_the_patch(self):

@@ -69,12 +69,17 @@ the patch is saved, with the `NOT SAVED` text below, so none is accepted and los
   with its save, 1.7 to 5.1 s (13 stops), so 10 s is about twice the longest. This holds for every stop, whatever its cause
   and also during a task (#14479): at the deadline a save has about 50 s. When that is not enough, the work is failed, and
   the last copy is what is left.
-- A shorter deadline keeps less for the removal (5 s of 5 min, 1 s of 1 min), as saving the patch goes first. Under about
-  5 min, a slow or hung last try can therefore let the removal end after the deadline: the containers all go in the first
-  command after that try (#14479), so when that one command takes longer than the time kept. `cleanup.at` in `run.json` is
-  the time of the last proof (more commands, made twice when the stop cut one), so it can be later than the deadline when
-  the containers were gone in time. The container does not outlive it by
-  much: its own `timeout` sends SIGTERM at the deadline and SIGKILL 10 s later, and `--rm` removes it.
+- Two limits of the deadline, both accepted (#14479):
+  - Under about 5 min, the removal can end after the deadline. Saving the patch goes first, and a shorter deadline keeps less
+    time for the removal: 5 s of 5 min, 2 s of 2 min, 1 s of 1 min. All containers go in the first command after a slow or
+    hung last try, so they are late when that one command takes longer than the time kept.
+  - With a slow node, or one that no longer answers, the driver's removal can be late or never come, at any deadline. The
+    coding container and the forwarder sidecar then end by themselves: their own `timeout` sends SIGTERM at the deadline and
+    SIGKILL 10 s later, and `--rm` removes them. Both times count from the container's start, so its start-up delay comes on
+    top: they can outlive the deadline by about 10 s plus that delay. The test container has no such limit of its own: when
+    the driver cannot reach the node during the test step, it lives until the test command ends.
+- `cleanup.at` in `run.json` is the time of the last proof (more commands, made twice when the stop cut one), so it can be later
+  than the deadline when the containers were gone in time.
 - Another step that fails (no test result, a full disk) is in `run.json` `stop.errors` and printed as `stop.error=`; the
   run ends in any case. With a saved patch and no test exit code, `tc-run finalize` runs the test. When that gives no exit
   code either, e.g. because the node does not answer, it says why and exits 1, and can be run again.
@@ -176,6 +181,12 @@ The container is removed by the deadline in any case, so while the run lives the
   that a task itself writes into a file in `/work` is in the copy as it is in `patch.diff`. The run directory has mode 0700.
 - How: with its own index and object folder in `/tmp` of the container and `nice -n 19`, so the coder's work tree, index and
   repository do not change. It does use some of the container's CPU and disk.
+- At most 64 MiB (`recovery.PATCH_LIMIT`), for a copy, for the save at the end or at a stop, and for `finalize`. The container
+  does not send a larger patch, and the driver stops reading there. It is a failed copy or save with that reason, never a
+  cut one: the last good copy stays, a stop records the work as failed, and the automatic end waits as for any patch it cannot
+  save. Why 64 MiB: a patch is held about three times in this Mac's memory and written to two files, so one run takes about
+  200 MB of memory and 128 MB of disk for it at most, while a change of source text is far below it. A larger one is almost
+  always build output that `.gitignore` does not name: ignore or delete it in `/work`, and the next try works.
 - Whole or not at all: the answer ends with git's hash of the patch, which the driver checks, for a copy and for
   `patch.diff`. A failed read, a cut answer or a full disk leaves the last good copy, and is named in the record. An empty
   patch with that hash means that there are no changes, and `stop` prints `patch_saved:true (no changes)`.
