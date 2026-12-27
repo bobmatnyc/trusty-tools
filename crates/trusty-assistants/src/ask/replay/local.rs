@@ -145,6 +145,11 @@ impl LocalEndpoint {
         })
     }
 
+    /// The model's name, as the server knows it.
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+
     /// The `[ask] model` slug of this endpoint's model.
     pub(super) fn slug(&self) -> String {
         format!("local/{}", self.model)
@@ -324,6 +329,18 @@ pub(super) struct Guard {
     lookup: Arc<dyn ListenerLookup>,
     server: Arc<dyn LocalServer>,
     stopped: Mutex<Option<Stopped>>,
+    /// The tool calls the model answered with, in order; `None` until the
+    /// first request.
+    // #14169: read here, since the engine calls tools of its own accord too.
+    asked: Mutex<Option<Vec<AskedCall>>>,
+}
+
+/// One tool call as the model wrote it, whether such a tool exists or not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct AskedCall {
+    pub(super) name: String,
+    /// The arguments as sent; they may be no JSON.
+    pub(super) args: String,
 }
 
 impl Guard {
@@ -365,7 +382,29 @@ impl Guard {
             lookup,
             server,
             stopped: Mutex::new(None),
+            asked: Mutex::new(None),
         })
+    }
+
+    /// The model's own tool calls; `None` when no request was sent.
+    pub(super) fn asked(&self) -> Option<Vec<AskedCall>> {
+        self.asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Keep the tool calls of `reply`.
+    fn keep(&self, reply: &ChatResponse) {
+        let calls = reply.first_tool_calls().iter().map(|call| AskedCall {
+            name: call.function.name.clone(),
+            args: call.function.arguments.clone(),
+        });
+        self.asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert_default()
+            .extend(calls);
     }
 
     /// What stopped the run, when anything did.
@@ -447,6 +486,9 @@ impl InferenceAdapter for Guard {
             return Err(InferenceError::Provider(text));
         }
         let reply = self.server.chat(request).await;
+        if let Ok(reply) = &reply {
+            self.keep(reply);
+        }
         self.set(reply.as_ref().err().map(|e| {
             Stopped::CallFailed(match e {
                 InferenceError::Api { status, .. } => format!("HTTP status {status}"),

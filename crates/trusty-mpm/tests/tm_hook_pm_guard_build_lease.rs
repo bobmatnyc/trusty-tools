@@ -368,6 +368,32 @@ fn the_reported_agents_commands_take_no_build_lease() {
     }
 }
 
+/// #14268: an install that names its crate version compiles, so the hook
+/// leases it; the install forms that only print take no lease.
+#[test]
+fn a_versioned_install_is_leased_by_the_hook_14268() {
+    assert_all_11886(
+        &[
+            "cargo install x --version 1.2.3 --locked",
+            "cargo install --version 1.2.3 x",
+            "cargo install x --version=1.2.3",
+            "cargo install x --vers 1.2.3",
+            "cargo install x --vers=1.2.3",
+        ],
+        Verdict11886::Leased,
+    );
+    for command in [
+        "cargo --version",
+        "cargo install --help",
+        "cargo install --list",
+    ] {
+        assert!(
+            matches!(verdict_11886(command), Verdict11886::Other(_)),
+            "{command} compiles nothing and takes no lease"
+        );
+    }
+}
+
 /// #8261 round 3 (critic finding 3): a command matching an `ask` rule keeps
 /// its lease and asks, instead of silently dropping the lease.
 #[test]

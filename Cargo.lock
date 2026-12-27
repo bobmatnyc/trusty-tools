@@ -11642,6 +11642,7 @@ dependencies = [
  "trusty-common",
  "trusty-daemon-common",
  "trusty-mcp",
+ "trusty-secrets",
  "unicode-normalization",
 ]
 

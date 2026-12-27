@@ -9,6 +9,9 @@ if (!globalThis.TrustyEmulation && typeof importScripts === "function") importSc
 if (!globalThis.TrustyFrameActs && typeof importScripts === "function") importScripts("pages_frames.js");
 // #13486: the rendering timing observer (page_timing), under its own guard.
 if (!globalThis.TrustyTiming && typeof importScripts === "function") importScripts("timing.js");
+// #14102: extra request headers (page_headers), and what a capture hides of them; both before netcapture.js.
+if (!globalThis.TrustyHeaderMasks && typeof importScripts === "function") importScripts("header_masks.js");
+if (!globalThis.TrustyHeaders && typeof importScripts === "function") importScripts("headers.js");
 // #13580: the network capture (page_capture_network), under its own guard.
 if (!globalThis.TrustyNetCapture && typeof importScripts === "function") importScripts("netcapture.js");
 // #14053: the rich-text range replacement (page_replace_text), under its own guard.
@@ -790,7 +793,8 @@ TrustyPages.commands = deps => {
   // #12446: `fallback` says why the script click could not run after a refused trusted click.
   const RELAYED = ["tab","origin","access","document","typed","accepted","entered","frame","holder","cause","next",
     "reason","site","landed","stage","fallback","exception", // #14034: `exception` names a worker_exception's class.
-    "matches","before","after"]; // #14053: what page_replace_text found, and the blocks before and after damage.
+    "matches","before","after", // #14053: what page_replace_text found, and the blocks before and after damage.
+    "captured_base64_chars","limit_base64_chars"]; // #12777: the size and limit of a CaptureTooLarge.
   const REASONS = ["revoked","tab_closed","browser_gone","unenrolled","audit","closed","expired"];
   const REF = /^[0-9]{1,9}\.[0-9]{1,6}$/;
   const tab = v => Number.isInteger(v) && v >= 0;
@@ -828,6 +832,7 @@ TrustyPages.commands = deps => {
     "page_capture_fetch"]; // #13580: a capture draws nothing into the page either.
   // #13580: the capture ops exist where netcapture.js is loaded (the worker always loads it).
   const netcap = globalThis.TrustyNetCapture;
+  const headers = globalThis.TrustyHeaders; // #14102: absent in some unit tests.
   // #14053: one line of text; a control character in the replacement would press a key or split the block.
   const line = v => typeof v === "string" && v.length <= 8192 && !/\p{Cc}/u.test(v);
   const SPECS = {
@@ -867,6 +872,7 @@ TrustyPages.commands = deps => {
     grant_end:{reason:v => REASONS.includes(v), last:v => typeof v === "boolean"},
     ...(netcap ? {page_capture_network:{tab, document:doc, ...netcap.spec}, page_capture_fetch:{tab, ...netcap.fetchSpec}}
       : {}), // #13580: settings as data only.
+    ...(headers ? {page_headers:{tab, ...headers.spec}} : {}), // #14102
   };
   const refuse = (error, fields = {}) => Object.assign(new Error(error), {fields});
   // #12255: an OutcomeUnknown names a distinct `reason` and the `site` that raised it.
@@ -1312,7 +1318,7 @@ TrustyPages.commands = deps => {
         await raw("Emulation.setFocusEmulationEnabled", {enabled:true});
       }
       stage = "target";
-      const point = await (aim || (() => targetOf(req, frame)))();
+      const point = await (aim || (() => targetOf(req, frame)))(own); // #14448: `own` tells atPoint the attach is ours.
       // #11808: a child's point is in its own viewport; CDP maps it through the owner iframe's quad, and the
       //   child must then confirm a trusted pointer event reached the target.
       if (frame) stage = "frame_locate";
@@ -1454,12 +1460,42 @@ TrustyPages.commands = deps => {
     return metrics;
   }
 
+  // Why: Chrome shows its debugging bar after an attach and the page shrinks for about 150 ms, so a size read in
+  //   that time is wrong a moment later and the next coordinate action was refused StaleCapture (#14448).
+  // What: from the first read `metrics`, reads the view again every VIEW_STEP ms until its size held for VIEW_HOLD
+  //   reads in a row, and returns the last read. It ends at VIEW_WAIT ms at the latest, also while a read is
+  //   unanswered; a page that never settles is then captured as it is. It sends no CDP command. Callers skip it
+  //   when the debugger was attached before (`own` false). It runs inside the caller's own bound.
+  // Test: tests/js/pages.test.mjs `a first screenshot waits for the page size to settle and its click is accepted`,
+  //   `a page size that never settles is captured at the bound`,
+  //   `a stable page costs one short hold and a held attachment none`,
+  //   `a click whose own attach shrinks the page waits before it compares`; real Chromium in
+  //   tests/extension/test_first_click_at.mjs.
+  const VIEW_STEP = 25, VIEW_HOLD = 6, VIEW_WAIT = 800;
+  const sameSize = (a, b) => a.css_width === b.css_width && a.css_height === b.css_height;
+  async function settledView(req, metrics) {
+    let late = false, timer;
+    const over = new Promise(done => { timer = setTimeout(() => { late = true; done(null); }, VIEW_WAIT); });
+    try {
+      for (let held = 0; held < VIEW_HOLD;) {
+        await Promise.race([over, new Promise(done => setTimeout(done, VIEW_STEP))]);
+        const now = late ? null : await Promise.race([over, viewOf(req)]);
+        if (!now) break;
+        held = sameSize(now, metrics) ? held + 1 : 0;
+        metrics = now;
+      }
+    } finally { clearTimeout(timer); }
+    return metrics;
+  }
+
   // Why: an agent must see what it cannot read as elements (canvas, maps, drawn controls), and a later
   //   coordinate action must know which pixels the picture showed (#11211).
   // What: probes, attaches chrome.debugger only to an accessible tab still on the lease's document (the
   //   debugging bar resizes the viewport, so the metrics are read after the attach, as a coordinate action
-  //   reads them), then CDP Page.captureScreenshot as PNG of the viewport. A PNG
-  //   over CAPTURE_BUDGET answers CaptureTooLarge; it is never retaken smaller (#11211 AC4).
+  //   reads them, and after an attach of our own once the size has settled, #14448),
+  //   then CDP Page.captureScreenshot as PNG of the viewport. A PNG
+  //   over CAPTURE_BUDGET answers CaptureTooLarge, naming its size and the limit in base64 characters (#12777);
+  //   it is never retaken smaller (#11211 AC4).
   //   Bounded at 6 s; always detaches, and once it returns no leftover capture reaches a later attachment.
   //   Uses the existing debugger permission only.
   // Test: tests/js/pages.test.mjs `the first png over the budget is refused CaptureTooLarge with no retake`,
@@ -1491,7 +1527,8 @@ TrustyPages.commands = deps => {
     }
 
     async function shoot() {
-      const metrics = await viewOf(req);
+      let metrics = await viewOf(req);
+      if (own) metrics = await settledView(req, metrics); // #14448
       const region = {x:0, y:0, width:metrics.css_width, height:metrics.css_height};
       // #12983: the capture tries to show the page without the agent's marks; a failed conceal never refuses it.
       let shot;
@@ -1503,15 +1540,20 @@ TrustyPages.commands = deps => {
       }
       if (typeof shot?.data !== "string") throw new Error("capture");
       // #11211 AC4: the first capture over the budget is refused; no downscale retry.
-      if (shot.data.length > CAPTURE_BUDGET) throw refuse("CaptureTooLarge", {tab:req.tab});
+      if (shot.data.length > CAPTURE_BUDGET) {
+        throw refuse("CaptureTooLarge", {tab:req.tab, captured_base64_chars:shot.data.length,
+          limit_base64_chars:CAPTURE_BUDGET});
+      }
       return {document:req.document, data:shot.data, region, metrics};
     }
   }
 
   // #11211: the point of a coordinate action, refused StaleCapture when the viewport metrics (read after the
   //   attach, as the capture read them) differ from the capture's, OutOfViewport when it lies outside.
-  const atPoint = req => async () => {
-    const metrics = await viewOf(req);
+  // #14448: its own attach can bring the debugging bar back, so a size that differs then is compared once settled.
+  const atPoint = req => async own => {
+    let metrics = await viewOf(req);
+    if (own && !sameSize(metrics, req.metrics)) metrics = await settledView(req, metrics);
     if (!VIEW.every(k => metrics[k] === req.metrics[k])) throw refuse("StaleCapture", {tab:req.tab});
     if (!(req.x < metrics.css_width && req.y < metrics.css_height)) throw refuse("OutOfViewport", {tab:req.tab});
     return {ok:true, x:req.x, y:req.y};
@@ -1718,7 +1760,8 @@ TrustyPages.commands = deps => {
     page_reload:req => step(req.tab, "reload"),
     page_emulate:req => TrustyEmulation.apply(req),
     page_timing:req => TrustyTiming.observe(req, {probe, hidden, claim:TrustyEmulation.claim}), // #13486
-    page_capture_network:req => netcap.capture(req, {probe, claim:TrustyEmulation.claim}), // #13580
+    page_capture_network:req => netcap.capture(req, {probe, claim:TrustyEmulation.claim,
+      headers:TrustyEmulation.headers, bypass:TrustyEmulation.bypass}), // #13580, #14102
     page_capture_fetch:req => netcap.fetch(req), // #13580
     // #11293: focus changes browser-wide state, so a tab grant may not switch even to its own tab.
     async page_switch(req, row) {
@@ -1731,7 +1774,8 @@ TrustyPages.commands = deps => {
     },
   };
 
-  async function command(req) {
+  // #14102: `live` answers whether the port `req` came on still stands.
+  async function command(req, live = () => true) {
     const spec = SPECS[req.op];
     if (!spec) throw refuse("InvalidOperation");
     // #12437: a typing op no longer carries `secret_origins`; the key now refuses like any unknown key.
@@ -1739,13 +1783,20 @@ TrustyPages.commands = deps => {
     if (Object.keys(req).length !== keys.length || !keys.every(k => Object.hasOwn(req, k)) ||
         typeof req.email !== "string" || typeof req.grant !== "string" || !req.grant ||
         !Object.entries(spec).every(([k, ok]) => ok(req[k]))) throw refuse("InvalidRequest");
+    // #14102: takes its tab's queue before any wait, needs no row for a clear, and draws nothing into the page.
+    if (req.op === "page_headers") {
+      const result = await headers.command(req, {identity:deps.identity, grant:deps.grant, live});
+      return {id:req.id, ok:true, email:req.email, result, tab:req.tab};
+    }
     if (await deps.identity() !== req.email) throw refuse("ProfileMismatch");
     if (req.op === "grant_end") {
+      const gone = headers?.ended(req.grant); // #14102: first, so no set of the grant installs from here on.
       // grant_end refuses only a malformed frame or another account; an unknown grant is already ended.
       try { await deps.ended(req.grant, req.last); } catch { /* The next acknowledgement prunes the row. */ }
       // #11371, #13486: the grant's emulation is reset and its observation, if any, ends.
       await TrustyEmulation.resetGrant(req.grant); await TrustyTiming.cancelGrant(req.grant);
       await netcap?.cancelGrant(req.grant); // #13580: its capture and any buffer it left end too.
+      await gone;
       await marks.ended?.(req.grant); // #12983: the grant's work ends, so its banners go.
       return {id:req.id, ok:true, email:req.email, result:"ended"};
     }
@@ -1754,6 +1805,7 @@ TrustyPages.commands = deps => {
     if ("tab" in spec) {
       if (row.scope === "tab" && req.tab !== row.tab) throw refuse("OutOfScope", {tab:req.tab});
       try { await chrome.tabs.get(req.tab); } catch { throw refuse("TabNotFound", {tab:req.tab}); }
+      await headers?.free(req.tab); // #14102 N1: no op on a tab an earlier set may still reach.
       await TrustyEmulation.guard(req); // #11371: another grant never sees this tab emulated.
       // #12983: the tab the agent acts on shows the banner but keeps its own group (AC3); this never fails the op.
       if (!UNMARKED.includes(req.op)) await marks.working?.(req.tab, req.grant);
@@ -1769,6 +1821,7 @@ TrustyPages.commands = deps => {
   //   never a bare BrowserDisconnected`.
   function failure(req, error) {
     if (!error?.fields) {
+      if (req.op === "page_headers") return {id:req.id, ok:false, error:"HeadersFailed"}; // #14102 D2
       const acting = ["page_click","page_hover","page_type","page_replace_text","page_press","page_select","page_scroll","page_navigate",
         "page_upload","page_back","page_forward","page_reload","page_drag","page_emulate","page_open_tab",
         "page_close_tab","page_click_at","page_type_at"].includes(req.op);

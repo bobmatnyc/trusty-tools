@@ -2,6 +2,8 @@
 //! facts; the `git_*` and `run_*` tests use throwaway local repositories. No
 //! test needs a network.
 
+mod build;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -10,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::super::{GhRun, GhRunner};
 use super::select::{CAP, GATE_SCRIPTS, Merged, Reason, Repo, Selection, select};
-use super::{facts, input, report, trial::Scratch};
+use super::{facts, input, replay, replay_report, report, trial::Scratch};
 use crate::cli::PrQueueCheckArgs;
 
 const REQUIRED: [&str; 2] = ["CI gate", "Clippy"];
@@ -133,6 +135,8 @@ impl GhRunner for Gh {
             let n = args.last().and_then(|a| a.strip_prefix("number="));
             let n = n.expect("the number is last").parse()?;
             self.count_read(n).to_string()
+        } else if joined.starts_with("repo view") {
+            "o/r".to_string()
         } else if joined.starts_with("pr view") {
             self.prs[&args[2].parse::<u64>()?].to_string()
         } else {
@@ -171,7 +175,10 @@ impl Repo for FakeRepo {
         {
             return Ok(Merged::Conflict(vec!["src/lib.rs".to_string()]));
         }
-        Ok(Merged::Clean(format!("{onto}+{head}")))
+        Ok(Merged::Clean {
+            commit: format!("{onto}+{head}"),
+            tree: format!("tree {head}"),
+        })
     }
 }
 
@@ -887,7 +894,7 @@ fn git_trial_merges() {
     let r = repos();
     let [one, two, gate] = &r.heads;
     let s = Scratch::open(&r.checkout, &r.main, &[one, two, gate]).expect("opens");
-    let Merged::Clean(tip) = s.trial(&r.main, one).expect("merges") else {
+    let Merged::Clean { commit: tip, .. } = s.trial(&r.main, one).expect("merges") else {
         panic!("`one` is text-clean on main");
     };
     let clash = s.trial(&tip, two).expect("answers");
@@ -895,12 +902,58 @@ fn git_trial_merges() {
     // `two` alone is clean: only the merged tip conflicts with it.
     assert!(matches!(
         s.trial(&r.main, two).expect("merges"),
-        Merged::Clean(_)
+        Merged::Clean { .. }
     ));
     assert!(matches!(
         s.trial(&tip, gate).expect("merges"),
-        Merged::Clean(_)
+        Merged::Clean { .. }
     ));
+}
+
+/// `* merge=union` in the user's attributes file, or in the user's template for
+/// a new repository, would merge `two` onto `one` without a conflict. The build
+/// merges through the same `Scratch`.
+///
+/// The variables that name the two files belong to the process, so the test runs
+/// itself again with them set.
+#[cfg(unix)]
+#[test]
+fn git_user_attributes_and_templates_do_not_change_a_merge() {
+    const AGAIN: &str = "TM_TEST_UNION_ATTRIBUTES";
+    if std::env::var_os(AGAIN).is_some() {
+        let (r, gh, batch, facts) = recorded_round();
+        let live = report(&gh, &args(false), &batch, &r.checkout).expect("runs");
+        let replay = replay_report(&args(false), &batch, &facts, &r.checkout).expect("replays");
+        for text in [live, replay] {
+            assert!(text.contains("text conflict: conflicts in f.txt"), "{text}");
+        }
+        return;
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    for path in ["git/attributes", "template/info/attributes"] {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
+        std::fs::write(path, "* merge=union\n").expect("write");
+    }
+    let (_, module) = module_path!().split_once("::").expect("a crate name");
+    let name = format!("{module}::git_user_attributes_and_templates_do_not_change_a_merge");
+    for (key, value) in [
+        ("XDG_CONFIG_HOME", dir.path().to_path_buf()),
+        ("GIT_TEMPLATE_DIR", dir.path().join("template")),
+    ] {
+        let mut again = std::process::Command::new(std::env::current_exe().expect("this test"));
+        again.args([name.as_str(), "--exact", "--nocapture"]);
+        let out = again
+            .env(AGAIN, "1")
+            .env(key, value)
+            .output()
+            .expect("runs");
+        let text = String::from_utf8_lossy(&out.stdout);
+        // Exactly one test ran, so a wrong name cannot pass.
+        let passed = out.status.success() && text.contains("1 passed");
+        let errors = String::from_utf8_lossy(&out.stderr);
+        assert!(passed, "{key}: {text}{errors}");
+    }
 }
 
 #[test]
@@ -1015,6 +1068,7 @@ fn args(json: bool) -> PrQueueCheckArgs {
         repo: Some("o/r".to_string()),
         json,
         batch: None,
+        replay: None,
     }
 }
 
@@ -1038,6 +1092,19 @@ fn fixture(r: &Repos) -> (Gh, PathBuf) {
     (gh, path)
 }
 
+/// The trees `git merge` itself gives for `one`, then `gate`, on main.
+fn merged_trees(r: &Repos) -> [String; 2] {
+    let origin = r.checkout.with_file_name("origin");
+    git(&origin, &["checkout", "-q", "--detach", "main"]);
+    let [one, _, gate] = &r.heads;
+    let trees = [one, gate].map(|head| {
+        git(&origin, &["merge", "-q", "--no-ff", "-m", "merge", head]);
+        git(&origin, &["rev-parse", "HEAD^{tree}"])
+    });
+    git(&origin, &["checkout", "-q", "main"]);
+    trees
+}
+
 #[test]
 fn run_prints_the_same_bytes_and_changes_nothing() {
     let r = repos();
@@ -1045,10 +1112,12 @@ fn run_prints_the_same_bytes_and_changes_nothing() {
     let before = snapshot(&r.checkout);
     let text = report(&gh, &args(false), &path, &r.checkout).expect("runs");
     let [one, two, gate] = &r.heads;
+    let [tree_1, tree_2] = merged_trees(&r);
     assert_eq!(
         text,
         format!(
-            "base main {}\nbatch: 2 PR(s)\n1 #1 {one}\n2 #3 {gate}\nexcluded: 1 PR(s)\n\
+            "mode live\nbase main {}\nbatch: 2 PR(s)\n1 #1 {one} tree {tree_1}\n\
+             2 #3 {gate} tree {tree_2}\nexcluded: 1 PR(s)\n\
              #2 {two} text conflict: conflicts in f.txt\n",
             r.main
         )
@@ -1056,6 +1125,9 @@ fn run_prints_the_same_bytes_and_changes_nothing() {
     let json = report(&gh, &args(true), &path, &r.checkout).expect("runs");
     let v: Value = serde_json::from_str(&json).expect("one JSON object");
     assert_eq!(v["base_sha"], json!(r.main));
+    assert_eq!(v["mode"], json!("live"));
+    assert_eq!(v["members"][0]["tree"], json!(tree_1));
+    assert_eq!(v["members"][1]["tree"], json!(tree_2));
     assert_eq!(v["members"][1]["position"], json!(2));
     assert_eq!(v["members"][1]["number"], json!(3));
     assert_eq!(v["excluded"][0]["head"], json!(two));
@@ -1116,4 +1188,374 @@ fn run_each_read_failure_gives_no_list() {
     gh.base_sha = sha(5);
     assert!(report(&gh, &args(false), &path, &r.checkout).is_err());
     assert_eq!(snapshot(&r.checkout), before);
+}
+
+// ── a past round from recorded facts ─────────────────────────────────────
+
+/// `value` as a recorded fact.
+fn fact(value: impl Into<Value>) -> Value {
+    json!({"value": value.into(), "source": "a test"})
+}
+
+/// The facts file that records what `gh` answers for `numbers`; PR 40 is the
+/// merge-after PR outside the batch.
+fn record(gh: &Gh, numbers: &[u64]) -> Value {
+    let prs: Vec<Value> = numbers
+        .iter()
+        .map(|n| {
+            let v = &gh.prs[n];
+            let mut comments = v["comments"].clone();
+            for c in comments.as_array_mut().expect("comments") {
+                c["url"] = json!("u");
+            }
+            let mut checks = v["statusCheckRollup"].clone();
+            for c in checks.as_array_mut().expect("checks") {
+                c["startedAt"] = json!("2026-12-01T00:00:00Z");
+                c["completedAt"] = json!("2026-12-01T00:01:00Z");
+            }
+            let labels = v["labels"].as_array().expect("labels").iter();
+            let labels: Vec<Value> = labels.map(|l| l["name"].clone()).collect();
+            json!({
+                "number": n, "state": fact(v["state"].clone()),
+                "head": fact(v["headRefOid"].clone()), "base": fact(v["baseRefName"].clone()),
+                "labels": fact(labels), "review_decision": fact(v["reviewDecision"].clone()),
+                "comments": fact(comments), "reviews": fact(v["reviews"].clone()),
+                "checks": fact(checks),
+            })
+        })
+        .collect();
+    let landed = gh.prs[&40]["mergeCommit"]["oid"].clone();
+    json!({
+        "base_sha": fact(gh.base_sha.clone()),
+        "required_checks": fact(REQUIRED.map(str::to_string).to_vec()),
+        "landings": [{"number": 40, "state": fact("MERGED"), "merge_commit": fact(landed)}],
+        "prs": prs,
+    })
+}
+
+/// [`fixture`] with its facts file, and every commit in the checkout, whose
+/// `origin` is gone.
+fn recorded_round() -> (Repos, Gh, PathBuf, PathBuf) {
+    let r = repos();
+    let (gh, batch) = fixture(&r);
+    git(
+        &r.checkout,
+        &["fetch", "-q", "origin", "main", "one", "two", "gate"],
+    );
+    let path = r.checkout.with_file_name("facts.json");
+    std::fs::write(&path, record(&gh, &[1, 2, 3]).to_string()).expect("write");
+    (r, gh, batch, path)
+}
+
+/// The same facts give the same members, order, trees and exclusions, with
+/// `origin` gone: only the source of the facts differs.
+#[test]
+fn replay_selects_like_the_live_run() {
+    let (r, gh, batch, facts) = recorded_round();
+    let live = |json| report(&gh, &args(json), &batch, &r.checkout).expect("runs");
+    let (live_text, live_json) = (live(false), live(true));
+    git(&r.checkout, &["remote", "remove", "origin"]);
+    let before = snapshot(&r.checkout);
+    let again = |json| replay_report(&args(json), &batch, &facts, &r.checkout).expect("replays");
+    let (text, json) = (again(false), again(true));
+
+    let list = live_text.strip_prefix("mode live\n").expect("marked live");
+    assert!(list.contains("\n2 #3 "), "{list}");
+    let head = format!("mode replay\nwarning: {}\n", replay::WARNING);
+    assert_eq!(text, format!("{head}assumed: 0 fact(s)\n{list}"));
+
+    let mut want: Value = serde_json::from_str(&live_json).expect("JSON");
+    assert_eq!(want["repo"], json!("o/r"));
+    want.as_object_mut().expect("an object").remove("repo");
+    want["mode"] = json!("replay");
+    want["replay"] = json!({"warning": replay::WARNING, "assumed_count": 0, "assumed": []});
+    assert_eq!(serde_json::from_str::<Value>(&json).expect("JSON"), want);
+
+    assert_eq!((again(false), again(true)), (text, json));
+    assert_eq!(snapshot(&r.checkout), before);
+}
+
+#[test]
+fn replay_counts_and_names_the_assumed_facts() {
+    let (r, gh, batch, path) = recorded_round();
+    let mut file = record(&gh, &[1, 2, 3]);
+    let why = json!("not on\nrecord");
+    file["required_checks"] = json!({"value": REQUIRED, "assumed": why});
+    file["prs"][1]["labels"] = json!({"value": ["rung:3"], "assumed": why});
+    std::fs::write(&path, file.to_string()).expect("write");
+    let text = replay_report(&args(false), &batch, &path, &r.checkout).expect("replays");
+    let named = "assumed: 2 fact(s)\nrequired_checks: not on record\n#2 labels: not on record\n";
+    assert!(text.contains(named), "{text}");
+    let json = replay_report(&args(true), &batch, &path, &r.checkout).expect("replays");
+    let v: Value = serde_json::from_str(&json).expect("JSON");
+    assert_eq!(v["replay"]["assumed_count"], json!(2));
+    let second = json!({"number": 2, "fact": "labels", "why": "not on record"});
+    assert_eq!(v["replay"]["assumed"][1], second);
+}
+
+/// The check the build of a batch must call.
+#[test]
+fn replay_output_is_refused_for_a_build_and_live_is_accepted() {
+    let (r, gh, batch, facts) = recorded_round();
+    let live = report(&gh, &args(true), &batch, &r.checkout).expect("runs");
+    replay::require_live(&live).expect("a live output may be built");
+    for json in [false, true] {
+        let out = replay_report(&args(json), &batch, &facts, &r.checkout).expect("replays");
+        assert!(replay::require_live(&out).is_err(), "{out}");
+    }
+    let mut unmarked: Value = serde_json::from_str(&live).expect("JSON");
+    unmarked.as_object_mut().expect("an object").remove("mode");
+    let mut mixed: Value = serde_json::from_str(&live).expect("JSON");
+    mixed["replay"] = json!({"assumed_count": 0});
+    for bad in [
+        String::new(),
+        live[..live.len() - 3].to_string(),
+        unmarked.to_string(),
+        mixed.to_string(),
+        report(&gh, &args(false), &batch, &r.checkout).expect("runs"),
+    ] {
+        assert!(replay::require_live(&bad).is_err(), "{bad}");
+    }
+}
+
+/// No fetch fills a gap: the checkout lacks the heads, `origin` has them.
+#[test]
+fn replay_a_missing_commit_is_an_error() {
+    let r = repos();
+    let (gh, batch) = fixture(&r);
+    let path = r.checkout.with_file_name("facts.json");
+    std::fs::write(&path, record(&gh, &[1, 2, 3]).to_string()).expect("write");
+    let before = snapshot(&r.checkout);
+    let err = replay_report(&args(false), &batch, &path, &r.checkout).expect_err("no commit");
+    assert!(
+        format!("{err:#}").contains("not in this checkout"),
+        "{err:#}"
+    );
+    assert_eq!(snapshot(&r.checkout), before);
+    let absent = path.with_file_name("absent.json");
+    assert!(replay_report(&args(false), &batch, &absent, &r.checkout).is_err());
+}
+
+#[test]
+fn replay_refuses_every_malformed_facts_file() {
+    let mut landed = good(40, &sha(40));
+    landed["state"] = json!("MERGED");
+    landed["mergeCommit"] = json!({"oid": sha(41)});
+    let gh = Gh::new([good(1, &sha(1)), good(2, &sha(2)), landed]);
+    let entries = file(&[entry(1, json!({"merge_after": 40})), entry(2, json!({}))]);
+    let entries = input::parse(&entries).expect("valid input");
+    let whole = record(&gh, &[1, 2]);
+    let parse = |text: &str| replay::parse(text, &entries);
+    parse(&whole.to_string()).expect("the whole file parses");
+
+    // (object, key, new value; `None` removes the key)
+    let fields = [
+        ("", "note", Some(json!(1))),
+        ("", "base_sha", None),
+        ("", "base_sha", Some(fact("b77a5a681a"))),
+        ("", "required_checks", None),
+        ("", "required_checks", Some(fact(json!([])))),
+        ("", "landings", None),
+        ("", "prs", None),
+        ("/prs/0", "note", Some(json!(1))),
+        ("/prs/0", "number", Some(json!(3))),
+        ("/prs/0", "number", Some(json!(2))),
+        ("/prs/0", "head", Some(fact(sha(77)))),
+        ("/prs/0", "state", Some(fact("DRAFT"))),
+        ("/prs/0", "state", Some(fact("MERGED"))),
+        ("/prs/0", "merge_commit", Some(fact(sha(41)))),
+        ("/prs/0", "labels", None),
+        ("/prs/0", "comments", None),
+        ("/prs/0", "reviews", None),
+        ("/prs/0", "review_decision", None),
+        ("/prs/0", "review_decision", Some(fact("MAYBE"))),
+        ("/prs/0", "checks", None),
+        ("/prs/0/labels", "value", None),
+        ("/prs/0/labels", "source", None),
+        ("/prs/0/labels", "source", Some(json!(" "))),
+        ("/prs/0/labels", "assumed", Some(json!("both"))),
+        ("/prs/0/labels", "asumed", Some(json!("a typo"))),
+        ("/prs/0/comments/value/0", "authorAssociation", None),
+        ("/prs/0/comments/value/0", "note", Some(json!(1))),
+        ("/prs/0/checks/value/0", "note", Some(json!(1))),
+        ("/prs/0/checks/value/0", "__typename", Some(json!("Other"))),
+        ("/prs/0/checks/value/0", "startedAt", Some(json!(""))),
+        ("/prs/0/checks/value/0", "conclusion", Some(json!(""))),
+        ("/prs/0/checks/value/0", "status", Some(json!("QUEUED"))),
+        ("/landings/0", "number", Some(json!(2))),
+        ("/landings/0", "state", Some(fact("OPEN"))),
+        ("/landings/0", "merge_commit", None),
+        ("/landings/0", "merge_commit", Some(fact("abc"))),
+    ];
+    for (at, key, value) in fields {
+        let mut bad = whole.clone();
+        let object = bad.pointer_mut(at).and_then(Value::as_object_mut);
+        let object = object.expect("an object");
+        match value.clone() {
+            Some(v) => object.insert(key.to_string(), v),
+            None => object.remove(key),
+        };
+        assert_ne!(bad, whole, "{at} {key}");
+        assert!(parse(&bad.to_string()).is_err(), "{at} {key} {value:?}");
+    }
+
+    // A PR or a landing too few, and a landing twice.
+    let mut fewer = whole.clone();
+    fewer["prs"].as_array_mut().expect("prs").pop();
+    let mut no_landing = whole.clone();
+    no_landing["landings"] = json!([]);
+    let mut twice = whole.clone();
+    let landing = whole["landings"][0].clone();
+    twice["landings"] = json!([landing, landing]);
+    for bad in [fewer, no_landing, twice] {
+        assert!(parse(&bad.to_string()).is_err(), "{bad}");
+    }
+
+    let text = whole.to_string();
+    assert!(parse(&text[..text.len() - 1]).is_err());
+    let double = text.replacen('{', r#"{"landings": [], "#, 1);
+    assert!(parse(&double).is_err(), "a repeated key");
+}
+
+#[test]
+fn replay_accepts_the_help_example() {
+    use clap::CommandFactory as _;
+    let cli = crate::cli::Cli::command();
+    let verb = cli
+        .find_subcommand("pr")
+        .and_then(|c| c.find_subcommand("queue-check"))
+        .expect("the verb");
+    let help = verb.get_long_about().expect("a long help").to_string();
+    let from = help.find(r#"{"base_sha""#).expect("the example");
+    let to = help.rfind("]}").expect("its end") + 2;
+    let one = json!({"number": 101, "head": "1".repeat(40), "merge_after": 100});
+    let entries = input::parse(&file(&[one])).expect("valid input");
+    let round = replay::parse(&help[from..to], &entries).expect("the example parses");
+    let assumed = round.assumed.expect("a replay");
+    let names: Vec<&str> = assumed.iter().map(|a| a.fact).collect();
+    assert_eq!(
+        names,
+        ["required_checks", "labels", "review_decision", "base"]
+    );
+}
+
+/// A word GitHub does not define is an error that names the PR, the field and
+/// the accepted words; the selection itself would skip it.
+#[test]
+fn replay_refuses_an_unknown_word_in_every_closed_field() {
+    let mut pr = good(1, &sha(1));
+    pr["reviews"] = json!([review("a", "APPROVED", "2026-12-01T00:00:00Z")]);
+    let mut landed = good(40, &sha(40));
+    landed["state"] = json!("MERGED");
+    landed["mergeCommit"] = json!({"oid": sha(41)});
+    let gh = Gh::new([pr, landed]);
+    let entries = file(&[entry(1, json!({"merge_after": 40}))]);
+    let entries = input::parse(&entries).expect("valid input");
+    let mut whole = record(&gh, &[1]);
+    let status = json!({"__typename": "StatusContext", "context": "scan", "state": "SUCCESS",
+                        "startedAt": "2026-12-01T00:00:00Z"});
+    let checks = whole["prs"][0]["checks"]["value"].as_array_mut();
+    checks.expect("checks").push(status);
+    replay::parse(&whole.to_string(), &entries).expect("the whole file parses");
+
+    for (at, word, field, accepted) in [
+        ("/prs/0/state/value", "OPENED", "state", "CLOSED"),
+        (
+            "/prs/0/review_decision/value",
+            "CHANGE_REQUESTED",
+            "review_decision",
+            "CHANGES_REQUESTED",
+        ),
+        (
+            "/prs/0/reviews/value/0/state",
+            "CHANGE_REQUESTED",
+            "reviews.state",
+            "CHANGES_REQUESTED",
+        ),
+        (
+            "/prs/0/reviews/value/0/authorAssociation",
+            "ADMIN",
+            "reviews.authorAssociation",
+            "OWNER",
+        ),
+        (
+            "/prs/0/comments/value/0/authorAssociation",
+            "owner",
+            "comments.authorAssociation",
+            "OWNER",
+        ),
+        (
+            "/prs/0/checks/value/0/status",
+            "DONE",
+            "checks.status",
+            "COMPLETED",
+        ),
+        (
+            "/prs/0/checks/value/0/conclusion",
+            "FAILED",
+            "checks.conclusion",
+            "FAILURE",
+        ),
+        (
+            "/prs/0/checks/value/2/state",
+            "FAILED",
+            "checks.state",
+            "FAILURE",
+        ),
+        (
+            "/prs/0/checks/value/0/__typename",
+            "Run",
+            "__typename",
+            "CheckRun",
+        ),
+        ("/landings/0/state/value", "LANDED", "state", "MERGED"),
+    ] {
+        let mut bad = whole.clone();
+        *bad.pointer_mut(at).expect("the field") = json!(word);
+        let err = replay::parse(&bad.to_string(), &entries).expect_err(at);
+        let err = format!("{err:#}");
+        let pr = if at.starts_with("/prs") { "#1" } else { "#40" };
+        for part in [pr, field, accepted] {
+            assert!(err.contains(part), "{at}: `{part}` is not in: {err}");
+        }
+    }
+}
+
+#[test]
+fn run_shows_an_admission_on_a_warn() {
+    let r = repos();
+    let (mut gh, path) = fixture(&r);
+    let one = &r.heads[0];
+    let warned = gh.prs.get_mut(&1).expect("PR 1");
+    warned["comments"] = json!([comment("WARN", one)]);
+    let entries = json!([{"number": 1, "head": one, "no_open_high": true},
+                         {"number": 3, "head": r.heads[2]}]);
+    std::fs::write(&path, json!({"prs": entries}).to_string()).expect("write");
+    let text = report(&gh, &args(false), &path, &r.checkout).expect("runs");
+    let lines: Vec<&str> = text.lines().filter(|l| l.contains("WARN")).collect();
+    assert_eq!(lines.len(), 1, "{text}");
+    assert!(lines[0].starts_with("1 #1 "), "{text}");
+    let json = report(&gh, &args(true), &path, &r.checkout).expect("runs");
+    let v: Value = serde_json::from_str(&json).expect("JSON");
+    assert_eq!(v["members"][0]["on_warn"], json!(true));
+    assert_eq!(v["members"][1]["on_warn"], json!(false));
+}
+
+/// `--replay` needs `--batch`, and has no repository to read from.
+#[test]
+fn cli_parses_pr_queue_check_replay() {
+    use crate::cli::{Cli, Command, PrCmd};
+    use clap::Parser as _;
+    let verb = ["trusty-mpm", "pr", "queue-check", "--replay", "f.json"];
+    assert!(Cli::try_parse_from(verb).is_err());
+    let batch = verb.into_iter().chain(["--batch", "b.json"]);
+    let cli = Cli::try_parse_from(batch.clone()).expect("parses");
+    let Some(Command::Pr {
+        cmd: PrCmd::QueueCheck(args),
+    }) = cli.command
+    else {
+        panic!("expected pr queue-check");
+    };
+    assert_eq!(args.replay, Some(PathBuf::from("f.json")));
+    assert!(Cli::try_parse_from(batch.chain(["--repo", "o/r"])).is_err());
 }

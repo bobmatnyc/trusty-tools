@@ -231,7 +231,7 @@ pub(super) fn transaction_of(texts: &[&str]) -> (Transaction, Option<&'static st
 /// What: a tag ends at its first `>`, never later than a mail client ends
 /// it, so no visible text is dropped; an unclosed tag is kept as text.
 /// Test: `crate::ask::tests::archive_transaction_tests::every_text_body_is_read`.
-pub(super) fn html_text(html: &str, gap: &str) -> String {
+pub(crate) fn html_text(html: &str, gap: &str) -> String {
     decode_entities(&strip_tags(html, gap).0).0
 }
 

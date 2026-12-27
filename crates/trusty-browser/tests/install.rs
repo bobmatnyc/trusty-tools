@@ -61,8 +61,13 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// and labels an unread one, which panel_link.js stores;
 /// #14053: pages_text.js holds page_replace_text, which pages.js wires in;
 /// #12440: a hidden tab's read that forces no frame refuses NotPainted;
-/// #14340: pages.js sets date, time, color and range fields through page_type.
-const EMBEDDED_SIGNATURE: &str = "e89505c9a3d699a125e6d95b37bf3bcdd01b24e347a1543c59c4520d12c3555a";
+/// #14340: pages.js sets date, time, color and range fields through page_type;
+/// #14102: the manifest (0.2.4) adds declarativeNetRequestWithHostAccess; headers.js holds page_headers, which
+/// pages.js wires in and worker.js ends with the link and sweeps at each start; header_masks.js hides the
+/// active values in netcapture.js, and emulation.js shares its attachment with them;
+/// #12777: pages.js names the captured size and the limit on CaptureTooLarge;
+/// #14448: pages.js waits for the page size to settle after its own attach.
+const EMBEDDED_SIGNATURE: &str = "3b5f7e5ff530b728a0feb7198f9bcc3aa9bc60df67b4ef3dc82cba8e670a5128";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";

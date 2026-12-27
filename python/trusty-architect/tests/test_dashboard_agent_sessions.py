@@ -63,6 +63,10 @@ def test_a_session_name_with_spaces_and_an_old_answer_without_a_time():
     assert (found, found.created) == ({"tm-a"}, {"tm-a": 0})
 
 
-def test_the_architect_s_poller_is_still_no_session():
-    found = fl.tmux_sessions(tmux([(fl.POLLER, "python3")]))
-    assert fl.fleet_status([], [], found, None, NOW)["count"] == 0
+def test_the_architect_s_poller_is_a_helper_and_no_managed_session():
+    found = fl.tmux_sessions(tmux([(fl.POLLER, "bash"), ("tm-a", "claude")]))
+    fleet = fl.fleet_status([], [], found, None, NOW)
+    assert (fleet["count"], fleet["sessions"][fl.POLLER]["helper"], fleet["sessions"][fl.POLLER]["managed"]) == (2, True, False)
+    assert list(dh.fleet_names([], found, None, NOW)[0]) == ["tm-a"]
+    gone = fl.fleet_status([{"name": fl.POLLER}], [], set(), None, NOW)
+    assert (gone["count"], gone["sessions"]) == (0, {})   # listed only while tmux has it

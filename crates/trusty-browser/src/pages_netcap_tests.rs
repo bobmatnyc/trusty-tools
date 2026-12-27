@@ -59,6 +59,7 @@ fn limits(bodies: bool) -> Limits {
         bodies,
         url_filter: Some("/v1/".to_owned()),
         max_body: MAX_BODY_BYTES as usize,
+        masks: Arc::default(),
     }
 }
 

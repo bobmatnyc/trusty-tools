@@ -21,7 +21,7 @@ use crate::channels::accounts::ConfigAccountBinding;
 ///
 /// What: see the module doc. Settings files only; no sign-in is looked up. A
 /// refusal never names an account other than the one asked for.
-pub(super) fn allowed(home: &AssistantHome, account: &str) -> Result<(), String> {
+pub(crate) fn allowed(home: &AssistantHome, account: &str) -> Result<(), String> {
     let table = ConfigAccountBinding::for_home(home)
         .table()
         .map_err(|e| e.to_string())?

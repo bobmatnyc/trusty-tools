@@ -273,8 +273,9 @@ pub(super) fn find_exec_commands(seg: &str) -> Vec<String> {
     out
 }
 
-/// Flags that make `cargo` print and exit without compiling.
-const CARGO_NO_COMPILE_FLAGS: &[&str] = &["--help", "-h", "--version", "-V"];
+/// Flags that make `cargo` print and exit without compiling, on any subcommand.
+/// `--version` is not here: `install` gives it another meaning (#14268).
+const CARGO_NO_COMPILE_FLAGS: &[&str] = &["--help", "-h", "-V"];
 
 /// Whether a heavy verb's own arguments make it run no compiler (#8261).
 ///
@@ -282,20 +283,33 @@ const CARGO_NO_COMPILE_FLAGS: &[&str] = &["--help", "-h", "--version", "-V"];
 /// role (2026-09-25 report). `cargo build --help` or `cargo install --list`
 /// compiles nothing, so it must not wait for a build slot. Round 3: the flags
 /// are cargo's only — `mvn -V package` prints the version AND builds.
-/// What: for `cargo`, `true` when a [`CARGO_NO_COMPILE_FLAGS`] word, or
-/// `--list` after `install`, appears before any `--`. Every other program:
-/// `false`.
+/// What: for `cargo`, `true` when a [`CARGO_NO_COMPILE_FLAGS`] word,
+/// `--version` anywhere but after `install`, or `--list` with `install`
+/// appears before any `--`. Every other program: `false`. #14268: a bare
+/// `cargo install --version` is a cargo usage error and reads as a build, so
+/// a version value this walk cannot see never drops the lease.
 /// Test: `non_compiling_invocations_of_heavy_verbs_are_left_alone`,
-/// `no_compile_flags_apply_to_cargo_only`.
+/// `no_compile_flags_apply_to_cargo_only`,
+/// `an_install_version_flag_is_leased_14268`,
+/// `an_install_that_prints_or_errors_is_not_leased_14268`.
 fn invokes_no_compiler(program: &str, sub: Option<&str>, rest: &[Word]) -> bool {
-    program == "cargo"
-        && rest
-            .iter()
-            .map(|w| w.text.as_str())
-            .take_while(|w| *w != "--")
-            .any(|w| {
-                CARGO_NO_COMPILE_FLAGS.contains(&w) || (sub == Some("install") && w == "--list")
-            })
+    if program != "cargo" {
+        return false;
+    }
+    let is_install = sub == Some("install");
+    let mut after_install = false;
+    for word in rest.iter().map(|w| w.text.as_str()) {
+        match word {
+            "--" => return false,
+            "install" if is_install => after_install = true,
+            // #14268: `cargo install --version X` selects the crate version.
+            "--version" if !after_install => return true,
+            "--list" if is_install => return true,
+            flag if CARGO_NO_COMPILE_FLAGS.contains(&flag) => return true,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// A `case` arm's pattern label: `a)`, `(a)`, `*)`, `x|y)`.

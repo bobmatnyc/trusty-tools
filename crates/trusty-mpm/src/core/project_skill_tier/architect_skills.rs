@@ -259,6 +259,8 @@ const DASHBOARD: ShippedSkill = ShippedSkill {
         "f9803f1f1cf7302dcffae7a7ad65fef4dd32f02514c8f9b625daaca69ff3a0de",
         // #9457: the text that said `fleet init` always started the dashboard on macOS.
         "09b554985b017a035fd9b44b91f0102fd2fd0881f942f9fdb0d03d1d7d5efb50",
+        // #14005: the text that said the page reorders goals.
+        "908deda6a43c699d7c2d355c3cb0fbfbb64d33d12b6117915aa49e14abc4b0c7",
     ],
 };
 
