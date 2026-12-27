@@ -308,6 +308,10 @@ months = 12                    # the window, 1 to 600; optional
 - An entry whose title is only an address has `name_status: unknown` until a
   mail names the person. A role mailbox (`info@`, `support@`) has the type
   `Mailbox`; one with a personal name stays a `Person`.
+- An unsubscribe, bounce, reply-token or no-reply address gets no `Person`, and
+  neither does the recipient of the mail Gmail writes for an unsubscribe click.
+  The mail stays, without a link to them, and the output counts the addresses
+  by kind. An entry that is already in the tree is not changed.
 
 ## Import Drive documents into an assistant's OKG
 
