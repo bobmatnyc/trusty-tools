@@ -47,6 +47,8 @@ const REAP_BOUND: Duration = Duration::from_secs(180);
 /// A sandbox: one directory, one tmux server, one daemon.
 struct Lab {
     env: FleetEnv,
+    /// The daemon's `PATH`; `None` is the fake `bin` dir and this process's.
+    daemon_path: Option<&'static str>,
     daemon: Option<Child>,
     // Declared last, so it goes after the server and the daemon.
     root: tempfile::TempDir,
@@ -104,6 +106,7 @@ impl Lab {
         common::stage_repo_content(env.home.path());
         let mut lab = Self {
             env,
+            daemon_path: None,
             daemon: None,
             root,
         };
@@ -166,10 +169,13 @@ impl Lab {
                 cmd.env(key, value);
             }
         }
+        let path = self
+            .daemon_path
+            .map_or_else(|| self.env.path(), str::to_owned);
         let child = cmd
             .current_dir(self.env.home.path())
             .env("HOME", self.env.home.path())
-            .env("PATH", self.env.path())
+            .env("PATH", path)
             .env("TRUSTY_SANDBOX", "1")
             .env("TRUSTY_DATA_DIR_OVERRIDE", self.root.path().join("data"))
             .env("TMUX_TMPDIR", self.env.tmux_dir.path())
@@ -214,14 +220,34 @@ impl Lab {
         }
     }
 
+    /// The session manager's own directory.
+    fn manager_dir(&self) -> PathBuf {
+        let root = self.env.home.path().join(MPM_DIR_NAME);
+        root.join("session-manager")
+    }
+
+    /// The file that remembers the automatic restart.
+    fn attempt_file(&self) -> PathBuf {
+        self.manager_dir().join("architect-restart.json")
+    }
+
+    /// Forget every automatic restart, as on a host whose `tm` had none.
+    fn forget_attempts(&self) {
+        assert!(self.daemon.is_none(), "a running daemon writes the file");
+        let _ = std::fs::remove_file(self.attempt_file());
+    }
+
+    /// `tm session ls <args>` against this sandbox's daemon.
+    fn listing(&self, args: &[&str]) -> String {
+        let mut argv = vec!["session", "ls"];
+        argv.extend(args);
+        let out = self.env.tm_with_socket(&argv, Some(&self.rpc_socket()));
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
     /// The stored record of tmux session `name`.
     fn record(&self, name: &str) -> Option<serde_json::Value> {
-        let path = self
-            .env
-            .home
-            .path()
-            .join(MPM_DIR_NAME)
-            .join("session-manager/sessions.json");
+        let path = self.manager_dir().join("sessions.json");
         let store: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
         store["sessions"]
@@ -483,12 +509,7 @@ fn an_automatic_relaunch_never_touches_a_running_architect_14511() {
 
 /// Wait for the note the daemon writes on a failed automatic restart.
 fn wait_failure_shown(lab: &Lab) {
-    let shown = || {
-        let out = lab
-            .env
-            .tm_with_socket(&["session", "ls", "--json"], Some(&lab.rpc_socket()));
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    };
+    let shown = || lab.listing(&["--json"]);
     wait_for(
         LAUNCH_BOUND,
         "`tm session ls` says that the automatic restart failed and why",
@@ -571,4 +592,136 @@ fn an_exited_architect_stays_down_after_a_server_loss_14511() {
 
     lab.lose_server_across_a_daemon_restart();
     lab.assert_stays_down(1);
+}
+
+/// The `PATH` launchd gives a daemon whose plist sets none.
+const LAUNCHD_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+/// Put a `name` in the scratch HOME's `~/.local/bin` that logs its arguments
+/// and runs `target`; returns the log.
+fn home_stub(lab: &Lab, name: &str, target: &Path) -> PathBuf {
+    let bin = lab.env.home.path().join(".local/bin");
+    std::fs::create_dir_all(&bin).expect("~/.local/bin");
+    let log = lab.root.path().join(format!("{name}-stub.log"));
+    // See #10248
+    trusty_common::exec_stub::write_executable(
+        &bin.join(name),
+        format!(
+            "#!/bin/sh\necho \"$*\" >> {:?}\nexec {:?} \"$@\"\n",
+            log.display().to_string(),
+            target.display().to_string(),
+        ),
+    )
+    .expect("home stub");
+    log
+}
+
+/// #14511: a daemon on launchd's short `PATH` brings both back. The launch
+/// finds `claude`, and the poller's script finds its bare `tmux`, in the
+/// operator's `~/.local/bin`. Both are this test's stubs, ahead of any other.
+#[test]
+fn a_daemon_on_the_launchd_path_restarts_the_architect_14511() {
+    let system = |name: &str| {
+        LAUNCHD_PATH
+            .split(':')
+            .any(|dir| Path::new(dir).join(name).exists())
+    };
+    assert!(!system("claude"), "a real claude is on {LAUNCHD_PATH}");
+    let mut lab = Lab::new(Some(true));
+    let claude = home_stub(&lab, "claude", &lab.env.bin.path().join("claude"));
+    let real = trusty_common::bin_resolve::resolve_binary("tmux").expect("tmux");
+    let tmux = home_stub(&lab, "tmux", &real);
+    lab.stop_daemon();
+    lab.kill_server();
+    lab.daemon_path = Some(LAUNCHD_PATH);
+    lab.start_daemon();
+
+    lab.wait_restarted(LAUNCH_BOUND);
+    assert_eq!(lab.launch_count(), 2, "{}", lab.log());
+    let read = |log: &Path| std::fs::read_to_string(log).unwrap_or_default();
+    assert!(
+        read(&claude).lines().any(|args| args == "--version"),
+        "the version was not read from the stub: {}",
+        read(&claude)
+    );
+    // Linux may have its tmux in /usr/bin, where the daemon's own PATH finds it.
+    assert!(
+        system("tmux")
+            || read(&tmux)
+                .lines()
+                .any(|args| args.starts_with("new-session") && args.contains(POLLER)),
+        "the poller's script did not run the stub: {}",
+        read(&tmux)
+    );
+}
+
+/// #14511: an Architect that was down before this version first ran stays
+/// down, also when the switch goes on only later. The next loss, of an
+/// Architect a person started since, is handled as any other.
+#[test]
+fn a_stop_from_before_the_first_run_is_not_undone_14511() {
+    let mut lab = Lab::new(Some(false));
+    lab.lose_server_across_a_daemon_restart();
+    lab.wait_field(DAEMON_BOUND, "state", "stopped");
+    lab.stop_daemon();
+    lab.forget_attempts();
+
+    lab.start_daemon();
+    lab.assert_stays_down(1);
+    lab.set_switch(true);
+    lab.assert_stays_down(1);
+
+    let out = lab.fleet(&["relaunch"]);
+    assert!(out.status.success(), "{}\n{}", text(&out), lab.log());
+    assert_eq!(lab.launch_count(), 2, "{}", lab.log());
+    lab.kill_server();
+    lab.wait_restarted(REAP_BOUND);
+    assert_eq!(lab.launch_count(), 3, "{}", lab.log());
+}
+
+/// #14511: an Architect that runs when this version first runs is restarted
+/// after a later loss of its server.
+#[test]
+fn an_architect_running_at_the_first_run_is_restarted_after_a_loss_14511() {
+    let mut lab = Lab::new(Some(true));
+    lab.stop_daemon();
+    lab.forget_attempts();
+    lab.start_daemon();
+    wait_for(
+        DAEMON_BOUND,
+        "the first run is on record",
+        || lab.log(),
+        || lab.attempt_file().exists(),
+    );
+
+    lab.kill_server();
+    lab.wait_restarted(REAP_BOUND);
+    assert_eq!(lab.launch_count(), 2, "{}", lab.log());
+}
+
+/// #14511: the Architect comes back but its poller does not. `tm session ls`
+/// says so with the script's own reason, and the Architect stays `active`.
+#[test]
+fn a_poller_that_stays_down_is_shown_beside_a_running_architect_14511() {
+    let lab = Lab::new(Some(true));
+    let script = lab.env.dir().join("scripts/start-fleet-poll.sh");
+    std::fs::write(script, "echo 'no poller for you' >&2\nexit 7\n").expect("script");
+    lab.kill_server();
+
+    wait_for(
+        REAP_BOUND,
+        "`tm session ls` says why the poller is down",
+        || format!("{}\n{}", lab.listing(&[]), lab.log()),
+        || {
+            lab.listing(&[]).lines().any(|row| {
+                row.contains(ARCHITECT)
+                    && row.contains("the Architect runs")
+                    && row.contains("no poller for you")
+            })
+        },
+    );
+    assert_eq!(lab.field(ARCHITECT, "state").as_deref(), Some("active"));
+    assert!(lab.env.has_session(ARCHITECT), "{}", lab.log());
+    assert!(!lab.env.has_session(POLLER), "{}", lab.log());
+    assert_eq!(lab.launch_count(), 2, "{}", lab.log());
 }
