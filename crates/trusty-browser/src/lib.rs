@@ -35,6 +35,10 @@ pub mod entropy;
 pub mod frame;
 pub mod grant_store;
 pub mod grants;
+// #14102: extra request headers of one tab and origin, and their vault values.
+mod headers;
+mod headers_grant;
+mod headers_op;
 pub mod host_exe;
 pub mod install_host;
 pub mod keychain_migrate;
@@ -43,6 +47,7 @@ pub mod leases;
 mod legacy;
 pub mod mcp_args;
 pub mod mcp_cli;
+mod mcp_headers;
 pub mod mcp_mime;
 pub mod mcp_server;
 pub mod mcp_session;
@@ -56,11 +61,14 @@ mod pages_frames;
 // #13580: page_capture_network, its redaction pass and its capture file.
 mod pages_netcap;
 mod pages_netcap_file;
+// #14102: the active request headers a capture must hide.
+mod pages_netcap_masks;
 mod pages_netcap_names;
 mod pages_netcap_redact;
 mod pages_netcap_scan;
 mod pages_ops;
 mod pages_orphans;
+mod pages_select;
 mod pages_shapes;
 // #13486: the rendering timing observer `page_timing`.
 mod pages_timing;

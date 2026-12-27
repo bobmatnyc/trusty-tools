@@ -245,7 +245,7 @@ fn fixed_error(response: &RpcResponse, method: &'static str) -> ErrorKind {
     kind
 }
 
-const ALL_KINDS: [ErrorKind; 43] = ErrorKind::ALL;
+const ALL_KINDS: [ErrorKind; 44] = ErrorKind::ALL;
 
 fn wire(response: &RpcResponse) -> String {
     serde_json::to_string(response).unwrap()
@@ -1269,7 +1269,7 @@ async fn server_project_path_must_be_an_absolute_directory() {
 /// Test: itself.
 #[test]
 fn error_kind_all_lists_every_variant_once() {
-    const ARMS: usize = 43;
+    const ARMS: usize = 44;
     fn index(kind: ErrorKind) -> usize {
         match kind {
             ErrorKind::InvalidParams => 0,
@@ -1329,6 +1329,8 @@ fn error_kind_all_lists_every_variant_once() {
             ErrorKind::KeychainAccessPrompt => 41,
             // #10589: after `KeychainAccessPrompt`.
             ErrorKind::KeychainNoSession => 42,
+            // #14196: after `KeychainNoSession`.
+            ErrorKind::SiteNotListed => 43,
         }
     }
     assert_eq!(ErrorKind::ALL.len(), ARMS);
@@ -1347,7 +1349,7 @@ fn error_kind_all_lists_every_variant_once() {
 /// Test: itself.
 #[test]
 fn error_kind_discriminants_are_pinned() {
-    const PINNED: [(ErrorKind, i32); 43] = [
+    const PINNED: [(ErrorKind, i32); 44] = [
         (ErrorKind::InvalidParams, 0),
         (ErrorKind::ProjectInvalid, 1),
         (ErrorKind::ProjectUnresolved, 2),
@@ -1391,6 +1393,7 @@ fn error_kind_discriminants_are_pinned() {
         (ErrorKind::GateRefused, 40),
         (ErrorKind::KeychainAccessPrompt, 41),
         (ErrorKind::KeychainNoSession, 42),
+        (ErrorKind::SiteNotListed, 43),
     ];
     for (kind, value) in PINNED {
         assert_eq!(kind as i32, value, "{kind:?} moved from its pinned value");

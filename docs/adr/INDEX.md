@@ -1,6 +1,6 @@
 # ADR Index — All Decisions
 
-**Last updated:** 2026-12-02 | **Format version:** 1.1
+**Last updated:** 2026-12-24 | **Format version:** 1.1
 
 This index is the complete, concise vetting surface for workspace ADRs. The ADR
 files remain authoritative for full context, decision text, and consequences.
@@ -29,7 +29,7 @@ Crate-specific ADRs have independent sequences and indexes under
 | [0016](0016-orchestration-hierarchy-lead-pm-assistant.md) | Lead / PM / Assistant hierarchy | Proposed | Engineering Lead, PM, and Assistant form the proposed orchestration hierarchy. | Workspace |
 | [0017](0017-shared-ingress-via-console-tailscale-funnel.md) | Shared webhook ingress | Proposed | External webhooks enter through trusty-console and Tailscale Funnel. | Workspace |
 | [0018](0018-loopback-only-doctrine.md) | Loopback-only service HTTP | Superseded by 0032 | Sibling daemons could expose loopback HTTP while only trusty-console bound off-loopback. | Workspace |
-| [0019](0019-unified-ipc-messaging-on-event-bus.md) | Unified IPC messaging | Accepted | Durable, acknowledged cross-agent messaging runs on the event-driven control bus. | Workspace |
+| [0019](0019-unified-ipc-messaging-on-event-bus.md) | Unified IPC messaging | Amended by 0079 | Durable, acknowledged cross-agent messaging runs on the event-driven control bus; ADR-0079 takes the Architect service's own messages and events off it. | Workspace |
 | [0020](0020-session-owned-worktrees.md) | Session-owned worktrees | Amended by 0023, 0036 | Sentinels and a registry track ownership; later ADRs refine authority and topology. | `trusty-mpm` |
 | [0021](0021-slack-inbound-hybrid-gateway-eventstream.md) | Slack hybrid inbound | Accepted | Socket Mode remains the reply path while inbound events are also mirrored to the generic event stream. | `trusty-agents` |
 | [0022](0022-knowledge-tree-sync-model.md) | Knowledge-tree synchronization | Accepted | Configuration stays in the monorepo while each knowledge store may sync through its own repository. | Workspace |
@@ -89,6 +89,7 @@ Crate-specific ADRs have independent sequences and indexes under
 | [0076](0076-cloud-sled-network-boundary.md) | Cloud sled network boundary | Proposed | On a sled, trusty-console is the only inbound surface (loopback, `tailscale serve` only), one allowlisted egress proxy is the only outbound surface (CONNECT 443 to named hosts, a named ruling to add one), and every console TCP route requires a read-only-file token that is never logged. Extends ADR-0031 and ADR-0032. | Cloud sled image, `trusty-console`, `trusty-agents` |
 | [0077](0077-features-with-semantic-options-ship-a-preset-cli-only-writer-and-ui-selection-test.md) | Pre-canned default, CLI-only writer, UI selection test | Accepted | A feature with semantic options ships a preset embedded in the binary; the CLI is the only config writer and carries `schema_version`; UIs call the CLI or the same daemon method; a five-criterion test decides which features get a UI; preset updates never overwrite edits. Generalises epic #10894 D6. | Workspace |
 | [0078](0078-installer-does-deterministic-installation-the-architect-does-configuration-that-needs-judgment.md) | Installer does deterministic installation; the Architect does configuration that needs judgment | Accepted | The installer does every setup step with one right outcome (binaries, content, `tm install`, `tm fleet init --no-launch`) and never launches a session; the Architect does the configuration that needs inference (watched projects, per-project skills and agents, preferences, tuning); the handoff is `tm architect`. | Workspace |
+| [0079](0079-architect-events-live-in-the-architect-store.md) | Architect events live in the Architect's own store | Accepted | The `trusty-architect` daemon keeps its events, commands, replies and records in one redb file and commits each change with its event; its methods are `architect.*`, not `mpm.architect.*`; the shared bus may get a copy but is never needed. Amends ADR-0019 for the Architect service; PM ledgers stay with `trusty-mpm`. | `trusty-architect`, `trusty-mpm`, `trusty-console` |
 
 ## Notes
 

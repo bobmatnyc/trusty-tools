@@ -33,6 +33,8 @@ fn default_identity_produces_plain_git_command() {
             std::ffi::OsStr::new("maintenance.auto=false"),
             std::ffi::OsStr::new("-c"),
             std::ffi::OsStr::new("gc.auto=0"),
+            std::ffi::OsStr::new("-c"),
+            std::ffi::OsStr::new("safe.bareRepository=explicit"),
         ],
         "an empty identity adds no -c args of its own beyond #7171's"
     );
@@ -98,6 +100,8 @@ fn git_identity_commit_args_applied_to_command() {
             std::ffi::OsStr::new("maintenance.auto=false"),
             std::ffi::OsStr::new("-c"),
             std::ffi::OsStr::new("gc.auto=0"),
+            std::ffi::OsStr::new("-c"),
+            std::ffi::OsStr::new("safe.bareRepository=explicit"),
             std::ffi::OsStr::new("-c"),
             std::ffi::OsStr::new("user.name=Bot"),
             std::ffi::OsStr::new("-c"),

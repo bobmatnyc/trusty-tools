@@ -5,22 +5,34 @@
 //!
 //! What: speaks `trusty_summarizer::worker::proto` on stdin and stdout. It
 //! writes a hello line, then answers one request per document until stdin
-//! closes. Formats: `pdf`, `docx`, `pptx`, `html`/`htm` and `eml`; the
+//! closes, or until its host dies (#13950, `worker::watch`). Formats: `pdf`, `docx`, `pptx`, `html`/`htm` and `eml`; the
 //! `xberg14` feature (a former Xberg 1.4 build, not carried here) adds `xlsx`. Xberg runs
 //! with OCR off, no cache, no image extraction and no file or URL inputs,
 //! and returns plain text. A PDF's detected tables follow their page's text
 //! as `[table ...]` blocks (`tables`). An empty text is returned as such; the host turns
-//! it into a `no_text_extracted` record.
-//! Test: `workers/summarizer-convert/tests/worker.rs`
+//! it into a `no_text_extracted` record. #13950: a request with
+//! `output: markdown` gets Xberg's Markdown renderer instead, answered with
+//! status `markdown` and no `[table ...]` blocks (Markdown renders tables).
+//! #14355: HTML to Markdown is the one exception, see `html_markdown`.
+//! #14382: a document that needs more memory than the limit ends the process
+//! (`worker::memory_limit`).
+//! Test: `workers/summarizer-convert/tests/worker.rs`, `tests/memory_limit.rs`
 
 mod tables;
 
 use std::io::{self, BufRead, BufWriter, Read, Write};
 use std::process::ExitCode;
 
-use trusty_summarizer::worker::proto::{Hello, Request, Response, WORKER_BIN};
+use trusty_summarizer::worker::memory_limit::LimitedAlloc;
+use trusty_summarizer::worker::proto::{Hello, OutputKind, Request, Response, WORKER_BIN};
+use trusty_summarizer::worker::watch::exit_when_host_is_gone;
 use xberg::core::config::{ExtractInput, ExtractionConfig, OutputFormat};
-use xberg::{ImageExtractionConfig, XbergError};
+use xberg::extraction::convert_html_to_markdown;
+use xberg::{ConversionOptions, ImageExtractionConfig, XbergError};
+
+/// #14382: every allocation of this process counts against its memory limit.
+#[global_allocator]
+static ALLOC: LimitedAlloc = LimitedAlloc::new();
 
 /// Format name to MIME type, for the formats this worker converts.
 const FORMATS: &[(&str, &str)] = &[
@@ -72,6 +84,30 @@ fn error_kind(e: &XbergError) -> &'static str {
     }
 }
 
+/// Why (#14355): `xberg::extract` changes a page's content after converting it.
+/// Its last step reads any line above a line of only `-` or `=` as a heading,
+/// in a code block too, and head metadata comes back as broken front matter.
+/// What: calls the converter `xberg::extract` itself calls, with metadata off
+/// and without that last step. The converter already writes `#` headings,
+/// trims line ends and puts blank lines around headings. Bytes that are not
+/// UTF-8 become U+FFFD, as in `xberg::extract`.
+/// Test: `html_metadata_stays_out_of_markdown`,
+/// `html_with_only_a_title_is_no_text_extracted`,
+/// `html_code_keeps_every_line`, `html_structure_converts_to_exact_markdown`
+fn html_markdown(bytes: &[u8]) -> Result<String, XbergError> {
+    let mut options = ConversionOptions {
+        extract_metadata: false,
+        ..ConversionOptions::default()
+    };
+    // Xberg's own default: drop navigation and other page chrome.
+    options.preprocessing.enabled = true;
+    convert_html_to_markdown(
+        &String::from_utf8_lossy(bytes),
+        Some(options),
+        Some(OutputFormat::Markdown),
+    )
+}
+
 fn convert(
     rt: &tokio::runtime::Runtime,
     cfg: &ExtractionConfig,
@@ -90,21 +126,46 @@ fn convert(
             format!("the worker does not convert `{}`", req.format),
         );
     };
+    let markdown = req.output == OutputKind::Markdown;
+    // #14355: not through `xberg::extract`, which rewrites the converted text.
+    if markdown && *mime == "text/html" {
+        return match html_markdown(&bytes) {
+            Ok(text) => Response::Markdown { id, text },
+            Err(e) => fail(error_kind(&e), e.to_string()),
+        };
+    }
     let input = ExtractInput::from_bytes(bytes, *mime, Some(format!("input.{ext}")));
     // Spec PR #2: a PDF's page markers place its tables; see `tables`.
-    let pdf_cfg;
-    let cfg = if *ext == "pdf" {
-        pdf_cfg = ExtractionConfig {
+    // #13950: Markdown renders tables itself, so it takes neither.
+    let own_cfg;
+    let cfg = if markdown {
+        own_cfg = ExtractionConfig {
+            output_format: OutputFormat::Markdown,
+            // Image references (`![alt](target)`), never image bytes.
+            images: Some(ImageExtractionConfig {
+                extract_images: false,
+                inject_placeholders: true,
+                ..ImageExtractionConfig::default()
+            }),
+            ..cfg.clone()
+        };
+        &own_cfg
+    } else if *ext == "pdf" {
+        own_cfg = ExtractionConfig {
             pages: Some(tables::page_markers()),
             ..cfg.clone()
         };
-        &pdf_cfg
+        &own_cfg
     } else {
         cfg
     };
     match rt.block_on(xberg::extract(input, cfg)) {
         Err(e) => fail(error_kind(&e), e.to_string()),
         Ok(result) => match result.results.into_iter().next() {
+            Some(doc) if markdown => Response::Markdown {
+                id,
+                text: doc.content,
+            },
             Some(doc) => Response::Ok {
                 id,
                 text: tables::assemble(ext, doc.content, &doc.tables),
@@ -115,6 +176,8 @@ fn convert(
 }
 
 fn serve() -> io::Result<()> {
+    // #13950: before anything can hang, so no killed host leaves a worker.
+    exit_when_host_is_gone()?;
     let rt = tokio::runtime::Builder::new_current_thread().build()?;
     let cfg = config();
     let mut input = io::stdin().lock();
@@ -158,7 +221,11 @@ fn main() -> ExitCode {
         println!("{WORKER_BIN} {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
-    match serve() {
+    let served = ALLOC
+        .limit_from_env()
+        .map_err(io::Error::other)
+        .and_then(|()| serve());
+    match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("trusty-summarizer-convert: error: {e}");

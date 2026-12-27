@@ -32,13 +32,15 @@ pub(crate) fn spawn_dir(action: &SessionAction) -> anyhow::Result<Option<PathBuf
 
 /// `tm sessions <verb>` with the global `--account` applied (#8914).
 ///
-/// What: a spawn verb first passes the #9750 launch check
+/// What: `start` first refuses a bare-shaped folder inside a checkout, before
+/// the origin is read. Then a spawn verb passes the #9750 launch check
 /// ([`refuse_unverified_launch`]) unless `--account-token-stdin` supplied the
 /// token. No account → the plain [`super::session::session`] dispatch. With an
 /// account, a spawn verb pins it first ([`pin_account_for_dir`]) and any other
 /// verb is refused, so the flag is never silently dropped.
 /// Test: `spawn_dir_is_none_for_a_verb_that_spawns_nothing` covers the
-/// decision; the pin is [`pin_account_for_dir`]'s.
+/// decision; the pin is [`pin_account_for_dir`]'s;
+/// `start_bare_shape_in_a_checkout_is_refused_before_the_account_step`.
 pub(crate) async fn session_as_account(
     daemon: &trusty_mpm::client::DaemonClient,
     action: SessionAction,
@@ -46,6 +48,9 @@ pub(crate) async fn session_as_account(
     account_token: Option<&str>,
 ) -> anyhow::Result<()> {
     let dir = spawn_dir(&action)?;
+    if let (SessionAction::Start { .. }, Some(dir)) = (&action, &dir) {
+        trusty_mpm::core::harness_root::refuse_bare_shape_in_a_checkout(dir)?;
+    }
     // #9750 Q1: an interactive launch of a pinned project verifies its login
     // first. A `--account-token-stdin` token is proven by the pin step itself.
     if let Some(dir) = &dir

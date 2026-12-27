@@ -17,7 +17,7 @@
 //! `run_doctor_in_a_rust_project_returns_timeout_rows_when_git_hangs_12689`,
 //! `run_doctor_kills_a_hung_tmux_options_probe_12689`,
 //! `doctor_spawn_sites_are_bounded_or_allowlisted_12689`,
-//! `run_doctor_produces_eighty_six_checks`.
+//! `run_doctor_produces_eighty_eight_checks`.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -34,7 +34,7 @@ use crate::secret_source::test_env::EnvVarGuard;
 /// is first on `PATH` holding a `gh` that fails at once. Every variable is restored on
 /// drop. Callers are `#[serial]` and `#[serial(search_socket)]`, because this
 /// writes `$HOME`, `PATH` and the search socket override.
-/// Test: `run_doctor_produces_eighty_six_checks`,
+/// Test: `run_doctor_produces_eighty_eight_checks`,
 /// `doctor_endpoint_returns_report`.
 pub(crate) struct HermeticDoctorEnv {
     /// Restores the environment; dropped before the directory.

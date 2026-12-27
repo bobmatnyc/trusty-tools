@@ -4,17 +4,21 @@
 // What: `withChromium` launches Chromium (the Playwright download CI installs, or TRUSTY_CHROMIUM) headless
 //   with a copy of the extension granted `http://127.0.0.1/*`, serves one fixture page on loopback, attaches to
 //   the extension's service worker over --remote-debugging-pipe and hands the body `run(fn, arg)`, which
-//   evaluates `fn(arg)` in the worker, and `openPage(file, width, height)` for an extension page (#13420). The browser, server and copy are removed afterwards.
+//   evaluates `fn(arg)` in the worker, and `openPage(file, width, height)` for an extension page (#13420).
+//   `restartWorker()` stops the worker, wakes it and hands back the new one's `run` (#14102). `prelude` is source
+//   that runs first in every worker of the copy; `hosts` replaces the granted hosts. The
+//   browser, server and copy are removed afterwards.
 // Test: `a background tab's read returns the streamed content, not the fallback`,
 //   `a trusted click lands on a link and a button in a background tab`,
 //   `a new reply scrolls into view when the list is at the bottom`.
 import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
-import {cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from "node:fs";
+import {cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync} from "node:fs";
 import {createServer} from "node:http";
 import {homedir, tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
+import {closeBrowser} from "./cleanup.mjs";
 
 const EXTENSION = fileURLToPath(new URL("../../../extension/", import.meta.url));
 
@@ -114,15 +118,34 @@ export const OPEN = `async url => {
   return {tab:tab.id, visibility:seen.result[0], text:seen.result[1]};
 }`;
 
-export async function withChromium(t, fixture, body) {
+// #12440: a background tab's page_read refuses NotPainted, reason timed_out, when its forced frame outlasts the
+//   2 s bound, as on a slow CI host. `paintedRead` runs `script` with `arg` and reads again only while the reply
+//   is that refusal, at most PAINT_READS times. It returns the last result and every reply, so a caller asserts
+//   on the last one and prints them all; any other reply, a refusal included, ends the loop at once.
+export const PAINT_READS = 10;
+export async function paintedRead(run, script, arg) {
+  const replies = [];
+  let seen;
+  do {
+    seen = await run(script, arg);
+    replies.push(seen.reply);
+  } while (replies.length < PAINT_READS && seen.reply.error === "NotPainted" && seen.reply.reason === "timed_out");
+  return {seen, replies, all:JSON.stringify(replies)};
+}
+
+// `limit` is how long the browser and its helpers may take to exit, in ms, before the test fails (#14416).
+export async function withChromium(t, fixture, body,
+  {prelude = "", hosts = ["http://127.0.0.1/*"], limit = 10000} = {}) {
   const binary = chromium();
   assert.ok(binary, "no Chromium: run `python -m playwright install chromium` or set TRUSTY_CHROMIUM");
   const work = mkdtempSync(join(tmpdir(), "trusty-browser-chromium-"));
   const extension = join(work, "extension");
   cpSync(EXTENSION, extension, {recursive:true});
   const manifest = JSON.parse(readFileSync(join(extension, "manifest.json"), "utf8"));
-  manifest.host_permissions = ["http://127.0.0.1/*"];
+  manifest.host_permissions = hosts;
   writeFileSync(join(extension, "manifest.json"), JSON.stringify(manifest));
+  const worker = join(extension, "worker.js");
+  if (prelude) writeFileSync(worker, prelude + "\n" + readFileSync(worker, "utf8"));
   const page = readFileSync(fixture);
   const server = createServer((_, res) => { res.writeHead(200, {"Content-Type":"text/html; charset=utf-8"}); res.end(page); });
   await new Promise(done => server.listen(0, "127.0.0.1", done));
@@ -132,10 +155,15 @@ export async function withChromium(t, fixture, body) {
     // every network request waits on it and the fixture tab never loads. These keep the profile's keys local.
     "--use-mock-keychain", "--password-store=basic", `--disable-extensions-except=${extension}`,
     `--load-extension=${extension}`, ...(process.platform === "linux" ? ["--no-sandbox"] : []), "about:blank"];
-  const proc = spawn(binary, args, {stdio:["ignore", "ignore", "ignore", "pipe", "pipe"]});
+  // #14416: detached makes the browser lead a process group, by which closeBrowser finds its helpers.
+  const proc = spawn(binary, args, {detached:true, stdio:["ignore", "ignore", "ignore", "pipe", "pipe"]});
   // node:test does not stop a timed-out test's body; killing the browser fails every pending CDP command,
   // so the body reaches its finally and the process exits instead of hanging on a command never answered.
+  // #14102: a browser that hangs does not answer SIGTERM either, so SIGKILL follows. The signal also
+  //   aborts after a test that passed, but then closeBrowser has ended the browser or reported it.
+  t.signal.addEventListener("abort", () => setTimeout(() => proc.kill("SIGKILL"), 5000).unref(), {once:true});
   t.signal.addEventListener("abort", () => proc.kill(), {once:true});
+  let failed = false;
   try {
     const send = pipe(proc);
     const sessionId = await attachWorker(send);
@@ -172,12 +200,31 @@ export async function withChromium(t, fixture, body) {
         await loaded();
       }};
     };
-    return await body({run, openPage, url:`http://127.0.0.1:${server.address().port}/`});
+    // #14102: a caller proves that the new worker is another one by a global the old one held.
+    const restartWorker = async () => {
+      const workers = async () => (await send("Target.getTargets")).targetInfos
+        .filter(x => x.type === "service_worker" && x.url.endsWith("/worker.js"));
+      const [old] = await workers();
+      // An attached session would keep the stopped worker's target, so both go together.
+      await Promise.all([send("Target.closeTarget", {targetId:old.targetId}),
+        send("Target.detachFromTarget", {sessionId}).catch(() => {})]);
+      for (let i = 0; i < 100 && (await workers()).some(x => x.targetId === old.targetId); i++) await sleep(50);
+      // The setup page asks for the status, which starts a stopped worker.
+      await send("Target.createTarget", {url:old.url.replace(/worker\.js$/, "setup.html")});
+      return runIn(await attachWorker(send));
+    };
+    return await body({run, openPage, restartWorker, url:`http://127.0.0.1:${server.address().port}/`});
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
-    if (proc.pid && proc.exitCode === null && proc.signalCode === null) {
-      await new Promise(done => { proc.once("exit", done); proc.kill(); });
-    }
     server.close();
-    rmSync(work, {recursive:true, force:true});
+    try {
+      await closeBrowser(proc, work, limit);
+    } catch (error) {
+      // #14416: the test's own error, or its timeout, is what the runner reports; the cleanup error is printed.
+      if (!failed && !t.signal.aborted) throw error;
+      console.error(`${t.name}: the cleanup failed too: ${error.message}`);
+    }
   }
 }

@@ -25,7 +25,8 @@
 #       `release/`, or reads `chore/<crate>-<ver>-changelog`;
 #     - a push, or a merge_group queue commit, whose head commit subject has
 #       that title shape (a squash merge keeps the PR title as the subject);
-#     - a workflow_dispatch, the manual run used to check a branch before a cut.
+#     - a workflow_dispatch, the manual run used to check a branch before a cut;
+#     - a schedule, the nightly full run of main (#14170).
 #   A push that bumps a crate version changes a Cargo.toml, so the `changes`
 #   job already calls it Cargo-relevant and it gets `ordinary` or `release`.
 #
@@ -98,6 +99,10 @@ case "$event" in
     ;;
   workflow_dispatch)
     emit release "manual dispatch"
+    exit 0
+    ;;
+  schedule)
+    emit release "nightly full run"
     exit 0
     ;;
   *)

@@ -14,6 +14,8 @@
 //!
 //! Test: see `splitter_tests.rs` for comprehensive unit coverage.
 
+use std::collections::BTreeSet;
+
 use tracing::debug;
 
 use crate::{
@@ -128,6 +130,54 @@ fn metadata_note(file: &FilteredFile) -> String {
     "metadata-only".to_string()
 }
 
+// ─── Limit notes ──────────────────────────────────────────────────────────────
+
+/// Note of a unit that `max_calls` left unreviewed.
+const MAX_CALLS_NOTE: &str = "max-calls reached";
+/// Note of a unit that `total_char_budget` left unreviewed.
+const BUDGET_NOTE: &str = "budget exhausted";
+
+/// The note for a unit of `file` that is past `limit` (#14133).
+///
+/// Why: git's `Binary files … differ` line parses as one opaque hunk, so
+/// `is_metadata_only` does not catch a binary file. It holds no code to review,
+/// so past a limit it must not read as a coverage gap.
+/// What: the binary note for a file whose only hunk is git's binary marker,
+/// else `limit`.
+/// Test: `mapreduce_deleted_and_binary_files_alone_are_not_a_gap`.
+fn limit_note(file: &FilteredFile, limit: &str) -> String {
+    let marker = match file.hunks.as_slice() {
+        [only] => only.lines.first().map_or("", String::as_str),
+        _ => "",
+    };
+    let binary = marker.starts_with("GIT binary patch")
+        || (marker.starts_with("Binary files ") && marker.ends_with(" differ"));
+    if binary {
+        "binary file or empty diff".to_string()
+    } else {
+        limit.to_string()
+    }
+}
+
+/// Every file with a unit that a limit left unreviewed (#14133).
+///
+/// Why: the runner must name these apart from deleted, renamed, binary and
+/// summary-only files, which hold nothing to review.
+/// What: the paths, sorted, of the metadata-only units that carry
+/// [`MAX_CALLS_NOTE`] or [`BUDGET_NOTE`]; a file only partly past a limit counts.
+/// Test: `mapreduce_files_past_the_call_limit_make_the_review_partial`,
+/// `mapreduce_code_past_the_character_limit_makes_the_review_partial`.
+pub(crate) fn files_past_a_limit(units: &[MapUnit]) -> BTreeSet<String> {
+    units
+        .iter()
+        .filter(|u| {
+            matches!(&u.kind, MapUnitKind::MetadataOnly { note }
+                if note == MAX_CALLS_NOTE || note == BUDGET_NOTE)
+        })
+        .map(|u| u.file.clone())
+        .collect()
+}
+
 // ─── Sub-chunker ─────────────────────────────────────────────────────────────
 
 /// Sub-chunk the hunks of an oversized `FilteredFile` into multiple `MapUnit`s.
@@ -235,6 +285,7 @@ fn sub_chunk_file(file: &FilteredFile, per_file_chars: usize) -> Vec<MapUnit> {
 /// units; units beyond it become `MetadataOnly("max-calls reached")`.  Both
 /// limits apply only to `Review` units; `MetadataOnly` units never count
 /// against the budgets (they cost nothing).
+/// #14133: [`files_past_a_limit`] lists the files either limit left unreviewed.
 ///
 /// Ordering/stability: units for the same file are contiguous and in
 /// `chunk_index` order; files appear in the order of `filtered.files`.
@@ -287,7 +338,7 @@ pub fn split_into_units(filtered: &FilteredDiff, config: &MapReduceConfig) -> Ve
                     file: file.filename.clone(),
                     status: file.status.clone(),
                     kind: MapUnitKind::MetadataOnly {
-                        note: "max-calls reached".to_string(),
+                        note: limit_note(file, MAX_CALLS_NOTE),
                     },
                     diff_char_count: 0,
                     chunk_index: 0,
@@ -308,7 +359,7 @@ pub fn split_into_units(filtered: &FilteredDiff, config: &MapReduceConfig) -> Ve
                     file: file.filename.clone(),
                     status: file.status.clone(),
                     kind: MapUnitKind::MetadataOnly {
-                        note: "budget exhausted".to_string(),
+                        note: limit_note(file, BUDGET_NOTE),
                     },
                     diff_char_count: 0,
                     chunk_index: 0,
@@ -354,7 +405,7 @@ pub fn split_into_units(filtered: &FilteredDiff, config: &MapReduceConfig) -> Ve
                 }
                 if review_calls >= max_calls {
                     chunk.kind = MapUnitKind::MetadataOnly {
-                        note: "max-calls reached".to_string(),
+                        note: limit_note(file, MAX_CALLS_NOTE),
                     };
                     chunk.diff_char_count = 0;
                     units.push(chunk);
@@ -362,7 +413,7 @@ pub fn split_into_units(filtered: &FilteredDiff, config: &MapReduceConfig) -> Ve
                 }
                 if total_chars_used + chunk.diff_char_count > total_budget {
                     chunk.kind = MapUnitKind::MetadataOnly {
-                        note: "budget exhausted".to_string(),
+                        note: limit_note(file, BUDGET_NOTE),
                     };
                     chunk.diff_char_count = 0;
                     units.push(chunk);

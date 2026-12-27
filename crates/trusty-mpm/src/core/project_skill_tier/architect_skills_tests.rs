@@ -325,13 +325,13 @@ fn the_shipped_history_is_pinned_so_an_asset_edit_trips() {
         ),
         (
             "architect-dashboard",
-            // #9457: `fleet init` names when it starts the dashboard on macOS.
-            "908deda6a43c699d7c2d355c3cb0fbfbb64d33d12b6117915aa49e14abc4b0c7",
+            // #14005: goals change in the session chat, not on the page.
+            "48d13702a0cf4520c163a7150dc2bc5390f492f0b1d53d9e6b9056cd26f93d5d",
         ),
         (
             "trusty-tools",
-            // #12441: the two memory-limit defaults are 25% / 75% of host RAM.
-            "201d52dde9033faee3f43d3cc45ada2202e82a1d28c6fa7bc78743591b97c2fb",
+            // #13970: the index and a section name trusty-markdown.
+            "f28d955fd4041dc05903b36f34ab2d6ef6cf41e912245d5632058a02af658105",
         ),
     ];
     // #9997: a skill on its first release has no earlier text; its first
@@ -610,3 +610,7 @@ fn a_content_update_leaves_skills_stale_until_the_refresh_deploys() {
     assert!(ok, "{detail}");
     assert_eq!(detail, format!("{} Architect skills current", new.len()));
 }
+
+// #12441 AC3: the trusty-tools skill index against `cargo metadata`.
+#[path = "trusty_tools_index_tests.rs"]
+mod trusty_tools_index;

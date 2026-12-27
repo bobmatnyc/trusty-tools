@@ -25,6 +25,17 @@ use crate::commands::egress_guard_taint::{POLICY_CHECK, TAINT_CHECK};
 
 const SESSION: &str = "s-tainted";
 
+/// How long a stalling fake daemon holds its connection open.
+const STALL: Duration = Duration::from_secs(10);
+
+/// #13796: the bound on one timed-out query, clocked from the dial only (no
+/// tempdir or bind inside it): the query timeout plus a 4 s margin for a
+/// loaded host. It stays under [`STALL`], so a client that waited for the
+/// daemon instead of timing out still fails.
+const QUERY_BOUND: Duration =
+    Duration::from_millis(VERDICT_QUERY_TIMEOUT.as_millis() as u64 + 4_000);
+const _: () = assert!(QUERY_BOUND.as_millis() < STALL.as_millis());
+
 /// The home the hook sends; the fake daemon never reads it.
 fn home() -> PathBuf {
     PathBuf::from("/home/tester")
@@ -84,7 +95,7 @@ async fn serve_raw(bytes: String, stall: bool) -> Fake {
         sock.write_all(bytes.as_bytes()).await.expect("write");
         sock.flush().await.expect("flush");
         if stall {
-            tokio::time::sleep(Duration::from_secs(10)).await;
+            tokio::time::sleep(STALL).await;
         } else {
             let _ = sock.shutdown().await;
         }
@@ -106,16 +117,30 @@ fn cut_frame() -> String {
 /// closing; the result and the inline run count (the inline load refuses
 /// with `Stopped`).
 async fn ready_against_raw(bytes: String, stall: bool) -> (Result<(), NotReady>, usize) {
-    let fake = serve_raw(bytes, stall).await;
+    let (result, runs, _) =
+        ready_at(serve_raw(bytes, stall).await, || Err(NotReady::Stopped)).await;
+    (result, runs)
+}
+
+/// `cached_policy_ready` against `fake` with `inline` as the inline load: the
+/// result, the inline run count, and the wall time of that call alone.
+// #13796: the clock starts after the fake's tempdir and bind, so a slow disk
+// write in the fixture never counts against the query bound.
+async fn ready_at(
+    fake: Fake,
+    inline: impl FnOnce() -> Result<(), NotReady>,
+) -> (Result<(), NotReady>, usize, Duration) {
     let mut runs = 0;
     let home = home();
+    let started = Instant::now();
     let result = cached_policy_ready(&fake.url, Some(&home), || {
         runs += 1;
-        Err(NotReady::Stopped)
+        inline()
     })
     .await;
+    let elapsed = started.elapsed();
     fake.server.abort();
-    (result, runs)
+    (result, runs, elapsed)
 }
 
 /// The locator of a socket nothing listens on: a daemon that is down.
@@ -133,15 +158,7 @@ async fn ready_against(
     response: Option<String>,
     inline: impl FnOnce() -> Result<(), NotReady>,
 ) -> (Result<(), NotReady>, usize) {
-    let fake = serve_once(response).await;
-    let mut runs = 0;
-    let home = home();
-    let result = cached_policy_ready(&fake.url, Some(&home), || {
-        runs += 1;
-        inline()
-    })
-    .await;
-    fake.server.abort();
+    let (result, runs, _) = ready_at(serve_once(response).await, inline).await;
     (result, runs)
 }
 
@@ -218,15 +235,11 @@ async fn daemon_unreachable_falls_back_to_inline_load_never_allow() {
 /// the query timeout, then the inline load decides.
 #[tokio::test]
 async fn daemon_timeout_falls_back_to_inline_load() {
-    let started = Instant::now();
-    let (result, runs) = ready_against(None, || Err(NotReady::Stopped)).await;
+    let (result, runs, elapsed) = ready_at(serve_once(None).await, || Err(NotReady::Stopped)).await;
     assert_eq!(result, Err(NotReady::Stopped));
     assert_eq!(runs, 1);
-    assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "{:?}",
-        started.elapsed()
-    );
+    // #13796: the query alone is clocked, against the query timeout plus margin.
+    assert!(elapsed < QUERY_BOUND, "{elapsed:?}");
     let fake = serve_once(None).await;
     assert_eq!(
         verdict_query(&fake.url, &home()).await,
@@ -449,14 +462,11 @@ async fn daemon_cutting_the_body_short_denies() {
 /// stalls past the query timeout has not answered: the inline load runs once.
 #[tokio::test]
 async fn daemon_stalling_the_body_falls_back_to_inline_load() {
-    let started = Instant::now();
-    let (result, runs) = ready_against_raw(cut_frame(), true).await;
+    let fake = serve_raw(cut_frame(), true).await;
+    let (result, runs, elapsed) = ready_at(fake, || Err(NotReady::Stopped)).await;
     assert_eq!((result, runs), (Err(NotReady::Stopped), 1));
-    assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "{:?}",
-        started.elapsed()
-    );
+    // #13796: the query alone is clocked, against the query timeout plus margin.
+    assert!(elapsed < QUERY_BOUND, "{elapsed:?}");
 }
 
 /// The table row of each [`QueryError`] variant. No wildcard: a new variant

@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::worker::memory_limit::DEFAULT_MEMORY_LIMIT_MB;
 
 /// Environment variable naming a config file.
 pub const CONFIG_ENV: &str = "TRUSTY_SUMMARIZER_CONFIG";
@@ -299,6 +300,10 @@ pub struct ConvertConfig {
     /// Largest worker answer for one file, in bytes (the JSON line holding
     /// the text). Default 64 MiB.
     pub max_output_bytes: u64,
+    /// #14382: memory one worker may use, in MB (1024 x 1024 bytes); a
+    /// document that needs more is refused. Default 512. See
+    /// [`crate::worker::memory_limit`].
+    pub memory_limit_mb: u64,
 }
 
 impl Default for ConvertConfig {
@@ -309,6 +314,7 @@ impl Default for ConvertConfig {
             timeout_ms: 60_000,
             start_timeout_ms: 10_000,
             max_output_bytes: 64 * 1024 * 1024,
+            memory_limit_mb: DEFAULT_MEMORY_LIMIT_MB,
         }
     }
 }
@@ -420,11 +426,12 @@ impl Config {
             c.timeout_ms,
             c.start_timeout_ms,
             c.max_output_bytes,
+            c.memory_limit_mb,
         ]
         .contains(&0)
         {
             return Err(Error::Config(
-                "convert.workers, timeout_ms, start_timeout_ms and max_output_bytes must be at least 1"
+                "convert.workers, timeout_ms, start_timeout_ms, max_output_bytes and memory_limit_mb must be at least 1"
                     .into(),
             ));
         }
@@ -540,6 +547,11 @@ mod tests {
         assert!(Config::from_toml("[summary]\nmax_input_chars = 0").is_err());
         assert!(Config::from_toml("concurrency = 0").is_err());
         assert!(Config::from_toml("[convert]\ntimeout_ms = 0").is_err());
+        for bad in ["0", "-1", "\"512\""] {
+            let toml = format!("[convert]\nmemory_limit_mb = {bad}");
+            assert!(Config::from_toml(&toml).is_err(), "{toml}");
+        }
+        assert_eq!(Config::default().convert.memory_limit_mb, 512);
         let c = Config::from_toml("[convert]\ntimeout_ms = 5\nworker = \"/w\"").unwrap();
         assert_eq!((c.convert.timeout_ms, c.convert.workers), (5, 2));
         assert!(Config::from_toml("typo = 1").is_err());

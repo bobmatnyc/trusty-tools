@@ -170,7 +170,7 @@ impl Preflight for RealPreflight {
         // Three-dot: the changes THIS branch made, never main's own drift.
         // #7282: `head` is the `--head` branch when one was named, so the labels
         // describe the branch being opened rather than the checkout's HEAD.
-        let out = std::process::Command::new("git")
+        let out = trusty_common::git::command()
             .args(["diff", "--name-only", &format!("origin/{base}...{head}")])
             .current_dir(&root)
             .output()
@@ -316,7 +316,7 @@ pub(crate) fn head_rev_candidates(head: &str) -> [String; 2] {
 /// The commit `rev` names in `root`, or `None` when it names none.
 fn resolve_commit(root: &Path, rev: &str) -> Option<String> {
     let peeled = format!("{rev}^{{commit}}");
-    let out = std::process::Command::new("git")
+    let out = trusty_common::git::command()
         .args(["rev-parse", "--verify", "--quiet", peeled.as_str()])
         .current_dir(root)
         .output()
@@ -343,7 +343,7 @@ pub(crate) fn diff_head(args: &PrOpenArgs) -> &str {
 
 /// The repository root of the current working directory.
 fn repo_root() -> anyhow::Result<std::path::PathBuf> {
-    let out = std::process::Command::new("git")
+    let out = trusty_common::git::command()
         .args(["rev-parse", "--show-toplevel"])
         .output()
         .context("cannot run `git rev-parse --show-toplevel`")?;

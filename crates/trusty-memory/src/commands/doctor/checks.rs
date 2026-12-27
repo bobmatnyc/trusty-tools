@@ -166,20 +166,41 @@ pub fn plist_contains_fastembed_cache_path(path: &Path) -> std::io::Result<bool>
 /// answer inside OUR budget, which a busy-but-healthy daemon can miss. Only the
 /// first justifies telling an operator to start the daemon.
 ///
-/// Test: `check_daemon_health_fails_cleanly_with_no_listener`.
-pub async fn check_daemon_health() -> CheckResult {
+/// #14232: the same answer gives a second row, what recall works with
+/// ([`super::recall_state`]). Without an answer there is only the first.
+///
+/// Test: `check_daemon_health_fails_cleanly_with_no_listener`,
+/// `one_health_answer_gives_both_rows`.
+pub async fn check_daemon_health() -> Vec<CheckResult> {
     let label = "daemon socket".to_string();
 
     let socket = match crate::transport::uds::socket_path() {
         Ok(path) => path,
         Err(e) => {
-            return CheckResult::fail(
+            return vec![CheckResult::fail(
                 label,
                 format!("could not resolve the trusty-memory data directory: {e:#}"),
-            );
+            )];
         }
     };
-    check_daemon_health_at(label, &socket, PROBE_TIMEOUT).await
+    daemon_rows_at(label, &socket, PROBE_TIMEOUT).await
+}
+
+/// [`check_daemon_health`] against an explicit socket and budget (#14232).
+/// Test: `one_health_answer_gives_both_rows`.
+pub(super) async fn daemon_rows_at(
+    label: String,
+    socket: &Path,
+    timeout: Duration,
+) -> Vec<CheckResult> {
+    let url = socket.display().to_string();
+    match health_answer(&label, socket, timeout).await {
+        Ok(body) => vec![
+            interpret_health_body(label, &url, 200, Some(&body)),
+            super::recall_state::recall_state_verdict(&body),
+        ],
+        Err(verdict) => vec![verdict],
+    }
 }
 
 /// [`check_daemon_health`] against an explicit socket and budget (#4001).
@@ -194,11 +215,21 @@ pub async fn check_daemon_health() -> CheckResult {
 /// Test: `a_socket_that_accepts_and_never_answers_is_unknown_within_the_budget`,
 /// `an_answer_without_a_health_body_is_never_a_healthy_run`,
 /// `a_responsive_daemon_passes` in `checks_tests.rs`.
+#[cfg(test)]
 pub(super) async fn check_daemon_health_at(
     label: String,
     socket: &Path,
     timeout: Duration,
 ) -> CheckResult {
+    daemon_rows_at(label, socket, timeout).await.swap_remove(0)
+}
+
+/// The daemon's health body, or the verdict on a call that gave none.
+async fn health_answer(
+    label: &str,
+    socket: &Path,
+    timeout: Duration,
+) -> Result<serde_json::Value, CheckResult> {
     let request = serde_json::json!({
         "jsonrpc": "2.0",
         "id": 1,
@@ -210,7 +241,7 @@ pub(super) async fn check_daemon_health_at(
         match trusty_common::uds::send_framed_request(socket, &request, timeout).await {
             Ok(response) => response,
             Err(trusty_common::uds::UdsRpcError::Timeout { .. }) => {
-                return CheckResult::unknown(
+                return Err(CheckResult::unknown(
                     label,
                     format!(
                         "{} did not answer {} within {timeout:?}. The connection was not \
@@ -220,34 +251,34 @@ pub(super) async fn check_daemon_health_at(
                         socket.display(),
                         crate::transport::uds::METHOD_HEALTH,
                     ),
-                );
+                ));
             }
             Err(e) => {
-                return CheckResult::fail(
+                return Err(CheckResult::fail(
                     label,
                     format!(
                         "no daemon is serving {} — it is unreachable ({e}). \
                          Start it with `trusty-memory service start`.",
                         socket.display()
                     ),
-                );
+                ));
             }
         };
 
     let url = socket.display().to_string();
     match (response.result, response.error) {
-        (Some(body), _) => interpret_health_body(label, &url, 200, Some(&body)),
-        (None, Some(e)) => CheckResult::fail(
+        (Some(body), _) => Ok(body),
+        (None, Some(e)) => Err(CheckResult::fail(
             label,
             format!(
                 "{} refused the health call: {} ({})",
                 url, e.message, e.code
             ),
-        ),
-        (None, None) => CheckResult::unknown(
+        )),
+        (None, None) => Err(CheckResult::unknown(
             label,
             format!("{url} answered with neither a result nor an error"),
-        ),
+        )),
     }
 }
 

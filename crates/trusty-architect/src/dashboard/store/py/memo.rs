@@ -11,8 +11,9 @@
 //! stores); a memo answers for at most [`LIST_MAX_AGE_NS`]. Once a memo
 //! exists a request answers from it and never scans: a changed, aged or
 //! unsettled memo is re-scanned by one background thread (single flight). The
-//! store's own writes call [`ListMemo::invalidate`]. Docs are shared through
-//! [`Arc`], so a hit copies no document.
+//! store's own writes call [`ListMemo::invalidate`], and the event stream's
+//! watcher [`ListMemo::invalidate_coll`] for the collection that changed.
+//! Docs are shared through [`Arc`], so a hit copies no document.
 //! The background scan holds the store's shared read lock, as the
 //! prototype's does; a request's own scan takes none, as the port's plain
 //! reads take none (see the parent module).
@@ -69,9 +70,18 @@ struct Memo {
 #[derive(Default)]
 struct Table {
     wgen: u64,
+    /// #13508: the same per collection, for [`ListMemo::invalidate_coll`].
+    cgen: HashMap<String, u64>,
     /// The last [`Memo::generation`] handed out; never reused.
     last_generation: u64,
     lists: HashMap<String, Memo>,
+}
+
+impl Table {
+    /// Moves when `coll`'s memo is invalidated, alone or with every other.
+    fn epoch(&self, coll: &str) -> (u64, u64) {
+        (self.wgen, self.cgen.get(coll).copied().unwrap_or(0))
+    }
 }
 
 /// What a shared read finds before any file is parsed.
@@ -254,6 +264,18 @@ impl ListMemo {
         t.lists.clear();
     }
 
+    /// Why: a change seen in one collection says nothing about the others,
+    /// whose memos keep their polls cheap (#13508, #13585).
+    /// What: [`Self::invalidate`] for `coll` alone: the other memos stay, and
+    /// a scan of another collection running across this call is stored.
+    /// Test: `a_change_in_one_collection_keeps_the_others_memo`,
+    /// `a_change_in_one_collection_keeps_the_others_scan`.
+    pub(crate) fn invalidate_coll(&self, coll: &str) {
+        let mut t = lock(&self.inner.table);
+        *t.cgen.entry(coll.to_owned()).or_default() += 1;
+        t.lists.remove(coll);
+    }
+
     /// Waits until no scan runs (the request path's `_llock.acquire()`).
     fn claim_blocking(&self) -> Token {
         let mut busy = lock(&self.inner.busy);
@@ -356,7 +378,7 @@ impl Inner {
 
     /// `_scan`: runs holding `busy`. A settled, current memo answers first.
     /// A request's scan stores its list only when settled, a background one
-    /// always; a scan across which `invalidate` ran stores nothing.
+    /// always; a scan across which `coll` was invalidated stores nothing.
     fn scan(
         &self,
         coll: &str,
@@ -365,7 +387,7 @@ impl Inner {
         background: bool,
     ) -> Result<(Vec<SharedDoc>, Option<u64>), PyStoreError> {
         let begin = (self.now)();
-        let wgen = {
+        let epoch = {
             let t = lock(&self.table);
             if let Some(m) = t.lists.get(coll)
                 && m.settled
@@ -374,7 +396,7 @@ impl Inner {
             {
                 return Ok((m.docs.to_vec(), Some(m.generation)));
             }
-            t.wgen
+            t.epoch(coll)
         };
         let mut names = match std::fs::read_dir(cdir) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -393,7 +415,9 @@ impl Inner {
         let settled = begin - stamp.0 > LIST_SETTLE_NS;
         let mut t = lock(&self.table);
         let mut stored = None;
-        if t.wgen == wgen && (settled || background) {
+        // #13508: only this collection's invalidation discards the scan.
+        let current = t.epoch(coll) == epoch;
+        if current && (settled || background) {
             t.last_generation += 1;
             let memo = Memo {
                 stamp,
@@ -404,7 +428,7 @@ impl Inner {
             };
             stored = Some(memo.generation);
             t.lists.insert(coll.to_owned(), memo);
-        } else if t.wgen == wgen {
+        } else if current {
             t.lists.remove(coll);
         }
         Ok((out, stored))

@@ -31,7 +31,7 @@ type Seen = (usize, Vec<String>);
 /// A watch that arms without a filesystem; it counts arms and disarms,
 /// refuses the first `fail_first` arms, and holds the sink of its live arm.
 #[derive(Clone, Default)]
-struct FakeWatch {
+pub(super) struct FakeWatch {
     arms: Arc<AtomicUsize>,
     disarms: Arc<AtomicUsize>,
     fail_first: usize,

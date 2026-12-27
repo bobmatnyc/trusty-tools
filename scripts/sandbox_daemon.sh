@@ -87,6 +87,14 @@
 #   TRUSTY_MPM_SOCKET pin a client uses to reach this sandbox. A --dir whose
 #   socket path exceeds 103 bytes refuses, as for tmux. #6288 S3a: the daemon
 #   binds no TCP port, so no TRUSTY_MPM_ADDR is passed and --port is ignored.
+#   Claude config dir (#13351): the printed client line pins
+#   CLAUDE_CONFIG_DIR=<config base>/.trusty-tools/trusty-mpm/claude-config, the
+#   dir the daemon's managed spawn uses (<config base> is <dir>/home, or the
+#   install.toml config_dir inside <dir>), as a physical path. A client that keeps the caller's
+#   live CLAUDE_CONFIG_DIR is still held inside <dir> by tm itself
+#   (`SandboxScope`, crates/trusty-mpm/src/core/launch_home.rs): no launch
+#   resolves, or the #12077 settings migration rewrites, a user tier outside it.
+#   The daemon gets no CLAUDE_CONFIG_DIR: it is not on its allowlist.
 #   Output names variables and the paths this script chose; it never prints a
 #   value it inherited.
 #   Binary freshness (#10755): the script prints the binary's path and mtime.
@@ -396,6 +404,32 @@ done
 
 [ -z "$CRED_NAME" ] || PASSED_NAMES="$PASSED_NAMES $CRED_NAME"
 
+# #13351: the sandbox's own Claude config dir, the one the daemon's managed
+# spawn resolves under HOME=<dir>/home (its install.toml config_dir, else
+# <dir>/home). The client line pins CLAUDE_CONFIG_DIR to it, so a client never
+# carries the caller's live claude-config into the sandbox. sip_check admitted
+# only an install.toml whose paths sit inside <dir>.
+CLAUDE_CFG_BASE="$SANDBOX/home"
+if [ -n "$SIP_CONFIG" ]; then
+  CLAUDE_CFG_BASE="$SIP_CONFIG"
+elif [ "${SANDBOX#<}" = "$SANDBOX" ] && [ -f "$SANDBOX/home/.trusty-tools/install.toml" ]; then
+  sip_config_dir sandbox_daemon "$SANDBOX" || exit 1
+  CLAUDE_CFG_BASE="$SIP_CONFIG_DIR"
+fi
+# #13351: physical, as $SANDBOX is (`resolve`), so a /tmp or $TMPDIR value,
+# a symlink on macOS, compares equal. realpath as sip_check's own test uses it,
+# which also resolves a config dir sip_write has not created yet. python3 is
+# present: sip_check needed it to admit either value.
+if [ "$CLAUDE_CFG_BASE" != "$SANDBOX/home" ]; then
+  CLAUDE_CFG_BASE="$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$CLAUDE_CFG_BASE")" \
+    || die "cannot resolve the sandbox Claude config base: $CLAUDE_CFG_BASE"
+fi
+CLAUDE_CFG="$CLAUDE_CFG_BASE/.trusty-tools/trusty-mpm/claude-config"
+case "$CLAUDE_CFG" in
+  "$SANDBOX"/*) ;;
+  *) die "the sandbox Claude config dir is outside --dir: $CLAUDE_CFG" ;;
+esac
+
 # #12519: --stop runs the teardown below on the marked <dir> and exits.
 if [ "$STOP" -eq 1 ]; then
   sbx_marked "$SANDBOX" sandbox_daemon || die "--stop: $SANDBOX has no sandbox marker; nothing signalled"
@@ -420,7 +454,9 @@ if [ "$STOP" -eq 0 ]; then
   echo "sandbox_daemon: daemon socket: $DAEMON_SOCK"
   # #11077: the sandbox flag and data override make `tm launch`/`tm connect`
   # write their launch files under $SANDBOX/home, not the caller's home.
-  echo "sandbox_daemon: client: TRUSTY_SANDBOX=1 TRUSTY_DATA_DIR_OVERRIDE=$SANDBOX/data TRUSTY_MPM_SOCKET=$DAEMON_SOCK tm <command>"
+  # #13351: CLAUDE_CONFIG_DIR pins the client's Claude config dir inside <dir>.
+  echo "sandbox_daemon: client: TRUSTY_SANDBOX=1 TRUSTY_DATA_DIR_OVERRIDE=$SANDBOX/data TRUSTY_MPM_SOCKET=$DAEMON_SOCK CLAUDE_CONFIG_DIR=$CLAUDE_CFG tm <command>"
+  echo "sandbox_daemon: claude config dir: $CLAUDE_CFG"
   echo "sandbox_daemon: variables passed (names only): $PASSED_NAMES"
   echo "sandbox_daemon: working directory: $SANDBOX/home"
   echo "sandbox_daemon: tmux socket: $SOCK"

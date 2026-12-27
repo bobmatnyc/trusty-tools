@@ -8,7 +8,7 @@
 //! Test: `rules_tests.rs` (`r2_*`, `r3_*`).
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -22,29 +22,77 @@ const PROTECTED_BRANCHES: &[&str] = &["main", "master"];
 /// The bound on one `git` probe.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Run `git -C <cwd> <args>` read-only; `None` on any failure or the timeout.
+/// The `R3` fact for a repository git did not read; never an `owner/repo`.
+const UNKNOWN_REPO: &str = "unknown";
+
+/// What git answered to one [`git_probe`].
+enum Probe {
+    /// The trimmed, non-empty stdout of a zero exit.
+    Answer(String),
+    /// Git failed and did not say that there is no repository: it did not read
+    /// a bare repository, or may not read this one. The rules take the
+    /// stricter reading.
+    Unread,
+    /// No repository, no directory, no such value, no git, or the timeout.
+    Nothing,
+}
+
+/// Run `git -C <cwd> <args>` read-only.
 ///
 /// Why: rule 3 needs the remote URL and rule 2 the current branch; a hook
 /// must never hang on a slow filesystem or a credential prompt.
-/// What: stdin closed, stderr dropped, `GIT_TERMINAL_PROMPT=0`, killed after
-/// [`PROBE_TIMEOUT`]. Returns trimmed stdout of a zero exit.
-/// Test: `r3_flags_a_push_to_another_repo`.
-pub(crate) fn git_probe(cwd: &Path, args: &[&str]) -> Option<String> {
-    let mut child = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
+/// What: stdin closed, `GIT_TERMINAL_PROMPT=0`, `LC_ALL=C` so that
+/// [`failed_probe`] reads an untranslated message, killed after
+/// [`PROBE_TIMEOUT`].
+/// Test: `r3_flags_a_push_to_another_repo`,
+/// `r2_and_r3_flag_what_git_did_not_read_in_a_bare_directory`.
+fn git_probe(cwd: &Path, args: &[&str]) -> Probe {
+    // Git cannot enter a directory that is not there; it holds no repository.
+    if matches!(cwd.try_exists(), Ok(false)) {
+        return Probe::Nothing;
+    }
+    run_probe(cwd, args).unwrap_or(Probe::Nothing)
+}
+
+/// The reading of a non-zero exit.
+///
+/// What: exit 1 and 2 are answers (a detached `HEAD`, no such remote). Any
+/// other failure is [`Probe::Unread`] unless git's own `fatal:` line says that
+/// there is no repository.
+/// Test: `a_failed_probe_is_unread_unless_git_says_there_is_no_repository`.
+fn failed_probe(code: Option<i32>, stderr: &str) -> Probe {
+    let no_repository = stderr
+        .lines()
+        .find(|l| l.starts_with("fatal:"))
+        .is_some_and(|l| l.starts_with("fatal: not a git repository"));
+    if matches!(code, Some(1 | 2)) || no_repository {
+        Probe::Nothing
+    } else {
+        Probe::Unread
+    }
+}
+
+/// [`git_probe`], with `None` for no git, a failed read and the timeout.
+fn run_probe(cwd: &Path, args: &[&str]) -> Option<Probe> {
+    let mut child = trusty_common::git::command_in(cwd)
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
+        .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .ok()?;
     let start = Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(status)) if status.success() => break,
-            Ok(Some(_)) | Err(_) => return None,
+            Ok(Some(status)) => {
+                let mut err = Vec::new();
+                std::io::Read::read_to_end(&mut child.stderr.take()?, &mut err).ok()?;
+                return Some(failed_probe(status.code(), &String::from_utf8_lossy(&err)));
+            }
+            Err(_) => return None,
             Ok(None) if start.elapsed() > PROBE_TIMEOUT => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -55,7 +103,9 @@ pub(crate) fn git_probe(cwd: &Path, args: &[&str]) -> Option<String> {
     }
     let mut out = String::new();
     std::io::Read::read_to_string(&mut child.stdout.take()?, &mut out).ok()?;
-    Some(out.trim().to_owned()).filter(|s| !s.is_empty())
+    Some(out.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .map(Probe::Answer)
 }
 
 /// A `git` command split into its effective cwd, subcommand and the rest.
@@ -183,6 +233,7 @@ pub(crate) fn r2_destructive(cmd: &Cmd, env: &GuardEnv) -> Option<Hit> {
 }
 
 /// `cwd` is a repo's main checkout, not a linked worktree (git-dir == common-dir).
+/// A repository git did not read counts as one; a bare one does when read too.
 fn is_main_checkout(cwd: &Path) -> bool {
     let out = git_probe(
         cwd,
@@ -193,9 +244,13 @@ fn is_main_checkout(cwd: &Path) -> bool {
             "--git-common-dir",
         ],
     );
-    out.as_deref()
-        .and_then(|o| o.split_once('\n'))
-        .is_some_and(|(dir, common)| dir == common)
+    match out {
+        Probe::Answer(o) => o
+            .split_once('\n')
+            .is_some_and(|(dir, common)| dir == common),
+        Probe::Unread => true,
+        Probe::Nothing => false,
+    }
 }
 
 /// A raw-disk writer aimed at a `/dev/disk*` or `/dev/rdisk*` device.
@@ -240,7 +295,8 @@ fn push_positionals(rest: &[Word]) -> Vec<&str> {
     out
 }
 
-/// The protected branch a forced push rewrites (`*` for `--all`/`--mirror`).
+/// The protected branch a forced push rewrites (`*` for `--all`/`--mirror`,
+/// `HEAD` for a current branch git did not read).
 fn forced_protected_branch(rest: &[Word], cwd: &Path) -> Option<String> {
     let (short, long) = flag_set(rest);
     let refspecs = push_positionals(rest);
@@ -260,7 +316,11 @@ fn forced_protected_branch(rest: &[Word], cwd: &Path) -> Option<String> {
         return Some("*".to_owned());
     }
     let protected = |b: String| PROTECTED_BRANCHES.contains(&b.as_str()).then_some(b);
-    let current = || git_probe(cwd, &["symbolic-ref", "--short", "-q", "HEAD"]).and_then(protected);
+    let current = || match git_probe(cwd, &["symbolic-ref", "--short", "-q", "HEAD"]) {
+        Probe::Answer(branch) => protected(branch),
+        Probe::Unread => Some("HEAD".to_owned()),
+        Probe::Nothing => None,
+    };
     if refspecs.len() <= 1 {
         return current();
     }
@@ -284,14 +344,20 @@ fn protected_paths(env: &GuardEnv, cwd: &Path) -> Vec<PathBuf> {
         cwd,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     );
-    if let Some(parent) = common
-        .as_deref()
-        .map(Path::new)
-        .filter(|p| p.ends_with(".git"))
-        .and_then(Path::parent)
-    {
-        out.push(parent.to_path_buf());
-    }
+    let git_dir = match common {
+        Probe::Answer(dir) => Some(PathBuf::from(dir)),
+        // Unread from inside a `.git` directory: that directory is the one.
+        Probe::Unread => canon(cwd)
+            .ancestors()
+            .find(|a| a.ends_with(".git"))
+            .map(Path::to_path_buf),
+        Probe::Nothing => None,
+    };
+    out.extend(
+        git_dir
+            .filter(|p| p.ends_with(".git"))
+            .and_then(|p| p.parent().map(Path::to_path_buf)),
+    );
     out
 }
 
@@ -302,8 +368,11 @@ fn protected_paths(env: &GuardEnv, cwd: &Path) -> Vec<PathBuf> {
 /// a name resolved with `git remote get-url`), default `origin`; a local
 /// path is not a cross-repo push; the session repo is `origin` of
 /// `CLAUDE_PROJECT_DIR` (else the payload cwd). Both normalise to
-/// `owner/repo`; an unknown on either side is no fact, so no hit.
-/// Test: `r3_flags_a_push_to_another_repo`, `r3_allows_a_push_to_the_session_repo`.
+/// `owner/repo`; an unknown on either side is no fact, so no hit, except that
+/// a repository git did not read ([`Probe::Unread`]) on either side is a hit.
+/// So a session whose own project is a bare repository logs every push.
+/// Test: `r3_flags_a_push_to_another_repo`, `r3_allows_a_push_to_the_session_repo`,
+/// `r3_logs_every_push_of_a_session_whose_project_is_bare`.
 pub(crate) fn r3_cross_repo(cmd: &Cmd, env: &GuardEnv) -> Option<Hit> {
     let (cwd, sub, rest) = git_parts(cmd)?;
     if sub != "push" {
@@ -314,15 +383,19 @@ pub(crate) fn r3_cross_repo(cmd: &Cmd, env: &GuardEnv) -> Option<Hit> {
     if remote.starts_with(['/', '.', '~']) || remote.starts_with("file://") {
         return None;
     }
-    let url = if remote.contains("://") || remote.contains(':') {
-        remote.to_owned()
+    let slug = |probe: Probe| match probe {
+        Probe::Answer(url) => Some(repo_slug(&url)).filter(|s| !s.is_empty()),
+        Probe::Unread => Some(UNKNOWN_REPO.to_owned()),
+        Probe::Nothing => None,
+    };
+    let pushed = if remote.contains("://") || remote.contains(':') {
+        slug(Probe::Answer(remote.to_owned()))?
     } else {
-        git_probe(&cwd, &["remote", "get-url", remote])?
+        slug(git_probe(&cwd, &["remote", "get-url", remote]))?
     };
     let session_dir = env.project_dir.as_deref().unwrap_or(&env.cwd);
-    let session = git_probe(session_dir, &["remote", "get-url", "origin"])?;
-    let (pushed, own) = (repo_slug(&url), repo_slug(&session));
-    if pushed.is_empty() || own.is_empty() || pushed == own {
+    let own = slug(git_probe(session_dir, &["remote", "get-url", "origin"]))?;
+    if pushed == own && pushed != UNKNOWN_REPO {
         return None;
     }
     let mut fact = argv_fact(cmd);
@@ -347,5 +420,30 @@ pub(crate) fn repo_slug(url: &str) -> String {
     match parts.as_slice() {
         [.., owner, repo] => format!("{owner}/{repo}"),
         _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_probe_is_unread_unless_git_says_there_is_no_repository() {
+        for (code, stderr, unread) in [
+            (Some(1), "", false),
+            (Some(2), "error: No such remote 'x'\n", false),
+            (
+                Some(128),
+                "warning: w\nfatal: not a git repository (or any of the parent directories): .git\n",
+                false,
+            ),
+            (Some(128), "fatal: cannot use bare repository '/b'\n", true),
+            (Some(128), "fatal: Permission denied\n", true),
+            (Some(128), "", true),
+            (None, "", true),
+        ] {
+            let got = matches!(failed_probe(code, stderr), Probe::Unread);
+            assert_eq!(got, unread, "{code:?} {stderr}");
+        }
     }
 }

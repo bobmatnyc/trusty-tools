@@ -197,4 +197,10 @@ impl PyStore {
     pub(crate) fn invalidate(&self) {
         self.lists.invalidate();
     }
+
+    /// [`Self::invalidate`] for `coll` alone (#13508).
+    /// Test: `a_change_in_one_collection_keeps_the_others_memo`.
+    pub(crate) fn invalidate_coll(&self, coll: &str) {
+        self.lists.invalidate_coll(coll);
+    }
 }

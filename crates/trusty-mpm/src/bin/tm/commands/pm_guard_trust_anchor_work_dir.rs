@@ -19,6 +19,15 @@
 //! does not evaluate which branch runs. A target the command does not show
 //! (`cd "$(cmd)"`, `cd -`), or one with more readings than the limit, adds
 //! nothing.
+//! #13972: after code the guard does not read ([`AnchorWrite::Unseen`]) the
+//! working directory is unknown, so a write that starts in it — a relative
+//! path, `~+/…`, `~-/…`, or an expansion other than `$HOME` — cannot be
+//! placed and is refused ([`starts_in_cwd`]; Architect ruling 12-22 04:00Z,
+//! AC1, AC2, AC6). Every sourced file is such code (`unseen_dir.rs`; ruling
+//! D-13972h1). Ruling 12-22 04:19Z: only the writes after the unseen code
+//! are judged so. Fix round (Architect ruling 12-21 19:36Z): a wrapper's
+//! directory read in full, with every value rooted outside the working
+//! directory, still places the writes its own program makes.
 //! Residual: a glob delete after a `cd` (`cd DIR && rm *`).
 //! Test: `pm_guard_trust_anchor_work_dir_tests.rs`,
 //! `a_bare_variable_in_an_anchor_working_directory_is_denied_12419`.
@@ -29,7 +38,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 use super::{AnchorWrite, Anchors, Placed, Resolved, dequote, has_shell_pattern, place, resolve};
-use crate::commands::pm_guard_bash::anchor_verbs::Assigned;
+use crate::commands::pm_guard_bash::anchor_verbs::{Assigned, names_read_past, opaque_dest};
+use crate::commands::pm_guard_bash::body_reading::reads_bodies;
 use crate::commands::pm_guard_work_budget::{RESOLVE, spend};
 
 /// How a directory follows from the command.
@@ -55,6 +65,14 @@ pub(super) struct WorkDirs {
     /// No `cd`, and each value of each wrapper's directory is spelled: a
     /// literal relative path lands in the hook cwd or in one of `spelled`.
     shown: bool,
+    /// #13972: code the guard does not read may have changed directory.
+    unseen: bool,
+    /// #13972: every wrapper directory is read in full, and no value of one
+    /// starts in the working directory.
+    programs_placed: bool,
+    /// #13972: the `None` base is there only for [`Self::unseen`], so a write
+    /// before the unseen code is judged without it.
+    none_for_unseen: bool,
 }
 
 impl WorkDirs {
@@ -78,7 +96,8 @@ impl WorkDirs {
         };
         record(&hook);
         let (mut at, mut program) = (hook, Vec::new());
-        let (mut moved, mut wrapped, mut unknown) = (false, false, false);
+        let (mut moved, mut wrapped, mut unknown, mut unseen) = (false, false, false, false);
+        let mut programs_placed = true;
         for write in writes {
             match write {
                 AnchorWrite::DirChange(targets) => {
@@ -86,13 +105,19 @@ impl WorkDirs {
                     at = targets_placed(targets, &at, &program, cwd, home, false);
                     record(&at);
                 }
-                AnchorWrite::ProgramDir { dirs, unread } => {
+                AnchorWrite::ProgramDir { dirs, unread, .. } => {
                     wrapped = true;
                     program = targets_placed(dirs, &at, &program, cwd, home, true);
                     // One value that is read does not stand for the others.
-                    unknown |= *unread || program.is_empty() || holds_unplaced(dirs, home);
+                    let unplaced = *unread || program.is_empty() || holds_unplaced(dirs, home);
+                    unknown |= unplaced;
+                    // #13972: a value read against the working directory moves with it.
+                    let mut readings = dirs.iter().skip(usize::from(dirs.len() > 1));
+                    programs_placed &= !unplaced && !readings.any(|d| word_in_cwd(&dequote(d)));
                     record(&program);
                 }
+                // #13972: unseen code may have changed directory.
+                AnchorWrite::Unseen => unseen = true,
                 _ => {}
             }
         }
@@ -100,7 +125,7 @@ impl WorkDirs {
         if !moved {
             bases.push(cwd.map(Path::to_path_buf));
         }
-        if moved || wrapped {
+        if moved || wrapped || unseen {
             bases.push(None);
         }
         Self {
@@ -108,12 +133,20 @@ impl WorkDirs {
             spelled,
             reached,
             shown: !moved && !unknown && cwd.is_some(),
+            unseen,
+            programs_placed,
+            none_for_unseen: unseen && !moved && !wrapped && cwd.is_some(),
         }
     }
 
     /// The bases a relative path is placed against, `None` for no base.
     pub(super) fn bases(&self) -> impl Iterator<Item = Option<&Path>> {
         self.bases.iter().map(Option::as_deref)
+    }
+
+    /// Every directory the command spells, with a body read (#14108); else none.
+    pub(super) fn in_bodies(&self) -> &[PathBuf] {
+        if reads_bodies() { &self.spelled } else { &[] }
     }
 
     /// The directories a literal relative write is judged in beside
@@ -269,8 +302,19 @@ fn walk(from: &Path, path: &Path) -> PathBuf {
 
 /// The first of `writes` that `anchors` denies in any directory of `dirs`.
 ///
+/// What: a literal relative write is judged with no base only when the
+/// command's directories are not all shown. #13972 fix round: after unseen
+/// code, only a write the wrapped program makes ([`by_program`]) counts them
+/// shown, and every other write that [`starts_in_cwd`] is refused (#13972).
+/// Ruling 04:19Z: only a write after the [`AnchorWrite::Unseen`] mark; one
+/// before it is judged as with no unseen code.
+/// #14108: with a body read, no write is refused for want of a directory, so a
+/// pattern word is placed in each spelled one too; a glob delete after a `cd`
+/// stays the module doc's residual.
 /// Test: `a_relative_write_after_a_cd_into_a_fenced_tree_is_refused_followup`,
-/// `a_program_directory_keeps_the_hook_directory_judged_followup`.
+/// `a_program_directory_keeps_the_hook_directory_judged_followup`,
+/// `a_wrapper_directory_places_only_its_own_program_after_unseen_code_13972`,
+/// `a_write_before_unseen_code_keeps_its_verdict_13972`.
 pub(super) fn judge_writes(
     anchors: &Anchors,
     writes: &[AnchorWrite],
@@ -278,22 +322,168 @@ pub(super) fn judge_writes(
     home: &Path,
 ) -> Option<String> {
     let extra = dirs.extra();
-    writes.iter().find_map(|write| {
-        let literal = relative_literal(write);
-        let in_base = dirs
-            .bases()
-            .filter(|base| base.is_some() || literal.is_none() || !dirs.shown)
-            .find_map(|base| anchors.judge(write, base, home));
-        if in_base.is_some() || extra.is_empty() {
-            return in_base;
-        }
-        let word = literal?;
-        extra.iter().find_map(|spelled| {
-            spend(write_size(write) + path_work(Some(&spelled.dir)));
-            let (write, base) = spelled.place(write, &word);
-            anchors.judge(&write, Some(&base), home)
+    let programs = by_program(writes);
+    let afters = after_unseen(writes);
+    let marks = programs.into_iter().zip(afters);
+    let assigned = OnceCell::new();
+    writes
+        .iter()
+        .zip(marks)
+        .find_map(|(write, (program, after))| {
+            // #13972 ruling 04:19Z: only a write after the unseen code.
+            let unseen = dirs.unseen && after;
+            // #13972: after unseen code, a write that starts in the working
+            // directory cannot be placed, unless a wrapper placed its program.
+            if unseen
+                && !(program && dirs.programs_placed)
+                && let Some(word) = starts_in_cwd(write)
+                && let Some(reason) = unseen_refusal(anchors, &word, &assigned)
+            {
+                return Some(reason);
+            }
+            let literal = relative_literal(write);
+            let shown = dirs.shown && (program || !unseen);
+            let in_base = dirs
+                .bases()
+                .filter(|base| base.is_some() || !dirs.none_for_unseen || unseen)
+                .filter(|base| base.is_some() || literal.is_none() || !shown)
+                .find_map(|base| anchors.judge(write, base, home));
+            if in_base.is_some() || extra.is_empty() {
+                return in_base;
+            }
+            let Some(word) = literal else {
+                if !reads_bodies() || matches!(write, AnchorWrite::Delete(_)) {
+                    return None;
+                }
+                return extra.iter().find_map(|spelled| {
+                    spend(write_size(write) + path_work(Some(&spelled.dir)));
+                    anchors.judge(write, Some(&spelled.dir), home)
+                });
+            };
+            extra.iter().find_map(|spelled| {
+                spend(write_size(write) + path_work(Some(&spelled.dir)));
+                let (write, base) = spelled.place(write, &word);
+                anchors.judge(&write, Some(&base), home)
+            })
         })
-    })
+}
+
+/// The word of `write` that starts in the shell's working directory, if any
+/// (#13972).
+///
+/// Why: after code the guard does not read, that directory is unknown, so
+/// `. ./x.sh; tee zzz.txt` cannot be placed (AC1).
+/// What: the destination, source or deleted word, unquoted, when
+/// [`word_in_cwd`] holds; `None` for an edit tool's literal path and for a
+/// write that only names a directory.
+/// Test: `a_relative_write_after_a_sourced_cd_is_refused_13972`,
+/// `a_tilde_plus_write_after_a_sourced_cd_is_refused_13972`.
+fn starts_in_cwd(write: &AnchorWrite) -> Option<String> {
+    let word = match write {
+        AnchorWrite::File(word)
+        | AnchorWrite::Source(word)
+        | AnchorWrite::Delete(word)
+        | AnchorWrite::IntoUnnamed(word) => word,
+        AnchorWrite::Into { dest, .. } => dest,
+        _ => return None,
+    };
+    let word = dequote(word);
+    word_in_cwd(&word).then_some(word)
+}
+
+/// Whether the shell word `word` (unquoted) names a path read from the
+/// working directory (#13972).
+///
+/// What: `true` for a relative path, a glob, `~+` and `~-` (the working and
+/// the previous working directory), and any word led by an expansion but
+/// `$HOME` / `${HOME}`. `false` for an absolute path, `~`, `~/…` and `~user`,
+/// whose rules stay as they are (AC3). A separate predicate from
+/// `is_tilde_home`, which this does not widen.
+/// Test: `a_tilde_plus_write_after_a_sourced_cd_is_refused_13972`,
+/// `a_tilde_minus_write_after_a_sourced_cd_is_refused_13972`.
+fn word_in_cwd(word: &str) -> bool {
+    if let Some(rest) = word.strip_prefix('~') {
+        return rest.starts_with(['+', '-']);
+    }
+    if word.starts_with('/') {
+        return false;
+    }
+    let first = word.split_once('/').map_or(word, |(first, _)| first);
+    !matches!(first, "$HOME" | "${HOME}")
+}
+
+/// The refusal for `word`, which starts in the working directory after
+/// unseen code, or `None` when its values decide (#13972 fix round 2).
+///
+/// Why: `eval 'F=$(mktemp); echo x > "$F"'` is a temp-file write (#12322),
+/// and `eval 'mktemp() {…}'; F=$(mktemp); …` owes the #12322 reason.
+/// What: with unseen code that leaves every name as read
+/// ([`names_read_past`]), a variable whose every value the guard reads is
+/// judged by those values, each a write of its own that this rule judges
+/// again; one it cannot read gets the #12322 refusal. Any other word, or a
+/// call with no command text, gets [`unseen_cwd_reason`].
+/// Test: `a_resolved_variable_after_a_read_eval_is_judged_by_its_values_13972`.
+fn unseen_refusal(anchors: &Anchors, word: &str, assigned: &OnceCell<Assigned>) -> Option<String> {
+    let command = anchors.command.as_deref();
+    let Some(command) = command.filter(|c| word.starts_with('$') && names_read_past(c)) else {
+        return Some(unseen_cwd_reason(word));
+    };
+    if assigned
+        .get_or_init(|| Assigned::of(command))
+        .resolves(word)
+    {
+        return None;
+    }
+    Some(opaque_dest(command).unwrap_or_else(|| unseen_cwd_reason(word)))
+}
+
+/// The deny for a write that starts in a working directory unseen code may
+/// have moved (#13972). It names the simple way round (ruling D-13972h1).
+/// Test: `the_refusal_after_a_source_names_the_way_round_13972`.
+fn unseen_cwd_reason(target: &str) -> String {
+    format!(
+        "Trust-anchor write denied (#13972): `{target}` starts in the working directory, and \
+         code the guard does not read (a sourced file, a trap or alias body, `eval`, or zsh \
+         glob-qualifier code) may change that directory first. Use a literal absolute path, or run \
+         the write in its own command, which keeps no variable that code set. {}",
+        super::REMEDY
+    )
+}
+
+/// #13972 ruling 04:19Z: for each of `writes`, whether an
+/// [`AnchorWrite::Unseen`] mark comes before it.
+fn after_unseen(writes: &[AnchorWrite]) -> Vec<bool> {
+    let mut past = false;
+    writes
+        .iter()
+        .map(|write| {
+            let after = past;
+            past |= matches!(write, AnchorWrite::Unseen);
+            after
+        })
+        .collect()
+}
+
+/// #13972 fix round: for each of `writes`, whether the program a wrapper's
+/// directory runs makes it, as [`AnchorWrite::ProgramDir`] counts them.
+fn by_program(writes: &[AnchorWrite]) -> Vec<bool> {
+    let mut left = 0;
+    writes
+        .iter()
+        .map(|write| match write {
+            AnchorWrite::ProgramDir { program, .. } => {
+                left = *program;
+                false
+            }
+            // #13972: the mark is no write of a program.
+            AnchorWrite::Unseen => false,
+            _ if left > 0 => {
+                left -= 1;
+                true
+            }
+            _ => false,
+        })
+        .collect()
 }
 
 /// The units one step on `path` costs: it is copied, hashed and compared by

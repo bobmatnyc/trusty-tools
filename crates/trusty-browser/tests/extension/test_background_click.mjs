@@ -11,7 +11,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {fileURLToPath} from "node:url";
-import {OPEN, withChromium} from "./lib/chromium.mjs";
+import {OPEN, paintedRead, withChromium} from "./lib/chromium.mjs";
 
 const FIXTURE = fileURLToPath(new URL("fixtures/background_click.html", import.meta.url));
 
@@ -32,9 +32,10 @@ test("a trusted click lands on a link and a button in a background tab", {timeou
     // The harness must reproduce the bug's conditions, or the clicks below prove nothing.
     assert.equal(opened.visibility, "hidden", "the harness could not open a background tab");
     const tab = opened.tab;
-    const read = await run(OP, {op:"page_read", tab, document:null, scope_ref:null, max_chars:50000,
-      viewport_only:false, include_text:false});
-    assert.equal(read.reply.ok, true, JSON.stringify(read.reply));
+    // #12440: a slow forced frame refuses NotPainted timed_out; read again, bounded (`paintedRead`).
+    const {seen:read, all} = await paintedRead(run, OP, {op:"page_read", tab, document:null, scope_ref:null,
+      max_chars:50000, viewport_only:false, include_text:false});
+    assert.equal(read.reply.ok, true, all);
     const document = read.reply.result.document;
     const ref = name => read.reply.result.elements.find(e => e.name === name)?.ref;
     const link = ref("Open gallery"), button = ref("Next photo");

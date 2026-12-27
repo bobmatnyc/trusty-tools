@@ -111,15 +111,6 @@ impl WorktreeScope {
     /// registry root or the managed project directory the scan attributed; in
     /// the path bound when `only` is unset or lists the path exactly.
     ///
-    /// The two project arms are deliberately asymmetric for a walk project
-    /// `<repo>` with a `.base` clone. Scoped to `<repo>`, the `project` arm
-    /// admits the worktrees of BOTH registries, `<repo>` and `<repo>/.base`,
-    /// because the scan attributes both to the managed directory `<repo>` — one
-    /// project, two clones. Scoped to `<repo>/.base` (a run from inside the
-    /// `.base` clone), only the `registry_root` arm can match, so it admits
-    /// `.base`'s own worktrees and not `<repo>`'s. The narrower answer is the
-    /// safe one: a scope never reaches a registry the caller did not run from,
-    /// except the `.base` clone of the checkout the caller did run from.
     /// Test: `a_project_scope_admits_only_that_projects_worktrees`,
     /// `an_allowlist_admits_only_listed_paths`.
     pub(crate) fn admits(&self, scanned: &ScannedWorktree) -> bool {
@@ -139,8 +130,8 @@ impl WorktreeScope {
     /// nothing, and `total: 0` alone reads as "nothing to prune".
     /// What: `true` for the unbounded scope. Otherwise `true` when the project
     /// is one of the scan's anchors — an adopted checkout, or a
-    /// `<repos_root>/<owner>/<repo>` directory or its `.base` clone. Reads
-    /// directories only; spawns no `git`.
+    /// `<repos_root>/<owner>/<repo>` directory. Reads directories only; spawns
+    /// no `git`.
     /// Test: `project_known_is_false_for_a_checkout_the_daemon_does_not_scan`.
     pub fn project_known(&self, repos_root: &Path, adopted: &[PathBuf]) -> bool {
         let Some(project) = self.project.as_ref() else {
@@ -157,10 +148,7 @@ impl WorktreeScope {
             .filter_map(|owner| std::fs::read_dir(owner.path()).ok())
             .flat_map(|repos| repos.flatten())
             .map(|repo| canonical(&repo.path()))
-            .any(|dir| {
-                dir == *project
-                    || dir.join(super::worktree_registry::BASE_CLONE_DIRNAME) == *project
-            })
+            .any(|dir| dir == *project)
     }
 
     /// The canonical project root, when the scope names one.

@@ -1019,9 +1019,7 @@ fn stale_claude_md_message(path: &std::path::Path, upstream: &UpstreamTracked) -
 
 /// Run `git -C <dir> <args>`, returning trimmed stdout or `None` on any failure.
 fn git_stdout(dir: &std::path::Path, args: &[&str]) -> Option<String> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    let out = trusty_common::git::command_in(dir)
         .args(args)
         .output()
         .ok()?;
@@ -1034,9 +1032,7 @@ fn git_stdout(dir: &std::path::Path, args: &[&str]) -> Option<String> {
 
 /// Whether `git -C <dir> <args>` exited zero.
 fn git_succeeds(dir: &std::path::Path, args: &[&str]) -> bool {
-    std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    trusty_common::git::command_in(dir)
         .args(args)
         .output()
         .is_ok_and(|out| out.status.success())

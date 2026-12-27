@@ -161,6 +161,25 @@ runs "$(run 1 CI completed '"success"')"
 jobs 1 "$(job "${REQ}" completed '"skipped"')$(others_green)"
 run_case "required job skipped" 1 "=skipped"
 
+# #14170: a push to main skips the full tests; only a full run on the same
+# commit, a dispatch or the nightly, lets it through.
+new_case push-only
+runs "$(run 1 CI completed '"success"')"
+jobs 1 "$(job "${REQ}" completed '"skipped"')$(others_green),$(job "CI gate" completed '"success"')"
+run_case "green push run without the full tests" 1 "gh workflow run ci.yml --ref"
+
+new_case push-then-dispatch
+runs "$(run 1 CI completed '"success"'),$(run 2 CI completed '"success"')"
+jobs 1 "$(job "${REQ}" completed '"skipped"')$(others_green)"
+jobs 2 "${ALL_GREEN}"
+run_case "push run plus green dispatch on the commit" 0 "OK — 1 green"
+
+new_case push-then-red-dispatch
+runs "$(run 1 CI completed '"success"'),$(run 2 CI completed '"failure"')"
+jobs 1 "$(job "${REQ}" completed '"skipped"')$(others_green)"
+jobs 2 "$(job "${REQ}" completed '"failure"')$(others_green)"
+run_case "push run plus red dispatch on the commit" 1 "red job(s)"
+
 new_case cancelled
 runs "$(run 1 CI completed '"cancelled"')"
 jobs 1 "$(job "${REQ}" completed '"cancelled"')$(others_green)"

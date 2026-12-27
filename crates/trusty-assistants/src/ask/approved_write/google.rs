@@ -16,6 +16,7 @@
 //! calendar and a call for an instance with no usable bound account.
 //! Test: `crate::ask::tests::google_writes_tests` — the whole module.
 
+use crate::ask::tools::gmail_archive::NAME as ARCHIVE;
 use serde_json::Value;
 
 use super::classes::WriteClass;
@@ -31,6 +32,7 @@ use crate::ask::workspace_edit::WORKSPACE_EDIT_TOOL_NAME;
 pub const GOOGLE_WRITE_TOOLS: &[&str] = &[
     TASKS_TOOL_NAME,
     CALENDAR_TOOL_NAME,
+    ARCHIVE,
     GMAIL_DRAFT_TOOL_NAME,
     DRIVE_CREATE_TOOL_NAME,
     WORKSPACE_EDIT_TOOL_NAME,
@@ -58,6 +60,7 @@ pub const DEFAULT_CLASSES: &[(&str, WriteClass)] = &[
     ("own_calendar.create_with_guests", WriteClass::Approve),
     ("own_calendar.update_with_guests", WriteClass::Approve),
     ("own_calendar.delete", WriteClass::Approve),
+    (ARCHIVE, WriteClass::Approve),
     ("gmail_draft", WriteClass::Free),
     ("drive_create", WriteClass::Free),
     ("workspace_edit.read_doc", WriteClass::Free),
@@ -152,7 +155,7 @@ pub fn class_key(tool: &str, args: &Value) -> Option<String> {
             Some(format!("{tool}.{action}_with_guests"))
         }
         CALENDAR_TOOL_NAME => Some(format!("{tool}.{action}")),
-        GMAIL_DRAFT_TOOL_NAME | DRIVE_CREATE_TOOL_NAME => Some(tool.to_string()),
+        ARCHIVE | GMAIL_DRAFT_TOOL_NAME | DRIVE_CREATE_TOOL_NAME => Some(tool.to_string()),
         _ => None,
     }
 }

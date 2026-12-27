@@ -117,9 +117,14 @@ pub(super) fn build_session_manager_agent(
     #[cfg(feature = "sm-memory")]
     {
         let memory = open_sm_memory(&data_root, &config, access);
-        Arc::new(SessionManagerAgent::with_runtime(
-            config, resolver, data_root, memory,
-        ))
+        // #14232: the prompt says that memory did not answer, not "no memory".
+        let failed = memory.is_none() && !awaits_the_daemon(&data_root, &config, access);
+        let agent = SessionManagerAgent::with_runtime(config, resolver, data_root, memory);
+        Arc::new(if failed {
+            agent.with_failed_memory()
+        } else {
+            agent
+        })
     }
     #[cfg(not(feature = "sm-memory"))]
     {
@@ -128,6 +133,23 @@ pub(super) fn build_session_manager_agent(
             config, resolver, data_root,
         ))
     }
+}
+
+/// Whether `tm sm serve` found no palace because the daemon never made one.
+///
+/// Why (#14232): a reader cannot create the palace, so its open fails, but no
+/// memory exists that could have answered.
+/// What: `true` only for a definite "no `palace.json`"; a path that cannot be
+/// checked counts as a failed open.
+/// Test: `a_reader_without_a_palace_is_not_a_failed_open`.
+#[cfg(feature = "sm-memory")]
+fn awaits_the_daemon(
+    data_root: &Path,
+    config: &crate::core::sm::SessionManagerConfig,
+    access: PalaceAccess,
+) -> bool {
+    let palace = data_root.join("palace").join(&config.memory.palace);
+    access == PalaceAccess::ReadOnly && matches!(palace.join("palace.json").try_exists(), Ok(false))
 }
 
 /// Open the dedicated SM memory palace, degrading to `None` on failure.
@@ -167,5 +189,22 @@ fn open_sm_memory(
             tracing::warn!("session-manager memory palace unavailable: {e}; recall disabled");
             None
         }
+    }
+}
+
+#[cfg(all(test, feature = "sm-memory"))]
+mod sm_open_tests {
+    use super::*;
+
+    #[test]
+    fn a_reader_without_a_palace_is_not_a_failed_open() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = crate::core::sm::SessionManagerConfig::default();
+        let awaits = |access| awaits_the_daemon(dir.path(), &config, access);
+        assert!(awaits(PalaceAccess::ReadOnly));
+        assert!(!awaits(PalaceAccess::Writer), "the daemon makes it");
+        // A file where the folder belongs: not known to be absent.
+        std::fs::write(dir.path().join("palace"), "a file").expect("a file");
+        assert!(!awaits(PalaceAccess::ReadOnly));
     }
 }

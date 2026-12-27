@@ -1367,3 +1367,22 @@ fn retired_agents_slack_is_evicted_not_registered() {
         "the retired gateway must stay evictable"
     );
 }
+
+/// Why (#14449): a person waits for the console's disk reads, so its job must
+/// not run in launchd's throttled class; no other job's plist may change.
+/// What: `Interactive` for the console, `None` for every other registered,
+/// retired and sub-unit label.
+/// Test: this is the test.
+#[test]
+fn only_the_console_is_interactive_14449() {
+    assert_eq!(process_type_for_label(CONSOLE), Some("Interactive"));
+    let others = SERVICES
+        .iter()
+        .chain(RETIRED_SERVICES)
+        .map(|s| s.label)
+        .chain([MPM_SUPERVISOR, SEARCH_LOGROTATE, ARCHITECT_SCHED])
+        .filter(|label| *label != CONSOLE);
+    for label in others {
+        assert_eq!(process_type_for_label(label), None, "{label}");
+    }
+}

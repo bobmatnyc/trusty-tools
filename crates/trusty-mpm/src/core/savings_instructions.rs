@@ -602,12 +602,20 @@ fn instruction_compression_row(
 /// rather than substituting a guessed rate.
 /// What: resolves the PM model through the same `resolve_pm_model` chain the
 /// launcher uses, then returns `(slug, input USD per million tokens)`, or `None`
-/// when the table does not know the family.
+/// with a `warn!` when the table has no single price for that version (#13818:
+/// an unlisted version, or Haiku 5.5, which is priced by prompt size).
 /// Test: `resolve_pm_price_agrees_with_the_shared_table`.
 fn resolve_pm_price() -> Option<(String, f64)> {
     let config = crate::core::config::MpmConfig::load_default();
     let model = crate::core::model_inject::resolve_pm_model(&config, None);
-    let pricing = trusty_common::inference::pricing(&model)?;
+    let Some(pricing) = trusty_common::inference::pricing(&model) else {
+        // #13818: name the model, as the divert and compress producers do.
+        tracing::warn!(
+            %model,
+            "no single known price for this model; writing no instruction-compression savings row"
+        );
+        return None;
+    };
     Some((model, pricing.input))
 }
 

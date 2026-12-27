@@ -17,6 +17,8 @@
 #     rulings-knob   (#13551) TRUSTY_MEMORY_RULINGS_PALACES reaches the stub when
 #                    exported (dry run and stubbed run), alongside the base env
 #                    and RUST_LOG and nothing else; absent when not exported
+#     exact-knob     (#14232) the same for TRUSTY_MEMORY_EXACT_LOOKUP, and a
+#                    stubbed run without it never sees the name
 #     argv           argv is `<dir>/bin/trusty-memory serve --foreground`, the
 #                    data-dir override is <dir>/data, the cwd is <dir>/home
 #     envlocal-red   a --dir under an ancestor `.env.local`, and a
@@ -172,6 +174,43 @@ if printf '%s' "$OUT1$OUT2" | grep -q 'TRUSTY_MEMORY_RULINGS_PALACES'; then
 else
   pass rulings-knob-unset
 fi
+
+# 2c. exact lookup knob (#14232): exported -> forwarded, nothing else added.
+set +e
+OUT2C="$(EXTRA_ENV=TRUSTY_MEMORY_EXACT_LOOKUP=on run_launcher --bin "$STUB" --dir "$DIR1" --dry-run 2>&1)"
+set -e
+GOT2C="$(printf '%s\n' "$OUT2C" | sed -n 's/^  \([A-Z_]*\)=.*/\1/p' | tr '\n' ' ')"
+if [ "$GOT2C" != "HOME PATH TRUSTY_DATA_DIR_OVERRIDE TRUSTY_SANDBOX RUST_LOG TRUSTY_MEMORY_EXACT_LOOKUP " ]; then
+  fail exact-knob-set "env [$GOT2C]"
+elif ! printf '%s\n' "$OUT2C" | grep -qx '  TRUSTY_MEMORY_EXACT_LOOKUP=on'; then
+  fail exact-knob-set "value on not passed"
+elif leaks "$OUT2C"; then
+  fail exact-knob-set "a fake secret value reached the output"
+else
+  pass exact-knob-set
+fi
+# The stubbed daemon's own environment, with the name exported and without it.
+for mode in stub unset; do
+  dir="$TMP_ROOT/case2c-$mode"
+  mkdir -p "$dir"
+  extra=""
+  want="HOME PATH RUST_LOG TRUSTY_DATA_DIR_OVERRIDE TRUSTY_SANDBOX "
+  if [ "$mode" = stub ]; then
+    extra=TRUSTY_MEMORY_EXACT_LOOKUP=on
+    want="HOME PATH RUST_LOG TRUSTY_DATA_DIR_OVERRIDE TRUSTY_MEMORY_EXACT_LOOKUP TRUSTY_SANDBOX "
+  fi
+  set +e
+  EXTRA_ENV="$extra" run_launcher --bin "$STUB" --dir "$dir" >/dev/null 2>&1
+  set -e
+  names="$dir/bin/stub-env-names-bin"
+  if [ ! -f "$names" ]; then
+    fail "exact-knob-$mode" "the stub never ran"
+  elif [ "$(grep -vxE 'PWD|OLDPWD|SHLVL|_' "$names" | tr '\n' ' ')" != "$want" ]; then
+    fail "exact-knob-$mode" "stub env: $(tr '\n' ' ' < "$names")"
+  else
+    pass "exact-knob-$mode"
+  fi
+done
 
 # 3. allowlist (real run) + argv + data dir + cwd.
 DIR3="$TMP_ROOT/case3"

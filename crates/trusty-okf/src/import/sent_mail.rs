@@ -1,0 +1,637 @@
+//! Sent mails and the people they went to, written into one bundle. #14391
+//!
+//! Why: [`super::import`] makes one concept per source item under a path that
+//! names the store and the thread. The mails and people that live trees hold
+//! already have other IDs, and one mail also changes the people it names. So
+//! this is a second writer over the same parts: the bundle lock, the
+//! registry, the revision journal, the ledger and the `log.md` batch.
+//! What: [`SentMailImport`] is handed whole months of mails, oldest first.
+//! - IDs: `mail/<yyyy-mm>/<mail id>` and `people/<slug>-<8 hex>`, the hex
+//!   being the start of the SHA-256 of the address. An entry that exists for
+//!   a mail or an address keeps its ID.
+//! - Ownership: a file is written only when its bytes are the newest ones the
+//!   revision journal proves, or the ones a takeover list names. Any other
+//!   file is left alone and counted; so is one that was removed.
+//! - Restart: people are written before the mails that name them, and both
+//!   before the ledger lines. A mail with no ledger line is asked for again,
+//!   so a stopped run goes on to the tree of an unbroken one.
+//! - An entry of an earlier import that is taken over keeps every byte; the
+//!   run writes its own records only. A mail is written once and never
+//!   again; a person changes when a new mail names them.
+//! - A dry run takes the same path, keeps each entry in memory and writes
+//!   nothing.
+//!
+//! [`Counts`] hold numbers only.
+//! Test: `sent_mail_tests.rs` beside this file.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, FixedOffset, Utc};
+
+use self::entry::{Named, Sent, day_of, hex, mail_of, person_item, slug, stamp, strings_of, text};
+use super::apply::IMPORT_ACTOR;
+use crate::OkfError;
+use crate::build::ledger::{ItemStatus, Ledger, LedgerRecord};
+use crate::build::registry::{SourceRegistry, SourceSpec};
+use crate::build::trust::{TRUST_KEY, TrustLabel};
+use crate::bundle::Bundle;
+use crate::bundle::commit::LogMode;
+use crate::bundle::log_md::LogBatch;
+use crate::bundle::ops::failpoint;
+use crate::bundle::paths::{io_err, read_rel};
+use crate::bundle::put::WriteKind;
+use crate::bundle::record::instant_string;
+use crate::bundle::tree::{SkipReason, Tree, read_tree};
+use crate::format::concept::{Concept, link_values, parse_concept};
+use crate::format::fields::Actor;
+use crate::format::hash::bytes_hash;
+use crate::format::id::ConceptId;
+use crate::format::write::WriteMode;
+use crate::state::revisions::{self, run_id};
+
+mod entry;
+mod takeover;
+
+pub use takeover::Takeover;
+
+/// The ledger fingerprint of a person: their content is not of the source.
+const PERSON: &str = "person";
+/// The bytes on disk are not the ones an import wrote.
+const BY_HAND: &str = "changed by hand";
+/// No record says who wrote the file.
+const NOT_PROVEN: &str = "not proven to be from an import";
+/// The ledger names the entry and its file is gone.
+const REMOVED: &str = "removed by hand";
+
+/// One sent mail, ready to write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentMail {
+    /// The mail's ID at its source: letters and digits.
+    pub id: String,
+    /// When it was sent.
+    pub at: DateTime<Utc>,
+    /// Its subject; may be empty.
+    pub subject: String,
+    /// `(name, lower-case address)`, one per address; the name may be empty.
+    pub to: Vec<(String, String)>,
+    /// The text its sender wrote; may be empty.
+    pub text: String,
+}
+
+/// How many entries of one sort a run made, changed and found as they are.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tally {
+    /// Entries that did not exist.
+    pub new: usize,
+    /// Entries that existed and changed.
+    pub changed: usize,
+    /// Entries that were already as they should be.
+    pub unchanged: usize,
+    /// Entries left alone, by reason.
+    pub left: BTreeMap<&'static str, usize>,
+}
+
+/// What one run did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Counts {
+    /// The mails.
+    pub mails: Tally,
+    /// The people those mails went to.
+    pub people: Tally,
+    /// The links from a mail to a person, over the mails not left alone.
+    pub relations: usize,
+}
+
+/// What the write of one entry did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Change {
+    New,
+    Changed,
+    Same,
+    Left(&'static str),
+}
+
+/// The open bundle of a run that writes.
+struct Out {
+    bundle: Bundle,
+    batch: LogBatch,
+}
+
+/// One import of sent mails into one bundle. See the module doc.
+pub struct SentMailImport {
+    root: PathBuf,
+    store: SourceSpec,
+    now: DateTime<FixedOffset>,
+    /// `None` in a dry run.
+    out: Option<Out>,
+    ledger: Ledger,
+    /// Per concept ID: the byte hashes on record, and whether each is an
+    /// import's own.
+    proofs: HashMap<String, HashMap<String, bool>>,
+    /// The concept IDs the takeover list names.
+    claimed: HashSet<String>,
+    /// Mail ID to concept ID, for every mail in the tree.
+    mails: HashMap<String, String>,
+    /// Address to concept ID, for every person known.
+    people: HashMap<String, String>,
+    /// Address hash to concept ID, for a person whose file names no address.
+    by_hash: HashMap<String, String>,
+    /// Mail ID to its day and the people it links to.
+    links: BTreeMap<String, (String, BTreeSet<String>)>,
+    /// Per concept ID: the bytes with which an earlier import's file was
+    /// taken over.
+    adopted: HashMap<String, HashSet<String>>,
+    /// The items a dry run would have put into the ledger for those files.
+    settled: HashSet<String>,
+    /// What a dry run would have written.
+    staged: HashMap<String, Concept>,
+    counts: Counts,
+    /// The mails that count towards the relations.
+    taken: BTreeSet<String>,
+    /// The people written or left in this run.
+    seen: BTreeMap<String, Change>,
+}
+
+impl SentMailImport {
+    /// Open the bundle in the folder `folder` of `parent` for one run.
+    ///
+    /// What: `takeover` names the files an earlier import wrote; one that
+    /// still has a listed hash is recorded as an import's own and is not
+    /// changed for the mails it already holds. With `dry` nothing is written, no lock file either.
+    ///
+    /// # Errors
+    /// `PathEscape` when `parent`, the folder or anything in the tree is a
+    /// link, before any write; a read, lock or recovery failure.
+    /// Test: `a_link_anywhere_in_the_tree_is_refused_before_any_write`,
+    /// `july_entries_are_taken_over_in_place`.
+    pub fn open(
+        parent: &Path,
+        folder: &str,
+        store: SourceSpec,
+        takeover: &Takeover,
+        dry: bool,
+        now: DateTime<FixedOffset>,
+    ) -> Result<SentMailImport, OkfError> {
+        let read = || -> Result<Tree, OkfError> {
+            let tree = read_tree(parent, folder)?;
+            if tree.skipped.contains_key(&SkipReason::Link) {
+                return Err(OkfError::PathEscape(parent.join(folder)));
+            }
+            Ok(tree)
+        };
+        let mut root = parent.join(folder);
+        let mut tree = read()?;
+        // A linked `_sources` is refused here, before the lock file is made.
+        SourceRegistry::load(&root)?;
+        let mut out = None;
+        if !dry {
+            make_folder(&root)?;
+            let bundle = Bundle::at(&root)?;
+            bundle.check_recovery(&[])?;
+            root = bundle.root().to_path_buf();
+            tree = read()?;
+            let run = run_id("sent-mail", &[&store.id, &instant_string(&now)]);
+            let batch = LogBatch::begin(&bundle, &run)?;
+            out = Some(Out { bundle, batch });
+        }
+        let mut proofs: HashMap<String, HashMap<String, bool>> = HashMap::new();
+        let mut adopted: HashMap<String, HashSet<String>> = HashMap::new();
+        if root.exists() {
+            for l in revisions::read(&root)? {
+                let own = l.is_proven() && l.is_source();
+                if own && l.op_kind == takeover::ADOPT {
+                    let all = adopted.entry(l.id.clone()).or_default();
+                    all.insert(l.bytes.clone());
+                }
+                proofs.entry(l.id).or_default().insert(l.bytes, own);
+            }
+        }
+        let mut run = SentMailImport {
+            ledger: Ledger::load(&root, &store.id)?,
+            root,
+            store,
+            now,
+            out,
+            proofs,
+            claimed: HashSet::new(),
+            mails: HashMap::new(),
+            people: HashMap::new(),
+            by_hash: HashMap::new(),
+            links: BTreeMap::new(),
+            adopted,
+            settled: HashSet::new(),
+            staged: HashMap::new(),
+            counts: Counts::default(),
+            taken: BTreeSet::new(),
+            seen: BTreeMap::new(),
+        };
+        run.index(&tree);
+        run.adopt(takeover)?;
+        run.register()?;
+        run.settle()?;
+        Ok(run)
+    }
+
+    /// Learn the mails, people and links the tree holds.
+    fn index(&mut self, tree: &Tree) {
+        // An unreadable file still holds its ID, so nothing is put over it.
+        for id in &tree.unread {
+            self.index_id(id, None);
+        }
+        for e in &tree.entries {
+            let item = e.entity.get_str("source_item_id");
+            self.index_id(e.id.as_str(), item);
+            let Some(mail) = mail_of(e.id.as_str()) else {
+                // An address has one entry, also when its item ID is another.
+                for address in strings_of(e.entity.frontmatter.get("addresses")) {
+                    if e.id.as_str().starts_with("people/") {
+                        let id = e.id.as_str().to_string();
+                        self.people.entry(address.to_lowercase()).or_insert(id);
+                    }
+                }
+                continue;
+            };
+            let to = e.entity.frontmatter.get("sent_to").map(link_values);
+            let to = to.unwrap_or_default().into_iter();
+            let to = to.filter(|t| t.starts_with("people/")).collect();
+            let day = e.entity.get_str("source_timestamp").unwrap_or_default();
+            self.links.insert(mail.to_string(), (day_of(day), to));
+        }
+    }
+
+    fn index_id(&mut self, id: &str, item: Option<&str>) {
+        if let Some(mail) = mail_of(id) {
+            self.mails.insert(mail.to_string(), id.to_string());
+        } else if let Some(name) = id.strip_prefix("people/") {
+            if let Some(address) = item.and_then(|i| i.strip_prefix("to:")) {
+                self.people.insert(address.to_string(), id.to_string());
+            } else if let Some((_, hash)) = name.rsplit_once('-') {
+                self.by_hash.insert(hash.to_string(), id.to_string());
+            }
+        }
+    }
+
+    /// Put the store into the bundle's source list.
+    fn register(&mut self) -> Result<(), OkfError> {
+        if self.out.is_some() {
+            let mut registry = SourceRegistry::load(&self.root)?;
+            if registry.upsert(self.store.clone()).1 {
+                registry.save(&self.root)?;
+                failpoint("sent-mail-registry")?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the mail `id` must be read at its source. A `false` is final:
+    /// the mail is counted, and must not be handed to [`Self::apply`].
+    ///
+    /// # Errors
+    /// A read failure in the bundle.
+    /// Test: `an_unchanged_second_run_writes_nothing`,
+    /// `an_entry_changed_or_removed_by_hand_is_left_alone`.
+    pub fn wants(&mut self, id: &str) -> Result<bool, OkfError> {
+        let current = self.ledger.is_current(id, id) || self.settled.contains(id);
+        let known = match self.mails.get(id) {
+            Some(cid) => self.bytes(&ConceptId::parse(cid)?)?.map(|b| (cid, b)),
+            None => None,
+        };
+        let left = match known {
+            Some((cid, bytes)) => match self.standing(cid, &bytes_hash(&bytes)) {
+                Ok(()) if current => {
+                    self.counts.mails.unchanged += 1;
+                    self.taken.insert(id.to_string());
+                    return Ok(false);
+                }
+                Ok(()) => return Ok(true),
+                Err(why) => why,
+            },
+            None if self.ledger.contains(id) => REMOVED,
+            None => return Ok(true),
+        };
+        self.leave_out(left);
+        Ok(false)
+    }
+
+    /// Count one mail that is not written, by `reason`.
+    pub fn leave_out(&mut self, reason: &'static str) {
+        *self.counts.mails.left.entry(reason).or_default() += 1;
+    }
+
+    /// Write one slice: the mails and the people they went to.
+    ///
+    /// What: a slice is a whole calendar month of the mails [`Self::wants`]
+    /// asked for, so the most frequent name of a new person is the same
+    /// after a restart.
+    ///
+    /// # Errors
+    /// Any write failure; the run must then end.
+    /// Test: `a_run_stopped_at_any_step_goes_on_to_the_same_tree`.
+    pub fn apply(&mut self, mails: &[SentMail]) -> Result<(), OkfError> {
+        let mut named: BTreeMap<&str, Named> = BTreeMap::new();
+        for (name, address) in mails.iter().flat_map(|m| &m.to) {
+            let who = named.entry(address).or_default();
+            if !name.is_empty() && !name.contains('@') {
+                *who.names.entry(name.clone()).or_default() += 1;
+            }
+        }
+        for (address, who) in &named {
+            let id = self.person_id(address, who);
+            self.people.insert(address.to_string(), id);
+        }
+        for m in mails {
+            let to = m.to.iter().filter_map(|(_, a)| self.people.get(a)).cloned();
+            let entry = (day_of(&stamp(m.at)), to.collect());
+            // A mail that is in the tree stays, so its own links count.
+            self.links.entry(m.id.clone()).or_insert(entry);
+        }
+        let sent = self.sent_to(named.keys().filter_map(|a| self.people.get(*a)));
+        let mut records = Vec::new();
+        for (address, who) in &named {
+            records.extend(self.write_person(address, who, &sent)?);
+        }
+        for m in mails {
+            records.extend(self.write_mail(m)?);
+        }
+        if self.out.is_some() {
+            // People first: once a mail is on record, nobody asks for it
+            // again, and its people would never be put on record.
+            for record in records {
+                failpoint("sent-mail-ledger")?;
+                if !self.ledger.is_current(&record.item_id, &record.fingerprint) {
+                    self.ledger.append(record)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// End the run: write the `log.md` entries and return the counts.
+    ///
+    /// # Errors
+    /// A write failure of `log.md`; the next run then writes the entries.
+    /// Test: `a_dry_run_counts_the_same_and_writes_nothing`.
+    pub fn finish(mut self) -> Result<Counts, OkfError> {
+        if let Some(Out { bundle, batch }) = &mut self.out {
+            batch.flush_now(bundle)?;
+        }
+        let mut met: BTreeSet<&String> = BTreeSet::new();
+        for (_, to) in self.taken.iter().filter_map(|m| self.links.get(m)) {
+            self.counts.relations += to.len();
+            met.extend(to);
+        }
+        let tally = &mut self.counts.people;
+        for change in self.seen.values() {
+            match change {
+                Change::New => tally.new += 1,
+                Change::Changed => tally.changed += 1,
+                Change::Same => tally.unchanged += 1,
+                Change::Left(why) => *tally.left.entry(*why).or_default() += 1,
+            }
+        }
+        // People only the unchanged mails name.
+        tally.unchanged += met
+            .iter()
+            .filter(|p| !self.seen.contains_key(p.as_str()))
+            .count();
+        Ok(self.counts)
+    }
+
+    /// The concept ID of the person at `address`: the one they have, or a new
+    /// one from their most frequent name.
+    fn person_id(&self, address: &str, who: &Named) -> String {
+        if let Some(id) = self.people.get(address) {
+            return id.clone();
+        }
+        let hash = &hex(address)[..8];
+        if let Some(id) = self.by_hash.get(hash) {
+            return id.clone();
+        }
+        match self.ledger.get(&person_item(address)) {
+            Some(record) => record.entity.clone(),
+            None => format!("people/{}-{hash}", slug(who.title(address))),
+        }
+    }
+
+    /// For each person of `ids`, the mails in the tree that link to them.
+    fn sent_to<'a>(&self, ids: impl Iterator<Item = &'a String>) -> HashMap<String, Sent> {
+        let mut out: HashMap<String, Sent> = ids.map(|id| (id.clone(), Sent::default())).collect();
+        for (day, to) in self.links.values() {
+            for id in to {
+                let Some(s) = out.get_mut(id) else {
+                    continue;
+                };
+                if s.count == 0 || *day < s.first {
+                    s.first.clone_from(day);
+                }
+                if *day > s.last {
+                    s.last.clone_from(day);
+                }
+                s.count += 1;
+            }
+        }
+        out
+    }
+
+    /// Create or update one person; the ledger line unless they are left.
+    ///
+    /// Test: `july_entries_are_taken_over_in_place`.
+    fn write_person(
+        &mut self,
+        address: &str,
+        who: &Named,
+        sent: &HashMap<String, Sent>,
+    ) -> Result<Option<LedgerRecord>, OkfError> {
+        let Some(id) = self.people.get(address).cloned() else {
+            return Ok(None);
+        };
+        let item = person_item(address);
+        let cid = ConceptId::parse(&id)?;
+        let old = match self.load(&cid, &item)? {
+            Ok(old) => old,
+            Err(why) => {
+                self.seen.insert(id, Change::Left(why));
+                return Ok(None);
+            }
+        };
+        let none = Sent::default();
+        let s = sent.get(&id).unwrap_or(&none);
+        let mut next = entry::start(old.as_ref(), &cid, "Person");
+        if old.is_none() {
+            self.provenance(&mut next, &item);
+        }
+        next.set("source_timestamp", text(&s.last));
+        entry::person(&mut next, address, who, s);
+        let change = self.save(&cid, next, old.as_ref())?;
+        // A person met in an earlier slice stays what they were then.
+        let first = self.seen.entry(id.clone()).or_insert(change);
+        if *first == Change::Same {
+            *first = change;
+        }
+        Ok(Some(self.record(item, PERSON, id, None)))
+    }
+
+    /// Create one mail; the ledger line unless the mail is left.
+    ///
+    /// Why: a mail does not change at its source, so an entry an import wrote
+    /// stays as it is. A file that somebody changed, removed or made since
+    /// [`Self::wants`] looked at it is left alone.
+    /// Test: `an_edit_during_the_run_is_left_alone`.
+    fn write_mail(&mut self, m: &SentMail) -> Result<Option<LedgerRecord>, OkfError> {
+        let at = stamp(m.at);
+        let id = match self.mails.get(&m.id) {
+            Some(id) => id.clone(),
+            None => format!("mail/{}/{}", &at[..7], m.id),
+        };
+        let cid = ConceptId::parse(&id)?;
+        match self.load(&cid, &m.id)? {
+            Err(why) => {
+                self.leave_out(why);
+                return Ok(None);
+            }
+            Ok(Some(_)) => self.counts.mails.unchanged += 1,
+            Ok(None) => {
+                let mut next = entry::start(None, &cid, "Message");
+                self.provenance(&mut next, &m.id);
+                next.set("source_timestamp", text(&at));
+                if let Some((_, to)) = self.links.get(&m.id) {
+                    entry::message(&mut next, m, to);
+                }
+                self.save(&cid, next, None)?;
+                self.counts.mails.new += 1;
+            }
+        }
+        self.mails.insert(m.id.clone(), id.clone());
+        self.taken.insert(m.id.clone());
+        Ok(Some(self.record(m.id.clone(), &m.id, id, Some(at))))
+    }
+
+    /// The keys that say where a new entry comes from.
+    fn provenance(&self, c: &mut Concept, item: &str) {
+        c.set("source_id", text(&self.store.id));
+        c.set("source_kind", text(self.store.kind()));
+        c.set("source_item_id", text(item));
+        let trust = TrustLabel::for_source(&self.store);
+        c.set(TRUST_KEY, text(trust.as_str()));
+    }
+
+    fn record(
+        &self,
+        item: String,
+        fingerprint: &str,
+        entity: String,
+        at: Option<String>,
+    ) -> LedgerRecord {
+        LedgerRecord {
+            item_id: item,
+            fingerprint: fingerprint.to_string(),
+            entity,
+            ingested_at: instant_string(&self.now),
+            timestamp: at,
+            status: ItemStatus::Ingested,
+        }
+    }
+
+    /// The entry `id` as it is, `None` when it is new, or why it is left.
+    fn load(
+        &self,
+        id: &ConceptId,
+        item: &str,
+    ) -> Result<Result<Option<Concept>, &'static str>, OkfError> {
+        if self.staged.contains_key(id.as_str()) {
+            return self.read(id).map(Ok);
+        }
+        let Some(bytes) = self.bytes(id)? else {
+            return Ok(match self.ledger.contains(item) {
+                true => Err(REMOVED),
+                false => Ok(None),
+            });
+        };
+        match self.standing(id.as_str(), &bytes_hash(&bytes)) {
+            Ok(()) => self.read(id).map(Ok),
+            Err(why) => Ok(Err(why)),
+        }
+    }
+
+    fn read(&self, id: &ConceptId) -> Result<Option<Concept>, OkfError> {
+        if let Some(c) = self.staged.get(id.as_str()) {
+            return Ok(Some(c.clone()));
+        }
+        let Some(bytes) = self.bytes(id)? else {
+            return Ok(None);
+        };
+        let (c, _) = parse_concept(id.clone(), &String::from_utf8_lossy(&bytes))?;
+        Ok(Some(c))
+    }
+
+    fn bytes(&self, id: &ConceptId) -> Result<Option<Vec<u8>>, OkfError> {
+        if !self.root.exists() {
+            return Ok(None);
+        }
+        read_rel(&self.root, &id.file_name())
+    }
+
+    /// Whether the bytes with the hash `disk` are an import's own.
+    fn standing(&self, id: &str, disk: &str) -> Result<(), &'static str> {
+        let known = self.proofs.get(id);
+        match known.and_then(|k| k.get(disk)) {
+            Some(true) => Ok(()),
+            None if known.is_none() && !self.claimed.contains(id) => Err(NOT_PROVEN),
+            _ => Err(BY_HAND),
+        }
+    }
+
+    fn own(&mut self, id: &str, disk: String) {
+        let known = self.proofs.entry(id.to_string()).or_default();
+        known.insert(disk, true);
+    }
+
+    /// Write `next` unless it is what `old` is.
+    fn save(
+        &mut self,
+        id: &ConceptId,
+        next: Concept,
+        old: Option<&Concept>,
+    ) -> Result<Change, OkfError> {
+        if old.is_some_and(|o| o.values() == next.values() && o.body == next.body) {
+            return Ok(Change::Same);
+        }
+        match &mut self.out {
+            None => {
+                self.staged.insert(id.as_str().to_string(), next);
+            }
+            Some(Out { bundle, batch }) => {
+                bundle.put_inner(
+                    next,
+                    &Actor::parse(IMPORT_ACTOR),
+                    false,
+                    WriteMode::Lenient,
+                    &self.now,
+                    WriteKind::SourceReingest,
+                    LogMode::Defer(batch),
+                )?;
+                if let Some(bytes) = self.bytes(id)? {
+                    self.own(id.as_str(), bytes_hash(&bytes));
+                }
+            }
+        }
+        Ok(match old {
+            Some(_) => Change::Changed,
+            None => Change::New,
+        })
+    }
+}
+
+/// Create the bundle folder, readable by its owner only.
+fn make_folder(root: &Path) -> Result<(), OkfError> {
+    use std::os::unix::fs::DirBuilderExt;
+    match std::fs::DirBuilder::new().mode(0o700).create(root) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => Err(io_err(root, e)),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+#[path = "sent_mail_tests.rs"]
+mod tests;

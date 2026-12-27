@@ -146,7 +146,7 @@ pub struct EmbedderSupervisor {
     /// follow-up, code-critic BLOCK on PR #3584). `false` for the entire
     /// supervised lifetime except the one instant `supervision_loop` decides
     /// `should_give_up` and is about to `return` without respawning — never
-    /// set on a clean exit, an intentional `shutdown()`, or any ordinary
+    /// set on an intentional `shutdown()` or any ordinary
     /// respawn. See [`Self::terminated_signal`] for why callers need this
     /// distinct from `child_pid_slot` reading `0`.
     terminated: Arc<std::sync::atomic::AtomicBool>,
@@ -522,8 +522,8 @@ async fn spawn_child_with_call_timeout(
 /// What: races `child.wait()` against `unhealthy_signal.changed()`
 /// (#1448/#1450) and `shutdown_rx.changed()` (#2979) each iteration. A
 /// process exit, status 0 included (#13576), is a crash cycle: back-off +
-/// respawn. Only a clean exit seen after a shutdown request, or right after
-/// the old sidecar exited mid-recycle, stops supervising, as before #13576.
+/// respawn, also when the old sidecar exits mid-recycle (#13581). Only a clean
+/// exit seen after a shutdown request stops supervising.
 /// An unhealthy signal force-kills the still-running
 /// child first, then falls into the same back-off + respawn path as a crash.
 /// A shutdown signal kills and reaps the child itself and returns
@@ -564,7 +564,9 @@ async fn spawn_child_with_call_timeout(
 /// Test: `supervisor_restarts_on_crash`,
 /// `supervisor_respawns_after_one_clean_exit_13576`,
 /// `supervisor_shutdown_after_clean_exit_neither_respawns_nor_terminates_13576`,
-/// `recycle_old_sidecar_clean_exit_mid_replacement_stops_as_before_13576`,
+/// `recycle_old_sidecar_clean_exit_mid_replacement_restarts_13581`,
+/// `recycle_old_sidecar_clean_exit_exhausts_restarts_and_sets_terminated_13581`,
+/// `recycle_clean_exit_during_shutdown_neither_restarts_nor_terminates_13581`,
 /// `hard_limit_kills_a_sidecar_whose_replacement_cannot_start`,
 /// `repeated_hard_limit_breaches_give_up`,
 /// `supervisor_intentional_shutdown_does_not_respawn`,
@@ -620,9 +622,6 @@ async fn supervision_loop(
     // shutdown branches below are permanently excluded from the `select!` —
     // supervision continues via `child.wait()` / `unhealthy_signal` only.
     let mut shutdown_closed = false;
-    // #13576: set when the old sidecar exited during a recycle replacement
-    // spawn; its clean exit stops supervision as it did before #13576.
-    let mut old_exited_in_recycle = false;
     // #9828: recycle check cadence; off when every trigger is 0. Floored so a
     // hand-built zero interval cannot panic `interval_at`.
     let recycle_on = config.recycle.enabled();
@@ -764,8 +763,6 @@ async fn supervision_loop(
             }
         };
 
-        // #13576: the flag covers only the trigger right after the recycle.
-        let recycle_exit = std::mem::take(&mut old_exited_in_recycle);
         // #9828: a recycle swaps in a fresh sidecar first, then drains and
         // stops the old one. It never touches the crash counters or back-off.
         let trigger = if let RestartTrigger::Recycle(reason) = trigger {
@@ -780,8 +777,7 @@ async fn supervision_loop(
                 footprint_mb: watch.trigger_footprint_mb(),
             };
             // #9828: premature recycles and failed spawns back off; an old
-            // sidecar that crashed mid-spawn is left for the crash path, and
-            // one that exited cleanly stops supervision (kept per #13576).
+            // sidecar that exited mid-spawn is left for the crash path.
             let mut over_hard_limit = None;
             tracked = match perform_recycle(ctx, reason, tracked).await {
                 RecycleOutcome::Swapped(fresh) => {
@@ -793,10 +789,8 @@ async fn supervision_loop(
                     watch.after_spawn_failure(&config.recycle, &hooks);
                     kept
                 }
-                RecycleOutcome::OldExited(kept) => {
-                    old_exited_in_recycle = true;
-                    kept
-                }
+                // #13581: any exit status; the next `wait()` counts it.
+                RecycleOutcome::OldExited(kept) => kept,
                 // #10207: the old sidecar crossed the hard limit mid-spawn.
                 RecycleOutcome::HardLimit(kept, mb) => {
                     over_hard_limit = Some(mb);
@@ -859,9 +853,9 @@ async fn supervision_loop(
         match trigger {
             RestartTrigger::ProcessExit(exit_status) => {
                 child_pid_slot.store(0, AtomicOrdering::Release);
-                // #13576: an unrequested status-0 exit is a crash cycle; a
-                // clean exit racing a shutdown or a recycle stops, as before.
-                if exit_status.success() && (*shutdown_rx.borrow() || recycle_exit) {
+                // #13576: an unrequested status-0 exit is a crash cycle.
+                // #13581: so is one right after a recycle; only a shutdown stops.
+                if exit_status.success() && *shutdown_rx.borrow() {
                     tracing::info!(
                         "EmbedderSupervisor: sidecar exited cleanly — stopping supervision"
                     );

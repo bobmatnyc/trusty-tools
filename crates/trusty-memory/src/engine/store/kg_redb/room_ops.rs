@@ -139,16 +139,29 @@ impl KgStoreRedb {
     /// Test: `room_key_collision_keeps_both_rows`.
     pub fn list_rooms(&self) -> std::result::Result<Vec<(Uuid, RoomRecord)>, KgError> {
         // #9278: typed shell over the anyhow body.
-        self.list_rooms_inner().map_err(KgError::from_internal)
+        self.list_rooms_inner()
+            .map(|(rooms, _)| rooms)
+            .map_err(KgError::from_internal)
     }
 
-    fn list_rooms_inner(&self) -> Result<Vec<(Uuid, RoomRecord)>> {
+    /// [`Self::list_rooms`], and how many rows it had to skip (#14232).
+    ///
+    /// Why: a caller that says "nothing in this wing" must know that a row it
+    /// could not read may belong to that wing.
+    /// Test: `an_undecodable_room_row_makes_a_wing_search_incomplete`.
+    pub(crate) fn list_rooms_counting_skipped(&self) -> Result<(Vec<(Uuid, RoomRecord)>, usize)> {
+        self.list_rooms_inner()
+    }
+
+    fn list_rooms_inner(&self) -> Result<(Vec<(Uuid, RoomRecord)>, usize)> {
         let rtx = self.db().begin_read().context("begin list_rooms txn")?;
         let table = rtx.open_table(ROOMS).context("open rooms table")?;
         let mut out = Vec::new();
+        let mut skipped = 0;
         for entry in table.iter().context("iter rooms")? {
             let (k, v) = entry.context("read rooms row")?;
             let Ok(raw) = <[u8; 16]>::try_from(k.value()) else {
+                skipped += 1;
                 continue;
             };
             let id = Uuid::from_bytes(raw);
@@ -157,10 +170,13 @@ impl KgStoreRedb {
             }
             match decode_room_record(v.value()) {
                 Ok(record) => out.push((id, record)),
-                Err(e) => tracing::warn!(%id, "skipping undecodable room row: {e:#}"),
+                Err(e) => {
+                    skipped += 1;
+                    tracing::warn!(%id, "skipping undecodable room row: {e:#}");
+                }
             }
         }
-        Ok(out)
+        Ok((out, skipped))
     }
 
     /// Read the room-schema version marker, if one has been written.

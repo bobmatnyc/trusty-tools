@@ -3,6 +3,8 @@
 //! Why: a drop is only alarming when nothing accounts for it. The journal
 //! (`maintenance_deletions.jsonl`) names every drawer a maintenance pass or a
 //! user forget removed, so a drop larger than the journaled removals is loss.
+//! #14232: a removal that failed after its record also has a line, so in that
+//! window one real loss can look explained.
 //! What: pure functions over the history and a journal loader. For each pair
 //! of adjacent known counts in a palace, a [`Window`] counts the distinct
 //! drawer ids journaled in `(earlier.at - 60 s, later.at]` plus operator acks
@@ -23,7 +25,8 @@ use super::{CountLine, CountSource, History};
 use crate::transport::methods::HEALTH_PROBE_PALACE;
 
 /// Journal records stamped this long before the earlier count still count:
-/// a record's `at` is taken just after its delete commits (design §7).
+/// a record's `at` is taken close to its delete (design §7), just before it
+/// since #14232.
 pub const JOURNAL_SLACK: chrono::Duration = chrono::Duration::seconds(60);
 /// A newest snapshot older than this is reported stale.
 pub const STALE_AFTER: chrono::Duration = chrono::Duration::hours(36);

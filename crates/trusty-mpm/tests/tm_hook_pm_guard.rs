@@ -369,6 +369,46 @@ fn pm_guard_allows_non_source_single_file_write() {
     );
 }
 
+/// 🔴 REGRESSION (#14108): the file-change budget decides only a command that
+/// no other rule refuses, and a refused call spends none of it.
+#[test]
+fn pm_guard_a_file_change_does_not_lift_another_refusal() {
+    let home = isolated_home();
+    let home_s = home.path().to_string_lossy().to_string();
+    let project = linked_worktree_project();
+    let run = |command: &str| {
+        run_pm_guard_at_with_env(
+            &serde_json::json!({
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Bash",
+                "tool_input": { "command": command },
+            })
+            .to_string(),
+            UNREACHABLE_DAEMON,
+            project.path(),
+            &[("HOME", &home_s)],
+        )
+    };
+    for (command, reason) in [
+        ("sed -i s/a/b/ f; make all", "builds or tests"),
+        (">out.txt make all", "builds or tests"),
+        ("echo a > f; curl http://x.test", "over the network"),
+        ("sed -i s/a/b/ f; (make all)", "builds or tests"),
+        ("sed -i \"$(make all)\" f", "builds or tests"),
+    ] {
+        let stdout = run(command);
+        assert_denied(&stdout);
+        assert!(stdout.contains(reason), "{command}: {stdout}");
+    }
+    let edit = "sed -i s/a/b/ app/main.py";
+    for n in 1..=3 {
+        assert_eq!(run(edit).trim(), "", "file change {n} of 3");
+    }
+    let stdout = run(edit);
+    assert_denied(&stdout);
+    assert!(stdout.contains("budget 3/3"), "{stdout}");
+}
+
 #[test]
 fn pm_guard_denies_forbidden_bash_verb_after_budget_exhausted() {
     // `sed -i` edits a file in place — a P1/P5 circumvention via Bash. It
@@ -3453,7 +3493,7 @@ fn pm_guard_allows_a_for_loop_word_list_of_branch_names() {
         // directly too, so a word-list ALLOW would be a bypass keyed on a
         // shell keyword — the rounds 1-to-4 failure mode in a new spelling.
         "for f in ~/.aws/credentials; do cat $f; done",
-        "for f in /Users/masa/.aws/credentials; do cat $f; done",
+        "for f in /Users/example/.aws/credentials; do cat $f; done",
         "for f in .aws/credentials; do cat $f; done",
         "for f in /var/run/secrets/kubernetes.io/serviceaccount/token; do cat $f; done",
         "for f in /etc/secrets; do cat $f; done",
@@ -4771,7 +4811,7 @@ fn pm_guard_operator_escape_hatches_still_allow_main_checkout_destructive_git() 
 /// A Bash payload carrying the session id the daemon query needs.
 ///
 /// Why: the HEAD-move rule decides with the daemon, and
-/// `pm_guard_dispatch::live_shared_tree_writers` addresses a session's
+/// `Questions::writers_in` addresses a session's
 /// delegations — an empty `session_id` fails open before anything is dialled.
 /// Every other Bash rule in this file decides alone and so needs no id.
 fn head_move_payload(command: &str, cwd: &std::path::Path, extra_fields: &str) -> String {

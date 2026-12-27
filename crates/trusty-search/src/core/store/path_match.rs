@@ -121,7 +121,7 @@ fn chunk_id_prefix_boundary_ok(candidate: &str, prefix: &str, shapes: ChunkIdSha
     if !candidate.starts_with(prefix) {
         return false;
     }
-    is_chunk_id_suffix(&candidate[prefix.len()..], shapes)
+    is_chunk_id_suffix(prefix, &candidate[prefix.len()..], shapes)
 }
 
 /// `true` when `suffix` (everything in a chunk id after a matched file-path
@@ -138,13 +138,13 @@ fn chunk_id_prefix_boundary_ok(candidate: &str, prefix: &str, shapes: ChunkIdSha
 /// three-segment named shape, so it went stale the moment the named shape grew
 /// an `end_line`, and it rejected every method chunk outright because it
 /// required `name` to be colon-free (a qualified method name is `Type::method`).
-/// What: [`crate::core::chunk_id::is_valid_suffix`] is the single owner of the
-/// grammar; `shapes` decides whether the pre-#6581 named shape still counts for
-/// THIS index.
+/// What: [`crate::core::chunk_id::is_valid_suffix_of`] is the single owner of
+/// the grammar; `file` is the matched prefix (#14263) and `shapes` decides
+/// whether the pre-#6581 named shape still counts for THIS index.
 /// Test: `chunk_id_suffix_shape_is_gated_per_index` in this module's `tests`,
 /// and `core::chunk_id::tests::suffix_policy_gates_the_legacy_shape`.
-fn is_chunk_id_suffix(suffix: &str, shapes: ChunkIdShapes) -> bool {
-    crate::core::chunk_id::is_valid_suffix(suffix, shapes)
+fn is_chunk_id_suffix(file: &str, suffix: &str, shapes: ChunkIdShapes) -> bool {
+    crate::core::chunk_id::is_valid_suffix_of(file, suffix, shapes)
 }
 
 #[cfg(test)]

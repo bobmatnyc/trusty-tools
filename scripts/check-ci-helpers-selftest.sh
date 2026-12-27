@@ -64,7 +64,7 @@ assert_eq() {
 # classify-ci-results.sh
 # ---------------------------------------------------------------------------
 verdict_of() {
-  CI_JOB_RESULTS="$1" bash scripts/classify-ci-results.sh 2>/dev/null |
+  CI_JOB_RESULTS="$1" EVENT_NAME="${2:-}" bash scripts/classify-ci-results.sh 2>/dev/null |
     sed -n 's/^verdict=//p'
 }
 
@@ -90,6 +90,22 @@ assert_eq "skipped cannot downgrade red"   "red"         "$(verdict_of 'a=failur
 assert_eq "success+cancelled after red"    "red"         "$(verdict_of 'a=failure b=success c=cancelled')"
 assert_eq "the #4179 live run shape"      "inconclusive" \
   "$(verdict_of 'fmt=success clippy=cancelled test=cancelled msrv=cancelled smoke=cancelled')"
+
+# #14170: a push to main skips the full tests by design. That skip passes on
+# `push` for those three jobs alone; a skipped nightly test run is never green.
+full_skipped='fmt=success test=skipped test-shard=skipped test-doc=skipped ci-gate=success'
+assert_eq "full tests skipped on push"                 "green"        "$(verdict_of "$full_skipped" push)"
+assert_eq "full tests skipped on schedule"             "inconclusive" "$(verdict_of "$full_skipped" schedule)"
+assert_eq "full tests skipped on workflow_dispatch"    "inconclusive" "$(verdict_of "$full_skipped" workflow_dispatch)"
+assert_eq "full tests skipped, no event (fail closed)" "inconclusive" "$(verdict_of "$full_skipped")"
+assert_eq "another job skipped on push"                "inconclusive" "$(verdict_of "$full_skipped clippy=skipped" push)"
+assert_eq "full tests cancelled on push"               "inconclusive" "$(verdict_of 'fmt=success test=cancelled' push)"
+assert_eq "full tests failed on push"                  "red"          "$(verdict_of 'fmt=success test-shard=failure' push)"
+assert_eq "clippy red on push beside the skip"         "red"          "$(verdict_of "$full_skipped clippy=failure" push)"
+assert_eq "a red nightly shard"                        "red"          "$(verdict_of 'fmt=success test=failure test-shard=failure' schedule)"
+assert_eq "a skip is reported as a skip, not a success" "1" \
+  "$(CI_JOB_RESULTS='test=skipped' EVENT_NAME=push bash scripts/classify-ci-results.sh 2>/dev/null |
+    grep -c '^summary=test: skipped (pass, not run on push)$')"
 
 # #5998, both halves of the same live run (32154560958, head 41fee6ac6): two of
 # eight shards cancelled by a newer push to the same concurrency group, every
@@ -124,6 +140,12 @@ assert_eq "notify classifies the doctest result directly (#5998)" "1" \
   "$(grep -cF "test-doc=\${{ needs['test-doc'].result }}" <<<"${notify_job}" || true)"
 assert_eq "a cancelled shard is not laundered into red (#5998)" "1" \
   "$(grep -cF "needs['test-shard'].result == 'cancelled'" <<<"${notify_job}" || true)"
+
+# shellcheck disable=SC2016  # a literal `${{ }}` expression, matched as text
+assert_eq "notify hands the classifier the event name (#14170)" "1" \
+  "$(grep -c '^          EVENT_NAME: \${{ github\.event_name }}$' <<<"${notify_job}" || true)"
+assert_eq "notify never closes the red-main issue (#14170)" "0" \
+  "$(grep -cE "issues\.update|state: 'closed'" <<<"${notify_job}" || true)"
 
 # #5657: `notify-main-failure`'s `needs:` cannot name a job in another workflow
 # file, so every sibling with its own `push: branches: [main]` trigger is

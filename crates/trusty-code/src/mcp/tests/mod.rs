@@ -9,6 +9,7 @@
 
 mod config_tests;
 mod mcp_json_tests;
+mod retry_tests;
 mod set_tests;
 mod spawn_tests;
 mod tool_tests;
