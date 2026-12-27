@@ -216,9 +216,59 @@ async fn the_own_identity_is_asked_for_once() {
     assert!(got.is_err());
 }
 
-#[test]
-fn the_tools_are_the_same_as_before() {
-    assert_eq!(trusty_channels::slack::tools::TOOL_NAMES.len(), 19);
+/// The tools `tools/list` named before the two flags, in its order.
+const TOOLS_BEFORE: [&str; 23] = [
+    "slack_send_message",
+    "slack_read_channel",
+    "slack_read_thread",
+    "slack_list_channels",
+    "slack_search_messages",
+    "slack_search_channels",
+    "slack_list_users",
+    "slack_get_user",
+    "slack_add_reaction",
+    "slack_get_reactions",
+    "slack_schedule_message",
+    "slack_create_conversation",
+    "slack_list_channel_members",
+    "slack_create_canvas",
+    "slack_update_canvas",
+    "slack_read_canvas",
+    "slack_read_file",
+    "slack_search_emojis",
+    "slack_search_users",
+    "slack_canvas_create",
+    "slack_canvas_lookup_sections",
+    "slack_canvas_push",
+    "slack_canvas_access_set",
+];
+
+/// Names and not a count: a tool that takes the place of another shows too.
+#[tokio::test]
+async fn the_tools_are_the_same_as_before() {
+    let sorted = |mut names: Vec<String>| {
+        names.sort();
+        names
+    };
+    let before = sorted(TOOLS_BEFORE.map(String::from).to_vec());
+    let known = trusty_channels::slack::tools::TOOL_NAMES;
+    let known = known.iter().map(|n| n.to_string()).collect();
+    assert_eq!(sorted(known), before);
+    // What the server lists, without the flags and with both.
+    let server = MockServer::start().await;
+    for flags in [false, true] {
+        let client = client(&server)
+            .with_read_details(flags)
+            .with_no_rate_limit_retry(flags);
+        let state = AppState {
+            client: Arc::new(client),
+        };
+        let request = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+        let answer = handle_message(state, request).await;
+        let listed = answer["tools"].as_array().unwrap().iter();
+        let listed = listed.map(|t| t["name"].as_str().unwrap().to_string());
+        assert_eq!(sorted(listed.collect()), before, "flags: {flags}");
+    }
 }
 
 /// What `tools/call` answers when Slack is over its limit; `wait` is the
