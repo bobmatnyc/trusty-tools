@@ -23,6 +23,9 @@ mod snapshot_publish;
 mod snapshot_tests;
 #[cfg(test)]
 mod tests_2936;
+// #14484: a snapshot that cannot be opened leaves descriptor 0 alone.
+#[cfg(all(test, unix))]
+mod fd0_14484_tests;
 #[cfg(test)]
 mod tests_9414;
 // #9450: survivors of heavy remove churn stay reachable.
