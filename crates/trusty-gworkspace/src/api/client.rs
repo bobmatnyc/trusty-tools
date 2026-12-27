@@ -373,6 +373,18 @@ impl BaseClient {
         Self::json_or_error(resp).await
     }
 
+    /// GET a URL and return the answer as it is, whatever its status.
+    ///
+    /// Why: a caller that waits out rate limits needs the status and the
+    /// `Retry-After` header, and one that reads private mail must not have an
+    /// error body logged or put into an error text, as `get` does. #14391
+    /// What: the shared path with its one refresh on 401, for a named account.
+    /// Test: `rate_limits_are_waited_out` in `api::sent_mail`.
+    pub(crate) async fn get_response(&self, url: &str, account: &str) -> Result<reqwest::Response> {
+        self.send_with_retry(reqwest::Method::GET, url, ReqBody::None, Some(account))
+            .await
+    }
+
     /// GET a URL and return the raw bytes plus `Content-Type` (no JSON parse).
     ///
     /// Why: Binary Drive downloads (`alt=media` on non-text files) and Drive

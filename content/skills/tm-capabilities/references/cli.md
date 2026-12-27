@@ -183,6 +183,7 @@ Generated from `Cli::command()` (clap's command-tree introspection) — every `t
   - `set` — Write install.toml: absolute paths only, from an operator terminal
   - `show` — Print projects_root and config_dir with their source
 - `pr` — Deterministic pull-request gates: open a PR, merge one, or check the merge queue
+  - `batch-build` — Create the local branch of a merge batch from a live `queue-check` selection
   - `cleanup` — Reclaim everything a merged PR made obsolete: branches, worktrees, claims
   - `merge` — Squash-merge a PR with its validated body as the commit message
   - `open` — Validate a PR body against the nine-field contract, then open the PR

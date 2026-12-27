@@ -232,13 +232,19 @@ examples = [
         )
     }
 
-    pub(crate) fn tm(&self, candidate: &str, extra: &[&str]) -> Output {
-        common::tm_command_in(&self.path("home"))
-            .current_dir(self.path("repo"))
+    /// The check of `candidate`, ready to start.
+    pub(crate) fn check_command(&self, candidate: &str) -> Command {
+        let mut cmd = common::tm_command_in(&self.path("home"));
+        cmd.current_dir(self.path("repo"))
             .args(["rules", "check", "--project", "parcels", "--policy"])
             .arg(self.path("policy"))
             .args(["--candidate", candidate])
-            .args(self.results_only.then_some("--results-only"))
+            .args(self.results_only.then_some("--results-only"));
+        cmd
+    }
+
+    pub(crate) fn tm(&self, candidate: &str, extra: &[&str]) -> Output {
+        self.check_command(candidate)
             .args(extra)
             .output()
             .expect("tm runs")
@@ -288,6 +294,16 @@ examples = [
         for needle in needles {
             assert!(shown.contains(needle), "{needle:?} not in {shown}");
         }
+    }
+
+    /// Replace the object of commit `id` with a named pipe: a git that reads
+    /// it waits forever.
+    #[cfg(unix)]
+    pub(crate) fn make_commit_hang(&self, id: &str) {
+        let object = self.path(&format!("repo/.git/objects/{}/{}", &id[..2], &id[2..]));
+        std::fs::remove_file(&object).expect("remove the commit object");
+        let made = Command::new("mkfifo").arg(&object).status();
+        assert!(made.expect("mkfifo runs").success());
     }
 
     fn own_test_passes(&self) -> bool {
@@ -600,7 +616,7 @@ fn check_within(fx: &Fixture, candidate: &str, limit: Duration) -> GateError {
 }
 
 /// Whether process `pid` runs; a zombie does not.
-fn runs(pid: &str) -> bool {
+pub(crate) fn runs(pid: &str) -> bool {
     let out = Command::new("ps")
         .args(["-o", "stat=", "-p", pid])
         .output()
@@ -632,6 +648,262 @@ fn an_adapter_that_hangs_is_killed_with_its_children() {
 
     let pid = std::fs::read_to_string(&pid_file).expect("the child started");
     assert!(!runs(pid.trim()), "the child {pid} still runs");
+}
+
+/// Wait until `done` gives a value; fail after 60 s.
+#[cfg(unix)]
+#[track_caller]
+pub(crate) fn until<T>(what: &str, mut done: impl FnMut() -> Option<T>) -> T {
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        if let Some(value) = done() {
+            return value;
+        }
+        assert!(Instant::now() < end, "not in time: {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The id and program of each child of process `parent`.
+#[cfg(unix)]
+fn children(parent: u32) -> Vec<(i32, String)> {
+    let out = Command::new("ps")
+        .args(["-A", "-o", "pid=", "-o", "ppid=", "-o", "comm="])
+        .output()
+        .expect("ps runs");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let pid = words.next()?.parse().ok()?;
+            (words.next()? == parent.to_string()).then(|| (pid, words.collect()))
+        })
+        .collect()
+}
+
+/// The whole command line of process `pid`.
+#[cfg(unix)]
+fn arguments(pid: i32) -> String {
+    let out = Command::new("ps")
+        .args(["-ww", "-o", "args=", "-p", &pid.to_string()])
+        .output()
+        .expect("ps runs");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// A running `tm rules` command that a failed test does not leave behind.
+#[cfg(unix)]
+pub(crate) struct Checking {
+    tm: std::process::Child,
+    /// Process groups to kill when the test fails.
+    groups: Vec<i32>,
+}
+
+#[cfg(unix)]
+impl Checking {
+    /// Start `cmd` with its temporary folders under `<fixture>/tmp` and its
+    /// stderr in `<fixture>/stderr`.
+    pub(crate) fn start(fx: &Fixture, cmd: Command, stdout: Stdio) -> Self {
+        Self::start_ignoring(fx, cmd, stdout, None)
+    }
+
+    /// As [`Self::start`], with one signal ignored from the start.
+    fn start_ignoring(fx: &Fixture, mut cmd: Command, stdout: Stdio, ignored: Option<i32>) -> Self {
+        use std::os::unix::process::CommandExt as _;
+        std::fs::create_dir_all(fx.path("tmp")).expect("mkdir");
+        let stderr = std::fs::File::create(fx.path("stderr")).expect("create");
+        cmd.env("TMPDIR", fx.path("tmp"))
+            .stdout(stdout)
+            .stderr(stderr);
+        // SAFETY: `signal` is async-signal-safe. Each of the three signals is
+        // set: a test run started with `&` or `nohup` inherits ignored ones.
+        unsafe {
+            cmd.pre_exec(move || {
+                for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+                    let action = if ignored == Some(signal) {
+                        libc::SIG_IGN
+                    } else {
+                        libc::SIG_DFL
+                    };
+                    if libc::signal(signal, action) == libc::SIG_ERR {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                }
+                Ok(())
+            });
+        }
+        Self {
+            tm: cmd.spawn().expect("tm starts"),
+            groups: Vec::new(),
+        }
+    }
+
+    /// Wait until tm runs `git <verb>`; returns its process id.
+    #[track_caller]
+    pub(crate) fn git(&mut self, verb: &str) -> String {
+        let tm = self.tm.id();
+        let git = until(&format!("git {verb} hangs"), || {
+            children(tm)
+                .into_iter()
+                .find(|(pid, program)| program.ends_with("git") && arguments(*pid).contains(verb))
+                .map(|(pid, _)| pid)
+        });
+        self.groups.push(git);
+        git.to_string()
+    }
+
+    /// Send `signal` twice, as an impatient person does.
+    pub(crate) fn signal(&self, signal: i32) {
+        let pid = i32::try_from(self.tm.id()).expect("a pid");
+        for _ in 0..2 {
+            // SAFETY: `tm` is our own child and is not reaped yet.
+            assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
+        }
+    }
+
+    /// Wait for the end of tm; it must be the tool error of a stopped check.
+    #[track_caller]
+    pub(crate) fn is_stopped_by(&mut self, fx: &Fixture, signal: i32) {
+        self.is_stopped_after("", fx, signal);
+    }
+
+    /// As [`Self::is_stopped_by`], with `shown` on stderr before the error.
+    #[track_caller]
+    pub(crate) fn is_stopped_after(&mut self, shown: &str, fx: &Fixture, signal: i32) {
+        let status = until("tm ends", || self.tm.try_wait().expect("wait"));
+        assert_eq!(status.code(), Some(2), "signal {signal}: {status}");
+        assert_eq!(
+            fx.read("stderr").trim_end(),
+            format!("{shown}ERROR: the check was stopped by signal {signal}")
+        );
+        assert!(!fx.record().exists(), "signal {signal}: a record survived");
+        // `.tmp`: the names the gate gives its own folders.
+        let left: Vec<_> = std::fs::read_dir(fx.path("tmp"))
+            .expect("list")
+            .map(|entry| entry.expect("entry").file_name())
+            .filter(|name| name.to_string_lossy().starts_with(".tmp"))
+            .collect();
+        assert!(left.is_empty(), "signal {signal}: {left:?} survived");
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Checking {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            return;
+        }
+        let running = children(self.tm.id()).into_iter().map(|(pid, _)| pid);
+        self.groups.extend(running);
+        // SIGKILL, for tm and the groups: no process can ignore it.
+        let _ = self.tm.kill();
+        let _ = self.tm.wait();
+        for group in &self.groups {
+            // SAFETY: each is a group the gate made for a child of this test.
+            unsafe { libc::killpg(*group, libc::SIGKILL) };
+        }
+    }
+}
+
+/// The adapter and its child hang; the adapter has already written a record.
+#[cfg(unix)]
+#[test]
+fn a_stopped_check_leaves_nothing_behind() {
+    let fx = Fixture::new();
+    fx.write("repo/src/surcharge.sh", &hanging_rule(&fx));
+    stops_a_hanging_rule(&fx, &fx.commit());
+}
+
+/// The toy rule, but it hangs with a child after it has written a record.
+#[cfg(unix)]
+pub(crate) fn hanging_rule(fx: &Fixture) -> String {
+    format!(
+        "sleep 300 &\necho '{{}}' > '{record}'\n\
+         echo \"$$ $! $1\" > '{started}.part'\nmv '{started}.part' '{started}'\nwait\n{RULE}",
+        record = fx.record().display(),
+        started = fx.path("started").display(),
+    )
+}
+
+/// Each signal ends the check of a `candidate` that holds [`hanging_rule`].
+#[cfg(unix)]
+#[track_caller]
+pub(crate) fn stops_a_hanging_rule(fx: &Fixture, candidate: &str) {
+    let started = fx.path("started");
+    for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        let _ = std::fs::remove_file(&started);
+        let mut check = Checking::start(fx, fx.check_command(candidate), Stdio::null());
+        let line = until("the adapter hangs", || {
+            std::fs::read_to_string(&started).ok()
+        });
+        let mut words = line.trim().splitn(3, ' ');
+        let mut word = || words.next().expect("three words").to_owned();
+        let (adapter, child, tree) = (word(), word(), PathBuf::from(word()));
+        check.groups.push(adapter.parse().expect("a pid"));
+        assert!(runs(&adapter) && runs(&child) && tree.is_dir());
+        assert!(fx.record().exists(), "the adapter wrote a record");
+
+        check.signal(signal);
+        check.is_stopped_by(fx, signal);
+        until("both processes end", || {
+            (!runs(&adapter) && !runs(&child)).then_some(())
+        });
+        let folder = tree.parent().expect("the adapter's folder");
+        assert!(!folder.exists(), "signal {signal}: the folder survived");
+    }
+}
+
+/// A named pipe in place of a commit makes git wait forever. An ignored SIGINT
+/// stays ignored: the first signal that counts is the SIGTERM after it.
+#[cfg(unix)]
+#[test]
+fn a_stopped_check_ends_its_git() {
+    let fx = Fixture::new();
+    fx.make_commit_hang(&fx.baseline);
+    let cmd = fx.check_command(&fx.baseline);
+    let mut check = Checking::start_ignoring(&fx, cmd, Stdio::null(), Some(libc::SIGINT));
+    let git = check.git("rev-parse");
+    check.signal(libc::SIGINT);
+    check.signal(libc::SIGTERM);
+    check.is_stopped_by(&fx, libc::SIGTERM);
+    until("git ends", || (!runs(&git)).then_some(()));
+}
+
+/// The record is written and tm waits to print `PASS` into a full pipe.
+#[cfg(unix)]
+#[test]
+fn a_stop_during_the_answer_is_not_a_pass() {
+    use std::io::Read as _;
+    let fx = Fixture::new();
+    let (mut reader, writer) = full_pipe();
+    let mut check = Checking::start(&fx, fx.check_command(&fx.baseline), writer.into());
+    until("the record", || fx.record().exists().then_some(()));
+    check.signal(libc::SIGTERM);
+    // Nothing outside tm shows that its handler ran: give it a moment.
+    std::thread::sleep(Duration::from_millis(200));
+    let mut printed = Vec::new();
+    reader.read_to_end(&mut printed).expect("read");
+    check.is_stopped_by(&fx, libc::SIGTERM);
+}
+
+/// A pipe that takes no more bytes until somebody reads.
+#[cfg(unix)]
+pub(crate) fn full_pipe() -> (std::io::PipeReader, std::io::PipeWriter) {
+    use std::io::Write as _;
+    use std::os::fd::AsRawFd as _;
+    let (reader, mut writer) = std::io::pipe().expect("pipe");
+    let fd = writer.as_raw_fd();
+    // SAFETY: `fd` is our own open pipe, and no one else uses it yet.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    assert_eq!(
+        unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) },
+        0
+    );
+    for size in [4096, 1] {
+        while writer.write(&vec![b'.'; size]).is_ok() {}
+    }
+    assert_eq!(unsafe { libc::fcntl(fd, libc::F_SETFL, flags) }, 0);
+    (reader, writer)
 }
 
 /// The candidate's code sees none of the caller's variables.

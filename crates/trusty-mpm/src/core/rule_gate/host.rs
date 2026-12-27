@@ -15,6 +15,7 @@ use std::process::{Command, ExitStatus};
 use std::time::Duration;
 
 use super::error::{GateError, tool};
+use super::stop;
 use crate::core::bounded_proc::{RawRules, run_bounded_raw};
 
 /// The folders tools are taken from. The caller's `PATH` is not used: an empty
@@ -35,8 +36,8 @@ pub struct Ended {
 
 /// Run `cmd` for at most `limit` and `max_output` bytes per stream.
 ///
-/// What: a run that is too long, prints too much, or leaves a member of its
-/// process group running is a tool error.
+/// What: a run that is too long, prints too much, is stopped by a signal, or
+/// leaves a member of its process group running is a tool error.
 pub fn run(
     name: &str,
     cmd: Command,
@@ -47,8 +48,11 @@ pub fn run(
     let rules = RawRules {
         max_output: Some(max_output),
         end_group: true,
+        stop: Some(stop::requested),
     };
-    let out = run_bounded_raw(cmd, input, limit, rules).map_err(|e| tool(format!("{name} {e}")))?;
+    let out = run_bounded_raw(cmd, input, limit, rules);
+    stop::proceed()?;
+    let out = out.map_err(|e| tool(format!("{name} {e}")))?;
     if out.group_alive {
         return Err(tool(format!("{name} left a process that cannot be ended")));
     }

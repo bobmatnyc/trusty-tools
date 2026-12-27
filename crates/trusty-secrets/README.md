@@ -73,8 +73,9 @@ directory with a `.git` entry.
 
 A checkout with no `origin` remote names its identity in its own
 `.git/config`: `git config --local trusty.secrets.repo <owner>/<repo>`. Only
-the local value counts, never a global or system one, and an `origin`
-remote always wins. With neither, the call fails and the error names this
+the local value counts, never a global or system one, and the checkout's own
+`origin` remote always wins. An `origin` in global or system git settings is
+not used. With neither, the call fails and the error names this
 command.
 
 A `secrets.vault` override in the tracked `.trusty-tools/trusty-secrets.yaml`

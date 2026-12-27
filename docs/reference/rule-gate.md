@@ -9,7 +9,7 @@ It uses no model, no daemon and no network.
 ## What it does not do
 
 - **It is not a sandbox.** The adapter runs candidate code with your user rights. That code can read the policy folder, the examples and your files, and it can print false results. It can also write and delete files, the policy folder and the record included, use the network, and find your real home folder.
-- **Candidate code can keep running.** The gate ends the adapter's process group. A child that starts its own process group escapes, and it can write a record later. It can also affect a later check: it can change the signer list, the object store and the programs the gate uses.
+- **Candidate code can keep running.** The gate ends the adapter's process group, also when SIGINT (Ctrl-C), SIGTERM or SIGHUP stops the check. A child that starts its own process group escapes, and it can write a record later. When `tm` itself is killed by SIGKILL or another signal such as SIGQUIT, or crashes, the adapter keeps running without a time limit, can write a record later, and its temporary folder stays. After a crash of the host the folder stays. Code that keeps running can also affect a later check: it can change the signer list, the object store and the programs the gate uses.
 - **A record alone proves nothing.** Decide on the exit code of the command, never on `admission.json` alone.
 - **It protects nothing against an agent of the same user.** Such an agent can edit the signer list, set `HOME`, run a different binary, or skip the command.
 - With `--results-only` it judges only the inputs in the examples and scenarios.
@@ -35,7 +35,9 @@ Any other exit code is not a pass. The command removes an old `admission.json` b
 
 The line ends with `mode=exact approval=<sha256 or none>` or with `mode=results-only`. The record has the same `mode`.
 
-**A caller must compare the printed fingerprint with the fingerprint of the approver's key, which it keeps itself.** `mode=exact` or `approval=` alone is not enough: whoever can write the host folder can name another key.
+SIGINT, SIGTERM or SIGHUP stops the check: the running program and its process group are killed, the temporary folder and `admission.json` are removed, and the exit code is 2, or 1 when a refusal was already found. `PASS` can already be on stdout then; the exit code decides. If the clean-up does not end within 30 seconds, `tm` exits 2 without a message and the folder can stay. A signal that the caller had set to be ignored, for example with `nohup`, stays ignored.
+
+**A caller must compare the printed fingerprint with the fingerprint of the approver's key, which it keeps itself.** With `--results-only` that is the signer's key. `mode=exact` or `approval=` alone is not enough: whoever can write the host folder can name another key.
 
 ## Policy folder
 
@@ -98,7 +100,7 @@ examples = [
 
 ## Checks
 
-The gate stops at the first check that fails and lists every finding of that check.
+The gate stops at the first check that fails and lists its findings, with one exception: an unchanged symlink or submodule is looked for only after check 4 has passed, and only the first one is listed, as check 3.
 
 | Check | Refuses |
 |---|---|
@@ -185,7 +187,7 @@ files = ["src/surcharge.sh"]
 tm rules approval-text --project <slug> --candidate <commit> > approval.toml
 ```
 
-The command prints one `CHANGE` line per rule and path on stderr, with old and new. It signs nothing, reads no key and runs no candidate code. When no rule changed it exits 2, because there is nothing to sign.
+The command prints one `CHANGE` line per rule and path on stderr, with old and new. It signs nothing, reads no key and runs no candidate code. When no rule changed it exits 2, because there is nothing to sign. The same three signals stop it as they stop the check. Text can already be on stdout then: sign it only after exit code 0.
 
 ```toml
 format = "trusty-rules-approval/1"
@@ -273,7 +275,7 @@ The gate starts `adapter_command` for the baseline, then for the candidate, both
 - Stdin has one line per input: `{"id":0,"input":{"kind":"standard","weight_kg":6}}`.
 - Stdout has one line per input, in any order: `{"id":0,"result":700}`. Write messages to stderr.
 - The environment has only `PATH`, `HOME`, `TMPDIR`, `LC_ALL` and `TZ`.
-- When the adapter ends, and after 120 seconds in any case, its process group is killed. A child that starts its own process group is not.
+- Its process group is killed when the adapter ends, after 120 seconds, and when SIGINT, SIGTERM or SIGHUP stops the check. A child that starts its own process group is not. Nothing is killed when `tm` itself is killed by another signal or crashes, and the limit does not work while `tm` is suspended (Ctrl-Z).
 - It may print at most 16 MiB on stdout and on stderr.
 
 A non-zero exit, a missing, repeated or extra line, or a result that is not a whole number is a tool error (exit 2).

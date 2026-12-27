@@ -8,12 +8,16 @@
 //! Test: this file is the coverage.
 
 use std::path::PathBuf;
-use std::process::Output;
+use std::process::{Command, Output, Stdio};
 
 use sha2::{Digest as _, Sha256};
 use trusty_mpm::core::rule_gate::{self, CheckRequest, PIN_FILE};
 
 use crate::common;
+#[cfg(unix)]
+use crate::rule_gate_check::{
+    Checking, full_pipe, hanging_rule, runs, stops_a_hanging_rule, until,
+};
 use crate::rule_gate_check::{Fixture, RULE, V1, V2};
 
 const NAMESPACE: &str = "trusty-rules";
@@ -146,13 +150,17 @@ register = "rules/register.toml"
         self.0.git(&["clean", "-q", "-fdx"]);
     }
 
-    fn text(&self, candidate: &str) -> Output {
-        common::tm_command_in(&self.0.path("home"))
-            .current_dir(self.0.path("repo"))
+    /// `approval-text` for `candidate`, ready to start.
+    fn text_command(&self, candidate: &str) -> Command {
+        let mut cmd = common::tm_command_in(&self.0.path("home"));
+        cmd.current_dir(self.0.path("repo"))
             .args(["rules", "approval-text", "--project", "parcels"])
-            .args(["--candidate", candidate])
-            .output()
-            .expect("tm runs")
+            .args(["--candidate", candidate]);
+        cmd
+    }
+
+    fn text(&self, candidate: &str) -> Output {
+        self.text_command(candidate).output().expect("tm runs")
     }
 
     /// The text to approve `candidate`, as the command prints it.
@@ -180,7 +188,7 @@ register = "rules/register.toml"
     fn make_tree(&self, entries: &str) -> String {
         self.0.write("entries", entries);
         let input = std::fs::File::open(self.0.path("entries")).expect("open");
-        let out = std::process::Command::new("git")
+        let out = Command::new("git")
             .arg("-C")
             .arg(self.0.path("repo"))
             .arg("mktree")
@@ -830,4 +838,59 @@ fn a_tree_that_names_a_folder_twice_is_refused() {
         1,
         "REFUSE check 3: the tree names path src twice",
     );
+}
+
+/// An approved candidate hangs: nothing it started or wrote stays.
+#[cfg(unix)]
+#[test]
+fn a_stopped_check_of_an_approved_change_leaves_nothing_behind() {
+    let fx = Exact::new();
+    let candidate = fx.commit(&[
+        ("src/surcharge.sh", &hanging_rule(&fx.0)),
+        ("rules/register.toml", &r1_version_2()),
+    ]);
+    fx.approve(&candidate);
+    stops_a_hanging_rule(&fx.0, &candidate);
+}
+
+/// Only a pin makes the gate look for the repository's first commit. That
+/// commit is a named pipe here, so `git rev-list` waits forever.
+#[cfg(unix)]
+#[test]
+fn a_stop_ends_the_git_that_follows_the_pin() {
+    let fx = Exact::new();
+    let baseline = fx.0.baseline.clone();
+    fx.0.make_commit_hang(&fx.first_commit());
+    for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        for cmd in [fx.0.check_command(&baseline), fx.text_command(&baseline)] {
+            let mut running = Checking::start(&fx.0, cmd, Stdio::null());
+            let git = running.git("rev-list");
+            running.signal(signal);
+            running.is_stopped_by(&fx.0, signal);
+            until("git ends", || (!runs(&git)).then_some(()));
+        }
+    }
+}
+
+/// tm waits to print the text into a full pipe when the signal comes.
+#[cfg(unix)]
+#[test]
+fn a_stop_during_the_approval_text_is_an_error() {
+    use std::io::Read as _;
+    let fx = Exact::new();
+    let candidate = fx.commit_untested();
+    let changes = String::from_utf8(fx.text(&candidate).stderr).expect("UTF-8");
+    assert!(changes.starts_with("CHANGE "), "{changes}");
+
+    let (mut reader, writer) = full_pipe();
+    let mut running = Checking::start(&fx.0, fx.text_command(&candidate), writer.into());
+    until("the changes", || {
+        (fx.0.read("stderr") == changes).then_some(())
+    });
+    running.signal(libc::SIGTERM);
+    // Nothing outside tm shows that its handler ran: give it a moment.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let mut printed = Vec::new();
+    reader.read_to_end(&mut printed).expect("read");
+    running.is_stopped_after(&changes, &fx.0, libc::SIGTERM);
 }
