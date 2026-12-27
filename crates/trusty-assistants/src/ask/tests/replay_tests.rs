@@ -21,8 +21,9 @@ use crate::ask::attachments_input::AttachmentNote;
 use crate::ask::attachments_notes::{self, TURN_FILES_LOG};
 use crate::ask::replay::{
     ExternalState, ProposalStore, ProposedActions, ProposedCall, REFUSED_IN_REPLAY, ReplayCase,
-    ReplayError, ReplayVerdict, SANDBOX_MARKER, answer_overlap, stubbed_for_test,
+    ReplayError, ReplayVerdict, SANDBOX_MARKER, answer_overlap, mocked_for_test,
 };
+use crate::ask::tools::AskTools;
 use crate::ask::{AskEngine, AskOrigin, SharedMcp, TurnLog, TurnRecord, WEB_SEARCH_TOOL_NAME};
 use crate::assistants::AssistantHome;
 
@@ -52,11 +53,12 @@ fn case(index: usize) -> ReplayCase {
     ReplayCase {
         index,
         needs: Vec::new(),
+        expect: None,
     }
 }
 
 /// Append `turns` to `home`'s real turn log as owner (`cli`) turns.
-fn seed(home: &AssistantHome, turns: &[(&str, &str)]) {
+pub(super) fn seed(home: &AssistantHome, turns: &[(&str, &str)]) {
     let log = TurnLog::for_home(home);
     for (question, answer) in turns {
         let record = TurnRecord::now(question, answer).with_origin(Some(AskOrigin::Cli));
@@ -74,7 +76,7 @@ fn mode(path: &Path) -> u32 {
 
 /// Every entry under `dir`: relative path to (bytes, mode); directories have
 /// no bytes.
-fn snapshot(dir: &Path) -> BTreeMap<PathBuf, (Vec<u8>, u32)> {
+pub(super) fn snapshot(dir: &Path) -> BTreeMap<PathBuf, (Vec<u8>, u32)> {
     fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, (Vec<u8>, u32)>) {
         for entry in std::fs::read_dir(dir).expect("read_dir") {
             let path = entry.expect("entry").path();
@@ -256,7 +258,7 @@ impl ToolExecutor for Probe {
     }
 }
 
-/// #14169 criterion 3: a replay stub never runs the real tool (a probe that
+/// #14169 criterion 3: a replay mock never runs the real tool (a probe that
 /// would connect to a loopback listener opens no connection), and in an
 /// engine replay the model's `web_search` call is recorded as a proposed
 /// action and answered with the refusal.
@@ -268,8 +270,14 @@ async fn a_replayed_tool_call_is_refused_and_opens_no_connection() {
     registry.register(Arc::new(Probe {
         addr: listener.local_addr().expect("addr"),
     }));
-    let (stubbed, taken) = stubbed_for_test(registry);
-    let result = stubbed.dispatch("probe", json!({"x": 1})).await;
+    let mut tools = AskTools {
+        registry,
+        excluded: Vec::new(),
+        diagnostics: Default::default(),
+        calls: Default::default(),
+    };
+    let taken = mocked_for_test(&mut tools);
+    let result = tools.registry.dispatch("probe", json!({"x": 1})).await;
     assert!(
         matches!(&result, ToolResult::Error { message, .. } if message == REFUSED_IN_REPLAY),
         "{result:?}"
@@ -277,7 +285,7 @@ async fn a_replayed_tool_call_is_refused_and_opens_no_connection() {
     let accepted = listener.accept();
     assert!(
         matches!(&accepted, Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
-        "the stub reached the real tool: {accepted:?}"
+        "the mock reached the real tool: {accepted:?}"
     );
     assert_eq!(taken().len(), 1);
 
@@ -338,6 +346,7 @@ async fn a_case_needing_external_state_is_context_unavailable_and_unscored() {
         let case = ReplayCase {
             index: 0,
             needs: vec![need],
+            expect: None,
         };
         let verdict = harness.replay(&case, &store).await.expect("replay");
         assert_eq!(

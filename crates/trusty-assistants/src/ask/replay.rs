@@ -7,8 +7,11 @@
 //! it, builds a sandbox inside the home from an allow list (`sandbox`) whose
 //! turn log holds only the turns before the replayed one, and runs
 //! [`AskEngine`] there on a model proven local (`local`). Every tool the engine
-//! registers is replaced by a refusing stub (`stubbed`) that records the
-//! call as a proposed action and runs nothing. The sandbox is deleted, the
+//! registers is replaced by a refusing mock (`mocks`) that records the
+//! call as a proposed action and runs nothing. The mocks carry the tool list
+//! the live engine gives this assistant (`offer`), MCP and write tools
+//! included, and a case that names its tool gets a verdict on the model's
+//! choice (`choice`). The sandbox is deleted, the
 //! proposed actions are stored through a [`ProposalStore`], and only then is
 //! the recorded answer revealed and scored. A case that needs external state
 //! from its own time ([`ExternalState`]) is reported as
@@ -16,7 +19,9 @@
 //! harness itself finds a request that had files.
 //! Test: `super::tests::replay_tests` — the whole module.
 
+mod choice;
 mod local;
+mod offer;
 mod sandbox;
 
 // #14169: the tests name the sandbox layout.
@@ -25,6 +30,10 @@ pub(crate) use local::parse_netstat;
 #[cfg(test)]
 pub(crate) use sandbox::SANDBOX_MARKER;
 
+pub use choice::{
+    ExpectedArg, ExpectedTool, ReplaySummary, ToolChoice, ToolExpectation, ToolVerdict,
+    VerdictCounts,
+};
 pub use local::{Listener, LocalEndpoint, LocalRefusal};
 pub(crate) use local::{ListenerLookup, LocalServer, OllamaHttp};
 
@@ -49,8 +58,8 @@ pub const REFUSED_IN_REPLAY: &str =
     "refused: this is an offline replay; no tool runs and nothing leaves the sandbox";
 
 tokio::task_local! {
-    // #14169: set only by `ReplayHarness::replay`; `stub_if_replaying` reads it.
-    static REPLAY_CALLS: ReplayCalls;
+    // #14169: set only by `ReplayHarness::replay`; `mock_if_replaying` reads it.
+    static REPLAY: Running;
 }
 
 /// Outside state a recorded request needed from its own time, which a replay
@@ -77,6 +86,8 @@ pub struct ReplayCase {
     /// The external state the request needed, as far as the caller knows;
     /// non-empty means no replay.
     pub needs: Vec<ExternalState>,
+    /// The tool a synthetic case expects; `None` gives no tool verdict.
+    pub expect: Option<ToolExpectation>,
 }
 
 /// One tool call the shadow run asked for; refused, never run.
@@ -123,8 +134,14 @@ pub enum ReplayVerdict {
         proposed: ProposedActions,
         /// The recorded answer, revealed after `proposed` was stored.
         recorded_answer: String,
-        /// [`answer_overlap`] of the shadow answer and the recorded one.
+        /// [`answer_overlap`] of the shadow answer and the recorded one; no
+        /// tool verdict changes it.
         score: f64,
+        /// The model's choice of tool; `None` when the case expects nothing.
+        choice: Option<ToolChoice>,
+        /// The live tools the model was not shown, by name, because their
+        /// description cannot be had without starting their server.
+        missing: Vec<String>,
     },
 }
 
@@ -172,6 +189,10 @@ pub enum ReplayError {
     /// The sandbox turn log could not be written.
     #[error("replay: the sandbox turn log could not be written: {0}")]
     SandboxLog(#[source] AskError),
+    /// The live tool list of the home cannot be told; no detail, which could
+    /// quote a value.
+    #[error("replay: the tool list of this assistant cannot be told: {0}")]
+    ToolList(&'static str),
     /// The proposal store refused the proposed actions.
     #[error("replay: the proposed actions were not stored: {0}")]
     Store(String),
@@ -200,6 +221,8 @@ pub struct ReplayHarness {
     endpoint: LocalEndpoint,
     lookup: Arc<dyn ListenerLookup>,
     server: Arc<dyn LocalServer>,
+    /// The shared `servers.toml` to list from; `None` is the live one.
+    servers: Option<PathBuf>,
 }
 
 impl ReplayHarness {
@@ -211,6 +234,7 @@ impl ReplayHarness {
             endpoint,
             lookup: Arc::new(local::SystemListeners),
             server: Arc::new(server),
+            servers: None,
         })
     }
 
@@ -227,7 +251,26 @@ impl ReplayHarness {
             endpoint,
             lookup,
             server,
+            servers: None,
         }
+    }
+
+    /// List the MCP servers of `path` instead of the live shared file's.
+    #[cfg(test)]
+    pub(crate) fn listing(mut self, path: &std::path::Path) -> Self {
+        self.servers = Some(path.to_path_buf());
+        self
+    }
+
+    /// The shared `servers.toml` the list starts from; `None` under a test
+    /// harness, like the live engine, which never reads the operator's there.
+    fn shared_servers(&self) -> Result<Option<PathBuf>, ReplayError> {
+        if self.servers.is_some() || trusty_common::running_under_test_harness() {
+            return Ok(self.servers.clone());
+        }
+        crate::mcp::shared::shared_path()
+            .map(Some)
+            .map_err(|_| ReplayError::ToolList("no shared MCP server file path resolves"))
     }
 
     /// Replay `case` and score it, storing the proposed actions in `store`.
@@ -245,7 +288,8 @@ impl ReplayHarness {
     /// the home's allow list is made inside the home with the turns before
     /// the case; the engine runs there with the recorded origin and window
     /// key, an MCP set preloaded empty ([`SharedMcp::loaded_empty`], so no
-    /// server is spawned), and every tool refused ([`REFUSED_IN_REPLAY`]). The
+    /// server is spawned), and every tool of the home's live list
+    /// ([`offer::Offer`]) refused ([`REFUSED_IN_REPLAY`]). The
     /// sandbox is removed, then `store` receives the proposed actions, and
     /// only after it returns `Ok` is the recorded answer revealed and scored.
     /// A refusal during the run is [`ReplayError::NotLocal`] and a failed model
@@ -257,7 +301,8 @@ impl ReplayHarness {
     /// `super::tests::replay_tests::a_case_needing_external_state_is_context_unavailable_and_unscored`,
     /// `super::tests::replay_tests::a_request_that_had_files_is_context_unavailable_and_unscored`,
     /// `super::tests::replay_tests::unreadable_file_notes_never_lead_to_a_score`,
-    /// `super::tests::replay_tests::a_replay_spawns_no_mcp_server_from_the_home_config`.
+    /// `super::tests::replay_tests::a_replay_spawns_no_mcp_server_from_the_home_config`,
+    /// `super::tests::replay_tools_tests` — the tool list and the verdicts.
     pub async fn replay(
         &self,
         case: &ReplayCase,
@@ -286,6 +331,13 @@ impl ReplayHarness {
             });
         }
         let sandbox = sandbox::Sandbox::create(&self.home, &request.prior, &self.endpoint.slug())?;
+        let shared = self.shared_servers()?;
+        let offer = offer::Offer::of(
+            &self.home,
+            request.origin,
+            shared.as_deref(),
+            &sandbox.resolved_toml(),
+        )?;
         let engine = AskEngine::new(sandbox.home().clone(), guard.clone())
             .with_mcp_config(sandbox.servers_toml())
             // #14169: preloaded empty, so no MCP server is loaded, spawned or indexed.
@@ -293,9 +345,12 @@ impl ReplayHarness {
             .with_origin(request.origin)
             .with_thread_key(request.thread_key.clone());
         let calls = ReplayCalls::default();
-        let ran = REPLAY_CALLS
-            .scope(calls.clone(), engine.ask(&request.question))
-            .await;
+        let running = Running {
+            calls: calls.clone(),
+            schemas: Arc::new(offer.schemas),
+        };
+        let schemas = Arc::clone(&running.schemas);
+        let ran = REPLAY.scope(running, engine.ask(&request.question)).await;
         drop(engine);
         sandbox.remove()?;
         match guard.stopped() {
@@ -309,6 +364,10 @@ impl ReplayHarness {
             answer: ran.ok(),
             calls: calls.taken(),
         };
+        let choice = case.expect.as_ref().map(|expect| {
+            let shown: BTreeSet<&str> = schemas.iter().filter_map(name_of).collect();
+            choice::judge(expect, guard.asked().as_deref(), &proposed.calls, &shown)
+        });
         store.store(case, &proposed).map_err(ReplayError::Store)?;
         // #14169: the recorded answer exists for scoring only after the store.
         let recorded_answer = request.recorded.reveal(Stored(()));
@@ -320,6 +379,8 @@ impl ReplayHarness {
             proposed,
             recorded_answer,
             score,
+            choice,
+            missing: offer.missing,
         })
     }
 }
@@ -376,18 +437,20 @@ impl Request {
     }
 }
 
+/// The lowercased alphanumeric words of `text`.
+fn words(text: &str) -> BTreeSet<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
 /// Word-set overlap (Jaccard) of `proposed` and `recorded`, in `[0, 1]`.
 ///
 /// What: lowercased alphanumeric words; shared words over all words; two
 /// texts with no words score 1.
 /// Test: `super::tests::replay_tests::the_overlap_score_is_a_word_jaccard`.
 pub fn answer_overlap(proposed: &str, recorded: &str) -> f64 {
-    let words = |text: &str| -> BTreeSet<String> {
-        text.split(|c: char| !c.is_alphanumeric())
-            .filter(|w| !w.is_empty())
-            .map(str::to_lowercase)
-            .collect()
-    };
     let (a, b) = (words(proposed), words(recorded));
     let all = a.union(&b).count();
     if all == 0 {
@@ -398,7 +461,14 @@ pub fn answer_overlap(proposed: &str, recorded: &str) -> f64 {
     score
 }
 
-/// The tool calls a replay's stubs received, shared with each stub.
+/// One running replay: the tools it shows and the calls they receive.
+#[derive(Clone)]
+struct Running {
+    calls: ReplayCalls,
+    schemas: Arc<Vec<Value>>,
+}
+
+/// The tool calls a replay's mocks received, shared with each mock.
 #[derive(Debug, Clone, Default)]
 struct ReplayCalls(Arc<Mutex<Vec<ProposedCall>>>);
 
@@ -412,28 +482,34 @@ impl ReplayCalls {
     }
 }
 
-/// Replace `tools`' registry with refusing stubs when a replay is running;
-/// outside a replay, change nothing.
-/// Test: `super::tests::replay_tests::a_replayed_tool_call_is_refused_and_opens_no_connection`.
-pub(crate) fn stub_if_replaying(tools: &mut AskTools) {
-    let Ok(calls) = REPLAY_CALLS.try_with(ReplayCalls::clone) else {
+/// Replace `tools`' registry with the mocks of a running replay; outside a
+/// replay, change nothing. The registry the engine built is dropped here, so
+/// no mock can reach a real tool, and a name off the list is an unknown tool.
+/// Test: `super::tests::replay_tests::a_replayed_tool_call_is_refused_and_opens_no_connection`,
+/// `super::tests::replay_tools_tests::every_offered_tool_is_refused_and_an_unknown_name_too`.
+pub(crate) fn mock_if_replaying(tools: &mut AskTools) {
+    let Ok(running) = REPLAY.try_with(Running::clone) else {
         return;
     };
-    tools.registry = stubbed(std::mem::take(&mut tools.registry), &calls);
+    tools.registry = mocks(&running.schemas, &running.calls);
 }
 
-/// A registry with `registry`'s names and schemas whose every tool records
-/// the call and returns [`REFUSED_IN_REPLAY`]. `registry` is dropped, so no
-/// stub can reach a real tool.
-fn stubbed(registry: ToolRegistry, calls: &ReplayCalls) -> ToolRegistry {
+/// The function name a tool schema carries.
+fn name_of(schema: &Value) -> Option<&str> {
+    schema["function"]["name"].as_str()
+}
+
+/// A registry of one [`MockTool`] a schema: each records its call and returns
+/// [`REFUSED_IN_REPLAY`]. A schema is all a mock holds of the real tool.
+fn mocks(schemas: &[Value], calls: &ReplayCalls) -> ToolRegistry {
     let mut out = ToolRegistry::new();
-    for schema in registry.schemas() {
-        let Some(name) = schema["function"]["name"].as_str().map(str::to_string) else {
+    for schema in schemas {
+        let Some(name) = name_of(schema) else {
             continue;
         };
-        out.register(Arc::new(RefusedTool {
-            name,
-            schema,
+        out.register(Arc::new(MockTool {
+            name: name.to_string(),
+            schema: schema.clone(),
             calls: calls.clone(),
         }));
     }
@@ -441,14 +517,14 @@ fn stubbed(registry: ToolRegistry, calls: &ReplayCalls) -> ToolRegistry {
 }
 
 /// One tool in a replay: records its call, runs nothing.
-struct RefusedTool {
+struct MockTool {
     name: String,
     schema: Value,
     calls: ReplayCalls,
 }
 
 #[async_trait]
-impl ToolExecutor for RefusedTool {
+impl ToolExecutor for MockTool {
     fn name(&self) -> &str {
         &self.name
     }
@@ -469,12 +545,15 @@ impl ToolExecutor for RefusedTool {
     }
 }
 
-/// [`stubbed`] for the tests, which wrap a probe registry directly.
+/// `tools` as a replay of its own schemas would hold it, through the same
+/// hook the engine calls, and the calls its mocks received.
 #[cfg(test)]
-pub(crate) fn stubbed_for_test(
-    registry: ToolRegistry,
-) -> (ToolRegistry, impl Fn() -> Vec<ProposedCall>) {
+pub(crate) fn mocked_for_test(tools: &mut AskTools) -> impl Fn() -> Vec<ProposedCall> + use<> {
     let calls = ReplayCalls::default();
-    let out = stubbed(registry, &calls);
-    (out, move || calls.taken())
+    let running = Running {
+        calls: calls.clone(),
+        schemas: Arc::new(tools.registry.schemas()),
+    };
+    REPLAY.sync_scope(running, || mock_if_replaying(tools));
+    move || calls.taken()
 }

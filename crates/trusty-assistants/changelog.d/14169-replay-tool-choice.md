@@ -1,0 +1,3 @@
+Added
+
+- The offline replay harness scores the choice of tool: a synthetic case names the expected tool, several allowed ones or none, with words an argument must hold, and the result says right, wrong argument, wrong tool, missed call, needless call, not offered or no choice, with the first tool called, beside the unchanged word score. The model now sees the live tool list of the assistant, with MCP, workspace and write tools, as mocks that refuse every call; no server starts, and a tool whose description this build does not hold is named in the result. `ask::replay::ReplaySummary` counts the verdicts per model without a case's text (refs [#14169](https://github.com/bobmatnyc/trusty-tools/issues/14169))
