@@ -125,6 +125,39 @@ fn a_read_only_non_project_cwd_installs_with_exit_0_13454() {
     assert_eq!(install_exit(report), 0);
 }
 
+/// REGRESSION (#13454): the install tail patched `.mcp.json` in a folder it could
+/// not examine, which may be no project.
+///
+/// What: a `.git` link to itself makes the folder check fail for every user,
+/// root included. No file is written, an existing one stays byte-identical, and
+/// the install exits 2 with the reason.
+#[cfg(unix)]
+#[test]
+fn an_unexaminable_folder_installs_with_exit_2_and_no_mcp_json_13454() {
+    let before = "{ \"mcpServers\": {} }\n\n";
+    for seeded in [false, true] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let git = dir.path().join(".git");
+        std::os::unix::fs::symlink(&git, &git).expect("symlink");
+        let mcp = dir.path().join(".mcp.json");
+        if seeded {
+            std::fs::write(&mcp, before).expect("write");
+        }
+        let report = tail_in(dir.path(), "healthy");
+        let after = std::fs::read_to_string(&mcp).ok();
+        assert_eq!(after.as_deref(), seeded.then_some(before));
+        assert!(!dir.path().join(".mcp.json.bak").exists());
+        let lines = ensure_lines(&report);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines[1].starts_with("mcp-json             FAILED   cannot tell"),
+            "{lines:?}"
+        );
+        assert_eq!(verdict(&report).0, "NOT VERIFIED");
+        assert_eq!(install_exit(report), 2);
+    }
+}
+
 /// Why (#13727): the skip must not hide an unhealthy daemon.
 #[test]
 fn a_health_failure_outside_a_project_still_exits_2_13727() {

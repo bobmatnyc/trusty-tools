@@ -29,8 +29,9 @@ use super::daemon::{
     SEARCH_CALL_TIMEOUT,
 };
 use super::identity;
+use super::mcp_patch;
 use super::project_folder;
-use super::report::StageOutcome;
+use super::report::{EnsureOutcome, StageOutcome};
 
 /// Stage name for the trusty-search index registration.
 ///
@@ -47,7 +48,9 @@ pub const STAGE_INDEX: &str = "index-register";
 /// Test: asserted in `tests`.
 pub const STAGE_PALACE: &str = "palace-create";
 
-/// Stage name the install tail reports for a skipped `.mcp.json` patch (#13454).
+/// Stage name for a `.mcp.json` patch that was skipped or refused (#13454).
+///
+/// A patch that ran is reported per member instead.
 pub const STAGE_MCP: &str = "mcp-json";
 
 /// A failed [`StageOutcome`] helper.
@@ -84,8 +87,8 @@ fn noop(stage: &str, detail: impl Into<String>) -> StageOutcome {
 
 /// A project-bound stage that did not run because there is no project folder.
 ///
-/// Test: `no_project_folder_skips_both_stages_without_a_daemon_call`.
-pub(crate) fn skip_no_project(stage: &str) -> StageOutcome {
+/// Test: `no_project_folder_skips_every_stage_without_a_daemon_call`.
+fn skip_no_project(stage: &str) -> StageOutcome {
     StageOutcome {
         skipped: Some(project_folder::REASON),
         ..noop(stage, project_folder::HINT)
@@ -263,49 +266,44 @@ fn is_not_found(e: &anyhow::Error) -> bool {
         .is_some_and(trusty_common::memory_rpc::MemoryRpcError::is_not_found)
 }
 
-/// Run both project-setup stages, returning their outcomes in order.
+/// Patch `.mcp.json` and run both project-setup stages, in that order.
 ///
-/// Why: the caller wants a single entry point that provisions the index then the
-/// palace; resolving each stage's transport here keeps `mod.rs` thin.
-/// What: first asks [`project_folder::find`] whether there is a project to set
-/// up (#13727). Both stages need one: the palace is named after the project, and
-/// the index would otherwise register whatever folder the user is in, such as
-/// the home folder. `home` itself never counts as a project. No project skips
-/// both; a test that fails, fails both.
-/// Then resolves trusty-search's and trusty-memory's sockets, runs
-/// [`register_index`] then [`create_palace`], and collects the two
-/// [`StageOutcome`]s. Each transport's own init failure fails only the stage it
-/// serves — an unresolvable data directory has nothing to do with whether the
-/// index registered — so the report still renders either way.
-/// Test: `no_project_folder_skips_both_stages_without_a_daemon_call`,
+/// Why: `tctl ensure` and the install tail provision a project the same way, and
+/// every step needs a project folder: the palace is named after it, the index
+/// would otherwise register whatever folder the user is in (#13727), and
+/// `.mcp.json` belongs to it (#13454).
+/// What: asks [`project_folder::find`] once, before any step runs; `home` itself
+/// never counts as a project.
+/// - A project: patches `<project_root>/.mcp.json`, then resolves each daemon's
+///   socket and runs [`register_index`] and [`create_palace`]. A socket that
+///   cannot be resolved fails only its own stage. Returns the member rows and
+///   the two stage rows.
+/// - No project: writes nothing; returns no member row and three skipped stages,
+///   [`STAGE_MCP`] first.
+/// - Cannot tell: writes nothing, because the folder may be no project; returns
+///   no member row and the same three stages, failed with the reason.
+///
+/// Test: `no_project_folder_skips_every_stage_without_a_daemon_call`,
 /// `an_empty_git_repository_still_runs_both_stages`,
 /// `an_unanswerable_folder_test_fails_the_stages`.
 pub async fn run_stages(
     project_root: &std::path::Path,
     home: Option<&std::path::Path>,
-) -> Vec<StageOutcome> {
-    run_stages_for(project_root, project_folder::find(project_root, home)).await
-}
-
-/// [`run_stages`] with the [`project_folder::find`] answer already taken.
-///
-/// Why (#13454): the install tail asks once and also gates the `.mcp.json`
-/// patch on that one answer.
-/// Test: `install::no_project_tests::a_read_only_non_project_cwd_installs_with_exit_0_13454`.
-pub(crate) async fn run_stages_for(
-    project_root: &std::path::Path,
-    folder: anyhow::Result<Option<std::path::PathBuf>>,
-) -> Vec<StageOutcome> {
+) -> (Vec<EnsureOutcome>, Vec<StageOutcome>) {
+    const ALL: [&str; 3] = [STAGE_MCP, STAGE_INDEX, STAGE_PALACE];
     // #13727: decided before any stage runs, never from a stage's error.
-    match folder {
+    match project_folder::find(project_root, home) {
         Ok(Some(_)) => {}
-        Ok(None) => return vec![skip_no_project(STAGE_INDEX), skip_no_project(STAGE_PALACE)],
+        Ok(None) => return (Vec::new(), ALL.map(skip_no_project).into()),
         Err(e) => {
+            // #13454: fail closed; an unexamined folder gets no `.mcp.json`.
             let why = format!("cannot tell whether this is a project folder: {e:#}");
-            return vec![fail(STAGE_INDEX, &why), fail(STAGE_PALACE, &why)];
+            return (Vec::new(), ALL.map(|s| fail(s, why.as_str())).into());
         }
     }
 
+    // The patch comes first, so it happens even if the daemons are down.
+    let members = mcp_patch::patch_all_in(project_root);
     let mut out = Vec::with_capacity(2);
 
     out.push(match search_socket() {
@@ -322,7 +320,7 @@ pub(crate) async fn run_stages_for(
         Err(e) => fail(STAGE_PALACE, format!("{e:#}")),
     });
 
-    out
+    (members, out)
 }
 
 #[cfg(test)]

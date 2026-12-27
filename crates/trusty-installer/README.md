@@ -89,8 +89,11 @@ required dependencies, verify downloaded artifacts, and run a post-operation
 health tail. `ensure` patches project MCP configuration and establishes the
 project's search and memory resources.
 Outside a project folder, `install` and `ensure`
-skip the search-index and memory-palace stages, name them in the output, and
-exit 0; run `tctl ensure` inside a project to finish them.
+skip the `.mcp.json` patch and the search-index and memory-palace stages, name
+them in the output, and exit 0. They write no `.mcp.json` or `.mcp.json.bak`
+there. Run `tctl ensure` inside a project to finish them.
+When the folder cannot be examined, both also leave `.mcp.json` alone, report
+the `mcp-json` stage as failed with the reason, and exit 2.
 
 `ensure` reaches trusty-search over its Unix socket only and reads no stale
 `http_addr` file. It writes the trusty-mpm `.mcp.json` entry as `tm serve

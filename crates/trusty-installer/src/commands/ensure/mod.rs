@@ -3,7 +3,7 @@
 //! Why: the explicit manual entry point for the ensure-project pass. It fully
 //! provisions a project for the trusty stack in three idempotent phases:
 //!   1. patch the project's `.mcp.json` so Claude Code can reach the trusty MCP
-//!      servers (the always-on, load-bearing core);
+//!      servers;
 //!   2. register the project directory as a trusty-search index and create its
 //!      trusty-memory palace (the #1341 project-setup stages); and
 //!   3. when `--wait` is passed, block until the daemons report ready, returning
@@ -20,14 +20,18 @@
 //! [`daemon`] (socket resolution + probes), [`report`] (types + exit codes).
 //!
 //! Exit codes (#1341): `0` = fully provisioned (and, if `--wait`, ready), or
-//! run outside a project folder, where the index and palace stages are reported
-//! as skipped ([`project_folder`], #13727);
-//! `2` = a `.mcp.json` patch or a reachable-daemon project-setup stage failed;
+//! run outside a project folder, where the `.mcp.json` patch and the index and
+//! palace stages are reported as skipped and no file is written
+//! ([`project_folder`], #13727, #13454);
+//! `2` = a `.mcp.json` patch or a reachable-daemon project-setup stage failed,
+//! or the folder could not be examined: then every stage fails with the reason
+//! and no file is written (#13454);
 //! `4` = `--wait` was requested but readiness was not reached before the timeout;
 //! `1` = refused to run as root, before any write or socket dial ([`root_guard`]).
 //!
 //! Test: the submodules are unit-tested; `run` is side-effecting (filesystem +
-//! sockets + a tokio runtime) and is exercised end-to-end by the CLI smoke path.
+//! sockets + a tokio runtime) and is exercised end-to-end by the CLI smoke path
+//! and, outside a project folder, by `tests/ensure_no_project_13727.rs`.
 
 pub mod daemon;
 pub mod identity;
@@ -62,8 +66,9 @@ use report::EnsureReport;
 /// `.mcp.json` lives and which becomes the index/palace identity). Resolving it
 /// once keeps the phases consistent.
 /// What: returns `std::env::current_dir()`, or `"."` as a last-resort fallback
-/// if the cwd cannot be read (a degraded environment) so `ensure` still attempts
-/// the relative `.mcp.json` patch rather than aborting.
+/// if the cwd cannot be read. The fallback does not force a patch: the folder
+/// check in [`project_setup::run_stages`] still decides, and a deleted folder
+/// cannot be resolved, so every stage fails and no `.mcp.json` is written (#13454).
 /// Test: side-effecting (reads process cwd); the consuming logic is unit-tested.
 fn project_root() -> std::path::PathBuf {
     std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
@@ -75,7 +80,8 @@ fn project_root() -> std::path::PathBuf {
 /// orchestration and exit-code return.
 /// What: with `json`, writes the serialised report and returns whether it
 /// succeeded; otherwise prints a human-readable per-member / per-stage summary
-/// plus the readiness verdict, and always "succeeds".
+/// plus the readiness verdict, and always "succeeds". With no member row the
+/// `.mcp.json` heading is left out; a skipped or refused patch prints as a stage (#13454).
 /// Test: side-effecting (stdout); the report shaping is unit-tested in `report`.
 fn render(report: &EnsureReport, json: bool) -> bool {
     if json {
@@ -85,7 +91,9 @@ fn render(report: &EnsureReport, json: bool) -> bool {
         }
         return true;
     }
-    println!("tctl ensure — {MCP_FILE} MCP servers");
+    if !report.members.is_empty() {
+        println!("tctl ensure — {MCP_FILE} MCP servers");
+    }
     for m in &report.members {
         let mark = if m.ok { "ok" } else { "FAILED" };
         println!("  {:<18} {:<8} {}", m.member, mark, m.detail);
@@ -115,8 +123,8 @@ fn render(report: &EnsureReport, json: bool) -> bool {
 /// What: runs the three phases on a single tokio runtime (the project-setup
 /// stages and the `--wait` poll are async), assembles the [`EnsureReport`],
 /// renders it, and returns the exit code (`0`/`2`/`4` per the module note). The
-/// `.mcp.json` patch is synchronous and runs first so it always happens even if
-/// the daemons are down.
+/// `.mcp.json` patch is synchronous and runs first so it happens even if the
+/// daemons are down; it writes only inside a project folder (#13454).
 /// Refuses to run as root first (see [`root_guard`]).
 /// Test: side-effecting; the submodules carry the unit coverage, and the root
 /// refusal is covered by `guarded_root_never_provisions`.
@@ -126,17 +134,18 @@ pub fn run(wait: bool, json: bool) -> i32 {
 }
 
 /// Run the three ensure phases and return the report's exit code.
+///
+/// What: [`project_setup::run_stages`] decides once whether there is a project
+/// folder and runs phases 1 and 2; phase 3 is the optional readiness wait.
+/// Test: `ensure_outside_a_project_leaves_mcp_json_untouched_13454`,
+/// `ensure_in_an_unexaminable_folder_writes_nothing_and_exits_2_13454`,
+/// `the_home_folder_is_skipped_and_a_repository_below_it_is_not`.
 fn provision(wait: bool, json: bool) -> i32 {
     let root = project_root();
     let home = dirs::home_dir();
 
-    // Phase 1 — synchronous, always-on `.mcp.json` patch.
-    let members = mcp_patch::patch_all();
-
-    // Phases 2 & 3 — async project-setup stages and optional readiness wait,
-    // driven on one runtime.
-    let (stages, ready) = block_on(async {
-        let stages = project_setup::run_stages(&root, home.as_deref()).await;
+    let (members, stages, ready) = block_on(async {
+        let (members, stages) = project_setup::run_stages(&root, home.as_deref()).await;
         let ready = if wait {
             // #9214: both arms of the probe dial Unix sockets; no HTTP client.
             let cfg = readiness::PollConfig::from_env();
@@ -146,7 +155,7 @@ fn provision(wait: bool, json: bool) -> i32 {
             // the exit code (see `EnsureReport::exit_code`).
             false
         };
-        (stages, ready)
+        (members, stages, ready)
     });
 
     let report = EnsureReport::build(members, stages, wait, ready);

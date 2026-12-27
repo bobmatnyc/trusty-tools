@@ -188,6 +188,10 @@ pub struct VerifyTailReport {
     /// #13727: the ensure stages that did not run, each with its reason.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ensure_skipped: Vec<StageOutcome>,
+    /// #13454: the `.mcp.json` patch refused because the folder could not be
+    /// examined, with the reason; `ensure_ok` is then `false`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ensure_refused: Option<StageOutcome>,
     /// Per-daemon-member verify rows.
     pub members: Vec<VerifyRow>,
     /// Overall verdict: `ensure_ok` AND every GATING member
@@ -205,12 +209,14 @@ pub struct VerifyTailReport {
 /// What the install tail's ensure pass reports back (#13727).
 ///
 /// What: `ok` is the ensure report's `all_ok`; `skipped` the stages that did
-/// not run. A bare `bool` converts to a pass with no skipped stage.
+/// not run; `refused` the `.mcp.json` patch when the folder could not be examined
+/// (#13454). A bare `bool` converts to that verdict with neither.
 /// Test: `install::no_project_tests::no_project_folder_installs_with_exit_0_and_names_the_skip_13727`.
 #[derive(Debug)]
 pub(super) struct EnsureTail {
     ok: bool,
     skipped: Vec<StageOutcome>,
+    refused: Option<StageOutcome>,
 }
 
 impl From<bool> for EnsureTail {
@@ -218,6 +224,7 @@ impl From<bool> for EnsureTail {
         Self {
             ok,
             skipped: Vec::new(),
+            refused: None,
         }
     }
 }
@@ -311,6 +318,7 @@ impl VerifyTailReport {
             ensure_ok: ensure.ok,
             verified: ensure.ok && health_ok,
             ensure_skipped: ensure.skipped,
+            ensure_refused: ensure.refused,
             members,
             services_skipped: None,
         }
@@ -330,6 +338,7 @@ impl VerifyTailReport {
             command: "install.verify",
             ensure_ok: true,
             ensure_skipped: Vec::new(),
+            ensure_refused: None,
             members: Vec::new(),
             verified: true,
             services_skipped: Some(ServicesSkipped {
@@ -877,44 +886,41 @@ fn verify_one(m: &StableMember, remaining_budget: Duration) -> VerifyRow {
 /// patches `<root>/.mcp.json`, runs the index/palace stages, and returns the
 /// ensure report's `all_ok` with the stages that were skipped (#13727); `home`
 /// is never a project folder for them. Outside a project folder the
-/// `.mcp.json` patch is skipped too (#13454).
+/// `.mcp.json` patch is skipped too, and in a folder that cannot be examined it
+/// is refused with a reason and the pass fails (#13454).
 /// Test: `root_install_tail_writes_no_mcp_json`,
 /// `no_project_folder_installs_with_exit_0_and_names_the_skip_13727`,
 /// `a_read_only_non_project_cwd_installs_with_exit_0_13454`,
+/// `an_unexaminable_folder_installs_with_exit_2_and_no_mcp_json_13454`,
 /// `a_failed_mcp_patch_inside_a_project_still_exits_2_13454`.
 pub(super) fn project_stages(
     euid: Option<u32>,
     root: &std::path::Path,
     home: Option<&std::path::Path>,
 ) -> EnsureTail {
-    use super::ensure::{mcp_patch, project_setup, report::EnsureReport, root_guard};
+    use super::ensure::{project_setup, report::EnsureReport, root_guard};
     use super::runtime::block_on;
 
     if root_guard::check(euid).is_err() {
         eprintln!("{}", root_guard::INSTALL_ROOT_SKIP);
         return true.into();
     }
-    let folder = super::ensure::project_folder::find(root, home);
-    // #13454: `.mcp.json` is per project. Outside one, `/` in a clean container
-    // is not writable, and the failed patch alone made the install exit 2.
-    let no_project = matches!(folder, Ok(None));
-    let mcp_members = if no_project {
-        Vec::new()
-    } else {
-        mcp_patch::patch_all_in(root)
-    };
-    let mut stages = block_on(project_setup::run_stages_for(root, folder));
-    if no_project {
-        stages.insert(0, project_setup::skip_no_project(project_setup::STAGE_MCP));
-    }
+    let (mcp_members, stages) = block_on(project_setup::run_stages(root, home));
     // `wait`/`ready` are not evaluated here — `install`'s verify tail uses its
     // own targeted daemon health + kickstart retry instead of `ensure --wait`'s
     // generic readiness poll.
     let mut report = EnsureReport::build(mcp_members, stages, false, false);
+    // #13454: this row exists only when the patch did not run.
+    let refused = report
+        .stages
+        .iter()
+        .find(|s| !s.ok && s.stage == project_setup::STAGE_MCP)
+        .cloned();
     report.stages.retain(|s| s.skipped.is_some());
     EnsureTail {
         ok: report.all_ok,
         skipped: report.stages,
+        refused,
     }
 }
 
@@ -1088,13 +1094,15 @@ fn any_budget_exhausted(members: &[VerifyRow]) -> bool {
     members.iter().any(|m| m.budget_exhausted)
 }
 
-/// The ensure part of the summary: one verdict row, one row per skipped stage.
+/// The ensure part of the summary: one verdict row, one row per skipped stage,
+/// and the refused `.mcp.json` patch (#13454).
 ///
 /// Test: `install::no_project_tests::no_project_folder_installs_with_exit_0_and_names_the_skip_13727`.
 pub(super) fn ensure_lines(report: &VerifyTailReport) -> Vec<String> {
     let mark = if report.ensure_ok { "ok" } else { "FAILED" };
     let mut lines = vec![format!("{:<20} {mark}", "ensure")];
-    lines.extend(report.ensure_skipped.iter().map(|s| s.human_line(20)));
+    let rows = report.ensure_skipped.iter().chain(&report.ensure_refused);
+    lines.extend(rows.map(|s| s.human_line(20)));
     lines
 }
 
