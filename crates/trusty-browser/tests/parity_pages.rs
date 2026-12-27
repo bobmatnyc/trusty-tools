@@ -2921,6 +2921,16 @@ async fn page_type_into_a_value_field_relays_its_value_and_keeps_the_lease() {
             format!(r#"{{"ok":true,"tab":7,{result}}}"#)
         );
     }
+    // #14496: a secret select answers in the same shape.
+    let select = format!(
+        r#"{{"op":"page_select","lease":"{A_LEASE}","request_id":"v5","ref":"e1","value":"04"}}"#
+    );
+    send_json(&mut a, &select).await;
+    answer(&mut worker, r#"{"document":"d","value":null}"#).await;
+    assert_eq!(
+        wire(&recv_json(&mut a).await),
+        r#"{"ok":true,"tab":7,"document":"d","value":null}"#
+    );
     send_json(&mut a, &type_date("v2", "e1")).await;
     answer(
         &mut worker,
