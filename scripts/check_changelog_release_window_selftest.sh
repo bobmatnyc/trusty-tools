@@ -62,6 +62,8 @@
 #   #14531: a large diff must yield the same verdict 50 times. A fresh cut
 #   can include main's pending notes alongside a recorded branch fix. Main's
 #   notes alone cannot cover a source edit, and every line still needs proof.
+#   About 32 KB of consumed notes must not stall Bash 3.2, and a consumed note
+#   with no body proves nothing.
 #
 # Test: this IS the test. Run directly:
 #   bash scripts/check_changelog_release_window_selftest.sh
@@ -470,6 +472,53 @@ reset_branch
 printf 'pub fn v() -> u32 { 16 }\n' >"$CRATE/src/lib.rs"
 cut_release
 assert_gate release-main-notes-only-fails 1 'FAIL crate-a: .* changed with no changelog record'
+
+# #14531: about 32 KB of consumed notes. Run the gate with the shell that runs
+# this test, and let SIGALRM end a stalled one, so a regression fails here.
+reset_branch
+printf 'pub fn v() -> u32 { 17 }\n' >"$CRATE/src/lib.rs"
+awk 'BEGIN {
+  print "Fixed\n"
+  for (i = 1; i <= 32; i++) {
+    printf "- long note %d", i
+    for (j = 1; j <= 200; j++) printf " word"
+    print ""
+  }
+}' >"$CRATE/changelog.d/14531-long.md"
+g add -A
+g commit -qm "PR: source fix with 32 KB of notes"
+cut_release
+rc=0
+out="$(cd "$REPO" && CHANGELOG_GATE_BASE=main \
+  perl -e 'alarm 30; exec @ARGV or die "exec: $!"' "$BASH" "$GATE" 2>&1)" || rc=$?
+if [[ "$rc" -eq 0 && "$out" == *"OK   crate-a: bullet folded into the cut"* ]]; then
+  echo "PASS: release-long-notes-finish -> exit 0 within 30 s (bash $BASH_VERSION)"
+else
+  echo "FAIL: release-long-notes-finish -> exit $rc (142 = stopped after 30 s)" >&2
+  printf '%s\n' "$out" | sed 's/^/       /' >&2
+  fail=1
+fi
+
+# A consumed note with a category and no body is an empty record.
+g checkout -q main
+g branch -q -D bp
+g checkout -q -b bp "$M0"
+printf 'pub fn v() -> u32 { 18 }\n' >"$CRATE/src/lib.rs"
+printf 'Fixed\n\n  \n\t\n' >"$CRATE/changelog.d/14531-empty.md"
+g add -A
+g commit -qm "BP: src fix + a note with no body"
+g rm -q crates/crate-a/changelog.d/14531-empty.md
+replace_in "$CRATE/Cargo.toml" '0.1.0' '0.1.2'
+replace_in "$CRATE/CHANGELOG.md" "## [0.1.0]" "## [0.1.2] — 2026-12-27
+
+### Fixed
+
+- a bullet the empty note never held
+
+## [0.1.0]"
+g add -A
+g commit -qm "BP: consume the empty note"
+assert_gate release-empty-note-fails 1 'no crates/crate-a/changelog.d/\*\.md fragment was committed'
 
 echo
 if [ "$fail" -ne 0 ]; then

@@ -794,7 +794,8 @@ section_bullets_from_consumed_fragments() {
     fi
   done <<<"$log"
 
-  if [[ -z "${proven//[[:space:]]/}" ]]; then
+  # #14531: a match, not `${proven//...}`: Bash 3.2 takes minutes to strip 32 KB.
+  if [[ "$proven" != *[![:space:]]* ]]; then
     ASSEMBLED_WHY="'## [${version}]' did not exist at the merge base ${MERGE_BASE:0:10}, and no ${dir}/*.md fragment was committed and then consumed on this branch to prove its bullets"
     return 1
   fi
