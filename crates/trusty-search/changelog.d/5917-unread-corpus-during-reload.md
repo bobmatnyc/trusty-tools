@@ -1,3 +1,4 @@
 Fixed
 
 - A search that finds nothing while the index is still reloading from disk now checks that the index can be read. If it cannot, the answer is `503 index_corpus_unavailable` naming the index, and the all-index search counts it in `corpus_read_failed_indexes_skipped`. Until now a reload that failed after the query's short wait (500 ms) gave `200` with no results. A slow reload of a readable index still answers within that wait, flagged `meta.bm25_lane_degraded` ([#5917](https://github.com/bobmatnyc/trusty-tools/issues/5917)).
+- Chat no longer answers as if nothing matched when its index could not be searched. The reply has a new field `index_search_failed`, and the model is told that the index could not be searched. This covers an index that is unreadable, failed to open, is not loaded or is being migrated ([#5917](https://github.com/bobmatnyc/trusty-tools/issues/5917)).

@@ -25,6 +25,8 @@
 use super::*;
 use axum::http::StatusCode;
 
+mod chat_tests;
+
 /// Same definition redb keyed the corpus rows under — redb identifies a table
 /// by name, so dropping this one breaks the real reads.
 const CHUNKS_TABLE: redb::TableDefinition<'static, &str, &[u8]> =

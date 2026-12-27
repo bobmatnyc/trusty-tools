@@ -65,6 +65,15 @@ pub struct ChatMessage {
     pub content: String,
 }
 
+/// The prompt's search context when the search itself failed (#5917).
+///
+/// Fixed text: the error's own wording can name internal paths, and the model
+/// repeats what it reads to the client. The error goes to the daemon log only.
+const SEARCH_FAILED_CONTEXT: &str = "\
+The index could not be searched because of a fault, so there are no search results. \
+This does not mean that nothing matched. \
+Tell the user that the index could not be searched.";
+
 /// The answer `search.chat` serves (#6285 slice 5.6).
 ///
 /// Why: `search.chat` is the method the search UI in `trusty-console` dials.
@@ -74,21 +83,26 @@ pub struct ChatMessage {
 ///
 /// What: resolves the provider, searches `index_id` for grounding context,
 /// streams the completion, and collects the deltas into one envelope —
-/// `{reply, answer, sources, model, provider, bm25_lane_degraded}`. The stream
-/// is internal: the socket answers one frame (#6285 slice 5's streaming pair is reindex progress
-/// and the daemon status feed, not this).
+/// `{reply, answer, sources, model, provider, bm25_lane_degraded,
+/// index_search_failed}`. The stream is internal: the socket answers one frame
+/// (#6285 slice 5's streaming pair is reindex progress and the daemon status
+/// feed, not this).
 ///
 /// # Errors
 ///
 /// `400` when neither `message` nor `question` carried text; `503` when no
 /// provider is configured at all; `502` when the provider failed or the stream
 /// reported an error; `500` when the collector task could not be joined. The
-/// status becomes the JSON-RPC code. A search that fails is NOT an error — the
-/// question is answered without grounding context.
+/// status becomes the JSON-RPC code. A search that fails is NOT an error: the
+/// question is answered without sources, the envelope carries
+/// `index_search_failed: true`, and the prompt carries [`SEARCH_FAILED_CONTEXT`]
+/// (#5917).
 ///
 /// Test: `an_empty_message_is_refused_identically_on_both_transports`,
 /// `chat_without_a_provider_is_refused_identically_on_both_transports`,
-/// `the_question_alias_decodes_on_both_transports`.
+/// `the_question_alias_decodes_on_both_transports`,
+/// `chat_over_an_unreadable_index_says_so_in_the_reply_and_the_prompt`,
+/// `chat_over_a_healthy_index_reports_no_search_fault`.
 pub(crate) async fn chat_report(
     state: &Arc<SearchAppState>,
     req: ChatRequest,
@@ -134,13 +148,14 @@ pub(crate) async fn chat_report(
         }
     };
 
-    // 1. Search the index for context (best-effort — empty context is fine).
-    let (context_snippet, sources, word_lane_degraded) =
+    // 1. Search the index for context (best-effort — empty context is fine, but
+    //    a failed search is never passed off as an empty one, #5917).
+    let (context_snippet, sources, word_lane_degraded, index_search_failed) =
         match search_for_context(state.as_ref(), &req.index_id, &req.message, top_k).await {
-            Ok(found) => found,
+            Ok((context, sources, degraded)) => (context, sources, degraded, false),
             Err(e) => {
                 tracing::warn!("chat: search for context failed: {e}");
-                (String::new(), Vec::new(), false)
+                (SEARCH_FAILED_CONTEXT.to_string(), Vec::new(), false, true)
             }
         };
 
@@ -232,6 +247,8 @@ pub(crate) async fn chat_report(
         "provider": provider.name(),
         // #14425: the context search ran without its word lane.
         "bm25_lane_degraded": word_lane_degraded,
+        // #5917: the context search failed; `sources` is empty for that reason.
+        "index_search_failed": index_search_failed,
     }))
 }
 
@@ -242,9 +259,11 @@ pub(crate) async fn chat_report(
 /// *and* the structured chunks so callers (MCP, CLI) can cite sources.
 /// What: Performs a `top_k` search on `index_id` with `query`, returns
 /// `(context_string, sources_json_array, word_lane_degraded)`; the last says the
-/// word lane gave up waiting for a reload (#14425).
-/// Test: With an unknown index_id, returns Err. With a valid index, the
-/// returned context contains `[File: ...]` markers and `sources.len() <= top_k`.
+/// word lane gave up waiting for a reload (#14425). `Err` means the index was
+/// not searched: it is not loaded, was deleted, is being migrated, its corpus
+/// did not open or cannot be read, or its vector store failed.
+/// Test: `chat_over_an_index_that_cannot_be_searched_says_so`,
+/// `chat_over_a_healthy_index_reports_no_search_fault`.
 async fn search_for_context(
     state: &SearchAppState,
     index_id: &str,
@@ -276,6 +295,10 @@ async fn search_for_context(
         lexical_limit: None,
     };
     let indexer = handle.indexer.read().await;
+    // #4087: such an index holds no rows, so its search answers "no matches".
+    if indexer.corpus_open_failed {
+        return Err("the index's corpus failed to open".to_string());
+    }
     let found = indexer
         .search_once(&q, None)
         .await
