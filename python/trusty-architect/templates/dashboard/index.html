@@ -405,7 +405,8 @@ footer#key .key-text { flex: 1 1 16rem; min-width: 0; }
 .act-tools .act-btn { flex: 0 0 auto; width: auto; min-height: 32px; padding: 4px 12px; font-size: var(--fs-sm); }
 .act-btn { box-sizing: border-box; white-space: nowrap; flex: 0 0 9rem; width: 9rem; min-height: 36px; padding: 6px 12px; font-size: var(--fs-sm); text-align: center; }
 .goal-row.gparked .title, .goal.gparked .title { color: var(--ink-2); }
-.chip.clash, .note.bad { color: var(--st-stop-ink); }
+.il-old { opacity: 0.6; }
+.note.bad { color: var(--st-stop-ink); }
 .il-check { margin: 0 0 8px; }
 .il-check ul { margin: 4px 0 0; padding-left: 1.25rem; }
 .goal-row.gparked, .goal.gparked { opacity: 0.8; }
@@ -5115,30 +5116,36 @@ html.lib-strip.rd-open body { padding-right: 0; }
   /* BEGIN goalLedger */
   /* #14005: the Architect's Intent Ledger decides the Goals section; a dashboard record (collection goals) only adds the rest: sessions, brief, kind.
      goalView: `view` is the GET /api/il reply (null: none could be read), `records` the goal docs. state: ok; none (no Architect ledger);
-     unreadable. A goal's record is the one its `maps` names, else the one with its id without the ledger's code; two goals on one record
-     are a clash and get no record. apart: the records no goal points to; `by` names the goals of other sessions whose `maps` does.
+     unreadable. A goal's record is the one its `maps` names, else the one with its id without the ledger's code. Of several goals on one
+     record, the main one (the one with the record's number, else the first) gets it and the others are `part` of it. apart: the records no goal points to; `by` names the goals of other sessions whose `maps` does.
      il_check.shown_goals() is the same rule for the daily check; tests/fixtures/dashboard/goal_ledger_cases.json holds the cases of both. */
   function goalRecordId(g) { return String(g.maps || "").trim() || String(g.id).split("-").pop(); }
+  /* #14005: a record no ledger goal points to still says whether it is parked. */
+  function recordParked(r) {
+    const is = (w) => r.lifecycle === w || String(r.status || "").toLowerCase() === w;
+    return !is("done") && (!!(r.parked && typeof r.parked === "object") || is("parked"));
+  }
   function goalView(view, records) {
     const all = view && Array.isArray(view.sessions) ? view.sessions : null, arch = (all || []).filter((s) => s.architect);
     const row = arch.find((s) => s.main) || arch[0];
     if (all && (!row || row.absent)) return { state: "none", error: "", goals: [], apart: [] };
     if (!row || row.error) return { state: "unreadable", error: row ? row.error : "", goals: [], apart: [] };
-    const ids = new Set(records.map((r) => r.id)), hits = new Map();
-    row.goals.forEach((g) => { const t = goalRecordId(g); if (ids.has(t)) hits.set(t, (hits.get(t) || 0) + 1); });
+    const removed = (r) => r.lifecycle === "removed" || String(r.status || "").toLowerCase() === "removed";
+    const ids = new Set(records.filter((r) => !removed(r)).map((r) => r.id)), main = new Map();   /* #14005: a removed record is never paired */
+    const own = (g, t) => String(g.id).split("-").pop() === t;
+    row.goals.forEach((g) => { const t = goalRecordId(g); if (ids.has(t) && (!main.has(t) || (own(g, t) && !own(main.get(t), t)))) main.set(t, g); });
     const goals = row.goals.map((g) => {
-      const t = goalRecordId(g), n = hits.get(t) || 0;
-      return { id: g.id, rank: g.rank, title: g.title, finish: g.finish, status: g.status, record: n === 1 ? t : null, clash: n > 1 ? t : null };
+      const t = goalRecordId(g), m = main.get(t);
+      return { id: g.id, rank: g.rank, title: g.title, finish: g.finish, status: g.status, record: m === g ? t : null, part: m && m !== g ? t : null };
     });
     const by = new Map();
     all.forEach((s) => { if (!s.architect) (s.goals || []).forEach((g) => { const m = String(g.maps || "").trim(); if (m) by.set(m, (by.get(m) || []).concat(g.id)); }); });
-    const removed = (r) => r.lifecycle === "removed" || String(r.status || "").toLowerCase() === "removed";
-    return { state: "ok", error: "", goals: goals, apart: records.filter((r) => !hits.has(r.id) && !removed(r)).map((r) => ({ id: r.id, by: by.get(r.id) || [] })) };
+    return { state: "ok", error: "", goals: goals, apart: records.filter((r) => !main.has(r.id) && !removed(r)).map((r) => ({ id: r.id, by: by.get(r.id) || [], parked: recordParked(r) })) };
   }
   /* The goal the page shows: the record's fields under the ledger's. Its id stays the record's, which the controls write to; `ledger` is the
      ledger's id. A goal without a record is `bare`: shown by its ledger id, without controls. */
   function shownGoal(g, rec) {
-    return Object.assign({}, rec, { id: rec ? rec.id : g.id, ledger: g.id, bare: !rec, clash: g.clash, rank: g.rank, title: g.title, finish_line: g.finish,
+    return Object.assign({}, rec, { id: rec ? rec.id : g.id, ledger: g.id, bare: !rec, part: g.part, rank: g.rank, title: g.title, finish_line: g.finish,
       status: g.status, status_line: null, lifecycle: g.status === "done" || g.status === "parked" ? g.status : "active" });
   }
   /* END goalLedger */
@@ -5148,7 +5155,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (!ledgerSeen || ledgerSeen.docs !== goals || ledgerSeen.of !== ledger) {
       const v = goalView(ledger.view, goals), rec = new Map(goals.map((r) => [r.id, r]));
       ledgerSeen = { docs: goals, of: ledger, state: ledger.state === "loading" ? "loading" : v.state, error: ledger.error || v.error, shown: v.goals.map((g) => shownGoal(g, rec.get(g.record))),
-        apart: v.apart.map((a) => Object.assign({}, rec.get(a.id), { rank: null, by: a.by })) };
+        apart: v.apart.map((a) => Object.assign({}, rec.get(a.id), { rank: null, by: a.by, parkedRecord: a.parked })) };
     }
     return ledgerSeen;
   }
@@ -5204,10 +5211,11 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const sum = el("summary");
     sum.appendChild(idTitle(g.id, txt(g.title)));
     if (rmDoc) sum.appendChild(el("span", "chip rmp", "removal pending"));
-    const parkedG = goalParked(g), doneG = goalIsDone(g);
+    const parkedG = goalParked(g) || !!g.parkedRecord, doneG = goalIsDone(g);
     if (doneG) sum.appendChild(el("span", "chip", "complete"));
     if (g.ledger && g.ledger !== g.id) sum.appendChild(el("span", "chip", g.ledger));
     if (g.by && g.by.length) sum.appendChild(el("span", "chip", "linked by " + g.by.join(", ")));
+    if (g.parkedRecord) sum.appendChild(el("span", "chip", "not in the ledger"));
     if (kind === "factory") sum.appendChild(el("span", "chip factory-chip", "Factory"));
     if (setAside(g)) sum.appendChild(el("span", "chip park-chip", goalParkText(g) || "parked"));   /* #14005: the ledger says whether; the record may add until when */
     if (g.rank != null && g.rank !== "") sum.appendChild(el("span", "chip rank", "rank " + txt(g.rank)));
@@ -5283,11 +5291,15 @@ html.lib-strip.rd-open body { padding-right: 0; }
     sum.appendChild(idTitle(g.id, txt(g.title)));
     if (goalIsDone(g)) sum.appendChild(el("span", "chip", "complete"));
     if (setAside(g)) { d.className += " gparked"; sum.appendChild(el("span", "chip park-chip", "parked")); }
-    if (g.clash) sum.appendChild(el("span", "chip clash", "clash: another goal also points to " + g.clash));
+    if (g.part) {
+      const b = el("button", "jump", "part of " + g.part); b.type = "button"; b.setAttribute("aria-label", "Show goal " + g.part + ", the main goal");
+      b.addEventListener("click", (ev) => { ev.preventDefault(); gotoRef(g.part); });
+      sum.appendChild(b);
+    }
     if (g.rank != null) sum.appendChild(el("span", "chip rank", "rank " + g.rank));
     addKV(kv, "Status", g.status);
     addKV(kv, "Finish line", g.finish_line);
-    addKV(kv, "Dashboard record", g.clash ? "none shown: two goals of the ledger point to " + g.clash : "none");
+    addKV(kv, "Dashboard record", g.part ? "none of its own: part of " + g.part : "none");
     body.appendChild(kv);
     d.append(sum, body);
     return d;
@@ -5363,14 +5375,15 @@ html.lib-strip.rd-open body { padding-right: 0; }
   const KIND_SUFFIX = { directed: "gd", factory: "gf", standing: "gs" };
   function errFor(kind) { return $("err-" + KIND_SUFFIX[kind]); }
   /* #14005: the ledger's status and rank are the ones shown. */
-  const setAside = (g) => (g.ledger ? g.status === "parked" : goalParked(g));
+  const setAside = (g) => (g.ledger ? g.status === "parked" : g.parkedRecord !== undefined ? g.parkedRecord : goalParked(g));
+  const apartRest = () => (SESSION ? [] : goalsNow().apart.filter((g) => !g.parkedRecord));
   function goalsOf(kind) {   /* the open goals with a record; `bare` ones have no kind */
     return allGoalsEff().filter((g) => !g.bare && kindOf(g) === kind && !setAside(g) && !goalIsDone(g))   /* parked goals leave the open lists and the top-goal line */
       .sort((a, b) => byRank(a, b) || a.id.localeCompare(b.id));
   }
   function parkedGoals() {   /* parked goals keep their rank; soonest wake date first, "until I unpark" last */
     const until = (g) => txt(g.parked && g.parked.until) || "\uffff";
-    return allGoalsEff().filter((g) => setAside(g) && !goalIsDone(g))
+    return allGoalsEff().concat(SESSION ? [] : goalsNow().apart).filter((g) => setAside(g) && !goalIsDone(g))
       .sort((a, b) => until(a).localeCompare(until(b)) || byRank(a, b) || a.id.localeCompare(b.id));
   }
   /* Priorities: the owner's order and focus rulings under a goal (P<hex>) */
@@ -5396,6 +5409,9 @@ html.lib-strip.rd-open body { padding-right: 0; }
   /* #14005: one line above the lists when the ledger is not there to show. */
   function paintLedgerLine(lg) {
     const p = $("goals-ledger"); p.replaceChildren();
+    if (lg.of && lg.of.view && lg.of.error) {   /* #14005: the answer on screen is an old one */
+      p.hidden = false; p.classList.add("bad"); p.textContent = "Old goal data, not current. " + lg.of.error + "."; return;
+    }
     p.hidden = lg.state === "ok"; p.classList.toggle("bad", lg.state === "unreadable");
     if (lg.state === "loading") p.textContent = "Loading the Architect's ledger\u2026";
     else if (lg.state === "unreadable") p.textContent = "The Architect's Intent Ledger is not readable" + (lg.error ? " (" + lg.error + ")" : "") + ". No goals are shown, because the dashboard's own records may be old.";
@@ -5427,7 +5443,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const doneL = allGoalsEff().filter(goalIsDone).sort((a, b) => txt(b.done_at).localeCompare(txt(a.done_at)) || a.id.localeCompare(b.id));
     fillList($("list-gc"), goalRows(doneL), "No completed goals.");
     $("n-gc").textContent = String(doneL.length);
-    const apartL = lg ? lg.apart : [];
+    const apartL = lg ? apartRest() : [];
     fillList($("list-gn"), goalRows(apartL), "Every record has a goal in the ledger.");
     $("n-gn").textContent = String(apartL.length);
     $("sub-gn").hidden = !apartL.length;
@@ -5444,7 +5460,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     if (!(lg ? lg.shown : goals).length) { $("goals-sum").textContent = "No goals recorded yet. The Architect writes them on its next pass."; return; }
     const top = dir[0];
     const gsum = $("goals-sum"); gsum.textContent = "";
-    addText(gsum, (top ? "Top: " + top.id + " · " + (txt(top.title) || top.id) + (top.status ? " — " + txt(top.status) : "") : std.length + " standing goals") + unassigned);
+    addText(gsum, (lg && lg.state === "ok" && lg.error ? "Old data \u00b7 " : "") + (top ? "Top: " + top.id + " · " + (txt(top.title) || top.id) + (top.status ? " — " + txt(top.status) : "") : std.length + " standing goals") + unassigned);
   }
 
   /* ---------- session controls: activate an idle session, prioritize its work ---------- */
@@ -5831,6 +5847,7 @@ html.lib-strip.rd-open body { padding-right: 0; }
     bindOpen(d, "sess:" + s.id, false);
     const sum = el("summary");
     sum.appendChild(idTitle(s.id, s.name, "title name", true));
+    const helper = helperChip(s); if (helper) sum.appendChild(helper);
 
     const roll = sessionRollup(s, sessionTasks(s), stepMap);
     if (roll.summary) { const ss = el("span", "sess-sum", roll.summary); ss.title = roll.summary; sum.appendChild(ss); }
@@ -5949,14 +5966,20 @@ html.lib-strip.rd-open body { padding-right: 0; }
     const byName = new Map();
     docs.forEach((d) => { if (d && d.name) byName.set(String(d.name), d); });
     if (!f) return docs.filter((d) => String(d.name) !== POLLER_NAME).map((d) => Object.assign({}, d, { status: docStatus(d.state) }));
-    return Object.keys(f).filter((n) => n !== POLLER_NAME).map((n) => {
-      const d = byName.get(n) || { id: n, name: n, virtual: true, state: "" };
+    return Object.keys(f).filter((n) => n !== POLLER_NAME || f[n].helper).map((n) => {
+      const d = f[n].helper ? { id: n, name: n, virtual: true, helper: true, state: "" } : byName.get(n) || { id: n, name: n, virtual: true, state: "" };
       return Object.assign({}, d, { status: f[n].status || docStatus(d.state) });
     });
   }
+  /* #14005: the Architect's poller is listed, read-only, so the session count equals `tmux ls`. */
+  function helperChip(s) {
+    if (!s.helper) return null;
+    const c = el("span", "chip", "helper"); c.title = "The Architect's poller. No agent runs in it.";
+    return c;
+  }
   function sessionCountTip(rows, fleet) {
     const ina = rows.filter((r) => r.status === "inactive").length;
-    return "Managed sessions: every live agent session in tmux, with or without a tm- name (the poller tm-architect-poll excluded; a plain shell is none), plus any session row whose tmux session ended in the last 24 hours (shown inactive until it retires). Inactive = no live agent session: no tmux session, or a tmux pane at a bare shell. " +
+    return "Managed sessions: every live agent session in tmux, with or without a tm- name (the Architect's poller is a helper row; a plain shell is none), plus any session row whose tmux session ended in the last 24 hours (shown inactive until it retires). Inactive = no live agent session: no tmux session, or a tmux pane at a bare shell. " +
       rows.length + " in all, " + (rows.length - ina) + " live, " + ina + " inactive." + (fleet ? "" : " Live tmux data has not loaded; every recorded row is shown.");
   }
   /* END sessionStatus */
@@ -7421,26 +7444,56 @@ function dailyCheckView(c) {
   }
   /* The Goals section is painted from the same answer. */
   function hand(view, error) { setTimeout(function () { if (window.onLedgers) window.onLedgers(view, error); }, 0); }   // its own task: a paint error there is no bad reply here
-  function fail(why) {
+  /* #14005: the last good answer and when it was asked for. It is marked old after a failed read or past FRESH_MS, and dropped past KEEP_MS.
+     Reads are ordered by a counter. A clock set back makes the age unknown: marked old, dropped KEEP_MS after that was seen. */
+  var FRESH_MS = 60 * 1000, KEEP_MS = 10 * 60 * 1000, good = null, asked = 0, heard = 0;
+  function unsure() { good.lost = true; good.at = Date.now(); }
+  function since() { if (Date.now() < good.at) unsure(); return Date.now() - good.at; }
+  function stale() { return since() > FRESH_MS || good.lost; }
+  function old(msg, ms) {
+    var min = Math.floor(ms / 60000), age = good.lost ? "of unknown age" : (min < 1 ? "less than 1 min" : min + " min") + " old";
+    var why = "The last good answer is " + age + "; " + msg, was = dailyCheckView(good.data.daily_check);
+    document.getElementById("il-sum").textContent = "Old data. " + why; document.getElementById("n-il").textContent = "!";
+    check({ bad: true, line: "Old data, not current. " + why + ". Last known " + was.line, items: was.items });
+    rows.classList.add("il-old"); hand(good.data, why);
+  }
+  function fail(why, read) {
+    if (read < heard) return;   // #14005: a newer read has answered
+    var msg = "GET /api/il: " + (why || "no answer"), ms = good ? since() : 0;
+    last = "";
+    if (good && ms <= KEEP_MS) { old(msg, ms); return; }
+    good = data = null; dirty = false; rows.classList.remove("il-old");
+    rows.textContent = ""; rows.appendChild(el("p", "empty", "The ledgers are not readable."));
     document.getElementById("il-sum").textContent = "unavailable" + (why ? " (" + why + ")" : ""); document.getElementById("n-il").textContent = "!";   // #11588: an error mark, never a stuck loading mark
     check({ bad: true, line: "Daily ledger check: not known, GET /api/il did not answer.", items: [] });
-    last = ""; hand(null, "GET /api/il: " + (why || "no answer"));
+    hand(null, msg);
   }
-  function show(text) {
-    if (text === last) return; last = text;
-    data = JSON.parse(text); var t = data.totals;
-    document.getElementById("n-il").textContent = String(t.sessions);
-    document.getElementById("il-sum").textContent = (t.tasks_open + t.tasks_running) + " tasks · " + (t.items_open + t.items_answered) + " items" + (t.errors ? " · " + t.errors + " unreadable" : "");
-    paint(); check(dailyCheckView(data.daily_check)); hand(data, "");
+  function show(text, sent, read) {
+    if (text !== last) {
+      var d = JSON.parse(text), t = d.totals;
+      var sum = (t.tasks_open + t.tasks_running) + " tasks · " + (t.items_open + t.items_answered) + " items" + (t.errors ? " · " + t.errors + " unreadable" : "");
+      data = d; last = text; rows.classList.remove("il-old");
+      document.getElementById("n-il").textContent = String(t.sessions);
+      document.getElementById("il-sum").textContent = sum;
+      paint(); check(dailyCheckView(data.daily_check)); hand(data, "");
+    }
+    good = { at: sent, data: data }; heard = read;
+    if (stale()) fail("the answer came late");   // #14005: asked before a sleep or a clock change
   }
   function poll() {
-    var x = new XMLHttpRequest(); x.open("GET", "/api/il"); x.timeout = 8000;
-    x.onload = function () { if (x.status === 200) { try { show(x.responseText); } catch (_) { fail("bad reply"); } } else fail(x.status); };
-    x.onerror = x.ontimeout = function () { fail(""); };
+    if (good && stale()) fail("waiting for an answer");   // #14005: say so before the read ends
+    var x = new XMLHttpRequest(), sent = Date.now(), read = ++asked; x.open("GET", "/api/il"); x.timeout = 8000;
+    x.onload = function () { if (read < heard) return; if (x.status === 200) { try { show(x.responseText, sent, read); } catch (_) { fail("bad reply"); } } else fail(x.status); };
+    x.onerror = x.ontimeout = function () { fail("", read); };
     x.send();
   }
   sec.open = true;   /* heading row hidden: the header session picker selects; the ledger rows always show */
   poll(); setInterval(poll, 30000);
+  /* #14005: a sleep stops the timers and may fire no event, so a jump of the wall clock, either way, starts a read. */
+  var ticked = Date.now();
+  setInterval(function () { var now = Date.now(), back = now < ticked, slept = now - ticked > 10000; ticked = now; if (back && good) unsure(); if (back || slept) poll(); }, 1000);
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState !== "hidden") poll(); });
+  window.addEventListener("pageshow", function (e) { if (e.persisted) poll(); });
 })();
 /* END ilLedgers */
 </script>
