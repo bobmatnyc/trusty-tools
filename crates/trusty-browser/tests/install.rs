@@ -67,7 +67,7 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// active values in netcapture.js, and emulation.js shares its attachment with them;
 /// #12777: pages.js names the captured size and the limit on CaptureTooLarge;
 /// #14448: pages.js waits for the page size to settle after its own attach.
-const EMBEDDED_SIGNATURE: &str = "3b5f7e5ff530b728a0feb7198f9bcc3aa9bc60df67b4ef3dc82cba8e670a5128";
+const EMBEDDED_SIGNATURE: &str = "afff00dee3ec09cc2b281b2cf15637fb815345958a84486215b7485bbdda5084";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";
