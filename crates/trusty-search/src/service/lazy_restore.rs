@@ -80,12 +80,14 @@ impl DeleteWatch {
 /// What: builds the indexer via `build_indexer_from_entry`, derives warm-boot
 /// stages from on-disk artifacts, constructs an `IndexHandle`, runs its schema
 /// chain (#13752), and registers it in `state.registry` unless the index was
-/// deleted since the restore started. Idempotent if the index is already registered. After
+/// deleted since the restore started. An id with neither a cold nor a failed
+/// record any more is not restored. Idempotent if the index is already registered. After
 /// registering it clears the id's failed mark and consumes its cold entry
 /// (#12810). The handle registers with its activity clock stamped (#13265).
 /// Test: exercised via `get_or_load_index_loads_cold_index` (mock restore),
 /// `a_lazy_load_runs_the_schema_chain_before_the_index_is_served`,
 /// `an_index_deleted_while_its_lazy_chain_runs_stays_deleted`,
+/// `a_load_whose_cold_entry_a_delete_removed_registers_nothing`,
 /// `on_demand_registration_clears_a_stale_failed_mark`,
 /// `a_just_restored_non_member_is_not_parked_by_the_next_sweep`, and the
 /// lazy-warmboot integration test scenario.
@@ -103,6 +105,14 @@ pub(crate) async fn restore_index_on_demand(
     // #12810: the cold entry this restore loads from, so the reap after
     // registration removes that entry and never a newer one.
     let cold_token = state.cold_store.entry_token(&id);
+    // #13752: `entry` is a copy the caller took before it waited. A delete that
+    // finished since purged the id's cold and failed records, and then its
+    // cancel flag, so `watch` cannot see it. Read after `watch` started: a
+    // delete still running holds the flag that `watch` has.
+    if state.cold_store.get_persisted(&id).is_none() {
+        tracing::warn!(index_id = %id, "lazy-load: nothing restored: the index has no cold entry any more (deleted, or loaded by another request)");
+        return;
+    }
 
     // Issue #3993 (Gap F): `find_root_path_collision` (issue #2336) originally
     // scanned only LIVE handles, so it was structurally blind to cold/unloaded

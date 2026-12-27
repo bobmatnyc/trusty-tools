@@ -57,6 +57,8 @@ async fn restored(id: &str, root: &Path) -> (Arc<SearchAppState>, Arc<IndexHandl
         exclude_globs: vec![BAD.to_string()],
         ..Default::default()
     };
+    // #13752: a restore needs the id's cold entry.
+    state.cold_store.register_cold_entries(vec![entry.clone()]);
     crate::service::lazy_restore::restore_index_on_demand(&state, &embedder, entry).await;
     let handle = state.registry.get(&IndexId::new(id)).expect("restored");
     let idx = handle.indexer.read().await;

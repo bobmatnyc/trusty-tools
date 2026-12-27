@@ -14,5 +14,6 @@ Fixed
   a retry after it ends is accepted. A failed chain is reported as `migration_error` with status
   `degraded`, as at boot. An index deleted
   while it loads stays deleted: it is not registered, not parked cold, and
-  its files are not written back. `TRUSTY_DISABLE_MIGRATIONS=1` skips it, as at
-  boot (Refs #13752).
+  its files are not written back. A request that was waiting for the load when
+  the index was deleted no longer brings it back; it answers `404`.
+  `TRUSTY_DISABLE_MIGRATIONS=1` skips the chain, as at boot (Refs #13752).
