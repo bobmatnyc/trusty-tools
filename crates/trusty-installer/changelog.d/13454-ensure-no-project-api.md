@@ -1,0 +1,5 @@
+Breaking
+
+- The public function `commands::ensure::mcp_patch::patch_all` is removed. Call `commands::ensure::mcp_patch::patch_all_in(Path::new("."))` for the same unguarded patch of `./.mcp.json`. To patch only inside a project folder, call `commands::ensure::project_setup::run_stages` (#13454).
+- The public async function `commands::ensure::project_setup::run_stages` returns `(Vec<EnsureOutcome>, Vec<StageOutcome>)` instead of `Vec<StageOutcome>`, and now patches `.mcp.json` itself. Take `.1` for the stage rows and `.0` for the per-member patch rows, and drop any separate patch call made next to it. Inside a project folder the stage rows are still `index-register` and `palace-create`. Outside one, or when the folder cannot be examined, `.0` is empty and `.1` starts with an extra `mcp-json` row, skipped or failed (#13454).
+- The public struct `commands::verify_tail::VerifyTailReport` gains the public field `ensure_refused: Option<StageOutcome>`. Code that builds the struct with a literal sets `ensure_refused: None`, and a pattern that names every field adds it or `..` (#13454).
