@@ -20,7 +20,7 @@ use trusty_common::install_paths::MPM_DIR_NAME;
 
 use super::{
     FleetEnv, RESUME_FAILS, common, dir_arg, fake_claude, flag_value, kill_and_wait, launch_flags,
-    launch_pids, text, tmux_cmd, wait_gone,
+    launch_pids, text, tmux_cmd, wait_gone, warm,
 };
 
 /// The Architect's tmux session.
@@ -599,13 +599,18 @@ const LAUNCHD_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 
 /// Put a `name` in the scratch HOME's `~/.local/bin` that logs its arguments
 /// and runs `target`; returns the log.
-fn home_stub(lab: &Lab, name: &str, target: &Path) -> PathBuf {
+///
+/// #12442: the stub runs once here with `version`, so macOS's first-exec check
+/// is not paid inside `tm`'s 5 s version probe. The log is then emptied, so
+/// every line in it is a later caller's.
+fn home_stub(lab: &Lab, name: &str, target: &Path, version: &str) -> PathBuf {
     let bin = lab.env.home.path().join(".local/bin");
     std::fs::create_dir_all(&bin).expect("~/.local/bin");
     let log = lab.root.path().join(format!("{name}-stub.log"));
+    let stub = bin.join(name);
     // See #10248
     trusty_common::exec_stub::write_executable(
-        &bin.join(name),
+        &stub,
         format!(
             "#!/bin/sh\necho \"$*\" >> {:?}\nexec {:?} \"$@\"\n",
             log.display().to_string(),
@@ -613,6 +618,8 @@ fn home_stub(lab: &Lab, name: &str, target: &Path) -> PathBuf {
         ),
     )
     .expect("home stub");
+    warm(&stub, &[version]);
+    std::fs::write(&log, "").expect("empty the stub log");
     log
 }
 
@@ -628,9 +635,14 @@ fn a_daemon_on_the_launchd_path_restarts_the_architect_14511() {
     };
     assert!(!system("claude"), "a real claude is on {LAUNCHD_PATH}");
     let mut lab = Lab::new(Some(true));
-    let claude = home_stub(&lab, "claude", &lab.env.bin.path().join("claude"));
+    let claude = home_stub(
+        &lab,
+        "claude",
+        &lab.env.bin.path().join("claude"),
+        "--version",
+    );
     let real = trusty_common::bin_resolve::resolve_binary("tmux").expect("tmux");
-    let tmux = home_stub(&lab, "tmux", &real);
+    let tmux = home_stub(&lab, "tmux", &real, "-V");
     lab.stop_daemon();
     lab.kill_server();
     lab.daemon_path = Some(LAUNCHD_PATH);
