@@ -115,6 +115,12 @@ fn each_index_state_is_reported_and_nothing_is_queued() {
             true,
             Some("index_loading"),
         ),
+        (
+            "parked by an operator",
+            refusal(-32009, "index_parked", Some("demo")),
+            true,
+            Some("trusty-search project unpark demo"),
+        ),
     ];
     for (case, reply, pinned, want) in rows {
         let (report, calls) = open_against(&root, move |_| reply.clone());
@@ -168,6 +174,40 @@ fn an_older_daemon_is_only_read() {
         "another project's index is never named"
     );
     assert_eq!(calls, read[..2]);
+}
+
+/// Why: an operator's park must be told apart from a missing index on an older
+/// daemon too, or a new worktree would create an index over it (#14528).
+/// What: its list gives each park row a reason. A decommission park, a row with
+/// no reason and another root's park stay `NotListed`.
+/// Test: this test.
+#[test]
+fn an_older_daemon_reports_an_operator_park() {
+    let tmp = tempfile::tempdir().expect("root");
+    let root = tmp.path().to_path_buf();
+    let elsewhere = PathBuf::from("/nonexistent/other");
+    let rows = [
+        (&root, Some("operator"), true),
+        (&root, Some("worktree"), true),
+        (&root, Some("decommissioned"), false),
+        (&root, None, false),
+        (&elsewhere, Some("operator"), false),
+    ];
+    for (at, reason, parked) in rows {
+        let row = json!({ "id": "demo", "root_path": at, "parked": true, "reason": reason });
+        let (report, calls) = open_against(&root, move |method| match method {
+            METHOD_INDEXES_LIST => Ok(json!({ "indexes": [], "parked": [row.clone()] })),
+            _ => Err(RpcError::new(-32601, "method not found")),
+        });
+        assert_eq!(calls, [METHOD_PROJECT_OPEN, METHOD_INDEXES_LIST]);
+        let want = match (parked, reason) {
+            (true, Some(reason)) => ProjectIndexState::Parked(reason.to_string()),
+            _ => ProjectIndexState::NotListed,
+        };
+        assert_eq!(report.state, want, "{at:?} {reason:?}");
+        let text = report.problem().expect("reported");
+        assert_eq!(text.contains("project unpark demo"), parked, "{text}");
+    }
 }
 
 /// Why: an unrelated project's index must never be pinned or named as this

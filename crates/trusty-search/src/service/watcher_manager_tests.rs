@@ -43,6 +43,19 @@ fn disable_env_gate_only_matches_one() {
     assert!(!watcher_disabled_for_value(Some("11")));
 }
 
+/// Why: a caller that waits until an index is watched must learn that a
+/// serve-only one never is (#14528).
+/// Test: this test.
+#[test]
+fn a_serve_only_index_is_never_watchable_14528() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mgr = WatcherManager::new();
+    let mut handle = handle_for("idx", dir.path());
+    assert_eq!(mgr.can_watch(&handle), !watcher_disabled());
+    Arc::get_mut(&mut handle).expect("one owner").serve_only = true;
+    assert!(!mgr.can_watch(&handle));
+}
+
 /// Why: spawning twice for the same index must keep exactly one watcher so
 /// re-registration (e.g. a reindex that re-registers the handle) never
 /// leaks watchers.

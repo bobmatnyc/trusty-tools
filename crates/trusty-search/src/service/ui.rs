@@ -285,11 +285,14 @@ enum NoContext {
 /// *and* the structured chunks so callers (MCP, CLI) can cite sources.
 /// What: Performs a `top_k` search on `index_id` with `query`, returns
 /// [`Context`]. #14545: a parked index is loaded through [`index_for_read`].
+/// #14528: a chat is a use of the index, so it starts the watcher of one a
+/// session start only opened.
 /// Test: `chat_on_an_unloaded_handle_never_answers_without_sources`,
-/// `chat_during_a_slow_refill_says_that_it_is_degraded`. With an
+/// `chat_during_a_slow_refill_says_that_it_is_degraded`,
+/// `a_chat_after_an_open_picks_up_edits_and_deletes`. With an
 /// unknown index_id, returns Err. With a valid index, the
 /// returned context contains `[File: ...]` markers and `sources.len() <= top_k`.
-async fn search_for_context(
+pub(crate) async fn search_for_context(
     state: &Arc<SearchAppState>,
     index_id: &str,
     query: &str,
@@ -304,6 +307,8 @@ async fn search_for_context(
             StatusCode::NOT_FOUND => NoContext::Failed("index not found".to_string()),
             _ => NoContext::Refused(refusal),
         })?;
+    // #14528: before the read guard below; the owed work reads the indexer.
+    crate::service::server::record_query_stamp(state, &id).await;
     let q = SearchQuery {
         text: query.to_string(),
         top_k,

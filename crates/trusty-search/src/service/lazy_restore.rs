@@ -342,10 +342,11 @@ pub(crate) async fn restore_index_on_demand_as(
     // #14528: recorded before the handle is visible; a full load owes nothing.
     match mode {
         LoadMode::OpenOnly => {
-            let owed = crate::service::server::OwedAfterOpen {
+            let owed = crate::service::server::OwedRepairs {
                 deferred_embed_pending,
                 chunk_count,
             };
+            let owed = crate::service::server::OwedAfterOpen::after_load(owed);
             state.opened_idle.insert(id.clone(), owed);
         }
         LoadMode::Full => {

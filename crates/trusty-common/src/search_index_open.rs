@@ -48,6 +48,9 @@ pub enum ProjectIndexState {
     /// A daemon older than the open call lists no index at this root; it may be
     /// missing or parked.
     NotListed,
+    /// Parked for a reason a session start does not undo, and left parked; the
+    /// text is the daemon's park reason.
+    Parked(String),
     /// Loaded, but it holds nothing; the text says why when it is known.
     Empty(String),
     /// Loaded and usable, but not known to be current; the text says why.
@@ -113,6 +116,13 @@ impl ProjectIndexReport {
                 "trusty-search lists no index for {root} (missing or parked); update \
                  trusty-search, or {fix}"
             ),
+            ProjectIndexState::Parked(reason) => {
+                let id = self.index_id.as_deref().unwrap_or("<index_id>");
+                format!(
+                    "{index} is parked ({reason}) and stays parked, so this session has no \
+                     search index; run `trusty-search project unpark {id}` to use it again"
+                )
+            }
             ProjectIndexState::Empty(why) => {
                 format!("{index} is empty{why}; {fix} if it stays empty")
             }
@@ -167,8 +177,8 @@ fn open_blocking(socket: &Path, root: &Path) -> ProjectIndexReport {
 /// Load the index at `root` through `socket` and report its state (#14528).
 ///
 /// Why: see the module doc.
-/// What: one `search.project.open`. Its refusals map to `NotIndexed` or
-/// `Unavailable`; an answer for another root, or without an index id, is
+/// What: one `search.project.open`. Its refusals map to `NotIndexed`, `Parked`
+/// or `Unavailable`; an answer for another root, or without an index id, is
 /// `Unavailable` with no id. A daemon that does not know the method is read
 /// only, see [`read_older_daemon`].
 /// Test: `each_index_state_is_reported_and_nothing_is_queued`,
@@ -215,8 +225,12 @@ async fn refused(socket: &Path, root: &Path, error: &anyhow::Error) -> ProjectIn
     if data("error") == Some("project_not_indexed") {
         return ProjectIndexReport::new(root, None, ProjectIndexState::NotIndexed);
     }
-    // The daemon names an index it has at this root but could not load now.
+    // The daemon names an index it has at this root but did not load.
     let id = data("index_id").map(str::to_string);
+    if data("error") == Some("index_parked") {
+        let reason = data("reason").unwrap_or("unknown").to_string();
+        return ProjectIndexReport::new(root, id, ProjectIndexState::Parked(reason));
+    }
     ProjectIndexReport::unavailable(root, id, rpc.message.clone())
 }
 
@@ -225,8 +239,11 @@ async fn refused(socket: &Path, root: &Path, error: &anyhow::Error) -> ProjectIn
 /// Why: asking an older daemon to load or unpark an index queues a reindex, so
 /// it is only read.
 /// What: finds the id by root in `search.indexes.list`, then reads
-/// `search.index.status`. A failed read is `Unavailable`.
-/// Test: `an_older_daemon_is_only_read`.
+/// `search.index.status`. A failed read is `Unavailable`. The same list names
+/// the parked indexes with their reason, so a park an operator asked for is
+/// `Parked` here too; a decommission park stays `NotListed`.
+/// Test: `an_older_daemon_is_only_read`,
+/// `an_older_daemon_reports_an_operator_park`.
 async fn read_older_daemon(socket: &Path, root: &Path) -> ProjectIndexReport {
     let params = serde_json::json!({ "details": true });
     let list = match call_at(socket, METHOD_INDEXES_LIST, params, READ_TIMEOUT).await {
@@ -237,6 +254,9 @@ async fn read_older_daemon(socket: &Path, root: &Path) -> ProjectIndexReport {
         }
     };
     let Some(id) = index_id_serving_root(&list, root) else {
+        if let Some((id, reason)) = kept_park_at(&list, root) {
+            return ProjectIndexReport::new(root, Some(id), ProjectIndexState::Parked(reason));
+        }
         return ProjectIndexReport::new(root, None, ProjectIndexState::NotListed);
     };
     let params = serde_json::json!({ "index_id": id });
@@ -245,6 +265,24 @@ async fn read_older_daemon(socket: &Path, root: &Path) -> ProjectIndexReport {
         Err(e) => ProjectIndexState::Unavailable(format!("its status could not be read ({e:#})")),
     };
     ProjectIndexReport::new(root, Some(id), state)
+}
+
+/// The id and reason of a park at `root` that a session start leaves alone, from
+/// a `search.indexes.list` body (#14528).
+///
+/// What: a `parked` row with no reason is only unloaded, and `decommissioned` is
+/// the one reason tm writes by itself; neither counts.
+/// Test: `an_older_daemon_reports_an_operator_park`.
+fn kept_park_at(list: &Value, root: &Path) -> Option<(String, String)> {
+    let rows = list.get("parked").and_then(Value::as_array)?;
+    rows.iter().find_map(|row| {
+        let text = |key: &str| row.get(key).and_then(Value::as_str);
+        let reason = text("reason").filter(|r| *r != "decommissioned")?;
+        if !crate::identifies_same_path(Path::new(text("root_path")?), root) {
+            return None;
+        }
+        Some((text("id")?.to_string(), reason.to_string()))
+    })
 }
 
 /// The state one `search.index.status` body describes (#14528).
