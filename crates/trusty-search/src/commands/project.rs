@@ -12,6 +12,7 @@
 use anyhow::{Context as _, Result};
 use clap::{Args, Subcommand};
 use serde_json::{json, Value};
+use trusty_search::service::daemon_client::DaemonClient;
 use trusty_search::service::rpc::project_map::{
     METHOD_PROJECT_MAP, METHOD_PROJECT_PARK, METHOD_PROJECT_PIN, METHOD_PROJECT_UNPARK,
 };
@@ -80,7 +81,8 @@ pub enum ProjectAction {
 ///
 /// # Errors
 ///
-/// When the daemon is unreachable or refuses the call, or — for
+/// When the daemon is unreachable or refuses the call, when an unpark queued no
+/// reindex (#14185), or — for
 /// `rebuild-map` — when the registry cannot be read or the map not moved.
 pub async fn handle_project(cmd: ProjectCommand) -> Result<()> {
     let (method, params) = match cmd.action {
@@ -92,10 +94,38 @@ pub async fn handle_project(cmd: ProjectCommand) -> Result<()> {
         ProjectAction::Pin { index_id } => (METHOD_PROJECT_PIN, json!({ "index_id": index_id })),
         ProjectAction::RebuildMap { yes } => return rebuild_map(yes).await,
     };
-    let client = daemon_rpc::connect().await?;
-    let body = daemon_rpc::call(&client, method, params).await?;
+    call_on(&daemon_rpc::connect().await?, method, params).await
+}
+
+/// Make one project call on `client` and print its answer.
+/// Test: `an_unpark_that_queued_no_reindex_fails_the_command_14185`.
+async fn call_on(client: &DaemonClient, method: &str, params: Value) -> Result<()> {
+    let body = daemon_rpc::call(client, method, params).await?;
     println!("{}", serde_json::to_string_pretty(&body)?);
+    if method == METHOD_PROJECT_UNPARK {
+        require_reindex_queued(&body)?;
+    }
     Ok(())
+}
+
+/// Fail an unpark whose answer queued no reindex (#14185).
+///
+/// Why: the daemon answers `unparked: true` and reports the missing reindex in
+/// the body, so the command exited 0 on an index nothing had refreshed.
+/// What: `Err` unless `reindex_queued` is `true`, naming the daemon's reason
+/// and whether the daemon will queue the reindex itself.
+/// Test: `an_unpark_that_queued_no_reindex_fails_14185`.
+fn require_reindex_queued(body: &Value) -> Result<()> {
+    if body["reindex_queued"] == true {
+        return Ok(());
+    }
+    let refusal = &body["reindex_error"];
+    let next = if refusal["body"]["reindex_deferred"] == true {
+        "the daemon queues it when the index has loaded"
+    } else {
+        "run `trusty-search reindex` in the project"
+    };
+    anyhow::bail!("the index was unparked but no reindex was queued ({refusal}); {next}")
 }
 
 /// `project rebuild-map`: quarantine the current map and migrate afresh.
@@ -120,4 +150,58 @@ async fn rebuild_map(yes: bool) -> Result<()> {
         map.projects.len()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Why: #14185 — the check must sit on the unpark call itself; no other
+    /// project call answers `reindex_queued`.
+    /// Test: this test.
+    #[tokio::test]
+    #[serial_test::parallel]
+    async fn an_unpark_that_queued_no_reindex_fails_the_command_14185() {
+        let daemon = crate::commands::mock_socket::mock_daemon(|_, _| {
+            Ok(json!({ "index_id": "idx", "unparked": true, "reindex_queued": false }))
+        })
+        .await;
+        let params = json!({ "index_id": "idx" });
+        let err = call_on(&daemon.client, METHOD_PROJECT_UNPARK, params.clone())
+            .await
+            .expect_err("nothing refreshes the index")
+            .to_string();
+        assert!(err.contains("no reindex was queued"), "{err}");
+        call_on(&daemon.client, METHOD_PROJECT_PARK, params)
+            .await
+            .expect("a park queues no reindex");
+    }
+
+    /// Why: #14185 — `project unpark` exited 0 when nothing would refresh the
+    /// index. An absent field is not a queued reindex either.
+    /// Test: this test.
+    #[test]
+    fn an_unpark_that_queued_no_reindex_fails_14185() {
+        require_reindex_queued(&json!({ "unparked": true, "reindex_queued": true }))
+            .expect("a queued reindex is a success");
+        for (body, want) in [
+            (json!({ "unparked": true }), "trusty-search reindex"),
+            (
+                json!({ "unparked": true, "reindex_queued": false, "reindex_error":
+                    { "status": 409, "body": { "error": "index_held" } } }),
+                "index_held",
+            ),
+            (
+                json!({ "unparked": true, "reindex_queued": false, "reindex_error":
+                    { "status": 503, "body":
+                        { "error": "index_loading", "reindex_deferred": true } } }),
+                "the daemon queues it",
+            ),
+        ] {
+            let err = require_reindex_queued(&body)
+                .expect_err("no reindex")
+                .to_string();
+            assert!(err.contains(want), "{want}: {err}");
+        }
+    }
 }

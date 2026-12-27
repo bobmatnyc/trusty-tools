@@ -13,7 +13,8 @@ filled in.
 Run: python3 -m pytest crates/trusty-browser/tests/extension/test_secret_fields_live.py
 Test: `test_the_typing_path_extension_apis_exist`, `test_page_type_at_types_only_in_readable_frames`,
 `test_a_typing_op_carrying_secret_origins_is_invalid`,
-`test_a_frame_ref_into_a_cross_origin_secret_field_types_with_no_grant`.
+`test_a_frame_ref_into_a_cross_origin_secret_field_types_with_no_grant`,
+`test_the_protected_autocomplete_tokens_are_treated_alike` (#14496).
 """
 
 import json
@@ -55,6 +56,17 @@ def pages(port):
 <input id="top-user" aria-label="Top user" style="left:20px;top:20px">
 <input id="top-pw" type="password" aria-label="Top password" style="left:20px;top:60px">
 <iframe id="cross" src="{child}/login" style="{BOX.format(x=20, y=120)}"></iframe>""",
+        # #14496: one field per protected autocomplete token, and two plain ones.
+        ("a.test", "/tokens"): """<title>Tokens</title>
+<input aria-label="number" autocomplete="section-x billing CC-Number" value="held-number">
+<input aria-label="csc" autocomplete="cc-csc" value="held-csc">
+<input aria-label="exp" type="month" autocomplete="cc-exp" value="2031-04">
+<select aria-label="month" autocomplete="cc-exp-month"><option>m-01<option selected>m-04<option>m-07</select>
+<select aria-label="year" autocomplete="cc-exp-year"><option>y-30<option selected>y-31</select>
+<div aria-label="editor" contenteditable="true" autocomplete="cc-number">held-editor</div>
+<input aria-label="holder" autocomplete="cc-name" value="plain-holder">
+<select aria-label="brand" autocomplete="cc-type"><option>b-1<option selected>b-2</select>
+<p>Marker m-04 stays</p>""",
         ("b.test", "/login"): """<title>Login</title><style>body{margin:0} input{position:absolute;left:10px;width:200px}</style>
 <input id="user" aria-label="Child user" style="top:10px">
 <input id="pw" type="password" aria-label="Child password" style="top:50px">""",
@@ -291,3 +303,44 @@ def test_a_frame_ref_into_a_cross_origin_secret_field_types_with_no_grant(by_ref
     assert reply.get("ok") is True, reply
     assert reply["result"] == {"document": by_ref["document"], "frame": {"id": match["frame"], "origin": child}}, reply
     assert values == {"top": EMPTY["top"], "child": {"user": "", "pw": "typed"}}, values
+
+
+def token_checks(worker, tab):
+    """Read, find, type, select and replace on /tokens; returns every reply by name."""
+    ask = lambda op, fields: worker.evaluate(ASK, [tab, op, fields])  # noqa: E731
+    read = ask("page_read", {"document": None, "scope_ref": None, "max_chars": 50000, "viewport_only": False,
+                             "include_text": True})
+    entries = {e["name"]: e for e in read["result"]["elements"]}
+    at = lambda name: {"document": read["result"]["document"], "ref": entries[name]["ref"]}  # noqa: E731
+    return {
+        "read": read["result"], "entries": entries,
+        "find": ask("page_find", {**FIND, "document": None, "name": "held-"})["result"]["matches"],
+        "number": ask("page_type", {**at("number"), "text": "typed"})["result"],
+        "exp": ask("page_type", {**at("exp"), "text": "2032-05"})["result"],
+        "month": [ask("page_select", {**at("month"), "value": v})["result"] for v in ["m-04", "m-07"]],
+        "brand": ask("page_select", {**at("brand"), "value": "b-1"})["result"],
+        "editor": ask("page_replace_text", {**at("editor"), "find": "held", "replace": "x", "occurrence": None}),
+    }
+
+
+def test_the_protected_autocomplete_tokens_are_treated_alike(site, tmp_path):
+    def body(worker, tab, page):
+        got = token_checks(worker, tab)
+        got["after"] = page.evaluate("() => [...document.querySelectorAll('input,select')].map(el => el.value)")
+        return got
+
+    got = session(tmp_path / "profile", tmp_path / "extension", site, body, path="/tokens")
+    entries, document = got["entries"], got["read"]["document"]
+    for name in ["number", "csc", "exp", "month", "year"]:
+        assert "value" not in entries[name], entries[name]
+        assert not any("selected" in o for o in entries[name].get("options", [])), entries[name]
+    assert [o["value"] for o in entries["month"]["options"]] == ["m-01", "m-04", "m-07"]
+    assert "held-" not in json.dumps(got["read"]) and got["find"] == []
+    assert "Marker m-04 stays" in got["read"]["text"]
+    assert entries["holder"]["value"] == "plain-holder" and entries["brand"]["value"] == "b-2"
+    assert got["number"] == {"document": document}
+    assert got["exp"] == {"document": document, "value": None}
+    assert got["month"] == [{"document": document, "value": None}] * 2
+    assert got["brand"] == {"document": document, "changed": True, "value": "b-1"}
+    assert got["editor"].get("error") == "NotTypable", got["editor"]
+    assert got["after"] == ["typed", "held-csc", "2032-05", "m-07", "y-31", "plain-holder", "b-1"]

@@ -55,6 +55,18 @@ pub const WINDOW_FORMAT_NOTE: &str = concat!(
     "as your next question.)",
 );
 
+/// The shortcut note the window appends before [`WINDOW_FORMAT_NOTE`]. A copy
+/// of `SHORTCUT_NOTE` in `prototype/chat/owner_requests.py`; it is not the
+/// owner's text (#14459).
+/// Test: `super::tests::unbacked_claim_cases_tests::the_window_format_note_matches_the_python_source`.
+pub const WINDOW_SHORTCUT_NOTE: &str = concat!(
+    "\n\n(Apple shortcuts, not part of the question: only when the owner asks for one of their shortcuts by name, ",
+    "end your reply with the ta-request block described next, with the key shortcut in place of fields: ",
+    r#"{"id": "run-timer", "question": "Start it?", "shortcut": {"name": "Tea timer", "text": "green"}}. "#,
+    "text is handed to it: at most 4000 characters, may be empty. The owner sees both and decides; the result ",
+    "comes as data, not as the owner's words.)",
+);
+
 /// Longest window-thread key accepted.
 pub const MAX_THREAD_KEY_LEN: usize = 64;
 
@@ -369,14 +381,17 @@ pub(crate) fn owner_part(text: &str) -> &str {
     text.strip_suffix(WINDOW_NAME_REQUEST).unwrap_or(text)
 }
 
-/// `text` without the naming request and then the request-format note, as
-/// `strip_request` in `prototype/chat/thread_names.py` strips a window ask.
+/// `text` without the naming request, the request-format note and the
+/// shortcut note, as `strip_request` in `prototype/chat/thread_names.py`
+/// strips a window ask. #14459: each note may be absent, so the ask of a chat
+/// server from before the shortcut note is stripped too.
 /// #13309: the claim guard reads only the owner's own words.
 /// #12850: so does the choice of an engine task read.
 /// Test: `super::tests::unbacked_claim_cases_tests::a_window_ask_match_or_count_with_no_call_is_replaced`.
 pub(crate) fn owner_question(text: &str) -> &str {
     let text = owner_part(text);
-    text.strip_suffix(WINDOW_FORMAT_NOTE).unwrap_or(text)
+    let text = text.strip_suffix(WINDOW_FORMAT_NOTE).unwrap_or(text);
+    text.strip_suffix(WINDOW_SHORTCUT_NOTE).unwrap_or(text)
 }
 
 /// Whether `text` is the owner's yes to write action `id`.

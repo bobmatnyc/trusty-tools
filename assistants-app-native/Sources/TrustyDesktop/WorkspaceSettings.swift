@@ -66,7 +66,7 @@ struct WorkspaceSettings: View {
         #if os(macOS)
         ZStack {
             profile.opacity(showingDevices ? 0 : 1).allowsHitTesting(!showingDevices).accessibilityHidden(showingDevices)
-            if showingDevices { PairedDevicesView(api: store.api) { showingDevices = false } }
+            if showingDevices { PairedDevicesView(api: store.api, assistants: store.assistants) { showingDevices = false } }
         }
         .sheet(isPresented: $showingUsage) { DesktopUsage(api: store.api) }
         #else

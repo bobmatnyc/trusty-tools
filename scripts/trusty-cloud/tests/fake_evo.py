@@ -26,6 +26,8 @@ from pathlib import Path
 ROOT = Path(os.environ["FAKE_NODE"])
 FORWARDER = "import time; print('{\"event\": \"start\", \"port\": 1}', flush=True); time.sleep(600)"
 
+TEST_STEP = ["sh", "-c", 'cat > /dev/null; sh -c "$TC_TEST" < /dev/null; echo "TC_TEST_EXIT=$?"']
+
 
 @contextlib.contextmanager
 def node():
@@ -54,18 +56,23 @@ def hold(text, side):
 def run_container(words):
     name = words[words.index("--name") + 1]
     forwarder = name.endswith("-fwd")
-    argv = [sys.executable, "-c", FORWARDER] if forwarder else json.loads(os.environ["FAKE_NODE_SERVE"])
+    argv = [sys.executable, "-c", FORWARDER] if forwarder else TEST_STEP if name.endswith("-test") \
+        else json.loads(os.environ["FAKE_NODE_SERVE"])
     # Docker's daemon knows a container before it runs: no command sees a running one that is not listed (the lock),
     # and a SIGTERM to this ssh waits until it is.
     ended = []
     signal.signal(signal.SIGTERM, lambda *_: ended.append(1))
     with node() as state:
-        child = subprocess.Popen(argv, start_new_session=True)
+        # The test step's output comes through this process, so that killing this ssh ends its output, as a real ssh.
+        child = subprocess.Popen(argv, start_new_session=True, stdout=subprocess.PIPE if argv is TEST_STEP else None,
+                                 stderr=subprocess.DEVNULL if argv is TEST_STEP else None)
         note_pid(child.pid)
         state["late" if (ROOT / "late").exists() and not forwarder else "containers"][name] = child.pid
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
     if ended:
         os.kill(os.getpid(), signal.SIGTERM)
+    if child.stdout:
+        print(child.stdout.read().decode(), end="", flush=True)
     code = child.wait()
     with node() as state:
         state["containers"].pop(name, None)
@@ -83,8 +90,8 @@ def docker(words):
             for name in words[2:]:
                 pid = state["containers"].pop(name, None)
                 if pid:
-                    with contextlib.suppress(ProcessLookupError):
-                        os.kill(pid, signal.SIGKILL)
+                    with contextlib.suppress(ProcessLookupError, PermissionError):      # macOS: EPERM for a zombie's
+                        os.killpg(pid, signal.SIGKILL)                                  # a container ends as a whole
         if words[0] == "rm" and (ROOT / "stuck").exists():
             print("Error response from daemon: cannot remove", file=sys.stderr)
             return 1
@@ -114,6 +121,8 @@ def remote(text):
         sys.stdin.buffer.read()
         return 0
     words = shlex.split(text)
+    if words[0].startswith("TC_TEST="):         # the test step's container runs only the test command
+        os.environ["TC_TEST"] = words.pop(0).removeprefix("TC_TEST=")
     if words[0] == "docker":
         return docker(words[3:])
     with node() as state:

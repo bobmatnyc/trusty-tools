@@ -212,13 +212,15 @@ impl Peer {
     /// tokens; (#12660) a wait that runs out keeps the connection and names
     /// reason `reply_timeout`, and a timeout names its `cause` and `next` step
     /// (`refusal::with_timeout_next`); an unknown error name is `BrowserRefused`; a
-    /// known one keeps only `REFUSAL_FIELDS`, plus (#11808) a well-formed
+    /// known one keeps only `REFUSAL_FIELDS`, plus (#12777) the checked sizes of a
+    /// `CaptureTooLarge` (`refusal::with_capture_sizes`) and (#11808) a well-formed
     /// `frame` on any worker refusal; a wrong email is `IdentityMismatch`, a
     /// wrong tab `TabMismatch`.
     /// Test: `captured_exchanges_replay_byte_identically`,
     /// `a_refused_frame_action_is_audited_with_the_frame_origin`,
     /// `an_unknown_click_outcome_names_its_site_and_where_it_landed`,
-    /// `a_timed_out_click_names_its_cause_and_next_step`.
+    /// `a_timed_out_click_names_its_cause_and_next_step`,
+    /// `a_capture_too_large_refusal_tells_the_agent_the_size_and_the_limit`.
     pub async fn page(
         &self,
         entropy: &dyn Entropy,
@@ -304,6 +306,7 @@ impl Peer {
                         refusal = refusal.with(*k, v.clone());
                     }
                 }
+                let refusal = crate::refusal::with_capture_sizes(refusal, &observed); // #12777
                 // #12639: an extension older than the broker sends PermissionNeeded with no remedy,
                 // and every worker sends InvalidUrl bare.
                 let refusal =

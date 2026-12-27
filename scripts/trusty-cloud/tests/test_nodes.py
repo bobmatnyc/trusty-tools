@@ -59,6 +59,21 @@ class EvoNodeTest(unittest.TestCase):
             self.assertIn(" ".join(flag), joined)
         self.assertEqual(docker[-1], "trusty-cloud-node:0123456789ab")
 
+    def test_every_node_kind_turns_the_periodic_compaction_off(self):
+        """`TCODE_CADENCE_TURNS=0` reaches tcode for each node kind and model."""
+        for model in ("mock", "live", "fake-upstream"):
+            with self.subTest(node="evo", model=model):
+                docker = remote(evo(model=model, signer_url="http://127.0.0.1:8787").serve_argv())
+                env = [docker[i + 1] for i, a in enumerate(docker) if a == "-e"]
+                self.assertEqual([e for e in env if e.startswith("TCODE_CADENCE")], ["TCODE_CADENCE_TURNS=0"])
+            with self.subTest(node="local", model=model), \
+                    mock.patch.dict(os.environ, {"TCODE_CADENCE_TURNS": "8", "KEPT": "yes"}):
+                node = evo(node="local", model=model)
+                self.addCleanup(node.remove)
+                env = node.serve_env() or os.environ
+                self.assertEqual(env.get("TCODE_CADENCE_TURNS"), "0")
+                self.assertEqual("KEPT" in env, model != "mock", "only a mock run's env is cut")
+
     def test_live_passes_the_signer_url_and_only_dummy_keys(self):
         docker = remote(evo(model="live", signer_url="http://172.17.0.1:8787").serve_argv())
         env = [docker[i + 1] for i, a in enumerate(docker) if a == "-e"]

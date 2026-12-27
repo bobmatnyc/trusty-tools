@@ -253,6 +253,7 @@ fn managed_arms_escape_daemon_sourced_fields() {
         state: raw.into(),
         runtime: raw.into(),
         attach_cmd: raw.into(),
+        search_index_warning: None,
     };
     let spawned_text = TelegramFormatter::format(&spawned);
     assert!(
@@ -270,6 +271,7 @@ fn managed_arms_escape_daemon_sourced_fields() {
         state: raw.into(),
         action: raw.into(),
         workspace_removed: None,
+        search_index_warning: None,
     };
     let lifecycle_text = TelegramFormatter::format(&lifecycle);
     assert!(

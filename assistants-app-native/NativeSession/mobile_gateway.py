@@ -477,9 +477,11 @@ def main():
     for cmd in ("approve", "revoke"):
         commands.add_parser(cmd).add_argument("id")
     commands.add_parser("log").add_argument("--since", default="24h", help="90s, 15m, 24h or 7d")
-    for name in ("workspace", "okg"):  # #14392: okg opens the knowledge trees to one device
+    for name in ("workspace", "okg"):  # #14392: okg opens a knowledge tree to one device
         capability = commands.add_parser(name)
         capability.add_argument("id")
+        if name == "okg":
+            capability.add_argument("assistant")  # #14438: one switch per device and assistant
         capability.add_argument("mode", choices=["on", "off"])
     args = cli.parse_args()
     if args.cmd == "log":
@@ -506,8 +508,8 @@ def main():
         store.set_workspace(args.id, args.mode == "on")
         result = {"id": args.id, "workspace": args.mode == "on"}
     elif args.cmd == "okg":
-        okg_switch.turn(store, args.id, args.mode == "on")
-        result = {"id": args.id, "okg": args.mode == "on"}
+        okg_switch.turn(store, args.id, args.assistant, args.mode == "on")
+        result = {"id": args.id, "assistant": args.assistant, "okg": args.mode == "on"}
     elif args.cmd == "revoke":
         if not store.revoke(args.id):
             cli.exit(1, "Device is not enrolled.\n")
