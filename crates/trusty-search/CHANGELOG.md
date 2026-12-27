@@ -324,6 +324,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The text output of `search`, `query`, `lexical`, `semantic` and `kg` now ends
   with a warning line when files are being re-indexed and the results may be
   incomplete. Before, only the JSON output said so (Refs #14411).
+- A rescan that could not write a batch of files to the index's on-disk store now reports the failure and is retried. Before, the failure was only logged as a warning and the rescan ended as complete, so the files' chunks were held in memory only and were lost at the next restart. The file hash of a single file whose write failed is no longer recorded, so a later rescan indexes it again (Refs #13896)
+- A write that the index's on-disk store refused is now reported as an error, and no file hash is kept for it.
+  - A single-file index request answers an error instead of `indexed: true`. The boot reconcile does not record the new HEAD. A watched save is sent again by a rescan.
+  - Until a later write lands or the file is removed, every search of that index carries `meta.dropped.index_changing`, or the top-level `index_changing` for the all-index search. Before, a changed file whose write failed was missing from searches without a warning, and rescans skipped it until its next edit. `grep`, `search_similar`, typeahead and the UI chat do not report this.
+  - The same mark is set when the vector store refuses a write after the file's old rows were deleted.
+  - A file whose last write was refused is now removed by `remove_files`, a live delete, an exclude change, a rescan and a reindex. Before, these looked only at the on-disk store, so the removed text stayed in memory and the next shutdown wrote it back.
+  - Migrations M001 and M005 stop with the error and run again at the next start. M005 keeps its resume plan, so the next start re-chunks every file (Refs #13905)
 
 ### Changed
 
