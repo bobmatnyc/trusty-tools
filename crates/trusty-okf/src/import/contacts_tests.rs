@@ -479,13 +479,15 @@ fn a_person_removed_by_hand_does_not_come_back() {
     // Removed after the mails wrote them, and after the contacts did.
     let (place, book) = small();
     let old = place.people();
-    std::fs::remove_file(place.home.join(old.keys().next().unwrap())).unwrap();
+    // Moved out of the tree: for the import, the entry is gone.
+    let gone = |path: PathBuf| std::fs::rename(path, place.home.join("gone.md")).unwrap();
+    gone(place.home.join(old.keys().next().unwrap()));
     let want = ContactCounts {
         new: 2,
         ..left(REMOVED, 1)
     };
     assert_eq!(place.run(&book, 1), want);
-    std::fs::remove_file(place.path(&hashed("sample-two", "two@example.org"))).unwrap();
+    gone(place.path(&hashed("sample-two", "two@example.org")));
     let want = ContactCounts {
         unchanged: 1,
         ..left(REMOVED, 2)

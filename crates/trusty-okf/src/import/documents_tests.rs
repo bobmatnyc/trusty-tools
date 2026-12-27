@@ -202,7 +202,9 @@ fn a_document_changed_or_removed_by_hand_is_left_alone() {
     let edited = place.path(&id_of("boat-plan", "file-000001"));
     let mine = std::fs::read_to_string(&edited).unwrap() + "My note.\n";
     std::fs::write(&edited, &mine).unwrap();
-    std::fs::remove_file(place.path(&id_of("x", "file-000002"))).unwrap();
+    // Moved out of the tree: for the import, the entry is gone.
+    let gone = place.path(&id_of("x", "file-000002"));
+    std::fs::rename(gone, place.home.join("gone.md")).unwrap();
     // A file of a person where a new entry would stand.
     let foreign = place.path(&id_of("new", "file-000004"));
     std::fs::write(&foreign, "---\ntype: Note\n---\nMine.\n").unwrap();

@@ -19,7 +19,7 @@
 //! speaks the `acquire` role to it; [`record`] normalises its mail and docs
 //! items under the Appendix C IDs, provenance and body rules. #14391:
 //! [`sent_mail`] writes sent mails and the people they went to;
-//! [`documents`] writes the documents of a Drive; [`contacts`] adds the cards
+//! [`documents`] writes the documents of one folder tree; [`contacts`] adds the cards
 //! of an address book to the people.
 //! Test: `crates/trusty-okf/tests/import_criteria.rs` (criteria 71-85, 136,
 //! 137, 144), `import_fault_tests` (crash recovery), the feed criteria
@@ -35,7 +35,7 @@ mod apply;
 mod connector;
 // #14462: the people of an address book.
 pub mod contacts;
-// #14482: the documents of a Drive.
+// #14482: the documents of one folder tree.
 pub mod documents;
 pub mod id;
 mod open;
