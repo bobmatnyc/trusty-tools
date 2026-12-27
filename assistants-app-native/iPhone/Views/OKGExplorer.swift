@@ -75,8 +75,8 @@ struct OKGExplorer: View {
 
     @ViewBuilder private func page(_ step: OKGStep, done: (() -> Void)?) -> some View {
         switch step {
-        case .type(let state): OKGTypePage(browser: browser, state: state).modifier(OKGSurface(title: OKGTypePage.title(state.type), done: done))
-        case .entry(let state): OKGEntryPage(browser: browser, state: state).modifier(OKGSurface(title: state.title, done: done))
+        case .type(let state): OKGTypePage(browser: browser, state: state).modifier(OKGSurface(title: browser.refusal.problem == nil ? OKGTypePage.title(state.type) : "Entries", done: done))
+        case .entry(let state): OKGEntryPage(browser: browser, state: state).modifier(OKGSurface(title: OKGEntryPage.title(browser, state), done: done))
         }
     }
 
@@ -114,25 +114,29 @@ private struct OKGHome: View {
                     said
                     picker
                 } else if browser.results.asked {
-                    Section("Results") {
-                        OKGRows(list: browser.results, waiting: "Searching…", empty: "Nothing was found. Try other words.") { hit in
-                            OKGEntryRow(browser: browser, entry: hit.entry, passage: hit.passage)
+                    OKGUnlessRefused(browser: browser, list: browser.results) {
+                        Section("Results") {
+                            OKGRows(list: browser.results, waiting: "Searching…", empty: "Nothing was found. Try other words.") { hit in
+                                OKGEntryRow(browser: browser, entry: hit.entry, passage: hit.passage)
+                            }
                         }
                     }
                 } else if browser.suggestions.asked {
                     Section {
                         Button("Search everything for “\(browser.words ?? "")”", systemImage: "text.magnifyingglass", action: search)
                     }
-                    Section("Titles") {
-                        OKGRows(list: browser.suggestions, waiting: "Looking for titles…", empty: "No title starts like this.") { entry in
-                            OKGEntryRow(browser: browser, entry: entry)
+                    OKGUnlessRefused(browser: browser, list: browser.suggestions) {
+                        Section("Titles") {
+                            OKGRows(list: browser.suggestions, waiting: "Looking for titles…", empty: "No title starts like this.") { entry in
+                                OKGEntryRow(browser: browser, entry: entry)
+                            }
                         }
                     }
                 } else {
                     // The types say the same with their own "Try again".
-                    if browser.types.problem == nil { said }
+                    if browser.types.problem == nil, browser.refusal.problem == nil { said }
                     picker
-                    types
+                    OKGUnlessRefused(browser: browser, list: browser.types, asked: check) { types }
                 }
             }.scrollDismissesKeyboard(.immediately)
         }
@@ -223,11 +227,29 @@ private struct OKGTypePage: View {
 
     var body: some View {
         List {
-            Section {
-                OKGRows(list: state.list, waiting: "Loading entries…", empty: "There are no entries here.") { entry in
-                    OKGEntryRow(browser: browser, entry: entry)
+            OKGUnlessRefused(browser: browser, list: state.list) {
+                Section {
+                    OKGRows(list: state.list, waiting: "Loading entries…", empty: "There are no entries here.") { entry in
+                        OKGEntryRow(browser: browser, entry: entry)
+                    }
                 }
             }
+        }
+    }
+}
+
+/// #14439: the rows of a list, or only the refusal; see `OKGBrowser.instead`.
+private struct OKGUnlessRefused<Item: Decodable & Sendable, Rows: View>: View {
+    let browser: OKGBrowser
+    let list: OKGList<Item>
+    var asked: () -> Void = {}
+    @ViewBuilder let rows: () -> Rows
+
+    var body: some View {
+        switch browser.instead(of: list) {
+        case nil: rows()
+        case .loading: ProgressView("Asking your Mac…")
+        case .refused(let problem): OKGNotice(problem: problem) { list.again(); asked() }
         }
     }
 }
