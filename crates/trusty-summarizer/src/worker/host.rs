@@ -820,6 +820,28 @@ mod tests {
         }
     }
 
+    /// #14378: in both outputs HTML past the nesting limit is its own named
+    /// error, not `conversion_failed`, and the worker that said so is kept.
+    #[cfg(unix)]
+    #[test]
+    fn a_page_over_the_depth_limit_is_a_named_error_and_the_worker_is_kept() {
+        for output in [OutputKind::Plain, OutputKind::Markdown] {
+            let mut converter = stand_in(RECYCLE_ABOVE, |_| Ok(0));
+            converter.output = output;
+            let first = pid_for(&converter, "one");
+            let error = converter
+                .convert(&ConvertInput {
+                    path: Path::new("a.html"),
+                    bytes: b"deep",
+                    format: "html",
+                })
+                .unwrap_err();
+            assert_eq!(error.kind(), "depth_limit", "{output:?}: {error}");
+            assert!(error.to_string().contains("1024 levels"), "{error}");
+            assert_eq!(pid_for(&converter, "two"), first);
+        }
+    }
+
     /// #14382: a library caller's own [`ConvertConfig`] reaches the worker.
     #[cfg(unix)]
     #[test]
