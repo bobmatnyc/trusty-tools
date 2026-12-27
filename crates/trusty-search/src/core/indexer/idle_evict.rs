@@ -199,6 +199,8 @@ mod rehydrate_task;
 
 #[cfg(test)]
 mod bm25_off_lock_tests;
+#[cfg(test)]
+mod evict_mark_tests;
 
 #[cfg(test)]
 pub(crate) use rehydrate_task::{
@@ -294,9 +296,11 @@ impl CodeIndexer {
     /// clear-and-mark; factoring it here keeps the two paths from drifting.
     /// What: a no-op returning 0 when no durable corpus is wired or BM25 is
     /// already empty. Otherwise replaces `self.bm25` with a fresh empty index,
-    /// clears `self.entities`, marks `bm25_entities_evicted`, and returns the
-    /// reclaimed BM25 document count. Callers own any logging.
-    /// Test: exercised by `bm25_entities_idle_eviction_drops_and_lazily_rehydrates`
+    /// clears `self.entities`, marks `bm25_entities_evicted`, all under the BM25
+    /// write guard (#14498), and returns the reclaimed BM25 document count.
+    /// Callers own any logging.
+    /// Test: `a_query_during_an_eviction_never_reads_an_unmarked_empty_bm25`;
+    /// exercised by `bm25_entities_idle_eviction_drops_and_lazily_rehydrates`
     /// (idle path) and `memory_pressure_reclaim_now_clears_caches` (pressure path).
     async fn clear_bm25_entities(&self) -> usize {
         if self.corpus.is_none() {
@@ -309,12 +313,13 @@ impl CodeIndexer {
         let evicted = bm25.len();
         // #5828: reconstruct the trusty-search wrapper, not the shared scorer.
         *bm25 = CodeBm25Index::new();
-        drop(bm25);
 
+        // #14498: the BM25 guard stays held until the mark is set, so no reader
+        // sees either emptied structure unmarked. Lock order: BM25, entities,
+        // generation; nothing takes BM25 while holding either of the others.
         let mut entities = self.entities.write().await;
         entities.clear();
         entities.shrink_to_fit();
-        drop(entities);
 
         // Issue #3683 round-3 review (remaining HIGH): the flag-set and the
         // generation bump MUST happen under the same lock acquisition as a
@@ -333,6 +338,8 @@ impl CodeIndexer {
             self.bm25_entities_evicted.store(true, Ordering::Relaxed);
             *generation += 1;
         }
+        drop(entities);
+        drop(bm25);
         evicted
     }
 

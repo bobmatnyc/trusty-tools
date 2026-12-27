@@ -488,11 +488,10 @@ impl CodeIndexer {
         };
         if !self.corpus_evicted() {
             let (chunk_count, bm25_len) = self.resident_counts().await;
-            // #9235: a reclaim can land between the two reads. It flags the
-            // chunk map before releasing it, but empties BM25 before flagging
-            // it, so re-read the flags AND treat an empty BM25 beside resident
-            // chunks as a reclaim in flight — the cap is never 0, so the cap
-            // alone cannot leave BM25 empty.
+            // #9235: a reclaim can land between the two reads, so re-read the
+            // flags. #14498: it flags each map before releasing it, so the
+            // flags suffice for a reclaim; an empty BM25 beside resident chunks
+            // is still never truncation, as the cap is never 0.
             let raced = self.corpus_evicted() || (bm25_len == 0 && chunk_count > 0);
             if !raced {
                 return Some(Bm25Truncation::from_counts(chunk_count, bm25_len, cap));
