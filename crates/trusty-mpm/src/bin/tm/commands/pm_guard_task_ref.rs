@@ -61,9 +61,8 @@ pub(crate) const GUARD_OFF_SENTENCE: &str = "The guard hook is off ([pm_guard] e
 /// The refusal a refuse-mode dispatch with no task line gets; the policy tag
 /// (`[policy GP-057 task-ref; ...]`) is appended by the deny builder.
 pub(crate) const DISPATCH_REFUSAL: &str = "Dispatch denied (#12897): the prompt has no line \
-     starting `Task: <id>` naming its Intent Ledger task, and [pm] task_ref_mode is \
-     \"refuse\". Add the line, such as `Task: zz-T0x@0101` or `Task: zz-T0x`, and re-issue \
-     the dispatch.";
+     starting `Task: <id>@MMDD` naming its Intent Ledger task, and [pm] task_ref_mode is \
+     \"refuse\". Add the line, such as `Task: zz-T0x@0101`, and re-issue the dispatch.";
 
 /// What the rule does with one PM dispatch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

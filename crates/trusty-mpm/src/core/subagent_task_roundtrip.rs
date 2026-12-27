@@ -150,18 +150,20 @@ fn line_ref(line: &str) -> Option<&str> {
     is_task_ref(token).then_some(token)
 }
 
-/// The ledger task a dispatch prompt binds: its `Task: <id>@MMDD` line, else
-/// its `Task: <id>` line, or `None`.
+/// The ledger task a dispatch prompt binds: the id of its first task line,
+/// with the stamp when the prompt gives one, or `None`.
 ///
 /// Why: the PM writes the binding as a header line; quoted ids elsewhere in a
 /// prompt (a PR comment to post, a goal line) are content, not a binding. The
 /// guard's `dispatch_has_task` asks this function, so a dispatch the guard
 /// passes is always bound (#14486).
-/// What: the first stamped line wins wherever it stands, as before; with none,
-/// the first unstamped one outside a code block (fenced, or indented by a tab
-/// or four spaces).
+/// What: the first task line is the header. An unstamped header takes the
+/// stamp of a later line only when that line names the same id; a line with
+/// another id never replaces it. An unstamped line in a code block (fenced, or
+/// indented by a tab or four spaces) is no task line; a stamped one is.
 /// Test: `subagent_task_roundtrip_dispatch_grammar`,
 /// `subagent_task_roundtrip_unstamped_dispatch_binds`,
+/// `subagent_task_roundtrip_a_later_line_with_another_id_never_replaces_the_header`,
 /// `subagent_task_roundtrip_a_stamped_line_wins_over_an_unstamped_one`,
 /// `subagent_task_roundtrip_guard_and_binder_agree`.
 pub fn dispatch_task(prompt: &str) -> Option<String> {
@@ -170,7 +172,8 @@ pub fn dispatch_task(prompt: &str) -> Option<String> {
     for line in prompt.lines() {
         step_fence(&mut fence, line);
         let Some(tag) = line_ref(line) else { continue };
-        if is_task_tag(tag) {
+        // #14486: a stamped line naming another id is content, not the header.
+        if is_task_tag(tag) && unstamped.as_deref().is_none_or(|id| answers(id, tag)) {
             return Some(tag.to_owned());
         }
         let code = fence.is_some() || line.starts_with('\t') || line.starts_with("    ");
