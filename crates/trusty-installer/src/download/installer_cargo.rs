@@ -142,18 +142,20 @@ pub(crate) async fn verify_landed(bin_dir: &Path, approved: &str) -> Result<(), 
 ///
 /// Why: the step must receive the version the floor approved, never re-derive
 /// it; with no approved version there is no step.
-/// What: [`InstallerFloor::approve_cargo`], then `cargo_step` with that
-/// version, then [`verify_landed`] at `place.cargo_bin_dir`.
+/// What: [`InstallerFloor::approve_cargo`] on a floor read here, because a
+/// failed archive may have replaced one name already; then `cargo_step` with
+/// that version, then [`verify_landed`] at `place.cargo_bin_dir`.
 /// Test: `install_self_tests::the_approved_version_reaches_the_cargo_step_of_an_install`,
+/// `install_self_tests::a_half_placed_archive_is_not_replaced_by_an_older_crates_io_release`,
 /// `tests::an_upgrade_by_cargo_places_only_the_approved_version`.
 pub(crate) async fn run_approved<F>(
-    floor: &InstallerFloor,
     place: &InstallPlace<'_>,
     cargo_step: impl FnOnce(Option<String>) -> F,
 ) -> anyhow::Result<()>
 where
     F: std::future::Future<Output = anyhow::Result<()>>,
 {
+    let floor = InstallerFloor::read(place).await?;
     let approved = floor.approve_cargo(place.crates_io_api).await?;
     cargo_step(Some(approved.clone())).await?;
     verify_landed(place.cargo_bin_dir, &approved).await?;

@@ -94,7 +94,7 @@ where
             let guarded_step = async {
                 match &floor {
                     // #14085: the step gets the version the floor approved.
-                    Some(floor) => installer_cargo::run_approved(floor, place, cargo_step).await,
+                    Some(_) => installer_cargo::run_approved(place, cargo_step).await,
                     None => cargo_step(None).await,
                 }
             };

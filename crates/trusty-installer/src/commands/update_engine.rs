@@ -213,7 +213,9 @@ pub async fn gather_candidates(members: &[StableMember]) -> Vec<UpdateCandidate>
     }
     let install_dir = crate::download::install_dir_or_fallback();
     let place = InstallPlace::production(&install_dir, &install_dir);
-    drop_older_installer(&mut candidates, &place).await;
+    if let Some(why) = drop_older_installer(&mut candidates, &place).await {
+        tracing::info!("{why}");
+    }
     candidates
 }
 
@@ -287,28 +289,35 @@ pub async fn check_candidates(members: &[StableMember]) -> CheckOutcome {
 /// What: removes the installer's row when its `latest` is below the
 /// [`InstallerFloor`] at `place`; every other row stays as it is. An unreadable
 /// build keeps the row, and `upgrade_one_in` then refuses it naming the file.
+/// Returns why the row was removed, for the caller to report.
 /// Test: `an_older_release_is_not_offered_over_the_installer_at_tctl`,
 /// `a_final_release_is_offered_when_the_rc_is_only_at_tctl`.
-async fn drop_older_installer(candidates: &mut Vec<UpdateCandidate>, place: &InstallPlace<'_>) {
-    let Some(at) = candidates.iter().position(|c| c.crate_name == INSTALLER) else {
-        return;
-    };
+async fn drop_older_installer(
+    candidates: &mut Vec<UpdateCandidate>,
+    place: &InstallPlace<'_>,
+) -> Option<String> {
+    let at = candidates.iter().position(|c| c.crate_name == INSTALLER)?;
     match InstallerFloor::read(place).await {
         Ok(floor) => {
-            let latest = &candidates[at].latest;
-            if let Err(e) = check_no_downgrade(INSTALLER, &floor.build, latest) {
-                tracing::info!("not offering {INSTALLER} {latest}: {e}");
-                candidates.remove(at);
-            }
+            let refusal =
+                check_no_downgrade(INSTALLER, &floor.build, &candidates[at].latest).err()?;
+            candidates.remove(at);
+            let kept = floor.kept_message(&refusal);
+            Some(kept.unwrap_or_else(|| floor.explain(refusal).to_string()))
         }
-        Err(e) => tracing::warn!(error = %e, "the installed {INSTALLER} could not be read"),
+        Err(e) => {
+            tracing::warn!(error = %e, "the installed {INSTALLER} could not be read");
+            None
+        }
     }
 }
 
 /// [`check_candidates_with`] for a run that would write to `place` (#14085).
 ///
-/// What: its result after [`drop_older_installer`].
-/// Test: `an_older_release_is_not_offered_over_the_installer_at_tctl`.
+/// What: its result after [`drop_older_installer`], whose reason is a warning,
+/// so a user reads it at the default log level.
+/// Test: `an_older_release_is_not_offered_over_the_installer_at_tctl`,
+/// `an_older_release_into_an_empty_destination_is_refused_and_said`.
 pub(super) async fn check_candidates_in<I, L, F>(
     members: &[StableMember],
     place: &InstallPlace<'_>,
@@ -321,7 +330,9 @@ where
     F: std::future::Future<Output = anyhow::Result<Option<String>>>,
 {
     let mut out = check_candidates_with(members, installed, lookup).await;
-    drop_older_installer(&mut out.candidates, place).await;
+    if let Some(why) = drop_older_installer(&mut out.candidates, place).await {
+        tracing::warn!("{why}");
+    }
     out
 }
 

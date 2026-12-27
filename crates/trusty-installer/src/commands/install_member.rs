@@ -396,8 +396,8 @@ where
             tracing::info!(crate_name = %m.crate_name, %reason, "prebuilt unavailable; using cargo install");
             let guarded_step = async {
                 // #14085: the installer's step gets the version its floor approved.
-                if let Some(floor) = &floor {
-                    return installer_cargo::run_approved(floor, place, cargo_step).await;
+                if floor.is_some() {
+                    return installer_cargo::run_approved(place, cargo_step).await;
                 }
                 // #10584: `cargo install` places crates.io's newest — same guard.
                 vg::guard_cargo_fallback(place.crates_io_api, &m.crate_name, seen.as_ref())
