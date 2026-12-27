@@ -78,6 +78,8 @@ const USAGE: &str = concat!(
     env!("TA_BIN_NAME"),
     " okg import-mail <instance> --account <sign-in> [--dry-run]\n                        Import the owner's sent mail into an assistant's OKG\n  ",
     env!("TA_BIN_NAME"),
+    " okg import-drive <instance> --account <sign-in> --leave-out <list> [--dry-run]\n                        Import the owner's Drive documents into an assistant's OKG\n  ",
+    env!("TA_BIN_NAME"),
     " okg types|list|suggest|search|neighbours|show <instance> … [--json]\n                        Read an assistant's OKG; writes nothing (`okg --help`)\n  ",
     env!("TA_BIN_NAME"),
     " plan add|edit|list|pause|resume|delete|tick|run …\n                        Schedule an instruction for an assistant (`plan --help`)\n  ",

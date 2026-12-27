@@ -278,6 +278,40 @@ months = 12                    # the window, 1 to 600; optional
   mail names the person. A role mailbox (`info@`, `support@`) has the type
   `Mailbox`; one with a personal name stays a `Person`.
 
+## Import Drive documents into an assistant's OKG
+
+`ta okg import-drive <instance> --account <sign-in> --leave-out <list>` reads
+the own documents of one Google Drive and writes one entry per document into
+`<home>/okg/documents`. It uses the `[okg.import]` table of the mail import;
+`mailbox` is the address the Drive must belong to.
+
+- It takes own files that changed in the last twelve months and are not in the
+  bin: Google documents, sheets and slides, PDF, text, Markdown, CSV, DOCX,
+  XLSX and PPTX. Shared drives and files of others are never listed. Every
+  call to Google is a read.
+- The leave-out list is a private file (mode 600) with one
+  `reason<TAB>folder / subfolder` per line, the path from the top of the Drive.
+  A folder covers its subfolders; the longest listed path gives the reason.
+  Without a readable list nothing is read. A listed folder that matches
+  nothing stops the import, since its files would otherwise come in.
+- A file whose folders do not lead to the top is left out and counted.
+- `--dry-run` lists and counts. It opens no file and writes nothing.
+  `--list-file <path>` writes the files by name to a private file (mode 600).
+- An entry holds the name, the sort, the link (`resource`), the date and up to
+  64 KiB of text, marked `untrusted-external`. A file over 10 MiB, one without
+  text (a scan), one with a password and a damaged one are counted, not
+  imported.
+- A second run reads only new and changed files. An entry changed or removed
+  by hand is left alone, and an entry stays when its file goes.
+- A file that fails is counted and the run goes on. A failed sign-in, a
+  lasting rate limit or ten failures in a row stop it; the same command goes
+  on from there.
+- `NOT COMPLETE` and exit 1 mean that a part of the listing could not be shown
+  to be whole, that a file failed, or that a listed folder matched nothing.
+- Each run that writes prints the name of its undo list.
+  `ta okg import-drive <instance> --account <sign-in> --undo <name>` puts back
+  what that run wrote, except entries changed since.
+
 ## Read an assistant's OKG
 
 `ta okg types|list|suggest|search|neighbours|show <instance> …` reads one

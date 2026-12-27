@@ -42,6 +42,8 @@ struct Fake {
     limit: usize,
     /// Give the first page for every token.
     stuck: bool,
+    /// Give this mail with another date than the listing went by.
+    dated: Option<(&'static str, i64)>,
 }
 
 impl Fake {
@@ -53,6 +55,7 @@ impl Fake {
             calls: Mutex::new(Vec::new()),
             limit: usize::MAX,
             stuck: false,
+            dated: None,
         }
     }
 
@@ -106,7 +109,12 @@ impl SentMailSource for Fake {
         let mail = self.mails.iter().find(|m| m.id == id).cloned();
         match mail {
             Some(m) if m.subject == "GONE" => Err(ReadError::Missing),
-            Some(m) => Ok(m),
+            Some(mut m) => {
+                if let Some((_, at_ms)) = self.dated.filter(|(d, _)| *d == id) {
+                    m.at_ms = at_ms;
+                }
+                Ok(m)
+            }
             None => Err(ReadError::BadReply),
         }
     }
@@ -373,6 +381,31 @@ async fn mail_that_is_not_the_owners_is_left_out_and_counted() {
         assert!(out.contains(&format!("left out: {reason}")), "{out}");
     }
     assert_counts_only(&out);
+}
+
+/// #14482: an entry of another month would be out of the reach of a restart.
+#[tokio::test]
+async fn a_mail_dated_outside_the_asked_slice_is_left_out() {
+    let march = Utc.with_ymd_and_hms(2026, 3, 1, 0, 0, 0).unwrap();
+    let first = march.timestamp_millis();
+    let april = Utc.with_ymd_and_hms(2026, 4, 1, 0, 0, 0).unwrap();
+    let end = april.timestamp_millis();
+    for (at_ms, new) in [
+        (first, 4),
+        (end - 1, 4),
+        (first - 1, 3),
+        (end, 3),
+        (day(11, 1), 3),
+        (0, 3),
+    ] {
+        let root = Root::new();
+        let mut fake = Fake::new(mails());
+        fake.dated = Some(("a1", at_ms));
+        let report = root.run(&fake).await.unwrap();
+        assert_eq!((report.listed, report.counts.mails.new), (4, new));
+        let left = "\nleft out: 1 mails, its own date is outside the time asked for";
+        assert_eq!(report.to_string().contains(left), new == 3, "{at_ms}");
+    }
 }
 
 #[tokio::test]
