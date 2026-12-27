@@ -17,6 +17,7 @@ use crate::inbox::cursor::Inbox;
 use crate::inbox::receipt::py_os_error;
 use crate::profiles::odict::{dict, text};
 use crate::pyjson_load::{PyInt, PyValue};
+use crate::pystr::strip;
 use crate::pyval::{get, truthy};
 
 /// Replies a get-reply call returned, to be recorded once the client has them.
@@ -35,6 +36,11 @@ fn is_codex(sender: &str) -> bool {
         .is_some_and(|s| s.eq_ignore_ascii_case("codex"))
 }
 
+/// Whether `v` holds no thread id: null, empty or blank.
+fn is_blank(v: &PyValue) -> bool {
+    !truthy(v) || matches!(v, PyValue::Str(s) if strip(s).is_empty())
+}
+
 /// Whether `s` is a lowercase uuid, the only shape the sender accepts.
 fn is_thread_id(s: &str) -> bool {
     s.len() == 36
@@ -51,6 +57,7 @@ fn is_thread_id(s: &str) -> bool {
 /// are reported on `err` by message id.
 /// Test: `codex_send_records_the_asking_thread`,
 /// `send_records_no_thread_without_switch_thread_id_or_codex_sender`,
+/// `a_message_without_a_thread_is_not_listed_and_its_reply_is_delivered`,
 /// `a_malformed_thread_id_is_reported_and_not_recorded`,
 /// `a_failed_thread_write_keeps_the_message_and_is_reported`,
 /// `an_unreadable_switch_is_reported_and_the_message_is_queued`.
@@ -61,9 +68,10 @@ pub fn record_thread(
     meta: Option<&PyValue>,
     err: &mut dyn Write,
 ) {
+    // #14516: every listed id is a send target, so no thread means no row, and no error.
     let Some(thread) = meta
         .and_then(|m| get(m, "threadId"))
-        .filter(|t| truthy(t) && is_codex(sender))
+        .filter(|t| !is_blank(t) && is_codex(sender))
     else {
         return;
     };
