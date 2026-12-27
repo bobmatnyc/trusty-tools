@@ -6,6 +6,7 @@ use std::sync::Arc;
 use super::corpus_swap::detach_hook::{self, Parked, Window};
 use super::progress::ReindexProgress;
 use super::spawn_reindex_awaitable;
+use crate::core::indexer::test_engines::corpus_let_go;
 use crate::core::indexer::CodeIndexer;
 use crate::core::registry::{IndexHandle, IndexId};
 use crate::service::index_identity::{self, IndexIdentity};
@@ -229,6 +230,7 @@ async fn a_deferred_promotion_raises_the_generation() {
     let tmp = begin(&handle, false).await;
     let acknowledged = put_generation(&state, id).await;
 
+    corpus_let_go(handle.indexer.read().await.lexical_lane().cloned()).await;
     let _holder = crate::core::corpus::CorpusStore::open(&live).expect("hold the live corpus");
     let deferred = resolve(
         &handle,
@@ -350,7 +352,9 @@ async fn a_restart_mid_staged_reindex_raises_the_generation() {
         let acknowledged = identity(&id).generation;
 
         // A crash: every handle and the process-local state go.
+        let lane = handle.indexer.read().await.lexical_lane().cloned();
         drop(handle);
+        corpus_let_go(lane).await;
         index_identity::forget_process_state(&id);
         super::hash::file_hashes().remove(&IndexId::new(&id));
         let handle = walkable_index(&id, &root);
@@ -587,6 +591,7 @@ async fn an_abort_whose_live_reopen_fails_quarantines_and_raises_the_generation(
     let (_dir, handle, state, live) = staged_index(id).await;
     let tmp = begin(&handle, false).await;
     let before = identity(id).generation;
+    corpus_let_go(handle.indexer.read().await.lexical_lane().cloned()).await;
     let _holder = crate::core::corpus::CorpusStore::open(&live).expect("hold the live corpus");
     let Parked { reached, release } = detach_hook::park(id, Window::Abort);
     let abort = resolve_spawned(&handle, tmp, false);
@@ -1326,7 +1331,9 @@ async fn a_term_between_a_batch_delete_and_insert_leaves_the_file_served_after_r
         );
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
+    let lane = handle.indexer.read().await.lexical_lane().cloned();
     drop(handle);
+    corpus_let_go(lane).await;
     index_identity::forget_process_state(id);
     super::hash::file_hashes().remove(&IndexId::new(id));
     std::fs::copy(&kept_path, &tmp_path).expect("restore the staging file");

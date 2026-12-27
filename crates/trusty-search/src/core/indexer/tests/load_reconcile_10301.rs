@@ -73,6 +73,7 @@ async fn a_sidecar_ahead_of_the_graph_owes_and_reembeds_the_missing_ids() {
         idx.commit_parsed_batch(parsed, false)
             .await
             .expect("commit corpus");
+        idx.close().await;
     }
     let ids: Vec<String> = ["a", "b", "c", "d"]
         .iter()

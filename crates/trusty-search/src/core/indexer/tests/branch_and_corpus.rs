@@ -334,7 +334,7 @@ async fn test_corpus_store_deletes_on_remove() {
 
     // Remove one file — this must delete its chunks from redb as well.
     idx.remove_file("src/drop.rs").await.unwrap();
-    drop(idx);
+    idx.close().await;
 
     // Re-open the redb corpus directly: the dropped file's chunks must be gone.
     // redb is single-process-exclusive, so this store MUST be dropped before
@@ -389,7 +389,7 @@ async fn test_corpus_store_migrates_from_json() {
     let n = idx.load_chunks_from_disk(&json_path).await.unwrap();
     assert_eq!(n, 2);
     assert_eq!(idx.migrate_corpus_to_redb().await.expect("migrate"), 2);
-    drop(idx);
+    idx.close().await;
 
     // The redb corpus must now hold the migrated chunks, so a subsequent
     // restart can skip the JSON file entirely.
@@ -438,6 +438,7 @@ async fn test_corpus_store_swap_and_take() {
     drop(staged_back);
 
     // The original live file must be untouched — it never saw the new batch.
+    corpus_let_go(idx.lexical_lane().cloned()).await;
     let live = CorpusStore::open(&live_path).unwrap();
     assert_eq!(
         live.chunk_count().unwrap(),
@@ -487,7 +488,8 @@ async fn skip_kg_true_warm_boot_never_loads_persisted_graph() {
             graph.node_count() > 0,
             "sanity: normal indexing must build a non-empty symbol graph"
         );
-    } // indexer (and corpus Arc) dropped — simulates shutdown.
+        idx.close().await; // simulates shutdown
+    }
 
     // Phase 2: warm-boot a fresh indexer with skip_kg=true against the same
     // redb corpus that DOES have a persisted graph.
@@ -540,6 +542,7 @@ async fn skip_kg_false_warm_boot_still_loads_persisted_graph() {
         ])
         .await
         .expect("index batch");
+        idx.close().await;
     }
 
     let restored = make_indexer_with_corpus(&redb_path);
@@ -701,7 +704,7 @@ async fn runtime_kg_disable_clears_symbol_graph_in_memory() {
         0,
         "clear_symbol_graph_in_memory must drop the in-memory graph"
     );
-    drop(idx); // simulates the live index continuing to run after disable.
+    idx.close().await; // simulates the live index continuing to run after disable.
 
     // On-disk KG tables must be untouched — a fresh warm-boot against the
     // same redb path still finds the persisted graph.

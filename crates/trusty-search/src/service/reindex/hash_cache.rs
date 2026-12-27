@@ -224,6 +224,7 @@ pub(super) async fn clear_persisted(handle: &IndexHandle) {
 mod tests {
     use super::*;
     use crate::core::corpus::CorpusStore;
+    use crate::core::indexer::test_engines::corpus_let_go;
     use crate::core::indexer::CodeIndexer;
     use crate::core::registry::{IndexHandle, IndexId, IndexStages};
     use std::sync::Arc;
@@ -445,7 +446,9 @@ mod tests {
             ];
             // Persist the hashes as if a reindex committed them.
             persist_batch(&handle, &new_hashes, 200_000, 3).await;
-            // handle (and its corpus Arc) is dropped here — redb file lock released.
+            let lane = handle.indexer.read().await.lexical_lane().cloned();
+            drop(handle); // and its corpus Arc
+            corpus_let_go(lane).await; // redb file lock released
         }
 
         // --- Phase 2: simulated restart — reopen corpus (warm-boot path) ---

@@ -237,7 +237,7 @@ async fn prefix_removal_clears_every_store_and_spares_a_sibling() {
         .filter(|id| !id.starts_with("vendor/acme/"))
         .collect();
     assert_eq!(hit_ids(&idx, "keeper_delta_q10110").await, outside);
-    drop(idx);
+    idx.close().await;
 
     let (reopened, _) = indexer("batch-10110-a1", &redb);
     reopened.load_chunks_from_redb().await.expect("warm boot");
@@ -334,6 +334,7 @@ async fn batch_remove_leaves_no_entity_rows_after_reopen() {
         .await
         .expect("removal");
         // Dropped before the deferred rebuild: a crash inside the window.
+        idx.close().await;
     }
     let (idx, _) = indexer("batch-10110-entities", &redb);
     assert!(!entity_files(&idx).contains("vendor/acme/b.rs"));

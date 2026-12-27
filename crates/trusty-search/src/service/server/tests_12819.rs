@@ -298,12 +298,14 @@ async fn quarantined_index(
     let corpus = indexer.take_corpus_store().expect("corpus wired at build");
     if unclean {
         drop(corpus);
+        crate::core::indexer::test_engines::corpus_let_go(indexer.lexical_lane().cloned()).await;
         write_unclean_corpus(&redb, &[sample_chunk("repair-1")]).expect("unclean corpus");
     } else {
         corpus
             .upsert_chunks(&[sample_chunk("quick-1")])
             .expect("seed chunk");
         drop(corpus);
+        crate::core::indexer::test_engines::corpus_let_go(indexer.lexical_lane().cloned()).await;
     }
     indexer.quarantine_detached_corpus(CorpusOpenFailure::OpenTimeout, "test: a timed-out open");
     state.registry.register(IndexHandle::bare(

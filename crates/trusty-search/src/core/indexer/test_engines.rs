@@ -7,14 +7,19 @@
 //! of it.
 //! What: [`CodeIndexer::with_memory_words`] for tests of the in-memory BM25
 //! index; [`on_both`] and [`TestEngine`] for tests of what a search must give
-//! on either engine; [`id_in`] for an index id no parallel test has. None of it
-//! exists outside `cfg(test)`.
-//! Test: `both_engines_run_whatever_the_setting_says`.
+//! on either engine; [`id_in`] for an index id no parallel test has;
+//! [`CodeIndexer::close`] for a test that opens the corpus file again. None of
+//! it exists outside `cfg(test)`.
+//! Test: `both_engines_run_whatever_the_setting_says`,
+//! `close_waits_for_a_worker_that_reads_the_corpus`.
 
 use std::future::Future;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::sync::RwLock;
 
 use super::CodeIndexer;
 use crate::core::chunker::RawChunk;
@@ -106,7 +111,44 @@ impl TestEngine {
     }
 }
 
+/// How long a test waits for a word-index worker to let a corpus go.
+const RELEASE_WAIT: Duration = Duration::from_secs(60);
+
+/// Wait until no worker of `lane` holds a corpus store its owner has dropped.
+///
+/// Why: the thread that opens or rebuilds the Tantivy files keeps the store
+/// open for one read after the indexer let it go. An open of the same file
+/// meanwhile fails with "Database already open" (#14194).
+/// What: call it after the drop and before the open. Fails the test after
+/// [`RELEASE_WAIT`]. Nothing to wait for with the in-memory engine.
+/// Test: `close_waits_for_a_worker_that_reads_the_corpus`.
+pub(crate) async fn corpus_let_go(lane: Option<Arc<LexicalLane>>) {
+    if let Some(lane) = lane {
+        assert!(
+            lane.readers_gone(RELEASE_WAIT).await,
+            "a word-index worker still holds the dropped corpus store after {RELEASE_WAIT:?}"
+        );
+    }
+}
+
+/// Take the corpus out of a shared indexer and wait until its file is closed.
+pub(crate) async fn close_corpus(indexer: &RwLock<CodeIndexer>) {
+    let lane = {
+        let mut indexer = indexer.write().await;
+        drop(indexer.take_corpus_store());
+        indexer.lexical_lane().cloned()
+    };
+    corpus_let_go(lane).await;
+}
+
 impl CodeIndexer {
+    /// Drop the indexer and wait until its corpus file can be opened again.
+    pub(crate) async fn close(self) {
+        let lane = self.lexical_lane().cloned();
+        drop(self);
+        corpus_let_go(lane).await;
+    }
+
     /// Use the in-memory BM25 index whatever `TRUSTY_LEXICAL_ENGINE` says.
     /// Call it before a corpus is attached.
     #[must_use]
@@ -140,4 +182,40 @@ async fn both_engines_run_whatever_the_setting_says() {
         *ran.lock().expect("ran"),
         [WordEngine::Memory, WordEngine::Tantivy]
     );
+}
+
+/// Why: a test that dropped its indexer and opened the corpus file at once
+/// failed when the word-index worker was inside a read (#14194).
+/// What: stops the worker inside its first page, where the drop alone leaves the
+/// file open; `close` returns only after the page, and the file opens then.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::parallel]
+async fn close_waits_for_a_worker_that_reads_the_corpus() {
+    use std::sync::mpsc::channel;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let redb = dir.path().join("index.redb");
+    let id = id_in("close-waits", dir.path());
+    let lane = LexicalLane::new(id.clone(), dir.path().join("lexical"));
+    let (reached, is_reached) = channel();
+    let (go, wait) = channel::<()>();
+    lane.on_page_read(move || {
+        let _ = reached.send(());
+        let _ = wait.recv();
+    });
+    let mut idx = CodeIndexer::new(id, "/tmp/close-waits").with_lexical_lane(lane);
+    idx.swap_corpus_store(Arc::new(CorpusStore::open(&redb).expect("open")));
+    tokio::task::spawn_blocking(move || is_reached.recv_timeout(RELEASE_WAIT))
+        .await
+        .expect("join")
+        .expect("the worker reads a page");
+
+    let mut closing = tokio::spawn(idx.close());
+    let early = tokio::time::timeout(Duration::from_millis(200), &mut closing).await;
+    assert!(early.is_err(), "closed while the worker reads");
+    assert!(CorpusStore::open(&redb).is_err(), "the worker has the file");
+
+    drop(go);
+    closing.await.expect("close");
+    CorpusStore::open(&redb).expect("the file is free");
 }
