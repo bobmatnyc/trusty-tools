@@ -527,6 +527,65 @@ fn a_document_the_call_does_not_run_is_allowed() {
     }
 }
 
+/// A script the call writes and runs may end its own private server by
+/// process id or by a pattern on its folder; the shared one it may not.
+#[test]
+fn tmux_kill_server_runs_a_written_script_that_ends_its_private_server() {
+    for on in [false, true] {
+        let host = Host::new(on);
+        let calls = |body: &str| {
+            let write = format!("cat > k.sh <<'EOF'\n{body}\nEOF\n");
+            [
+                format!("{write}bash k.sh"),
+                format!("{write}chmod +x k.sh && ./k.sh"),
+            ]
+        };
+        for body in [
+            "S=$(mktemp -d)/s\ntmux -S \"$S\" new-session -d\n\
+             kill \"$(tmux -S \"$S\" display-message -p '#{pid}')\"",
+            "B=$(mktemp -d)\ntmux -S \"$B/s\" new-session -d\npkill -f \"tmux -S $B/s\"",
+        ] {
+            calls(body).iter().for_each(|call| host.assert_runs(call));
+        }
+        for body in [
+            "kill \"$(tmux display-message -p '#{pid}')\"",
+            "B=$(mktemp -d)\npkill -f \"tmux -S $B/s\"\npkill -f tmux",
+        ] {
+            calls(body)
+                .iter()
+                .for_each(|call| host.assert_refused(call));
+        }
+    }
+}
+
+/// A scoped title in front of a here-document message is quoted text, not
+/// shell syntax; a program outside the quotes still reads the body.
+#[test]
+fn tmux_kill_server_reads_a_message_behind_a_scoped_title_as_data() {
+    for on in [false, true] {
+        let host = Host::new(on);
+        for kill in KILLS {
+            let body = format!("<<'EOF'\n{kill}\nEOF\n");
+            for command in [
+                format!("gh pr create --title \"fix(scope): a title\" --body \"$(cat {body})\""),
+                format!("git commit -m \"fix(scope): a title\" -m \"$(cat {body})\""),
+                format!("git commit -m 'fix(scope): one; two & three' -m \"$(cat {body})\""),
+            ] {
+                host.assert_runs(&command);
+            }
+        }
+        let body = "<<'EOF'\npkill -x tmux\nEOF\n";
+        for command in [
+            format!("git commit -m \"fix(scope): a title\"; python3 - {body}"),
+            format!("git commit -m \"fix(scope): a title\" -m \"$(python3 - {body})\""),
+            format!("echo \"fix(scope): a title\" && eval \"$(cat {body})\""),
+            format!("echo \"fix(scope): a title\" && bash -c \"$(cat {body})\""),
+        ] {
+            host.assert_refused(&command);
+        }
+    }
+}
+
 /// A stored script that cannot be matched to what the call runs is logged.
 #[test]
 fn a_stored_script_run_under_another_name_is_logged() {
