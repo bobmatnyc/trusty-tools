@@ -9,6 +9,9 @@
 //! The stop is the daemon's own flush and corpus close; the reopen reads the
 //! files from disk. Only a panic that starts with `FAULT124` is the fault.
 //! Any other failure is setup or control and proves nothing.
+//! When text came back, [`Fx::start_again`] then runs the daemon's start check
+//! and prints `START124`, and `REINDEX124` for a normal reindex after it.
+//! Those lines never change the verdict.
 //! Test: `cargo test -p trusty-search --lib -- deleted_text_124_tests`.
 
 use std::path::{Path, PathBuf};
@@ -75,6 +78,12 @@ enum Edit {
 
 fn source(name: &str, word: &str) -> String {
     format!("pub fn {name}() -> &'static str {{ \"{word}\" }}\n")
+}
+
+/// [`TARGET`] after `edit`.
+fn changed_text(edit: Edit) -> String {
+    let lines = if edit == Edit::Moved { "\n\n\n" } else { "" };
+    format!("{lines}{}", source("target_body", NEW_WORD))
 }
 
 /// Make every `upsert_batch` fail inside redb with a real error, and return the
@@ -219,10 +228,7 @@ impl Fx {
             stored_text(&corpus, TARGET).contains(OLD_WORD),
             "setup: the first text is not in redb"
         );
-        let mut text = source("target_body", NEW_WORD);
-        if edit == Edit::Moved {
-            text.insert_str(0, "\n\n\n");
-        }
+        let text = changed_text(edit);
         let entities = refused.then(|| refuse_writes(&corpus));
         self.save(WITNESS, &source("witness_body", WITNESS_WORD), false)
             .await;
@@ -326,8 +332,8 @@ impl Fx {
     }
 
     /// Stop as the daemon does, reopen from disk, and list where removed words
-    /// are found.
-    async fn stop_and_find(self) -> Vec<String> {
+    /// are found. When any is, [`Self::start_again`] prints what a start does.
+    async fn stop_and_find(self, route: Route, edit: Edit) -> Vec<String> {
         let id = self.handle.id.0.clone();
         let redb = handle_file(&self.handle, REDB_FILE).await.expect("redb");
         let hnsw = handle_file(&self.handle, HNSW_FILE).await.expect("hnsw");
@@ -338,8 +344,228 @@ impl Fx {
         let closed = close_corpora_on_shutdown(&self.state, Duration::from_secs(20)).await;
         assert!(closed.unclean.is_empty(), "setup: {:?}", closed.unclean);
         assert_eq!(closed.closed, 1, "setup: corpora closed");
-        find_after_reopen(&id, &self.root, &redb, &hnsw).await
+        let found = find_after_reopen(&id, &self.root, &redb, &hnsw).await;
+        // The verdict is `found`; nothing below can change it.
+        if !found.is_empty() {
+            // The report holds the index permits, which the next start needs.
+            drop(closed);
+            self.start_again(route, edit).await;
+        }
+        found
     }
+
+    /// Start a new daemon state on the same files and print what its start
+    /// check, and then one normal reindex, leave of the removed text.
+    ///
+    /// State of [`TARGET`] when the start check runs:
+    /// - `ExcludePurge`: ON DISK with the changed text, and EXCLUDED by the
+    ///   stored `exclude_globs`, as for a user who excludes a file he keeps.
+    /// - `RemoveFiles`, `RemoveFile`: DELETED, not excluded. A file that is
+    ///   still there is indexed again by right, so it would show nothing.
+    /// - `LiveUntracked`, `LiveTracked`, `ReindexPrune`, `ForcedReindex`,
+    ///   `RescanSweep`: DELETED, not excluded.
+    async fn start_again(&self, route: Route, edit: Edit) {
+        let state = mock_state().await;
+        let excluded = route == Route::ExcludePurge;
+        let text = excluded.then(|| changed_text(edit));
+        let (id, root) = (self.handle.id.clone(), self.root.clone());
+        let step = start_check(Arc::clone(&state), id.clone(), root, text);
+        let started = guarded(Duration::from_secs(35), step).await;
+        println!("START124 {route:?} {edit:?}: {}", verdict(&started));
+        if started.is_ok_and(|left| !left.is_empty()) {
+            let step = reindex_check(Arc::clone(&state), id);
+            let done = guarded(Duration::from_secs(25), step).await;
+            println!("REINDEX124 {route:?} {edit:?}: {}", verdict(&done));
+        }
+        let _ =
+            tokio::time::timeout(Duration::from_secs(5), state.watcher_manager.stop_all()).await;
+    }
+}
+
+/// Where removed words are found, or why that is not known.
+type Looked = Result<Vec<String>, String>;
+
+fn verdict(looked: &Looked) -> String {
+    match looked {
+        Ok(left) if left.is_empty() => "gone".into(),
+        Ok(left) => format!("still there in {}", left.join(", ")),
+        Err(why) => format!("not proven {}", why.replace('\n', " ")),
+    }
+}
+
+/// Run `step` in its own task, so its panic or stall is only an `Err` here.
+async fn guarded<F>(limit: Duration, step: F) -> Looked
+where
+    F: std::future::Future<Output = Looked> + Send + 'static,
+{
+    let mut task = tokio::spawn(step);
+    match tokio::time::timeout(limit, &mut task).await {
+        Ok(Ok(looked)) => looked,
+        Ok(Err(e)) => Err(format!("the step stopped: {e}")),
+        Err(_) => {
+            task.abort();
+            Err(format!("no end in {limit:?}"))
+        }
+    }
+}
+
+/// Puts `TRUSTY_DISABLE_WATCHER` back; the tests here are serial.
+struct WatcherOn(Option<std::ffi::OsString>);
+
+impl WatcherOn {
+    fn new() -> Self {
+        let old = std::env::var_os("TRUSTY_DISABLE_WATCHER");
+        unsafe { std::env::remove_var("TRUSTY_DISABLE_WATCHER") };
+        Self(old)
+    }
+}
+
+impl Drop for WatcherOn {
+    fn drop(&mut self) {
+        if let Some(old) = self.0.take() {
+            unsafe { std::env::set_var("TRUSTY_DISABLE_WATCHER", old) };
+        }
+    }
+}
+
+/// Load the stored index into `state` and run the daemon's start check on it.
+///
+/// Why: `commands::start_restore::restore_one_index` is in the binary, not in
+/// this library, so the load is its library twin `restore_index_on_demand`.
+/// What: the boot order is load, vector gap, watcher, reconcile
+/// (`start_restore.rs`, then `start/daemon.rs`). The control is [`WITNESS`],
+/// deleted while nothing runs: HEAD did not move, so only the watcher's start
+/// rescan removes its rows. That sweep goes by file name, so [`TARGET`] comes
+/// before it. `text` is written back as the file the index excludes.
+async fn start_check(
+    state: Arc<SearchAppState>,
+    id: IndexId,
+    root: PathBuf,
+    text: Option<String>,
+) -> Looked {
+    let excluded = text.is_some();
+    if let Some(text) = text {
+        std::fs::write(root.join(TARGET), text).map_err(|e| format!("write target: {e}"))?;
+    }
+    std::fs::remove_file(root.join(WITNESS)).map_err(|e| format!("delete witness: {e}"))?;
+    if root.join(TARGET).exists() != excluded {
+        return Err("the file on disk is not in the state the route needs".into());
+    }
+    // A new process starts with an empty cache of file hashes.
+    crate::service::reindex::hash::hashes_for(&id).clear();
+
+    let entries = crate::service::persistence::load_index_registry();
+    let entries = entries.map_err(|e| format!("registry: {e:#}"))?;
+    let entry = entries.into_iter().find(|e| e.id == id.0);
+    let entry = entry.ok_or("the index is not in the registry")?;
+    let embedder: Arc<dyn crate::core::Embedder> = Arc::new(MockEmbedder::new(8));
+    crate::service::lazy_restore::restore_index_on_demand(&state, &embedder, entry).await;
+    let handle = state.registry.get(&id).ok_or("the index did not load")?;
+    if handle.exclude_globs.iter().any(|g| g == TARGET) != excluded {
+        return Err(format!("stored excludes: {:?}", handle.exclude_globs));
+    }
+    let corpus = handle.indexer.read().await.corpus_store();
+    let corpus = corpus.ok_or("no corpus after the load")?;
+    if !stored_text(&corpus, WITNESS).contains(WITNESS_WORD) {
+        return Err("the control had no rows before the start check".into());
+    }
+    drop(corpus);
+    if look(&handle).await?.is_empty() {
+        return Err("the text was gone before the start check".into());
+    }
+    {
+        let _on = WatcherOn::new();
+        state.watcher_manager.spawn_for_index(&handle).await;
+    }
+    crate::service::reconcile::reconcile_stale_indexes(&state).await;
+    rescan_end(&state, &handle).await?;
+    look(&handle).await
+}
+
+/// One normal reindex, as `trusty-search index` runs it, then a look.
+async fn reindex_check(state: Arc<SearchAppState>, id: IndexId) -> Looked {
+    let handle = state.registry.get(&id).ok_or("the index is gone")?;
+    reindex(&handle, false).await;
+    look(&handle).await
+}
+
+/// Wait until the start rescan removed [`WITNESS`] and all start work ended.
+///
+/// What: the rescan holds the index permit, so a free permit after the removal
+/// is its end. Five equal answers in a row, because on macOS a late event can
+/// remove the witness just before the rescan takes the permit.
+async fn rescan_end(state: &SearchAppState, handle: &IndexHandle) -> Result<(), String> {
+    use crate::core::file_events::FileEventKind;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
+    let mut quiet = 0;
+    loop {
+        let corpus = handle.indexer.read().await.corpus_store();
+        let corpus = corpus.ok_or("no corpus during the start check")?;
+        let (events, _live) = handle.file_events.subscribe_with_replay().await;
+        let rescan = events.iter().any(|e| e.kind == FileEventKind::Rescan);
+        let removed = stored_text(&corpus, WITNESS).is_empty();
+        let reconciling = state
+            .reconcile_summary
+            .lock()
+            .map_or(true, |s| s.in_progress);
+        let semantic = handle.stages.read().await.semantic.status;
+        let embedding = matches!(semantic, StageStatus::Pending | StageStatus::InProgress);
+        let held = index_task_in_flight(&handle.id);
+        if rescan && removed && !reconciling && !embedding && !held {
+            quiet += 1;
+            if quiet == 5 {
+                return Ok(());
+            }
+        } else {
+            quiet = 0;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(format!(
+                "control: rescan seen {rescan}, control file removed {removed}, \
+                 reconcile runs {reconciling}, embedding {embedding}, permit held {held}"
+            ));
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Look for the removed words in the loaded index, in the three places of
+/// [`find_after_reopen`]; the kept word must be in all three.
+async fn look(handle: &IndexHandle) -> Looked {
+    let idx = handle.indexer.read().await;
+    let corpus = idx.corpus_store().ok_or("no corpus to look in")?;
+    let rows = corpus.load_all_chunks();
+    let rows = rows.map_err(|e| format!("chunk rows: {e:#}"))?;
+    let mut left = Vec::new();
+    for word in [KEPT_WORD, OLD_WORD, NEW_WORD] {
+        let holding = rows.iter().filter(|c| c.content.contains(word));
+        let ids: Vec<String> = holding.map(|c| c.id.clone()).collect();
+        let query = SearchQuery {
+            text: word.into(),
+            top_k: 20,
+            compact: false,
+            stage: Some(SearchStage::Lexical),
+            ripgrep_fallback: Some(false),
+            ..Default::default()
+        };
+        let hits = idx.search_with_drops(&query).await;
+        let (hits, _) = hits.map_err(|e| format!("word search: {e:#}"))?;
+        for (lane, seen) in [
+            ("redb rows", !ids.is_empty()),
+            (
+                "vector lane",
+                idx.vectors_present(&ids).await.contains(&true),
+            ),
+            ("word lane", hits.iter().any(|c| c.content.contains(word))),
+        ] {
+            if word != KEPT_WORD && seen {
+                left.push(format!("{word} in {lane}"));
+            } else if word == KEPT_WORD && !seen {
+                return Err(format!("probe {lane}: the kept word is not found"));
+            }
+        }
+    }
+    Ok(left)
 }
 
 /// Load the index from its files, as a boot does, and look for each word in the
@@ -403,7 +629,7 @@ async fn scenario(route: Route, edit: Edit, refused: bool) -> Vec<String> {
     let fx = Fx::new(&id).await;
     fx.change(route, edit, refused).await;
     fx.remove(route).await;
-    fx.stop_and_find().await
+    fx.stop_and_find(route, edit).await
 }
 
 /// Run `route`'s controls and refused scenarios; panic with `FAULT124` when
