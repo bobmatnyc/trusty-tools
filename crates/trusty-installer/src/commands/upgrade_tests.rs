@@ -1206,6 +1206,36 @@ async fn a_final_release_still_upgrades_its_own_candidate_at_tctl() {
     }
 }
 
+/// Why: #14085 — a second run can place a newer build while this one downloads
+/// its archive.
+/// What: 2.0.0 is downloaded over 1.9.0 while 2.1.0 lands at `tctl`; the upgrade
+/// is refused as `NewerInstalled`, runs no cargo step, and replaces neither name.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_newer_build_placed_during_the_download_stays_and_fails_the_upgrade() {
+    let dir = tempfile::tempdir().unwrap();
+    place_installer(dir.path(), &["trusty-installer", "tctl"], "1.9.0");
+    let bin = dir.path().to_owned();
+    let second_run = move || place_installer(&bin, &["tctl"], "2.1.0");
+    let fixture = InstallerFixture::serve_during(Some("2.0.0"), Some("2.2.0"), second_run).await;
+    let c = installer_candidate(Some("1.9.0"), "2.0.0");
+    let (result, ran) = upgrade_installer(&fixture, dir.path(), "1.9.0", &c, "2.2.0").await;
+    for (name, want) in [("trusty-installer", "1.9.0"), ("tctl", "2.1.0")] {
+        let text = std::fs::read_to_string(dir.path().join(name)).unwrap();
+        assert!(text.contains(want), "{name} was replaced: {text:?}");
+    }
+    assert!(!ran, "cargo install ran");
+    let e = result.err().expect("the upgrade must not report success");
+    assert!(
+        matches!(
+            e.downcast_ref::<DowngradeRefusal>(),
+            Some(DowngradeRefusal::NewerInstalled { installed, .. }) if installed == "2.1.0"
+        ),
+        "{e:#}"
+    );
+}
+
 /// Why: #14085 — the guard approved crates.io's 2.0.0 and dropped it, so cargo
 /// resolved again; and with no listed version any build cargo placed passed.
 /// What: with GitHub unreachable the cargo step receives exactly 2.0.0; a step

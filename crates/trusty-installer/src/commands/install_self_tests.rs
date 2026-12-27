@@ -306,6 +306,32 @@ impl Dest {
     }
 }
 
+/// What this thread logs at the default level until `guard` drops (#14085).
+#[cfg(unix)]
+struct WarnLog {
+    file: tempfile::NamedTempFile,
+    guard: tracing::subscriber::DefaultGuard,
+}
+
+#[cfg(unix)]
+impl WarnLog {
+    fn start() -> Self {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        // `main` filters at `warn` when RUST_LOG is unset.
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(std::sync::Arc::new(file.reopen().unwrap()))
+            .finish();
+        let guard = tracing::subscriber::set_default(subscriber);
+        Self { file, guard }
+    }
+
+    fn text(self) -> String {
+        drop(self.guard);
+        std::fs::read_to_string(self.file.path()).unwrap()
+    }
+}
+
 /// A stand-in installer body printing `version`.
 #[cfg(unix)]
 fn prints(version: &str) -> String {
@@ -317,7 +343,8 @@ fn prints(version: &str) -> String {
 /// names.
 /// What: the rc sits at `tctl`, in the prebuilt directory and then in a
 /// separate cargo directory; the stable release ships a valid archive with
-/// both binaries. The rc is returned as kept and no file changes.
+/// both binaries. The rc is returned as kept, no file changes, and the user is
+/// told at the default log level that 0.18.0 was refused.
 /// Test: This is the test.
 #[cfg(unix)]
 #[tokio::test]
@@ -326,28 +353,44 @@ async fn an_rc_only_at_tctl_is_kept_over_an_older_stable_release() {
     for dest in [Dest::shared(), Dest::split()] {
         write_fake_binary(&dest.cargo, "tctl", &prints(RC));
         let before = dest.files();
+        let log = WarnLog::start();
         let result = dest.install(&base, RC).await;
+        let shown = log.text();
         assert_eq!(dest.files(), before, "the running rc at tctl was replaced");
         assert_kept(result, RC);
+        for want in [RC, STABLE, "nothing was written"] {
+            assert!(shown.contains(want), "{want:?} missing from {shown:?}");
+        }
+        assert!(
+            !shown.contains("still"),
+            "no older build is left: {shown:?}"
+        );
     }
 }
 
 /// Why: #14085 — an older stable build at `trusty-installer` hid the running
 /// rc at `tctl`, and the equal-version release replaced both names.
 /// What: 0.18.0 at `trusty-installer`, the rc at `tctl`; the rc is returned as
-/// kept and neither file changes.
+/// kept, neither file changes, and the user is told that `trusty-installer`
+/// is still 0.18.0.
 /// Test: This is the test.
 #[cfg(unix)]
 #[tokio::test]
 async fn an_rc_at_tctl_is_kept_beside_an_older_stable_trusty_installer() {
     let base = serve_fixture(installer_release_routes(STABLE)).await;
     let dest = Dest::shared();
-    write_fake_binary(&dest.bin, SELF_CRATE, &prints(STABLE));
+    let older = write_fake_binary(&dest.bin, SELF_CRATE, &prints(STABLE));
     write_fake_binary(&dest.bin, "tctl", &prints(RC));
     let before = dest.files();
+    let log = WarnLog::start();
     let result = dest.install(&base, RC).await;
+    let shown = log.text();
     assert_eq!(dest.files(), before, "the running rc at tctl was replaced");
     assert_kept(result, RC);
+    let still = format!("{} is still {STABLE}", older.display());
+    for want in [RC, "nothing was written", still.as_str()] {
+        assert!(shown.contains(want), "{want:?} missing from {shown:?}");
+    }
 }
 
 /// Why: #14085 — an rc run from outside the destination must not install an
@@ -659,4 +702,49 @@ async fn a_half_placed_archive_is_not_replaced_by_an_older_crates_io_release() {
     assert!(first.contains("2.1.0"), "{first:?}");
     let e = result.err().expect("a half-placed installer was a success");
     assert!(is_integrity_failure(&e), "optional skip: {e:#}");
+}
+
+/// Why: #14085 — a second run can place a newer build while this one downloads
+/// its archive; the floor read before the download did not see it.
+/// What: 2.0.0 is downloaded over 1.9.0, and into an empty destination, while a
+/// newer or an unreadable build lands at `tctl`. That build stays, nothing is
+/// written, cargo does not run though crates.io has 2.2.0, and the member fails
+/// as an integrity failure, so a bulk run fails too.
+/// Test: This is the test.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_newer_build_placed_during_the_download_stays_and_fails_the_install() {
+    for (installed, landed) in [
+        (Some("1.9.0"), "2.1.0"),
+        (None, "2.1.0"),
+        (Some("1.9.0"), "2.0"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        if let Some(version) = installed {
+            place_installer(dir.path(), &["trusty-installer", "tctl"], version);
+        }
+        let mut want = dir_snapshot(&[dir.path()]);
+        want.insert(
+            dir.path().join("tctl"),
+            format!("#!/bin/sh\n{}\n", prints(landed)).into_bytes(),
+        );
+        let bin = dir.path().to_owned();
+        let second_run = move || place_installer(&bin, &["tctl"], landed);
+        let fixture =
+            InstallerFixture::serve_during(Some("2.0.0"), Some("2.2.0"), second_run).await;
+        let ran = std::cell::Cell::new(false);
+        let result = install_one_with(
+            &installer_member(),
+            &fixture.place(dir.path(), "1.9.0"),
+            &SelfPin::new("1.9.0", None),
+            |_| fake_cargo_install(dir.path(), "2.2.0", &ran),
+        )
+        .await;
+        let case = format!("{landed} over {installed:?}");
+        assert!(!ran.get(), "{case}: cargo install ran");
+        assert_eq!(dir_snapshot(&[dir.path()]), want, "{case}: replaced");
+        let e = result.err().expect("the run must not report success");
+        assert!(is_integrity_failure(&e), "{case}: optional skip: {e:#}");
+        assert!(format!("{e:#}").contains(landed), "{case}: {e:#}");
+    }
 }

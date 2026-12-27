@@ -29,12 +29,24 @@ pub(crate) type Routes = HashMap<String, (u16, Vec<u8>)>;
 /// What: Binds an ephemeral loopback port, spawns an accept loop, and answers
 /// each request from `routes` (404 for anything unrouted). Returns the base URL.
 pub(crate) async fn serve_fixture(routes: Routes) -> String {
+    serve_fixture_with(routes, |_| ()).await
+}
+
+/// [`serve_fixture`], calling `on_request` with each path before it is answered.
+///
+/// Why: #14085 — a test must change the destination while a download runs.
+async fn serve_fixture_with(
+    routes: Routes,
+    on_request: impl Fn(&str) + Send + Sync + 'static,
+) -> String {
     let routes = Arc::new(routes);
+    let on_request = Arc::new(on_request);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
         while let Ok((mut sock, _)) = listener.accept().await {
             let routes = Arc::clone(&routes);
+            let on_request = Arc::clone(&on_request);
             tokio::spawn(async move {
                 use tokio::io::{AsyncReadExt, AsyncWriteExt};
                 // Drain the header block before replying — the split-request
@@ -60,6 +72,7 @@ pub(crate) async fn serve_fixture(routes: Routes) -> String {
                     .and_then(|l| l.split_whitespace().nth(1))
                     .unwrap_or("/")
                     .to_owned();
+                on_request(&path);
                 let (status, body) = match routes.get(&path) {
                     Some((s, b)) => (*s, b.clone()),
                     None => (404, b"not found".to_vec()),
@@ -202,6 +215,16 @@ pub(crate) struct InstallerFixture {
 impl InstallerFixture {
     /// Serve the given versions until the test's runtime ends.
     pub(crate) async fn serve(release: Option<&str>, crates_io: Option<&str>) -> Self {
+        Self::serve_during(release, crates_io, || ()).await
+    }
+
+    /// [`Self::serve`], running `during` when the archive itself is requested,
+    /// which is after the installer read its floor.
+    pub(crate) async fn serve_during(
+        release: Option<&str>,
+        crates_io: Option<&str>,
+        during: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
         let unreachable = || (500, b"unreachable".to_vec());
         let mut routes = release.map_or_else(
             || Routes::from([("/releases".to_owned(), unreachable())]),
@@ -212,7 +235,12 @@ impl InstallerFixture {
             (200, body.into_bytes())
         });
         routes.insert("/crates/trusty-installer".to_owned(), newest);
-        let base = serve_fixture(routes).await;
+        let on_request = move |path: &str| {
+            if path.ends_with(".tar.gz") {
+                during();
+            }
+        };
+        let base = serve_fixture_with(routes, on_request).await;
         Self {
             releases_url: format!("{base}/releases"),
             download_base: format!("{base}/dl"),

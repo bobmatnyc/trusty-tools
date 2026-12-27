@@ -161,3 +161,23 @@ async fn a_half_placed_self_update_is_not_replaced_by_an_older_crates_io_release
     let first = std::fs::read_to_string(dir.path().join("trusty-installer")).unwrap();
     assert!(first.contains("2.1.0"), "{first:?}");
 }
+
+/// Why: #14085 — a second run can place a newer build while this one downloads
+/// its archive; a self-update must then fail, not report the old build kept.
+/// What: 2.0.0 is downloaded over the running 1.9.0 while 2.1.0 lands at
+/// `tctl`; the update fails, runs no cargo step, and neither name is replaced.
+/// Test: This is the test.
+#[tokio::test]
+async fn a_newer_build_placed_during_the_download_stays_and_fails_the_self_update() {
+    let dir = tempfile::tempdir().unwrap();
+    place_installer(dir.path(), &["trusty-installer", "tctl"], "1.9.0");
+    let bin = dir.path().to_owned();
+    let second_run = move || place_installer(&bin, &["tctl"], "2.1.0");
+    let fixture = InstallerFixture::serve_during(Some("2.0.0"), Some("2.2.0"), second_run).await;
+    let got = self_update(&fixture, dir.path(), "1.9.0", "2.2.0").await;
+    for (name, want) in [("trusty-installer", "1.9.0"), ("tctl", "2.1.0")] {
+        let text = std::fs::read_to_string(dir.path().join(name)).unwrap();
+        assert!(text.contains(want), "{name} was replaced: {text:?}");
+    }
+    assert_eq!(got, (Updated::Failed, false));
+}

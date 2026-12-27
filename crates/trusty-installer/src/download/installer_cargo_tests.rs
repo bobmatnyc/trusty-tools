@@ -64,3 +64,50 @@ async fn a_failed_or_wrong_cargo_build_replaces_nothing() {
         assert_eq!(dir_snapshot(&[bin.path()]), before, "{body}");
     }
 }
+
+/// Why: #14085 — a cargo build takes minutes, and a second run that finished
+/// during it was overwritten with the older build.
+/// What: the cargo stub builds the approved 2.0.0 and, before it returns, a
+/// newer or an unreadable build lands at one name. The run fails naming that
+/// path, the build stays, the other name keeps its bytes and no staging is left.
+/// Test: This is the test.
+#[tokio::test]
+async fn a_newer_build_placed_during_the_cargo_build_stays_and_fails_the_run() {
+    for (name, other, landed) in [
+        ("tctl", "trusty-installer", "2.1.0"),
+        ("trusty-installer", "tctl", "2.1.0"),
+        ("tctl", "trusty-installer", "2.0"),
+    ] {
+        let (tools, bin) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        place_installer(bin.path(), &["trusty-installer", "tctl"], "2.0.0-rc.3");
+        let before = dir_snapshot(&[bin.path()]);
+        let path = bin.path().join(name);
+        let second_run = format!(
+            "printf '#!/bin/sh\\necho trusty-installer {landed}\\n' > \"$root/second\"\n\
+             chmod 755 \"$root/second\"\nmv -f \"$root/second\" '{}'",
+            path.display()
+        );
+        let cargo = stub_cargo(tools.path(), &format!("{}\n{second_run}", builds("2.0.0")));
+        let result = install_approved_with(&cargo, "2.0.0", bin.path(), true).await;
+        let after = dir_snapshot(&[bin.path()]);
+        let text = String::from_utf8_lossy(&after[&path]);
+        assert!(
+            text.contains(&format!("installer {landed}\n")),
+            "{landed} at {name} was replaced: {text:?}"
+        );
+        let other = bin.path().join(other);
+        assert_eq!(after[&other], before[&other], "{landed} at {name}");
+        assert_eq!(after.len(), 2, "{landed} at {name}: staging was left");
+        let e = result.expect_err("the run must not report success");
+        let refused = match e.downcast_ref::<DowngradeRefusal>() {
+            Some(DowngradeRefusal::NewerInstalled { path: at, .. }) => {
+                landed == "2.1.0" && *at == path
+            }
+            Some(DowngradeRefusal::UnreadableInstalled { path: at, .. }) => {
+                landed == "2.0" && *at == path
+            }
+            _ => false,
+        };
+        assert!(refused, "{landed} at {name}: {e:#}");
+    }
+}
