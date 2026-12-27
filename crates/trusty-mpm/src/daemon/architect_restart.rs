@@ -10,6 +10,7 @@
 //! that still runs ends the attempt.
 //! Test: `tests/tm_fleet_architect_restart_14511.rs`.
 
+use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -34,6 +35,10 @@ const LOG_FILE: &str = "architect-restart.log";
 /// How `main` starts the error it prints.
 const ERROR_MARK: &str = "Error: ";
 
+/// How `failed_verdict` starts the error of a run that started and bound the
+/// Architect, but had a later step fail.
+const PARTIAL_MARK: &str = "tm fleet relaunch failed: ";
+
 /// The Architect half of the auto-resume loop (#14511).
 pub(crate) struct ArchitectRestart {
     state: Arc<DaemonState>,
@@ -51,19 +56,27 @@ impl ArchitectRestart {
 
     /// Note a person's stop, then restart a lost Architect when `on`.
     ///
-    /// What: in order, each a reason to launch nothing: the switch is off; no
-    /// Architect is lost; this server's attempt is on record or that record
-    /// does not read; tmux is refused here; an Architect `claude` still runs;
-    /// the session name is live. The first sight of a survivor waits one tick,
+    /// What: in order, each a reason to launch nothing: the first run cannot be
+    /// recorded; the switch is off; no Architect is lost; this server's attempt
+    /// is on record or that record does not read; tmux is refused here; an
+    /// Architect `claude` still runs; the session name is live. The first sight of a survivor waits one tick,
     /// because a `claude` can outlive its server by a moment; the second ends
     /// the attempt. An attempt the daemon did not live to settle is reported
     /// as failed.
-    /// Test: `the_auto_resume_switch_decides_the_architect_restart_14511`,
+    /// Test: `a_stop_from_before_the_first_run_is_not_undone_14511`,
+    /// `the_auto_resume_switch_decides_the_architect_restart_14511`,
     /// `a_surviving_architect_stops_the_automatic_restart_14511`,
     /// `a_failed_architect_restart_is_not_repeated_after_a_daemon_restart_14511`.
     pub(crate) async fn tick(&mut self, on: bool) {
         let mgr = self.state.session_manager().await;
         mgr.note_architect_stops().await;
+        // Before the switch is read: it must not revive an old stop later.
+        if let Err(why) = mgr.begin_restart_attempts().await {
+            warn!(
+                "the Architect is not restarted, the first run cannot be recorded: {why} (#14511)"
+            );
+            return;
+        }
         if !on {
             return;
         }
@@ -135,11 +148,31 @@ fn survivor(root: &Path) -> Option<String> {
     }
 }
 
+/// The launch's `PATH`: the daemon's own, then where an operator's tools are.
+///
+/// Why: launchd's short `PATH` has neither `claude` nor `tmux`. The launch
+/// reads the version of a bare `claude`, and the poller's script runs a bare
+/// `tmux`. Ordinary resume finds both through `resolve_binary` (#1298).
+/// What: `inherited`, then [`daemon_path_dirs`] with those under `home`
+/// first, as in a login shell. An entry that cannot be joined gives `Err`.
+/// Test: `a_daemon_on_the_launchd_path_restarts_the_architect_14511`,
+/// `the_launch_path_adds_the_operators_dirs_14511`.
+///
+/// [`daemon_path_dirs`]: trusty_common::bin_resolve::daemon_path_dirs
+fn launch_path(inherited: &OsStr, home: Option<&Path>) -> Result<OsString, String> {
+    let mut tools = trusty_common::bin_resolve::daemon_path_dirs();
+    tools.sort_by_key(|dir| !home.is_some_and(|home| dir.starts_with(home)));
+    let inherited = std::env::split_paths(inherited).filter(|dir| dir.is_absolute());
+    std::env::join_paths(inherited.chain(tools)).map_err(|e| format!("no PATH for the launch: {e}"))
+}
+
 /// Run `tm fleet relaunch --after-server-loss` for `lost`.
 async fn launch(mgr: &SessionManager, lost: &LostArchitect) -> Result<(), String> {
     let record = &lost.record;
     info!(name = %record.tmux_name, server = %lost.server, "the Architect's tmux server is gone; relaunching it (#14511)");
     let exe = std::env::current_exe().map_err(|e| format!("no path to tm: {e}"))?;
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let path = launch_path(&inherited, dirs::home_dir().as_deref())?;
     let log = mgr.data_dir().join(LOG_FILE);
     let no_log = |e: std::io::Error| format!("{}: {e}", log.display());
     let out = std::fs::File::create(&log).map_err(no_log)?;
@@ -148,6 +181,7 @@ async fn launch(mgr: &SessionManager, lost: &LostArchitect) -> Result<(), String
         .args(["fleet", "relaunch", "--after-server-loss", "--dir"])
         .arg(&record.cwd)
         .args(["--session", &record.tmux_name])
+        .env("PATH", path)
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(err)
@@ -170,14 +204,23 @@ async fn launch(mgr: &SessionManager, lost: &LostArchitect) -> Result<(), String
 
 /// The command's own error from its output, on one line and bounded.
 ///
+/// What: a [`PARTIAL_MARK`] error first, because the step it names can quote
+/// an `Error: ` of the poller's script.
 /// Test: `the_failure_text_is_the_commands_own_error_14511`.
 fn why_failed(log: &str) -> String {
-    let error = log.rsplit_once(ERROR_MARK).map_or(log, |(_, error)| error);
+    let partial = format!("{ERROR_MARK}{PARTIAL_MARK}");
+    let at = log.rfind(&partial).or_else(|| log.rfind(ERROR_MARK));
+    let error = at.map_or(log, |at| &log[at + ERROR_MARK.len()..]);
     let line = error.split_whitespace().collect::<Vec<_>>().join(" ");
     line.chars().take(WHY_MAX).collect()
 }
 
 /// Close the attempt, and show a failure on the record and in the log.
+///
+/// What: when only a step after the Architect's start failed, its record says
+/// so and stays `Active`.
+/// Test: `a_poller_that_stays_down_is_shown_beside_a_running_architect_14511`,
+/// `a_failed_architect_restart_keeps_the_conversation_14511`.
 async fn settle(mgr: &SessionManager, lost: &LostArchitect, outcome: Result<(), String>) {
     if let Err(why) = mgr.record_restart_attempt(&lost.server, true) {
         warn!("the Architect's restart attempt could not be closed: {why} (#14511)");
@@ -186,17 +229,42 @@ async fn settle(mgr: &SessionManager, lost: &LostArchitect, outcome: Result<(), 
         info!(name = %lost.record.tmux_name, "the Architect runs again (#14511)");
         return;
     };
+    let name = &lost.record.tmux_name;
+    let log = mgr.data_dir().join(LOG_FILE);
+    if let Some(why) = why.strip_prefix(PARTIAL_MARK) {
+        let note = format!(
+            "the Architect runs after an automatic restart, but a step failed: {why}; fix it and \
+             run `tm fleet init`"
+        );
+        if mgr.note_partial_restart(lost, &note).await {
+            warn!(name = %name, log = %log.display(), "{note} (#14511)");
+            return;
+        }
+    }
     let note = format!(
         "automatic restart after the loss of its tmux server failed: {why}; start it with `tm \
          fleet relaunch`"
     );
-    warn!(name = %lost.record.tmux_name, log = %mgr.data_dir().join(LOG_FILE).display(), "the Architect: {note} (#14511)");
+    warn!(name = %name, log = %log.display(), "the Architect: {note} (#14511)");
     mgr.note_restart_failure(lost, &note).await;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #14511: the inherited `PATH` stays first, and the operator's own
+    /// directories come before Homebrew's.
+    #[test]
+    fn the_launch_path_adds_the_operators_dirs_14511() {
+        let home = dirs::home_dir().expect("home");
+        let path = launch_path(OsStr::new("/usr/bin:rel:/bin"), Some(&home)).expect("a PATH");
+        let dirs: Vec<_> = std::env::split_paths(&path).collect();
+        let at = |dir: &Path| dirs.iter().position(|d| d == dir);
+        assert_eq!(dirs[..2], [Path::new("/usr/bin"), Path::new("/bin")]);
+        assert_eq!(at(&home.join(".local/bin")), Some(2), "{dirs:?}");
+        assert!(at(Path::new("/opt/homebrew/bin")) > Some(2), "{dirs:?}");
+    }
 
     /// #14511: the reason shown is the last `Error:` block, not the steps
     /// before it, and it is bounded.
@@ -205,6 +273,8 @@ mod tests {
         let log = "ok step\nError: not started\n\nCaused by:\n    no claude\n";
         assert_eq!(why_failed(log), "not started Caused by: no claude");
         assert_eq!(why_failed("no marker"), "no marker");
+        let partial = "tm fleet relaunch failed: poller start: OSError: no tmux";
+        assert_eq!(why_failed(&format!("ok\nError: {partial}\n")), partial);
         let long = format!("Error: {}", "x".repeat(2 * WHY_MAX));
         assert_eq!(why_failed(&long).chars().count(), WHY_MAX);
     }

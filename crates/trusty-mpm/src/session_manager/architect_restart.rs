@@ -8,8 +8,10 @@
 //! lost server across a daemon restart.
 //! What: [`SessionManager::note_architect_stops`],
 //! [`SessionManager::lost_architect`], the attempt file
-//! ([`SessionManager::restart_attempt`]) and
-//! [`SessionManager::note_restart_failure`].
+//! ([`SessionManager::restart_attempt`], begun by
+//! [`SessionManager::begin_restart_attempts`]),
+//! [`SessionManager::note_restart_failure`] and
+//! [`SessionManager::note_partial_restart`].
 //! Test: `tests/tm_fleet_architect_restart_14511.rs`.
 
 use std::path::PathBuf;
@@ -29,7 +31,8 @@ const ATTEMPT_FILE: &str = "architect-restart.json";
 /// The one automatic restart of the Architect on record (#14511).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct RestartAttempt {
-    /// The `<pid>:<start>` identity of the lost tmux server.
+    /// The `<pid>:<start>` identity of the lost tmux server; empty when the
+    /// first run found no stopped Architect.
     pub(crate) server: String,
     /// Whether the attempt's outcome was recorded.
     pub(crate) settled: bool,
@@ -118,6 +121,27 @@ impl SessionManager {
             .map_err(|e| format!("{}: {e}", path.display()))
     }
 
+    /// Create the attempt file on this version's first run, with an Architect
+    /// that is already stopped as settled.
+    ///
+    /// Why: an older version recorded a person's exit of `claude` as
+    /// `Unexpected`, so its stop of any age reads as a loss here.
+    /// What: nothing when the file exists or does not read. Otherwise the
+    /// server of the [`stopped_on`] record, or no server, goes on record as
+    /// settled; a later loss has another server. Runs whether the switch is
+    /// on or off, so turning it on later revives nothing.
+    /// Test: `a_stop_from_before_the_first_run_is_not_undone_14511`,
+    /// `an_architect_running_at_the_first_run_is_restarted_after_a_loss_14511`,
+    /// `the_first_run_settles_no_later_loss_14511`.
+    pub(crate) async fn begin_restart_attempts(&self) -> Result<(), String> {
+        if !matches!(self.restart_attempt(), Ok(None)) {
+            return Ok(());
+        }
+        let records = self.list().await;
+        let server = records.iter().find_map(stopped_on).unwrap_or_default();
+        self.record_restart_attempt(server, true)
+    }
+
     /// Put the attempt for lost server `server` on record.
     ///
     /// Test: `an_unreadable_attempt_file_is_an_error_14511`.
@@ -147,6 +171,20 @@ impl SessionManager {
         .await;
     }
 
+    /// Show on the running Architect's record what did not come back with it.
+    ///
+    /// What: the note in `task`, and the state stays `Active`. The next
+    /// registration, `tm fleet init`'s, writes a new `task` without it.
+    /// `false` when the record is not `Active`.
+    /// Test: `a_poller_that_stays_down_is_shown_beside_a_running_architect_14511`.
+    pub(crate) async fn note_partial_restart(&self, lost: &LostArchitect, why: &str) -> bool {
+        let runs = |r: &SessionRecord| {
+            r.kind == SessionKind::Architect && r.state == ManagedSessionState::Active
+        };
+        let note = |r: &mut SessionRecord| r.task = format!("{} [error: {why}]", r.task);
+        self.update_if(&lost.record, runs, note).await
+    }
+
     /// Apply `change` to `record` if it is still stopped on `server`.
     async fn update_stopped(
         &self,
@@ -154,9 +192,20 @@ impl SessionManager {
         server: &str,
         change: impl FnOnce(&mut SessionRecord),
     ) -> bool {
+        let still = |r: &SessionRecord| stopped_on(r) == Some(server);
+        self.update_if(record, still, change).await
+    }
+
+    /// Apply `change` to the stored `record` if `still` holds for it.
+    async fn update_if(
+        &self,
+        record: &SessionRecord,
+        still: impl Fn(&SessionRecord) -> bool,
+        change: impl FnOnce(&mut SessionRecord),
+    ) -> bool {
         let mut store = self.store.write().await;
         let written = match store.get(&record.id).await {
-            Ok(mut current) if stopped_on(&current) == Some(server) => {
+            Ok(mut current) if still(&current) => {
                 change(&mut current);
                 store.upsert(current).await
             }
@@ -191,6 +240,26 @@ mod tests {
         let read = mgr.restart_attempt().expect("read").expect("an attempt");
         assert_eq!((read.server.as_str(), read.settled), ("7:9", false));
         std::fs::write(mgr.attempt_path(), "not json").expect("corrupt");
+        assert!(mgr.restart_attempt().is_err());
+    }
+
+    /// #14511: the first run with no stopped Architect records no server, and
+    /// a later run leaves an attempt, or an unreadable file, as it is.
+    #[tokio::test]
+    async fn the_first_run_settles_no_later_loss_14511() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mgr = SessionManager::new(dir.path(), Arc::new(FakeNoopTmuxDriver))
+            .await
+            .expect("manager");
+        mgr.begin_restart_attempts().await.expect("first run");
+        let read = mgr.restart_attempt().expect("read").expect("an attempt");
+        assert_eq!((read.server.as_str(), read.settled), ("", true));
+        mgr.record_restart_attempt("7:9", false).expect("write");
+        mgr.begin_restart_attempts().await.expect("a later run");
+        let read = mgr.restart_attempt().expect("read").expect("an attempt");
+        assert_eq!((read.server.as_str(), read.settled), ("7:9", false));
+        std::fs::write(mgr.attempt_path(), "not json").expect("corrupt");
+        mgr.begin_restart_attempts().await.expect("unreadable");
         assert!(mgr.restart_attempt().is_err());
     }
 }
