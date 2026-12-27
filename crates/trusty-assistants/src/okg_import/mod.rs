@@ -33,6 +33,8 @@ use trusty_okf::import::sent_mail::{Counts, SentMail, SentMailImport, Takeover, 
 use crate::assistants::home::OKG_DIR;
 use crate::assistants::{AssistantHome, AssistantInstanceId};
 
+// #14462: the cards of the owner's address book.
+pub(crate) mod contacts;
 // #14482: the documents of the owner's Drive.
 pub(crate) mod drive;
 #[cfg(test)]
@@ -422,7 +424,7 @@ fn slices(months: u32, now: DateTime<Utc>) -> Vec<(DateTime<Utc>, DateTime<Utc>)
 
 /// This assistant's `[okg.import]` table, its addresses in lower case.
 fn settings(home: &AssistantHome) -> Result<Settings, ImportMailError> {
-    let table = import_table(home)
+    let table = okg_table(home, "import")
         .ok()
         .flatten()
         .ok_or(ImportMailError::Settings)?;
@@ -443,16 +445,16 @@ fn settings(home: &AssistantHome) -> Result<Settings, ImportMailError> {
     Ok(s)
 }
 
-/// `[okg.import]` as it stands in `home`'s config.toml; `Err` when the file
-/// cannot be read or is no TOML.
-fn import_table(home: &AssistantHome) -> Result<Option<toml::Value>, ()> {
+/// The table `[okg.<name>]` as it stands in `home`'s config.toml; `Err` when
+/// the file cannot be read or is no TOML.
+fn okg_table(home: &AssistantHome, name: &str) -> Result<Option<toml::Value>, ()> {
     let raw = match std::fs::read_to_string(home.config_path()) {
         Ok(raw) => raw,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(()),
     };
     let file: toml::Table = raw.parse().map_err(|_| ())?;
-    Ok(file.get("okg").and_then(|okg| okg.get("import")).cloned())
+    Ok(file.get("okg").and_then(|okg| okg.get(name)).cloned())
 }
 
 /// The mailbox hashes in the source list of `home`'s tree.
@@ -491,7 +493,7 @@ fn refuse_a_second_assistant(
         }
         let other = AssistantHome::under(root, id);
         let unread = || ImportMailError::Unchecked(name.clone());
-        let table = import_table(&other).map_err(|()| unread())?;
+        let table = okg_table(&other, "import").map_err(|()| unread())?;
         let theirs = table.as_ref().and_then(|t| t.get("account"));
         let theirs = theirs.and_then(toml::Value::as_str);
         let boxes = mailboxes(&other).map_err(|_| unread())?;

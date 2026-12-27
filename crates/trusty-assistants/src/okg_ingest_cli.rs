@@ -88,6 +88,11 @@ enum OkgVerb {
     /// are not read again; nothing is changed at Google. Start with --dry-run.
     // #14482
     ImportDrive(crate::okg_import::drive::ImportDriveArgs),
+    /// Add the contacts of this Mac to the people of the one assistant whose
+    /// config.toml has [okg.contacts]. The Mac app calls this through the
+    /// console; the contacts come as JSON on stdin, and the answer is counts.
+    // #14462
+    ImportContacts(crate::okg_import::contacts::ImportContactsArgs),
     // #14392: the verbs that only read an assistant's own OKG.
     #[command(flatten)]
     Read(crate::okg_read::cli::ReadVerb),
@@ -138,6 +143,7 @@ pub(crate) async fn run(argv_tail: &[String]) -> Result<()> {
         OkgVerb::Ingest(args) => args,
         OkgVerb::ImportMail(args) => return crate::okg_import::run(&args).await,
         OkgVerb::ImportDrive(args) => return crate::okg_import::drive::run(&args).await,
+        OkgVerb::ImportContacts(args) => return crate::okg_import::contacts::run(&args).await,
         OkgVerb::Read(verb) => return crate::okg_read::cli::run(&verb),
     };
     let home = crate::ask::daemon::resolve_home(None, &args.instance)?;

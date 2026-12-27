@@ -96,18 +96,18 @@ type Tell = Box<dyn FnOnce(&str) + Send>;
 
 /// One import of documents into one bundle. See the module doc.
 pub struct DocumentImport {
-    root: PathBuf,
-    store: SourceSpec,
-    now: DateTime<FixedOffset>,
+    pub(super) root: PathBuf,
+    pub(super) store: SourceSpec,
+    pub(super) now: DateTime<FixedOffset>,
     /// `None` in a dry run.
-    out: Option<Out>,
-    ledger: Ledger,
+    pub(super) out: Option<Out>,
+    pub(super) ledger: Ledger,
     /// Every line of the revision journal, by concept ID.
-    lines: HashMap<String, Vec<RevisionLine>>,
+    pub(super) lines: HashMap<String, Vec<RevisionLine>>,
     /// File ID to concept ID, for every document of this store in the tree.
     known: HashMap<String, String>,
     /// Concept ID to file ID, for every entry; empty for a foreign one.
-    taken: HashMap<String, String>,
+    pub(super) taken: HashMap<String, String>,
     wrote: bool,
     /// The version of each file whose content broke its reader, and why.
     tried: HashMap<String, (String, String)>,
@@ -130,7 +130,20 @@ impl DocumentImport {
         dry: bool,
         now: DateTime<FixedOffset>,
     ) -> Result<DocumentImport, OkfError> {
-        let opened = open_tree(parent, folder, RUN, &store.id, dry, &now)?;
+        Self::open_as(RUN, parent, folder, store, dry, now)
+    }
+
+    /// [`Self::open`] for runs whose names start with `name`. #14462: the
+    /// contact import keeps its undo lists and its ledger the same way.
+    pub(super) fn open_as(
+        name: &str,
+        parent: &Path,
+        folder: &str,
+        store: SourceSpec,
+        dry: bool,
+        now: DateTime<FixedOffset>,
+    ) -> Result<DocumentImport, OkfError> {
+        let opened = open_tree(parent, folder, name, &store.id, dry, &now)?;
         let root = opened.root;
         let mut lines: HashMap<String, Vec<RevisionLine>> = HashMap::new();
         if root.exists() {
@@ -244,7 +257,7 @@ impl DocumentImport {
         let done = if old.as_ref().is_some_and(same) {
             State::Present
         } else {
-            self.write(&cid, doc, before, next)?;
+            self.write(&cid, &doc.file, before, next)?;
             was
         };
         self.known.insert(doc.file.clone(), id.clone());
@@ -273,7 +286,7 @@ impl DocumentImport {
     }
 
     /// Put the store into the bundle's source list, once per run.
-    fn register(&mut self) -> Result<(), OkfError> {
+    pub(super) fn register(&mut self) -> Result<(), OkfError> {
         if !self.wrote {
             let mut registry = SourceRegistry::load(&self.root)?;
             if registry.upsert(self.store.clone()).1 {
@@ -316,17 +329,17 @@ impl DocumentImport {
         c
     }
 
-    /// The undo line, then the entry.
-    fn write(
+    /// The undo line, then the entry `next` for the source item `item`.
+    pub(super) fn write(
         &mut self,
         id: &ConceptId,
-        doc: &Document,
+        item: &str,
         before: Option<Vec<u8>>,
         next: Concept,
     ) -> Result<(), OkfError> {
         self.note(UndoLine {
             id: id.as_str().to_string(),
-            item: doc.file.clone(),
+            item: item.to_string(),
             // The bytes are proven to be an import's own, so they are text.
             before: before.map(|b| String::from_utf8_lossy(&b).into_owned()),
             removed: false,
@@ -346,7 +359,7 @@ impl DocumentImport {
         Ok(())
     }
 
-    fn bytes(&self, id: &str) -> Result<Option<Vec<u8>>, OkfError> {
+    pub(super) fn bytes(&self, id: &str) -> Result<Option<Vec<u8>>, OkfError> {
         if !self.root.exists() {
             return Ok(None);
         }
@@ -354,7 +367,7 @@ impl DocumentImport {
     }
 
     /// Whether the bytes with the hash `disk` are an import's own.
-    fn standing(&self, id: &str, disk: &str) -> Result<(), &'static str> {
+    pub(super) fn standing(&self, id: &str, disk: &str) -> Result<(), &'static str> {
         let Some(all) = self.lines.get(id) else {
             return Err(NOT_PROVEN);
         };
@@ -365,7 +378,7 @@ impl DocumentImport {
     }
 }
 
-fn parse(id: &ConceptId, bytes: &[u8]) -> Result<Concept, OkfError> {
+pub(super) fn parse(id: &ConceptId, bytes: &[u8]) -> Result<Concept, OkfError> {
     Ok(parse_concept(id.clone(), &String::from_utf8_lossy(bytes))?.0)
 }
 

@@ -339,6 +339,33 @@ Drive must belong to.
   `ta okg import-drive <instance> --account <sign-in> --undo <name>` puts back
   what that run wrote, except entries changed since.
 
+## Add this Mac's contacts to an assistant's OKG
+
+The Mac app reads Apple Contacts and hands the list to the console, which runs
+`ta okg import-contacts state|preview|apply|undo` with the JSON body on stdin. One
+assistant takes them, the one whose `config.toml` says so:
+
+```toml
+[okg.contacts]
+source = "apple"
+```
+
+- No such assistant, two of them, or the CTO Assistant: refused.
+- `state` takes no body and gives the assistant and its newest run.
+- `preview` counts and writes nothing; an empty list is refused. `apply` takes the same list and the
+  `accept` seal of the preview; when the list or the tree changed in between, it
+  writes nothing. `undo` takes the name of a run.
+- A contact joins a person by its ID from an earlier run, an exact address or an
+  exact number, never by a name. A contact for two people, or several contacts
+  for one person, are left alone and counted.
+- The card stands under `contact_cards` of the entry with its source and ID. Its
+  name becomes the title only when the entry had none; else it is an alias.
+- An entry changed or removed by hand is left alone. A contact deleted on the
+  Mac deletes nothing.
+- Name, addresses, numbers, organisation and title are taken. A body with any
+  other field, such as a note or a birthday, is refused.
+- The answer is counts; no output and no error holds a contact.
+
 ## Read an assistant's OKG
 
 `ta okg types|list|suggest|search|neighbours|show <instance> …` reads one
