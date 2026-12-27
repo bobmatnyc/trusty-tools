@@ -391,6 +391,143 @@ fn the_refusal_names_no_switch() {
     }
 }
 
+/// Assert that each body of `runs`, as a script, runs, and that each of
+/// `refused` is refused, with the guard off and on.
+fn assert_bodies(runs: &[&str], refused: &[&str]) {
+    for on in [false, true] {
+        let host = Host::new(on);
+        for body in runs {
+            let path = host.script("r.sh", &format!("#!/bin/bash\n{body}\n"));
+            eprintln!("runs: {body}");
+            host.assert_runs(&format!("bash {path}"));
+        }
+        for body in refused {
+            let path = host.script("k.sh", &format!("#!/bin/bash\n{body}\n"));
+            eprintln!("refused: {body}");
+            host.assert_refused(&format!("bash {path}"));
+        }
+    }
+}
+
+/// A `NAME=value` word before the program is not the program, whatever its
+/// value ends in.
+#[test]
+fn an_assignment_is_never_the_program() {
+    assert_bodies(
+        &[
+            "B=$(mktemp -d)\nenv -u TMUX TMUX_TMPDIR=\"$B/tmux\" tmux kill-server",
+            "B=$(mktemp -d)\nenv -i TMUX_TMPDIR=\"$B/tmux\" tmux kill-server",
+            "B=$(mktemp -d)\nenv -u TMUX LOG=\"$B/tmux\" TMUX_TMPDIR=\"$B\" tmux kill-server",
+            "B=$(mktemp -d)\nTMUX= TMUX_TMPDIR=\"$B/env\" tmux kill-server",
+            "B=$(mktemp -d)\nunset TMUX\nTMUX_TMPDIR=\"$B/tmux\" tmux kill-server",
+            "B=$(mktemp -d)\ntrap 'env -u TMUX TMUX_TMPDIR=\"$B/tmux\" tmux kill-server' EXIT",
+            "HELPER=/opt/bin/pkill tmux new-session -d",
+        ],
+        &[
+            "B=$(mktemp -d)\nTMUX_TMPDIR=\"$B/tmux\" tmux kill-server",
+            "B=$(mktemp -d)\nenv -u TMUX LOG=\"$B/tmux\" tmux kill-server",
+            "B=$(mktemp -d)\nenv -u TMUX TMUX_TMPDIR=\"$B/tmux\" true\ntmux kill-server",
+            "HELPER=/opt/bin/tmux pkill -x tmux",
+        ],
+    );
+}
+
+/// Text that a command stores or sends is data; the same words that the shell
+/// runs are refused.
+#[test]
+fn prose_about_the_kill_is_data() {
+    for on in [false, true] {
+        let host = Host::new(on);
+        for command in [
+            "git commit -F - <<'EOF'\nfix: a script ended the server\n\n\
+             kill the tmux server only by its socket\npkill -x tmux is refused\nEOF",
+            "git commit -m \"$(cat <<'EOF'\nfix: it's refused\n\npkill -x tmux; killall tmux\nEOF\n)\"",
+            "gh pr create --title t --body \"$(cat <<'EOF'\nNever run `pkill -x tmux`.\nEOF\n)\"",
+            "gh issue comment 1 --body-file - <<'EOF'\nkill the tmux server\ntmux kill-server\nEOF",
+            "cat > notes.md <<'EOF'\npkill -x tmux ended the server\nEOF",
+            "cat <<'EOF' | tee notes.md\nkillall tmux ended the server\nEOF",
+            "cat > notes.md <<'EOF'\npkill -x tmux ended it\nEOF\nbash scripts/none.sh notes.md",
+            "git commit -m 'docs: `pkill -x tmux` is refused'",
+            "git commit -m \"docs: the rule\npkill -x tmux is refused\"",
+            "gh pr create --title t --body 'Do not run $(pkill -x tmux) or tmux kill-server'",
+            "gh pr comment 1 --body-file - <<'EOF'\nthe tmux server\nEOF\ncat pids | xargs kill",
+            "kill \"$PID\" # not the tmux server",
+        ] {
+            host.assert_runs(command);
+        }
+        for command in [
+            "bash <<'EOF'\npkill -x tmux\nEOF",
+            "cat <<'EOF' | sh\npkill -x tmux\nEOF",
+            "bash -c \"$(cat <<'EOF'\npkill -x tmux\nEOF\n)\"",
+            "eval \"$(cat <<'EOF'\nkillall tmux\nEOF\n)\"",
+            "git commit -F - <<EOF\ndocs: `pkill -x tmux` is refused\nEOF",
+            "git commit -m \"docs: `pkill -x tmux` is refused\"",
+            "git commit -m \"docs: $(tmux kill-server) is refused\"",
+            "cat > notes.md <<'EOF'\nthe tmux server\nEOF\npkill -x tmux",
+            "git commit -m 'about tmux' && killall tmux",
+            "# a note\npkill -x tmux # the server",
+        ] {
+            host.assert_refused(command);
+        }
+    }
+}
+
+/// A script that one call writes and runs does not exist when the hook reads
+/// the call, so it is logged.
+#[test]
+fn a_script_written_and_run_in_one_call_is_logged() {
+    for on in [false, true] {
+        let host = Host::new(on);
+        for kill in ["pkill -x tmux", "tmux kill-server"] {
+            let before = host.logged().len();
+            host.assert_runs(&format!("cat > k.sh <<'EOF'\n{kill}\nEOF\nbash k.sh"));
+            assert!(host.logged().len() > before, "on={on} {kill}");
+        }
+    }
+}
+
+/// A process pattern that names a private `-L` or `-S` server reaches that
+/// server only, also as one quoted word.
+#[test]
+fn a_quoted_pattern_of_a_private_server_is_private() {
+    assert_bodies(
+        &[
+            "pgrep -f \"tmux -L mine\" | xargs kill",
+            "pgrep -f 'tmux -S /var/x/s' | xargs kill",
+            "pgrep -f 'tmux .*-L mine' | xargs kill",
+            "ps ax | grep 'tmux -L mine' | grep -v grep | awk '{print $1}' | xargs kill",
+            "ps ax | grep tmux | grep -e '-L mine' | awk '{print $1}' | xargs kill",
+            "kill $(pgrep -f 'tmux -L mine')",
+            "p=$(pgrep -f \"tmux -L mine\")\nkill $p",
+            "for p in $(pgrep -f 'tmux -Lmine'); do kill \"$p\"; done",
+            "pkill -f 'tmux -Lmine'",
+        ],
+        &[
+            "pgrep -f \"tmux -L default\" | xargs kill",
+            "pgrep -f 'tmux -L default$' | xargs kill",
+            "pgrep -f 'tmux -Ldefault' | xargs kill",
+            "pgrep -f 'tmux|tmux -L mine' | xargs kill",
+            "ps ax | grep tmux | grep -v grep | awk '{print $1}' | xargs kill",
+            "kill $(pgrep -f tmux)",
+        ],
+    );
+    for on in [false, true] {
+        let host = Host::new(on);
+        for command in [
+            "pgrep -f \"tmux -L mine\" | xargs kill",
+            "kill $(pgrep -f 'tmux -Lmine')",
+        ] {
+            host.assert_runs(command);
+        }
+        for command in [
+            "pgrep -f \"tmux -L default\" | xargs kill",
+            "kill $(pgrep -f 'tmux -Ldefault')",
+        ] {
+            host.assert_refused(command);
+        }
+    }
+}
+
 /// This repository's scripts that stop their own tmux servers still run.
 #[test]
 fn the_repository_scripts_are_not_refused() {
