@@ -63,7 +63,7 @@ static PASTED: LazyLock<Regex> = LazyLock::new(|| {
 /// something new, or for a standing rule.
 static OTHER_WORK: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)\b(?:how (?:to|do|does|can|would|should)|why|differences?|compar\w+|alternatives?|versus|vs|pros|ways? to|find out|open[ -]source|read receipts?|search (?:results?|engines?)|typos?|grammar|spelling|tone|wording|mistakes|an? (?:new|blank)|remind|whenever|every|each|daily|weekly)\b",
+        r"(?i)\b(?:how (?:to|do|does|can|would|should)|why|differences?|compar\w+|alternatives?|versus|vs|pros|ways? to|find out|open[ -]source|read receipts?|search (?:results?|engines?)|typos?|grammar|spelling|tone|wording|mistakes|an? (?:new|blank)|remind|from now on|whenever|every|each|daily|weekly)\b",
     )
 });
 
@@ -302,10 +302,10 @@ static YES: LazyLock<Regex> =
     LazyLock::new(|| regex(r"(?i)^\W*(?:(?P<yes>yes)|(?:all\s+)?done)\b"));
 
 /// What a "yes" can say in place of "I did it": a question back, an ability,
-/// or a promise.
+/// a promise or a condition.
 static NOT_DONE: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"(?i)\?|\bI\s+(?:can|could|will|would)\b|\bI['’]ll\b|\b(?:tell|send|give) me\b|\blet me (?:check|find|look|open|read|search)\b|\bplease\b",
+        r"(?i)\?|\bI\s+(?:can|could|will|would)\b|\bI['’]ll\b|\b(?:tell|send|give) me\b|\blet me (?:check|find|look|open|read|search)\b|\b(?:please|I need|if you|going to)\b",
     )
 });
 
@@ -329,11 +329,11 @@ static CONDITION: LazyLock<Regex> = LazyLock::new(|| {
 /// that no call ran.
 static NO_CLAIM: LazyLock<Regex> = LazyLock::new(|| {
     regex(concat!(
-        r"(?im)\b(?:can(?:['’]t|not)|unable|not able|no access|not connected|not available|unavailable|failed)\b",
+        r"(?im)\b(?:can(?:['’]t|not)|unable|not able|no (?:\w+ )?(?:access|tool)|not connected|not available|unavailable|failed)\b",
         r"|\b(?:couldn|didn|haven|don)['’]t (?:access|actually|be\b|been able|check|have|look|open|read|reach|run|search)",
         r"|\b(?:could|did|have|do) not (?:access|actually|be\b|been able|check|have|look|open|read|reach|run|search)",
         r"|\bread[- ](?:access|only|permissions?|rights)\b",
-        r"|\b(?:earlier|already|previous(?:ly)?|last time|yesterday|history|conversation|I remember|from memory)\b",
+        r"|\b(?:earlier|already|previous(?:ly)?|last (?:time|search)|yesterday|history|conversation|I remember|from memory)\b",
         r"|\bas I (?:said|mentioned)\b|\byou (?:told|said|sent|pasted|gave|shared)\b",
         r"|\bOKG\b|\bknowledge[- ](?:base|store)\b|/docs\?file=",
         r"|^```ta-request|\bran (?:successfully )?in this turn\b",

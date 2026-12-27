@@ -195,6 +195,7 @@ fn a_claimed_lookup_gets_the_line() {
         "The file was opened.",
         "It worked.",
         "I found it. Do you want a summary?",
+        "Yes, I found it.",
     ] {
         assert_eq!(
             noted(reply, DRIVE_Q, &[]),
@@ -256,13 +257,19 @@ fn a_reply_that_claims_no_success_gets_no_line() {
         "I looked, but I couldn't access Drive.",
         "I did not open it.",
         "I have read access only.",
+        "I read your request, but I have no Drive access.",
+        "I found no Drive tool in this session.",
         // An answer from the history.
+        "I found it in my last search.",
         "I opened it earlier: the total is 12.",
         "Yes, from our conversation: it is the May plan.",
         "Yes, as I said, it is the May plan.",
         // An ability, a promise, a condition.
         "Yes, I can open Drive files.",
         "Yes, I'll open it now.",
+        "Yes, I'm going to check it.",
+        "Yes, I need the file name first.",
+        "Yes, if you share it with me.",
         "Once I've checked it, I will tell you.",
         // The facts, with no word on a lookup.
         "The newest file is the May plan.",
@@ -305,6 +312,7 @@ fn a_request_that_asks_for_no_lookup_gets_no_line() {
         "Create a document in Drive.",
         "Open a new document in Drive.",
         "Check my mail every day at 8am.",
+        "From now on, check my calendar first.",
         "Draft a doc and list Slack and Teams features.",
         // The source is the subject, not the place to look.
         "Search the web for the Stripe API docs.",
