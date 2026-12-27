@@ -284,6 +284,8 @@ impl AskEngine {
                 step_timing::timed("pending_action", pending)
                     .await
                     .map(|answer| {
+                        // #14492: as in a plain ask.
+                        let answer = self.architect_receipt(answer, &text, &turn.calls);
                         // #13525: the settled answer's drafts, over this turn's sources.
                         let drafts = step_timing::sync("reply_drafts", || {
                             reply_drafts::for_answer(&answer, &turn.calls)
@@ -352,6 +354,8 @@ impl AskEngine {
         });
         let pending = self.with_pending_action(answer, pending_turn, &turn.calls);
         let answer = step_timing::timed("pending_action", pending).await?;
+        // #14492: after every other settle step, so none of them edits it.
+        let answer = self.architect_receipt(answer, question, &turn.calls);
         Ok((answer, slack))
     }
 

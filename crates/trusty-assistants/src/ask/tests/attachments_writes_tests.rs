@@ -185,6 +185,8 @@ async fn each_write_without_an_approval_step_is_named() {
         ("own_calendar", json!({ "action": "update" })),
         ("gmail_draft", json!({ "subject": "x" })),
         ("drive_create", json!({ "name": "x" })),
+        // #14492: a file's content does not become a message.
+        ("message_architect", json!({ "text": "x" })),
     ] {
         let got = run(&home, tool, args.clone()).await;
         assert_eq!(got, (false, true), "{tool} {args}");
@@ -198,6 +200,7 @@ async fn each_write_without_an_approval_step_is_named() {
         ("own_tasks", json!({ "action": "delete", "task_id": "t" })),
         ("send_email", json!({ "subject": "x" })),
         ("propose_handoff", json!({ "task": "x" })),
+        ("architect_requests", json!({})),
         (
             "memory_forget",
             json!({ "drawer_ids": ["d"], "approval_id": "wa-1" }),
