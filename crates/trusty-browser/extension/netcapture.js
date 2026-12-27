@@ -43,20 +43,23 @@ globalThis.TrustyNetCapture = (() => {
   //   first or last segment; a WEAK name's value only when it is not a plain word (R6).
   const PARTS = ["token", "secret", "passw", "passphrase", "auth", "session", "sessid", "connectsid", "csrf", "xsrf",
     "cookie", "apikey", "credential", "privatekey", "jwt", "signature", "ticket", "saml", "relaystate", "bearer", "totp",
-    "hmac", "pswd", "pword", "codeverifier", "assertion", "securitycode"];
+    "hmac", "pswd", "pword", "codeverifier", "assertion", "securitycode",
+    "verificationvalue"];
   const SHORT = ["pw", "pin", "sid", "otp", "psk", "tkn", "pass", "pwd", "sess", "mfa", "sig", "sso", "refresh",
     "cvc", "cvc2", "cvv", "cvv2", "csc"];
   const WEAK = ["key", "code", "access"];
   // #14496: card names. WHOLE: strong only as the whole normalized name. A CARD word and one of CARD_FIELDS closing
   //   a name is strong (`cc-exp`, `billingCardNumber`, `card[number]`); a CARD_FIELDS name alone is strong only
-  //   directly in a card object, whose key closes with a CARD word and one of CARD_HOLDS.
+  //   directly in a card object: its key closes with a CARD word and one of CARD_HOLDS, or one of its own keys is
+  //   exactly one of CARD_CODES, normalized.
   const WHOLE = ["pan", "primaryaccountnumber"];
-  const CARD = ["card", "cc", "creditcard", "debitcard", "bankcard", "paymentcard"];
+  const CARD = ["card", "cards", "cc", "creditcard", "debitcard", "bankcard", "paymentcard"];
   const CARD_FIELDS = ["number", "no", "num", "pan", "cvc", "cvc2", "cvv", "cvv2", "csc", "validthru",
     "exp", "expdate", "expmonth", "expyear", "expmm", "expyy", "expire", "expiredate", "expires",
     "expiry", "expirydate", "expirymonth", "expiryyear",
     "expiration", "expirationdate", "expirationmonth", "expirationyear"];
   const CARD_HOLDS = ["", "s", "detail", "details", "info", "data"];
+  const CARD_CODES = ["cvc", "cvc2", "cvv", "cvv2", "csc", "securitycode", "verificationvalue"];
   // #13580 R4: a pair object's name fields and value fields; JSON inside a string is masked to STRING_DEPTH layers.
   const NAME_FIELDS = ["name", "key", "id", "field", "param", "setting", "label", "header", "k"];
   const VALUE_FIELDS = ["value", "val", "v", "data", "text", "content"];
@@ -101,9 +104,9 @@ globalThis.TrustyNetCapture = (() => {
     const s = segments(name);
     return set.includes(norm) || set.includes(s[0]) || set.includes(s[s.length - 1]);
   };
-  // Do the last segments of `name` (at most 3) join to a CARD word followed by one of `set`? (#14496)
+  // Do the last segments of `name` (at most 3, digits-only ones left out) join to a CARD word followed by one of `set`? (#14496)
   function cardTail(name, set) {
-    const s = segments(name).slice(-3);
+    const s = segments(name).filter(x => !/^[0-9]+$/.test(x)).slice(-3);
     return s.some((_, i) => {
       const tail = s.slice(i).join("");
       return CARD.some(c => tail.startsWith(c) && set.includes(tail.slice(c.length)));
@@ -174,7 +177,8 @@ globalThis.TrustyNetCapture = (() => {
     (v !== null && typeof v === "object" && Object.values(v).some(x => tooDeep(x, depth + 1)));
   // #13580 R3, R4, R6: secret-named values, a pair's value beside a secret name, the second of a [name, value]
   //   array, and secrets inside JSON strings are masked; `st.hits` counts them. GraphQL variables are no exception.
-  //   #14496: `card` when `value` is a card object, a list of them, or JSON text of either.
+  //   #14496: `card` when `value` is a card object, a list of them, or JSON text of either; an object with a security code
+  //   key of its own is one too, in any key order.
   function maskJson(value, depth, st, card = false) {
     if (Array.isArray(value)) {
       if (value.length === 2 && typeof value[0] === "string" && secretJson(value[0], value[1], card)) {
@@ -185,6 +189,7 @@ globalThis.TrustyNetCapture = (() => {
     }
     if (value && typeof value === "object") {
       const entries = Object.entries(value);
+      card ||= entries.some(([k]) => CARD_CODES.includes(normalize(k)));
       const named = entries.find(([k, v]) => NAME_FIELDS.includes(k.toLowerCase()) && typeof v === "string" &&
         nameClass(v, card))?.[1];
       return Object.fromEntries(entries.map(([k, v]) => {

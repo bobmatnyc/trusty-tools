@@ -17,7 +17,7 @@
 
 use crate::pages_netcap_masks::CaptureMasks;
 pub use crate::pages_netcap_names::header_denied;
-use crate::pages_netcap_names::{Class, card_object, class_in, plain};
+use crate::pages_netcap_names::{Class, card_code, card_object, class_in, plain};
 use crate::pages_netcap_scan::{json_mime, strip_xssi};
 pub use crate::pages_netcap_scan::{redact_url, scrub_text};
 use crate::pyjson::Json;
@@ -130,9 +130,11 @@ pub fn redact_json(value: &mut Json, depth: usize) -> u64 {
 
 /// [`redact_json`]; #14496: `card` when `value` is a card object ([`card_object`]), a list of
 /// them, or JSON text of either, which makes a bare `number` or `exp` directly in it a secret name.
+/// An object with a security code key of its own ([`card_code`]) is a card object too, in any key order.
 fn redact_in(value: &mut Json, depth: usize, card: bool) -> u64 {
     match value {
         Json::Object(pairs) => {
+            let card = card || pairs.iter().any(|(k, _)| card_code(k));
             let pair_name = pairs
                 .iter()
                 .filter(|(k, _)| lower_in(k, &NAME_FIELDS))

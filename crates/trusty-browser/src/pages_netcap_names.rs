@@ -13,14 +13,14 @@
 //! #14496: payment card names are strong too: [`WHOLE`] names, and a [`CARD`]
 //! word with a [`CARD_FIELDS`] word closing the name (`cc-exp`, `card[number]`).
 //! A bare `number` or `exp` is strong only directly in a card object
-//! ([`class_in`], [`card_object`]).
+//! ([`class_in`], [`card_object`], [`card_code`]).
 //! `extension/netcapture.js` mirrors every rule here.
 //! Test: `secret_names_are_normalized_and_short_names_match_whole_segments`,
 //! `the_shared_name_table_gives_the_listed_answers`,
 //! `weak_names_keep_plain_words_and_mask_opaque_values` in `src/pages_netcap_tests.rs`.
 
 /// A normalized name containing one of these holds a secret.
-const PARTS: [&str; 27] = [
+const PARTS: [&str; 28] = [
     "token",
     "secret",
     "passw",
@@ -48,6 +48,7 @@ const PARTS: [&str; 27] = [
     "codeverifier",
     "assertion",
     "securitycode",
+    "verificationvalue",
 ];
 /// Short secret names: a match only as the whole normalized name or its first or last segment.
 const SHORT: [&str; 18] = [
@@ -59,8 +60,9 @@ const WEAK: [&str; 3] = ["key", "code", "access"];
 /// #14496: strong only as the whole normalized name (`pan` is a part of many plain words).
 const WHOLE: [&str; 2] = ["pan", "primaryaccountnumber"];
 /// #14496: the words that name a payment card.
-const CARD: [&str; 6] = [
+const CARD: [&str; 7] = [
     "card",
+    "cards",
     "cc",
     "creditcard",
     "debitcard",
@@ -99,6 +101,16 @@ const CARD_FIELDS: [&str; 27] = [
 ];
 /// #14496: what may follow a [`CARD`] word in the key of a card object or of a list of them.
 const CARD_HOLDS: [&str; 6] = ["", "s", "detail", "details", "info", "data"];
+/// #14496: an object with one of these as a key of its own, normalized, is a card object.
+const CARD_CODES: [&str; 7] = [
+    "cvc",
+    "cvc2",
+    "cvv",
+    "cvv2",
+    "csc",
+    "securitycode",
+    "verificationvalue",
+];
 /// Longest weak-name value kept as a plain word.
 const PLAIN_MAX: usize = 15;
 
@@ -149,10 +161,11 @@ fn short_match(name: &str, norm: &str, set: &[&str]) -> bool {
         || segs.last().is_some_and(|s| set.contains(&s.as_str()))
 }
 
-/// Do the last segments of `name` (at most 3, so a long name costs one pass) join to a
+/// Do the last segments of `name` (at most 3, digits-only ones left out) join to a
 /// [`CARD`] word followed by one of `set`?
 fn card_tail(name: &str, set: &[&str]) -> bool {
-    let segs = segments(name);
+    let mut segs = segments(name);
+    segs.retain(|s| !s.bytes().all(|b| b.is_ascii_digit()));
     let last = &segs[segs.len().saturating_sub(3)..];
     (0..last.len()).any(|i| {
         let tail = last[i..].concat();
@@ -166,6 +179,13 @@ fn card_tail(name: &str, set: &[&str]) -> bool {
 /// Test: `the_shared_name_table_gives_the_listed_answers`.
 pub fn card_object(name: &str) -> bool {
     card_tail(name, &CARD_HOLDS)
+}
+
+/// Is the JSON key `name` exactly one of [`CARD_CODES`]? Then the object holding it is a card object.
+///
+/// Test: `the_shared_name_table_gives_the_listed_answers`.
+pub fn card_code(name: &str) -> bool {
+    CARD_CODES.contains(&normalize(name).as_str())
 }
 
 /// [`class`] of a name; with `card`, of a name directly in a card object, where a bare

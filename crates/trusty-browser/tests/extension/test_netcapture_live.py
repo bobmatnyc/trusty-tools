@@ -36,15 +36,16 @@ SUMMARY_KEYS = ["ok", "path", "entries", "bytes", "truncated", "redactions"]
 MASK = "[REDACTED]"
 # Name rules of src/pages_netcap_names.rs (DOC-97 4.8.1): strong parts match anywhere in the normalised name.
 PARTS = ("token secret passw passphrase auth session sessid connectsid csrf xsrf cookie apikey credential privatekey "
-         "jwt signature ticket saml relaystate bearer totp hmac pswd pword codeverifier assertion securitycode").split()
+         "jwt signature ticket saml relaystate bearer totp hmac pswd pword codeverifier assertion securitycode verificationvalue").split()
 SHORT = "pw pin sid otp psk tkn pass pwd sess mfa sig sso refresh cvc cvc2 cvv cvv2 csc".split()
 WEAK = ["key", "code", "access"]
 WHOLE = ["pan", "primaryaccountnumber"]
-CARD = ("card", "cc", "creditcard", "debitcard", "bankcard", "paymentcard")
+CARD = ("card", "cards", "cc", "creditcard", "debitcard", "bankcard", "paymentcard")
 CARD_FIELDS = ("number no num pan cvc cvc2 cvv cvv2 csc validthru exp expdate expmonth expyear expmm expyy expire "
                "expiredate expires expiry expirydate expirymonth expiryyear expiration expirationdate expirationmonth "
                "expirationyear").split()
 CARD_HOLDS = ["", "s", "detail", "details", "info", "data"]
+CARD_CODES = "cvc cvc2 cvv cvv2 csc securitycode verificationvalue".split()
 HEADER_DENIED = {"authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key", "sec-websocket-protocol"}
 URL_HEADERS = {"referer", "location", "content-location", "origin", ":path"}
 JWT = re.compile(r"eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}")
@@ -80,8 +81,8 @@ def short_match(name, norm, names):
 
 
 def card_tail(name, names):
-    """The last segments (at most 3) join to a CARD word followed by one of `names` (#14496)."""
-    segs = segments(name)[-3:]
+    """The last segments (at most 3, digits-only ones left out) join to a CARD word followed by one of `names` (#14496)."""
+    segs = [s for s in segments(name) if not s.isdigit()][-3:]
     tails = ["".join(segs[i:]) for i in range(len(segs))]
     return any(t.startswith(c) and t[len(c):] in names for t in tails for c in CARD)
 
@@ -170,6 +171,7 @@ def text_leaks(text):
 def _walk(node, secret, found, headers=False, card=False):
     """`secret`: this value sits under a secret name, so anything but the mask is a leak; `card`: in a card object."""
     if isinstance(node, dict):
+        card = card or any(normalize(key) in CARD_CODES for key in node)
         for key, val in node.items():
             if headers:
                 hit = header_denied(key)
