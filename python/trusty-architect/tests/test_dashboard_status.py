@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dashboard_harness as h  # noqa: E402
@@ -33,7 +34,7 @@ class TestSessionStatus(unittest.TestCase):
         self.assertEqual(h.session_status("working", True, None), "working")           # no live row: the doc decides
 
     def test_count_is_tmux_ls_plus_recently_gone_docs(self):
-        tmux = {"tm-a", "tm-b", "tm-c", "tm-architect", "tm-architect-poll", "other"}   # tm-c has no doc; "other" is not a tm-* session
+        tmux = {"tm-a", "tm-b", "tm-c", "tm-architect", "tm-architect-poll", "other"}   # tm-c has no doc; #14005: "other" is an agent session without the prefix
         now = 1_800_000_000
         iso = lambda ago: __import__("datetime").datetime.fromtimestamp(now - ago, __import__("datetime").timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         docs = [{"name": n, "state": s, "updated": iso(a)} for n, s, a in [("tm-a", "exited", 99999), ("tm-b", "parked", 99999), ("tm-architect", "working", 5),
@@ -41,9 +42,9 @@ class TestSessionStatus(unittest.TestCase):
         live = {"tm-a": {"state": "working"}, "tm-b": {"state": "idle"}, "tm-c": {"state": "idle"}, "tm-architect": {"state": "working"}}
         f = h.fleet_status(docs, [], tmux, live, now=now)
         got = {n: v["status"] for n, v in f["sessions"].items()}
-        self.assertEqual(got, {"tm-a": "working", "tm-b": "paused", "tm-c": "waiting", "tm-architect": "working", "tm-just-gone": "inactive"})
-        self.assertEqual((f["count"], f["inactive"]), (5, 1))                           # poller, long-gone doc and non-tm session excluded
-        self.assertEqual(f["count"], len(tmux - {"tm-architect-poll", "other"}) + 1)     # tmux ls (managed names) + the recently ended doc
+        self.assertEqual(got, {"tm-a": "working", "tm-b": "paused", "tm-c": "waiting", "tm-architect": "working", "tm-just-gone": "inactive", "other": "waiting"})
+        self.assertEqual((f["count"], f["inactive"]), (6, 1))                           # poller and long-gone doc excluded
+        self.assertEqual(f["count"], len(tmux - {"tm-architect-poll"}) + 1)     # tmux ls (managed names) + the recently ended doc
 
     def test_tmux_unavailable_falls_back_to_live_file(self):
         f = h.fleet_status([{"name": "tm-a", "state": "idle"}], [], None, {"tm-a": {"state": "idle"}, "tm-z": {"state": "exited"}})
@@ -52,6 +53,9 @@ class TestSessionStatus(unittest.TestCase):
     def test_tmux_sessions_parses_and_degrades(self):
         class R:
             def __init__(self, rc, out="", err=""): self.returncode, self.stdout, self.stderr = rc, out, err
+        env = mock.patch.dict(os.environ, {"TMUX_TMPDIR": "/nonexistent", "TMUX_SOCKET": ""})   # #13273: no host workspace server is probed
+        env.start()
+        self.addCleanup(env.stop)
         self.assertEqual(h.tmux_sessions(lambda *a, **k: R(0, "tm-a\ntm-b\n")), {"tm-a", "tm-b"})
         self.assertEqual(h.tmux_sessions(lambda *a, **k: R(1, "", "no server running on /tmp/x")), set())
         self.assertIsNone(h.tmux_sessions(lambda *a, **k: R(1, "", "boom")))

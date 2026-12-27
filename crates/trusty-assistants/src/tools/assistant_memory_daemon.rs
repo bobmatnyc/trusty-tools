@@ -35,6 +35,15 @@ pub(crate) const PROMPTS_NOT_LISTED: &str = r#"{"results":[],"note":"Nothing is 
 /// (`handle_memory_list` in crates/trusty-memory/src/tools/memory_ops.rs).
 const DAEMON_LIST_LIMIT: u64 = 50;
 
+/// trusty-memory's default and hard ceilings on a serialized reply
+/// (`DEFAULT_MAX_BYTES` and `HARD_MAX_BYTES` in
+/// crates/trusty-memory/src/tools/byte_cap.rs).
+const DAEMON_REPLY_BYTES: usize = 48 * 1024;
+const DAEMON_REPLY_BYTES_MAX: usize = 512 * 1024;
+
+/// Room kept in a cut page for the fields [`fit`] adds to it.
+const CUT_NOTE_BYTES: usize = 512;
+
 /// Whether `args` names [`PROMPTS_ROOM`], in any case or padding, as
 /// trusty-memory's own room label check reads it.
 /// Test: `prompts_room_tests::a_list_naming_the_prompts_room_returns_nothing_and_calls_no_daemon`.
@@ -48,9 +57,27 @@ pub(crate) fn names_prompts_room(args: &Value) -> bool {
 /// `palace`, retired ones included.
 /// Test: `prompts_room_tests::a_prompts_room_of_ten_thousand_drawers_still_lists_and_forgets`.
 pub(crate) fn lookup_args(palace: &Value) -> Value {
-    // #14051: no ceiling; a 10,000 cap failed every list and forget once the
-    // room held that many. The daemon only truncates to `limit`.
-    json!({ "palace": palace, "room": PROMPTS_ROOM, "limit": u64::MAX })
+    // #14051: no row limit, and `full` lifts the daemon's 48 KiB reply ceiling,
+    // which otherwise withholds all but the first rows.
+    json!({ "palace": palace, "room": PROMPTS_ROOM, "limit": u64::MAX, "full": true })
+}
+
+/// An error when `reply`, the daemon's answer to `what`, does not hold every
+/// row asked for.
+///
+/// What: the daemon marks each list reply `truncated`; anything but `false` is
+/// an error. A reply without the field is from a daemon older than the byte
+/// ceiling (#7493), which never cuts one.
+/// Test: `prompts_room_tests::a_list_on_a_cut_prompts_lookup_is_a_clear_error`,
+/// `prompts_room_tests::a_cut_list_page_is_a_clear_error`.
+fn ensure_whole(reply: &Value, what: &str) -> Result<(), String> {
+    match reply.get("truncated") {
+        None | Some(Value::Bool(false)) => Ok(()),
+        Some(_) => Err(format!(
+            "refused: trusty-memory cut short its reply to {what}, so captured prompts cannot be \
+             told apart; nothing was listed or forgotten"
+        )),
+    }
 }
 
 /// The drawer rows of a `memory_list` reply: under `drawers`, as the daemon
@@ -69,10 +96,13 @@ fn drawer_key(id: &str) -> String {
 
 /// The drawer ids a [`lookup_args`] `reply` lists.
 ///
-/// What: an error, never an empty set, when the reply has no row list or a
-/// row has no string `drawer_id`.
-/// Test: `prompts_room_tests::an_unreadable_prompts_lookup_lists_nothing`.
+/// What: an error, never an empty or partial set, when the reply was cut
+/// ([`ensure_whole`]), has no row list, or a row has no string `drawer_id`.
+/// Test: `prompts_room_tests::an_unreadable_prompts_lookup_lists_nothing`,
+/// `prompts_room_tests::a_forget_on_a_cut_prompts_lookup_deletes_nothing`.
 pub(crate) fn prompt_ids(reply: &Value) -> Result<HashSet<String>, String> {
+    // #14051: a cut lookup is no exclusion set.
+    ensure_whole(reply, "the prompts-room lookup")?;
     let rows = rows(reply).ok_or("refused: the prompts-room lookup has no drawer list")?;
     rows.iter()
         .map(|row| {
@@ -84,29 +114,60 @@ pub(crate) fn prompt_ids(reply: &Value) -> Result<HashSet<String>, String> {
         .collect()
 }
 
+/// The page a list caller asked for, applied once the prompts are dropped.
+pub(crate) struct Asked {
+    /// The most rows.
+    limit: u64,
+    /// The most bytes of serialized reply; `None` when it asked for `full`.
+    max_bytes: Option<usize>,
+}
+
 /// List `args` with its limit raised by `excluded`, so the page still holds
-/// the asked number of rows once the excluded ones are dropped; and that
-/// asked limit.
-pub(crate) fn widened(mut args: Value, excluded: usize) -> (Value, u64) {
+/// the asked number of rows once the excluded ones are dropped; and the page
+/// asked for.
+///
+/// What: with prompts to drop, the daemon is asked for the whole reply
+/// (`full`), since its byte ceiling would count them; [`drop_prompts`] applies
+/// the asked ceiling afterwards.
+/// Test: `prompts_room_tests::a_list_past_the_reply_ceiling_shows_every_own_drawer_and_no_prompt`.
+pub(crate) fn widened(mut args: Value, excluded: usize) -> (Value, Asked) {
     let limit = args
         .get("limit")
         .and_then(Value::as_u64)
         .unwrap_or(DAEMON_LIST_LIMIT);
+    let max_bytes = (args.get("full") != Some(&Value::Bool(true))).then(|| {
+        args.get("max_bytes")
+            .and_then(Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok())
+            .map_or(DAEMON_REPLY_BYTES, |n| n.min(DAEMON_REPLY_BYTES_MAX))
+    });
     if let Some(map) = args.as_object_mut() {
         let wide = limit.saturating_add(excluded as u64);
         map.insert("limit".into(), json!(wide));
+        if excluded > 0 {
+            // #14051: a cut page can be all prompts, which reads as empty.
+            map.insert("full".into(), json!(true));
+            map.remove("max_bytes");
+        }
     }
-    (args, limit)
+    (args, Asked { limit, max_bytes })
 }
 
-/// `page` without the rows whose drawer is in `excluded`, cut to `limit`.
+/// `page` without the rows whose drawer is in `excluded`, cut to `asked`.
 /// A row with no string `drawer_id` is dropped too: it cannot be checked.
-/// An empty `excluded` leaves `page` as the daemon sent it.
-/// Test: `prompts_room_tests::a_list_never_returns_a_prompts_drawer_whatever_its_arguments`.
-pub(crate) fn drop_prompts(page: &mut Value, excluded: &HashSet<String>, limit: u64) {
+/// An empty `excluded` leaves `page` as the daemon sent it. #14051: else a
+/// `page` the daemon cut is an error ([`ensure_whole`]).
+/// Test: `prompts_room_tests::a_list_never_returns_a_prompts_drawer_whatever_its_arguments`,
+/// `prompts_room_tests::a_cut_list_page_is_a_clear_error`.
+pub(crate) fn drop_prompts(
+    page: &mut Value,
+    excluded: &HashSet<String>,
+    asked: &Asked,
+) -> Result<(), String> {
     if excluded.is_empty() {
-        return;
+        return Ok(());
     }
+    ensure_whole(page, "the list")?;
     for key in ["drawers", "results"] {
         if let Some(rows) = page.get_mut(key).and_then(Value::as_array_mut) {
             rows.retain(|row| {
@@ -114,9 +175,57 @@ pub(crate) fn drop_prompts(page: &mut Value, excluded: &HashSet<String>, limit: 
                     .as_str()
                     .is_some_and(|id| !excluded.contains(&drawer_key(id)))
             });
-            rows.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+            rows.truncate(usize::try_from(asked.limit).unwrap_or(usize::MAX));
         }
     }
+    if let Some(max_bytes) = asked.max_bytes {
+        fit(page, max_bytes);
+    }
+    Ok(())
+}
+
+/// Cut `page`'s drawers to the first whole rows that fit `max_bytes`.
+///
+/// Why: #14051 — the page was read with `full`, so the daemon's ceiling, which
+/// keeps one list from filling the model's context, is applied here instead.
+/// What: a page that fits is unchanged. A cut one keeps at least one row and
+/// carries the daemon's `truncated`, `returned`, `withheld` and
+/// `truncation_notice`, counting the rows left once the prompts are dropped.
+/// Test: `prompts_room_tests::a_long_own_page_is_cut_to_the_ceiling_and_says_how_much_is_missing`.
+fn fit(page: &mut Value, max_bytes: usize) {
+    let size = page.to_string().len();
+    if size <= max_bytes {
+        return;
+    }
+    let Some(rows) = page.get_mut("drawers").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let total = rows.len();
+    // Each row counts its separating comma.
+    let sizes: Vec<usize> = rows.iter().map(|r| r.to_string().len() + 1).collect();
+    let around = size.saturating_sub(sizes.iter().sum()) + CUT_NOTE_BYTES;
+    let mut left = max_bytes.saturating_sub(around);
+    let fits = sizes
+        .iter()
+        .take_while(|n| {
+            let fits = **n <= left;
+            left = left.saturating_sub(**n);
+            fits
+        })
+        .count();
+    let kept = fits.max(1).min(total);
+    rows.truncate(kept);
+    let withheld = total - kept;
+    if withheld == 0 {
+        return;
+    }
+    page["truncated"] = json!(true);
+    page["returned"] = json!(kept);
+    page["withheld"] = json!(withheld);
+    page["truncation_notice"] = json!(format!(
+        "{withheld} of {total} drawers were withheld to keep this list short; a `room`, \
+         `wing` or `tag` filter shows others."
+    ));
 }
 
 /// `method` with `args` on the daemon at `socket`, outside [`PROMPTS_ROOM`].
@@ -124,7 +233,7 @@ pub(crate) fn drop_prompts(page: &mut Value, excluded: &HashSet<String>, limit: 
 /// Why: #14051 — the daemon leaves that room out of recall only.
 /// What: any method but `memory_list` and `memory_forget` is called as it
 /// stands. Those two first read the room's drawers in the call's palace
-/// ([`lookup_args`]; a failed or unreadable lookup is the call's error). A
+/// ([`lookup_args`]; a failed, cut or unreadable lookup is the call's error). A
 /// forget of one of them is refused with [`NOT_IN_PALACE`] and never sent; a
 /// list is sent [`widened`] and answered without them ([`drop_prompts`]).
 /// Test: `prompts_room_tests` — the whole module.
@@ -150,9 +259,9 @@ pub(super) async fn rpc_outside_prompts(
         );
         return rpc(socket, method, args, timeout).await;
     }
-    let (args, limit) = widened(args, excluded.len());
+    let (args, asked) = widened(args, excluded.len());
     let mut page = rpc(socket, method, args, timeout).await?;
-    drop_prompts(&mut page, &excluded, limit);
+    drop_prompts(&mut page, &excluded, &asked).map_err(anyhow::Error::msg)?;
     Ok(page)
 }
 

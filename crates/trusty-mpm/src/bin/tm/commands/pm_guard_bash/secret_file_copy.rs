@@ -168,6 +168,7 @@ use super::{
 };
 use crate::commands::hook_rewrite::first_command_token;
 use crate::commands::pm_guard_secret_handling::body_written_to_a_file_or_variable_path;
+use crate::commands::pm_guard_secret_printed_text::written_note_indices;
 // #7266 fix round: the READ guard's own target predicate, so "a name the read
 // guard refuses" has ONE definition that both rules read.
 use crate::commands::pm_guard_secret_read::{Scan, is_secret_read_target, secret_files_named_in};
@@ -776,7 +777,7 @@ fn evaluate_secret_file_copy_command_in(
         };
         // #7266 fix round: the rename rule runs FIRST and ignores the
         // destination's scope entirely — see `laundered_source_rename`.
-        if let Some(reason) = laundered_source_rename(&argv) {
+        if let Some(reason) = laundered_source_rename(command, &argv) {
             return Some(reason);
         }
         let Some(verb_idx) = argv
@@ -998,8 +999,8 @@ fn names_an_unreadable_secret_file(token: &str) -> bool {
 /// `allows_an_npm_install_whose_package_name_is_secret_shaped`,
 /// `allows_a_grep_pattern_word_redirected_into_a_markup_name`,
 /// `allows_renaming_an_ordinary_source_file_the_read_guard_already_prints`.
-fn laundered_source_rename(argv: &[String]) -> Option<String> {
-    renamed_by_a_copy_verb(argv).or_else(|| renamed_by_a_redirection(argv))
+fn laundered_source_rename(command: &str, argv: &[String]) -> Option<String> {
+    renamed_by_a_copy_verb(argv).or_else(|| renamed_by_a_redirection(command, argv))
 }
 
 /// The positional operands a copy verb will really see, with every resolvable
@@ -1069,15 +1070,24 @@ fn renamed_by_a_copy_verb(argv: &[String]) -> Option<String> {
 /// What: the source must be a token [`names_an_unreadable_secret_file`] answers
 /// for. A bare word is excluded on purpose: `grep -rn credentials src/ > out.md`
 /// names a secret-shaped PATTERN, not a file, and denying it would tax ordinary
-/// work the read guard is careful to allow.
-fn renamed_by_a_redirection(argv: &[String]) -> Option<String> {
+/// work the read guard is careful to allow. #12361: so is a note a lone
+/// `printf`/`echo` writes ([`written_note_indices`]).
+/// Test: `a_printed_note_that_mentions_a_secret_name_is_no_copy_12361`,
+/// `a_secret_file_reproduced_beside_a_printer_still_refuses_12361`.
+fn renamed_by_a_redirection(command: &str, argv: &[String]) -> Option<String> {
     let dest = redirection_target(argv)?;
     if names_a_directory(&dest) || names_an_unreadable_secret(&dest) {
         return None;
     }
-    let source = argv
+    let mut named = argv
         .iter()
-        .find(|tok| names_an_unreadable_secret_file(tok))?;
+        .enumerate()
+        .filter(|(_, tok)| names_an_unreadable_secret_file(tok))
+        .peekable();
+    named.peek()?;
+    // #12361: the text a printer writes is not a file it copies.
+    let notes = written_note_indices(command, argv);
+    let (_, source) = named.find(|(at, _)| !notes.contains(at))?;
     Some(source_rename_deny_reason(
         source,
         &dest,

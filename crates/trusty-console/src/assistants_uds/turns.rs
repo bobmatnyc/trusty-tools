@@ -92,6 +92,18 @@ pub struct Turn {
     /// `plan_<id>@<slot>` (`super::scheduled`); omitted otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
+    /// #12800: set on a run of a routine check (`super::check_runs`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<CheckRun>,
+}
+
+/// Which routine check a scheduled turn is of, and whether it failed (#12800).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CheckRun {
+    /// The plan's title.
+    pub title: String,
+    /// The check failed; the turn's answer says why.
+    pub failed: bool,
 }
 
 /// The last turns of one log, with the counts that make a skip visible.
@@ -259,6 +271,7 @@ fn parse_lines(raw: &[u8], limit: usize) -> TurnTail {
             // #13112's display origin, absent on an ordinary turn.
             origin: None,
             plan: None,
+            check: None,
         });
     }
     tail.turns = kept.into();

@@ -30,7 +30,7 @@ use std::sync::{Mutex, PoisonError};
 use serde::{Deserialize, Serialize};
 
 use super::errors::ErrorKind;
-use crate::api::{BackendId, BridgeSource, SecretKey, SecretsError, VaultName};
+use crate::api::{BackendId, BridgeSource, SecretKey, SecretsError, SiteOrigin, VaultName};
 use crate::store::file::{self, Kind};
 
 /// The one audit stream's discriminator (owner Q2).
@@ -308,6 +308,10 @@ pub struct AuditRecord {
     /// once validated (#11464). `None` otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_project: Option<String>,
+    /// On a `secrets.grant` or `secrets.resolve` record that names a site: the
+    /// site the value is for (#14196). `None` otherwise, and then not written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination: Option<SiteOrigin>,
     /// On a `secrets.lock` or `secrets.unlock.drop` record: why the unlock
     /// grant ended (#10524). `None` otherwise, and then not written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -435,6 +439,7 @@ impl AuditRecord {
             host: None,
             remote_agent: None,
             remote_project: None,
+            destination: None,
             grant_drop: None,
             served_from: None,
             migration: None,

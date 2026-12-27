@@ -593,7 +593,9 @@ pub struct ManagedSessionSummary {
     /// the whole sentence, including how to clear it.
     /// What: `Some(<reason>)` when the daemon reports one — mirroring
     /// `daemon::managed_routes::SessionSummary::auto_resume_parked`, whose value
-    /// comes from `SessionRecord::auto_resume_park_reason`. `#[serde(default)]`
+    /// comes from `SessionRecord::auto_resume_park_reason`, or from
+    /// `ended_in_error_reason` for a `tcode` run that ended in error (#13833).
+    /// `#[serde(default)]`
     /// keeps an older daemon that omits the field deserializable; it reads as
     /// "not parked", which is what such a daemon means.
     /// Test: `format_state_column_appends_resume_parked_marker` in
@@ -740,7 +742,7 @@ pub struct ManagedSpawnRequest {
     /// Optional name hint overriding the auto-generated tmux session name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name_hint: Option<String>,
-    /// Optional runtime selector (`"claude-code"` | `"tcode"`).
+    /// Optional runtime selector (`"claude-code"` | `"tcode"` | `"tcode-micro"`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
     /// Optional turnkey-injection control (#1903/#1299): `Some(false)` requests
@@ -809,7 +811,7 @@ pub struct ManagedSpawnResponse {
     /// tmux attach command string.
     #[serde(default)]
     pub attach_cmd: String,
-    /// Runtime backend hosting the session (`"claude-code"` | `"tcode"`).
+    /// Runtime backend hosting the session (`"claude-code"` | `"tcode"` | `"tcode-micro"`).
     #[serde(default)]
     pub runtime: String,
 }
@@ -830,7 +832,7 @@ pub struct ManagedAdoptRequest {
     /// Optional human-readable task description (empty/absent allowed).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task: Option<String>,
-    /// Optional runtime selector (`"claude-code"` | `"tcode"`).
+    /// Optional runtime selector (`"claude-code"` | `"tcode"` | `"tcode-micro"`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime: Option<String>,
 }
@@ -852,7 +854,7 @@ pub struct ManagedAdoptResponse {
     /// Working directory the adopted session runs in.
     #[serde(default)]
     pub cwd: String,
-    /// Runtime backend hosting the session (`"claude-code"` | `"tcode"`).
+    /// Runtime backend hosting the session (`"claude-code"` | `"tcode"` | `"tcode-micro"`).
     #[serde(default)]
     pub runtime: String,
     /// tmux attach command string.

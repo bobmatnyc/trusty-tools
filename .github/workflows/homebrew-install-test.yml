@@ -1,0 +1,73 @@
+# Can a new user install a formula from bobmatnyc/trusty on a clean Apple
+# Silicon Mac by following the README? Started by hand; it also runs on a PR
+# that changes this file, because a manual start needs the file on main.
+name: Homebrew install test
+
+on:
+  workflow_dispatch:
+    inputs:
+      formula:
+        description: Formula in bobmatnyc/trusty
+        default: trusty-mpm
+      version:
+        description: Expected version (empty = the version in the formula)
+        default: ""
+  pull_request:
+    paths:
+      - ".github/workflows/homebrew-install-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: Install from the tap (macOS arm64)
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Install as the README says, then verify
+        shell: bash
+        env:
+          FORMULA: ${{ inputs.formula || 'trusty-mpm' }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          say() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          fail() { say "FAILED: $*"; echo "::error::$*"; exit 1; }
+
+          [[ "$FORMULA" =~ ^trusty(-[a-z]+)+$ ]] || fail "formula name rejected"
+          [[ -z "$VERSION" || "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "version rejected"
+          [[ "$(uname -m)" == arm64 ]] || fail "runner is not arm64"
+
+          # A new user has tap trust on; do not let the runner image turn it off.
+          say "$(brew --version | head -n 1); trust override on the image: ${HOMEBREW_NO_REQUIRE_TAP_TRUST:-none}"
+          unset HOMEBREW_NO_REQUIRE_TAP_TRUST
+          brew trust
+
+          # README "With Homebrew", with the chosen formula. A refusal fails the check.
+          brew tap bobmatnyc/trusty || fail "brew tap failed"
+          brew trust --formula "bobmatnyc/trusty/$FORMULA" || fail "brew trust failed"
+          brew install "$FORMULA" || fail "brew install failed after the README steps (see the log)"
+          say "The README steps worked."
+
+          rb="$(brew --repository bobmatnyc/trusty)/Formula/$FORMULA.rb"
+          expected="${VERSION:-$(sed -n 's/^ *version "\([^"]*\)".*/\1/p' "$rb")}"
+          binary="$(awk -F'"' '/^ *bin\.install "/ { print $2; exit }' "$rb")"
+          [[ -n "$expected" && -n "$binary" ]] || fail "no version or binary readable in the formula"
+
+          path="$(command -v "$binary")" || fail "$binary is not on PATH"
+          [[ "$path" == "$(brew --prefix)/bin/$binary" ]] || fail "$binary resolves to $path"
+          real="$(realpath "$path")"
+          [[ "$real" == "$(realpath "$(brew --cellar)")/$FORMULA/"* ]] || fail "$path points to $real"
+
+          out="$("$binary" --version)" || fail "$binary --version failed"
+          got="$(awk 'NR == 1 { print $2 }' <<< "$out")"
+          [[ "$got" == "$expected" ]] || fail "version: expected $expected, got '$out'"
+          say "$path --version: $out (expected $expected)"
+
+          if grep -qE '^ *test do' "$rb"; then
+            brew test "bobmatnyc/trusty/$FORMULA" || fail "brew test failed"
+            say "brew test passed."
+          else
+            say "The formula has no test."
+          fi

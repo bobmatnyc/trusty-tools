@@ -23,7 +23,7 @@ const PORT: u16 = 7890;
 /// With `inputs`, each doc's `data.project` is the first input's text (`""`
 /// when the file is missing), as the project mapping feeds it.
 #[derive(Default)]
-struct ListViews {
+pub(super) struct ListViews {
     annotated: AtomicUsize,
     fail: AtomicBool,
     inputs: Vec<PathBuf>,
@@ -135,7 +135,7 @@ impl Views for ListViews {
 }
 
 /// The server's options over `tree` (only the store is read).
-fn options(tree: &Path) -> ServeOptions {
+pub(super) fn options(tree: &Path) -> ServeOptions {
     let projects = vec![("architect".to_owned(), tree.to_path_buf())];
     let config = [("mode", "architect"), ("title", "Architect Dashboard")]
         .into_iter()
@@ -170,7 +170,7 @@ fn options(tree: &Path) -> ServeOptions {
 
 /// `open` open decisions and `closed` closed ones under `<tree>/store/items`,
 /// the directory's mtime set a minute back so a scan of it is settled.
-fn items(tree: &Path, open: usize, closed: usize) {
+pub(super) fn items(tree: &Path, open: usize, closed: usize) {
     let dir = tree.join("store/items");
     std::fs::create_dir_all(&dir).expect("mkdir");
     let put = |id: String, status: &str| {

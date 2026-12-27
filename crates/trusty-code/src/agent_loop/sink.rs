@@ -18,6 +18,7 @@
 
 use async_trait::async_trait;
 
+use super::llm_call::{LlmCall, LlmCallOutcome};
 use crate::tools::telemetry::ToolTelemetry;
 
 /// One turn's working-context budget measurement, handed to
@@ -123,6 +124,22 @@ pub trait ToolEventSink: Send + Sync {
     async fn context_budget(&self, snapshot: &ContextBudgetSnapshot) {
         let _ = snapshot;
     }
+
+    /// A model call is about to leave the process (#14139).
+    ///
+    /// Why: synchronous and returning nothing, so a report cannot block or
+    /// fail the call it observes; a sink that cannot record logs and drops it.
+    /// What: called once per call attempt, before the request is sent.
+    /// Defaults to a no-op.
+    /// Test: `crate::agent_loop::tests::llm_call_events::a_streamed_call_emits_a_requested_and_a_responded_event`.
+    fn llm_requested(&self, _call: &LlmCall) {}
+
+    /// A model call ended: answered, failed or cancelled (#14139).
+    ///
+    /// What: called exactly once for every [`Self::llm_requested`], with the
+    /// same `call`. Defaults to a no-op.
+    /// Test: `crate::agent_loop::tests::llm_call_events::a_failed_call_is_responded_as_failed`.
+    fn llm_responded(&self, _call: &LlmCall, _outcome: &LlmCallOutcome) {}
 
     /// A tool reported structured telemetry about what it actually did
     /// (UI Phase 1) — a real search lane, or which recalled memories entered

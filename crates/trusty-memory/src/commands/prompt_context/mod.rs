@@ -46,6 +46,7 @@ mod filter;
 // implementation is what makes that guarantee hold.
 pub(crate) mod format;
 mod query;
+mod search;
 
 use anyhow::Result;
 use serde_json::Value;
@@ -55,14 +56,15 @@ use crate::hook_emit::{HookEventPayload, post_hook_event};
 use crate::prompt_log::{PromptLogEntry, PromptLogger, RecallQueryShape};
 use crate::{HookType, InjectionKind, hook_prompt_excerpt};
 
-use crate::engine::retrieval::DEFAULT_RELEVANCE_FLOOR;
+use crate::engine::retrieval::{DEFAULT_RELEVANCE_FLOOR, exact_literals, exact_lookup_configured};
 use fetch::{fetch_global_prompt_context, fetch_palace_kg_triples, fetch_palace_recall};
 use filter::{
     filter_drawers_by_deny_tags, filter_drawers_by_project_scope,
     filter_drawers_by_relevance_floor, select_relevant_triples,
 };
-use format::{compose_injection, count_facts};
+use format::{compose_within, count_facts, drawer_bullet, recut_previews};
 use query::{configured_query_budget, shape_recall_query, warn_if_reshaped};
+use search::{HeldBack, MemorySearch, NO_ANSWER, room_below, search_line, with_line};
 
 pub use query::ENV_QUERY_TOKEN_BUDGET;
 
@@ -88,7 +90,7 @@ pub(super) const CALL_TIMEOUT: Duration = Duration::from_millis(2500);
 /// is documented in the #2043 PR description.
 const STDIN_READ_DEADLINE: Duration = Duration::from_millis(300);
 
-/// Deadline for the fetch + compose phase of [`build_injection_body`]
+/// Deadline for the fetch + compose phase of [`build_body`]
 /// (issue #2043).
 ///
 /// Why: Claude Code's own hook ceiling is far lower than the `"timeout":
@@ -100,7 +102,7 @@ const STDIN_READ_DEADLINE: Duration = Duration::from_millis(300);
 /// 2× [`CALL_TIMEOUT`] before compose even started. This deadline is the
 /// hard backstop: if fetching + composing is not done in time, the hook
 /// fails open with whatever body it has (empty, if nothing finished).
-/// What: passed to [`tokio::time::timeout`] around `build_injection_body`
+/// What: passed to [`tokio::time::timeout`] around `build_body`
 /// in [`handle_prompt_context`].
 /// Test: `handle_prompt_context_fails_open_on_slow_daemon`.
 // See #9143: crate-visible so the rulings leg can bound itself against it.
@@ -309,12 +311,13 @@ pub async fn handle_prompt_context() -> Result<()> {
 pub(crate) async fn handle_prompt_context_with_payload(trigger_payload: String) -> Result<()> {
     let start = Instant::now();
 
-    // Fetch + compose, hard-capped at BODY_DEADLINE. On timeout there is
-    // nothing safe to print yet, so fail open to an empty body — identical
-    // in effect to the existing "no daemon reachable" branch.
-    let body = tokio::time::timeout(BODY_DEADLINE, build_injection_body(&trigger_payload))
+    let exact_on = exact_lookup_configured();
+    // Fetch + compose, hard-capped at BODY_DEADLINE. On timeout nothing of the
+    // body is ready. #14232: with exact lookup on, say that the memory search
+    // did not answer; silence reads as "no memory". With it off, print nothing.
+    let body = tokio::time::timeout(BODY_DEADLINE, build_body(&trigger_payload, exact_on))
         .await
-        .unwrap_or_default();
+        .unwrap_or_else(|_| no_answer_body(&trigger_payload, exact_on));
 
     if !body.is_empty() {
         if body.ends_with('\n') {
@@ -336,6 +339,21 @@ pub(crate) async fn handle_prompt_context_with_payload(trigger_payload: String) 
     .await;
 
     Ok(())
+}
+
+/// The body when the memory search could not run or end (#14232).
+///
+/// What: the one line, or nothing: with exact lookup off, and for a payload
+/// without a prompt or a palace, for which no memory is searched.
+/// Test: `a_late_search_is_said_in_one_line`,
+/// `a_failed_search_is_said_only_with_the_switch_on`.
+fn no_answer_body(trigger_payload: &str, exact_on: bool) -> String {
+    let asked = !parse_user_prompt(trigger_payload).trim().is_empty();
+    if exact_on && asked && resolve_palace_slug(trigger_payload).is_some() {
+        with_line(Some(NO_ANSWER), "")
+    } else {
+        String::new()
+    }
 }
 
 /// POST a `HookFired` event to the daemon's activity ingestion endpoint.
@@ -400,32 +418,46 @@ pub async fn run_prompt_context_and_exit() -> ! {
     std::process::exit(0);
 }
 
+/// How many of `drawers` hold a literal of the prompt.
+fn exact_rows(drawers: &[filter::RecalledDrawer]) -> usize {
+    drawers.iter().filter(|d| !d.exact.is_empty()).count()
+}
+
+/// [`build_body`] with the configured switch, for the daemon tests.
+#[cfg(all(test, feature = "server"))]
+pub(crate) async fn build_injection_body(trigger_payload: &str) -> String {
+    build_body(trigger_payload, exact_lookup_configured()).await
+}
+
 /// Build the prompt-context injection body for a given stdin payload.
 ///
-/// Why: factored out of [`handle_prompt_context`] so integration tests can
-/// drive the full enrichment pipeline against a real HTTP daemon without
-/// trampling the process' stdout. Production code wraps this with
-/// [`handle_prompt_context`] which prints the result and returns `Ok(())`.
+/// Why: factored out of [`handle_prompt_context`] so tests can drive the full
+/// enrichment pipeline against a real daemon without trampling the process'
+/// stdout. [`handle_prompt_context_with_payload`] prints the result.
 /// What: same flow as the original — resolve daemon → resolve palace →
 /// fetch global facts + recall + KG → compose injection → log. Returns
 /// the rendered body verbatim. Never panics; every failure path degrades
-/// to the legacy placeholder or an empty string.
+/// to the legacy placeholder or an empty string. `exact_on` (#14232) decides
+/// only whether a failed search is said; what an answered search says is the
+/// daemon's decision, by the same switch.
 /// Test: `prompt_context_recalls_palace_drawers`,
-/// `prompt_context_empty_palace_falls_back_to_global`.
-pub(crate) async fn build_injection_body(trigger_payload: &str) -> String {
+/// `prompt_context_empty_palace_falls_back_to_global`,
+/// `a_dead_daemon_is_said_in_one_line`.
+async fn build_body(trigger_payload: &str, exact_on: bool) -> String {
     let start = Instant::now();
     let user_prompt = parse_user_prompt(trigger_payload);
 
     // 1. Resolve the daemon's socket. #6286 removed the `http_addr` discovery
     //    file this used to read: the path is DERIVED, so an unresolvable data
     //    directory is the only way this fails, and it means the same thing the
-    //    missing file did — nothing to call. Return empty so the caller exits
-    //    silently with no stdout output.
+    //    missing file did — nothing to call. #14232: said in one line
+    //    when exact lookup is on.
     let socket = match crate::transport::uds::socket_path() {
         Ok(socket) => socket,
         Err(_) => {
-            log_entry(trigger_payload, "", 0, start, None);
-            return String::new();
+            let body = no_answer_body(trigger_payload, exact_on);
+            log_entry(trigger_payload, &body, 0, start, None, Vec::new());
+            return body;
         }
     };
 
@@ -449,7 +481,8 @@ pub(crate) async fn build_injection_body(trigger_payload: &str) -> String {
     // spawns a task per connection.
     let global_fut = fetch_global_prompt_context(&socket, CALL_TIMEOUT);
     let mut query_shape: Option<RecallQueryShape> = None;
-    let (global_facts, drawers, withheld, kg_triples) = match &palace_slug {
+    let mut by_filter = 0usize;
+    let (global_facts, search, withheld, kg_triples) = match &palace_slug {
         Some(slug) => {
             let top_k = configured_top_k();
             // #4972: `user_prompt` is still parsed whole (#5037 requirement 3 —
@@ -461,14 +494,27 @@ pub(crate) async fn build_injection_body(trigger_payload: &str) -> String {
             let shaped = shape_recall_query(&user_prompt, configured_query_budget());
             warn_if_reshaped(&shaped.shape);
             query_shape = Some(shaped.shape);
-            let drawers_fut = fetch_palace_recall(&socket, CALL_TIMEOUT, slug, &shaped.text, top_k);
+            // #14232: numbers and names come from the FULL prompt, which the
+            // shaping above may have cut.
+            let literals = exact_literals(&user_prompt);
+            let drawers_fut = fetch_palace_recall(
+                &socket,
+                CALL_TIMEOUT,
+                slug,
+                &shaped.text,
+                &literals,
+                top_k,
+                exact_on,
+            );
             let kg_fut = fetch_palace_kg_triples(&socket, CALL_TIMEOUT, slug);
-            let (global_facts, drawers, kg_all) = tokio::join!(global_fut, drawers_fut, kg_fut);
+            let (global_facts, mut search, kg_all) = tokio::join!(global_fut, drawers_fut, kg_fut);
             // Issue #139: drop low-signal drawers (e.g. `claude-session` /
             // `user-prompt` auto-captures) before composition. When this
             // filter empties the recall set, `compose_injection` falls
             // back to global hot facts via the existing branch below.
             let deny_tags = configured_deny_tags();
+            let drawers = std::mem::take(&mut search.drawers);
+            let exact_found = exact_rows(&drawers);
             let drawers = filter_drawers_by_deny_tags(drawers, &deny_tags);
             // #5819: a second provenance gate — drop drawers written while
             // working on a different repository. Runs before the floor for the
@@ -483,6 +529,8 @@ pub(crate) async fn build_injection_body(trigger_payload: &str) -> String {
                 "prompt-context project-scope filter"
             );
             let drawers = scope.kept;
+            // #14232: an exact match a provenance filter removed is said.
+            by_filter = exact_found - exact_rows(&drawers);
             // #5037: the deny filter judges provenance; this one judges
             // relevance. It runs last so a drawer excluded for where it came
             // from is never also counted as "withheld below the floor" — the
@@ -493,9 +541,10 @@ pub(crate) async fn build_injection_body(trigger_payload: &str) -> String {
             // no token window, so it keeps the whole prompt. Shaping is a fix
             // for the embedder, not a general narrowing of what we look at.
             let kg_filtered = select_relevant_triples(&kg_all, &user_prompt, top_k);
-            (global_facts, floor.kept, floor.withheld, kg_filtered)
+            search.drawers = floor.kept;
+            (global_facts, search, floor.withheld, kg_filtered)
         }
-        None => (global_fut.await, Vec::new(), 0, Vec::new()),
+        None => (global_fut.await, MemorySearch::default(), 0, Vec::new()),
     };
 
     // 5. Compose the injection. An empty composition stays empty — #5819
@@ -503,19 +552,37 @@ pub(crate) async fn build_injection_body(trigger_payload: &str) -> String {
     //    firing announcing that there was nothing to inject. The constant
     //    survives because `fetch_global_prompt_context` still recognises it as
     //    the daemon's own empty-body response.
-    let body = compose_injection(
+    // #14232: the line about the search stands first, so the size limit cuts
+    // memories and never the line. What it cut of the exact matches is said.
+    let mut held = HeldBack {
+        by_filter,
+        by_size: 0,
+    };
+    let line = search_line(&search, held);
+    let block = compose_within(
+        room_below(line.as_deref()),
         global_facts.as_deref(),
-        &drawers,
+        &search.drawers,
         withheld,
         &kg_triples,
         palace_slug.as_deref(),
     );
+    let exact = search.drawers.iter().filter(|d| !d.exact.is_empty());
+    held.by_size = exact.filter(|d| !block.contains(&drawer_bullet(d))).count();
+    let body = with_line(search_line(&search, held).as_deref(), &block);
 
     // Best-effort log entry — `count_facts` approximates the number of
     // bulleted facts in the rendered Markdown block. Errors are swallowed
     // inside the logger.
     let facts_count = count_facts(&body);
-    log_entry(trigger_payload, &body, facts_count, start, query_shape);
+    log_entry(
+        trigger_payload,
+        &body,
+        facts_count,
+        start,
+        query_shape,
+        recut_previews(&search.drawers, &block),
+    );
 
     body
 }
@@ -821,7 +888,8 @@ fn palace_slug_from_stdin_cwd(stdin_payload: &str) -> Option<String> {
 /// the hook from completing.
 /// What: constructs a `PromptLogEntry` and writes it via `PromptLogger`.
 /// `query_shape` (#4972) is `None` on the paths that never reached a recall —
-/// no daemon, no HTTP client, no resolved palace.
+/// no daemon, no HTTP client, no resolved palace. `recut` (#14232) is
+/// [`format::recut_previews`].
 /// Test: `prompt_context_logs_attempt_without_daemon`,
 /// `prompt_context_logs_recall_query_shape`.
 fn log_entry(
@@ -830,6 +898,7 @@ fn log_entry(
     facts_count: usize,
     start: Instant,
     query_shape: Option<RecallQueryShape>,
+    recut: Vec<String>,
 ) {
     let logger = PromptLogger::from_env();
     let palace = resolve_palace_for_log(trigger_prompt);
@@ -842,6 +911,7 @@ fn log_entry(
     )
     .with_palace_facts_count(facts_count)
     .with_recall_query(query_shape)
+    .with_recut_previews(recut)
     .with_duration_ms(start.elapsed().as_millis() as u64);
     logger.log(entry);
 }

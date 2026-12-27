@@ -31,12 +31,18 @@ from gateway import (
     upload_route,
     workspace_route,
 )
+import access_log
+import marin_speech
+import okg_reads
+import okg_switch
+import phone_reads
 # #13125: session rules live in mobile_sessions.py, shared with the prototype gateway.
-from mobile_sessions import Sessions
+from mobile_sessions import NONCE, Sessions
 
 DEFAULT_STATE = Path.home() / "Library/Application Support/Trusty Mobile Gateway"
 HEX = re.compile(r"[a-f0-9]{64}")
 INVITE_LIFETIME = 300
+CONTROL_PATHS = ("/mobile/enroll", "/mobile/challenge", "/mobile/session", "/mobile/renew")
 
 
 
@@ -225,15 +231,34 @@ class Store:
             return db.execute("DELETE FROM devices WHERE id=?", (device,)).rowcount > 0
 
 
-class MobileGateway(Gateway):
+class MobileGateway(access_log.AccessLogged, Gateway):
     timeout = 15
     speech_limit = 64 * 1024
 
+    def note_key(self, key):
+        with contextlib.suppress(Exception):
+            self.log_device = fingerprint(key)
+
+    def size_fail(self):
+        """True when a 400/413 came from the body-size or framing checks."""
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except (TypeError, ValueError):
+            return True
+        if self.headers.get("Transfer-Encoding"):
+            return True
+        control = self.path in CONTROL_PATHS
+        limit = 4096 if control else self.speech_limit if self.path == "/api/speech" else (
+            5 * 1024 * 1024 if upload_route.fullmatch(self.path) else 1024 * 1024)
+        return not (1 if control else 0) <= length <= limit
+
     def speak(self, body):
         if not self.server.speech_slots.acquire(blocking=False):
+            marin_speech.log_end("busy", 429)
             return self.send_error(429, "Voice playback is busy")
         try:
             if not self.may_deliver():
+                marin_speech.log_end("session_ended", 401)
                 return self.send_error(401)
             return super().speak(body)
         finally:
@@ -241,15 +266,26 @@ class MobileGateway(Gateway):
 
     def authenticate(self, body):
         handle = self.headers.get("X-TA-Session", "")
-        result = self.server.sessions.authorize(
-            handle,
-            self.headers.get("X-TA-Nonce", ""),
-            self.command,
-            self.path,
-            body,
-            self.headers.get("X-TA-Signature", ""),
-        )
-        if result == 200:
+        nonce = self.headers.get("X-TA-Nonce", "")
+        with self.server.sessions.lock:
+            row = self.server.sessions.sessions.get(handle)
+        if row:
+            self.note_key(row["key"])
+        try:
+            result = self.server.sessions.authorize(
+                handle,
+                nonce,
+                self.command,
+                self.path,
+                body,
+                self.headers.get("X-TA-Signature", ""),
+            )
+        except (InvalidSignature, ValueError, TypeError):
+            self.log_fail = "bad_sig"
+            raise
+        if result != 200:
+            self.log_fail = {409: "replay"}.get(result, "expired" if NONCE.fullmatch(nonce) else "malformed")
+        else:
             self.server.track(self.connection, handle, workspace=False)
         return result
 
@@ -270,6 +306,18 @@ class MobileGateway(Gateway):
             )
 
     def mobile(self):
+        # #14306: no dot segment is ever forwarded; the route patterns alone admit "..".
+        if not {".", ".."}.isdisjoint(self.path.split("/")):
+            return self.send_error(404)
+        session = self.headers.get("X-TA-Session", "")
+        if HEX.fullmatch(session) and self.path not in CONTROL_PATHS:
+            self.log_handle = session
+        # #14339: the phone's read-only settings; Gateway.forward keeps its own for the Mac.
+        if phone_reads.matches(self.command, self.path):
+            return phone_reads.serve(self)
+        # #14392: the phone's reads of a knowledge tree.
+        if okg_reads.matches(self.command, self.path):
+            return okg_reads.serve(self)
         if self.command == "POST" and self.path == "/api/speech/prepare":
             if self.headers.get("Transfer-Encoding") or self.headers.get("Content-Length", "0") != "0":
                 return self.send_error(400)
@@ -304,8 +352,7 @@ class MobileGateway(Gateway):
             self.end_headers()
             self.wfile.write(body)
             return
-        mobile_paths = ("/mobile/enroll", "/mobile/challenge", "/mobile/session", "/mobile/renew")
-        if self.path not in mobile_paths or self.command != "POST":
+        if self.path not in CONTROL_PATHS or self.command != "POST":
             chat_route = routes.get(self.command)
             if not (chat_route and chat_route.fullmatch(self.path)) and not (
                 self.command == "POST"
@@ -316,7 +363,8 @@ class MobileGateway(Gateway):
                 )
             ):
                 return self.send_error(404)
-            if not HEX.fullmatch(self.headers.get("X-TA-Session", "")):
+            if not HEX.fullmatch(session):
+                self.log_fail = "malformed"
                 return self.send_error(401)
             return super().forward()
         try:
@@ -325,7 +373,9 @@ class MobileGateway(Gateway):
                 return self.send_error(400)
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict) or any(not isinstance(v, str) for v in data.values()):
+                self.log_fail = "malformed"
                 return self.send_error(400)
+            self.note_key(data.get("key"))
             if self.path == "/mobile/enroll":
                 status, result = self.server.sessions.store.enroll(data["token"], data["key"])
             elif self.path == "/mobile/challenge":
@@ -336,8 +386,13 @@ class MobileGateway(Gateway):
                     data["key"], data["session"], data["challenge"], data["proof"])
             else:
                 status, result = self.server.sessions.open(data["key"], data["challenge"], data["proof"])
-        except (KeyError, ValueError, TypeError, InvalidSignature):
+        except (KeyError, ValueError, TypeError, InvalidSignature) as error:
+            self.log_fail = "bad_sig" if isinstance(error, InvalidSignature) else "malformed"
             return self.send_error(403)
+        if status in (401, 403):
+            self.log_fail = {"/mobile/enroll": "unknown_invite", "/mobile/challenge": "unknown_key"}.get(
+                self.path, "expired")
+        self.log_handle = result.get("session") if status == 200 else None
         body = json.dumps(result).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -350,12 +405,17 @@ class MobileGateway(Gateway):
 
 
 class MobileServer(ThreadingHTTPServer):
-    def __init__(self, port, store):
+    def __init__(self, port, store, access_log_path=None):
+        """``access_log_path`` None writes no access log; ``main`` always passes one."""
+        self.access_log = None if access_log_path is None else access_log.AccessLog(access_log_path)
         self.slots = threading.BoundedSemaphore(32)
         from marin_speech import PreparedVoice
         self.prepared_voice = PreparedVoice()
         self.speech_slots = threading.BoundedSemaphore(2)
         self.sessions = Sessions(store)
+        # #14306: the owner token beside the device store; Gateway.forward adds it for a signed
+        # phone write. Never set owner_admin here: that flag opens the Mac-only admin routes.
+        self.phone_owner_file = store.path.parent / "owner-token"
         self.connections = {}
         self.connection_lock = threading.Lock()
         super().__init__(("127.0.0.1", port), MobileGateway)
@@ -408,6 +468,7 @@ def main():
         if bundled.exists()
         else HERE.parent / "Trusty Assistants.app/Contents/Resources/enrollment.json",
     )
+    cli.add_argument("--access-log", type=Path, default=access_log.DEFAULT_PATH)
     commands = cli.add_subparsers(dest="cmd", required=True)
     commands.add_parser("serve").add_argument("--port", type=int, default=47620)
     commands.add_parser("invite").add_argument("--origin", required=True)
@@ -415,13 +476,22 @@ def main():
         commands.add_parser(cmd)
     for cmd in ("approve", "revoke"):
         commands.add_parser(cmd).add_argument("id")
-    capability = commands.add_parser("workspace")
-    capability.add_argument("id")
-    capability.add_argument("mode", choices=["on", "off"])
+    commands.add_parser("log").add_argument("--since", default="24h", help="90s, 15m, 24h or 7d")
+    for name in ("workspace", "okg"):  # #14392: okg opens the knowledge trees to one device
+        capability = commands.add_parser(name)
+        capability.add_argument("id")
+        capability.add_argument("mode", choices=["on", "off"])
     args = cli.parse_args()
+    if args.cmd == "log":
+        try:
+            seconds = access_log.parse_duration(args.since)
+        except ValueError as error:
+            cli.error(str(error))
+        print(access_log.table(access_log.read_since(access_log.AccessLog(args.access_log), seconds)))
+        return
     store = Store(args.state_dir, json.loads(args.enrollment.read_text()))
     if args.cmd == "serve":
-        with MobileServer(args.port, store) as server:
+        with MobileServer(args.port, store, args.access_log) as server:
             server.serve_forever()
         return
     if args.cmd == "invite":
@@ -429,12 +499,15 @@ def main():
     elif args.cmd == "pending":
         result = store.pending()
     elif args.cmd == "devices":
-        result = store.devices()
+        result = okg_switch.mark(store, store.devices())
     elif args.cmd == "status":
-        result = {"devices": store.devices(), "pending": store.pending()}
+        result = {"devices": okg_switch.mark(store, store.devices()), "pending": store.pending()}
     elif args.cmd == "workspace":
         store.set_workspace(args.id, args.mode == "on")
         result = {"id": args.id, "workspace": args.mode == "on"}
+    elif args.cmd == "okg":
+        okg_switch.turn(store, args.id, args.mode == "on")
+        result = {"id": args.id, "okg": args.mode == "on"}
     elif args.cmd == "revoke":
         if not store.revoke(args.id):
             cli.exit(1, "Device is not enrolled.\n")

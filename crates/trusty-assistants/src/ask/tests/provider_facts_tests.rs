@@ -27,11 +27,11 @@ use crate::ask::archive_eligibility::facts_records::{
     recheck_approved,
 };
 use crate::ask::archive_eligibility::provider_facts::{
-    Fact, ProviderMessage, build_facts, parse_gmail_message, preview_digest,
+    Fact, ProviderMessage, build_facts, parse_gmail_message, preview_digest, shown_of,
 };
 use crate::ask::archive_eligibility::{Basis, Evaluated, FactsCheck, MessageFacts, Signal};
 use crate::ask::archive_eligibility::{
-    Decision, MAIL_LABEL_TOOLS, MessageFactsSource, Preview, screen_proposal,
+    Decision, MAIL_LABEL_TOOLS, MessageFactsSource, Preview, Transaction, screen_proposal,
 };
 use crate::ask::bound_account::{AccountBinding, AccountError};
 use crate::ask::gw_scope::SharedBinding;
@@ -41,22 +41,22 @@ use crate::ask::tools::approved_write::{ActionRunner, approve_action_step, wrap_
 use crate::assistants::AssistantHome;
 use crate::handoff::tests::TestGate;
 
-const ACCT_A: &str = "owner@example.com";
-const ACCT_B: &str = "work@example.org";
+pub(super) const ACCT_A: &str = "owner@example.com";
+pub(super) const ACCT_B: &str = "work@example.org";
 
-fn headers(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+pub(super) fn headers(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
     pairs
         .iter()
         .map(|(n, v)| (n.to_string(), v.to_string()))
         .collect()
 }
 
-fn labels(ids: &[&str]) -> Vec<String> {
+pub(super) fn labels(ids: &[&str]) -> Vec<String> {
     ids.iter().map(|l| l.to_string()).collect()
 }
 
 /// A frequent-sender promo: promotions category and bulk headers.
-fn promo() -> ProviderMessage {
+pub(super) fn promo() -> ProviderMessage {
     ProviderMessage {
         label_ids: labels(&["INBOX", "CATEGORY_PROMOTIONS"]),
         headers: headers(&[
@@ -67,29 +67,32 @@ fn promo() -> ProviderMessage {
         ]),
         preview: "Spring sale: 20% off garden tools this weekend.".into(),
         preview_complete: true,
+        other_text: Some(String::new()),
     }
 }
 
 /// A verified service interruption notice the provider marked important.
-fn fyi() -> ProviderMessage {
+pub(super) fn fyi() -> ProviderMessage {
     ProviderMessage {
         label_ids: labels(&["INBOX", "IMPORTANT", "CATEGORY_UPDATES"]),
         headers: headers(&[("From", "status@hosting.example.net")]),
         preview: "Service interruption on Tuesday 02:00-04:00 UTC for your account.".into(),
         preview_complete: true,
+        other_text: Some(String::new()),
     }
 }
 
-fn signature_due() -> ProviderMessage {
+pub(super) fn signature_due() -> ProviderMessage {
     ProviderMessage {
         label_ids: labels(&["INBOX"]),
         headers: headers(&[("From", "legal@partner.example.org")]),
-        preview: "Please sign the renewal; signature due Friday.".into(),
+        preview: "Please sign the agreement; signature due Friday.".into(),
         preview_complete: true,
+        other_text: Some(String::new()),
     }
 }
 
-fn incomplete() -> ProviderMessage {
+pub(super) fn incomplete() -> ProviderMessage {
     ProviderMessage {
         preview_complete: false,
         ..promo()
@@ -98,14 +101,14 @@ fn incomplete() -> ProviderMessage {
 
 /// A synthetic provider: messages by (account, id), with a read counter.
 #[derive(Default)]
-struct Mailbox {
+pub(super) struct Mailbox {
     held: Mutex<HashMap<(String, String), ProviderMessage>>,
     reads: AtomicUsize,
     down: std::sync::atomic::AtomicBool,
 }
 
 impl Mailbox {
-    fn put(&self, account: &str, id: &str, msg: ProviderMessage) {
+    pub(super) fn put(&self, account: &str, id: &str, msg: ProviderMessage) {
         let mut held = self.held.lock().expect("held");
         held.insert((account.into(), id.into()), msg);
     }
@@ -134,7 +137,7 @@ impl AccountBinding for Switch {
     }
 }
 
-fn source(binding: SharedBinding, mailbox: &Arc<Mailbox>) -> ProviderFacts {
+pub(super) fn source(binding: SharedBinding, mailbox: &Arc<Mailbox>) -> ProviderFacts {
     let reader: Arc<dyn MailReader> = Arc::clone(mailbox) as Arc<dyn MailReader>;
     ProviderFacts::new(binding, "izzie", reader)
 }
@@ -449,7 +452,10 @@ async fn the_ask_path_uses_provider_facts_only_with_a_bound_account() {
     // #13772: read as the bound account; a promo still answers review.
     assert_eq!(decision(&*bound, "msg-1").await, "review");
     let seen = calls.lock().expect("calls").clone();
-    assert_eq!(seen, [json!({ "account": ACCT_A, "message_id": "msg-1" })]);
+    assert_eq!(
+        seen,
+        [json!({ "account": ACCT_A, "message_id": "msg-1", "raw": true })]
+    );
 
     let none = facts_for(&loaded, unbound(), "izzie");
     assert_eq!(decision(&*none, "msg-1").await, "review");
@@ -460,10 +466,54 @@ async fn the_ask_path_uses_provider_facts_only_with_a_bound_account() {
     );
 }
 
+/// The gworkspace read tool as it answers since #14446: Gmail's own JSON on
+/// `raw: true`, else the decoded text with no body parts.
+struct DecodingRead(Value);
+
+#[async_trait]
+impl ToolExecutor for DecodingRead {
+    fn name(&self) -> &str {
+        static NAME: std::sync::LazyLock<String> =
+            std::sync::LazyLock::new(|| composed_name(GWORKSPACE_SERVER, READ_MESSAGE_TOOL));
+        &NAME
+    }
+    fn schema(&self) -> Value {
+        json!({ "type": "function", "function": { "name": self.name(),
+                "parameters": { "type": "object" } } })
+    }
+    async fn execute(&self, args: Value) -> ToolResult {
+        let mut msg = self.0.clone();
+        if args["raw"] != true {
+            msg["payload"] = json!({ "headers": msg["payload"]["headers"] });
+            msg["unencoded_text"] = json!("Spring sale");
+        }
+        ToolResult::ok(msg.to_string())
+    }
+}
+
+/// #14446: the archive check still reads the whole message, also one far over
+/// the size a model is sent: every part is read, so the preview is complete.
+#[tokio::test]
+async fn the_archive_check_reads_the_whole_message_after_the_decode() {
+    let mut mail = gmail_promo();
+    let html = format!("<p>{}</p>", "sale ".repeat(20 * 1024));
+    let html = json!({ "mimeType": "text/html", "body": { "data": URL_SAFE_NO_PAD.encode(html) } });
+    mail["payload"]["parts"]
+        .as_array_mut()
+        .expect("parts")
+        .push(html);
+    assert!(mail.to_string().len() > crate::ask::tool_fence::MAX_TOOL_RESULT_BYTES);
+    let mut loaded = ToolRegistry::new();
+    loaded.register(Arc::new(DecodingRead(mail)));
+    let source = facts_for(&loaded, bound_to(ACCT_A), "izzie");
+    let facts = source.facts("msg-1").await.expect("facts");
+    assert_eq!(facts.preview, Preview::Complete);
+}
+
 /// An approve runner over the synthetic mailbox that counts its runs.
-struct MailRunner {
-    mailbox: Arc<Mailbox>,
-    runs: Mutex<Vec<Value>>,
+pub(super) struct MailRunner {
+    pub(super) mailbox: Arc<Mailbox>,
+    pub(super) runs: Mutex<Vec<Value>>,
 }
 
 #[async_trait]
@@ -485,7 +535,7 @@ impl ActionRunner for MailRunner {
 /// A test source that calls every message A reads archive-eligible, with
 /// its real digest. No production source does (#13772); it stands in for a
 /// later one so the approval-time recheck can be reached.
-struct EligibleAsRead(Arc<Mailbox>);
+pub(super) struct EligibleAsRead(pub(super) Arc<Mailbox>);
 
 #[async_trait]
 impl MessageFactsSource for EligibleAsRead {
@@ -500,10 +550,12 @@ impl MessageFactsSource for EligibleAsRead {
             important: Signal::No,
             preview: Preview::Complete,
             basis: vec![Basis::MailHeaders],
+            transaction: Transaction::NotMentioned,
         };
         let evaluated = Evaluated {
             account: ACCT_A.into(),
             digest: preview_digest(&msg),
+            shown: shown_of(&msg),
         };
         Some((facts, Some(evaluated)))
     }
@@ -584,6 +636,7 @@ async fn an_approved_run_with_no_recorded_check_or_reader_does_not_run() {
     let check = FactsCheck {
         account: ACCT_A.into(),
         digests: [("m".to_string(), preview_digest(&promo()))].into(),
+        shown: Default::default(),
     };
     let mailbox = Mailbox::default();
     mailbox.put(ACCT_A, "m", promo());
@@ -634,6 +687,7 @@ fn promo_by_headers(subject: &str, body: &str) -> ProviderMessage {
         ]),
         preview: body.into(),
         preview_complete: true,
+        other_text: Some(String::new()),
     }
 }
 
@@ -718,4 +772,76 @@ async fn promo_messages_hiding_an_important_item_are_never_eligible() {
 async fn a_fully_routine_promo_goes_to_review() {
     let got = decide_one(promo()).await;
     assert_eq!(got, "review", "routine promo");
+}
+
+#[tokio::test]
+async fn gmail_archive_requires_manual_review_and_unchanged_inbox_mail() {
+    use crate::ask::archive_eligibility::screen_call;
+    use crate::ask::tools::gmail_archive::NAME;
+    let mailbox = Arc::new(Mailbox::default());
+    let facts = source(bound_to(ACCT_A), &mailbox);
+    let args = json!({"message_ids":["abc"]});
+    assert!(screen_call(NAME, &args, &facts).await.is_err());
+    mailbox.put(ACCT_A, "abc", promo());
+    assert_eq!(decision(&facts, "abc").await, "review");
+    // #13772 (Architect ruling): an unknown promo is a single-message
+    // manual review only; two of them in one selection are refused.
+    mailbox.put(ACCT_A, "def", promo());
+    let two = json!({"message_ids":["abc","def"]});
+    let refused = screen_call(NAME, &two, &facts)
+        .await
+        .expect_err("two unknowns");
+    assert!(refused.contains("one message at a time"), "{refused}");
+    let check = screen_call(NAME, &args, &facts).await.unwrap().unwrap();
+    assert!(
+        recheck_approved(
+            NAME,
+            &args,
+            Some(&check),
+            Ok(ACCT_A.into()),
+            Some(&*mailbox)
+        )
+        .await
+        .is_ok()
+    );
+    assert!(
+        recheck_approved(
+            NAME,
+            &args,
+            Some(&check),
+            Ok(ACCT_B.into()),
+            Some(&*mailbox)
+        )
+        .await
+        .is_err()
+    );
+    mailbox.put(
+        ACCT_A,
+        "abc",
+        ProviderMessage {
+            preview_complete: false,
+            ..promo()
+        },
+    );
+    assert!(
+        recheck_approved(
+            NAME,
+            &args,
+            Some(&check),
+            Ok(ACCT_A.into()),
+            Some(&*mailbox)
+        )
+        .await
+        .is_err()
+    );
+    assert!(screen_call(NAME, &args, &facts).await.is_err());
+    mailbox.put(
+        ACCT_A,
+        "abc",
+        ProviderMessage {
+            label_ids: labels(&["IMPORTANT", "INBOX"]),
+            ..promo()
+        },
+    );
+    assert!(screen_call(NAME, &args, &facts).await.is_err());
 }

@@ -645,6 +645,128 @@ async fn a_palace_whose_recall_fails_is_not_counted_as_searched() {
     }
 }
 
+/// Every palace failed, so nothing was searched for the number (#14232). The
+/// answer says so when exact lookup is on, and has no report when it is off.
+#[tokio::test]
+async fn a_recall_all_whose_every_palace_fails_reports_a_failed_search() {
+    use crate::engine::embed::Embedder;
+    use crate::engine::retrieval::{RecallScope, SurfaceQuery};
+    use crate::service::recall_stream::RecallCoverage;
+    use crate::tools::recall_exact::AcrossSearch;
+    use std::sync::Arc;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let state = ready_state(tmp.path()).await;
+    let text = "a stored rust build fact that closes #5290";
+    resident_with(&state, "sf-only", &[text]).await;
+    let handle = state.registry.peek(&PalaceId::new("sf-only"));
+    let handle = handle.expect("resident");
+    for on in [true, false] {
+        handle.set_exact_lookup(on);
+        let embedder: Arc<dyn Embedder + Send + Sync> = Arc::new(FailFirstEmbedder::default());
+        let query = SurfaceQuery {
+            query: "#5290",
+            literals: None,
+            scope: &RecallScope::All,
+            window: 10,
+            deep: false,
+            include_superseded: false,
+        };
+        let search = AcrossSearch::default();
+        let handles = [Arc::clone(&handle)];
+        let recall = search.batch(&handles, &embedder, &query);
+        let recall = recall.await.expect("a failed palace is no error");
+        assert_eq!(recall.failed, ["sf-only"]);
+        let coverage = RecallCoverage {
+            search_failed: recall.failed,
+            ..RecallCoverage::default()
+        };
+        let mut out = json!({ "results": [] });
+        let ranked = search.rank(recall.results, &coverage, false, 10);
+        ranked.annotate(&mut out);
+        if on {
+            assert_eq!(out["text_search"]["state"], "failed", "{out:#}");
+            assert_eq!(
+                out["text_search"]["reasons"],
+                json!(["palace_not_searched"])
+            );
+            assert!(out["text_search"]["exact"][0]["found"].is_null());
+        } else {
+            assert!(out.get("text_search").is_none(), "{out:#}");
+        }
+    }
+}
+
+/// Every store is empty, so nothing failed and nothing was searched (#14232).
+/// The state stays `failed`; only the sentence differs. With one palace that
+/// failed or was left out, for any reason, the sentence is the one of a failure.
+#[tokio::test]
+async fn a_recall_all_over_empty_stores_says_that_there_was_nothing_to_search() {
+    use super::recall_stream::{RecallAllScope, RecallCoverage, recall_all_scoped};
+    use crate::engine::retrieval::CrossPalaceRecall;
+    use crate::tools::recall_exact::AcrossSearch;
+
+    let report_of = |coverage: &RecallCoverage| {
+        let mut out = json!({ "results": [] });
+        let search = AcrossSearch::for_query("#5290", true);
+        search
+            .rank(Vec::new(), coverage, false, 10)
+            .annotate(&mut out);
+        let report = out["text_search"].take();
+        assert_eq!(report["state"], "failed", "{report:#}");
+        assert_eq!(report["reasons"], json!(["palace_not_searched"]));
+        assert!(report["exact"][0]["found"].is_null(), "{report:#}");
+        report["note"].as_str().unwrap_or_default().to_string()
+    };
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    create_cold(tmp.path(), &[("empty-a", false), ("empty-b", false)]);
+    let state = ready_state(tmp.path()).await;
+    for scope in [RecallAllScope::Resident, RecallAllScope::All] {
+        let outcome = recall_all_scoped(&state, scope, "test", 10, |_| async {
+            Ok(CrossPalaceRecall::default())
+        })
+        .await;
+        let coverage = outcome.expect("recall_all").coverage;
+        assert_eq!(coverage.palaces_skipped, 2, "{scope:?}: {coverage:?}");
+        let note = report_of(&coverage);
+        assert_eq!(note, "There was nothing to search.", "{scope:?}");
+    }
+
+    let one = || vec!["p".to_string()];
+    let base = RecallCoverage::default;
+    for coverage in [
+        RecallCoverage {
+            open_failed: one(),
+            ..base()
+        },
+        RecallCoverage {
+            search_failed: one(),
+            ..base()
+        },
+        RecallCoverage {
+            not_resident: 1,
+            ..base()
+        },
+        RecallCoverage {
+            filter_failed: 1,
+            ..base()
+        },
+        RecallCoverage {
+            top_k_zero: 1,
+            ..base()
+        },
+        RecallCoverage {
+            deadline_not_reached: 1,
+            ..base()
+        },
+    ] {
+        let note = report_of(&coverage);
+        let failed = "The search for exact matches did not finish.";
+        assert_eq!(note, failed, "{coverage:?}");
+    }
+}
+
 /// The `scope: "all"` deadline the deadline test injects (#11255).
 const DEADLINE: Duration = Duration::from_secs(4);
 /// How far past [`DEADLINE`] the deadline test lets the reply land (#11255).

@@ -24,6 +24,7 @@
 - [trusty-code](./trusty-code/README.md)
 - [trusty-search](./trusty-search/README.md)
 - [trusty-memory](./trusty-memory/README.md)
+- [trusty-markdown](./trusty-markdown/README.md)
 - [trusty-analyze](./trusty-analyze/README.md)
 - [trusty-console](./trusty-console/README.md)
   - [Console Secrets Service (planned)](./trusty-console/secrets.md)
@@ -34,6 +35,7 @@
 # Roadmap
 
 - [trusty-tools](./roadmap/trusty-tools.md)
+- [trusty-markdown](./roadmap/trusty-markdown.md)
 
 # Libraries and Sidecars
 

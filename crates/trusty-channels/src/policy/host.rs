@@ -273,7 +273,8 @@ impl HostChannel {
         self.enabled
     }
 
-    /// The kinds a route may list; the channel's own kinds when unset.
+    /// The kinds a route may list; when unset, the channel's own kinds
+    /// except the opt-in `result` (#13316).
     pub fn kinds(&self) -> &BTreeSet<MessageKind> {
         &self.kinds
     }
@@ -405,7 +406,7 @@ pub fn parse_host(text: &str, home: Option<&Path>) -> Result<HostCeiling, HostEr
         _ => {
             return Err(HostError::Malformed {
                 reason: "the top level is not a mapping".into(),
-            })
+            });
         }
     };
     let raw: RawHost = serde_yaml::from_value(section).map_err(|e| HostError::Invalid {
@@ -492,9 +493,11 @@ fn withhold_values(e: &serde_yaml::Error) -> String {
 
 fn channel(c: Channel, raw: RawCommon, home: Option<&Path>) -> Result<HostChannel, HostError> {
     let kinds = match raw.kinds {
+        // #13316: `result` is opt-in; a ceiling naming no kinds keeps the
+        // kinds it carried before that kind existed.
         None => MessageKind::ALL
             .into_iter()
-            .filter(|k| c.allows_kind(*k))
+            .filter(|k| c.allows_kind(*k) && *k != MessageKind::Result)
             .collect(),
         Some(list) => {
             let kind_err = |reason: String| HostError::Kinds { channel: c, reason };

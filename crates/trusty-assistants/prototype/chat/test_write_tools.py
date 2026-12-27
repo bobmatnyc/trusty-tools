@@ -101,18 +101,17 @@ STEPS = r"""
   const find = (n, f) => { let hit = null; const w = (x) => { if (!hit && f(x)) hit = x; (x.children || []).forEach(w); }; w(n); return hit; };
   const thread = () => byId.events.children.find((t) => t.dataset.assistant === "uat");
   const lastEv = () => thread().children.filter((n) => /\bev\b/.test(n.className)).pop();
-  const fireIf = (es, k, d) => { if (es.l[k]) fire(es, k, d); }; // an unheard event is dropped, as in a browser
   const noteOf = (ev) => { const n = find(ev, (x) => /\bno-write\b/.test(x.className || "")); return n ? n.textContent : null; };
   const bubbleOf = (ev) => find(ev, (x) => x.className === "bubble").textContent;
   // A non-owner turn: the event, then done.
   byId.text.value = "first"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
   const es1 = sources[sources.length - 1];
-  fire(es1, "chunk", { text: "Answered." }); fireIf(es1, "no_write_tools", {}); fire(es1, "done", {}); await tick();
+  await fire(es1, "chunk", { text: "Answered." }); await fire(es1, "no_write_tools", {}); await fire(es1, "done", {}); await tick();
   out.non_owner = { note: noteOf(lastEv()), bubble: bubbleOf(lastEv()) };
   // An owner turn, or one from an older console: no event, no note.
   byId.text.value = "second"; byId.compose.onsubmit({ preventDefault() {} }); await tick();
   const es2 = sources[sources.length - 1];
-  fire(es2, "chunk", { text: "Saved." }); fire(es2, "done", {}); await tick();
+  await fire(es2, "chunk", { text: "Saved." }); await fire(es2, "done", {}); await tick();
   out.owner = { note: noteOf(lastEv()), bubble: bubbleOf(lastEv()) };
 """
 

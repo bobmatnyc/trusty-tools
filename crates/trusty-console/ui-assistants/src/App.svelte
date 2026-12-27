@@ -18,7 +18,9 @@
    * local day and each turn shows its local time of day (`lib/day.js`): when
    * it was asked, with the answer time in the tooltip labelled "answered".
    * A finished scheduled run (`origin: "scheduled"`) carries the text label
-   * "Sent by scheduled task". Slice 4: an owner turn whose answer carries
+   * "Sent by scheduled task". #12800: a run of a routine check carries
+   * `check: { title, failed }`; its label names the check and says when it
+   * failed, and its question, which only repeats the name, is left out. Slice 4: an owner turn whose answer carries
    * one ```schedule block shows a confirm card under it (`ScheduleCard`);
    * a scheduled or plan-thread turn never does (`scheduleAllowed`). #13175:
    * the printed answer drops every ```schedule fence (`stripSchedule`).
@@ -138,6 +140,9 @@
     }
   }
 
+  // #12800: which check a turn is of; null on every other turn.
+  const checkOf = (turn) => (turn.origin === 'scheduled' && turn.check && typeof turn.check === 'object' ? turn.check : null);
+
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 </script>
 
@@ -227,12 +232,15 @@
                     {:else}
                     {@const turn = row.turn}
                     {@const schedule = scheduleOf(turn)}
+                    {@const check = checkOf(turn)}
                     <li class="turn" data-testid="turn">
                       <time class="turn-at text-mono text-xs text-muted" datetime={row.when} title={timeTitle(row)} data-testid="turn-time">{row.time}</time>
-                      {#if turn.origin === 'scheduled'}
+                      {#if check}
+                        <p class="turn-origin text-xs text-muted" class:failed={check.failed === true} data-testid="turn-check">{check.failed === true ? 'Routine check failed' : 'Routine check'} · {check.title}</p>
+                      {:else if turn.origin === 'scheduled'}
                         <p class="turn-origin text-xs text-muted" data-testid="turn-origin">Sent by scheduled task</p>
                       {/if}
-                      <div class="turn-q"><span class="who text-mono">Q</span><p class="text" data-testid="turn-question">{turn.question}</p></div>
+                      {#if !check}<div class="turn-q"><span class="who text-mono">Q</span><p class="text" data-testid="turn-question">{turn.question}</p></div>{/if}
                       <div class="turn-a"><span class="who text-mono">A</span><p class="text" data-testid="turn-answer">{stripSchedule(turn.answer)}</p></div>
                       {#if schedule}<ScheduleCard {api} instance={history.id} {schedule} />{/if}
                     </li>
@@ -379,6 +387,10 @@
   .turn-origin {
     margin: 0;
     font-style: italic;
+  }
+  .turn-origin.failed {
+    color: var(--trusty-danger);
+    font-weight: 600;
   }
   .turn-q,
   .turn-a {

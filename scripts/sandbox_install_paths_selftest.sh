@@ -47,7 +47,8 @@ launcher_args() {
   case "$1" in
     sandbox_secrets_console) ARGS=(--secrets-bin "$STUB" --console-bin "$STUB") ;;
     sandbox_assistants_console) ARGS=(--console-bin "$STUB" --ta-bin "$STUB" --bind 127.0.0.1:1) ;;
-    sandbox_assistants_chat) ARGS=(--console-bin "$STUB" --ta-bin "$STUB") ;;
+    # #14121: the chat launcher refuses a default /usr/bin/python3 below 3.11 (macOS).
+    sandbox_assistants_chat) ARGS=(--console-bin "$STUB" --ta-bin "$STUB" --python "$(command -v python3)") ;;
     *) ARGS=(--bin "$STUB") ;;
   esac
   TAIL=()

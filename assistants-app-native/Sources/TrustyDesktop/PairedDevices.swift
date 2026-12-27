@@ -1,10 +1,28 @@
 import SwiftUI
 import CoreImage.CIFilterBuiltins
 
-private struct MobileDevice: Decodable, Identifiable, Sendable {
+struct MobileDevice: Decodable, Identifiable, Sendable {
     let id: String
     let fingerprint: String
     let workspace: Bool?
+    /// #14391: may read the assistants' knowledge. An older gateway does not send it.
+    let okg: Bool?
+
+    struct Access: Equatable, Identifiable {
+        let name: String
+        let operation: String
+        let on: Bool
+        var note: String?
+        var id: String { operation }
+    }
+
+    static let okgNote = "This device can browse and open what every assistant knows, including text from your messages and files."
+
+    /// The switches of this device: only what the gateway sends.
+    var access: [Access] {
+        [("Read and edit workspace files", "workspace", workspace), ("Read knowledge (OKG)", "okg", okg)]
+            .compactMap { name, operation, on in on.map { Access(name: name, operation: operation, on: $0, note: operation == "okg" ? Self.okgNote : nil) } }
+    }
 
     var displayFingerprint: String {
         stride(from: 0, to: min(fingerprint.count, 16), by: 4)
@@ -13,7 +31,7 @@ private struct MobileDevice: Decodable, Identifiable, Sendable {
     }
 }
 
-private struct MobileStatus: Decodable, Sendable {
+struct MobileStatus: Decodable, Sendable {
     let devices: [MobileDevice]
     let pending: [MobileDevice]
 }
@@ -23,7 +41,7 @@ private struct MobileInvite: Decodable, Sendable {
     let expires: TimeInterval
 }
 
-private extension ChatAPI {
+extension ChatAPI {
     func pairingRequest(_ operation: String, id: String? = nil, enabled: Bool? = nil) async throws -> Data {
         struct Fields: Encodable {
             let id: String?
@@ -44,7 +62,7 @@ private extension ChatAPI {
 
 struct PairedDevicesView: View {
     let api: ChatAPI
-    @Environment(\.dismiss) private var dismiss
+    let dismiss: () -> Void
     @State private var devices: [MobileDevice] = []
     @State private var pending: [MobileDevice] = []
     @State private var invite: MobileInvite?
@@ -57,7 +75,10 @@ struct PairedDevicesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("Paired Devices").font(.title2.bold())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Paired Devices").font(.title2.bold())
+                    Text(SettingScope.thisMac.label).font(.callout).foregroundStyle(Foundry.secondary)
+                }
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
             }
@@ -94,13 +115,19 @@ struct PairedDevicesView: View {
                         Text("Paired devices").font(.headline)
                         ForEach(devices) { device in
                             row(device) {
-                                if let workspace = device.workspace {
-                                    Toggle("Workspace files", isOn: Binding(
-                                        get: { workspace },
-                                        set: { enabled in
-                                            operate { _ = try await api.pairingRequest("workspace", id: device.id, enabled: enabled) }
+                                VStack(alignment: .trailing, spacing: 6) {
+                                    ForEach(device.access) { access in
+                                        Toggle(access.name, isOn: Binding(
+                                            get: { access.on },
+                                            set: { enabled in
+                                                operate { _ = try await api.pairingRequest(access.operation, id: device.id, enabled: enabled) }
+                                            }
+                                        )).toggleStyle(.switch)
+                                        if let note = access.note {
+                                            Text(note).font(.callout).foregroundStyle(Foundry.secondary)
+                                                .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
                                         }
-                                    )).toggleStyle(.switch)
+                                    }
                                 }
                                 Button("Revoke…") { revokeTarget = device }
                             }
@@ -114,7 +141,7 @@ struct PairedDevicesView: View {
                             .foregroundStyle(Foundry.secondary).textSelection(.enabled)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
-            }.frame(maxHeight: 370)
+            }.frame(maxHeight: .infinity)
             HStack {
                 Button("Pair device", systemImage: "qrcode") {
                     operate {
@@ -134,17 +161,18 @@ struct PairedDevicesView: View {
                 if problem != nil { Button("Refresh") { operate {} } }
             }
         }
-        .padding(22).frame(width: 475)
+        .padding(22).frame(maxWidth: 680).frame(maxWidth: .infinity)
         .foregroundStyle(Foundry.text).background(Foundry.canvas).tint(Foundry.accent)
-        .disabled(busy).interactiveDismissDisabled(busy)
-        .confirmationDialog("Revoke this device’s access?", isPresented: Binding(
-            get: { revokeTarget != nil }, set: { if !$0 { revokeTarget = nil } }
-        ), presenting: revokeTarget) { device in
-            Button("Revoke Access", role: .destructive) {
-                operate { _ = try await api.pairingRequest("revoke", id: device.id) }
+        .disabled(busy)
+        .workspaceDecision("Revoke this device’s access?", active: revokeTarget != nil) {
+            if let device = revokeTarget {
+                Text("The device with fingerprint \(device.displayFingerprint) will need to pair again.")
+                Button("Cancel") { revokeTarget = nil }
+                Button("Revoke access", role: .destructive) {
+                    revokeTarget = nil
+                    operate { _ = try await api.pairingRequest("revoke", id: device.id) }
+                }
             }
-        } message: { device in
-            Text("The device with fingerprint \(device.displayFingerprint) will need to pair again.")
         }
         .task {
             while !Task.isCancelled {

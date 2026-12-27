@@ -131,6 +131,10 @@ class GuardTests(TreeCase):
         by = {e["name"]: e for e in listed}
         self.assertEqual(by["notes"], {"name": "notes", "dir": True, "size": None})
         self.assertEqual(by["a.md"], {"name": "a.md", "dir": False, "size": 5})
+        dated = {e["name"]: e for e in self.roots.listdir("0", dates=True)}
+        self.assertEqual(dated.keys(), by.keys())
+        self.assertGreater(dated["a.md"]["modified"], 0)
+        self.assertNotIn("created", dated["notes"])
 
     def test_lists_a_nested_folder(self) -> None:
         self.assertEqual(

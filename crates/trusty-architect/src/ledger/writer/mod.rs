@@ -18,10 +18,11 @@
 //! # Spec References
 //! - [`SPEC-LEDGER-02~draft`](docs/specs/DOC-82-portfolio-intent-ledger-dashboard.md#SPEC-LEDGER-02~draft)
 
-// #9758: the journal, the outbox lines and the read-only side are split out
-// to keep each file under the SLOC cap.
+// #9758: the journal, the outbox lines, the size-bar refusal (#12622) and the
+// read-only side are split out to keep each file under the SLOC cap.
 mod journal;
 mod outbox;
+mod refusal;
 mod show;
 
 use std::collections::BTreeMap;
@@ -33,20 +34,20 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use outbox::OutboxLine;
-pub use show::{minute, render_ids, render_prune, show};
+pub use show::{minute, render_ids, render_prune, show, show_warning};
 
 use self::journal::{
     append_notice, complete, file_len, notice, read_lossy, reconcile_archive, recover, remove,
     replay, state_v,
 };
+use self::refusal::{Refused, largest};
 use crate::clock::Clock;
 use crate::error::LedgerError;
-use crate::ledger::limits::{SIZE_REFUSE, SIZE_WARN, SizeVerdict, check_writable, size_verdict};
+use crate::ledger::limits::{SIZE_WARN, SizeVerdict, check_writable, size_verdict};
 use crate::ledger::model::{ArchiveLine, Archived, Extra, LogLine, State};
 use crate::ledger::ops::{self, Context, Now};
 use crate::ledger::rpc::{BatchEvent, BatchRequest, BatchResponse, Op};
 use crate::ledger::store::{StorePaths, lock, write_atomic};
-use crate::pyjson::to_python_json;
 use crate::secret::scan_strings;
 
 /// How long a writer waits for the store lock before it reports exit 3.
@@ -239,7 +240,8 @@ impl<'a> Writer<'a> {
             now: &now,
             session,
             loaded_v: st.v,
-            old: raw.len() as u64,
+            raw: &raw,
+            ops: &req.ops,
         };
         commit.run(self.faults, st, events, gone, &answered, &req.request_id)
     }
@@ -280,7 +282,10 @@ struct Commit<'a> {
     now: &'a Now,
     session: &'a str,
     loaded_v: u64,
-    old: u64,
+    /// `state.json` as read under the lock.
+    raw: &'a str,
+    /// The batch's ops, for the size-bar refusal.
+    ops: &'a [Op],
 }
 
 impl Commit<'_> {
@@ -294,21 +299,26 @@ impl Commit<'_> {
         request_id: &str,
     ) -> Result<BatchResponse, LedgerError> {
         let now = self.now;
+        let old = self.raw.len() as u64;
         st.v += 1;
         let ses = st.session.get_or_insert_with(Default::default);
         ses.written_at = Some(now.minute.clone());
         ses.written_epoch = Some(now.epoch);
         let mut text = st.to_json()?;
-        if size_verdict(self.old, text.len() as u64) == SizeVerdict::Refuse {
+        if size_verdict(old, text.len() as u64) == SizeVerdict::Refuse {
             gone.extend(ops::prune_state(&mut st, answered, 24.0, false, now.unix));
             text = st.to_json()?;
-            if size_verdict(self.old, text.len() as u64) == SizeVerdict::Refuse {
-                return Err(bad(format!(
-                    // #12622: name the next step, not only the state.
-                    "state.json would be {} B (> {SIZE_REFUSE} B bar); largest: {}; close <id> the finished ones, then prune, or shorten items",
-                    text.len(),
-                    largest(&st)
-                )));
+            if size_verdict(old, text.len() as u64) == SizeVerdict::Refuse {
+                // #12622: advice is about the store on disk; `st` is discarded.
+                let refused = Refused {
+                    raw: self.raw,
+                    st: &st,
+                    size: text.len(),
+                    ops: self.ops,
+                    answered,
+                    now: now.unix,
+                };
+                return Err(bad(refused.message()?));
             }
         }
         let mut archive = String::new();
@@ -346,7 +356,7 @@ impl Commit<'_> {
                 + "\n");
         }
         let mut warnings = Vec::new();
-        if text.len() as u64 > SIZE_WARN && SIZE_WARN >= self.old {
+        if text.len() as u64 > SIZE_WARN && SIZE_WARN >= old {
             let warning = format!(
                 "state.json {} B > {SIZE_WARN} B bar; largest: {}",
                 text.len(),
@@ -456,7 +466,6 @@ fn ts_unix(ts: &str) -> Option<f64> {
     Some(secs as f64)
 }
 
-/// The three largest records, as the prototype's `_largest` names them.
 /// Why: a store full of open records frees nothing on `prune`, and a bare
 /// "nothing to prune" left the session stuck at the cap (#12622).
 /// What: the count of items and tasks left, the three largest records and
@@ -468,32 +477,6 @@ fn nothing_to_prune(st: &State) -> String {
         "nothing to prune: {open} open items and tasks; largest: {}; close <id> to free space",
         largest(st)
     )
-}
-
-fn largest(st: &State) -> String {
-    let size = |o: Result<String, serde_json::Error>| o.map_or(0, |t| t.len());
-    let mut objs: Vec<(usize, &str)> = st
-        .goals
-        .iter()
-        .map(|g| (size(to_python_json(g, false)), g.id.as_str()))
-        .collect();
-    objs.extend(
-        st.items
-            .iter()
-            .map(|i| (size(to_python_json(i, false)), i.id.as_str())),
-    );
-    objs.extend(
-        st.tasks
-            .iter()
-            .map(|t| (size(to_python_json(t, false)), t.id.as_str())),
-    );
-    objs.sort_by(|a, b| b.cmp(a));
-    let named: Vec<String> = objs
-        .iter()
-        .take(3)
-        .map(|(b, id)| format!("{id} ({b} B)"))
-        .collect();
-    named.join(", ")
 }
 
 fn archived_id(a: &Archived) -> &str {

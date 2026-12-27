@@ -19,7 +19,11 @@
 //! `pm_guard_denies_a_gh_api_delete_of_a_secret_8875`.
 
 use super::is_redirect_shaped;
-use crate::commands::pm_guard_bash::{segment_substitution_spans, split_shell_segments, tokenize};
+use crate::commands::pm_guard_bash::{
+    lone_inert_heredoc, segment_substitution_spans, split_heredoc_bodies, split_shell_segments,
+    tokenize,
+};
+use crate::commands::pm_guard_python_text::starts_no_program;
 use crate::commands::pm_guard_secret_read::command_basename;
 use crate::commands::pm_guard_work_budget::spend;
 use plain::{flags_only, one_plain_command};
@@ -140,6 +144,40 @@ pub(crate) fn evaluate_gh_api_secret_delete(command: &str) -> Option<String> {
     judge(command, 0, &Rebinds::default()).then(deny_reason)
 }
 
+/// [`evaluate_gh_api_secret_delete`] for the command as given, not for the
+/// body of a substitution, whose output a shell can run.
+///
+/// Why: #12361 — a Python edit of the text `` api.delete(`/orgs/${org}/secrets/…`) ``
+/// with an escaped quote of its own does not lex as shell, and the unlexable
+/// arm then read the word with `${org}` as a rewritten `curl`.
+/// What: drops the refusal only when that one reading caused it: the whole
+/// command is one quoted here-document fed to `python`/`python3`, it does not
+/// lex, it rebinds nothing, the Python can start no program
+/// ([`starts_no_program`]), and no watched call is found once a rewritten word
+/// no longer counts as `curl`. A rewritten `gh api` pair still refuses.
+/// Test: `a_python_edit_with_an_escaped_quote_is_no_delete_12361`,
+/// `a_delete_or_an_unread_python_body_still_refuses_12361`.
+pub(crate) fn evaluate_top_level_gh_api_secret_delete(command: &str) -> Option<String> {
+    evaluate_gh_api_secret_delete(command).filter(|_| !only_edits_text_in_python(command))
+}
+
+/// Whether `command` is a Python here-document that only edits text. See
+/// [`evaluate_top_level_gh_api_secret_delete`].
+fn only_edits_text_in_python(command: &str) -> bool {
+    let python = ["python ", "python3 "]
+        .iter()
+        .any(|program| command.trim_start().starts_with(program));
+    python
+        && lone_inert_heredoc(command).is_some()
+        && tokenize(command).is_err()
+        && Rebinds::default().with_scan(command).is_empty()
+        && split_heredoc_bodies(command)
+            .1
+            .iter()
+            .all(|body| starts_no_program(body))
+        && !watched_call_starts(command, false)
+}
+
 /// Re-judges one command may spend (#10566 round 2): an `eval` run is
 /// unwrapped into a segment per layer, and each layer re-judged, so the walk
 /// would grow as layers to the power of [`MAX_DEPTH`].
@@ -250,6 +288,12 @@ fn fronted_call_deletes(rest: &[String], secrets_named: bool, depth: usize) -> b
 fn starts_a_watched_call(segment: &str) -> bool {
     let rewritten_delete =
         names_secrets(segment) && segment.to_ascii_lowercase().contains("delete");
+    watched_call_starts(segment, rewritten_delete)
+}
+
+/// [`starts_a_watched_call`], where `rewritten_curl` says whether a word the
+/// shell rewrites counts as `curl` (#12361).
+fn watched_call_starts(segment: &str, rewritten_curl: bool) -> bool {
     [
         segment.replace(['\'', '"', '\\'], ""),
         segment.replace(['\'', '"', '\\'], " "),
@@ -259,7 +303,7 @@ fn starts_a_watched_call(segment: &str) -> bool {
         let words: Vec<&str> = flat.split_whitespace().collect();
         words
             .iter()
-            .any(|w| command_basename(w) == "curl" || (rewritten_delete && is_rewritten(w)))
+            .any(|w| command_basename(w) == "curl" || (rewritten_curl && is_rewritten(w)))
             || words.windows(2).any(|w| {
                 ["api", "secret", "alias"]
                     .iter()

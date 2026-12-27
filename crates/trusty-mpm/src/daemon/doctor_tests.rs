@@ -438,7 +438,7 @@ fn an_absent_path_still_matches_the_recorded_spelling_of_itself() {
 // #12689: hermetic, so it writes `$HOME`, `PATH` and the search socket.
 #[serial_test::serial]
 #[serial_test::serial(search_socket)]
-async fn run_doctor_produces_eighty_six_checks() {
+async fn run_doctor_produces_eighty_eight_checks() {
     let _env = super::hang_tests::HermeticDoctorEnv::enter();
     // Issue #2158 added the `deployment` probe (nine → ten); issue #2246
     // adds `oauth_token` (ten → eleven); issue #2876 adds `skill_staleness`
@@ -503,6 +503,7 @@ async fn run_doctor_produces_eighty_six_checks() {
     // missed one addition, the list below is the count).
     // #10184 adds skill_sources (eighty-four → eighty-five).
     // #12849 adds console_launchd (eighty-five → eighty-six).
+    // #10973 adds savings_by_tool and savings_by_subagent (eighty-six → eighty-eight).
     //
     // The test NAME had drifted four additions behind the tally above by the
     // time #6586 landed — it still read `thirty_two`. Renaming it is part of
@@ -660,6 +661,9 @@ async fn run_doctor_produces_eighty_six_checks() {
         "ancestor_claude_md",
         // #8988: the per-owner launch config and its last-good fallback.
         "owner_config",
+        // #10973: tool-output savings per tool and per subagent.
+        "savings_by_tool",
+        "savings_by_subagent",
     ];
     assert_eq!(names, expected);
     // Count derived from the list above, never a standalone literal:

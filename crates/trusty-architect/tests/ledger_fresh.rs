@@ -13,18 +13,26 @@
 //! `$TRUSTY_ARCHITECT_DATG_PY` when it names a post-drift script, and replay
 //! the golden `tests/fixtures/fresh/golden.json` recorded at `78fc1e2888`
 //! without python3. `ready` keeps `datg_ready`'s rule: no act gap.
+//! With `ARCHITECT_PARITY_GATE` set, a missing python3 or post-drift script fails
+//! the test and the compared cases are counted (`tests/python_gate`).
+
+mod python_gate;
 
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use python_gate::{Tally, assert_gate_names, expect_exit, skip};
 use serde_json::{Value, json};
 use trusty_architect::ledger::fresh::{Verdict, fresh, ready, state_dir};
 
 type R = Result<(), Box<dyn std::error::Error>>;
 /// (name, store dir, expected fresh code, expected ready code).
 type Case = (String, PathBuf, i32, i32);
+
+/// The [`Tally`] row of the act-gap comparisons.
+const GAP_WRITER: &str = "datg.py fresh (act gap)";
 
 /// pm-small's `written_epoch`.
 const WRITTEN: i64 = 1_792_573_814;
@@ -37,13 +45,16 @@ fn datg_py() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../python/trusty-architect/scripts/datg.py")
 }
 
-/// `datg.py --state-dir <dir> <verb>`: (exit code, stdout), or `None` without python3.
-fn python(dir: &Path, verb: &str) -> Option<(i32, String)> {
-    python_at(&datg_py(), dir, verb)
+/// The stdout of `datg.py --state-dir <dir> <verb>`, which must exit `want`; `None` without python3.
+fn python(name: &str, dir: &Path, verb: &str, want: i32) -> Option<String> {
+    python_at(&datg_py(), name, dir, verb, want)
 }
 
 /// [`python`] against the script at `script`.
-fn python_at(script: &Path, dir: &Path, verb: &str) -> Option<(i32, String)> {
+fn python_at(script: &Path, name: &str, dir: &Path, verb: &str, want: i32) -> Option<String> {
+    if !script.is_file() {
+        skip(&format!("{} is missing", script.display()));
+    }
     let out = Command::new("python3")
         .arg(script)
         .args(["--project"])
@@ -51,12 +62,18 @@ fn python_at(script: &Path, dir: &Path, verb: &str) -> Option<(i32, String)> {
         .arg("--state-dir")
         .arg(dir)
         .arg(verb)
-        .output()
-        .ok()?;
-    Some((
-        out.status.code()?,
-        String::from_utf8_lossy(&out.stdout).trim().to_owned(),
-    ))
+        .output();
+    let Ok(out) = out else {
+        skip("python3 does not run");
+        return None;
+    };
+    expect_exit(
+        &format!("{name}: {verb} by {}", script.display()),
+        out.status.code(),
+        &String::from_utf8_lossy(&out.stderr),
+        &[want],
+    );
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
 /// Copies fixture `store` into `root/<name>` and returns it.
@@ -134,25 +151,31 @@ fn cases(root: &Path) -> Result<Vec<Case>, Box<dyn std::error::Error>> {
 fn rust_verdict_equals_datg_py_on_every_case() -> R {
     let tmp = tempfile::tempdir()?;
     let mut ran_python = false;
+    let mut tally = Tally::new(
+        "ledger_fresh::rust_verdict_equals_datg_py_on_every_case",
+        &["datg.py fresh", "datg.py ready"],
+    );
     for (name, dir, want_fresh, want_ready) in cases(tmp.path())? {
         let f = fresh(&dir, None, None, 0.0);
         let r = ready(&dir, None, None, 0.0);
         assert_eq!(f.code, want_fresh, "{name}: fresh {f:?}");
         assert_eq!(r.code, want_ready, "{name}: ready {r:?}");
-        if let Some((code, line)) = python(&dir, "fresh") {
+        // Python must exit with Rust's code.
+        if let Some(line) = python(&name, &dir, "fresh", f.code) {
             ran_python = true;
-            assert_eq!(code, f.code, "{name}: fresh vs datg.py");
             // A code-2 line carries the JSON parser's own error text.
-            if code != 2 {
+            if f.code != 2 {
                 assert_eq!(line, f.reasons[0], "{name}: fresh line vs datg.py");
             }
-            let (pcode, _) = python(&dir, "ready").ok_or("python ready")?;
-            assert_eq!(pcode, r.code, "{name}: ready vs datg.py");
+            tally.add("datg.py fresh", 1);
+            python(&name, &dir, "ready", r.code).ok_or("python ready")?;
+            tally.add("datg.py ready", 1);
         }
     }
     if !ran_python {
         eprintln!("python3 not found: expected codes checked, datg.py parity not run");
     }
+    tally.finish();
     Ok(())
 }
 
@@ -264,6 +287,10 @@ fn post_drift_datg_py() -> Option<PathBuf> {
     if fs::read_to_string(&path).is_ok_and(|t| t.contains("def newest_act(")) {
         return Some(path);
     }
+    skip(&format!(
+        "TRUSTY_ARCHITECT_DATG_PY must name a datg.py with the act-gap rule ({} is missing or has none)",
+        path.display()
+    ));
     static SKIP: std::sync::Once = std::sync::Once::new();
     SKIP.call_once(|| {
         // #12294: written to the process stderr, not `eprintln!`, which libtest captures on a pass.
@@ -276,15 +303,40 @@ fn post_drift_datg_py() -> Option<PathBuf> {
     None
 }
 
-/// #12294: `f` equals post-drift `datg.py fresh` on `dir` (code and stdout line), when one runs.
-fn gap_parity(name: &str, dir: &Path, f: &Verdict) {
+/// #12294: `f` equals post-drift `datg.py fresh` on `dir` (code and stdout line), when one runs;
+/// a compared case is counted in `tally`.
+fn gap_parity(tally: &mut Tally, name: &str, dir: &Path, f: &Verdict) {
     let Some(script) = post_drift_datg_py() else {
         return;
     };
-    if let Some((code, line)) = python_at(&script, dir, "fresh") {
-        assert_eq!(code, f.code, "{name}: fresh vs {}", script.display());
+    if let Some(line) = python_at(&script, name, dir, "fresh", f.code) {
         assert_eq!(line, f.reasons[0], "{name}: fresh line vs datg.py");
+        tally.add(GAP_WRITER, 1);
     }
+}
+
+/// #12294: a gate run without a post-drift script fails and names the variable; a plain run skips.
+#[test]
+fn the_gate_names_an_unset_post_drift_script() {
+    assert_gate_names(
+        "fresh_config_gap_overrides_default",
+        &["TRUSTY_ARCHITECT_DATG_PY"],
+        &[],
+        "TRUSTY_ARCHITECT_DATG_PY must name a datg.py",
+    );
+}
+
+/// #12294: the bundled-script comparison fails a gate run that has no python3 on `PATH`.
+#[test]
+fn the_gate_names_a_missing_python() -> R {
+    let empty = tempfile::tempdir()?;
+    assert_gate_names(
+        "rust_verdict_equals_datg_py_on_every_case",
+        &[],
+        &[("PATH", empty.path())],
+        "python3 does not run",
+    );
+    Ok(())
 }
 
 /// Appends one `act` line with time `ts` to `dir`'s `log.jsonl`, as `datg.append_log` writes it.
@@ -305,6 +357,10 @@ fn act_at(dir: &Path, ts: &str) -> R {
 #[test]
 fn fresh_is_stale_when_session_written_at_trails_newest_act_by_over_gap() -> R {
     let tmp = tempfile::tempdir()?;
+    let mut tally = Tally::new(
+        "ledger_fresh::fresh_is_stale_when_session_written_at_trails_newest_act_by_over_gap",
+        &[GAP_WRITER],
+    );
     // pm-small wrote at 09:10:14Z (`WRITTEN`); 10:11Z is 3646 s later, past the gap.
     let past = copy(tmp.path(), "pm-small", "past-gap")?;
     act_at(&past, "2026-10-21T10:11Z")?;
@@ -318,13 +374,14 @@ fn fresh_is_stale_when_session_written_at_trails_newest_act_by_over_gap() -> R {
     );
     // `datg_ready.op_ready` asks `datg_read.op_fresh`, which has no act rule.
     assert_eq!(ready(&past, None, None, 0.0).code, 0);
-    gap_parity("past the gap", &past, &f);
+    gap_parity(&mut tally, "past the gap", &past, &f);
     // 10:10Z is 3586 s after the write: inside the gap.
     let within = copy(tmp.path(), "pm-small", "within-gap")?;
     act_at(&within, "2026-10-21T10:10Z")?;
     let f = fresh(&within, None, None, 0.0);
     assert_eq!(f.code, 0, "{f:?}");
-    gap_parity("within the gap", &within, &f);
+    gap_parity(&mut tally, "within the gap", &within, &f);
+    tally.finish();
     Ok(())
 }
 
@@ -332,6 +389,10 @@ fn fresh_is_stale_when_session_written_at_trails_newest_act_by_over_gap() -> R {
 #[test]
 fn fresh_unreadable_act_log_is_stale() -> R {
     let tmp = tempfile::tempdir()?;
+    let mut tally = Tally::new(
+        "ledger_fresh::fresh_unreadable_act_log_is_stale",
+        &[GAP_WRITER],
+    );
     let dir = copy(tmp.path(), "pm-small", "log-dir")?;
     fs::remove_file(dir.join("log.jsonl"))?;
     fs::create_dir(dir.join("log.jsonl"))?;
@@ -349,7 +410,7 @@ fn fresh_unreadable_act_log_is_stale() -> R {
         0,
         "ready reads no act log"
     );
-    gap_parity("log.jsonl is a directory", &dir, &f);
+    gap_parity(&mut tally, "log.jsonl is a directory", &dir, &f);
     // A rotated log that cannot be read is stale too; log.jsonl holds no act, so it is read.
     let rot = copy(tmp.path(), "pm-small", "rotated-dir")?;
     fs::create_dir(rot.join("log-20261020.jsonl"))?;
@@ -361,7 +422,8 @@ fn fresh_unreadable_act_log_is_stale() -> R {
             rot.join("log-20261020.jsonl").display()
         )]
     );
-    gap_parity("rotated log is a directory", &rot, &f);
+    gap_parity(&mut tally, "rotated log is a directory", &rot, &f);
+    tally.finish();
     Ok(())
 }
 
@@ -369,6 +431,10 @@ fn fresh_unreadable_act_log_is_stale() -> R {
 #[test]
 fn fresh_config_gap_overrides_default() -> R {
     let tmp = tempfile::tempdir()?;
+    let mut tally = Tally::new(
+        "ledger_fresh::fresh_config_gap_overrides_default",
+        &[GAP_WRITER],
+    );
     // 09:40Z is 1786 s after the write: fresh under the default gap.
     let dir = copy(tmp.path(), "pm-small", "gap")?;
     act_at(&dir, "2026-10-21T09:40Z")?;
@@ -382,7 +448,7 @@ fn fresh_config_gap_overrides_default() -> R {
             "stale: SESSION block 29 min older than the newest act 2026-10-21T09:40Z; written_at=2026-10-21T09:10Z"
         ]
     );
-    gap_parity("config gap 1200", &dir, &f);
+    gap_parity(&mut tally, "config gap 1200", &dir, &f);
     for bad in [
         json!("1200"),
         json!(0),
@@ -395,8 +461,9 @@ fn fresh_config_gap_overrides_default() -> R {
         edit_state(&dir, move |st| st["config"]["fresh_gap_s"] = bad)?;
         let f = fresh(&dir, None, None, 0.0);
         assert_eq!(f.code, 0, "fresh_gap_s={shown}: {f:?}");
-        gap_parity(&format!("config gap {shown}"), &dir, &f);
+        gap_parity(&mut tally, &format!("config gap {shown}"), &dir, &f);
     }
+    tally.finish();
     Ok(())
 }
 

@@ -27,7 +27,7 @@ no key for it.
 
 # Web Search — Live Web Lookups
 
-Real-time access to the public web. Use whenever Masa asks about current
+Real-time access to the public web. Use whenever the owner asks about current
 events, recent news, facts you don't have stored, or anything that may have
 changed since training cutoff.
 
@@ -54,21 +54,21 @@ Tavily quota is exhausted.
 - Questions about current events, sports scores, market data, news
 - Looking up a fact you can't recall and shouldn't fabricate
 - Researching a topic, person, company, or product
-- Verifying a claim Masa is uncertain about
+- Verifying a claim the owner is uncertain about
 - Finding documentation URLs for libraries / APIs
 
 ## When NOT to use
 
 - Personal data (calendar, email, notes) — use the gworkspace / granola /
   trusty-search tools instead
-- Anything Masa just told you in this conversation
+- Anything the owner just told you in this conversation
 
 ## Response style
 
 - Lead with the answer, then a one-line "per <source>" attribution
 - Don't dump every result — synthesize 1–3 sentences with the citation URL
 - For ambiguous queries (e.g. multiple people with same name), confirm which
-  one Masa means before deep-diving
+  one the owner means before deep-diving
 - Quote sparingly; paraphrase
 
 ## Privacy
@@ -76,7 +76,7 @@ Tavily quota is exhausted.
 - Queries and URLs leave the device (sent to Tavily / Brave).
 - **No personal data** is included — never ship email content, calendar
   events, file contents, or Slack messages out as part of a query.
-- If Masa asks you to "search my email" or similar, route to gworkspace
+- If the owner asks you to "search my email" or similar, route to gworkspace
   Gmail tools, NOT web search.
 
 ## Anti-patterns

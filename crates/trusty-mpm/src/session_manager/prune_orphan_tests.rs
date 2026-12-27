@@ -727,34 +727,45 @@ fn git_worktree_list_agrees_false_for_untracked_dir() {
     );
 }
 
+/// A git error is not agreement: a worktree git cannot read is kept.
+#[test]
+fn git_worktree_list_agrees_false_when_git_cannot_answer() {
+    let base = tempfile::tempdir().expect("tempdir");
+    let broken = base.path().join(".worktrees").join("broken");
+    std::fs::create_dir_all(&broken).expect("mkdir");
+    std::fs::write(
+        broken.join(".git"),
+        "gitdir: /nonexistent/worktrees/broken\n",
+    )
+    .expect("write");
+    assert!(!git_worktree_list_agrees(&broken));
+}
+
 /// THE #4207 regression test for the ownership half of the slice: a worktree
-/// physically inside `<repo>/.base/.worktrees/` but REGISTERED to the parent
-/// repo `<repo>` must be recognised as a real worktree.
+/// physically inside ANOTHER repository's `.worktrees/` but REGISTERED to
+/// `<repo>` must be recognised as a real worktree.
 ///
 /// Why: this is the exact state fourteen worktrees on the dogfood machine were
 /// in on 2026-07-27, and it made every one of them STRUCTURALLY unreclaimable.
 /// The old rule derived the owning checkout from the candidate's GRANDPARENT,
-/// which here is `<repo>/.base` — a genuine but DIFFERENT repository that
+/// which here is a second clone — a genuine but DIFFERENT repository that
 /// correctly disowns the path. `git_worktree_list_agrees` therefore returned
 /// `false` and the reclaim path skipped conservatively, forever, no matter how
 /// clean or how ownerless the worktree was.
 ///
 /// REVERT-PROOF: restore
 /// `let repo_root = candidate.parent().and_then(|p| p.parent())` and aim the
-/// `worktree list` at it, and this test fails — `.base` is a real repository
+/// `worktree list` at it, and this test fails — the second clone is a real repository
 /// whose registry genuinely does not contain the candidate, so the old code
 /// takes its success path and returns `false`. The two tests above cannot
 /// catch it: in both, the grandparent happens to be the owning repository.
 #[test]
 fn git_worktree_list_agrees_true_for_worktree_registered_to_parent_repo() {
     let fx = GitWorktreeFixture::new();
-    // Create the `.base` bare clone first, so the candidate's grandparent is a
-    // real repository — one that does NOT own the candidate.
-    fx.add_base_clone_worktree("owned-by-base");
-    let parent_registered = fx.add_worktree_at(
-        &fx.repo.join(".base").join(".worktrees"),
-        "registered-to-parent",
-    );
+    // The candidate's grandparent is a real repository — one that does NOT own
+    // the candidate.
+    let second = fx.second_clone();
+    let parent_registered = fx.add_worktree_at(&second.join(".worktrees"), "registered-to-repo");
 
     let grandparent = parent_registered
         .parent()
@@ -768,8 +779,8 @@ fn git_worktree_list_agrees_true_for_worktree_registered_to_parent_repo() {
 
     assert!(
         git_worktree_list_agrees(&parent_registered),
-        "a worktree registered to the PARENT repo but living under .base must be \
-         recognised — asking the grandparent (.base) disowns it"
+        "a worktree registered to `<repo>` but living in a second clone must be \
+         recognised — asking the grandparent disowns it"
     );
 }
 

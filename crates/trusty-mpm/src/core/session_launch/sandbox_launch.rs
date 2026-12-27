@@ -56,6 +56,8 @@ pub fn launch_sandbox_inputs(workspace: &Path, home: &Path) -> SandboxInputs {
     inputs.sccache_socket = crate::core::sccache_socket::sccache_requested(home)
         .unwrap_or(false)
         .then(|| crate::core::sccache_socket::socket_path_at(home));
+    // #13351: a sandboxed launch's user-tier cleanup stays inside the sandbox.
+    inputs.sandbox_scope = crate::core::launch_home::sandbox_scope();
     inputs
 }
 
@@ -119,7 +121,8 @@ pub fn apply_launch_sandbox(
     // logged and never refuses the launch. Runs whatever the opt-in switch.
     // #12077 slice 3b: `config_dir` is the user tier 1.14.15 wrote; the switch
     // decides only whether the role record is deleted.
-    crate::core::claude_sandbox::clean_tm_sandbox_keys_on_launch(
+    // #13351: scoped, so a sandboxed launch never rewrites a live user tier.
+    crate::core::claude_sandbox::clean_tm_sandbox_keys_on_launch_scoped(
         &inputs.workspace,
         config_dir,
         &inputs.home,
@@ -127,6 +130,7 @@ pub fn apply_launch_sandbox(
         role,
         // #12077: the caller's opt-in, not this process's env.
         opted_in,
+        &inputs.sandbox_scope,
     );
     tracing::debug!(
         ?role,

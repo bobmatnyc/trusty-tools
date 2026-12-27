@@ -24,14 +24,23 @@ import { STABLE_SET } from './site';
 describe('flagship tool records are grounded in the repository', () => {
 	it('every tctl install command targets a stable-set member', () => {
 		const tctl = TOOLS.filter((tool) => tool.install.via === 'tctl');
-		// #8507: tga and trusty-audit moved to their own site, and every
-		// remaining flagship installs via tctl.
-		expect(tctl.length).toBe(TOOLS.length);
+		// trusty-code installs from crates.io and trusty-assistants has no
+		// release; every other tool installs via tctl.
+		expect(TOOLS.filter((tool) => tool.install.via !== 'tctl').map((tool) => tool.slug)).toEqual([
+			'trusty-code',
+			'trusty-assistants'
+		]);
 		for (const tool of tctl) {
 			const target = tool.install.via === 'tctl' ? tool.install.target : '';
 			expect(STABLE_SET, `${tool.name} installs ${target}`).toContain(target);
 			// The rendered block is the bootstrap line, then the tctl line.
 			expect(installCommand(tool)).toContain(`\ntctl install ${target}`);
+		}
+	});
+
+	it('prints no install command for a tool with no release', () => {
+		for (const tool of TOOLS) {
+			expect(installCommand(tool) === null, tool.slug).toBe(!tool.released);
 		}
 	});
 

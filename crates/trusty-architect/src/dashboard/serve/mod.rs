@@ -17,10 +17,10 @@
 //! `page` (shim, rev, nav), `guard`, `gzip`, `url`, the caches and `events`;
 //! `annotate` is the items list's reader cost (#12717), and `annotated` its
 //! production [`Views`] with the store-backed readers.
-//! Known gaps: the SSE stream `GET /api/events` is not served (it answers
-//! 404 `no such path`; the [`Broker`] stays for the slice that serves it),
-//! and the tailscale lookup, the discovery file and the command line are
-//! not ported in this slice (the brief listing and the project allowlist
+//! The SSE stream `GET /api/events` answers with an open [`EventStream`]
+//! the host sends on ([`DashResponse::take_events`], #13508).
+//! Known gaps: the tailscale lookup, the discovery file and the command line
+//! are not ported in this slice (the brief listing and the project allowlist
 //! reader are in `live_views`, #12717).
 //! Test: `tests/dashboard_serve_parity.rs` (goldens from the frozen Python),
 //! `src/dashboard/serve/tests.rs`.
@@ -34,6 +34,8 @@ mod ctx;
 mod diskswr;
 mod docs;
 mod events;
+#[cfg(test)]
+mod events_tests; // #13508: the SSE broker and route
 mod guard;
 mod gzip;
 mod harness_cache;
@@ -62,7 +64,9 @@ use std::time::Duration;
 #[allow(unused_imports)] // #12302: used by the W4b viz view and the tests.
 pub(crate) use diskswr::Compute;
 pub use diskswr::DiskSwr;
-pub use events::{Broker, Event, HEARTBEAT, INTERVAL, VersionSource};
+pub use events::{
+    Broker, Event, EventStream, HEARTBEAT, HEARTBEAT_FRAME, INTERVAL, StreamError, VersionSource,
+};
 pub use guard::{
     DEFAULT_PORT, LOCAL_NAMES, allowed_names, console_origin, origin_allowed, tailnet_origin,
 };
@@ -185,6 +189,8 @@ pub(crate) struct State {
     pub(crate) doc_put: Mutex<()>,
     /// #13585: `GET /api/<coll>` bodies per list generation.
     pub(crate) view_memo: view_memo::ViewMemo,
+    /// #13508: the clients of `GET /api/events` and their store watcher.
+    pub(crate) events: Broker,
 }
 
 impl State {
@@ -254,8 +260,21 @@ impl Dashboard {
             let _ = http::send_error(&mut out, 501, &msg, false);
             return DashResponse::parse(out);
         }
-        let conn = route::dispatch(&self.state, http::Conn::new(req, body));
-        DashResponse::parse(conn.into_output())
+        route::dispatch(&self.state, http::Conn::new(req, body)).into_response()
+    }
+
+    /// Ends every open event stream and refuses new ones. The host calls it
+    /// when it starts to shut down, so no stream holds the shutdown open.
+    /// Does not block.
+    /// Test: `close_ends_open_streams_and_refuses_new_ones`.
+    // #13508
+    pub fn close_events(&self) {
+        self.state.events.close();
+    }
+
+    /// The event streams open now.
+    pub fn event_clients(&self) -> usize {
+        self.state.events.count()
     }
 
     /// The largest body any route reads: `MAX_BODY`, or the attachment cap

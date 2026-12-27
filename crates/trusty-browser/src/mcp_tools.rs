@@ -227,6 +227,17 @@ pub const CONNECT: &[Tool] = &[
         "page_emulate",
         &["lease", "javascript", "color_scheme", "width", "height"],
     ),
+    // #14102: extra request headers for one origin; `mcp_headers` builds the frame.
+    tool(
+        crate::headers::OP,
+        &[
+            LEASE,
+            field("origin", K::OptStr, D::Null),
+            field("headers", K::ListObject, D::Required),
+        ],
+        crate::headers::OP,
+        &["lease", "origin", "headers"],
+    ),
     // #11208: open a tab already leased to this session; close only one it opened.
     tool(
         "browser_open_tab",
@@ -394,6 +405,13 @@ impl Server {
             let mut refusal = local("InvalidRequest", &text);
             refusal.insert("field", Json::from(key.as_str()));
             return Err(error_text(name, &refusal));
+        }
+        // #14102: a header value is a secret, so its grants are made here and no error repeats an argument.
+        if tool.name == crate::headers::OP
+            && let Mode::Connect(session, _) = &mut self.mode
+        {
+            let result = crate::mcp_headers::call(session, tool.fields, args);
+            return result.map_err(|frame| error_text(name, &frame));
         }
         let values = validate(tool.name, tool.fields, args)
             .map_err(|e| format!("Error executing tool {name}: {e}"))?;
