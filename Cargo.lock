@@ -11574,6 +11574,7 @@ dependencies = [
  "chrono-tz",
  "clap",
  "dirs 5.0.1",
+ "encoding_rs",
  "fastembed",
  "flate2",
  "fs4 1.1.0",
@@ -12079,7 +12080,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-mcp"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "anyhow",
  "dirs 5.0.1",
@@ -12210,6 +12211,7 @@ dependencies = [
  "trusty-memory",
  "trusty-progress",
  "trusty-secrets",
+ "unicode-normalization",
  "unicode-width",
  "utoipa",
  "utoipa-swagger-ui",
@@ -12439,7 +12441,7 @@ dependencies = [
 
 [[package]]
 name = "trusty-summarizer"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "clap",
  "fastembed",

@@ -87,7 +87,7 @@ upload_route = re.compile(r"/api/assistants/([A-Za-z0-9_-]{1,64})/chat/attach/([
 # #14331: the owner may answer or dismiss an assistant's question from the Mac and from a paired phone.
 routes = {
     "GET": re.compile(rf"/api/(assistants|threads|assistants/{segment}/(projects|threads/{segment}|chat/stream/{segment}))"),
-    "POST": re.compile(rf"/api/assistants/{segment}/(threads|threads/thr_[0-9a-f]{{16}}/(name|project|delete|feedback|turns/turn_[0-9a-f]{{16}}/request/(answer|dismiss))|chat/turn|chat/cancel/turn_[0-9a-f]{{16}}|chat/turn/turn_[0-9a-f]{{16}}/bedrock-result)"),
+    "POST": re.compile(rf"/api/assistants/{segment}/(threads|threads/thr_[0-9a-f]{{16}}/(name|project|delete|feedback|turns/turn_[0-9a-f]{{16}}/request/(answer|dismiss|claim|release|resend))|chat/turn|chat/cancel/turn_[0-9a-f]{{16}}|chat/turn/turn_[0-9a-f]{{16}}/bedrock-result)"),
 }
 
 

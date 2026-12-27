@@ -314,7 +314,7 @@ final class ChatStore {
             let history = try await api.history(key)
             try Task.checkCancellation()
             guard historyGeneration[key] == generation, !busy.contains(key), selection == key else { return }
-            messages[key] = history.turns.flatMap(\.messages)
+            messages[key] = history.messages
             saveMessages(key)
             errors[key] = nil
         } catch {
@@ -541,7 +541,7 @@ final class ChatStore {
         if !closed, stopping.contains(key), let turn = activeTurns[key] {
             do {
                 let history = try await api.history(key)
-                messages[key] = history.turns.flatMap(\.messages)
+                messages[key] = history.messages
                 if history.turns.contains(where: { $0.turn_id == turn && $0.state == "interrupted" }) {
                     errors[key] = nil
                 }

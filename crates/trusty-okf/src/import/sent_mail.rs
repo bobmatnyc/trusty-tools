@@ -20,6 +20,8 @@
 //!   again; a person changes when a new mail names them.
 //! - A dry run takes the same path, keeps each entry in memory and writes
 //!   nothing.
+//! - A role mailbox has the type `Mailbox`, and an entry without a name the
+//!   mark `name_status: unknown`, by the rules of [`names`]. #14461
 //!
 //! [`Counts`] hold numbers only.
 //! Test: `sent_mail_tests.rs` beside this file.
@@ -51,6 +53,7 @@ use crate::format::write::WriteMode;
 use crate::state::revisions::{self, run_id};
 
 mod entry;
+pub mod names;
 mod takeover;
 
 pub use takeover::Takeover;
@@ -239,6 +242,7 @@ impl SentMailImport {
         for id in &tree.unread {
             self.index_id(id, None);
         }
+        let mut quoted = Vec::new();
         for e in &tree.entries {
             let item = e.entity.get_str("source_item_id");
             self.index_id(e.id.as_str(), item);
@@ -247,6 +251,7 @@ impl SentMailImport {
                 for address in strings_of(e.entity.frontmatter.get("addresses")) {
                     if e.id.as_str().starts_with("people/") {
                         let id = e.id.as_str().to_string();
+                        quoted.push((names::unquote(&address).to_lowercase(), id.clone()));
                         self.people.entry(address.to_lowercase()).or_insert(id);
                     }
                 }
@@ -257,6 +262,11 @@ impl SentMailImport {
             let to = to.filter(|t| t.starts_with("people/")).collect();
             let day = e.entity.get_str("source_timestamp").unwrap_or_default();
             self.links.insert(mail.to_string(), (day_of(day), to));
+        }
+        // #14461: an earlier import kept a quote as part of an address. An
+        // entry with the address itself goes before such a one.
+        for (address, id) in quoted {
+            self.people.entry(address).or_insert(id);
         }
     }
 

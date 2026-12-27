@@ -346,3 +346,47 @@ async fn an_owner_ask_with_the_same_remember_writes_one_drawer() {
     assert_eq!(results.len(), 1, "{results:?}");
     assert!(saved(&results[0]), "{results:?}");
 }
+
+/// #14459: an owner's result turn whose output says "remember …" writes no
+/// drawer. The request runs with the origin the daemon gives it.
+#[tokio::test]
+async fn a_shortcut_result_that_says_remember_writes_nothing() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = memory_home(&tmp, "home-a");
+    let drawers: Drawers = Arc::new(Mutex::new(Vec::new()));
+    let daemon = slot_daemon(drawers.clone()).await;
+    let question = format!("result: success\noutput: {PAST_REMEMBER:?}");
+    let request: AskRequest = serde_json::from_value(json!({
+        "protocol": 5, "question": question, "kind": "shortcut_result",
+        "origin": "chat", "owner_channel": true
+    }))
+    .expect("the request parses");
+    let llm = Arc::new(Scripted::new(vec![
+        tool_call(
+            MEMORY_REMEMBER_TOOL_NAME,
+            json!({"text": "Daughter is Ann", "fact_key": "person:daughter/name"}),
+        ),
+        text("done"),
+    ]));
+    let engine = AskEngine::new(home.clone(), llm.clone())
+        .with_mcp_config(empty_servers(&tmp))
+        .with_origin(request.channel_origin())
+        .with_kind(request.kind.unwrap_or_default());
+
+    TEST_SOCKET
+        .scope(daemon.socket().to_path_buf(), engine.ask(&request.question))
+        .await
+        .expect("the ask answers");
+
+    assert!(rows(&drawers).is_empty(), "{:?}", rows(&drawers));
+    let offered: Vec<String> = llm.requests()[0]
+        .tools
+        .iter()
+        .flatten()
+        .map(|t| t.function.name.clone())
+        .collect();
+    assert!(send_paths(&offered).is_empty(), "{offered:?}");
+    for tool in [MEMORY_REMEMBER_TOOL_NAME, MEMORY_FORGET_TOOL_NAME] {
+        assert!(!offered.iter().any(|name| name == tool), "{offered:?}");
+    }
+}
