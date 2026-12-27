@@ -12,8 +12,8 @@ use std::time::Duration;
 use serde_json::json;
 
 use super::{
-    EnsureOutcome, RunningEnsure, ensure_call, first_index, first_index_notice, plan, problem,
-    settled,
+    EnsureOutcome, Registration, RunningEnsure, ensure_call, first_index, first_index_notice, plan,
+    problem, settled,
 };
 use crate::project::Project;
 use crate::secret_source::test_env::EnvVarGuard;
@@ -123,7 +123,7 @@ async fn a_first_registration_builds_once_and_a_repeat_builds_nothing_14528() {
     let root = Path::new("/work/demo");
     let search = FakeSearch::start(&[]).await;
     let socket = search.daemon.socket();
-    let first = first_index(socket, "o/demo", "demo", root, true).await;
+    let first = first_index(socket, "o/demo", "demo", root, Registration::New).await;
     assert_eq!(
         first,
         EnsureOutcome::Ensured {
@@ -132,9 +132,9 @@ async fn a_first_registration_builds_once_and_a_repeat_builds_nothing_14528() {
         }
     );
     // A repeat, then a new row for a root whose index already exists.
-    for new in [false, true] {
-        let again = first_index(socket, "o/demo", "demo", root, new).await;
-        assert_eq!(again, EnsureOutcome::Reported { problem: None }, "{new}");
+    for by in [Registration::Repeat, Registration::New] {
+        let again = first_index(socket, "o/demo", "demo", root, by).await;
+        assert_eq!(again, EnsureOutcome::Reported { problem: None }, "{by:?}");
     }
     assert_eq!(search.builds(), 1);
     let ensures = search.calls();
@@ -151,7 +151,7 @@ async fn concurrent_first_registrations_build_once_14528() {
     let root = Path::new("/work/demo");
     let search = FakeSearch::start(&[]).await;
     let socket = search.daemon.socket();
-    let call = || first_index(socket, "o/demo", "demo", root, true);
+    let call = || first_index(socket, "o/demo", "demo", root, Registration::New);
     let (a, b, c) = tokio::join!(call(), call(), call());
     for out in [a, b, c] {
         assert_eq!(problem(&out, root), None, "{out:?}");
@@ -165,13 +165,60 @@ async fn concurrent_first_registrations_build_once_14528() {
 async fn a_registered_project_without_an_index_is_reported_not_built_14528() {
     let root = Path::new("/work/demo");
     let search = FakeSearch::start(&[]).await;
-    let out = first_index(search.daemon.socket(), "o/demo", "demo", root, false).await;
+    let out = first_index(
+        search.daemon.socket(),
+        "o/demo",
+        "demo",
+        root,
+        Registration::Repeat,
+    )
+    .await;
     let told = problem(&out, root).expect("a missing index is reported");
     assert!(
         told.contains("no search index") && told.contains("`trusty-search index /work/demo`"),
         "{told}"
     );
     assert_eq!(search.builds(), 0);
+}
+
+/// Why: #14528 — an operator's park survives every session start, while a user
+/// who registers the project still gets its index back, as before.
+/// Test: this test.
+#[tokio::test]
+async fn only_a_users_registration_ends_an_operator_park_14528() {
+    let root = Path::new("/work/demo");
+    for (by, ends) in [
+        (Registration::SessionStart, false),
+        (Registration::New, true),
+        (Registration::Repeat, true),
+    ] {
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let log = Arc::clone(&seen);
+        let daemon = uds_mock::spawn(move |method, _| -> MockFuture {
+            log.lock().expect("lock").push(method.to_string());
+            let answer = if method == METHOD_PROJECT_OPEN {
+                Err(RpcError::new(-32009, "parked").with_data(json!({
+                    "error": "index_parked", "index_id": "idx", "reason": "operator",
+                })))
+            } else {
+                Ok(json!({ "index_id": "idx", "created": false, "unparked": true }))
+            };
+            Box::pin(async move { answer })
+        })
+        .await;
+
+        let out = first_index(daemon.socket(), "o/demo", "demo", root, by).await;
+
+        let ensured = seen
+            .lock()
+            .expect("lock")
+            .iter()
+            .any(|m| m == METHOD_PROJECT_ENSURE);
+        assert_eq!(ensured, ends, "{by:?}");
+        let told = problem(&out, root).unwrap_or_default();
+        let fix = told.contains("`trusty-search project unpark idx`");
+        assert_eq!(fix, !ends, "{by:?}: {told}");
+    }
 }
 
 /// Why: #14528 — a new row that cannot be read back must not read as "index

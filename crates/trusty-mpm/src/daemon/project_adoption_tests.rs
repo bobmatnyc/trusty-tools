@@ -539,3 +539,30 @@ async fn both_registration_transports_build_the_first_index_once_14528() {
     }
     assert_eq!(search.builds(), 2, "one per project: {:?}", search.calls());
 }
+
+/// Why: #14528 — a project registered by URL before it is cloned gets no index,
+/// and a later session start builds none, so the registration must say so.
+/// What: only the first registration speaks, and nothing is sent.
+/// Test: this test. On the old code the answer carries no error at all.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_first_registration_with_no_checkout_says_no_index_was_built_14528() {
+    let search = FakeSearch::start(&[]).await;
+    let _here = search.point_here();
+    let state = isolated_state().await;
+    let url = "https://github.com/acme/never-cloned-14528";
+
+    let first = register_project_registry_op(&state, register_body("never-cloned", url))
+        .await
+        .expect("the registration succeeds");
+    let told = first.search_index_error.expect("the missing index is told");
+    assert!(told.contains("no search index was built"), "{told}");
+    assert!(told.contains("no local checkout"), "{told}");
+    assert!(told.contains("`trusty-search index <path>`"), "{told}");
+
+    let again = register_project_registry_op(&state, register_body("never-cloned", url))
+        .await
+        .expect("the repeat succeeds");
+    assert_eq!(again.search_index_error, None);
+    assert!(search.calls().is_empty(), "{:?}", search.calls());
+}

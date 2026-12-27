@@ -195,7 +195,7 @@ async fn start_index(
     name: &str,
     path: &Path,
 ) -> Option<crate::daemon::search_project_ensure::RunningEnsure> {
-    let new = kept.is_none();
+    let by = crate::daemon::search_project_ensure::Registration::by_user(kept.is_none());
     let row = match kept {
         Some(row) => row.clone(),
         None => match state.project_registry().await.get(name).await {
@@ -210,7 +210,7 @@ async fn start_index(
         state.framework_root(),
         &row,
         Some(path.to_path_buf()),
-        new,
+        by,
     )
 }
 
