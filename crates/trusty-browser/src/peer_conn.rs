@@ -311,8 +311,8 @@ impl Peer {
                 // and every worker sends InvalidUrl bare.
                 let refusal =
                     crate::refusal::with_url_policy(crate::refusal::with_access_next(refusal));
-                // #12440: NotPainted names its reason and next step.
-                crate::pages_frames::with_paint_reason(refusal, &observed)
+                // #12440: NotPainted names its reason and next step; #14415: the step fits `op`.
+                crate::pages_frames::with_paint_reason(op, refusal, &observed)
             };
             if let Some(frame) = frame {
                 refusal = refusal.with("frame", frame);

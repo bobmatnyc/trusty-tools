@@ -66,8 +66,10 @@ const PY_SIGNATURE: &str = "d2544c740b32cff7d25f3594ccfa88643eda6b5d56cfa22aef97
 /// pages.js wires in and worker.js ends with the link and sweeps at each start; header_masks.js hides the
 /// active values in netcapture.js, and emulation.js shares its attachment with them;
 /// #12777: pages.js names the captured size and the limit on CaptureTooLarge;
-/// #14448: pages.js waits for the page size to settle after its own attach.
-const EMBEDDED_SIGNATURE: &str = "559382888460ef7bd316893abe89e71bc47a966050062508f9c4ce55b6208829";
+/// #14448: pages.js waits for the page size to settle after its own attach;
+/// #14415: pages.js refuses a screenshot without an image as NotPainted, and
+/// asks a second time for an unanswered screenshot or frame of a hidden tab.
+const EMBEDDED_SIGNATURE: &str = "582b79e243163519cacfa51c0f66be247f2c777848a4a05efc524cffdbc6d704";
 /// The state path of the Python capture (`tests/fixtures/install/*`).
 const PY_STATE: &str = "/private/tmp/p4-cap/home/.trusty/browser";
 const PY_EXE: &str = "/tmp/tb-venv-p1/bin/python3";
