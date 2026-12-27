@@ -95,9 +95,7 @@ pub(super) fn stored_kill(command: &str, env: &ServerEnv) -> Option<Miss> {
         let signal = signal_kill(text, env);
         // A group writes its body on a later line (`{ cat <<E … } > k.sh`), and
         // `eval "$x"` runs one kept in a variable. Refused before #14510 too.
-        // A body with a file of its own has the exact answer above.
         if let Some(why) = &signal
-            && targets(line).is_empty()
             && (run_as(targets(&live)).is_some() || run_as(variables(&live)).is_some())
         {
             return Some(Miss::fleet(why.clone()));

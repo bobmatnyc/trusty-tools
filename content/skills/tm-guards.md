@@ -154,8 +154,10 @@ pm-guard rule stay off with the setting.
   - A script written from a here-document and run in the same call is refused
     when the call runs the file it wrote, by path or through a shell. It is
     only logged when the call runs it under another name (`mv`), through a
-    pipe (`cat k.sh | sh`) or from another script, or when the script finds
-    the server's process in a way the guard cannot show to be the shared one.
+    pipe (`cat k.sh | sh`) or from another script.
+  - Such a script is refused also when it ends only its own private server by
+    process id or by a pattern (`kill "$(tmux -S "$S" ... '#{pid}')"`).
+    Write the script in one call and run it in the next: then it runs.
   - A here-document message that quotes a signal kill is still refused when the
     command line it starts on names a shell (`-m "fix(bash): ..."`).
   - A typed `trap` string with a signal kill (`pkill`, `killall`, `kill`) is
