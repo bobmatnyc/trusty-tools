@@ -1208,3 +1208,21 @@ fn a_script_kill_is_shown_only_for_the_shared_server_14510() {
         assert!(!shown(body), "{body}");
     }
 }
+
+/// #14510: a substitution that does not close is log-only behind
+/// `kill-session -a`, as it is behind `kill-server`.
+#[test]
+fn an_unclosed_substitution_is_log_only_for_both_kills_14510() {
+    for command in [
+        "tmux kill-server $(tmux ls -F '#S' | head -1",
+        "tmux kill-session -a -t $(tmux ls -F '#S' | head -1",
+    ] {
+        assert!(
+            matches!(
+                evaluate_kills(command, &fleet_env(), Kills::ServerOnly),
+                Some(KillVerdict::LogOnly(_))
+            ),
+            "{command}"
+        );
+    }
+}

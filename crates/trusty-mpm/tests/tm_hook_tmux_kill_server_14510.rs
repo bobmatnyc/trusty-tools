@@ -221,6 +221,26 @@ const ALL_OTHERS: &[&str] = &[
     "tmux kill-session -t $(tmux display-message -p '#S') -a",
     "tmux kill-session -t \"$(tmux display-message -p '#S')\" -a",
     "tmux kill-session -t `tmux display-message -p '#S'` -a",
+    // The target from a substitution that holds shell syntax of its own.
+    "tmux kill-session -t $(tmux ls -F '#S' | head -1) -a",
+    "tmux kill-session -a -t $(tmux ls -F '#S' | head -1)",
+    "tmux kill-session -at $(tmux ls | head -1)",
+    "tmux kill-session -t=$(tmux ls -F '#S' | head -1) -a",
+    "tmux kill-session -t $(tmux ls -F '#S') -a",
+    "tmux kill-session -a -t $(tmux ls -F '#S' 2>/dev/null)",
+    "tmux kill-session -t $(tmux ls 2>/dev/null) -a",
+    "tmux kill-session -t $(cd /tmp; tmux ls) -a",
+    "tmux kill-session -a -t $(cd /tmp; tmux ls -F '#S')",
+    "tmux kill-session -t $(tmux ls && true || true) -a",
+    "tmux kill-session -t $(tmux ls | grep -v ')') -a",
+    "tmux kill-session -t $(case x in x) tmux ls | head -1;; esac) -a",
+    "tmux kill-session -t $(echo $(tmux ls | head -1)) -a",
+    "tmux kill-session -t \"$(tmux ls | awk \"{print}\")\" -a",
+    "tmux kill-session -t `tmux ls -F '#S' | head -1` -a",
+    "tmux kill-session -a -t `tmux ls -F '#S' | head -1`",
+    "tmux kill-session -t `cd /tmp; tmux ls 2>/dev/null` -a",
+    "sh -c 'tmux kill-session -t $(tmux ls | head -1) -a'",
+    "x=$(tmux kill-session -t $(tmux ls | head -1) -a)",
     "tmux kill-sessio -a",
     "tmux kill-ses -a",
     "tmux kill-ses -t =keep -a",
@@ -447,6 +467,53 @@ fn tmux_kill_server_allows_one_session_a_private_server_and_text() {
         let body = "B=$(mktemp -d)\ntmux -S \"$B/sock\" kill-session -a";
         let path = host.script("q.sh", &format!("#!/bin/bash\n{body}\n"));
         host.assert_runs(&format!("bash {path}"));
+    }
+}
+
+/// A kill of one session keeps its verdict when the substitution that names it
+/// holds an `-a`, and text about the command stays text beside a substitution.
+#[test]
+fn tmux_kill_server_reads_no_option_out_of_a_substitution() {
+    let (off, on) = (Host::new(false), Host::new(true));
+    for command in [
+        "tmux kill-session -t $(ls -a | head -1)",
+        "tmux kill-session -t $(ls -a)",
+        "tmux kill-session -t `ls -a | head -1`",
+        "tmux kill-session -t $(tmux ls -F '#S' | head -1); ls -a",
+    ] {
+        // Typed with the guard on, #10665 refuses an expanded target.
+        off.assert_runs(command);
+        for host in [&off, &on] {
+            let path = host.script("one.sh", &format!("#!/bin/bash\n{command}\n"));
+            host.assert_runs(&format!("bash {path}"));
+        }
+    }
+    for host in [&off, &on] {
+        for command in [
+            "echo \"$(date | head -1): tmux kill-session -t x -a\"",
+            "git commit -m 'never run tmux kill-session -t $(tmux ls | head -1) -a'",
+            "grep -n 'kill-session -a' $(ls | head -1)",
+            "tmux -L mine-1 kill-session -t $(tmux ls | head -1) -a",
+            "true # tmux kill-session -t $(tmux ls | head -1) -a",
+        ] {
+            host.assert_runs(command);
+        }
+    }
+}
+
+/// What a substitution in the target runs is judged on its own.
+#[test]
+fn tmux_kill_server_judges_what_a_target_substitution_runs() {
+    for on in [false, true] {
+        let host = Host::new(on);
+        for command in [
+            "tmux kill-session -t $(tmux kill-server) -a",
+            "tmux -L mine-1 kill-session -t $(tmux kill-server) -a",
+            "tmux -L mine-1 kill-session -t $(tmux kill-session -a) -a",
+            "echo $(tmux kill-session -a)",
+        ] {
+            host.assert_refused(command);
+        }
     }
 }
 
